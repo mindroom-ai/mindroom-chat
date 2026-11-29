@@ -20,6 +20,7 @@ const rollOut = keyframes({
 });
 
 export const WorkflowCount = style({
+  position: 'relative',
   display: 'inline-grid',
   overflow: 'hidden',
   fontVariantNumeric: 'tabular-nums',
@@ -27,21 +28,23 @@ export const WorkflowCount = style({
   vars: { [rollDirection]: '1' },
   selectors: { '&[data-roll="down"]': { vars: { [rollDirection]: '-1' } } },
 });
-globalStyle(`${WorkflowCount} > *`, { gridArea: '1 / 1' });
 
 export const RollIn = style({
   animation: `${rollIn} ${ROLL}`,
   '@media': { [REDUCED]: { animation: 'none' } },
 });
 export const RollOut = style({
+  position: 'absolute',
+  insetBlockStart: 0,
+  insetInlineStart: 0,
   animation: `${rollOut} ${ROLL} forwards`,
   '@media': { [REDUCED]: { display: 'none' } },
 });
 
 // ─── A new thread pings Needs you ──────────────────────────────────────────
 
-// Its end, not the shorter pulse, removes the dot.
-export const pingPop = keyframes({
+// The longer animation fades out the dot after the pulses.
+const pingPop = keyframes({
   '0%': {
     opacity: 0,
     transform: 'scale(0.4)',
@@ -93,15 +96,18 @@ const gesture = (
   animation: string,
   part = '',
   extra: { transformOrigin?: string; strokeDasharray?: number } = {}
-) => globalStyle(`${BucketIcon}[data-gesture][data-workflow-bucket-icon="${id}"] ${Glyph}${part}`, {
-  ...extra,
-  animation,
-  '@media': { [REDUCED]: { animation: 'none' } },
-});
+) =>
+  globalStyle(`${BucketIcon}[data-gesture][data-workflow-bucket-icon="${id}"] ${Glyph}${part}`, {
+    ...extra,
+    animation,
+    '@media': { [REDUCED]: { animation: 'none' } },
+  });
 
 gesture('needsYou', `${ring} 650ms ease-out`, '', { transformOrigin: '50% 10%' });
 gesture('working', `${turn} 800ms ${EASE}`);
 // The clock hand's transform origin is in its 24-unit SVG view box.
-gesture('later', `${sweep} 700ms ${EASE}`, ' > path:nth-child(2)', { transformOrigin: '12px 12px' });
+gesture('later', `${sweep} 700ms ${EASE}`, ' > path:nth-child(2)', {
+  transformOrigin: '12px 12px',
+});
 gesture('quiet', `${float} 600ms ${EASE}`);
-gesture('done', `${draw} 420ms ${EASE}`, ' > path', { strokeDasharray: 22 });
+gesture('done', `${draw} 420ms ${EASE} forwards`, ' > path', { strokeDasharray: 22 });

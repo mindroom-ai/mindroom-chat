@@ -4,7 +4,6 @@ export type CompactTimeBandId = 'today' | 'thisWeek' | 'older';
 type GetTs = (id: string) => number | undefined;
 type TimeBand = { band: CompactTimeBandId; rootIds: string[] };
 
-const DAY_MS = 86_400_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const BAND_ORDER = ['today', 'thisWeek', 'older'] as const;
 
@@ -40,8 +39,9 @@ export const partitionTimeBands = (
   getTs: GetTs,
   now: number
 ): TimeBand[] | undefined => {
+  const date = new Date(now);
   const today = startOfLocalToday(now);
-  const week = today - 6 * DAY_MS;
+  const week = new Date(date.getFullYear(), date.getMonth(), date.getDate() - 6).getTime();
   const groups: Record<CompactTimeBandId, string[]> = { today: [], thisWeek: [], older: [] };
   for (const id of rootIds) {
     const ts = getTs(id);

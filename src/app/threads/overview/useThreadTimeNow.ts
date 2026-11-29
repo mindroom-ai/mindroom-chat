@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ThreadTimeFilter } from '../../event-store/threads/roomThreadOverviewModel';
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 
@@ -10,24 +10,32 @@ export function useThreadTimeNow(
   activity: readonly (number | undefined)[],
   paused: boolean
 ): number {
-  const [tick, setTick] = useState(0);
-  const now = time ? Math.max(Date.now(), tick) : 0;
-  const windowMs = (time?.days ?? 0) * DAY_MS;
-  let wake = Infinity;
-  if (time && !paused) {
-    for (const ts of activity) {
-      if (ts === undefined) continue;
-      const boundary = ts + windowMs + 1;
-      if (boundary > now && boundary < wake) wake = boundary;
-    }
+  const { kind, days } = time ?? {};
+  const [clock, setClock] = useState(() => ({ kind, days, now: days ? Date.now() : 0 }));
+  let { now } = clock;
+  if (kind !== clock.kind || days !== clock.days) {
+    now = days ? Date.now() : 0;
+    setClock({ kind, days, now });
   }
+  const wake = useMemo(() => {
+    let next = Infinity;
+    if (days && !paused) {
+      const windowMs = days * DAY_MS;
+      for (const ts of activity) {
+        if (ts === undefined) continue;
+        const boundary = ts + windowMs + 1;
+        if (boundary > now && boundary < next) next = boundary;
+      }
+    }
+    return next;
+  }, [activity, days, now, paused]);
   useEffect(() => {
     if (!Number.isFinite(wake)) return undefined;
     const timer = setTimeout(
-      () => setTick(Date.now()),
+      () => setClock({ kind, days, now: Date.now() }),
       Math.min(Math.max(0, wake - Date.now()), MAX_TIMEOUT_MS)
     );
     return () => clearTimeout(timer);
-  }, [wake, tick]);
+  }, [wake, now, kind, days]);
   return now;
 }
