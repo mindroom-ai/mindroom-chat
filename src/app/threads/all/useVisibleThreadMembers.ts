@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { useLoadedRoomMembers } from '../../matrix/hooks/useLoadedRoomMembers';
 import type { ThreadRoomItem } from './roomCatalog';
@@ -19,18 +19,38 @@ export const useVisibleThreadMembers = ({
   paused: boolean;
   hydrateForSearch: boolean;
 }) => {
-  const [mountedRooms, setMountedRooms] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const roomCounts = useRef(new Map<string, number>());
+  const [mountedRoomIds, setMountedRoomIds] = useState<ReadonlySet<string>>(() => new Set());
+  const published = useRef(mountedRoomIds);
+  const queued = useRef(false);
   const onRoomMounted = useCallback((id: string) => {
-    const update = (delta: number) =>
-      setMountedRooms((prev) => {
-        const next = new Map(prev);
-        const count = (prev.get(id) ?? 0) + delta;
-        if (count === 0) next.delete(id);
-        else next.set(id, count);
-        return next;
+    const counts = roomCounts.current;
+    const publish = () => {
+      if (queued.current) return;
+      queued.current = true;
+      // Wait for all card effects: a replacement card can keep the same room mounted.
+      queueMicrotask(() => {
+        queued.current = false;
+        const prev = published.current;
+        if (counts.size === prev.size && [...counts.keys()].every((key) => prev.has(key))) return;
+        published.current = new Set(counts.keys());
+        setMountedRoomIds(published.current);
       });
-    update(1);
-    return () => update(-1);
+    };
+    const count = counts.get(id) ?? 0;
+    counts.set(id, count + 1);
+    if (count === 0) publish();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const remaining = counts.get(id)! - 1;
+      if (remaining > 0) counts.set(id, remaining);
+      else {
+        counts.delete(id);
+        publish();
+      }
+    };
   }, []);
   const [hydratePeople, setHydratePeople] = useState(false);
   const hydratePeopleRooms = useCallback(() => setHydratePeople(true), []);
@@ -44,11 +64,11 @@ export const useVisibleThreadMembers = ({
   const ids = useMemo(() => {
     if (paused) return NO_ROOMS;
     if (hydrateForSearch) return activeRoomIds;
-    const visibleIds = [...mountedRooms.keys()];
+    const visibleIds = [...mountedRoomIds];
     return hydratePeople
       ? [...visibleIds, ...memberLookupRooms.map((room) => room.roomId)]
       : visibleIds;
-  }, [activeRoomIds, hydrateForSearch, hydratePeople, memberLookupRooms, mountedRooms, paused]);
+  }, [activeRoomIds, hydrateForSearch, hydratePeople, memberLookupRooms, mountedRoomIds, paused]);
   const loadedMembersVersion = useLoadedRoomMembers(mx, ids);
   return { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted };
 };

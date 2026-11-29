@@ -71,6 +71,9 @@ export function useCompactBlocks(options: Options) {
       geometry: rooms.get(memory)?.get(roomId) ?? empty,
       saved: memory.get(roomId),
       order: undefined as string | undefined,
+      probeSlot: -1,
+      probeOrder: undefined as string | undefined,
+      probeLocked: false,
       blank: new Map<string, boolean>(),
       reachable: undefined as string | undefined,
       placed: false,
@@ -180,13 +183,19 @@ export function useCompactBlocks(options: Options) {
   const near = (slot: number) => wanted.some((at) => Math.abs(slot - at) <= BUFFER_BLOCKS);
   // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
   // Refresh occupied heights at the top, or measure the shells as they enter the window.
-  let probe = -1;
-  if (!paused || previewNeedsLayout) {
-    probe =
-      missing >= 0 || reader[0]! > 0
-        ? missing
-        : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
-  }
+  const probingAllowed = !paused || previewNeedsLayout;
+  const nextProbe = !probingAllowed
+    ? -1
+    : missing >= 0 || reader[0]! > 0
+      ? missing
+      : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
+  const canHoldProbe =
+    probingAllowed &&
+    state.probeOrder === order &&
+    state.probeSlot >= 0 &&
+    state.probeSlot < blocks.length &&
+    (missing >= 0 || reader[0]! === 0 || state.probeSlot >= reader[0]!);
+  const probe = state.probeLocked ? (canHoldProbe ? state.probeSlot : -1) : nextProbe;
   const focused = cardId(contentRef.current?.querySelector?.(':focus'), getRowId);
   const retained = new Set([focused, protectedId, state.gesture?.id, ...held]);
   const projectedIds: string[] = [];
@@ -353,12 +362,18 @@ export function useCompactBlocks(options: Options) {
       state.placed = false;
       state.left = false;
       state.reachable = undefined;
+      state.probeSlot = -1;
+      state.probeOrder = undefined;
+      state.probeLocked = false;
     };
   }, [geometry, roomId, scrollRef, state]);
   useLayoutEffect(() => {
     mounted.current = liveIds;
     if (freezeDiscovery) {
       state.end = false;
+      state.probeSlot = -1;
+      state.probeOrder = undefined;
+      state.probeLocked = false;
       // Check computed styles on return, but keep offscreen heights fresh if metrics match.
       geometry.styleCache = undefined;
       return undefined;
@@ -434,7 +449,7 @@ export function useCompactBlocks(options: Options) {
       return changed || hole || back || (!!visible.length && `${slots(visible)}` !== `${reader}`);
     };
     let canMeasure = false;
-    let pending = !small && probe >= 0;
+    let pending = !small && (probe >= 0 || nextProbe >= 0);
     let measuredInputs: string | undefined;
     const runLayout = (onlyIfChanged = false) =>
       measureDeepTracePhase('compactBlocks.layout', () => {
@@ -451,7 +466,17 @@ export function useCompactBlocks(options: Options) {
         pending ||= changed;
         return changed;
       });
-    runLayout();
+    const changed = runLayout();
+    // Parent updates may commit before the frame that advances discovery.
+    if (!small && canMeasure && (probe >= 0 || changed)) {
+      state.probeSlot = probe;
+      state.probeOrder = order;
+      state.probeLocked = true;
+    } else if (small || (probe < 0 && nextProbe < 0)) {
+      state.probeSlot = -1;
+      state.probeOrder = undefined;
+      state.probeLocked = false;
+    }
     const hasWork = () => canMeasure && (pending || (back && state.placed));
     state.onWrite = () => {
       // Measure the first cold peek write even if clamping kept scrollTop unchanged, then freeze
@@ -470,6 +495,7 @@ export function useCompactBlocks(options: Options) {
       state.end = false;
       // Advance from the last pass; only an external invalidation needs fresh geometry.
       if (reason === 'check') runLayout(true);
+      if (canMeasure) state.probeLocked = false;
       return hasWork();
     };
     if (hole) render();
