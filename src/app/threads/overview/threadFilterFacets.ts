@@ -41,11 +41,13 @@ export type RoomsFacet = {
   labels: ReadonlyMap<ScopeRuleId, string>;
 };
 
-export const VISIBILITY_ROWS = [
+const VISIBILITY_ROWS = [
   { key: 'resolved', label: 'threadFilter.status', values: ['exclude', 'include', 'any'] },
   { key: 'snoozed', label: 'threadFilter.schedule', values: ['exclude', 'include', 'any'] },
   { key: 'unread', label: 'threadFilter.read', values: ['any', 'include'] },
   { key: 'streaming', label: 'threadFilter.activity', values: ['any', 'include'] },
+  { key: 'scheduled', label: 'thread.status.scheduled', values: ['any', 'include', 'exclude'] },
+  { key: 'idle', label: 'thread.status.idle', values: ['any', 'include', 'exclude'] },
   { key: 'ignored', label: 'threadFilters.ignored', values: ['exclude', 'any', 'include'] },
 ] as const;
 
@@ -55,7 +57,9 @@ export const isLiftedVisibility = (key: string, value: TriState, grouped: boolea
   grouped && (key === 'resolved' || key === 'snoozed') && value !== 'include';
 
 export const visibilityRows = (grouped: boolean, hasMindroomAgents: boolean) =>
-  VISIBILITY_ROWS.filter(({ key }) => key !== 'streaming' || hasMindroomAgents).map((row) =>
+  VISIBILITY_ROWS.filter(
+    ({ key }) => hasMindroomAgents || (key !== 'streaming' && key !== 'scheduled' && key !== 'idle')
+  ).map((row) =>
     isLiftedVisibility(row.key, 'any', grouped)
       ? { ...row, values: ['any', 'include'] as const }
       : row
@@ -68,14 +72,18 @@ export function visibilityCount(
   hasMindroomAgents: boolean
 ): number {
   const defaults = createDefaultRoomThreadFilterState(view);
-  return VISIBILITY_ROWS.filter(({ key }) =>
+  return visibilityRows(grouped, hasMindroomAgents).filter(({ key }) =>
     key === 'ignored'
       ? isIgnoredFilterActive(state)
-      : (key !== 'streaming' || hasMindroomAgents) &&
-        !isLiftedVisibility(key, state[key], grouped) &&
-        state[key] !== defaults[key]
+      : !isLiftedVisibility(key, state[key], grouped) && state[key] !== defaults[key]
   ).length;
 }
+
+const presenceLabels = {
+  any: 'threadFilter.all',
+  include: 'threadFilters.only',
+  exclude: 'threadFilters.hide',
+} as const;
 
 export const visibilityLabels = {
   resolved: {
@@ -98,6 +106,8 @@ export const visibilityLabels = {
     include: 'thread.status.streaming',
     any: 'threadFilter.all',
   },
+  scheduled: presenceLabels,
+  idle: presenceLabels,
   ignored: {
     exclude: 'threadFilters.hide',
     any: 'threadFilters.show',
@@ -109,6 +119,8 @@ export function visibilityChipLabel(key: string, value: TriState) {
   if (key === 'resolved' && value === 'any') return 'threadFilter.includeDone';
   if (key === 'snoozed' && value === 'any') return 'threadFilter.includeSnoozed';
   if (key === 'unread' && value === 'include') return 'threadFilter.unreadOnly';
+  // These chips use the status name, not their row's generic Only/Hide labels.
+  if (key === 'scheduled' || key === 'idle') return undefined;
   return Object.hasOwn(visibilityLabels, key)
     ? visibilityLabels[key as VisibilityKey][value]
     : undefined;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   addTagFilter,
   applyThreadSearchQuery,
@@ -46,15 +46,9 @@ const TestFilters = ({
   const [state, setState] = useState(initial ?? createDefaultRoomThreadFilterState(view));
   const [open, setOpen] = useState(false);
   const [request, setRequest] = useState<{ tab: FilterFacetId; focusSave: boolean; seq: number }>();
-  const requestSequence = useRef(0);
   const openFacet = (tab: FilterFacetId, focusSave = false) => {
-    requestSequence.current += 1;
-    setRequest({ tab, focusSave, seq: requestSequence.current });
+    setRequest((prev) => ({ tab, focusSave, seq: (prev?.seq ?? 0) + 1 }));
     setOpen(true);
-  };
-  const setFilterOpen = (next: boolean) => {
-    setOpen(next);
-    if (!next) setRequest(undefined);
   };
   return (
     <>
@@ -66,8 +60,8 @@ const TestFilters = ({
         ignoredCount={ignoredCount}
         onUpdate={setState}
         savedViewsFacet={savedViewsFacet}
-        open={savedViewsFacet ? open : undefined}
-        onOpenChange={savedViewsFacet ? setFilterOpen : undefined}
+        open={showChips ? open : undefined}
+        onOpenChange={showChips ? setOpen : undefined}
         openRequest={request}
         roomsFacet={rooms ? { panel: <span>Room options</span>, labels: new Map() } : undefined}
         tagsFacet={{
@@ -84,7 +78,7 @@ const TestFilters = ({
           grouped={grouped}
           onUpdate={setState}
           onClear={vi.fn()}
-          onOpenFacet={savedViewsFacet ? (facet) => openFacet(facet) : undefined}
+          onOpenFacet={(facet) => openFacet(facet)}
           onSaveFilter={savedViewsFacet?.canSave ? () => openFacet('saved', true) : undefined}
         />
       )}
@@ -188,11 +182,20 @@ const openVisibility = (count = 0) => {
   return { trigger, panel: within(screen.getByRole('tabpanel')) };
 };
 
+const agentVisibilityRows = [
+  'Status',
+  'Schedule',
+  'Read',
+  'Activity',
+  'Scheduled',
+  'Idle',
+  'Ignored',
+];
 it.each<[ThreadFilterView, boolean, boolean, string[]]>([
-  ['compact', false, true, ['Status', 'Schedule', 'Read', 'Activity', 'Ignored']],
-  ['compact', true, true, ['Status', 'Schedule', 'Read', 'Activity', 'Ignored']],
-  ['threads', false, true, ['Status', 'Schedule', 'Read', 'Activity', 'Ignored']],
-  ['space', true, true, ['Status', 'Schedule', 'Read', 'Activity', 'Ignored']],
+  ['compact', false, true, agentVisibilityRows],
+  ['compact', true, true, agentVisibilityRows],
+  ['threads', false, true, agentVisibilityRows],
+  ['space', true, true, agentVisibilityRows],
   ['compact', false, false, ['Status', 'Schedule', 'Read', 'Ignored']],
 ])(
   'projects visibility for %s (grouped=%s, agents=%s)',
@@ -330,21 +333,43 @@ it('preserves Space List Open when clearing a tag in Group', () => {
   ).toBeTruthy();
 });
 
-it.each(['is:scheduled', 'is:idle'])(
-  'clears a tag and Visibility but retains %s, Time and search text',
-  (status) => {
-    const initial = applyThreadSearchQuery(
-      { ...createDefaultRoomThreadFilterState('threads'), time: { kind: 'within', days: 7 } },
-      `${status} is:unread tag:billing invoice is:unknown`,
-      true
-    );
-    render(<TestFilters view="threads" initial={initial} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
-    expect(screen.getByTestId('query').textContent).toBe(`${status} invoice is:unknown`);
-    expect(screen.getByTestId('state').textContent).toContain('"time":{"kind":"within","days":7}');
-  }
-);
+it.each([
+  ['scheduled', 'Scheduled', 'scheduled'],
+  ['idle', 'Idle', 'done'],
+])('opens %s from its chip and edits it in Visibility', (status, label, match) => {
+  const initial = applyThreadSearchQuery(
+    createDefaultRoomThreadFilterState('threads'),
+    `is:${status}`,
+    true
+  );
+  render(<TestFilters view="threads" initial={initial} showChips />);
+  fireEvent.click(screen.getByRole('button', { name: label }));
+  expect(document.activeElement).toBe(
+    screen.getByRole('tab', { name: 'Visibility (1)', selected: true })
+  );
+  const row = within(screen.getByRole('group', { name: label }));
+  expect(row.getByRole('button', { name: 'Only', pressed: true })).toBeTruthy();
+  expect(screen.getByTestId('matches').textContent).toBe(match);
+  fireEvent.click(row.getByRole('button', { name: 'Hide' }));
+  expect(screen.getByTestId('query').textContent).toBe(`-is:${status}`);
+  expect(screen.getByRole('button', { name: `Excluded status: ${label}` })).toBeTruthy();
+  fireEvent.click(row.getByRole('button', { name: 'All' }));
+  expect(screen.getByTestId('query').textContent).toBe('');
+  expect(row.getByRole('button', { name: 'All', pressed: true })).toBeTruthy();
+});
+
+it('clears tags and status facets without clearing Time or search text', () => {
+  const initial = applyThreadSearchQuery(
+    { ...createDefaultRoomThreadFilterState('threads'), time: { kind: 'within', days: 7 } },
+    'is:scheduled -is:idle is:unread tag:garden-club Design System is:unknown',
+    true
+  );
+  render(<TestFilters view="threads" initial={initial} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Filters (4)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
+  expect(screen.getByTestId('query').textContent).toBe('Design System is:unknown');
+  expect(screen.getByTestId('state').textContent).toContain('"time":{"kind":"within","days":7}');
+});
 
 it('clears facets without changing an OR search, and clears the OR search separately', () => {
   const query = 'is:resolved OR is:scheduled';
@@ -359,8 +384,8 @@ it('clears facets without changing an OR search, and clears the OR search separa
       )}
     />
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
-  fireEvent.click(screen.getByRole('tab', { name: 'Visibility (1)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Filters (3)' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Visibility (2)' }));
   const panel = within(screen.getByRole('tabpanel'));
   expect(panel.getByText(/An OR search is active/)).toBeTruthy();
   expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Unread' }).disabled).toBe(true);
@@ -373,7 +398,7 @@ it('clears facets without changing an OR search, and clears the OR search separa
   const ignored = within(panel.getByRole('group', { name: 'Ignored (1)' }));
   fireEvent.click(ignored.getByRole('button', { name: 'Only' }));
   expect(ignored.getByRole('button', { name: 'Only', pressed: true })).toBeTruthy();
-  expect(screen.getByRole('tab', { name: 'Visibility (2)' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Visibility (3)' })).toBeTruthy();
   expect(screen.getByTestId('matches').textContent).toBe('seed-order');
   fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
   expect(ignored.getByRole('button', { name: 'Hide', pressed: true })).toBeTruthy();

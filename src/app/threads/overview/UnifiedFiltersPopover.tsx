@@ -17,7 +17,6 @@ import { TagFilterPanel, type ThreadTagFilterProps } from './ThreadTagFilter';
 import {
   FILTER_FACET_LABELS,
   isLiftedVisibility,
-  VISIBILITY_ROWS,
   visibilityCount,
   visibilityLabels,
   visibilityRows,
@@ -81,6 +80,7 @@ export function UnifiedFiltersPopover({
   }, [tabList]);
   const orQuery = state.statusMode === 'or';
   const defaults = createDefaultRoomThreadFilterState(view);
+  const rows = visibilityRows(grouped, hasMindroomAgents);
   const visibilityFacetCount = visibilityCount(state, view, grouped, hasMindroomAgents);
   const digits = (n: number) => localDigits(String(n), i18n.language);
   const name = (label: string, n: number) =>
@@ -126,7 +126,7 @@ export function UnifiedFiltersPopover({
           </button>
         </div>
       )}
-      {visibilityRows(grouped, hasMindroomAgents).map(({ key, label, values }) => {
+      {rows.map(({ key, label, values }) => {
         const rowLabel = name(t(label), key === 'ignored' ? ignoredCount : 0);
         const current = key === 'ignored' ? effectiveIgnoredFilter(state) : state[key];
         return (
@@ -209,7 +209,11 @@ export function UnifiedFiltersPopover({
       active={count > 0}
       className={css.Popover}
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        // The parent retains the request sequence; only the name focus is one-shot.
+        if (!next && selection.focusSave) setSelection((prev) => ({ ...prev, focusSave: false }));
+        onOpenChange?.(next);
+      }}
       focusSeq={selection.seq}
       trigger={
         <>
@@ -300,7 +304,7 @@ export function UnifiedFiltersPopover({
                       ignored: 'exclude',
                     };
                     if (prev.statusMode !== 'or') {
-                      VISIBILITY_ROWS.forEach(({ key }) => {
+                      rows.forEach(({ key }) => {
                         if (key !== 'ignored' && !isLiftedVisibility(key, prev[key], grouped)) {
                           next[key] = defaults[key];
                         }
