@@ -1,4 +1,4 @@
-import { setSwipeMotionActive } from './motionState';
+import { registerNavigationMotion } from './motionState';
 import './interactiveSwipe.css';
 import { type MutableRefObject, type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { isDeepTraceRecording, recordDeepTraceEvent } from '../diagnostics/deepTrace';
@@ -125,16 +125,6 @@ let activeBlockerObserver: MutationObserver | null = null;
 let clearPendingClickSuppressor: (() => void) | null = null;
 let interactivePhoneSlideClaimed = false;
 
-const setActiveGesture = (gesture: ActiveGesture | null) => {
-  activeGesture = gesture;
-  setSwipeMotionActive(isInteractiveSwipeActive(true));
-};
-
-const setActiveSettle = (settle: ActiveSettle | null) => {
-  activeSettle = settle;
-  setSwipeMotionActive(isInteractiveSwipeActive(true));
-};
-
 /** Marks whether an interactive phone slide handoff is awaiting async route commit. */
 export const setInteractivePhoneSlideClaimed = (claimed: boolean): void => {
   interactivePhoneSlideClaimed = claimed;
@@ -143,6 +133,8 @@ export const setInteractivePhoneSlideClaimed = (claimed: boolean): void => {
 /** Whether a finger is tracking a swipe (or, optionally, its scene is still settling). */
 export const isInteractiveSwipeActive = (includeSettle = false): boolean =>
   activeGesture !== null || (includeSettle && activeSettle !== null);
+
+registerNavigationMotion(() => isInteractiveSwipeActive(true));
 
 /** Runs the highest-priority active start-edge back handler at or above `minPriority`. */
 export const runTopEdgeBackAction = (minPriority: number): boolean => {
@@ -535,7 +527,7 @@ const abortActiveGesture = () => {
   disconnectBlockerObserver();
   if (!activeGesture) return;
   const gesture = activeGesture;
-  setActiveGesture(null);
+  activeGesture = null;
   recordSwipeAbort(gesture, false);
   cleanupGestureImmediate(gesture);
 };
@@ -543,7 +535,7 @@ const abortActiveGesture = () => {
 const abortActiveSettle = () => {
   if (!activeSettle) return;
   const settle = activeSettle;
-  setActiveSettle(null);
+  activeSettle = null;
   if (!activeGesture) disconnectBlockerObserver();
   settle.aborted = true;
   // A synchronous commit can unmount the registration, but the settle already succeeded.
@@ -584,7 +576,7 @@ const startGesture = (
   const discreteMinPx = entry.zone === 'edge' ? EDGE_DISCRETE_MIN_PX : PANEL_DISCRETE_MIN_PX;
   const overlayScope = entry.zone === 'element' ? entry.elementRef?.current : entry.within?.current;
 
-  setActiveGesture({
+  activeGesture = {
     entry,
     bodyStart,
     tracker: createSwipeTracker({
@@ -605,7 +597,7 @@ const startGesture = (
     sceneBegun: false,
     lockedOnce: false,
     cleanedUp: false,
-  });
+  };
   connectBlockerObserver();
 };
 
@@ -780,7 +772,7 @@ const handleActiveEnd = (
     return;
   }
 
-  setActiveGesture(null);
+  activeGesture = null;
   disconnectBlockerObserver();
 
   if (gesture.lockedOnce) {
@@ -825,14 +817,14 @@ const handleActiveEnd = (
     Math.max(0, durationMs) + SETTLE_WATCHDOG_GRACE_MS
   );
 
-  setActiveSettle({
+  activeSettle = {
     token: settleToken,
     gesture,
     watchdogId,
     abortHandlers: new Set(),
     aborted: false,
     committing: false,
-  });
+  };
   // Watches on through the settle (see `connectBlockerObserver`), until it ends or is aborted.
   connectBlockerObserver();
 
@@ -862,7 +854,7 @@ const handleActiveEnd = (
     } finally {
       clearTimeout(watchdogId);
       if (activeSettle?.token === settleToken) {
-        setActiveSettle(null);
+        activeSettle = null;
         disconnectBlockerObserver();
       }
       if (!gesture.cleanedUp) {

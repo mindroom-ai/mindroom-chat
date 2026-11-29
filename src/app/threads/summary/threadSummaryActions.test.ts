@@ -20,7 +20,7 @@ import {
 import {
   loadCachedThreadSummaries,
   loadLatestCachedThreadEvents,
-  saveCachedThreadSummary,
+  saveCachedThreadSummaries,
 } from '../../event-store/cache/db';
 import { resolveThreadSummaryInfo } from '../../event-store/threads/threadPresentation';
 
@@ -28,7 +28,6 @@ vi.mock('../../event-store/cache/db', () => ({
   loadCachedThreadSummaries: vi.fn().mockResolvedValue(new Map()),
   loadLatestCachedThreadEvents: vi.fn().mockResolvedValue({ events: [], hasMoreBefore: false }),
   saveCachedThreadSummaries: vi.fn().mockResolvedValue(undefined),
-  saveCachedThreadSummary: vi.fn().mockResolvedValue(undefined),
 }));
 
 const getStoredSummary = () =>
@@ -75,7 +74,7 @@ describe('thread summary actions', () => {
     clearThreadSummarySharedState();
     vi.mocked(loadCachedThreadSummaries).mockResolvedValue(new Map());
     vi.mocked(loadLatestCachedThreadEvents).mockResolvedValue({ events: [], hasMoreBefore: false });
-    vi.mocked(saveCachedThreadSummary).mockClear();
+    vi.mocked(saveCachedThreadSummaries).mockClear();
   });
 
   it('updates shared overview and banner state only after the server accepts a manual summary', async () => {
@@ -227,11 +226,10 @@ describe('thread summary actions', () => {
           thread: room.getThread('$root'),
         })?.summaryText
       ).toBe('Human title wins');
-      expect(saveCachedThreadSummary).toHaveBeenLastCalledWith(
+      expect(saveCachedThreadSummaries).toHaveBeenLastCalledWith(
         expect.any(String),
         '!room:test',
-        '$root',
-        expect.objectContaining(written!)
+        new Map([['$root', expect.objectContaining(written!)]])
       );
       const persisted = getStoredSummary()!;
       clearThreadSummarySharedState();

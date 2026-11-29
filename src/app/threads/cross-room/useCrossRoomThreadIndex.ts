@@ -369,7 +369,7 @@ export const useCrossRoomThreadIndex = () => {
 
         const loadRoom = (roomId: string) => {
           pendingSummaryRooms.delete(roomId);
-          if (!roomDisposers.has(roomId) || !isJoinedTimelineRoom(mx.getRoom(roomId))) return;
+          if (!isJoinedTimelineRoom(mx.getRoom(roomId))) return;
 
           summaryLoadsInFlight += 1;
           void ensureThreadSummaryStateLoaded(effectSessionId, roomId)
@@ -392,17 +392,20 @@ export const useCrossRoomThreadIndex = () => {
       });
     };
 
-    const bootstrapRooms: Room[] = [];
-    const bootstrapQueuedRoomIds = new Set<string>();
+    const bootstrapRooms = new Map<string, Room>();
 
     const drainBootstrapQueue = () => {
       if (disposed) return;
 
-      const chunk = bootstrapRooms.splice(0, BOOTSTRAP_ROOM_CHUNK_SIZE);
-      chunk.forEach((room) => bootstrapQueuedRoomIds.delete(room.roomId));
+      const chunk: Room[] = [];
+      for (const [roomId, room] of bootstrapRooms) {
+        chunk.push(room);
+        bootstrapRooms.delete(roomId);
+        if (chunk.length === BOOTSTRAP_ROOM_CHUNK_SIZE) break;
+      }
       chunk.forEach(enqueueRoomThreads);
 
-      if (bootstrapRooms.length > 0) {
+      if (bootstrapRooms.size > 0) {
         idleHandle = requestIdle(drainBootstrapQueue);
         return;
       }
@@ -420,15 +423,10 @@ export const useCrossRoomThreadIndex = () => {
     };
 
     const scheduleRoomBootstrap = (rooms: Room[]) => {
-      const newRooms = rooms.filter((room) => {
-        if (bootstrapQueuedRoomIds.has(room.roomId)) return false;
-        bootstrapQueuedRoomIds.add(room.roomId);
-        return true;
+      rooms.forEach((room) => {
+        if (!bootstrapRooms.has(room.roomId)) bootstrapRooms.set(room.roomId, room);
       });
-      if (newRooms.length === 0) return;
-
-      bootstrapRooms.push(...newRooms);
-      if (idleHandle === undefined) {
+      if (bootstrapRooms.size > 0 && idleHandle === undefined) {
         idleHandle = requestIdle(drainBootstrapQueue);
       }
     };
@@ -609,10 +607,7 @@ export const useCrossRoomThreadIndex = () => {
       Array.from(roomDisposers.keys()).forEach((roomId) => {
         if (nextRoomIds.has(roomId)) return;
         removeRoomListeners(roomId);
-        bootstrapQueuedRoomIds.delete(roomId);
-        for (let index = bootstrapRooms.length - 1; index >= 0; index -= 1) {
-          if (bootstrapRooms[index]!.roomId === roomId) bootstrapRooms.splice(index, 1);
-        }
+        bootstrapRooms.delete(roomId);
         removeRoomFromIndex(roomId);
       });
 
@@ -637,7 +632,7 @@ export const useCrossRoomThreadIndex = () => {
       } else {
         scheduleRoomBootstrap(addedRooms);
       }
-      if (nextRoomIds.size === 0 && bootstrapRooms.length === 0 && idleHandle === undefined) {
+      if (nextRoomIds.size === 0 && bootstrapRooms.size === 0 && idleHandle === undefined) {
         setSnapshot((current) =>
           current.bootstrapped ? current : { ...current, bootstrapped: true }
         );
@@ -778,7 +773,6 @@ export const useCrossRoomThreadIndex = () => {
       disposed = true;
       if (idleHandle !== undefined) cancelIdle(idleHandle);
       if (summaryIdleHandle !== undefined) cancelIdle(summaryIdleHandle);
-      pendingSummaryRooms.clear();
       coalescer.clear();
       unsubscribePendingPins();
       if (controllerRef.current?.syncJoinedRooms === syncJoinedRooms) {

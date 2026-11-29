@@ -212,11 +212,16 @@ export const cancelRoomThreadListUpdate = (room: Room, notify: () => void): bool
 };
 
 const waitBeforePage = async (load: RoomThreadListLoad) => {
-  const wait = new AbortController();
-  load.pageWait = wait;
-  // afterNextPaint intentionally yields while the tab is hidden.
-  await waitForScheduledWork(wait.signal, afterNextPaint);
-  await waitForInteractionIdle(wait.signal);
+  let wait: AbortController;
+  do {
+    wait = new AbortController();
+    load.pageWait = wait;
+    // afterNextPaint intentionally yields while the tab is hidden.
+    // eslint-disable-next-line no-await-in-loop
+    await waitForScheduledWork(wait.signal, afterNextPaint);
+    // eslint-disable-next-line no-await-in-loop
+    await waitForInteractionIdle(wait.signal);
+  } while (wait.signal.aborted && load.consumers.size > 0);
   load.pageWait = undefined;
 };
 
@@ -329,7 +334,7 @@ const loadRoomThreadsOnce = async (
       if (!hasMore || nextToken === currentToken) return;
     }
   } finally {
-    roomThreadListLoads.delete(room);
+    if (roomThreadListLoads.get(room) === load) roomThreadListLoads.delete(room);
     flushListUpdates(load);
   }
 };

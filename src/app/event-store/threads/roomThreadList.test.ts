@@ -1,5 +1,7 @@
 import { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { INTERACTION_IDLE_POLL_MS } from '../../navigation/interactionIdle';
+import { registerNavigationMotion } from '../../navigation/motionState';
 import {
   getThreadLastActivityTs,
   getThreadUnread,
@@ -127,6 +129,40 @@ describe('loadRoomThreads', () => {
       expect(paginateEventTimeline).toHaveBeenCalledOnce();
     } finally {
       controller.abort();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('still waits for motion when a new consumer joins just after the last one aborts', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', {});
+    setServerSideListSupport(true);
+    const unregister = registerNavigationMotion(() => true);
+    const { room, paginateEventTimeline } = makeRoom(['page-2', null]);
+    const leaving = new AbortController();
+    const joining = new AbortController();
+    try {
+      const firstPage = vi.fn();
+      const first = loadRoomThreads(room as never, firstPage, leaving.signal);
+      await vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS);
+      expect(firstPage).toHaveBeenCalledOnce();
+      expect(paginateEventTimeline).not.toHaveBeenCalled();
+
+      leaving.abort();
+      const second = loadRoomThreads(room as never, undefined, joining.signal);
+      await vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS);
+      expect(paginateEventTimeline).not.toHaveBeenCalled();
+
+      unregister();
+      await vi.runAllTimersAsync();
+      await Promise.all([first, second]);
+      expect(room.fetchRoomThreads).toHaveBeenCalledOnce();
+      expect(paginateEventTimeline).toHaveBeenCalledOnce();
+    } finally {
+      leaving.abort();
+      joining.abort();
+      unregister();
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }

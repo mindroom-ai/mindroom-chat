@@ -7,7 +7,7 @@ import { INTERACTION_IDLE_POLL_MS, isNavigationMotionActive } from '../navigatio
 export const SHOWN_THREAD_DWELL_MS = 500;
 
 const MAX_SPECULATIVE_INITS = 2;
-type ShownInit = () => Promise<void> | undefined;
+type ShownInit = { thread: Thread; syncCount: number };
 const shownInits = new Set<ShownInit>();
 let activeInits = 0;
 let retryInits: ReturnType<typeof setTimeout> | undefined;
@@ -15,14 +15,14 @@ let retryInits: ReturnType<typeof setTimeout> | undefined;
 const startShownInits = () => {
   clearTimeout(retryInits);
   retryInits = undefined;
-  for (const start of shownInits) {
+  for (const attempt of shownInits) {
     if (activeInits >= MAX_SPECULATIVE_INITS) return;
     if (isNavigationMotionActive()) {
       retryInits = setTimeout(startShownInits, INTERACTION_IDLE_POLL_MS);
       return;
     }
-    shownInits.delete(start);
-    const pending = start();
+    shownInits.delete(attempt);
+    const pending = attempt.thread.initialize();
     if (!pending) continue;
     activeInits += 1;
     const release = () => {
@@ -142,18 +142,14 @@ type ShownCard = {
   thread?: Thread | null | undefined;
   syncCount: number;
   timer?: ReturnType<typeof setTimeout> | undefined;
-  armed?: { thread: Thread; syncCount: number; start: ShownInit } | undefined;
+  armed?: ShownInit | undefined;
 };
 
 const cancelDwell = (card: ShownCard) => {
   clearTimeout(card.timer);
   card.timer = undefined;
-  if (card.armed) shownInits.delete(card.armed.start);
+  if (card.armed) shownInits.delete(card.armed);
   card.armed = undefined;
-  if (shownInits.size === 0) {
-    clearTimeout(retryInits);
-    retryInits = undefined;
-  }
 };
 
 const syncDwell = (card: ShownCard) => {
@@ -165,11 +161,11 @@ const syncDwell = (card: ShownCard) => {
   // Discovering the same thread in render after ThreadEvent.New must not restart its dwell.
   if (card.armed?.thread === thread && card.armed.syncCount === syncCount) return;
   cancelDwell(card);
-  const start = () => thread.initialize();
-  card.armed = { thread, syncCount, start };
+  const attempt = { thread, syncCount };
+  card.armed = attempt;
   card.timer = setTimeout(() => {
     card.timer = undefined;
-    shownInits.add(start);
+    shownInits.add(attempt);
     startShownInits();
   }, SHOWN_THREAD_DWELL_MS);
 };

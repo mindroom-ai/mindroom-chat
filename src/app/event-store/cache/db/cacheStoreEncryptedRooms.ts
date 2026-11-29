@@ -19,7 +19,6 @@ import {
   META_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
-  buildEncryptedThreadSummaryMetaKey,
   buildEventCacheKey,
   buildMetaKey,
   buildRedactedRelationMetaKey,
@@ -192,11 +191,12 @@ export const saveCachedThreadSummaries = async (
       entries.forEach(({ eventId }, threadRootId) => {
         if (!threadRootId || !isValidEventId(eventId)) return;
         try {
+          const scope = `${ENCRYPTED_THREAD_SUMMARY_META_PREFIX}${encodeURIComponent(threadRootId)}`;
           pointers.push({
             record: {
-              metaKey: buildEncryptedThreadSummaryMetaKey(roomId, threadRootId),
+              metaKey: buildMetaKey(roomId, scope),
               roomId,
-              scope: `${ENCRYPTED_THREAD_SUMMARY_META_PREFIX}${encodeURIComponent(threadRootId)}`,
+              scope,
               summaryEventId: eventId,
               updatedAt,
             },

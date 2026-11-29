@@ -1,6 +1,5 @@
-import { useMemo } from 'react';
+import { useCallback } from 'react';
 import {
-  runThreadSummaryBatch,
   storeThreadSummaryInState,
   type ThreadSummaryWriter,
   useThreadSummaryStateMap,
@@ -17,13 +16,12 @@ export const useRoomThreadSummaryState = ({
 }: UseRoomThreadSummaryStateOptions) => {
   const summaryMap = useThreadSummaryStateMap({ roomId, sessionId });
 
-  const storeThreadSummary = useMemo(() => {
-    const write: ThreadSummaryWriter = (threadRootId, ...infos) => {
+  const storeThreadSummary = useCallback<ThreadSummaryWriter>(
+    (threadRootId, ...infos) => {
       storeThreadSummaryInState(sessionId, roomId, threadRootId, ...infos);
-    };
-    write.batch = (publish) => runThreadSummaryBatch(sessionId, roomId, publish);
-    return write;
-  }, [roomId, sessionId]);
+    },
+    [roomId, sessionId]
+  );
 
   return {
     summaryMap,

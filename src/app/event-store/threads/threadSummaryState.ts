@@ -1,30 +1,22 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { type ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
-import {
-  loadCachedThreadSummaries,
-  saveCachedThreadSummaries,
-  saveCachedThreadSummary,
-} from '../cache/db';
+import { loadCachedThreadSummaries, saveCachedThreadSummaries } from '../cache/db';
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
 } from '../cache/db/cacheStoreDb';
 import {
+  areThreadSummaryValuesEqual,
   buildPreferredThreadSummaryMap,
   selectThreadSummaryUpdate,
 } from './threadSummarySelection';
 
 type ThreadSummaryListener = () => void;
 
-export type ThreadSummaryWriter = {
-  (threadRootId: string, ...infos: Array<ThreadSummaryInfo | undefined>): void;
-  batch?: (write: () => void) => void;
-};
-
-export const batchThreadSummaryWrites = (writer: ThreadSummaryWriter, write: () => void) => {
-  if (writer.batch) writer.batch(write);
-  else write();
-};
+export type ThreadSummaryWriter = (
+  threadRootId: string,
+  ...infos: Array<ThreadSummaryInfo | undefined>
+) => void;
 
 type ThreadSummaryBatch = {
   summaryMap?: Map<string, ThreadSummaryInfo>;
@@ -80,17 +72,14 @@ const persistThreadSummaryBatch = (
 };
 
 /** Groups synchronous writes to one room without exposing the draft to readers. */
-export const runThreadSummaryBatch = (sessionId: string, roomId: string, write: () => void) => {
+export const runThreadSummaryBatch = <T>(sessionId: string, roomId: string, write: () => T): T => {
   const state = getOrCreateState(sessionId, roomId);
-  if (state.batch) {
-    write();
-    return;
-  }
+  if (state.batch) return write();
 
   const batch: ThreadSummaryBatch = { writes: new Map() };
   state.batch = batch;
   try {
-    write();
+    return write();
   } finally {
     state.batch = undefined;
     if (batch.summaryMap && roomThreadSummaryStates.get(getStateKey(sessionId, roomId)) === state) {
@@ -109,17 +98,7 @@ const areSummaryMapsEqual = (
   if (left.size !== right.size) return false;
 
   for (const [threadRootId, leftInfo] of left) {
-    const rightInfo = right.get(threadRootId);
-    if (!rightInfo) return false;
-    if (
-      leftInfo.summaryText !== rightInfo.summaryText ||
-      leftInfo.generatedTs !== rightInfo.generatedTs ||
-      leftInfo.eventTs !== rightInfo.eventTs ||
-      leftInfo.messageCount !== rightInfo.messageCount ||
-      leftInfo.isManual !== rightInfo.isManual
-    ) {
-      return false;
-    }
+    if (!areThreadSummaryValuesEqual(right.get(threadRootId), leftInfo)) return false;
   }
 
   return true;
@@ -238,6 +217,13 @@ export const storeThreadSummaryInState = (
   if (!threadRootId) return false;
 
   const state = getOrCreateState(sessionId, roomId);
+  const batch = state.batch;
+  if (!batch) {
+    return runThreadSummaryBatch(sessionId, roomId, () =>
+      storeThreadSummaryInState(sessionId, roomId, threadRootId, ...infos)
+    );
+  }
+
   // Start the initial read before a live publication can replace an unknown
   // disk title. Pending writes flush only after that read and its evidence merge.
   if (!state.hasLoaded && !state.loadPromise)
@@ -247,23 +233,13 @@ export const storeThreadSummaryInState = (
     candidates.push(...infos);
     state.incomingDuringLoad.set(threadRootId, candidates);
   }
-  const batch = state.batch;
-  const currentInfo = (batch?.summaryMap ?? state.summaryMap).get(threadRootId);
+  const currentInfo = (batch.summaryMap ?? state.summaryMap).get(threadRootId);
   const info = selectThreadSummaryUpdate(currentInfo, ...infos);
   if (!info) return false;
 
-  const nextSummaryMap = batch?.summaryMap ?? new Map(state.summaryMap);
-  nextSummaryMap.set(threadRootId, info);
-  if (batch) {
-    batch.summaryMap = nextSummaryMap;
-    batch.writes.set(threadRootId, info);
-    return true;
-  }
-
-  state.summaryMap = nextSummaryMap;
-  if (!state.loadPromise)
-    saveCachedThreadSummary(sessionId, roomId, threadRootId, info).catch(() => {});
-  notifyStateListeners(state);
+  batch.summaryMap ??= new Map(state.summaryMap);
+  batch.summaryMap.set(threadRootId, info);
+  batch.writes.set(threadRootId, info);
   return true;
 };
 
@@ -275,9 +251,15 @@ export const forgetRedactedThreadSummaries = (
   sessionId: string,
   roomId: string,
   redactedEventIds: ReadonlySet<string>
-) => {
+): void => {
   const state = roomThreadSummaryStates.get(getStateKey(sessionId, roomId));
   if (!state || redactedEventIds.size === 0) return;
+  const batch = state.batch;
+  if (!batch) {
+    return runThreadSummaryBatch(sessionId, roomId, () =>
+      forgetRedactedThreadSummaries(sessionId, roomId, redactedEventIds)
+    );
+  }
   if (state.redactedDuringLoad) {
     redactedEventIds.forEach((eventId) => state.redactedDuringLoad?.add(eventId));
   }
@@ -288,21 +270,11 @@ export const forgetRedactedThreadSummaries = (
       else if (kept.length !== candidates.length) state.incomingDuringLoad?.set(threadRootId, kept);
     });
   }
-  const batch = state.batch;
-  const summaryMap = batch?.summaryMap ?? state.summaryMap;
-  let nextSummaryMap = batch?.summaryMap;
-  for (const [threadRootId, info] of summaryMap) {
+  for (const [threadRootId, info] of batch.summaryMap ?? state.summaryMap) {
     if (!isRedactedSummary(info, redactedEventIds)) continue;
-    nextSummaryMap ??= new Map(summaryMap);
-    nextSummaryMap.delete(threadRootId);
-    batch?.writes.delete(threadRootId);
-  }
-  if (!nextSummaryMap) return;
-  if (batch) {
-    batch.summaryMap = nextSummaryMap;
-  } else {
-    state.summaryMap = nextSummaryMap;
-    notifyStateListeners(state);
+    batch.summaryMap ??= new Map(state.summaryMap);
+    batch.summaryMap.delete(threadRootId);
+    batch.writes.delete(threadRootId);
   }
 };
 

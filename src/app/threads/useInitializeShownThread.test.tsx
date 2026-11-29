@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getThreadUnread } from '../event-store/threads/roomThreadList';
 import { buildThreadRecord } from '../event-store/threads/threadRecord';
-import { setSwipeMotionActive } from '../navigation/motionState';
+import { registerNavigationMotion } from '../navigation/motionState';
 import { useInitializeOpenThread } from './useInitializeOpenThread';
 import { SHOWN_THREAD_DWELL_MS, useInitializeShownThread } from './useInitializeShownThread';
 
@@ -113,13 +113,15 @@ const fixture = (createNodeMock: () => unknown = () => ({})) => {
 
 describe('useInitializeShownThread', () => {
   let support: FeatureSupport;
+  let unregisterMotion: (() => void) | undefined;
   beforeEach(() => {
     vi.useFakeTimers();
     support = Thread.hasServerSideSupport;
     Thread.hasServerSideSupport = FeatureSupport.Stable;
   });
   afterEach(() => {
-    setSwipeMotionActive(false);
+    unregisterMotion?.();
+    unregisterMotion = undefined;
     vi.useRealTimers();
     Thread.hasServerSideSupport = support;
     vi.restoreAllMocks();
@@ -230,7 +232,7 @@ describe('useInitializeShownThread', () => {
     await first.settle();
     expect(cards.map(({ initialize }) => initialize.mock.calls.length)).toEqual([1, 1, 0, 0, 0]);
 
-    setSwipeMotionActive(true);
+    unregisterMotion = registerNavigationMotion(() => true);
     act(() => report(hidden.element, false));
     removed.unmount();
     const Open = () => {
@@ -246,7 +248,7 @@ describe('useInitializeShownThread', () => {
     release();
     await first.settle();
     expect(waiting.initialize).not.toHaveBeenCalled();
-    setSwipeMotionActive(false);
+    unregisterMotion();
     await first.settle();
     expect(cards.map(({ initialize }) => initialize.mock.calls.length)).toEqual([1, 1, 1, 0, 1]);
 

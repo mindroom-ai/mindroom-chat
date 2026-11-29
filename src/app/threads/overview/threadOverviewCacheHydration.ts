@@ -5,7 +5,7 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import {
-  batchThreadSummaryWrites,
+  runThreadSummaryBatch,
   type ThreadSummaryWriter,
 } from '../../event-store/threads/threadSummaryState';
 import type { ThreadCacheCoverage, ThreadRecord } from '../../event-store/threads/types';
@@ -602,7 +602,7 @@ export const useThreadOverviewCacheHydration = ({
       preferImmediatePublicationRef.current = false;
       applyUpdates(nextUpdates, { includeCompactRootBody: showCompactRoomView });
 
-      batchThreadSummaryWrites(onStoreThreadSummary, () => {
+      runThreadSummaryBatch(sessionId, room.roomId, () => {
         nextUpdates.forEach(({ rootId, nextSummaryInfo, summaryCandidates }) => {
           if (!nextSummaryInfo?.summaryText) return;
           onStoreThreadSummary(rootId, ...(summaryCandidates ?? [nextSummaryInfo]));

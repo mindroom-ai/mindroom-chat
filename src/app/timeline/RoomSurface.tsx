@@ -430,6 +430,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   useThreadSummaryPublishController({
     onStoreThreadSummary: props.onStoreThreadSummary,
     room,
+    sessionId,
     threadSummaryInfoMap: threadIndex.threadSummaryInfoMap,
   });
 

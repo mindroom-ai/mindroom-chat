@@ -1,4 +1,4 @@
-import { setSlideMotionActive } from './motionState';
+import { registerNavigationMotion } from './motionState';
 import { isDeepTraceRecording, recordDeepTraceEvent } from '../diagnostics/deepTrace';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import {
@@ -50,16 +50,6 @@ let activeSlide: { direction: 'forward' | 'back'; skip: (sync?: boolean) => void
 let activeHandoff: { complete: (committed: boolean, sync?: boolean) => void } | undefined;
 let activeHistoryBackSlide: (() => boolean) | undefined;
 let liveSlideSyncExit = true;
-
-const setActiveSlide = (slide: typeof activeSlide) => {
-  activeSlide = slide;
-  setSlideMotionActive(isLiveSlideActive());
-};
-
-const setActiveHandoff = (handoff: typeof activeHandoff) => {
-  activeHandoff = handoff;
-  setSlideMotionActive(isLiveSlideActive());
-};
 
 const invokeExit = (exit: (committed: boolean) => void, committed: boolean, sync: boolean) => {
   const prev = liveSlideSyncExit;
@@ -216,7 +206,7 @@ const handoffCommit = (
     observer?.disconnect();
     document.removeEventListener('visibilitychange', onHide);
     if (activeHandoff === handoff) {
-      setActiveHandoff(undefined);
+      activeHandoff = undefined;
       setInteractivePhoneSlideClaimed(false);
     }
     try {
@@ -226,7 +216,7 @@ const handoffCommit = (
     }
   };
   const handoff = { complete };
-  setActiveHandoff(handoff);
+  activeHandoff = handoff;
   setInteractivePhoneSlideClaimed(true);
   document.addEventListener('visibilitychange', onHide);
   if (watchDisconnect && typeof MutationObserver !== 'undefined') {
@@ -266,6 +256,8 @@ export const isLiveSlideSyncExit = (): boolean => liveSlideSyncExit;
 
 /** Whether a live slide animation or its post-commit handoff is currently active. */
 export const isLiveSlideActive = (): boolean => Boolean(activeSlide || activeHandoff);
+
+registerNavigationMotion(isLiveSlideActive);
 
 /** Immediately cancels any active live slide (including deferred `onCommit`) or commit handoff. */
 export const skipActiveLiveSlide = (sync = true): void => {
@@ -370,7 +362,7 @@ export const playLiveSlide = ({
     detach();
     abortController.abort();
     if (activeSlide === record) {
-      setActiveSlide(undefined);
+      activeSlide = undefined;
       setInteractivePhoneSlideClaimed(false);
     }
     try {
@@ -389,7 +381,7 @@ export const playLiveSlide = ({
   };
 
   const record = { direction, skip: (sync = true) => finish(false, sync) };
-  setActiveSlide(record);
+  activeSlide = record;
   setInteractivePhoneSlideClaimed(true);
   document.addEventListener('visibilitychange', onHide);
   window.addEventListener('popstate', onPopstate, true);
@@ -418,7 +410,7 @@ export const playLiveSlide = ({
         ended = true;
         detach();
         dim.remove();
-        if (activeSlide === record) setActiveSlide(undefined);
+        if (activeSlide === record) activeSlide = undefined;
         handoffCommit(
           false,
           over,

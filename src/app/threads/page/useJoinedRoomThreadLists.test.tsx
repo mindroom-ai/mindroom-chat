@@ -5,7 +5,7 @@ import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { defined } from '../../../test/utils/defined';
-import { setSlideMotionActive } from '../../navigation/motionState';
+import { registerNavigationMotion } from '../../navigation/motionState';
 import { useJoinedRoomThreadLists } from './useJoinedRoomThreadLists';
 
 type Load = { roomId: string; onProgress?: () => void; signal?: AbortSignal; finish: () => void };
@@ -65,6 +65,7 @@ function Probe({
 let host: HTMLDivElement;
 let root: Root;
 let store: ReturnType<typeof createStore>;
+let unregisterMotion: (() => void) | undefined;
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -78,7 +79,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  setSlideMotionActive(false);
+  unregisterMotion?.();
+  unregisterMotion = undefined;
   act(() => root.unmount());
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -207,7 +209,7 @@ it('loads and checks completion only for explicit roomIds when provided', async 
 it('paces background rooms, skips fetched first pages, and cancels scheduled work on room changes', async () => {
   vi.useFakeTimers();
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  setSlideMotionActive(true);
+  unregisterMotion = registerNavigationMotion(() => true);
   const ids = ['!a', '!b', '!c', '!d'];
   firstPages.add('!a');
   mount(ids, false, undefined, 'background');
@@ -217,7 +219,7 @@ it('paces background rooms, skips fetched first pages, and cancels scheduled wor
   hidden.mockReturnValue(false);
   await advance(500);
   expect(loads).toHaveLength(0);
-  setSlideMotionActive(false);
+  unregisterMotion();
   await advance(500);
   expect(loads.map(({ roomId }) => roomId)).toEqual(['!b']);
 

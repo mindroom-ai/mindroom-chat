@@ -20,12 +20,10 @@ import {
 } from '../../threads/threadSummaryState';
 import { registerEncryptedRoomCheck } from './cacheStoreEncryptedRooms';
 import {
-  ENCRYPTED_THREAD_SUMMARY_META_PREFIX,
   EVENTS_STORE,
   META_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
-  buildEncryptedThreadSummaryMetaKey,
   buildEventCacheKey,
   buildRedactedRelationMetaKey,
   buildSummaryCacheKey,
@@ -279,7 +277,13 @@ describe('thread titles in the offline cache', () => {
     expect(openCursor).not.toHaveBeenCalled();
     expect((await storedTitles()).map((row) => row.roomId)).toEqual([PLAIN]);
     const meta = await storedMeta();
-    expect(meta.some((row) => row.summaryEventId === '$sum-alpha')).toBe(true);
+    expect(meta).toContainEqual(
+      expect.objectContaining({
+        metaKey: `${SECURE}|__threadSummary:%24root-alpha`,
+        scope: '__threadSummary:%24root-alpha',
+        summaryEventId: '$sum-alpha',
+      })
+    );
     expect(JSON.stringify(meta)).not.toMatch(/Lantern|Harbor/);
 
     const loaded = await cache.loadCachedThreadSummaries(SESSION_ID, SECURE);
@@ -341,9 +345,9 @@ describe('thread titles in the offline cache', () => {
     const db = (await openCacheStore(SESSION_ID))!;
     const transaction = db.transaction(META_STORE, 'readwrite');
     transaction.objectStore(META_STORE).put({
-      metaKey: buildEncryptedThreadSummaryMetaKey(SECURE, '$root2'),
+      metaKey: `${SECURE}|__threadSummary:%24root2`,
       roomId: SECURE,
-      scope: `${ENCRYPTED_THREAD_SUMMARY_META_PREFIX}${encodeURIComponent('$root2')}`,
+      scope: '__threadSummary:%24root2',
       summaryEventId: '~local',
       updatedAt: 1,
     } satisfies CachedMetaRecord);
@@ -520,9 +524,7 @@ describe('thread titles in the offline cache', () => {
     expect(loaded.get('$r-live')?.summaryText).toBe('Kept pine notes');
     expect(loaded.has('$r-tomb')).toBe(false);
     expect(
-      (await storedMeta()).some(
-        (row) => row.metaKey === buildEncryptedThreadSummaryMetaKey(SECURE, '$r-new-red')
-      )
+      (await storedMeta()).some((row) => row.metaKey === `${SECURE}|__threadSummary:%24r-new-red`)
     ).toBe(false);
   });
 
@@ -606,9 +608,7 @@ describe('thread titles in the offline cache', () => {
     revokeRoomCacheStoreWrites(SESSION_ID, SECURE);
     await blocked;
     expect(
-      (await storedMeta()).some(
-        (r) => r.metaKey === buildEncryptedThreadSummaryMetaKey(SECURE, '$r-blocked')
-      )
+      (await storedMeta()).some((r) => r.metaKey === `${SECURE}|__threadSummary:%24r-blocked`)
     ).toBe(false);
 
     await cache.saveThreadEventsToCache(SESSION_ID, SECURE, '$r-good', [

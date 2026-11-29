@@ -1,10 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
-import {
-  loadCachedThreadSummaries,
-  saveCachedThreadSummaries,
-  saveCachedThreadSummary,
-} from '../cache/db';
+import { loadCachedThreadSummaries, saveCachedThreadSummaries } from '../cache/db';
 import {
   clearThreadSummarySharedState,
   ensureThreadSummaryStateLoaded,
@@ -18,7 +14,6 @@ import {
 vi.mock('../cache/db', () => ({
   loadCachedThreadSummaries: vi.fn().mockResolvedValue(new Map()),
   saveCachedThreadSummaries: vi.fn().mockResolvedValue(undefined),
-  saveCachedThreadSummary: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe('threadSummaryState', () => {
@@ -26,7 +21,6 @@ describe('threadSummaryState', () => {
     clearThreadSummarySharedState();
     vi.mocked(loadCachedThreadSummaries).mockReset().mockResolvedValue(new Map());
     vi.mocked(saveCachedThreadSummaries).mockReset().mockResolvedValue(undefined);
-    vi.mocked(saveCachedThreadSummary).mockReset().mockResolvedValue(undefined);
   });
 
   it('publishes one immutable snapshot and writes once even if the batch callback throws', async () => {
@@ -68,7 +62,34 @@ describe('threadSummaryState', () => {
     expect(getThreadSummaryStateSnapshot(sessionId, roomId)).toBe(current);
     expect(notify).toHaveBeenCalledTimes(1);
     expect(saveCachedThreadSummaries).toHaveBeenCalledExactlyOnceWith(sessionId, roomId, expected);
-    expect(saveCachedThreadSummary).not.toHaveBeenCalled();
+  });
+
+  it('persists standalone writes after the initial read and skips unchanged values', async () => {
+    const sessionId = 'session-single';
+    const roomId = '!room:example.org';
+    const info = { summaryText: 'Title', eventId: '$notice' };
+    const notify = vi.fn();
+    subscribeToThreadSummaryState(sessionId, roomId, notify);
+
+    expect(storeThreadSummaryInState(sessionId, roomId, '$root', info)).toBe(true);
+    expect(saveCachedThreadSummaries).not.toHaveBeenCalled();
+    await ensureThreadSummaryStateLoaded(sessionId, roomId);
+    expect(saveCachedThreadSummaries).toHaveBeenCalledExactlyOnceWith(
+      sessionId,
+      roomId,
+      new Map([['$root', info]])
+    );
+    vi.mocked(saveCachedThreadSummaries).mockClear();
+
+    const updated = { summaryText: 'New title', eventId: '$new-notice', eventTs: 2000 };
+    expect(storeThreadSummaryInState(sessionId, roomId, '$root', updated)).toBe(true);
+    expect(storeThreadSummaryInState(sessionId, roomId, '$root', { ...updated })).toBe(false);
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(saveCachedThreadSummaries).toHaveBeenCalledExactlyOnceWith(
+      sessionId,
+      roomId,
+      new Map([['$root', updated]])
+    );
   });
 
   it('defers writes during an explicit reload and merges the full batch evidence', async () => {
@@ -100,7 +121,6 @@ describe('threadSummaryState', () => {
       });
     });
     expect(saveCachedThreadSummaries).not.toHaveBeenCalled();
-    expect(saveCachedThreadSummary).not.toHaveBeenCalled();
 
     const newerDisk = { summaryText: 'Newer disk title', generatedTs: 3000 };
     resolveLoad(
@@ -117,7 +137,6 @@ describe('threadSummaryState', () => {
     ]);
     expect(getThreadSummaryStateSnapshot(sessionId, roomId)).toEqual(expected);
     expect(saveCachedThreadSummaries).toHaveBeenCalledExactlyOnceWith(sessionId, roomId, expected);
-    expect(saveCachedThreadSummary).not.toHaveBeenCalled();
   });
 
   it('evicts only the removed session so re-adding it cannot reuse stale summaries', () => {
@@ -181,7 +200,6 @@ describe('threadSummaryState', () => {
     expect(snapshot.has('$thread-live')).toBe(false);
     expect(snapshot.get('$thread-kept')?.summaryText).toBe('Retained harbor title');
     expect(saveCachedThreadSummaries).not.toHaveBeenCalled();
-    expect(saveCachedThreadSummary).not.toHaveBeenCalled();
   });
 
   it('drops edited titles when forgetRedactedThreadSummaries receives their replacingEventId', async () => {
@@ -208,7 +226,7 @@ describe('threadSummaryState', () => {
     expect(loadedSnapshot.has('$thread-edited')).toBe(false);
     expect(loadedSnapshot.get('$thread-other')?.summaryText).toBe('Other edited title');
 
-    vi.mocked(saveCachedThreadSummary).mockClear();
+    vi.mocked(saveCachedThreadSummaries).mockClear();
 
     let resolveLoad!: (value: Map<string, ThreadSummaryInfo>) => void;
     vi.mocked(loadCachedThreadSummaries).mockReturnValueOnce(
@@ -260,6 +278,5 @@ describe('threadSummaryState', () => {
     expect(inflightSnapshot.has('$thread-live-edited')).toBe(false);
     expect(inflightSnapshot.get('$thread-kept-edited')?.summaryText).toBe('Retained edited title');
     expect(saveCachedThreadSummaries).not.toHaveBeenCalled();
-    expect(saveCachedThreadSummary).not.toHaveBeenCalled();
   });
 });

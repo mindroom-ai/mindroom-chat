@@ -148,8 +148,6 @@ export type ThreadIndexSnapshot = {
   focusedRoomOverviewBypass: boolean;
   effectiveThreadFilterState: ThreadFilterState;
   roomThreadFilterActive: boolean;
-  filteredThreadRootIds: string[];
-  compactFilteredThreadRootIds: string[];
   roomOverviewOrderActive: boolean;
   activeLiveOverviewThreadRootIds: string[];
   overviewThreadRootIds: string[];
@@ -336,12 +334,6 @@ export const resolveThreadIndexSnapshot = ({
           threadSortControlSignature,
           now,
         });
-  const filteredThreadRootIds = threadId
-    ? visibleThreadRootIds
-    : normalOverviewOrdering.filteredIds;
-  const compactFilteredThreadRootIds = threadId
-    ? compactThreadRootIds
-    : compactOverviewOrdering.filteredIds;
   const roomOverviewOrderActive = roomThreadFilterActive || showCompactRoomView;
   const activeLiveOverviewThreadRootIds = showCompactRoomView
     ? compactOverviewOrdering.liveOrderedIds
@@ -368,8 +360,6 @@ export const resolveThreadIndexSnapshot = ({
     focusedRoomOverviewBypass,
     effectiveThreadFilterState,
     roomThreadFilterActive,
-    filteredThreadRootIds,
-    compactFilteredThreadRootIds,
     roomOverviewOrderActive,
     activeLiveOverviewThreadRootIds,
     overviewThreadRootIds,
