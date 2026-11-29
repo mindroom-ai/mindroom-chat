@@ -53,18 +53,16 @@ function TextFilePreview({
 }: InlineFilePreviewProps) {
   const { t } = useTranslation();
   const drawerId = useId();
-  const {
-    text,
-    request,
-    failed,
-    canPreview,
-    drawerOpen,
-    togglePreview,
-    canOpen,
-    openViewer,
-    viewerText,
-    closeViewer,
-  } = useInlineTextAttachment({ client, url, mimeType, encInfo, owner, size, autoPreview });
+  const media = useInlineTextAttachment({
+    client,
+    url,
+    mimeType,
+    encInfo,
+    owner,
+    size,
+    autoPreview,
+  });
+  const { drawerOpen, request, failed, text } = media;
   const previewLabel = t(
     drawerOpen ? 'sharedUi.fileContent.hidePreview' : 'sharedUi.fileContent.preview'
   );
@@ -75,7 +73,7 @@ function TextFilePreview({
     <>
       {renderRow(
         <FileContent mimeType={mimeType}>
-          {canPreview && (
+          {media.canPreview && (
             <IconButton
               size="300"
               radii="300"
@@ -85,12 +83,12 @@ function TextFilePreview({
               title={previewLabel}
               variant={!drawerOpen && failed === 'preview' ? 'Critical' : 'SurfaceVariant'}
               disabled={request === 'full'}
-              onClick={togglePreview}
+              onClick={media.togglePreview}
             >
               <Icon size="100" src={drawerOpen ? Icons.EyeBlind : Icons.Eye} />
             </IconButton>
           )}
-          {canOpen && (
+          {media.canOpen && (
             <IconButton
               size="300"
               radii="300"
@@ -99,7 +97,7 @@ function TextFilePreview({
               aria-description={fullViewLabel}
               variant={!request && failed === 'full' ? 'Critical' : 'SurfaceVariant'}
               disabled={!!request}
-              onClick={openViewer}
+              onClick={media.openViewer}
             >
               {request === 'full' ? (
                 <Spinner size="100" variant="Secondary" />
@@ -127,7 +125,7 @@ function TextFilePreview({
           )}
         </div>
       )}
-      <InlineTextAttachmentViewer {...{ body, language, viewerText, closeViewer }} />
+      <InlineTextAttachmentViewer body={body} language={language} {...media} />
     </>
   );
 }

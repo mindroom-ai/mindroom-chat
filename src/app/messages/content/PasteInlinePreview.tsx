@@ -42,17 +42,16 @@ function PastePreview({
   const locale = useAppLanguageCode();
   const { mxcUri: url, mimeType, size, fileName, encryptedFile: encInfo } = match.attachment;
   const owner = getEventAttachmentOwner(match.event);
-  const {
-    text,
-    request,
-    canPreview,
-    canOpen,
-    failed,
-    viewerText,
-    openPreview,
-    openViewer,
-    closeViewer,
-  } = useInlineTextAttachment({ client, url, mimeType, size, encInfo, owner, autoPreview });
+  const media = useInlineTextAttachment({
+    client,
+    url,
+    mimeType,
+    size,
+    encInfo,
+    owner,
+    autoPreview,
+  });
+  const { text, request, failed, canPreview } = media;
   const format = (count: number) => count.toLocaleString(locale);
   const title = t('mindroomUi.messages.mindroomHtmlBlocks.pastedText');
   const label = (name: 'lineCount' | 'showAllLines', count: number) =>
@@ -124,11 +123,11 @@ function PastePreview({
         download,
         request ? (
           <InlineTextAttachmentLoading />
-        ) : canOpen ? (
+        ) : media.canOpen ? (
           <button
             type="button"
             className={classNames(code.CodeBlockAction, css.Footer)}
-            onClick={canPreview ? openPreview : openViewer}
+            onClick={canPreview ? media.openPreview : media.openViewer}
           >
             {failed
               ? t('mindroomUi.messages.mindroomPasteAttachmentContent.retry')
@@ -140,11 +139,7 @@ function PastePreview({
           </button>
         ) : undefined
       )}
-      <InlineTextAttachmentViewer
-        body={fileName}
-        language="text"
-        {...{ viewerText, closeViewer }}
-      />
+      <InlineTextAttachmentViewer body={fileName} language="text" {...media} />
     </>
   );
 }

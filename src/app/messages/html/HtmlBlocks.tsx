@@ -772,6 +772,40 @@ const createToolTraceMarkerParserOptions = (
     const match = marker && pastes?.get(marker.id);
     return match && match.attachment.fileName === marker.fileName ? match : undefined;
   };
+  const replacePaste = (domNode: DOMNode): JSX.Element | undefined => {
+    if (!isDomElementNode(domNode)) return undefined;
+    if (domNode.name === 'p' && domNode.children.some(matchPaste)) {
+      const props = attributesToProps(domNode.attribs);
+      return (
+        <div
+          {...props}
+          className={classNames(htmlCss.Paragraph, htmlCss.MarginSpaced, props.className)}
+        >
+          {domToReact(domNode.children as DOMNode[], pasteOpts)}
+        </div>
+      );
+    }
+    const marker = getPasteMarkerFromNode(domNode);
+    if (marker) {
+      const match = matchPaste(domNode);
+      return match ? (
+        <PasteInlinePreview match={match} chars={marker.chars} autoPreview={autoPreview} />
+      ) : (
+        <PasteMarkerBadge marker={marker} />
+      );
+    }
+
+    return undefined;
+  };
+  // A container's children can contain pastes, but keep their existing tool-marker semantics.
+  const pasteOpts = {
+    ...baseOpts,
+    get childrenOptions(): HTMLReactParserOptions {
+      return pasteOpts;
+    },
+    replace: (domNode: DOMNode, index: number) =>
+      replacePaste(domNode) ?? baseReplace?.call(pasteOpts, domNode, index),
+  };
   const nextOpts: HTMLReactParserOptions = {
     ...baseOpts,
     replace: (domNode, index) => {
@@ -788,26 +822,8 @@ const createToolTraceMarkerParserOptions = (
       }
 
       if (isDomElementNode(domNode)) {
-        if (domNode.name === 'p' && domNode.children.some(matchPaste)) {
-          const props = attributesToProps(domNode.attribs);
-          return (
-            <div
-              {...props}
-              className={classNames(htmlCss.Paragraph, htmlCss.MarginSpaced, props.className)}
-            >
-              {domToReact(domNode.children as DOMNode[], nextOpts)}
-            </div>
-          );
-        }
-        const marker = getPasteMarkerFromNode(domNode);
-        if (marker) {
-          const match = matchPaste(domNode);
-          return match ? (
-            <PasteInlinePreview match={match} chars={marker.chars} autoPreview={autoPreview} />
-          ) : (
-            <PasteMarkerBadge marker={marker} />
-          );
-        }
+        const paste = replacePaste(domNode);
+        if (paste) return paste;
 
         type ToolRefItem = {
           data: ToolBlockRenderData;
@@ -961,7 +977,7 @@ const createToolTraceMarkerParserOptions = (
         }
       }
 
-      return baseReplace?.call(nextOpts, domNode, index);
+      return baseReplace?.call(pasteOpts, domNode, index);
     },
     transform: (reactNode, domNode, index) => {
       const isContainer = isDomElementNode(domNode) && ['p', 'div', 'li'].includes(domNode.name);
