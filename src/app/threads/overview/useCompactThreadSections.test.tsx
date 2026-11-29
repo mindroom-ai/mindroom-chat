@@ -4,6 +4,7 @@ import type { Room } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import type { ThreadRecord, ThreadStatusSnapshot } from '../../event-store/threads/types';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
@@ -110,6 +111,49 @@ describe('useCompactThreadSections', () => {
       { id: 'done', rootIds: ['$c'] },
     ]);
     expect(getStateEvents).not.toHaveBeenCalled();
+  });
+
+  it('reuses committed sections across a paused remount, then rebuilds on resume or in another room', () => {
+    const { room: firstRoom } = room();
+    const { room: otherRoom } = room();
+    const ids = ['$root'];
+    const before = recordsOf(record('$root'));
+    const changed = recordsOf(record('$root', { isResolved: true }));
+    let paused = false;
+    const store = createStore();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <Provider store={store}>
+        <PassivePeekContext value={paused}>{children}</PassivePeekContext>
+      </Provider>
+    );
+    const useSections = ({ activeRoom, records }: { activeRoom: Room; records: typeof before }) =>
+      useCompactThreadSections({
+        room: activeRoom,
+        now: NOW,
+        threadRootIds: ids,
+        threadRecordMap: records,
+        pinnedRootIds: [],
+      });
+    const visible = renderHook(useSections, {
+      wrapper,
+      initialProps: { activeRoom: firstRoom, records: before },
+    });
+    const snapshot = visible.result.current;
+    expect(snapshot?.sections).toEqual([{ id: 'needsYou', rootIds: ids }]);
+    visible.unmount();
+
+    paused = true;
+    const peek = renderHook(useSections, {
+      wrapper,
+      initialProps: { activeRoom: firstRoom, records: changed },
+    });
+    expect(peek.result.current).toBe(snapshot);
+    peek.rerender({ activeRoom: otherRoom, records: changed });
+    expect(peek.result.current?.sections).toEqual([{ id: 'done', rootIds: ids }]);
+
+    paused = false;
+    peek.rerender({ activeRoom: firstRoom, records: changed });
+    expect(peek.result.current?.sections).toEqual([{ id: 'done', rootIds: ids }]);
   });
 
   it('orders Done by the resolve time the index holds for the room', () => {

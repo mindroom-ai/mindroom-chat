@@ -9,6 +9,7 @@ import {
   flushAsyncWork,
   makeEvent,
   makeRoom,
+  roomThreadOverviewType,
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
@@ -97,6 +98,77 @@ describe("RoomTimeline's first build of the thread records", () => {
       1
     );
     act(() => list.renderer.unmount());
+  });
+
+  it('restores the filter bar inset on the first commit after remount, then tracks height changes', async () => {
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
+    const root = makeEvent('$root', { isThreadRoot: true });
+    const room = makeRoom({
+      liveEvents: [root],
+      threads: [{ id: root.getId(), rootEvent: root }] as never,
+    });
+    function Owner({ open }: { open: boolean }) {
+      const reuse = useRoomOverviewReuse(room as never, true, !open);
+      return open
+        ? React.createElement(ControlledRoomTimeline, {
+            room,
+            initialViewMode: 'compact',
+            extraProps: { roomOverviewReuse: reuse },
+          })
+        : null;
+    }
+    const slot = { offsetHeight: 48 };
+    let reportResize: (() => void) | undefined;
+    const originalResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: unknown) {
+        if (target === slot) reportResize = () => this.callback([], this);
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+    type HostProps = { style?: Record<string, unknown>; children?: React.ReactNode };
+    const heightOf = (props: HostProps) => props.style?.['--room-overview-height'];
+    const mountedInsets: unknown[] = [];
+    let renderer: ReturnType<typeof create> | undefined;
+    try {
+      await act(async () => {
+        renderer = create(React.createElement(Owner, { open: true }), {
+          createNodeMock(element) {
+            const props = element.props as HostProps;
+            if (
+              React.isValidElement(props.children) &&
+              props.children.type === roomThreadOverviewType
+            )
+              return slot;
+            const inset = heightOf(props);
+            if (inset !== undefined) mountedInsets.push(inset);
+            return null;
+          },
+        });
+        await flushAsyncWork(5);
+      });
+      if (!renderer) throw new Error('the room timeline did not render');
+      const view = renderer;
+      const inset = () => heightOf(view.root.findByType(compactPlaceholderType).parent!.props);
+      expect(inset()).toBe('48px');
+
+      act(() => view.update(React.createElement(Owner, { open: false })));
+      mountedInsets.length = 0;
+      await act(async () => {
+        view.update(React.createElement(Owner, { open: true }));
+        await flushAsyncWork(5);
+      });
+      expect(mountedInsets[0]).toBe('48px');
+      slot.offsetHeight = 64;
+      act(() => reportResize?.());
+      expect(inset()).toBe('64px');
+      act(() => view.unmount());
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+    }
   });
 
   it('comes with the first render of a list of the Threads view, before its listeners', async () => {

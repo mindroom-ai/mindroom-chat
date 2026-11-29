@@ -13,6 +13,8 @@ import {
   conversationUnderThreadAtom,
 } from '../navigation/conversationCover';
 import {
+  createLiveBackSwipeScene,
+  isLiveHandoffActive,
   isLiveSlideActive,
   PHONE_STAGE,
   skipActiveLiveSlide,
@@ -1105,8 +1107,9 @@ it('live room peek uncollapses inert ConversationLayout with passive header, sin
   expect(state.main!.compactRoomScrollStateRef!.current.get(room.roomId)).toEqual(compactScroll);
 });
 
-it('live room peek keeps ConversationLayout mounted continuously on commit and re-collapses on aborted commit', () => {
-  const { rerender } = render(tree({}, ScreenSize.Mobile));
+it('keeps a live room peek mounted and releases its handoff on back commit without a close mark', () => {
+  const phoneTree = () => <div {...{ [PHONE_STAGE]: '' }}>{tree({}, ScreenSize.Mobile)}</div>;
+  const { rerender } = render(phoneTree());
   expect(state.timelineMounts).toBe(0);
 
   let live: LiveThreadBackUnder | null = null;
@@ -1123,25 +1126,53 @@ it('live room peek keeps ConversationLayout mounted continuously on commit and r
   });
   expect(screen.queryByTestId('messages')).toBeNull();
 
-  // Start a second peek, then commit route back to room before handoff release.
+  let scene: ReturnType<typeof createLiveBackSwipeScene> = null;
   act(() => {
-    live = state.enterLiveRoomPeek?.() ?? null;
+    scene = createLiveBackSwipeScene({
+      enterLiveUnder: () => {
+        live = state.enterLiveRoomPeek?.() ?? null;
+        return live;
+      },
+      onCommit: () => {
+        state.thread = undefined;
+      },
+    });
   });
   expect(state.timelineMounts).toBe(2);
-  state.thread = undefined;
-  rerender(tree({}, ScreenSize.Mobile));
-  act(() => {
-    live!.exit(true);
-  });
-  // ConversationLayout stayed continuously mounted through commit (no remount).
-  expect(live!.stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(false);
+  const overview = state.main!.roomOverviewReuse!;
+  const before = overview.getCounter();
+  const stage = live!.stage;
+  act(() => scene!.commit());
+  expect(isLiveHandoffActive()).toBe(true);
+  expect(stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(true);
+
+  rerender(phoneTree());
+
+  expect(isLiveHandoffActive()).toBe(false);
+  expect(stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(false);
   expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(false);
   expect(state.timelineMounts).toBe(2);
+  expect(overview.getCounter()).toBe(before);
   expect(screen.getByTestId('messages')).toBeDefined();
   expect(live!.under.inert).toBe(false);
   expect(live!.under.hasAttribute('aria-hidden')).toBe(false);
   expect(screen.getAllByTestId('header-slot')).toHaveLength(1);
   expect(screen.getByTestId('room-header').dataset.passive).toBe('false');
+  scene!.cleanup(true);
+});
+
+it('still marks the closed root in the desktop overview beside its thread', () => {
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify('beside'));
+  const { rerender } = renderView();
+  const overview = state.main!.roomOverviewReuse!;
+  const before = overview.getCounter();
+
+  state.thread = undefined;
+  rerender(tree());
+
+  expect(overview.getCounter()).toBe(before + 1);
+  expect(overview.overviewChanges.threads.get('$thread')).toBeGreaterThan(0);
+  expect(state.timelineMounts).toBe(1);
 });
 
 it('live room peek forwards direct-exit and unsaved focused-entry targets while preserving saved scroll positions', () => {

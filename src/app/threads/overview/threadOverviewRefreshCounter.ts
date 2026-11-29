@@ -199,8 +199,8 @@ export const listenThreadOverview = (
     else mark(messageId);
   });
   // A root this device takes for read, or forgets, sends no receipt and so no event.
-  const stopSeenRoots = onSeenThreadRootsChange((roomId) => {
-    if (roomId === room.roomId) mark();
+  const stopSeenRoots = onSeenThreadRootsChange((roomId, eventId) => {
+    if (roomId === room.roomId) mark(eventId);
   });
   const handleThread = (thread: Thread | undefined) => mark(thread?.id);
   const handleNew = (thread: Thread | undefined, historical: boolean) =>
