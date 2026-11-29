@@ -273,7 +273,7 @@ it('counts a grouped inclusion and a DSL Read-only restriction, but not lifted L
     })
   ).toBeTruthy();
   expect(
-    within(panel.getByRole('group', { name: 'Schedule', exact: true })).getByRole('button', {
+    within(panel.getByRole('group', { name: 'Schedule' })).getByRole('button', {
       name: 'Later',
       pressed: true,
     })
@@ -290,7 +290,7 @@ it.each(['compact', 'space'] as const)(
     render(<TestFilters view={view} grouped initial={initial} showChips />);
     const { panel, trigger } = openVisibility();
     const status = within(panel.getByRole('group', { name: 'Status' }));
-    const schedule = within(panel.getByRole('group', { name: 'Schedule', exact: true }));
+    const schedule = within(panel.getByRole('group', { name: 'Schedule' }));
     expect(status.queryByRole('button', { name: 'Open' })).toBeNull();
     expect(schedule.queryByRole('button', { name: 'Active' })).toBeNull();
     const cases = [
