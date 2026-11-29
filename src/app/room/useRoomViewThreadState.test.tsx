@@ -5,14 +5,12 @@ import { createStore, Provider } from 'jotai';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getSettings, settingsAtom } from '../preferences/settings';
 import {
   getRoomThreadFilterStorageKey,
   roomThreadFilterAtomFamily,
 } from '../threads/overview/roomThreadFilterState';
 import {
   createDefaultThreadFilterState,
-  hasActiveThreadFilters,
   serializeThreadFilterState,
   type ThreadFilterState,
 } from '../event-store/threads/roomThreadOverviewModel';
@@ -140,12 +138,10 @@ const storeFilter = (filter: ThreadFilterState) =>
 
 /** Mounts the hook in its own store and hands back a reader for its latest result. */
 const mountThreadState = ({
-  advancedFilters = false,
   ...options
 }: {
   columnsAvailable?: boolean;
   hasMindroomAgents?: boolean;
-  advancedFilters?: boolean;
   threadBodySwipeWithin?: RefObject<Element | null>;
   threadId?: string;
   enterLiveRoomPeek?: (peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null;
@@ -153,7 +149,6 @@ const mountThreadState = ({
   spaceUnderLayer?: SpaceUnderLayerContextValue | null;
 } = {}) => {
   const store = createStore();
-  if (advancedFilters) store.set(settingsAtom, { ...getSettings(), simpleThreadFilters: false });
   let latest: RoomViewThreadState | undefined;
   const { spaceUnderLayer = null, ...initialHookOptions } = options;
   let currentHookOptions = initialHookOptions;
@@ -343,18 +338,18 @@ describe('useRoomViewThreadState', () => {
     const { current } = mountThreadState();
     expect(current().threadFilterState.resolved).toBe('exclude');
 
-    act(() => current().handleToggleUnresolvedOnly());
+    act(() => current().handleUpdateFilters((prev) => ({ ...prev, resolved: 'any' })));
     expect(current().threadFilterState.resolved).toBe('any');
 
     act(() => renderer?.unmount());
     expect(mountThreadState().current().threadFilterState.resolved).toBe('any');
   });
 
-  it('hides snoozed threads in Compact, and keeps that through a simple filter change', () => {
+  it('hides snoozed threads in Compact, and keeps that through another filter change', () => {
     const { current } = mountThreadState();
     expect(current().threadFilterState.snoozed).toBe('exclude');
 
-    act(() => current().handleToggleUnresolvedOnly());
+    act(() => current().handleUpdateFilters((prev) => ({ ...prev, resolved: 'any' })));
     expect(current().threadFilterState.snoozed).toBe('exclude');
 
     act(() => renderer?.unmount());
@@ -367,23 +362,9 @@ describe('useRoomViewThreadState', () => {
     expect(mountThreadState().current().threadFilterState.snoozed).toBe('any');
   });
 
-  it('defaults only advanced Compact agent rooms to Needs you and preserves a chosen tab', () => {
-    const { current, rerender } = mountThreadState({ advancedFilters: true });
-    expect(current().threadFilterState.tab).toBe('needsYou');
-    expect(current().threadFilterState.resolved).toBe('any');
+  it('keeps a sending root visible when it starts streaming in default Threads', () => {
     viewMode.current = 'threaded';
-    rerender();
-    expect(current().threadFilterState.tab).toBeUndefined();
-    expect(hasActiveThreadFilters(current().threadFilterState)).toBe(false);
-    act(() => current().handleSelectTab('working'));
-    viewMode.current = 'compact';
-    rerender();
-    expect(current().threadFilterState.tab).toBe('working');
-  });
-
-  it('keeps a sending root visible when it starts streaming in default advanced Threads', () => {
-    viewMode.current = 'threaded';
-    const { current } = mountThreadState({ advancedFilters: true });
+    const { current } = mountThreadState();
     const root: ThreadRecord = {
       roomId: ROOM_ID,
       threadRootId: '$sending',
@@ -424,28 +405,26 @@ describe('useRoomViewThreadState', () => {
     expect(mountThreadState().current().threadFilterState.resolved).toBe('any');
   });
 
-  it('keeps For me when switching filter modes in rooms without agents, until reset', () => {
-    const { store, current } = mountThreadState({ hasMindroomAgents: false });
+  it('applies For me in rooms without agents until reset', () => {
+    const { current } = mountThreadState({ hasMindroomAgents: false });
     act(() => current().handleToggleForMe());
-    expect(current().threadFilterState.forMe).toBe(true);
-    act(() => store.set(settingsAtom, { ...store.get(settingsAtom), simpleThreadFilters: false }));
     expect(current().threadFilterState.forMe).toBe(true);
     act(() => current().handleReset());
     expect(current().threadFilterState.forMe).toBe(false);
   });
 
   it('keeps agent filters stored but inactive in a room without agents', () => {
-    storeFilter({ ...createDefaultThreadFilterState(), resolved: 'exclude', sortBy: 'natural' });
+    storeFilter({ ...createDefaultThreadFilterState(), streaming: 'include', sortBy: 'natural' });
 
     const { store, current } = mountThreadState({ hasMindroomAgents: false });
 
-    expect(current().threadFilterState.resolved).toBe('any');
+    expect(current().threadFilterState.streaming).toBe('any');
     expect(current().threadFilterState.sortBy).toBe('natural');
-    expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))?.resolved).toBe('exclude');
+    expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))?.streaming).toBe('include');
   });
 
-  it('locks and unlocks the sort order in advanced filters, and forgets the lock when the sort turns natural', () => {
-    const { current } = mountThreadState({ advancedFilters: true });
+  it('locks and unlocks the sort order, and forgets the lock when the sort turns natural', () => {
+    const { current } = mountThreadState();
 
     act(() => current().handleToggleThreadSortFreeze());
     expect(current().threadSortFreezeState).toEqual({ controlSignature: null, orderedRootIds: [] });
@@ -472,7 +451,7 @@ describe('useRoomViewThreadState', () => {
       ]),
       people: ['@bob:example.org', '@carol:example.org'],
     });
-    const { store, current } = mountThreadState({ advancedFilters: true });
+    const { store, current } = mountThreadState();
 
     act(() => current().handleClearTags());
     expect(current().threadFilterState.tags.size).toBe(0);
@@ -487,21 +466,13 @@ describe('useRoomViewThreadState', () => {
   });
 
   it('applies a typed query that is still waiting before it clears the tags', () => {
-    const { current } = mountThreadState({ advancedFilters: true });
+    const { current } = mountThreadState();
 
     act(() => current().handleSearchQueryChange('tag:bug launch'));
     act(() => current().handleClearTags());
 
     expect(current().threadFilterState.tags.size).toBe(0);
     expect(current().threadFilterState.freeText).toBe('launch');
-  });
-
-  it('starts with the simple filters, which keep no sort lock', () => {
-    const { current } = mountThreadState();
-
-    act(() => current().handleToggleThreadSortFreeze());
-
-    expect(current().threadSortFreezeState).toBeNull();
   });
 
   it('turns Compact Sections on for the account and leaves every filter as it was', () => {
@@ -512,34 +483,25 @@ describe('useRoomViewThreadState', () => {
       unread: 'include',
       freeText: 'launch',
     });
-    const { store, current } = mountThreadState({ advancedFilters: true });
+    const { store, current } = mountThreadState();
     const before = current().threadFilterState;
     expect(current().threadSections).toBe(false);
 
-    act(() => current().handleToggleThreadSections());
+    act(() => current().handleSelectLayout('group'));
 
     expect(current().threadSections).toBe(true);
     expect(store.get(getCompactRoomSectionsAtom(USER_ID)).on).toBe(true);
     // Sections group whatever the filters show: no filter changes with them.
     expect(current().threadFilterState).toEqual(before);
 
-    act(() => current().handleToggleThreadSections());
+    act(() => current().handleSelectLayout('list'));
     expect(current().threadSections).toBe(false);
     expect(current().threadFilterState).toEqual(before);
   });
 
-  it('keeps the selected tab while Compact shows sections', () => {
-    const { current } = mountThreadState({ advancedFilters: true });
-    act(() => current().handleSelectTab('later'));
-
-    act(() => current().handleToggleThreadSections());
-
-    expect(current().threadFilterState.tab).toBe('later');
-  });
-
   it('keeps the sort lock off while Compact shows sections, which have their own order', () => {
-    const { current } = mountThreadState({ advancedFilters: true });
-    act(() => current().handleToggleThreadSections());
+    const { current } = mountThreadState();
+    act(() => current().handleSelectLayout('group'));
 
     act(() => current().handleToggleThreadSortFreeze());
 
@@ -549,10 +511,9 @@ describe('useRoomViewThreadState', () => {
   it('shows no sections in a room without agents, whose cards keep their sort', () => {
     const { store, current } = mountThreadState({
       hasMindroomAgents: false,
-      advancedFilters: true,
     });
 
-    act(() => current().handleToggleThreadSections());
+    act(() => current().handleSelectLayout('group'));
 
     expect(store.get(getCompactRoomSectionsAtom(USER_ID)).on).toBe(true);
     expect(current().threadSections).toBe(false);
@@ -560,9 +521,9 @@ describe('useRoomViewThreadState', () => {
 
   it('shows no sections in the Threads view', () => {
     viewMode.current = 'threaded';
-    const { current } = mountThreadState({ advancedFilters: true });
+    const { current } = mountThreadState();
 
-    act(() => current().handleToggleThreadSections());
+    act(() => current().handleSelectLayout('group'));
 
     expect(current().threadSections).toBe(false);
   });
@@ -571,7 +532,7 @@ describe('useRoomViewThreadState', () => {
     const wide = mountThreadState({ columnsAvailable: true });
     expect(wide.current().threadColumns).toBe(false);
 
-    act(() => wide.current().handleToggleThreadColumns());
+    act(() => wide.current().handleSelectLayout('columns'));
     expect(wide.current().threadSections).toBe(true);
     expect(wide.current().threadColumns).toBe(true);
     expect(wide.store.get(getCompactRoomSectionsAtom(USER_ID))).toMatchObject({
@@ -580,12 +541,12 @@ describe('useRoomViewThreadState', () => {
     });
 
     // Clicking Group while Columns is active switches to vertical sections (keeps on: true).
-    act(() => wide.current().handleToggleThreadSections());
+    act(() => wide.current().handleSelectLayout('group'));
     expect(wide.current().threadSections).toBe(true);
     expect(wide.current().threadColumns).toBe(false);
 
     // Re-enable Columns, then narrow pane: falls back to vertical sections without losing stored columns: true.
-    act(() => wide.current().handleToggleThreadColumns());
+    act(() => wide.current().handleSelectLayout('columns'));
     expect(wide.current().threadColumns).toBe(true);
 
     wide.rerender({ columnsAvailable: false });
@@ -599,50 +560,25 @@ describe('useRoomViewThreadState', () => {
   });
 });
 
-it('keeps the default Needs you tab while changing the sort or adding a tag', () => {
-  const { current } = mountThreadState({ advancedFilters: true });
-  act(() => current().handleSortDirectionChange());
-  expect(current().threadFilterState.tab).toBe('needsYou');
-  act(() => current().handleAddTag('review'));
-  expect(current().threadFilterState.tab).toBe('needsYou');
-  expect(current().threadFilterState.tags.get('review')).toBe('include');
-});
-
-it('restores the authoritative Done tab after toggling Unresolved in Simple mode', () => {
-  const { current, store } = mountThreadState({ advancedFilters: true });
-  act(() => current().handleSelectTab('done'));
-  act(() => store.set(settingsAtom, { ...store.get(settingsAtom), simpleThreadFilters: true }));
-  act(() => current().handleToggleUnresolvedOnly());
-  expect(current().threadFilterState.resolved).toBe('exclude');
-  expect(current().threadFilterState.tab).toBeUndefined();
-  act(() => store.set(settingsAtom, { ...store.get(settingsAtom), simpleThreadFilters: false }));
-  expect(current().threadFilterState.tab).toBe('done');
-  expect(current().threadFilterState.resolved).toBe('any');
-  act(() => store.set(settingsAtom, { ...store.get(settingsAtom), simpleThreadFilters: true }));
-  expect(current().threadFilterState.resolved).toBe('exclude');
-});
-
-it('handleShowSnoozed lifts only snooze exclusion in Simple mode and selects Later in Advanced mode', () => {
-  const simple = mountThreadState();
-  act(() => simple.current().handleSortDirectionChange());
-  const { sortBy, sortDirection } = simple.current().threadFilterState;
-  expect(simple.current().threadFilterState.resolved).toBe('exclude');
-  expect(simple.current().threadFilterState.snoozed).toBe('exclude');
-
-  act(() => simple.current().handleShowSnoozed());
-  expect(simple.current().threadFilterState.resolved).toBe('exclude');
-  expect(simple.current().threadFilterState.snoozed).toBe('any');
-  expect(simple.current().threadFilterState.sortBy).toBe(sortBy);
-  expect(simple.current().threadFilterState.sortDirection).toBe(sortDirection);
-  expect(simple.current().threadFilterState.tab).toBeUndefined();
-
-  act(() => renderer?.unmount());
-  localStorage.clear();
-
-  const advanced = mountThreadState({ advancedFilters: true, hasMindroomAgents: true });
-  expect(advanced.current().threadFilterState.tab).toBe('needsYou');
-  act(() => advanced.current().handleShowSnoozed());
-  expect(advanced.current().threadFilterState.tab).toBe('later');
+it('persists Time and visibility, clears to Compact defaults, and lifts only snooze exclusion', () => {
+  const { current, store } = mountThreadState();
+  const time = { kind: 'within', days: 7 } as const;
+  act(() => current().handleUpdateFilters((prev) => ({ ...prev, time, unread: 'include' })));
+  act(() => current().handleShowSnoozed());
+  expect(current().threadFilterState).toMatchObject({
+    time,
+    unread: 'include',
+    resolved: 'exclude',
+    snoozed: 'any',
+  });
+  expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))?.time).toEqual(time);
+  act(() => current().handleReset());
+  expect(current().threadFilterState).toMatchObject({
+    resolved: 'exclude',
+    snoozed: 'exclude',
+    unread: 'any',
+  });
+  expect(current().threadFilterState.time).toBeUndefined();
 });
 
 describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {

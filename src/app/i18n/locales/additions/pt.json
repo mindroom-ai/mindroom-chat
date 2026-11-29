@@ -2557,7 +2557,7 @@
       },
       "filters": {
         "title": "Os filtros ocultam os tópicos resolvidos",
-        "text": "A opção Filtros de tópicos, no cabeçalho da sala ou no menu da sala, mostra e oculta esta barra. Não resolvidos oculta os tópicos resolvidos: desative-o para voltar a vê-los. Última resposta altera a ordem e o ícone de filtro no fim da barra abre Filtros avançados, que encontram o resto, incluindo os tópicos adiados."
+        "text": "A opção Filtros de conversas no cabeçalho ou menu da sala mostra ou oculta esta barra. Na lista Compacta, abra Filtros, escolha Visibilidade e ative Incluir concluídas. Você também pode incluir conversas adiadas. Período filtra por atividade recente, e Última resposta altera a ordem."
       },
       "views": {
         "title": "Duas vistas de uma sala",

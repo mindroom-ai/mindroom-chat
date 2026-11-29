@@ -1,7 +1,6 @@
 import { type ReactNode, type RefObject, useRef } from 'react';
 import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import {
   CompactCardList,
@@ -20,7 +19,6 @@ export type SpaceThreadsVerticalBodyProps = {
   groups: Record<string, string[]>;
   groupDescriptors: readonly CompactBlockGroup[];
   foldedSections: readonly CompactThreadSectionId[];
-  singleBucketTab?: ThreadWorkflowBucket;
   entryByKey: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   roomsById: ReadonlyMap<string, SpaceRoomItem>;
   scrollMemory: ScrollAnchorMemory;
@@ -40,7 +38,6 @@ export function SpaceThreadsVerticalBody({
   groupDescriptors,
   foldedSections,
   bucketMotion,
-  singleBucketTab,
   entryByKey,
   roomsById,
   scrollMemory,
@@ -96,7 +93,6 @@ export function SpaceThreadsVerticalBody({
           bucketMotion,
           rows: blocks.rows,
           folded: foldedSections,
-          singleBucketTab,
           onToggle: onToggleSectionFold,
           scrollRef,
           renderCard: (key) => renderCard(key, scrollRef),

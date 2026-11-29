@@ -14,7 +14,6 @@ import { Box, Icon, IconButton, Icons, Text } from 'folds';
 import { IconTooltip } from '../../ui/IconTooltip';
 import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import { handleCardArrowKey, isKeyboardFocus, navigationIn } from './compactCardKeys';
 import * as css from './CompactRoomView.css';
 import { CompactTimeBandDivider } from './CompactTimeBandDivider';
@@ -119,7 +118,6 @@ export const renderCompactSections = (p: {
   groupDescriptors: readonly CompactBlockGroup[];
   rows: readonly (readonly CompactBlockRow[])[];
   folded: readonly CompactThreadSectionId[];
-  singleBucketTab?: ThreadWorkflowBucket;
   onToggle: (id: CompactThreadSectionId) => void;
   scrollRef: RefObject<HTMLElement | null>;
   renderCard: (id: string) => ReactNode;
@@ -137,8 +135,7 @@ export const renderCompactSections = (p: {
         key={`section:${section.id}`}
         id={section.id}
         count={p.getCount ? p.getCount(section) : section.rootIds.length}
-        closed={section.id !== p.singleBucketTab && p.folded.includes(section.id)}
-        fixedOpen={section.id === p.singleBucketTab}
+        closed={p.folded.includes(section.id)}
         onToggle={p.onToggle}
         motionRow={p.motionKey?.(section.id)}
         motion={p.bucketMotion}

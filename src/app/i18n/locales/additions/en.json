@@ -2477,7 +2477,7 @@
       },
       "filters": {
         "title": "Filters hide resolved threads",
-        "text": "Thread filters, in the room’s header or its menu, shows and hides this bar. Unresolved hides resolved threads: turn it off to see them again. Last Reply changes the order, and the filter icon at the bar’s end opens Advanced filters, which find the rest, snoozed threads too."
+        "text": "Thread filters in the room header or menu shows and hides this bar. In Compact List, open Filters, choose Visibility, and turn on Include Done to see resolved threads again. Visibility can also include snoozed threads. Time filters by recent activity, and Last Reply changes the sort order."
       },
       "views": {
         "title": "Two views of a room",

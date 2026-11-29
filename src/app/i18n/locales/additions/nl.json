@@ -2477,7 +2477,7 @@
       },
       "filters": {
         "title": "Filters verbergen opgeloste threads",
-        "text": "Threadfilters, in de kopbalk van de kamer of in het kamermenu, toont en verbergt deze balk. Onopgelost verbergt opgeloste threads: zet het uit om ze weer te zien. Laatste antwoord verandert de volgorde en het filterpictogram aan het eind van de balk opent Geavanceerde filters, waarmee je de rest vindt, ook gesnoozede threads."
+        "text": "Met Threadfilters in de kop of het menu van de kamer toon of verberg je deze balk. Open in de compacte lijst Filters, kies Zichtbaarheid en schakel Afgeronde tonen in. Je kunt ook uitgestelde threads tonen. Periode filtert op recente activiteit en Laatste reactie wijzigt de sorteervolgorde."
       },
       "views": {
         "title": "Twee weergaven van een kamer",

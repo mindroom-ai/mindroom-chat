@@ -270,10 +270,7 @@ export function RoomViewHeader({
   const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents);
   const [filterBarHidden, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
-  // The views with a thread filter bar, as MindroomRoomTimeline draws it: Compact cards, and
-  // Threads in a room with agents.
-  const hasFilterBar =
-    !threadId && (viewMode === 'compact' || (viewMode === 'threaded' && !!hasMindroomAgents));
+  const hasFilterBar = !threadId && viewMode !== 'classic';
   const hiddenFiltersActive =
     filterBarHidden && !!threadFilterState && hasChosenThreadFilters(threadFilterState);
   const navigate = useNavigate();

@@ -10,6 +10,7 @@ export function ToolbarPopover({
   name,
   label,
   trigger,
+  buttonData,
   active,
   className,
   children,
@@ -17,6 +18,7 @@ export function ToolbarPopover({
   name: string;
   label: string;
   trigger: ReactNode;
+  buttonData?: Record<`data-${string}`, string>;
   active?: boolean;
   className?: string;
   children: (close: () => void) => ReactNode;
@@ -58,6 +60,7 @@ export function ToolbarPopover({
         ref={button}
         type="button"
         className={classNames(css.FilterButton, active && TriggerActive)}
+        {...buttonData}
         {...{ [`data-${name}-button`]: 'true' }}
         aria-label={label}
         aria-expanded={open}

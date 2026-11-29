@@ -1,11 +1,11 @@
-import { THREAD_WORKFLOW_TABS, type ThreadWorkflowTab } from './threadWorkflow';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
 import { applyParsedThreadFilterQuery, parseThreadFilterQuery } from './threadFilterDsl';
 import { isThreadTimeFilterDays } from './threadTimeFilter';
 
 export { THREAD_TIME_FILTER_MIN_DAYS, THREAD_TIME_FILTER_MAX_DAYS } from './threadTimeFilter';
 
-export type ThreadTimeFilter = { kind: 'within'; days: number } | { kind: 'olderThan'; days: number };
+export type ThreadTimeFilter =
+  { kind: 'within'; days: number } | { kind: 'olderThan'; days: number };
 
 // ─── Tri-state types ─────────────────────────────────────────────────────────
 
@@ -23,8 +23,6 @@ export const THREAD_FILTER_KEYS: ThreadFilterKey[] = [
 ];
 
 export interface ThreadFilterState {
-  /** Absent on legacy states. Selecting a tab clears the legacy status dimensions. */
-  tab?: ThreadWorkflowTab;
   // Status toggles
   resolved: TriState;
   snoozed: TriState;
@@ -83,7 +81,6 @@ export const createDefaultRoomThreadFilterState = (
 
 export interface SerializedThreadFilterState {
   time?: ThreadTimeFilter;
-  tab?: ThreadWorkflowTab;
   v: 2;
   resolved: TriState;
   snoozed: TriState;
@@ -157,7 +154,6 @@ export const serializeThreadFilterState = (
   return {
     v: 2,
     ...(state.time !== undefined ? { time: state.time } : {}),
-    ...(state.tab ? { tab: state.tab } : {}),
     resolved: isTriState(state.resolved) ? state.resolved : 'any',
     snoozed: storedSnoozed(state.snoozed),
     streaming: isTriState(state.streaming) ? state.streaming : 'any',
@@ -175,6 +171,14 @@ export const serializeThreadFilterState = (
     ...(typeof state.forMe === 'boolean' ? { forMe: state.forMe } : {}),
   };
 };
+
+const LEGACY_TAB_FILTERS = {
+  all: { resolved: 'any', snoozed: 'any' },
+  needsYou: { resolved: 'exclude', snoozed: 'exclude' },
+  done: { resolved: 'include', snoozed: 'any' },
+  working: { resolved: 'exclude', snoozed: 'exclude', streaming: 'include' },
+  later: { resolved: 'exclude', snoozed: 'any' },
+} as const;
 
 export const deserializeThreadFilterState = (value: unknown): ThreadFilterState => {
   const defaultState = createDefaultThreadFilterState();
@@ -217,9 +221,6 @@ export const deserializeThreadFilterState = (value: unknown): ThreadFilterState 
   const time = deserializeTime(value.time);
   const state: ThreadFilterState = {
     ...(time !== undefined ? { time } : {}),
-    ...(THREAD_WORKFLOW_TABS.includes(value.tab as ThreadWorkflowTab)
-      ? { tab: value.tab as ThreadWorkflowTab }
-      : {}),
     resolved: isTriState(value.resolved) ? value.resolved : defaultState.resolved,
     snoozed: storedSnoozed(value.snoozed),
     streaming: isTriState(value.streaming) ? value.streaming : defaultState.streaming,
@@ -236,6 +237,19 @@ export const deserializeThreadFilterState = (value: unknown): ThreadFilterState 
     ...(rooms.length > 0 ? { rooms } : {}),
     ...(typeof value.forMe === 'boolean' ? { forMe: value.forMe } : {}),
   };
+
+  // Tabs superseded every status restriction, but not the other stored filters.
+  if (typeof value.tab === 'string' && Object.hasOwn(LEGACY_TAB_FILTERS, value.tab)) {
+    return {
+      ...state,
+      streaming: 'any',
+      scheduled: 'any',
+      unread: 'any',
+      idle: 'any',
+      statusMode: 'and',
+      ...LEGACY_TAB_FILTERS[value.tab as keyof typeof LEGACY_TAB_FILTERS],
+    };
+  }
 
   // v1 stored both structured fields and a DSL string. Runtime behavior made
   // the DSL authoritative, so migrate it once at the persistence boundary and
@@ -275,13 +289,13 @@ export const isOrModeStatusChip = (state: ThreadFilterState, key: ThreadFilterKe
   state.statusMode === 'or' && state[key] === 'include';
 
 export const hasActiveThreadFilters = (state: ThreadFilterState): boolean =>
-  (state.tab !== undefined && state.tab !== 'all') ||
   THREAD_FILTER_KEYS.some((key) => state[key] !== 'any') ||
   state.tags.size > 0 ||
   state.time !== undefined ||
   (state.freeText ?? '').length > 0 ||
   (state.unsupportedQuery ?? '').length > 0 ||
   (state.people?.length ?? 0) > 0 ||
+  (state.rooms?.length ?? 0) > 0 ||
   state.forMe === true;
 
 /**
@@ -291,17 +305,8 @@ export const hasActiveThreadFilters = (state: ThreadFilterState): boolean =>
 export const hasChosenThreadFilters = (state: ThreadFilterState): boolean =>
   hasActiveThreadFilters(state.snoozed === 'exclude' ? { ...state, snoozed: 'any' } : state);
 
-/**
- * Whether the search query filters by something no other toolbar control shows: free text, a term
- * the parser keeps unsupported, or a status. Tags, people, time and the workflow tab have their own
- * controls, and hiding snoozed threads alone is the default (see hasChosenThreadFilters).
- */
 export const hasSearchOnlyThreadFilters = (state: ThreadFilterState): boolean =>
-  (state.freeText ?? '').length > 0 ||
-  (state.unsupportedQuery ?? '').length > 0 ||
-  THREAD_FILTER_KEYS.some(
-    (key) => state[key] !== 'any' && !(key === 'snoozed' && state[key] === 'exclude')
-  );
+  state.freeText.length > 0 || state.unsupportedQuery.length > 0;
 
 export const isRoomThreadOverviewActive = (
   threadId: string | undefined,
@@ -326,7 +331,6 @@ export const createThreadSortControlSignature = ({
   viewMode?: RoomViewMode;
 }): string =>
   JSON.stringify({
-    tab: state.tab,
     sortBy: state.sortBy,
     sortDirection: state.sortDirection,
     resolved: state.resolved,
@@ -369,66 +373,6 @@ export const resetThreadFilterState = (): ThreadFilterState => ({
 export const normalizeThreadSearchText = (query: string): string =>
   query.trim().split(/\s+/).filter(Boolean).join(' ');
 
-// ─── Simple mode ─────────────────────────────────────────────────────────────
-
-/**
- * Project a persisted filter state onto the subspace reachable in simple
- * mode: defaults everywhere except sorting, For me, time, and the resolved and snoozed
- * dimensions, of which only 'exclude' survives ("unresolved only", and the
- * snoozed threads Compact hides). Controls for the other dimensions are
- * hidden in simple mode, so their persisted values must not
- * keep influencing which threads are shown. The stored state itself is left
- * untouched — leaving simple mode restores the full setup.
- *
- * The query shown by the UI is derived from this canonical projection, so no
- * second DSL representation needs to be kept in sync.
- */
-export const simplifyThreadFilterState = (state: ThreadFilterState): ThreadFilterState => {
-  return {
-    ...createDefaultThreadFilterState(),
-    resolved: state.resolved === 'exclude' ? 'exclude' : 'any',
-    snoozed: state.snoozed === 'exclude' ? 'exclude' : 'any',
-    forMe: state.forMe,
-    ...(state.time ? { time: state.time } : {}),
-    sortBy: state.sortBy,
-    sortDirection: state.sortDirection,
-    ...(state.rooms?.length ? { rooms: state.rooms } : {}),
-  };
-};
-
-/**
- * Agentless Simple Mode exposes sorting but not the agent-specific unresolved
- * filter. Keep For me, time, and the sort choice while leaving hidden filters inactive.
- */
-export const simplifyAgentlessSimpleThreadFilterState = (
-  state: ThreadFilterState
-): ThreadFilterState => ({
-  ...simplifyThreadFilterState(state),
-  resolved: 'any',
-  snoozed: 'any',
-});
-
-/**
- * Project a persisted filter state onto the controls that remain available in
- * an agentless room. Agent status and tag filters must not keep affecting the
- * thread list after their controls disappear, while ordinary text search and
- * sorting remain usable. The stored state is left untouched so adding an agent
- * restores the room's previous agent-workflow setup.
- */
-export const simplifyAgentlessThreadFilterState = (
-  state: ThreadFilterState
-): ThreadFilterState => ({
-  ...createDefaultThreadFilterState(),
-  sortBy: state.sortBy,
-  sortDirection: state.sortDirection,
-  freeText: state.freeText,
-  unsupportedQuery: state.unsupportedQuery,
-  people: state.people,
-  forMe: state.forMe,
-  ...(state.time ? { time: state.time } : {}),
-  ...(state.rooms?.length ? { rooms: state.rooms } : {}),
-});
-
 // ─── Tag filter helpers ──────────────────────────────────────────────────────
 
 export const addTagFilter = (state: ThreadFilterState, tagName: string): ThreadFilterState => {
@@ -463,40 +407,19 @@ export const collectAvailableRoomTags = (
 
 export type StatusCounts = Record<ThreadFilterKey, number>;
 
-/** Keep people, tags, text and sort, but replace every legacy status restriction. */
-export const selectThreadWorkflowTab = (
-  state: ThreadFilterState,
-  tab: ThreadWorkflowTab
-): ThreadFilterState => ({
-  ...state,
-  tab,
-  resolved: 'any',
-  snoozed: 'any',
-  streaming: 'any',
-  scheduled: 'any',
-  unread: 'any',
-  idle: 'any',
-  statusMode: 'and',
-});
-
-/**
- * Project a persisted filter state onto the controls that are currently visible.
- * Persisted advanced filters remain stored so they can be restored when those controls
- * become available again.
- */
+/** Agent-only statuses cannot be evaluated in rooms without an agent workflow. */
 export const projectThreadFilterState = (
   state: ThreadFilterState,
-  simpleMode: boolean,
   hasMindroomAgents: boolean
-): ThreadFilterState => {
-  if (simpleMode) {
-    return hasMindroomAgents
-      ? simplifyThreadFilterState(state)
-      : simplifyAgentlessSimpleThreadFilterState(state);
-  }
-  if (!hasMindroomAgents) return simplifyAgentlessThreadFilterState(state);
-  return state.tab ? selectThreadWorkflowTab(state, state.tab) : state;
-};
+): ThreadFilterState =>
+  hasMindroomAgents
+    ? state
+    : {
+        ...state,
+        streaming: 'any',
+        scheduled: 'any',
+        idle: 'any',
+      };
 
 /** Applies a raw search query string, parsing DSL tokens only when agent controls are shown. */
 export const applyThreadSearchQuery = (
@@ -508,9 +431,7 @@ export const applyThreadSearchQuery = (
     ? applyParsedThreadFilterQuery(state, parseThreadFilterQuery(query))
     : {
         ...state,
-        // With agent controls hidden, the retained search field is plain
-        // text. Preserve agent filters in storage and treat is:/tag: tokens
-        // literally instead of mutating invisible filter dimensions.
+        // Agentless rooms use ordinary text search. Facets remain independently editable.
         freeText: normalizeThreadSearchText(query),
         unsupportedQuery: '',
       };

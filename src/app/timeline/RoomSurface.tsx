@@ -16,10 +16,8 @@ import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { useInitialClientCatchup } from '../matrix/hooks/useInitialClientCatchup';
 import type { ThreadSortFreezeState } from '../event-store/threads/roomThreadOverviewModel';
 import { RoomThreadOverview } from '../threads/overview/RoomThreadOverview';
-import { ThreadPeopleFilter } from '../threads/overview/ThreadPeopleFilter';
 import { useThreadSortFreezeController } from '../threads/overview/threadSortFreezeController';
 import {
-  DIRECT_ROOM_TIMELINE_FILTER_STATE,
   listedThreadFilterState,
   resolveRoomTimelineViewState,
 } from '../event-store/timeline/roomTimelineViewState';
@@ -105,7 +103,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const { mx, alive, engine, sessionId, settings, filters } = env;
   const compactViewRequested = viewMode === 'compact';
   const clientCatchingUp = useInitialClientCatchup(compactViewRequested ? mx : undefined);
-  const plainConversation = viewMode === 'threaded' && !hasMindroomAgents;
   const listedFilterState = useMemo(
     () => listedThreadFilterState(threadFilterState, props.threadSections === true),
     [props.threadSections, threadFilterState]
@@ -113,7 +110,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const viewState = resolveRoomTimelineViewState({
     eventId,
     focusEventInRoom: props.focusEventInRoom,
-    threadFilterState: plainConversation ? DIRECT_ROOM_TIMELINE_FILTER_STATE : listedFilterState,
+    threadFilterState: listedFilterState,
     threadId: undefined,
     viewMode,
   });
@@ -541,14 +538,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     unreadInfo,
   });
 
-  const filterBarShown =
-    viewState.showRoomThreadOverviewControls && !plainConversation && !settings.hideThreadFilterBar;
+  const filterBarShown = viewState.showRoomThreadOverviewControls && !settings.hideThreadFilterBar;
   const sectionsOffered = compactCards && hasMindroomAgents;
   const threadSectionsShown = sectionsOffered && props.threadSections === true;
-  const singleBucketTab =
-    threadFilterState.tab && threadFilterState.tab !== 'all' ? threadFilterState.tab : undefined;
-  const columnsOffered =
-    sectionsOffered && Boolean(props.onToggleThreadColumns) && !singleBucketTab;
+  const columnsOffered = sectionsOffered && props.threadColumnsAvailable === true;
   const threadColumnsShown = threadSectionsShown && columnsOffered && props.threadColumns === true;
   const overviewOrdering = compactCards
     ? threadIndex.compactOverviewOrdering
@@ -562,43 +555,39 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const filterBar = filterBarShown && (
     <FilterBarSlot onHeight={setFilterBarHeight}>
       <RoomThreadOverview
-        roomId={room.roomId}
+        view={compactCards ? 'compact' : 'threads'}
         hasMindroomAgents={hasMindroomAgents}
         threadCount={overviewOrdering.displayOrderedIds.length}
         totalThreadCount={overviewRoots.ids.length}
         statusCounts={threadIndex.statusCounts}
-        bucketCounts={threadIndex.bucketCounts}
-        countsSettled={threadIndex.threadListSettled}
-        onSelectTab={props.onSelectTab ?? NOOP}
         tagCounts={threadIndex.tagCounts}
         state={threadFilterState}
         availableTags={threadIndex.availableRoomTags}
         isThreadSortFrozen={!!threadSortFreezeState}
         onSortDirectionChange={props.onSortDirectionChange ?? NOOP}
         onToggleThreadSortFreeze={props.onToggleThreadSortFreeze ?? NOOP}
-        onToggleUnresolvedOnly={props.onToggleUnresolvedOnly ?? NOOP}
+        onUpdateFilters={props.onUpdateFilters}
         onToggleForMe={props.onToggleForMe}
         onReset={props.onReset ?? NOOP}
         onAddTag={props.onAddTag ?? NOOP}
         onRemoveTag={props.onRemoveTag ?? NOOP}
         onClearTags={props.onClearTags ?? NOOP}
         onSearchQueryChange={props.onSearchQueryChange ?? NOOP}
-        threadSections={threadSectionsShown}
-        onToggleThreadSections={sectionsOffered ? props.onToggleThreadSections : undefined}
-        threadColumns={threadColumnsShown}
-        onToggleThreadColumns={columnsOffered ? props.onToggleThreadColumns : undefined}
+        layout={threadColumnsShown ? 'columns' : threadSectionsShown ? 'group' : 'list'}
+        onSelectLayout={sectionsOffered ? props.onSelectLayout : undefined}
+        showColumns={columnsOffered}
         hideEmptyState={compactCards && threadIndex.showCompactRoomView}
-        peopleFilter={
-          props.onTogglePerson && (
-            <ThreadPeopleFilter
-              room={room}
-              records={overviewRecords}
-              selected={threadFilterState.people}
-              onShown={onPeopleListShown}
-              onToggle={props.onTogglePerson}
-              onClear={props.onClearPeople ?? NOOP}
-            />
-          )
+        peopleFacet={
+          props.onTogglePerson
+            ? {
+                room,
+                records: overviewRecords,
+                selected: threadFilterState.people,
+                onShown: onPeopleListShown,
+                onToggle: props.onTogglePerson,
+                onClear: props.onClearPeople ?? NOOP,
+              }
+            : undefined
         }
       />
     </FilterBarSlot>

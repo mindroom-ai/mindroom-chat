@@ -2477,7 +2477,7 @@
       },
       "filters": {
         "title": "Filter blenden gelöste Threads aus",
-        "text": "„Thread-Filter“, in der Kopfzeile des Raums oder in seinem Menü, blendet diese Leiste ein und aus. „Ungelöst“ blendet gelöste Threads aus: Schalte es aus, um sie wieder zu sehen. „Letzte Antwort“ ändert die Reihenfolge, und das Filtersymbol am Ende der Leiste öffnet „Erweiterte Filter“, die den Rest finden, auch zurückgestellte Threads."
+        "text": "Der Schalter Thread-Filter in der Raumkopfzeile oder im Menü blendet diese Leiste ein und aus. Öffne in der kompakten Liste Filter, wähle Sichtbarkeit und aktiviere Erledigte anzeigen. Dort kannst du auch zurückgestellte Threads anzeigen. Zeit filtert nach letzter Aktivität und Letzte Antwort ändert die Sortierung."
       },
       "views": {
         "title": "Zwei Ansichten eines Raums",

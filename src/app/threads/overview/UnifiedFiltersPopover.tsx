@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconFilter } from '@tabler/icons-react';
 import { Checkbox, Text } from 'folds';
@@ -67,7 +67,7 @@ export function UnifiedFiltersPopover({
     {
       id: 'visibility',
       label: t('threadFilter.visibility'),
-      count: options.filter(({ key, off }) => state[key] !== off).length,
+      count: options.filter(({ key, on }) => state[key] === on).length,
       panel: (
         <div className={css.Visibility} onMouseDown={(event) => event.preventDefault()}>
           {options.map(({ key, label, on, off }) => (
@@ -78,7 +78,15 @@ export function UnifiedFiltersPopover({
                 checked={state[key] === on}
                 readOnly
                 onClick={() =>
-                  onUpdate((prev) => ({ ...prev, [key]: prev[key] === on ? off : on }))
+                  onUpdate((prev) => {
+                    const next = prev[key] === on ? off : on;
+                    // Unread only is a restriction, not an extra alternative in an OR query.
+                    return {
+                      ...prev,
+                      [key]: next,
+                      statusMode: key === 'unread' && next === on ? 'and' : prev.statusMode,
+                    };
+                  })
                 }
               />
               <Text as="span" size="T200">
@@ -96,6 +104,34 @@ export function UnifiedFiltersPopover({
   const name = (label: string, n: number) =>
     n ? t('threadFilter.activeCount', { label, number: digits(n) }) : label;
   const label = t('thread.filters.open');
+  const navigate = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const at = facets.indexOf(active);
+    const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+    const verticalStep = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    const step =
+      verticalStep ||
+      (event.key === 'ArrowRight'
+        ? rtl
+          ? -1
+          : 1
+        : event.key === 'ArrowLeft'
+          ? rtl
+            ? 1
+            : -1
+          : 0);
+    const next =
+      event.key === 'Home'
+        ? facets[0]
+        : event.key === 'End'
+          ? facets.at(-1)
+          : step
+            ? facets[(at + step + facets.length) % facets.length]
+            : undefined;
+    if (!next) return;
+    event.preventDefault();
+    setTab(next.id);
+    document.getElementById(`${id}-${next.id}`)?.focus();
+  };
 
   return (
     <ToolbarPopover
@@ -114,37 +150,7 @@ export function UnifiedFiltersPopover({
       {() => (
         <>
           <div className={css.Body}>
-            <div
-              className={css.Tabs}
-              role="tablist"
-              aria-label={label}
-              onKeyDown={(event) => {
-                const at = facets.indexOf(active);
-                const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
-                const step =
-                  event.key === 'ArrowRight'
-                    ? rtl
-                      ? -1
-                      : 1
-                    : event.key === 'ArrowLeft'
-                      ? rtl
-                        ? 1
-                        : -1
-                      : 0;
-                const next =
-                  event.key === 'Home'
-                    ? facets[0]
-                    : event.key === 'End'
-                      ? facets.at(-1)
-                      : step
-                        ? facets[(at + step + facets.length) % facets.length]
-                        : undefined;
-                if (!next) return;
-                event.preventDefault();
-                setTab(next.id);
-                document.getElementById(`${id}-${next.id}`)?.focus();
-              }}
-            >
+            <div className={css.Tabs} role="tablist" aria-label={label}>
               {facets.map((facet) => (
                 <button
                   key={facet.id}
@@ -157,6 +163,7 @@ export function UnifiedFiltersPopover({
                   tabIndex={facet === active ? 0 : -1}
                   aria-label={name(facet.label, facet.count)}
                   data-initial-focus={facet === active ? '' : undefined}
+                  onKeyDown={navigate}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     event.currentTarget.focus();
@@ -196,8 +203,8 @@ export function UnifiedFiltersPopover({
                     const next: ThreadFilterState = { ...prev, tags: new Map() };
                     if (roomsFacet) next.rooms = undefined;
                     if (peopleFacet) next.people = undefined;
-                    options.forEach(({ key, off }) => {
-                      next[key] = off;
+                    options.forEach(({ key, on, off }) => {
+                      if (prev[key] === on) next[key] = off;
                     });
                     return next;
                   });

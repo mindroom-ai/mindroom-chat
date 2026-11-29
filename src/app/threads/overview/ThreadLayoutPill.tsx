@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconList } from '@tabler/icons-react';
 import { Icon, Text, Tooltip } from 'folds';
@@ -36,41 +36,29 @@ export function ThreadLayoutPill({
       : []),
   ] as const;
 
+  const navigate = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const buttons = [...(group.current?.querySelectorAll('button') ?? [])];
+    const at = buttons.indexOf(event.currentTarget);
+    if (at < 0) return;
+    const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+    const step =
+      event.key === 'ArrowRight' ? (rtl ? -1 : 1) : event.key === 'ArrowLeft' ? (rtl ? 1 : -1) : 0;
+    const next =
+      event.key === 'Home'
+        ? buttons[0]
+        : event.key === 'End'
+          ? buttons.at(-1)
+          : step === 0
+            ? undefined
+            : buttons[(at + step + buttons.length) % buttons.length];
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
+  };
+
   return (
-    <div
-      ref={group}
-      className={css.Track}
-      role="group"
-      aria-label={t('threadFilter.layout')}
-      onKeyDown={(event) => {
-        const buttons = [...event.currentTarget.querySelectorAll('button')];
-        const at = buttons.indexOf(event.target as HTMLButtonElement);
-        if (at < 0) return;
-        const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
-        const step =
-          event.key === 'ArrowRight'
-            ? rtl
-              ? -1
-              : 1
-            : event.key === 'ArrowLeft'
-              ? rtl
-                ? 1
-                : -1
-              : 0;
-        const next =
-          event.key === 'Home'
-            ? buttons[0]
-            : event.key === 'End'
-              ? buttons.at(-1)
-              : step === 0
-                ? undefined
-                : buttons[(at + step + buttons.length) % buttons.length];
-        if (next) {
-          event.preventDefault();
-          next.focus();
-        }
-      }}
-    >
+    <div ref={group} className={css.Track} role="group" aria-label={t('threadFilter.layout')}>
       <span ref={pill} className={css.Pill} aria-hidden="true" />
       {options.map(({ id, label, icon }) => (
         <TooltipProvider
@@ -91,6 +79,7 @@ export function ThreadLayoutPill({
               aria-label={label}
               aria-pressed={layout === id}
               data-layout-option={id}
+              onKeyDown={navigate}
               onClick={() => onSelect(id)}
             >
               <span className={css.Glyph} aria-hidden="true">

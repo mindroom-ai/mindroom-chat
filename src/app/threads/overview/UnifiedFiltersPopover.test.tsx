@@ -89,6 +89,16 @@ it('counts only owned facets, switches them with the keyboard, and clears them w
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+it('does not badge a DSL status that Visibility cannot represent', () => {
+  render(
+    <TestFilters
+      initial={{ ...createDefaultRoomThreadFilterState('compact'), unread: 'exclude' }}
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+  expect(screen.queryByRole('button', { name: 'Clear facet filters' })).toBeNull();
+});
+
 it.each<[ThreadFilterView, boolean, string[]]>([
   ['compact', false, ['Include Done', 'Include Snoozed', 'Unread only']],
   ['compact', true, ['Unread only']],

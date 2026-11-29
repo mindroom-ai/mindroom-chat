@@ -10,7 +10,6 @@ import {
 import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { InsetScrollbar } from '../../ui/InsetScrollbar';
 import { MOST_ROWS_IN_MOTION, useListMotion } from '../../ui/listMotion';
@@ -18,10 +17,7 @@ import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollA
 import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import * as css from './CompactRoomView.css';
-import {
-  CompactCardList,
-  renderCompactSections,
-} from './CompactThreadCardChrome';
+import { CompactCardList, renderCompactSections } from './CompactThreadCardChrome';
 import {
   type CompactFocusRequest,
   compactFocusPlace,
@@ -40,7 +36,6 @@ export type CompactRoomVerticalBodyProps = {
   groups: Record<string, string[]>;
   groupDescriptors: readonly CompactBlockGroup[];
   folded: CompactThreadSectionId[];
-  singleBucketTab: ThreadWorkflowBucket | undefined;
   sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
   shownRows: string[];
   pinnedRootIds: string[];
@@ -78,7 +73,6 @@ export function CompactRoomVerticalBody({
   groups,
   groupDescriptors,
   folded,
-  singleBucketTab,
   sectionCounts,
   bucketMotion,
   shownRows,
@@ -238,6 +232,7 @@ export function CompactRoomVerticalBody({
               onThreadClick={onThreadClick}
               onSetResolved={onSetResolved}
               onReset={emptyState.onReset}
+              onShowAll={emptyState.onShowAll}
               onToggleForMe={emptyState.onToggleForMe}
               onShowSnoozed={emptyState.onShowSnoozed}
               onRestoreFocus={onRestoreFocus}
@@ -255,7 +250,6 @@ export function CompactRoomVerticalBody({
             bucketMotion,
             rows: blocks.rows,
             folded,
-            singleBucketTab,
             onToggle: onToggleFold,
             scrollRef: viewRef,
             renderCard: renderModelCard,

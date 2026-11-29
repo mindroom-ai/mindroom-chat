@@ -209,7 +209,6 @@ function Fixture() {
             onClearTags={() => {}}
             onRemoveTag={() => {}}
             onAddTag={(tag) => setThreadAction(`Tag: ${tag}`)}
-            onSelectTab={(tab) => setThreadAction(`Tab: ${tab}`)}
             onSearchQueryChange={() => {}}
           />
           <output>{threadAction}</output>

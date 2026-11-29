@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { Direction } from 'matrix-js-sdk';
 import { Box } from 'folds';
+import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import { CompactRoomView } from '../threads/overview/CompactRoomView';
@@ -77,16 +78,13 @@ export function CompactRoomSurface({
         filterBarShown={state.filterBarShown}
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}
         columnsMode={state.threadColumnsShown}
-        singleBucketTab={
-          state.threadSectionsShown && threadFilterState.tab && threadFilterState.tab !== 'all'
-            ? threadFilterState.tab
-            : undefined
-        }
         emptyState={{
           filterState: threadFilterState,
           now: threadIndex.snoozeNow,
           canCompose: state.trusted.canCompose,
           onReset: props.onReset ?? NOOP,
+          // Show all is an explicit override, while Reset restores Compact's exclusions.
+          onShowAll: () => props.onUpdateFilters?.(createDefaultThreadFilterState),
           onToggleForMe: props.onToggleForMe,
           onShowSnoozed: props.onShowSnoozed ?? props.onReset ?? NOOP,
         }}

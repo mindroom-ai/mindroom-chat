@@ -2557,7 +2557,7 @@
       },
       "filters": {
         "title": "I filtri nascondono i thread risolti",
-        "text": "Filtri dei thread, nell’intestazione della stanza o nel suo menu, mostra e nasconde questa barra. Irrisolto nasconde i thread risolti: disattivalo per rivederli. Ultima risposta cambia l’ordine e l’icona del filtro alla fine della barra apre Filtri avanzati, che trovano il resto, anche i thread posticipati."
+        "text": "Il comando Filtri delle conversazioni nell’intestazione o nel menu della stanza mostra o nasconde questa barra. Nell’elenco Compatto, apri Filtri, scegli Visibilità e attiva Includi completate. Puoi includere anche quelle rimandate. Periodo filtra per attività recente e Ultima risposta cambia l’ordinamento."
       },
       "views": {
         "title": "Due viste di una stanza",

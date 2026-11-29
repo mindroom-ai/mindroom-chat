@@ -30,10 +30,8 @@ import {
 import {
   computeThreadRecordStatusCounts,
   computeThreadRecordTagCounts,
-  computeThreadWorkflowCounts,
   filterThreadRecordRootIds,
 } from '../../event-store/threads/threadRecordOverview';
-import type { ThreadWorkflowCounts } from '../../event-store/threads/threadWorkflow';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
 export type SpaceRoomItem = {
@@ -302,7 +300,6 @@ export type FilterAndSortSpaceThreadsOptions = {
   /** Already-pruned room selection (`undefined` means all rooms in the Space). */
   selectedRoomIds: ReadonlySet<string> | undefined;
   filterState: ThreadFilterState;
-  simpleMode: boolean;
   snoozeNow: number;
   quietNow?: number;
   hasMindroomAgents: boolean;
@@ -321,7 +318,6 @@ export type SpaceThreadsResult = {
   sections: CompactThreadSection[];
   needsYouActivityTs?: ReadonlyMap<string, number>;
   nextQuietWakeTs?: number;
-  bucketCounts: ThreadWorkflowCounts;
   statusCounts: StatusCounts;
   tagCounts: Record<string, number>;
   effectiveFilterState: ThreadFilterState;
@@ -333,7 +329,6 @@ export const filterAndSortSpaceThreads = ({
   roomsById,
   selectedRoomIds,
   filterState,
-  simpleMode,
   snoozeNow,
   quietNow = snoozeNow,
   hasMindroomAgents,
@@ -366,7 +361,7 @@ export const filterAndSortSpaceThreads = ({
   const tagCounts = computeThreadRecordTagCounts(scopedKeys, keyedRecordMap);
 
   const effective: ThreadFilterState = {
-    ...projectThreadFilterState(filterState, simpleMode, hasMindroomAgents),
+    ...projectThreadFilterState(filterState, hasMindroomAgents),
     rooms: selectedRoomIds ? [...selectedRoomIds].sort() : undefined,
   };
   const searchTokens = normalizeThreadSearchText(effective.freeText).split(' ').filter(Boolean);
@@ -382,13 +377,6 @@ export const filterAndSortSpaceThreads = ({
 
   const isForUser = (key: string) => entryByKey.get(key)?.isForUser ?? false;
   const recordFilter: ThreadFilterState = { ...effective, freeText: '' };
-  const bucketCounts = computeThreadWorkflowCounts(
-    searchMatchedKeys,
-    keyedRecordMap,
-    recordFilter,
-    snoozeNow,
-    isForUser
-  );
   const orderedKeys = [
     ...filterThreadRecordRootIds(
       searchMatchedKeys,
@@ -428,7 +416,6 @@ export const filterAndSortSpaceThreads = ({
     sections: grouped?.sections ?? [],
     needsYouActivityTs: grouped?.needsYouActivityTs,
     nextQuietWakeTs: grouped?.nextQuietWakeTs,
-    bucketCounts,
     statusCounts,
     tagCounts,
     effectiveFilterState: effective,

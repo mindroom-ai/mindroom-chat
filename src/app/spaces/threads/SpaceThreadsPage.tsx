@@ -9,18 +9,15 @@ import {
   addTagFilter,
   applyFrozenThreadOrder,
   applyThreadSearchQuery,
-  createDefaultThreadFilterState,
+  createDefaultRoomThreadFilterState,
   createThreadSortControlSignature,
   removeTagFilter,
-  resetThreadFilterState,
-  selectThreadWorkflowTab,
   showsFilteredEmptyState,
   type ThreadFilterState,
   type ThreadSortFreezeState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import { usePinnedEventIdsByRoom } from '../../event-store/threads/useThreadPinning';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
@@ -31,8 +28,6 @@ import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { chatRoomParentsAtom, roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
-import { settingsAtom } from '../../preferences/settings';
-import { useSetting } from '../../preferences/useSetting';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
@@ -42,12 +37,13 @@ import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSe
 import { useCompactColumnsAvailable } from '../../threads/overview/useCompactColumnsAvailable';
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
 import { RoomThreadOverview } from '../../threads/overview/RoomThreadOverview';
-import { ThreadPeopleFilter } from '../../threads/overview/ThreadPeopleFilter';
 import { useThreadSortFreezeController } from '../../threads/overview/threadSortFreezeController';
 import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
+import { useThreadTimeNow } from '../../threads/overview/useThreadTimeNow';
+import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
 import { Page } from '../../ui/page/Page';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { SpaceRoomFilter } from './SpaceRoomFilter';
+import { resolveSelectedRoomLabels, RoomFilterPanel } from './SpaceRoomFilter';
 import { SpaceThreadComposer } from './SpaceThreadComposer';
 import { SpaceThreadsHeader } from './SpaceThreadsHeader';
 import {
@@ -104,11 +100,10 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
   const directRoomIds = useAtomValue(mDirectAtom);
   const roomToParents = useAtomValue(roomToParentsAtom);
   const chatRooms = useAtomValue(chatRoomParentsAtom);
-  const [simpleMode] = useSetting(settingsAtom, 'simpleThreadFilters');
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, space.roomId), [myUserId, space.roomId])
   );
-  const defaultFilterState = useMemo(() => createDefaultThreadFilterState(), []);
+  const defaultFilterState = useMemo(() => createDefaultRoomThreadFilterState('space'), []);
   const filterState = storedFilterState ?? defaultFilterState;
   const [compactSections, updateCompactSections] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(myUserId), [myUserId])
@@ -195,6 +190,16 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
   const snoozeNow = useSnoozeNow(
     useMemo(() => allSpaceEntries.map((entry) => entry.snoozedUntilTs), [allSpaceEntries])
   );
+  const hasTimeFilter = filterState.time !== undefined;
+  const timeActivity = useMemo(
+    () =>
+      hasTimeFilter && !paused
+        ? allSpaceEntries.map((entry) => getThreadRecordActivityTs(entry.threadRecord))
+        : [],
+    [allSpaceEntries, hasTimeFilter, paused]
+  );
+  const timeNow = useThreadTimeNow(filterState.time, timeActivity, paused);
+  const filterNow = Math.max(snoozeNow, timeNow);
   const quietNow = Math.max(snoozeNow, quietClock.now);
 
   const result = useMemo(
@@ -205,8 +210,7 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
           roomsById,
           selectedRoomIds: effectiveSelectedRoomIds,
           filterState,
-          simpleMode,
-          snoozeNow,
+          snoozeNow: filterNow,
           quietNow,
           hasMindroomAgents,
           groupSections: sectionsEnabled,
@@ -234,8 +238,7 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
       compactSections.order,
       roomsById,
       sectionsEnabled,
-      simpleMode,
-      snoozeNow,
+      filterNow,
     ]
   );
 
@@ -257,8 +260,7 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
       })}|${activeRoomIds.join(',')}`,
     [activeRoomIds, result.effectiveFilterState]
   );
-  const effectiveSortFreezeState =
-    hasMindroomAgents && !simpleMode && !sectionsEnabled ? threadSortFreezeState : null;
+  const effectiveSortFreezeState = !sectionsEnabled ? threadSortFreezeState : null;
   useThreadSortFreezeController({
     activeLiveOverviewThreadRootIds: result.orderedKeys,
     setThreadSortFreezeState,
@@ -313,11 +315,7 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
     [mx, navigateRoom, navigateRoomThread]
   );
 
-  const singleBucketTab: ThreadWorkflowBucket | undefined =
-    result.effectiveFilterState.tab && result.effectiveFilterState.tab !== 'all'
-      ? result.effectiveFilterState.tab
-      : undefined;
-  const columnsOffered = hasMindroomAgents && columnsAvailable && !singleBucketTab;
+  const columnsOffered = hasMindroomAgents && columnsAvailable;
   const columnsEnabled = sectionsEnabled && columnsOffered && compactSections.columns;
   const isSettled = indexSnapshot.bootstrapped && threadListsSettled;
   const showLoading = !isSettled && result.scopedTotalCount === 0;
@@ -349,47 +347,49 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
         {spaceRooms.length > 0 && (
           <div className={css.OverviewSlot}>
             <RoomThreadOverview
-              roomsFilter={
-                <SpaceRoomFilter
-                  rooms={rooms}
-                  roomCounts={result.roomCounts}
-                  selectedRoomIds={effectiveSelectedRoomIds}
-                  groups={roomFilterGroups}
-                  onSelectAll={() => updateFilter((prev) => ({ ...prev, rooms: undefined }))}
-                  onToggleRoom={(id) =>
-                    updateRoomSelection((current, allRoomIds) =>
-                      toggleSpaceRoomSelection(current, id, allRoomIds)
-                    )
-                  }
-                  onToggleRoomGroup={(groupRoomIds) =>
-                    updateRoomSelection((current, allRoomIds) =>
-                      toggleSpaceRoomGroupSelection(current, groupRoomIds, allRoomIds)
-                    )
-                  }
-                />
-              }
-              peopleFilter={
-                <ThreadPeopleFilter
-                  rooms={memberLookupRooms}
-                  records={result.scopedRecords}
-                  selected={result.effectiveFilterState.people}
-                  onToggle={(userId) =>
-                    updateFilter((prev) => ({
-                      ...prev,
-                      people: toggleThreadPerson(prev.people, userId),
-                    }))
-                  }
-                  onClear={() => updateFilter((prev) => ({ ...prev, people: undefined }))}
-                />
-              }
-              roomId={space.roomId}
+              view="space"
+              roomsFacet={{
+                labels: resolveSelectedRoomLabels(rooms, result.effectiveFilterState.rooms ?? []),
+                onRemove: (id) =>
+                  updateRoomSelection((current, allRoomIds) =>
+                    current?.has(id) ? toggleSpaceRoomSelection(current, id, allRoomIds) : undefined
+                  ),
+                panel: (
+                  <RoomFilterPanel
+                    embedded
+                    rooms={rooms}
+                    roomCounts={result.roomCounts}
+                    selectedRoomIds={effectiveSelectedRoomIds}
+                    groups={roomFilterGroups}
+                    onSelectAll={() => updateFilter((prev) => ({ ...prev, rooms: undefined }))}
+                    onToggleRoom={(id) =>
+                      updateRoomSelection((current, allRoomIds) =>
+                        toggleSpaceRoomSelection(current, id, allRoomIds)
+                      )
+                    }
+                    onToggleRoomGroup={(ids) =>
+                      updateRoomSelection((current, allRoomIds) =>
+                        toggleSpaceRoomGroupSelection(current, ids, allRoomIds)
+                      )
+                    }
+                  />
+                ),
+              }}
+              peopleFacet={{
+                rooms: memberLookupRooms,
+                records: result.scopedRecords,
+                selected: result.effectiveFilterState.people,
+                onToggle: (userId) =>
+                  updateFilter((prev) => ({
+                    ...prev,
+                    people: toggleThreadPerson(prev.people, userId),
+                  })),
+                onClear: () => updateFilter((prev) => ({ ...prev, people: undefined })),
+              }}
               hasMindroomAgents={hasMindroomAgents}
               threadCount={displayKeys.length}
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
-              bucketCounts={result.bucketCounts}
-              countsSettled={isSettled}
-              onSelectTab={(tab) => updateFilter((prev) => selectThreadWorkflowTab(prev, tab))}
               tagCounts={result.tagCounts}
               state={result.effectiveFilterState}
               availableTags={Object.keys(result.tagCounts)}
@@ -412,38 +412,20 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
                       }
                 )
               }
-              onToggleUnresolvedOnly={() =>
-                updateFilter((prev) => ({
-                  ...prev,
-                  resolved: prev.resolved === 'exclude' ? 'any' : 'exclude',
-                }))
-              }
+              onUpdateFilters={updateFilter}
               onToggleForMe={() => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe }))}
-              onReset={() => setFilterState(resetThreadFilterState())}
+              onReset={() => setFilterState(defaultFilterState)}
               onAddTag={(tag) => updateFilter((prev) => addTagFilter(prev, tag))}
               onRemoveTag={(tag) => updateFilter((prev) => removeTagFilter(prev, tag))}
               onClearTags={() => updateFilter((prev) => ({ ...prev, tags: new Map() }))}
               onSearchQueryChange={(query) =>
                 updateFilter((prev) => applyThreadSearchQuery(prev, query, hasMindroomAgents))
               }
-              threadSections={sectionsEnabled}
-              onToggleThreadSections={
+              layout={columnsEnabled ? 'columns' : sectionsEnabled ? 'group' : 'list'}
+              showColumns={columnsOffered}
+              onSelectLayout={
                 hasMindroomAgents
-                  ? () =>
-                      updateCompactSections({
-                        type: 'SET_ON',
-                        on: columnsEnabled ? true : !compactSections.on,
-                      })
-                  : undefined
-              }
-              threadColumns={columnsEnabled}
-              onToggleThreadColumns={
-                columnsOffered
-                  ? () =>
-                      updateCompactSections({
-                        type: 'SET_COLUMNS',
-                        columns: !compactSections.columns,
-                      })
+                  ? (layout) => updateCompactSections({ type: 'SET_LAYOUT', layout })
                   : undefined
               }
             />
@@ -462,7 +444,6 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
           foldedSections={compactSections.folded}
           sectionOrder={compactSections.order}
           columns={columnsEnabled}
-          singleBucketTab={singleBucketTab}
           onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
           onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
           roomsById={roomsById}

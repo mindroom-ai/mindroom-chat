@@ -16,7 +16,6 @@ import type { Room } from 'matrix-js-sdk';
 import { canPinRoomEvents, setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import {
@@ -43,10 +42,7 @@ import {
   compactListBlockGroups,
   compactSectionBlockGroups,
 } from '../../threads/overview/compactBlockGroups';
-import {
-  buildTimeBandBeforeIdMap,
-  useTimeBandNow,
-} from '../../threads/overview/compactTimeBands';
+import { buildTimeBandBeforeIdMap, useTimeBandNow } from '../../threads/overview/compactTimeBands';
 import {
   CompactThreadCardRow,
   getCompactCardRowActions,
@@ -300,7 +296,6 @@ export type SpaceThreadsListProps = {
   foldedSections: readonly CompactThreadSectionId[];
   sectionOrder?: readonly CompactThreadSectionId[];
   columns?: boolean;
-  singleBucketTab?: ThreadWorkflowBucket;
   onToggleSectionFold: (id: CompactThreadSectionId) => void;
   onReorderSections?: (order: CompactThreadSectionId[]) => void;
   roomsById: ReadonlyMap<string, SpaceRoomItem>;
@@ -327,7 +322,6 @@ export function SpaceThreadsList({
   foldedSections,
   sectionOrder,
   columns = false,
-  singleBucketTab,
   onToggleSectionFold,
   onReorderSections,
   roomsById,
@@ -438,7 +432,7 @@ export function SpaceThreadsList({
     ? getThreadPrimarySummaryText(menuEntry.threadRecord.presentation)
     : menu?.viewModel.primarySummaryText;
   const columnsShown = Boolean(
-    columns && sections && !singleBucketTab && !showLoading && !emptyKey && entryKeys.length > 0
+    columns && sections && !showLoading && !emptyKey && entryKeys.length > 0
   );
   const sectionCounts = useMemo(
     () => new Map(sections?.map(({ id, rootIds }) => [id, rootIds.length] as const)),
@@ -459,21 +453,25 @@ export function SpaceThreadsList({
   }, [pinnedByRoom]);
   const groupDescriptors = useMemo(() => {
     if (sections) {
-      return compactSectionBlockGroups(
-        sections,
-        foldedSections,
-        singleBucketTab,
-        pins,
-        needsYouActivityTs,
-        bandNow
-      );
+      return compactSectionBlockGroups(sections, foldedSections, pins, needsYouActivityTs, bandNow);
     }
     if (!listTimeBandsEnabled) return [{ key: 'ordinary', rootIds: [...entryKeys] }];
     // Match the activity timestamp in Space's cross-room sort, including a local pending reply.
-    return compactListBlockGroups(entryKeys, pins, (id) => entryByKey.get(id)?.lastActivityTs, bandNow);
+    return compactListBlockGroups(
+      entryKeys,
+      pins,
+      (id) => entryByKey.get(id)?.lastActivityTs,
+      bandNow
+    );
   }, [
-    bandNow, entryByKey, entryKeys, foldedSections, listTimeBandsEnabled, needsYouActivityTs,
-    pins, sections, singleBucketTab,
+    bandNow,
+    entryByKey,
+    entryKeys,
+    foldedSections,
+    listTimeBandsEnabled,
+    needsYouActivityTs,
+    pins,
+    sections,
   ]);
   const groups = useMemo(
     () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
@@ -482,7 +480,12 @@ export function SpaceThreadsList({
   const bandBeforeId = useMemo(() => {
     const needsYou = columnsShown && sections?.find(({ id }) => id === 'needsYou');
     return needsYou && needsYouActivityTs
-      ? buildTimeBandBeforeIdMap(needsYou.rootIds, pins, (id) => needsYouActivityTs.get(id), bandNow)
+      ? buildTimeBandBeforeIdMap(
+          needsYou.rootIds,
+          pins,
+          (id) => needsYouActivityTs.get(id),
+          bandNow
+        )
       : undefined;
   }, [bandNow, columnsShown, needsYouActivityTs, pins, sections]);
   const resolvedMemory = scrollMemory ?? fallbackMemoryRef.current;
@@ -549,7 +552,6 @@ export function SpaceThreadsList({
           bucketMotion={bucketMotion}
           groupDescriptors={groupDescriptors}
           foldedSections={foldedSections}
-          singleBucketTab={singleBucketTab}
           entryByKey={entryByKey}
           roomsById={roomsById}
           scrollMemory={resolvedMemory}

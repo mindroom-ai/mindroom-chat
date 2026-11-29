@@ -37,7 +37,10 @@ const renderThreadedView = async (hasMindroomAgents: boolean) => {
           summaryMap: new Map(),
           onStoreThreadSummary: vi.fn(),
           // The stored default: Last Reply, newest first.
-          threadFilterState: createDefaultThreadFilterState(),
+          threadFilterState: {
+            ...createDefaultThreadFilterState(),
+            sortBy: hasMindroomAgents ? 'lastReply' : 'natural',
+          },
           threadSortFreezeState: null,
           viewMode: 'threaded',
           editor: {} as never,
@@ -59,10 +62,10 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$third', '$second']);
   });
 
-  it('keeps a room without agents in the order it was sent, without the bar', async () => {
+  it('keeps a room without agents in the order it was sent, with the same toolbar', async () => {
     const renderer = await renderThreadedView(false);
 
-    expect(renderer.root.findAllByType(roomThreadOverviewType as never)).toHaveLength(0);
+    expect(renderer.root.findAllByType(roomThreadOverviewType as never)).toHaveLength(1);
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$second', '$third']);
   });
 });

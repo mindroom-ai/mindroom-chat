@@ -39,7 +39,6 @@ import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
 import { step } from './compactShownOrder';
 import { getCompactRoomSectionsAtom } from './compactRoomSections';
-import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import { ThreadCardDetails } from './ThreadCardDetails';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
@@ -86,7 +85,6 @@ export type CompactRoomViewProps = {
    * so it is unset there). That section stays open with a plain non-collapsible header without
    * changing its stored fold, so switching to Done still shows Done threads immediately.
    */
-  singleBucketTab?: ThreadWorkflowBucket;
   /** Filter context and actions for the rich empty state when filters hide every thread. */
   emptyState?: CompactRoomEmptyStateConfig;
 };
@@ -114,7 +112,6 @@ export function CompactRoomView({
   filterBarShown = false,
   sectionsNow,
   columnsMode = false,
-  singleBucketTab,
   emptyState,
 }: CompactRoomViewProps) {
   const { t } = useTranslation();
@@ -151,30 +148,22 @@ export function CompactRoomView({
   const { roomId } = room;
   const shownRef = useRef<{
     roomId: string;
-    singleBucketTab: ThreadWorkflowBucket | undefined;
+    filterScopeKey: string;
     sections: CompactThreadSection[] | undefined;
     rows: string[];
   }>(undefined);
   const heldSections = useMemo(() => {
     const shown = shownRef.current;
-    // Sections start live when entering from flat, from another room, or from another bucket tab.
+    // Sections start live when entering from flat, from another room, or after a filter change.
     return orderHeld &&
       threadSections &&
       shown?.roomId === roomId &&
-      shown.singleBucketTab === singleBucketTab &&
+      shown.filterScopeKey === filterScopeKey &&
       shown.sections
       ? step(shown.sections, threadSections, true, sectionsChoice.order)
       : threadSections;
-  }, [orderHeld, roomId, sectionsChoice.order, singleBucketTab, threadSections]);
-  // Under a single-bucket workflow tab (such as Done), that section stays open without
-  // changing its stored fold, so switching to Done still shows Done threads immediately.
-  const folded = useMemo(
-    () =>
-      singleBucketTab
-        ? sectionsChoice.folded.filter((id) => id !== singleBucketTab)
-        : sectionsChoice.folded,
-    [sectionsChoice.folded, singleBucketTab]
-  );
+  }, [orderHeld, roomId, sectionsChoice.order, filterScopeKey, threadSections]);
+  const folded = sectionsChoice.folded;
   const toggleFold = useCallback(
     (id: CompactThreadSectionId) => updateSectionsChoice({ type: 'TOGGLE_FOLD', id }),
     [updateSectionsChoice]
@@ -204,24 +193,15 @@ export function CompactRoomView({
     return flat!.rootIds;
   }, [holdFlat, listedRows, roomId]);
   useLayoutEffect(() => {
-    shownRef.current = { roomId, singleBucketTab, sections: heldSections, rows: shownRows };
-  }, [heldSections, roomId, shownRows, singleBucketTab]);
+    shownRef.current = { roomId, filterScopeKey, sections: heldSections, rows: shownRows };
+  }, [heldSections, roomId, shownRows, filterScopeKey]);
 
-  const columnsShown = Boolean(
-    columnsMode && heldSections && !singleBucketTab && threadRootIds.length > 0
-  );
+  const columnsShown = Boolean(columnsMode && heldSections && threadRootIds.length > 0);
   const bandNow = useTimeBandNow(Boolean(heldSections) || listTimeBandsEnabled);
   const pins = useMemo(() => new Set(pinnedRootIds), [pinnedRootIds]);
   const groupDescriptors = useMemo(() => {
     if (heldSections) {
-      return compactSectionBlockGroups(
-        heldSections,
-        folded,
-        singleBucketTab,
-        pins,
-        needsYouActivityTs,
-        bandNow
-      );
+      return compactSectionBlockGroups(heldSections, folded, pins, needsYouActivityTs, bandNow);
     }
     return compactListBlockGroups(
       shownRows,
@@ -233,8 +213,14 @@ export function CompactRoomView({
       listTimeBandsEnabled ? bandNow : undefined
     );
   }, [
-    bandNow, folded, heldSections, listTimeBandsEnabled, needsYouActivityTs,
-    pins, shownRows, singleBucketTab, threadRecordMap,
+    bandNow,
+    folded,
+    heldSections,
+    listTimeBandsEnabled,
+    needsYouActivityTs,
+    pins,
+    shownRows,
+    threadRecordMap,
   ]);
   const groups = useMemo(
     () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
@@ -243,7 +229,12 @@ export function CompactRoomView({
   const bandBeforeId = useMemo(() => {
     const needsYou = columnsShown && heldSections?.find(({ id }) => id === 'needsYou');
     return needsYou && needsYouActivityTs
-      ? buildTimeBandBeforeIdMap(needsYou.rootIds, pins, (id) => needsYouActivityTs.get(id), bandNow)
+      ? buildTimeBandBeforeIdMap(
+          needsYou.rootIds,
+          pins,
+          (id) => needsYouActivityTs.get(id),
+          bandNow
+        )
       : undefined;
   }, [bandNow, columnsShown, heldSections, needsYouActivityTs, pins]);
   const activeCardIds = useMemo(() => Object.values(groups).flat(), [groups]);
@@ -426,7 +417,6 @@ export function CompactRoomView({
           groups={groups}
           groupDescriptors={groupDescriptors}
           folded={folded}
-          singleBucketTab={singleBucketTab}
           sectionCounts={sectionCounts}
           bucketMotion={bucketMotion}
           shownRows={shownRows}

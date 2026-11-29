@@ -2557,7 +2557,7 @@
       },
       "filters": {
         "title": "Les filtres masquent les fils résolus",
-        "text": "Filtres de fils, dans l’en-tête de la salle ou dans son menu, affiche et masque cette barre. Non résolus masque les fils résolus : désactivez-le pour les revoir. Dernière réponse change l’ordre, et l’icône de filtre au bout de la barre ouvre Filtres avancés, qui trouvent le reste, y compris les fils reportés."
+        "text": "La commande Filtres de fils dans l’en-tête ou le menu du salon affiche ou masque cette barre. Dans la liste compacte, ouvrez Filtres, choisissez Visibilité et activez Inclure les fils terminés. Vous pouvez aussi inclure les fils reportés. Période filtre par activité récente et Dernière réponse change l’ordre de tri."
       },
       "views": {
         "title": "Deux vues d’une salle",

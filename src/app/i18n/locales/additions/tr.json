@@ -2477,7 +2477,7 @@
       },
       "filters": {
         "title": "Filtreler çözülen konuları gizler",
-        "text": "Odanın üst çubuğundaki veya menüsündeki “Konu filtreleri” bu çubuğu gösterir ve gizler. “Çözülmemiş” çözülen konuları gizler; onları yeniden görmek için kapatın. “Son yanıt” sıralamayı değiştirir, çubuğun sonundaki filtre simgesiyle açılan “Gelişmiş filtreler” ise ertelenen konular dahil geri kalanını bulur."
+        "text": "Oda başlığındaki veya menüsündeki konuşma dizisi filtreleri bu çubuğu gösterir ya da gizler. Kompakt listede Filtreler’i açın, Görünürlük’ü seçin ve Tamamlananları göster’i açın. Ertelenenleri de gösterebilirsiniz. Zaman yakın zamandaki etkinliğe göre filtreler, Son yanıt sıralamayı değiştirir."
       },
       "views": {
         "title": "Bir odanın iki görünümü",

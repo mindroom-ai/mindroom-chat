@@ -241,7 +241,6 @@ describe('roomThreadOverviewModel', () => {
       const { hasSearchOnlyThreadFilters } = await import('./roomThreadOverviewModel');
 
       expect(hasSearchOnlyThreadFilters(makeDefaultState({ snoozed: 'exclude' }))).toBe(false);
-      expect(hasSearchOnlyThreadFilters(makeDefaultState({ tab: 'needsYou' }))).toBe(false);
       expect(
         hasSearchOnlyThreadFilters(makeDefaultState({ tags: new Map([['review', 'include']]) }))
       ).toBe(false);
@@ -250,8 +249,8 @@ describe('roomThreadOverviewModel', () => {
       expect(hasSearchOnlyThreadFilters(makeDefaultState({ unsupportedQuery: 'foo:bar' }))).toBe(
         true
       );
-      expect(hasSearchOnlyThreadFilters(makeDefaultState({ unread: 'include' }))).toBe(true);
-      expect(hasSearchOnlyThreadFilters(makeDefaultState({ snoozed: 'include' }))).toBe(true);
+      expect(hasSearchOnlyThreadFilters(makeDefaultState({ unread: 'include' }))).toBe(false);
+      expect(hasSearchOnlyThreadFilters(makeDefaultState({ snoozed: 'include' }))).toBe(false);
     });
   });
 
@@ -314,150 +313,76 @@ describe('roomThreadOverviewModel', () => {
     });
   });
 
-  describe('retained filter controls', () => {
-    it('keeps only an excluding snoozed filter in Simple mode', async () => {
-      const { simplifyThreadFilterState } = await import('./roomThreadOverviewModel');
-
-      expect(simplifyThreadFilterState(makeDefaultState({ snoozed: 'exclude' })).snoozed).toBe(
-        'exclude'
-      );
-      expect(simplifyThreadFilterState(makeDefaultState({ snoozed: 'include' })).snoozed).toBe(
-        'any'
-      );
+  it('projects away only agent-only statuses in a room without agents', async () => {
+    const { projectThreadFilterState } = await import('./roomThreadOverviewModel');
+    const state = makeDefaultState({
+      resolved: 'exclude',
+      unread: 'include',
+      streaming: 'include',
+      scheduled: 'exclude',
+      idle: 'include',
+      time: { kind: 'within', days: 7 },
     });
-
-    it('resets legacy status, tags and query restrictions', async () => {
-      const { resetThreadFilterState } = await import('./roomThreadOverviewModel');
-      const state = resetThreadFilterState();
-      expect(state.tags.size).toBe(0);
-      expect(state.freeText).toBe('');
-      expect(state.unsupportedQuery).toBe('');
-      expect(state.resolved).toBe('any');
+    expect(projectThreadFilterState(state, false)).toEqual({
+      ...state,
+      streaming: 'any',
+      scheduled: 'any',
+      idle: 'any',
     });
-  });
-
-  describe('simplifyAgentlessSimpleThreadFilterState', () => {
-    it('keeps only the sort, leaving the resolved and snoozed filters inactive', async () => {
-      const { simplifyAgentlessSimpleThreadFilterState } =
-        await import('./roomThreadOverviewModel');
-
-      expect(
-        simplifyAgentlessSimpleThreadFilterState(
-          makeDefaultState({
-            resolved: 'exclude',
-            snoozed: 'exclude',
-            sortBy: 'lastReply',
-            sortDirection: 'asc',
-          })
-        )
-      ).toEqual({
-        ...makeDefaultState(),
-        sortBy: 'lastReply',
-        sortDirection: 'asc',
-      });
-    });
-  });
-
-  describe('simplifyAgentlessThreadFilterState', () => {
-    it('keeps only text search and sorting from the full toolbar state', async () => {
-      const { simplifyAgentlessThreadFilterState } = await import('./roomThreadOverviewModel');
-
-      const projected = simplifyAgentlessThreadFilterState(
-        makeDefaultState({
-          resolved: 'include',
-          snoozed: 'exclude',
-          streaming: 'exclude',
-          scheduled: 'include',
-          unread: 'exclude',
-          idle: 'include',
-          sortBy: 'lastReply',
-          sortDirection: 'asc',
-          statusMode: 'or',
-          tags: new Map([['priority', 'include']]),
-          freeText: 'needle',
-          unsupportedQuery: 'from:alice',
-        })
-      );
-
-      expect(projected).toEqual({
-        ...makeDefaultState(),
-        sortBy: 'lastReply',
-        sortDirection: 'asc',
-        freeText: 'needle',
-        unsupportedQuery: 'from:alice',
-      });
-    });
+    expect(projectThreadFilterState(state, true)).toBe(state);
   });
 });
 
-describe('workflow tab persistence', () => {
-  it('round trips the selected tab without changing the storage version', async () => {
-    const {
-      createDefaultThreadFilterState,
-      serializeThreadFilterState,
-      deserializeThreadFilterState,
-    } = await import('./roomThreadOverviewModel');
-    const state = { ...createDefaultThreadFilterState(), tab: 'working' as const };
-    const stored = serializeThreadFilterState(state);
-    expect(stored.v).toBe(2);
-    expect(deserializeThreadFilterState(stored).tab).toBe('working');
-  });
-});
-
-it('changes the frozen-order signature when the tab changes', async () => {
-  const { createDefaultThreadFilterState, createThreadSortControlSignature } =
-    await import('./roomThreadOverviewModel');
-  const state = createDefaultThreadFilterState();
-  expect(createThreadSortControlSignature({ state: { ...state, tab: 'working' } })).not.toBe(
-    createThreadSortControlSignature({ state: { ...state, tab: 'needsYou' } })
-  );
-});
-
-it('selecting a tab replaces legacy statuses but preserves people, tags, search and sort', async () => {
-  const {
-    createDefaultThreadFilterState,
-    selectThreadWorkflowTab,
-    serializeThreadFilterState,
-    deserializeThreadFilterState,
-    simplifyThreadFilterState,
-  } = await import('./roomThreadOverviewModel');
-  const state = {
-    ...createDefaultThreadFilterState(),
-    resolved: 'include' as const,
-    unread: 'exclude' as const,
-    snoozed: 'exclude' as const,
-    statusMode: 'or' as const,
-    people: ['@alice:example.org'],
-    tags: new Map([['review', 'include' as const]]),
-    freeText: 'release',
-    sortDirection: 'asc' as const,
-  };
-  const selected = selectThreadWorkflowTab(state, 'working');
-  expect(selected).toEqual({
-    ...state,
-    tab: 'working',
-    resolved: 'any',
-    unread: 'any',
-    snoozed: 'any',
-    statusMode: 'and',
-  });
-  expect(deserializeThreadFilterState(serializeThreadFilterState(state))).toEqual(state);
-  expect(
-    deserializeThreadFilterState({ ...serializeThreadFilterState(state), tab: 'bogus' }).tab
-  ).toBeUndefined();
-  expect(simplifyThreadFilterState(selected).tab).toBeUndefined();
-});
+it.each([
+  ['all', 'any', 'any', 'any'],
+  ['needsYou', 'exclude', 'exclude', 'any'],
+  ['done', 'include', 'any', 'any'],
+  ['working', 'exclude', 'exclude', 'include'],
+  ['later', 'exclude', 'any', 'any'],
+] as const)(
+  'migrates the legacy %s tab and preserves every non-status filter',
+  (tab, resolved, snoozed, streaming) => {
+    const state = makeDefaultState({
+      resolved: 'include',
+      snoozed: 'include',
+      streaming: 'exclude',
+      scheduled: 'include',
+      unread: 'exclude',
+      idle: 'include',
+      statusMode: 'or',
+      people: ['@sample:example.org'],
+      rooms: ['!sample:example.org'],
+      tags: new Map([['sample', 'include']]),
+      freeText: 'sample',
+      unsupportedQuery: 'from:sample',
+      forMe: true,
+      time: { kind: 'olderThan', days: 7 },
+      sortBy: 'lastReply',
+      sortDirection: 'asc',
+    });
+    const migrated = deserializeThreadFilterState({ ...serializeThreadFilterState(state), tab });
+    expect(migrated).toEqual({
+      ...state,
+      resolved,
+      snoozed,
+      streaming,
+      scheduled: 'any',
+      unread: 'any',
+      idle: 'any',
+      statusMode: 'and',
+    });
+    expect(serializeThreadFilterState(migrated)).not.toHaveProperty('tab');
+  }
+);
 
 describe('space rooms filter persistence and projection', () => {
-  it('deduplicates, sorts, and round-trips rooms, keeps them in simplified modes, and clears on reset', async () => {
+  it('deduplicates, sorts, and round-trips rooms, keeps them in agentless rooms, and clears on reset', async () => {
     const {
       createDefaultThreadFilterState,
       serializeThreadFilterState,
       deserializeThreadFilterState,
-      simplifyThreadFilterState,
-      simplifyAgentlessSimpleThreadFilterState,
-      simplifyAgentlessThreadFilterState,
       resetThreadFilterState,
+      projectThreadFilterState,
     } = await import('./roomThreadOverviewModel');
 
     const withRooms = {
@@ -481,13 +406,10 @@ describe('space rooms filter persistence and projection', () => {
     ).toBeUndefined();
     expect(deserializeThreadFilterState({ ...serialized, rooms: [] }).rooms).toBeUndefined();
 
-    expect(simplifyThreadFilterState(withRooms).rooms).toEqual(withRooms.rooms);
-    expect(simplifyAgentlessSimpleThreadFilterState(withRooms).rooms).toEqual(withRooms.rooms);
-    expect(simplifyAgentlessThreadFilterState(withRooms).rooms).toEqual(withRooms.rooms);
+    expect(projectThreadFilterState(withRooms, false).rooms).toEqual(withRooms.rooms);
     expect(resetThreadFilterState().rooms).toBeUndefined();
   });
 });
-
 
 describe('room defaults and time filters', () => {
   it('provides fresh view-specific defaults', () => {
@@ -545,10 +467,8 @@ describe('room defaults and time filters', () => {
     expect(signature).not.toBe(
       createThreadSortControlSignature({ state: { ...base, time: { ...time, kind: 'olderThan' } } })
     );
-    for (const simple of [true, false]) {
-      for (const agents of [true, false]) {
-        expect(projectThreadFilterState(state, simple, agents).time).toEqual(time);
-      }
+    for (const agents of [true, false]) {
+      expect(projectThreadFilterState(state, agents).time).toEqual(time);
     }
   });
 });

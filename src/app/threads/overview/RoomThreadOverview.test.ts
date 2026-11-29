@@ -1,21 +1,13 @@
 import React from 'react';
-import { getDefaultStore } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import { getSettings, settingsAtom } from '../../preferences/settings';
 import { RoomThreadOverview } from './RoomThreadOverview';
 import type { ThreadFilterState } from './RoomThreadOverview';
-import {
-  normalizeThreadSearchText,
-  selectThreadWorkflowTab,
-} from '../../event-store/threads/roomThreadOverviewModel';
+import { normalizeThreadSearchText } from '../../event-store/threads/roomThreadOverviewModel';
 import {
   applyParsedThreadFilterQuery,
   parseThreadFilterQuery,
 } from '../../event-store/threads/threadFilterDsl';
-
-// These tests cover the advanced filters; the bar starts with the simple ones.
-getDefaultStore().set(settingsAtom, { ...getSettings(), simpleThreadFilters: false });
 
 const { passthrough } = vi.hoisted(() => ({
   passthrough: 'div',
@@ -51,6 +43,7 @@ vi.mock('./RoomThreadOverview.css', () => ({
   FilterContainer: 'FilterContainer',
   FilterButton: 'FilterButton',
   FilterDropdown: 'FilterDropdown',
+  BoundedPopover: 'BoundedPopover',
   InfoContainer: 'InfoContainer',
   InfoButton: 'InfoButton',
   SearchButtonFiltering: 'SearchButtonFiltering',
@@ -131,94 +124,30 @@ const defaultProps = {
 };
 
 describe('RoomThreadOverview', () => {
-  it('keeps explicit accessible labels when workflow tabs compress', () => {
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(React.createElement(RoomThreadOverview, defaultProps));
-    });
-    const tabs = renderer.root.findAll((node) => node.props['data-thread-tab']);
-    expect(tabs).toHaveLength(5);
-    for (const tab of tabs) {
-      expect(tab.props['aria-label']).toEqual(expect.any(String));
-      expect(tab.props['aria-label'].length).toBeGreaterThan(0);
-    }
-    renderer.unmount();
-  });
-
-  it('keeps only search and sort controls in agentless rooms', () => {
+  it('offers count, sort lock, Time, Filters, and search in agentless rooms', () => {
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(
         React.createElement(RoomThreadOverview, {
           ...defaultProps,
           hasMindroomAgents: false,
-          availableTags: ['priority'],
-          isThreadSortFrozen: true,
-          state: makeDefaultState({
-            resolved: 'include',
-            sortBy: 'lastReply',
-            tags: new Map([['priority', 'include']]),
-          }),
+          state: makeDefaultState({ sortBy: 'lastReply' }),
         })
       );
     });
-
-    expect(renderer.root.findAll((node) => node.props['data-search-bar'] === 'true')).toHaveLength(
-      1
-    );
-    expect(renderer.root.findAll((node) => node.props['data-sort-by'] !== undefined)).toHaveLength(
-      1
-    );
-
-    expect(
-      renderer.root.findAll((node) => node.props['data-thread-count'] === 'true')
-    ).toHaveLength(0);
-    expect(renderer.root.findAll((node) => node.props['data-filter-key'])).toHaveLength(0);
-    expect(
-      renderer.root.findAll((node) => node.props['data-preset-button'] === 'true')
-    ).toHaveLength(0);
-    expect(renderer.root.findAll((node) => node.props['data-info-button'] === 'true')).toHaveLength(
-      0
-    );
-    expect(
-      renderer.root.findAll((node) => node.props['data-thread-sort-freeze'] === 'true')
-    ).toHaveLength(0);
-    expect(
-      renderer.root.findAll((node) => node.props['data-tag-filter-button'] === 'true')
-    ).toHaveLength(0);
-
+    for (const attr of [
+      'data-thread-count',
+      'data-info-button',
+      'data-thread-sort-freeze',
+      'data-time-filter-button',
+      'data-filters-button',
+      'data-search-toggle',
+    ]) {
+      expect(
+        renderer.root.findAll((node) => node.type === 'button' && node.props[attr] === 'true')
+      ).toHaveLength(1);
+    }
     renderer.unmount();
-  });
-
-  it('renders five labeled workflow segments and selects one', () => {
-    const onSelectTab = vi.fn();
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        React.createElement(RoomThreadOverview, {
-          ...defaultProps,
-          state: { ...defaultProps.state, tab: 'needsYou' },
-          onSelectTab,
-          bucketCounts: { needsYou: 2, working: 1, later: 3, done: 4, all: 10 },
-        })
-      );
-    });
-    const tabs = renderer.root.findAll(
-      (node) => node.type === 'button' && !!node.props['data-thread-tab']
-    );
-    expect(tabs.map((tab) => tab.props['data-thread-tab'])).toEqual([
-      'needsYou',
-      'working',
-      'later',
-      'done',
-      'all',
-    ]);
-    expect(tabs[0]!.props['aria-pressed']).toBe(true);
-    act(() => {
-      tabs[1]!.props.onClick();
-    });
-    expect(onSelectTab).toHaveBeenCalledWith('working');
-    expect(renderer.root.findAll((node) => node.props['data-preset-button'])).toHaveLength(0);
   });
 
   it('sort button shows Natural by default', () => {
@@ -390,12 +319,12 @@ describe('RoomThreadOverview', () => {
     expect(searchButtonClass(makeDefaultState({ freeText: 'deploy' }))).toContain(
       'SearchButtonFiltering'
     );
-    expect(searchButtonClass(makeDefaultState({ unread: 'include' }))).toContain(
+    expect(searchButtonClass(makeDefaultState({ unread: 'include' }))).not.toContain(
       'SearchButtonFiltering'
     );
-    expect(searchButtonClass(makeDefaultState({ tab: 'needsYou' }))).not.toContain(
-      'SearchButtonFiltering'
-    );
+    expect(
+      searchButtonClass(makeDefaultState({ time: { kind: 'within', days: 7 } }))
+    ).not.toContain('SearchButtonFiltering');
   });
 
   it('renders compact thread count instead of Threads (N)', () => {
@@ -528,6 +457,7 @@ describe('RoomThreadOverview', () => {
 
     const infoBtn = renderer.root.findAll((node) => node.props['data-info-button'] === 'true');
     expect(infoBtn).toHaveLength(1);
+    expect(infoBtn[0]?.props['data-thread-count']).toBe('true');
 
     renderer.unmount();
   });
@@ -641,7 +571,6 @@ describe('RoomThreadOverview', () => {
           setState((current) =>
             applyParsedThreadFilterQuery(current, parseThreadFilterQuery(query))
           ),
-        onSelectTab: (tab) => setState((current) => selectThreadWorkflowTab(current, tab)),
       });
     }
 
@@ -664,9 +593,6 @@ describe('RoomThreadOverview', () => {
       ).toBe(value);
     }
 
-    act(() => {
-      renderer.root.find((node) => node.props['data-thread-tab'] === 'done').props.onClick();
-    });
     expect(
       renderer.root.find((node) => node.props['data-search-input'] === 'true').props.value
     ).toBe('hello world');
@@ -737,7 +663,7 @@ describe('RoomThreadOverview', () => {
   // ═══ Tags dropdown ═══════════════════════════════════════════════════
 
   const openTags = (renderer: ReturnType<typeof create>) => {
-    const button = renderer.root.find((node) => node.props['data-tag-filter-button'] === 'true');
+    const button = renderer.root.find((node) => node.props['data-filters-button'] === 'true');
     act(() => {
       button.props.onClick();
     });
@@ -765,9 +691,8 @@ describe('RoomThreadOverview', () => {
       );
     });
 
-    const button = renderer.root.find((node) => node.props['data-tag-filter-button'] === 'true');
-    expect(button.props['data-tag-filter-count']).toBe(2);
-    expect(button.props['aria-label']).toBe('Filter threads by tags (2 selected)');
+    const button = renderer.root.find((node) => node.props['data-filters-button'] === 'true');
+    expect(button.props['aria-label']).toBe('Filters (2)');
 
     openTags(renderer);
     const rows = renderer.root.findAll(
@@ -854,26 +779,6 @@ describe('RoomThreadOverview', () => {
     renderer.unmount();
   });
 
-  it('shows the Tags dropdown when the room has tags', () => {
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        React.createElement(RoomThreadOverview, {
-          ...defaultProps,
-          availableTags: ['resolved', 'blocked'],
-        })
-      );
-    });
-
-    const buttons = renderer.root.findAll(
-      (node) => node.props['data-tag-filter-button'] === 'true'
-    );
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]?.props['aria-label']).toBe('Filter threads by tags');
-
-    renderer.unmount();
-  });
-
   it('keeps the Tags dropdown while a tag filter is active, even with no tags left', () => {
     let renderer!: ReturnType<typeof create>;
     act(() => {
@@ -889,28 +794,10 @@ describe('RoomThreadOverview', () => {
     });
 
     expect(
-      renderer.root.findAll((node) => node.props['data-tag-filter-button'] === 'true')
+      renderer.root.findAll((node) => node.props['data-filters-button'] === 'true')
     ).toHaveLength(1);
     openTags(renderer);
     expect(tagBox(renderer, 'gone').props.checked).toBe(true);
-
-    renderer.unmount();
-  });
-
-  it('hides the Tags dropdown when the room has no tags and none are filtered', () => {
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        React.createElement(RoomThreadOverview, {
-          ...defaultProps,
-          availableTags: [],
-        })
-      );
-    });
-
-    expect(
-      renderer.root.findAll((node) => node.props['data-tag-filter-button'] === 'true')
-    ).toHaveLength(0);
 
     renderer.unmount();
   });

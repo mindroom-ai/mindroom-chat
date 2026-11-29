@@ -252,7 +252,7 @@ export function ThreadFilterDropdown({
   };
   const handleKeyDown = (event: KeyboardEvent) => {
     if (open && event.key === 'Escape') {
-      event.preventDefault();
+      if (document.activeElement !== triggerRef.current) event.preventDefault();
       event.stopPropagation();
       setOpen(false);
       triggerRef.current?.focus();

@@ -171,7 +171,7 @@ export const Clear = style({
   border: 'none',
   borderRadius: config.radii.R300,
   background: 'none',
-  color: color.Primary.Main,
+  color: color.SurfaceVariant.OnContainer,
   font: 'inherit',
   fontSize: toRem(13),
   cursor: 'pointer',

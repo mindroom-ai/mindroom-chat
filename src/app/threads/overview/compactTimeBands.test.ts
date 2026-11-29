@@ -31,7 +31,9 @@ it('uses local midnight and inclusive today and six-day cutoffs', () => {
   expect(nextTimeBandMidnightTs(new Date(2026, 11, 31, 18).getTime())).toBe(
     new Date(2027, 0, 1).getTime()
   );
-  expect(partitionTimeBands(['old', 'yesterday', 'today', 'missing', 'week-edge'], getTs, now)).toEqual([
+  expect(
+    partitionTimeBands(['old', 'yesterday', 'today', 'missing', 'week-edge'], getTs, now)
+  ).toEqual([
     { band: 'today', rootIds: ['today'] },
     { band: 'thisWeek', rootIds: ['yesterday', 'week-edge'] },
     { band: 'older', rootIds: ['old', 'missing'] },
@@ -42,7 +44,8 @@ it('suppresses empty and single-band dividers and omits empty intermediary bands
   expect(partitionTimeBands([], getTs, now)).toBeUndefined();
   expect(partitionTimeBands(['old', 'missing'], getTs, now)).toBeUndefined();
   expect(partitionTimeBands(['today', 'missing'], getTs, now)?.map(({ band }) => band)).toEqual([
-    'today', 'older',
+    'today',
+    'older',
   ]);
 });
 
@@ -51,23 +54,29 @@ it('excludes leading pins from bands and maps the first row of each unpinned ban
   const ids = ['pinned', 'today', 'yesterday', 'week-edge', 'old', 'missing'];
   expect(splitLeadingPinnedIds(ids, pins)).toEqual([['pinned'], ids.slice(1)]);
   expect(splitLeadingPinnedIds(['pinned'], pins)).toEqual([['pinned'], []]);
-  expect(buildTimeBandBeforeIdMap(ids, pins, getTs, now)).toEqual(new Map([
-    ['today', 'today'], ['yesterday', 'thisWeek'], ['old', 'older'],
-  ]));
+  expect(buildTimeBandBeforeIdMap(ids, pins, getTs, now)).toEqual(
+    new Map([
+      ['today', 'today'],
+      ['yesterday', 'thisWeek'],
+      ['old', 'older'],
+    ])
+  );
   expect(buildTimeBandBeforeIdMap(['pinned', 'missing'], pins, getTs, now)).toBeUndefined();
-  expect(buildTimeBandBeforeIdMap(['today', 'pinned', 'missing'], pins, getTs, now)).toBeUndefined();
+  expect(
+    buildTimeBandBeforeIdMap(['today', 'pinned', 'missing'], pins, getTs, now)
+  ).toBeUndefined();
 });
 
 it('groups sections only at Needs you with one header and no pin divider', () => {
   const needsYou = { id: 'needsYou', rootIds: ['pinned', 'today', 'missing'] } as const;
   const section = { ...needsYou, rootIds: [...needsYou.rootIds] };
   const pins = new Set(['pinned']);
-  expect(compactSectionBlockGroups([section], [], undefined, pins, tsById, now)).toEqual([
+  expect(compactSectionBlockGroups([section], [], pins, tsById, now)).toEqual([
     { key: 'needsYou:pinned', rootIds: ['pinned'], section },
     { key: 'needsYou:today', rootIds: ['today'], band: 'today' },
     { key: 'needsYou:older', rootIds: ['missing'], band: 'older' },
   ]);
-  expect(compactSectionBlockGroups([section], ['needsYou'], undefined, pins, tsById, now)).toEqual([
+  expect(compactSectionBlockGroups([section], ['needsYou'], pins, tsById, now)).toEqual([
     { key: 'needsYou', rootIds: [], section },
   ]);
 });

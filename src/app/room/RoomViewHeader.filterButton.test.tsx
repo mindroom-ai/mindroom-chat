@@ -185,7 +185,7 @@ describe('the room header filter button', () => {
     renderHeader({ mode: 'threaded' });
     expect(filterButtons()).toHaveLength(1);
     renderHeader({ mode: 'threaded', hasMindroomAgents: false });
-    expect(filterButtons()).toHaveLength(0);
+    expect(filterButtons()).toHaveLength(1);
     renderHeader({ mode: 'classic' });
     expect(filterButtons()).toHaveLength(0);
     renderHeader({ mode: 'compact', threadId: '$thread' });
@@ -204,6 +204,12 @@ describe('the room header filter button', () => {
     renderHeader({ hidden: true, threadFilterState: filtered });
     expect(byData('data-hidden-filters-dot')).toHaveLength(1);
     expect(filterButton().props['aria-label']).toBe('Thread filters (active)');
+
+    renderHeader({
+      hidden: true,
+      threadFilterState: { ...createDefaultThreadFilterState(), time: { kind: 'within', days: 7 } },
+    });
+    expect(byData('data-hidden-filters-dot')).toHaveLength(1);
 
     // Hiding snoozed threads is the default, not a filter the reader chose.
     renderHeader({

@@ -2557,7 +2557,7 @@
       },
       "filters": {
         "title": "Los filtros ocultan los hilos resueltos",
-        "text": "«Filtros de hilos», en la cabecera de la sala o en su menú, muestra y oculta esta barra. «No resueltos» oculta los hilos resueltos: desactívalo para volver a verlos. «Última respuesta» cambia el orden y el icono de filtro al final de la barra abre «Filtros avanzados», que encuentran el resto, también los hilos pospuestos."
+        "text": "El control Filtros de hilos en la cabecera o el menú de la sala muestra u oculta esta barra. En la lista compacta, abre Filtros, elige Visibilidad y activa Incluir completados para volver a ver los hilos resueltos. También puedes incluir los pospuestos. Periodo filtra por actividad reciente y Última respuesta cambia el orden."
       },
       "views": {
         "title": "Dos vistas de una sala",
