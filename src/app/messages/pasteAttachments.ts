@@ -10,6 +10,7 @@ import {
 } from '../matrix/protocol/pasteAttachmentMarker';
 import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { parseHtmlToDom } from '../rich-text/parseHtml';
+import { sanitizeCustomHtml } from '../rich-text/sanitize';
 import { formatMessageTextBodyAsHtml } from './html/blocks';
 import { getBlockPasteMarker, PASTE_MARKER_ATTRIBUTE } from './html/pasteMarkerNodes';
 
@@ -34,6 +35,20 @@ function* blockMarkers(
     else if (isTag(node)) yield* blockMarkers(node.children);
   }
 }
+
+// A loaded window is planned again on edits and decryption. Reuse parsed markers on unchanged captions.
+const readMarkers = (html: string) => [...blockMarkers(parseHtmlToDom(sanitizeCustomHtml(html)))];
+const parsedMarkers = new WeakMap<
+  MatrixEvent,
+  { html: string; markers: ReturnType<typeof readMarkers> }
+>();
+const getCaptionMarkers = (event: MatrixEvent, html: string) => {
+  const cached = parsedMarkers.get(event);
+  if (cached?.html === html) return cached.markers;
+  const markers = readMarkers(html);
+  parsedMarkers.set(event, { html, markers });
+  return markers;
+};
 
 const captionHtml = (content: Record<string, unknown>) => {
   if (typeof content.formatted_body === 'string') {
@@ -97,7 +112,7 @@ export const planPasteAttachments = ({
   for (const { event, html } of captions) {
     const submission = submissionId(event);
     const pastes = new Map<string, PasteAttachmentMatch>();
-    for (const marker of blockMarkers(parseHtmlToDom(html))) {
+    for (const marker of getCaptionMarkers(event, html)) {
       let match: PasteAttachmentMatch | undefined;
       for (const file of files.get(marker.id) ?? []) {
         const source = file.event;

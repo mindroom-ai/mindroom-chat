@@ -25,7 +25,7 @@ export const getBlockPasteMarker = (node: ChildNode) => {
   let parent = node.parent;
   if (parent && isTag(parent) && parent.name === 'p') parent = parent.parent;
   for (; parent && isTag(parent); parent = parent.parent) {
-    if (!FLOW_CONTAINERS.has(parent.name)) return undefined;
+    if (!FLOW_CONTAINERS.has(parent.name) || 'data-mx-maths' in parent.attribs) return undefined;
   }
   return marker;
 };

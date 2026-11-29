@@ -28,7 +28,13 @@ const pastes = new Map([
     id,
     {
       event: new MatrixEvent({}),
-      attachment: { id, chars, fileName, mxcUri: 'mxc://example.org/paste' },
+      attachment: {
+        id,
+        chars,
+        fileName,
+        mimeType: 'text/plain',
+        mxcUri: 'mxc://example.org/paste',
+      },
     },
   ],
 ]);

@@ -371,7 +371,7 @@ export const isTimelineRowHidden = (
     isHiddenByPlugin = NEVER_HIDDEN,
   }: {
     messageData: Pick<TimelineMessageData, 'approvalTimeline' | 'voiceTranscripts'> &
-      Pick<TimelineMessageData, 'modelChanges' | 'replyCards' | 'pasteAttachments'>;
+      Partial<Pick<TimelineMessageData, 'modelChanges' | 'replyCards' | 'pasteAttachments'>>;
     ignoredUsersSet: ReadonlySet<string>;
     showHiddenEvents: boolean;
     isHiddenByPlugin?: (event: MatrixEvent) => boolean;

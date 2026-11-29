@@ -19,7 +19,7 @@ type Props = { match: PasteAttachmentMatch; chars: number; autoPreview: boolean 
 
 export function PasteInlinePreview(props: Props) {
   const client = useMatrixClient();
-  const { mxcUri, mimeType = 'text/plain', encryptedFile } = props.match.attachment;
+  const { mxcUri, mimeType, encryptedFile } = props.match.attachment;
   return (
     <PastePreview
       key={inlineTextAttachmentKey(client, mxcUri, mimeType, encryptedFile)}
@@ -37,13 +37,7 @@ function PastePreview({
 }: Props & { client: ReturnType<typeof useMatrixClient> }) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
-  const {
-    mxcUri: url,
-    mimeType = 'text/plain',
-    size,
-    fileName,
-    encryptedFile: encInfo,
-  } = match.attachment;
+  const { mxcUri: url, mimeType, size, fileName, encryptedFile: encInfo } = match.attachment;
   const owner = getEventAttachmentOwner(match.event);
   const { text, request, tooLarge, loaded, failed, viewerText, setRequested, setViewerText } =
     useInlineTextAttachment({ client, url, mimeType, size, encInfo, owner, autoPreview });
@@ -87,7 +81,7 @@ function PastePreview({
       owner={owner}
     />
   );
-  if (text !== undefined) {
+  if (text !== undefined && !fullView) {
     return (
       <CodeBlockView
         source={text}
@@ -155,7 +149,10 @@ function PastePreview({
           <button
             type="button"
             className={classNames(code.CodeBlockAction, css.Footer)}
-            onClick={() => setRequested(fullView ? 'full' : 'preview')}
+            onClick={() => {
+              if (text !== undefined) setViewerText(text);
+              else setRequested(fullView ? 'full' : 'preview');
+            }}
           >
             {failed
               ? t('mindroomUi.messages.mindroomPasteAttachmentContent.retry')

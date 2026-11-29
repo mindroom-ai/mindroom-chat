@@ -1,6 +1,9 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
-import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
+import {
+  createPasteMarker,
+  formatPasteMarkerTextAsHtml,
+} from '../matrix/protocol/pasteAttachmentMarker';
 import { planPasteAttachments } from './pasteAttachments';
 
 const sender = '@avery:example.org';
@@ -93,7 +96,25 @@ describe('paste attachment rows', () => {
     const kept = plan(events, { getContent, keepFile: (id) => id === '$root' });
     expect(kept.byCaption.has('$caption')).toBe(true);
     expect(kept.hiddenEventIds.size).toBe(0);
-    upload.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', event_id: '$redaction' }));
+    upload.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', event_id: '$redaction' }), {
+      getUnfilteredTimelineSet: () => undefined,
+    } as never);
     expect(plan(events, { getContent }).byCaption.size).toBe(0);
   });
+});
+
+it('keeps the file when its marker is in a formatted reply fallback or inline formatting', () => {
+  const upload = makeEvent('$upload', 1, file(a));
+  const markerHtml = formatPasteMarkerTextAsHtml(marker(a))!;
+  const quoted = makeEvent('$reply', 2, {
+    ...text(marker(a)),
+    format: 'org.matrix.custom.html',
+    formatted_body: `<mx-reply><blockquote>${markerHtml}</blockquote></mx-reply><p>Reply</p>`,
+  });
+  const nested = makeEvent('$nested', 3, {
+    ...text(marker(a)),
+    format: 'org.matrix.custom.html',
+    formatted_body: markerHtml.replace('<p>', '<p><em>').replace('</p>', '</em></p>'),
+  });
+  expect(plan([upload, quoted, nested]).hiddenEventIds.size).toBe(0);
 });
