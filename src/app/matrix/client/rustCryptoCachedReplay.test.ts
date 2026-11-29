@@ -56,13 +56,13 @@ describe('Rust crypto during cached sync replay', () => {
         if (pathname.endsWith('/room_keys/version')) {
           return Response.json({ errcode: 'M_NOT_FOUND', error: 'No backup' }, { status: 404 });
         }
-        if (pathname.endsWith('/keys/upload')) return Response.json({ one_time_key_counts: {} });
-        if (pathname.endsWith('/keys/query')) return Response.json({ device_keys: {} });
         throw new Error(`Unexpected request: ${pathname}`);
       },
     });
     const device = new RustSdk.DeviceId(DEVICE);
     const machine = await RustSdk.OlmMachine.initialize(new RustSdk.UserId(OWNER), device);
+    // The fixture has no remote devices. Keep key upload/query traffic out of these tests.
+    vi.spyOn(machine, 'outgoingRequests').mockResolvedValue([]);
     const crypto = new RustCrypto(
       logger,
       machine,
