@@ -6,6 +6,8 @@ import { FilterButtonBase, NARROW_BAR } from './RoomThreadOverview.css';
 const inset = toRem(2);
 const radius = `calc(${config.radii.R400} - ${inset} - ${config.borderWidth.B300})`;
 
+const optionBlockReach = `calc(${toRem(6)} + ${inset} + 2 * ${config.borderWidth.B300})`;
+
 export const Track = style({
   position: 'relative',
   isolation: 'isolate',
@@ -33,7 +35,7 @@ export const Pill = style({
 
 export const Option = style([
   FilterButtonBase,
-  touchTarget('0px'),
+  touchTarget('0px', '', { blockReach: optionBlockReach }),
   {
     position: 'relative',
     height: '100%',

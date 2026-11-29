@@ -53,10 +53,13 @@ export const CompactCountValue = style({
 });
 
 const TOGGLE_SIZE = toRem(32);
+// The hit layer starts at the padding box: allow half the gap plus the button's border.
+const TOOLBAR_INLINE_REACH = `calc(${config.space.S100} + ${config.borderWidth.B300})`;
+const TOOLBAR_BLOCK_REACH = `calc(${toRem(6)} + ${config.borderWidth.B300})`;
 
 // Extend the controls’ hit areas into the gaps between them.
 export const ToggleButton = style([
-  touchTarget('5px', '', { layer: '::before' }),
+  touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH, layer: '::before' }),
   {
     position: 'relative',
     display: 'inline-grid',
@@ -92,7 +95,7 @@ export const ToggleButton = style([
 ]);
 
 export const SortButton = style([
-  touchTarget('5px'),
+  touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH }),
   {
     display: 'inline-flex',
     columnGap: config.space.S100,
@@ -186,7 +189,10 @@ export const FilterButtonBase = style({
   },
 });
 
-export const FilterButton = style([FilterButtonBase, touchTarget('5px')]);
+export const FilterButton = style([
+  FilterButtonBase,
+  touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH }),
+]);
 
 export const FilterDropdown = style({
   position: 'absolute',
@@ -208,7 +214,8 @@ export const BoundedPopover = style({
 });
 
 export const InfoButton = style([
-  touchTarget('6px'),
+  touchTarget('0px', '', { blockReach: toRem(6) }),
+  touchTarget(toRem(6), '[aria-expanded="false"]', { blockReach: toRem(6) }),
   {
     display: 'inline-grid',
     placeItems: 'center',
@@ -279,6 +286,7 @@ export const SearchContainer = style({
 });
 
 export const SearchInput = style({
+  position: 'relative',
   border: 'none',
   background: 'none',
   color: color.SurfaceVariant.OnContainer, // only the underline marks the field

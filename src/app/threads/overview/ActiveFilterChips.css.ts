@@ -22,7 +22,9 @@ export const Row = style({
 });
 export const Chip = style([
   Clear,
-  touchTarget('2px'),
+  touchTarget(`calc(${toRem(2)} + ${config.borderWidth.B300})`, '', {
+    blockReach: `calc(${toRem(8)} + ${config.borderWidth.B300})`,
+  }),
   {
     display: 'inline-flex',
     alignItems: 'center',
@@ -41,7 +43,7 @@ export const Chip = style([
 
 export const ClearButton = style([
   Clear,
-  touchTarget('2px'),
+  touchTarget(toRem(2), '', { blockReach: toRem(8) }),
   {
     '@media': {
       '(pointer: coarse)': {
