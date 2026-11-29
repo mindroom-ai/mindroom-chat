@@ -1,6 +1,18 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Room } from 'matrix-js-sdk';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  RelationType,
+  RoomEvent,
+  RoomStateEvent,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
+import { MINDROOM_ACTIVE_RUNS_EVENT, roomActiveRuns } from '../matrix/protocol/activeRunsContract';
+import {
+  SOURCE_KIND_KEY,
+  REACTIVE_TRIGGER_ID_KEY,
+  EXTERNAL_TRIGGER_ID_KEY,
+} from '../matrix/protocol/triggerWake';
 import { useRoomMindroomServer } from '../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import {
@@ -14,6 +26,65 @@ const ROOM_TRIGGERS_QUERY_KEY = 'room-triggers';
 const roomTriggersQueryKey = (roomId: string, apiUrl: string) =>
   [ROOM_TRIGGERS_QUERY_KEY, roomId, apiUrl] as const;
 const EMPTY: readonly RoomTrigger[] = [];
+
+const liveRooms = new WeakMap<Room, { count: number; dispose: () => void }>();
+
+const subscribe = (room: Room, queryClient: QueryClient) => {
+  let subscription = liveRooms.get(room);
+  if (!subscription) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const invalidate = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: [ROOM_TRIGGERS_QUERY_KEY, room.roomId] });
+      }, 250);
+    };
+    const onTimeline = (event: MatrixEvent, _room?: Room, toStart?: boolean) => {
+      if (toStart || event.getType() !== 'm.room.message' || event.isRelation(RelationType.Replace))
+        return;
+      const content = event.getContent<Record<string, unknown>>();
+      const kind = content[SOURCE_KIND_KEY];
+      if (
+        kind === 'reactive_trigger' ||
+        kind === 'external_trigger' ||
+        REACTIVE_TRIGGER_ID_KEY in content ||
+        EXTERNAL_TRIGGER_ID_KEY in content
+      )
+        invalidate();
+    };
+    const runKeys = () =>
+      new Set(
+        roomActiveRuns(room).runs.map(({ agentId, threadId }) =>
+          JSON.stringify([agentId, threadId])
+        )
+      );
+    let previous = runKeys();
+    const onState = (event: MatrixEvent) => {
+      if (event.getType() !== MINDROOM_ACTIVE_RUNS_EVENT) return;
+      const next = runKeys();
+      if ([...previous].some((key) => !next.has(key))) invalidate();
+      previous = next;
+    };
+    room.on(RoomEvent.Timeline, onTimeline);
+    room.on(RoomStateEvent.Events, onState);
+    subscription = {
+      count: 0,
+      dispose: () => {
+        clearTimeout(timer);
+        room.removeListener(RoomEvent.Timeline, onTimeline);
+        room.removeListener(RoomStateEvent.Events, onState);
+      },
+    };
+    liveRooms.set(room, subscription);
+  }
+  const current = subscription;
+  current.count += 1;
+  return () => {
+    if (--current.count > 0) return;
+    current.dispose();
+    liveRooms.delete(room);
+  };
+};
 
 /** Fetches and caches a room's triggers per room, exposing refetch and owner mutations. */
 export function useRoomTriggers(room: Room) {
@@ -36,6 +107,11 @@ export function useRoomTriggers(room: Room) {
     queryFn: ({ signal }) =>
       joined && apiUrl ? fetchRoomTriggers(mx, apiUrl, room.roomId, signal) : null,
   });
+
+  useEffect(() => {
+    if (enabled && typeof room.on === 'function') return subscribe(room, queryClient);
+    return undefined;
+  }, [enabled, room, queryClient]);
 
   const enabledRef = useRef(enabled);
   useLayoutEffect(() => {

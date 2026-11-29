@@ -72,6 +72,12 @@ import {
 import { buildThreadIndexRecordMaps, type ThreadIndexRecordMaps } from './threadIndexRecords';
 import { isDeepTraceRecording, measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
+import { useRoomTriggers } from '../../triggers/useRoomTriggers';
+import {
+  activeThreadTriggerExpiryTimes,
+  indexThreadTriggers,
+  type ThreadTriggerState,
+} from '../../triggers/threadTriggerIndex';
 
 type ThreadResolutionLike = {
   isResolved: boolean;
@@ -84,6 +90,7 @@ type ThreadIndexOrdering = {
   displayOrderedIds: string[];
 };
 
+const EMPTY_TRIGGER_STATES = new Map<string, ThreadTriggerState>();
 const EMPTY_RECORD_MAPS: ThreadIndexRecordMaps = {
   normalThreadRecordMap: new Map(),
   compactThreadRecordMap: new Map(),
@@ -656,12 +663,13 @@ export const useThreadIndex = ({
     [compactRoomSurfaceEntries, compactThreadRootData.indexMap]
   );
   const { jobs } = useRoomBackgroundJobs(room);
+  const { triggers: roomTriggers } = useRoomTriggers(room);
   const jobStates = useMemo(
     () => (warmPeek ? warmPeek.threadBackgroundStates : indexThreadBackgroundJobs(jobs)),
     [warmPeek, jobs]
   );
   const { threads: activeRunThreads } = useRoomActiveRuns(room);
-  // Keep base records only: background-job overlays never become reuse inputs.
+  // Keep base records only: live overlays never become reuse inputs.
   const builtRecordMapsRef = useRef<ThreadIndexRecordMaps>(undefined);
   const baseRecordMaps = useMemo(() => {
     if (warmPeek) return EMPTY_RECORD_MAPS;
@@ -723,28 +731,54 @@ export const useThreadIndex = ({
     overviewRefreshCounter,
     overviewChanges,
   ]);
-  // Base records read SDK timelines. Job and active-run updates only overlay their flags.
+  const snoozeNow = useSnoozeNow(
+    useMemo(
+      () =>
+        warmPeek
+          ? []
+          : [
+              ...[
+                ...baseRecordMaps.normalThreadRecordMap.values(),
+                ...baseRecordMaps.compactThreadRecordMap.values(),
+              ].map((record) => record.status.snoozedUntilTs),
+              ...activeThreadTriggerExpiryTimes(roomTriggers, room.roomId),
+            ],
+      [warmPeek, baseRecordMaps, roomTriggers, room.roomId]
+    )
+  );
+  const triggerStates = useMemo(
+    () =>
+      warmPeek ? EMPTY_TRIGGER_STATES : indexThreadTriggers(roomTriggers, room.roomId, snoozeNow),
+    [warmPeek, roomTriggers, room.roomId, snoozeNow]
+  );
+  // Live flags overlay base records without reading SDK timelines.
   // Weak keys retain unchanged overlays without retaining old record/history snapshots.
-  const jobOverlays = useMemo(() => new WeakMap<ThreadRecord, ThreadRecord>(), []);
+  const liveOverlays = useMemo(() => new WeakMap<ThreadRecord, ThreadRecord>(), []);
   const { normalThreadRecordMap, compactThreadRecordMap } = useMemo(() => {
     if (warmPeek) return warmPeek;
     const overlay = (records: Map<string, ThreadRecord>) => {
       let result = records;
       for (const [id, record] of records) {
         const flags = jobStates.get(id);
+        const triggers = triggerStates.get(id);
         const isStreaming = activeRunThreads.has(id);
-        if (!flags && isStreaming === record.status.isStreaming) continue;
-        let joined = jobOverlays.get(record);
+        if (!flags && !triggers && isStreaming === record.status.isStreaming) continue;
+        let joined = liveOverlays.get(record);
         if (
           !joined ||
           joined.status.isStreaming !== isStreaming ||
+          joined.status.activeTriggerCount !== triggers?.activeTriggerCount ||
+          triggers?.activeTriggerDescriptions.some(
+            (description, index) =>
+              description !== joined?.status.activeTriggerDescriptions?.[index]
+          ) ||
           joined.status.hasBackgroundJob !==
             (flags?.hasBackgroundJob ?? record.status.hasBackgroundJob) ||
           joined.status.hasBackgroundApproval !==
             (flags?.hasBackgroundApproval ?? record.status.hasBackgroundApproval)
         ) {
-          joined = { ...record, status: { ...record.status, isStreaming, ...flags } };
-          jobOverlays.set(record, joined);
+          joined = { ...record, status: { ...record.status, isStreaming, ...flags, ...triggers } };
+          liveOverlays.set(record, joined);
         }
         if (result === records) result = new Map(records);
         result.set(id, joined);
@@ -759,19 +793,7 @@ export const useThreadIndex = ({
           ? normal
           : overlay(baseRecordMaps.compactThreadRecordMap),
     };
-  }, [warmPeek, baseRecordMaps, jobStates, activeRunThreads, jobOverlays]);
-  // Renewed when a snooze ends, so its thread comes back into the list.
-  const snoozeNow = useSnoozeNow(
-    useMemo(
-      () =>
-        warmPeek
-          ? []
-          : [...normalThreadRecordMap.values(), ...compactThreadRecordMap.values()].map(
-              (record) => record.status.snoozedUntilTs
-            ),
-      [warmPeek, normalThreadRecordMap, compactThreadRecordMap]
-    )
-  );
+  }, [warmPeek, baseRecordMaps, jobStates, activeRunThreads, triggerStates, liveOverlays]);
   const focusedRoomOverviewRootId = useMemo(
     () =>
       focusedRoomOverviewRequested && eventId

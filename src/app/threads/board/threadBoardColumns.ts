@@ -34,7 +34,11 @@ export const threadBoardColumn = (
 ): ThreadBoardColumn => {
   if (status.isStreaming || hasJob) return 'working';
   if (status.isResolved) return 'done';
-  if (isSnoozedAt(status.snoozedUntilTs, now) || status.scheduledTaskCount > 0) return 'later';
+  if (
+    isSnoozedAt(status.snoozedUntilTs, now) ||
+    (!status.isUnread && (status.scheduledTaskCount > 0 || (status.activeTriggerCount ?? 0) > 0))
+  )
+    return 'later';
   return 'open';
 };
 

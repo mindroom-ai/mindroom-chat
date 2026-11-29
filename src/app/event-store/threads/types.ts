@@ -39,6 +39,8 @@ export type ThreadStatusSnapshot = {
   hasPendingSend?: boolean;
   hasFailedSend?: boolean;
   scheduledTaskCount: number;
+  activeTriggerCount?: number;
+  activeTriggerDescriptions?: readonly string[];
   nextScheduledTs?: number;
   cronDescription?: string;
   lastActivityTs?: number;
@@ -141,6 +143,10 @@ export type CompactThreadCardViewModel = {
   snoozedUntilTs?: number;
   scheduledDisplayText?: string;
   scheduledTaskLabel?: string;
+  triggerDisplayText?: string;
+  triggerLabel?: string;
+  hasBackgroundWork?: boolean;
+  hasBackgroundApproval?: boolean;
   lastActivityTs?: number;
   lastActivityTitle?: string;
   /** The thread and message this thread was forked at, when its root says so. */

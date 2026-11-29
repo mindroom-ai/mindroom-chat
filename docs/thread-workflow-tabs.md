@@ -11,8 +11,18 @@ sidebar Sections layout. The first match wins:
 2. Currently snoozed (`isSnoozedAt`): Later.
 3. A thread background job awaiting approval: Needs you.
 4. Streaming or a live thread background job: Working.
-5. Scheduled tasks: Later.
+5. Read and idle, with pending scheduled tasks or active triggers targeting this thread: Later.
 6. Otherwise: Needs you, including read, idle threads.
+
+Unread replies move a scheduled or trigger-waiting thread to Needs you until read again, unless a
+higher tier applies. In grouped views, a pending approval or question also overrides Later for
+scheduled and trigger-waiting threads; an active snooze still wins. Trigger-only threads have no
+known return time and sort after timed snoozes and schedules.
+
+The room index overlays active thread targets from the shared per-room `useRoomTriggers` query,
+without rebuilding the base records. The room header and open-thread banner share that cache.
+Trigger wakes and finished runs debounce invalidation; streaming edits and run heartbeats do not.
+An expiry timer drops a trigger from the room index and the open banner even without new events.
 
 The five top-level workflow tabs stay unchanged: read, inactive threads still classify as Needs you
 for tab filtering and counts. In grouped views (Compact room Sections and sidebar Group mode),

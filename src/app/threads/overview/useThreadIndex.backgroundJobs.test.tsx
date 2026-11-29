@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BackgroundJob } from '../../matrix/protocol/backgroundJobsContract';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import {
@@ -11,7 +11,14 @@ import {
 import { buildThreadIndexRecordMaps } from './threadIndexRecords';
 import { useThreadIndex } from './useThreadIndex';
 
-const live = vi.hoisted(() => ({ jobs: [] as BackgroundJob[] }));
+import { parseRoomTriggersResponse, type RoomTrigger } from '../../triggers/roomTriggersApi';
+import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
+
+const live = vi.hoisted(() => ({ jobs: [] as BackgroundJob[], triggers: [] as RoomTrigger[] }));
+vi.mock('../../triggers/useRoomTriggers', () => ({
+  useRoomTriggers: () => ({ triggers: live.triggers }),
+}));
+afterEach(() => vi.useRealTimers());
 vi.mock('../../matrix/hooks/useRoomBackgroundJobs', () => ({
   useRoomBackgroundJobs: () => ({ jobs: live.jobs }),
 }));
@@ -53,7 +60,8 @@ vi.mock('./threadIndexRecords', async (original) => {
 });
 
 describe('useThreadIndex background updates', () => {
-  it('overlays job flags without rebuilding base records or reading unrelated history', () => {
+  it('overlays live job and trigger flags without rebuilding base records or reading unrelated history', () => {
+    vi.useFakeTimers();
     const roots = ['$job', '$other'].map(
       (id) =>
         new MatrixEvent({
@@ -191,6 +199,38 @@ describe('useThreadIndex background updates', () => {
     expect(getThread).not.toHaveBeenCalled();
     expect(baseMaps.normalThreadRecordMap.get('$job')).toBe(original);
     expect(original.status.hasBackgroundJob).toBeUndefined();
+    const publishTrigger = (description: string) => {
+      live.triggers = parseRoomTriggersResponse({
+        triggers: [
+          triggerRowJson({
+            target_thread_id: '$job',
+            target_room_id: room.roomId,
+            description,
+            expires_at: Date.now() + 200,
+          }),
+        ],
+      })!;
+      act(() => renderer.update(<Probe />));
+    };
+    publishTrigger('Watch releases');
+    const waiting = latest.normalThreadRecordMap.get('$job');
+    expect(waiting?.status).toMatchObject({
+      activeTriggerCount: 1,
+      activeTriggerDescriptions: ['Watch releases'],
+    });
+    expect(latest.compactThreadRecordMap.get('$job')?.status.activeTriggerCount).toBe(1);
+    expect(updatedBase?.status.activeTriggerCount).toBeUndefined();
+    publishTrigger('Watch releases');
+    expect(latest.normalThreadRecordMap.get('$job')).toBe(waiting);
+    publishTrigger('Watch previews');
+    expect(latest.normalThreadRecordMap.get('$job')?.status.activeTriggerDescriptions).toEqual([
+      'Watch previews',
+    ]);
+    act(() => vi.advanceTimersByTime(200));
+    expect(latest.normalThreadRecordMap.get('$job')).toBe(updatedBase);
+    expect(latest.normalThreadRecordMap.get('$other')).toBe(updatedOther);
+    expect(buildThreadIndexRecordMaps).not.toHaveBeenCalled();
+    expect(getThread).not.toHaveBeenCalled();
     // An open thread has no overview record; its jobs still show for it (the thread's turn folds).
     options.threadId = '$job';
     publish('running');

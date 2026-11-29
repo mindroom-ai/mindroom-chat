@@ -16,6 +16,8 @@ export type ThreadWorkflowStatus = {
   snoozedUntilTs?: number;
   isStreaming: boolean;
   scheduledTaskCount: number;
+  activeTriggerCount?: number;
+  isUnread?: boolean;
   hasBackgroundJob?: boolean;
   hasBackgroundApproval?: boolean;
 };
@@ -38,7 +40,7 @@ export const isWaitingOnYou = (
     (!thread.isResolved && thread.threadRecord.status.hasBackgroundApproval)
   );
 
-/** Shared by the room overview and sidebar sections. First match wins, independent of unread state. */
+/** Shared by the room overview and sidebar sections. First match wins. */
 export const classifyThreadWorkflow = (
   status: ThreadWorkflowStatus,
   now: number
@@ -47,7 +49,8 @@ export const classifyThreadWorkflow = (
   if (isSnoozedAt(status.snoozedUntilTs, now)) return 'later';
   if (status.hasBackgroundApproval) return 'needsYou';
   if (status.isStreaming || status.hasBackgroundJob) return 'working';
-  if (status.scheduledTaskCount > 0) return 'later';
+  if (!status.isUnread && (status.scheduledTaskCount > 0 || (status.activeTriggerCount ?? 0) > 0))
+    return 'later';
   return 'needsYou';
 };
 

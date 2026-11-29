@@ -33,6 +33,10 @@ const room = {
   currentState: { getStateEvents: () => [] },
 } as unknown as Room;
 
+vi.mock(
+  '../../triggers/useRoomTriggers',
+  () => import('../../triggers/useRoomTriggers.test.shared')
+);
 vi.mock('../../matrix/hooks/useRoomBackgroundJobs', () => ({
   useRoomBackgroundJobs: () => ({ jobs: [], total: 0 }),
 }));
