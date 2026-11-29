@@ -11,10 +11,10 @@ import {
 } from 'react';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
 import { useTranslation } from 'react-i18next';
-import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
+import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { Text, color, config } from 'folds';
-import { reactionOrEditEvent } from '../matrix/room';
+import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
 import { today, timeDayMonthYear, yesterday } from '../lib/time';
 import { VirtualTile } from '../ui/VirtualTile';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
@@ -40,7 +40,7 @@ import {
 } from './timelineRowEstimate';
 import { replyNeedingNoQuote } from './pluginHiddenRows';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
-import { foldTimelineRowContexts } from './timelineRowFold';
+import { foldTimelineRowContexts, genuineReplyEventId } from './timelineRowFold';
 import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
@@ -356,6 +356,32 @@ function UnreadDivider({ separatorRef }: { separatorRef: Ref<HTMLDivElement> }) 
     />
   );
 }
+
+/** A caption replaces the file content, not anything else attached to its timeline row. */
+export const pasteFileOwnsRow =
+  (context: {
+    pinnedIds: ReadonlySet<string>;
+    forksByPoint: ReadonlyMap<string, unknown>;
+    threadBadges?: ReadonlyMap<string, ThreadRecord>;
+    timelineSetFor: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
+  }) =>
+  (id: string, file: MatrixEvent, caption: MatrixEvent): boolean => {
+    const reply = genuineReplyEventId(file);
+    const relation = file.getRelation();
+    if (
+      context.pinnedIds.has(id) ||
+      context.forksByPoint.has(id) ||
+      hasThreadReplies(context.threadBadges?.get(id)) ||
+      (reply !== undefined && reply !== genuineReplyEventId(caption)) ||
+      (relation &&
+        (relation.rel_type !== RelationType.Thread || relation.event_id !== caption.threadRootId))
+    )
+      return true;
+
+    // A missing relation index does not tell us the row has no reactions.
+    const timelineSet = context.timelineSetFor(file);
+    return !timelineSet?.relations || !!getEventReactions(timelineSet, id)?.getRelations().length;
+  };
 
 /**
  * Whether the approval, voice echo, reply card or model change plan or a plugin hides the row,

@@ -11,13 +11,10 @@ import { Direction, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useRoomUnread } from '../matrix/state/useUnread';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
-import { getEditedEvent, getEventReactions, getLatestMessageContent } from '../matrix/room';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
 import { CompactRoomWithoutThreads } from './CompactRoomWithoutThreads';
-import {
-  hasThreadReplies,
-  useTimelineMessageFeature,
-} from './message-rendering/useTimelineMessageFeature';
+import { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomAutomaticFill } from './roomAutomaticFill';
@@ -50,7 +47,7 @@ import {
   useRoomRowWindow,
 } from './useMembershipFolds';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
-import { isTimelineRowHidden, timelineRowSizing } from './roomTimelineRows';
+import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './roomTimelineRows';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 import { ExpandAllLine, listTopSentinelStyle } from './RoomTimelineOverlays';
 import {
@@ -191,11 +188,12 @@ export function RoomRowsTimeline({
     events: loadedRoomRows,
     getContent: getRoomRowContent,
     isHidden: isHiddenWithoutPastes,
-    keepFile: (id) =>
-      revealedIdsRef.current.has(id) ||
-      feature.forksByPoint.has(id) ||
-      (!showThreadRepliesInRoom && hasThreadReplies(threadIndex.threadRecordMap.get(id))) ||
-      !!getEventReactions(rowTimelineSet, id)?.getRelations().length,
+    keepFile: pasteFileOwnsRow({
+      pinnedIds: revealedIdsRef.current,
+      forksByPoint: feature.forksByPoint,
+      threadBadges: showThreadRepliesInRoom ? undefined : threadIndex.threadRecordMap,
+      timelineSetFor: () => rowTimelineSet,
+    }),
   });
 
   // Separate from rows mounted: the 0-thread compact fallback stays start-aligned with no fill.

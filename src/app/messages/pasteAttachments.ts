@@ -107,7 +107,7 @@ export const planPasteAttachments = ({
   events: readonly MatrixEvent[];
   getContent: (event: MatrixEvent) => Record<string, unknown>;
   isHidden: (event: MatrixEvent) => boolean;
-  keepFile: (id: string, event: MatrixEvent) => boolean;
+  keepFile: (id: string, file: MatrixEvent, caption: MatrixEvent) => boolean;
   hiddenCaptionIds?: ReadonlySet<string>;
 }): PasteAttachmentPlan => {
   const files = new Map<string, PasteAttachmentMatch[]>();
@@ -176,7 +176,7 @@ export const planPasteAttachments = ({
       if (!match) continue;
       pastes.set(marker.id, match);
       const id = match.event.getId();
-      if (id && !keepFile(id, match.event)) hiddenEventIds.add(id);
+      if (id && !keepFile(id, match.event, event)) hiddenEventIds.add(id);
     }
     const id = event.getId();
     if (id && pastes.size > 0) byCaption.set(id, pastes);
