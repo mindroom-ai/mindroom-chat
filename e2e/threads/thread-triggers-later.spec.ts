@@ -131,6 +131,7 @@ for (const theme of ['light', 'dark']) {
       { userId: viewer.userId, themeId: `${theme}-theme` }
     );
     await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+    await page.addStyleTag({ content: '[data-thread-root-id] { transition: none !important; }' });
     const card = page.locator(`[data-compact-room-view] [data-thread-root-id="${rootId}"]`);
     const section = (id: string) => page.locator(`[data-compact-section="${id}"]`);
     const banner = page.locator('[data-thread-context-banner]');
