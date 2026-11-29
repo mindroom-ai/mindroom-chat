@@ -11,6 +11,9 @@ import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getThreadEventReadUpTo } from './threadEventReadUpTo';
 import { getFinishingEdit, threadReceiptNamesEvent } from './streamFinish';
 import { createThreadListRetry, type ThreadListRetry } from './threadListRetry';
+import { afterNextPaint } from '../../lib/nextPaint';
+import { waitForScheduledWork } from '../../lib/waitForScheduledWork';
+import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 
 /**
  * The newest reply of the thread that `matches`. A thread that has not loaded its latest page
@@ -142,11 +145,67 @@ type RoomThreadListLoad = {
   consumers: Map<symbol, (() => void) | undefined>;
   promise: Promise<void>;
   wake: () => void;
+  pageWait?: AbortController;
+  paging: boolean;
+  updates: Set<() => void>;
+  updateTimer?: ReturnType<typeof setTimeout>;
 };
 
 const roomThreadListLoads = new WeakMap<Room, RoomThreadListLoad>();
-/** Rooms whose list has its first page; before it, the room knows only what sync and the cache showed. */
 const listedRooms = new WeakSet<Room>();
+
+/** Before the first page, the room knows only what sync and the cache showed. */
+export const roomThreadListHasFirstPage = (room: Room): boolean => listedRooms.has(room);
+
+// A short window across several fast pages, without withholding older roots on a slow load.
+const LIST_UPDATE_INTERVAL_MS = 100;
+
+const flushListUpdates = (load: RoomThreadListLoad) => {
+  clearTimeout(load.updateTimer);
+  load.updateTimer = undefined;
+  const updates = [...load.updates];
+  load.updates.clear();
+  updates.forEach((notify) => notify());
+};
+
+/** Coalesce later SDK pages, including their updates emitted before progress is reported. */
+export const deferRoomThreadListUpdate = (room: Room, notify: () => void): boolean => {
+  const load = roomThreadListLoads.get(room);
+  if (!load?.paging) return false;
+  load.updates.add(notify);
+  load.updateTimer ??= setTimeout(() => flushListUpdates(load), LIST_UPDATE_INTERVAL_MS);
+  return true;
+};
+
+/** Drop a pending notification on cleanup or when a live update already publishes the list. */
+export const cancelRoomThreadListUpdate = (room: Room, notify: () => void): boolean => {
+  const load = roomThreadListLoads.get(room);
+  if (!load?.updates.delete(notify)) return false;
+  if (load.updates.size === 0) {
+    clearTimeout(load.updateTimer);
+    load.updateTimer = undefined;
+  }
+  return true;
+};
+
+const waitBeforePage = async (load: RoomThreadListLoad) => {
+  const wait = new AbortController();
+  load.pageWait = wait;
+  await waitForScheduledWork(wait.signal, afterNextPaint);
+  await waitForInteractionIdle(wait.signal);
+  load.pageWait = undefined;
+};
+
+const reportProgress = (load: RoomThreadListLoad) => {
+  load.consumers.forEach((listener) => {
+    if (!listener) return;
+    try {
+      listener();
+    } catch (err) {
+      console.warn('[threadList] progress listener failed:', err);
+    }
+  });
+};
 
 const ensureThreadTimelineSets = async (room: Room): Promise<void> => {
   if (!Thread.hasServerSideListSupport || room.threadsTimelineSets.length > 0) {
@@ -185,11 +244,10 @@ export const roomThreadListIsListed = (room: Room): boolean =>
 
 const loadRoomThreadsOnce = async (
   room: Room,
-  onProgress: () => void,
-  onSettled: () => void,
-  shouldContinue: () => boolean,
+  load: RoomThreadListLoad,
   retry: ThreadListRetry
 ): Promise<void> => {
+  const shouldContinue = () => load.consumers.size > 0;
   try {
     await room.client?.threadSupportPending;
     if (!shouldContinue()) return;
@@ -209,7 +267,7 @@ const loadRoomThreadsOnce = async (
       }
     }
     listedRooms.add(room);
-    onProgress?.();
+    reportProgress(load);
 
     if (!Thread.hasServerSideListSupport) return;
 
@@ -221,26 +279,33 @@ const loadRoomThreadsOnce = async (
       const currentToken = allThreadsLiveTimeline.getPaginationToken(Direction.Backward);
       if (currentToken === null) return;
 
+      // Page one stays immediate. Let each older page take its turn after paint and gestures.
+      if (typeof window !== 'undefined') await waitBeforePage(load);
+      if (!shouldContinue()) return;
+
       let hasMore: boolean;
+      load.paging = true;
       try {
         hasMore = await room.client.paginateEventTimeline(allThreadsLiveTimeline, {
           backwards: true,
         });
+        reportProgress(load);
       } catch (err) {
+        load.paging = false;
         const retrying = retry.after(err, currentToken);
         if (!retrying) throw err;
         if (!(await retrying)) return;
         continue;
+      } finally {
+        load.paging = false;
       }
-      onProgress?.();
 
       const nextToken = allThreadsLiveTimeline.getPaginationToken(Direction.Backward);
-      if (!hasMore || nextToken === currentToken) {
-        return;
-      }
+      if (!hasMore || nextToken === currentToken) return;
     }
   } finally {
-    onSettled();
+    roomThreadListLoads.delete(room);
+    flushListUpdates(load);
   }
 };
 
@@ -255,33 +320,12 @@ export const loadRoomThreads = (
   if (!load) {
     const consumers = new Map<symbol, (() => void) | undefined>();
     const retry = createThreadListRetry(room, () => consumers.size > 0);
-    let activeLoad: RoomThreadListLoad;
-    const promise = Promise.resolve().then(() =>
-      loadRoomThreadsOnce(
-        room,
-        () => {
-          consumers.forEach((listener) => {
-            if (!listener) return;
-            try {
-              listener();
-            } catch (err) {
-              console.warn('[threadList] progress listener failed:', err);
-            }
-          });
-        },
-        () => {
-          if (roomThreadListLoads.get(room) === activeLoad) {
-            roomThreadListLoads.delete(room);
-          }
-        },
-        () => consumers.size > 0,
-        retry
-      )
-    );
-    activeLoad = {
+    const activeLoad: RoomThreadListLoad = {
       consumers,
-      promise,
+      promise: Promise.resolve().then(() => loadRoomThreadsOnce(room, activeLoad, retry)),
       wake: retry.wake,
+      paging: false,
+      updates: new Set(),
     };
     load = activeLoad;
     roomThreadListLoads.set(room, activeLoad);
@@ -292,7 +336,10 @@ export const loadRoomThreads = (
   load.wake();
   const removeConsumer = () => {
     load.consumers.delete(consumerId);
-    if (load.consumers.size === 0) load.wake();
+    if (load.consumers.size === 0) {
+      load.pageWait?.abort();
+      load.wake();
+    }
   };
   signal?.addEventListener('abort', removeConsumer, { once: true });
 

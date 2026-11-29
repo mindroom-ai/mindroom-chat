@@ -90,6 +90,48 @@ describe('loadRoomThreads', () => {
     }
   );
 
+  it('starts the first page immediately and waits for a paint before each older page', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', {});
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 0;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.set(++nextFrame, callback);
+      return nextFrame;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (frame: number) => frames.delete(frame));
+    const clock = () => vi.advanceTimersByTimeAsync(0);
+    const { room, paginateEventTimeline } = makeRoom(['page-2', 'page-3', null]);
+    setServerSideListSupport(true);
+    const controller = new AbortController();
+    const progress = vi.fn();
+    const load = loadRoomThreads(room as never, progress, controller.signal);
+    try {
+      await clock();
+      expect(progress).toHaveBeenCalledOnce();
+      expect(paginateEventTimeline).not.toHaveBeenCalled();
+      expect(frames.size).toBe(1);
+
+      const paint = frames.get(1)!;
+      frames.delete(1);
+      paint(0);
+      expect(paginateEventTimeline).not.toHaveBeenCalled();
+      await clock();
+      expect(paginateEventTimeline).toHaveBeenCalledOnce();
+      expect(progress).toHaveBeenCalledTimes(2);
+      expect(frames.size).toBe(1);
+
+      controller.abort();
+      await load;
+      expect(frames.size).toBe(0);
+      expect(paginateEventTimeline).toHaveBeenCalledOnce();
+    } finally {
+      controller.abort();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it('shares an in-flight room load across compact-mode remounts', async () => {
     setServerSideListSupport(true);
     let releaseFetch: (() => void) | undefined;

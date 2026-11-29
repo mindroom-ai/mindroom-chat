@@ -15,6 +15,7 @@ import type {
   MatrixEvent,
   Room,
   RoomMember,
+  RoomEventHandlerMap,
   RoomState,
   Thread,
 } from 'matrix-js-sdk';
@@ -23,6 +24,11 @@ import {
   markThreadRecordChange,
   type ThreadRecordChanges,
 } from '../../event-store/threads/threadRecord';
+import {
+  cancelRoomThreadListUpdate,
+  deferRoomThreadListUpdate,
+} from '../../event-store/threads/roomThreadList';
+import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { isRecord } from '../../lib/isRecord';
@@ -92,9 +98,13 @@ export const listenThreadOverview = (
   announceStart = true
 ): (() => void) => {
   overviewChanges.listened = true;
-  const mark = (threadRootId?: string) => {
-    markThreadRecordChange(overviewChanges, threadRootId);
+  const publish = () => {
+    cancelRoomThreadListUpdate(room, publish);
     bump();
+  };
+  const mark = (threadRootId?: string, fromList = false) => {
+    markThreadRecordChange(overviewChanges, threadRootId);
+    if (!fromList || !deferRoomThreadListUpdate(room, publish)) publish();
   };
   // Invalidate anything built before the listener started. A passive peek can skip the bump.
   if (announceStart) mark();
@@ -107,8 +117,23 @@ export const listenThreadOverview = (
   };
   // Also a message outside any thread: it may be the event a receipt names, which moves how far
   // that receipt reads in every thread once the room holds it (`receiptEventsVersion`).
-  const handleTimeline = (mEvent: MatrixEvent, eventRoom: Room | undefined) => {
+  const handleTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
+    mEvent,
+    eventRoom,
+    historical,
+    removed,
+    data
+  ) => {
     if (eventRoom?.roomId !== room.roomId) return;
+    if (
+      historical &&
+      !removed &&
+      data?.timeline &&
+      room.threadsTimelineSets[0] === data.timeline.getTimelineSet()
+    ) {
+      changedThreadIds(room, mEvent).forEach((id) => mark(id, true));
+      return;
+    }
     markEvent(mEvent);
     // A record names a member who left by their newest member event the room has loaded
     // (`getMemberDisplayName`), which a page of history may bring; no member changes then.
@@ -132,7 +157,7 @@ export const listenThreadOverview = (
     }
     oldestThreadedReceiptTs = oldest;
     // Once, also for someone else's receipt, which marks nothing.
-    bump();
+    publish();
   };
   // Without an ID it is no event of a timeline (typing, a receipt, account data).
   const handleRoomEvent = (mEvent: MatrixEvent) => {
@@ -178,6 +203,10 @@ export const listenThreadOverview = (
     if (roomId === room.roomId) mark();
   });
   const handleThread = (thread: Thread | undefined) => mark(thread?.id);
+  const handleNew = (thread: Thread | undefined, historical: boolean) =>
+    mark(thread?.id, historical);
+  const handleUpdate = (thread: Thread | undefined) =>
+    mark(thread?.id, !!thread && !hasLoadedFirstThreadPage(thread));
 
   // The events of a batch decrypt one by one: they are marked at once and counted once.
   let decryptedBump: ReturnType<typeof setTimeout> | undefined;
@@ -186,7 +215,7 @@ export const listenThreadOverview = (
     changedThreadIds(room, mEvent).forEach((id) => markThreadRecordChange(overviewChanges, id));
     decryptedBump ??= setTimeout(() => {
       decryptedBump = undefined;
-      bump();
+      publish();
     }, 0);
   };
 
@@ -201,8 +230,8 @@ export const listenThreadOverview = (
   client?.on?.(RoomStateEvent.Events, handleState);
   client?.on?.(RoomMemberEvent.Name, handleMember);
   client?.on?.(RoomMemberEvent.Membership, handleMember);
-  room.on(ThreadEvent.New, handleThread);
-  room.on(ThreadEvent.Update, handleThread);
+  room.on(ThreadEvent.New, handleNew);
+  room.on(ThreadEvent.Update, handleUpdate);
   room.on(ThreadEvent.NewReply, handleThread);
   room.on(ThreadEvent.Delete, handleThread);
   return () => {
@@ -218,11 +247,12 @@ export const listenThreadOverview = (
     client?.removeListener?.(RoomMemberEvent.Name, handleMember);
     client?.removeListener?.(RoomMemberEvent.Membership, handleMember);
     clearTimeout(decryptedBump);
+    cancelRoomThreadListUpdate(room, publish);
     overviewChanges.listened = false;
     stopForgotten();
     stopSeenRoots();
-    room.removeListener(ThreadEvent.New, handleThread);
-    room.removeListener(ThreadEvent.Update, handleThread);
+    room.removeListener(ThreadEvent.New, handleNew);
+    room.removeListener(ThreadEvent.Update, handleUpdate);
     room.removeListener(ThreadEvent.NewReply, handleThread);
     room.removeListener(ThreadEvent.Delete, handleThread);
   };

@@ -22,6 +22,9 @@ import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadS
 
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 
+const MAX_RESUME_THREAD_REFRESHES = 12;
+const FOCUS_RELOAD_INTERVAL_MS = 30_000;
+
 export const useThreadOverviewResumeController = ({
   alive,
   enabled = true,
@@ -30,7 +33,6 @@ export const useThreadOverviewResumeController = ({
   compactViewRequested,
   debugTraceId,
   filteredThreadRootIds,
-  limit,
   mx,
   onStoreThreadSummary,
   onApplyThreadRelations,
@@ -53,7 +55,6 @@ export const useThreadOverviewResumeController = ({
   compactViewRequested: boolean;
   debugTraceId: string;
   filteredThreadRootIds: string[];
-  limit: number;
   mx: MatrixClient;
   onStoreThreadSummary: (threadRootId: string, info: ThreadSummaryInfo | undefined) => void;
   onApplyThreadRelations: (options: FetchedRelationOverviewUpdateOptions) => void;
@@ -75,7 +76,7 @@ export const useThreadOverviewResumeController = ({
   // per-thread fetch dedup is now the engine scheduler's job
   // (kind: 'thread-backfill'), and the resume trigger is naturally
   // rate-limited by the 1s window below plus the scheduler's dedup.
-  const lastOverviewResumeRefreshTsRef = useRef(0);
+  const lastOverviewResumeRefreshTsRef = useRef(-Infinity);
   const overviewRefreshAbortControllerRef = useRef<AbortController>(undefined);
   const targetThreadIds = useMemo(
     () =>
@@ -83,7 +84,7 @@ export const useThreadOverviewResumeController = ({
         activeTimelineRange,
         compactFilteredThreadRootIds,
         filteredThreadRootIds,
-        limit,
+        limit: MAX_RESUME_THREAD_REFRESHES,
         room,
         showCompactRoomView,
         threadFilteredEventEntries,
@@ -95,7 +96,6 @@ export const useThreadOverviewResumeController = ({
       activeTimelineRange,
       compactFilteredThreadRootIds,
       filteredThreadRootIds,
-      limit,
       room,
       showCompactRoomView,
       threadFilteredEventEntries,
@@ -106,8 +106,8 @@ export const useThreadOverviewResumeController = ({
   );
 
   useEffect(() => {
-    lastOverviewResumeRefreshTsRef.current = 0;
-  }, [room.roomId]);
+    lastOverviewResumeRefreshTsRef.current = -Infinity;
+  }, [room]);
 
   useEffect(() => {
     if (!enabled || threadId) {
@@ -194,20 +194,16 @@ export const useThreadOverviewResumeController = ({
       if (!enabled || threadId) return;
       if (!compactViewRequested && targetThreadIds.length === 0) return;
 
+      const signal = overviewRefreshAbortControllerRef.current?.signal;
+      if (!signal || signal.aborted) return;
       const now = Date.now();
-      if (now - lastOverviewResumeRefreshTsRef.current < 1_000) return;
+      // Focus often follows visibility/pageshow and can recur when switching tabs. Only focus
+      // gets the longer cooldown; connectivity and visibility still use the burst guard.
+      const interval = reason === 'focus' ? FOCUS_RELOAD_INTERVAL_MS : 1_000;
+      if (now - lastOverviewResumeRefreshTsRef.current < interval) return;
       lastOverviewResumeRefreshTsRef.current = now;
 
-      // ISSUE-207 P4.4: no more in-flight/pending refs. The scheduler
-      // dedupes per (roomId, threadId, 'thread-backfill'), so
-      // launching a new resume while a previous one is still draining
-      // is safe — each per-thread job returns the existing in-flight
-      // promise. The 1s rate-limit above still guards against
-      // burst-fire from stacked resume signals (visibility + focus
-      // firing in quick succession).
       const runRefresh = async () => {
-        const signal = overviewRefreshAbortControllerRef.current?.signal;
-        if (!signal || signal.aborted) return;
         const shouldContinueRefresh = () => !signal.aborted && alive() && !threadIdRef.current;
         logTimelineDebug(debugTraceId, 'overview-thread-resume-refresh-start', {
           compactViewRequested,

@@ -490,7 +490,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     compactViewRequested,
     debugTraceId: roomDebugTraceId,
     filteredThreadRootIds: threadIndex.filteredThreadRootIds,
-    limit: windowLimit,
     mx,
     onStoreThreadSummary: props.onStoreThreadSummary,
     onApplyThreadRelations: applyThreadRelations,

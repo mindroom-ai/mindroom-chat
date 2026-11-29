@@ -38,6 +38,7 @@ export const resolveThreadOverviewRefreshTargets = ({
 
   const visibleThreadRootIds = threadFilteredEventEntries
     .slice(activeTimelineRange.start, activeTimelineRange.end)
+    .reverse()
     .map((entry) => entry.event)
     .filter((event) =>
       isVisibleThreadRootEvent(event, room, threadResolutionMap, threadReplyCountMap)
