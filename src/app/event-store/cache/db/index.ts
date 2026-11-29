@@ -39,6 +39,7 @@ export {
 
 export {
   captureCacheStoreWriteLease,
+  getCachedThreadWriteVersion,
   getCacheStoreDbName,
   deleteCacheStoreDb,
   openCacheStore,

@@ -7,7 +7,10 @@
 import { useEffect, useRef } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
-import { loadLatestCachedThreadEventsBatch } from '../../event-store/cache/eventRepository';
+import {
+  getCachedThreadWriteVersion,
+  loadLatestCachedThreadEventsBatch,
+} from '../../event-store/cache/eventRepository';
 import { useSyncEngine } from '../../event-store/engine';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
@@ -61,7 +64,7 @@ export type UseThreadWritersBackfillOptions = {
 };
 
 type CacheBackfill = {
-  cacheRead: Set<string>;
+  cacheRead: Map<string, number>;
   cacheDone: Set<string>;
   cacheComplete: Set<string>;
 };
@@ -72,7 +75,7 @@ const getCacheBackfill = (room: Room, sessionId: string): CacheBackfill => {
   if (!sessions) cacheBackfills.set(room, (sessions = new Map()));
   let cache = sessions.get(sessionId);
   if (!cache) {
-    cache = { cacheRead: new Set(), cacheDone: new Set(), cacheComplete: new Set() };
+    cache = { cacheRead: new Map(), cacheDone: new Set(), cacheComplete: new Set() };
     sessions.set(sessionId, cache);
   }
   return cache;
@@ -141,17 +144,23 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
     state.alive = true;
     let cancelled = false;
     let cancelWork: (() => void) | undefined;
-    const pending = new Set<string>();
+    const pending = new Map<string, number>();
+    const versionOf = (rootId: string) =>
+      getCachedThreadWriteVersion(sessionId, room.roomId, rootId);
     const readCache = async (available: ReadonlyMap<string, ThreadRecord>) => {
       const ids = getThreadsMissingWriters(room, available, getThreadWriters(room)).filter(
-        (rootId) => !cacheRead.has(rootId)
+        (rootId) => cacheRead.get(rootId) !== versionOf(rootId)
       );
-      ids.forEach((rootId) => {
-        cacheRead.add(rootId);
-        pending.add(rootId);
-      });
       for (let offset = 0; offset < ids.length && !cancelled; offset += CACHE_BATCH_SIZE) {
-        const batch = ids.slice(offset, offset + CACHE_BATCH_SIZE);
+        const batch = ids.slice(offset, offset + CACHE_BATCH_SIZE).filter((rootId) => {
+          // Capture before issuing the read: a write can commit before the result is applied.
+          const version = versionOf(rootId);
+          if (cacheRead.get(rootId) === version) return false;
+          cacheRead.set(rootId, version);
+          pending.set(rootId, version);
+          return true;
+        });
+        if (!batch.length) continue;
         // eslint-disable-next-line no-await-in-loop
         const pages = await loadLatestCachedThreadEventsBatch(
           sessionId,
@@ -200,7 +209,9 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
       state.scheduleCacheRead = undefined;
       cancelWork?.();
       // A new mount can pick up work that did not finish on this one.
-      pending.forEach((id) => cacheRead.delete(id));
+      pending.forEach((version, id) => {
+        if (cacheRead.get(id) === version) cacheRead.delete(id);
+      });
     };
   }, [cacheComplete, cacheDone, cacheRead, fetchThreads, room, sessionId, state]);
 
