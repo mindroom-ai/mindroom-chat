@@ -280,6 +280,9 @@ describe('useThreadIndex background updates', () => {
     act(refresh);
     expect(latest.normalThreadRecordMap.get('$job')?.status.hasWaitingSignal).toBe(true);
     expect(latest.bucketCounts).toMatchObject({ needsYou: 2, later: 0 });
+    const waitingRecords = latest.normalThreadRecordMap;
+    act(refresh); // An unrelated signal tick leaves the waiting set and overlay unchanged.
+    expect(latest.normalThreadRecordMap).toBe(waitingRecords);
     const tab = (next: 'needsYou' | 'later') => {
       options.requestedThreadFilterState = selectThreadWorkflowTab(
         createDefaultThreadFilterState(),

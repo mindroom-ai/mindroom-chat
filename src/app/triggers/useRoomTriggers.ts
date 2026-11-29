@@ -5,6 +5,7 @@ import {
   RelationType,
   RoomEvent,
   RoomStateEvent,
+  type IRoomTimelineData,
   type MatrixClient,
   type MatrixEvent,
   type Room,
@@ -54,9 +55,15 @@ const subscribe = (mx: MatrixClient, room: Room, queryClient: QueryClient) => {
       }, 250);
     };
     const encryptedLive = new WeakSet<MatrixEvent>();
-    const onTimeline = (event: MatrixEvent, _room?: Room, toStart?: boolean, removed?: boolean) => {
+    const onTimeline = (
+      event: MatrixEvent,
+      _room?: Room,
+      toStart?: boolean,
+      removed?: boolean,
+      data?: IRoomTimelineData
+    ) => {
       if (removed) encryptedLive.delete(event);
-      if (toStart || removed) return;
+      if (toStart || removed || data?.liveEvent === false) return;
       if (isTriggerWake(event)) invalidate();
       else if (event.getType() === 'm.room.encrypted' || event.isDecryptionFailure())
         encryptedLive.add(event);

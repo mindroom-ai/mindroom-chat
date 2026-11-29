@@ -9,6 +9,7 @@ import { useScheduledTaskEvents } from '../../schedules/useScheduledTaskEvents';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { localDigits } from '../../lib/localDigits';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
+import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { CompactRoomView } from '../overview/CompactRoomView';
@@ -23,6 +24,7 @@ import {
   crossRoomThreadIndexBootstrappedAtom,
 } from '../cross-room/crossRoomThreadIndex';
 import { isCrossRoomThreadEntryEligible } from '../cross-room/crossRoomThreadOrder';
+import { useRoomWaitingSignals } from '../cross-room/useRoomWaitingSignals';
 import {
   loadRoomThreads,
   roomThreadListIsComplete,
@@ -30,6 +32,7 @@ import {
 import {
   groupThreadBoard,
   THREAD_BOARD_COLUMNS,
+  threadBoardColumn,
   threadBoardWakeTimes,
   withThreadSchedules,
   type ThreadBoardColumn,
@@ -165,16 +168,35 @@ export function ThreadBoard({ room, onOpenThread }: ThreadBoardProps) {
       [indexed, scheduledTaskEvents, triggers, roomId]
     )
   );
-  const records = useMemo(
-    () =>
-      withThreadSchedules(
-        indexed,
-        scheduledTaskEvents,
-        now,
-        indexThreadTriggers(triggers, roomId, now)
-      ),
-    [indexed, scheduledTaskEvents, now, triggers, roomId]
+  const triggerStates = useMemo(
+    () => indexThreadTriggers(triggers, roomId, now),
+    [triggers, roomId, now]
   );
+  const automationRecords = useMemo(
+    () => withThreadSchedules(indexed, scheduledTaskEvents, now, triggerStates),
+    [indexed, scheduledTaskEvents, now, triggerStates]
+  );
+  const waitingCandidates = useMemo(() => {
+    if (!triggerStates.size && !scheduledTaskEvents.length) return [];
+    const jobThreads = new Set(jobs.map((job) => job.threadId));
+    return Array.from(automationRecords).flatMap(([rootId, record]) =>
+      !isSnoozedAt(record.status.snoozedUntilTs, now) &&
+      threadBoardColumn(record, { now, hasJob: jobThreads.has(rootId) }) === 'later'
+        ? [rootId]
+        : []
+    );
+  }, [automationRecords, jobs, now, triggerStates, scheduledTaskEvents.length]);
+  const waitingRootIds = useRoomWaitingSignals(room, room.client, room.myUserId, waitingCandidates);
+  const records = useMemo(() => {
+    if (waitingRootIds.size === 0) return automationRecords;
+    const result = new Map(automationRecords);
+    waitingRootIds.forEach((rootId) => {
+      const record = automationRecords.get(rootId);
+      if (record)
+        result.set(rootId, { ...record, status: { ...record.status, hasWaitingSignal: true } });
+    });
+    return result;
+  }, [automationRecords, waitingRootIds]);
   const columns = useMemo(() => groupThreadBoard(records, { jobs, now }), [records, jobs, now]);
   const openThread = useCallback(
     (rootId: string) => {

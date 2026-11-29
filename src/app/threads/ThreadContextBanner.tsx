@@ -651,6 +651,7 @@ export function ThreadContextBanner({
                         <button
                           type="button"
                           className={css.TriggerChip}
+                          aria-haspopup="dialog"
                           title={triggerLabel}
                           aria-label={t('thread.triggers.openDialog', { triggers: triggerLabel })}
                           onClick={(event) =>

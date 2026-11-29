@@ -131,7 +131,8 @@ vi.mock('../../approvals/ThreadApprovalControls', () => ({
   ThreadApprovalPermissions: () => null,
 }));
 vi.mock('../../approvals/auto-approve/AutoApproveChip', () => ({ AutoApproveChip: () => null }));
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ i18n: { language: 'en', dir: () => 'ltr' }, t: (key: string) => key }),
 }));
 // The menu's Open thread calls the `onOpenThread` it is given; its other actions (snooze, resolve)

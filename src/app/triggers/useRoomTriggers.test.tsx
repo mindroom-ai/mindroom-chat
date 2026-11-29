@@ -72,8 +72,11 @@ const listenerCounts = (room: Room, client: MatrixClient) => [
   client.listenerCount(MatrixEventEvent.Decrypted),
 ];
 
-const emitTimeline = (room: Room, event: MatrixEvent, backfill = false) =>
-  room.emit(RoomEvent.Timeline, event, room, backfill, false, { timeline: room.getLiveTimeline() });
+const emitTimeline = (room: Room, event: MatrixEvent, backfill = false, liveEvent?: boolean) =>
+  room.emit(RoomEvent.Timeline, event, room, backfill, false, {
+    timeline: room.getLiveTimeline(),
+    liveEvent,
+  });
 
 const advance = (ms: number) =>
   act(async () => {
@@ -181,8 +184,8 @@ describe('useRoomTriggers', () => {
       ]);
     room.currentState.setStateEvents([state('m.room.member', { membership: 'join' })]);
     setRuns(['$thread1']);
-    const emitMessage = (content: Record<string, unknown>, backfill = false) =>
-      emitTimeline(room, new MatrixEvent({ type: 'm.room.message', content }), backfill);
+    const emitMessage = (content: Record<string, unknown>, backfill = false, liveEvent?: boolean) =>
+      emitTimeline(room, new MatrixEvent({ type: 'm.room.message', content }), backfill, liveEvent);
     mockGet();
     const wrapper = makeWrapper(queryClient, client);
     const baseline = listenerCounts(room, client);
@@ -197,6 +200,7 @@ describe('useRoomTriggers', () => {
     setRuns(['$thread1', '$thread2']); // run start
     setRuns(['$thread1', '$thread2']); // heartbeat
     emitMessage(wake, true);
+    emitMessage(wake, false, false); // A historical append, not a live message.
     emitMessage({ ...wake, 'm.relates_to': { rel_type: 'm.replace', event_id: '$wake' } });
     emitMessage({ body: 'ordinary reply' });
     await advance(300);

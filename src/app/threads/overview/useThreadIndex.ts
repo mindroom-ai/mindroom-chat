@@ -9,10 +9,7 @@ import {
   type ThreadWorkflowCounts,
 } from '../../event-store/threads/threadWorkflow';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
-import { createExpiryTimer } from '../../matrix/protocol/activeRunsContract';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { useAtomValue } from 'jotai';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import type { EventTimeline, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import { buildThreadSummaryMap, type ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
@@ -86,8 +83,7 @@ import {
   sameThreadTriggerState,
   type ThreadTriggerState,
 } from '../../triggers/threadTriggerIndex';
-import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
-import { getThreadSignalsReader, subscribeRoomSignals } from '../cross-room/threadSignalsReader';
+import { useRoomWaitingSignals } from '../cross-room/useRoomWaitingSignals';
 
 type ThreadResolutionLike = {
   isResolved: boolean;
@@ -100,6 +96,7 @@ type ThreadIndexOrdering = {
   displayOrderedIds: string[];
 };
 
+const NO_WAITING_CANDIDATES: readonly string[] = [];
 const EMPTY_TRIGGER_STATES = new Map<string, ThreadTriggerState>();
 const EMPTY_RECORD_MAPS: ThreadIndexRecordMaps = {
   normalThreadRecordMap: new Map(),
@@ -761,62 +758,66 @@ export const useThreadIndex = ({
       warmPeek ? EMPTY_TRIGGER_STATES : indexThreadTriggers(roomTriggers, room.roomId, snoozeNow),
     [warmPeek, roomTriggers, room.roomId, snoozeNow]
   );
-  // Only automation candidates need signals before tab filtering. Other rooms don't subscribe.
-  const watchWaiting =
-    !warmPeek && !threadId && (scheduledStatusMap.size > 0 || triggerStates.size > 0);
-  const entries = useAtomValue(watchWaiting ? roomEntriesAtom(room.roomId) : noEntriesAtom);
-  const [signalsVersion, refreshSignals] = useForceUpdate();
-  useEffect(() => {
-    if (watchWaiting && typeof mx.on === 'function')
-      return subscribeRoomSignals(mx, room.roomId, refreshSignals);
-    return undefined;
-  }, [watchWaiting, mx, room.roomId, refreshSignals]);
+  const waitingCandidates = useMemo(() => {
+    if (warmPeek || threadId || (!scheduledStatusMap.size && !triggerStates.size))
+      return NO_WAITING_CANDIDATES;
+    const otherwiseLater = (record: ThreadRecord | undefined, id: string) =>
+      record &&
+      !isSnoozedAt(record.status.snoozedUntilTs, snoozeNow) &&
+      classifyThreadWorkflow(
+        {
+          ...record.status,
+          isStreaming: activeRunThreads.has(id),
+          ...jobStates.get(id),
+          ...triggerStates.get(id),
+        },
+        snoozeNow
+      ) === 'later';
+    return [...new Set([...scheduledStatusMap.keys(), ...triggerStates.keys()])].filter(
+      (id) =>
+        otherwiseLater(baseRecordMaps.normalThreadRecordMap.get(id), id) ||
+        otherwiseLater(baseRecordMaps.compactThreadRecordMap.get(id), id)
+    );
+  }, [
+    warmPeek,
+    threadId,
+    scheduledStatusMap,
+    triggerStates,
+    baseRecordMaps,
+    activeRunThreads,
+    jobStates,
+    snoozeNow,
+  ]);
+  const waitingRootIds = useRoomWaitingSignals(room, mx, currentUserId, waitingCandidates);
 
   // Weak keys retain unchanged overlays without retaining old record/history snapshots.
   const liveOverlays = useMemo(() => new WeakMap<ThreadRecord, ThreadRecord>(), []);
-  const { normalThreadRecordMap, compactThreadRecordMap, waitingExpiry } = useMemo(() => {
-    if (warmPeek) return { ...warmPeek, waitingExpiry: undefined };
-    void signalsVersion;
-    let waitingExpiry: number | undefined;
-    const signalsNow = Math.max(snoozeNow, Date.now());
+  const { normalThreadRecordMap, compactThreadRecordMap } = useMemo(() => {
+    if (warmPeek) return warmPeek;
     const overlay = (records: Map<string, ThreadRecord>) => {
       let result = records;
       for (const [id, record] of records) {
         const flags = jobStates.get(id);
         const triggers = triggerStates.get(id);
         const isStreaming = activeRunThreads.has(id);
-        const changed = flags || triggers || isStreaming !== record.status.isStreaming;
-        const status = changed
-          ? { ...record.status, isStreaming, ...flags, ...triggers }
-          : record.status;
-        const entry = watchWaiting ? entries.get(id) : undefined;
-        let hasWaitingSignal: true | undefined;
-        if (
-          entry &&
-          currentUserId &&
-          typeof mx.on === 'function' &&
-          classifyThreadWorkflow(status, snoozeNow) === 'later' &&
-          !isSnoozedAt(status.snoozedUntilTs, snoozeNow)
-        ) {
-          const signals = getThreadSignalsReader(mx).read(room, entry, currentUserId, signalsNow);
-          if (signals.pendingApproval || signals.pendingQuestion) {
-            hasWaitingSignal = true;
-            if (signals.waitsUntil !== undefined && signals.waitsUntil > signalsNow) {
-              waitingExpiry = Math.min(waitingExpiry ?? Infinity, signals.waitsUntil);
-            }
-          }
-        }
-        if (!changed && hasWaitingSignal === undefined) continue;
+        const hasWaitingSignal = waitingRootIds.has(id) || undefined;
+        if (!flags && !triggers && !hasWaitingSignal && isStreaming === record.status.isStreaming)
+          continue;
         let joined = liveOverlays.get(record);
         if (
           !joined ||
           joined.status.isStreaming !== isStreaming ||
           !sameThreadTriggerState(joined.status, triggers) ||
-          joined.status.hasBackgroundJob !== status.hasBackgroundJob ||
-          joined.status.hasBackgroundApproval !== status.hasBackgroundApproval ||
+          joined.status.hasBackgroundJob !==
+            (flags?.hasBackgroundJob ?? record.status.hasBackgroundJob) ||
+          joined.status.hasBackgroundApproval !==
+            (flags?.hasBackgroundApproval ?? record.status.hasBackgroundApproval) ||
           joined.status.hasWaitingSignal !== hasWaitingSignal
         ) {
-          joined = { ...record, status: { ...status, hasWaitingSignal } };
+          joined = {
+            ...record,
+            status: { ...record.status, isStreaming, ...flags, ...triggers, hasWaitingSignal },
+          };
           liveOverlays.set(record, joined);
         }
         if (result === records) result = new Map(records);
@@ -825,11 +826,13 @@ export const useThreadIndex = ({
       return result;
     };
     const normal = overlay(baseRecordMaps.normalThreadRecordMap);
-    const compact =
-      baseRecordMaps.compactThreadRecordMap === baseRecordMaps.normalThreadRecordMap
-        ? normal
-        : overlay(baseRecordMaps.compactThreadRecordMap);
-    return { normalThreadRecordMap: normal, compactThreadRecordMap: compact, waitingExpiry };
+    return {
+      normalThreadRecordMap: normal,
+      compactThreadRecordMap:
+        baseRecordMaps.compactThreadRecordMap === baseRecordMaps.normalThreadRecordMap
+          ? normal
+          : overlay(baseRecordMaps.compactThreadRecordMap),
+    };
   }, [
     warmPeek,
     baseRecordMaps,
@@ -837,23 +840,8 @@ export const useThreadIndex = ({
     activeRunThreads,
     triggerStates,
     liveOverlays,
-    watchWaiting,
-    entries,
-    currentUserId,
-    mx,
-    room,
-    snoozeNow,
-    signalsVersion,
+    waitingRootIds,
   ]);
-  useEffect(() => {
-    if (waitingExpiry === undefined) return undefined;
-    const timer = createExpiryTimer(() => {
-      if (Date.now() >= waitingExpiry) refreshSignals();
-      else timer.arm(waitingExpiry);
-    });
-    timer.arm(waitingExpiry);
-    return timer.clear;
-  }, [waitingExpiry, refreshSignals]);
   const focusedRoomOverviewRootId = useMemo(
     () =>
       focusedRoomOverviewRequested && eventId

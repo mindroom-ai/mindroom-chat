@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BackgroundJob } from '../../matrix/protocol/backgroundJobsContract';
 import type { ThreadRecord, ThreadStatusSnapshot } from '../../event-store/threads/types';
@@ -25,28 +25,61 @@ const mocks = vi.hoisted(() => ({
   navigateRoomThread: vi.fn(),
   listComplete: true,
   loadRoomThreads: vi.fn(async () => undefined),
+  readSignals: vi.fn(
+    (_room: Room, _entry: CrossRoomThreadIndexEntry): { pendingQuestion?: unknown } => ({})
+  ),
+  subscribeSignals: vi.fn((_mx: MatrixClient, _roomId: string, _refresh: () => void) => () => {}),
 }));
 
-// Each column's cards, as the Compact view would draw them: one item per thread, in order.
-vi.mock('../overview/CompactRoomView', () => ({
-  CompactRoomView: ({
-    threadRootIds,
-    onThreadClick,
-  }: {
-    threadRootIds: string[];
-    onThreadClick: (rootId: string) => void;
-  }) => (
-    <ol>
-      {threadRootIds.map((rootId) => (
-        <li key={rootId}>
-          <button type="button" onClick={() => onThreadClick(rootId)}>
-            {rootId}
-          </button>
-        </li>
-      ))}
-    </ol>
-  ),
+vi.mock('../cross-room/threadSignalsReader', () => ({
+  getThreadSignalsReader: () => ({ read: mocks.readSignals }),
+  subscribeRoomSignals: mocks.subscribeSignals,
 }));
+
+// Keep the list stand-in for layout tests, but use the real card and view model for trigger tint.
+vi.mock('../overview/CompactRoomView', async () => {
+  const { CompactThreadCard } = await import('../overview/CompactThreadCard');
+  const { buildCompactThreadCardViewModelFromRecord } =
+    await import('../overview/compactThreadCardViewModel');
+  return {
+    CompactRoomView: ({
+      room,
+      threadRootIds,
+      threadRecordMap,
+      onThreadClick,
+    }: {
+      room: Room;
+      threadRootIds: string[];
+      threadRecordMap: ReadonlyMap<string, ThreadRecord>;
+      onThreadClick: (rootId: string) => void;
+    }) => (
+      <ol>
+        {threadRootIds.map((rootId) => {
+          const record = threadRecordMap.get(rootId)!;
+          return (
+            <li key={rootId} data-root={rootId}>
+              {record.status.activeTriggerCount ? (
+                <CompactThreadCard
+                  viewModel={buildCompactThreadCardViewModelFromRecord({
+                    record,
+                    room,
+                    mx: room.client,
+                    useAuthentication: false,
+                  })}
+                  onClick={onThreadClick}
+                />
+              ) : (
+                <button type="button" onClick={() => onThreadClick(rootId)}>
+                  {rootId}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    ),
+  };
+});
 vi.mock('../../matrix/hooks/useRoomBackgroundJobs', () => ({
   useRoomBackgroundJobs: () => ({ jobs: mocks.jobs, total: mocks.jobs.length }),
 }));
@@ -62,28 +95,46 @@ vi.mock('../../navigation/useRoomNavigate', () => ({
 }));
 
 const ROOM_ID = '!room:example.org';
-const room = { roomId: ROOM_ID } as Room;
+const room = {
+  roomId: ROOM_ID,
+  myUserId: '@reader:example.org',
+  client: { on: vi.fn() },
+} as unknown as Room;
 const NOW = Date.parse('2026-11-16T12:00:00.000Z');
 const MINUTE = 60_000;
 
-const makeRecord = (threadRootId: string, status: Partial<ThreadStatusSnapshot> = {}) =>
-  ({
-    roomId: ROOM_ID,
-    threadRootId,
-    presentation: {},
-    status: {
-      isKnownThreadRoot: true,
-      replyCount: 1,
-      isResolved: false,
-      isUnread: false,
-      isStreaming: false,
-      scheduledTaskCount: 0,
-      tags: [],
-      ...status,
-    },
-    cache: {},
-    absoluteIndex: 0,
-  }) as ThreadRecord;
+const makeRecord = (
+  threadRootId: string,
+  status: Partial<ThreadStatusSnapshot> = {}
+): ThreadRecord => ({
+  roomId: ROOM_ID,
+  threadRootId,
+  presentation: {
+    summaryInfo: undefined,
+    summaryText: undefined,
+    rootPreviewText: threadRootId,
+    latestReplyPreviewText: undefined,
+    lastSenderId: undefined,
+    lastSenderDisplayName: undefined,
+    messageCount: 1,
+    participantIds: [],
+    replyParticipantIds: [],
+    primarySummaryText: undefined,
+    recentThreadSummaryText: undefined,
+  },
+  status: {
+    isKnownThreadRoot: true,
+    replyCount: 1,
+    isResolved: false,
+    isUnread: false,
+    isStreaming: false,
+    scheduledTaskCount: 0,
+    tags: [],
+    ...status,
+  },
+  cache: { eventCount: 0, relationSnapshotComplete: false, tailLoaded: false },
+  absoluteIndex: 0,
+});
 
 type Thread = [string, Partial<ThreadStatusSnapshot>];
 type Threads = Thread[];
@@ -127,7 +178,7 @@ const column = (name: string) => {
 const cardsOf = (name: string) =>
   within(column(name))
     .queryAllByRole('listitem')
-    .map((item) => item.textContent);
+    .map((item) => item.getAttribute('data-root'));
 
 describe('ThreadBoard', () => {
   beforeEach(() => {
@@ -136,6 +187,8 @@ describe('ThreadBoard', () => {
     mocks.jobs = [];
     mocks.triggers = [];
     mocks.scheduleEvents = [];
+    mocks.readSignals.mockReset();
+    mocks.subscribeSignals.mockClear();
     mocks.navigateRoomThread.mockReset();
     mocks.loadRoomThreads.mockClear();
     mocks.listComplete = true;
@@ -167,6 +220,36 @@ describe('ThreadBoard', () => {
     });
     expect(cardsOf('Later')).toEqual([]);
     expect(cardsOf('Open')).toEqual(['$watch']);
+  });
+
+  it('keeps trigger targets with questions open until answered but leaves snoozes alone', () => {
+    mocks.triggers = parseRoomTriggersResponse({
+      triggers: ['$watch', '$snoozed'].map((target_thread_id) =>
+        triggerRowJson({
+          target_room_id: ROOM_ID,
+          target_thread_id,
+        })
+      ),
+    })!;
+    mocks.readSignals.mockReturnValue({ pendingQuestion: { eventId: '$question' } });
+    renderBoard([
+      ['$watch', {}],
+      ['$snoozed', { snoozedUntilTs: NOW + MINUTE }],
+    ]);
+    const isResting = (name: string, id: string) =>
+      column(name)
+        .querySelector(`[data-thread-root-id="${id}"]`)
+        ?.getAttribute('data-thread-later-resting');
+    expect(cardsOf('Open')).toEqual(['$watch']);
+    expect(isResting('Open', '$watch')).toBeNull();
+    expect(cardsOf('Later')).toEqual(['$snoozed']);
+    expect(mocks.readSignals.mock.calls.map(([, entry]) => entry.threadRootId)).toEqual(['$watch']);
+
+    mocks.readSignals.mockReturnValue({});
+    act(mocks.subscribeSignals.mock.lastCall![2]);
+    expect(cardsOf('Open')).toEqual([]);
+    expect(cardsOf('Later')).toEqual(['$snoozed', '$watch']);
+    expect(isResting('Later', '$watch')).toBe('true');
   });
 
   it('shows four columns with their names and full counts, and a thread in one only', () => {
