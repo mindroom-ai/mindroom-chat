@@ -112,9 +112,13 @@ describe('buildCompactThreadSections', () => {
     expect(build({ threadRootIds: ['$woke'], records })).toEqual([['needsYou', ['$woke']]]);
   });
 
-  it('keeps a waiting question out of Later and Quiet, but never reads signals for an active snooze', () => {
+  it('uses the waiting flag from the index and never reads signals for an active snooze', () => {
     const snoozed = record('$snoozed', { snoozedUntilTs: NOW + 1, activeTriggerCount: 1 });
-    const trigger = record('$trigger', { activeTriggerCount: 1 });
+    const trigger = record('$trigger', {
+      activeTriggerCount: 1,
+      hasWaitingSignal: true,
+      lastActivityTs: NOW,
+    });
     const reads: string[] = [];
     const { sections } = buildCompactThreadSections({
       threadRootIds: [snoozed.threadRootId, trigger.threadRootId],
@@ -122,7 +126,7 @@ describe('buildCompactThreadSections', () => {
       entryOf: (threadRootId) => ({ threadRootId }) as CrossRoomThreadIndexEntry,
       signalsOf: ({ threadRootId }) => {
         reads.push(threadRootId);
-        return { pendingQuestion: {} } as ThreadSignals;
+        return undefined;
       },
       pinnedRootIds: [],
       now: NOW,

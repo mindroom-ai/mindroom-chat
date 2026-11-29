@@ -1,4 +1,3 @@
-import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import {
   classifyThreadWorkflow,
@@ -98,15 +97,12 @@ export const buildCompactThreadSections = ({
     if (!item) return;
     places.set(item, places.size);
     const bucket = classifyThreadWorkflow(item.status, now);
-    const inspectSignals =
-      bucket === 'needsYou' ||
-      (bucket === 'later' && !isSnoozedAt(item.status.snoozedUntilTs, now));
-    const entry = inspectSignals ? entryOf(item.threadRootId) : undefined;
-    const signals = entry && signalsOf(entry);
-    if (bucket !== 'needsYou' && !(signals?.pendingApproval || signals?.pendingQuestion)) {
+    if (bucket !== 'needsYou') {
       grouped[bucket].push(item);
       return;
     }
+    const entry = entryOf(item.threadRootId);
+    const signals = entry && signalsOf(entry);
     const quietInput = { ...item.status, isPinned: pinRanks.has(item.threadRootId), signals };
     finishedTs.set(
       item,

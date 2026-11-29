@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
+  MatrixEventEvent,
   RelationType,
   RoomEvent,
   RoomStateEvent,
+  type MatrixClient,
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
@@ -29,7 +31,19 @@ const EMPTY: readonly RoomTrigger[] = [];
 
 const liveRooms = new WeakMap<Room, { count: number; dispose: () => void }>();
 
-const subscribe = (room: Room, queryClient: QueryClient) => {
+const isTriggerWake = (event: MatrixEvent): boolean => {
+  if (event.getType() !== 'm.room.message' || event.isRelation(RelationType.Replace)) return false;
+  const content = event.getContent<Record<string, unknown>>();
+  const kind = content[SOURCE_KIND_KEY];
+  return (
+    kind === 'reactive_trigger' ||
+    kind === 'external_trigger' ||
+    REACTIVE_TRIGGER_ID_KEY in content ||
+    EXTERNAL_TRIGGER_ID_KEY in content
+  );
+};
+
+const subscribe = (mx: MatrixClient, room: Room, queryClient: QueryClient) => {
   let subscription = liveRooms.get(room);
   if (!subscription) {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -39,18 +53,18 @@ const subscribe = (room: Room, queryClient: QueryClient) => {
         void queryClient.invalidateQueries({ queryKey: [ROOM_TRIGGERS_QUERY_KEY, room.roomId] });
       }, 250);
     };
-    const onTimeline = (event: MatrixEvent, _room?: Room, toStart?: boolean) => {
-      if (toStart || event.getType() !== 'm.room.message' || event.isRelation(RelationType.Replace))
-        return;
-      const content = event.getContent<Record<string, unknown>>();
-      const kind = content[SOURCE_KIND_KEY];
-      if (
-        kind === 'reactive_trigger' ||
-        kind === 'external_trigger' ||
-        REACTIVE_TRIGGER_ID_KEY in content ||
-        EXTERNAL_TRIGGER_ID_KEY in content
-      )
-        invalidate();
+    const encryptedLive = new WeakSet<MatrixEvent>();
+    const onTimeline = (event: MatrixEvent, _room?: Room, toStart?: boolean, removed?: boolean) => {
+      if (removed) encryptedLive.delete(event);
+      if (toStart || removed) return;
+      if (isTriggerWake(event)) invalidate();
+      else if (event.getType() === 'm.room.encrypted' || event.isDecryptionFailure())
+        encryptedLive.add(event);
+    };
+    const onDecrypted = (event: MatrixEvent) => {
+      // A failed attempt may be retried when the room key arrives.
+      if (event.isDecryptionFailure() || !encryptedLive.delete(event)) return;
+      if (isTriggerWake(event)) invalidate();
     };
     const runKeys = () =>
       new Set(
@@ -67,12 +81,15 @@ const subscribe = (room: Room, queryClient: QueryClient) => {
     };
     room.on(RoomEvent.Timeline, onTimeline);
     room.on(RoomStateEvent.Events, onState);
+    const canListenForDecryption = typeof mx.on === 'function';
+    if (canListenForDecryption) mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     subscription = {
       count: 0,
       dispose: () => {
         clearTimeout(timer);
         room.removeListener(RoomEvent.Timeline, onTimeline);
         room.removeListener(RoomStateEvent.Events, onState);
+        if (canListenForDecryption) mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
       },
     };
     liveRooms.set(room, subscription);
@@ -109,9 +126,9 @@ export function useRoomTriggers(room: Room) {
   });
 
   useEffect(() => {
-    if (enabled && typeof room.on === 'function') return subscribe(room, queryClient);
+    if (enabled && typeof room.on === 'function') return subscribe(mx, room, queryClient);
     return undefined;
-  }, [enabled, room, queryClient]);
+  }, [enabled, mx, room, queryClient]);
 
   const enabledRef = useRef(enabled);
   useLayoutEffect(() => {

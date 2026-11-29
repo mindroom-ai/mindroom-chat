@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   createClient,
   MatrixEvent,
+  MatrixEventEvent,
   Room,
   RoomEvent,
   RoomStateEvent,
@@ -48,14 +49,40 @@ const mx = { getUserId: () => '@alice:example.org' } as unknown as MatrixClient;
 const makeRoom = (roomId: string, membership = 'join'): Room =>
   ({ roomId, getMyMembership: () => membership }) as unknown as Room;
 
-const makeWrapper = (queryClient: QueryClient) =>
+const makeWrapper = (queryClient: QueryClient, client = mx) =>
   function Wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>
-        <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+        <MatrixClientProvider value={client}>{children}</MatrixClientProvider>
       </QueryClientProvider>
     );
   };
+
+const makeLiveRoom = () => {
+  const viewer = '@alice:example.org';
+  const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
+  const room = new Room('!roomA:example.org', client, viewer);
+  vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+  return { client, room };
+};
+
+const listenerCounts = (room: Room, client: MatrixClient) => [
+  room.listenerCount(RoomEvent.Timeline),
+  room.listenerCount(RoomStateEvent.Events),
+  client.listenerCount(MatrixEventEvent.Decrypted),
+];
+
+const emitTimeline = (room: Room, event: MatrixEvent, backfill = false) =>
+  room.emit(RoomEvent.Timeline, event, room, backfill, false, { timeline: room.getLiveTimeline() });
+
+const advance = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+const mockGet = () =>
+  mocks.send.mockImplementation(() =>
+    Promise.resolve(new Response(JSON.stringify({ triggers: [makeRow('tr_a')] })))
+  );
 
 afterEach(() => {
   vi.useRealTimers();
@@ -130,14 +157,8 @@ describe('useRoomTriggers', () => {
 
   it('shares one live subscription and refetches only for trigger wakes and run removals', async () => {
     const queryClient = new QueryClient();
-    const viewer = '@alice:example.org';
+    const { client, room } = makeLiveRoom();
     const agent = '@mindroom_helper:example.org';
-    const room = new Room(
-      '!roomA:example.org',
-      createClient({ baseUrl: 'https://example.org', userId: viewer }),
-      viewer
-    );
-    vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
     let stateSerial = 0;
     const state = (type: string, content: Record<string, unknown>) =>
       new MatrixEvent({
@@ -161,30 +182,17 @@ describe('useRoomTriggers', () => {
     room.currentState.setStateEvents([state('m.room.member', { membership: 'join' })]);
     setRuns(['$thread1']);
     const emitMessage = (content: Record<string, unknown>, backfill = false) =>
-      room.emit(
-        RoomEvent.Timeline,
-        new MatrixEvent({ type: 'm.room.message', content }),
-        room,
-        backfill,
-        false,
-        { timeline: room.getLiveTimeline() }
-      );
-    mocks.send.mockImplementation(() =>
-      Promise.resolve(new Response(JSON.stringify({ triggers: [makeRow('tr_a')] })))
-    );
-    const wrapper = makeWrapper(queryClient);
+      emitTimeline(room, new MatrixEvent({ type: 'm.room.message', content }), backfill);
+    mockGet();
+    const wrapper = makeWrapper(queryClient, client);
+    const baseline = listenerCounts(room, client);
     const first = renderHook(() => useRoomTriggers(room), { wrapper });
     const second = renderHook(() => useRoomTriggers(room), { wrapper });
     await waitFor(() => expect(second.result.current.triggers).toHaveLength(1));
     expect(mocks.send).toHaveBeenCalledTimes(1);
-    expect(room.listenerCount(RoomEvent.Timeline)).toBe(1);
-    expect(room.listenerCount(RoomStateEvent.Events)).toBe(1);
+    expect(listenerCounts(room, client)).toEqual(baseline.map((count) => count + 1));
 
     vi.useFakeTimers();
-    const advance = (ms: number) =>
-      act(async () => {
-        await vi.advanceTimersByTimeAsync(ms);
-      });
     const wake = { [SOURCE_KIND_KEY]: 'reactive_trigger' };
     setRuns(['$thread1', '$thread2']); // run start
     setRuns(['$thread1', '$thread2']); // heartbeat
@@ -210,8 +218,49 @@ describe('useRoomTriggers', () => {
     second.unmount();
     await advance(250);
     expect(mocks.send).toHaveBeenCalledTimes(3);
-    expect(room.listenerCount(RoomEvent.Timeline)).toBe(0);
-    expect(room.listenerCount(RoomStateEvent.Events)).toBe(0);
+    expect(listenerCounts(room, client)).toEqual(baseline);
+  });
+
+  it('invalidates after a live trigger wake decrypts but not for a backfilled wake', async () => {
+    const { client, room } = makeLiveRoom();
+    const baseline = listenerCounts(room, client);
+    mockGet();
+    const { result, unmount } = renderHook(() => useRoomTriggers(room), {
+      wrapper: makeWrapper(new QueryClient(), client),
+    });
+    await waitFor(() => expect(result.current.triggers).toHaveLength(1));
+    vi.useFakeTimers();
+    const encrypted = (id: string, backfill = false) => {
+      const event = new MatrixEvent({
+        type: 'm.room.encrypted',
+        event_id: id,
+        room_id: room.roomId,
+        content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+      });
+      client.reEmitter.reEmit(event, [MatrixEventEvent.Decrypted]);
+      emitTimeline(room, event, backfill);
+      return event;
+    };
+    const crypto = {
+      decryptEvent: () =>
+        Promise.resolve({
+          clearEvent: {
+            type: 'm.room.message',
+            content: { [SOURCE_KIND_KEY]: 'external_trigger' },
+          },
+        }),
+    };
+    const live = encrypted('$live');
+    await encrypted('$history', true).attemptDecryption(crypto as never);
+    await advance(250);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    await live.attemptDecryption(crypto as never);
+    await advance(249);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(listenerCounts(room, client)).toEqual(baseline);
   });
 
   it('marks loadFailed on no server, 404, or failed first load', async () => {

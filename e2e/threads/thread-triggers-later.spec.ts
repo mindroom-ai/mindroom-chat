@@ -142,7 +142,10 @@ for (const theme of ['light', 'dark']) {
     if (!before) {
       await expect(section('later')).toBeVisible();
       await expect(card.locator('[data-thread-triggers]')).toHaveText(description);
-      await expect(card).toHaveClass(/CardLater/);
+      await expect(card).toHaveAttribute('data-thread-later-resting', 'true');
+      const restingBackground = await card.evaluate(
+        (node) => getComputedStyle(node).backgroundColor
+      );
       await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
         msgtype: 'm.text',
         body: 'The documentation just shipped a new release.',
@@ -155,7 +158,8 @@ for (const theme of ['light', 'dark']) {
       });
       await expect(section('needsYou')).toBeVisible();
       await expect(card).toHaveAttribute('data-thread-unread', 'true');
-      await expect(card).not.toHaveClass(/CardLater/);
+      await expect(card).not.toHaveAttribute('data-thread-later-resting');
+      await expect(card).not.toHaveCSS('background-color', restingBackground);
       await expect(card).not.toHaveCSS('box-shadow', 'none');
       await expect(card.locator('[data-compact-card-later-badge="trigger"]')).toBeVisible();
 
@@ -177,9 +181,12 @@ for (const theme of ['light', 'dark']) {
     await card.click();
     await expect(banner).toBeVisible();
     if (!before) {
-      await expect(banner).toHaveClass(/BannerLater/);
+      await expect(banner).toHaveAttribute('data-banner-later', 'true');
       await expect(chip).toHaveText(description);
     }
+    const bannerBackground = await banner.evaluate(
+      (node) => getComputedStyle(node).backgroundColor
+    );
     await page.screenshot({ path: info.outputPath(`${phase}-thread-banner-${theme}.png`) });
 
     if (before) await page.getByRole('button', { name: /^Triggers \(/ }).click();
@@ -201,7 +208,8 @@ for (const theme of ['light', 'dark']) {
     await expect(row.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(chip).toHaveCount(0);
-    await expect(banner).not.toHaveClass(/BannerLater/);
+    await expect(banner).not.toHaveAttribute('data-banner-later');
+    await expect(banner).not.toHaveCSS('background-color', bannerBackground);
     await back.click();
     await expect(section('needsYou')).toBeVisible();
     await expect(card.locator('[data-thread-triggers]')).toHaveCount(0);

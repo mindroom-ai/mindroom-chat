@@ -214,6 +214,11 @@ const create: typeof baseCreate = ((...args: Parameters<typeof baseCreate>) => {
   return renderer;
 }) as typeof baseCreate;
 
+vi.mock(
+  '../../triggers/useRoomTriggers',
+  () => import('../../triggers/useRoomTriggers.test.shared')
+);
+
 vi.mock('../../approvals/ThreadApprovalControls', () => ({ ApprovalHistory: () => null }));
 
 vi.mock('folds', async (importOriginal) => {

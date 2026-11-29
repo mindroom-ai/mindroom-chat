@@ -36,6 +36,7 @@ export type ThreadStatusSnapshot = {
   isStreaming: boolean;
   hasBackgroundJob?: boolean;
   hasBackgroundApproval?: boolean;
+  hasWaitingSignal?: boolean;
   hasPendingSend?: boolean;
   hasFailedSend?: boolean;
   scheduledTaskCount: number;
@@ -147,6 +148,7 @@ export type CompactThreadCardViewModel = {
   triggerLabel?: string;
   hasBackgroundWork?: boolean;
   hasBackgroundApproval?: boolean;
+  hasWaitingSignal?: boolean;
   lastActivityTs?: number;
   lastActivityTitle?: string;
   /** The thread and message this thread was forked at, when its root says so. */

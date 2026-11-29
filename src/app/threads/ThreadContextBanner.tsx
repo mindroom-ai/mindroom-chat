@@ -448,6 +448,7 @@ export function ThreadContextBanner({
   const inRowOrder = (items: [title: React.ReactNode, actions: React.ReactNode]) =>
     narrowRow ? [items[1], items[0]] : items;
   const snoozedText = useSnoozedUntilText(headerModel.snoozedUntilTs);
+  const isLater = !headerModel.isResolved && !snoozedText && (hasScheduled || hasTriggers);
   const hasSubtitle = !!title || hasScheduled || hasTriggers || !!snoozedText;
   const metadataDot = (
     <Text
@@ -488,12 +489,13 @@ export function ThreadContextBanner({
             ? css.BannerResolved
             : snoozedText
               ? css.BannerSnoozed
-              : hasScheduled || hasTriggers
+              : isLater
                 ? css.BannerLater
                 : css.Banner,
           collapsed && css.Collapsed
         )}
         data-thread-context-banner="true"
+        data-banner-later={isLater ? 'true' : undefined}
         tabIndex={-1}
         onContextMenu={(event) => {
           if (!canOpenMenu || !event.currentTarget.contains(event.target as Node)) return;

@@ -128,6 +128,7 @@ function CompactThreadCardBase({
     triggerLabel,
     hasBackgroundWork,
     hasBackgroundApproval,
+    hasWaitingSignal,
     lastActivityTs,
     lastActivityTitle,
     primarySummaryText,
@@ -146,6 +147,7 @@ function CompactThreadCardBase({
     !isStreaming &&
     !hasBackgroundWork &&
     !hasBackgroundApproval &&
+    !hasWaitingSignal &&
     (hasScheduled || hasTrigger);
   // A thread nobody has replied to shows no count, as the Threads view shows no chip under it.
   const hasReplies = messageCount > 0;
@@ -196,6 +198,7 @@ function CompactThreadCardBase({
       type="button"
       onClick={() => onClick(id.threadRootId, primarySummaryText)}
       data-thread-root-id={id.threadRootId}
+      data-thread-later-resting={isRestingLater ? 'true' : undefined}
       data-attention-state={attentionState}
       data-thread-unread={isUnread ? 'true' : undefined}
       aria-label={ariaLabel}

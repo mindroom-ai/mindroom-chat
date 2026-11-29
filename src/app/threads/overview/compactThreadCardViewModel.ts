@@ -281,6 +281,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
     ),
     hasBackgroundWork: status.hasBackgroundJob === true,
     hasBackgroundApproval: status.hasBackgroundApproval === true,
+    hasWaitingSignal: status.hasWaitingSignal,
     lastActivityTs: status.lastActivityTs,
     lastActivityTitle:
       status.lastActivityTs !== undefined

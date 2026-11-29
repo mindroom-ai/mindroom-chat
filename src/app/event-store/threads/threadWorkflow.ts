@@ -20,6 +20,7 @@ export type ThreadWorkflowStatus = {
   isUnread?: boolean;
   hasBackgroundJob?: boolean;
   hasBackgroundApproval?: boolean;
+  hasWaitingSignal?: boolean;
 };
 
 /**
@@ -49,7 +50,11 @@ export const classifyThreadWorkflow = (
   if (isSnoozedAt(status.snoozedUntilTs, now)) return 'later';
   if (status.hasBackgroundApproval) return 'needsYou';
   if (status.isStreaming || status.hasBackgroundJob) return 'working';
-  if (!status.isUnread && (status.scheduledTaskCount > 0 || (status.activeTriggerCount ?? 0) > 0))
+  if (
+    !status.isUnread &&
+    !status.hasWaitingSignal &&
+    (status.scheduledTaskCount > 0 || (status.activeTriggerCount ?? 0) > 0)
+  )
     return 'later';
   return 'needsYou';
 };
@@ -99,6 +104,7 @@ export type ThreadQuietInput = Omit<ThreadQuietActivityInput, 'now' | 'outcomeTs
   hasPendingSend?: boolean;
   hasFailedSend?: boolean;
   hasBackgroundApproval?: boolean;
+  hasWaitingSignal?: boolean;
   signals?: {
     pendingApproval?: unknown;
     pendingQuestion?: unknown;
@@ -118,6 +124,7 @@ const quietEligibleActivityTs = (input: ThreadQuietInput, now: number): number |
     input.hasPendingSend ||
     input.hasFailedSend ||
     input.hasBackgroundApproval ||
+    input.hasWaitingSignal ||
     (signals === undefined
       ? (input.replyCount ?? 0) > 0
       : (signals.newCount ?? 0) > 0 || signals.mentionedMe)

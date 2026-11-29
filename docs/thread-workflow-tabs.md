@@ -15,14 +15,16 @@ sidebar Sections layout. The first match wins:
 6. Otherwise: Needs you, including read, idle threads.
 
 Unread replies move a scheduled or trigger-waiting thread to Needs you until read again, unless a
-higher tier applies. In grouped views, a pending approval or question also overrides Later for
-scheduled and trigger-waiting threads; an active snooze still wins. Trigger-only threads have no
+higher tier applies. In the room overview, a pending approval or question also overrides Later
+for scheduled and trigger-waiting threads before tab filtering and counting. An active snooze still wins. Trigger-only threads have no
 known return time and sort after timed snoozes and schedules.
 
-The room index overlays active thread targets from the shared per-room `useRoomTriggers` query,
-without rebuilding the base records. The room header and open-thread banner share that cache.
-Trigger wakes and finished runs debounce invalidation; streaming edits and run heartbeats do not.
-An expiry timer drops a trigger from the room index and the open banner even without new events.
+The room overview and Thread Board include active thread-targeted triggers from the room triggers
+API without rebuilding base records. Sidebar and Threads are cross-room views and use the shared
+rule for snoozes and schedules only, until a cross-room triggers endpoint exists. The room header
+and open-thread banner share the per-room `useRoomTriggers` cache. Trigger wakes (including live
+encrypted wakes after decryption) and finished runs debounce invalidation; streaming edits and run
+heartbeats do not. Expiry updates the per-room views and the banner even without new events.
 
 The five top-level workflow tabs stay unchanged: read, inactive threads still classify as Needs you
 for tab filtering and counts. In grouped views (Compact room Sections and sidebar Group mode),

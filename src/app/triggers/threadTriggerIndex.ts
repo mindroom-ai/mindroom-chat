@@ -5,6 +5,18 @@ export type ThreadTriggerState = {
   activeTriggerDescriptions: readonly string[];
 };
 
+export const sameThreadTriggerState = (
+  left: Partial<ThreadTriggerState> | undefined,
+  right: Partial<ThreadTriggerState> | undefined
+): boolean => {
+  const a = left?.activeTriggerDescriptions;
+  const b = right?.activeTriggerDescriptions;
+  return (
+    left?.activeTriggerCount === right?.activeTriggerCount &&
+    (a === b || (a?.length === b?.length && !!a?.every((description, i) => description === b?.[i])))
+  );
+};
+
 export const isActiveThreadTrigger = (trigger: RoomTrigger, roomId: string, now: number) =>
   trigger.relation === 'target' &&
   trigger.threadMode === 'thread' &&

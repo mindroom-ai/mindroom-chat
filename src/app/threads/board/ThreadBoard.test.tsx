@@ -12,8 +12,15 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import { ThreadBoard } from './ThreadBoard';
 
+import { parseRoomTriggersResponse, type RoomTrigger } from '../../triggers/roomTriggersApi';
+import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
+
+vi.mock('../../triggers/useRoomTriggers', () => ({
+  useRoomTriggers: () => ({ triggers: mocks.triggers }),
+}));
 const mocks = vi.hoisted(() => ({
   jobs: [] as BackgroundJob[],
+  triggers: [] as RoomTrigger[],
   scheduleEvents: [] as MatrixEvent[],
   navigateRoomThread: vi.fn(),
   listComplete: true,
@@ -127,6 +134,7 @@ describe('ThreadBoard', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
     mocks.jobs = [];
+    mocks.triggers = [];
     mocks.scheduleEvents = [];
     mocks.navigateRoomThread.mockReset();
     mocks.loadRoomThreads.mockClear();
@@ -135,6 +143,30 @@ describe('ThreadBoard', () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+  });
+
+  it('shows a fetched thread trigger in Later only while the thread is read and the trigger active', () => {
+    mocks.triggers = parseRoomTriggersResponse({
+      triggers: [
+        triggerRowJson({
+          target_room_id: ROOM_ID,
+          target_thread_id: '$watch',
+          expires_at: NOW + MINUTE,
+        }),
+      ],
+    })!;
+    const { update } = renderBoard([['$watch', {}]]);
+    expect(cardsOf('Later')).toEqual(['$watch']);
+    update([['$watch', { isUnread: true }]]);
+    expect(cardsOf('Later')).toEqual([]);
+    expect(cardsOf('Open')).toEqual(['$watch']);
+    update([['$watch', { isUnread: false }]]);
+    expect(cardsOf('Later')).toEqual(['$watch']);
+    act(() => {
+      vi.advanceTimersByTime(MINUTE);
+    });
+    expect(cardsOf('Later')).toEqual([]);
+    expect(cardsOf('Open')).toEqual(['$watch']);
   });
 
   it('shows four columns with their names and full counts, and a thread in one only', () => {

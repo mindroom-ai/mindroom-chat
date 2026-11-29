@@ -12,6 +12,11 @@ import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { CompactRoomView } from '../overview/CompactRoomView';
+import { useRoomTriggers } from '../../triggers/useRoomTriggers';
+import {
+  activeThreadTriggerExpiryTimes,
+  indexThreadTriggers,
+} from '../../triggers/threadTriggerIndex';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
 import {
   crossRoomThreadIndexAtom,
@@ -144,24 +149,33 @@ export type ThreadBoardProps = {
 export function ThreadBoard({ room, onOpenThread }: ThreadBoardProps) {
   const { t } = useTranslation();
   const { navigateRoomThread } = useRoomNavigate();
-  const indexed = useRoomThreadRecords(room.roomId);
+  const { roomId } = room;
+  const indexed = useRoomThreadRecords(roomId);
   const scanned = useAtomValue(crossRoomThreadIndexBootstrappedAtom);
   const listed = useRoomThreadListComplete(room);
   const { jobs } = useRoomBackgroundJobs(room);
   const scheduledTaskEvents = useScheduledTaskEvents(room);
-  // Renewed when a snooze ends or a one-time schedule's time comes, so its thread leaves Later.
+  const { triggers } = useRoomTriggers(room);
   const now = useSnoozeNow(
     useMemo(
-      () => threadBoardWakeTimes(indexed, scheduledTaskEvents),
-      [indexed, scheduledTaskEvents]
+      () => [
+        ...threadBoardWakeTimes(indexed, scheduledTaskEvents),
+        ...activeThreadTriggerExpiryTimes(triggers, roomId),
+      ],
+      [indexed, scheduledTaskEvents, triggers, roomId]
     )
   );
   const records = useMemo(
-    () => withThreadSchedules(indexed, scheduledTaskEvents, now),
-    [indexed, scheduledTaskEvents, now]
+    () =>
+      withThreadSchedules(
+        indexed,
+        scheduledTaskEvents,
+        now,
+        indexThreadTriggers(triggers, roomId, now)
+      ),
+    [indexed, scheduledTaskEvents, now, triggers, roomId]
   );
   const columns = useMemo(() => groupThreadBoard(records, { jobs, now }), [records, jobs, now]);
-  const { roomId } = room;
   const openThread = useCallback(
     (rootId: string) => {
       onOpenThread?.(rootId);
