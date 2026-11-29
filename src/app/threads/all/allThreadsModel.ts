@@ -19,7 +19,13 @@ import {
   computeThreadWorkflowCounts,
   filterThreadRecordRootIds,
 } from '../../event-store/threads/threadRecordOverview';
-import type { ThreadWorkflowCounts } from '../../event-store/threads/threadWorkflow';
+import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
+import {
+  classifyThreadWorkflow,
+  isWaitingOnYou,
+  type ThreadWorkflowCounts,
+  type ThreadWorkflowStatus,
+} from '../../event-store/threads/threadWorkflow';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
 import { createCrossRoomThreadMatcher, type ThreadSearchRoom } from './crossRoomThreadMatch';
@@ -60,6 +66,9 @@ export type AllThreadsResult = {
   effectiveFilterState: ThreadFilterState;
 };
 
+export const canPromoteWaitingThread = (status: ThreadWorkflowStatus, now: number): boolean =>
+  classifyThreadWorkflow(status, now) === 'later' && !isSnoozedAt(status.snoozedUntilTs, now);
+
 /** Filters, counts, sorts, and optionally groups already-scoped threads belonging to a Matrix Space. */
 export const filterAndSortMultiRoomThreads = ({
   entries,
@@ -86,19 +95,6 @@ export const filterAndSortMultiRoomThreads = ({
 
   const scoped = entries.filter((entry) => allowedRoomIds.has(entry.roomId));
 
-  // Re-key records by cross-room `entry.key` so shared single-room helpers cannot collide across rooms.
-  const entryByKey = new Map<string, CrossRoomThreadIndexEntry>();
-  const keyedRecordMap = new Map<string, ThreadRecord>();
-  const scopedKeys: string[] = [];
-  scoped.forEach((entry) => {
-    entryByKey.set(entry.key, entry);
-    keyedRecordMap.set(entry.key, { ...entry.threadRecord, threadRootId: entry.key });
-    scopedKeys.push(entry.key);
-  });
-
-  const statusCounts = computeThreadRecordStatusCounts(scopedKeys, keyedRecordMap, snoozeNow);
-  const tagCounts = computeThreadRecordTagCounts(scopedKeys, keyedRecordMap);
-
   const effective = projectThreadFilterState(filterState, simpleMode, hasMindroomAgents, {
     crossRoom: true,
   });
@@ -111,6 +107,28 @@ export const filterAndSortMultiRoomThreads = ({
     userDisplayName,
     signalsOf,
   });
+
+  // Re-key records by cross-room `entry.key` so shared single-room helpers cannot collide across rooms.
+  const entryByKey = new Map<string, CrossRoomThreadIndexEntry>();
+  const keyedRecordMap = new Map<string, ThreadRecord>();
+  const scopedKeys: string[] = [];
+  scoped.forEach((entry) => {
+    entryByKey.set(entry.key, entry);
+    let { status } = entry.threadRecord;
+    if (canPromoteWaitingThread(status, snoozeNow)) {
+      const signals = signalsOf?.(entry);
+      if (signals && isWaitingOnYou(signals, entry)) {
+        status = { ...status, hasWaitingSignal: true };
+        if (signals.waitsUntil !== undefined) matcher.wakeAt(signals.waitsUntil);
+      }
+    }
+    keyedRecordMap.set(entry.key, { ...entry.threadRecord, threadRootId: entry.key, status });
+    scopedKeys.push(entry.key);
+  });
+
+  const statusCounts = computeThreadRecordStatusCounts(scopedKeys, keyedRecordMap, snoozeNow);
+  const tagCounts = computeThreadRecordTagCounts(scopedKeys, keyedRecordMap);
+
   const searchMatchedKeys =
     searchTokens.length || matcher.active
       ? scopedKeys.filter((key) => {

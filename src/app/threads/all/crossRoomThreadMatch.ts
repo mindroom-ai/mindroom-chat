@@ -150,6 +150,7 @@ export const createCrossRoomThreadMatcher = ({
       }
       return true;
     },
+    wakeAt,
     nextWakeTs: () => wakeTs,
   };
 };

@@ -4,6 +4,7 @@ import {
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import type { ThreadWorkflowTab } from '../../event-store/threads/threadWorkflow';
 import type { ThreadSearchRoom } from './crossRoomThreadMatch';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads, resolveComposerTargetRoom } from './allThreadsModel';
@@ -63,6 +64,63 @@ it('parks a draft when its room is still in scope but stops allowing posts', () 
 
 const NOW = new Date(2026, 4, 20, 15, 23).getTime();
 const DAY = 86400e3;
+
+it('moves a read scheduled thread from Later to Needs you until its question is answered, unless snoozed', () => {
+  const roomId = '!paper:example.org';
+  const entryOptions = {
+    roomId,
+    threadRootId: '$paper',
+    lastActivityTs: NOW - 6 * DAY,
+    scheduledTaskCount: 1,
+    nextScheduledTs: NOW + DAY,
+  };
+  const entry = makeSpaceThreadEntry(entryOptions);
+  const question = {
+    eventId: '$question',
+    senderId: '@mindroom_paper:example.org',
+    text: 'Use this draft?',
+    options: [{ key: '👍', label: 'Yes' }],
+  };
+  const run = (waiting: boolean, tab: ThreadWorkflowTab, thread = entry) =>
+    filterAndSortMultiRoomThreads({
+      entries: [thread],
+      roomsById: new Map([[roomId, { name: 'Paper' }]]),
+      allowedRoomIds: new Set([roomId]),
+      filterState: { ...createDefaultThreadFilterState(), tab },
+      simpleMode: false,
+      hasMindroomAgents: true,
+      groupSections: true,
+      snoozeNow: NOW,
+      signalsOf: () => ({
+        mentionedMe: false,
+        newCount: 0,
+        newSenderIds: [],
+        automation: false,
+        pendingQuestion: waiting ? question : undefined,
+        waitsUntil: waiting ? NOW + DAY : undefined,
+      }),
+    });
+
+  const waiting = run(true, 'needsYou');
+  expect(waiting.bucketCounts).toMatchObject({ needsYou: 1, later: 0 });
+  expect(waiting.orderedKeys).toEqual([entry.key]);
+  expect(waiting.sections).toEqual([{ id: 'needsYou', rootIds: [entry.key] }]);
+  expect(waiting.nextFilterWakeTs).toBe(NOW + DAY);
+  expect(run(true, 'later').orderedKeys).toEqual([]);
+
+  const answered = run(false, 'later');
+  expect(answered.bucketCounts).toMatchObject({ later: 1, needsYou: 0 });
+  expect(answered.orderedKeys).toEqual([entry.key]);
+  expect(answered.sections).toEqual([{ id: 'later', rootIds: [entry.key] }]);
+
+  const snoozed = run(
+    true,
+    'later',
+    makeSpaceThreadEntry({ ...entryOptions, snoozedUntilTs: NOW + DAY })
+  );
+  expect(snoozed.bucketCounts).toMatchObject({ later: 1, needsYou: 0 });
+  expect(snoozed.sections).toEqual([{ id: 'later', rootIds: [entry.key] }]);
+});
 
 it('uses local midnight for Today and inclusive activity cutoffs for rolling recency', () => {
   const start = new Date(2026, 4, 20).getTime();

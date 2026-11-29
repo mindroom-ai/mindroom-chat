@@ -35,7 +35,7 @@ import { useThreadSortFreezeController } from '../../threads/overview/threadSort
 import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { AllThreadsEmptyKey } from './AllThreadsList';
-import { filterAndSortMultiRoomThreads } from './allThreadsModel';
+import { canPromoteWaitingThread, filterAndSortMultiRoomThreads } from './allThreadsModel';
 import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
 import { getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
@@ -137,11 +137,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   );
   const activeRoomIds = useMemo(() => [...allowedRoomIds], [allowedRoomIds]);
   const waitingFilter = isRestrictedTriState(filterState.waiting);
-  const waitingSignalsVersion = useWaitingSignalsVersion(
-    mx,
-    activeRoomIds,
-    waitingFilter && !paused
-  );
   const hydrateForSearch =
     filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me') ?? false;
   const threadMembers = useVisibleThreadMembers({
@@ -166,6 +161,18 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     useMemo(() => allEntries.map((entry) => entry.snoozedUntilTs), [allEntries])
   );
   const quietNow = Math.max(snoozeNow, quietClock.now);
+  // Outside the Waiting filter, only follow rooms whose Later bucket can change on an answer.
+  const waitingRoomIds = useMemo(() => {
+    if (waitingFilter) return activeRoomIds;
+    const ids = new Set<string>();
+    for (const { roomId, threadRecord } of allEntries) {
+      if (allowedRoomIds.has(roomId) && canPromoteWaitingThread(threadRecord.status, snoozeNow)) {
+        ids.add(roomId);
+      }
+    }
+    return [...ids];
+  }, [activeRoomIds, allEntries, allowedRoomIds, snoozeNow, waitingFilter]);
+  const waitingSignalsVersion = useWaitingSignalsVersion(mx, waitingRoomIds, !paused);
 
   const result = useMemo(() => {
     void searchMemberVersion;
@@ -188,20 +195,12 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
         groupSections: sectionsEnabled,
         sectionOrder: compactSections.order,
         pinnedKeys,
-        signalsOf:
-          sectionsEnabled || waitingFilter
-            ? (entry) => {
-                const room = roomsById.get(entry.roomId)?.room;
-                return room
-                  ? getThreadSignalsReader(mx).read(
-                      room,
-                      entry,
-                      myUserId,
-                      waitingFilter ? filterNow : quietNow
-                    )
-                  : undefined;
-              }
-            : undefined,
+        signalsOf: (entry) => {
+          const room = roomsById.get(entry.roomId)?.room;
+          return room
+            ? getThreadSignalsReader(mx).read(room, entry, myUserId, filterNow)
+            : undefined;
+        },
       })
     );
   }, [
@@ -220,7 +219,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     searchMetaVersion,
     simpleMode,
     snoozeNow,
-    waitingFilter,
     waitingSignalsVersion,
   ]);
 
