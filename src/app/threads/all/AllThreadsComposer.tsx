@@ -29,6 +29,7 @@ import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useRoomThreadMode } from '../../matrix/hooks/useRoomThreadMode';
 import { useStateEventCallback } from '../../matrix/hooks/useStateEventCallback';
 import { canSendMessageInRoom } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
@@ -165,8 +166,8 @@ export function AllThreadsComposer({
       }),
     [activeRoomIds, chosenTargetRoomId, hasDraft, sendableRoomIds]
   );
-  // Freeze destination once the composer holds a draft when none is stored yet, so a temporarily
-  // non-sendable stored target stays intact while displaying the resolver fallback.
+  // Freeze the destination when the composer first holds a draft. An unavailable destination
+  // must stay unchanged until the user moves or clears it.
   useEffect(() => {
     if (hasDraft) {
       if (targetRoomId && chosenTargetRoomId === undefined) {
@@ -178,6 +179,7 @@ export function AllThreadsComposer({
   }, [chosenTargetRoomId, hasDraft, setChosenTargetRoomId, targetRoomId]);
 
   const targetRoom = targetRoomId ? roomsById.get(targetRoomId) : undefined;
+  const roomThreadMode = useRoomThreadMode(targetRoomId ?? '', Boolean(targetRoom));
   const onRoomMessageSent = useCallback(
     (eventId: string): boolean => {
       if (!targetRoomId || (!isConfirmedMatrixEventId(eventId) && !isLocalEchoEventId(eventId))) {
@@ -231,13 +233,17 @@ export function AllThreadsComposer({
   );
 
   if (!targetRoom) {
-    const draftRoom =
-      hasDraft && chosenTargetRoomId && !activeRoomIds.includes(chosenTargetRoomId)
-        ? (roomsById.get(chosenTargetRoomId)?.badgeLabel ??
-          revealDirectionControls(chosenTargetRoomId))
-        : undefined;
-    const notice = draftRoom
-      ? t('allThreads.scope.draftOutside', { room: draftRoom })
+    const draftDestination = hasDraft ? chosenTargetRoomId : undefined;
+    const notice = draftDestination
+      ? t(
+          activeRoomIds.includes(draftDestination)
+            ? 'allThreads.composer.draftPinned'
+            : 'allThreads.scope.draftOutside',
+          {
+            room:
+              roomsById.get(draftDestination)?.badgeLabel ?? revealDirectionControls(draftDestination),
+          }
+        )
       : activeRoomIds.length === 0
         ? t('allThreads.scope.noDestinations')
         : t(
@@ -319,6 +325,7 @@ export function AllThreadsComposer({
         roomId={targetRoom.room.roomId}
         room={targetRoom.room}
         stagedDraftKey={draftKey}
+        threadingEnabled={roomThreadMode !== 'room'}
         pauseModelDiscovery={passive}
         onRestoreDestination={setChosenTargetRoomId}
         onRoomMessageSent={onRoomMessageSent}

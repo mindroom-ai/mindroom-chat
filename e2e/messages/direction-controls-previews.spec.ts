@@ -293,7 +293,8 @@ const check = async (page: Page, world: World, label: string) => {
     viewMode: 'threaded',
     filterState: createDefaultThreadFilterState(),
   });
-  await go(page, `/home/${encodeURIComponent(roomId)}/`);
+  // Focus the older reply, so a phone's virtualized timeline includes both quote rows.
+  await go(page, `/home/${encodeURIComponent(roomId)}/${encodeURIComponent(textReplyId)}?focusEvent=1`);
   const quoteOf = (replyId: string, quotedId: string) =>
     messageRow(page, replyId).locator(`[data-event-id="${quotedId}"]:not([data-thread-root-id])`);
   await expect(messageRow(page, fileReplyId)).toBeVisible({ timeout: 60_000 });
@@ -350,11 +351,11 @@ const check = async (page: Page, world: World, label: string) => {
 };
 
 const run = async (browser: Browser, baseURL: string | undefined, engine: string) => {
-  const world = await seed(engine);
   for (const [viewport, options] of [
     ['phone', PHONE],
     ['desktop', DESKTOP],
   ] as const) {
+    const world = await seed(`${engine}_${viewport}`);
     const context = await browser.newContext({ ...options, baseURL });
     try {
       const page = await context.newPage();

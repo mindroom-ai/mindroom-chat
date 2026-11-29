@@ -24,14 +24,20 @@ vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
 
+vi.mock('../../matrix/hooks/useRoomThreadMode', () => ({
+  useRoomThreadMode: (roomId: string) => (roomId === '!room-mode' ? 'room' : undefined),
+}));
+
 vi.mock('../../composer/RoomInput', () => ({
   RoomInput: ({
     roomId,
     stagedDraftKey,
+    threadingEnabled,
     onRoomMessageSent,
   }: {
     roomId: string;
     stagedDraftKey: string;
+    threadingEnabled: boolean;
     onRoomMessageSent: (eventId: string) => void;
   }) => {
     const [draft, setDraft] = useAtom(roomIdToMsgDraftAtomFamily(stagedDraftKey));
@@ -44,7 +50,11 @@ vi.mock('../../composer/RoomInput', () => ({
             setDraft([{ type: 'paragraph', children: [{ text: event.target.value }] }])
           }
         />
-        <button type="button" onClick={() => onRoomMessageSent('$sent:example.org')}>
+        <button
+          type="button"
+          data-threading-enabled={threadingEnabled}
+          onClick={() => onRoomMessageSent('$sent:example.org')}
+        >
           Send to {roomId}
         </button>
       </>
@@ -161,4 +171,16 @@ it('clears a parked draft even with no remaining rooms', () => {
   const reopened = createStore();
   expect(reopened.get(destination)).toBeUndefined();
   expect(reopened.get(draft)).toEqual([]);
+});
+
+it('disables threading for plain room-mode destinations', () => {
+  const { dock } = makeDock();
+  render(dock(['!thread-mode', '!room-mode']));
+  expect(screen.getByRole('button', { name: 'Send to !thread-mode' }).dataset.threadingEnabled).toBe(
+    'true'
+  );
+  fireEvent.click(screen.getByRole('button', { name: '!room-mode' }));
+  expect(screen.getByRole('button', { name: 'Send to !room-mode' }).dataset.threadingEnabled).toBe(
+    'false'
+  );
 });

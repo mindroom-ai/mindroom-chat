@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
@@ -37,7 +37,14 @@ export function HomeAllThreadsPage({
     hasActivity ||
     clientsWithActivity.has(mx) ||
     Boolean(controller.result.effectiveFilterState.scope);
-  if (controller.isSettled && !showActiveHome) return welcome;
+  const showWelcome = controller.isSettled && !showActiveHome;
+  const [welcomeClient, setWelcomeClient] = useState<MatrixClient>();
+  useLayoutEffect(() => {
+    if (showWelcome) setWelcomeClient(mx);
+  }, [mx, showWelcome]);
+  // Once Welcome is shown, keep its composer mounted for this visit. A room joining or a
+  // question's local echo can change the index before Ask has opened the new thread.
+  if (showWelcome || welcomeClient === mx) return welcome;
   return (
     <AllThreadsContent
       scope={ALL_THREADS_SCOPE}

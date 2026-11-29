@@ -98,3 +98,23 @@ it('does not replace away the controls that can clear a persisted scope on an em
   expect(screen.getByText('Onboarding')).toBeTruthy();
   expect(screen.queryByText('Welcome')).toBeNull();
 });
+
+it('keeps the first Welcome visit mounted through a room join and the first question echo', () => {
+  data.bootstrapped = true;
+  const { page, sync } = makeHome();
+  const view = render(page());
+  sync(SyncState.Syncing);
+  const welcome = screen.getByText('Welcome');
+
+  data.bootstrapped = false;
+  view.rerender(page());
+  expect(screen.getByText('Welcome')).toBe(welcome);
+
+  data.threads = 1;
+  data.bootstrapped = true;
+  view.rerender(page());
+  expect(screen.getByText('Welcome')).toBe(welcome);
+  view.unmount();
+  render(page());
+  expect(screen.getByText('Onboarding')).toBeTruthy();
+});

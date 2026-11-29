@@ -191,7 +191,7 @@ export type ComposerTargetResolution = {
   destinationRoomIds: string[];
 };
 
-/** A draft for an out-of-scope destination stays parked; never redirect it to another room. */
+/** A draft for an unavailable destination stays parked; never redirect it to another room. */
 export const resolveComposerTargetRoom = ({
   activeRoomIds,
   sendableRoomIds,
@@ -200,7 +200,7 @@ export const resolveComposerTargetRoom = ({
 }: ResolveComposerTargetRoomOptions): ComposerTargetResolution => {
   const sendable = new Set(sendableRoomIds);
   const destinationRoomIds = activeRoomIds.filter((id) => sendable.has(id));
-  if (hasDraft && currentTargetRoomId && !activeRoomIds.includes(currentTargetRoomId)) {
+  if (hasDraft && currentTargetRoomId && !destinationRoomIds.includes(currentTargetRoomId)) {
     return { targetRoomId: undefined, destinationRoomIds };
   }
   return {

@@ -50,6 +50,17 @@ it('never picks an out-of-scope room when no allowed room is sendable or when a 
   });
 });
 
+it('parks a draft when its room is still in scope but stops allowing posts', () => {
+  expect(
+    resolveComposerTargetRoom({
+      activeRoomIds: ['!original', '!alternative'],
+      currentTargetRoomId: '!original',
+      sendableRoomIds: ['!alternative'],
+      hasDraft: true,
+    })
+  ).toEqual({ targetRoomId: undefined, destinationRoomIds: ['!alternative'] });
+});
+
 const NOW = new Date(2026, 4, 20, 15, 23).getTime();
 const DAY = 86400e3;
 
