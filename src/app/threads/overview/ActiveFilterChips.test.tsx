@@ -34,6 +34,7 @@ it.each<ThreadFilterView>(['compact', 'threads', 'space'])(
 
 it('names each non-default filter and lets it be removed independently', () => {
   const defaults = createDefaultRoomThreadFilterState('compact');
+  const openFacet = vi.fn();
   function Example() {
     const [state, setState] = useState<ThreadFilterState>({
       ...defaults,
@@ -55,6 +56,9 @@ it('names each non-default filter and lets it be removed independently', () => {
         grouped={false}
         onUpdate={setState}
         onClear={() => setState(defaults)}
+        canOpenRoomsFacet
+        canOpenPeopleFacet
+        onOpenFacet={openFacet}
         personLabels={new Map([['@sample:example.org', 'Sample Person']])}
         roomsFacet={{
           panel: null,
@@ -79,6 +83,14 @@ it('names each non-default filter and lets it be removed independently', () => {
     expect(chips.getByRole('button', { name: `Remove filter: ${label}` })).toBeDefined();
   }
   expect(chips.queryByRole('button', { name: /For me/ })).toBeNull();
+  const room = chips.getByRole('button', { name: 'Include: Sample Room' });
+  expect(room.textContent).toBe('Sample Room');
+  fireEvent.click(room);
+  expect(openFacet).toHaveBeenLastCalledWith('rooms');
+  const person = chips.getByRole('button', { name: 'Person: Sample Person' });
+  expect(within(person).getByText('Sample Person').getAttribute('dir')).toBe('auto');
+  fireEvent.click(person);
+  expect(openFacet).toHaveBeenLastCalledWith('people');
   fireEvent.click(chips.getByRole('button', { name: 'Remove filter: Include: Sample Room' }));
   expect(chips.queryByRole('button', { name: /Sample Room/ })).toBeNull();
   fireEvent.click(chips.getByRole('button', { name: 'Remove filter: Time: Last 7 days' }));
@@ -120,7 +132,7 @@ it('removes stale scope rules and each cross-room search filter from the same ro
   function Example() {
     const [state, setState] = useState<ThreadFilterState>({
       ...defaults,
-      scope: { include: ['room:!gone'], exclude: ['space:!tech'] },
+      scope: { exclude: ['room:!gone'] },
       waiting: 'exclude',
       dm: 'include',
       agent: 'exclude',
@@ -133,7 +145,6 @@ it('removes stale scope rules and each cross-room search filter from the same ro
         state={state}
         view="space"
         grouped={false}
-        roomsFacet={{ panel: null, labels: new Map([['space:!tech', 'Technology']]) }}
         onUpdate={setState}
         onClear={() => setState(defaults)}
       />
@@ -143,8 +154,7 @@ it('removes stale scope rules and each cross-room search filter from the same ro
   const row = screen.getByRole('group', { name: 'Active thread filters' });
   const chips = within(row);
   for (const value of [
-    'Include: !gone',
-    'Exclude: Technology',
+    'Exclude: !gone',
     'Exclude: Waiting on me',
     'Direct messages',
     'Humans only',
@@ -159,4 +169,76 @@ it('removes stale scope rules and each cross-room search filter from the same ro
   }
   fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
   expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
+});
+
+it('collapses multiple rules per facet and moves focus to the next chip or Filters after removal', () => {
+  const defaults = createDefaultRoomThreadFilterState('space');
+  function Example() {
+    const [state, setState] = useState<ThreadFilterState>({
+      ...defaults,
+      scope: { include: ['room:!garden:example.org'], exclude: ['room:!design:example.org'] },
+      people: ['@garden:example.org', '@design:example.org'],
+      tags: new Map([
+        ['design', 'include'],
+        ['garden', 'exclude'],
+        ['triage', 'any'],
+      ]),
+    });
+    return (
+      <div>
+        <button type="button" data-filters-button="">
+          Filters
+        </button>
+        <ActiveFilterChips
+          state={state}
+          view="space"
+          grouped={false}
+          onUpdate={setState}
+          onClear={() => setState(defaults)}
+        />
+      </div>
+    );
+  }
+  render(<Example />);
+  const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
+  const [rooms, people, tags] = ['Rooms', 'People', 'Tags'].map((label) =>
+    chips.getByRole('button', { name: `Remove filter: ${label} (2)` })
+  );
+  expect(chips.getAllByRole('button')).toHaveLength(4);
+  fireEvent.click(rooms!);
+  expect(document.activeElement).toBe(people);
+  fireEvent.click(people!);
+  expect(document.activeElement).toBe(tags);
+  fireEvent.click(tags!);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filters' }));
+  expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
+});
+
+it('only shows the matched saved view chip, whose label opens Saved and whose × clears', () => {
+  const state = { ...createDefaultRoomThreadFilterState('space'), unread: 'include' } as const;
+  const onOpenFacet = vi.fn();
+  const onClear = vi.fn();
+  render(
+    <ActiveFilterChips
+      state={state}
+      view="space"
+      grouped={false}
+      matchedSavedView={{
+        id: 'weekly-triage',
+        name: 'Weekly Triage',
+        state,
+        createdAt: 1,
+        updatedAt: 1,
+      }}
+      onOpenFacet={onOpenFacet}
+      onSaveFilter={vi.fn()}
+      onUpdate={vi.fn()}
+      onClear={onClear}
+    />
+  );
+  expect(screen.getAllByRole('button')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Weekly Triage' }));
+  expect(onOpenFacet).toHaveBeenCalledWith('saved');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove filter: Weekly Triage' }));
+  expect(onClear).toHaveBeenCalledOnce();
 });

@@ -4,10 +4,30 @@ import {
   type ThreadFilterState,
   type TriState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import type {
+  RenameSavedViewResult,
+  SavedThreadView,
+  SaveSavedViewResult,
+} from '../../event-store/threads/savedThreadViews';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 
 export type ThreadFilterView = 'compact' | 'threads' | 'space';
 export type UpdateThreadFilters = (update: (state: ThreadFilterState) => ThreadFilterState) => void;
+
+export type FilterFacetId = 'rooms' | 'people' | 'tags' | 'visibility' | 'saved';
+
+export interface SavedViewsFacet {
+  views: readonly SavedThreadView[];
+  matchedSavedView?: SavedThreadView | undefined;
+  canSave: boolean;
+  crossRoomDsl: boolean;
+  hasMindroomAgents: boolean;
+  grouped: boolean;
+  onApplyView: (state: ThreadFilterState) => void;
+  onSaveView: (name: string) => SaveSavedViewResult;
+  onRenameView: (id: string, name: string) => RenameSavedViewResult;
+  onDeleteView: (id: string) => void;
+}
 
 export type RoomsFacet = {
   panel: React.ReactNode;

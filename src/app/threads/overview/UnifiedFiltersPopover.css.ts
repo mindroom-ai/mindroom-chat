@@ -1,7 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import * as segmented from '../../ui/styles/Segmented.css';
-import { Clear } from './ThreadFilterDropdown.css';
+import { Clear, Search } from './ThreadFilterDropdown.css';
 
 export const Popover = style({ inlineSize: toRem(424), display: 'grid', gap: config.space.S100 });
 export const Body = style({
@@ -69,5 +69,24 @@ export const Segment = style([
     paddingInline: config.space.S100,
     overflowWrap: 'anywhere',
     selectors: { '&:disabled': { opacity: 0.6, cursor: 'default' } },
+  },
+]);
+
+export const SavedViewInput = style([Search, { flex: 1, minInlineSize: 0 }]);
+export const SavedViewApply = style([
+  Clear,
+  {
+    display: 'flex',
+    alignItems: 'center',
+    gap: config.space.S100,
+    flex: 1,
+    minInlineSize: 0,
+    textAlign: 'start',
+    selectors: {
+      '&[aria-pressed="true"]': {
+        backgroundColor: color.Primary.Container,
+        color: color.Primary.OnContainer,
+      },
+    },
   },
 ]);

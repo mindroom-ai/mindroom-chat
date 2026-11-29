@@ -64,12 +64,14 @@ import {
   type ThreadFilterState,
   type ThreadSortFreezeState,
 } from '../event-store/threads/roomThreadOverviewModel';
+import { stripCrossRoomFilters } from '../event-store/threads/savedThreadViews';
+import { useSavedViewsFacet } from '../threads/overview/SavedViewsPanel';
 import { roomThreadFilterAtomFamily } from '../threads/overview/roomThreadFilterState';
 import {
   getCompactRoomSectionsAtom,
   type CompactThreadLayout,
 } from '../threads/overview/compactRoomSections';
-import type { UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
+import type { SavedViewsFacet, UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import { useRoomThreadSummaryState } from '../event-store/threads/useRoomThreadSummaryState';
 import { toggleThreadPerson } from '../event-store/threads/threadPeopleFilter';
@@ -119,6 +121,8 @@ export type RoomViewThreadState = {
   handleToggleForMe: () => void;
   handleTogglePerson: (userId: string) => void;
   handleRoomMessageSent: (eventId: string) => boolean;
+  savedViewsFacet: SavedViewsFacet;
+  searchResetKey: number;
   setThreadSortFreezeState: Dispatch<SetStateAction<ThreadSortFreezeState | null>>;
   storeThreadSummary: ReturnType<typeof useRoomThreadSummaryState>['storeThreadSummary'];
   summaryMap: Map<string, ThreadSummaryInfo>;
@@ -170,7 +174,7 @@ export const useRoomViewThreadState = ({
   );
   const threadFilterState = storedThreadFilterState ?? defaultFilters;
   const effectiveThreadFilterState = useMemo(
-    () => projectThreadFilterState(threadFilterState, hasMindroomAgents),
+    () => stripCrossRoomFilters(projectThreadFilterState(threadFilterState, hasMindroomAgents)),
     [hasMindroomAgents, threadFilterState]
   );
   const [compactSections, updateCompactSections] = useAtom(
@@ -581,14 +585,39 @@ export const useRoomViewThreadState = ({
     [updateCompactSections]
   );
 
-  const handleReset = useCallback(() => {
-    // Reset discards a pending typed query outright — flushing it first
-    // would resurrect the filters the user is clearing.
-    globalThis.clearTimeout(searchQueryDebounceRef.current);
-    searchQueryDebounceRef.current = undefined;
-    pendingSearchQueryRef.current = undefined;
-    setThreadFilterState(defaultFilters);
-  }, [defaultFilters, setThreadFilterState]);
+  const [searchResetKey, setSearchResetKey] = useState(0);
+  const replaceFilters = useCallback(
+    (state: ThreadFilterState) => {
+      globalThis.clearTimeout(searchQueryDebounceRef.current);
+      searchQueryDebounceRef.current = undefined;
+      pendingSearchQueryRef.current = undefined;
+      // An identical committed state still replaces whatever was typed into the draft.
+      setSearchResetKey((key) => key + 1);
+      setThreadFilterState(state);
+    },
+    [setThreadFilterState]
+  );
+  const handleReset = useCallback(
+    () => replaceFilters(defaultFilters),
+    [defaultFilters, replaceFilters]
+  );
+  const savedViewsFacet = useSavedViewsFacet({
+    state: effectiveThreadFilterState,
+    defaults: defaultFilters,
+    grouped: threadSections,
+    crossRoomDsl: false,
+    hasMindroomAgents,
+    onApplyView: (state) => {
+      setThreadSortFreezeState(null);
+      replaceFilters(state);
+    },
+    getCurrentViewState: () => {
+      const query = pendingSearchQueryRef.current;
+      return query === undefined
+        ? effectiveThreadFilterState
+        : applyThreadSearchQuery(effectiveThreadFilterState, query, hasMindroomAgents);
+    },
+  });
 
   const handleAddTag = useCallback(
     (tag: string) => {
@@ -697,6 +726,8 @@ export const useRoomViewThreadState = ({
     handleToggleForMe,
     handleTogglePerson,
     handleRoomMessageSent,
+    savedViewsFacet,
+    searchResetKey,
     setThreadSortFreezeState,
     storeThreadSummary,
     summaryMap,

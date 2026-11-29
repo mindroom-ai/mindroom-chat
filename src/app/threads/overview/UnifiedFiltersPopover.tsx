@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useState, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconFilter } from '@tabler/icons-react';
+import { IconFilter, IconStarFilled } from '@tabler/icons-react';
 import { Text } from 'folds';
 import {
   createDefaultRoomThreadFilterState,
@@ -10,6 +10,7 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { localDigits } from '../../lib/localDigits';
+import { SavedViewsPanel } from './SavedViewsPanel';
 import { ToolbarPopover } from './ToolbarPopover';
 import { PeoplePanel, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { TagFilterPanel, type ThreadTagFilterProps } from './ThreadTagFilter';
@@ -19,7 +20,9 @@ import {
   visibilityCount,
   visibilityLabels,
   visibilityRows,
+  type FilterFacetId,
   type RoomsFacet,
+  type SavedViewsFacet,
   type ThreadFilterView,
   type UpdateThreadFilters,
 } from './threadFilterFacets';
@@ -35,6 +38,10 @@ export function UnifiedFiltersPopover({
   roomsFacet,
   peopleFacet,
   tagsFacet,
+  savedViewsFacet,
+  open: controlledOpen,
+  onOpenChange,
+  openRequest,
   onUpdate,
 }: {
   state: ThreadFilterState;
@@ -45,11 +52,27 @@ export function UnifiedFiltersPopover({
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
   tagsFacet: ThreadTagFilterProps;
+  savedViewsFacet?: SavedViewsFacet | undefined;
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  openRequest?: { tab: FilterFacetId; focusSave?: boolean; seq: number } | undefined;
   onUpdate: UpdateThreadFilters;
 }) {
   const { t, i18n } = useTranslation();
   const id = useId();
-  const [tab, setTab] = useState<string>();
+  const [internalOpen, setInternalOpen] = useState(false);
+  const [selection, setSelection] = useState<{
+    tab?: FilterFacetId;
+    focusSave: boolean;
+    seq?: number;
+  }>({ focusSave: false });
+  // Apply the request before commit so ToolbarPopover focuses the new tab or input.
+  if (openRequest && openRequest.seq !== selection.seq) {
+    setSelection({ ...openRequest, focusSave: openRequest.focusSave === true });
+    if (controlledOpen === undefined) setInternalOpen(true);
+  }
+  const setTab = (tab: FilterFacetId) =>
+    setSelection((prev) => ({ ...prev, tab, focusSave: false }));
   const [tabList, setTabList] = useState<HTMLDivElement | null>(null);
   const [vertical, setVertical] = useState(false);
   useLayoutEffect(() => {
@@ -67,11 +90,11 @@ export function UnifiedFiltersPopover({
   const digits = (n: number) => localDigits(String(n), i18n.language);
   const name = (label: string, n: number) =>
     n ? t('threadFilter.activeCount', { label, number: digits(n) }) : label;
-  const facets = [
+  const facets: { id: FilterFacetId; label: string; count: number; panel: ReactNode }[] = [
     ...(roomsFacet
       ? [
           {
-            id: 'rooms',
+            id: 'rooms' as const,
             label: t('spaceThreads.roomFilter.label'),
             count: (state.scope?.include?.length ?? 0) + (state.scope?.exclude?.length ?? 0),
             panel: roomsFacet.panel,
@@ -81,7 +104,7 @@ export function UnifiedFiltersPopover({
     ...(peopleFacet
       ? [
           {
-            id: 'people',
+            id: 'people' as const,
             label: t('mindroomUi.threads.threadPeopleFilter.label'),
             count: state.people?.length ?? 0,
             panel: <PeoplePanel {...peopleFacet} />,
@@ -91,7 +114,7 @@ export function UnifiedFiltersPopover({
     {
       id: 'tags',
       label: t('mindroomUi.threads.threadTagFilter.label'),
-      count: state.tags.size,
+      count: [...state.tags.values()].filter((value) => value !== 'any').length,
       panel: <TagFilterPanel {...tagsFacet} />,
     },
     {
@@ -173,8 +196,13 @@ export function UnifiedFiltersPopover({
         </div>
       ),
     },
+    ...(savedViewsFacet
+      ? [{ id: 'saved' as const, label: t('threadFilter.saved'), count: 0, panel: null }]
+      : []),
   ];
-  const active = facets.find((facet) => facet.id === tab) ?? facets[0]!;
+  const active = facets.find((facet) => facet.id === selection.tab) ?? facets[0]!;
+  const focusSave =
+    active.id === 'saved' && savedViewsFacet?.canSave === true && selection.focusSave;
   const count = facets.reduce((sum, facet) => sum + facet.count, 0);
   const canClear = isIgnoredFilterActive(state) || count > (orQuery ? visibilityFacetCount : 0);
   const label = t('thread.filters.open');
@@ -204,6 +232,13 @@ export function UnifiedFiltersPopover({
       label={name(label, count)}
       active={count > 0}
       className={css.Popover}
+      open={controlledOpen ?? internalOpen}
+      onOpenChange={(next) => {
+        if (selection.focusSave) setSelection({ ...selection, focusSave: false });
+        if (controlledOpen === undefined) setInternalOpen(next);
+        onOpenChange?.(next);
+      }}
+      focusSeq={selection.seq}
       trigger={
         <>
           <IconFilter size={14} aria-hidden="true" />
@@ -212,7 +247,7 @@ export function UnifiedFiltersPopover({
         </>
       }
     >
-      {() => (
+      {(close) => (
         <>
           <div className={css.Body}>
             <div
@@ -234,7 +269,7 @@ export function UnifiedFiltersPopover({
                   tabIndex={facet === active ? 0 : -1}
                   aria-label={name(facet.label, facet.count)}
                   data-filter-facet={facet.id}
-                  data-initial-focus={facet === active ? '' : undefined}
+                  data-initial-focus={facet === active && !focusSave ? '' : undefined}
                   onKeyDown={navigate}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
@@ -243,6 +278,9 @@ export function UnifiedFiltersPopover({
                   }}
                 >
                   {facet.label}
+                  {facet.id === 'saved' && savedViewsFacet?.matchedSavedView && (
+                    <IconStarFilled size={13} aria-hidden="true" />
+                  )}
                   {facet.count > 0 && (
                     <span aria-hidden="true" className={css.Badge}>
                       {digits(facet.count)}
@@ -260,7 +298,17 @@ export function UnifiedFiltersPopover({
                 hidden={facet !== active}
                 className={css.Panel}
               >
-                {facet === active && facet.panel}
+                {facet === active &&
+                  (facet.id === 'saved' && savedViewsFacet ? (
+                    <SavedViewsPanel
+                      facet={savedViewsFacet}
+                      state={state}
+                      autoFocusSave={focusSave}
+                      onClose={close}
+                    />
+                  ) : (
+                    facet.panel
+                  ))}
               </div>
             ))}
           </div>

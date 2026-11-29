@@ -5,6 +5,7 @@ import { Text } from 'folds';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import {
   addTagFilter,
+  createDefaultThreadFilterState,
   removeTagFilter,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
@@ -15,6 +16,7 @@ import {
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
+import { useSavedViewsFacet } from '../overview/SavedViewsPanel';
 import type { CompactThreadLayout } from '../overview/compactRoomSections';
 import { useCompactColumnsAvailable } from '../overview/useCompactColumnsAvailable';
 import { AllThreadsComposer } from './AllThreadsComposer';
@@ -24,7 +26,6 @@ import { ScopeRoomFilter } from './ScopeRoomFilter';
 import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
-import { PresetsAndSavedViewsMenu } from './PresetsAndSavedViewsMenu';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
 import * as css from './SpaceThreads.css';
 
@@ -117,6 +118,7 @@ export function AllThreadsContent({
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const [searchResetKey, setSearchResetKey] = useState(0);
+  const defaultFilters = useMemo(createDefaultThreadFilterState, []);
   const resetAll = () => {
     setSearchResetKey((key) => key + 1);
     resetFilters();
@@ -125,6 +127,15 @@ export function AllThreadsContent({
     setSearchResetKey((key) => key + 1);
     applyView(state);
   };
+  const savedViewsFacet = useSavedViewsFacet({
+    state: effectiveFilterState,
+    defaults: defaultFilters,
+    grouped: sectionsEnabled,
+    crossRoomDsl: true,
+    hasMindroomAgents,
+    onApplyView: applySelectedView,
+    getCurrentViewState,
+  });
   return (
     <Page ref={pageRef} data-space-threads-page={scope.kind === 'space' ? scopeKey : undefined}>
       <AllThreadsHeader
@@ -132,15 +143,6 @@ export function AllThreadsContent({
         activeRoomCount={showRoomControls ? activeRoomIds.length : undefined}
         totalRoomCount={showRoomControls ? rooms.length : undefined}
         showSpaceSwitcher
-        viewsMenu={
-          showRoomControls ? (
-            <PresetsAndSavedViewsMenu
-              userId={myUserId}
-              onApply={applySelectedView}
-              getCurrentState={getCurrentViewState}
-            />
-          ) : undefined
-        }
       />
 
       <div className={css.PageBody}>
@@ -151,6 +153,7 @@ export function AllThreadsContent({
               crossRoomDsl
               view="space"
               roomsFacet={roomsFacet}
+              savedViewsFacet={savedViewsFacet}
               peopleFacet={{
                 rooms: memberLookupRooms,
                 onShown: hydratePeopleRooms,

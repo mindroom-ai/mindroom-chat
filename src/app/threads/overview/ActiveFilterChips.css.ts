@@ -4,27 +4,43 @@ import { Clear } from './ThreadFilterDropdown.css';
 
 export const Row = style({
   display: 'flex',
-  flexWrap: 'wrap',
-  maxHeight: '76px',
-  overflowY: 'auto',
-  overscrollBehavior: 'contain',
+  flexWrap: 'nowrap',
+  minInlineSize: 0,
+  overflowX: 'auto',
+  overflowY: 'hidden',
+  overscrollBehaviorX: 'contain',
+  scrollbarWidth: 'none',
   gap: config.space.S100,
   alignItems: 'center',
+  selectors: { '&::-webkit-scrollbar': { display: 'none' } },
 });
-export const Chip = style([
+export const Chip = style({
+  display: 'inline-flex',
+  flexShrink: 0,
+  alignItems: 'center',
+  borderRadius: config.radii.Pill,
+  border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
+  backgroundColor: color.Primary.Container,
+  color: color.Primary.OnContainer,
+});
+export const Part = style({
+  display: 'inline-flex',
+  flexShrink: 0,
+  alignItems: 'center',
+  gap: config.space.S100,
+  minBlockSize: toRem(26),
+  paddingInline: config.space.S200,
+  whiteSpace: 'nowrap',
+});
+export const Action = style([
   Clear,
+  Part,
   {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: config.space.S100,
-    maxInlineSize: '100%',
-    minInlineSize: 0,
-    minBlockSize: toRem(28),
+    color: 'inherit',
     paddingBlock: 0,
     borderRadius: config.radii.Pill,
-    border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
-    backgroundColor: color.Primary.Container,
-    color: color.Primary.OnContainer,
-    selectors: { '&:hover': { backgroundColor: color.Primary.ContainerHover } },
+    selectors: { '&&:hover': { backgroundColor: color.Primary.ContainerHover } },
   },
 ]);
+export const Label = style({ maxInlineSize: toRem(180) });
+export const Trailing = style([Clear, Part]);

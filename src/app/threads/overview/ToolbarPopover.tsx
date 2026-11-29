@@ -13,6 +13,9 @@ export function ToolbarPopover({
   buttonData,
   active,
   className,
+  open: controlledOpen,
+  onOpenChange,
+  focusSeq,
   children,
 }: {
   name: string;
@@ -21,9 +24,17 @@ export function ToolbarPopover({
   buttonData?: Record<`data-${string}`, string>;
   active?: boolean;
   className?: string;
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  focusSeq?: number | undefined;
   children: (close: () => void) => ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -33,7 +44,7 @@ export function ToolbarPopover({
       (panel.current?.querySelector<HTMLElement>('[data-initial-focus]') ?? panel.current)?.focus({
         preventScroll: true,
       });
-  }, [open]);
+  }, [open, focusSeq]);
   const close = () => {
     button.current?.focus({ preventScroll: true });
     setOpen(false);
@@ -43,9 +54,9 @@ export function ToolbarPopover({
     <div
       className={css.FilterContainer}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) {
+        if (open && !event.currentTarget.contains(event.relatedTarget)) {
           // Preserve normal Tab/click-out navigation; Safari may drop focus to nothing.
-          if (!event.relatedTarget && open) close();
+          if (!event.relatedTarget) close();
           else setOpen(false);
         }
       }}

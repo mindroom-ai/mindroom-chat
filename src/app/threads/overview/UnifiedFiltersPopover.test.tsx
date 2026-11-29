@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import {
   addTagFilter,
@@ -14,7 +14,7 @@ import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilt
 import { listedThreadFilterState } from '../../event-store/timeline/roomTimelineViewState';
 import { ActiveFilterChips } from './ActiveFilterChips';
 import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
-import type { ThreadFilterView } from './threadFilterFacets';
+import type { FilterFacetId, SavedViewsFacet, ThreadFilterView } from './threadFilterFacets';
 import { afterEach, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', async () => {
@@ -32,6 +32,7 @@ const TestFilters = ({
   hasMindroomAgents,
   ignoredCount = 0,
   showChips = false,
+  savedViewsFacet,
 }: {
   initial?: ThreadFilterState;
   view?: ThreadFilterView;
@@ -40,8 +41,15 @@ const TestFilters = ({
   hasMindroomAgents?: boolean;
   ignoredCount?: number;
   showChips?: boolean;
+  savedViewsFacet?: SavedViewsFacet;
 }) => {
   const [state, setState] = useState(initial ?? createDefaultRoomThreadFilterState(view));
+  const [open, setOpen] = useState(false);
+  const [request, setRequest] = useState<{ tab: FilterFacetId; focusSave: boolean; seq: number }>();
+  const openFacet = (tab: FilterFacetId, focusSave = false) => {
+    setRequest((prev) => ({ tab, focusSave, seq: (prev?.seq ?? 0) + 1 }));
+    setOpen(true);
+  };
   return (
     <>
       <UnifiedFiltersPopover
@@ -51,6 +59,10 @@ const TestFilters = ({
         hasMindroomAgents={hasMindroomAgents}
         ignoredCount={ignoredCount}
         onUpdate={setState}
+        savedViewsFacet={savedViewsFacet}
+        open={savedViewsFacet ? open : undefined}
+        onOpenChange={savedViewsFacet ? setOpen : undefined}
+        openRequest={request}
         roomsFacet={rooms ? { panel: <span>Room options</span>, labels: new Map() } : undefined}
         tagsFacet={{
           tags: ['sample'],
@@ -66,6 +78,8 @@ const TestFilters = ({
           grouped={grouped}
           onUpdate={setState}
           onClear={vi.fn()}
+          onOpenFacet={savedViewsFacet ? (facet) => openFacet(facet) : undefined}
+          onSaveFilter={savedViewsFacet?.canSave ? () => openFacet('saved', true) : undefined}
         />
       )}
       <output data-testid="matches">
@@ -386,4 +400,51 @@ it('re-enables Visibility when removing an OR operand leaves one included status
   expect(
     reopened.getByRole<HTMLButtonElement>('button', { name: 'Unread', pressed: true }).disabled
   ).toBe(false);
+});
+
+it('switches controlled facets from chips without closing and focuses Save only on request', () => {
+  render(
+    <TestFilters
+      showChips
+      savedViewsFacet={{
+        views: [],
+        canSave: true,
+        crossRoomDsl: true,
+        hasMindroomAgents: true,
+        grouped: false,
+        onApplyView: vi.fn(),
+        onSaveView: vi.fn(),
+        onRenameView: vi.fn(),
+        onDeleteView: vi.fn(),
+      }}
+      initial={{ ...createDefaultRoomThreadFilterState('compact'), unread: 'include' }}
+    />
+  );
+  const trigger = screen.getByRole('button', { name: 'Filters (1)' });
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole('dialog');
+  const chip = screen.getByRole('button', { name: 'Unread only' });
+  expect(fireEvent.mouseDown(chip)).toBe(false);
+  fireEvent.click(chip);
+  expect(screen.getByRole('dialog')).toBe(dialog);
+  expect(document.activeElement).toBe(
+    screen.getByRole('tab', { name: 'Visibility (1)', selected: true })
+  );
+  const save = screen.getByRole('button', { name: 'Save filter' });
+  fireEvent.click(save);
+  const saved = screen.getByRole('tab', { name: 'Saved', selected: true });
+  expect(screen.getAllByRole('tab').at(-1)).toBe(saved);
+  const name = screen.getByRole('textbox', { name: 'View name' });
+  expect(document.activeElement).toBe(name);
+  act(() => saved.focus());
+  fireEvent.click(save);
+  expect(document.activeElement).toBe(name);
+  fireEvent.keyDown(name, { key: 'Escape' });
+  expect(document.activeElement).toBe(trigger);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(trigger);
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Saved', selected: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
+  expect(trigger.getAttribute('aria-label')).toBe('Filters');
+  expect(screen.queryByRole('button', { name: 'Clear facet filters' })).toBeNull();
 });

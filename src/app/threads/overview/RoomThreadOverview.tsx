@@ -15,7 +15,13 @@ import { ThreadInfoPopover } from './ThreadInfoPopover';
 import { ThreadSearchBar } from './ThreadSearchBar';
 import { ThreadSortControl } from './ThreadSortControl';
 import type { CompactThreadLayout } from './compactRoomSections';
-import type { RoomsFacet, ThreadFilterView, UpdateThreadFilters } from './threadFilterFacets';
+import type {
+  FilterFacetId,
+  RoomsFacet,
+  SavedViewsFacet,
+  ThreadFilterView,
+  UpdateThreadFilters,
+} from './threadFilterFacets';
 import type {
   ThreadFilterState,
   ThreadFilterKey,
@@ -26,8 +32,10 @@ import {
   hasSearchOnlyThreadFilters,
   showsFilteredEmptyState,
   applyThreadSearchQuery,
+  createDefaultRoomThreadFilterState,
   serializeThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { canonicalFilterMatchKey } from '../../event-store/threads/savedThreadViews';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
 
 // How long a filter change's summary stays in the live region.
@@ -45,7 +53,7 @@ export type { ThreadFilterState, ThreadFilterKey };
 export type RoomThreadOverviewProps = {
   hasMindroomAgents: boolean;
   crossRoomDsl?: boolean;
-  searchResetKey?: number;
+  searchResetKey?: number | undefined;
   view?: ThreadFilterView;
   threadCount: number;
   totalThreadCount: number;
@@ -65,6 +73,7 @@ export type RoomThreadOverviewProps = {
   onSearchQueryChange: (query: string) => void;
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
+  savedViewsFacet?: SavedViewsFacet | undefined;
   layout?: CompactThreadLayout;
   showColumns?: boolean;
   onSelectLayout?: (layout: CompactThreadLayout) => void;
@@ -145,6 +154,7 @@ export function RoomThreadOverview({
   onSearchQueryChange,
   roomsFacet,
   peopleFacet,
+  savedViewsFacet,
   layout = 'list',
   showColumns = false,
   onSelectLayout,
@@ -154,6 +164,18 @@ export function RoomThreadOverview({
   const { t } = useTranslation();
   const filtersActive = hasActiveThreadFilters(state);
   const grouped = layout !== 'list';
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filterOpenRequest, setFilterOpenRequest] = useState<{
+    tab: FilterFacetId;
+    focusSave?: boolean;
+    seq: number;
+  }>();
+  const filterOpenSequence = useRef(0);
+  const openFacet = (tab: FilterFacetId, options?: { focusSave?: boolean }) => {
+    filterOpenSequence.current += 1;
+    setFilterOpenRequest({ tab, ...options, seq: filterOpenSequence.current });
+    setFiltersOpen(true);
+  };
   const canonicalQueryOf = useCallback(
     (filters: ThreadFilterState) =>
       hasMindroomAgents || crossRoomDsl
@@ -191,6 +213,24 @@ export function RoomThreadOverview({
     },
     [canonicalQueryOf, crossRoomDsl, hasMindroomAgents, onSearchQueryChange, searchResetKey, state]
   );
+
+  let savedFacet = savedViewsFacet;
+  if (savedFacet && searchQueryDraft !== canonicalSearchQuery) {
+    // Don't claim the committed view still matches while the typed query is being debounced.
+    const draft = applyThreadSearchQuery(state, searchQueryDraft, hasMindroomAgents, {
+      crossRoom: crossRoomDsl,
+    });
+    const ctx = { grouped, hasMindroomAgents };
+    const draftKey = canonicalFilterMatchKey(draft, ctx);
+    if (draftKey !== canonicalFilterMatchKey(state, ctx)) {
+      savedFacet = {
+        ...savedFacet,
+        matchedSavedView: undefined,
+        canSave:
+          draftKey !== canonicalFilterMatchKey(createDefaultRoomThreadFilterState(view), ctx),
+      };
+    }
+  }
 
   const countSummary = filtersActive
     ? t('mindroomUi.threads.roomThreadOverview.showingFilteredThreads', {
@@ -345,6 +385,13 @@ export function RoomThreadOverview({
           grouped={grouped}
           roomsFacet={roomsFacet}
           peopleFacet={peopleFacet}
+          savedViewsFacet={savedFacet}
+          open={filtersOpen}
+          onOpenChange={(open) => {
+            setFiltersOpen(open);
+            if (!open) setFilterOpenRequest(undefined);
+          }}
+          openRequest={filterOpenRequest}
           tagsFacet={{
             tags: availableTags,
             counts: tagCounts,
@@ -367,6 +414,13 @@ export function RoomThreadOverview({
         grouped={grouped}
         roomsFacet={roomsFacet}
         personLabels={personLabels}
+        matchedSavedView={savedFacet?.matchedSavedView}
+        onOpenFacet={openFacet}
+        onSaveFilter={
+          savedFacet?.canSave ? () => openFacet('saved', { focusSave: true }) : undefined
+        }
+        canOpenRoomsFacet={!!roomsFacet}
+        canOpenPeopleFacet={!!peopleFacet}
         onUpdate={onUpdateFilters}
         onClear={onReset}
       />

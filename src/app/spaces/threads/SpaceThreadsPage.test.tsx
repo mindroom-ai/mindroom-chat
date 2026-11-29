@@ -36,6 +36,10 @@ import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
 import { getModelController } from '../../models/modelController';
 import { ThreadModelPicker } from '../../models/ModelPicker';
+import {
+  pendingSavedThreadViewsAtom,
+  savedThreadViewsAccountAtom,
+} from '../../event-store/threads/savedThreadViews';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
 import {
@@ -50,6 +54,7 @@ import {
 } from '../../threads/overview/compactRoomSections';
 import { COMPACT_COLUMNS_MIN_WIDTH_PX } from '../../threads/overview/compactColumnsLayout';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
+import type { FilterFacetId } from '../../threads/overview/threadFilterFacets';
 import { SpaceThreadsPassiveContext } from '../spaceUnderLayerContext';
 import { SpaceThreadsPage } from './SpaceThreadsPage';
 import {
@@ -457,7 +462,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const openFacet = (container: HTMLElement, facet: 'rooms' | 'people' | 'tags' | 'visibility') => {
+const openFacet = (container: HTMLElement, facet: FilterFacetId) => {
   if (!container.querySelector('[data-filters-popover]')) {
     fireEvent.click(container.querySelector('[data-filters-button]')!);
   }
@@ -560,7 +565,7 @@ describe('SpaceThreadsPage', () => {
       [...popover.querySelectorAll<HTMLElement>('[data-filter-facet]')].map(
         (el) => el.dataset.filterFacet
       )
-    ).toEqual(['rooms', 'people', 'tags', 'visibility']);
+    ).toEqual(['rooms', 'people', 'tags', 'visibility', 'saved']);
     expect(popover.querySelector('[role="dialog"]')).toBeNull();
     expect(popover.querySelector('[data-room-filter-panel]')?.getAttribute('role')).toBe('group');
     const search = container.querySelector<HTMLInputElement>('[data-room-filter-search]')!;
@@ -607,6 +612,47 @@ describe('SpaceThreadsPage', () => {
     expect(mocks.navigateRoomThread).toHaveBeenCalledWith(ROOM_ENG, '$t-eng', undefined, {
       returnToOrigin: true,
     });
+  });
+
+  it('saves the search draft from the chip row and replaces a later draft when applying it', () => {
+    vi.useFakeTimers();
+    const store = createStore();
+    store.set(savedThreadViewsAccountAtom, { userId: ME, views: {}, legacyViews: {} });
+    store.set(pendingSavedThreadViewsAtom, { userId: ME, deviceId: 'garden-club', edits: {} });
+    const { container } = renderSpaceThreads({
+      store,
+      rooms: [makeRoom(ROOM_ENG, 'Garden Club', { hasAgent: true })],
+      entries: [
+        makeEntry(ROOM_ENG, 'Garden Club', '$garden', 'Garden plans', NOW),
+        makeEntry(ROOM_ENG, 'Garden Club', '$design', 'Design System', NOW - 1000),
+      ],
+    });
+    expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
+    toggleRoomOption(container, ROOM_ENG);
+    fireEvent.click(screen.getByRole('button', { name: 'Search threads' }));
+    const search = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search threads' });
+    fireEvent.change(search, { target: { value: 'Garden plans' } });
+
+    const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
+    fireEvent.click(chips.getByRole('button', { name: 'Save filter' }));
+    const drawer = () => within(screen.getByRole('dialog', { name: /^Filters/ }));
+    const name = drawer().getByRole('textbox', { name: 'View name' });
+    expect(document.activeElement).toBe(name);
+    fireEvent.change(name, { target: { value: 'Weekly Triage' } });
+    fireEvent.click(drawer().getByRole('button', { name: 'Save' }));
+    act(() => vi.advanceTimersByTime(250));
+    const saved = () => drawer().getByRole('button', { name: 'Weekly Triage' });
+    expect(saved().getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.change(search, { target: { value: 'Design System' } });
+    openFacet(container, 'saved');
+    expect(saved().getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(saved());
+    expect(search.value).toBe('Garden plans');
+    openFacet(container, 'saved');
+    expect(document.activeElement).toBe(drawer().getByRole('tab', { name: 'Saved' }));
+    act(() => vi.advanceTimersByTime(250));
+    expect(screen.queryByText('Design System')).toBeNull();
   });
 
   it('excludes the entire Space without falling back, then restores threads and posting in one click', () => {
