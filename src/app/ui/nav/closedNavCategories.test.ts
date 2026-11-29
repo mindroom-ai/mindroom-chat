@@ -1,6 +1,10 @@
 import { createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RECENTLY_OPENED_NAV_CATEGORY_ID } from '../../sidebar/threads/recentlyOpenedCategory';
+import {
+  pendingSidebarFoldsAtom,
+  sidebarFoldsAccountAtom,
+} from '../../preferences/roamingSidebarFolds';
 import { makeClosedNavCategoriesAtom } from './closedNavCategories';
 
 const USER_ID = '@alice:example.org';
@@ -25,6 +29,21 @@ afterEach(() => {
 });
 
 describe('closed navigation categories', () => {
+  it('keeps pending and account choices above defaults without modifying legacy state', () => {
+    const store = createStore();
+    const work = 'home|space|!work';
+    const account = { userId: USER_ID, folds: { [work]: true } };
+    const pending = { userId: USER_ID, deviceId: 'A', folds: { [work]: false } };
+    store.set(sidebarFoldsAccountAtom, account);
+    store.set(pendingSidebarFoldsAtom, pending);
+    const categories = makeClosedNavCategoriesAtom(USER_ID, [RECENTLY_OPENED_NAV_CATEGORY_ID]);
+    store.set(categories, { type: 'INIT_CLOSED', categoryIds: [work] });
+    expect(store.get(categories)).toEqual(new Set([RECENTLY_OPENED_NAV_CATEGORY_ID]));
+    expect(store.get(pendingSidebarFoldsAtom)).toBe(pending);
+    expect(store.get(sidebarFoldsAccountAtom)).toBe(account);
+    expect(storage.size).toBe(0);
+  });
+
   it('reads the old Snoozed fold as Later and keeps it open after expanding and reloading', () => {
     storage.set(STORE_KEY, JSON.stringify(['mindroom|threads|snoozed', 'home|room']));
     const store = createStore();

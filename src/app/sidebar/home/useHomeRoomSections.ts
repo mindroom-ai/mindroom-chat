@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useReducer, useRef } from 'react';
-import { useAtom, useAtomValue } from 'jotai';
+import { useAtom, useAtomValue, useStore } from 'jotai';
 import { sortRoomIdsByName } from '../../lib/nameOrder';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useVisibleRooms } from '../../matrix/state/archivedRooms';
@@ -7,6 +7,7 @@ import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { chatRoomParentsAtom, roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { isOrdinaryRoom } from '../../matrix/state/useHomeRooms';
+import { sidebarFoldsAccountAtom } from '../../preferences/roamingSidebarFolds';
 import { useShownSidebarItems } from '../../spaces/sidebarSpaces';
 import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
@@ -34,6 +35,7 @@ import { buildSpaceSectionTree, collectShortcutRoomIds } from '../../spaces/spac
  */
 export function useHomeRoomSections(selectedRoomId: string | undefined) {
   const client = useMatrixClient();
+  const store = useStore();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const visibleRoomIds = useVisibleRooms(joinedRoomIds);
   const directRoomIds = useAtomValue(mDirectAtom);
@@ -172,9 +174,11 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   );
   const shouldDefaultCloseSpaces = unspacedByName.length > 0 || sectionTree.length > 1;
   useLayoutEffect(() => {
-    if (!shouldDefaultCloseSpaces || spaceCategoryIds.length === 0) return;
-    setClosedCategories({ type: 'INIT_CLOSED', categoryIds: spaceCategoryIds });
-  }, [shouldDefaultCloseSpaces, spaceCategoryIds, setClosedCategories]);
+    const categoryIds = shouldDefaultCloseSpaces ? spaceCategoryIds : [];
+    // An empty registration matters only to the binding waiting to migrate legacy choices.
+    if (categoryIds.length === 0 && !store.get(sidebarFoldsAccountAtom)) return;
+    setClosedCategories({ type: 'INIT_CLOSED', categoryIds });
+  }, [shouldDefaultCloseSpaces, spaceCategoryIds, setClosedCategories, store]);
 
   const trackedSections = useMemo(
     () => [

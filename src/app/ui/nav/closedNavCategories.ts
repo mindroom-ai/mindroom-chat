@@ -1,6 +1,5 @@
 /**
- * Collapsed sidebar categories, per user. A category passed as initially closed starts collapsed
- * the first time it appears for a user; once the user expands it, it stays expanded.
+ * Collapsed sidebar categories, per user: pending edits override account choices and defaults.
  */
 import { atom, type WritableAtom } from 'jotai';
 import {
@@ -8,10 +7,18 @@ import {
   getLocalStorageItem,
   setLocalStorageItem,
 } from '../../lib/state/atomWithLocalStorage';
-import { getSafeLocalStorage, removeStorageItemSafe } from '../../lib/safeLocalStorage';
-
-const CLOSED_NAV_CATEGORIES = 'closedNavCategories';
-const INITIALIZED_NAV_CATEGORIES = 'initializedNavCategories';
+import {
+  legacyClosedNavCategoriesStorageKey,
+  legacyInitializedNavCategoriesStorageKey,
+} from '../../preferences/accountStorageKeys';
+import {
+  clearLegacySidebarFoldsLocalStorage,
+  clearSidebarFoldsLocalStorage,
+  normalizeSidebarFoldId,
+  pendingSidebarFoldsAtom,
+  sidebarFoldsAccountAtom,
+  sidebarFoldsHomeDefaultsAtom,
+} from '../../preferences/roamingSidebarFolds';
 
 export type ClosedNavCategoriesAction =
   | { type: 'PUT'; categoryId: string }
@@ -39,12 +46,12 @@ const initializeCategories = (closedKey: string, initializedKey: string, categor
   setLocalStorageItem(initializedKey, [...initialized, ...pending]);
 };
 
-export const makeClosedNavCategoriesAtom = (
+const makeLegacyClosedNavCategoriesAtom = (
   userId: string,
-  initiallyClosedCategoryIds: string[] = []
+  initiallyClosedCategoryIds: readonly string[]
 ): ClosedNavCategoriesAtom => {
-  const closedKey = `${CLOSED_NAV_CATEGORIES}${userId}`;
-  const initializedKey = `${INITIALIZED_NAV_CATEGORIES}${userId}`;
+  const closedKey = legacyClosedNavCategoriesStorageKey(userId);
+  const initializedKey = legacyInitializedNavCategoriesStorageKey(userId);
   initializeCategories(
     closedKey,
     initializedKey,
@@ -61,12 +68,7 @@ export const makeClosedNavCategoriesAtom = (
   const closedAtom = atomWithLocalStorage<Set<string>>(
     closedKey,
     // Preserve the fold of the section formerly named Snoozed. Next write uses Later.
-    (key) =>
-      new Set(
-        readStringArray(key).map((id) =>
-          id === 'mindroom|threads|snoozed' ? 'mindroom|threads|later' : id
-        )
-      ),
+    (key) => new Set(readStringArray(key).map(normalizeSidebarFoldId)),
     (key, categories) => setLocalStorageItem(key, Array.from(categories))
   );
 
@@ -85,15 +87,8 @@ export const makeClosedNavCategoriesAtom = (
         setLocalStorageItem(initializedKey, Array.from(initialized));
 
         const current = get(closedAtom);
-        const next = new Set(current);
-        let changed = false;
-        pending.forEach((categoryId) => {
-          if (!next.has(categoryId)) {
-            next.add(categoryId);
-            changed = true;
-          }
-        });
-        if (changed) set(closedAtom, next);
+        const next = new Set([...current, ...pending]);
+        if (next.size !== current.size) set(closedAtom, next);
         return;
       }
 
@@ -114,9 +109,63 @@ export const makeClosedNavCategoriesAtom = (
   );
 };
 
+export const makeClosedNavCategoriesAtom = (
+  userId: string,
+  initiallyClosedCategoryIds: readonly string[] = [],
+  legacyFallback = true
+): ClosedNavCategoriesAtom => {
+  const defaults = new Set(initiallyClosedCategoryIds.map(normalizeSidebarFoldId));
+  let legacy: ClosedNavCategoriesAtom | undefined;
+  const fallback = () =>
+    (legacy ??= makeLegacyClosedNavCategoriesAtom(userId, initiallyClosedCategoryIds));
+
+  return atom<Set<string>, [ClosedNavCategoriesAction], void>(
+    (get) => {
+      const account = get(sidebarFoldsAccountAtom);
+      if (!account && legacyFallback) return get(fallback());
+      if (account?.userId !== userId) return defaults;
+
+      const home = get(sidebarFoldsHomeDefaultsAtom);
+      const pending = get(pendingSidebarFoldsAtom);
+      const closed = new Set(defaults);
+      if (home?.userId === userId) home.ids.forEach((id) => closed.add(id));
+      const folds = { ...account.folds, ...(pending?.userId === userId ? pending.folds : {}) };
+      for (const [id, folded] of Object.entries(folds)) {
+        if (folded) closed.add(id);
+        else closed.delete(id);
+      }
+      return closed;
+    },
+    (get, set, action) => {
+      const account = get(sidebarFoldsAccountAtom);
+      if (!account && legacyFallback) return set(fallback(), action);
+      if (account?.userId !== userId) return;
+      if (action.type === 'INIT_CLOSED') {
+        const home = get(sidebarFoldsHomeDefaultsAtom);
+        const previous = home?.userId === userId ? home.ids : undefined;
+        const ids = new Set([
+          ...(previous ?? []),
+          ...action.categoryIds.map(normalizeSidebarFoldId),
+        ]);
+        if (previous?.size !== ids.size) set(sidebarFoldsHomeDefaultsAtom, { userId, ids });
+        return;
+      }
+      const pending = get(pendingSidebarFoldsAtom);
+      if (pending?.userId !== userId) return;
+      const id = normalizeSidebarFoldId(action.categoryId);
+      const closed = action.type === 'PUT';
+      if (pending.folds[id] !== closed) {
+        set(pendingSidebarFoldsAtom, { ...pending, folds: { ...pending.folds, [id]: closed } });
+      }
+    }
+  );
+};
+
 /** Forgets a user's collapsed categories, for when the account leaves this browser. */
-export const clearClosedNavCategoriesStore = (userId: string): void => {
-  const storage = getSafeLocalStorage();
-  removeStorageItemSafe(storage, `${CLOSED_NAV_CATEGORIES}${userId}`);
-  removeStorageItemSafe(storage, `${INITIALIZED_NAV_CATEGORIES}${userId}`);
+export const clearClosedNavCategoriesStore = (
+  userId: string,
+  keepPendingKeys?: readonly string[]
+): void => {
+  clearLegacySidebarFoldsLocalStorage(userId);
+  clearSidebarFoldsLocalStorage(userId, keepPendingKeys);
 };

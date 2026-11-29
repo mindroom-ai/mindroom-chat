@@ -8,6 +8,7 @@ import { useModelControllerLifetime } from '../models/useModelPicker';
 import { useProviderUsageControllerLifetime } from '../usage/useProviderUsage';
 import { useBindAccountSettings } from '../matrix/hooks/useAccountSettings';
 import { useBindRoamingSettings } from '../matrix/hooks/useBindRoamingSettings';
+import { useBindSidebarFolds } from '../matrix/hooks/useBindSidebarFolds';
 import { mDirectAtom, useBindMDirectAtom } from '../matrix/state/mDirectList';
 import { allInvitesAtom, useBindAllInvitesAtom } from '../matrix/state/inviteList';
 import { allRoomsAtom, useBindAllRoomsAtom } from '../matrix/state/roomList';
@@ -35,6 +36,7 @@ export function useBindAtoms(client: MatrixClient): void {
   // The app settings that follow the account (`io.mindroom.client.settings`), and the edits of
   // this device that the homeserver does not have yet; the first render reads them too.
   useBindRoamingSettings(client);
+  useBindSidebarFolds(client);
   // Live per-room state.
   useBindRoomIdToTypingMembersAtom(client, roomIdToTypingMembersAtom);
   useBindRoomToUnreadAtom(client, roomToUnreadAtom);

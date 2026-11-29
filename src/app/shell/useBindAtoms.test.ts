@@ -12,6 +12,7 @@ import { useBindArchivedRoomsAtom } from '../matrix/state/archivedRooms';
 import { useBindReplacedRoomsAtom } from '../matrix/state/replacedRooms';
 import { useBindAccountSettings } from '../matrix/hooks/useAccountSettings';
 import { useBindRoamingSettings } from '../matrix/hooks/useBindRoamingSettings';
+import { useBindSidebarFolds } from '../matrix/hooks/useBindSidebarFolds';
 
 vi.mock('../matrix/state/mDirectList', () => ({ mDirectAtom: {}, useBindMDirectAtom: vi.fn() }));
 vi.mock('../matrix/state/inviteList', () => ({
@@ -42,6 +43,7 @@ vi.mock('../matrix/hooks/useAccountSettings', () => ({
   useBindAccountSettings: vi.fn(),
 }));
 vi.mock('../matrix/hooks/useBindRoamingSettings', () => ({ useBindRoamingSettings: vi.fn() }));
+vi.mock('../matrix/hooks/useBindSidebarFolds', () => ({ useBindSidebarFolds: vi.fn() }));
 
 describe('useBindAtoms', () => {
   it("feeds the account's live reply and sub-agent frames to their stores, so both update live", () => {
@@ -108,6 +110,7 @@ describe('useBindAtoms', () => {
     });
 
     expect(useBindRoamingSettings).toHaveBeenCalledWith(client);
+    expect(useBindSidebarFolds).toHaveBeenCalledWith(client);
     act(() => renderer?.unmount());
   });
 

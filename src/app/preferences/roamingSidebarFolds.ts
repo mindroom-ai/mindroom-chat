@@ -27,8 +27,24 @@ export const pendingSidebarFoldsAtom = atom<(AccountFolds & { deviceId: string }
   undefined
 );
 
+// Undefined until Home has determined its defaults, including when it has none.
+export const sidebarFoldsHomeDefaultsAtom = atom<{ userId: string; ids: Set<string> } | undefined>(
+  undefined
+);
+
+export const RECENTLY_OPENED_NAV_CATEGORY_ID = 'mindroom|recently-opened';
+export const THREAD_NAV_CATEGORY_ID = 'mindroom|threads';
+export const threadNavSectionCategoryId = (id: string): string => `${THREAD_NAV_CATEGORY_ID}|${id}`;
+export const HOME_SPACE_FOLD_ID_PREFIX = 'home|space|';
+export const STATIC_SIDEBAR_FOLD_DEFAULTS = [
+  RECENTLY_OPENED_NAV_CATEGORY_ID,
+  THREAD_NAV_CATEGORY_ID,
+  threadNavSectionCategoryId('quiet'),
+  threadNavSectionCategoryId('resolved'),
+] as const;
+
 export const normalizeSidebarFoldId = (id: string): string =>
-  id === 'mindroom|threads|snoozed' ? 'mindroom|threads|later' : id;
+  id === threadNavSectionCategoryId('snoozed') ? threadNavSectionCategoryId('later') : id;
 
 const readFolds = (value: unknown): SidebarFoldsMap => {
   if (!isRecord(value)) return {};
