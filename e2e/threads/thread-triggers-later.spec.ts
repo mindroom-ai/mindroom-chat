@@ -159,10 +159,17 @@ for (const theme of ['light', 'dark']) {
       await expect(card).not.toHaveCSS('box-shadow', 'none');
       await expect(card.locator('[data-compact-card-later-badge="trigger"]')).toBeVisible();
 
+      const receipt = page.waitForResponse(
+        (response) =>
+          response.url().includes('/receipt/') &&
+          response.ok() &&
+          (response.request().postDataJSON() as { thread_id?: string } | null)?.thread_id === rootId
+      );
       await card.click();
       await expect(
         page.getByText('The documentation just shipped a new release.', { exact: true })
       ).toBeVisible();
+      await receipt;
       await back.click();
       await expect(section('later')).toBeVisible();
       await expect(card).not.toHaveAttribute('data-thread-unread');

@@ -138,8 +138,10 @@ describe('useRoomTriggers', () => {
       viewer
     );
     vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+    let stateSerial = 0;
     const state = (type: string, content: Record<string, unknown>) =>
       new MatrixEvent({
+        event_id: `$state-${++stateSerial}`,
         type,
         room_id: room.roomId,
         state_key: agent,
