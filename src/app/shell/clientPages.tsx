@@ -13,8 +13,7 @@ import { HOME_PATH } from '../routes/paths';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { ClientLayout } from './ClientLayout';
-import { AllThreadsStage } from './AllThreadsStage';
-import { useIsHomeIndexHosted } from '../threads/all/allThreadsUnderLayerContext';
+import { AllThreadsStage, useHomeIndexHost } from './AllThreadsStage';
 import { FloatingCardsContext, useFloatingCardsLayout } from '../ui/page/floatingCards';
 import { FloatingShell } from '../ui/page/floatingCards.css';
 import './layout/floatingCardsLayout.css';
@@ -125,11 +124,13 @@ export function SignedInChrome() {
 
 /** A section with its navigation; `navId` names the section whose open page is remembered. */
 export function SectionPage({ nav, navId }: { nav: ReactNode; navId?: string }) {
-  const homeHosted = useIsHomeIndexHosted();
+  // AllThreadsStage hosts the Home index body and is the Home sidebar's common layout parent.
+  const homeHosted = useHomeIndexHost();
   return (
     <SectionPageRoot
       navId={navId}
-      navOnly={navId === 'home' && homeHosted}
+      navOnly={navId === 'home' && homeHosted === true}
+      passthroughRoot={navId === 'home' && homeHosted !== null}
       nav={<CollapsiblePageNav>{nav}</CollapsiblePageNav>}
     >
       <Outlet />
@@ -152,7 +153,7 @@ export function SectionIndex({
   // It is the section's own page, where a phone's drawer comes out.
   useMarkPhoneSectionRoot();
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
-  return useIsHomeIndexHosted() ? null : <>{mobile ? phonePage : page}</>;
+  return useHomeIndexHost() ? null : <>{mobile ? phonePage : page}</>;
 }
 
 export { SpaceSectionPage } from './SpaceSectionPage';

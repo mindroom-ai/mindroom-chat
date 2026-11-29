@@ -153,8 +153,9 @@ export function SectionPageRoot({
   nav,
   navId,
   navOnly,
+  passthroughRoot,
   children,
-}: SectionPageRootProps & { navId?: string; navOnly?: boolean }) {
+}: SectionPageRootProps & { navId?: string; navOnly?: boolean; passthroughRoot?: boolean }) {
   const { collapsed, opening, opened } = useDesktopPageNav();
   const shownNav = usePanelSlot(collapsed ? undefined : nav, opening);
   useLayoutEffect(() => {
@@ -163,7 +164,7 @@ export function SectionPageRoot({
   return (
     <>
       {navId && <RememberSectionPath navId={navId} />}
-      <PageRoot main nav={shownNav} navOnly={navOnly}>
+      <PageRoot main nav={shownNav} navOnly={navOnly} passthroughRoot={passthroughRoot}>
         {children}
       </PageRoot>
     </>

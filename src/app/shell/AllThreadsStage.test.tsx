@@ -189,6 +189,7 @@ function mountStage(
 const main = () => {
   const element = screen.getByRole('main');
   expect(document.querySelectorAll('#main-content')).toHaveLength(1);
+  expect(element.tagName).toBe('MAIN');
   expect(element.id).toBe('main-content');
   return element;
 };
@@ -249,6 +250,8 @@ it.each([
     const { navigate, step, store, router } = mountStage(`/${kind}`);
     const overview = screen.getByTestId(kind);
     const layer = overview.closest<HTMLElement>('[data-all-threads-layer]')!;
+    const overviewMain = main();
+    const nav = kind === 'home' ? screen.getByRole('navigation') : null;
     overview.scrollTop = 230;
     screen.getByRole('textbox', { name: 'Find a thread' }).focus();
     if (kind === 'home') expect(store.get(phoneNavSectionRootAtom)).toBe(router.state.location.key);
@@ -256,6 +259,10 @@ it.each([
     await navigate(thread(roomPath), { state: origin(kind) });
     expect(isLiveSlideActive()).toBe(true);
     expect(layer.inert).toBe(true);
+    expect(layer.getAttribute('aria-hidden')).toBe('true');
+    expect(overview.closest('main')).toBe(overviewMain);
+    expect(overviewMain.id).toBe('');
+    if (nav) expect(screen.getByRole('navigation')).toBe(nav);
     expect(document.activeElement).toBe(document.body);
     expect(main()).toContain(screen.getByTestId('thread'));
     if (roomPath === spaceRoom) expect(probe.space?.hasWarmSpaceThreads()).toBe(false);
@@ -289,14 +296,17 @@ it.each([
     expect(isLiveHandoffActive()).toBe(true);
     await step(-1);
     expect(isLiveHandoffActive()).toBe(false);
-    expect(main()).toContain(overview);
+    expect(main()).toBe(overviewMain);
     expect(screen.getByTestId(kind)).toBe(overview);
     expect(overview.scrollTop).toBe(230);
     expect(layer.inert).toBe(false);
+    expect(layer.hasAttribute('aria-hidden')).toBe(false);
+    if (nav) expect(screen.getByRole('navigation')).toBe(nav);
     if (kind === 'home') expect(store.get(phoneNavSectionRootAtom)).toBe(router.state.location.key);
 
     await step(1);
-    expect(probe.under?.hasWarmAllThreads()).toBe(true);
+    expect(overview.isConnected).toBe(true);
+    expect(overview.style.display).toBe('none');
     expect(isLiveSlideActive()).toBe(false);
   }
 );
@@ -316,19 +326,22 @@ it('defers an alias entry slide and survives alias and local-echo replacement, b
   expect(isLiveSlideActive()).toBe(true);
   act(() => skipActiveLiveSlide());
   await navigate(thread(homeRoom), { replace: true, state: origin('threads') });
-  expect(probe.under?.hasWarmAllThreads()).toBe(true);
+  expect(overview.isConnected).toBe(true);
   const threadView = screen.getByTestId('thread');
   resize(ScreenSize.Desktop);
   expect(main()).toContain(threadView);
   expect(overview.isConnected).toBe(false);
   resize(ScreenSize.Mobile);
   expect(screen.getByTestId('thread')).toBe(threadView);
-  expect(probe.under?.hasWarmAllThreads()).toBe(false);
   expect(probe.under?.enterLiveAllThreadsPeek()).toBeNull();
 });
 
-it('does not mount the overview on cold entry', () => {
-  mountStage({ pathname: spaceRoom, search: '?threadId=%24first', state: origin('threads') });
+it.each([
+  ['threads', spaceRoom],
+  ['home', homeRoom],
+] as const)('does not mount /%s on cold entry to %s', (kind, pathname) => {
+  mountStage({ pathname, search: '?threadId=%24first', state: origin(kind) });
+  expect(main()).toContain(screen.getByTestId('thread'));
   expect(probe.mounts).toBe(0);
   expect(probe.under?.enterLiveAllThreadsPeek()).toBeNull();
 });

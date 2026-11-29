@@ -68,7 +68,7 @@ const EXTRA_GARDEN_THREADS = [
   'Watering can spouts are back on the pegboard after the gasket swap.',
 ];
 
-const EXTRA_SPACE_THREADS = [
+const EXTRA_OVERVIEW_THREADS = [
   'Ventilation louver actuator calibrated for south bay.',
   'Potting soil pallets arrive Friday before noon.',
   'Shade cloth hooks need replacement along the west ridge.',
@@ -88,7 +88,7 @@ const EXTRA_SPACE_THREADS = [
 const seed = async (
   engine: Engine,
   label: string,
-  options?: { extraGardenThreads?: boolean; withSpaceThreads?: boolean }
+  options?: { extraGardenThreads?: boolean; overviewRoom?: 'home' | 'space' }
 ): Promise<Seed> => {
   const username = `iswipe_${engine[0]}_${label}_${RUN}`;
   const reader = await matrixFetch<{ user_id: string; access_token: string }>(
@@ -170,7 +170,7 @@ const seed = async (
   let spaceId: string | undefined;
   let spaceRoom: string | undefined;
   let spaceRoot: string | undefined;
-  if (options?.withSpaceThreads) {
+  if (options?.overviewRoom === 'space') {
     spaceId = await createPrivateSpace(HOMESERVER, token, {
       name: 'Garden Space',
       topic: 'Shared garden rooms',
@@ -190,11 +190,14 @@ const seed = async (
         'm.in_reply_to': { event_id: spaceRoot },
       },
     });
-    for (const body of EXTRA_SPACE_THREADS) {
+  }
+  if (options?.overviewRoom) {
+    const room = spaceRoom ?? garden;
+    for (const body of EXTRA_OVERVIEW_THREADS) {
       // eslint-disable-next-line no-await-in-loop
-      const rootId = await say(spaceRoom, text(body));
+      const rootId = await say(room, text(body));
       // eslint-disable-next-line no-await-in-loop
-      await say(spaceRoom, {
+      await say(room, {
         ...text('Logged on the weekly checklist.'),
         'm.relates_to': {
           rel_type: 'm.thread',
@@ -1013,8 +1016,12 @@ for (const [engine, overview] of ENGINES.flatMap((engine) =>
     test.setTimeout(240_000);
     const own = engine === 'webkit' ? await launchWebKit() : browser;
     try {
-      const seeded = await seed(engine, `overview${overview}`, { withSpaceThreads: true });
-      const { spaceId, spaceRoom } = seeded;
+      const home = overview === 'home';
+      const seeded = await seed(engine, `overview${overview}`, {
+        overviewRoom: home ? 'home' : 'space',
+      });
+      const { spaceId } = seeded;
+      const threadRoute = home ? ['home', seeded.garden] : [spaceId, seeded.spaceRoom];
       const space = overview === 'space';
       const path = space ? `/${encodeURIComponent(spaceId!)}/threads` : `/${overview}`;
       const overviewLayer = space
@@ -1032,6 +1039,7 @@ for (const [engine, overview] of ENGINES.flatMap((engine) =>
           await expectDrawer(page, false, 'Home overview is ready to show');
         };
         await closeHomeDrawer();
+        if (!space) await expect(page.getByRole('main')).toHaveCount(1);
         await expect(overviewPage).toBeVisible({ timeout: 30_000 });
         await expect(overviewList).toBeVisible({ timeout: 30_000 });
         await expect
@@ -1070,18 +1078,23 @@ for (const [engine, overview] of ENGINES.flatMap((engine) =>
             }
           }
           return null;
-        }, spaceRoom);
-        expect(picked, 'found a centered visible thread card in the Space room').not.toBeNull();
+        }, threadRoute[1]);
+        expect(picked, 'found a centered visible thread card in the intended room').not.toBeNull();
         expect(picked!.scrollTop, 'overview is scrolled before opening').toBeGreaterThan(100);
 
         await page.touchscreen.tap(picked!.x, picked!.y);
-        await expect(page).toHaveURL(/threadId=/, { timeout: 20_000 });
-        expect(decodeURIComponent(new URL(page.url()).pathname).split('/').slice(1, 3)).toEqual([
-          spaceId,
-          spaceRoom,
-        ]);
-        await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 20_000 });
-        await expectLiveSwipeSettled(page);
+        const expectThread = async () => {
+          await expect(page).toHaveURL(/threadId=/, { timeout: 20_000 });
+          expect(decodeURIComponent(new URL(page.url()).pathname).split('/').slice(1, 3)).toEqual(
+            threadRoute
+          );
+          await expect(page.locator('[data-thread-context-banner]')).toBeVisible({
+            timeout: 20_000,
+          });
+          await expectLiveSwipeSettled(page);
+          if (!space) await expect(page.getByRole('main')).toHaveCount(1);
+        };
+        await expectThread();
         await waitAnimationFrames(page, 2);
 
         // 1. 1:1 cancel swipe back over live parked overview preserving scrollTop.
@@ -1109,7 +1122,9 @@ for (const [engine, overview] of ENGINES.flatMap((engine) =>
             const back = under.locator('[aria-label="Back"]');
             if (overview === 'threads') await expect(back).toBeVisible();
             else await expect(back).toHaveCount(0);
-            await expect(page.locator('#main-content')).toHaveCount(1);
+            await expect(under).toHaveAttribute('aria-hidden', 'true');
+            await expect(page.getByRole('main')).toHaveCount(1);
+            await expect(page.locator('main#main-content')).toHaveCount(1);
           }
 
           const over = stage.locator('[data-swipe-over-thread]');
@@ -1153,16 +1168,10 @@ for (const [engine, overview] of ENGINES.flatMap((engine) =>
           `overview scrollTop preserved after commit (${restoredScrollTop} vs ${picked!.scrollTop})`
         ).toBeLessThanOrEqual(2);
 
-        if (overview === 'home') return;
+        await closeHomeDrawer();
         // 3. Cold reload inside the thread shows the neutral backdrop, not a newly mounted overview.
-        await page.locator(`button[data-thread-root-id="${picked!.rootId}"]`).first().tap();
-        await expect(page).toHaveURL(/threadId=/, { timeout: 20_000 });
-        expect(decodeURIComponent(new URL(page.url()).pathname).split('/').slice(1, 3)).toEqual([
-          spaceId,
-          spaceRoom,
-        ]);
-        await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 20_000 });
-        await expectLiveSwipeSettled(page);
+        await overviewList.locator(`button[data-thread-root-id="${picked!.rootId}"]`).tap();
+        await expectThread();
 
         await page.reload();
         await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
@@ -1209,12 +1218,24 @@ for (const [engine, overview] of ENGINES.flatMap((engine) =>
   });
 }
 
-test('app-wide overviews fit both floating-card and flat wide layouts', async ({
+test('app-wide overviews fit wide layouts and the Home splitter keeps working across navigation', async ({
   browser,
 }, testInfo) => {
   const seeded = await seed('chromium', 'wide');
   const { context, page } = await signIn(browser, seeded);
   try {
+    const panel = roomList(page);
+    const splitter = panel.getByRole('separator', { name: 'Resize navigation panel' });
+    const sidebarWidth = async () => Math.round((await panel.boundingBox())?.width ?? 0);
+    const dragSplitter = async (pixels: number) => {
+      const edge = (await splitter.boundingBox())!;
+      const x = edge.x + edge.width / 2;
+      const y = edge.y + edge.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + pixels, y, { steps: 8 });
+      await page.mouse.up();
+    };
     const verifyWideOverview = async (route: 'home' | 'threads') => {
       await page.setViewportSize({ width: 1200, height: 800 });
       await page.goto(`/${route}/`);
@@ -1227,12 +1248,34 @@ test('app-wide overviews fit both floating-card and flat wide layouts', async ({
       const corners = () =>
         surface.evaluate((element) => parseFloat(getComputedStyle(element).borderTopLeftRadius));
       await expect.poll(corners).toBeGreaterThan(0);
+      if (route === 'home') {
+        await expect.poll(sidebarWidth).toBe(256);
+        await dragSplitter(80);
+        await expect.poll(sidebarWidth).toBe(336);
+        await panel.getByRole('link', { name: 'Garden Club', exact: true }).click();
+        await expectAt(
+          page,
+          { ...inRoom(seeded.garden), path: `/home/${encodeURIComponent(seeded.garden)}/` },
+          'Home room opens beside the resized list'
+        );
+        await expect.poll(sidebarWidth).toBe(336);
+        await page.goBack();
+        await expect(page).toHaveURL(/\/home\/?$/);
+        await expect.poll(sidebarWidth).toBe(336);
+        await dragSplitter(48);
+        await expect.poll(sidebarWidth).toBe(384);
+      }
       await saveShot(page, testInfo, 'chromium', `overview-${route}-floating`);
 
       // Coarse pointer and a short, wide viewport disables FloatingShell without using the drawer.
       await page.setViewportSize({ width: 1200, height: 460 });
       await expect(page.locator('[data-phone-page]')).toHaveCount(0);
       await expect.poll(corners).toBe(0);
+      if (route === 'home') {
+        await expect.poll(sidebarWidth).toBe(384);
+        await dragSplitter(32);
+        await expect.poll(sidebarWidth).toBe(416);
+      }
       const box = (await surface.boundingBox())!;
       expect(box.width).toBeGreaterThan(500);
       if (route === 'home') {

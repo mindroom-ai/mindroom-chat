@@ -1,4 +1,5 @@
-import { Activity, Suspense, useState, type ReactNode } from 'react';
+import { Activity, Suspense, createContext, useContext, useState, type ReactNode } from 'react';
+import classNames from 'classnames';
 import { NavigationType, useLocation, useNavigationType, type Location } from 'react-router-dom';
 import { PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
@@ -11,13 +12,15 @@ import { HOME_PATH, THREADS_PATH } from '../routes/paths';
 import { decodeRouteParam, isRoomIdOrAliasSegment, matchesIndexPath } from '../routes/pathUtils';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { AllThreadsPassiveContext } from '../threads/all/allThreadsPassiveContext';
-import {
-  AllThreadsUnderLayerContext,
-  HomeIndexHostedContext,
-} from '../threads/all/allThreadsUnderLayerContext';
+import { AllThreadsUnderLayerContext } from '../threads/all/allThreadsUnderLayerContext';
 import { PAGE_MAIN_ID, PAGE_MAIN_STYLE } from '../ui/page/Page';
+import { ContainerColor } from '../ui/styles/ContainerColor.css';
 
 type Overview = 'threads' | 'home';
+
+// Null means no stage. Inside the stage the value says whether it hosts the Home index body.
+const HomeIndexHostedContext = createContext<boolean | null>(null);
+export const useHomeIndexHost = () => useContext(HomeIndexHostedContext);
 
 const overviewOf = (pathname: string): Overview | null => {
   if (matchesIndexPath(pathname, THREADS_PATH)) return 'threads';
@@ -105,7 +108,6 @@ export function AllThreadsStage({
     allowPeek: !waitingForAlias,
   });
   const underLayer = {
-    hasWarmAllThreads: stage.hasWarmUnder,
     enterLiveAllThreadsPeek: stage.enterLivePeek,
     isAllThreadsSlideOwningThread: stage.isSlideOwningThread,
   };
@@ -116,7 +118,11 @@ export function AllThreadsStage({
       <HomeIndexHostedContext value={homeHosted}>
         <div
           ref={stage.stageRef}
-          className={phone ? css.Stage : css.PassThrough}
+          className={
+            phone
+              ? css.Stage
+              : classNames(css.ActiveLayer, ContainerColor({ variant: 'Background' }))
+          }
           data-all-threads-stage={phone ? '' : undefined}
         >
           {active !== 'threads' && (
@@ -134,10 +140,10 @@ export function AllThreadsStage({
               className={
                 phone ? (active ? css.ActiveLayer : css.ParkedUnderLayer) : css.PassThrough
               }
+              aria-hidden={!active || undefined}
               data-all-threads-layer={overview}
             >
-              <div
-                role={active ? 'main' : undefined}
+              <main
                 id={active ? PAGE_MAIN_ID : undefined}
                 data-page-main={active ? '' : undefined}
                 style={PAGE_MAIN_STYLE}
@@ -149,7 +155,7 @@ export function AllThreadsStage({
                     </Activity>
                   </AllThreadsPassiveContext.Provider>
                 </PassivePeekContext.Provider>
-              </div>
+              </main>
             </div>
           )}
         </div>

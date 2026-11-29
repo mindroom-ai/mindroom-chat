@@ -41,16 +41,15 @@ export function useLiveUnderLayerStage({
   const parked = phone && !active;
   if (peeking && (!parked || !warm)) setPeeking(false);
 
-  const latestRef = useLatestRef({ phone, active, warm, allowPeek, peeking, slidingForward });
+  const latestRef = useLatestRef({ phone, active, warm, allowPeek, slidingForward });
   useLayoutEffect(() => {
+    const stage = stageRef.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (latestRef.current.peeking || latestRef.current.slidingForward) {
-        skipActiveLiveSlide(false);
-      }
+      if (stage?.hasAttribute(SWIPE_THREAD_STAGE)) skipActiveLiveSlide(false);
     };
-  }, [latestRef]);
+  }, []);
 
   useLayoutEffect(() => {
     const focused = document.activeElement;

@@ -1327,7 +1327,6 @@ it('plays live 2-layer forward push on Room -> Thread on phone and skips when an
       isSpaceSlideOwningThread: () => true,
     };
     const allThreadsOwning = {
-      hasWarmAllThreads: () => true,
       enterLiveAllThreadsPeek: () => null,
       isAllThreadsSlideOwningThread: () => true,
     };

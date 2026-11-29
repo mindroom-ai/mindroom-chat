@@ -917,7 +917,6 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
           isSpaceSlideOwningThread: () => false,
         },
         allThreadsUnderLayer: {
-          hasWarmAllThreads: () => true,
           enterLiveAllThreadsPeek,
           isAllThreadsSlideOwningThread: () => false,
         },
@@ -983,6 +982,28 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
           },
         },
       }
+    );
+  });
+
+  it('does not copy location state from an unrelated local-echo exit target', () => {
+    resolvedThreadRoot.current = '$confirmed';
+    mountThreadState({
+      threadId: '~draft',
+      locationState: withRoomThreadExitTargetState(
+        { existing: true },
+        {
+          roomId: ROOM_ID,
+          threadId: '~other',
+          exitPath: '/home/',
+          returnToOrigin: true,
+        }
+      ),
+    });
+    expect(navigation.navigateRoomThread).toHaveBeenLastCalledWith(
+      ROOM_ID,
+      '$confirmed',
+      undefined,
+      { replace: true }
     );
   });
 

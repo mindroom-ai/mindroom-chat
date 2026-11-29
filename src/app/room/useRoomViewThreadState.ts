@@ -666,7 +666,7 @@ export const useRoomViewThreadState = ({
     });
     const historyExitTarget =
       locationExitTarget ?? getRoomThreadExitTargetFromHistoryState(historyState);
-    let replacementState = locationState;
+    let replacementState: Record<string, unknown> | undefined;
     if (historyExitTarget?.roomId === roomId && historyExitTarget.threadId === threadId) {
       const historyUserState =
         typeof historyState === 'object' && historyState !== null && 'usr' in historyState
