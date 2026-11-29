@@ -2,7 +2,16 @@
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  RoomStateEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
+import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
+import { EXTERNAL_TRIGGER_ID_KEY, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRoomTriggers } from './useRoomTriggers';
@@ -49,6 +58,7 @@ const makeWrapper = (queryClient: QueryClient) =>
   };
 
 afterEach(() => {
+  vi.useRealTimers();
   mocks.send.mockReset();
   mocks.server = { apiUrl: 'https://mindroom.example.org', pending: false };
 });
@@ -116,6 +126,88 @@ describe('useRoomTriggers', () => {
     });
     await waitFor(() => expect(result.current.loadFailed).toBe(true));
     expect(result.current.triggers).toEqual([]);
+  });
+
+  it('shares one live subscription and refetches only for trigger wakes and run removals', async () => {
+    const queryClient = new QueryClient();
+    const viewer = '@alice:example.org';
+    const agent = '@mindroom_helper:example.org';
+    const room = new Room(
+      '!roomA:example.org',
+      createClient({ baseUrl: 'https://example.org', userId: viewer }),
+      viewer
+    );
+    vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+    const state = (type: string, content: Record<string, unknown>) =>
+      new MatrixEvent({
+        type,
+        room_id: room.roomId,
+        state_key: agent,
+        sender: agent,
+        origin_server_ts: Date.now(),
+        content,
+      });
+    const setRuns = (threads: string[]) =>
+      room.currentState.setStateEvents([
+        state(MINDROOM_ACTIVE_RUNS_EVENT, {
+          version: 1,
+          updated_at: Date.now(),
+          ttl_ms: 30_000,
+          threads: threads.map((thread_id) => ({ thread_id })),
+        }),
+      ]);
+    room.currentState.setStateEvents([state('m.room.member', { membership: 'join' })]);
+    setRuns(['$thread1']);
+    const emitMessage = (content: Record<string, unknown>, backfill = false) =>
+      room.emit(
+        RoomEvent.Timeline,
+        new MatrixEvent({ type: 'm.room.message', content }),
+        room,
+        backfill
+      );
+    mocks.send.mockImplementation(
+      async () => new Response(JSON.stringify({ triggers: [makeRow('tr_a')] }))
+    );
+    const wrapper = makeWrapper(queryClient);
+    const first = renderHook(() => useRoomTriggers(room), { wrapper });
+    const second = renderHook(() => useRoomTriggers(room), { wrapper });
+    await waitFor(() => expect(second.result.current.triggers).toHaveLength(1));
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(room.listenerCount(RoomEvent.Timeline)).toBe(1);
+    expect(room.listenerCount(RoomStateEvent.Events)).toBe(1);
+
+    vi.useFakeTimers();
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    const wake = { [SOURCE_KIND_KEY]: 'reactive_trigger' };
+    setRuns(['$thread1', '$thread2']); // run start
+    setRuns(['$thread1', '$thread2']); // heartbeat
+    emitMessage(wake, true);
+    emitMessage({ ...wake, 'm.relates_to': { rel_type: 'm.replace', event_id: '$wake' } });
+    emitMessage({ body: 'ordinary reply' });
+    await advance(300);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+
+    first.unmount();
+    emitMessage(wake);
+    await advance(200);
+    emitMessage({ [EXTERNAL_TRIGGER_ID_KEY]: 'tr_a' });
+    await advance(249);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+
+    setRuns(['$thread2']);
+    await advance(250);
+    expect(mocks.send).toHaveBeenCalledTimes(3);
+    emitMessage(wake);
+    second.unmount();
+    await advance(250);
+    expect(mocks.send).toHaveBeenCalledTimes(3);
+    expect(room.listenerCount(RoomEvent.Timeline)).toBe(0);
+    expect(room.listenerCount(RoomStateEvent.Events)).toBe(0);
   });
 
   it('marks loadFailed on no server, 404, or failed first load', async () => {
