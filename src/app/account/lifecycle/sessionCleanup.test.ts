@@ -17,7 +17,11 @@ import { clearToolCallOverrides } from '../../messages/toolCallVisibility';
 import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';
 import {
   accountStorageKeys,
+  legacyClosedNavCategoriesStorageKey,
+  legacyInitializedNavCategoriesStorageKey,
   pluginPanelWidthStorageKey,
+  sidebarFoldsCacheStorageKey,
+  sidebarFoldsPendingStorageKey,
 } from '../../preferences/accountStorageKeys';
 import { pendingRoamingSettingsKey } from '../../preferences/roamingSettings';
 import { SESSION_STORE_KEY, putSession } from '../../matrix/session/sessions';
@@ -109,9 +113,10 @@ it('clears saved thread views by exact account key, even when one user ID prefix
 const perPanelOrDevice = (userId: string) => [
   pluginPanelWidthStorageKey(userId, 'notes/list'),
   pendingRoamingSettingsKey(userId, 'DEVICE'),
+  sidebarFoldsPendingStorageKey(userId, 'DEVICE'),
 ];
 
-it('removes the logged-out account plugin panel widths and pending settings edits', () => {
+it('removes the logged-out account plugin panel widths and pending edits', () => {
   const values = stubLocalStorage();
   seed(values, perPanelOrDevice('@alice:example.org'));
   const bobKeys = seed(values, perPanelOrDevice('@bob:example.org'));
@@ -123,7 +128,14 @@ it('keeps those of a stored login whose user ID starts with the logged-out one',
   const values = stubLocalStorage();
   const userId = '@alice:example.org:8448';
   putSession({ baseUrl: 'https://example.org', userId, deviceId: 'DEVICE', accessToken: 't' });
-  seed(values, perPanelOrDevice('@alice:example.org'));
+  const alice = '@alice:example.org';
+  seed(values, [
+    ...perPanelOrDevice(alice),
+    legacyClosedNavCategoriesStorageKey(alice),
+    legacyInitializedNavCategoriesStorageKey(alice),
+    sidebarFoldsCacheStorageKey(alice),
+    sidebarFoldsPendingStorageKey(userId, 'ORPHAN'),
+  ]);
   const kept = seed(values, perPanelOrDevice(userId));
   void clearUserUiState('@alice:example.org');
   expect([...values.keys()]).toEqual([SESSION_STORE_KEY, ...kept]);
