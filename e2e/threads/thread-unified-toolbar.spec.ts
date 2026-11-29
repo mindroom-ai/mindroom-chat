@@ -358,7 +358,10 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await expect(chip('Tag: supplies')).toBeVisible();
     await expect(chip('Include Done')).toBeVisible();
     await expect(chip('Unread only')).toBeVisible();
-    await shot(page, 'filters-popover', true);
+    if (SHOTS) {
+      await openFilterFacet(toolbar, 'Tags');
+      await shot(page, 'filters-popover', true);
+    }
     await closeFilterPopover(toolbar);
 
     await chip('Tag: supplies').click();

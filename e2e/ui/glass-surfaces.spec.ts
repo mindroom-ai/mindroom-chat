@@ -73,6 +73,8 @@ for (const theme of ['light', 'dark']) {
       await expect(surface).toHaveCSS('backdrop-filter', 'none');
       await expect(surface).toHaveCSS('box-shadow', /inset/);
     }
+    // Measure each surface's own outline separately from the keyboard-focus ring.
+    await jump.blur();
     await page.emulateMedia({ forcedColors: 'active' });
     for (const surface of outlined) {
       await expect(surface).toHaveCSS('outline-style', 'solid');
@@ -690,7 +692,7 @@ test('nested page layouts share the outer material while portal menus own a surf
 }) => {
   await page.goto('/e2e/fixtures/glass-surfaces.html');
   for (const surface of [
-    page.getByTestId('settings-modal').locator(':scope > div'),
+    page.getByTestId('settings-modal').locator(':scope > div:not([data-dialog-notice-slot])'),
     page.getByTestId('settings-page'),
     page.getByTestId('settings-header'),
   ]) {

@@ -119,7 +119,7 @@ for (const width of [390, 1280]) {
       const header = page.locator('header').filter({ hasText: 'Project notes' });
       // The element around the row draws the header's surface; the row shows it.
       const headerSurface = header.locator('xpath=..');
-      const footer = page.locator('[data-room-footer="true"]');
+      const footer = page.locator('[data-footer-of="room"]');
       const cards = scroll.locator('button[data-thread-root-id]');
       await expect(cards).toHaveCount(14);
       // Nobody else read the latest message: no names show above the composer.

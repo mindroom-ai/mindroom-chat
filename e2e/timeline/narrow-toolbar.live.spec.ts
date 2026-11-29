@@ -1,17 +1,29 @@
 import { expect, test } from '@playwright/test';
-import { getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import { joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
 
 const PREFIX = process.env.SHOT_PREFIX || 'before';
 
 test('narrow thread toolbar keeps the layout selector in one horizontal row', async ({ page }) => {
-  const homeserver = process.env.E2E_HOMESERVER;
-  const roomId = process.env.E2E_ROOM_ID;
-  if (!homeserver || !roomId || !hasPrimaryCredentials()) {
-    test.skip(true, 'Requires an agent room and Matrix credentials (run just hs-up for fixtures)');
-    return;
-  }
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
   test.setTimeout(180_000);
+  const reader = await registerDisposableUser(`narrow_${Date.now()}`, 'narrow-toolbar-password');
+  const agent = await registerAgentAccount(HOMESERVER, 'organizer');
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+    name: 'Planning desk',
+    invite: [agent.userId],
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'Prepare a draft schedule',
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
     if (window !== window.top) return;
@@ -20,7 +32,7 @@ test('narrow thread toolbar keeps the layout selector in one horizontal row', as
       JSON.stringify({ useSystemTheme: false, themeId: 'dark-theme', hideThreadFilterBar: false })
     );
   });
-  await loginWithPassword(page, { homeserver, ...getPrimaryCredentials(), showToolCalls: false });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader, showToolCalls: false });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
   const toolbar = page.locator('[data-room-thread-overview="true"]').getByRole('toolbar');
   const layout = toolbar.getByRole('group', { name: 'Thread layout' });

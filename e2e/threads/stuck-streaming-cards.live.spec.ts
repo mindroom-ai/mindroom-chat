@@ -12,6 +12,7 @@ import {
   sendRoomMessage,
   type MatrixSession,
 } from '../helpers/matrix';
+import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
 import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
@@ -237,7 +238,10 @@ const openRoom = async (page: Page, world: World) => {
   await expect(page.getByRole('heading', { name: ROOM_NAME }).first()).toBeVisible({
     timeout: 60_000,
   });
-  await expect(threadCard(page, world.historyRootId)).toBeAttached({ timeout: 60_000 });
+  await expectCompactCardCount(page.locator(COMPACT_VIEW), HISTORY, {
+    atLeast: true,
+    timeout: 60_000,
+  });
 };
 
 /** Each finished reply has its card, and within a while none of them says it streams. */
@@ -431,7 +435,8 @@ const run = async (browser: Browser, baseURL: string | undefined, engine: string
   });
   // WebKit sends a service worker's requests past page.route, so the gates need it off.
   const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 },
+    // Keep the streamed replies in the mounted window without mounting all the older threads.
+    viewport: { width: 1280, height: 2600 },
     baseURL,
     serviceWorkers: 'block',
   });
