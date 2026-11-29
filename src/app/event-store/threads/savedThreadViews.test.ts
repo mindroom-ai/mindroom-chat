@@ -173,6 +173,28 @@ it('matches projected filters in stable order without treating sorting or defaul
   ).toBeUndefined();
 });
 
+it('prefers the first filter-equivalent view with the current sort, then falls back in order', () => {
+  const context = { grouped: false, hasMindroomAgents: true };
+  const state = { ...defaults, unread: 'include', sortDirection: 'desc' } as const;
+  const newest = { id: 'newest', name: 'Newest unread', state, createdAt: 1, updatedAt: 1 };
+  const oldest = {
+    ...newest,
+    id: 'oldest',
+    name: 'Oldest unread',
+    state: { ...state, sortDirection: 'asc' },
+  } as const;
+  expect(canonicalFilterMatchKey(newest.state, context)).toBe(
+    canonicalFilterMatchKey(oldest.state, context)
+  );
+  expect(
+    findMatchingSavedView([oldest, newest, { ...newest, id: 'garden' }], state, defaults, context)
+  ).toBe(newest);
+  expect(findMatchingSavedView([newest, oldest], oldest.state, defaults, context)).toBe(oldest);
+  expect(
+    findMatchingSavedView([oldest, newest], { ...state, sortBy: 'natural' }, defaults, context)
+  ).toBe(oldest);
+});
+
 it('recognizes scope-only views from either set of defaults without hiding mixed views', () => {
   const compact = createDefaultRoomThreadFilterState('compact');
   const scope = { include: ['room:!garden:example.org' as const] };

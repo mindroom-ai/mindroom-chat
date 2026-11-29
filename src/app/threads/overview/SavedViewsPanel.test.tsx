@@ -146,9 +146,11 @@ it('keeps the saved row and keyboard focus when local storage refuses deletion',
 it('hides cross-room-only views and matches and applies a projected mixed view in a room', () => {
   const { onApplyView } = openPanel(unread, [
     ['Garden Club', { ...defaults, waiting: 'include' }],
+    ['Design System', { ...defaults, agent: 'include' }],
     ['Weekly Triage', { ...unread, agent: 'exclude' }],
   ]);
   expect(screen.queryByRole('button', { name: 'Garden Club' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Design System' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Waiting on me' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Unread', pressed: false })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Weekly Triage', pressed: true }));

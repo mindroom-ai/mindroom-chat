@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { useState } from 'react';
 import {
   addTagFilter,
@@ -8,6 +9,11 @@ import {
   serializeThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  pendingSavedThreadViewsAtom,
+  savedThreadViewsAccountAtom,
+  saveSavedThreadView,
+} from '../../event-store/threads/savedThreadViews';
 import { filterThreadRecordRootIds } from '../../event-store/threads/threadRecordOverview';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
@@ -50,7 +56,7 @@ const TestFilters = ({
     savedViewsEnabled ? { onApplyView: setState, getCurrentViewState: () => state } : undefined,
     state,
     view,
-    { crossRoomDsl: true, grouped, hasMindroomAgents: hasMindroomAgents ?? true }
+    { crossRoomDsl: view === 'space', grouped, hasMindroomAgents: hasMindroomAgents ?? true }
   );
   return (
     <>
@@ -411,6 +417,35 @@ it('re-enables Visibility when removing an OR operand leaves one included status
   ).toBe(false);
 });
 
+it('applies and matches a saved OR without locking Visibility in a room without agents', () => {
+  const defaults = createDefaultRoomThreadFilterState('compact');
+  const state = applyThreadSearchQuery(defaults, 'is:unread OR is:streaming', true);
+  const userId = '@sam:example.test';
+  const store = createStore();
+  store.set(savedThreadViewsAccountAtom, { userId, views: {}, legacyViews: {} });
+  store.set(pendingSavedThreadViewsAtom, { userId, deviceId: 'GARDEN', edits: {} });
+  expect(saveSavedThreadView(store, 'Weekly Triage', state).ok).toBe(true);
+  render(
+    <Provider store={store}>
+      <TestFilters hasMindroomAgents={false} savedViewsEnabled />
+    </Provider>
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Saved' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Weekly Triage' }));
+  expect(screen.getByTestId('state').textContent).toContain('"statusMode":"and"');
+  expect(screen.getByTestId('query').textContent).toBe('is:unread');
+
+  const { panel } = openVisibility(3);
+  const read = within(panel.getByRole('group', { name: 'Read' }));
+  expect(
+    read.getByRole<HTMLButtonElement>('button', { name: 'Unread', pressed: true }).disabled
+  ).toBe(false);
+  expect(read.getByRole<HTMLButtonElement>('button', { name: 'All' }).disabled).toBe(false);
+  fireEvent.click(screen.getByRole('tab', { name: 'Saved' }));
+  expect(screen.getByRole('button', { name: 'Weekly Triage', pressed: true })).toBeTruthy();
+});
+
 it('switches controlled facets from chips without closing and focuses Save only on request', () => {
   render(
     <TestFilters
@@ -452,6 +487,6 @@ it('switches controlled facets from chips without closing and focuses Save only 
   fireEvent.click(trigger);
   expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Saved', selected: true }));
   fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
-  expect(trigger.getAttribute('aria-label')).toBe('Filters');
+  expect(screen.getByRole('button', { name: 'Filters' })).toBe(trigger);
   expect(screen.queryByRole('button', { name: 'Clear facet filters' })).toBeNull();
 });

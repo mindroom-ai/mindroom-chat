@@ -14,7 +14,7 @@ import {
   type SerializedThreadFilterState,
   type ThreadFilterState,
 } from './roomThreadOverviewModel';
-import { hasCrossRoomThreadFilters } from './threadCrossRoomFilters';
+import { hasCrossRoomSearchFilters, isRestrictedTriState } from './threadCrossRoomFilters';
 import { hasThreadScopeRules } from './threadFilterScope';
 
 export const SAVED_THREAD_VIEWS_EVENT_TYPE = AccountDataEvent.MindroomClientSavedThreadViews;
@@ -224,7 +224,9 @@ export const useSavedThreadViews = () => {
 };
 
 export const hasCrossRoomSavedFilters = (state: ThreadFilterState) =>
-  hasThreadScopeRules(state.scope) || hasCrossRoomThreadFilters(state);
+  hasThreadScopeRules(state.scope) ||
+  isRestrictedTriState(state.agent) ||
+  hasCrossRoomSearchFilters(state);
 export const stripCrossRoomFilters = (filter: ThreadFilterState): ThreadFilterState => {
   const { scope, waiting, dm, agent, inTerms, fromTerms, ...state } = filter;
   return state;
@@ -269,5 +271,12 @@ export const findMatchingSavedView = (
   const projected = projectForMatch(state, context);
   if (!hasChosenThreadFilters(projected, projectForMatch(defaults, context))) return undefined;
   const key = serializedFilterMatchKey(serializeThreadFilterState(projected));
-  return views.find((view) => canonicalFilterMatchKey(view.state, context) === key);
+  let fallback: SavedThreadView | undefined;
+  for (const view of views) {
+    if (canonicalFilterMatchKey(view.state, context) !== key) continue;
+    if (view.state.sortBy === state.sortBy && view.state.sortDirection === state.sortDirection)
+      return view;
+    fallback ??= view;
+  }
+  return fallback;
 };

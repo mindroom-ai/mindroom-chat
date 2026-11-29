@@ -104,6 +104,33 @@ it('names each non-default filter and lets it be removed independently', () => {
   expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
 });
 
+it('preserves Arabic DM label isolates and reveals controls in a raw scope ID', () => {
+  const label = 'رسالة مباشرة · \u2068Sam\u2069';
+  const state: ThreadFilterState = {
+    ...createDefaultRoomThreadFilterState('space'),
+    scope: { include: ['room:!dm\u2068Sam\u2069:example.org'] },
+  };
+  const props = {
+    state,
+    view: 'space' as const,
+    grouped: false,
+    onUpdate: vi.fn(),
+    onClear: vi.fn(),
+  };
+  const { rerender } = render(
+    <ActiveFilterChips {...props} roomsFacet={{ panel: null, labelOf: () => label }} />
+  );
+
+  const chipLabel = screen.getByTitle(label);
+  expect(chipLabel.textContent).toBe(label);
+  expect(chipLabel.getAttribute('dir')).toBe('auto');
+  expect(screen.queryByText(/<U\+206[89]>/)).toBeNull();
+
+  rerender(<ActiveFilterChips {...props} />);
+  const fallback = '!dm<U+2068>Sam<U+2069>:example.org';
+  expect(screen.getByTitle(fallback).textContent).toBe(fallback);
+});
+
 it('keeps grouped Space chips aligned with the effective restrictions', () => {
   const { rerender } = render(
     <ActiveFilterChips

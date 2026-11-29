@@ -130,6 +130,7 @@ export function ActiveFilterChips({
   };
 
   addFacet('rooms', getScopeRuleChips(state.scope), ({ id, mode }) => {
+    // Preserve translation-supplied direction isolates in the catalog label.
     const name = roomsFacet?.labelOf(id) ?? revealDirectionControls(id.slice(id.indexOf(':') + 1));
     const ariaLabel = t(
       mode === 'include' ? 'allThreads.scope.include' : 'allThreads.scope.exclude',

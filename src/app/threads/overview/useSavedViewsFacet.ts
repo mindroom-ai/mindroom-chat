@@ -1,5 +1,6 @@
 import {
   createDefaultRoomThreadFilterState,
+  projectThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import {
@@ -57,9 +58,12 @@ export function useSavedViewsFacet(
   const { views, saveView, renameView, deleteView } = useSavedThreadViews();
   if (!controls) return undefined;
   const defaults = createDefaultRoomThreadFilterState(view);
-  const project = context.crossRoomDsl
-    ? (filter: ThreadFilterState) => filter
-    : stripCrossRoomFilters;
+  const project = (filter: ThreadFilterState) =>
+    context.crossRoomDsl
+      ? filter
+      : projectThreadFilterState(stripCrossRoomFilters(filter), context.hasMindroomAgents, {
+          normalizeStatusMode: true,
+        });
   const visibleViews = context.crossRoomDsl
     ? views
     : views
