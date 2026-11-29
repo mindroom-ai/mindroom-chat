@@ -208,7 +208,7 @@ export const useRoomThreadList = (
         persist.persistThreadEventCache(threadId, replies, rootEvent);
       };
       // A page checks the roots this load has not checked yet, not every listed root again; once a
-      // list of several pages ends or is left, every root is checked once more for changes made
+      // list of several pages ends, every root is checked once more for changes made
       // meanwhile, such as a root a later page listed again.
       const checked = new Set<string>();
       let pages = 0;
@@ -228,35 +228,45 @@ export const useRoomThreadList = (
             console.warn('[threadList] saving a decrypted root failed:', err);
           });
         });
-      const checkAll = () => {
-        signal.removeEventListener('abort', checkAll);
-        try {
-          if (checkRootsOnly || pages > 1) {
-            checked.clear();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let finished = checkRootsOnly;
+      const cancel = () => clearTimeout(timer);
+      const scheduleSave = () => {
+        if (signal.aborted || timer !== undefined) return;
+        timer = setTimeout(() => {
+          timer = undefined;
+          if (finished) signal.removeEventListener('abort', cancel);
+          if (signal.aborted) return;
+          try {
+            // The final scan doubles as the last page's check if its timer is still queued.
+            if (finished && pages > 1) checked.clear();
             measureDeepTracePhase('roomOverview.saveRoots', saveRoots);
+          } catch (err) {
+            // A root that cannot be saved must not turn the loaded list into an error.
+            // eslint-disable-next-line no-console
+            console.warn('[threadList] checking listed roots failed:', err);
           }
-        } catch (err) {
-          // The list loaded; a root that cannot be saved must not turn it into an error.
-          // eslint-disable-next-line no-console
-          console.warn('[threadList] checking listed roots failed:', err);
-        }
-        pages = 0;
+        }, 0);
       };
+      signal.addEventListener('abort', cancel, { once: true });
       if (checkRootsOnly) {
-        checkAll();
+        scheduleSave();
         return Promise.resolve();
       }
-      signal.addEventListener('abort', checkAll);
       return loadRoomThreads(
         room,
         () => {
           if (signal.aborted) return;
           pages += 1;
-          measureDeepTracePhase('roomOverview.saveRoots', saveRoots);
           handleThreadListProgress();
+          scheduleSave();
         },
         signal
-      ).finally(checkAll);
+      ).finally(() => {
+        finished = true;
+        if (pages > 1) scheduleSave();
+        if (timer === undefined) signal.removeEventListener('abort', cancel);
+      });
     },
     [engine.persist, handleThreadListProgress, mx, room]
   );

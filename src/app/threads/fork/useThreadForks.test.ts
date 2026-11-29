@@ -3,7 +3,7 @@ import { EventEmitter } from 'events';
 import { act, renderHook } from '@testing-library/react';
 import { MatrixEvent, MatrixEventEvent, RoomEvent, ThreadEvent, type Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { groupThreadForks, useThreadForks } from './useThreadForks';
+import { groupThreadForks, useThreadForks, useWarmThreadForkIndex } from './useThreadForks';
 
 const client = vi.hoisted(() => ({ emitter: undefined as unknown as EventEmitter }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client.emitter }));
@@ -133,6 +133,31 @@ const makeRoom = (threadRoots: MatrixEvent[], timelineEvents: MatrixEvent[]) => 
 };
 
 describe('useThreadForks', () => {
+  it('keeps one warm index across thread opens and removes listeners with its last subscriber', async () => {
+    const first = root('$one', 10, { thread_id: '$parent-one', event_id: '$a' });
+    const second = root('$two', 20, { thread_id: '$parent-two', event_id: '$b' });
+    const { room, emitter, clientEmitter } = makeRoom([first], []);
+    const readRoots = vi.spyOn(room, 'getThreads');
+    const overview = renderHook(() => useWarmThreadForkIndex(room));
+    await vi.waitFor(() => expect(readRoots).toHaveBeenCalledTimes(1));
+    const firstThread = renderHook(() => useThreadForks(room, '$parent-one'));
+    expect(firstThread.result.current.get('$a')).toEqual([{ threadId: '$one', ts: 10 }]);
+    firstThread.unmount();
+    act(() => {
+      emitter.emit(ThreadEvent.New, { rootEvent: second });
+    });
+    const nextThread = renderHook(() => useThreadForks(room, '$parent-two'));
+    expect(nextThread.result.current.get('$b')).toEqual([{ threadId: '$two', ts: 20 }]);
+    expect(readRoots).toHaveBeenCalledTimes(1);
+    expect(emitter.listenerCount(ThreadEvent.New)).toBe(1);
+    expect(clientEmitter.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
+    overview.unmount();
+    expect(emitter.listenerCount(ThreadEvent.New)).toBe(1);
+    nextThread.unmount();
+    expect(emitter.listenerCount(ThreadEvent.New)).toBe(0);
+    expect(clientEmitter.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+  });
+
   it('reads the roots of the room: its threads and its loaded timeline', () => {
     const { room } = makeRoom(
       [root('$f1', 20, { thread_id: '$p', event_id: '$a' })],

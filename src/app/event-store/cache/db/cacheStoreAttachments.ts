@@ -275,7 +275,8 @@ const pruneAttachmentBytes = async (transaction: IDBTransaction, mxcUris: Iterab
 /** Only the canonical event transaction calls this after accepting the same raw revision. */
 export const replaceCachedAttachmentReferences = async (
   transaction: IDBTransaction,
-  message: EventAttachmentMessage
+  message: EventAttachmentMessage,
+  requiresExistingReference = false
 ): Promise<void> => {
   const { roomId, eventId, revisionTs, revisionId, attachments } = message;
   const refs = transaction.objectStore(ATTACHMENT_REFERENCES_STORE);
@@ -284,6 +285,7 @@ export const replaceCachedAttachmentReferences = async (
   const owned = (await requestResult(
     refs.index(ATTACHMENT_REFERENCES_BY_OWNER_INDEX).getAll([roomId, eventId])
   )) as CachedAttachmentReferenceRecord[];
+  if (requiresExistingReference && owned.length === 0) return;
   const retired = new Set<string>();
   await Promise.all(
     [...new Set([eventId, revisionId, ...owned.map((row) => row.revisionId)])]
