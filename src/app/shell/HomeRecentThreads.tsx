@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWake';
+import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
 import { getThreadsPath } from '../routes/pathUtils';
 import { buildSidebarThreadEntries } from '../sidebar/threads/threadNavCategoryUtils';
@@ -85,21 +87,29 @@ function RecentThreadRow({ entry }: { entry: CrossRoomThreadIndexEntry }) {
 }
 
 /**
- * The four threads with the newest activity across the account's rooms and direct chats, neither
- * resolved nor snoozed, as hairline rows; nothing while there are none.
+ * The four threads with the newest activity across the account's rooms and direct chats, not
+ * resolved, snoozed or personally ignored, as hairline rows; nothing while there are none.
  */
 export function HomeRecentThreads() {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const navigate = useNavigate();
   const index = useAtomValue(crossRoomThreadIndexAtom);
+  const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
   const archived = useAtomValue(archivedRoomsAtom);
   const visible = useMemo(
     () =>
-      Array.from(index.entries.values()).filter(
-        (entry) => !!mx.getRoom(entry.roomId) && isRoomVisible(entry.roomId, archived)
-      ),
-    [archived, index.entries, mx]
+      Array.from(index.entries.values()).filter(({ roomId, threadRootId, threadRecord }) => {
+        const room = mx.getRoom(roomId);
+        if (!room || !isRoomVisible(roomId, archived)) return false;
+        const entry = ignoredThreads[roomId]?.[threadRootId];
+        const userId = entry && mx.getUserId();
+        return (
+          !userId ||
+          !isThreadCurrentlyIgnored({ room, threadRootId, userId, entry, record: threadRecord })
+        );
+      }),
+    [archived, ignoredThreads, index.entries, mx]
   );
   // Renewed when a snooze ends, so its thread is listed again then, as in the sidebar.
   const now = useSnoozeNow(useMemo(() => visible.map((entry) => entry.snoozedUntilTs), [visible]));

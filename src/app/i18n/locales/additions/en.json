@@ -46,10 +46,11 @@
     "activity": "Activity",
     "notStreaming": "Not streaming",
     "clearOrSearch": "Clear OR search",
-    "orQueryNote": "An OR search is active. Edit or clear it to change visibility.",
+    "orQueryNote": "An OR search is active. Edit or clear it to change status filters.",
     "all": "All"
   },
   "allThreads": {
+    "allIgnored": "All threads are ignored",
     "searchPlaceholder": "Search: in:… from:…",
     "views": {
       "label": "Views",
@@ -2631,6 +2632,14 @@
     "later": "Later",
     "open": "Open",
     "done": "Done"
+  },
+  "threadFilters": {
+    "hide": "Hide",
+    "show": "Show",
+    "only": "Only",
+    "ignored": "Ignored",
+    "showIgnored": "Show ignored",
+    "onlyIgnored": "Only ignored"
   },
   "threadActions": {
     "openBeside": "Open in second column",

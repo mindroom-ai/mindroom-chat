@@ -46,10 +46,11 @@
     "activity": "Activiteit",
     "notStreaming": "Niet aan het streamen",
     "clearOrSearch": "OF-zoekopdracht wissen",
-    "orQueryNote": "Er is een OR-zoekopdracht actief. Bewerk of wis die om de zichtbaarheid te wijzigen.",
+    "orQueryNote": "Er is een OR-zoekopdracht actief. Bewerk of wis die om de statusfilters te wijzigen.",
     "all": "Alle"
   },
   "allThreads": {
+    "allIgnored": "Alle threads worden genegeerd",
     "searchPlaceholder": "Zoeken: in:… from:…",
     "views": {
       "label": "Weergaven",
@@ -2631,6 +2632,14 @@
     "later": "Later",
     "open": "Open",
     "done": "Klaar"
+  },
+  "threadFilters": {
+    "hide": "Verbergen",
+    "show": "Tonen",
+    "only": "Alleen",
+    "ignored": "Genegeerd",
+    "showIgnored": "Genegeerde tonen",
+    "onlyIgnored": "Alleen genegeerde"
   },
   "threadActions": {
     "openBeside": "In tweede kolom openen",

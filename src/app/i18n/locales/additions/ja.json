@@ -44,10 +44,11 @@
     "activity": "アクティビティ",
     "notStreaming": "配信なし",
     "clearOrSearch": "OR 検索をクリア",
-    "orQueryNote": "OR 検索が有効です。表示設定を変えるには検索を編集するか消去してください。",
+    "orQueryNote": "OR 検索が有効です。ステータスのフィルターを変更するには、検索を編集するか消去してください。",
     "all": "すべて"
   },
   "allThreads": {
+    "allIgnored": "すべてのスレッドが無視されています",
     "searchPlaceholder": "検索: in:… from:…",
     "views": {
       "label": "ビュー",
@@ -2542,6 +2543,14 @@
     "later": "後で",
     "open": "未完了",
     "done": "完了"
+  },
+  "threadFilters": {
+    "hide": "非表示",
+    "show": "表示",
+    "only": "のみ",
+    "ignored": "無視中",
+    "showIgnored": "無視中も表示",
+    "onlyIgnored": "無視中のみ"
   },
   "threadActions": {
     "openBeside": "2列目で開く",

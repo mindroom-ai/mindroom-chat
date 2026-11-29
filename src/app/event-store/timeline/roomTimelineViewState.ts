@@ -1,7 +1,7 @@
 import type { ThreadFilterState } from '../threads/roomThreadOverviewModel';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
 
-export const DIRECT_ROOM_TIMELINE_FILTER_STATE: ThreadFilterState = {
+export const NATURAL_ROOM_TIMELINE_FILTER_STATE: ThreadFilterState = {
   resolved: 'any',
   snoozed: 'any',
   streaming: 'any',
@@ -14,6 +14,11 @@ export const DIRECT_ROOM_TIMELINE_FILTER_STATE: ThreadFilterState = {
   freeText: '',
   unsupportedQuery: '',
   statusMode: 'and',
+};
+
+export const DIRECT_ROOM_TIMELINE_FILTER_STATE: ThreadFilterState = {
+  ...NATURAL_ROOM_TIMELINE_FILTER_STATE,
+  ignored: 'any',
 };
 
 export const THREAD_OVERVIEW_METADATA_CACHE_LIMIT = 64;

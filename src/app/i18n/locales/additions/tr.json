@@ -46,10 +46,11 @@
     "activity": "Etkinlik",
     "notStreaming": "Akış yok",
     "clearOrSearch": "OR aramasını temizle",
-    "orQueryNote": "OR araması etkin. Görünürlüğü değiştirmek için aramayı düzenleyin veya temizleyin.",
+    "orQueryNote": "OR araması etkin. Durum filtrelerini değiştirmek için aramayı düzenleyin veya temizleyin.",
     "all": "Tümü"
   },
   "allThreads": {
+    "allIgnored": "Tüm konular yok sayılıyor",
     "searchPlaceholder": "Ara: in:… from:…",
     "views": {
       "label": "Görünümler",
@@ -2631,6 +2632,14 @@
     "later": "Sonra",
     "open": "Açık",
     "done": "Bitti"
+  },
+  "threadFilters": {
+    "hide": "Gizle",
+    "show": "Göster",
+    "only": "Yalnızca",
+    "ignored": "Yok sayıldı",
+    "showIgnored": "Yok sayılanları göster",
+    "onlyIgnored": "Yalnızca yok sayılanlar"
   },
   "threadActions": {
     "openBeside": "İkinci sütunda aç",

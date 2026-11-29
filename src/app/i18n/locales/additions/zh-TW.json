@@ -44,10 +44,11 @@
     "activity": "活動",
     "notStreaming": "未在串流輸出",
     "clearOrSearch": "清除 OR 搜尋",
-    "orQueryNote": "目前正在使用 OR 搜尋。請編輯或清除搜尋以調整顯示設定。",
+    "orQueryNote": "目前正在使用 OR 搜尋。請編輯或清除搜尋以調整狀態篩選器。",
     "all": "全部"
   },
   "allThreads": {
+    "allIgnored": "所有討論串均已忽略",
     "searchPlaceholder": "搜尋：in:… from:…",
     "views": {
       "label": "檢視",
@@ -2542,6 +2543,14 @@
     "later": "稍後",
     "open": "未完成",
     "done": "已完成"
+  },
+  "threadFilters": {
+    "hide": "隱藏",
+    "show": "顯示",
+    "only": "只顯示",
+    "ignored": "已忽略",
+    "showIgnored": "顯示已忽略的討論串",
+    "onlyIgnored": "只顯示已忽略的討論串"
   },
   "threadActions": {
     "openBeside": "在第二欄開啟",

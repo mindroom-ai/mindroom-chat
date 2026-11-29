@@ -48,10 +48,11 @@
     "activity": "Activité",
     "notStreaming": "Sans diffusion",
     "clearOrSearch": "Effacer la recherche OU",
-    "orQueryNote": "Une recherche OR est active. Modifiez-la ou effacez-la pour changer la visibilité.",
+    "orQueryNote": "Une recherche OR est active. Modifiez-la ou effacez-la pour changer les filtres d’état.",
     "all": "Tous"
   },
   "allThreads": {
+    "allIgnored": "Tous les fils sont ignorés",
     "searchPlaceholder": "Rechercher : in:… from:…",
     "views": {
       "label": "Vues",
@@ -2720,6 +2721,14 @@
     "later": "Plus tard",
     "open": "Ouverts",
     "done": "Terminés"
+  },
+  "threadFilters": {
+    "hide": "Masquer",
+    "show": "Afficher",
+    "only": "Seulement",
+    "ignored": "Ignoré",
+    "showIgnored": "Afficher les fils ignorés",
+    "onlyIgnored": "Fils ignorés uniquement"
   },
   "threadActions": {
     "openBeside": "Ouvrir dans la seconde colonne",

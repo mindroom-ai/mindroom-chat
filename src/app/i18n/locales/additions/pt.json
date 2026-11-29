@@ -48,10 +48,11 @@
     "activity": "Atividade",
     "notStreaming": "Sem transmissão",
     "clearOrSearch": "Limpar pesquisa OR",
-    "orQueryNote": "Há uma busca OR ativa. Edite ou limpe a busca para alterar a visibilidade.",
+    "orQueryNote": "Há uma busca OR ativa. Edite ou limpe a busca para alterar os filtros de estado.",
     "all": "Todos"
   },
   "allThreads": {
+    "allIgnored": "Todos os tópicos estão ignorados",
     "searchPlaceholder": "Pesquisar: in:… from:…",
     "views": {
       "label": "Visualizações",
@@ -2720,6 +2721,14 @@
     "later": "Mais tarde",
     "open": "Abertos",
     "done": "Concluídos"
+  },
+  "threadFilters": {
+    "hide": "Ocultar",
+    "show": "Mostrar",
+    "only": "Só",
+    "ignored": "Ignorado",
+    "showIgnored": "Mostrar ignorados",
+    "onlyIgnored": "Só ignorados"
   },
   "threadActions": {
     "openBeside": "Abrir na segunda coluna",

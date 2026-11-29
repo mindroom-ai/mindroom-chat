@@ -54,10 +54,11 @@
     "activity": "النشاط",
     "notStreaming": "غير قيد البث",
     "clearOrSearch": "مسح بحث OR",
-    "orQueryNote": "بحث OR نشط. عدّله أو امسحه لتغيير إعدادات الظهور.",
+    "orQueryNote": "بحث OR نشط. عدّله أو امسحه لتغيير عوامل تصفية الحالة.",
     "all": "الكل"
   },
   "allThreads": {
+    "allIgnored": "كل سلاسل المحادثات متجاهَلة",
     "searchPlaceholder": "بحث: ⁨in:…⁩ ⁨from:…⁩",
     "views": {
       "label": "طرق العرض",
@@ -2987,6 +2988,14 @@
     "later": "لاحقًا",
     "open": "مفتوحة",
     "done": "منتهية"
+  },
+  "threadFilters": {
+    "hide": "إخفاء",
+    "show": "إظهار",
+    "only": "فقط",
+    "ignored": "متجاهَلة",
+    "showIgnored": "إظهار المتجاهَلة",
+    "onlyIgnored": "المتجاهَلة فقط"
   },
   "threadActions": {
     "openBeside": "فتح في العمود الثاني",

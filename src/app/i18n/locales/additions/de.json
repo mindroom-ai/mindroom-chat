@@ -46,10 +46,11 @@
     "activity": "Aktivität",
     "notStreaming": "Ohne Streaming",
     "clearOrSearch": "ODER-Suche löschen",
-    "orQueryNote": "Eine OR-Suche ist aktiv. Bearbeite oder lösche sie, um die Sichtbarkeit zu ändern.",
+    "orQueryNote": "Eine OR-Suche ist aktiv. Bearbeite oder lösche sie, um die Statusfilter zu ändern.",
     "all": "Alle"
   },
   "allThreads": {
+    "allIgnored": "Alle Threads werden ignoriert",
     "searchPlaceholder": "Suchen: in:… from:…",
     "views": {
       "label": "Ansichten",
@@ -2631,6 +2632,14 @@
     "later": "Später",
     "open": "Offen",
     "done": "Erledigt"
+  },
+  "threadFilters": {
+    "hide": "Ausblenden",
+    "show": "Anzeigen",
+    "only": "Nur",
+    "ignored": "Ignoriert",
+    "showIgnored": "Ignorierte anzeigen",
+    "onlyIgnored": "Nur ignorierte"
   },
   "threadActions": {
     "openBeside": "In zweiter Spalte öffnen",
