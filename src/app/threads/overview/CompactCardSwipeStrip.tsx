@@ -11,10 +11,14 @@ export type CompactCardSwipeStripProps = {
   resolved: boolean;
   label: string;
   armed?: boolean;
+  ignored?: boolean | undefined;
+  ignoreLabel?: string | undefined;
+  showResolve?: boolean;
   snoozed?: boolean;
-  snoozeLabel?: string;
+  snoozeLabel?: string | undefined;
   parked?: boolean;
   parkWidth?: number;
+  onIgnoreClick?: () => void;
   onSnoozeClick?: () => void;
   onResolveClick?: () => void;
   stripRef?: RefObject<HTMLDivElement | null>;
@@ -27,33 +31,58 @@ export function CompactCardSwipeStrip({
   resolved,
   label,
   armed = false,
+  ignored = false,
+  ignoreLabel,
+  showResolve = true,
   snoozed = false,
   snoozeLabel,
   parked = false,
   parkWidth,
+  onIgnoreClick,
   onSnoozeClick,
   onResolveClick,
   stripRef,
   ...props
 }: CompactCardSwipeStripProps) {
-  if (snoozeLabel !== undefined) {
+  if (snoozeLabel !== undefined || ignoreLabel !== undefined) {
     const items = [
-      ['snooze', css.SnoozeButton, Icons.Clock, snoozeLabel, onSnoozeClick],
-      ['resolve', css.ResolveButton, Icons.Check, label, onResolveClick],
-    ] as const;
+      ignoreLabel !== undefined &&
+        ([
+          'ignore',
+          css.IgnoreButton,
+          ignored ? Icons.Eye : Icons.EyeBlind,
+          ignoreLabel,
+          onIgnoreClick,
+        ] as const),
+      snoozeLabel !== undefined &&
+        (['snooze', css.SnoozeButton, Icons.Clock, snoozeLabel, onSnoozeClick] as const),
+      showResolve &&
+        ([
+          'resolve',
+          css.ResolveButton,
+          resolved ? Icons.Reload : Icons.Check,
+          label,
+          onResolveClick,
+        ] as const),
+    ].filter((item) => item !== false);
     return (
       <div
         ref={stripRef}
         className={css.SwipeTray}
         style={
-          parkWidth !== undefined
-            ? ({ '--swipe-tray-width': `${parkWidth}px` } as CSSProperties)
+          parkWidth !== undefined || ignoreLabel !== undefined
+            ? ({
+                '--swipe-tray-width': parkWidth === undefined ? undefined : `${parkWidth}px`,
+                '--swipe-tray-actions': ignoreLabel === undefined ? undefined : items.length,
+              } as CSSProperties)
             : undefined
         }
         data-compact-card-swipe="action"
         data-armed={armed ? 'true' : undefined}
         data-parked={parked ? 'true' : undefined}
         data-snoozed={snoozed ? 'true' : undefined}
+        data-has-ignore={ignoreLabel !== undefined ? 'true' : undefined}
+        data-resolved={resolved ? 'true' : undefined}
         aria-hidden={parked ? undefined : true}
         {...props}
       >

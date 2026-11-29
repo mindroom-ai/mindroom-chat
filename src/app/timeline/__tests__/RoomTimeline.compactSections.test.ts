@@ -90,12 +90,17 @@ describe('RoomTimeline Compact sections wiring', () => {
   });
 
   it('keeps Columns with explicit filters and falls back to Group when narrow', async () => {
-    const state = { ...createDefaultThreadFilterState(), resolved: 'include' as const };
+    const state: ThreadFilterState = {
+      ...createDefaultThreadFilterState(),
+      resolved: 'include',
+      ignored: 'any',
+    };
     const options = { threadSections: true, threadColumns: true, onSelectLayout: vi.fn() };
     const wide = await renderCompact({ ...options, threadColumnsAvailable: true }, state);
     expect(wide.bar().layout).toBe('columns');
     expect(wide.bar().showColumns).toBe(true);
     expect(wide.cards().columnsMode).toBe(true);
+    expect(wide.cards().ignoredFilter).toBe('any');
     act(() => wide.renderer.unmount());
 
     const narrow = await renderCompact(options, state);
@@ -161,6 +166,7 @@ describe('RoomTimeline Compact sections wiring', () => {
         threadIndex: {
           compactOverviewOrdering: { displayOrderedIds: ['$root'] },
           compactThreadRecordMap: new Map(),
+          effectiveThreadFilterState: createDefaultThreadFilterState(),
           threadListLoading: false,
           threadSortControlSignature: 'default',
           snoozeNow: Date.now(),

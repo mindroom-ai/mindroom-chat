@@ -2633,6 +2633,10 @@
     "open": "Open",
     "done": "Klaar"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} genegeerd",
+    "ignoredCount_other": "{{count}} genegeerd"
+  },
   "threadFilters": {
     "hide": "Verbergen",
     "show": "Tonen",
@@ -2642,6 +2646,12 @@
     "onlyIgnored": "Alleen genegeerde"
   },
   "threadActions": {
+    "ignore": "Niet voor mij",
+    "unignore": "Niet meer negeren",
+    "ignoreShort": "Negeren",
+    "unignoreShort": "Tonen",
+    "ignored": "Genegeerd",
+    "ignoreUndoNotice": "Thread genegeerd. Deze verschijnt opnieuw als je in de thread reageert of iemand je @vermeldt.",
     "openBeside": "In tweede kolom openen",
     "detailsSection": "Details",
     "forkAndShareSection": "Afsplitsen & delen",

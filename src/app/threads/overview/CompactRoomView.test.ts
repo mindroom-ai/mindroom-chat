@@ -766,7 +766,7 @@ describe('CompactRoomView', () => {
     renderer.unmount();
   });
 
-  it('turns the swipe off for pins, unsent roots, readers, and a pending update', () => {
+  it('keeps the personal swipe action for pins, readers and pending updates, but not unsent roots', () => {
     pinningMocks.pinnedEventIds = ['$pinned'];
     useCompactThreadCardViewModelsMock.mockReturnValue([
       makeViewModel('$pinned'),
@@ -792,10 +792,19 @@ describe('CompactRoomView', () => {
     act(() => {
       editor = create(React.createElement(CompactRoomView, props));
     });
-    const swipeEnabled = (renderer: ReturnType<typeof create>) =>
-      renderer.root.findAllByType(CompactCardSwipe).map((swipe) => swipe.props.enabled);
+    const swipeActions = (renderer: ReturnType<typeof create>) =>
+      renderer.root.findAllByType(CompactCardSwipe).map(({ props }) => [
+        props.enabled,
+        typeof props.onIgnore === 'function',
+        typeof props.onSwipe === 'function',
+      ]);
 
-    expect(swipeEnabled(editor)).toEqual([false, false, false, true]);
+    expect(swipeActions(editor)).toEqual([
+      [true, true, false],
+      [false, false, false],
+      [true, true, false],
+      [true, true, true],
+    ]);
     editor.unmount();
 
     useToggleThreadResolutionMock.mockReturnValue({
@@ -809,7 +818,12 @@ describe('CompactRoomView', () => {
     act(() => {
       reader = create(React.createElement(CompactRoomView, props));
     });
-    expect(swipeEnabled(reader)).toEqual([false, false, false, false]);
+    expect(swipeActions(reader)).toEqual([
+      [true, true, false],
+      [false, false, false],
+      [true, true, false],
+      [true, true, false],
+    ]);
     reader.unmount();
   });
 

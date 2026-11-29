@@ -2722,6 +2722,11 @@
     "open": "Aperti",
     "done": "Fatti"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} ignorato",
+    "ignoredCount_many": "{{count}} ignorati",
+    "ignoredCount_other": "{{count}} ignorati"
+  },
   "threadFilters": {
     "hide": "Nascondi",
     "show": "Mostra",
@@ -2731,6 +2736,12 @@
     "onlyIgnored": "Solo quelli ignorati"
   },
   "threadActions": {
+    "ignore": "Non fa per me",
+    "unignore": "Smetti di ignorare",
+    "ignoreShort": "Ignora",
+    "unignoreShort": "Mostra",
+    "ignored": "Ignorato",
+    "ignoreUndoNotice": "Thread ignorato. Ricomparirà se rispondi nel thread o se qualcuno ti menziona con @.",
     "openBeside": "Apri nella seconda colonna",
     "detailsSection": "Dettagli",
     "forkAndShareSection": "Dirama e condividi",

@@ -2544,6 +2544,9 @@
     "open": "未完成",
     "done": "已完成"
   },
+  "compactRoom": {
+    "ignoredCount_other": "{{count}} 個已忽略"
+  },
   "threadFilters": {
     "hide": "隱藏",
     "show": "顯示",
@@ -2553,6 +2556,12 @@
     "onlyIgnored": "只顯示已忽略的討論串"
   },
   "threadActions": {
+    "ignore": "與我無關",
+    "unignore": "停止忽略",
+    "ignoreShort": "忽略",
+    "unignoreShort": "顯示",
+    "ignored": "已忽略",
+    "ignoreUndoNotice": "討論串已忽略。你在串內回覆或有人用 @ 提及你時，討論串會重新顯示。",
     "openBeside": "在第二欄開啟",
     "detailsSection": "詳細資料",
     "forkAndShareSection": "分支與分享",

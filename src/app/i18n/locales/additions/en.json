@@ -2633,6 +2633,10 @@
     "open": "Open",
     "done": "Done"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} ignored",
+    "ignoredCount_other": "{{count}} ignored"
+  },
   "threadFilters": {
     "hide": "Hide",
     "show": "Show",
@@ -2642,6 +2646,12 @@
     "onlyIgnored": "Only ignored"
   },
   "threadActions": {
+    "ignore": "Not for me",
+    "unignore": "Stop ignoring",
+    "ignoreShort": "Ignore",
+    "unignoreShort": "Show",
+    "ignored": "Ignored",
+    "ignoreUndoNotice": "Thread ignored — wakes on @mention or reply",
     "openBeside": "Open in second column",
     "detailsSection": "Details",
     "forkAndShareSection": "Fork & Share",

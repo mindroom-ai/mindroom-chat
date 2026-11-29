@@ -35,6 +35,7 @@ import {
   pendingIgnoredThreadsAtom,
 } from '../preferences/roamingIgnoredThreads';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
+import { threadIgnoreUndoAtom } from '../threads/ignore/threadIgnoreUndo';
 import { createRoomModalAtom } from '../navigation/createRoomModal';
 import { createSpaceModalAtom } from '../navigation/createSpaceModal';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
@@ -128,6 +129,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(activityShowAutomationsAtom),
   toInitial(userDirectoryCacheAtom),
   toInitial(lastExitedThreadAtom),
+  toInitial(threadIgnoreUndoAtom),
   () => skipActiveLiveSlide(),
   () => stopVoiceAudioPlayback(),
   // What the pages were showing: the call and its panel (and its focus hand-off), transcription,

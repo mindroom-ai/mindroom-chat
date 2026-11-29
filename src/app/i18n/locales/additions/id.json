@@ -2544,6 +2544,9 @@
     "open": "Terbuka",
     "done": "Selesai"
   },
+  "compactRoom": {
+    "ignoredCount_other": "{{count}} diabaikan"
+  },
   "threadFilters": {
     "hide": "Sembunyikan",
     "show": "Tampilkan",
@@ -2553,6 +2556,12 @@
     "onlyIgnored": "Hanya yang diabaikan"
   },
   "threadActions": {
+    "ignore": "Bukan untuk saya",
+    "unignore": "Berhenti mengabaikan",
+    "ignoreShort": "Abaikan",
+    "unignoreShort": "Tampilkan",
+    "ignored": "Diabaikan",
+    "ignoreUndoNotice": "Utas diabaikan. Utas ini akan muncul lagi jika Anda membalas di dalamnya atau seseorang menyebut Anda dengan @.",
     "openBeside": "Buka di kolom kedua",
     "detailsSection": "Detail",
     "forkAndShareSection": "Cabangkan & Bagikan",

@@ -18,6 +18,7 @@ vi.mock('folds', async (importOriginal) => {
 });
 
 vi.mock('./CompactCardSwipe.css', () => ({
+  IgnoreButton: 'IgnoreButton',
   ResolveButton: 'ResolveButton',
   SnoozeButton: 'SnoozeButton',
   SwipeAction: 'SwipeAction',
@@ -787,6 +788,63 @@ describe('CompactCardSwipe split tray (Option A1)', () => {
     expect(track.style.transform).toBe('');
     transitionEnd();
     expect(actionStrip()).toHaveLength(0);
+  });
+
+  it('parks three independent actions for an open editable card, and keeps Ignore live', async () => {
+    const onSnooze = vi.fn();
+    const onIgnore = vi.fn();
+    const props = { snoozeLabel: 'Snooze', onSnooze, ignoreLabel: 'Ignore', onIgnore };
+    const { onSwipe, swipe, actionStrip, rerender } = render(props);
+    swipe(300, 190);
+    expect(track.style.transform).toBe('translateX(-216px)');
+    const tray = actionStrip()[0]!;
+    expect(tray.props['data-parked']).toBe('true');
+    const buttons = () => tray.findAllByType('button');
+    expect(buttons().map((button) => button.props['data-compact-card-swipe-action'])).toEqual([
+      'ignore',
+      'snooze',
+      'resolve',
+    ]);
+
+    rerender({ ...props, ignored: true, ignoreLabel: 'Show' });
+    expect(buttons()[0]?.findByType('span').props.children).toBe('Show');
+    await act(() => buttons()[0]?.props.onClick());
+    expect(onIgnore).toHaveBeenCalledOnce();
+    expect(onSnooze).not.toHaveBeenCalled();
+    expect(onSwipe).not.toHaveBeenCalled();
+    expect(track.style.transform).toBe('');
+  });
+
+  it('requires an explicit press to ignore even on a deep pull of an ignore-only card', async () => {
+    const onIgnore = vi.fn();
+    const { swipe, actionStrip } = render({ ignoreLabel: 'Ignore', onIgnore, onSwipe: undefined });
+    swipe(350, 65);
+    expect(track.style.transform).toBe('translateX(-78px)');
+    const tray = actionStrip()[0]!;
+    expect(tray.props['data-armed']).toBeUndefined();
+    const ignore = tray.findByType('button');
+    expect(ignore.props['data-compact-card-swipe-action']).toBe('ignore');
+    expect(onIgnore).not.toHaveBeenCalled();
+    await act(() => ignore.props.onClick());
+    expect(onIgnore).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the 156px two-action tray for a resolved editable card with Ignore and Reopen', async () => {
+    const { swipe, actionStrip, onSwipe } = render({
+      resolved: true,
+      label: 'Reopen thread',
+      ignoreLabel: 'Ignore',
+      onIgnore: vi.fn(),
+    });
+    swipe(300, 190);
+    expect(track.style.transform).toBe('translateX(-156px)');
+    const buttons = actionStrip()[0]!.findAllByType('button');
+    expect(buttons.map((button) => button.props['data-compact-card-swipe-action'])).toEqual([
+      'ignore',
+      'resolve',
+    ]);
+    await act(() => buttons[1]?.props.onClick());
+    expect(onSwipe).toHaveBeenCalledWith(true);
   });
 
   it('shows Unsnooze when already snoozed and calls onSnooze(true)', () => {

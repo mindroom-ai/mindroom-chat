@@ -2722,6 +2722,11 @@
     "open": "Ouverts",
     "done": "Terminés"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} ignoré",
+    "ignoredCount_many": "{{count}} ignorés",
+    "ignoredCount_other": "{{count}} ignorés"
+  },
   "threadFilters": {
     "hide": "Masquer",
     "show": "Afficher",
@@ -2731,6 +2736,12 @@
     "onlyIgnored": "Fils ignorés uniquement"
   },
   "threadActions": {
+    "ignore": "Pas pour moi",
+    "unignore": "Ne plus ignorer",
+    "ignoreShort": "Ignorer",
+    "unignoreShort": "Afficher",
+    "ignored": "Ignoré",
+    "ignoreUndoNotice": "Fil ignoré. Il réapparaîtra si vous y répondez ou si quelqu’un vous mentionne avec @.",
     "openBeside": "Ouvrir dans la seconde colonne",
     "detailsSection": "Détails",
     "forkAndShareSection": "Dériver et partager",

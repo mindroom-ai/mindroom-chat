@@ -2811,6 +2811,12 @@
     "open": "Открытые",
     "done": "Готово"
   },
+  "compactRoom": {
+    "ignoredCount_one": "{{count}} игнорируемая ветка",
+    "ignoredCount_few": "{{count}} игнорируемые ветки",
+    "ignoredCount_many": "{{count}} игнорируемых веток",
+    "ignoredCount_other": "{{count}} игнорируемых веток"
+  },
   "threadFilters": {
     "hide": "Скрыть",
     "show": "Показать",
@@ -2820,6 +2826,12 @@
     "onlyIgnored": "Только игнорируемые"
   },
   "threadActions": {
+    "ignore": "Не для меня",
+    "unignore": "Больше не игнорировать",
+    "ignoreShort": "Игнорировать",
+    "unignoreShort": "Показать",
+    "ignored": "Игнорируется",
+    "ignoreUndoNotice": "Ветка скрыта. Она снова появится, если вы ответите в ней или кто-то упомянет вас через @.",
     "openBeside": "Открыть во второй колонке",
     "detailsSection": "Сведения",
     "forkAndShareSection": "Ответвить и поделиться",

@@ -2544,6 +2544,9 @@
     "open": "未完了",
     "done": "完了"
   },
+  "compactRoom": {
+    "ignoredCount_other": "{{count}} 件を無視中"
+  },
   "threadFilters": {
     "hide": "非表示",
     "show": "表示",
@@ -2553,6 +2556,12 @@
     "onlyIgnored": "無視中のみ"
   },
   "threadActions": {
+    "ignore": "自分には関係ない",
+    "unignore": "無視をやめる",
+    "ignoreShort": "無視",
+    "unignoreShort": "表示",
+    "ignored": "無視中",
+    "ignoreUndoNotice": "スレッドを無視しました。自分が返信するか、自分宛ての @メンションがあると再表示されます。",
     "openBeside": "2列目で開く",
     "detailsSection": "詳細",
     "forkAndShareSection": "分岐と共有",

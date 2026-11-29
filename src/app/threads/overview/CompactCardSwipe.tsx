@@ -30,6 +30,7 @@ const SWIPE = {
   settleMs: 500,
   parkThreshold: 60,
   parkWidth: 156,
+  threeActionParkWidth: 216,
   minVisible: 40,
   closeThreshold: 24,
   parkGap: 12,
@@ -43,11 +44,15 @@ export const getDeepThreshold = (cardWidth: number, hasSnooze: boolean): number 
     ? Math.min(200, cardWidth * 0.65, Math.max(SWIPE.parkWidth + SWIPE.parkGap, cardWidth * 0.52))
     : getSwipeThreshold(cardWidth);
 
-export const getParkWidth = (cardWidth: number, deepThreshold: number): number =>
+export const getParkWidth = (
+  cardWidth: number,
+  deepThreshold: number,
+  preferredWidth: number = SWIPE.parkWidth
+): number =>
   Math.max(
     0,
     Math.min(
-      SWIPE.parkWidth,
+      preferredWidth,
       cardWidth - SWIPE.minVisible,
       Math.floor(deepThreshold - SWIPE.parkGap)
     )
@@ -59,6 +64,7 @@ type Swipe = {
   resolved: boolean; // Captured at start so letting go acts on what the strip showed.
   towardStart: 1 | -1; // 1 in LTR, -1 in RTL.
   width: number;
+  trayActions: number;
   parkWidth: number;
   deepThreshold: number;
   offset: number;
@@ -71,7 +77,10 @@ type Strip = {
   resolved: boolean;
   snoozed: boolean;
   label: string;
-  snoozeLabel?: string;
+  ignoreLabel?: string | undefined;
+  ignored?: boolean | undefined;
+  showResolve: boolean;
+  snoozeLabel?: string | undefined;
   parkWidth: number;
 };
 type SwipeView = { strip: Strip; armed: boolean; parked: boolean; settling: boolean };
@@ -156,9 +165,13 @@ export type CompactCardSwipeProps = {
   resolved: boolean;
   label: string;
   /** Receives whether the thread was resolved when the swipe started. */
-  onSwipe: (wasResolved: boolean) => void;
+  onSwipe?: ((wasResolved: boolean) => void) | undefined;
+  ignored?: boolean | undefined;
+  ignoreLabel?: string | undefined;
+  /** Personal ignore always requires an explicit tap on its tray button. */
+  onIgnore?: (() => void) | undefined;
   snoozed?: boolean;
-  snoozeLabel?: string;
+  snoozeLabel?: string | undefined;
   /** On open cards, enables parking the Snooze/Resolve split tray. Receives live snooze state. */
   onSnooze?: (wasSnoozed: boolean) => void;
   children: ReactNode;
@@ -166,13 +179,17 @@ export type CompactCardSwipeProps = {
 
 /**
  * Lets a touch swipe (or macOS Electron two-finger trackpad swipe) slide a compact card toward
- * inline-start to park a Snooze/Resolve tray or deep-pull to Resolve/Reopen directly. Mouse and
+ * inline-start to park an action tray or deep-pull to Resolve/Reopen when permitted. Mouse and
  * keyboard users keep hover buttons and the actions menu. The list calls `useCompactCardSwipeList`.
  */
 export function CompactCardSwipe(props: CompactCardSwipeProps) {
-  const { enabled, resolved, snoozed = false, snoozeLabel, children } = props;
+  const { enabled, resolved, ignored, ignoreLabel, snoozed = false, snoozeLabel, children } = props;
   const canSnooze = !resolved && Boolean(props.onSnooze && snoozeLabel);
-  const propsRef = useLatestRef({ ...props, snoozed, canSnooze });
+  const canIgnore = !!props.onIgnore && ignoreLabel !== undefined;
+  const trayActions = canIgnore
+    ? 1 + Number(canSnooze) + Number(!!props.onSwipe)
+    : canSnooze ? 2 : 0;
+  const propsRef = useLatestRef({ ...props, snoozed, canSnooze, canIgnore, trayActions });
 
   const trackRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -213,9 +230,13 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
     settle(
       (v) =>
         v && {
-          strip: p.canSnooze
-            ? { ...v.strip, snoozed: p.snoozed, snoozeLabel: p.snoozeLabel }
-            : v.strip,
+          strip: {
+            ...v.strip,
+            snoozed: p.snoozed,
+            snoozeLabel: p.canSnooze ? p.snoozeLabel : v.strip.snoozeLabel,
+            ignored: p.ignored,
+            ignoreLabel: p.canIgnore ? p.ignoreLabel : v.strip.ignoreLabel,
+          },
           parked: false,
           armed: false,
           settling: true,
@@ -232,8 +253,16 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
     if (prev) activeParked = undefined;
     const width = track.getBoundingClientRect().width;
     const towardStart = getTowardStart(track);
-    const deepThreshold = getDeepThreshold(width, p.canSnooze);
-    const parkWidth = p.canSnooze ? getParkWidth(width, deepThreshold) : 0;
+    const preferredWidth =
+      p.trayActions === 3 ? SWIPE.threeActionParkWidth : SWIPE.parkWidth * (p.trayActions / 2);
+    // Personal ignore is never a deep action. Where Resolve/Reopen is also present, leave room
+    // beyond the wider tray to arm it separately.
+    const deepThreshold = !p.canIgnore
+      ? getDeepThreshold(width, p.canSnooze)
+      : p.onSwipe
+        ? Math.min(width, Math.max(preferredWidth + SWIPE.parkGap, getSwipeThreshold(width)))
+        : Infinity;
+    const parkWidth = p.trayActions ? getParkWidth(width, deepThreshold, preferredWidth) : 0;
     const startOffset = prev?.offset ?? 0;
     const offset = Math.min(width, Math.max(0, startOffset + initialDelta));
     const armed = offset >= deepThreshold;
@@ -241,6 +270,9 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
       resolved: p.resolved,
       snoozed: p.snoozed,
       label: p.label,
+      ignored: p.ignored,
+      ignoreLabel: p.canIgnore ? p.ignoreLabel : undefined,
+      showResolve: !!p.onSwipe,
       snoozeLabel: p.canSnooze ? p.snoozeLabel : undefined,
       parkWidth,
     };
@@ -252,6 +284,7 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
       resolved: p.resolved,
       towardStart,
       width,
+      trayActions: p.trayActions,
       parkWidth,
       deepThreshold,
       offset,
@@ -273,7 +306,14 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
     const track = trackRef.current;
     const p = propsRef.current;
     if (fromTouch) swipedRef.current = true;
-    if (track && commit && !swipe.armed && p.canSnooze && p.enabled && shouldPark(swipe)) {
+    if (
+      track &&
+      commit &&
+      !swipe.armed &&
+      p.trayActions === swipe.trayActions &&
+      p.enabled &&
+      shouldPark(swipe)
+    ) {
       closeActiveParked(track);
       activeParked = {
         track,
@@ -286,8 +326,8 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
       return;
     }
     setTransform();
-    const fire = commit && swipe.armed && p.enabled;
-    if (fire) p.onSwipe(swipe.resolved);
+    const fire = commit && swipe.armed && p.enabled && !!p.onSwipe;
+    if (fire) p.onSwipe?.(swipe.resolved);
     if (swipe.offset === 0) finishTransition();
     else settle((v) => v && { ...v, armed: fire ? v.armed : false, settling: true });
   };
@@ -360,10 +400,11 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
     };
   }, []);
 
+  // A change in the available actions invalidates the parked width.
   useEffect(() => {
     if (!enabled) actionsRef.current.abortAll();
-    else if (!canSnooze) actionsRef.current.closeParked();
-  }, [actionsRef, canSnooze, enabled]);
+    else actionsRef.current.closeParked();
+  }, [actionsRef, enabled, trayActions]);
 
   useCompactCardSwipeDocumentListeners(
     Boolean(view?.parked),
@@ -463,11 +504,14 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
       {view && (
         <CompactCardSwipeStrip
           {...view.strip}
+          ignored={view.parked ? ignored : view.strip.ignored}
+          ignoreLabel={view.parked && canIgnore ? ignoreLabel : view.strip.ignoreLabel}
           snoozed={view.parked ? snoozed : view.strip.snoozed}
           snoozeLabel={view.parked ? (canSnooze ? snoozeLabel : undefined) : view.strip.snoozeLabel}
           stripRef={stripRef}
           armed={view.armed}
           parked={view.parked}
+          onIgnoreClick={() => runTrayAction(() => propsRef.current.onIgnore?.(), true)}
           onSnoozeClick={() =>
             runTrayAction(
               () => propsRef.current.onSnooze?.(propsRef.current.snoozed),
@@ -475,9 +519,9 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
             )
           }
           onResolveClick={() =>
-            runTrayAction(() => propsRef.current.onSwipe(view.strip.resolved), true)
+            runTrayAction(() => propsRef.current.onSwipe?.(view.strip.resolved), true)
           }
-          {...(view.strip.snoozeLabel !== undefined
+          {...(view.strip.snoozeLabel !== undefined || view.strip.ignoreLabel !== undefined
             ? { ...pointerHandlers, onClickCapture: (e) => handleClickCapture(e, true) }
             : undefined)}
         />

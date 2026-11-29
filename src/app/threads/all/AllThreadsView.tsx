@@ -237,6 +237,7 @@ export function AllThreadsContent({
           }
           countsSettled={isSettled}
           filterScopeKey={sortControlSignature}
+          ignoredFilter={effectiveFilterState.ignored}
           onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
           onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
           roomsById={roomsById}
