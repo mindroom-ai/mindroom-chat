@@ -1115,8 +1115,7 @@ for (const [engine, overview] of ENGINES.flatMap((engine) =>
           const over = stage.locator('[data-swipe-over-thread]');
           await expect(over).toHaveAttribute('data-swipe-shadow');
           const overX = await over.evaluate((el) => el.getBoundingClientRect().x);
-          expect(overX, 'thread outlet tracks finger horizontally').toBeGreaterThan(100);
-          expect(overX).toBeLessThanOrEqual(180);
+          expect(overX, 'thread outlet tracks the 174px horizontal drag').toBeCloseTo(174, 0);
           await expect(page.locator('[data-swipe-dim]')).toBeVisible();
 
           await saveShot(page, testInfo, engine, `overview-${overview}-back-mid-drag`);
@@ -1202,6 +1201,48 @@ for (const [engine, overview] of ENGINES.flatMap((engine) =>
     }
   });
 }
+
+test('app-wide overviews fit both floating-card and flat wide layouts', async ({
+  browser,
+}, testInfo) => {
+  const seeded = await seed('chromium', 'wide');
+  const { context, page } = await signIn(browser, seeded);
+  try {
+    const verifyWideOverview = async (route: 'home' | 'threads') => {
+      await page.setViewportSize({ width: 1200, height: 800 });
+      await page.goto(`/${route}/`);
+      const surface = page
+        .locator(`[data-all-threads-layer="${route}"] #main-content > div`)
+        .first();
+      await expect(surface.locator('[data-space-threads-list]')).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByRole('main')).toHaveCount(1);
+      await expect(page.locator('#main-content')).toHaveCount(1);
+      const corners = () =>
+        surface.evaluate((element) => parseFloat(getComputedStyle(element).borderTopLeftRadius));
+      await expect.poll(corners).toBeGreaterThan(0);
+      await saveShot(page, testInfo, 'chromium', `overview-${route}-floating`);
+
+      // Coarse pointer and a short, wide viewport disables FloatingShell without using the drawer.
+      await page.setViewportSize({ width: 1200, height: 460 });
+      await expect(page.locator('[data-phone-page]')).toHaveCount(0);
+      await expect.poll(corners).toBe(0);
+      const box = (await surface.boundingBox())!;
+      expect(box.width).toBeGreaterThan(500);
+      if (route === 'home') {
+        const nav = (await page
+          .getByRole('navigation', { name: 'Home', exact: true })
+          .boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(nav.x + nav.width);
+      }
+      expect(box.x + box.width).toBeLessThanOrEqual(1200);
+      await saveShot(page, testInfo, 'chromium', `overview-${route}-flat`);
+    };
+    await verifyWideOverview('home');
+    await verifyWideOverview('threads');
+  } finally {
+    await context.close();
+  }
+});
 
 for (const engine of ENGINES) {
   test(`${engine}: sidebar drawer tracks finger interactively on open and close`, async ({
