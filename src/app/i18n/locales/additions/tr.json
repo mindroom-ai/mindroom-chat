@@ -45,6 +45,7 @@
     "read": "Okunma durumu",
     "activity": "Etkinlik",
     "notStreaming": "Akış yok",
+    "clearOrSearch": "OR aramasını temizle",
     "orQueryNote": "OR araması etkin. Görünürlüğü değiştirmek için aramayı düzenleyin veya temizleyin.",
     "all": "Tümü"
   },

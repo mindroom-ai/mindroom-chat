@@ -5,6 +5,9 @@ import { Clear } from './ThreadFilterDropdown.css';
 export const Row = style({
   display: 'flex',
   flexWrap: 'wrap',
+  maxHeight: '76px',
+  overflowY: 'auto',
+  overscrollBehavior: 'contain',
   gap: config.space.S100,
   alignItems: 'center',
 });

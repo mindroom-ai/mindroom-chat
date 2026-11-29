@@ -78,6 +78,7 @@ export function CompactRoomSurface({
         filterBarShown={state.filterBarShown}
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}
         columnsMode={state.threadColumnsShown}
+        expandDone={threadFilterState.resolved === 'include'}
         emptyState={{
           filterState: threadFilterState,
           now: threadIndex.snoozeNow,

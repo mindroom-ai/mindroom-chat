@@ -79,12 +79,8 @@ export type CompactRoomViewProps = {
   sectionsNow?: number;
   /** Transpose workflow sections into side-by-side collapsible columns (wide panes only). */
   columnsMode?: boolean;
-  /**
-   * Set when the active workflow tab filters the list to one bucket (`needsYou`, `working`,
-   * `later`, `done` — not `all`; Simple mode projects `tab` away in `useRoomViewThreadState`,
-   * so it is unset there). That section stays open with a plain non-collapsible header without
-   * changing its stored fold, so switching to Done still shows Done threads immediately.
-   */
+  /** Reveal the Done section when the filter includes only resolved threads. */
+  expandDone?: boolean;
   /** Filter context and actions for the rich empty state when filters hide every thread. */
   emptyState?: CompactRoomEmptyStateConfig;
 };
@@ -112,6 +108,7 @@ export function CompactRoomView({
   filterBarShown = false,
   sectionsNow,
   columnsMode = false,
+  expandDone = false,
   emptyState,
 }: CompactRoomViewProps) {
   const { t } = useTranslation();
@@ -163,10 +160,17 @@ export function CompactRoomView({
       ? step(shown.sections, threadSections, true, sectionsChoice.order)
       : threadSections;
   }, [orderHeld, roomId, sectionsChoice.order, filterScopeKey, threadSections]);
-  const folded = sectionsChoice.folded;
+  const doneForcedOpen = Boolean(heldSections && expandDone);
+  const folded = useMemo(
+    () =>
+      doneForcedOpen ? sectionsChoice.folded.filter((id) => id !== 'done') : sectionsChoice.folded,
+    [doneForcedOpen, sectionsChoice.folded]
+  );
   const toggleFold = useCallback(
-    (id: CompactThreadSectionId) => updateSectionsChoice({ type: 'TOGGLE_FOLD', id }),
-    [updateSectionsChoice]
+    (id: CompactThreadSectionId) => {
+      if (id !== 'done' || !doneForcedOpen) updateSectionsChoice({ type: 'TOGGLE_FOLD', id });
+    },
+    [doneForcedOpen, updateSectionsChoice]
   );
   const reorderSections = useCallback(
     (order: CompactThreadSectionId[]) => updateSectionsChoice({ type: 'REORDER_SECTIONS', order }),

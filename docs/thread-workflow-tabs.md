@@ -69,9 +69,10 @@ done and snoozed; Later excludes done but permits snoozed. These mappings are ap
 workflow sections still use the classifier, which has more context. Migration preserves people,
 tags, rooms, text, unsupported query text, sort, For me, and Time.
 
-`is:` and `-is:` status tokens still work in agent rooms, including OR expressions. Agentless
-rooms keep plain-text search and retain the other toolbar controls; agent-only status dimensions
-are inactive there. Time uses each thread's latest activity (or its known root timestamp). While
+`is:` and `-is:` status tokens still work in agent rooms, including OR expressions. Plain
+agentless rooms in Threads view stay chronological without a toolbar. In Compact, agentless
+rooms retain the toolbar and plain-text search, without agent-only status dimensions. Time uses
+each thread's latest activity (or its known root timestamp). While
 Time is active, the list refreshes at the next cutoff even if no new events arrive.
 
 ## Updates and cost

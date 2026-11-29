@@ -54,6 +54,7 @@ export const Badge = style({
 });
 export const Panel = style({ minInlineSize: 0 });
 export const Visibility = style({ display: 'grid', gap: config.space.S100 });
+export const OrNotice = style({ display: 'grid', justifyItems: 'start', gap: config.space.S100 });
 export const VisibilityRow = style({
   display: 'flex',
   flexWrap: 'wrap',

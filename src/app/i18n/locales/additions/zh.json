@@ -43,6 +43,7 @@
     "read": "阅读状态",
     "activity": "活动",
     "notStreaming": "未在流式输出",
+    "clearOrSearch": "清除 OR 搜索",
     "orQueryNote": "当前正在使用 OR 搜索。请编辑或清除搜索以调整可见性。",
     "all": "全部"
   },

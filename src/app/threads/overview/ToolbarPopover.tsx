@@ -27,7 +27,7 @@ export function ToolbarPopover({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
-  useKeepInsideToolbar(panel);
+  useKeepInsideToolbar(panel, open);
   useLayoutEffect(() => {
     if (open)
       (panel.current?.querySelector<HTMLElement>('[data-initial-focus]') ?? panel.current)?.focus({

@@ -286,6 +286,35 @@ describe('the Compact room in sections', () => {
     expect(document.querySelector('[data-compact-section][data-scroll-anchor]')).toBeNull();
   });
 
+  it.each([false, true])(
+    'reveals Done without changing its stored fold (columns: %s)',
+    (columnsMode) => {
+      state.sections = [{ id: 'done', rootIds: ['$done'] }];
+      const grouped = (expandDone: boolean) => (
+        <CompactRoomView
+          room={room}
+          threadRootIds={['$done']}
+          threadRecordMap={new Map()}
+          onThreadClick={vi.fn()}
+          compactRoomScrollStateRef={{ current: viewMemory }}
+          sectionsNow={NOW}
+          columnsMode={columnsMode}
+          expandDone={expandDone}
+        />
+      );
+      const { container, rerender } = render(grouped(false));
+      const doneCard = () => container.querySelector('[data-thread-root-id="$done"]');
+      expect(doneCard()).toBeNull();
+      const key = `compactRoomSections:${ME}`;
+      const storedFold = localStorage.getItem(key);
+      rerender(grouped(true));
+      expect(doneCard()).not.toBeNull();
+      expect(localStorage.getItem(key)).toBe(storedFold);
+      rerender(grouped(false));
+      expect(doneCard()).toBeNull();
+    }
+  );
+
   it('folds and opens a section from its header, for the whole account', () => {
     render(view(['$streaming', '$job', '$snoozed', '$read', '$done']));
 

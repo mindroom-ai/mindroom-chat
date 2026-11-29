@@ -43,6 +43,7 @@
     "read": "閱讀狀態",
     "activity": "活動",
     "notStreaming": "未在串流輸出",
+    "clearOrSearch": "清除 OR 搜尋",
     "orQueryNote": "目前正在使用 OR 搜尋。請編輯或清除搜尋以調整顯示設定。",
     "all": "全部"
   },

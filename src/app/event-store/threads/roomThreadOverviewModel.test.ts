@@ -148,32 +148,15 @@ describe('roomThreadOverviewModel', () => {
   });
 
   describe('filter state helpers', () => {
-    it('does not count the default snoozed exclusion of an old stored state as a filter', async () => {
-      const {
-        deserializeThreadFilterState,
-        hasActiveThreadFilters,
-        hasChosenThreadFilters,
-        isRoomThreadOverviewActive,
-      } = await import('./roomThreadOverviewModel');
-      // Stored before snoozing existed: every status any, natural sort, no snoozed key.
-      const stored = deserializeThreadFilterState({
-        v: 2,
-        resolved: 'any',
-        streaming: 'any',
-        scheduled: 'any',
-        unread: 'any',
-        idle: 'any',
-        sortBy: 'natural',
-        sortDirection: 'desc',
-        tags: {},
-      });
-
-      expect(stored.snoozed).toBe('exclude');
-      expect(hasActiveThreadFilters(stored)).toBe(true);
-      expect(hasChosenThreadFilters(stored)).toBe(false);
-      expect(isRoomThreadOverviewActive(undefined, stored)).toBe(false);
-      expect(isRoomThreadOverviewActive(undefined, { ...stored, snoozed: 'include' })).toBe(true);
-      expect(isRoomThreadOverviewActive(undefined, { ...stored, resolved: 'exclude' })).toBe(true);
+    it('shows the hidden-filters dot only for choices beyond the view defaults', () => {
+      const compact = createDefaultRoomThreadFilterState('compact');
+      expect(hasActiveThreadFilters(compact)).toBe(true);
+      expect(hasChosenThreadFilters(compact, 'compact')).toBe(false);
+      expect(hasChosenThreadFilters({ ...compact, resolved: 'any' }, 'compact')).toBe(true);
+      expect(hasChosenThreadFilters({ ...compact, snoozed: 'any' }, 'compact')).toBe(true);
+      const threads = createDefaultRoomThreadFilterState('threads');
+      expect(hasChosenThreadFilters(threads, 'threads')).toBe(false);
+      expect(hasChosenThreadFilters({ ...threads, snoozed: 'exclude' }, 'threads')).toBe(true);
     });
 
     it('counts For me as an active choice only when enabled', async () => {
@@ -182,7 +165,7 @@ describe('roomThreadOverviewModel', () => {
       const defaults = createDefaultThreadFilterState();
       const active = { ...defaults, forMe: true };
       expect(hasActiveThreadFilters(active)).toBe(true);
-      expect(hasChosenThreadFilters(active)).toBe(true);
+      expect(hasChosenThreadFilters(active, 'threads')).toBe(true);
       expect(defaults.forMe).toBe(false);
       expect(createDefaultThreadFilterState().forMe).toBe(false);
     });
@@ -440,7 +423,7 @@ describe('room defaults and time filters', () => {
     const state = { ...base, time };
     expect(serializeThreadFilterState(base)).not.toHaveProperty('time');
     expect(hasActiveThreadFilters(state)).toBe(true);
-    expect(hasChosenThreadFilters(state)).toBe(true);
+    expect(hasChosenThreadFilters(state, 'threads')).toBe(true);
     expect(hasSearchOnlyThreadFilters(state)).toBe(false);
     const signature = createThreadSortControlSignature({ state });
     expect(signature).not.toBe(createThreadSortControlSignature({ state: base }));

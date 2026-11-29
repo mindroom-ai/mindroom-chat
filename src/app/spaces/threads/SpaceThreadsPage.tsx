@@ -348,31 +348,40 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
           <div className={css.OverviewSlot}>
             <RoomThreadOverview
               view="space"
-              roomsFacet={{
-                labels: resolveSelectedRoomLabels(rooms, result.effectiveFilterState.rooms ?? []),
-                onRemove: (id) =>
-                  updateRoomSelection((current, allRoomIds) =>
-                    current?.has(id) ? toggleSpaceRoomSelection(current, id, allRoomIds) : current
-                  ),
-                panel: (
-                  <RoomFilterPanel
-                    rooms={rooms}
-                    roomCounts={result.roomCounts}
-                    selectedRoomIds={effectiveSelectedRoomIds}
-                    groups={roomFilterGroups}
-                    onToggleRoom={(id) =>
-                      updateRoomSelection((current, allRoomIds) =>
-                        toggleSpaceRoomSelection(current, id, allRoomIds)
-                      )
+              roomsFacet={
+                rooms.length > 1
+                  ? {
+                      labels: resolveSelectedRoomLabels(
+                        rooms,
+                        result.effectiveFilterState.rooms ?? []
+                      ),
+                      onRemove: (id) =>
+                        updateRoomSelection((current, allRoomIds) =>
+                          current?.has(id)
+                            ? toggleSpaceRoomSelection(current, id, allRoomIds)
+                            : current
+                        ),
+                      panel: (
+                        <RoomFilterPanel
+                          rooms={rooms}
+                          roomCounts={result.roomCounts}
+                          selectedRoomIds={effectiveSelectedRoomIds}
+                          groups={roomFilterGroups}
+                          onToggleRoom={(id) =>
+                            updateRoomSelection((current, allRoomIds) =>
+                              toggleSpaceRoomSelection(current, id, allRoomIds)
+                            )
+                          }
+                          onToggleRoomGroup={(ids) =>
+                            updateRoomSelection((current, allRoomIds) =>
+                              toggleSpaceRoomGroupSelection(current, ids, allRoomIds)
+                            )
+                          }
+                        />
+                      ),
                     }
-                    onToggleRoomGroup={(ids) =>
-                      updateRoomSelection((current, allRoomIds) =>
-                        toggleSpaceRoomGroupSelection(current, ids, allRoomIds)
-                      )
-                    }
-                  />
-                ),
-              }}
+                  : undefined
+              }
               peopleFacet={{
                 rooms: memberLookupRooms,
                 records: result.scopedRecords,
@@ -438,6 +447,7 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
             result.effectiveFilterState.sortDirection === 'desc'
           }
           foldedSections={compactSections.folded}
+          expandDone={result.effectiveFilterState.resolved === 'include'}
           sectionOrder={compactSections.order}
           columns={columnsEnabled}
           onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}

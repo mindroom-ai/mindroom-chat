@@ -43,6 +43,7 @@
     "read": "읽음 상태",
     "activity": "활동",
     "notStreaming": "스트리밍 안 함",
+    "clearOrSearch": "OR 검색 지우기",
     "orQueryNote": "OR 검색이 활성화되어 있습니다. 표시 설정을 바꾸려면 검색을 수정하거나 지우세요.",
     "all": "전체"
   },

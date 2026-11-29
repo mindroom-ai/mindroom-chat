@@ -142,6 +142,7 @@ export type SpaceThreadsListProps = {
   needsYouActivityTs?: ReadonlyMap<string, number>;
   listTimeBandsEnabled?: boolean;
   foldedSections: readonly CompactThreadSectionId[];
+  expandDone?: boolean;
   sectionOrder?: readonly CompactThreadSectionId[];
   columns?: boolean;
   onToggleSectionFold: (id: CompactThreadSectionId) => void;
@@ -167,7 +168,8 @@ export function SpaceThreadsList({
   sections,
   needsYouActivityTs,
   listTimeBandsEnabled = false,
-  foldedSections,
+  foldedSections: storedFoldedSections,
+  expandDone = false,
   sectionOrder,
   columns = false,
   onToggleSectionFold,
@@ -188,6 +190,18 @@ export function SpaceThreadsList({
 }: SpaceThreadsListProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const doneForcedOpen = Boolean(sections && expandDone);
+  const foldedSections = useMemo(
+    () =>
+      doneForcedOpen ? storedFoldedSections.filter((id) => id !== 'done') : storedFoldedSections,
+    [doneForcedOpen, storedFoldedSections]
+  );
+  const toggleSectionFold = useCallback(
+    (id: CompactThreadSectionId) => {
+      if (id !== 'done' || !doneForcedOpen) onToggleSectionFold(id);
+    },
+    [doneForcedOpen, onToggleSectionFold]
+  );
   const myUserId = mx.getSafeUserId();
   const passive = useIsSpaceThreadsPassive();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -388,7 +402,7 @@ export function SpaceThreadsList({
           scrollMemoryKey={scrollMemoryKey}
           pinError={pinError}
           cardIdOf={spaceCardIdOf}
-          onToggleSectionFold={onToggleSectionFold}
+          onToggleSectionFold={toggleSectionFold}
           onReorderSections={onReorderSections}
           renderCard={renderCard}
         />
@@ -414,7 +428,7 @@ export function SpaceThreadsList({
               )}
             </>
           }
-          onToggleSectionFold={onToggleSectionFold}
+          onToggleSectionFold={toggleSectionFold}
           renderCard={renderCard}
         />
       )}

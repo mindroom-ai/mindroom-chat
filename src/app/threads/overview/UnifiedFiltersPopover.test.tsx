@@ -11,6 +11,8 @@ import {
 import { filterThreadRecordRootIds } from '../../event-store/threads/threadRecordOverview';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
+import { listedThreadFilterState } from '../../event-store/timeline/roomTimelineViewState';
+import { ActiveFilterChips } from './ActiveFilterChips';
 import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
 import type { ThreadFilterView } from './threadFilterFacets';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -28,12 +30,14 @@ const TestFilters = ({
   grouped = false,
   rooms = false,
   hasMindroomAgents,
+  showChips = false,
 }: {
   initial?: ThreadFilterState;
   view?: ThreadFilterView;
   grouped?: boolean;
   rooms?: boolean;
   hasMindroomAgents?: boolean;
+  showChips?: boolean;
 }) => {
   const [state, setState] = useState(initial ?? createDefaultRoomThreadFilterState(view));
   return (
@@ -56,8 +60,22 @@ const TestFilters = ({
           onRemove: vi.fn(),
         }}
       />
+      {showChips && (
+        <ActiveFilterChips
+          state={state}
+          view={view}
+          grouped={grouped}
+          onUpdate={setState}
+          onClear={vi.fn()}
+        />
+      )}
       <output data-testid="matches">
-        {filterThreadRecordRootIds([...records.keys()], state, records, now).join(' ')}
+        {filterThreadRecordRootIds(
+          [...records.keys()],
+          listedThreadFilterState(state, grouped),
+          records,
+          now
+        ).join(' ')}
       </output>
       <output data-testid="query">{serializeThreadFilterQuery(state)}</output>
       <output data-testid="state">{JSON.stringify(serializeThreadFilterState(state))}</output>
@@ -149,9 +167,9 @@ const openVisibility = (count = 0) => {
 
 it.each<[ThreadFilterView, boolean, boolean, string[]]>([
   ['compact', false, true, ['Status', 'Schedule', 'Read', 'Activity']],
-  ['compact', true, true, ['Read', 'Activity']],
+  ['compact', true, true, ['Status', 'Schedule', 'Read', 'Activity']],
   ['threads', false, true, ['Status', 'Schedule', 'Read', 'Activity']],
-  ['space', true, true, ['Read', 'Activity']],
+  ['space', true, true, ['Status', 'Schedule', 'Read', 'Activity']],
   ['compact', false, false, ['Status', 'Schedule', 'Read']],
 ])(
   'projects visibility for %s (grouped=%s, agents=%s)',
@@ -196,31 +214,118 @@ it('counts a grouped inclusion and a DSL Read-only restriction, but not lifted L
     />
   );
   const { panel } = openVisibility(2);
-  expect(panel.queryByRole('group', { name: 'Status' })).toBeNull();
-  expect(panel.queryByRole('group', { name: 'Schedule' })).toBeNull();
+  expect(
+    within(panel.getByRole('group', { name: 'Status' })).getByRole('button', {
+      name: 'All',
+      pressed: true,
+    })
+  ).toBeTruthy();
+  expect(
+    within(panel.getByRole('group', { name: 'Schedule' })).getByRole('button', {
+      name: 'Later',
+      pressed: true,
+    })
+  ).toBeTruthy();
   expect(
     within(panel.getByRole('group', { name: 'Read' })).queryByRole('button', { pressed: true })
   ).toBeNull();
 });
 
-it('keeps a typed OR query and its matches intact until the facets are explicitly cleared', () => {
+it.each(['compact', 'space'] as const)(
+  'can select Done and Later in grouped %s and restore List defaults with All',
+  (view) => {
+    const initial = createDefaultRoomThreadFilterState(view);
+    render(<TestFilters view={view} grouped initial={initial} showChips />);
+    const { panel, trigger } = openVisibility();
+    const status = within(panel.getByRole('group', { name: 'Status' }));
+    const schedule = within(panel.getByRole('group', { name: 'Schedule' }));
+    expect(status.queryByRole('button', { name: 'Open' })).toBeNull();
+    expect(schedule.queryByRole('button', { name: 'Active' })).toBeNull();
+    const cases = [
+      { group: status, label: 'Done', match: 'done' },
+      { group: schedule, label: 'Later', match: 'later' },
+    ];
+    const atRest = screen.getByTestId('state').textContent;
+    cases.forEach(({ group, label, match }) => {
+      const all = group.getByRole('button', { name: 'All', pressed: true });
+      fireEvent.click(all);
+      expect(screen.getByTestId('state').textContent).toBe(atRest);
+      fireEvent.click(group.getByRole('button', { name: label }));
+      expect(screen.getByTestId('matches').textContent).toBe(match);
+      expect(trigger.getAttribute('aria-label')).toBe('Filters (1)');
+      fireEvent.click(group.getByRole('button', { name: 'All', pressed: false }));
+      expect(screen.getByTestId('state').textContent).toBe(atRest);
+      expect(trigger.getAttribute('aria-label')).toBe('Filters');
+      expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
+    });
+  }
+);
+
+it.each(['is:scheduled', 'is:idle'])(
+  'clears a tag and Visibility but retains %s, Time and search text',
+  (status) => {
+    const initial = applyThreadSearchQuery(
+      { ...createDefaultRoomThreadFilterState('threads'), time: { kind: 'within', days: 7 } },
+      `${status} is:unread tag:billing invoice is:unknown`,
+      true
+    );
+    render(<TestFilters view="threads" initial={initial} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
+    expect(screen.getByTestId('query').textContent).toBe(`${status} invoice is:unknown`);
+    expect(screen.getByTestId('state').textContent).toContain('"time":{"kind":"within","days":7}');
+  }
+);
+
+it('clears facets without changing an OR search, and clears the OR search separately', () => {
   const query = 'is:resolved OR is:scheduled';
   render(
     <TestFilters
       view="threads"
-      initial={applyThreadSearchQuery(createDefaultRoomThreadFilterState('threads'), query, true)}
+      initial={applyThreadSearchQuery(
+        createDefaultRoomThreadFilterState('threads'),
+        `${query} tag:billing`,
+        true
+      )}
     />
   );
-  const { panel } = openVisibility(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Visibility (1)' }));
+  const panel = within(screen.getByRole('tabpanel'));
   expect(panel.getByText(/An OR search is active/)).toBeTruthy();
-  expect(panel.getAllByRole<HTMLButtonElement>('button').every((button) => button.disabled)).toBe(
-    true
-  );
-  fireEvent.click(panel.getByRole('button', { name: 'Unread' }));
+  expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Unread' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
   expect(screen.getByTestId('query').textContent).toBe(query);
   expect(screen.getByTestId('matches').textContent).toBe('done scheduled');
-  fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
+  expect(screen.getByTestId('state').textContent).toContain('"statusMode":"or"');
+  expect(screen.queryByRole('button', { name: 'Clear facet filters' })).toBeNull();
+
+  fireEvent.click(panel.getByRole('button', { name: 'Clear OR search' }));
   expect(screen.getByTestId('state').textContent).toContain('"statusMode":"and"');
   expect(screen.getByTestId('query').textContent).toBe('');
-  expect(screen.getByTestId('matches').textContent).toBe('open done later unread stream scheduled');
+  expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Unread' }).disabled).toBe(false);
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Visibility' }));
+});
+
+it('re-enables Visibility when removing an OR operand leaves one included status', () => {
+  render(
+    <TestFilters
+      view="threads"
+      showChips
+      initial={applyThreadSearchQuery(
+        createDefaultRoomThreadFilterState('threads'),
+        'is:unread OR is:streaming',
+        true
+      )}
+    />
+  );
+  const { panel } = openVisibility(2);
+  expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Unread' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove filter: Streaming' }));
+  expect(screen.getByTestId('query').textContent).toBe('is:unread');
+  expect(screen.getByTestId('state').textContent).toContain('"statusMode":"and"');
+  const { panel: reopened } = openVisibility(1);
+  expect(
+    reopened.getByRole<HTMLButtonElement>('button', { name: 'Unread', pressed: true }).disabled
+  ).toBe(false);
 });

@@ -864,14 +864,13 @@ export const useThreadIndex = ({
 
   const time = requestedThreadFilterState.time;
   const hasTime = time !== undefined;
+  const timeRecordMap =
+    compactViewRequested && compactThreadRootData.ids.length > 0
+      ? compactThreadRecordMap
+      : normalThreadRecordMap;
   const timeActivity = useMemo(
-    () =>
-      hasTime && !paused
-        ? [...normalThreadRecordMap.values(), ...compactThreadRecordMap.values()].map(
-            getThreadRecordActivityTs
-          )
-        : [],
-    [hasTime, paused, normalThreadRecordMap, compactThreadRecordMap]
+    () => (hasTime && !paused ? Array.from(timeRecordMap.values(), getThreadRecordActivityTs) : []),
+    [hasTime, paused, timeRecordMap]
   );
   const timeNow = useThreadTimeNow(time, timeActivity, paused);
 

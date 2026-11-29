@@ -45,6 +45,7 @@
     "read": "Leesstatus",
     "activity": "Activiteit",
     "notStreaming": "Niet aan het streamen",
+    "clearOrSearch": "OF-zoekopdracht wissen",
     "orQueryNote": "Er is een OR-zoekopdracht actief. Bewerk of wis die om de zichtbaarheid te wijzigen.",
     "all": "Alle"
   },

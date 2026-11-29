@@ -53,6 +53,7 @@
     "read": "القراءة",
     "activity": "النشاط",
     "notStreaming": "غير قيد البث",
+    "clearOrSearch": "مسح بحث OR",
     "orQueryNote": "بحث OR نشط. عدّله أو امسحه لتغيير إعدادات الظهور.",
     "all": "الكل"
   },

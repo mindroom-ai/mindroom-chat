@@ -19,7 +19,7 @@ export const selectThreadLayout = async (
   await expect(option).toHaveAttribute('aria-pressed', 'true');
 };
 
-/** Open Filters (if needed) and switch to the named facet, with or without an active-count badge. */
+/** Open Filters (if needed) and switch to a facet by its locale-independent ID. */
 export const openFilterFacet = async (
   toolbar: Locator,
   facet: 'Rooms' | 'People' | 'Tags' | 'Visibility'
@@ -27,7 +27,7 @@ export const openFilterFacet = async (
   const trigger = toolbar.locator('[data-filters-button]');
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
   const popover = toolbar.locator('[data-filters-popover]');
-  const tab = popover.getByRole('tab', { name: new RegExp(`^${facet}(?: \\(\\d+\\))?$`) });
+  const tab = popover.locator(`[data-filter-facet="${facet.toLowerCase()}"]`);
   if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   return popover;
@@ -45,9 +45,7 @@ export const showResolvedThreads = async (scope: Page | Locator) => {
   const toolbar = 'goto' in scope ? threadOverview(scope) : scope;
   await expect(toolbar.locator('[data-filters-button]')).toBeVisible({ timeout: 60_000 });
   const popover = await openFilterFacet(toolbar, 'Visibility');
-  const allStatuses = popover
-    .getByRole('group', { name: 'Status' })
-    .getByRole('button', { name: 'All' });
+  const allStatuses = popover.locator('[data-visibility-option="resolved:any"]');
   if ((await allStatuses.getAttribute('aria-pressed')) !== 'true') await allStatuses.click();
   await expect(allStatuses).toHaveAttribute('aria-pressed', 'true');
   await closeFilterPopover(toolbar);

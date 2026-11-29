@@ -1092,6 +1092,25 @@ describe('SpaceThreadsList', () => {
     }
   });
 
+  it.each([false, true])(
+    'reveals Done without overriding the saved fold (columns: %s)',
+    (columns) => {
+      const done = entry(ROOM_A, '$done', 'Done thread', { isResolved: true });
+      const { rerenderProps } = renderScenario({
+        rooms: [makeRoom(ROOM_A, 'Engineering')],
+        entries: [done],
+        sections: [{ id: 'done', rootIds: [done.key] }],
+      });
+      const foldedSections = ['done'] as const;
+      rerenderProps({ columns, foldedSections });
+      expect(screen.queryByText('Done thread')).toBeNull();
+      rerenderProps({ columns, foldedSections, expandDone: true });
+      expect(screen.getByText('Done thread')).toBeTruthy();
+      rerenderProps({ columns, foldedSections });
+      expect(screen.queryByText('Done thread')).toBeNull();
+    }
+  );
+
   it('renders Columns mode with real layout geometry without render loops and preserves per-column scroll across Columns <-> Vertical toggles', () => {
     const room = makeRoom(ROOM_A, 'Engineering');
     const entries = Array.from({ length: 45 }, (_, i) =>

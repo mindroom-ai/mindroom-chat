@@ -13,7 +13,7 @@ export type RoomsFacet = {
   onRemove: (id: string) => void;
 };
 
-const VISIBILITY_ROWS = [
+export const VISIBILITY_ROWS = [
   { key: 'resolved', label: 'threadFilter.status', values: ['exclude', 'include', 'any'] },
   { key: 'snoozed', label: 'threadFilter.schedule', values: ['exclude', 'include', 'any'] },
   { key: 'unread', label: 'threadFilter.read', values: ['any', 'include'] },
@@ -22,15 +22,15 @@ const VISIBILITY_ROWS = [
 
 type VisibilityKey = (typeof VISIBILITY_ROWS)[number]['key'];
 
-export const visibilityRows = (grouped: boolean, hasMindroomAgents: boolean) =>
-  VISIBILITY_ROWS.filter(({ key }) =>
-    grouped && (key === 'resolved' || key === 'snoozed')
-      ? false
-      : key !== 'streaming' || hasMindroomAgents
-  );
-
 export const isLiftedVisibility = (key: string, value: TriState, grouped: boolean): boolean =>
   grouped && (key === 'resolved' || key === 'snoozed') && value !== 'include';
+
+export const visibilityRows = (grouped: boolean, hasMindroomAgents: boolean) =>
+  VISIBILITY_ROWS.filter(({ key }) => key !== 'streaming' || hasMindroomAgents).map((row) =>
+    isLiftedVisibility(row.key, 'any', grouped)
+      ? { ...row, values: ['any', 'include'] as const }
+      : row
+  );
 
 export function visibilityCount(
   state: ThreadFilterState,

@@ -158,11 +158,17 @@ test.describe('room view defaults', () => {
       contentType: 'image/png',
     });
 
+    // Hiding the default toolbar does not imply a user-chosen filter.
+    const hiddenFiltersDot = page.locator('[data-hidden-filters-dot]');
+    await filterButton.click();
+    await expect(overview).toHaveCount(0);
+    await expect(hiddenFiltersDot).toHaveCount(0);
+    await filterButton.click();
+
     // A chosen filter keeps applying while the toolbar is hidden, and reload preserves both.
     await enableUnreadOnly(overview);
     const unreadChip = chips.getByRole('button', { name: 'Remove filter: Unread only' });
     await expect(unreadChip).toBeVisible();
-    const hiddenFiltersDot = page.locator('[data-hidden-filters-dot]');
     await expect(hiddenFiltersDot).toHaveCount(0);
     await filterButton.click();
     await expect(overview).toHaveCount(0);

@@ -47,6 +47,7 @@
     "read": "Lectura",
     "activity": "Actividad",
     "notStreaming": "Sin transmisión",
+    "clearOrSearch": "Borrar búsqueda OR",
     "orQueryNote": "Hay una búsqueda OR activa. Edítala o bórrala para cambiar la visibilidad.",
     "all": "Todos"
   },

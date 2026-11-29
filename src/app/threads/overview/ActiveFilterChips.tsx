@@ -98,7 +98,16 @@ export function ActiveFilterChips({
       : t(current === 'include' ? 'threadFilter.statusChip' : 'threadFilter.excludedStatusChip', {
           value: t(`thread.status.${key}`),
         });
-    add(key, label, (prev) => ({ ...prev, [key]: defaults[key] }));
+    add(key, label, (prev) => {
+      const next = { ...prev, [key]: defaults[key] };
+      if (
+        next.statusMode === 'or' &&
+        THREAD_FILTER_KEYS.filter((status) => next[status] === 'include').length < 2
+      ) {
+        next.statusMode = 'and';
+      }
+      return next;
+    });
   });
   if (!chips.length) return null;
 

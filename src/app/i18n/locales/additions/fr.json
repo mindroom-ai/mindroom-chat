@@ -47,6 +47,7 @@
     "read": "Lecture",
     "activity": "Activité",
     "notStreaming": "Sans diffusion",
+    "clearOrSearch": "Effacer la recherche OU",
     "orQueryNote": "Une recherche OR est active. Modifiez-la ou effacez-la pour changer la visibilité.",
     "all": "Tous"
   },

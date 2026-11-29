@@ -1,8 +1,9 @@
 import { useLayoutEffect, type RefObject } from 'react';
 
 /** Keep an open toolbar panel inside the bar when either one changes size or the bar wraps. */
-export const useKeepInsideToolbar = (panelRef: RefObject<HTMLElement | null>) => {
+export const useKeepInsideToolbar = (panelRef: RefObject<HTMLElement | null>, open: boolean) => {
   useLayoutEffect(() => {
+    if (!open) return undefined;
     const panel = panelRef.current;
     const bar = panel?.closest('[role="toolbar"]');
     if (!panel || !bar) return undefined;
@@ -22,5 +23,5 @@ export const useKeepInsideToolbar = (panelRef: RefObject<HTMLElement | null>) =>
     observer?.observe(bar);
     observer?.observe(panel);
     return () => observer?.disconnect();
-  });
+  }, [panelRef, open]);
 };

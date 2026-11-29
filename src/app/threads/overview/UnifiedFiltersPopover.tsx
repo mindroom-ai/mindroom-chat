@@ -5,13 +5,15 @@ import { Text } from 'folds';
 import {
   createDefaultRoomThreadFilterState,
   THREAD_FILTER_KEYS,
+  type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
-import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { localDigits } from '../../lib/localDigits';
 import { ToolbarPopover } from './ToolbarPopover';
 import { PeoplePanel, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { TagFilterPanel, type ThreadTagFilterProps } from './ThreadTagFilter';
 import {
+  isLiftedVisibility,
+  VISIBILITY_ROWS,
   visibilityCount,
   visibilityLabels,
   visibilityRows,
@@ -56,6 +58,8 @@ export function UnifiedFiltersPopover({
     return () => observer.disconnect();
   }, [tabList]);
   const orQuery = state.statusMode === 'or';
+  const defaults = createDefaultRoomThreadFilterState(view);
+  const visibleStatusCount = visibilityCount(state, view, grouped, hasMindroomAgents);
   const facets = [
     ...(roomsFacet
       ? [
@@ -86,10 +90,31 @@ export function UnifiedFiltersPopover({
     {
       id: 'visibility',
       label: t('threadFilter.visibility'),
-      count: visibilityCount(state, view, grouped, hasMindroomAgents),
+      count: visibleStatusCount,
       panel: (
         <div className={css.Visibility}>
-          {orQuery && <Text size="T200">{t('threadFilter.orQueryNote')}</Text>}
+          {orQuery && (
+            <div className={css.OrNotice}>
+              <Text size="T200">{t('threadFilter.orQueryNote')}</Text>
+              <button
+                type="button"
+                className={shared.Clear}
+                onClick={() => {
+                  document.getElementById(`${id}-visibility`)?.focus();
+                  onUpdate((prev) => {
+                    if (prev.statusMode !== 'or') return prev;
+                    const next: ThreadFilterState = { ...prev, statusMode: 'and' };
+                    THREAD_FILTER_KEYS.forEach((key) => {
+                      next[key] = defaults[key];
+                    });
+                    return next;
+                  });
+                }}
+              >
+                {t('threadFilter.clearOrSearch')}
+              </button>
+            </div>
+          )}
           {visibilityRows(grouped, hasMindroomAgents).map(({ key, label, values }) => (
             <div key={key} className={css.VisibilityRow} role="group" aria-label={t(label)}>
               <Text as="span" size="T200" aria-hidden="true">
@@ -101,17 +126,24 @@ export function UnifiedFiltersPopover({
                     key={value}
                     type="button"
                     className={css.Segment}
-                    aria-pressed={state[key] === value}
+                    data-visibility-option={`${key}:${value}`}
+                    aria-pressed={
+                      state[key] === value ||
+                      (value === 'any' && isLiftedVisibility(key, state[key], grouped))
+                    }
                     disabled={orQuery}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={(event) => {
                       event.currentTarget.focus();
                       // Room updates may first flush a newly typed OR query.
-                      onUpdate((prev) =>
-                        prev.statusMode === 'or' || prev[key] === value
-                          ? prev
-                          : { ...prev, [key]: value }
-                      );
+                      onUpdate((prev) => {
+                        if (prev.statusMode === 'or' || prev[key] === value) return prev;
+                        if (value === 'any' && isLiftedVisibility(key, value, grouped)) {
+                          // An already selected All leaves the stored List choice intact.
+                          return prev[key] === 'include' ? { ...prev, [key]: defaults[key] } : prev;
+                        }
+                        return { ...prev, [key]: value };
+                      });
                     }}
                   >
                     {t(visibilityLabels[key][value])}
@@ -185,6 +217,7 @@ export function UnifiedFiltersPopover({
                   aria-selected={facet === active}
                   tabIndex={facet === active ? 0 : -1}
                   aria-label={name(facet.label, facet.count)}
+                  data-filter-facet={facet.id}
                   data-initial-focus={facet === active ? '' : undefined}
                   onKeyDown={navigate}
                   onMouseDown={(event) => event.preventDefault()}
@@ -215,7 +248,7 @@ export function UnifiedFiltersPopover({
               </div>
             ))}
           </div>
-          {(count > 0 || orQuery) && (
+          {count > (orQuery ? visibleStatusCount : 0) && (
             <div className={shared.Footer} onMouseDown={(event) => event.preventDefault()}>
               <button
                 type="button"
@@ -223,17 +256,17 @@ export function UnifiedFiltersPopover({
                 onClick={() => {
                   document.getElementById(`${id}-${active.id}`)?.focus();
                   onUpdate((prev) => {
-                    const defaults = createDefaultRoomThreadFilterState(view);
                     const next: ThreadFilterState = {
                       ...prev,
+                      rooms: undefined,
+                      people: undefined,
                       tags: defaults.tags,
-                      statusMode: defaults.statusMode,
                     };
-                    if (roomsFacet) next.rooms = undefined;
-                    if (peopleFacet) next.people = undefined;
-                    THREAD_FILTER_KEYS.forEach((key) => {
-                      next[key] = defaults[key];
-                    });
+                    if (prev.statusMode !== 'or') {
+                      VISIBILITY_ROWS.forEach(({ key }) => {
+                        next[key] = defaults[key];
+                      });
+                    }
                     return next;
                   });
                 }}

@@ -45,6 +45,7 @@
     "read": "Read",
     "activity": "Activity",
     "notStreaming": "Not streaming",
+    "clearOrSearch": "Clear OR search",
     "orQueryNote": "An OR search is active. Edit or clear it to change visibility.",
     "all": "All"
   },

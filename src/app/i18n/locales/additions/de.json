@@ -45,6 +45,7 @@
     "read": "Lesestatus",
     "activity": "Aktivität",
     "notStreaming": "Ohne Streaming",
+    "clearOrSearch": "ODER-Suche löschen",
     "orQueryNote": "Eine OR-Suche ist aktiv. Bearbeite oder lösche sie, um die Sichtbarkeit zu ändern.",
     "all": "Alle"
   },

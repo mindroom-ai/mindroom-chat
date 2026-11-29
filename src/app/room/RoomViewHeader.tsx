@@ -273,7 +273,10 @@ export function RoomViewHeader({
   const hasFilterBar =
     !threadId && (viewMode === 'compact' || (viewMode === 'threaded' && !!hasMindroomAgents));
   const hiddenFiltersActive =
-    filterBarHidden && !!threadFilterState && hasChosenThreadFilters(threadFilterState);
+    hasFilterBar &&
+    filterBarHidden &&
+    !!threadFilterState &&
+    hasChosenThreadFilters(threadFilterState, viewMode === 'compact' ? 'compact' : 'threads');
   const navigate = useNavigate();
   const { navigateRoomThread } = useRoomNavigate();
   const pinnedCount = useRoomPinnedEvents(room).length;

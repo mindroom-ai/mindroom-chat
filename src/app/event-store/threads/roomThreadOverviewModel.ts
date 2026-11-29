@@ -285,30 +285,36 @@ export const matchesTagFilters = (
   return true;
 };
 
-export const hasActiveThreadFilters = (state: ThreadFilterState): boolean =>
-  THREAD_FILTER_KEYS.some((key) => state[key] !== 'any') ||
-  state.tags.size > 0 ||
+export const hasSearchOnlyThreadFilters = (state: ThreadFilterState): boolean =>
+  (state.freeText ?? '').length > 0 || (state.unsupportedQuery ?? '').length > 0;
+
+const hasNonStatusThreadFilters = (state: ThreadFilterState): boolean =>
   state.time !== undefined ||
-  (state.freeText ?? '').length > 0 ||
-  (state.unsupportedQuery ?? '').length > 0 ||
+  hasSearchOnlyThreadFilters(state) ||
   (state.people?.length ?? 0) > 0 ||
   (state.rooms?.length ?? 0) > 0 ||
-  state.forMe === true;
+  state.forMe === true ||
+  (state.tags.size > 0 && [...state.tags.values()].some((value) => value !== 'any'));
 
-/**
- * Whether the reader chose a filter. Hiding snoozed threads is what Compact's default and every
- * state stored before snoozing existed read as, so it alone does not count.
- */
-export const hasChosenThreadFilters = (state: ThreadFilterState): boolean =>
-  hasActiveThreadFilters(state.snoozed === 'exclude' ? { ...state, snoozed: 'any' } : state);
+export const hasActiveThreadFilters = (state: ThreadFilterState): boolean =>
+  THREAD_FILTER_KEYS.some((key) => state[key] !== 'any') || hasNonStatusThreadFilters(state);
 
-export const hasSearchOnlyThreadFilters = (state: ThreadFilterState): boolean =>
-  state.freeText.length > 0 || state.unsupportedQuery.length > 0;
+/** Whether the reader chose filters other than this view's defaults. */
+export const hasChosenThreadFilters = (
+  state: ThreadFilterState,
+  view: Parameters<typeof createDefaultRoomThreadFilterState>[0]
+): boolean => {
+  const defaults = createDefaultRoomThreadFilterState(view);
+  return (
+    THREAD_FILTER_KEYS.some((key) => state[key] !== defaults[key]) ||
+    hasNonStatusThreadFilters(state)
+  );
+};
 
 export const isRoomThreadOverviewActive = (
   threadId: string | undefined,
   state: ThreadFilterState
-): boolean => !threadId && (hasChosenThreadFilters(state) || state.sortBy !== 'natural');
+): boolean => !threadId && (hasActiveThreadFilters(state) || state.sortBy !== 'natural');
 
 export const cycleSortMode = (
   state: ThreadFilterState

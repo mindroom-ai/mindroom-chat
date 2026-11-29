@@ -43,6 +43,7 @@
     "read": "Bacaan",
     "activity": "Aktivitas",
     "notStreaming": "Tidak streaming",
+    "clearOrSearch": "Hapus pencarian OR",
     "orQueryNote": "Pencarian OR sedang aktif. Edit atau hapus pencarian untuk mengubah visibilitas.",
     "all": "Semua"
   },
