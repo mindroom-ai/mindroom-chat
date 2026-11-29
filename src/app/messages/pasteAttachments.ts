@@ -1,4 +1,4 @@
-import { createContext, useRef } from 'react';
+import { createContext, useCallback, useRef } from 'react';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { isTag, type ChildNode } from 'domhandler';
 import { isRecord } from '../lib/isRecord';
@@ -6,13 +6,14 @@ import { trimReplyFromBody } from '../matrix/room';
 import { getLongTextSource } from '../matrix/protocol/longText';
 import {
   getPasteAttachmentFile,
+  parsePasteMarker,
   type PasteAttachmentFile,
 } from '../matrix/protocol/pasteAttachmentMarker';
 import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { parseHtmlToDom } from '../rich-text/parseHtml';
 import { sanitizeCustomHtml } from '../rich-text/sanitize';
 import { formatMessageTextBodyAsHtml } from './html/blocks';
-import { getBlockPasteMarker, PASTE_MARKER_ATTRIBUTE } from './html/pasteMarkerNodes';
+import { extractTextFromChildren } from './agent-run/toolRefDom';
 
 export type PasteAttachmentMatch = { event: MatrixEvent; attachment: PasteAttachmentFile };
 type CaptionPastes = ReadonlyMap<string, PasteAttachmentMatch>;
@@ -25,6 +26,34 @@ export type PasteAttachmentPlan = {
   hiddenEventIds: ReadonlySet<string>;
 };
 const EMPTY_PLAN: PasteAttachmentPlan = { byCaption: new Map(), hiddenEventIds: new Set() };
+
+export const PASTE_MARKER_ATTRIBUTE = 'data-mindroom-paste-marker';
+
+export const getPasteMarkerFromNode = (node: ChildNode) => {
+  if (!isTag(node) || node.name !== 'span' || node.attribs[PASTE_MARKER_ATTRIBUTE] !== 'true') {
+    return undefined;
+  }
+  const marker = parsePasteMarker(extractTextFromChildren(node.children));
+  return marker &&
+    node.attribs['data-mindroom-paste-id'] === marker.id &&
+    node.attribs['data-mindroom-paste-chars'] === String(marker.chars) &&
+    node.attribs['data-mindroom-paste-file'] === marker.fileName
+    ? marker
+    : undefined;
+};
+
+// Only promote markers in flow content. Inline formatting, code, and reply fallbacks stay chips.
+const FLOW_CONTAINERS = new Set(['div', 'li', 'ol', 'ul', 'blockquote']);
+export const getBlockPasteMarker = (node: ChildNode) => {
+  const marker = getPasteMarkerFromNode(node);
+  if (!marker) return undefined;
+  let parent = node.parent;
+  if (parent && isTag(parent) && parent.name === 'p') parent = parent.parent;
+  for (; parent && isTag(parent); parent = parent.parent) {
+    if (!FLOW_CONTAINERS.has(parent.name) || 'data-mx-maths' in parent.attribs) return undefined;
+  }
+  return marker;
+};
 
 function* blockMarkers(
   nodes: readonly ChildNode[]
@@ -74,11 +103,13 @@ export const planPasteAttachments = ({
   getContent,
   isHidden,
   keepFile,
+  hiddenCaptionIds,
 }: {
   events: readonly MatrixEvent[];
   getContent: (event: MatrixEvent) => Record<string, unknown>;
   isHidden: (event: MatrixEvent) => boolean;
-  keepFile: (id: string) => boolean;
+  keepFile: (id: string, event: MatrixEvent) => boolean;
+  hiddenCaptionIds?: ReadonlySet<string>;
 }): PasteAttachmentPlan => {
   const files = new Map<string, PasteAttachmentMatch[]>();
   const captions: { event: MatrixEvent; html: string }[] = [];
@@ -100,9 +131,15 @@ export const planPasteAttachments = ({
       const matches = files.get(attachment.id) ?? [];
       matches.push({ event, attachment });
       files.set(attachment.id, matches);
-    } else if (content.msgtype === MsgType.Text || preview) {
+    } else if (
+      preview ||
+      content.msgtype === MsgType.Text ||
+      content.msgtype === MsgType.Notice ||
+      content.msgtype === MsgType.Emote
+    ) {
       const html = captionHtml(preview ?? content);
-      if (html && !isHidden(event)) captions.push({ event, html });
+      if (html && !hiddenCaptionIds?.has(event.getId() ?? '') && !isHidden(event))
+        captions.push({ event, html });
     }
   }
   if (files.size === 0 || captions.length === 0) return EMPTY_PLAN;
@@ -140,7 +177,7 @@ export const planPasteAttachments = ({
       if (!match) continue;
       pastes.set(marker.id, match);
       const id = match.event.getId();
-      if (id && !keepFile(id)) hiddenEventIds.add(id);
+      if (id && !keepFile(id, match.event)) hiddenEventIds.add(id);
     }
     const id = event.getId();
     if (id && pastes.size > 0) byCaption.set(id, pastes);
@@ -148,33 +185,34 @@ export const planPasteAttachments = ({
   return byCaption.size === 0 ? EMPTY_PLAN : { byCaption, hiddenEventIds };
 };
 
+// The SDK can swap a cached event for a live one with the same id. Keep subscriptions current.
+const eventKeys = new WeakMap<MatrixEvent, number>();
+let nextEventKey = 0;
+const eventKey = (event: MatrixEvent) => {
+  let key = eventKeys.get(event);
+  if (key === undefined) eventKeys.set(event, (key = ++nextEventKey));
+  return key;
+};
+
 export const usePasteAttachmentPlan = (input: Parameters<typeof planPasteAttachments>[0]) => {
-  const previous = useRef(EMPTY_PLAN);
-  const next = planPasteAttachments(input);
-  const last = previous.current;
-  if (
-    next.hiddenEventIds.size !== last.hiddenEventIds.size ||
-    [...next.hiddenEventIds].some((id) => !last.hiddenEventIds.has(id)) ||
-    next.byCaption.size !== last.byCaption.size ||
-    [...next.byCaption].some(([id, pastes]) => {
-      const old = last.byCaption.get(id);
-      return (
-        pastes.size !== old?.size ||
-        [...pastes].some(([pasteId, { event, attachment }]) => {
-          const prev = old.get(pasteId);
-          return (
-            prev?.event !== event ||
-            Object.keys(attachment).some((key) => {
-              const field = key as keyof PasteAttachmentFile;
-              return attachment[field] !== prev.attachment[field];
-            })
-          );
-        })
-      );
-    })
-  )
-    previous.current = next;
-  return previous.current;
+  const plan = planPasteAttachments(input);
+  const signature = JSON.stringify([
+    [...plan.hiddenEventIds],
+    [...plan.byCaption].map(([id, pastes]) => [
+      id,
+      [...pastes].map(([key, { event, attachment }]) => [key, eventKey(event), attachment]),
+    ]),
+  ]);
+  const previous = useRef({ plan, signature });
+  if (previous.current.signature !== signature) previous.current = { plan, signature };
+  const pasteAttachments = previous.current.plan;
+  const { isHidden } = input;
+  const { hiddenEventIds } = pasteAttachments;
+  const isHiddenBeforeFolding = useCallback(
+    (event: MatrixEvent) => hiddenEventIds.has(event.getId() ?? '') || isHidden(event),
+    [isHidden, hiddenEventIds]
+  );
+  return { pasteAttachments, isHiddenBeforeFolding };
 };
 
 export const captionShowsHiddenPaste = (

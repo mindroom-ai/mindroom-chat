@@ -7,11 +7,15 @@ import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachment
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import { revealDirectionControls } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
-import { TextViewer } from '../viewers/TextViewer';
-import { FileContent, ViewerOverlay } from './FileContent';
+import { FileContent } from './FileContent';
 import { getFileLanguageName } from './fileTextPreview';
 import * as css from './FileRow.css';
-import { inlineTextAttachmentKey, useInlineTextAttachment } from './useInlineTextAttachment';
+import {
+  InlineTextAttachmentLoading,
+  InlineTextAttachmentViewer,
+  inlineTextAttachmentKey,
+  useInlineTextAttachment,
+} from './useInlineTextAttachment';
 
 const COLLAPSED_LINES = 5;
 
@@ -52,29 +56,21 @@ function TextFilePreview({
   const {
     text,
     request,
-    tooLarge,
-    loaded,
     failed,
-    showPreview,
+    canPreview,
+    drawerOpen,
+    togglePreview,
+    canOpen,
+    openViewer,
     viewerText,
-    setRequested,
-    setShowPreview,
-    setViewerText,
+    closeViewer,
   } = useInlineTextAttachment({ client, url, mimeType, encInfo, owner, size, autoPreview });
-  const canPreview = !tooLarge && typeof loaded !== 'string';
-  const drawerOpen = showPreview || request === 'auto' || (request === 'preview' && canPreview);
   const previewLabel = t(
     drawerOpen ? 'sharedUi.fileContent.hidePreview' : 'sharedUi.fileContent.preview'
   );
   const fullViewLabel = t('sharedUi.fileContent.fullView');
   const openLabel = t('sharedUi.fileContent.openValue1', { value1: revealDirectionControls(body) });
   const language = getFileLanguageName(body, mimeType);
-  const openViewer = () => {
-    if (text !== undefined) setViewerText(text);
-    else setRequested('full');
-  };
-  const closeViewer = () => setViewerText(undefined);
-
   return (
     <>
       {renderRow(
@@ -89,18 +85,12 @@ function TextFilePreview({
               title={previewLabel}
               variant={!drawerOpen && failed === 'preview' ? 'Critical' : 'SurfaceVariant'}
               disabled={request === 'full'}
-              onClick={() => {
-                if (drawerOpen) {
-                  setRequested(null);
-                  setShowPreview(false);
-                } else if (text !== undefined) setShowPreview(true);
-                else setRequested('preview');
-              }}
+              onClick={togglePreview}
             >
               <Icon size="100" src={drawerOpen ? Icons.EyeBlind : Icons.Eye} />
             </IconButton>
           )}
-          {loaded !== 'binary' && (
+          {canOpen && (
             <IconButton
               size="300"
               radii="300"
@@ -124,9 +114,7 @@ function TextFilePreview({
       {drawerOpen && (
         <div className={css.FilePreview} id={drawerId}>
           {text === undefined ? (
-            <div className={css.FilePreviewLoading} aria-busy="true">
-              <Spinner size="100" variant="Secondary" />
-            </div>
+            <InlineTextAttachmentLoading />
           ) : (
             <CodeBlockView
               source={text}
@@ -139,16 +127,7 @@ function TextFilePreview({
           )}
         </div>
       )}
-      {viewerText !== undefined && (
-        <ViewerOverlay label={body} onClose={closeViewer}>
-          <TextViewer
-            name={body}
-            text={viewerText}
-            langName={language}
-            requestClose={closeViewer}
-          />
-        </ViewerOverlay>
-      )}
+      <InlineTextAttachmentViewer {...{ body, language, viewerText, closeViewer }} />
     </>
   );
 }

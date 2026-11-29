@@ -1,4 +1,8 @@
 import { useEffect, useEffectEvent, useState } from 'react';
+import { Spinner } from 'folds';
+import { TextViewer } from '../viewers/TextViewer';
+import { ViewerOverlay } from './FileContent';
+import * as css from './FileRow.css';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
@@ -100,16 +104,40 @@ export function useInlineTextAttachment({
   }, [client, request]);
 
   const text = typeof loaded === 'object' ? loaded.text : undefined;
-  return {
-    request,
-    tooLarge,
-    failed,
-    loaded,
-    text,
-    showPreview,
-    viewerText,
-    setRequested,
-    setShowPreview,
-    setViewerText,
+  const canPreview = !tooLarge && typeof loaded !== 'string';
+  const drawerOpen = showPreview || request === 'auto' || (request === 'preview' && canPreview);
+  const openPreview = () => setRequested('preview');
+  const togglePreview = () => {
+    if (drawerOpen) {
+      setRequested(null);
+      setShowPreview(false);
+    } else if (text !== undefined) setShowPreview(true);
+    else openPreview();
   };
+  const openViewer = () => {
+    if (text !== undefined) setViewerText(text);
+    else setRequested('full');
+  };
+  return {
+    request, failed, text, canPreview, drawerOpen, openPreview, togglePreview,
+    canOpen: loaded !== 'binary', openViewer,
+    viewerText, closeViewer: () => setViewerText(undefined),
+  };
+}
+
+export function InlineTextAttachmentLoading() {
+  return <div className={css.FilePreviewLoading} aria-busy="true"><Spinner size="100" variant="Secondary" /></div>;
+}
+
+export function InlineTextAttachmentViewer({ body, language, viewerText, closeViewer }: {
+  body: string;
+  language: string;
+  viewerText: string | undefined;
+  closeViewer: () => void;
+}) {
+  return viewerText === undefined ? null : (
+    <ViewerOverlay label={body} onClose={closeViewer}>
+      <TextViewer name={body} text={viewerText} langName={language} requestClose={closeViewer} />
+    </ViewerOverlay>
+  );
 }

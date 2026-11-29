@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useReducer, useRef, useState } from 'react';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
-import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
+import { getEditedEvent, getEventReactions, getLatestMessageContent } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
 import { ThreadTimelineHeader } from '../threads/ThreadTimelineHeader';
 import { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
@@ -391,19 +391,26 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isHiddenByPlugin,
     ]
   );
-  const pasteAttachments = usePasteAttachmentPlan({
+  const getRowTimelineSet =
+    forkPrefixEventIds.size === 0
+      ? undefined
+      : (event: MatrixEvent) => {
+          const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
+          return prefix
+            ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
+            : rowTimelineSet;
+        };
+  const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
     events: threadEvents,
     getContent: getRowContent,
-    isHidden: (event) =>
-      secretRequestTimeline.hiddenEventIds.has(event.getId() ?? '') || isHiddenWithoutPastes(event),
-    keepFile: (id) =>
-      pluginRevealedRef.current.has(id) || feature.forksByPoint.has(id) || id === shownForkPoint,
+    isHidden: isHiddenWithoutPastes,
+    hiddenCaptionIds: secretRequestTimeline.hiddenEventIds,
+    keepFile: (id, event) =>
+      pluginRevealedRef.current.has(id) ||
+      feature.forksByPoint.has(id) ||
+      id === shownForkPoint ||
+      !!getEventReactions(getRowTimelineSet?.(event) ?? rowTimelineSet, id)?.getRelations().length,
   });
-  const isHiddenBeforeFolding = useCallback(
-    (event: MatrixEvent) =>
-      pasteAttachments.hiddenEventIds.has(event.getId() ?? '') || isHiddenWithoutPastes(event),
-    [pasteAttachments, isHiddenWithoutPastes]
-  );
 
   const isTitleRowHidden = useMemo(() => {
     const inlineCardIds = new Set<string>();
@@ -502,15 +509,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
   const coarsePointer =
     phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
-  const getRowTimelineSet =
-    forkPrefixEventIds.size === 0
-      ? undefined
-      : (event: MatrixEvent) => {
-          const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
-          return prefix
-            ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
-            : rowTimelineSet;
-        };
   const { estimateSize, getItemKey } = timelineRowSizing({
     inlinePastesByCaption: pasteAttachments.byCaption,
     threadId,

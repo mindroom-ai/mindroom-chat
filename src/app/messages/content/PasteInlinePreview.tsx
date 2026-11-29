@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon, Icons, Spinner, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import classNames from 'classnames';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
@@ -8,10 +8,13 @@ import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import * as code from '../../rich-text/CustomHtml.css';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import type { PasteAttachmentMatch } from '../pasteAttachments';
-import { TextViewer } from '../viewers/TextViewer';
 import { FileDownloadButton } from './FileHeader';
-import { ViewerOverlay } from './FileContent';
-import { inlineTextAttachmentKey, useInlineTextAttachment } from './useInlineTextAttachment';
+import {
+  InlineTextAttachmentLoading,
+  InlineTextAttachmentViewer,
+  inlineTextAttachmentKey,
+  useInlineTextAttachment,
+} from './useInlineTextAttachment';
 import * as file from './FileRow.css';
 import * as css from './PasteInlinePreview.css';
 
@@ -39,10 +42,17 @@ function PastePreview({
   const locale = useAppLanguageCode();
   const { mxcUri: url, mimeType, size, fileName, encryptedFile: encInfo } = match.attachment;
   const owner = getEventAttachmentOwner(match.event);
-  const { text, request, tooLarge, loaded, failed, viewerText, setRequested, setViewerText } =
-    useInlineTextAttachment({ client, url, mimeType, size, encInfo, owner, autoPreview });
-  const fullView = tooLarge || loaded === 'oversize';
-  const closeViewer = () => setViewerText(undefined);
+  const {
+    text,
+    request,
+    canPreview,
+    canOpen,
+    failed,
+    viewerText,
+    openPreview,
+    openViewer,
+    closeViewer,
+  } = useInlineTextAttachment({ client, url, mimeType, size, encInfo, owner, autoPreview });
   const format = (count: number) => count.toLocaleString(locale);
   const title = t('mindroomUi.messages.mindroomHtmlBlocks.pastedText');
   const label = (name: 'lineCount' | 'showAllLines', count: number) =>
@@ -81,56 +91,27 @@ function PastePreview({
       owner={owner}
     />
   );
-  if (text !== undefined && !fullView) {
+  if (text !== undefined && canPreview) {
     return (
       <CodeBlockView
         source={text}
         plainText
         copyLabel={t('mindroomUi.messages.pasteInline.copy')}
         collapsedLines={5}
-        longLinesThreshold={5}
         expandedMaxHeight="18.75rem"
-        renderLayout={({
-          copyAction,
-          sourceBody,
-          expanded,
-          long,
-          lineCount,
-          toggleExpanded,
-          expandButtonRef,
-        }) =>
+        disclosureClassName={css.Footer}
+        disclosureLabel={(expanded, lineCount) =>
+          expanded
+            ? t('mindroomUi.messages.pasteInline.showLess')
+            : label('showAllLines', lineCount)
+        }
+        renderLayout={({ copyAction, sourceBody, lineCount }) =>
           frame(
             <>
               {copyAction}
               {download}
-              {long && (
-                <button
-                  type="button"
-                  className={code.CodeBlockAction}
-                  ref={expandButtonRef}
-                  aria-label={t(expanded ? 'messageCodeBlock.collapse' : 'messageCodeBlock.expand')}
-                  aria-expanded={expanded}
-                  onClick={toggleExpanded}
-                >
-                  <Icon size="100" src={expanded ? Icons.ChevronTop : Icons.ChevronBottom} />
-                </button>
-              )}
             </>,
-            <>
-              {sourceBody}
-              {long && (
-                <button
-                  type="button"
-                  className={classNames(code.CodeBlockAction, css.Footer)}
-                  aria-expanded={expanded}
-                  onClick={toggleExpanded}
-                >
-                  {expanded
-                    ? t('mindroomUi.messages.pasteInline.showLess')
-                    : label('showAllLines', lineCount)}
-                </button>
-              )}
-            </>,
+            sourceBody,
             lineCount
           )
         }
@@ -142,38 +123,28 @@ function PastePreview({
       {frame(
         download,
         request ? (
-          <div className={file.FilePreviewLoading} aria-busy="true">
-            <Spinner size="100" variant="Secondary" />
-          </div>
-        ) : loaded !== 'binary' ? (
+          <InlineTextAttachmentLoading />
+        ) : canOpen ? (
           <button
             type="button"
             className={classNames(code.CodeBlockAction, css.Footer)}
-            onClick={() => {
-              if (text !== undefined) setViewerText(text);
-              else setRequested(fullView ? 'full' : 'preview');
-            }}
+            onClick={canPreview ? openPreview : openViewer}
           >
             {failed
               ? t('mindroomUi.messages.mindroomPasteAttachmentContent.retry')
               : t(
-                  fullView
-                    ? 'mindroomUi.messages.mindroomPasteAttachmentContent.open'
-                    : 'mindroomUi.messages.pasteInline.loadPreview'
+                  canPreview
+                    ? 'mindroomUi.messages.pasteInline.loadPreview'
+                    : 'mindroomUi.messages.mindroomPasteAttachmentContent.open'
                 )}
           </button>
         ) : undefined
       )}
-      {viewerText !== undefined && (
-        <ViewerOverlay label={fileName} onClose={closeViewer}>
-          <TextViewer
-            name={fileName}
-            langName="text"
-            text={viewerText}
-            requestClose={closeViewer}
-          />
-        </ViewerOverlay>
-      )}
+      <InlineTextAttachmentViewer
+        body={fileName}
+        language="text"
+        {...{ viewerText, closeViewer }}
+      />
     </>
   );
 }

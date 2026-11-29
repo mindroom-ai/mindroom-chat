@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import parse from 'html-react-parser';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent } from 'matrix-js-sdk';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -11,6 +11,7 @@ import {
 import { resolveHtmlReactParserOptions } from '../../rich-text/htmlReactParserOptions';
 import { PasteAttachmentsContext } from '../pasteAttachments';
 import { useToolTraceMarkerParserOptions } from './HtmlBlocks';
+import { getReactCustomHtmlParser, LINKIFY_OPTS } from './react-custom-html-parser';
 
 vi.mock('../content/PasteInlinePreview', () => ({
   PasteInlinePreview: () => <div data-testid="preview" />,
@@ -39,25 +40,40 @@ const pastes = new Map([
   ],
 ]);
 
+const options = getReactCustomHtmlParser(
+  createClient({ baseUrl: 'https://example.org' }),
+  undefined,
+  {
+    linkifyOpts: LINKIFY_OPTS,
+  }
+);
+
 function Body({ html }: { html: string }) {
-  const options = useToolTraceMarkerParserOptions({}, { formatted_body: html });
-  return <>{parse(html, resolveHtmlReactParserOptions(options))}</>;
+  const parser = useToolTraceMarkerParserOptions(options, { formatted_body: html });
+  return <>{parse(html, resolveHtmlReactParserOptions(parser))}</>;
 }
 
-it('splits text around the preview and does not leave an empty paragraph for a paste on its own', () => {
+it.each([
+  ['div', `<p>Before ${marker} after</p>`],
+  ['ul > li', `<ul><li>Before ${marker} after</li></ul>`],
+  ['ol > li > div', `<ol><li><p>Before ${marker} after</p></li></ol>`],
+  ['blockquote > div', `<blockquote><p>Before ${marker} after</p></blockquote>`],
+])('renders resolved pastes in %s without dropping surrounding text', (selector, html) => {
   const { container } = render(
     <PasteAttachmentsContext value={{ pastes, autoPreview: true }}>
-      <Body html={`<p>Before ${marker} after</p><p> ${marker}<br></p>`} />
+      <Body html={html} />
     </PasteAttachmentsContext>
   );
-  expect(Array.from(container.children, (node) => node.tagName)).toEqual(['P', 'DIV', 'P', 'DIV']);
-  expect(container.querySelector('p')?.textContent).toBe('Before ');
-  expect(screen.getByText('after').tagName).toBe('P');
-  expect(screen.getAllByTestId('preview')).toHaveLength(2);
+  expect(screen.getByTestId('preview').parentElement).toBe(container.querySelector(selector));
+  expect(container.querySelector('p [data-testid="preview"]')).toBeNull();
+  expect(container.textContent).toContain('Before  after');
+  expect(container.textContent).not.toContain('[[mindroom-paste:');
 });
 
 it('uses a compact chip for unavailable files or markers inside inline formatting', () => {
-  const { container } = render(<Body html={`<p>Before ${marker}</p>`} />);
+  const { container } = render(
+    <Body html={`<blockquote><ul><li>Before ${marker}</li></ul></blockquote>`} />
+  );
   expect(screen.getByText('Pasted text · 33.7K chars')).toBeDefined();
   expect(container.innerHTML).not.toContain(id);
   expect(container.innerHTML).not.toContain(fileName);

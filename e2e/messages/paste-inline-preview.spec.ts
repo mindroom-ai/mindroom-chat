@@ -10,7 +10,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { seedRoomOverviewState } from '../helpers/matrix';
+import { seedRoomOverviewState, sendReaction } from '../helpers/matrix';
 
 const SHOTS = process.env.PASTE_PREVIEW_SHOTS;
 const BASELINE = process.env.PASTE_PREVIEW_BASELINE === '1';
@@ -49,7 +49,7 @@ const room = async (page: Page, viewMode: 'classic' | 'threaded') => {
   await page.goto(`/home/${encodeURIComponent(roomId)}`);
   const composer = page.locator('[data-editable-name="RoomInput"]');
   await expect(composer).toBeVisible({ timeout: 60_000 });
-  return composer;
+  return { composer, roomId, writer };
 };
 
 const paste = async (composer: Locator, text: string) => {
@@ -80,7 +80,7 @@ test('a caption owns its paste previews, with copy, download and independent fol
   context,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  const composer = await room(page, 'classic');
+  const { composer } = await room(page, 'classic');
   await expect(page.locator('html')).toHaveAttribute('data-theme-kind', 'dark');
   await composer.pressSequentially(`${FIRST} `);
   await paste(composer, SOURCE);
@@ -99,19 +99,19 @@ test('a caption owns its paste previews, with copy, download and independent fol
     await expect(first).toContainText('End of excerpt.');
     await expect(fileCard(page, filename)).toHaveCount(0);
     await expect(page.locator(ROW).filter({ has: page.locator(PREVIEW) })).toHaveCount(1);
-    const visibleLines = () =>
-      code.evaluate((element) => {
-        const style = getComputedStyle(element);
-        const height = element.parentElement!.clientHeight - parseFloat(style.paddingBlockStart);
-        return height / parseFloat(style.lineHeight);
-      });
-    expect(await visibleLines()).toBeCloseTo(5, 1);
-    await expect(preview.getByRole('button', { name: 'Show all 1,024 lines' })).toBeVisible();
+    expect(await code.textContent()).toBe(SOURCE.split('\n', 5).join('\n'));
+    await expect(code).toHaveCSS('white-space', 'pre-wrap');
+    await expect(preview.getByRole('button', { expanded: false })).toHaveText(
+      'Show all 1,024 lines'
+    );
   }
   await shot(page, 'desktop-dark-collapsed');
   if (!BASELINE) {
-    await preview.getByRole('button', { name: 'Show all 1,024 lines' }).click();
+    const toggle = preview.getByRole('button', { name: 'Show all 1,024 lines' });
+    const controlled = await toggle.getAttribute('aria-controls');
+    await toggle.click();
     const scroll = preview.getByRole('region');
+    await expect(scroll).toHaveAttribute('id', controlled!);
     const size = await scroll.evaluate((element) => ({
       height: element.clientHeight,
       content: element.scrollHeight,
@@ -162,7 +162,7 @@ test('a caption owns its paste previews, with copy, download and independent fol
 
 test('a paste upload that starts a thread still has a row in the room', async ({ page }) => {
   test.skip(BASELINE, 'Only the caption flow is needed for before screenshots');
-  const composer = await room(page, 'threaded');
+  const { composer, roomId, writer } = await room(page, 'threaded');
   await composer.pressSequentially(`${FIRST} `);
   await paste(composer, SOURCE);
   await expect(names(composer)).toHaveCount(1);
@@ -171,11 +171,15 @@ test('a paste upload that starts a thread still has a row in the room', async ({
   const root = page.locator(ROW).filter({ has: page.locator(`[title="${filename}"]`) });
   const open = root.getByRole('button', { name: /1 reply/i });
   await expect(open).toBeVisible({ timeout: 30_000 });
+  const rootId = (await root.getAttribute('data-message-id'))!;
   await expect(page.locator(PREVIEW)).toHaveCount(0);
   await open.click();
   const preview = page.locator(ROW).filter({ hasText: FIRST }).locator(PREVIEW);
   await expect(preview.locator('code')).toContainText('0001  INFO  queue-worker');
-  await expect(
-    preview.locator('xpath=ancestor::*[@data-timeline-rows]').locator(`[title="${filename}"]`)
-  ).toHaveCount(0);
+  const fileRow = preview
+    .locator('xpath=ancestor::*[@data-timeline-rows]')
+    .locator(`[title="${filename}"]`);
+  await expect(fileRow).toHaveCount(0);
+  await sendReaction(HOMESERVER, writer.accessToken, roomId, rootId, '👍');
+  await expect(fileRow).toBeVisible();
 });

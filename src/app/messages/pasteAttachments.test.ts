@@ -118,3 +118,9 @@ it('keeps the file when its marker is in a formatted reply fallback or inline fo
   });
   expect(plan([upload, quoted, nested]).hiddenEventIds.size).toBe(0);
 });
+
+it.each(['m.emote', 'm.notice'])('matches a paste in a %s caption', (msgtype) => {
+  const upload = makeEvent('$upload', 1, file(a));
+  const caption = makeEvent('$caption', 2, { msgtype, body: marker(a) });
+  expect(plan([upload, caption]).hiddenEventIds).toEqual(new Set(['$upload']));
+});

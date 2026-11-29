@@ -11,10 +11,13 @@ import { Direction, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useRoomUnread } from '../matrix/state/useUnread';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
-import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
+import { getEditedEvent, getEventReactions, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
 import { CompactRoomWithoutThreads } from './CompactRoomWithoutThreads';
-import { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
+import {
+  hasThreadReplies,
+  useTimelineMessageFeature,
+} from './message-rendering/useTimelineMessageFeature';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomAutomaticFill } from './roomAutomaticFill';
@@ -184,17 +187,16 @@ export function RoomRowsTimeline({
     ]
   );
 
-  const pasteAttachments = usePasteAttachmentPlan({
+  const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
     events: loadedRoomRows,
     getContent: getRoomRowContent,
     isHidden: isHiddenWithoutPastes,
-    keepFile: (id) => revealedIdsRef.current.has(id) || feature.forksByPoint.has(id),
+    keepFile: (id) =>
+      revealedIdsRef.current.has(id) ||
+      feature.forksByPoint.has(id) ||
+      (!showThreadRepliesInRoom && hasThreadReplies(threadIndex.threadRecordMap.get(id))) ||
+      !!getEventReactions(rowTimelineSet, id)?.getRelations().length,
   });
-  const isHiddenBeforeFolding = useCallback(
-    (event: MatrixEvent) =>
-      pasteAttachments.hiddenEventIds.has(event.getId() ?? '') || isHiddenWithoutPastes(event),
-    [pasteAttachments, isHiddenWithoutPastes]
-  );
 
   // Separate from rows mounted: the 0-thread compact fallback stays start-aligned with no fill.
   const roomSurfaceShown = !compactViewRequested;

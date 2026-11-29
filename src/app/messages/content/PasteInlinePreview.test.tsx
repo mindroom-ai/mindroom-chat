@@ -62,3 +62,16 @@ it('opens a paste larger than the inline cap in the text viewer on demand', asyn
   expect(await screen.findByRole('dialog', { name: fileName })).toBeDefined();
   expect(screen.getByText('Full demo log')).toBeDefined();
 });
+
+it('bounds and wraps the collapsed excerpt even for a single long source line', async () => {
+  const source = JSON.stringify(Array.from({ length: 2000 }, () => ({ status: 'ready' })));
+  download.mockImplementationOnce(() => new Response(source).blob());
+  const { container } = show(source.length);
+  const toggle = await screen.findByRole('button', { name: 'Show all 1 line' });
+  const code = container.querySelector('code');
+  expect(code?.style.overflowWrap).toBe('anywhere');
+  expect(code?.textContent).not.toBe(source);
+  fireEvent.click(toggle);
+  expect(code?.textContent).toBe(source);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+});
