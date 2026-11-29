@@ -51,6 +51,43 @@
     "orQueryNote": "Hay una búsqueda OR activa. Edítala o bórrala para cambiar la visibilidad.",
     "all": "Todos"
   },
+  "allThreads": {
+    "searchPlaceholder": "Buscar: in:… from:…",
+    "views": {
+      "label": "Vistas",
+      "everything": "Todo",
+      "waitingOnMe": "Pendiente de mí",
+      "agentsOnly": "Solo agentes",
+      "humansOnly": "Solo personas",
+      "savedViews": "Vistas guardadas",
+      "saveCurrent": "Guardar vista actual…",
+      "name": "Nombre de la vista",
+      "save": "Guardar",
+      "cancel": "Cancelar",
+      "delete": "Eliminar {{name}}",
+      "duplicateName": "Ya existe una vista con ese nombre.",
+      "limit": "Puedes guardar hasta {{max}} vistas.",
+      "storageError": "No se pudieron actualizar las vistas guardadas en este dispositivo."
+    },
+    "everything": "Todo (Todos los hilos)",
+    "badge": {
+      "dm": "Mensaje directo · {{name}}",
+      "agent": "Agente · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Todavía no hay salas de conversación."
+    },
+    "composer": {
+      "postToRoom": "Publicar en {{room}}",
+      "draftPinned": "Borrador para {{room}}",
+      "readOnly": "Ninguna de las salas seleccionadas permite publicar.",
+      "searchRooms": "Buscar destinos",
+      "noMatches": "Ningún destino coincide con tu búsqueda."
+    },
+    "onboarding": {
+      "openSetup": "Abrir configuración"
+    }
+  },
   "errors": {
     "noConnection": "No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
     "newVersion": "Hay una nueva versión de MindRoom disponible. Recarga para usarla.",

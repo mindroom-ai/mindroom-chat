@@ -56,12 +56,11 @@ export const getThreadRecordActivityTs = (record: ThreadRecord): number | undefi
   record.status.lastActivityTs ?? record.cache.oldestTs;
 
 export const matchesThreadTimeFilter = (
-  record: ThreadRecord,
+  ts: number | undefined,
   time: ThreadTimeFilter | undefined,
   now: number
 ): boolean => {
   if (time === undefined) return true;
-  const ts = getThreadRecordActivityTs(record);
   if (ts === undefined) return false;
   const cutoff = now - time.days * DAY_MS;
   return time.kind === 'within' ? ts >= cutoff : ts < cutoff;
@@ -76,7 +75,7 @@ export const matchesThreadRecordFilterState = (
 ): boolean => {
   if (state.forMe && !isForUser?.(record.threadRootId)) return false;
   if (!matchesThreadPeopleFilter(record, state.people)) return false;
-  if (!matchesThreadTimeFilter(record, state.time, now)) return false;
+  if (!matchesThreadTimeFilter(getThreadRecordActivityTs(record), state.time, now)) return false;
   if (state.statusMode === 'or') {
     for (const key of THREAD_FILTER_KEYS) {
       if (state[key] === 'exclude' && getThreadRecordDimension(record, key, now)) return false;

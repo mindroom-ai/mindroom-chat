@@ -142,11 +142,13 @@ describe('threadFilterDsl', () => {
   });
 });
 
-
 describe('updated filter syntax', () => {
   it.each([
+    ['updated:today', { kind: 'within', days: 1 }],
     ['updated:24h', { kind: 'within', days: 1 }],
     ['updated:7d', { kind: 'within', days: 7 }],
+    ['updated:30d', { kind: 'within', days: 30 }],
+    ['updated:>7d', { kind: 'olderThan', days: 7 }],
     ['updated:>3650d', { kind: 'olderThan', days: 3650 }],
   ])('parses %s without serializing it into search text', (token, time) => {
     const parsed = parseThreadFilterQuery(`hello ${token} world`);
@@ -173,10 +175,89 @@ describe('updated filter syntax', () => {
     const time = { kind: 'within', days: 7 } as const;
     const state = makeState({ time });
     expect(applyParsedThreadFilterQuery(state, parseThreadFilterQuery('hello')).time).toBe(time);
-    expect(applyParsedThreadFilterQuery(state, parseThreadFilterQuery('updated:0d')).time).toBe(time);
-    expect(applyParsedThreadFilterQuery(state, parseThreadFilterQuery('updated:>30d')).time).toEqual({
+    expect(applyParsedThreadFilterQuery(state, parseThreadFilterQuery('updated:0d')).time).toBe(
+      time
+    );
+    expect(
+      applyParsedThreadFilterQuery(state, parseThreadFilterQuery('updated:>30d')).time
+    ).toEqual({
       kind: 'olderThan',
       days: 30,
     });
+  });
+});
+
+const crossRoom = { crossRoom: true };
+
+it('gates cross-room syntax without changing what single-room searches treat as text', () => {
+  const query = 'in:"Sample Space" -from:"Sample Name" is:dm -is:waiting';
+  expectParsed(query, {
+    freeText: 'in:"Sample Space" -from:"Sample Name"',
+    unsupportedTail: 'is:dm -is:waiting',
+  });
+  const parsed = parseThreadFilterQuery(query, crossRoom);
+  expect(parsed).toMatchObject({
+    freeText: '',
+    unsupportedTail: '',
+    crossRoom: {
+      dm: 'include',
+      waiting: 'exclude',
+      inTerms: [{ value: 'Sample Space', state: 'include' }],
+      fromTerms: [{ value: 'Sample Name', state: 'exclude' }],
+    },
+  });
+  const state = applyParsedThreadFilterQuery(
+    makeState({ time: { kind: 'within', days: 7 } }),
+    parsed
+  );
+  expect(serializeThreadFilterQuery(state)).toBe('');
+  expect(parseThreadFilterQuery(serializeThreadFilterQuery(state, crossRoom), crossRoom)).toEqual(
+    parsed
+  );
+  expect(
+    applyParsedThreadFilterQuery(state, parseThreadFilterQuery('hello', crossRoom))
+  ).toMatchObject({
+    dm: undefined,
+    waiting: undefined,
+    inTerms: undefined,
+    fromTerms: undefined,
+    time: { kind: 'within', days: 7 },
+    freeText: 'hello',
+  });
+});
+
+it('supports escaped operands and negation while keeping unsupported combinations out of filters', () => {
+  const query = String.raw`is:waiting -is:dm -in:"Design \"Bench\"" FROM:me from:"Tape OR Glue" notebook`;
+  const parsed = parseThreadFilterQuery(query, crossRoom);
+  expect(parsed.freeText).toBe('notebook');
+  expect(parsed.crossRoom).toEqual({
+    waiting: 'include',
+    dm: 'exclude',
+    inTerms: [{ value: 'Design "Bench"', state: 'exclude' }],
+    fromTerms: [
+      { value: 'me', state: 'include' },
+      { value: 'Tape OR Glue', state: 'include' },
+    ],
+  });
+  const state = applyParsedThreadFilterQuery(makeState(), parsed);
+  expect(parseThreadFilterQuery(serializeThreadFilterQuery(state, crossRoom), crossRoom)).toEqual(
+    parsed
+  );
+  expect(parseThreadFilterQuery('is:dm OR is:waiting in: from:""', crossRoom)).toMatchObject({
+    unsupportedTail: 'is:dm OR is:waiting in: from:""',
+    crossRoom: { dm: undefined, waiting: undefined, inTerms: undefined, fromTerms: undefined },
+  });
+});
+
+it('combines Time with cross-room DSL in agentless views', () => {
+  const parsed = parseThreadFilterQuery('updated:>7d is:dm -is:snoozed in:"Sample Space"', {
+    crossRoom: true,
+    agentFilters: false,
+  });
+  expect(parsed).toMatchObject({
+    time: { kind: 'olderThan', days: 7 },
+    status: { snoozed: 'exclude' },
+    crossRoom: { dm: 'include', inTerms: [{ value: 'Sample Space', state: 'include' }] },
+    unsupportedTail: '',
   });
 });

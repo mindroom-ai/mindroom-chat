@@ -48,11 +48,7 @@ const TestFilters = ({
         grouped={grouped}
         hasMindroomAgents={hasMindroomAgents}
         onUpdate={setState}
-        roomsFacet={
-          rooms
-            ? { panel: <span>Room options</span>, labels: new Map(), onRemove: vi.fn() }
-            : undefined
-        }
+        roomsFacet={rooms ? { panel: <span>Room options</span>, labels: new Map() } : undefined}
         tagsFacet={{
           tags: ['sample'],
           selected: state.tags,
@@ -89,7 +85,7 @@ it('counts only owned facets, switches them with the keyboard, and clears them w
       rooms
       initial={{
         ...createDefaultRoomThreadFilterState('compact'),
-        rooms: ['!sample:example.org'],
+        scope: { exclude: ['room:!sample:example.org'] },
         forMe: true,
         time: { kind: 'within', days: 7 },
       }}
@@ -110,6 +106,7 @@ it('counts only owned facets, switches them with the keyboard, and clears them w
   expect(button.getAttribute('aria-label')).toBe('Filters (2)');
   fireEvent.click(within(panel).getByRole('button', { name: 'Clear facet filters' }));
   expect(button.getAttribute('aria-label')).toBe('Filters');
+  expect(screen.getByTestId('state').textContent).not.toContain('"scope"');
   expect(screen.getByTestId('state').textContent).toContain('"forMe":true');
   expect(screen.getByTestId('state').textContent).toContain('"time":{"kind":"within","days":7}');
   fireEvent.keyDown(tags, { key: 'Escape' });

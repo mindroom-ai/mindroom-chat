@@ -322,7 +322,7 @@ it.each([
       idle: 'include',
       statusMode: 'or',
       people: ['@sample:example.org'],
-      rooms: ['!sample:example.org'],
+      scope: { include: ['room:!sample:example.org'] },
       tags: new Map([['sample', 'include']]),
       freeText: 'sample',
       unsupportedQuery: 'from:sample',
@@ -345,37 +345,6 @@ it.each([
     expect(serializeThreadFilterState(migrated)).not.toHaveProperty('tab');
   }
 );
-
-describe('space rooms filter persistence and projection', () => {
-  it('deduplicates, sorts, and round-trips rooms, keeps them in agentless rooms, and clears on reset', async () => {
-    const { serializeThreadFilterState, deserializeThreadFilterState, projectThreadFilterState } =
-      await import('./roomThreadOverviewModel');
-
-    const withRooms = {
-      ...createDefaultThreadFilterState(),
-      rooms: ['!b:example.org', '!a:example.org', '!b:example.org'],
-    };
-    const serialized = serializeThreadFilterState(withRooms);
-    expect(serialized.rooms).toEqual(['!a:example.org', '!b:example.org']);
-    expect(deserializeThreadFilterState(serialized).rooms).toEqual([
-      '!a:example.org',
-      '!b:example.org',
-    ]);
-    expect(
-      deserializeThreadFilterState({
-        ...serialized,
-        rooms: ['!z:example.org', 42, '!a:example.org', '!z:example.org'],
-      }).rooms
-    ).toEqual(['!a:example.org', '!z:example.org']);
-    expect(
-      serializeThreadFilterState({ ...createDefaultThreadFilterState(), rooms: [] }).rooms
-    ).toBeUndefined();
-    expect(deserializeThreadFilterState({ ...serialized, rooms: [] }).rooms).toBeUndefined();
-
-    expect(projectThreadFilterState(withRooms, false).rooms).toEqual(withRooms.rooms);
-    expect(createDefaultThreadFilterState().rooms).toBeUndefined();
-  });
-});
 
 describe('room defaults and time filters', () => {
   it('provides fresh view-specific defaults', () => {
@@ -437,4 +406,82 @@ describe('room defaults and time filters', () => {
       expect(projectThreadFilterState(state, agents).time).toEqual(time);
     }
   });
+});
+
+describe('multi-room scope persistence and projection', () => {
+  it('migrates legacy room IDs on read and saves only canonical scope rules', async () => {
+    const { deserializeThreadFilterState, serializeThreadFilterState } =
+      await import('./roomThreadOverviewModel');
+    const migrated = deserializeThreadFilterState({
+      v: 2,
+      snoozed: 'any',
+      rooms: ['!b:example.org', '!a:example.org', 42, '', '!b:example.org'],
+    });
+    const scope = { include: ['room:!a:example.org', 'room:!b:example.org'] };
+    expect(migrated.scope).toEqual(scope);
+    const saved = serializeThreadFilterState(migrated);
+    expect(saved).not.toHaveProperty('rooms');
+    expect(saved.scope).toEqual(scope);
+    expect(deserializeThreadFilterState(saved)).toEqual(migrated);
+  });
+
+  it('keeps scope active in every projection and in the sort signature until Reset', async () => {
+    const {
+      createThreadSortControlSignature,
+      deserializeThreadFilterState,
+      hasActiveThreadFilters,
+      hasSearchOnlyThreadFilters,
+      projectThreadFilterState,
+      showsFilteredEmptyState,
+    } = await import('./roomThreadOverviewModel');
+    const scope = { include: ['group:dm'], exclude: ['space:!b:example.org', 'group:agent'] };
+    const state = deserializeThreadFilterState({
+      v: 2,
+      snoozed: 'any',
+      scope: {
+        include: ['group:dm', 'group:agent', 'bogus'],
+        exclude: [...scope.exclude, 'group:agent'],
+      },
+    });
+    expect(state.scope).toEqual({ ...scope, exclude: [...scope.exclude].sort() });
+    for (const agents of [true, false]) {
+      expect(projectThreadFilterState(state, agents).scope).toEqual(state.scope);
+    }
+    expect(hasActiveThreadFilters(state)).toBe(true);
+    expect(hasSearchOnlyThreadFilters(state)).toBe(false);
+    expect(showsFilteredEmptyState(0, 0, state)).toBe(true);
+    const signature = createThreadSortControlSignature({ state });
+    expect(
+      createThreadSortControlSignature({
+        state: {
+          ...state,
+          scope: { ...state.scope, exclude: ['space:!b:example.org', 'group:agent'] },
+        },
+      })
+    ).toBe(signature);
+    const reset = createDefaultThreadFilterState();
+    expect(createThreadSortControlSignature({ state: reset })).not.toBe(signature);
+    expect(hasActiveThreadFilters(reset)).toBe(false);
+  });
+});
+
+it.each([
+  ['today', 1],
+  ['7d', 7],
+  ['30d', 30],
+] as const)('migrates legacy recency %s to Time', (recency, days) => {
+  const state = deserializeThreadFilterState({
+    ...serializeThreadFilterState(createDefaultThreadFilterState()),
+    recency,
+  });
+  expect(state.time).toEqual({ kind: 'within', days });
+  expect(serializeThreadFilterState(state)).not.toHaveProperty('recency');
+});
+
+it('prefers a valid Time filter over legacy recency', () => {
+  const time = { kind: 'olderThan', days: 7 };
+  expect(deserializeThreadFilterState({ v: 2, time, recency: 'today' }).time).toEqual(time);
+  expect(
+    deserializeThreadFilterState({ v: 2, time: { kind: 'within', days: 0 }, recency: 'today' }).time
+  ).toEqual({ kind: 'within', days: 1 });
 });

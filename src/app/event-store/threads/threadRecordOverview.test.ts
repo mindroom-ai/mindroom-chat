@@ -6,6 +6,7 @@ import {
   computeThreadRecordTagCounts,
   filterThreadRecordRootIds,
   matchesThreadRecordFilterState,
+  getThreadRecordActivityTs,
   matchesThreadTimeFilter,
   resolveThreadRecordOverviewRootIds,
 } from './threadRecordOverview';
@@ -411,9 +412,9 @@ describe('thread time filtering', () => {
     [recordAt('$live-wins', cutoff, cutoff - 1), true, false],
     [recordAt('$unknown'), false, false],
   ] as const)('compares timestamps (%j)', (record, recent, old) => {
-    expect(matchesThreadTimeFilter(record, undefined, now)).toBe(true);
-    expect(matchesThreadTimeFilter(record, within, now)).toBe(recent);
-    expect(matchesThreadTimeFilter(record, olderThan, now)).toBe(old);
+    expect(matchesThreadTimeFilter(getThreadRecordActivityTs(record), undefined, now)).toBe(true);
+    expect(matchesThreadTimeFilter(getThreadRecordActivityTs(record), within, now)).toBe(recent);
+    expect(matchesThreadTimeFilter(getThreadRecordActivityTs(record), olderThan, now)).toBe(old);
   });
 
   it('filters by time alone and requires it even with OR statuses', () => {

@@ -1,5 +1,6 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
+import { IconMinus } from '@tabler/icons-react';
 import { Checkbox, config, Text, toRem } from 'folds';
 import * as css from './ThreadFilterDropdown.css';
 
@@ -15,11 +16,17 @@ export type ThreadFilterOption = {
   key?: string;
   /** Overrides `optionAttribute` for this row (e.g. `data-subspace-option`). */
   rowAttribute?: string;
+  rowValue?: string;
   checked: boolean;
+  checkboxLabel?: string;
   /** Partial group selection: renders as indeterminate (`aria-checked="mixed"`). */
   indeterminate?: boolean;
   /** Checked to hide the threads it matches rather than to keep them. */
   excluded?: boolean;
+  /** A separate action for rows that offer both inclusion and exclusion. */
+  excludeButton?: { label: string; pressed: boolean; onToggle: () => void };
+  /** Optional non-interactive section title before this row. */
+  sectionLabel?: string;
   /** Logical indentation level (capped at 3) for nested items. */
   indent?: number;
   /** Renders the row as a subtle group header (bold name + top spacing). */
@@ -35,6 +42,7 @@ export type ThreadFilterPanelProps = {
   name: string;
   /** The data attribute that carries each row's ID, such as `data-tag-option`. */
   optionAttribute: string;
+  label?: string;
   searchLabel: string;
   noMatchLabel: string;
   /** The rows that match the search, in list order. Called only while the panel is open. */
@@ -46,6 +54,7 @@ export type ThreadFilterPanelProps = {
 export function ThreadFilterPanel({
   name,
   optionAttribute,
+  label,
   searchLabel,
   noMatchLabel,
   options,
@@ -56,14 +65,14 @@ export function ThreadFilterPanel({
   const listRef = useRef<HTMLDivElement>(null);
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target;
-    if (!(target instanceof HTMLInputElement)) return;
-    if (event.key === 'Enter' && target.type === 'checkbox') {
+    if (!(target instanceof HTMLElement)) return;
+    if (event.key === 'Enter' && target instanceof HTMLInputElement && target.type === 'checkbox') {
       event.preventDefault();
       target.click();
       return;
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    const stops = [...(panelRef.current?.querySelectorAll<HTMLInputElement>('input') ?? [])];
+    const stops = [...(panelRef.current?.querySelectorAll<HTMLElement>('input, button') ?? [])];
     const at = stops.indexOf(target);
     if (at < 0) return;
     event.preventDefault();
@@ -71,7 +80,7 @@ export function ThreadFilterPanel({
     next?.focus({ preventScroll: true });
     // Scroll only the list, for the same reason the search field opens without scrolling.
     const list = listRef.current;
-    const row = next?.closest('label');
+    const row = next?.closest(`.${css.OptionRow}, label`);
     if (!list || !row) return;
     const shown = list.getBoundingClientRect();
     const box = row.getBoundingClientRect();
@@ -84,6 +93,8 @@ export function ThreadFilterPanel({
     <div
       ref={panelRef}
       className={css.Panel}
+      role={label ? 'group' : undefined}
+      aria-label={label}
       onKeyDown={handleKeyDown}
       {...dataPart(name, 'panel')}
     >
@@ -112,16 +123,18 @@ export function ThreadFilterPanel({
       >
         {rows.map((option) => {
           const indent = Math.min(option.indent ?? 0, 3);
-          return (
+          const label = (
             <label
-              key={option.key ?? option.id}
-              className={classNames(css.Option, option.groupHeader && css.OptionGroupHeader)}
+              className={classNames(
+                css.Option,
+                option.groupHeader && !option.excludeButton && css.OptionGroupHeader
+              )}
               style={
                 indent > 0
                   ? { paddingInlineStart: `calc(${config.space.S200} + ${toRem(indent * 16)})` }
                   : undefined
               }
-              {...{ [option.rowAttribute ?? optionAttribute]: option.id }}
+              {...{ [option.rowAttribute ?? optionAttribute]: option.rowValue ?? option.id }}
             >
               <Checkbox
                 ref={(el) => {
@@ -131,6 +144,7 @@ export function ThreadFilterPanel({
                 variant={option.excluded ? 'Critical' : 'Primary'}
                 size="200"
                 checked={option.checked}
+                aria-label={option.checkboxLabel}
                 aria-checked={option.indeterminate ? 'mixed' : option.checked}
                 // folds leaves onChange out of its Checkbox type; the click toggles the choice.
                 readOnly
@@ -143,6 +157,35 @@ export function ThreadFilterPanel({
                 </Text>
               )}
             </label>
+          );
+          const { excludeButton } = option;
+          return (
+            <Fragment key={option.key ?? option.id}>
+              {option.sectionLabel && (
+                <Text as="div" size="T200" className={css.SectionLabel}>
+                  {option.sectionLabel}
+                </Text>
+              )}
+              {excludeButton ? (
+                <div
+                  className={classNames(css.OptionRow, option.groupHeader && css.OptionGroupHeader)}
+                >
+                  {label}
+                  <button
+                    type="button"
+                    className={css.ExcludeButton}
+                    aria-label={excludeButton.label}
+                    title={excludeButton.label}
+                    aria-pressed={excludeButton.pressed}
+                    onClick={excludeButton.onToggle}
+                  >
+                    <IconMinus size={14} stroke={2} aria-hidden="true" />
+                  </button>
+                </div>
+              ) : (
+                label
+              )}
+            </Fragment>
           );
         })}
         {rows.length === 0 && (

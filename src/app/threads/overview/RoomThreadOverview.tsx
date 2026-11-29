@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Box, Icon, Icons, type IconSrc, Text, Tooltip, toRem } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +12,7 @@ import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
 import { ActiveFilterChips } from './ActiveFilterChips';
 import { resolveSelectedPersonLabels, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { ThreadInfoPopover } from './ThreadInfoPopover';
+import { ThreadSearchBar } from './ThreadSearchBar';
 import { ThreadSortControl } from './ThreadSortControl';
 import type { CompactThreadLayout } from './compactRoomSections';
 import type { RoomsFacet, ThreadFilterView, UpdateThreadFilters } from './threadFilterFacets';
@@ -41,89 +42,10 @@ const VISUALLY_HIDDEN = {
 
 export type { ThreadFilterState, ThreadFilterKey };
 
-// ─── ThreadSearchBar ────────────────────────────────────────────────────────
-
-function ThreadSearchBar({
-  searchQuery,
-  filtering,
-  onSearchQueryChange,
-}: {
-  searchQuery: string;
-  /** The query filters by something no other control shows, so the button lights up. */
-  filtering: boolean;
-  onSearchQueryChange: (query: string) => void;
-}) {
-  const { t } = useTranslation();
-  // Collapsed until asked for, even while a query filters; the button then shows that it does.
-  const [expanded, setExpanded] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const handleToggle = useCallback(() => {
-    setExpanded((prev) => {
-      if (!prev) {
-        setTimeout(() => inputRef.current?.focus(), 0);
-      }
-      return !prev;
-    });
-  }, []);
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (searchQuery.length === 0) {
-          setExpanded(false);
-        }
-      }
-    },
-    [searchQuery]
-  );
-
-  return (
-    <div className={css.SearchContainer} data-search-bar="true">
-      <TooltipProvider
-        position="Bottom"
-        align="Center"
-        tooltip={
-          <Tooltip style={{ maxWidth: toRem(160) }}>
-            <Text size="T200">{t('mindroomUi.threads.roomThreadOverview.searchThreads')}</Text>
-          </Tooltip>
-        }
-      >
-        {(triggerRef) => (
-          <button
-            ref={triggerRef}
-            type="button"
-            className={classNames(css.InfoButton, filtering && css.SearchButtonFiltering)}
-            onClick={handleToggle}
-            aria-label={t('mindroomUi.threads.roomThreadOverview.searchThreads')}
-            aria-expanded={expanded}
-            data-search-toggle="true"
-          >
-            <Icon size="50" src={Icons.Search} />
-          </button>
-        )}
-      </TooltipProvider>
-      {expanded && (
-        <input
-          ref={inputRef}
-          type="text"
-          className={css.SearchInput}
-          value={searchQuery}
-          onChange={(e) => onSearchQueryChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={t('mindroomUi.threads.roomThreadOverview.searchThreads2')}
-          aria-label={t('mindroomUi.threads.roomThreadOverview.searchThreads')}
-          data-search-input="true"
-        />
-      )}
-    </div>
-  );
-}
-
-// ─── RoomThreadOverview ──────────────────────────────────────────────────────
-
 export type RoomThreadOverviewProps = {
   hasMindroomAgents: boolean;
+  crossRoomDsl?: boolean;
+  searchResetKey?: number;
   view?: ThreadFilterView;
   threadCount: number;
   totalThreadCount: number;
@@ -153,8 +75,8 @@ const noop = () => {};
 
 // The Time control owns the committed filter, so it isn't in the serialized search.
 // Still include it in draft reconciliation: removing a Time chip must discard its old token.
-const searchDraftKey = (query: string, time: ThreadFilterState['time']) =>
-  JSON.stringify([query, time?.kind, time?.days]);
+const searchDraftKey = (query: string, time: ThreadFilterState['time'], resetKey: number) =>
+  JSON.stringify([query, time?.kind, time?.days, resetKey]);
 
 /** A filter-bar toggle that shows only its icon on a narrow bar. */
 function ThreadBarToggle({
@@ -202,6 +124,8 @@ function ThreadBarToggle({
 export function RoomThreadOverview({
   hasMindroomAgents,
   view = 'threads',
+  crossRoomDsl = false,
+  searchResetKey = 0,
   threadCount,
   totalThreadCount,
   statusCounts,
@@ -228,15 +152,20 @@ export function RoomThreadOverview({
   const { t } = useTranslation();
   const filtersActive = hasActiveThreadFilters(state);
   const grouped = layout !== 'list';
-  const canonicalSearchQuery = hasMindroomAgents
-    ? serializeThreadFilterQuery(state)
-    : state.freeText;
+  const canonicalQueryOf = useCallback(
+    (filters: ThreadFilterState) =>
+      hasMindroomAgents || crossRoomDsl
+        ? serializeThreadFilterQuery(filters, { crossRoom: crossRoomDsl })
+        : filters.freeText,
+    [crossRoomDsl, hasMindroomAgents]
+  );
+  const canonicalSearchQuery = canonicalQueryOf(state);
   const personLabels =
     peopleFacet && state.people?.length
       ? resolveSelectedPersonLabels(peopleFacet.rooms ?? [peopleFacet.room], state.people)
       : undefined;
   const [searchQueryDraft, setSearchQueryDraft] = useState(canonicalSearchQuery);
-  const searchStateKey = searchDraftKey(canonicalSearchQuery, state.time);
+  const searchStateKey = searchDraftKey(canonicalSearchQuery, state.time, searchResetKey);
   const expectedSearchStateKey = useRef<string>(undefined);
 
   useEffect(() => {
@@ -248,14 +177,17 @@ export function RoomThreadOverview({
   const handleSearch = useCallback(
     (query: string) => {
       setSearchQueryDraft(query);
-      const next = applyThreadSearchQuery(state, query, hasMindroomAgents);
+      const next = applyThreadSearchQuery(state, query, hasMindroomAgents, {
+        crossRoom: crossRoomDsl,
+      });
       expectedSearchStateKey.current = searchDraftKey(
-        hasMindroomAgents ? serializeThreadFilterQuery(next) : next.freeText,
-        next.time
+        canonicalQueryOf(next),
+        next.time,
+        searchResetKey
       );
       onSearchQueryChange(query);
     },
-    [hasMindroomAgents, onSearchQueryChange, state]
+    [canonicalQueryOf, crossRoomDsl, hasMindroomAgents, onSearchQueryChange, searchResetKey, state]
   );
 
   const countSummary = filtersActive
@@ -419,6 +351,7 @@ export function RoomThreadOverview({
           onUpdate={onUpdateFilters}
         />
         <ThreadSearchBar
+          crossRoomDsl={crossRoomDsl}
           searchQuery={searchQueryDraft}
           filtering={hasSearchOnlyThreadFilters(state)}
           onSearchQueryChange={handleSearch}

@@ -49,6 +49,43 @@
     "orQueryNote": "An OR search is active. Edit or clear it to change visibility.",
     "all": "All"
   },
+  "allThreads": {
+    "searchPlaceholder": "Search: in:… from:…",
+    "views": {
+      "label": "Views",
+      "everything": "Everything",
+      "waitingOnMe": "Waiting on me",
+      "agentsOnly": "Agents only",
+      "humansOnly": "Humans only",
+      "savedViews": "Saved views",
+      "saveCurrent": "Save current view…",
+      "name": "View name",
+      "save": "Save",
+      "cancel": "Cancel",
+      "delete": "Delete {{name}}",
+      "duplicateName": "A view with that name already exists.",
+      "limit": "You can save up to {{max}} views.",
+      "storageError": "Could not update saved views on this device."
+    },
+    "everything": "Everything (All threads)",
+    "badge": {
+      "dm": "DM · {{name}}",
+      "agent": "Agent · {{name}}"
+    },
+    "empty": {
+      "noRooms": "No conversation rooms yet."
+    },
+    "composer": {
+      "postToRoom": "Post to {{room}}",
+      "draftPinned": "Draft for {{room}}",
+      "readOnly": "No selected rooms allow posting.",
+      "searchRooms": "Search destinations",
+      "noMatches": "No destinations match your search."
+    },
+    "onboarding": {
+      "openSetup": "Open setup"
+    }
+  },
   "errors": {
     "noConnection": "Couldn't reach the server. Check your connection and try again.",
     "newVersion": "A new version of MindRoom is available. Reload to use it.",

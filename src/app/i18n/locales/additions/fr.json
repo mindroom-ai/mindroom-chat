@@ -51,6 +51,43 @@
     "orQueryNote": "Une recherche OR est active. Modifiez-la ou effacez-la pour changer la visibilité.",
     "all": "Tous"
   },
+  "allThreads": {
+    "searchPlaceholder": "Rechercher : in:… from:…",
+    "views": {
+      "label": "Vues",
+      "everything": "Tout",
+      "waitingOnMe": "En attente de ma réponse",
+      "agentsOnly": "Agents uniquement",
+      "humansOnly": "Humains uniquement",
+      "savedViews": "Vues enregistrées",
+      "saveCurrent": "Enregistrer la vue actuelle…",
+      "name": "Nom de la vue",
+      "save": "Enregistrer",
+      "cancel": "Annuler",
+      "delete": "Supprimer {{name}}",
+      "duplicateName": "Une vue porte déjà ce nom.",
+      "limit": "Vous pouvez enregistrer jusqu’à {{max}} vues.",
+      "storageError": "Impossible de mettre à jour les vues enregistrées sur cet appareil."
+    },
+    "everything": "Tout (Tous les fils)",
+    "badge": {
+      "dm": "Message direct · {{name}}",
+      "agent": "Agent · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Aucun salon de discussion pour le moment."
+    },
+    "composer": {
+      "postToRoom": "Publier dans {{room}}",
+      "draftPinned": "Brouillon pour {{room}}",
+      "readOnly": "Aucun salon sélectionné ne permet de publier.",
+      "searchRooms": "Rechercher une destination",
+      "noMatches": "Aucune destination ne correspond à votre recherche."
+    },
+    "onboarding": {
+      "openSetup": "Ouvrir la configuration"
+    }
+  },
   "errors": {
     "noConnection": "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.",
     "newVersion": "Une nouvelle version de MindRoom est disponible. Rechargez pour l’utiliser.",

@@ -289,7 +289,6 @@ test.describe.serial('Space Threads overview', () => {
       const backendRoomId = workspace.rooms['backend-api'];
       const webRoomId = workspace.rooms['web-client'];
       const infraRoomId = workspace.rooms['infra-ops'];
-      const ciRoomId = workspace.rooms['ci-runners'];
       const popover = await openFilterFacet(toolbar, 'Rooms');
       const roomsPanel = popover.locator('[data-room-filter-panel]');
       const roomOption = (id: string) => roomsPanel.locator(`[data-room-option="${id}"]`);
@@ -297,7 +296,9 @@ test.describe.serial('Space Threads overview', () => {
         `[data-subspace-option="${workspace.platformSpaceId}"]`
       );
       const platformCheckbox = platformOption.getByRole('checkbox');
-      const webChip = toolbar.getByRole('button', { name: 'Remove filter: Room: web-client' });
+      const webChip = toolbar.getByRole('button', {
+        name: 'Remove filter: Include: web-client',
+      });
       await expect(roomsPanel.locator('[data-room-option]')).toHaveCount(4);
       await expect(platformOption).toBeVisible();
       await expectAvatarImageLoaded(roomOption(backendRoomId).locator('img'));
@@ -311,23 +312,31 @@ test.describe.serial('Space Threads overview', () => {
       ).toBeVisible();
       await saveShot(page, 'after-space-threads-dropdown.png');
 
-      // Toggle Platform subspace group: checked -> partial (indeterminate) -> re-checked -> Clear.
+      // The Platform include stays selected while a room in it is excluded separately.
       await platformOption.click();
-      await expect(filtersButton).toHaveAccessibleName('Filters (2)');
+      await expect(filtersButton).toHaveAccessibleName('Filters (1)');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
       await expect(platformCheckbox).toBeChecked();
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
       await expect(page.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
-      await roomOption(ciRoomId).click();
-      await expect(filtersButton).toHaveAccessibleName('Filters (1)');
-      await expect(platformCheckbox).toHaveAttribute('aria-checked', 'mixed');
-      await expect(page.getByText('Cache build artifacts across runners')).toBeHidden();
-
-      await platformOption.click();
+      const excludeCI = roomsPanel.getByRole('button', {
+        name: 'Exclude: ci-runners',
+        exact: true,
+      });
+      await excludeCI.click();
+      await expect(excludeCI).toHaveAttribute('aria-pressed', 'true');
       await expect(filtersButton).toHaveAccessibleName('Filters (2)');
-      await expect(platformCheckbox).toBeChecked();
+      await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
+      await expect(platformCheckbox).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByText('Cache build artifacts across runners')).toBeHidden();
+      await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
+
+      await excludeCI.click();
+      await expect(excludeCI).toHaveAttribute('aria-pressed', 'false');
+      await expect(filtersButton).toHaveAccessibleName('Filters (1)');
+      await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
 
       await popover.getByRole('button', { name: 'Clear facet filters' }).click();
@@ -420,7 +429,7 @@ test.describe.serial('Space Threads overview', () => {
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeHidden();
 
       // The peer wrote only in web-client, so adding backend-api leaves no matching threads.
-      await popover.getByRole('tab', { name: 'Rooms', exact: true }).click();
+      await openFilterFacet(toolbar, 'Rooms');
       await roomOption(backendRoomId).click();
       await expect(filtersButton).toHaveAccessibleName('Filters (2)');
       await expect(toolbar.locator('[data-thread-count]')).toHaveText('0');
@@ -509,7 +518,7 @@ test.describe.serial('Space Threads overview', () => {
       const rooms = await openFilterFacet(toolbar, 'Rooms');
       await rooms.locator(`[data-subspace-option="${workspace.platformSpaceId}"]`).click();
       await closeFilterPopover(toolbar);
-      await expect(filtersButton).toHaveAccessibleName('Filters (2)');
+      await expect(filtersButton).toHaveAccessibleName('Filters (1)');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
@@ -545,7 +554,7 @@ test.describe.serial('Space Threads overview', () => {
           '[data-swipe-thread-stage], [data-swipe-stage], [data-swipe-hold-shield], [data-swipe-dim]'
         )
       ).toHaveCount(0, { timeout: 10_000 });
-      await expect(filtersButton).toHaveAccessibleName('Filters (2)');
+      await expect(filtersButton).toHaveAccessibleName('Filters (1)');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('2 of 4 rooms');
       await expect(page.getByText('Blue-green deploy rollback checklist')).toBeVisible();
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();

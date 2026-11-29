@@ -66,7 +66,7 @@ export function UnifiedFiltersPopover({
           {
             id: 'rooms',
             label: t('spaceThreads.roomFilter.label'),
-            count: state.rooms?.length ?? 0,
+            count: (state.scope?.include?.length ?? 0) + (state.scope?.exclude?.length ?? 0),
             panel: roomsFacet.panel,
           },
         ]
@@ -258,7 +258,7 @@ export function UnifiedFiltersPopover({
                   onUpdate((prev) => {
                     const next: ThreadFilterState = {
                       ...prev,
-                      rooms: undefined,
+                      scope: undefined,
                       people: undefined,
                       tags: defaults.tags,
                     };

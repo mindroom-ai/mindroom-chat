@@ -7,6 +7,10 @@ import {
   removeTagFilter,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
+import { serializeThreadTextTerm } from '../../event-store/threads/threadFilterDsl';
+import { getScopeRuleChips, removeScopeRule } from '../../event-store/threads/threadFilterScope';
+import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { useThreadTimeLabels } from './ThreadTimeFilter';
 import {
@@ -46,17 +50,56 @@ export function ActiveFilterChips({
     update: (prev: ThreadFilterState) => ThreadFilterState
   ) => chips.push({ key, label, remove: () => onUpdate(update) });
 
-  roomsFacet?.labels.forEach((value, id) =>
-    chips.push({
-      key: `room:${id}`,
-      label: t('threadFilter.roomChip', { value }),
-      remove: () => roomsFacet.onRemove(id),
-    })
-  );
+  for (const { id, mode } of getScopeRuleChips(state.scope)) {
+    add(
+      `scope:${mode}:${id}`,
+      t(mode === 'include' ? 'allThreads.scope.include' : 'allThreads.scope.exclude', {
+        name: roomsFacet?.labels.get(id) ?? revealDirectionControls(id.slice(id.indexOf(':') + 1)),
+      }),
+      (prev) => ({ ...prev, scope: removeScopeRule(prev.scope, mode, id) })
+    );
+  }
+  if (isRestrictedTriState(state.waiting)) {
+    const label = t('allThreads.views.waitingOnMe');
+    add(
+      'waiting',
+      state.waiting === 'include' ? label : t('allThreads.scope.exclude', { name: label }),
+      (prev) => ({ ...prev, waiting: undefined })
+    );
+  }
+  if (isRestrictedTriState(state.dm)) {
+    const label = t('featureUi.homeNav.directMessages');
+    add(
+      'dm',
+      state.dm === 'include' ? label : t('allThreads.scope.exclude', { name: label }),
+      (prev) => ({ ...prev, dm: undefined })
+    );
+  }
+  if (isRestrictedTriState(state.agent)) {
+    add(
+      'agent',
+      t(state.agent === 'include' ? 'allThreads.views.agentsOnly' : 'allThreads.views.humansOnly'),
+      (prev) => ({ ...prev, agent: undefined })
+    );
+  }
+  for (const [field, token] of [
+    ['inTerms', 'in'],
+    ['fromTerms', 'from'],
+  ] as const) {
+    for (const term of state[field] ?? []) {
+      const key = serializeThreadTextTerm(token, term);
+      add(key, revealDirectionControls(key), (prev) => {
+        const terms = prev[field]?.filter(
+          ({ value }) => value.toLowerCase() !== term.value.toLowerCase()
+        );
+        return { ...prev, [field]: terms?.length ? terms : undefined };
+      });
+    }
+  }
   state.people?.forEach((id) =>
     add(
       `person:${id}`,
-      t('threadFilter.personChip', { value: personLabels?.get(id) ?? id }),
+      t('threadFilter.personChip', { value: revealDirectionControls(personLabels?.get(id) ?? id) }),
       (prev) => ({
         ...prev,
         people: prev.people?.includes(id) ? toggleThreadPerson(prev.people, id) : prev.people,
@@ -68,7 +111,7 @@ export function ActiveFilterChips({
       add(
         `tag:${tag}`,
         t(status === 'exclude' ? 'threadFilter.excludedTagChip' : 'threadFilter.tagChip', {
-          value: tag,
+          value: revealDirectionControls(tag),
         }),
         (prev) => removeTagFilter(prev, tag)
       );
@@ -79,14 +122,18 @@ export function ActiveFilterChips({
       time: undefined,
     }));
   if (state.freeText)
-    add('search', t('threadFilter.searchChip', { value: state.freeText }), (prev) => ({
-      ...prev,
-      freeText: '',
-    }));
+    add(
+      'search',
+      t('threadFilter.searchChip', { value: revealDirectionControls(state.freeText) }),
+      (prev) => ({
+        ...prev,
+        freeText: '',
+      })
+    );
   if (state.unsupportedQuery)
     add(
       'unsupported',
-      t('threadFilter.unsupportedChip', { value: state.unsupportedQuery }),
+      t('threadFilter.unsupportedChip', { value: revealDirectionControls(state.unsupportedQuery) }),
       (prev) => ({ ...prev, unsupportedQuery: '' })
     );
   THREAD_FILTER_KEYS.forEach((key) => {
@@ -134,7 +181,7 @@ export function ActiveFilterChips({
             remove();
           }}
         >
-          <Text size="T200" truncate>
+          <Text as="span" size="T200" truncate {...ownDirectionLine}>
             {label}
           </Text>
           <IconX size={13} aria-hidden="true" />

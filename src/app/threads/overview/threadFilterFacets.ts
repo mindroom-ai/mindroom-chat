@@ -3,14 +3,14 @@ import {
   type ThreadFilterState,
   type TriState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 
 export type ThreadFilterView = 'compact' | 'threads' | 'space';
 export type UpdateThreadFilters = (update: (state: ThreadFilterState) => ThreadFilterState) => void;
 
 export type RoomsFacet = {
   panel: React.ReactNode;
-  labels: ReadonlyMap<string, string>;
-  onRemove: (id: string) => void;
+  labels: ReadonlyMap<ScopeRuleId, string>;
 };
 
 export const VISIBILITY_ROWS = [
