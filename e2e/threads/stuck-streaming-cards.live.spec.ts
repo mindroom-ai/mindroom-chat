@@ -12,6 +12,7 @@ import {
   sendRoomMessage,
   type MatrixSession,
 } from '../helpers/matrix';
+import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -21,10 +22,9 @@ import {
 
 // Agents stream their replies as one message that `m.replace` edits keep growing; the edit whose
 // `io.mindroom.stream_status` is terminal finishes it, and the thread's title notice follows. Once
-// that edit is on the server, no card of the room's Compact view may say "streaming" (nor list its
-// thread in the Working tab): whether the reader saw the edit live, missed it in a sync gap, or
-// reloaded after it, and never, not even for a moment, from what the page kept from before a
-// reload. Several agents stream in many threads of one busy room at once, most cards off screen;
+// that edit is on the server, no card of the room's Compact view may say "streaming": whether the
+// reader saw the edit live, missed it in a sync gap, or reloaded after it. Even a momentary state
+// restored from before a reload fails. Several agents stream in one busy room, most cards off screen;
 // the reader reloads while they stream (so the room's thread list is read mid-stream), the page
 // falls behind while they finish (a gap deeper than one /sync answer), and the server's thread
 // list is slow after the last reload, as in a room with hundreds of threads. Against the
@@ -340,8 +340,16 @@ const check = async (page: Page, world: World, engine: string, quietRoomId: stri
     filterState: createDefaultThreadFilterState(),
   });
   await openRoom(page, world);
-  // Verify the seed took effect before streaming, rather than relying on the room's default.
-  await expect(page.locator('[data-thread-tab="all"]')).toHaveAttribute('aria-pressed', 'true');
+  // Verify the seeded unfiltered Compact list before streaming, rather than using its defaults.
+  const toolbar = page.getByRole('toolbar', { name: 'Thread filters' });
+  await expect(toolbar.locator('[data-layout-option="list"]')).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  const visibility = await openFilterFacet(toolbar, 'Visibility');
+  await expect(visibility.getByRole('checkbox', { name: 'Include Done' })).toBeChecked();
+  await expect(visibility.getByRole('checkbox', { name: 'Include Snoozed' })).toBeChecked();
+  await closeFilterPopover(toolbar);
 
   // The reader watches the room while every agent starts replies in many threads.
   const streams: Stream[] = [];
