@@ -682,7 +682,15 @@ export const useRoomViewThreadState = ({
       replace: true,
       ...(replacementState !== undefined ? { state: replacementState } : {}),
     });
-  }, [effectiveThreadId, eventId, locationKey, locationState, navigateRoomThread, roomId, threadId]);
+  }, [
+    effectiveThreadId,
+    eventId,
+    locationKey,
+    locationState,
+    navigateRoomThread,
+    roomId,
+    threadId,
+  ]);
 
   useEffect(() => {
     if (effectiveViewMode === 'classic' || !isConfirmedMatrixEventId(effectiveThreadId)) return;

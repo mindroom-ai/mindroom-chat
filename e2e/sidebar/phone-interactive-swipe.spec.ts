@@ -22,7 +22,7 @@ import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 //    `lastExitedThread` (cancel + commit) without double-sliding.
 // 2. Thread -> Room swipe-back after creating a new thread across a soft-keyboard height change.
 // 3. Direct-link / reload thread swipe-back revealing live Room focused on the thread card.
-// 4. Space All threads <-> Thread 1:1 edge-swipe back with `<Activity>` scroll preservation and
+// 4. Space and app-wide All Threads <-> Thread 1:1 edge-swipe back with scroll preservation and
 //    cold-reload neutral backdrop fallback.
 // 5. PhoneNavDrawer open (left-edge drag) and close (swipe left on panel).
 // 6. PhoneMembersSheet close (swipe right on sheet) with cancel and commit.
@@ -1001,36 +1001,52 @@ for (const engine of ENGINES) {
       if (engine === 'webkit') await own.close();
     }
   });
+}
 
-  test(`${engine}: Space All threads ↔ Thread supports 1:1 edge-swipe back with scroll preservation and cold-reload fallback`, async ({
+for (const [engine, overview] of ENGINES.flatMap((engine) =>
+  (['space', 'threads', 'home'] as const).map((overview) => [engine, overview] as const)
+)) {
+  test(`${engine}: ${overview} All Threads ↔ Thread supports 1:1 edge-swipe back with scroll preservation and cold-reload fallback`, async ({
     browser,
   }, testInfo) => {
     test.skip(engine === 'webkit' && !WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE');
     test.setTimeout(240_000);
     const own = engine === 'webkit' ? await launchWebKit() : browser;
     try {
-      const seeded = await seed(engine, 'spacethreads', { withSpaceThreads: true });
-      const spaceId = seeded.spaceId!;
+      const seeded = await seed(engine, `overview${overview}`, { withSpaceThreads: true });
+      const { spaceId, spaceRoom } = seeded;
+      const space = overview === 'space';
+      const path = space ? `/${encodeURIComponent(spaceId!)}/threads` : `/${overview}`;
+      const overviewLayer = space
+        ? '[data-space-threads-layer]'
+        : `[data-all-threads-layer="${overview}"]`;
       const { context, page } = await signIn(own, seeded);
       try {
-        await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
-        const spaceThreadsPage = page.locator(`[data-space-threads-page="${spaceId}"]`);
-        const spaceList = page.locator('[data-space-threads-list="true"]');
-        await expect(spaceThreadsPage).toBeVisible({ timeout: 30_000 });
-        await expect(spaceList).toBeVisible({ timeout: 30_000 });
+        await page.goto(path);
+        const overviewPage = page.locator(overviewLayer);
+        const overviewList = overviewPage.locator('[data-space-threads-list="true"]');
+        const closeHomeDrawer = async () => {
+          if (overview !== 'home') return;
+          await expectDrawer(page, true, 'Home index opens the section drawer');
+          await menuButton(page).tap();
+          await expectDrawer(page, false, 'Home overview is ready to show');
+        };
+        await closeHomeDrawer();
+        await expect(overviewPage).toBeVisible({ timeout: 30_000 });
+        await expect(overviewList).toBeVisible({ timeout: 30_000 });
         await expect
-          .poll(() => spaceList.evaluate((el) => el.scrollHeight > el.clientHeight + 200), {
+          .poll(() => overviewList.evaluate((el) => el.scrollHeight > el.clientHeight + 200), {
             timeout: 30_000,
           })
           .toBe(true);
 
-        // Scroll Space All threads to a non-zero offset and tap a card already centered in view.
-        await spaceList.evaluate((el) => {
+        // Scroll the overview to a non-zero offset and tap a card already centered in view.
+        await overviewList.evaluate((el) => {
           el.scrollTop = 220;
         });
         await waitAnimationFrames(page, 2);
 
-        const picked = await spaceList.evaluate((scroller) => {
+        const picked = await overviewList.evaluate((scroller, roomId) => {
           const { top, bottom } = scroller.getBoundingClientRect();
           const buttons = Array.from(
             scroller.querySelectorAll<HTMLButtonElement>('button[data-thread-root-id]')
@@ -1040,6 +1056,7 @@ for (const engine of ENGINES) {
             const x = rect.left + rect.width / 2;
             const y = rect.top + rect.height / 2;
             if (
+              button.closest('[data-room-id]')?.getAttribute('data-room-id') === roomId &&
               rect.top >= top + 80 &&
               rect.bottom <= bottom - 80 &&
               button.contains(document.elementFromPoint(x, y))
@@ -1053,48 +1070,56 @@ for (const engine of ENGINES) {
             }
           }
           return null;
-        });
-        expect(picked, 'found a centered visible Space thread card').not.toBeNull();
-        expect(picked!.scrollTop, 'Space All threads is scrolled before opening').toBeGreaterThan(
-          100
-        );
+        }, spaceRoom);
+        expect(picked, 'found a centered visible thread card in the Space room').not.toBeNull();
+        expect(picked!.scrollTop, 'overview is scrolled before opening').toBeGreaterThan(100);
 
         await page.touchscreen.tap(picked!.x, picked!.y);
         await expect(page).toHaveURL(/threadId=/, { timeout: 20_000 });
+        expect(decodeURIComponent(new URL(page.url()).pathname).split('/').slice(1, 3)).toEqual([
+          spaceId,
+          spaceRoom,
+        ]);
         await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 20_000 });
         await expectLiveSwipeSettled(page);
         await waitAnimationFrames(page, 2);
 
-        // 1. 1:1 cancel swipe back over live parked Space All threads preserving scrollTop.
+        // 1. 1:1 cancel swipe back over live parked overview preserving scrollTop.
         const cancelDrag = await startTouchDrag(page, engine, 6, 420);
         try {
           await cancelDrag.moveTo(180, { steps: 10, stepMs: 16 });
           await waitAnimationFrames(page, 2);
 
           const stage = page.locator(
-            `[data-space-section-stage="${spaceId}"][data-swipe-thread-stage]`
+            `${space ? `[data-space-section-stage="${spaceId}"]` : '[data-all-threads-stage]'}[data-swipe-thread-stage]`
           );
           await expect(stage).toHaveCount(1);
-          expect(await stage.locator('canvas').count(), 'zero canvas bitmaps in Space stage').toBe(
-            0
-          );
+          await expect(stage.locator('canvas')).toHaveCount(0);
           await expect(page.locator('[data-swipe-backdrop]')).toHaveCount(0);
 
-          const under = page.locator('[data-space-threads-layer][data-swipe-under-thread]');
-          await expect(under, 'live Space All threads revealed underneath').toBeVisible();
-          const peekScrollTop = await spaceList.evaluate((el) => el.scrollTop);
+          const under = page.locator(`${overviewLayer}[data-swipe-under-thread]`);
+          await expect(under, 'live overview revealed underneath').toBeVisible();
+          const peekScrollTop = await overviewList.evaluate((el) => el.scrollTop);
           expect(
             Math.abs(peekScrollTop - picked!.scrollTop),
-            `Space All threads scrollTop preserved while peeking (${peekScrollTop} vs ${picked!.scrollTop})`
+            `overview scrollTop preserved while peeking (${peekScrollTop} vs ${picked!.scrollTop})`
           ).toBeLessThanOrEqual(2);
 
-          const over = page.locator('[data-space-outlet-layer][data-swipe-over-thread]');
+          if (!space) {
+            const back = under.locator('[aria-label="Back"]');
+            if (overview === 'threads') await expect(back).toBeVisible();
+            else await expect(back).toHaveCount(0);
+            await expect(page.locator('#main-content')).toHaveCount(1);
+          }
+
+          const over = stage.locator('[data-swipe-over-thread]');
           await expect(over).toHaveAttribute('data-swipe-shadow');
           const overX = await over.evaluate((el) => el.getBoundingClientRect().x);
-          expect(overX, 'Space thread outlet tracks finger horizontally').toBeGreaterThan(100);
+          expect(overX, 'thread outlet tracks finger horizontally').toBeGreaterThan(100);
+          expect(overX).toBeLessThanOrEqual(180);
           await expect(page.locator('[data-swipe-dim]')).toBeVisible();
 
-          await saveShot(page, testInfo, engine, 'space-threads-back-mid-drag');
+          await saveShot(page, testInfo, engine, `overview-${overview}-back-mid-drag`);
 
           await cancelDrag.moveTo(60, { steps: 8, stepMs: 16 });
           await cancelDrag.hold(150);
@@ -1105,7 +1130,7 @@ for (const engine of ENGINES) {
         await expectLiveSwipeSettled(page);
         await expect(page).toHaveURL(/threadId=/);
 
-        // 2. 1:1 commit swipe back to Space All threads with exact scrollTop preserved.
+        // 2. 1:1 commit swipe back to overview with exact scrollTop preserved.
         const commitDrag = await startTouchDrag(page, engine, 6, 420);
         try {
           await commitDrag.moveTo(240, { steps: 12, stepMs: 16 });
@@ -1113,19 +1138,23 @@ for (const engine of ENGINES) {
           await commitDrag.release();
         }
 
-        await expect(page).toHaveURL(/\/threads\/?$/, { timeout: 20_000 });
-        await expect(spaceThreadsPage).toBeVisible({ timeout: 20_000 });
+        await expect.poll(() => new URL(page.url()).pathname.replace(/\/$/, '')).toBe(path);
+        await expect(overviewPage).toBeVisible({ timeout: 20_000 });
         await expectLiveSwipeSettled(page);
-        const restoredScrollTop = await spaceList.evaluate((el) => el.scrollTop);
+        const restoredScrollTop = await overviewList.evaluate((el) => el.scrollTop);
         expect(
           Math.abs(restoredScrollTop - picked!.scrollTop),
-          `Space All threads scrollTop preserved after commit (${restoredScrollTop} vs ${picked!.scrollTop})`
+          `overview scrollTop preserved after commit (${restoredScrollTop} vs ${picked!.scrollTop})`
         ).toBeLessThanOrEqual(2);
 
-        // 3. Cold reload inside the Space thread falls back to neutral backdrop without eagerly
-        // mounting SpaceThreadsPage on touchstart, then commits back cleanly.
+        if (overview === 'home') return;
+        // 3. Cold reload inside the thread shows the neutral backdrop, not a newly mounted overview.
         await page.locator(`button[data-thread-root-id="${picked!.rootId}"]`).first().tap();
         await expect(page).toHaveURL(/threadId=/, { timeout: 20_000 });
+        expect(decodeURIComponent(new URL(page.url()).pathname).split('/').slice(1, 3)).toEqual([
+          spaceId,
+          spaceRoom,
+        ]);
         await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 20_000 });
         await expectLiveSwipeSettled(page);
 
@@ -1133,8 +1162,8 @@ for (const engine of ENGINES) {
         await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
         await expectLiveSwipeSettled(page);
         await expect(
-          page.locator('[data-space-threads-layer]'),
-          'SpaceThreadsPage is not eagerly mounted on cold reload inside a thread'
+          overviewPage,
+          'overview is not eagerly mounted on cold reload inside a thread'
         ).toHaveCount(0);
         await waitAnimationFrames(page, 2);
 
@@ -1162,8 +1191,8 @@ for (const engine of ENGINES) {
           await coldDrag.release();
         }
 
-        await expect(page).toHaveURL(/\/threads\/?$/, { timeout: 20_000 });
-        await expect(spaceThreadsPage).toBeVisible({ timeout: 20_000 });
+        await expect.poll(() => new URL(page.url()).pathname.replace(/\/$/, '')).toBe(path);
+        await expect(overviewPage).toBeVisible({ timeout: 20_000 });
         await expectLiveSwipeSettled(page);
       } finally {
         await context.close();
@@ -1172,7 +1201,9 @@ for (const engine of ENGINES) {
       if (engine === 'webkit') await own.close();
     }
   });
+}
 
+for (const engine of ENGINES) {
   test(`${engine}: sidebar drawer tracks finger interactively on open and close`, async ({
     browser,
   }, testInfo) => {

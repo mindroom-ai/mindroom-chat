@@ -131,7 +131,9 @@ export function AllThreadsStage({
           {stage.mountUnder && (
             <div
               ref={stage.underRef}
-              className={phone ? (active ? css.ActiveLayer : css.ParkedUnderLayer) : css.PassThrough}
+              className={
+                phone ? (active ? css.ActiveLayer : css.ParkedUnderLayer) : css.PassThrough
+              }
               data-all-threads-layer={overview}
             >
               <div
