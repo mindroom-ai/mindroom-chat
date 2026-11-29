@@ -23,6 +23,7 @@ type Counts = { activeRoomCount?: number; totalRoomCount?: number };
 type AllThreadsHeaderProps = Counts & {
   scope: AllThreadsScope;
   showSpaceSwitcher?: boolean;
+  showBackToHome?: boolean;
   viewsMenu?: ReactNode;
 };
 
@@ -92,6 +93,7 @@ function SpaceHeading({
 export function AllThreadsHeader({
   scope,
   showSpaceSwitcher = true,
+  showBackToHome,
   viewsMenu,
   ...counts
 }: AllThreadsHeaderProps) {
@@ -105,7 +107,9 @@ export function AllThreadsHeader({
           <SpaceHeading space={scope.space} showSpaceSwitcher={showSpaceSwitcher} {...counts} />
         ) : (
           <>
-            {matchesIndexPath(pathname, THREADS_PATH) && <PhoneBackButton to={HOME_PATH} />}
+            {(showBackToHome ?? matchesIndexPath(pathname, THREADS_PATH)) && (
+              <PhoneBackButton to={HOME_PATH} />
+            )}
             <SpaceSwitcher scope={scope} title={t('home.recent.allThreads')} />
             <RoomCount {...counts} />
           </>

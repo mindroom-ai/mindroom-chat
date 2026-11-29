@@ -48,6 +48,7 @@ export function HomeAllThreadsPage({
     <AllThreadsContent
       controller={controller}
       showRoomControls={showActiveHome}
+      showBackToHome={false}
       onboardingSlot={showActiveHome ? onboardingSlot : undefined}
     />
   );
