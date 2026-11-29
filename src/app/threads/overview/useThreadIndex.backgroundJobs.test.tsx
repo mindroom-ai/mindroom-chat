@@ -295,6 +295,11 @@ describe('useThreadIndex background updates', () => {
     });
     expect(latest.bucketCounts.later).toBe(1);
     expect(latest.filteredThreadRootIds).toContain('$job');
+    live.read.mockReturnValue({ pendingApproval: { eventId: '$approval' } });
+    act(refresh);
+    expect(latest.bucketCounts.later).toBe(0);
+    live.read.mockReturnValue({});
+    act(refresh);
     publishTrigger('Watch previews');
     expect(latest.normalThreadRecordMap.get('$job')?.status.activeTriggerDescriptions).toEqual([
       'Watch previews',
@@ -307,6 +312,22 @@ describe('useThreadIndex background updates', () => {
     expect(buildThreadIndexRecordMaps).not.toHaveBeenCalled();
     expect(getThread).not.toHaveBeenCalled();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+    const snoozedUntilTs = Date.now() + 1_000;
+    options.threadResolutionMap = new Map(options.threadResolutionMap).set('$job', {
+      isResolved: false,
+      tags: {
+        snoozed: {
+          set_by: options.currentUserId,
+          data: { until: new Date(snoozedUntilTs).toISOString() },
+        },
+      },
+    });
+    markThreadRecordChange(options.overviewChanges, '$job');
+    live.read.mockClear();
+    publishTrigger('Watch releases');
+    expect(latest.normalThreadRecordMap.get('$job')?.status.snoozedUntilTs).toBe(snoozedUntilTs);
+    expect(latest.bucketCounts.later).toBe(1);
+    expect(live.read).not.toHaveBeenCalled();
     // An open thread has no overview record; its jobs still show for it (the thread's turn folds).
     options.threadId = '$job';
     publish('running');

@@ -324,12 +324,20 @@ vi.mock('../../matrix/hooks/useIgnoredUsers', () => ({
   useIgnoredUsers: () => ignoredUsersMock,
 }));
 
+// These timelines do not mount the cross-room index, even when they list a schedule.
+const roomEntriesStub = vi.hoisted(() => ({ atom: Symbol('room entries'), entries: new Map() }));
+vi.mock('../../threads/cross-room/roomThreadEntries', () => ({
+  noEntriesAtom: roomEntriesStub.atom,
+  roomEntriesAtom: () => roomEntriesStub.atom,
+}));
+
 vi.mock('jotai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('jotai')>();
 
   return {
     ...actual,
-    useAtomValue: () => [],
+    useAtomValue: (value: unknown) =>
+      value === roomEntriesStub.atom ? roomEntriesStub.entries : [],
     useSetAtom: () => vi.fn(),
   };
 });
