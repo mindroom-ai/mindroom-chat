@@ -175,6 +175,69 @@ export type ConversationLayoutProps = {
   children?: ReactNode;
 };
 
+// Typing reports only rerender the dock bars, not the rest of the conversation.
+function ConversationDockBars({
+  room,
+  threadId,
+  threadOverview,
+  areaRef,
+  canCancelJobs,
+  readOnly,
+  focusConversation,
+}: Pick<
+  ConversationLayoutProps,
+  | 'room'
+  | 'threadId'
+  | 'threadOverview'
+  | 'areaRef'
+  | 'canCancelJobs'
+  | 'readOnly'
+  | 'focusConversation'
+>) {
+  const collapsed = usePaneCollapsed();
+  const typingScope = `${room.roomId}\0${threadId ?? ''}\0${threadOverview}\0${collapsed}`;
+  const [typing, setTyping] = useState<{ scope: string; names?: readonly string[] }>({
+    scope: typingScope,
+  });
+  // Do not give the next conversation the last one's names while its typing effect catches up.
+  if (typing.scope !== typingScope) setTyping({ scope: typingScope });
+  const onTypingNamesChange = useCallback(
+    (names: readonly string[]) =>
+      setTyping((current) => (current.scope === typingScope ? { ...current, names } : current)),
+    [typingScope]
+  );
+  return (
+    <div className={overlay.DockBars}>
+      <RoomViewTyping
+        room={room}
+        threadId={threadId}
+        threadOverview={threadOverview}
+        containerRef={areaRef}
+        onTypingNamesChange={onTypingNamesChange}
+      />
+      {/* A bar that throws hides itself, not the room; it tries again in the next conversation. */}
+      <ErrorBoundary
+        fallback={null}
+        resetKeys={[room.roomId, threadId]}
+        onError={(thrown: unknown, info) => {
+          // eslint-disable-next-line no-console
+          console.error('[background-jobs] the jobs bar failed', thrown);
+          reportBoundaryError(thrown, info.componentStack);
+        }}
+      >
+        <BackgroundJobsBar
+          room={room}
+          threadId={threadId ?? null}
+          canCancel={canCancelJobs}
+          readOnly={readOnly}
+          focusConversation={focusConversation}
+          typingNames={typing.names}
+        />
+      </ErrorBoundary>
+    </div>
+  );
+}
+
 /**
  * One conversation, the room's own messages or a thread, as the room page shows it: the timeline
  * under a floating header (when it has one) and a floating footer with the composer (or why
@@ -207,17 +270,6 @@ export function ConversationLayout({
   const parentPassive = usePassivePeek();
   const paneCollapsed = collapsed || parentCollapsed;
   const panePassive = passive || parentPassive;
-  const typingScope = `${room.roomId}\0${threadId ?? ''}\0${threadOverview}\0${paneCollapsed}`;
-  const [typing, setTyping] = useState<{ scope: string; names?: readonly string[] }>({
-    scope: typingScope,
-  });
-  // Do not give the next conversation the last one's names while its typing effect catches up.
-  if (typing.scope !== typingScope) setTyping({ scope: typingScope });
-  const onTypingNamesChange = useCallback(
-    (names: readonly string[]) =>
-      setTyping((current) => (current.scope === typingScope ? { ...current, names } : current)),
-    [typingScope]
-  );
   const shownHeader = !collapsed && header;
   useOverlayInsets(
     areaRef,
@@ -266,34 +318,15 @@ export function ConversationLayout({
                   </Box>
                   <div ref={dockRef} style={DOCK_STYLE}>
                     <div className={overlay.DockRow}>
-                      <div className={overlay.DockBars}>
-                        <RoomViewTyping
-                          room={room}
-                          threadId={threadId}
-                          threadOverview={threadOverview}
-                          containerRef={areaRef}
-                          onTypingNamesChange={onTypingNamesChange}
-                        />
-                        {/* A bar that throws hides itself, not the room; it tries again in the next conversation. */}
-                        <ErrorBoundary
-                          fallback={null}
-                          resetKeys={[room.roomId, threadId]}
-                          onError={(thrown: unknown, info) => {
-                            // eslint-disable-next-line no-console
-                            console.error('[background-jobs] the jobs bar failed', thrown);
-                            reportBoundaryError(thrown, info.componentStack);
-                          }}
-                        >
-                          <BackgroundJobsBar
-                            room={room}
-                            threadId={threadId ?? null}
-                            canCancel={canCancelJobs && !readOnly}
-                            readOnly={readOnly}
-                            focusConversation={focusConversation}
-                            typingNames={typing.names}
-                          />
-                        </ErrorBoundary>
-                      </div>
+                      <ConversationDockBars
+                        room={room}
+                        threadId={threadId}
+                        threadOverview={threadOverview}
+                        areaRef={areaRef}
+                        canCancelJobs={canCancelJobs && !readOnly}
+                        readOnly={readOnly}
+                        focusConversation={focusConversation}
+                      />
                       <RoomViewFollowing room={room} threadId={threadId} />
                     </div>
                     {threadId && !readOnly && <ThreadApprovalQueue />}

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
+import { screen, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
@@ -90,10 +91,6 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   Summary: 'Summary',
   SummaryWaiting: 'SummaryWaiting',
   Elapsed: 'Elapsed',
-  VisuallyHidden: 'VisuallyHidden',
-  InlineTyping: 'InlineTyping',
-  InlineTypingName: 'InlineTypingName',
-  CompactTitle: 'CompactTitle',
   Alert: 'Alert',
   ToolName: 'ToolName',
   Folded: 'Folded',
@@ -101,6 +98,13 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   FoldedToggle: 'FoldedToggle',
   FoldedActions: 'FoldedActions',
   Quiet: 'Quiet',
+}));
+vi.mock('./InlineTyping.css', () => ({
+  InlineTyping: 'InlineTyping',
+  Trigger: 'Trigger',
+  Name: 'Name',
+  VisuallyHidden: 'VisuallyHidden',
+  CompactTitle: 'CompactTitle',
 }));
 const reviewDialog = vi.hoisted(() => ({
   lastProps: undefined as
@@ -309,38 +313,59 @@ it('shows one job folded as its row on the title line, which lists it as several
   expect(document.activeElement).toBe(toggle());
 });
 
-it('keeps inline typing outside the toggle and its full status across folded and listed jobs', () => {
-  const showTyping = (names: readonly string[]) => render(null, true, false, room, undefined, names);
-  const inline = () => container.querySelector('[data-inline-typing]');
+it('opens inline typing details without listing the job or putting the live status in a button', () => {
   state.jobs = [job('a')];
-  showTyping(['Avery']);
-  expect(inline()?.parentElement?.matches('[data-job-folded]')).toBe(true);
-  expect(inline()?.querySelector('b[dir="auto"]')?.textContent).toBe('Avery');
-  expect(inline()?.closest('button')).toBeNull();
-  expect(inline()?.nextElementSibling?.querySelector('[data-cancel-job]')).toBeTruthy();
+  render(null, true, false, room, undefined, ['Avery']);
+  const folded = container.querySelector('[data-job-folded]')!;
+  const inline = folded.querySelector<HTMLElement>('[data-inline-typing]')!;
+  const trigger = within(inline).getByRole('button', { name: 'Avery' });
+  const message = tr('featureUi.room.typing.statusSingle', { names: '\u2068Avery\u2069' });
+  expect(trigger.querySelector('b[dir="auto"]')?.textContent).toBe('Avery');
+  expect(inline.closest('button')).toBeNull();
+  expect(inline.nextElementSibling?.querySelector('[data-cancel-job]')).toBeTruthy();
+  expect(trigger.nextElementSibling?.matches('[role="status"]')).toBe(true);
+  expect(trigger.nextElementSibling?.textContent).toBe(message);
 
-  expand();
-  expect(inline()?.previousElementSibling).toBe(toggle());
+  act(() => trigger.click());
+  expect(screen.getByRole('tooltip').textContent).toBe(message);
+  expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+  expect(container.querySelector('[data-job-folded]')).toBe(folded);
+  expect(screen.queryByRole('listitem')).toBeNull();
+});
+
+it('keeps the full jobs heading and one jobs status when a compact typing count appears', () => {
   state.jobs = [job('a'), job('b', { status: 'awaiting_approval' })];
   state.total = 7;
-  showTyping(['Avery', 'Blake', 'Code', 'Drew', 'Ellis']);
-  expect(inline()?.previousElementSibling).toBe(toggle());
-  expect(inline()?.textContent).toContain(
-    tr('featureUi.room.typing.inlineCount', { count: 5 })
-  );
-  const full = tr('featureUi.room.typing.statusMultiple', {
-    names: 'Avery, Blake, Code, Drew, and Ellis',
+  render(null);
+  const heading = tr('mindroomUi.backgroundJobs.jobCountShowing', { count: 7, shown: 2 });
+  const fullName = `${heading} ${tr('mindroomUi.backgroundJobs.tools', { count: 2 })} ${tr(
+    'mindroomUi.backgroundJobs.needApproval',
+    { count: 1 }
+  )}`;
+  const jobsToggle = screen.getByRole('button', { name: fullName });
+
+  render(null, true, false, room, undefined, ['Avery', 'ميكا']);
+  const inline = container.querySelector<HTMLElement>('[data-inline-typing]')!;
+  const message = tr('featureUi.room.typing.statusMultiple', {
+    names: '\u2068Avery\u2069 and \u2068ميكا\u2069',
   });
-  expect(inline()?.getAttribute('title')).toBe(full);
-  expect(inline()?.querySelector('[role="status"]')?.textContent).toBe(full);
-  expect(toggle()?.querySelector('.CompactTitle')?.textContent).toBe(
-    tr('mindroomUi.backgroundJobs.compactCount', { count: 7 })
-  );
-  expect(toggle()?.querySelector('[data-needs-approval]')).toBeTruthy();
-  expect(container.querySelectorAll('.Jobs [data-job-elapsed]')).toHaveLength(2);
-  showTyping([]);
-  expect(inline()).toBeNull();
-  expect(toggle()?.querySelector('.CompactTitle')).toBeNull();
+  expect(inline.previousElementSibling).toBe(jobsToggle);
+  expect(inline.dataset.typingCount).toBe('2');
+  const trigger = within(inline).getByRole('button', {
+    name: tr('featureUi.room.typing.inlineCount', { count: 2 }),
+  });
+  expect(within(inline).getByRole('status').textContent).toBe(message);
+  expect(screen.getByRole('button', { name: fullName })).toBe(jobsToggle);
+  expect(within(jobsToggle).getByRole('status').textContent).toBe(heading);
+  const compactTitle = jobsToggle.querySelector('.CompactTitle');
+  expect(compactTitle?.getAttribute('aria-hidden')).toBe('true');
+  expect(compactTitle?.textContent).toBe(tr('mindroomUi.backgroundJobs.compactCount', { count: 7 }));
+  expect(jobsToggle.querySelector('[data-needs-approval]')).toBeTruthy();
+
+  act(() => trigger.click());
+  expect(screen.getByRole('tooltip').textContent).toBe(message);
+  expect(jobsToggle.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByRole('listitem')).toBeNull();
 });
 
 it('shows the next job folded after the list it was pinned open in emptied', async () => {

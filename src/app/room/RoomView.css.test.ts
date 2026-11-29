@@ -50,8 +50,9 @@ describe('the dock styles', () => {
   it('replaces standalone typing and the folded time only in a compact dock with jobs', async () => {
     await withCssRules(async (rules) => {
       await import('./RoomView.css');
-      const { Elapsed, Folded, InlineTyping } =
+      const { Elapsed, Folded, Status, Title } =
         await import('../background-jobs/BackgroundJobsBar.css');
+      const { InlineTyping } = await import('../background-jobs/InlineTyping.css');
       const { TypingStrip } = await import('../timeline/typing/RoomViewTyping.css');
       const { DockBars } = await import('../ui/styles/RoomOverlay.css');
       const { compactJumpArea } = await import('../ui/styles/roomArea.css');
@@ -59,6 +60,11 @@ describe('the dock styles', () => {
       const compactOnly = { '@container': { [compactJumpArea]: { display: 'none' } } };
       expect(ruleFor(`${DockBars}:has([data-jobs-bar]) > ${TypingStrip}`)).toEqual(compactOnly);
       expect(ruleFor(`${Folded}:has(> ${InlineTyping}) > ${Elapsed}`)).toEqual(compactOnly);
+      const compactTitle = ruleFor(`${Status}:has(> ${InlineTyping}) ${Title}`);
+      expect(compactTitle).toMatchObject({
+        '@container': { [compactJumpArea]: { position: 'absolute', clipPath: 'inset(50%)' } },
+      });
+      expect(compactTitle).not.toHaveProperty(['@container', compactJumpArea, 'display']);
       expect(ruleFor(InlineTyping)).toMatchObject({
         display: 'none',
         '@container': {

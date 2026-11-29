@@ -148,17 +148,24 @@ it('draws the header, timeline, dock and footer of the room', () => {
   ).toEqual(['empty box', 'notice', 'composer']);
 });
 
-it('passes overview typing to the jobs bar without carrying names between conversations', () => {
-  const { rerender } = render(layout({ threadOverview: true }));
-  const names = () => screen.getByTestId('jobs').dataset.typingNames;
+it('reports typing only to the dock and keeps the bar mounted across conversations', () => {
+  const header = vi.fn(() => <div data-testid="header" />);
+  const { rerender } = render(layout({ threadOverview: true, header }));
+  const jobs = screen.getByTestId('jobs');
+  const names = () => jobs.dataset.typingNames;
+  const headerRenders = header.mock.calls.length;
   expect(screen.getByTestId('typing').dataset.overview).toBe('true');
   fireEvent.click(screen.getByTestId('typing'));
   expect(names()).toBe('Avery');
+  expect(header).toHaveBeenCalledTimes(headerRenders);
 
-  rerender(layout({ threadId: '$thread' }));
+  rerender(layout({ threadId: '$thread', header }));
+  expect(screen.getByTestId('jobs')).toBe(jobs);
   expect(screen.getByTestId('typing').dataset.overview).toBe('false');
   expect(names()).toBeUndefined();
-  rerender(layout({ threadOverview: true }));
+  fireEvent.click(screen.getByTestId('typing'));
+  expect(names()).toBe('Avery');
+  rerender(layout({ threadOverview: true, header }));
   expect(names()).toBeUndefined();
 });
 
