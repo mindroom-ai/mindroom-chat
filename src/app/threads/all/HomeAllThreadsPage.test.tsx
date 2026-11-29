@@ -2,7 +2,17 @@
 import { EventEmitter } from 'node:events';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { ClientEvent, SyncState, type MatrixClient, type SyncStateData } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  KnownMembership,
+  MatrixEvent,
+  Room,
+  SyncState,
+  type MatrixClient,
+  type SyncStateData,
+} from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import {
@@ -14,8 +24,13 @@ import {
 } from '../../composer/roomInputDrafts';
 import type { ThreadScopeRules } from '../../event-store/threads/roomThreadOverviewModel';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { allRoomsAtom } from '../../matrix/state/roomList';
 import { HOME_ASK_VIEW } from '../../navigation/conversationView';
+import { crossRoomThreadIndexAtom } from '../cross-room/crossRoomThreadIndex';
+import { makeSpaceThreadEntry } from './allThreads.test.shared';
+import { AllThreadsContent } from './AllThreadsView';
 import { HomeAllThreadsPage } from './HomeAllThreadsPage';
+import { useAllThreadsController } from './useAllThreadsController';
 
 const ME = '@tester:example.org';
 const ASK_DRAFT_KEY = getHomeAskDraftKey(ME);
@@ -25,20 +40,25 @@ const data = vi.hoisted(() => ({
   scope: undefined as ThreadScopeRules | undefined,
 }));
 vi.mock('./useAllThreadsController', () => ({
-  useAllThreadsController: (_scope: unknown, syncPending: boolean) => ({
+  useAllThreadsController: vi.fn((_scope: unknown, syncPending: boolean) => ({
     isSettled: data.bootstrapped && !syncPending,
     unfilteredThreadCount: data.threads,
     result: { effectiveFilterState: { scope: data.scope } },
-  }),
+  })),
 }));
 vi.mock('./AllThreadsView', () => ({
-  AllThreadsContent: ({ onboardingSlot }: { onboardingSlot: ReactNode }) => (
+  AllThreadsContent: vi.fn(({ onboardingSlot }: { onboardingSlot: ReactNode }) => (
     <main>All Threads{onboardingSlot}</main>
-  ),
+  )),
 }));
+vi.mock('./AllThreadsComposer', () => ({ AllThreadsComposer: () => null }));
 
 afterEach(() => {
   cleanup();
+  vi.mocked(useAllThreadsController).mockReset();
+  vi.mocked(AllThreadsContent).mockReset();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   localStorage.removeItem(getMsgDraftStorageKey(ASK_DRAFT_KEY));
   data.bootstrapped = false;
   data.threads = 0;
@@ -221,4 +241,99 @@ it('keeps Welcome for an Ask attachment alone without marking Home as active', (
   data.threads = 0;
   act(() => store.set(uploads, { type: 'DELETE', item }));
   expect(screen.getByText('Welcome')).toBe(welcome);
+});
+
+it('offers Columns when the All Threads page widens after leaving Welcome', async () => {
+  const controller = await vi.importActual<typeof import('./useAllThreadsController')>(
+    './useAllThreadsController'
+  );
+  const view = await vi.importActual<typeof import('./AllThreadsView')>('./AllThreadsView');
+  vi.mocked(useAllThreadsController).mockImplementation(controller.useAllThreadsController);
+  vi.mocked(AllThreadsContent).mockImplementation(view.AllThreadsContent);
+
+  const observers: TestResizeObserver[] = [];
+  class TestResizeObserver implements ResizeObserver {
+    private readonly targets = new Set<Element>();
+    constructor(private readonly callback: ResizeObserverCallback) {
+      observers.push(this);
+    }
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
+    disconnect() {
+      this.targets.clear();
+    }
+    resize(target: Element, width: number) {
+      if (this.targets.has(target)) {
+        this.callback([{ target, contentRect: { width } } as ResizeObserverEntry], this);
+      }
+    }
+  }
+  vi.stubGlobal('ResizeObserver', TestResizeObserver);
+
+  const agent = '@mindroom_helper:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: ME, timelineSupport: true });
+  vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+  const room = new Room('!workshop:example.org', mx, ME, { timelineSupport: true });
+  room.setMaxListeners(0);
+  room.updateMyMembership(KnownMembership.Join);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: 'm.room.create',
+      room_id: room.roomId,
+      event_id: '$create',
+      state_key: '',
+      sender: ME,
+      content: { room_version: '11' },
+    }),
+    new MatrixEvent({
+      type: 'm.room.member',
+      room_id: room.roomId,
+      event_id: '$agent-join',
+      state_key: agent,
+      sender: agent,
+      content: { membership: KnownMembership.Join },
+    }),
+  ]);
+  vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
+  vi.spyOn(room, 'membersLoaded').mockReturnValue(true);
+  mx.store.storeRoom(room);
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+  store.set(crossRoomThreadIndexAtom, (index) => ({ ...index, bootstrapped: true }));
+  const { container } = render(
+    <Provider store={store}>
+      <MatrixClientProvider value={mx}>
+        <MemoryRouter initialEntries={['/home/']}>
+          <HomeAllThreadsPage welcome={<p>Welcome</p>} />
+        </MemoryRouter>
+      </MatrixClientProvider>
+    </Provider>
+  );
+  expect(await screen.findByText('Welcome')).toBeTruthy();
+
+  const entry = makeSpaceThreadEntry({
+    roomId: room.roomId,
+    threadRootId: '$workshop',
+    rootSenderId: agent,
+    summaryText: 'Workshop notes',
+  });
+  act(() =>
+    store.set(crossRoomThreadIndexAtom, (index) => ({
+      ...index,
+      entries: new Map([[entry.key, entry]]),
+      version: 1,
+    }))
+  );
+  expect(screen.queryByText('Welcome')).toBeNull();
+  expect(screen.getByRole('button', { name: /Workshop notes/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Group' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull();
+
+  const page = container.firstElementChild!;
+  act(() => observers.forEach((observer) => observer.resize(page, 1400)));
+  expect(screen.getByRole('button', { name: 'Columns' })).toBeTruthy();
 });

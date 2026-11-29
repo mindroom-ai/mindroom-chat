@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAtomValue } from 'jotai';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import {
@@ -11,6 +11,7 @@ import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
 import { ThreadPeopleFilter } from '../overview/ThreadPeopleFilter';
+import { useCompactColumnsAvailable } from '../overview/useCompactColumnsAvailable';
 import { AllThreadsComposer } from './AllThreadsComposer';
 import { AllThreadsHeader } from './AllThreadsHeader';
 import { AllThreadsList } from './AllThreadsList';
@@ -42,7 +43,6 @@ export function AllThreadsContent({
   const {
     myUserId,
     threadMembers,
-    pageRef,
     scopeKey,
     rooms,
     roomsById,
@@ -54,8 +54,6 @@ export function AllThreadsContent({
     compactSections,
     pinnedByRoom,
     sectionsEnabled,
-    columnsEnabled,
-    columnsOffered,
     singleBucketTab,
     snoozeNow,
     metaVersion,
@@ -75,6 +73,10 @@ export function AllThreadsContent({
     handleThreadCreated,
     scrollMemory,
   } = controller;
+  const pageRef = useRef<HTMLDivElement>(null);
+  const columnsAvailable = useCompactColumnsAvailable(pageRef);
+  const columnsOffered = hasMindroomAgents && columnsAvailable && !singleBucketTab;
+  const columnsEnabled = sectionsEnabled && columnsOffered && compactSections.columns;
   const { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted } =
     threadMembers;
   const { effectiveFilterState } = result;

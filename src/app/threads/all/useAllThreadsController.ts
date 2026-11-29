@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
@@ -29,7 +29,6 @@ import {
 } from '../../threads/cross-room/crossRoomThreadIndex';
 import { getThreadSignalsReader } from '../../threads/cross-room/threadSignalsReader';
 import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSections';
-import { useCompactColumnsAvailable } from '../../threads/overview/useCompactColumnsAvailable';
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
 import { useThreadSortFreezeController } from '../../threads/overview/threadSortFreezeController';
 import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
@@ -62,7 +61,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
-  const pageRef = useRef<HTMLDivElement>(null);
 
   const {
     conversationRooms,
@@ -93,7 +91,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   const [compactSections, updateCompactSections] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(myUserId), [myUserId])
   );
-  const columnsAvailable = useCompactColumnsAvailable(pageRef);
   const sectionsEnabled = hasMindroomAgents && compactSections.on;
   const pinnedByRoom = usePinnedEventIdsByRoom(mx, conversationRooms, !paused);
   const pinnedKeys = useMemo(() => {
@@ -301,8 +298,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     result.effectiveFilterState.tab && result.effectiveFilterState.tab !== 'all'
       ? result.effectiveFilterState.tab
       : undefined;
-  const columnsOffered = hasMindroomAgents && columnsAvailable && !singleBucketTab;
-  const columnsEnabled = sectionsEnabled && columnsOffered && compactSections.columns;
   const isSettled =
     !syncPending &&
     indexSnapshot.bootstrapped &&
@@ -330,7 +325,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     mx,
     myUserId,
     threadMembers,
-    pageRef,
     paused,
     scopeKey,
     rooms,
@@ -343,8 +337,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     compactSections,
     pinnedByRoom,
     sectionsEnabled,
-    columnsEnabled,
-    columnsOffered,
     singleBucketTab,
     snoozeNow,
     metaVersion,
