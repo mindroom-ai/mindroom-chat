@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { act, renderHook } from '@testing-library/react';
-import { createClient, Room, type IEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb } from '../../event-store/cache/db';
 import { putLegacyRows } from '../../event-store/cache/db/__tests__/legacyRows';
@@ -24,7 +24,11 @@ vi.mock('../../event-store/cache/eventRepository', async (original) => {
     loadLatestCachedThreadEventsBatch: vi.fn(repository.loadLatestCachedThreadEventsBatch),
   };
 });
-vi.mock('../../event-store/engine', () => ({ useSyncEngine: () => ({}) }));
+vi.mock('../../event-store/engine', async (original) => {
+  const engine = await original<typeof import('../../event-store/engine')>();
+  const scheduler = engine.createBackfillScheduler();
+  return { ...engine, useSyncEngine: () => ({ scheduler }) };
+});
 
 const read = vi.mocked(loadLatestCachedThreadEventsBatch);
 const sessionId = 'writers-session';
@@ -117,28 +121,49 @@ it.each(['empty', 'partial'] as const)(
   }
 );
 
-it.each(['remount', 'records update'] as const)(
-  'retries a rejected cache read on %s',
-  async (retry) => {
-    await saveThreadEventsToCache(sessionId, roomId, rootId, replies);
-    read.mockRejectedValueOnce(new Error('Transient IndexedDB failure'));
-    const options = optionsFor([rootId]);
-    const view = renderHook(useThreadWritersBackfill, { initialProps: options });
-    await flushCacheRead();
-    expect(read).toHaveBeenCalledOnce();
-    expect(getThreadWriters(options.room).has(rootId)).toBe(false);
+it('retries a rejected cache read on remount', async () => {
+  await saveThreadEventsToCache(sessionId, roomId, rootId, replies);
+  read.mockRejectedValueOnce(new Error('Transient IndexedDB failure'));
+  const options = optionsFor([rootId]);
+  const view = renderHook(() => useThreadWritersBackfill(options));
+  await flushCacheRead();
+  expect(read).toHaveBeenCalledOnce();
+  expect(getThreadWriters(options.room).has(rootId)).toBe(false);
+  view.unmount();
 
-    if (retry === 'remount') {
-      view.unmount();
-      renderHook(() => useThreadWritersBackfill(options));
-    } else {
-      view.rerender({ ...options, records: new Map(options.records) });
-    }
-    await flushCacheRead();
-    expect(read).toHaveBeenCalledTimes(2);
-    await expectWriters(options.room);
+  renderHook(() => useThreadWritersBackfill(options));
+  await flushCacheRead();
+  expect(read).toHaveBeenCalledTimes(2);
+  await expectWriters(options.room);
+});
+
+it.each([
+  { people: 'already open', active: true },
+  { people: 'opened later', active: false },
+])('falls back to /relations on cache rejection with People $people', async ({ active }) => {
+  read.mockRejectedValueOnce(new Error('Transient IndexedDB failure'));
+  const options = { ...optionsFor([rootId]), fetchMissing: active };
+  vi.spyOn(options.room, 'findEventById').mockReturnValue(
+    new MatrixEvent(message(rootId, ownId, 1))
+  );
+  const relations = vi.spyOn(options.mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+  const view = renderHook(useThreadWritersBackfill, { initialProps: options });
+  await flushCacheRead();
+  if (!active) {
+    expect(relations).not.toHaveBeenCalled();
+    view.rerender({ ...options, fetchMissing: true });
   }
-);
+  await vi.waitFor(() =>
+    expect(relations).toHaveBeenCalledExactlyOnceWith(
+      roomId,
+      rootId,
+      null,
+      null,
+      expect.any(Object)
+    )
+  );
+  expect(read).toHaveBeenCalledOnce();
+});
 
 it('defers one StrictMode scan and yields between 16-thread batches', async () => {
   vi.useFakeTimers();

@@ -63,7 +63,7 @@ export type UseThreadWritersBackfillOptions = {
 type BackfillState = {
   room: Room;
   sessionId: string;
-  /** Successful cache reads on this mount; the value says whether all writers were found. */
+  /** Settled cache checks on this mount; the value says whether all writers were found. */
   cacheRead: Map<string, boolean>;
   alive: boolean;
   fetching: boolean;
@@ -138,7 +138,6 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
           CACHE_EVENT_LIMIT
         ).catch(() => undefined);
         if (cancelled) return;
-        // A rejected read is neither finished nor a cache miss. Leave it eligible for retry.
         if (pages) {
           batch.forEach((rootId) => {
             const page = pages.get(rootId);
@@ -154,6 +153,10 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
             cacheRead.set(rootId, complete);
           });
           fetchThreads(batch.filter((rootId) => cacheRead.get(rootId) === false));
+        } else {
+          // An unavailable cache must not block the People filter's server fallback.
+          batch.forEach((rootId) => cacheRead.set(rootId, false));
+          fetchThreads(batch);
         }
         if (offset + CACHE_BATCH_SIZE < ids.length) {
           // eslint-disable-next-line no-await-in-loop
