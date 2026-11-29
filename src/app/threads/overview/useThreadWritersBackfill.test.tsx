@@ -4,6 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 import { createClient, Room, type IEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb } from '../../event-store/cache/db';
+import { putLegacyRows } from '../../event-store/cache/db/__tests__/legacyRows';
 import {
   loadLatestCachedThreadEventsBatch,
   saveThreadEventsToCache,
@@ -66,7 +67,7 @@ const flushCacheRead = () =>
     await new Promise<void>((resolve) => {
       afterNextPaint(resolve);
     });
-    await Promise.all(
+    await Promise.allSettled(
       read.mock.results.flatMap((result) => (result.type === 'return' ? [result.value] : []))
     );
   });
@@ -86,51 +87,60 @@ afterEach(async () => {
   await deleteCacheStoreDb(sessionId);
 });
 
-it('rechecks only the thread that gained cached replies while Compact was away', async () => {
-  const options = optionsFor([rootId, '$unchanged']);
-  const first = renderHook(() => useThreadWritersBackfill(options));
-  await flushCacheRead();
-  expect(read).toHaveBeenCalledExactlyOnceWith(sessionId, roomId, [rootId, '$unchanged'], 200);
-  expect(getThreadWriters(options.room).size).toBe(0);
-  first.unmount();
+it.each(['empty', 'partial'] as const)(
+  'rechecks an initially %s thread on remount, then skips it once its writers are complete',
+  async (initial) => {
+    const options = optionsFor([rootId]);
+    if (initial === 'partial') {
+      await saveThreadEventsToCache(sessionId, roomId, rootId, replies.slice(1));
+    }
+    const first = renderHook(() => useThreadWritersBackfill(options));
+    await flushCacheRead();
+    expect(read).toHaveBeenCalledExactlyOnceWith(sessionId, roomId, [rootId], 200);
+    const cached = await read.mock.results[0]?.value;
+    expect(cached?.get(rootId)?.events).toHaveLength(initial === 'partial' ? 1 : 0);
+    first.unmount();
 
-  await saveThreadEventsToCache(sessionId, roomId, rootId, [], message(rootId, ownId, 1));
-  const afterRootOnly = renderHook(() => useThreadWritersBackfill(options));
-  await flushCacheRead();
-  expect(read).toHaveBeenCalledOnce();
-  afterRootOnly.unmount();
+    // Another tab's database writes don't go through this tab's repository.
+    await putLegacyRows(sessionId, roomId, {
+      events: replies.map((rawEvent) => ({ scope: rootId, rawEvent })),
+    });
+    const reopened = renderHook(() => useThreadWritersBackfill(options));
+    await flushCacheRead();
+    expect(read).toHaveBeenCalledTimes(2);
+    await expectWriters(options.room);
+    reopened.unmount();
 
-  await saveThreadEventsToCache(sessionId, roomId, rootId, replies);
-  const reopened = renderHook(() => useThreadWritersBackfill(options));
-  await flushCacheRead();
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(read).toHaveBeenLastCalledWith(sessionId, roomId, [rootId], 200);
-  await expectWriters(options.room);
-  reopened.unmount();
-});
+    renderHook(() => useThreadWritersBackfill(options));
+    await flushCacheRead();
+    expect(read).toHaveBeenCalledTimes(2);
+  }
+);
 
-it('rechecks a pre-write read instead of marking its result with the newer version', async () => {
-  const repository = await vi.importActual<
-    typeof import('../../event-store/cache/eventRepository')
-  >('../../event-store/cache/eventRepository');
-  read.mockImplementationOnce(async (...args) => {
-    const empty = await repository.loadLatestCachedThreadEventsBatch(...args);
-    // Let a download commit while the hook is still awaiting this now-stale page.
+it.each(['remount', 'records update'] as const)(
+  'retries a rejected cache read on %s',
+  async (retry) => {
     await saveThreadEventsToCache(sessionId, roomId, rootId, replies);
-    return empty;
-  });
-  const options = optionsFor([rootId]);
-  const view = renderHook(useThreadWritersBackfill, { initialProps: options });
-  await flushCacheRead();
-  expect(read).toHaveBeenCalledOnce();
-  view.rerender({ ...options, records: new Map(options.records) });
-  await flushCacheRead();
-  expect(read).toHaveBeenCalledTimes(2);
-  await expectWriters(options.room);
-  view.unmount();
-});
+    read.mockRejectedValueOnce(new Error('Transient IndexedDB failure'));
+    const options = optionsFor([rootId]);
+    const view = renderHook(useThreadWritersBackfill, { initialProps: options });
+    await flushCacheRead();
+    expect(read).toHaveBeenCalledOnce();
+    expect(getThreadWriters(options.room).has(rootId)).toBe(false);
 
-it('does not re-read checked threads on remount, but resumes the unfinished batches', async () => {
+    if (retry === 'remount') {
+      view.unmount();
+      renderHook(() => useThreadWritersBackfill(options));
+    } else {
+      view.rerender({ ...options, records: new Map(options.records) });
+    }
+    await flushCacheRead();
+    expect(read).toHaveBeenCalledTimes(2);
+    await expectWriters(options.room);
+  }
+);
+
+it('defers one StrictMode scan and yields between 16-thread batches', async () => {
   vi.useFakeTimers();
   try {
     const ids = Array.from({ length: 17 }, (_, i) => `$thread-${i}`);
@@ -161,25 +171,19 @@ it('does not re-read checked threads on remount, but resumes the unfinished batc
       finishRead(new Map<string, never>());
     });
     expect(read).toHaveBeenCalledOnce();
-    first.unmount();
+    await act(async () => {
+      await vi.advanceTimersToNextTimerAsync();
+    });
+    expect(read.mock.calls).toEqual([
+      [sessionId, room.roomId, ids.slice(0, 16), 200],
+      [sessionId, room.roomId, ids.slice(16), 200],
+    ]);
 
-    const reopened = renderHook(() => useThreadWritersBackfill(options));
+    first.rerender({ ...options, records: new Map(options.records) });
     await act(async () => {
       await vi.runAllTimersAsync();
     });
-    expect(read.mock.calls.slice(1)).toEqual([
-      [options.sessionId, room.roomId, ids.slice(16), 200],
-    ]);
-    reopened.unmount();
-
-    renderHook(() => useThreadWritersBackfill({ ...options, sessionId: 'another-session' }));
-    await act(async () => {
-      await vi.runAllTimersAsync();
-    });
-    expect(read.mock.calls.slice(2).map(([session, , batch]) => [session, batch])).toEqual([
-      ['another-session', ids.slice(0, 16)],
-      ['another-session', ids.slice(16)],
-    ]);
+    expect(read).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
   }

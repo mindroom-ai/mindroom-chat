@@ -93,7 +93,6 @@ export {
 export {
   deleteThreadEventFromCacheByEventId,
   deleteThreadEventsFromCache,
-  getCachedThreadWriteVersion,
   getThreadCursorAnchor,
   loadCachedThreadEvent,
   loadCachedThreadRootsByIds,

@@ -21,7 +21,6 @@ import {
   openCacheStore,
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
-  noteCachedThreadEventWrite,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
 import { createLedgerTracker, type LedgerTracker } from './cacheStoreLedger';
@@ -1625,7 +1624,7 @@ const drainThreadSaves = async (sessionId: string, rooms: Map<string, ThreadSave
             (scope) => {
               batch = writes.filter(writable);
               return batch.length
-                ? runSaveThreadEventsBatchTxn(db, sessionId, roomId, batch, scope)
+                ? runSaveThreadEventsBatchTxn(db, roomId, batch, scope)
                 : Promise.resolve([]);
             }
           )
@@ -1708,7 +1707,6 @@ export const saveThreadEventsToCache = async (
 
 const runSaveThreadEventsBatchTxn = (
   db: IDBDatabase,
-  sessionId: string,
   roomId: string,
   entries: readonly PreparedThreadSave[],
   attachmentScope: AttachmentWriteScope
@@ -1892,14 +1890,7 @@ const runSaveThreadEventsBatchTxn = (
         fail
       );
     });
-    transaction.oncomplete = () => {
-      for (const { threadId, normalizedEvents } of entries) {
-        if (normalizedEvents.length > 0) {
-          noteCachedThreadEventWrite(sessionId, roomId, threadId);
-        }
-      }
-      resolve([...changed]);
-    };
+    transaction.oncomplete = () => resolve([...changed]);
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });

@@ -245,28 +245,6 @@ export const deleteCacheStoreDb = async (sessionId: string): Promise<void> => {
   currentDb?.close();
   dbPromiseByName.delete(dbName);
   await deleteIndexedDb(dbName);
-  threadEventWriteVersions.delete(sessionId);
-};
-
-// Session buckets let DB deletion drop only that session's reply-write versions.
-const threadEventWriteVersions = new Map<string, Map<string, number>>();
-let nextThreadEventWriteVersion = 1;
-const threadWriteKey = (roomId: string, threadId: string) => `${roomId}\0${threadId}`;
-
-export const getCachedThreadWriteVersion = (
-  sessionId: string,
-  roomId: string,
-  threadId: string
-): number => threadEventWriteVersions.get(sessionId)?.get(threadWriteKey(roomId, threadId)) ?? 0;
-
-export const noteCachedThreadEventWrite = (
-  sessionId: string,
-  roomId: string,
-  threadId: string
-): void => {
-  let versions = threadEventWriteVersions.get(sessionId);
-  if (!versions) threadEventWriteVersions.set(sessionId, (versions = new Map()));
-  versions.set(threadWriteKey(roomId, threadId), nextThreadEventWriteVersion++);
 };
 
 const writeGenerationBySession = new Map<string, number>();
@@ -327,6 +305,4 @@ export const resetCacheStoreForTesting = (): void => {
   dbPromiseByName.clear();
   writeGenerationBySession.clear();
   writeGenerationByRoom.clear();
-  threadEventWriteVersions.clear();
-  nextThreadEventWriteVersion = 1;
 };
