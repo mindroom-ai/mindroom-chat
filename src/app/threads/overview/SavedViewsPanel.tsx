@@ -184,7 +184,12 @@ export function SavedViewsPanel({
           type={editing ? 'submit' : 'button'}
           size="300"
           aria-label={editing ? saveLabel : renameLabel}
-          onClick={editing ? undefined : () => editView(view.id)}
+          onClick={(event) => {
+            if (editing) return;
+            // This button becomes a submitter when editing starts. Cancel the original click.
+            event.preventDefault();
+            editView(view.id);
+          }}
         >
           <EditIcon size={14} aria-hidden="true" />
         </IconButton>

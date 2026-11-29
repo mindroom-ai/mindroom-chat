@@ -28,7 +28,7 @@ const change = (field: HTMLInputElement, value: string) =>
   fireEvent.change(field, { target: { value } });
 const clickViewButton = (target: Element) => {
   expect(fireEvent.mouseDown(target)).toBe(false);
-  fireEvent.click(target);
+  return fireEvent.click(target);
 };
 
 function openPanel(
@@ -106,7 +106,7 @@ it('renames inline, keeps Escape inside the editor, and restores focus when dele
     ['Weekly Triage', { ...unread, forMe: true }],
   ]);
   expect(field().disabled).toBe(true);
-  clickViewButton(button('Rename Garden Club'));
+  expect(clickViewButton(button('Rename Garden Club'))).toBe(false);
   const edit = field('Rename Garden Club');
   expect(document.activeElement).toBe(edit);
   change(edit, 'Design System');

@@ -631,26 +631,37 @@ describe('SpaceThreadsPage', () => {
     toggleRoomOption(container, ROOM_ENG);
     fireEvent.click(screen.getByRole('button', { name: 'Search threads' }));
     const search = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search threads' });
+    // Let Search take focus before typing, without advancing the draft debounce.
+    act(() => vi.advanceTimersByTime(0));
+    expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: 'Garden plans' } });
 
     const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
     fireEvent.click(chips.getByRole('button', { name: 'Save filter' }));
-    const drawer = () => within(screen.getByRole('dialog', { name: /^Filters/ }));
-    const name = drawer().getByRole('textbox', { name: 'View name' });
+    const drawer = () => screen.getByRole('dialog', { name: /^Filters/ });
+    const originalDrawer = drawer();
+    const name = within(originalDrawer).getByRole('textbox', { name: 'View name' });
     expect(document.activeElement).toBe(name);
     fireEvent.change(name, { target: { value: 'Weekly Triage' } });
-    fireEvent.click(drawer().getByRole('button', { name: 'Save' }));
-    act(() => vi.advanceTimersByTime(250));
-    const saved = () => drawer().getByRole('button', { name: 'Weekly Triage' });
+    fireEvent.click(within(originalDrawer).getByRole('button', { name: 'Save' }));
+    const saved = () => within(drawer()).getByRole('button', { name: 'Weekly Triage' });
     expect(saved().getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('Design System')).toBeTruthy();
+    act(() => vi.advanceTimersByTime(250));
+    expect(drawer()).toBe(originalDrawer);
+    expect(saved().getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('Design System')).toBeNull();
 
+    act(() => search.focus());
+    expect(screen.queryByRole('dialog', { name: /^Filters/ })).toBeNull();
     fireEvent.change(search, { target: { value: 'Design System' } });
     openFacet(container, 'saved');
     expect(saved().getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(saved());
+    expect(screen.queryByRole('dialog', { name: /^Filters/ })).toBeNull();
     expect(search.value).toBe('Garden plans');
     openFacet(container, 'saved');
-    expect(document.activeElement).toBe(drawer().getByRole('tab', { name: 'Saved' }));
+    expect(document.activeElement).toBe(within(drawer()).getByRole('tab', { name: 'Saved' }));
     act(() => vi.advanceTimersByTime(250));
     expect(screen.queryByText('Design System')).toBeNull();
   });
