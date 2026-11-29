@@ -9,12 +9,12 @@ const OWNER = '@rowan:example.org';
 const PEER = '@sable:example.org';
 const DEVICE = 'LANTERN';
 
-const encryptionEvent = () =>
+const encryptionEvent = (content: { rotation_period_msgs?: number } = {}) =>
   new MatrixEvent({
     type: EventType.RoomEncryption,
     room_id: ROOM_ID,
     state_key: '',
-    content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    content: { algorithm: 'm.megolm.v1.aes-sha2', ...content },
   });
 
 const membershipEvent = (eventId: string, userId: string, membership: 'join' | 'leave') =>
@@ -119,6 +119,29 @@ describe('Rust crypto during cached sync replay', () => {
     await crypto.encryptEvent(message, room);
     expect(message.getWireType()).toBe(EventType.RoomMessageEncrypted);
     expect(settings).toHaveBeenCalledOnce();
+  });
+
+  it('keeps cached encryption usable when Rust rejects a live downgrade', async () => {
+    const { crypto, machine, room } = await fixture();
+    const persisted = new RustSdk.RoomSettings();
+    persisted.algorithm = RustSdk.EncryptionAlgorithm.MegolmV1AesSha2;
+    persisted.sessionRotationPeriodMessages = 50;
+    // Seed the Rust store without creating an SDK room encryptor.
+    await machine.setRoomSettings(new RustSdk.RoomId(ROOM_ID), persisted);
+
+    await crypto.onCryptoEvent(room, encryptionEvent({ rotation_period_msgs: 50 }), true);
+    await crypto.onCryptoEvent(room, encryptionEvent({ rotation_period_msgs: 100 }));
+
+    const current = await machine.getRoomSettings(new RustSdk.RoomId(ROOM_ID));
+    expect(current?.sessionRotationPeriodMessages).toBe(50);
+
+    const message = new MatrixEvent({
+      type: EventType.RoomMessage,
+      room_id: ROOM_ID,
+      content: { msgtype: 'm.text', body: 'Hello' },
+    });
+    await crypto.encryptEvent(message, room);
+    expect(message.getWireType()).toBe(EventType.RoomMessageEncrypted);
   });
 
   it('does not track an empty joined-member list when configuring a live room', async () => {

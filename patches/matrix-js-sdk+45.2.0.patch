@@ -2625,7 +2625,7 @@ index 7de928a..0fe3fdc 100644
       *
       *
 diff --git a/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js b/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js
-index 53fc917..6a8e326 100644
+index 53fc917..5e423c7 100644
 --- a/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js
 +++ b/node_modules/matrix-js-sdk/lib/rust-crypto/rust-crypto.js
 @@ -28,7 +28,7 @@ import { OutgoingRequestProcessor } from "./OutgoingRequestProcessor.js";
@@ -2793,7 +2793,7 @@ index 53fc917..6a8e326 100644
                // Only accept the key bundle if we joined the room less than 24 hours ago.
                if (!pendingDetails) {
                  this.logger.debug(`Not yet accepting key bundle for room where we are not awaiting a bundle: ${roomId}`);
-@@ -1470,16 +1522,43 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1470,16 +1522,46 @@ export class RustCrypto extends TypedEventEmitter {
     * @param room - in which the event was received
     * @param event - encryption event to be processed
     */
@@ -2811,14 +2811,14 @@ index 53fc917..6a8e326 100644
        // Among other situations, this happens if the crypto state event is redacted.
 -      this.logger.warn(`Room ${room.roomId}: ignoring crypto event with invalid algorithm ${config.algorithm}`);
 +      this.logger.warn(`Room ${roomId}: ignoring crypto event with invalid algorithm ${algorithm}`);
-+      return;
-+    }
-+    if (fromCache) {
-+      if (!this.roomEncryptors[roomId]) this.pendingCryptoEvents.set(roomId, { room, event });
        return;
      }
-+    this.pendingCryptoEvents.delete(roomId);
-+    const previous = this.cryptoEventPromises.get(roomId);
++    if (fromCache) {
++      if (!this.roomEncryptors[roomId]) this.pendingCryptoEvents.set(roomId, { room, event });
++      return;
++    }
++    // Initialize cached settings first in case Rust rejects the live event.
++    const previous = this.ensureRoomCrypto(roomId);
 +    const apply = () => this.applyCryptoEvent(room, event);
 +    const promise = (previous ? previous.then(apply) : apply()).finally(() => {
 +      if (this.cryptoEventPromises.get(roomId) === promise) this.cryptoEventPromises.delete(roomId);
@@ -2834,7 +2834,10 @@ index 53fc917..6a8e326 100644
 +    const inFlight = this.cryptoEventPromises.get(roomId);
 +    if (inFlight || this.roomEncryptors[roomId]) return inFlight;
 +    const pending = this.pendingCryptoEvents.get(roomId);
-+    if (pending) return this.onCryptoEvent(pending.room, pending.event);
++    if (!pending) return;
++    // Clear the pending entry before re-entering onCryptoEvent.
++    this.pendingCryptoEvents.delete(roomId);
++    return this.onCryptoEvent(pending.room, pending.event);
 +  }
 +  async applyCryptoEvent(room, event) {
 +    if (this.stopped) return;
@@ -2844,7 +2847,7 @@ index 53fc917..6a8e326 100644
      if (config["io.element.msc4362.encrypt_state_events"] && this.enableEncryptedStateEvents) {
        this.logger.info("crypto Enabling state event encryption...");
        settings.encryptStateEvents = true;
-@@ -1493,6 +1572,7 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1493,6 +1575,7 @@ export class RustCrypto extends TypedEventEmitter {
        return;
      }
  
@@ -2852,7 +2855,7 @@ index 53fc917..6a8e326 100644
      // If we got this far, the SDK found the event acceptable.
      // We need to either create or update the active RoomEncryptor.
      const existingEncryptor = this.roomEncryptors[room.roomId];
-@@ -1559,6 +1639,7 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1559,6 +1642,7 @@ export class RustCrypto extends TypedEventEmitter {
     * @param oldMembership - The previous membership state. Null if it's a new member.
     */
    onRoomMembership(event, member, oldMembership) {
@@ -2860,7 +2863,7 @@ index 53fc917..6a8e326 100644
      const roomId = event.getRoomId();
  
      // If it's our own membership, and we are no longer joined, clear any indication that we are waiting for a key
-@@ -1568,12 +1649,15 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1568,12 +1652,15 @@ export class RustCrypto extends TypedEventEmitter {
          this.logger.error(`Error clearing room pending key bundle indicator for ${roomId}: ${e}`);
        });
      }
@@ -2881,7 +2884,7 @@ index 53fc917..6a8e326 100644
    }
  
    /**
-@@ -1600,13 +1684,14 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1600,13 +1687,14 @@ export class RustCrypto extends TypedEventEmitter {
     * membership goes from `leave` to `leave`).
     */
    onRoomStateEvent(event, _state, _prevEvent) {
@@ -2897,7 +2900,7 @@ index 53fc917..6a8e326 100644
      }
    }
  
-@@ -1748,6 +1833,8 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1748,6 +1836,8 @@ export class RustCrypto extends TypedEventEmitter {
        }
      }
  
@@ -2906,7 +2909,7 @@ index 53fc917..6a8e326 100644
      // Important to call this after handling the secrets as good hygiene.
      await this.olmMachine.deleteSecretsFromInbox(name);
    }
-@@ -1854,6 +1941,11 @@ export class RustCrypto extends TypedEventEmitter {
+@@ -1854,6 +1944,11 @@ export class RustCrypto extends TypedEventEmitter {
      });
    }
  }
@@ -2918,7 +2921,7 @@ index 53fc917..6a8e326 100644
  class EventDecryptor {
    constructor(logger, olmMachine, perSessionBackupDownloader) {
      /**
-@@ -1871,7 +1963,9 @@ class EventDecryptor {
+@@ -1871,7 +1966,9 @@ class EventDecryptor {
      // then, if the key turns up while decryption is in progress (and
      // decryption fails), we will schedule a retry.
      // (fixes https://github.com/vector-im/element-web/issues/5001)
@@ -2929,7 +2932,7 @@ index 53fc917..6a8e326 100644
      let trustRequirement;
      switch (isolationMode.kind) {
        case DeviceIsolationModeKind.AllDevicesIsolationMode:
-@@ -1921,7 +2015,9 @@ class EventDecryptor {
+@@ -1921,7 +2018,9 @@ class EventDecryptor {
  
      // If the error looks like it might be recoverable from backup, queue up a request to try that.
      if (err.code === RustSdkCryptoJs.DecryptionErrorCode.MissingRoomKey || err.code === RustSdkCryptoJs.DecryptionErrorCode.UnknownMessageIndex) {
@@ -6241,7 +6244,7 @@ index 684c083..b5b9263 100644
                      logger.error("Error processing backup request for rust crypto-sdk", err);
                      if (err instanceof MatrixError) {
 diff --git a/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts b/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts
-index 3904a9d..89acaae 100644
+index 3904a9d..f758fcf 100644
 --- a/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts
 +++ b/node_modules/matrix-js-sdk/src/rust-crypto/rust-crypto.ts
 @@ -74,7 +74,7 @@ import {
@@ -6424,7 +6427,7 @@ index 3904a9d..89acaae 100644
                          // Only accept the key bundle if we joined the room less than 24 hours ago.
                          if (!pendingDetails) {
                              this.logger.debug(
-@@ -1832,17 +1880,47 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1832,17 +1880,50 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
       * @param room - in which the event was received
       * @param event - encryption event to be processed
       */
@@ -6450,8 +6453,8 @@ index 3904a9d..89acaae 100644
 +            return;
 +        }
 +
-+        this.pendingCryptoEvents.delete(roomId);
-+        const previous = this.cryptoEventPromises.get(roomId);
++        // Initialize cached settings first in case Rust rejects the live event.
++        const previous = this.ensureRoomCrypto(roomId);
 +        const apply = (): Promise<void> => this.applyCryptoEvent(room, event);
 +        const promise = (previous ? previous.then(apply) : apply()).finally(() => {
 +            if (this.cryptoEventPromises.get(roomId) === promise) this.cryptoEventPromises.delete(roomId);
@@ -6469,7 +6472,10 @@ index 3904a9d..89acaae 100644
 +        const inFlight = this.cryptoEventPromises.get(roomId);
 +        if (inFlight || this.roomEncryptors[roomId]) return inFlight;
 +        const pending = this.pendingCryptoEvents.get(roomId);
-+        if (pending) return this.onCryptoEvent(pending.room, pending.event);
++        if (!pending) return;
++        // Clear the pending entry before re-entering onCryptoEvent.
++        this.pendingCryptoEvents.delete(roomId);
++        return this.onCryptoEvent(pending.room, pending.event);
 +    }
 +
 +    private async applyCryptoEvent(room: Room, event: MatrixEvent): Promise<void> {
@@ -6480,7 +6486,7 @@ index 3904a9d..89acaae 100644
  
          if (config["io.element.msc4362.encrypt_state_events"] && this.enableEncryptedStateEvents) {
              this.logger.info("crypto Enabling state event encryption...");
-@@ -1858,6 +1936,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1858,6 +1939,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              return;
          }
  
@@ -6488,7 +6494,7 @@ index 3904a9d..89acaae 100644
          // If we got this far, the SDK found the event acceptable.
          // We need to either create or update the active RoomEncryptor.
          const existingEncryptor = this.roomEncryptors[room.roomId];
-@@ -1943,6 +2022,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1943,6 +2025,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
       * @param oldMembership - The previous membership state. Null if it's a new member.
       */
      public onRoomMembership(event: MatrixEvent, member: RoomMember, oldMembership?: string): void {
@@ -6496,7 +6502,7 @@ index 3904a9d..89acaae 100644
          const roomId = event.getRoomId()!;
  
          // If it's our own membership, and we are no longer joined, clear any indication that we are waiting for a key
-@@ -1957,12 +2037,15 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1957,12 +2040,15 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              });
          }
  
@@ -6517,7 +6523,7 @@ index 3904a9d..89acaae 100644
      }
  
      /**
-@@ -1989,6 +2072,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1989,6 +2075,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
       * membership goes from `leave` to `leave`).
       */
      public onRoomStateEvent(event: MatrixEvent, _state: RoomState, _prevEvent: MatrixEvent | null): void {
@@ -6525,7 +6531,7 @@ index 3904a9d..89acaae 100644
          if (event.getType() != EventType.RoomMember) {
              // Ignore all events that aren't member updates.
              return;
-@@ -1999,7 +2083,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -1999,7 +2086,7 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              event.getContent().membership !== KnownMembership.Join
          ) {
              this.logger.info(`Rotating session for room ${event.getRoomId()} due to member leaving the room`);
@@ -6534,7 +6540,7 @@ index 3904a9d..89acaae 100644
          }
      }
  
-@@ -2151,6 +2235,8 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -2151,6 +2238,8 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
              }
          }
  
@@ -6543,7 +6549,7 @@ index 3904a9d..89acaae 100644
          // Important to call this after handling the secrets as good hygiene.
          await this.olmMachine.deleteSecretsFromInbox(name);
      }
-@@ -2277,6 +2363,12 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
+@@ -2277,6 +2366,12 @@ export class RustCrypto extends TypedEventEmitter<RustCryptoEvents, CryptoEventH
      }
  }
  
@@ -6556,7 +6562,7 @@ index 3904a9d..89acaae 100644
  class EventDecryptor {
      /**
       * Events which we couldn't decrypt due to unknown sessions / indexes.
-@@ -2301,7 +2393,9 @@ class EventDecryptor {
+@@ -2301,7 +2396,9 @@ class EventDecryptor {
          // then, if the key turns up while decryption is in progress (and
          // decryption fails), we will schedule a retry.
          // (fixes https://github.com/vector-im/element-web/issues/5001)
@@ -6567,7 +6573,7 @@ index 3904a9d..89acaae 100644
  
          let trustRequirement;
  
-@@ -2363,7 +2457,9 @@ class EventDecryptor {
+@@ -2363,7 +2460,9 @@ class EventDecryptor {
              err.code === RustSdkCryptoJs.DecryptionErrorCode.MissingRoomKey ||
              err.code === RustSdkCryptoJs.DecryptionErrorCode.UnknownMessageIndex
          ) {
