@@ -47,6 +47,30 @@ describe('the dock styles', () => {
     });
   });
 
+  it('replaces standalone typing and the folded time only in a compact dock with jobs', async () => {
+    await withCssRules(async (rules) => {
+      await import('./RoomView.css');
+      const { Elapsed, Folded, InlineTyping } =
+        await import('../background-jobs/BackgroundJobsBar.css');
+      const { TypingStrip } = await import('../timeline/typing/RoomViewTyping.css');
+      const { DockBars } = await import('../ui/styles/RoomOverlay.css');
+      const { compactJumpArea } = await import('../ui/styles/roomArea.css');
+      const ruleFor = (selector: string) => rules.find((css) => css.selector === selector)?.rule;
+      const compactOnly = { '@container': { [compactJumpArea]: { display: 'none' } } };
+      expect(ruleFor(`${DockBars}:has([data-jobs-bar]) > ${TypingStrip}`)).toEqual(compactOnly);
+      expect(ruleFor(`${Folded}:has(> ${InlineTyping}) > ${Elapsed}`)).toEqual(compactOnly);
+      expect(ruleFor(InlineTyping)).toMatchObject({
+        display: 'none',
+        '@container': {
+          [compactJumpArea]: {
+            display: 'flex',
+            selectors: { '&[data-typing-count]': { flex: 'none', minInlineSize: 'min-content' } },
+          },
+        },
+      });
+    });
+  });
+
   it('share the dock row beside Jump to Latest and lift it over full-width bars', async () => {
     await withCssRules(async (rules) => {
       const { config } = await import('folds');

@@ -1,4 +1,12 @@
-import { type CSSProperties, type ReactNode, type RefObject, useLayoutEffect, useRef } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from 'react-error-boundary';
@@ -145,6 +153,7 @@ export type ConversationLayoutProps = {
   room: Room;
   /** The thread it shows; none for the room's own messages. */
   threadId?: string;
+  threadOverview?: boolean;
   /** The box: positions the header, dock and footer, measures their insets, takes `useInert`. */
   areaRef: RefObject<HTMLDivElement | null>;
   /** The floating header's contents, given the header's element (for the plugins' slot). */
@@ -176,6 +185,7 @@ export type ConversationLayoutProps = {
 export function ConversationLayout({
   room,
   threadId,
+  threadOverview = false,
   areaRef,
   header,
   timeline,
@@ -197,6 +207,17 @@ export function ConversationLayout({
   const parentPassive = usePassivePeek();
   const paneCollapsed = collapsed || parentCollapsed;
   const panePassive = passive || parentPassive;
+  const typingScope = `${room.roomId}\0${threadId ?? ''}\0${threadOverview}\0${paneCollapsed}`;
+  const [typing, setTyping] = useState<{ scope: string; names?: readonly string[] }>({
+    scope: typingScope,
+  });
+  // Do not give the next conversation the last one's names while its typing effect catches up.
+  if (typing.scope !== typingScope) setTyping({ scope: typingScope });
+  const onTypingNamesChange = useCallback(
+    (names: readonly string[]) =>
+      setTyping((current) => (current.scope === typingScope ? { ...current, names } : current)),
+    [typingScope]
+  );
   const shownHeader = !collapsed && header;
   useOverlayInsets(
     areaRef,
@@ -246,7 +267,13 @@ export function ConversationLayout({
                   <div ref={dockRef} style={DOCK_STYLE}>
                     <div className={overlay.DockRow}>
                       <div className={overlay.DockBars}>
-                        <RoomViewTyping room={room} threadId={threadId} containerRef={areaRef} />
+                        <RoomViewTyping
+                          room={room}
+                          threadId={threadId}
+                          threadOverview={threadOverview}
+                          containerRef={areaRef}
+                          onTypingNamesChange={onTypingNamesChange}
+                        />
                         {/* A bar that throws hides itself, not the room; it tries again in the next conversation. */}
                         <ErrorBoundary
                           fallback={null}
@@ -263,6 +290,7 @@ export function ConversationLayout({
                             canCancel={canCancelJobs && !readOnly}
                             readOnly={readOnly}
                             focusConversation={focusConversation}
+                            typingNames={typing.names}
                           />
                         </ErrorBoundary>
                       </div>

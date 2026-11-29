@@ -91,6 +91,9 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   SummaryWaiting: 'SummaryWaiting',
   Elapsed: 'Elapsed',
   VisuallyHidden: 'VisuallyHidden',
+  InlineTyping: 'InlineTyping',
+  InlineTypingName: 'InlineTypingName',
+  CompactTitle: 'CompactTitle',
   Alert: 'Alert',
   ToolName: 'ToolName',
   Folded: 'Folded',
@@ -184,7 +187,8 @@ const render = (
   canCancel = true,
   readOnly = false,
   targetRoom: Room = room,
-  focusConversation?: () => void
+  focusConversation?: () => void,
+  typingNames?: readonly string[]
 ) =>
   act(() => {
     root.render(
@@ -194,6 +198,7 @@ const render = (
         canCancel={canCancel}
         readOnly={readOnly}
         focusConversation={focusConversation}
+        typingNames={typingNames}
       />
     );
   });
@@ -304,6 +309,40 @@ it('shows one job folded as its row on the title line, which lists it as several
   expect(document.activeElement).toBe(toggle());
 });
 
+it('keeps inline typing outside the toggle and its full status across folded and listed jobs', () => {
+  const showTyping = (names: readonly string[]) => render(null, true, false, room, undefined, names);
+  const inline = () => container.querySelector('[data-inline-typing]');
+  state.jobs = [job('a')];
+  showTyping(['Avery']);
+  expect(inline()?.parentElement?.matches('[data-job-folded]')).toBe(true);
+  expect(inline()?.querySelector('b[dir="auto"]')?.textContent).toBe('Avery');
+  expect(inline()?.closest('button')).toBeNull();
+  expect(inline()?.nextElementSibling?.querySelector('[data-cancel-job]')).toBeTruthy();
+
+  expand();
+  expect(inline()?.previousElementSibling).toBe(toggle());
+  state.jobs = [job('a'), job('b', { status: 'awaiting_approval' })];
+  state.total = 7;
+  showTyping(['Avery', 'Blake', 'Code', 'Drew', 'Ellis']);
+  expect(inline()?.previousElementSibling).toBe(toggle());
+  expect(inline()?.textContent).toContain(
+    tr('featureUi.room.typing.inlineCount', { count: 5 })
+  );
+  const full = tr('featureUi.room.typing.statusMultiple', {
+    names: 'Avery, Blake, Code, Drew, and Ellis',
+  });
+  expect(inline()?.getAttribute('title')).toBe(full);
+  expect(inline()?.querySelector('[role="status"]')?.textContent).toBe(full);
+  expect(toggle()?.querySelector('.CompactTitle')?.textContent).toBe(
+    tr('mindroomUi.backgroundJobs.compactCount', { count: 7 })
+  );
+  expect(toggle()?.querySelector('[data-needs-approval]')).toBeTruthy();
+  expect(container.querySelectorAll('.Jobs [data-job-elapsed]')).toHaveLength(2);
+  showTyping([]);
+  expect(inline()).toBeNull();
+  expect(toggle()?.querySelector('.CompactTitle')).toBeNull();
+});
+
 it('shows the next job folded after the list it was pinned open in emptied', async () => {
   vi.useFakeTimers();
   try {
@@ -346,8 +385,9 @@ it('keeps the jobs it showed for a moment after they end, as finished and withou
     state.jobs = [job('a'), job('b')];
     render();
     state.jobs = [];
-    render();
+    render('$thread', true, false, room, undefined, ['Avery']);
     expect(title()).toBe('mindroomUi.backgroundJobs.jobCountFinished{"count":2}');
+    expect(toggle()?.querySelector('.CompactTitle')?.textContent).toBe(title());
     expect(button('mindroomUi.backgroundJobs.stopAll')).toBeUndefined();
     await act(() => vi.advanceTimersByTime(2_000));
     expect(container.innerHTML).toBe('');

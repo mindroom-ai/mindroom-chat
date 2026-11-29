@@ -24,6 +24,7 @@ import * as css from './BackgroundJobsBar.css';
 import { jobsInView } from '../matrix/protocol/backgroundJobsContract';
 import { type BackgroundJobsBarItem, presentBackgroundJobs } from './backgroundJobsPresentation';
 import { BackgroundJobRow, BackgroundJobsSummary } from './BackgroundJobRow';
+import { InlineTyping } from './InlineTyping';
 import {
   type BackgroundJobCancelRequest,
   stopBackgroundJobs,
@@ -43,6 +44,7 @@ type BackgroundJobsBarProps = {
   readOnly?: boolean;
   // Restores focus to the conversation when a closed approval dialog's trigger and bar are gone.
   focusConversation?: () => void;
+  typingNames?: readonly string[];
 };
 
 // The last failed cancel of a job, with the view it was sent from, where it shows.
@@ -67,6 +69,7 @@ function BackgroundJobsBarActive({
   canCancel,
   readOnly = false,
   focusConversation,
+  typingNames,
 }: BackgroundJobsBarProps) {
   const { t } = useTranslation();
   const details = useSettingValue(settingsAtom, 'showUsageDetails');
@@ -239,6 +242,7 @@ function BackgroundJobsBarActive({
         : t('mindroomUi.backgroundJobs.stopFailed', { tool: item.name });
     void cancel({ jobId: item.jobId }, [item.jobId], failure);
   };
+  const stopAllLabel = t('mindroomUi.backgroundJobs.stopAll');
   const stopAll = () => {
     bar.current?.focus();
     void cancel(
@@ -298,6 +302,7 @@ function BackgroundJobsBarActive({
   };
   // Folded, one job is its own row on the title line, which lists it as several jobs' title does.
   const folded = !several && !expanded ? single : undefined;
+  const inlineTyping = typingNames?.length ? <InlineTyping names={typingNames} /> : null;
   const toggleProps = {
     'aria-expanded': expanded,
     'aria-controls': expanded ? listId : undefined,
@@ -310,6 +315,11 @@ function BackgroundJobsBarActive({
     onPointerLeave: () => window.clearTimeout(hoverTimer.current),
     onClick: () => (open === 'pinned' ? hide() : show('pinned')),
   };
+  const compactHeading = !inlineTyping
+    ? undefined
+    : finished
+      ? model.heading
+      : t('mindroomUi.backgroundJobs.compactCount', { count: several ? total : jobs.length });
   // Only the title text is live, so a change is announced once, not with the button around it.
   // One job's title is its task, so how it stands is said apart.
   const status = (
@@ -327,6 +337,15 @@ function BackgroundJobsBarActive({
       >
         {model.heading}
       </Text>
+      {inlineTyping && (
+        <span
+          className={css.CompactTitle}
+          role={several ? 'status' : undefined}
+          title={compactHeading}
+        >
+          {compactHeading}
+        </span>
+      )}
     </>
   );
   return (
@@ -396,7 +415,7 @@ function BackgroundJobsBarActive({
               onOpen={openRun(folded) || undefined}
               onReviewApproval={reviewApproval(folded)}
               stop={stop(folded)}
-              folded={{ ref: toggle, props: toggleProps }}
+              folded={{ ref: toggle, props: toggleProps, inlineTyping }}
             />
           ) : (
             <small className={css.Status}>
@@ -407,6 +426,7 @@ function BackgroundJobsBarActive({
                   <Icon src={Icons.ChevronTop} size="100" aria-hidden />
                 </span>
               </button>
+              {inlineTyping}
             </small>
           )}
           {expanded && (
@@ -476,9 +496,15 @@ function BackgroundJobsBarActive({
                 ? canCancel &&
                   stoppable.length > 0 && (
                     // Its own button, so a focused Stop never turns into Stop all when a job arrives.
-                    <button key="all" type="button" className={css.StopAll} onClick={stopAll}>
+                    <button
+                      key="all"
+                      type="button"
+                      className={css.StopAll}
+                      aria-label={stopAllLabel}
+                      onClick={stopAll}
+                    >
                       <IconPlayerStopFilled size={16} aria-hidden />
-                      {t('mindroomUi.backgroundJobs.stopAll')}
+                      <span>{stopAllLabel}</span>
                     </button>
                   )
                 : !single!.stopping && stop(single!, true)}

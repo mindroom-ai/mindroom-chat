@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { type Page, expect, test } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { createThreadFixture, joinRoom, matrixFetch, sendStateEvent } from '../helpers/matrix';
+import {
+  allowBackgroundJobsState,
+  createThreadFixture,
+  joinRoom,
+  matrixFetch,
+  seedRoomOverviewState,
+  sendRoomMessage,
+  sendStateEvent,
+} from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -18,14 +26,14 @@ const geometry = (page: Page) =>
       (child) => child.getAttribute('role') === 'status'
     );
     const box = (element: Element | null | undefined) => {
-      if (!element) return null;
+      if (!element?.getClientRects().length) return null;
       const { left, right, top, bottom } = element.getBoundingClientRect();
       return { left, right, top, bottom };
     };
     return { line: box(line), bar: box(bar), strip: box(strip) };
   });
 
-test('listed jobs span the dock line over the typing strip, which keeps its place', async ({
+test('typing shares the jobs line on phones and sits beside it on desktop', async ({
   page,
   context,
 }, testInfo) => {
@@ -41,29 +49,27 @@ test('listed jobs span the dock line over the typing strip, which keeps its plac
   const username = `dock_viewer_${suffix}`;
   const viewer = await register(username);
   const agent = await register(`mindroom_helper_${suffix}`);
-  const typer = await register(`dock_typer_${suffix}`);
-  await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(typer.user_id)}/displayname`, {
-    method: 'PUT',
-    accessToken: typer.access_token,
-    body: JSON.stringify({ displayname: 'Ana' }),
-  });
+  const readerName = 'Alexandria de la Cruz, reviewing the latest release update';
+  const typers = await Promise.all([register(`dock_ana_${suffix}`), register(`dock_mika_${suffix}`)]);
+  await Promise.all(
+    [agent, ...typers].map((member, index) =>
+      matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(member.user_id)}/displayname`, {
+        method: 'PUT',
+        accessToken: member.access_token,
+        body: JSON.stringify({ displayname: [readerName, 'Ana', 'Mika'][index] }),
+      })
+    )
+  );
   const fixture = await createThreadFixture(HOMESERVER, viewer.access_token, {
     name: 'Placeholder room',
     topic: 'Placeholder topic',
     rootBody: 'Placeholder root message',
     replyBody: 'Placeholder reply',
-    invite: [agent.user_id, typer.user_id],
+    invite: [agent.user_id, ...typers.map(({ user_id }) => user_id)],
   });
   await joinRoom(HOMESERVER, agent.access_token, fixture.roomId);
-  await joinRoom(HOMESERVER, typer.access_token, fixture.roomId);
-  const levelsPath = `/rooms/${encodeURIComponent(fixture.roomId)}/state/m.room.power_levels`;
-  const levels = await matrixFetch<Record<string, unknown>>(HOMESERVER, levelsPath, {
-    accessToken: viewer.access_token,
-  });
-  await sendStateEvent(HOMESERVER, viewer.access_token, fixture.roomId, 'm.room.power_levels', '', {
-    ...levels,
-    events: { ...(levels.events as Record<string, number>), 'io.mindroom.background_jobs': 0 },
-  });
+  await Promise.all(typers.map((typer) => joinRoom(HOMESERVER, typer.access_token, fixture.roomId)));
+  await allowBackgroundJobsState(HOMESERVER, viewer.access_token, fixture.roomId);
   const job = (jobId: string, tool: string) => ({
     job_id: jobId,
     thread_id: fixture.rootId,
@@ -73,23 +79,35 @@ test('listed jobs span the dock line over the typing strip, which keeps its plac
     requester_id: viewer.user_id,
     started_at: new Date(Date.now() - 30_000).toISOString(),
   });
-  await sendStateEvent(
-    HOMESERVER,
-    agent.access_token,
-    fixture.roomId,
-    'io.mindroom.background_jobs',
-    agent.user_id,
-    { jobs: [job('job_1', 'placeholder_task_alpha'), job('job_2', 'placeholder_task_beta')] }
-  );
-  const setTyping = (typing: boolean) =>
-    matrixFetch(
+  const jobs = [
+    job('job_1', 'placeholder_task_alpha'),
+    { ...job('job_2', 'placeholder_task_beta'), status: 'awaiting_approval' },
+  ];
+  const publishJobs = (entries: Record<string, unknown>[]) =>
+    sendStateEvent(
       HOMESERVER,
-      `/rooms/${encodeURIComponent(fixture.roomId)}/typing/${encodeURIComponent(typer.user_id)}`,
-      {
-        method: 'PUT',
-        accessToken: typer.access_token,
-        body: JSON.stringify({ typing, timeout: 120_000 }),
-      }
+      agent.access_token,
+      fixture.roomId,
+      'io.mindroom.background_jobs',
+      agent.user_id,
+      { jobs: entries }
+    );
+  await publishJobs(jobs);
+  const sendLatest = (body: string) =>
+    sendRoomMessage(HOMESERVER, viewer.access_token, fixture.roomId, { msgtype: 'm.text', body });
+  const setTyping = (typing: boolean) =>
+    Promise.all(
+      typers.map((typer) =>
+        matrixFetch(
+          HOMESERVER,
+          `/rooms/${encodeURIComponent(fixture.roomId)}/typing/${encodeURIComponent(typer.user_id)}`,
+          {
+            method: 'PUT',
+            accessToken: typer.access_token,
+            body: JSON.stringify({ typing, timeout: 120_000 }),
+          }
+        )
+      )
     );
   await context.route('**/config.json', async (route) => {
     const response = await route.fetch();
@@ -107,57 +125,111 @@ test('listed jobs span the dock line over the typing strip, which keeps its plac
   });
   await page.setViewportSize({ width: 1280, height: 800 });
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
+  await seedRoomOverviewState({
+    page,
+    roomId: fixture.roomId,
+    userId: viewer.user_id,
+    viewMode: 'classic',
+  });
   await page.goto(`/home/${encodeURIComponent(fixture.roomId)}`);
+  await expect(page.getByTestId('room-virtual-inner')).toBeVisible({ timeout: 30_000 });
+  const latestBody = 'Latest message for the read receipt';
+  const latest = await sendLatest(latestBody);
+  await expect(page.getByText(latestBody, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('Catching up...', { exact: true })).toHaveCount(0, {
+    timeout: 60_000,
+  });
   const bar = page.getByRole('region', { name: '2 background jobs' });
-  const title = bar.getByRole('button', { name: '2 background jobs' });
-  const strip = page.getByRole('status').filter({ hasText: /is typing/ });
+  const title = bar.getByRole('button', { name: /^2 (?:background )?jobs\b/ });
+  const strip = page.locator('[role="status"]').filter({ hasText: /are typing\.\.\.$/ });
   const rows = bar.getByRole('listitem');
+  const inline = page.locator('[data-inline-typing]');
+  const count = inline.getByText('2 typing', { exact: true });
+  const following = page.locator('[data-room-following]');
+  const reader = following.getByRole('button', {
+    name: `${readerName} is following the conversation.`,
+  });
+  const expectWholeCount = async () => {
+    await expect(count).toBeVisible();
+    expect(
+      await count.evaluate((label) => {
+        const wrapper = label.parentElement!.getBoundingClientRect();
+        const bar = label.closest('[data-jobs-bar]')!;
+        const toggle = bar.querySelector('button[aria-expanded]');
+        const preceding = bar.querySelector('[data-job-folded]')
+          ? toggle?.parentElement?.parentElement
+          : toggle;
+        const control = bar.querySelector('[data-job-open], button[aria-label="Stop all"]');
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const ink = range.getBoundingClientRect();
+        return (
+          ink.width > 0 &&
+          ink.left >= wrapper.left &&
+          ink.right <= wrapper.right + 0.5 &&
+          preceding != null &&
+          preceding.getBoundingClientRect().right <= wrapper.left + 0.5 &&
+          preceding.scrollWidth <= preceding.clientWidth + 1 &&
+          control !== null &&
+          wrapper.right <= control.getBoundingClientRect().left
+        );
+      })
+    ).toBe(true);
+  };
   await expect(bar).toBeVisible();
 
-  // A phone at a small page zoom: the strip and the bar share the line.
-  await page.setViewportSize({ width: 393, height: 852 });
-  await page.evaluate(() => {
-    document.documentElement.style.fontSize = '75%';
-  });
-  // Listed before anyone types, then someone types: the list keeps the line, the strip its place.
+  // At normal page zoom 375 px is below the room's rem-based compact threshold.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await matrixFetch(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(fixture.roomId)}/receipt/m.read/${encodeURIComponent(latest)}`,
+    { method: 'POST', accessToken: agent.access_token, body: '{}' }
+  );
+  await expect(reader).toBeVisible({ timeout: 60_000 });
+  const readerWidth = (await reader.boundingBox())!.width;
   await title.click();
   await expect(rows).toHaveCount(2);
+  const beforeTyping = await geometry(page);
   await setTyping(true);
-  await expect(strip).toBeVisible();
-  // The strip rises into place.
-  await strip.evaluate((element) =>
-    Promise.all(element.getAnimations().map((animation) => animation.finished))
-  );
+  await expectWholeCount();
+  await expect(reader).toBeVisible();
+  expect((await reader.boundingBox())!.width).toBeLessThan(readerWidth / 2);
+  await expect(strip).toBeHidden();
+  await expect(bar.getByRole('button', { name: /^2 jobs\b.*needs approval/ })).toBeVisible();
+  await expect(bar.locator('[data-needs-approval] > svg')).toBeVisible();
   const typedWhileListed = await geometry(page);
   expect(typedWhileListed.bar!.left).toBeCloseTo(typedWhileListed.line!.left, 0);
   expect(typedWhileListed.bar!.right).toBeCloseTo(typedWhileListed.line!.right, 0);
-  // Under the bar, on the same line: the dock gained no row.
-  expect(typedWhileListed.strip!.bottom).toBeCloseTo(typedWhileListed.bar!.bottom, 0);
+  expect(typedWhileListed.line!.top).toBeCloseTo(beforeTyping.line!.top, 0);
   await page.screenshot({ path: testInfo.outputPath('phone-typed-while-listed.png') });
-  await title.click();
+  await title.press('Escape');
   await expect(rows).toHaveCount(0);
-  const beside = await geometry(page);
-  expect(beside.strip!.right).toBeLessThan(beside.bar!.left);
+  await expectWholeCount();
+  const closed = await geometry(page);
+  expect(closed.line!.top).toBeCloseTo(typedWhileListed.line!.top, 0);
+  await reader.click();
+  await expect(page.getByText('Seen by', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Seen by', { exact: true })).toBeHidden();
 
-  // Listed beside the strip, then too narrow for both: the strip goes below the bar, as unlisted.
-  await title.click();
-  await expect(rows).toHaveCount(2);
-  await page.setViewportSize({ width: 320, height: 852 });
-  await expect
-    .poll(async () => (await geometry(page)).strip!.top)
-    .toBeGreaterThan((await geometry(page)).bar!.bottom - 1);
-  const narrowListed = await geometry(page);
-  await title.click();
-  await expect(rows).toHaveCount(0);
-  const narrow = await geometry(page);
-  expect(narrow.line!.top).toBeCloseTo(narrowListed.line!.top, 0);
-  expect(narrow.strip).toEqual(narrowListed.strip);
+  // One waiting workflow can show Open, Thread and Stop together in the folded room bar.
+  await publishJobs([
+    { ...jobs[1], kind: 'workflow', workflow: 'wf-11111111111111111111111111111111' },
+  ]);
+  const folded = page.locator('[data-job-folded]');
+  await expect(folded.locator('[data-job-open], [data-job-thread], [data-cancel-job]')).toHaveCount(3);
+  await expect(folded.getByRole('button', { name: 'Workflow', exact: true })).toBeVisible();
+  await expect(folded.getByRole('button', { name: 'Review approval: Workflow' })).toBeVisible();
+  await expectWholeCount();
 
-  // A desktop: the mouse rests on the title while the strip's button has the keyboard.
-  await page.evaluate(() => {
-    document.documentElement.style.fontSize = '';
-  });
+  // A desktop: the mouse rests on the title while the standalone strip's button has the keyboard.
+  await publishJobs(jobs);
+  await sendLatest('Next message, not yet read');
+  await expect(following).toHaveCount(0);
+  await page.mouse.move(0, 0);
   await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(inline).toBeHidden();
+  await expect(strip).toBeVisible();
   const drop = strip.getByRole('button');
   await drop.focus();
   await title.hover();

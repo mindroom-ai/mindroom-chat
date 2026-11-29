@@ -99,7 +99,8 @@ export function BackgroundJobsSummary({
       {summary.waiting > 0 && (
         // Outside the muted counts, so its warning color keeps its full contrast.
         <span className={css.SummaryWaiting} data-needs-approval>
-          {t('mindroomUi.backgroundJobs.needApproval', { count: summary.waiting })}
+          <IconAlertCircle size="1em" stroke={1.8} aria-hidden />
+          <span>{t('mindroomUi.backgroundJobs.needApproval', { count: summary.waiting })}</span>
         </span>
       )}
     </>
@@ -118,7 +119,7 @@ export function JobElapsed({ startedAt, endedAt }: { startedAt: number; endedAt?
   );
   const now = endedAt ?? ticked;
   const started = useRelativeTime(Number.isFinite(startedAt) ? startedAt : undefined);
-  if (!Number.isFinite(startedAt)) return <span />;
+  if (!Number.isFinite(startedAt)) return <span className={css.Elapsed} />;
   return (
     <span className={css.Elapsed}>
       <span aria-hidden data-job-elapsed>
@@ -158,6 +159,7 @@ function ThreadButton({ room, threadId }: { room: Room; threadId: string }) {
 export type FoldedToggle = {
   ref: Ref<HTMLButtonElement>;
   props: ButtonHTMLAttributes<HTMLButtonElement>;
+  inlineTyping?: ReactNode;
 };
 
 type RowProps = {
@@ -399,6 +401,7 @@ export function BackgroundJobRow({
           </span>
         ))}
       <JobElapsed startedAt={item.startedAt} endedAt={endedAt} />
+      {folded?.inlineTyping}
       <span className={folded ? css.FoldedActions : css.Actions}>
         {folded && onOpen && <OpenButton name={headline} onOpen={onOpen} />}
         {elsewhere && <ThreadButton room={room} threadId={item.threadId!} />}
