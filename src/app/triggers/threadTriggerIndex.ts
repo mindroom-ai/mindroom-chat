@@ -19,21 +19,23 @@ export const indexThreadTriggers = (
   triggers: readonly RoomTrigger[],
   roomId: string,
   now: number
-) => {
-  const byThread = new Map<string, string[]>();
+): Map<string, ThreadTriggerState> => {
+  const byThread = new Map<
+    string,
+    { activeTriggerCount: number; activeTriggerDescriptions: string[] }
+  >();
   for (const trigger of triggers) {
     const { targetThreadId, description } = trigger;
     if (!targetThreadId || !isActiveThreadTrigger(trigger, roomId, now)) continue;
-    const descriptions = byThread.get(targetThreadId);
-    if (descriptions) descriptions.push(description);
-    else byThread.set(targetThreadId, [description]);
+    const state = byThread.get(targetThreadId);
+    if (state) state.activeTriggerCount = state.activeTriggerDescriptions.push(description);
+    else
+      byThread.set(targetThreadId, {
+        activeTriggerCount: 1,
+        activeTriggerDescriptions: [description],
+      });
   }
-  return new Map<string, ThreadTriggerState>(
-    Array.from(byThread, ([id, descriptions]) => [
-      id,
-      { activeTriggerCount: descriptions.length, activeTriggerDescriptions: descriptions },
-    ])
-  );
+  return byThread;
 };
 
 export const getActiveThreadTriggers = (

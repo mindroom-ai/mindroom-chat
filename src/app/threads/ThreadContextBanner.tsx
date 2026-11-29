@@ -448,8 +448,18 @@ export function ThreadContextBanner({
   const inRowOrder = (items: [title: React.ReactNode, actions: React.ReactNode]) =>
     narrowRow ? [items[1], items[0]] : items;
   const snoozedText = useSnoozedUntilText(headerModel.snoozedUntilTs);
-  const hasSubtitle =
-    !!headerModel.summaryText || !!rootTitle || hasScheduled || hasTriggers || !!snoozedText;
+  const hasSubtitle = !!title || hasScheduled || hasTriggers || !!snoozedText;
+  const metadataDot = (
+    <Text
+      as="span"
+      className={classNames(css.MetadataDot, css.ScheduledDot)}
+      size="T200"
+      priority="300"
+      aria-hidden="true"
+    >
+      ·
+    </Text>
+  );
   // A pinned thread shows the pin instead of the resolve chip and its byline.
   const showResolver = !isPinned && !!resolvedByDisplayName;
   // The Resolved button is described by the byline, also on short screens,
@@ -611,17 +621,7 @@ export function ThreadContextBanner({
                     )}
                     {hasScheduled && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
-                        {(headerModel.summaryText || rootTitle) && (
-                          <Text
-                            as="span"
-                            className={classNames(css.MetadataDot, css.ScheduledDot)}
-                            size="T200"
-                            priority="300"
-                            aria-hidden="true"
-                          >
-                            ·
-                          </Text>
-                        )}
+                        {title && metadataDot}
                         <Box
                           as="span"
                           className={`${css.ScheduledIndicator} ${threadIndicatorCss.ThreadScheduledIndicator}`}
@@ -645,17 +645,7 @@ export function ThreadContextBanner({
                     )}
                     {hasTriggers && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
-                        {(title || hasScheduled) && (
-                          <Text
-                            as="span"
-                            className={classNames(css.MetadataDot, css.ScheduledDot)}
-                            size="T200"
-                            priority="300"
-                            aria-hidden="true"
-                          >
-                            ·
-                          </Text>
-                        )}
+                        {(title || hasScheduled) && metadataDot}
                         <button
                           type="button"
                           className={css.TriggerChip}
@@ -664,10 +654,9 @@ export function ThreadContextBanner({
                           onClick={(event) =>
                             openTriggers({
                               roomId: room.roomId,
-                              triggerId:
-                                activeTriggers.length === 1
-                                  ? activeTriggers[0]?.triggerId
-                                  : undefined,
+                              ...(activeTriggers.length === 1 && {
+                                triggerId: activeTriggers[0]!.triggerId,
+                              }),
                               opener: event.currentTarget,
                             })
                           }
@@ -681,17 +670,7 @@ export function ThreadContextBanner({
                     )}
                     {snoozedText && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
-                        {(title || hasScheduled || hasTriggers) && (
-                          <Text
-                            as="span"
-                            className={classNames(css.MetadataDot, css.ScheduledDot)}
-                            size="T200"
-                            priority="300"
-                            aria-hidden="true"
-                          >
-                            ·
-                          </Text>
-                        )}
+                        {(title || hasScheduled || hasTriggers) && metadataDot}
                         <Box
                           as="span"
                           className={`${css.ScheduledIndicator} ${threadIndicatorCss.ThreadScheduledIndicator}`}

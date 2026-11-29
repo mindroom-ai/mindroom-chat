@@ -226,7 +226,9 @@ describe('useThreadIndex background updates', () => {
     expect(latest.normalThreadRecordMap.get('$job')?.status.activeTriggerDescriptions).toEqual([
       'Watch previews',
     ]);
-    act(() => vi.advanceTimersByTime(200));
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
     expect(latest.normalThreadRecordMap.get('$job')).toBe(updatedBase);
     expect(latest.normalThreadRecordMap.get('$other')).toBe(updatedOther);
     expect(buildThreadIndexRecordMaps).not.toHaveBeenCalled();

@@ -163,10 +163,12 @@ describe('useRoomTriggers', () => {
         RoomEvent.Timeline,
         new MatrixEvent({ type: 'm.room.message', content }),
         room,
-        backfill
+        backfill,
+        false,
+        { timeline: room.getLiveTimeline() }
       );
-    mocks.send.mockImplementation(
-      async () => new Response(JSON.stringify({ triggers: [makeRow('tr_a')] }))
+    mocks.send.mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({ triggers: [makeRow('tr_a')] })))
     );
     const wrapper = makeWrapper(queryClient);
     const first = renderHook(() => useRoomTriggers(room), { wrapper });

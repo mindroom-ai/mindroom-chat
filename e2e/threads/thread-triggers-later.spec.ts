@@ -69,36 +69,40 @@ for (const theme of ['light', 'dark']) {
     const triggerId = 'release-notes';
     const triggersUrl = `${API}/api/rooms/${encodeURIComponent(roomId)}/triggers`;
     let enabled = true;
-    await page.route(`${triggersUrl}**`, async (route) => {
-      const method = route.request().method();
-      if (method === 'OPTIONS') return route.fulfill({ headers, status: 204 });
-      if (method === 'PATCH') {
-        expect(route.request().url()).toBe(`${triggersUrl}/${triggerId}`);
-        expect(route.request().postDataJSON()).toEqual({ enabled: false });
-        enabled = false;
-        return route.fulfill({ headers, status: 204 });
+    const triggerUrl = `${triggersUrl}/${triggerId}`;
+    await page.route(
+      (url) => url.href === triggersUrl || url.href === triggerUrl,
+      (route) => {
+        const method = route.request().method();
+        if (method === 'OPTIONS') return route.fulfill({ headers, status: 204 });
+        if (method === 'PATCH') {
+          expect(route.request().url()).toBe(triggerUrl);
+          expect(route.request().postDataJSON()).toEqual({ enabled: false });
+          enabled = false;
+          return route.fulfill({ headers, status: 204 });
+        }
+        expect(method).toBe('GET');
+        return route.fulfill({
+          headers,
+          json: {
+            triggers: [
+              {
+                trigger_id: triggerId,
+                kind: 'room_message',
+                relation: 'target',
+                description,
+                target_room_id: roomId,
+                target_thread_id: rootId,
+                thread_mode: 'thread',
+                enabled,
+                owner_user_id: viewer.userId,
+                can_manage: true,
+              },
+            ],
+          },
+        });
       }
-      expect(method).toBe('GET');
-      return route.fulfill({
-        headers,
-        json: {
-          triggers: [
-            {
-              trigger_id: triggerId,
-              kind: 'room_message',
-              relation: 'target',
-              description,
-              target_room_id: roomId,
-              target_thread_id: rootId,
-              thread_mode: 'thread',
-              enabled,
-              owner_user_id: viewer.userId,
-              can_manage: true,
-            },
-          ],
-        },
-      });
-    });
+    );
     await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
     await seedRoomOverviewState({
       page,
