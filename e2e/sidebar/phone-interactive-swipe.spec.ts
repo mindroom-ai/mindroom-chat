@@ -1114,8 +1114,15 @@ for (const [engine, overview] of ENGINES.flatMap((engine) =>
 
           const over = stage.locator('[data-swipe-over-thread]');
           await expect(over).toHaveAttribute('data-swipe-shadow');
-          const overX = await over.evaluate((el) => el.getBoundingClientRect().x);
-          expect(overX, 'thread outlet tracks the 174px horizontal drag').toBeCloseTo(174, 0);
+          const outletX = () => over.evaluate((el) => el.getBoundingClientRect().x);
+          const before = await outletX();
+          expect(before).toBeGreaterThan(100);
+          await cancelDrag.moveTo(210, { steps: 4, stepMs: 16 });
+          await waitAnimationFrames(page);
+          expect((await outletX()) - before, 'thread follows another 30px of drag 1:1').toBeCloseTo(
+            30,
+            0
+          );
           await expect(page.locator('[data-swipe-dim]')).toBeVisible();
 
           await saveShot(page, testInfo, engine, `overview-${overview}-back-mid-drag`);

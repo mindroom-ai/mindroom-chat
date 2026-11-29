@@ -64,8 +64,8 @@ vi.mock('../sidebar/ResizablePageNav', () => ({ CollapsiblePageNav: OutletPassth
 vi.mock('../sidebar/space/Space', () => ({ Space: () => null }));
 vi.mock('../spaces/threads/SpaceThreadsPage', () => ({ SpaceThreadsPage: () => null }));
 vi.mock('../threads/all/SpaceSwitcher', () => ({ SpaceSwitcher: () => null }));
-vi.mock(import('react-i18next'), async (original) => ({
-  ...(await original()),
+vi.mock('react-i18next', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   useTranslation: () => ({ t: (key: string) => (key.endsWith('.back') ? 'Back' : key) }),
 }));
 
