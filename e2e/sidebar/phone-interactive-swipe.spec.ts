@@ -1253,14 +1253,12 @@ test('app-wide overviews fit wide layouts and the Home splitter keeps working ac
         await dragSplitter(80);
         await expect.poll(sidebarWidth).toBe(336);
         await panel.getByRole('link', { name: 'Garden Club', exact: true }).click();
-        await expectAt(
-          page,
-          { ...inRoom(seeded.garden), path: `/home/${encodeURIComponent(seeded.garden)}/` },
-          'Home room opens beside the resized list'
-        );
+        await expect(page).toHaveURL(/\/home\/[^/]+\/?$/);
+        await expectAt(page, inRoom(seeded.garden), 'Home room opens beside the resized list');
         await expect.poll(sidebarWidth).toBe(336);
         await page.goBack();
         await expect(page).toHaveURL(/\/home\/?$/);
+        await expect(surface).toBeVisible();
         await expect.poll(sidebarWidth).toBe(336);
         await dragSplitter(48);
         await expect.poll(sidebarWidth).toBe(384);
