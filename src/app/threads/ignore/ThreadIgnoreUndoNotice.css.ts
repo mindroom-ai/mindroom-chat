@@ -1,14 +1,14 @@
 import { style } from '@vanilla-extract/css';
 import { config, toRem } from 'folds';
-import { noticeCard } from '../../ui/noticeSlots.css';
+import { noticeCard, noticeCardOnPage } from '../../ui/noticeSlots.css';
 
 export const Card = style({
   ...noticeCard,
+  ...noticeCardOnPage,
   display: 'flex',
   alignItems: 'center',
-  flexShrink: 0,
   gap: config.space.S200,
-  maxInlineSize: toRem(440),
+  maxInlineSize: toRem(640),
 });
 
 export const Message = style({
