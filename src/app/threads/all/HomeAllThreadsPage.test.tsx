@@ -1,13 +1,24 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import { act, cleanup, render, screen } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { ClientEvent, SyncState, type MatrixClient, type SyncStateData } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
-import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import {
+  composerUploadItemsAtom,
+  getHomeAskDraftKey,
+  getMsgDraftStorageKey,
+  homeAskPendingAtomFamily,
+  roomIdToMsgDraftAtomFamily,
+} from '../../composer/roomInputDrafts';
 import type { ThreadScopeRules } from '../../event-store/threads/roomThreadOverviewModel';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { HOME_ASK_VIEW } from '../../navigation/conversationView';
 import { HomeAllThreadsPage } from './HomeAllThreadsPage';
 
+const ME = '@tester:example.org';
+const ASK_DRAFT_KEY = getHomeAskDraftKey(ME);
 const data = vi.hoisted(() => ({
   bootstrapped: false,
   threads: 0,
@@ -28,24 +39,28 @@ vi.mock('./AllThreadsView', () => ({
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(getMsgDraftStorageKey(ASK_DRAFT_KEY));
   data.bootstrapped = false;
   data.threads = 0;
   data.scope = undefined;
 });
 
 function makeHome() {
+  const store = createStore();
   let state = SyncState.Prepared;
   let syncData: SyncStateData = { fromCache: true };
   const events = new EventEmitter();
   const client = Object.assign(events, {
     getSyncState: () => state,
     getSyncStateData: () => syncData,
-    getSafeUserId: () => '@tester:example.org',
+    getSafeUserId: () => ME,
   }) as unknown as MatrixClient;
   const page = () => (
-    <MatrixClientProvider value={client}>
-      <HomeAllThreadsPage welcome={<p>Welcome</p>} onboardingSlot={<p>Onboarding</p>} />
-    </MatrixClientProvider>
+    <Provider store={store}>
+      <MatrixClientProvider value={client}>
+        <HomeAllThreadsPage welcome={<p>Welcome</p>} onboardingSlot={<p>Onboarding</p>} />
+      </MatrixClientProvider>
+    </Provider>
   );
   function sync(next: SyncState, nextData: SyncStateData = {}) {
     const prev = state;
@@ -55,7 +70,7 @@ function makeHome() {
       events.emit(ClientEvent.Sync, next, prev, nextData);
     });
   }
-  return { page, sync };
+  return { page, sync, store };
 }
 
 it('does not show Welcome from the cached sync or during server catch-up or index bootstrap', () => {
@@ -99,22 +114,73 @@ it('does not replace away the controls that can clear a persisted scope on an em
   expect(screen.queryByText('Welcome')).toBeNull();
 });
 
-it('keeps the first Welcome visit mounted through a room join and the first question echo', () => {
+function renderWelcome() {
   data.bootstrapped = true;
-  const { page, sync } = makeHome();
+  const { page, sync, store } = makeHome();
   const view = render(page());
   sync(SyncState.Syncing);
-  const welcome = screen.getByText('Welcome');
+  return { store, welcome: screen.getByText('Welcome'), refresh: () => view.rerender(page()) };
+}
 
+it('replaces idle Welcome immediately when the first thread arrives', () => {
+  const { refresh } = renderWelcome();
+  data.threads = 1;
+  refresh();
+  expect(screen.queryByText('Welcome')).toBeNull();
+  expect(screen.getByText('Onboarding')).toBeTruthy();
+});
+
+it('keeps Welcome mounted through a join and a question echo until Ask settles', () => {
+  const { store, welcome, refresh } = renderWelcome();
+  const draft = roomIdToMsgDraftAtomFamily(ASK_DRAFT_KEY);
+  const pending = homeAskPendingAtomFamily(ME);
+  const target = { agentId: '@mindroom_helper:example.org', roomId: '!room', isDirect: false };
+
+  // A room join restarts index bootstrap while a question is typed.
+  act(() => store.set(draft, [{ type: 'paragraph', children: [{ text: 'Where do we start?' }] }]));
   data.bootstrapped = false;
-  view.rerender(page());
+  refresh();
   expect(screen.getByText('Welcome')).toBe(welcome);
 
+  // The composer consumes the draft on submit, before there is a local echo.
+  act(() => {
+    store.set(pending, { ...target, state: 'sending' });
+    store.set(draft, []);
+  });
+  expect(screen.getByText('Welcome')).toBe(welcome);
+
+  act(() => store.set(pending, { ...target, state: 'echo', eventId: '~!room:txn-1' }));
   data.threads = 1;
   data.bootstrapped = true;
-  view.rerender(page());
+  refresh();
   expect(screen.getByText('Welcome')).toBe(welcome);
-  view.unmount();
-  render(page());
+
+  // HomeAsk clears its pending echo on confirmation.
+  act(() => store.set(pending, undefined));
+  expect(screen.queryByText('Welcome')).toBeNull();
   expect(screen.getByText('Onboarding')).toBeTruthy();
+});
+
+it('keeps Welcome for an Ask attachment alone without marking Home as active', () => {
+  const { store, welcome, refresh } = renderWelcome();
+  const uploads = composerUploadItemsAtom(ASK_DRAFT_KEY, HOME_ASK_VIEW);
+  const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  const item = {
+    file,
+    originalFile: file,
+    encInfo: undefined,
+    metadata: { markedAsSpoiler: false },
+  };
+  act(() => store.set(uploads, { type: 'PUT', item }));
+
+  data.bootstrapped = false;
+  data.threads = 1;
+  refresh();
+  expect(screen.getByText('Welcome')).toBe(welcome);
+
+  // A transient indexed thread while Ask held Welcome must not latch the overview.
+  data.threads = 0;
+  act(() => store.set(uploads, { type: 'DELETE', item }));
+  expect(screen.getByRole('main')).toBeTruthy();
+  expect(screen.queryByText('Onboarding')).toBeNull();
 });

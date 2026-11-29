@@ -113,7 +113,6 @@ export const filterAndSortMultiRoomThreads = ({
   const keyedRecordMap = new Map<string, ThreadRecord>();
   const scopedKeys: string[] = [];
   scoped.forEach((entry) => {
-    entryByKey.set(entry.key, entry);
     let { status } = entry.threadRecord;
     if (canPromoteWaitingThread(status, snoozeNow)) {
       const signals = signalsOf?.(entry);
@@ -122,6 +121,11 @@ export const filterAndSortMultiRoomThreads = ({
         if (signals.waitsUntil !== undefined) matcher.wakeAt(signals.waitsUntil);
       }
     }
+    const cardEntry =
+      status === entry.threadRecord.status
+        ? entry
+        : { ...entry, threadRecord: { ...entry.threadRecord, status } };
+    entryByKey.set(entry.key, cardEntry);
     keyedRecordMap.set(entry.key, { ...entry.threadRecord, threadRootId: entry.key, status });
     scopedKeys.push(entry.key);
   });

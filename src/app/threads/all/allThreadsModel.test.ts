@@ -107,19 +107,23 @@ it('moves a read scheduled thread from Later to Needs you until its question is 
   expect(waiting.sections).toEqual([{ id: 'needsYou', rootIds: [entry.key] }]);
   expect(waiting.nextFilterWakeTs).toBe(NOW + DAY);
   expect(run(true, 'later').orderedKeys).toEqual([]);
+  const promoted = waiting.entryByKey.get(entry.key);
+  expect(promoted?.threadRecord.status.hasWaitingSignal).toBe(true);
+  expect(promoted?.threadRootId).toBe(entryOptions.threadRootId);
+  expect(promoted?.threadRecord.threadRootId).toBe(entryOptions.threadRootId);
+  expect(entry.threadRecord.status.hasWaitingSignal).toBeUndefined();
 
   const answered = run(false, 'later');
   expect(answered.bucketCounts).toMatchObject({ later: 1, needsYou: 0 });
   expect(answered.orderedKeys).toEqual([entry.key]);
   expect(answered.sections).toEqual([{ id: 'later', rootIds: [entry.key] }]);
+  expect(answered.entryByKey.get(entry.key)).toBe(entry);
 
-  const snoozed = run(
-    true,
-    'later',
-    makeSpaceThreadEntry({ ...entryOptions, snoozedUntilTs: NOW + DAY })
-  );
+  const snoozedEntry = makeSpaceThreadEntry({ ...entryOptions, snoozedUntilTs: NOW + DAY });
+  const snoozed = run(true, 'later', snoozedEntry);
   expect(snoozed.bucketCounts).toMatchObject({ later: 1, needsYou: 0 });
   expect(snoozed.sections).toEqual([{ id: 'later', rootIds: [entry.key] }]);
+  expect(snoozed.entryByKey.get(snoozedEntry.key)).toBe(snoozedEntry);
 });
 
 it('uses local midnight for Today and inclusive activity cutoffs for rolling recency', () => {

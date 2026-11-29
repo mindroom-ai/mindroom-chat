@@ -1,7 +1,11 @@
-import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
+import {
+  getSpaceThreadsDraftKey,
+  homeAskHasActivityAtom,
+  spaceThreadsHasDraftAtom,
+} from '../../composer/roomInputDrafts';
 import { useInitialClientCatchup } from '../../matrix/hooks/useInitialClientCatchup';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useServerSyncApplied } from '../../matrix/hooks/useServerSyncApplied';
@@ -23,28 +27,24 @@ export function HomeAllThreadsPage({
   const serverSyncApplied = useServerSyncApplied(mx);
   const catchingUp = useInitialClientCatchup(mx);
   const controller = useAllThreadsController(ALL_THREADS_SCOPE, !serverSyncApplied || catchingUp);
-  const draftKey = getSpaceThreadsDraftKey(mx.getSafeUserId(), ALL_THREADS_SCOPE_KEY);
+  const userId = mx.getSafeUserId();
+  const draftKey = getSpaceThreadsDraftKey(userId, ALL_THREADS_SCOPE_KEY);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
+  const hasAskActivity = useAtomValue(useMemo(() => homeAskHasActivityAtom(userId), [userId]));
   const hasThreads = controller.unfilteredThreadCount > 0;
-  const hasActivity = hasThreads || hasDraft;
+  const hasOverviewActivity = hasThreads || hasDraft;
   useLayoutEffect(() => {
-    if (hasActivity) clientsWithActivity.add(mx);
-  }, [hasActivity, mx]);
+    if (hasOverviewActivity && !hasAskActivity) clientsWithActivity.add(mx);
+  }, [hasAskActivity, hasOverviewActivity, mx]);
 
   // A cold room-only snapshot is not yet an active overview: show its loading state without
   // briefly mounting the room toolbar or composer before deciding whether to show Welcome.
   const showActiveHome =
-    hasActivity ||
+    hasOverviewActivity ||
     clientsWithActivity.has(mx) ||
     Boolean(controller.result.effectiveFilterState.scope);
-  const showWelcome = controller.isSettled && !showActiveHome;
-  const [welcomeClient, setWelcomeClient] = useState<MatrixClient>();
-  useLayoutEffect(() => {
-    if (showWelcome) setWelcomeClient(mx);
-  }, [mx, showWelcome]);
-  // Once Welcome is shown, keep its composer mounted for this visit. A room joining or a
-  // question's local echo can change the index before Ask has opened the new thread.
-  if (showWelcome || welcomeClient === mx) return welcome;
+  // A room join or the question's local echo can change the index while Ask still needs Welcome.
+  if (hasAskActivity || (controller.isSettled && !showActiveHome)) return welcome;
   return (
     <AllThreadsContent
       scope={ALL_THREADS_SCOPE}
