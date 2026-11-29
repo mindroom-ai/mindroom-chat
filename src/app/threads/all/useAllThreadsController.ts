@@ -50,7 +50,8 @@ import { getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
-import { useRoomSignalsDeadline, useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
+import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
+import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 
 const EMPTY_PINNED_KEYS: readonly string[] = [];
 const spaceThreadsScrollMemories = new WeakMap<MatrixClient, ScrollAnchorMemory>();
@@ -240,7 +241,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     timeNow,
   ]);
 
-  useRoomSignalsDeadline(refreshWaitingSignals, paused ? undefined : result.nextFilterWakeTs);
+  useWorkflowDeadline(refreshWaitingSignals, paused ? undefined : result.nextFilterWakeTs);
   useQuietClockDeadline(quietClock, paused ? undefined : result.nextQuietWakeTs);
 
   const sortControlSignature = useMemo(

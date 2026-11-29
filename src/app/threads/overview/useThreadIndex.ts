@@ -58,13 +58,15 @@ import {
   mergeCompactThreadRootData,
 } from '../../event-store/threads/compactThreadRootData';
 import { useScheduledTaskEvents } from '../../schedules/useScheduledTaskEvents';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
+import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { usePinnedEventIds } from '../../event-store/threads/useThreadPinning';
 import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
 import { mergeThreadWriterIds, useThreadWriters } from '../../event-store/threads/threadWriters';
 import { useRoomThreadList } from './useRoomThreadList';
 import type { RoomOverviewReuse } from './roomOverviewReuse';
 import {
-  buildRoomThreadScheduledStatusMap,
+  buildRoomThreadSchedules,
   type ThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
 import {
@@ -483,13 +485,14 @@ export const useThreadIndex = ({
     [skipBuild, loadedTimelineEvents]
   );
   const scheduledTaskEvents = useScheduledTaskEvents(room);
-  const scheduledStatusMap = useMemo(
-    () =>
-      skipBuild
-        ? new Map<string, ThreadScheduledStatus>()
-        : buildRoomThreadScheduledStatusMap(scheduledTaskEvents),
-    [skipBuild, scheduledTaskEvents]
-  );
+  const [scheduleVersion, wakeScheduleExpiry] = useForceUpdate();
+  const { statusMap: scheduledStatusMap, nextExpiryTs } = useMemo(() => {
+    void scheduleVersion;
+    return skipBuild
+      ? { statusMap: new Map<string, ThreadScheduledStatus>(), nextExpiryTs: undefined }
+      : buildRoomThreadSchedules(scheduledTaskEvents);
+  }, [skipBuild, scheduledTaskEvents, scheduleVersion]);
+  useWorkflowDeadline(wakeScheduleExpiry, nextExpiryTs);
   const availableRoomTags = useMemo(
     () => (warmPeek ? warmPeek.availableRoomTags : collectAvailableRoomTags(threadResolutionMap)),
     [warmPeek, threadResolutionMap]

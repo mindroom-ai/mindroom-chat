@@ -18,12 +18,13 @@ export const EMPTY_THREAD_SCHEDULED_STATUS: ThreadScheduledStatus = Object.freez
   scheduledTaskCount: 0,
 });
 
-export const buildRoomThreadScheduledStatusMap = (
+export const buildRoomThreadSchedules = (
   scheduledTaskEvents: readonly MatrixEvent[],
   now = Date.now()
-): Map<string, ThreadScheduledStatus> => {
+) => {
   const statusMap = new Map<string, ThreadScheduledStatus>();
   const completeTimestampThreads = new Set<string>();
+  let nextExpiryTs: number | undefined;
 
   scheduledTaskEvents.forEach((event) => {
     const parsedTask = parseScheduledTaskStateEvent(event);
@@ -33,7 +34,11 @@ export const buildRoomThreadScheduledStatusMap = (
     if (!parsedTask.threadId) return;
 
     const executeAtTs = parseScheduleTimestamp(parsedTask.executeAt);
-    if (executeAtTs !== undefined && executeAtTs <= now) return;
+    if (executeAtTs !== undefined) {
+      if (executeAtTs <= now) return;
+      // Display timestamps are suppressed for mixed recurring/timed schedules; deadlines aren't.
+      nextExpiryTs = Math.min(nextExpiryTs ?? Infinity, executeAtTs);
+    }
 
     const current = statusMap.get(parsedTask.threadId) ?? EMPTY_THREAD_SCHEDULED_STATUS;
     const previousTimestampsComplete =
@@ -48,8 +53,8 @@ export const buildRoomThreadScheduledStatusMap = (
       executeAtTs === undefined || !previousTimestampsComplete
         ? undefined
         : current.nextScheduledTs === undefined || executeAtTs < current.nextScheduledTs
-          ? executeAtTs
-          : current.nextScheduledTs;
+        ? executeAtTs
+        : current.nextScheduledTs;
     const cronDescription =
       current.scheduledTaskCount === 0 && executeAtTs === undefined
         ? parsedTask.cronDescription
@@ -62,20 +67,26 @@ export const buildRoomThreadScheduledStatusMap = (
     });
   });
 
-  return statusMap;
+  return { statusMap, nextExpiryTs };
 };
+
+export const buildRoomThreadScheduledStatusMap = (
+  scheduledTaskEvents: readonly MatrixEvent[],
+  now?: number
+): Map<string, ThreadScheduledStatus> =>
+  buildRoomThreadSchedules(scheduledTaskEvents, now).statusMap;
 
 export const getThreadScheduledStatus = (
   scheduledStatusMap: ReadonlyMap<string, ThreadScheduledStatus>,
   threadRootId: string | undefined
 ): ThreadScheduledStatus =>
   threadRootId
-    ? (scheduledStatusMap.get(threadRootId) ?? EMPTY_THREAD_SCHEDULED_STATUS)
+    ? scheduledStatusMap.get(threadRootId) ?? EMPTY_THREAD_SCHEDULED_STATUS
     : EMPTY_THREAD_SCHEDULED_STATUS;
 
 /** Same sender trust rule as the room's scheduled-task controls. Read once per index flush. */
-export const getRoomThreadScheduledStatusMap = (room: Room): Map<string, ThreadScheduledStatus> =>
-  buildRoomThreadScheduledStatusMap(
+export const getRoomThreadSchedules = (room: Room) =>
+  buildRoomThreadSchedules(
     room.currentState
       .getStateEvents(MINDROOM_SCHEDULED_TASK_EVENT)
       .filter((event) => isMindroomAgentUserIdForViewer(event.getSender(), room.myUserId))

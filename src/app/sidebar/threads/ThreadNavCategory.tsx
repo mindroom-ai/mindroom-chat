@@ -22,10 +22,8 @@ import {
   overlayCrossRoomTriggers,
 } from '../../event-store/threads/threadWorkflowOverlay';
 import { useAllRoomTriggers } from '../../triggers/useClientTriggers';
-import {
-  useRoomSignalsDeadline,
-  useRoomSignalsVersion,
-} from '../../threads/cross-room/useWaitingSignals';
+import { useRoomSignalsVersion } from '../../threads/cross-room/useWaitingSignals';
+import { useWorkflowDeadline } from '../../threads/cross-room/useWorkflowDeadline';
 import { makeThreadSidebarPreferencesAtom } from '../../threads/cross-room/threadSidebarPreferences';
 import { GroupThreadsIcon } from '../../threads/overview/GroupThreadsIcon';
 import { getThreadSignalsReader } from '../../threads/cross-room/threadSignalsReader';
@@ -188,7 +186,7 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
     );
     return { sections: groupedSections, nextExpiryTs: expiry };
   }, [directRoomIds, showSections, mx, now, pinnedThreadKeys, triggers, userId, version, visible]);
-  useRoomSignalsDeadline(refresh, nextExpiryTs);
+  useWorkflowDeadline(refresh, nextExpiryTs);
   const togglePin = useCallback(
     (threadKey: string) => updatePreferences({ type: 'TOGGLE_PIN', threadKey }),
     [updatePreferences]

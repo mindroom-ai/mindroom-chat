@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BackgroundJob } from '../../matrix/protocol/backgroundJobsContract';
+import { ignoredThreadsAccountAtom } from '../../preferences/roamingIgnoredThreads';
 import type { ThreadRecord, ThreadStatusSnapshot } from '../../event-store/threads/types';
 import {
   crossRoomThreadIndexAtom,
@@ -19,9 +19,7 @@ vi.mock('../../triggers/useRoomTriggers', () => ({
   useRoomTriggers: () => ({ triggers: mocks.triggers }),
 }));
 const mocks = vi.hoisted(() => ({
-  jobs: [] as BackgroundJob[],
   triggers: [] as RoomTrigger[],
-  scheduleEvents: [] as MatrixEvent[],
   navigateRoomThread: vi.fn(),
   listComplete: true,
   loadRoomThreads: vi.fn(async () => undefined),
@@ -39,8 +37,9 @@ vi.mock('../cross-room/threadSignalsReader', () => ({
 // Keep the list stand-in for layout tests, but use the real card and view model for trigger tint.
 vi.mock('../overview/CompactRoomView', async () => {
   const { CompactThreadCard } = await import('../overview/CompactThreadCard');
-  const { buildCompactThreadCardViewModelFromRecord } =
-    await import('../overview/compactThreadCardViewModel');
+  const { buildCompactThreadCardViewModelFromRecord } = await import(
+    '../overview/compactThreadCardViewModel'
+  );
   return {
     CompactRoomView: ({
       room,
@@ -80,12 +79,6 @@ vi.mock('../overview/CompactRoomView', async () => {
     ),
   };
 });
-vi.mock('../../matrix/hooks/useRoomBackgroundJobs', () => ({
-  useRoomBackgroundJobs: () => ({ jobs: mocks.jobs, total: mocks.jobs.length }),
-}));
-vi.mock('../../schedules/useScheduledTaskEvents', () => ({
-  useScheduledTaskEvents: () => mocks.scheduleEvents,
-}));
 vi.mock('../../event-store/threads/roomThreadList', () => ({
   loadRoomThreads: mocks.loadRoomThreads,
   roomThreadListIsComplete: () => mocks.listComplete,
@@ -99,6 +92,8 @@ const room = {
   roomId: ROOM_ID,
   myUserId: '@reader:example.org',
   client: { on: vi.fn() },
+  getThread: vi.fn(),
+  findEventById: vi.fn(),
 } as unknown as Room;
 const NOW = Date.parse('2026-11-16T12:00:00.000Z');
 const MINUTE = 60_000;
@@ -162,6 +157,13 @@ const renderBoard = (threads: Threads, scanned = true) => {
     </Provider>
   );
   return {
+    ignore: (rootId: string) =>
+      act(() => {
+        store.set(ignoredThreadsAccountAtom, {
+          userId: room.myUserId,
+          rooms: { [ROOM_ID]: { [rootId]: { ignored_at: NOW, watermark_ts: NOW } } },
+        });
+      }),
     update: (next: Threads) =>
       act(() => {
         store.set(crossRoomThreadIndexAtom, indexOf(next));
@@ -184,9 +186,7 @@ describe('ThreadBoard', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
-    mocks.jobs = [];
     mocks.triggers = [];
-    mocks.scheduleEvents = [];
     mocks.readSignals.mockReset();
     mocks.subscribeSignals.mockClear();
     mocks.navigateRoomThread.mockReset();
@@ -210,6 +210,7 @@ describe('ThreadBoard', () => {
     })!;
     const { update } = renderBoard([['$watch', {}]]);
     expect(cardsOf('Later')).toEqual(['$watch']);
+    expect(column('Later').querySelector('[data-thread-triggers]')).not.toBeNull();
     update([['$watch', { isUnread: true }]]);
     expect(cardsOf('Later')).toEqual([]);
     expect(cardsOf('Open')).toEqual(['$watch']);
@@ -252,21 +253,20 @@ describe('ThreadBoard', () => {
     expect(isResting('Later', '$watch')).toBe('true');
   });
 
-  it('shows four columns with their names and full counts, and a thread in one only', () => {
+  it('uses shared precedence for work, snoozes and approvals, with full column counts', () => {
     renderBoard([
-      ['$stream', { isStreaming: true, isResolved: true }],
-      ['$snoozed', { snoozedUntilTs: NOW + 5 * MINUTE }],
-      ['$open', {}],
-      ['$done-1', { isResolved: true }],
-      ['$done-2', { isResolved: true }],
+      ['$stream', { isStreaming: true }],
+      ['$snoozed', { isStreaming: true, snoozedUntilTs: NOW + 5 * MINUTE }],
+      ['$approval', { isStreaming: true, hasBackgroundApproval: true, scheduledTaskCount: 1 }],
+      ['$resolved', { isStreaming: true, isResolved: true, snoozedUntilTs: NOW + MINUTE }],
     ]);
     expect(
       screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
-    ).toEqual(['Working 1', 'Later 1', 'Open 1', 'Done 2']);
+    ).toEqual(['Working 1', 'Later 1', 'Open 1', 'Done 1']);
     expect(cardsOf('Working')).toEqual(['$stream']);
     expect(cardsOf('Later')).toEqual(['$snoozed']);
-    expect(cardsOf('Open')).toEqual(['$open']);
-    expect(cardsOf('Done')).toEqual(['$done-1', '$done-2']);
+    expect(cardsOf('Open')).toEqual(['$approval']);
+    expect(cardsOf('Done')).toEqual(['$resolved']);
   });
 
   it('leaves out a thread without a reply, as the Threads page does, until one of its own is sending', () => {
@@ -287,14 +287,14 @@ describe('ThreadBoard', () => {
   });
 
   it('shows the first 20 of Open and Done, and 20 more for each Show more', () => {
-    const open = Array.from({ length: 45 }, (_, index): Thread => [
-      `$open-${index}`,
-      { lastActivityTs: 1000 - index },
-    ]);
-    const done = Array.from({ length: 21 }, (_, index): Thread => [
-      `$done-${index}`,
-      { isResolved: true, lastActivityTs: 1000 - index },
-    ]);
+    const open = Array.from(
+      { length: 45 },
+      (_, index): Thread => [`$open-${index}`, { lastActivityTs: 1000 - index }]
+    );
+    const done = Array.from(
+      { length: 21 },
+      (_, index): Thread => [`$done-${index}`, { isResolved: true, lastActivityTs: 1000 - index }]
+    );
     renderBoard([...open, ...done]);
     expect(screen.getByRole('heading', { name: 'Open 45' })).toBeTruthy();
     expect(cardsOf('Open')).toHaveLength(20);
@@ -314,10 +314,13 @@ describe('ThreadBoard', () => {
 
   it('shows every thread of Working and Later', () => {
     renderBoard(
-      Array.from({ length: 50 }, (_, index): Thread => [
-        `$t-${index}`,
-        index % 2 ? { isStreaming: true } : { snoozedUntilTs: NOW + (index + 1) * MINUTE },
-      ])
+      Array.from(
+        { length: 50 },
+        (_, index): Thread => [
+          `$t-${index}`,
+          index % 2 ? { isStreaming: true } : { snoozedUntilTs: NOW + (index + 1) * MINUTE },
+        ]
+      )
     );
     expect(cardsOf('Working')).toHaveLength(25);
     expect(cardsOf('Later')).toHaveLength(25);
@@ -352,19 +355,16 @@ describe('ThreadBoard', () => {
     expect(cardsOf('Done')).toEqual(['$t']);
     update([['$t', {}]]);
     expect(cardsOf('Open')).toEqual(['$t']);
-    mocks.jobs = [
-      {
-        jobId: 'job',
-        agentId: '@agent:example.org',
-        threadId: '$t',
-        kind: 'tool',
-        tool: 'shell',
-        status: 'running',
-        startedAt: '2026-11-16T11:59:00Z',
-      },
-    ];
-    update([['$t', {}]]);
+    update([['$t', { hasBackgroundJob: true }]]);
     expect(cardsOf('Working')).toEqual(['$t']);
+  });
+
+  it('hides ignored threads and shows the empty state if none remain', () => {
+    const { ignore } = renderBoard([['$open', {}]]);
+    expect(cardsOf('Open')).toEqual(['$open']);
+    ignore('$open');
+    expect(screen.queryAllByRole('heading')).toEqual([]);
+    expect(screen.getByText('No threads')).toBeTruthy();
   });
 
   it('opens the thread in the room page when a card is chosen', () => {

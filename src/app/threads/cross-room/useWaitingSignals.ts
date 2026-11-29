@@ -3,25 +3,13 @@ import { useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { hasForegroundWaitingSignal } from '../../event-store/threads/threadWorkflow';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { createExpiryTimer } from '../../matrix/protocol/activeRunsContract';
+import { useWorkflowDeadline } from './useWorkflowDeadline';
 import { noEntriesAtom, roomEntriesAtom } from './roomThreadEntries';
 import { getThreadSignalsReader, subscribeRoomSignals } from './threadSignalsReader';
 
 const COALESCE_MS = 150;
 const EMPTY: ReadonlySet<string> = new Set();
 const NO_WAITING = { waiting: EMPTY, expiry: undefined };
-
-/** Also usable after readout when the next deadline depends on the current signal version. */
-export function useRoomSignalsDeadline(refresh: () => void, nextExpiryTs?: number) {
-  useEffect(() => {
-    if (nextExpiryTs === undefined || !Number.isFinite(nextExpiryTs)) return undefined;
-    const timer = createExpiryTimer(() =>
-      Date.now() >= nextExpiryTs ? refresh() : timer.arm(nextExpiryTs)
-    );
-    timer.arm(nextExpiryTs);
-    return timer.clear;
-  }, [nextExpiryTs, refresh]);
-}
 
 /** Signal-only changes (like an answered approval) need not change the thread index. */
 export function useRoomSignalsVersion(
@@ -56,7 +44,7 @@ export function useRoomSignalsVersion(
       unsubscribe.forEach((stop) => stop());
     };
   }, [enabled, coalesceMs, mx, roomIds, refresh]);
-  useRoomSignalsDeadline(refresh, enabled ? nextExpiryTs : undefined);
+  useWorkflowDeadline(refresh, enabled ? nextExpiryTs : undefined);
   return { version, refresh };
 }
 
@@ -94,7 +82,7 @@ export const useWaitingThreadIds = (
     }
     return { waiting: next, expiry };
   }, [active, candidateRootIds, entries, mx, room, userId, version]);
-  useRoomSignalsDeadline(refresh, expiry);
+  useWorkflowDeadline(refresh, expiry);
 
   const previous = useRef(EMPTY);
   const same =
