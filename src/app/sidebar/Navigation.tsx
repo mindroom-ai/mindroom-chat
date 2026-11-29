@@ -161,10 +161,12 @@ export function SectionPageRoot({
     if (opening && !collapsed) opened();
   }, [collapsed, opened, opening]);
   return (
-    <PageRoot main nav={shownNav} navOnly={navOnly}>
+    <>
       {navId && <RememberSectionPath navId={navId} />}
-      {children}
-    </PageRoot>
+      <PageRoot main nav={shownNav} navOnly={navOnly}>
+        {children}
+      </PageRoot>
+    </>
   );
 }
 

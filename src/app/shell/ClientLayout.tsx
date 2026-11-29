@@ -30,6 +30,7 @@ type ClientLayoutProps = {
   className?: string;
   // Optional so `createElement(ClientLayout, { nav }, page)` can pass the page positionally.
   children?: ReactNode;
+  /** The wrapper stays mounted while an unresolved alias holds back the routed page. */
   renderPage?: (page: ReactNode, state: { waitingForAlias: boolean }) => ReactNode;
 };
 
