@@ -1,4 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useAtomValue } from 'jotai';
+import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import {
   addTagFilter,
   removeTagFilter,
@@ -76,6 +78,8 @@ export function AllThreadsContent({
   const { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted } =
     threadMembers;
   const { effectiveFilterState } = result;
+  const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
+  const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const [searchResetKey, setSearchResetKey] = useState(0);
   const resetAll = () => {
     setSearchResetKey((key) => key + 1);
@@ -247,7 +251,7 @@ export function AllThreadsContent({
           onOpenThread={handleOpenThread}
         />
 
-        {showRoomControls && (rooms.length > 0 || effectiveFilterState.scope) && (
+        {showRoomControls && (rooms.length > 0 || effectiveFilterState.scope || hasDraft) && (
           <AllThreadsComposer
             scope={scope}
             rooms={rooms}

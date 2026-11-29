@@ -3,10 +3,7 @@ import { useAtomValue } from 'jotai';
 import { KnownMembership, type Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
-import {
-  loadRoomThreads,
-  roomThreadListIsComplete,
-} from '../../event-store/threads/roomThreadList';
+import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import { matchesEnum } from '../../lib/matchesEnum';
 
 /** Rooms whose lists load at the same time; the rest wait their turn. */
@@ -26,7 +23,7 @@ export const isListedRoom = (room: Room | null): room is Room =>
  * server's count. A room's thread list adds its other threads and resets their counts to the
  * server's, as opening the room does. Each room loads once per visit, a few at a time.
  *
- * Answers whether every targeted room's list is complete, so a count over them can say it may grow.
+ * With `allPages`, answers whether every targeted list has arrived or this visit's attempts ended.
  */
 export const useJoinedRoomThreadLists = (
   allPages = false,
@@ -42,24 +39,17 @@ export const useJoinedRoomThreadLists = (
     () => targetRoomIds.map((roomId) => mx.getRoom(roomId)).filter(isListedRoom),
     [mx, targetRoomIds]
   );
-  const [settled, setSettled] = useState(() => targetRooms.every(roomThreadListIsComplete));
+  const [finishedRooms, setFinishedRooms] = useState<Room[]>();
 
   useEffect(() => {
     if (!enabled) return undefined;
     if (listedRef.current?.client !== mx) listedRef.current = { client: mx, rooms: new Set() };
     const listed = listedRef.current.rooms;
-    let lastSettled = targetRooms.every(roomThreadListIsComplete);
-    setSettled(lastSettled);
-    const updateSettled = () => {
-      const next = targetRooms.every(roomThreadListIsComplete);
-      if (next === lastSettled) return;
-      lastSettled = next;
-      setSettled(next);
-    };
     const waiting = targetRooms.filter((room) => !listed.has(room.roomId));
+    if (allPages) setFinishedRooms(waiting.length === 0 ? targetRooms : undefined);
+    if (waiting.length === 0) return undefined;
     const lastActive = new Map(waiting.map((room) => [room, room.getLastActiveTimestamp?.() ?? 0]));
     waiting.sort((a, b) => lastActive.get(b)! - lastActive.get(a)!);
-    if (waiting.length === 0) return undefined;
 
     const visit = new AbortController();
     const listNext = async (): Promise<void> => {
@@ -71,8 +61,7 @@ export const useJoinedRoomThreadLists = (
       const leave = () => page.abort();
       visit.signal.addEventListener('abort', leave, { once: true });
       try {
-        await loadRoomThreads(room, allPages ? updateSettled : leave, page.signal);
-        if (!visit.signal.aborted) updateSettled();
+        await loadRoomThreads(room, allPages ? undefined : leave, page.signal);
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) listed.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.
@@ -81,12 +70,19 @@ export const useJoinedRoomThreadLists = (
       }
       await listNext();
     };
-    for (let lane = 0; lane < PARALLEL_ROOMS; lane += 1) void listNext();
+    const lanes = Array.from({ length: PARALLEL_ROOMS }, listNext);
+    if (allPages) {
+      // A refused list can finish without being listed. Settle this visit without changing
+      // shared list readiness or retry behavior for other callers.
+      void Promise.all(lanes).then(() => {
+        if (!visit.signal.aborted) setFinishedRooms(targetRooms);
+      });
+    }
 
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
   }, [mx, targetRooms, allPages, enabled]);
 
-  return settled && targetRooms.every(roomThreadListIsComplete);
+  return (allPages && finishedRooms === targetRooms) || targetRooms.every(roomThreadListIsListed);
 };

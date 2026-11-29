@@ -7,7 +7,9 @@
       "unspaced": "Räume ohne Space",
       "include": "Einschließen: {{name}}",
       "exclude": "Ausschließen: {{name}}",
-      "draftOutside": "Der Entwurf für {{room}} liegt außerhalb des aktuellen Geltungsbereichs. Ändere den Bereich, um fortzufahren.",
+      "draftOutside": "Der Entwurf für {{room}} liegt außerhalb des aktuellen Geltungsbereichs.",
+      "moveDraft": "Entwurf verschieben nach…",
+      "clearDraft": "Entwurf löschen",
       "noDestinations": "Keine Räume im aktuellen Geltungsbereich. Ändere den Bereich, um einen Thread zu erstellen."
     },
     "chips": {

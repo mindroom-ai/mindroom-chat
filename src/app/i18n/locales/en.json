@@ -7,7 +7,9 @@
       "unspaced": "Unspaced Rooms",
       "include": "Include: {{name}}",
       "exclude": "Exclude: {{name}}",
-      "draftOutside": "Draft for {{room}} is outside the current scope. Change the scope to continue.",
+      "draftOutside": "Draft for {{room}} is outside the current scope.",
+      "moveDraft": "Move draft to…",
+      "clearDraft": "Clear draft",
       "noDestinations": "No rooms in the current scope. Change the scope to post a thread."
     },
     "chips": {

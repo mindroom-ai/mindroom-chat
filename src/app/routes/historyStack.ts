@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useLocation, useNavigationType, type NavigationType, type Path } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isRecord } from '../lib/isRecord';
-import { decodeRouteParam, isRoomIdOrAliasSegment } from './pathUtils';
+import { decodeRouteParam, isRoomIdOrAliasSegment, matchesIndexPath } from './pathUtils';
 import { ACTIVITY_PATH, DIRECT_PATH, HOME_PATH, THREADS_PATH } from './paths';
 import { getRoomThreadExitTargetFromHistoryState } from './roomNavigateState';
 
@@ -168,7 +168,7 @@ export const showsRoom = (page: HistoryPage, addresses: string[], threadIds?: st
 
 /** A top-level All Threads overview, not a room or event opened from it. */
 export const isAllThreadsPage = (page: HistoryPage): boolean =>
-  page.pathname === HOME_PATH || page.pathname === THREADS_PATH;
+  matchesIndexPath(page.pathname, HOME_PATH) || matchesIndexPath(page.pathname, THREADS_PATH);
 
 /** Whether a page is a space's All threads overview (`/<space>/threads/`). */
 export const isSpaceThreadsPage = (page: HistoryPage): boolean => {

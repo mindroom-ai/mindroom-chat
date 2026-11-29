@@ -7,7 +7,9 @@
       "unspaced": "Kamers zonder ruimte",
       "include": "Opnemen: {{name}}",
       "exclude": "Uitsluiten: {{name}}",
-      "draftOutside": "Het concept voor {{room}} valt buiten het huidige bereik. Wijzig het bereik om verder te gaan.",
+      "draftOutside": "Het concept voor {{room}} valt buiten het huidige bereik.",
+      "moveDraft": "Concept verplaatsen naar…",
+      "clearDraft": "Concept wissen",
       "noDestinations": "Geen kamers in het huidige bereik. Wijzig het bereik om een thread te plaatsen."
     },
     "chips": {

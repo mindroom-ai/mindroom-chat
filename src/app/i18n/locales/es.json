@@ -7,7 +7,9 @@
       "unspaced": "Salas sin espacio",
       "include": "Incluir: {{name}}",
       "exclude": "Excluir: {{name}}",
-      "draftOutside": "El borrador para {{room}} está fuera del ámbito actual. Cambia el ámbito para continuar.",
+      "draftOutside": "El borrador para {{room}} está fuera del ámbito actual.",
+      "moveDraft": "Mover borrador a…",
+      "clearDraft": "Borrar borrador",
       "noDestinations": "No hay salas en el ámbito actual. Cambia el ámbito para publicar un hilo."
     },
     "chips": {

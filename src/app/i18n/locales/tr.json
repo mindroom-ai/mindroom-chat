@@ -7,7 +7,9 @@
       "unspaced": "Alan dışındaki odalar",
       "include": "Dahil et: {{name}}",
       "exclude": "Hariç tut: {{name}}",
-      "draftOutside": "{{room}} için taslak geçerli kapsamın dışında. Devam etmek için kapsamı değiştirin.",
+      "draftOutside": "{{room}} için taslak geçerli kapsamın dışında.",
+      "moveDraft": "Taslağı şuraya taşı…",
+      "clearDraft": "Taslağı temizle",
       "noDestinations": "Geçerli kapsamda oda yok. Konu göndermek için kapsamı değiştirin."
     },
     "chips": {

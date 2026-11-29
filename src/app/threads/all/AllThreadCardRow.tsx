@@ -1,8 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
+import { hasMessagePreviews, useMessagePreview } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
+import { threadRootPluginEvent } from '../cross-room/threadSignals';
+import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import {
   CompactThreadCardRow,
   getCompactCardRowActions,
@@ -12,6 +16,10 @@ import {
   buildCompactThreadCardViewModelFromRecord,
   getForkedFrom,
 } from '../../threads/overview/compactThreadCardViewModel';
+import {
+  COMPACT_THREAD_TITLE_LIMIT,
+  truncateCompactThreadText,
+} from '../../threads/overview/compactThreadCardUtils';
 import { ownDirectionLine } from '../../ui/directional';
 import { RoomDot } from './RoomDot';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
@@ -61,6 +69,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   onOpenMenu,
 }: AllThreadCardRowProps) {
   const { room, accentColor, name, badgeLabel = name } = roomItem;
+  const { threadRecord } = entry;
   useEffect(() => {
     if (!passive) return onRoomMounted?.(room.roomId);
     return undefined;
@@ -69,11 +78,35 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
   const useAuthentication = useMediaAuthentication();
+  // Use the same renderer input as Activity, including the newest readable edit.
+  const viewerId = mx.getUserId() ?? undefined;
+  const replyEvent = hasMessagePreviews()
+    ? getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now()).lastReply?.event
+    : undefined;
+  const replyPreview = useMessagePreview(replyEvent, viewerId);
+  const replySender = replyEvent?.sender;
+  const pluginTitle = useMessagePreview(threadRootPluginEvent(room, entry), viewerId);
 
   const viewModel = useMemo(() => {
     void metaVersion;
-    return buildCompactThreadCardViewModelFromRecord({
-      record: entry.threadRecord,
+    const { presentation } = threadRecord;
+    const { lastSenderId, lastSenderDisplayName } = presentation;
+    const record =
+      replyPreview && replySender
+        ? {
+            ...threadRecord,
+            presentation: {
+              ...presentation,
+              latestReplyPreviewText: replyPreview,
+              latestReplyPreviewLocalization: undefined,
+              lastSenderId: replySender,
+              lastSenderDisplayName:
+                replySender === lastSenderId ? lastSenderDisplayName : undefined,
+            },
+          }
+        : threadRecord;
+    const model = buildCompactThreadCardViewModelFromRecord({
+      record,
       room,
       forkedFrom: getForkedFrom(room, entry.threadRootId),
       now: snoozeNow,
@@ -83,16 +116,26 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
       t,
       locale: i18n.language,
     });
+    if (!pluginTitle) return model;
+    const titleText = replaceMatrixUserIdsWithDisplayNames(room, pluginTitle);
+    return {
+      ...model,
+      titleText,
+      displayTitleText: truncateCompactThreadText(titleText, COMPACT_THREAD_TITLE_LIMIT),
+    };
   }, [
-    entry.threadRecord,
     entry.threadRootId,
     i18n.language,
     metaVersion,
     mx,
     myUserId,
+    pluginTitle,
+    replyPreview,
+    replySender,
     room,
     snoozeNow,
     t,
+    threadRecord,
     useAuthentication,
   ]);
 

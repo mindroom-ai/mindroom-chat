@@ -1,65 +1,164 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createStore, Provider, useAtom } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { ReactNode } from 'react';
+import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
+import {
+  getSpaceThreadsDraftKey,
+  keepStagedFileNames,
+  readKeptFileNames,
+  roomIdToMsgDraftAtomFamily,
+  roomIdToUploadItemsAtomFamily,
+  spaceThreadsDestinationAtomFamily,
+} from '../../composer/roomInputDrafts';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AllThreadsComposer } from './AllThreadsComposer';
-import { ALL_THREADS_SCOPE, type ThreadRoomItem } from './roomCatalog';
+import { ALL_THREADS_SCOPE, ALL_THREADS_SCOPE_KEY, type ThreadRoomItem } from './roomCatalog';
+
+// jsdom doesn't lay out the room menu's focus targets.
+vi.mock('focus-trap-react', () => ({
+  FocusTrap: ({ children }: { children: ReactNode }) => children,
+}));
 
 vi.mock('../../composer/RoomInput', () => ({
   RoomInput: ({
     roomId,
+    stagedDraftKey,
     onRoomMessageSent,
   }: {
     roomId: string;
+    stagedDraftKey: string;
     onRoomMessageSent: (eventId: string) => void;
-  }) => (
-    <button type="button" onClick={() => onRoomMessageSent('$sent:example.org')}>
-      Send to {roomId}
-    </button>
-  ),
+  }) => {
+    const [draft, setDraft] = useAtom(roomIdToMsgDraftAtomFamily(stagedDraftKey));
+    return (
+      <>
+        <textarea
+          aria-label="Draft"
+          value={draft.map((node) => Node.string(node)).join('\n')}
+          onChange={(event) =>
+            setDraft([{ type: 'paragraph', children: [{ text: event.target.value }] }])
+          }
+        />
+        <button type="button" onClick={() => onRoomMessageSent('$sent:example.org')}>
+          Send to {roomId}
+        </button>
+      </>
+    );
+  },
 }));
 
-afterEach(cleanup);
+const ME = '@example:example.org';
+const draftKey = getSpaceThreadsDraftKey(ME, ALL_THREADS_SCOPE_KEY);
+const client = Object.assign(new EventEmitter(), {
+  getSafeUserId: () => ME,
+}) as unknown as MatrixClient;
+
+const makeDock = (store = createStore()) => {
+  const onThreadCreated = vi.fn();
+  const dock = (roomIds: string[], activeRoomIds = roomIds) => {
+    const rooms = roomIds.map((roomId): ThreadRoomItem => ({
+      room: { roomId } as Room,
+      name: roomId,
+      badgeLabel: roomId,
+      kind: 'room',
+      ancestorSpaceIds: [],
+      accentColor: '#123456',
+    }));
+    return (
+      <Provider store={store}>
+        <MatrixClientProvider value={client}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <AllThreadsComposer
+              scope={ALL_THREADS_SCOPE}
+              rooms={rooms}
+              roomsById={new Map(rooms.map((item) => [item.room.roomId, item]))}
+              activeRoomIds={activeRoomIds}
+              fileDropContainerRef={{ current: null }}
+              onThreadCreated={onThreadCreated}
+            />
+          </ScreenSizeProvider>
+        </MatrixClientProvider>
+      </Provider>
+    );
+  };
+  return { dock, onThreadCreated };
+};
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 it('offers and sends only to surviving destinations after the chosen room is excluded', () => {
-  const client = Object.assign(new EventEmitter(), {
-    getSafeUserId: () => '@example:example.org',
-  }) as unknown as MatrixClient;
-  const rooms = ['!alpha', '!beta'].map((roomId): ThreadRoomItem => ({
-    room: { roomId } as Room,
-    name: roomId,
-    badgeLabel: roomId,
-    kind: 'room',
-    ancestorSpaceIds: [],
-    accentColor: '#123456',
-  }));
-  const onThreadCreated = vi.fn();
-  const roomsById = new Map(rooms.map((item) => [item.room.roomId, item]));
-  const dock = (activeRoomIds: string[]) => (
-    <MatrixClientProvider value={client}>
-      <ScreenSizeProvider value={ScreenSize.Desktop}>
-        <AllThreadsComposer
-          scope={ALL_THREADS_SCOPE}
-          rooms={rooms}
-          roomsById={roomsById}
-          activeRoomIds={activeRoomIds}
-          fileDropContainerRef={{ current: null }}
-          onThreadCreated={onThreadCreated}
-        />
-      </ScreenSizeProvider>
-    </MatrixClientProvider>
-  );
-  const view = render(dock(['!alpha', '!beta']));
+  const { dock, onThreadCreated } = makeDock();
+  const rooms = ['!alpha', '!beta'];
+  const view = render(dock(rooms));
   fireEvent.click(screen.getByRole('button', { name: '!beta' }));
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
-  view.rerender(dock(['!alpha']));
+  view.rerender(dock(rooms, ['!alpha']));
   expect(screen.queryByRole('button', { name: /!beta/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Send to !alpha' }));
   expect(onThreadCreated).toHaveBeenCalledExactlyOnceWith('!alpha', '$sent:example.org');
-  view.rerender(dock([]));
+  view.rerender(dock(rooms, []));
   expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
   expect(screen.getByRole('status').textContent).toContain('No rooms in the current scope.');
+});
+
+it('keeps a departed room draft blocked across reopening until explicitly moved', () => {
+  const { dock, onThreadCreated } = makeDock();
+  const survivingRooms = ['!gamma', '!beta'];
+  const view = render(dock(['!alpha', ...survivingRooms]));
+  expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
+  const draft = 'A note for the next planning session';
+  fireEvent.change(screen.getByRole('textbox', { name: 'Draft' }), { target: { value: draft } });
+  view.rerender(dock(survivingRooms));
+  expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+  expect(onThreadCreated).not.toHaveBeenCalled();
+  view.unmount();
+
+  const reopened = makeDock();
+  render(reopened.dock(survivingRooms));
+  expect(screen.getByRole('status').textContent).toContain('Draft for !alpha');
+  expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Move draft to…' }));
+  expect(screen.getAllByRole('menuitemradio').map((option) => option.textContent)).toEqual([
+    '!gamma',
+    '!beta',
+  ]);
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '!beta' }));
+
+  expect(reopened.onThreadCreated).not.toHaveBeenCalled();
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Draft' }).value).toBe(draft);
+  fireEvent.click(screen.getByRole('button', { name: 'Send to !beta' }));
+  expect(reopened.onThreadCreated).toHaveBeenCalledExactlyOnceWith('!beta', '$sent:example.org');
+});
+
+it('clears a parked draft even with no remaining rooms', () => {
+  const store = createStore();
+  const destination = spaceThreadsDestinationAtomFamily(draftKey);
+  const draft = roomIdToMsgDraftAtomFamily(draftKey);
+  const uploads = roomIdToUploadItemsAtomFamily(draftKey);
+  const file = new File(['sample'], 'notes.txt');
+  const item = { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } };
+  store.set(destination, '!alpha');
+  store.set(draft, [{ type: 'paragraph', children: [{ text: 'Parked note' }] }]);
+  store.set(uploads, { type: 'PUT', item });
+  keepStagedFileNames(draftKey, [item], store);
+  const { dock } = makeDock(store);
+  render(dock([]));
+
+  expect(screen.queryByRole('button', { name: 'Move draft to…' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear draft' }));
+
+  expect(screen.queryByRole('button', { name: 'Clear draft' })).toBeNull();
+  expect(store.get(uploads)).toEqual([]);
+  expect(readKeptFileNames(draftKey)).toEqual([]);
+  const reopened = createStore();
+  expect(reopened.get(destination)).toBeUndefined();
+  expect(reopened.get(draft)).toEqual([]);
 });

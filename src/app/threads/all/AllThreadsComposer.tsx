@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
 import { Icons, Text } from 'folds';
-import { useAtom, useAtomValue } from 'jotai';
+import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import classNames from 'classnames';
@@ -9,9 +9,13 @@ import {
   ComposerRadioMenuEntry,
   type ComposerMenuControls,
 } from '../../composer/ComposerMenuButton';
+import { forgetPastesOutsideDraft } from '../../composer/keptPastes';
 import { RoomInput } from '../../composer/RoomInput';
 import {
   getSpaceThreadsDraftKey,
+  keepStagedFileNames,
+  roomIdToMsgDraftAtomFamily,
+  roomIdToUploadItemsAtomFamily,
   spaceThreadsDestinationAtomFamily,
   spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
@@ -46,7 +50,7 @@ function DestinationOptions({
   onSelect,
 }: {
   rooms: readonly ThreadRoomItem[];
-  targetId: string;
+  targetId?: string;
   choose: ComposerMenuControls['choose'];
   onSelect: (id: string) => void;
 }) {
@@ -112,6 +116,7 @@ export function AllThreadsComposer({
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
+  const store = useStore();
   const screenSize = useScreenSizeContext();
   const passive = usePassivePeek();
   const editor = useEditor();
@@ -184,6 +189,47 @@ export function AllThreadsComposer({
     [onThreadCreated, targetRoomId]
   );
 
+  const eligibleRooms = destinationRoomIds
+    .map((id) => roomsById.get(id))
+    .filter((item): item is ThreadRoomItem => Boolean(item));
+  const pickerLabel = t(
+    targetRoom ? 'spaceThreads.composer.chooseRoomAria' : 'allThreads.scope.moveDraft'
+  );
+  const pickerFace = targetRoom
+    ? t(
+        scope.kind === 'all' ? 'allThreads.composer.postToRoom' : 'spaceThreads.composer.postToRoom',
+        { room: targetRoom.badgeLabel }
+      )
+    : pickerLabel;
+  const picker = eligibleRooms.length > 0 && (
+    <span data-space-composer-picker="true">
+      <ComposerMenuButton
+        label={pickerLabel}
+        icon={Icons.ChevronBottom}
+        face={{
+          content: (
+            <>
+              {targetRoom && <RoomDot color={targetRoom.accentColor} />}
+              <Text as="span" size="T200" truncate {...ownDirectionLine}>
+                {pickerFace}
+              </Text>
+            </>
+          ),
+          label: pickerFace,
+        }}
+      >
+        {(controls) => (
+          <DestinationOptions
+            rooms={eligibleRooms}
+            targetId={targetRoomId}
+            choose={controls.choose}
+            onSelect={setChosenTargetRoomId}
+          />
+        )}
+      </ComposerMenuButton>
+    </span>
+  );
+
   if (!targetRoom) {
     const draftRoom =
       hasDraft && chosenTargetRoomId && !activeRoomIds.includes(chosenTargetRoomId)
@@ -197,23 +243,37 @@ export function AllThreadsComposer({
         : t(
             scope.kind === 'all' ? 'allThreads.composer.readOnly' : 'spaceThreads.composer.readOnly'
           );
+    const clearDraft = () => {
+      const uploads = roomIdToUploadItemsAtomFamily(draftKey);
+      store.get(uploads).forEach(({ compression }) => {
+        if (compression?.status === 'compressing') compression.cancel();
+      });
+      store.set(uploads, { type: 'RESET' });
+      keepStagedFileNames(draftKey, [], store);
+      store.set(roomIdToMsgDraftAtomFamily(draftKey), []);
+      setChosenTargetRoomId(undefined);
+      void forgetPastesOutsideDraft(myUserId, draftKey, new Set());
+    };
     return (
       <div className={css.ComposerDock} data-space-composer="true">
         <Text size="T200" className={css.ReadOnlyNotice} role="status" {...ownDirectionLine}>
           {notice}
         </Text>
+        {hasDraft && (
+          <div className={css.ComposerTargetBar}>
+            {picker}
+            <button type="button" className={overviewCss.SortButton} onClick={clearDraft}>
+              <Text as="span" size="T200">
+                {t('allThreads.scope.clearDraft')}
+              </Text>
+            </button>
+          </div>
+        )}
       </div>
     );
   }
 
-  const eligibleRooms = destinationRoomIds
-    .map((id) => roomsById.get(id))
-    .filter((item): item is ThreadRoomItem => Boolean(item));
   const useDropdown = screenSize === ScreenSize.Mobile || eligibleRooms.length > MAX_INLINE_PILLS;
-  const postToRoomLabel = t(
-    scope.kind === 'all' ? 'allThreads.composer.postToRoom' : 'spaceThreads.composer.postToRoom',
-    { room: targetRoom.badgeLabel }
-  );
 
   return (
     <div
@@ -223,32 +283,7 @@ export function AllThreadsComposer({
     >
       <div className={css.ComposerTargetBar}>
         {useDropdown ? (
-          <span data-space-composer-picker="true">
-            <ComposerMenuButton
-              label={t('spaceThreads.composer.chooseRoomAria')}
-              icon={Icons.ChevronBottom}
-              face={{
-                content: (
-                  <>
-                    <RoomDot color={targetRoom.accentColor} />
-                    <Text as="span" size="T200" truncate {...ownDirectionLine}>
-                      {postToRoomLabel}
-                    </Text>
-                  </>
-                ),
-                label: postToRoomLabel,
-              }}
-            >
-              {(controls) => (
-                <DestinationOptions
-                  rooms={eligibleRooms}
-                  targetId={targetRoom.room.roomId}
-                  choose={controls.choose}
-                  onSelect={setChosenTargetRoomId}
-                />
-              )}
-            </ComposerMenuButton>
-          </span>
+          picker
         ) : (
           <>
             <Text as="span" size="T200" priority="400">

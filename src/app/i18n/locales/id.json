@@ -7,7 +7,9 @@
       "unspaced": "Ruang di luar Space",
       "include": "Sertakan: {{name}}",
       "exclude": "Kecualikan: {{name}}",
-      "draftOutside": "Draf untuk {{room}} di luar cakupan saat ini. Ubah cakupan untuk melanjutkan.",
+      "draftOutside": "Draf untuk {{room}} di luar cakupan saat ini.",
+      "moveDraft": "Pindahkan draf ke…",
+      "clearDraft": "Hapus draf",
       "noDestinations": "Tidak ada ruang dalam cakupan saat ini. Ubah cakupan untuk memposting utas."
     },
     "chips": {

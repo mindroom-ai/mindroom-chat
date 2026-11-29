@@ -13,7 +13,7 @@ import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { getRoomAvatarUrl } from '../../matrix/room';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
-import { getSpaceThreadsPath } from '../../routes/pathUtils';
+import { getSpaceThreadsPath, matchesIndexPath } from '../../routes/pathUtils';
 import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import { ownDirectionLine, PopOut } from '../../ui/directional';
 import { Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
@@ -37,7 +37,9 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
   const { pathname } = useLocation();
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
   const space = scope.kind === 'space' ? scope.space : undefined;
-  const everythingPath = mobile || pathname === THREADS_PATH ? THREADS_PATH : HOME_PATH;
+  const everythingPath =
+    mobile || matchesIndexPath(pathname, THREADS_PATH) ? THREADS_PATH : HOME_PATH;
+  const onEverythingPage = matchesIndexPath(pathname, everythingPath);
   const everythingLabel = t('allThreads.everything');
   const profile = (
     <>
@@ -131,9 +133,9 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
                   before={<Icon size="200" src={Icons.Thread} aria-hidden="true" />}
                   after={scope.kind === 'all' ? <Icon size="50" src={Icons.Check} /> : undefined}
                   onClick={() => {
-                    refocusRef.current = pathname === everythingPath;
+                    refocusRef.current = onEverythingPage;
                     setAnchor(undefined);
-                    if (pathname !== everythingPath) void navigate(everythingPath);
+                    if (!onEverythingPage) void navigate(everythingPath);
                   }}
                 >
                   <Text size="T300" truncate style={{ flexGrow: 1 }} {...ownDirectionLine}>

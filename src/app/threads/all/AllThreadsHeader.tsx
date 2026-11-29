@@ -8,7 +8,7 @@ import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize'
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
-import { getSpaceLobbyPath, getSpacePath } from '../../routes/pathUtils';
+import { getSpaceLobbyPath, getSpacePath, matchesIndexPath } from '../../routes/pathUtils';
 import { HOME_PATH, THREADS_PATH } from '../../routes/paths';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { PageHeader } from '../../ui/page/Page';
@@ -113,7 +113,9 @@ export function AllThreadsHeader({
           <SpaceHeading space={scope.space} showSpaceSwitcher={showSpaceSwitcher} {...counts} />
         ) : (
           <>
-            {mobile && pathname === THREADS_PATH && <PhoneBackButton to={HOME_PATH} />}
+            {mobile && matchesIndexPath(pathname, THREADS_PATH) && (
+              <PhoneBackButton to={HOME_PATH} />
+            )}
             <SpaceSwitcher scope={scope} title={t('home.recent.allThreads')} />
             <RoomCount {...counts} />
           </>

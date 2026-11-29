@@ -185,6 +185,38 @@ test('Home merges conversations and the full-width /threads/ view opens and retu
   await expectThreads(page, TITLES);
 });
 
+test.describe('on phones', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+
+  test('All threads opens from the drawer and Back works at /threads without a trailing slash', async ({
+    page,
+  }) => {
+    await page.goto('/home/');
+    const drawer = page.locator('#phone-nav-drawer');
+    await drawer.getByRole('link', { name: 'All threads', exact: true }).tap();
+    await expect(page).toHaveURL(/\/threads\/$/);
+    await expect(drawer).toBeHidden();
+
+    // The drawer uses the canonical URL; open the same page from a slashless deep link.
+    await page.goto('/threads');
+    const card = list(page).getByText(SKETCH, { exact: true });
+    await card.tap();
+    const banner = page.locator('[data-thread-context-banner="true"]');
+    await banner.getByRole('button', { name: 'Back', exact: true }).tap();
+    await expect(page).toHaveURL(/\/threads$/);
+    await expect(card).toBeVisible();
+
+    await page.getByRole('main').getByRole('button', { name: 'Back', exact: true }).tap();
+    await expect(page).toHaveURL(/\/home\/$/);
+    await expect(drawer).toBeVisible();
+  });
+});
+
 test('scope includes a Space subtree, excludes individual rooms, and exposes removable filters', async ({
   page,
 }, testInfo) => {

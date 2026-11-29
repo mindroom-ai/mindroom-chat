@@ -377,12 +377,15 @@ describe('returnToOrigin propagation', () => {
 
 it.each([
   ['/home/', true, true],
+  ['/home', true, true],
   ['/threads/', true, true],
+  ['/threads', true, true],
   ['/!space:example.org/threads/', false, true],
+  ['/home/search/', false, false],
   ['/home/!room:example.org/', false, false],
   ['/threads/!room:example.org/$event/', false, false],
   ['/direct/', false, false],
-])('recognizes overview origins, not room routes (%s)', (pathname, global, overview) => {
+])('recognizes overview origins, not descendants (%s)', (pathname, global, overview) => {
   const entry = { pathname, search: '?example=1' };
   expect(isAllThreadsPage(entry)).toBe(global);
   expect(isThreadOverviewPage(entry)).toBe(overview);

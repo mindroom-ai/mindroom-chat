@@ -29,9 +29,9 @@ import {
 // order text shows in without showing themselves: `quarterly-report<U+202E>fdp.exe` reads as a
 // PDF. Where the app previews a message on one line, each control shows as its code point, as in
 // the message itself: the room list's name of a room, a system notification, Activity, the
-// Threads list, reply quotes, the composer's reply bar and Compact cards. A member's message and
-// a file's name hold the controls, and so does the room's name. Against the disposable homeserver
-// of a slot, on a phone (390 by 844, touch) and a desktop (1280 by 800), in Chromium and, when
+// All Threads cards, reply quotes, the composer's reply bar and Compact cards. A member's
+// message and a file's name hold the controls, as does the room's name. Against the disposable
+// homeserver of a slot, on a phone (390 by 844, touch) and a desktop (1280 by 800), in Chromium and, when
 // PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit. Set
 // DIRECTION_PREVIEWS_SHOTS=<directory> to save each view and the recorded notifications.
 const PASSWORD = 'direction-previews-spec-password';
@@ -147,8 +147,7 @@ const seed = async (engine: string): Promise<World> => {
     });
   const textReplyId = await reply(rootId, 'Done, the report has its new name now.');
   const fileReplyId = await reply(fileId, 'Thanks, I am opening the report now.');
-  // The reader takes part in the thread, so Activity and the Threads list show it; the file is
-  // its newest reply.
+  // The reader takes part in the thread, so Activity shows it; the file is its newest reply.
   await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
     msgtype: 'm.text',
     body: 'Can you attach the renamed report here as well?',
@@ -317,18 +316,19 @@ const check = async (page: Page, world: World, label: string) => {
   await page.getByRole('button', { name: 'Cancel reply' }).click();
   await expect(replyBar).toBeHidden();
 
-  // The Threads list: the thread's title (the message), its newest reply (a file, by its kind)
-  // and its room.
+  // All Threads: the thread's title, its newest reply (the file name) and its room badge.
   await go(page, '/threads/');
-  const threadsRow = page
-    .getByRole('navigation', { name: 'Threads' })
-    .getByRole('button')
-    .filter({ hasText: 'auditors' });
-  await expect(threadsRow).toBeVisible({ timeout: 60_000 });
-  await expectShown(threadsRow, PLAIN_SHOWN);
-  await expectShown(threadsRow, `${MEMBER_NAME}: File`);
-  await expectShown(threadsRow, ROOM_NAME_SHOWN);
-  await shot(page, `${label}-threads-list`);
+  const allThreadsCard = main.locator(
+    `[data-space-threads-list] button[data-thread-root-id="${rootId}"]`
+  );
+  await expect(allThreadsCard).toBeVisible({ timeout: 60_000 });
+  await expectShown(allThreadsCard, PLAIN_SHOWN);
+  await expectShown(
+    allThreadsCard.locator('[data-compact-card-preview]'),
+    `${MEMBER_NAME}: ${FILE_NAME_SHOWN}`
+  );
+  await expectShown(allThreadsCard.locator('[data-space-thread-room-badge]'), ROOM_NAME_SHOWN);
+  await shot(page, `${label}-all-threads`);
 
   // The room in its Compact view: the thread's card and the file's card.
   await seedRoomOverviewState({

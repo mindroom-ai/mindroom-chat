@@ -7,7 +7,9 @@
       "unspaced": "스페이스에 속하지 않은 방",
       "include": "포함: {{name}}",
       "exclude": "제외: {{name}}",
-      "draftOutside": "{{room}}의 초안이 현재 범위를 벗어났습니다. 계속하려면 범위를 변경하세요.",
+      "draftOutside": "{{room}}의 초안이 현재 범위를 벗어났습니다.",
+      "moveDraft": "초안 이동 위치…",
+      "clearDraft": "초안 지우기",
       "noDestinations": "현재 범위에 방이 없습니다. 스레드를 게시하려면 범위를 변경하세요."
     },
     "chips": {

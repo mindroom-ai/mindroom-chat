@@ -7,7 +7,9 @@
       "unspaced": "Salas sem espaço",
       "include": "Incluir: {{name}}",
       "exclude": "Excluir: {{name}}",
-      "draftOutside": "O rascunho para {{room}} está fora do âmbito atual. Altere o âmbito para continuar.",
+      "draftOutside": "O rascunho para {{room}} está fora do âmbito atual.",
+      "moveDraft": "Mover rascunho para…",
+      "clearDraft": "Limpar rascunho",
       "noDestinations": "Não há salas no âmbito atual. Altere o âmbito para publicar uma conversa."
     },
     "chips": {

@@ -8,9 +8,9 @@ import { defined } from '../../../test/utils/defined';
 import { useJoinedRoomThreadLists } from './useJoinedRoomThreadLists';
 
 type Load = { roomId: string; onProgress?: () => void; signal?: AbortSignal; finish: () => void };
-const { loads, completeRooms } = vi.hoisted(() => ({
+const { loads, listedRooms } = vi.hoisted(() => ({
   loads: [] as Load[],
-  completeRooms: new Set<string>(),
+  listedRooms: new Set<string>(),
 }));
 
 vi.mock('../../event-store/threads/roomThreadList', () => ({
@@ -18,7 +18,7 @@ vi.mock('../../event-store/threads/roomThreadList', () => ({
     new Promise<void>((resolve) => {
       loads.push({ roomId: room.roomId, onProgress, signal, finish: resolve });
     }),
-  roomThreadListIsComplete: (room: { roomId: string }) => completeRooms.has(room.roomId),
+  roomThreadListIsListed: (room: { roomId: string }) => listedRooms.has(room.roomId),
 }));
 
 const rooms: Record<string, { membership: string; space?: boolean; lastActive?: number }> = {
@@ -65,7 +65,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   loads.length = 0;
   answers.length = 0;
-  completeRooms.clear();
+  listedRooms.clear();
   store = createStore();
   host = document.createElement('div');
   root = createRoot(host);
@@ -149,7 +149,7 @@ it('with all pages, stays until each list ends and says whether every list is co
   expect(answers.at(-1)).toBe(false);
 
   // The list ends: the next room starts.
-  completeRooms.add('!a');
+  listedRooms.add('!a');
   await act(async () => {
     first.onProgress?.();
     first.finish();
@@ -157,7 +157,7 @@ it('with all pages, stays until each list ends and says whether every list is co
   expect(loads.map((load) => load.roomId)).toEqual(['!a', '!b', '!c', '!d']);
   expect(answers.at(-1)).toBe(false);
 
-  for (const roomId of ['!b', '!c', '!d']) completeRooms.add(roomId);
+  for (const roomId of ['!b', '!c', '!d']) listedRooms.add(roomId);
   await act(async () => {
     loads.slice(1).forEach((load) => {
       load.onProgress?.();
@@ -178,8 +178,8 @@ it('loads and checks completion only for explicit roomIds when provided', async 
   expect(loads.map((load) => load.roomId)).toEqual(['!a', '!d']);
   expect(loads.every((load) => !load.signal?.aborted)).toBe(true);
 
-  completeRooms.add('!a');
-  completeRooms.add('!d');
+  listedRooms.add('!a');
+  listedRooms.add('!d');
   await act(async () => {
     loads.forEach((load) => {
       load.onProgress?.();
