@@ -2,7 +2,7 @@
 import type { Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ThreadPeopleFilter } from './ThreadPeopleFilter';
+import { PeoplePanel, resolveSelectedPersonLabels, ThreadPeopleFilter } from './ThreadPeopleFilter';
 import * as peopleFilter from '../../event-store/threads/threadPeopleFilter';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
@@ -345,4 +345,23 @@ describe('the People dropdown', () => {
     expect(nameTextOf(sameRoomA).join(' ')).not.toContain(sameRoomA);
     expect(disambiguatorNodesOf(solo)).toEqual([]);
   });
+});
+
+it('embeds People without an overlay and resolves selected labels from room data', () => {
+  const selected = ['@alice:example.org', '@unknown:example.org'];
+  act(() => {
+    renderer = create(
+      <PeoplePanel
+        embedded
+        room={room}
+        records={records}
+        selected={selected}
+        onToggle={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+  });
+  expect(one('data-people-filter-panel').props.role).toBeUndefined();
+  expect(listedPeople()).toContain('@unknown:example.org');
+  expect([...resolveSelectedPersonLabels([room], selected).values()]).toEqual(['Alice', 'unknown']);
 });

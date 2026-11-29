@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import {
+  createDefaultRoomThreadFilterState,
+  type ThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
+import { ActiveFilterChips } from './ActiveFilterChips';
+import type { ThreadFilterView } from './threadFilterFacets';
+import { afterEach, expect, it, vi } from 'vitest';
+
+vi.mock('react-i18next', async () => {
+  const { translateFromEn } = await import('../../../test/utils/i18n');
+  return { useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }) };
+});
+
+afterEach(cleanup);
+
+it.each<ThreadFilterView>(['compact', 'threads', 'space'])(
+  'has no second row at rest in %s',
+  (view) => {
+    const { container } = render(
+      <ActiveFilterChips
+        state={createDefaultRoomThreadFilterState(view)}
+        view={view}
+        grouped={false}
+        onUpdate={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+    expect(container.firstChild).toBeNull();
+  }
+);
+
+it('names each non-default filter and lets it be removed independently', () => {
+  const defaults = createDefaultRoomThreadFilterState('compact');
+  const onRemove = vi.fn();
+  function Example() {
+    const [state, setState] = useState<ThreadFilterState>({
+      ...defaults,
+      forMe: true,
+      people: ['@sample:example.org'],
+      resolved: 'include',
+      snoozed: 'any',
+      unread: 'exclude',
+      streaming: 'include',
+      time: { kind: 'within', days: 7 },
+      tags: new Map([['sample', 'exclude']]),
+      unsupportedQuery: 'example:value',
+    });
+    return (
+      <ActiveFilterChips
+        state={state}
+        view="compact"
+        grouped={false}
+        onUpdate={setState}
+        onClear={() => setState(defaults)}
+        personLabels={new Map([['@sample:example.org', 'Sample Person']])}
+        roomsFacet={{
+          panel: null,
+          labels: new Map([['!sample:example.org', 'Sample Room']]),
+          onRemove,
+        }}
+      />
+    );
+  }
+  render(<Example />);
+  const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
+  for (const label of [
+    'Room: Sample Room',
+    'Person: Sample Person',
+    'Excluded tag: sample',
+    'Time: Last 7 days',
+    'Include Snoozed',
+    'Status: Done',
+    'Status: Working',
+    'Status: Read',
+    'Unsupported query: example:value',
+  ]) {
+    expect(chips.getByRole('button', { name: `Remove filter: ${label}` })).toBeDefined();
+  }
+  expect(chips.queryByRole('button', { name: /For me/ })).toBeNull();
+  fireEvent.click(chips.getByRole('button', { name: 'Remove filter: Room: Sample Room' }));
+  expect(onRemove).toHaveBeenCalledWith('!sample:example.org');
+  fireEvent.click(chips.getByRole('button', { name: 'Remove filter: Time: Last 7 days' }));
+  expect(chips.queryByRole('button', { name: /Time/ })).toBeNull();
+  expect(chips.getByRole('button', { name: 'Remove filter: Status: Done' })).toBeDefined();
+  fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
+  expect(chips.queryByRole('button', { name: 'Remove filter: Status: Done' })).toBeNull();
+});

@@ -42,7 +42,24 @@ type PersonOption = {
 const normalizeDisplayNameKey = (name: string): string =>
   removeHiddenChars(name).normalize('NFKC').trim().toLocaleLowerCase();
 
-function PeoplePanel({
+const resolvePersonName = (rooms: readonly Room[], userId: string): string => {
+  for (const room of rooms) {
+    if (!room.getMember?.(userId)) continue;
+    const name = getMemberDisplayName(room, userId);
+    if (name) return name;
+  }
+  return (
+    rooms.map((room) => getMemberDisplayName(room, userId)).find(Boolean) ??
+    getMxIdLocalPart(userId) ??
+    userId
+  );
+};
+
+export const resolveSelectedPersonLabels = (rooms: readonly Room[], selected: readonly string[]) =>
+  new Map(selected.map((id) => [id, resolvePersonName(rooms, id)]));
+
+export function PeoplePanel({
+  embedded,
   room,
   rooms,
   records,
@@ -50,7 +67,7 @@ function PeoplePanel({
   onShown,
   onToggle,
   onClear,
-}: ThreadPeopleFilterProps) {
+}: ThreadPeopleFilterProps & { embedded?: boolean }) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const authenticatedMedia = useMediaAuthentication();
@@ -63,26 +80,15 @@ function PeoplePanel({
   // One pass over the room's threads while the panel is open, again only when they change.
   const activity = useMemo(() => buildThreadPeopleActivity(records.values()), [records]);
   const toOption = (userId: string, threadCount: number): PersonOption => {
-    let displayName: string | undefined;
     let avatarMxc: string | undefined;
     for (const candidate of lookupRooms) {
       if (!candidate.getMember?.(userId)) continue;
-      if (!displayName) displayName = getMemberDisplayName(candidate, userId) || undefined;
       if (!avatarMxc) avatarMxc = getMemberAvatarMxc(candidate, userId) || undefined;
-      if (displayName && avatarMxc) break;
-    }
-    if (!displayName) {
-      for (const candidate of lookupRooms) {
-        const name = getMemberDisplayName(candidate, userId);
-        if (name) {
-          displayName = name;
-          break;
-        }
-      }
+      if (avatarMxc) break;
     }
     return {
       userId,
-      displayName: displayName ?? getMxIdLocalPart(userId) ?? userId,
+      displayName: resolvePersonName(lookupRooms, userId),
       avatarUrl: avatarMxc
         ? (mxcUrlToHttp(mx, avatarMxc, authenticatedMedia, 32, 32, 'crop') ?? undefined)
         : undefined,
@@ -120,6 +126,7 @@ function PeoplePanel({
   return (
     <ThreadFilterPanel
       name="people"
+      embedded={embedded}
       optionAttribute="data-person-option"
       label={t('mindroomUi.threads.threadPeopleFilter.ariaLabel')}
       searchLabel={t('mindroomUi.threads.threadPeopleFilter.search')}

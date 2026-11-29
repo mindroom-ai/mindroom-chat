@@ -24,8 +24,12 @@ export const TriggerValue = style({
   maxWidth: toRem(140),
 });
 
-export const Panel = style({
+export const StandalonePanel = style({
   selectors: { '&&&': { minWidth: toRem(240), maxWidth: toRem(300) } },
+});
+
+export const Panel = style({
+  minInlineSize: 0,
   display: 'flex',
   flexDirection: 'column',
   rowGap: config.space.S100,

@@ -50,6 +50,7 @@ export type ThreadFilterPanelProps = {
   label: string;
   searchLabel: string;
   noMatchLabel: string;
+  embedded?: boolean;
   /** The rows that match the search, in list order. Called only while the panel is open. */
   options: (query: string) => ThreadFilterOption[];
   onToggle: (id: string) => void;
@@ -68,6 +69,7 @@ export function ThreadFilterPanel({
   label,
   searchLabel,
   noMatchLabel,
+  embedded = false,
   options,
   onToggle,
   onClear,
@@ -79,8 +81,11 @@ export function ThreadFilterPanel({
   const searchRef = useRef<HTMLInputElement>(null);
   // The panel opens to search; the trigger takes focus back when it closes. Without scrolling:
   // a panel wider than the room's free space would shift the room sideways.
-  useEffect(() => searchRef.current?.focus({ preventScroll: true }), []);
-  useKeepInsideToolbar(panelRef);
+  useEffect(() => {
+    if (!embedded) searchRef.current?.focus({ preventScroll: true });
+  }, [embedded]);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useKeepInsideToolbar(overlayRef);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
@@ -107,16 +112,12 @@ export function ThreadFilterPanel({
   };
 
   const rows = options(query);
-  return (
-    <Surface
+  const panel = (
+    <div
       ref={panelRef}
-      level="overlay"
-      variant="SurfaceVariant"
-      className={classNames(overviewCss.FilterDropdown, css.Panel)}
-      role="dialog"
-      aria-label={label}
+      className={css.Panel}
       onKeyDown={handleKeyDown}
-      {...dataPart(name, 'panel')}
+      {...(embedded ? dataPart(name, 'panel') : undefined)}
     >
       <input
         ref={searchRef}
@@ -200,6 +201,22 @@ export function ThreadFilterPanel({
           </button>
         </div>
       )}
+    </div>
+  );
+  return embedded ? (
+    panel
+  ) : (
+    <Surface
+      ref={overlayRef}
+      level="overlay"
+      variant="SurfaceVariant"
+      className={classNames(overviewCss.FilterDropdown, css.StandalonePanel)}
+      role="dialog"
+      aria-label={label}
+      data-owns-focus=""
+      {...dataPart(name, 'panel')}
+    >
+      {panel}
     </Surface>
   );
 }

@@ -19,24 +19,70 @@ export type ThreadTagFilterProps = {
   onClear: () => void;
 };
 
-/**
- * The filter bar's Tags dropdown: a search field over a checkbox for every tag of the room's
- * threads. A thread stays when it carries every checked tag; a tag excluded through the search
- * (`-tag:name`) shows checked and marked, and unchecking it drops that filter.
- */
-export function ThreadTagFilter({
+export function TagFilterPanel({
+  embedded,
   tags,
   counts,
   selected,
   onAdd,
   onRemove,
   onClear,
-}: ThreadTagFilterProps) {
+}: ThreadTagFilterProps & { embedded?: boolean }) {
   const { t } = useTranslation();
-  const count = selected.size;
-  const [only] = selected;
-  const label = t('mindroomUi.threads.threadTagFilter.ariaLabel');
+  return (
+    <ThreadFilterPanel
+      name="tag"
+      embedded={embedded}
+      optionAttribute="data-tag-option"
+      label={t('mindroomUi.threads.threadTagFilter.ariaLabel')}
+      searchLabel={t('mindroomUi.threads.threadTagFilter.search')}
+      noMatchLabel={t('mindroomUi.threads.threadTagFilter.noMatch')}
+      options={(query) =>
+        buildThreadTagOptions(tags, counts, selected)
+          .filter((option) => matchesThreadTagSearch(option.tag, query))
+          .map((option) => ({
+            id: option.tag,
+            checked: option.state !== 'any',
+            excluded: option.state === 'exclude',
+            count: option.count,
+            content: (
+              <>
+                <span
+                  className={css.Swatch}
+                  style={{ backgroundColor: tagColor(option.tag) }}
+                  aria-hidden="true"
+                />
+                <Text as="span" size="T300" truncate className={css.Name}>
+                  {option.tag}
+                </Text>
+                {option.state === 'exclude' && (
+                  <Text
+                    as="span"
+                    size="L400"
+                    className={classNames(css.Marker, css.MarkerExcluded)}
+                  >
+                    {t('mindroomUi.threads.threadTagFilter.excluded')}
+                  </Text>
+                )}
+              </>
+            ),
+          }))
+      }
+      onToggle={(tag) => (selected.has(tag) ? onRemove(tag) : onAdd(tag))}
+      onClear={selected.size > 0 ? onClear : undefined}
+    />
+  );
+}
 
+/**
+ * The filter bar's Tags dropdown: a search field over a checkbox for every tag of the room's
+ * threads. A thread stays when it carries every checked tag; a tag excluded through the search
+ * (`-tag:name`) shows checked and marked, and unchecking it drops that filter.
+ */
+export function ThreadTagFilter(props: ThreadTagFilterProps) {
+  const { t } = useTranslation();
+  const count = props.selected.size;
+  const [only] = props.selected;
   return (
     <ThreadFilterDropdown
       name="tag"
@@ -46,49 +92,10 @@ export function ThreadTagFilter({
       ariaLabel={
         count > 0
           ? t('mindroomUi.threads.threadTagFilter.ariaLabelActive', { number: count })
-          : label
+          : t('mindroomUi.threads.threadTagFilter.ariaLabel')
       }
     >
-      <ThreadFilterPanel
-        name="tag"
-        optionAttribute="data-tag-option"
-        label={label}
-        searchLabel={t('mindroomUi.threads.threadTagFilter.search')}
-        noMatchLabel={t('mindroomUi.threads.threadTagFilter.noMatch')}
-        options={(query) =>
-          buildThreadTagOptions(tags, counts, selected)
-            .filter((option) => matchesThreadTagSearch(option.tag, query))
-            .map((option) => ({
-              id: option.tag,
-              checked: option.state !== 'any',
-              excluded: option.state === 'exclude',
-              count: option.count,
-              content: (
-                <>
-                  <span
-                    className={css.Swatch}
-                    style={{ backgroundColor: tagColor(option.tag) }}
-                    aria-hidden="true"
-                  />
-                  <Text as="span" size="T300" truncate className={css.Name}>
-                    {option.tag}
-                  </Text>
-                  {option.state === 'exclude' && (
-                    <Text
-                      as="span"
-                      size="L400"
-                      className={classNames(css.Marker, css.MarkerExcluded)}
-                    >
-                      {t('mindroomUi.threads.threadTagFilter.excluded')}
-                    </Text>
-                  )}
-                </>
-              ),
-            }))
-        }
-        onToggle={(tag) => (selected.has(tag) ? onRemove(tag) : onAdd(tag))}
-        onClear={count > 0 ? onClear : undefined}
-      />
+      <TagFilterPanel {...props} />
     </ThreadFilterDropdown>
   );
 }

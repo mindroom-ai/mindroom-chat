@@ -218,6 +218,12 @@ export const FilterDropdown = style({
   borderRadius: config.radii.R400,
 });
 
+export const BoundedPopover = style({
+  minWidth: 0,
+  maxInlineSize: '100cqi',
+  boxSizing: 'border-box',
+});
+
 export const InfoContainer = style({
   position: 'relative',
   display: 'inline-flex',

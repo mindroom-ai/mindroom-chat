@@ -6,7 +6,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
-import { SpaceRoomFilter } from './SpaceRoomFilter';
+import { resolveSelectedRoomLabels, RoomFilterPanel, SpaceRoomFilter } from './SpaceRoomFilter';
 import {
   toggleSpaceRoomGroupSelection,
   toggleSpaceRoomSelection,
@@ -261,4 +261,29 @@ describe('SpaceRoomFilter', () => {
     expect(container.querySelector(`[data-subspace-option="${SUB_PLATFORM}"]`)).toBeTruthy();
     expect(container.querySelector(`[data-room-option="${ROOM_OPS}"]`)).toBeTruthy();
   });
+});
+
+it('embeds Rooms without an overlay and resolves selected labels', () => {
+  const rooms = [
+    { room: makeRoom(ROOM_ENG, 'Sample Room'), name: 'Sample Room', accentColor: '' },
+  ];
+  const { container } = render(
+    <MatrixClientProvider value={makeClient()}>
+      <RoomFilterPanel
+        embedded
+        rooms={rooms}
+        roomCounts={new Map()}
+        selectedRoomIds={new Set([ROOM_ENG])}
+        onToggleRoom={vi.fn()}
+        onSelectAll={vi.fn()}
+      />
+    </MatrixClientProvider>
+  );
+  const panel = container.querySelector('[data-room-filter-panel]');
+  expect(panel?.getAttribute('role')).toBeNull();
+  expect(within(container).getByRole<HTMLInputElement>('checkbox').checked).toBe(true);
+  expect([...resolveSelectedRoomLabels(rooms, [ROOM_ENG, ROOM_DES]).values()]).toEqual([
+    'Sample Room',
+    ROOM_DES,
+  ]);
 });

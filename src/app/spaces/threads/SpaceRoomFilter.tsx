@@ -34,7 +34,16 @@ export type SpaceRoomFilterProps = {
   onSelectAll: () => void;
 };
 
-function RoomFilterPanel({
+export const resolveSelectedRoomLabels = (
+  rooms: readonly SpaceRoomItem[],
+  selected: readonly string[]
+) => {
+  const names = new Map(rooms.map(({ room, name }) => [room.roomId, name]));
+  return new Map(selected.map((id) => [id, names.get(id) ?? id]));
+};
+
+export function RoomFilterPanel({
+  embedded,
   rooms,
   roomCounts,
   selectedRoomIds,
@@ -42,7 +51,7 @@ function RoomFilterPanel({
   onToggleRoom,
   onToggleRoomGroup,
   onSelectAll,
-}: SpaceRoomFilterProps) {
+}: SpaceRoomFilterProps & { embedded?: boolean }) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const authenticated = useMediaAuthentication();
@@ -93,6 +102,7 @@ function RoomFilterPanel({
   return (
     <ThreadFilterPanel
       name="room"
+      embedded={embedded}
       optionAttribute="data-room-option"
       label={t('spaceThreads.roomFilter.ariaLabel')}
       searchLabel={t('spaceThreads.roomFilter.search')}

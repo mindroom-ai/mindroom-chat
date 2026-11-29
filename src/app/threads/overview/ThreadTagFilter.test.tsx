@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TriState } from '../../event-store/threads/roomThreadOverviewModel';
-import { ThreadTagFilter } from './ThreadTagFilter';
+import { TagFilterPanel, ThreadTagFilter } from './ThreadTagFilter';
 
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
@@ -194,4 +194,23 @@ describe('the Tags dropdown', () => {
     expect(screen.getByRole('searchbox', { name: 'Search tags' })).toBe(tags.search());
     expect(screen.getByRole('checkbox', { name: 'urgent' })).toBe(tags.box('urgent'));
   });
+});
+
+it('embeds the same searchable tag options without a nested dialog', () => {
+  const onAdd = vi.fn();
+  const { container } = render(
+    <TagFilterPanel
+      embedded
+      tags={TAGS}
+      selected={new Map()}
+      onAdd={onAdd}
+      onRemove={vi.fn()}
+      onClear={vi.fn()}
+    />
+  );
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(container.querySelector('[data-tag-filter-panel]')).not.toBeNull();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'urgent' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'urgent' }));
+  expect(onAdd).toHaveBeenCalledWith('urgent');
 });
