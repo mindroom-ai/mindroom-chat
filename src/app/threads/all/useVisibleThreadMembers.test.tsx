@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useReducer, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useLoadedRoomMembers } from '../../matrix/hooks/useLoadedRoomMembers';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
@@ -11,34 +11,53 @@ vi.mock('../../matrix/hooks/useLoadedRoomMembers', () => ({
 }));
 afterEach(cleanup);
 
-const roomId = '!room:example.org';
+const roomA = '!room-a:example.org';
+const roomB = '!room-b:example.org';
 type CardProps = { onRoomMounted: ReturnType<typeof useVisibleThreadMembers>['onRoomMounted'] };
 
-function Card({ onRoomMounted }: CardProps) {
-  useEffect(() => onRoomMounted(roomId), [onRoomMounted]);
+function Card({ onRoomMounted, roomId }: CardProps & { roomId: string }) {
+  useEffect(() => onRoomMounted(roomId), [onRoomMounted, roomId]);
   return null;
 }
 
 it.each([false, true])(
-  'only commits changes to the hydrated room set (StrictMode: %s)',
-  async (mode) => {
+  'tracks the rooms with mounted cards without commits for duplicate cards (StrictMode: %s)',
+  (mode) => {
     const commits: ReadonlyArray<string>[] = [];
     const mx = {} as MatrixClient;
-    const steps = [[], ['$row0'], ['$row0', '$row1'], ['$row0'], ['$row2'], []];
-    function Cards({ onRoomMounted }: CardProps) {
+    const switchRooms = [['$b0', roomB]] as const;
+    const steps = [
+      [],
+      [['$a0', roomA]],
+      [
+        ['$a0', roomA],
+        ['$a1', roomA],
+      ],
+      [['$a0', roomA]],
+      switchRooms,
+      [['$b1', roomB]],
+      [],
+    ] as const;
+    function Cards({ onRoomMounted, refreshParent }: CardProps & { refreshParent: () => void }) {
       const [step, setStep] = useState(0);
+      const cards = steps[step];
+      useLayoutEffect(() => {
+        // A pending parent update makes the cleanup and mount updaters read the final set.
+        if (cards === switchRooms) refreshParent();
+      }, [cards, refreshParent]);
       return (
         <>
           <button type="button" onClick={() => setStep((n) => n + 1)}>
             Next
           </button>
-          {steps[step]?.map((id) => (
-            <Card key={id} onRoomMounted={onRoomMounted} />
+          {cards?.map(([id, roomId]) => (
+            <Card key={id} onRoomMounted={onRoomMounted} roomId={roomId} />
           ))}
         </>
       );
     }
     function Parent() {
+      const [, refreshParent] = useReducer((n: number) => n + 1, 0);
       const { onRoomMounted } = useVisibleThreadMembers({
         mx,
         rooms: [],
@@ -49,24 +68,24 @@ it.each([false, true])(
       useLayoutEffect(() => {
         commits.push(vi.mocked(useLoadedRoomMembers).mock.lastCall![1]);
       });
-      return <Cards onRoomMounted={onRoomMounted} />;
+      return <Cards onRoomMounted={onRoomMounted} refreshParent={refreshParent} />;
     }
 
     const { getByRole } = render(<Parent />, { reactStrictMode: mode });
     expect(commits.at(-1)).toEqual([]);
-    commits.length = 0;
     const button = getByRole('button', { name: 'Next' });
-    const next = () =>
-      act(async () => {
-        fireEvent.click(button);
-      });
-    await next(); // First card adds the room.
-    expect(commits).toEqual([[roomId]]);
-    for (const step of ['second card mounts', 'second card unmounts', 'same-commit card swap']) {
-      await next();
-      expect(commits, step).toEqual([[roomId]]);
+    const next = () => {
+      commits.length = 0;
+      fireEvent.click(button);
+      return commits;
+    };
+    expect(next(), 'first card mounts').toEqual([[roomA]]);
+    expect(next(), 'second card mounts in the same room').toEqual([]);
+    expect(next(), 'second card unmounts').toEqual([]);
+    expect(next(), 'sole card changes rooms').toEqual([[roomB]]);
+    for (const roomIds of next()) {
+      expect(roomIds, 'same-room card swap keeps the room active').toEqual([roomB]);
     }
-    await next(); // Last card removes the room.
-    expect(commits).toEqual([[roomId], []]);
+    expect(next(), 'last card unmounts').toEqual([[]]);
   }
 );

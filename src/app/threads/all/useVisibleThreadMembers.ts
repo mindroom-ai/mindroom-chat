@@ -23,15 +23,12 @@ export const useVisibleThreadMembers = ({
   const [mountedRoomIds, setMountedRoomIds] = useState<readonly string[]>(NO_ROOMS);
   const onRoomMounted = useCallback((id: string) => {
     const counts = countsRef.current;
-    // Let this commit's passive cleanups and mounts finish before React can read the set.
-    const syncMountedRooms = () =>
-      queueMicrotask(() => {
-        setMountedRoomIds((prev) => {
-          if (prev.length === counts.size && prev.every((roomId) => counts.has(roomId)))
-            return prev;
-          return counts.size === 0 ? NO_ROOMS : [...counts.keys()];
-        });
+    const syncMountedRooms = () => {
+      setMountedRoomIds((prev) => {
+        if (prev.length === counts.size && prev.every((roomId) => counts.has(roomId))) return prev;
+        return counts.size === 0 ? NO_ROOMS : [...counts.keys()];
       });
+    };
     const count = counts.get(id) ?? 0;
     counts.set(id, count + 1);
     if (count === 0) syncMountedRooms();
