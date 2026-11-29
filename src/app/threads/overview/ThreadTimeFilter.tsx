@@ -9,7 +9,7 @@ import {
   THREAD_TIME_FILTER_MIN_DAYS,
 } from '../../event-store/threads/threadTimeFilter';
 import { localDigits } from '../../lib/localDigits';
-import { iconSizeStyle } from '../../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { ToolbarPopover } from './ToolbarPopover';
 import * as shared from './ThreadFilterDropdown.css';
 import * as css from './ThreadTimeFilter.css';

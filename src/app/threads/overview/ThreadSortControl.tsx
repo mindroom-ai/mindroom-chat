@@ -3,7 +3,7 @@ import { Text, Tooltip, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { TooltipProvider } from '../../ui/directional';
-import { iconSizeStyle } from '../../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './RoomThreadOverview.css';
 
 export function ThreadSortControl({

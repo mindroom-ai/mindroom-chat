@@ -48,7 +48,7 @@ import { getThreadResolverDisplayName } from './threadResolutionAttribution';
 import * as css from './ThreadContextBanner.css';
 import * as toolbarCss from '../messages/styles.css';
 import { IconTooltip } from '../ui/IconTooltip';
-import { iconSizeStyle } from '../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../ui/iconSize';
 import { ThreadApprovalPermissions } from '../approvals/ThreadApprovalControls';
 import { AutoApproveChip } from '../approvals/auto-approve/AutoApproveChip';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';

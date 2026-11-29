@@ -11,7 +11,7 @@ import { stopPropagation } from '../../lib/keyboard';
 import { savedThreadViewsStorageKey } from '../../preferences/accountStorageKeys';
 import { ownDirectionLine, PopOut, revealDirectionControls } from '../../ui/directional';
 import { IconButton, Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
-import { iconSizeStyle } from '../../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../../ui/iconSize';
 import * as dialogCss from '../../ui/DialogChrome.css';
 import * as menuCss from '../../ui/ScrollableMenu.css';
 import * as overviewCss from '../overview/RoomThreadOverview.css';

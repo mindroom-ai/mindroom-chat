@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { IconList } from '@tabler/icons-react';
 import { Icon, Text, Tooltip } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
-import { iconSizeStyle } from '../../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../../ui/iconSize';
 import type { CompactThreadLayout } from './compactRoomSections';
 import { ColumnsThreadsIcon } from './ColumnsThreadsIcon';
 import { GroupThreadsIcon } from './GroupThreadsIcon';

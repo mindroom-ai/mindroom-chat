@@ -17,7 +17,7 @@ import { getSpaceThreadsPath, matchesIndexPath } from '../../routes/pathUtils';
 import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import { ownDirectionLine, PopOut } from '../../ui/directional';
 import { Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
-import { iconSizeStyle } from '../../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { SpaceAvatar } from '../../avatars/SpaceAvatar';
 import { HOME_PATH, THREADS_PATH } from '../../routes/paths';
 import type { AllThreadsScope } from './roomCatalog';

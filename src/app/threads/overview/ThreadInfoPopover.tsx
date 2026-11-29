@@ -6,7 +6,7 @@ import type {
   ThreadFilterKey,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { localDigits } from '../../lib/localDigits';
-import { iconSizeStyle } from '../../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { ToolbarPopover } from './ToolbarPopover';
 import * as css from './RoomThreadOverview.css';
 

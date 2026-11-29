@@ -3,7 +3,7 @@ import { IconBell, IconCheck, IconClock, IconLoader, IconZzz } from '@tabler/ico
 import { useTranslation } from 'react-i18next';
 import { localDigits } from '../../lib/localDigits';
 import { motionAllowed } from '../../ui/listMotion';
-import { iconSizeStyle } from '../../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { COMPACT_THREAD_SECTION_ORDER, type CompactThreadSectionId } from './compactThreadSections';
 import * as css from './WorkflowBucketChrome.css';
 

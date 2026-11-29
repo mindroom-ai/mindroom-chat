@@ -12,7 +12,7 @@ import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomF
 import { serializeThreadTextTerm } from '../../event-store/threads/threadFilterDsl';
 import { getScopeRuleChips, removeScopeRule } from '../../event-store/threads/threadFilterScope';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
-import { iconSizeStyle } from '../../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { useThreadTimeLabels } from './ThreadTimeFilter';
 import {

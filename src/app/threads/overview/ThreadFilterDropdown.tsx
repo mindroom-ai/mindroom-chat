@@ -2,7 +2,7 @@ import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from '
 import classNames from 'classnames';
 import { IconMinus } from '@tabler/icons-react';
 import { Checkbox, config, Text, toRem } from 'folds';
-import { iconSizeStyle } from '../../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './ThreadFilterDropdown.css';
 
 /** The data attribute of one part of the `name` dropdown: `data-<name>-filter-<part>`. */

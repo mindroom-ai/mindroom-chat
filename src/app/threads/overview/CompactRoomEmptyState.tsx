@@ -15,7 +15,7 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { ownDirectionLine } from '../../ui/directional';
-import { iconSizeStyle } from '../../ui/ProviderModelIcon';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { motionAllowed } from '../../ui/listMotion';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
 import * as css from './CompactRoomEmptyState.css';
