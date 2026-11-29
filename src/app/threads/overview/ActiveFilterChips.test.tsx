@@ -85,7 +85,7 @@ it('names each non-default filter and lets it be removed independently', () => {
   expect(chips.queryByRole('button', { name: /Time/ })).toBeNull();
   expect(chips.getByRole('button', { name: 'Remove filter: Done' })).toBeDefined();
   fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
-  expect(chips.queryByRole('button', { name: 'Remove filter: Done' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
 });
 
 it('keeps grouped Space chips aligned with the effective restrictions', () => {

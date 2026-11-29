@@ -39,7 +39,6 @@ export function ScopeRoomFilter({
   const authenticated = useMediaAuthentication();
   const nameOf = (id: ScopeRuleId) =>
     getScopeRuleLabel(id, groups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
-  const ariaLabel = t(appWide ? 'allThreads.scope.ariaLabel' : 'spaceThreads.roomFilter.ariaLabel');
 
   const avatarOf = (option: ScopeOption, name: string) => {
     if (option.kind === 'group') return null;
@@ -86,7 +85,7 @@ export function ScopeRoomFilter({
     <ThreadFilterPanel
       name="room"
       optionAttribute="data-room-option"
-      label={ariaLabel}
+      label={t('allThreads.scope.ariaLabel')}
       searchLabel={t('allThreads.scope.search')}
       noMatchLabel={t('allThreads.scope.noMatch')}
       onToggle={(id) => onToggle(id as ScopeRuleId, 'include')}
