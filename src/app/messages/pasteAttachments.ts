@@ -55,18 +55,17 @@ export const getBlockPasteMarker = (node: ChildNode) => {
   return marker;
 };
 
-function* blockMarkers(
-  nodes: readonly ChildNode[]
-): Generator<NonNullable<ReturnType<typeof getBlockPasteMarker>>> {
+// A loaded window is planned again on edits and decryption. Reuse parsed markers on unchanged captions.
+const readMarkers = (html: string) => {
+  const markers = [];
+  const nodes: ChildNode[] = [...parseHtmlToDom(sanitizeCustomHtml(html))];
   for (const node of nodes) {
     const marker = getBlockPasteMarker(node);
-    if (marker) yield marker;
-    else if (isTag(node)) yield* blockMarkers(node.children);
+    if (marker) markers.push(marker);
+    else if (isTag(node)) nodes.push(...node.children);
   }
-}
-
-// A loaded window is planned again on edits and decryption. Reuse parsed markers on unchanged captions.
-const readMarkers = (html: string) => [...blockMarkers(parseHtmlToDom(sanitizeCustomHtml(html)))];
+  return markers;
+};
 const parsedMarkers = new WeakMap<
   MatrixEvent,
   { html: string; markers: ReturnType<typeof readMarkers> }

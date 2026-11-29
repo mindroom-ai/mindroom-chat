@@ -107,6 +107,8 @@ test('a caption owns its paste previews, with copy, download and independent fol
   }
   await shot(page, 'desktop-dark-collapsed');
   if (!BASELINE) {
+    await preview.getByRole('button', { name: 'Copy', exact: true }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(SOURCE);
     const toggle = preview.getByRole('button', { name: 'Show all 1,024 lines' });
     const controlled = await toggle.getAttribute('aria-controls');
     await toggle.click();
@@ -119,8 +121,6 @@ test('a caption owns its paste previews, with copy, download and independent fol
     expect(size.height).toBeLessThanOrEqual(300);
     expect(size.content).toBeGreaterThan(size.height);
     await shot(page, 'desktop-dark-expanded');
-    await preview.getByRole('button', { name: 'Copy', exact: true }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(SOURCE);
     const saved = page.waitForEvent('download');
     await preview.getByRole('button', { name: `Download ${filename}` }).click();
     const download = await saved;

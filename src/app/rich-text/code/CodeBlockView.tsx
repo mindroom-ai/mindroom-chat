@@ -145,11 +145,11 @@ export function CodeBlockView({
         : code,
     [code, plainText, collapsedLines]
   );
-  const shownLines = useMemo(
+  const lineCount = useMemo(
     () => countShownLines(code, wrap && !plainText),
     [code, wrap, plainText]
   );
-  const long = plainText ? excerpt !== code : shownLines > longLinesThreshold;
+  const long = plainText ? excerpt !== code : lineCount > longLinesThreshold;
   const collapsed = long && !expanded;
   const scrollable = plainText ? expanded && !!expandedMaxHeight : collapsed || !wrap;
   const view = `${collapsed}:${wrap}:${code.length}`;
@@ -210,16 +210,14 @@ export function CodeBlockView({
     </div>
   );
 
+  const disclosureText = disclosureLabel?.(expanded, lineCount);
+  const expandLabel = t(expanded ? 'messageCodeBlock.collapse' : 'messageCodeBlock.expand');
   const expandAction = long && (
     <button
       ref={expandButtonRef}
       type="button"
       className={classNames(css.CodeBlockAction, disclosureClassName)}
-      aria-label={
-        disclosureLabel
-          ? undefined
-          : t(expanded ? 'messageCodeBlock.collapse' : 'messageCodeBlock.expand')
-      }
+      aria-label={disclosureText === undefined ? expandLabel : undefined}
       aria-controls={sourceId}
       aria-expanded={expanded}
       onClick={() => {
@@ -227,13 +225,7 @@ export function CodeBlockView({
         setExpanded((value) => !value);
       }}
     >
-      {disclosureLabel ? (
-        disclosureLabel(expanded, shownLines)
-      ) : expanded ? (
-        <CollapseIcon />
-      ) : (
-        <ExpandIcon />
-      )}
+      {disclosureText ?? (expanded ? <CollapseIcon /> : <ExpandIcon />)}
     </button>
   );
   const sourceActions = (
@@ -263,6 +255,7 @@ export function CodeBlockView({
     </button>
   );
 
+  const maxHeight = collapsed && !plainText ? `${collapsedLines * 1.5}em` : expandedMaxHeight;
   const sourceBody = (
     <>
       {/* Native scroll areas need a tab stop for keyboard scrolling. */}
@@ -271,11 +264,7 @@ export function CodeBlockView({
         ref={codeScrollRef}
         id={sourceId}
         className={css.CodeBlockScroll}
-        style={
-          collapsed && !plainText
-            ? { maxHeight: `${collapsedLines * 1.5}em` }
-            : { maxHeight: expanded ? expandedMaxHeight : undefined }
-        }
+        style={{ maxHeight }}
         role={scrollable ? 'region' : undefined}
         aria-label={scrollable ? t('messageCodeBlock.code') : undefined}
         tabIndex={scrollable ? 0 : undefined}
@@ -290,14 +279,7 @@ export function CodeBlockView({
   );
 
   if (renderLayout) {
-    return renderLayout({
-      wrap,
-      headerLabel,
-      sourceActions,
-      copyAction,
-      sourceBody,
-      lineCount: shownLines,
-    });
+    return renderLayout({ wrap, headerLabel, sourceActions, copyAction, sourceBody, lineCount });
   }
 
   return (

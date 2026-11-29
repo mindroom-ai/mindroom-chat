@@ -12,7 +12,6 @@ import { getFileLanguageName } from './fileTextPreview';
 import * as css from './FileRow.css';
 import {
   InlineTextAttachmentLoading,
-  InlineTextAttachmentViewer,
   inlineTextAttachmentKey,
   useInlineTextAttachment,
 } from './useInlineTextAttachment';
@@ -97,7 +96,7 @@ function TextFilePreview({
               aria-description={fullViewLabel}
               variant={!request && failed === 'full' ? 'Critical' : 'SurfaceVariant'}
               disabled={!!request}
-              onClick={media.openViewer}
+              onClick={() => media.open('full')}
             >
               {request === 'full' ? (
                 <Spinner size="100" variant="Secondary" />
@@ -125,7 +124,7 @@ function TextFilePreview({
           )}
         </div>
       )}
-      <InlineTextAttachmentViewer body={body} language={language} {...media} />
+      {media.renderViewer(body, language)}
     </>
   );
 }

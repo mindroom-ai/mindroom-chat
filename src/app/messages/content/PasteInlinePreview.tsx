@@ -11,7 +11,6 @@ import type { PasteAttachmentMatch } from '../pasteAttachments';
 import { FileDownloadButton } from './FileHeader';
 import {
   InlineTextAttachmentLoading,
-  InlineTextAttachmentViewer,
   inlineTextAttachmentKey,
   useInlineTextAttachment,
 } from './useInlineTextAttachment';
@@ -53,7 +52,6 @@ function PastePreview({
   });
   const { text, request, failed, canPreview } = media;
   const format = (count: number) => count.toLocaleString(locale);
-  const title = t('mindroomUi.messages.mindroomHtmlBlocks.pastedText');
   const label = (name: 'lineCount' | 'showAllLines', count: number) =>
     t(`mindroomUi.messages.pasteInline.${name}`, { count, formattedCount: format(count) });
   const frame = (actions: ReactNode, body?: ReactNode, lineCount?: number) => (
@@ -66,7 +64,7 @@ function PastePreview({
           <Icon size="100" src={Icons.File} />
           <div className={css.Description}>
             <Text size="T300" as="span">
-              {title}
+              {t('mindroomUi.messages.mindroomHtmlBlocks.pastedText')}
             </Text>
             <Text size="T200" as="span" className={css.Meta}>
               {t('mindroomUi.messages.pasteInline.chars', { formattedCount: format(chars) })}
@@ -127,7 +125,7 @@ function PastePreview({
           <button
             type="button"
             className={classNames(code.CodeBlockAction, css.Footer)}
-            onClick={canPreview ? media.openPreview : media.openViewer}
+            onClick={() => media.open(canPreview ? 'preview' : 'full')}
           >
             {failed
               ? t('mindroomUi.messages.mindroomPasteAttachmentContent.retry')
@@ -139,7 +137,7 @@ function PastePreview({
           </button>
         ) : undefined
       )}
-      <InlineTextAttachmentViewer body={fileName} language="text" {...media} />
+      {media.renderViewer(fileName, 'text')}
     </>
   );
 }

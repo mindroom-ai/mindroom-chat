@@ -106,38 +106,41 @@ export function useInlineTextAttachment({
   const text = typeof loaded === 'object' ? loaded.text : undefined;
   const canPreview = !tooLarge && typeof loaded !== 'string';
   const drawerOpen = showPreview || request === 'auto' || (request === 'preview' && canPreview);
-  const openPreview = () => setRequested('preview');
   const togglePreview = () => {
     if (drawerOpen) {
       setRequested(null);
       setShowPreview(false);
     } else if (text !== undefined) setShowPreview(true);
-    else openPreview();
+    else setRequested('preview');
   };
-  const openViewer = () => {
-    if (text !== undefined) setViewerText(text);
-    else setRequested('full');
+  const open = (intent: ManualRequest) => {
+    if (intent === 'full' && text !== undefined) setViewerText(text);
+    else setRequested(intent);
   };
+  const closeViewer = () => setViewerText(undefined);
+  const renderViewer = (name: string, langName: string) =>
+    viewerText !== undefined && (
+      <ViewerOverlay label={name} onClose={closeViewer}>
+        <TextViewer name={name} text={viewerText} langName={langName} requestClose={closeViewer} />
+      </ViewerOverlay>
+    );
   return {
-    request, failed, text, canPreview, drawerOpen, openPreview, togglePreview,
-    canOpen: loaded !== 'binary', openViewer,
-    viewerText, closeViewer: () => setViewerText(undefined),
+    request,
+    failed,
+    text,
+    canPreview,
+    drawerOpen,
+    togglePreview,
+    canOpen: loaded !== 'binary',
+    open,
+    renderViewer,
   };
 }
 
 export function InlineTextAttachmentLoading() {
-  return <div className={css.FilePreviewLoading} aria-busy="true"><Spinner size="100" variant="Secondary" /></div>;
-}
-
-export function InlineTextAttachmentViewer({ body, language, viewerText, closeViewer }: {
-  body: string;
-  language: string;
-  viewerText: string | undefined;
-  closeViewer: () => void;
-}) {
-  return viewerText === undefined ? null : (
-    <ViewerOverlay label={body} onClose={closeViewer}>
-      <TextViewer name={body} text={viewerText} langName={language} requestClose={closeViewer} />
-    </ViewerOverlay>
+  return (
+    <div className={css.FilePreviewLoading} aria-busy="true">
+      <Spinner size="100" variant="Secondary" />
+    </div>
   );
 }
