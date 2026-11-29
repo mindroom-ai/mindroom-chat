@@ -1183,7 +1183,7 @@ for (const engine of ENGINES) {
 
   test(`${engine}: iPhone drawer body swipe shares Compact cards with the action tray`, async ({
     browser,
-  }) => {
+  }, testInfo) => {
     test.setTimeout(120_000);
     const own = engine === 'webkit' ? await launchWebKit() : browser;
     try {
@@ -1245,6 +1245,7 @@ for (const engine of ENGINES) {
           });
           expect(left).toBeLessThan(0);
           expect(left + width).toBeCloseTo(70, 0); // 80px from touch-down minus 10px lock slop.
+          await saveShot(page, testInfo, engine, 'drawer-body-open-mid-drag');
           await shortDrag.hold(150);
         } finally {
           await shortDrag.release();

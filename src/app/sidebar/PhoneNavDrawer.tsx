@@ -309,7 +309,7 @@ export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
     direction: 'back',
     enabled: !open && !backSwipeOn,
     priority: SWIPE_PRIORITY.DRAWER_OPEN,
-    allowBodyStart: !!phonePageElement && isMobileTouchPlatform(),
+    allowBodyStart: isMobileTouchPlatform(),
     bodyWithin: bodyWithinRef,
     onSwipe: openDrawer,
     begin: beginOpenSwipe,
