@@ -101,7 +101,7 @@ const login = (userId = ALICE, deviceId = 'A', cached = false) => {
     open(store = createStore()) {
       const stop = bindSidebarFolds(mx, store, DEFAULTS);
       stops.push(stop);
-      const categories = makeClosedNavCategoriesAtom(userId, DEFAULTS, false);
+      const categories = makeClosedNavCategoriesAtom(userId, DEFAULTS);
       return {
         store,
         stop,
@@ -183,7 +183,7 @@ it('debounces and serializes a reversal despite stale sync echoes', async () => 
   expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({});
 });
 
-it('restores offline edits on reload and retries only on reconnect', async () => {
+it('restores offline edits on reload and retries on reconnect', async () => {
   saveSidebarFoldsCache(ALICE, { [ROOMS]: true });
   savePendingSidebarFolds(BOB, 'B', { [WORK]: true });
   putSession({ baseUrl: 'https://example.org', userId: BOB, deviceId: 'B', accessToken: 't' });
@@ -214,6 +214,36 @@ it('restores offline edits on reload and retries only on reconnect', async () =>
   expect(client.write).toHaveBeenNthCalledWith(2, EVENT, content({ [ROOMS]: false }));
   expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({});
 });
+
+it.each(['GET', 'PUT'] as const)(
+  'retries a failed account-data %s on the next live sync',
+  async (method) => {
+    const client = login();
+    client.sync(); // Already Syncing before the failed request.
+    const sidebar = client.open();
+    if (method === 'GET') {
+      client.read.mockRejectedValueOnce(new MatrixError({ errcode: 'M_UNKNOWN' }, 500));
+    } else {
+      client.write.mockRejectedValueOnce(new MatrixError({ errcode: 'M_LIMIT_EXCEEDED' }, 429));
+    }
+    sidebar.toggle(WORK, true);
+    await debounce(1000);
+    expect(client.read).toHaveBeenCalledTimes(1);
+    expect(client.write).toHaveBeenCalledTimes(method === 'GET' ? 0 : 1);
+    expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({ [WORK]: true });
+
+    client.sync();
+    await debounce(150);
+    client.sync(); // Additional live batches must not keep pushing the retry back.
+    await debounce(50);
+    expect(client.write).toHaveBeenCalledTimes(method === 'GET' ? 1 : 2);
+    expect(client.write).toHaveBeenLastCalledWith(EVENT, content({ [WORK]: true }));
+    expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({});
+    client.sync();
+    await debounce();
+    expect(client.read).toHaveBeenCalledTimes(2);
+  }
+);
 
 it('keeps edits from two offline tabs after closing both and reloading', async () => {
   const a = login(ALICE, 'A', true).open();
@@ -309,7 +339,25 @@ it('keeps legacy folds visible on an offline upgrade until the migration echo', 
   expect(sidebar.store.get(sidebarFoldsAccountAtom)?.legacyFolds).toBeUndefined();
 });
 
-it('migrates static choices without waiting for Home, and Home choices when known', async () => {
+it('keeps an explicitly expanded Home space open when its default changes after migration', async () => {
+  const first = 'home|space|!s1';
+  const second = 'home|space|!s2';
+  localStorage.setItem(CLOSED_KEY, '[]');
+  localStorage.setItem(INIT_KEY, JSON.stringify([first]));
+  const client = login();
+  const sidebar = client.open();
+  sidebar.defaults(); // With only one space, Home has no collapsed defaults.
+  expect(sidebar.closed(first)).toBe(false);
+  await debounce();
+  expect(client.write).toHaveBeenCalledExactlyOnceWith(EVENT, content({ [first]: false }));
+  expect(localStorage.getItem(INIT_KEY)).toBeNull();
+
+  sidebar.defaults(first, second);
+  expect(sidebar.closed(first)).toBe(false);
+  expect(sidebar.closed(second)).toBe(true);
+});
+
+it('migrates static choices and explicit opens before Home registers its defaults', async () => {
   const garden = 'home|space|!garden';
   localStorage.setItem(CLOSED_KEY, JSON.stringify([WORK, ROOMS]));
   localStorage.setItem(INIT_KEY, JSON.stringify([WORK, garden, THREADS, ROOMS]));
@@ -320,11 +368,11 @@ it('migrates static choices without waiting for Home, and Home choices when know
   await debounce();
   expect(client.write).toHaveBeenCalledExactlyOnceWith(
     EVENT,
-    content({ [ROOMS]: false, [THREADS]: false })
+    content({ [ROOMS]: false, [THREADS]: false, [garden]: false })
   );
   expect(localStorage.getItem(CLOSED_KEY)).toBe(JSON.stringify([WORK, ROOMS]));
   client.read.mockRejectedValueOnce(new Error('connection lost'));
-  sidebar.defaults(WORK, garden);
+  sidebar.defaults();
   await debounce();
   expect(localStorage.getItem(INIT_KEY)).not.toBeNull();
   client.sync(SyncState.Reconnecting);
@@ -333,7 +381,7 @@ it('migrates static choices without waiting for Home, and Home choices when know
   expect(client.write).toHaveBeenNthCalledWith(
     2,
     EVENT,
-    content({ [ROOMS]: false, [garden]: false, [THREADS]: false })
+    content({ [ROOMS]: false, [garden]: false, [THREADS]: false, [WORK]: true })
   );
   expect([WORK, garden, THREADS, ROOMS].map(sidebar.closed)).toEqual([true, false, false, false]);
   expect(localStorage.getItem(CLOSED_KEY)).toBeNull();
@@ -355,15 +403,21 @@ it('retires legacy defaults without sending an account-data write', async () => 
   expect(localStorage.getItem(INIT_KEY)).toBeNull();
 });
 
-it('keeps legacy and pending edits on a future version without overwriting it', async () => {
+it('keeps legacy and pending edits on a future version without retrying it on live sync', async () => {
   localStorage.setItem(CLOSED_KEY, JSON.stringify([ROOMS]));
   const client = login();
   client.echo(content({}));
   client.commit({ version: 2, folds: { [ROOMS]: false } });
   const sidebar = client.open();
   expect(sidebar.closed(ROOMS)).toBe(true); // The unsupported schema leaves the legacy view intact.
+  client.sync();
   sidebar.toggle(WORK, true);
   await debounce();
+  client.sync();
+  await debounce();
+  client.sync();
+  await debounce();
+  expect(client.read).toHaveBeenCalledTimes(1);
   expect(client.write).not.toHaveBeenCalled();
   expect(localStorage.getItem(CLOSED_KEY)).not.toBeNull();
   expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({ [WORK]: true });

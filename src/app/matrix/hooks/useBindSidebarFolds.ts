@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useStore } from 'jotai';
 import {
   ClientEvent,
+  HTTPError,
   MatrixError,
   Method,
   SyncState,
@@ -18,6 +19,7 @@ import {
   clearLegacySidebarFoldsLocalStorage,
   computeLegacySidebarFoldsMigration,
   forgetOrphanedPendingSidebarFolds,
+  isHomeSpaceFoldId,
   loadPendingSidebarFolds,
   loadSidebarFoldsCache,
   mergeSidebarFolds,
@@ -37,7 +39,6 @@ const isLive = (state: SyncState | null, data?: SyncStateData | null): boolean =
   (state === SyncState.Prepared || state === SyncState.Syncing) && !data?.fromCache;
 const changed = (folds: SidebarFoldsMap, base: SidebarFoldsMap): SidebarFoldsMap =>
   Object.fromEntries(Object.entries(folds).filter(([id, closed]) => base[id] !== closed));
-const isHomeSpace = (id: string): boolean => id.startsWith('home|space|');
 
 // The regular SDK getter and setter consult the sync copy. Read the homeserver and use the
 // SDK's HTTP-acknowledged setter so a reversal cannot be skipped against an old sync echo.
@@ -83,6 +84,7 @@ export const bindSidebarFolds = (
 
   let active = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let retryOnSync = false;
   const remembered = known.includes(key);
   const ownsBinding = () =>
     active &&
@@ -115,12 +117,14 @@ export const bindSidebarFolds = (
   };
 
   const flush = async () => {
+    retryOnSync = false;
     if (!online || !ownsBinding() || (!legacy && !Object.keys(pending()).length)) return;
     const content = await fetchFolds(mx, userId);
     if (!online || !ownsBinding() || timer !== undefined) return;
     const server = readSidebarFolds(content);
     const home = store.get(sidebarFoldsHomeDefaultsAtom)?.ids;
-    const allows = (id: string) => home !== undefined || !isHomeSpace(id);
+    const allows = (id: string) =>
+      home !== undefined || !isHomeSpaceFoldId(id) || legacyFolds[id] === false;
     const migration = legacy
       ? computeLegacySidebarFoldsMigration(
           snapshot.closed.filter(allows),
@@ -172,7 +176,11 @@ export const bindSidebarFolds = (
           timer = undefined;
           return flush();
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          // Unsupported versions return normally; only a transient failure arms a retry.
+          const status = error instanceof HTTPError ? error.httpStatus : undefined;
+          retryOnSync = status === undefined || status === 408 || status === 429 || status >= 500;
+        });
       writes.set(mx, task);
     }, 200);
     timer = ticket;
@@ -185,6 +193,8 @@ export const bindSidebarFolds = (
     if (reconnected && ownsBinding()) {
       // No event after a live sync is authoritative too; the offline cache may be stale.
       if (!mx.getAccountData(EVENT)) publish(undefined, false);
+      schedule();
+    } else if (live && retryOnSync && timer === undefined) {
       schedule();
     }
   };

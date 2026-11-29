@@ -64,7 +64,7 @@ it('reads nothing from later versions and refuses to write over them', () => {
   expect(mergeSidebarFolds(future, { dm: false })).toBeUndefined();
 });
 
-it('migrates only non-default choices not already on the server', () => {
+it('migrates non-default choices not already on the server', () => {
   const defaults = new Set(['untouched', 'expanded', 'serverClosed', later]);
   expect(
     computeLegacySidebarFoldsMigration(
@@ -81,6 +81,14 @@ it('migrates only non-default choices not already on the server', () => {
   expect(computeLegacySidebarFoldsMigration([snoozed], [later], defaults, {})).toEqual({
     [later]: false,
   });
+});
+
+it('preserves explicitly expanded Home spaces regardless of defaults unless the server has a choice', () => {
+  const local = 'home|space|!local';
+  const server = 'home|space|!server';
+  expect(
+    computeLegacySidebarFoldsMigration([], [local, server], new Set(), { [server]: true })
+  ).toEqual({ [local]: false });
 });
 
 afterEach(() => localStorage.clear());

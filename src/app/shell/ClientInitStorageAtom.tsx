@@ -1,7 +1,5 @@
 import { ReactNode, useMemo } from 'react';
-import { useStore } from 'jotai';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { sidebarFoldsAccountAtom } from '../preferences/roamingSidebarFolds';
 import { ClosedNavCategoriesProvider } from '../ui/nav/useClosedNavCategories';
 import { NavToActivePathProvider } from '../routes/useNavToActivePath';
 import { makeClosedNavCategoriesAtom } from '../ui/nav/closedNavCategories';
@@ -27,18 +25,12 @@ export const STATIC_SIDEBAR_FOLD_DEFAULTS = [
  */
 export function ClientInitStorageAtom({ children }: { children: ReactNode }) {
   const userId = useMatrixClient().getSafeUserId();
-  const store = useStore();
-  // A bound shell must not fall back to writing legacy keys during account teardown.
   const stored = useMemo(
     () => ({
-      closedCategories: makeClosedNavCategoriesAtom(
-        userId,
-        STATIC_SIDEBAR_FOLD_DEFAULTS,
-        !store.get(sidebarFoldsAccountAtom)
-      ),
+      closedCategories: makeClosedNavCategoriesAtom(userId, STATIC_SIDEBAR_FOLD_DEFAULTS),
       lastPaths: makeNavToActivePathAtom(userId),
     }),
-    [userId, store]
+    [userId]
   );
 
   return (

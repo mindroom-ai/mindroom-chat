@@ -37,6 +37,8 @@ export const sidebarFoldsHomeDefaultsAtom = atom<{ userId: string; ids: Set<stri
 export const normalizeSidebarFoldId = (id: string): string =>
   id === 'mindroom|threads|snoozed' ? 'mindroom|threads|later' : id;
 
+export const isHomeSpaceFoldId = (id: string): boolean => id.startsWith('home|space|');
+
 const readFolds = (value: unknown): SidebarFoldsMap => {
   if (!isRecord(value)) return {};
   const folds = new Map<string, boolean>();
@@ -81,9 +83,12 @@ export const computeLegacySidebarFoldsMigration = (
   const choices = readLegacySidebarFoldChoices(legacyClosed, legacyInitialized);
   const defaults = new Set(Array.from(defaultClosedIds, normalizeSidebarFoldId));
   const account = readFolds(serverFolds);
+  // Home may later default to collapsed as more rooms or spaces arrive.
   return Object.fromEntries(
     Object.entries(choices).filter(
-      ([id, closed]) => closed !== defaults.has(id) && !Object.hasOwn(account, id)
+      ([id, closed]) =>
+        !Object.hasOwn(account, id) &&
+        (closed !== defaults.has(id) || (!closed && isHomeSpaceFoldId(id)))
     )
   );
 };
@@ -132,7 +137,7 @@ export const clearSidebarFoldsLocalStorage = (
 export const forgetOrphanedPendingSidebarFolds = (keepKeys: readonly string[]): void =>
   clearPending(SIDEBAR_FOLDS_PENDING_STORAGE_KEY_PREFIX, keepKeys);
 
-export const readLegacySidebarFoldIds = (key: string): string[] => {
+const readLegacySidebarFoldIds = (key: string): string[] => {
   const value = getLocalStorageItem<unknown>(key, []);
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
 };
