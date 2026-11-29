@@ -88,9 +88,6 @@
       "readOnly": "In geen van de geselecteerde ruimten kun je iets plaatsen.",
       "searchRooms": "Bestemmingen zoeken",
       "noMatches": "Geen bestemmingen komen overeen met je zoekopdracht."
-    },
-    "onboarding": {
-      "openSetup": "Installatie openen"
     }
   },
   "errors": {
@@ -1267,6 +1264,15 @@
           "unloadable": "Een deel van de goedkeuringsgeschiedenis kon niet worden geladen."
         }
       },
+      "contactApproval": {
+        "request": "Contact aanvragen",
+        "accept": "Contact accepteren",
+        "changes": "Contactwijzigingen",
+        "contact": "Contact",
+        "party": "Aanvragen als",
+        "reason": "Reden",
+        "action": "Actie"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "De argumenten zijn te groot voor een voorbeeld."
       },
@@ -1437,6 +1443,16 @@
         "writtenToCache": "Naar cache geschreven",
         "notCached": "Niet in cache",
         "conversation": "Gesprek"
+      },
+      "pasteInline": {
+        "chars": "{{formattedCount}} tekens",
+        "showLess": "Minder tonen",
+        "loadPreview": "Voorbeeld laden",
+        "copy": "Kopiëren",
+        "lineCount_one": "{{formattedCount}} regel",
+        "lineCount_other": "{{formattedCount}} regels",
+        "showAllLines_one": "Alle {{formattedCount}} regels tonen",
+        "showAllLines_other": "Alle {{formattedCount}} regels tonen"
       },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Loopt al {{duration}}",

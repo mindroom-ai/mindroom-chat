@@ -86,9 +86,6 @@
       "readOnly": "所選聊天室皆不允許發言。",
       "searchRooms": "搜尋傳送目標",
       "noMatches": "沒有符合搜尋條件的傳送目標。"
-    },
-    "onboarding": {
-      "openSetup": "開啟設定"
     }
   },
   "errors": {
@@ -1247,6 +1244,15 @@
           "unloadable": "部分批准記錄無法載入。"
         }
       },
+      "contactApproval": {
+        "request": "請求新增聯絡人",
+        "accept": "接受聯絡人請求",
+        "changes": "聯絡人變更",
+        "contact": "聯絡人",
+        "party": "請求身分",
+        "reason": "原因",
+        "action": "動作"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "參數太大，無法預覽。"
       },
@@ -1401,6 +1407,14 @@
         "writtenToCache": "寫入快取",
         "notCached": "未快取",
         "conversation": "對話"
+      },
+      "pasteInline": {
+        "chars": "{{formattedCount}} 個字元",
+        "showLess": "收合",
+        "loadPreview": "載入預覽",
+        "copy": "複製",
+        "lineCount_other": "{{formattedCount}} 行",
+        "showAllLines_other": "顯示全部 {{formattedCount}} 行"
       },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "已執行 {{duration}}",

@@ -86,9 +86,6 @@
       "readOnly": "선택한 방 중 게시할 수 있는 곳이 없습니다.",
       "searchRooms": "게시할 곳 검색",
       "noMatches": "검색과 일치하는 게시 대상이 없습니다."
-    },
-    "onboarding": {
-      "openSetup": "설정 열기"
     }
   },
   "errors": {
@@ -1247,6 +1244,15 @@
           "unloadable": "승인 기록의 일부를 불러오지 못했습니다."
         }
       },
+      "contactApproval": {
+        "request": "연락처 요청",
+        "accept": "연락처 요청 수락",
+        "changes": "연락처 변경",
+        "contact": "연락처",
+        "party": "요청 주체",
+        "reason": "이유",
+        "action": "작업"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "인수가 너무 커서 미리 볼 수 없습니다."
       },
@@ -1401,6 +1407,14 @@
         "writtenToCache": "캐시에 기록",
         "notCached": "캐시 안 됨",
         "conversation": "대화"
+      },
+      "pasteInline": {
+        "chars": "{{formattedCount}}자",
+        "showLess": "접기",
+        "loadPreview": "미리보기 불러오기",
+        "copy": "복사",
+        "lineCount_other": "{{formattedCount}}줄",
+        "showAllLines_other": "{{formattedCount}}줄 모두 표시"
       },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} 동안 실행 중",

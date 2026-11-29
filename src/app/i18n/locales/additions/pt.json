@@ -90,9 +90,6 @@
       "readOnly": "Nenhuma sala selecionada permite publicar.",
       "searchRooms": "Pesquisar destinos",
       "noMatches": "Nenhum destino corresponde à sua pesquisa."
-    },
-    "onboarding": {
-      "openSetup": "Abrir configuração"
     }
   },
   "errors": {
@@ -1287,6 +1284,15 @@
           "unloadable": "Não foi possível carregar parte do histórico de aprovações."
         }
       },
+      "contactApproval": {
+        "request": "Solicitar contato",
+        "accept": "Aceitar contato",
+        "changes": "Alterações nos contatos",
+        "contact": "Contato",
+        "party": "Solicitar como",
+        "reason": "Motivo",
+        "action": "Ação"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "Os argumentos são grandes demais para pré-visualizar."
       },
@@ -1473,6 +1479,18 @@
         "writtenToCache": "Gravados na cache",
         "notCached": "Fora da cache",
         "conversation": "Conversa"
+      },
+      "pasteInline": {
+        "chars": "{{formattedCount}} car.",
+        "showLess": "Mostrar menos",
+        "loadPreview": "Carregar prévia",
+        "copy": "Copiar",
+        "lineCount_one": "{{formattedCount}} linha",
+        "lineCount_many": "{{formattedCount}} linhas",
+        "lineCount_other": "{{formattedCount}} linhas",
+        "showAllLines_one": "Mostrar todas as {{formattedCount}} linhas",
+        "showAllLines_many": "Mostrar todas as {{formattedCount}} linhas",
+        "showAllLines_other": "Mostrar todas as {{formattedCount}} linhas"
       },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Em execução há {{duration}}",

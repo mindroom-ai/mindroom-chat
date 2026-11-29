@@ -88,9 +88,6 @@
       "readOnly": "किसी भी चुने हुए कमरे में पोस्ट करने की अनुमति नहीं है।",
       "searchRooms": "गंतव्य खोजें",
       "noMatches": "आपकी खोज से कोई गंतव्य मेल नहीं खाता।"
-    },
-    "onboarding": {
-      "openSetup": "सेटअप खोलें"
     }
   },
   "errors": {
@@ -1267,6 +1264,15 @@
           "unloadable": "अनुमोदन इतिहास का कुछ हिस्सा लोड नहीं हो सका।"
         }
       },
+      "contactApproval": {
+        "request": "संपर्क का अनुरोध करें",
+        "accept": "संपर्क अनुरोध स्वीकार करें",
+        "changes": "संपर्क में बदलाव",
+        "contact": "संपर्क",
+        "party": "जिसकी ओर से अनुरोध है",
+        "reason": "कारण",
+        "action": "कार्रवाई"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "आर्ग्युमेंट पूर्वावलोकन के लिए बहुत बड़े हैं।"
       },
@@ -1437,6 +1443,16 @@
         "writtenToCache": "कैश में लिखे गए",
         "notCached": "कैश में नहीं",
         "conversation": "बातचीत"
+      },
+      "pasteInline": {
+        "chars": "{{formattedCount}} वर्ण",
+        "showLess": "कम दिखाएँ",
+        "loadPreview": "पूर्वावलोकन लोड करें",
+        "copy": "कॉपी करें",
+        "lineCount_one": "{{formattedCount}} पंक्ति",
+        "lineCount_other": "{{formattedCount}} पंक्तियाँ",
+        "showAllLines_one": "सभी {{formattedCount}} पंक्तियाँ दिखाएँ",
+        "showAllLines_other": "सभी {{formattedCount}} पंक्तियाँ दिखाएँ"
       },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} से चल रहा है",

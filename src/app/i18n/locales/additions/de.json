@@ -88,9 +88,6 @@
       "readOnly": "In keinem ausgewählten Raum ist das Posten erlaubt.",
       "searchRooms": "Ziele suchen",
       "noMatches": "Keine Ziele entsprechen deiner Suche."
-    },
-    "onboarding": {
-      "openSetup": "Einrichtung öffnen"
     }
   },
   "errors": {
@@ -1267,6 +1264,15 @@
           "unloadable": "Ein Teil des Genehmigungsverlaufs konnte nicht geladen werden."
         }
       },
+      "contactApproval": {
+        "request": "Kontakt anfragen",
+        "accept": "Kontaktanfrage annehmen",
+        "changes": "Kontaktänderungen",
+        "contact": "Kontakt",
+        "party": "Anfrage als",
+        "reason": "Grund",
+        "action": "Aktion"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "Die Argumente sind zu groß für eine Vorschau."
       },
@@ -1437,6 +1443,16 @@
         "writtenToCache": "In den Cache geschrieben",
         "notCached": "Nicht im Cache",
         "conversation": "Unterhaltung"
+      },
+      "pasteInline": {
+        "chars": "{{formattedCount}} Zeichen",
+        "showLess": "Weniger anzeigen",
+        "loadPreview": "Vorschau laden",
+        "copy": "Kopieren",
+        "lineCount_one": "{{formattedCount}} Zeile",
+        "lineCount_other": "{{formattedCount}} Zeilen",
+        "showAllLines_one": "Alle {{formattedCount}} Zeilen anzeigen",
+        "showAllLines_other": "Alle {{formattedCount}} Zeilen anzeigen"
       },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Läuft seit {{duration}}",

@@ -88,9 +88,6 @@
       "readOnly": "Seçili odaların hiçbirinde paylaşım yapılamaz.",
       "searchRooms": "Hedef ara",
       "noMatches": "Aramanızla eşleşen hedef yok."
-    },
-    "onboarding": {
-      "openSetup": "Kurulumu aç"
     }
   },
   "errors": {
@@ -1267,6 +1264,15 @@
           "unloadable": "Onay geçmişinin bir kısmı yüklenemedi."
         }
       },
+      "contactApproval": {
+        "request": "Kişi ekleme isteği gönder",
+        "accept": "Kişi ekleme isteğini kabul et",
+        "changes": "Kişi değişiklikleri",
+        "contact": "Kişi",
+        "party": "İstek gönderen",
+        "reason": "Neden",
+        "action": "İşlem"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "Argümanlar önizleme için çok büyük."
       },
@@ -1437,6 +1443,16 @@
         "writtenToCache": "Önbelleğe yazılan",
         "notCached": "Önbellekte değil",
         "conversation": "Konuşma"
+      },
+      "pasteInline": {
+        "chars": "{{formattedCount}} karakter",
+        "showLess": "Daha az göster",
+        "loadPreview": "Önizlemeyi yükle",
+        "copy": "Kopyala",
+        "lineCount_one": "{{formattedCount}} satır",
+        "lineCount_other": "{{formattedCount}} satır",
+        "showAllLines_one": "{{formattedCount}} satırın tümünü göster",
+        "showAllLines_other": "{{formattedCount}} satırın tümünü göster"
       },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} süredir çalışıyor",

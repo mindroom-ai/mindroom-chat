@@ -88,9 +88,6 @@
       "readOnly": "নির্বাচিত কোনো রুমে পোস্ট করা যায় না।",
       "searchRooms": "গন্তব্য খুঁজুন",
       "noMatches": "আপনার অনুসন্ধানের সঙ্গে কোনো গন্তব্য মেলেনি।"
-    },
-    "onboarding": {
-      "openSetup": "সেটআপ খুলুন"
     }
   },
   "errors": {
@@ -1267,6 +1264,15 @@
           "unloadable": "অনুমোদনের ইতিহাসের কিছু অংশ লোড করা যায়নি।"
         }
       },
+      "contactApproval": {
+        "request": "যোগাযোগের অনুরোধ করুন",
+        "accept": "যোগাযোগের অনুরোধ গ্রহণ করুন",
+        "changes": "যোগাযোগের পরিবর্তন",
+        "contact": "যোগাযোগ",
+        "party": "যার পরিচয়ে অনুরোধ",
+        "reason": "কারণ",
+        "action": "পদক্ষেপ"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "আর্গুমেন্টগুলো প্রিভিউ করার জন্য খুব বড়।"
       },
@@ -1437,6 +1443,16 @@
         "writtenToCache": "ক্যাশে লেখা",
         "notCached": "ক্যাশে নেই",
         "conversation": "কথোপকথন"
+      },
+      "pasteInline": {
+        "chars": "{{formattedCount}} অক্ষর",
+        "showLess": "কম দেখান",
+        "loadPreview": "প্রিভিউ লোড করুন",
+        "copy": "কপি করুন",
+        "lineCount_one": "{{formattedCount}} লাইন",
+        "lineCount_other": "{{formattedCount}} লাইন",
+        "showAllLines_one": "সব {{formattedCount}} লাইন দেখান",
+        "showAllLines_other": "সব {{formattedCount}} লাইন দেখান"
       },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}} ধরে চলছে",

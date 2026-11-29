@@ -35,9 +35,11 @@ import { AccountDataEvent } from '../../matrix/types/accountData';
 import { StateEvent } from '../../matrix/types/room';
 import { getModelController } from '../../models/modelController';
 import { ThreadModelPicker } from '../../models/ModelPicker';
+import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import {
   pendingSavedThreadViewsAtom,
   savedThreadViewsAccountAtom,
+  saveSavedThreadView,
 } from '../../event-store/threads/savedThreadViews';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
@@ -509,6 +511,30 @@ describe('SpaceThreadsPage', () => {
       vi.advanceTimersByTime(250);
     });
     expect(screen.queryByText('Design System')).toBeNull();
+  });
+
+  it('uses activity sorting when a saved view uses room timeline order', () => {
+    const store = createStore();
+    store.set(savedThreadViewsAccountAtom, { userId: ME, views: {}, legacyViews: {} });
+    store.set(pendingSavedThreadViewsAtom, { userId: ME, deviceId: 'garden-club', edits: {} });
+    expect(
+      saveSavedThreadView(store, 'Weekly Triage', {
+        ...createDefaultThreadFilterState(),
+        freeText: 'Garden plans',
+        sortBy: 'natural',
+        sortDirection: 'asc',
+      }).ok
+    ).toBe(true);
+    const { container } = renderSpaceThreads({
+      store,
+      rooms: [makeRoom(ROOM_ENG, 'Garden Club', { hasAgent: true })],
+      entries: [makeEntry(ROOM_ENG, 'Garden Club', '$garden', 'Garden plans', NOW)],
+    });
+    openFacet(container, 'saved');
+    fireEvent.click(screen.getByRole('button', { name: 'Weekly Triage' }));
+    expect(
+      container.querySelector('[data-sort-by="lastReply"][data-sort-direction="asc"]')
+    ).toBeTruthy();
   });
 
   it('excludes the entire Space without falling back, then restores threads and posting in one click', () => {

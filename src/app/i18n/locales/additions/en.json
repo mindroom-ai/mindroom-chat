@@ -88,9 +88,6 @@
       "readOnly": "No selected rooms allow posting.",
       "searchRooms": "Search destinations",
       "noMatches": "No destinations match your search."
-    },
-    "onboarding": {
-      "openSetup": "Open setup"
     }
   },
   "errors": {
@@ -1267,6 +1264,15 @@
           "unloadable": "Some approval history could not be loaded."
         }
       },
+      "contactApproval": {
+        "request": "Request contact",
+        "accept": "Accept contact",
+        "changes": "Contact changes",
+        "contact": "Contact",
+        "party": "Request as",
+        "reason": "Reason",
+        "action": "Action"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "The arguments are too large to preview."
       },
@@ -1437,6 +1443,16 @@
         "writtenToCache": "Written to cache",
         "notCached": "Not cached",
         "conversation": "Conversation"
+      },
+      "pasteInline": {
+        "chars": "{{formattedCount}} chars",
+        "showLess": "Show less",
+        "loadPreview": "Load preview",
+        "copy": "Copy",
+        "lineCount_one": "{{formattedCount}} line",
+        "lineCount_other": "{{formattedCount}} lines",
+        "showAllLines_one": "Show all {{formattedCount}} line",
+        "showAllLines_other": "Show all {{formattedCount}} lines"
       },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "Running for {{duration}}",

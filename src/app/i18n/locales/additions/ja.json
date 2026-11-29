@@ -86,9 +86,6 @@
       "readOnly": "選択したルームには投稿できません。",
       "searchRooms": "投稿先を検索",
       "noMatches": "検索に一致する投稿先がありません。"
-    },
-    "onboarding": {
-      "openSetup": "セットアップを開く"
     }
   },
   "errors": {
@@ -1247,6 +1244,15 @@
           "unloadable": "承認履歴の一部を読み込めませんでした。"
         }
       },
+      "contactApproval": {
+        "request": "連絡先をリクエスト",
+        "accept": "連絡先リクエストを承認",
+        "changes": "連絡先の変更",
+        "contact": "連絡先",
+        "party": "リクエスト時の名義",
+        "reason": "理由",
+        "action": "操作"
+      },
       "approvalArguments": {
         "tooLargeToPreview": "引数が大きすぎてプレビューできません。"
       },
@@ -1401,6 +1407,14 @@
         "writtenToCache": "キャッシュに書き込み",
         "notCached": "キャッシュなし",
         "conversation": "会話"
+      },
+      "pasteInline": {
+        "chars": "{{formattedCount}} 文字",
+        "showLess": "表示を減らす",
+        "loadPreview": "プレビューを読み込む",
+        "copy": "コピー",
+        "lineCount_other": "{{formattedCount}} 行",
+        "showAllLines_other": "全 {{formattedCount}} 行を表示"
       },
       "mindroomHtmlBlocks": {
         "toolRunningFor": "{{duration}}実行中",
