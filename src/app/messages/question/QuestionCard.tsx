@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Icon, Icons, Text, color } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
@@ -14,7 +14,9 @@ import {
   type InteractiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
 import { ownDirectionLine } from '../../ui/directional';
-import { LONGEST_PLAY_MS, motionAllowed, playsMotion } from '../../ui/listMotion';
+import { restartCssAnimation } from '../../ui/cssMotion';
+import { transition } from '../../ui/styles/transition';
+import { LONGEST_PLAY_MS, motionAllowed } from '../../ui/listMotion';
 import { answerQuestion } from '../reactions/answerQuestion';
 import * as css from './QuestionCard.css';
 
@@ -59,7 +61,18 @@ const useReactions = (mEvent: MatrixEvent, roomId: string | undefined): MatrixEv
   return relations?.getRelations() ?? [];
 };
 
-const FOLD_EASING = 'cubic-bezier(.2, .8, .2, 1)';
+const FOLD_TRANSITION = transition(
+  [
+    'height',
+    'opacity',
+    'margin-block-start',
+    'padding-block-start',
+    'padding-block-end',
+    'border-width',
+  ],
+  '320ms',
+  'cubic-bezier(.2, .8, .2, 1)'
+);
 
 /**
  * True while the other options fold away under an answer that came while the card was shown:
@@ -88,66 +101,75 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
   useLayoutEffect(() => {
     const card = cardRef.current;
     if (!folding || !card) return undefined;
-    if (!playsMotion(card)) {
+    const others = Array.from(card.querySelectorAll<HTMLElement>('button[aria-pressed="false"]'));
+    const width = card.offsetWidth;
+    if (!motionAllowed() || others.length === 0 || width === 0) {
       setFolding(false);
       return undefined;
     }
-    card.style.width = `${openWidth.current ?? card.offsetWidth}px`;
+    const starts = others.map((row) => {
+      const height = `${row.offsetHeight}px`;
+      const { marginBlockStart, paddingBlockStart, paddingBlockEnd } = getComputedStyle(row);
+      return { height, marginBlockStart, paddingBlockStart, paddingBlockEnd };
+    });
+    card.style.width = `${openWidth.current ?? width}px`;
     const chosen = card.querySelector<HTMLElement>('button[aria-pressed="true"]');
-    const others = Array.from(card.querySelectorAll<HTMLElement>('button[aria-pressed="false"]'));
-    const animations = [
-      chosen?.animate(
-        [
-          { transform: 'scale(1)' },
-          {
-            transform: 'scale(1.03)',
-            boxShadow: `0 0 0 3px color-mix(in srgb, ${color.Primary.Main} 35%, transparent)`,
-          },
-          { transform: 'scale(1)' },
-        ],
-        { duration: 260, easing: 'ease-out' }
-      ),
-      ...others.flatMap((row) => {
-        const { marginBlockStart, paddingBlockStart, paddingBlockEnd } = getComputedStyle(row);
-        return [
-          row.animate([{ opacity: 1 }, { opacity: 0.35 }], { duration: 180, fill: 'forwards' }),
-          row.animate(
-            [
-              {
-                height: `${row.offsetHeight}px`,
-                opacity: 0.35,
-                marginBlockStart,
-                paddingBlockStart,
-                paddingBlockEnd,
-              },
-              {
-                height: '0px',
-                opacity: 0,
-                marginBlockStart: '0px',
-                paddingBlockStart: '0px',
-                paddingBlockEnd: '0px',
-                borderWidth: '0px',
-              },
-            ],
-            { duration: 320, delay: 220, easing: FOLD_EASING, fill: 'forwards' }
-          ),
-        ];
-      }),
-    ].filter((animation): animation is Animation => !!animation);
-    let live = true;
-    const done = () => {
-      if (live) setFolding(false);
+    const cancelPulse =
+      chosen &&
+      restartCssAnimation(chosen, 'data-question-pulse', 380, {
+        animationName: css.optionPulse,
+      });
+    others.forEach((row, i) =>
+      Object.assign(row.style, starts[i], { transition: 'none', opacity: '1' })
+    );
+    others.forEach((row) => void getComputedStyle(row).opacity);
+    others.forEach(({ style }) => {
+      style.transition = 'opacity 180ms linear';
+      style.opacity = '0.35';
+    });
+
+    const pending = new Set<EventTarget>(others);
+    const end = (event: TransitionEvent) => {
+      if (
+        event.target !== event.currentTarget ||
+        (event.propertyName && event.propertyName !== 'height')
+      )
+        return;
+      if (event.currentTarget && pending.delete(event.currentTarget) && pending.size === 0)
+        setFolding(false);
     };
-    // A play the browser never ends (a hidden page) still leaves the answered card.
-    const timer = window.setTimeout(done, LONGEST_PLAY_MS);
-    Promise.all(animations.map((animation) => animation.finished))
-      .then(done)
-      .catch(() => undefined);
+    const fold = window.setTimeout(() => {
+      others.forEach((row) => {
+        row.addEventListener('transitionend', end);
+        Object.assign(row.style, {
+          transition: FOLD_TRANSITION,
+          height: '0px',
+          opacity: '0',
+          marginBlockStart: '0px',
+          paddingBlockStart: '0px',
+          paddingBlockEnd: '0px',
+          borderWidth: '0px',
+        });
+      });
+    }, 220);
+    const deadline = window.setTimeout(() => setFolding(false), LONGEST_PLAY_MS);
     return () => {
-      live = false;
-      window.clearTimeout(timer);
-      animations.forEach((animation) => animation.cancel());
+      window.clearTimeout(fold);
+      window.clearTimeout(deadline);
+      cancelPulse?.();
       card.style.width = '';
+      others.forEach((row) => {
+        row.removeEventListener('transitionend', end);
+        Object.assign(row.style, {
+          transition: '',
+          height: '',
+          opacity: '',
+          marginBlockStart: '',
+          paddingBlockStart: '',
+          paddingBlockEnd: '',
+          borderWidth: '',
+        });
+      });
     };
   }, [cardRef, folding]);
   return folding;

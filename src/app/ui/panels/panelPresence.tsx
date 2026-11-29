@@ -11,9 +11,7 @@ import {
   useState,
 } from 'react';
 
-/** How long a panel takes to open, close or trade places, on the Standard motion curve. */
-export const PANEL_MOTION_MS = 220;
-export const PANEL_MOTION_EASING = 'cubic-bezier(0.2, 0, 0, 1)';
+import { panelEnter, panelExit } from './panelPresence.css';
 
 /**
  * Where a panel is in its life: `shown` (there from the first render, so it does not move in),
@@ -206,13 +204,21 @@ export const currentPanelSize = (panel: HTMLElement): PanelSize => ({
   gap: -(Number.parseFloat(getComputedStyle(panel).marginInlineStart) || 0),
 });
 
+const panelMotions = new WeakMap<HTMLElement, () => void>();
+const clearPanelMotion = (panel: HTMLElement) => {
+  panel.removeAttribute('data-panel-motion');
+  (['from-width', 'from-margin', 'to-width', 'to-margin'] as const).forEach((suffix) =>
+    panel.style.removeProperty(`--mr-panel-${suffix}`)
+  );
+};
+
 /**
  * Moves a panel from one size to another: the browser animates its width (and the gap, as a start
  * margin), so React renders nothing per frame. `hold` keeps the end size after the motion, for a
  * panel about to leave. A panel that stays moves toward its own width on every frame rather than
  * to `to`, so it arrives where it settles also when that changes on the way: a panel that just
  * mounted measures the room beside it only after its motion has started. Returns undefined, and
- * moves nothing, under reduced motion or without the Web Animations API.
+ * moves nothing, under reduced motion or if no matching CSS animation starts.
  */
 export const animatePanel = (
   panel: HTMLElement,
@@ -220,18 +226,45 @@ export const animatePanel = (
   to: PanelSize,
   hold: boolean
 ): Animation | undefined => {
-  if (typeof panel.animate !== 'function' || prefersReducedMotion()) return undefined;
-  const frame = ({ width, gap }: PanelSize): Keyframe => ({
-    width: `${width}px`,
-    marginInlineStart: `${-gap}px`,
+  const prior = panelMotions.get(panel);
+  if (prior) prior();
+  else clearPanelMotion(panel);
+  if (prefersReducedMotion() || typeof panel.getAnimations !== 'function') return undefined;
+  void getComputedStyle(panel).animationName;
+  panel.style.setProperty('--mr-panel-from-width', `${from.width}px`);
+  panel.style.setProperty('--mr-panel-from-margin', `${-from.gap}px`);
+  if (hold) {
+    panel.style.setProperty('--mr-panel-to-width', `${to.width}px`);
+    panel.style.setProperty('--mr-panel-to-margin', `${-to.gap}px`);
+  }
+  panel.setAttribute('data-panel-motion', hold ? 'exit' : 'enter');
+  void getComputedStyle(panel).animationName;
+  const expectedName = hold ? panelExit : panelEnter;
+  const animation = panel
+    .getAnimations()
+    .find((candidate) => 'animationName' in candidate && candidate.animationName === expectedName);
+  if (!animation) {
+    clearPanelMotion(panel);
+    return undefined;
+  }
+  const cleanup = () => {
+    if (panelMotions.get(panel) !== cleanup) return;
+    panelMotions.delete(panel);
+    clearPanelMotion(panel);
+  };
+  panelMotions.set(panel, cleanup);
+  // Clients can cancel and immediately read the layout. Promise rejection alone is too late,
+  // and a completed, forward-filled exit's finished promise will never reject.
+  const cancel = animation.cancel.bind(animation);
+  Object.defineProperty(animation, 'cancel', {
+    configurable: true,
+    value: () => {
+      cleanup();
+      cancel();
+    },
   });
-  // Without a last keyframe the motion ends at the panel's width and gap as styled.
-  const keyframes = hold ? [frame(from), frame(to)] : [{ ...frame(from), offset: 0 }];
-  return panel.animate(keyframes, {
-    duration: PANEL_MOTION_MS,
-    easing: PANEL_MOTION_EASING,
-    fill: hold ? 'forwards' : 'none',
-  });
+  void animation.finished.then(hold ? undefined : cleanup, cleanup);
+  return animation;
 };
 
 /** How long `data-just-filled` stays on after filling to drive the Fill button landing pulse. */

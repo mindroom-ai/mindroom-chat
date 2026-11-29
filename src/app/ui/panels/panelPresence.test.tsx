@@ -1,13 +1,111 @@
+// @vitest-environment jsdom
 import { createContext, type ReactElement, useContext, useLayoutEffect, useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { panelEnter, panelExit } from './panelPresence.css';
 import {
+  animatePanel,
   type PanelPresence,
   type PanelRegistration,
   usePanelForm,
   usePanelPresence,
   usePanelSlot,
 } from './panelPresence';
+
+const WIDTH = '--mr-panel-from-width';
+const expanded = { width: 320, gap: 8 };
+const collapsed = { width: 0, gap: 0 };
+
+const cssAnimation = (animationName: string) => {
+  let finish = () => {};
+  let reject = (_reason: Error) => {};
+  const animation = {
+    animationName,
+    cancel: vi.fn(),
+    finished: new Promise<void>((resolve, fail) => {
+      finish = resolve;
+      reject = fail;
+    }),
+  };
+  return { animation, finish: () => finish(), reject: () => reject(new Error('cancelled')) };
+};
+
+const expectNoMotion = (panel: HTMLElement) => {
+  expect(panel.dataset.panelMotion).toBeUndefined();
+  expect(panel.style.cssText).toBe('');
+};
+
+describe('animatePanel', () => {
+  it('returns the named entry animation and clears its styles on completion', async () => {
+    const panel = document.createElement('div');
+    const enter = cssAnimation(panelEnter);
+    const other = cssAnimation('other');
+    Object.defineProperty(panel, 'getAnimations', {
+      value: () => [other.animation, enter.animation],
+    });
+
+    expect(animatePanel(panel, collapsed, expanded, false)).toBe(enter.animation);
+    expect(panel.dataset.panelMotion).toBe('enter');
+    expect(panel.style.getPropertyValue(WIDTH)).toBe('0px');
+    enter.finish();
+    await enter.animation.finished;
+    expectNoMotion(panel);
+  });
+
+  it('holds a finished exit until cancel clears it and calls the original method', async () => {
+    const panel = document.createElement('div');
+    const exit = cssAnimation(panelExit);
+    const nativeCancel = exit.animation.cancel.mockImplementation(function (this: unknown) {
+      expect(this).toBe(exit.animation);
+      expectNoMotion(panel);
+    });
+    Object.defineProperty(panel, 'getAnimations', { value: () => [exit.animation] });
+
+    const motion = animatePanel(panel, expanded, collapsed, true);
+    expect(motion).toBe(exit.animation);
+    expect(panel.dataset.panelMotion).toBe('exit');
+    expect(panel.style.getPropertyValue(WIDTH)).toBe('320px');
+    expect(panel.style.getPropertyValue('--mr-panel-to-width')).toBe('0px');
+    expect(panel.style.getPropertyValue('--mr-panel-from-margin')).toBe('-8px');
+    expect(panel.style.getPropertyValue('--mr-panel-to-margin')).toBe('0px');
+    exit.finish();
+    await exit.animation.finished;
+    expect(panel.dataset.panelMotion).toBe('exit');
+
+    motion?.cancel();
+    expect(nativeCancel).toHaveBeenCalledOnce();
+    expectNoMotion(panel);
+  });
+
+  it('clears rejected motion without letting a stale rejection clear its replacement', async () => {
+    const panel = document.createElement('div');
+    const enter = cssAnimation(panelEnter);
+    const exit = cssAnimation(panelExit);
+    const getAnimations = vi
+      .fn()
+      .mockReturnValueOnce([enter.animation])
+      .mockReturnValueOnce([exit.animation]);
+    Object.defineProperty(panel, 'getAnimations', { value: getAnimations });
+
+    animatePanel(panel, collapsed, expanded, false);
+    animatePanel(panel, expanded, collapsed, true);
+    enter.reject();
+    await expect(enter.animation.finished).rejects.toThrow('cancelled');
+    expect(panel.dataset.panelMotion).toBe('exit');
+    exit.reject();
+    await expect(exit.animation.finished).rejects.toThrow('cancelled');
+    expectNoMotion(panel);
+  });
+
+  it('clears immediately when the browser has no matching CSS animation', () => {
+    const panel = document.createElement('div');
+    const other = cssAnimation('other');
+    Object.defineProperty(panel, 'getAnimations', { value: () => [other.animation] });
+
+    expect(animatePanel(panel, expanded, collapsed, true)).toBeUndefined();
+    expectNoMotion(panel);
+  });
+});
 
 let presence: PanelPresence | undefined;
 /** Each moving panel's registration, by name, as it last registered. */

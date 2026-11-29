@@ -8,7 +8,7 @@ import {
   setAccountData,
   setDirectAccountData,
 } from '../helpers/matrix';
-import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
+import { blockWebKitServiceWorkers, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -43,9 +43,14 @@ const PHONE: BrowserContextOptions = {
 /** A phone held sideways has room for the panel beside the content, which then collapses. */
 const SIDEWAYS: BrowserContextOptions = { ...PHONE, viewport: { width: 844, height: 390 } };
 
-// Headless Chromium hides scrollbars; desktop browsers with classic scrollbars show them.
 test.use({
-  launchOptions: CHROMIUM_WITH_SCROLLBARS,
+  ...blockWebKitServiceWorkers,
+  video: 'off',
+  // Headless Chromium hides scrollbars by default. WebKit does not accept Chromium's flags.
+  launchOptions: async ({ browserName }, use) =>
+    use(
+      browserName === 'chromium' ? CHROMIUM_WITH_SCROLLBARS : { executablePath: WEBKIT_EXECUTABLE }
+    ),
 });
 
 test.beforeEach(async () => {
@@ -123,28 +128,34 @@ const account = (): Promise<Account> => {
 
 type DrawerWindow = {
   drawerHold?: boolean;
-  drawerHeld?: Animation;
+  drawerHeld?: CSSAnimation;
+  drawerRate?: number;
   drawerPage?: Element | null;
   drawerSampling?: Promise<number[]>;
 };
 
-/** Holds the next motion the page starts on the panel at its start while `drawerHold` is set. */
+/** Observes the panel's CSS animation before paint, to step it or slow live sampling. */
 const watchDrawer = (page: Page) =>
   page.addInitScript((selector: string) => {
     const state = window as unknown as DrawerWindow;
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function watchDrawerMotion(
-      this: Element,
-      ...args: Parameters<Element['animate']>
-    ) {
-      const animation = animate.apply(this, args);
-      if (state.drawerHold && this.matches(selector)) {
-        animation.pause();
-        state.drawerHeld = animation;
-        state.drawerHold = false;
+    new MutationObserver((records) => {
+      if (!state.drawerHold && state.drawerRate === undefined) return;
+      for (const { target } of records) {
+        if (!(target instanceof HTMLElement) || !target.matches(`${selector}[data-panel-motion]`))
+          continue;
+        const motion = target
+          .getAnimations()
+          .find((animation) => animation instanceof CSSAnimation);
+        if (!motion) continue;
+        if (state.drawerHold) {
+          motion.pause();
+          motion.currentTime = 0;
+          state.drawerHeld = motion;
+          state.drawerHold = false;
+        } else if (state.drawerRate !== undefined) motion.playbackRate = state.drawerRate;
+        break;
       }
-      return animation;
-    };
+    }).observe(document, { subtree: true, attributeFilter: ['data-panel-motion'] });
   }, NAV);
 
 const signIn = async (page: Page, username: string) => {
@@ -268,18 +279,11 @@ const expandButton = (page: Page) => railButton(page, 'Expand navigation panel')
 const toggleButton = (page: Page) =>
   rail(page).getByRole('button', { name: /^(Collapse|Expand) navigation panel$/ });
 
-/**
- * Runs the page's animations at a quarter of their speed in Chromium (through DevTools), so a busy
- * machine still renders many frames of each; returns what restores full speed. WebKit runs at
- * full speed.
- */
-const slowMotion = async (page: Page): Promise<() => Promise<unknown>> => {
-  if (page.context().browser()?.browserType().name() !== 'chromium') return async () => undefined;
-  const session = await page.context().newCDPSession(page);
-  await session.send('Animation.enable');
-  await session.send('Animation.setPlaybackRate', { playbackRate: 0.25 });
-  return () => session.send('Animation.setPlaybackRate', { playbackRate: 1 });
-};
+/** Slows each new panel motion, so a busy machine still renders many intermediate frames. */
+const setPlaybackRate = (page: Page, rate?: number) =>
+  page.evaluate((playbackRate) => {
+    (window as unknown as DrawerWindow).drawerRate = playbackRate;
+  }, rate);
 
 /**
  * Opens and closes the panel every way there is, on a desktop window, and checks that each one
@@ -395,7 +399,7 @@ const checkDesktop = async (page: Page, { username, spaces }: Account) => {
     );
 
     // Live, frame by frame: a space click opens the panel as the toggle does.
-    const fullSpeed = await slowMotion(page);
+    await setPlaybackRate(page, 0.25);
     await collapseButton(page).click();
     await expect.poll(() => widthOf(page)).toBe(0);
     const toggled = await sampleFrames(page, () => expandButton(page).click());
@@ -403,7 +407,7 @@ const checkDesktop = async (page: Page, { username, spaces }: Account) => {
     await expect.poll(() => widthOf(page)).toBe(0);
     const clicked = await sampleFrames(page, () => spaceButton(page, at(7)).click());
     report.push(`live toggle: ${toggled}`, `live space click: ${clicked}`);
-    await fullSpeed();
+    await setPlaybackRate(page);
     expectGrows('live toggle', toggled, WIDTH);
     expectGrows('live space click', clicked, WIDTH);
 
@@ -451,24 +455,10 @@ const checkDesktop = async (page: Page, { username, spaces }: Account) => {
   }
 };
 
-test('the page navigation opens in the same motion however it opens', async ({ page }) => {
+test('the page navigation opens in the same motion however it opens @webkit', async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize(DESKTOP.viewport!);
   await checkDesktop(page, await account());
-});
-
-test('the page navigation opens in the same motion in WebKit', async ({ baseURL }) => {
-  test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
-  test.setTimeout(300_000);
-  const seededAccount = await account();
-  // The runner adds the file's launch options, whose Chromium flag WebKit refuses.
-  const browser = await launchWebKit();
-  try {
-    const context = await browser.newContext({ ...DESKTOP, baseURL });
-    await checkDesktop(await context.newPage(), seededAccount);
-  } finally {
-    await browser.close();
-  }
 });
 
 /** On a phone the list stays out in the navigation drawer beside the rail, and does not move. */
@@ -510,22 +500,9 @@ for (const [name, options, check] of [
   test.describe(`on ${name}`, () => {
     test.use(options);
 
-    test(`the room list on ${name} in Chromium`, async ({ page }) => {
+    test(`the room list on ${name}`, { tag: '@webkit' }, async ({ page }) => {
       test.setTimeout(180_000);
       await check(page, await account());
-    });
-
-    test(`the room list on ${name} in WebKit`, async ({ baseURL }) => {
-      test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
-      test.setTimeout(180_000);
-      const seededAccount = await account();
-      const browser = await launchWebKit();
-      try {
-        const context = await browser.newContext({ ...options, baseURL });
-        await check(await context.newPage(), seededAccount);
-      } finally {
-        await browser.close();
-      }
     });
   });
 }

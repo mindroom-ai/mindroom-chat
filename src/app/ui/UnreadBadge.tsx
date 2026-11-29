@@ -2,7 +2,8 @@ import { ReactNode, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Box, Text, color, toRem } from 'folds';
 import { localDigits } from '../lib/localDigits';
-import { playsMotion } from './listMotion';
+import { badgePop, restartCssAnimation } from './cssMotion';
+import { motionAllowed } from './listMotion';
 
 type UnreadBadgeProps = {
   /** Mentions and keywords: the badge stands out. */
@@ -32,9 +33,10 @@ const usePopOnGrowth = (count: number) => {
     const grew = count > shownRef.current;
     shownRef.current = count;
     const badge = badgeRef.current;
-    if (grew && badge && playsMotion(badge)) {
-      badge.animate([{ scale: 1 }, { scale: 1.25 }, { scale: 1 }], { duration: 240 });
+    if (grew && badge && motionAllowed()) {
+      return restartCssAnimation(badge, 'data-motion-pop', 360, { animationName: badgePop });
     }
+    return undefined;
   }, [count]);
   return badgeRef;
 };

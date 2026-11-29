@@ -13,7 +13,8 @@ import { iconSizeStyle } from '../../ui/iconSize';
 import { ThreadStreamingDot } from '../ThreadStreamingDot';
 import { ThreadTagPill } from '../tags/ThreadTagPill';
 import { ownDirectionBlock } from '../../ui/directional';
-import { playsMotion } from '../../ui/listMotion';
+import { badgePop, restartCssAnimation } from '../../ui/cssMotion';
+import { motionAllowed } from '../../ui/listMotion';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { OverflowChip } from '../ThreadContextBanner.css';
 import { ThreadForkedBadge } from '../fork/ThreadForkedBadge';
@@ -56,6 +57,8 @@ type Shown = Pick<CompactThreadCardViewModel, 'lastActivityTs' | 'isStreaming' |
 const useShowChange = (cardRef: RefObject<HTMLElement | null>, now: Shown): void => {
   const { lastActivityTs, isStreaming, messageCount } = now;
   const shownRef = useRef<Shown>(now);
+  const active = useRef(new Map<string, () => void>());
+  useEffect(() => () => active.current.forEach((cancel) => cancel()), []);
   useEffect(() => {
     const before = shownRef.current;
     shownRef.current = { lastActivityTs, isStreaming, messageCount };
@@ -66,23 +69,34 @@ const useShowChange = (cardRef: RefObject<HTMLElement | null>, now: Shown): void
       lastActivityTs > (before.lastActivityTs ?? 0) &&
       Date.now() - lastActivityTs < JUST_NOW_MS;
     const runEnded = before.isStreaming && !isStreaming;
-    if (!card || !(justReplied || runEnded) || !playsMotion(card)) return;
-    // The card's own overlay (`Card` in CompactRoomView.css.ts), so nothing repaints the card.
-    card.animate([{ opacity: 0.16 }, { opacity: 0 }], {
-      duration: 1500,
-      easing: 'ease-out',
-      pseudoElement: '::after',
-    });
-    card
-      .querySelector('[data-compact-card-preview]')
-      ?.animate([{ opacity: 0, translate: '0px 4px' }, {}], {
-        duration: 200,
-        easing: 'cubic-bezier(0, 0, 0, 1)',
-      });
+    if (!card || !(justReplied || runEnded) || !motionAllowed()) return;
+    const show = (
+      element: HTMLElement | null,
+      attr: string,
+      ms: number,
+      animationName: string,
+      pseudoElement?: string
+    ) => {
+      active.current.get(attr)?.();
+      if (!element) return;
+      active.current.set(
+        attr,
+        restartCssAnimation(element, attr, ms, {
+          animationName,
+          pseudoElement,
+          onCleanup: () => active.current.delete(attr),
+        })
+      );
+    };
+    show(card, 'data-compact-card-changed', 1650, css.cardTint, '::after');
+    show(
+      card.querySelector('[data-compact-card-preview]'),
+      'data-compact-card-preview-in',
+      320,
+      css.previewIn
+    );
     if (messageCount > before.messageCount) {
-      card
-        .querySelector('[data-compact-card-reply-count]')
-        ?.animate([{ scale: 1 }, { scale: 1.25 }, { scale: 1 }], { duration: 240 });
+      show(card.querySelector('[data-compact-card-reply-count]'), 'data-motion-pop', 360, badgePop);
     }
   }, [cardRef, lastActivityTs, isStreaming, messageCount]);
 };

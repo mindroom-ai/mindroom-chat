@@ -178,19 +178,12 @@ describe('the frame of a side panel', () => {
   );
 
   it('folded, closes at once instead of moving out from its width beside the conversation', () => {
-    // jsdom has no Web Animations; a panel beside the conversation would move out with them.
-    const animate = vi.fn();
-    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
-    try {
-      const { rerender } = render(<Slot panel={framed('folded', vi.fn())} />, {
-        container: row(),
-      });
-      rerender(<Slot />);
-      expect(animate).not.toHaveBeenCalled();
-      expect(screen.queryByTestId('panel')).toBeNull();
-    } finally {
-      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
-    }
+    const { rerender } = render(<Slot panel={framed('folded', vi.fn())} />, { container: row() });
+    const getAnimations = vi.fn(() => []);
+    Object.defineProperty(panel(), 'getAnimations', { value: getAnimations });
+    rerender(<Slot />);
+    expect(getAnimations).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('panel')).toBeNull();
   });
   it('renders an open Fill/Fold strip when openStrip is enabled for legacy own-title panels', () => {
     const setLayout = vi.fn<PanelFrame['setLayout']>();
