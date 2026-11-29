@@ -161,6 +161,9 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
           : null,
       },
     })),
+    setBrowserConfig: vi.fn(async () => ({ ok: true as const, value: snapshot })),
+    browserConnect: vi.fn(async () => ({ ok: true as const, value: snapshot })),
+    browserDisconnect: vi.fn(async () => ({ ok: true as const, value: snapshot })),
   };
   mocks.bridge = {
     onShellEvent: (listener) => {

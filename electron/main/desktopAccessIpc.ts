@@ -4,8 +4,10 @@ import type {
   DesktopAccessMode,
   DesktopAccessPairRequest,
   DesktopAccessPairResult,
+  DesktopAccessSetBrowserConfigRequest,
   DesktopAccessSnapshot,
   DesktopAccessUpdateLimitsRequest,
+  DesktopBrowserMode,
   DesktopResult,
   DesktopShellDecisionRequest,
   InstalledMacApp,
@@ -35,6 +37,11 @@ export type DesktopAccessOperations = {
   pickFolder(): Promise<DesktopResult<string | null>>;
   decideShell(request: DesktopShellDecisionRequest): Promise<DesktopResult<DesktopAccessSnapshot>>;
   killShellHandle(handleId: string): Promise<DesktopResult<DesktopAccessSnapshot>>;
+  setBrowserConfig(
+    request: DesktopAccessSetBrowserConfigRequest
+  ): Promise<DesktopResult<DesktopAccessSnapshot>>;
+  browserConnect(): Promise<DesktopResult<DesktopAccessSnapshot>>;
+  browserDisconnect(): Promise<DesktopResult<DesktopAccessSnapshot>>;
 };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -110,6 +117,35 @@ const DECIDE_SHELL_KEYS = new Set([
   'autoApproveSeconds',
   'autoApproveUntilRevoked',
 ]);
+const BROWSER_CONFIG_KEYS = new Set(['enabled', 'mode', 'cdpUrl', 'executablePath', 'userDataDir']);
+const CDP_URL_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
+
+const parseBrowserMode = (value: unknown): DesktopBrowserMode | undefined =>
+  value === 'profile' || value === 'cdp' || value === 'extension' ? value : undefined;
+
+const isValidCdpUrl = (value: string): boolean => {
+  try {
+    const parsed = new URL(value);
+    return (
+      CDP_URL_PROTOCOLS.has(parsed.protocol) &&
+      parsed.hostname.length > 0 &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+};
+
+const optNullableString = (
+  value: unknown,
+  maxLen = 4096
+): { ok: true; value: string | null | undefined } | { ok: false } => {
+  if (value === undefined) return { ok: true, value: undefined };
+  if (value === null) return { ok: true, value: null };
+  const parsed = nonEmptyString(value, maxLen);
+  return parsed !== undefined ? { ok: true, value: parsed.trim() } : { ok: false };
+};
 
 export const parseLoginRequest = (raw: unknown): DesktopAccessLoginRequest | undefined => {
   if (!isPlainObject(raw) || !hasOnlyKeys(raw, LOGIN_KEYS)) return undefined;
@@ -268,6 +304,33 @@ export const parseDecideShellRequest = (raw: unknown): DesktopShellDecisionReque
   };
 };
 
+export const parseBrowserConfigRequest = (
+  raw: unknown
+): DesktopAccessSetBrowserConfigRequest | undefined => {
+  if (!isPlainObject(raw) || !hasOnlyKeys(raw, BROWSER_CONFIG_KEYS)) return undefined;
+  if (typeof raw.enabled !== 'boolean') return undefined;
+  const mode = raw.mode === undefined ? undefined : (parseBrowserMode(raw.mode) ?? null);
+  const cdpUrl = optNullableString(raw.cdpUrl, 2048);
+  const executablePath = optNullableString(raw.executablePath);
+  const userDataDir = optNullableString(raw.userDataDir);
+  if (
+    mode === null ||
+    !cdpUrl.ok ||
+    !executablePath.ok ||
+    !userDataDir.ok ||
+    (typeof cdpUrl.value === 'string' && !isValidCdpUrl(cdpUrl.value))
+  ) {
+    return undefined;
+  }
+  return {
+    enabled: raw.enabled,
+    ...(mode !== undefined ? { mode } : {}),
+    ...(cdpUrl.value !== undefined ? { cdpUrl: cdpUrl.value } : {}),
+    ...(executablePath.value !== undefined ? { executablePath: executablePath.value } : {}),
+    ...(userDataDir.value !== undefined ? { userDataDir: userDataDir.value } : {}),
+  };
+};
+
 export const registerDesktopAccessHandlers = (
   mainOwners: () => readonly Electron.WebContents[],
   shellApprovalOwners: () => readonly Electron.WebContents[],
@@ -342,4 +405,12 @@ export const registerDesktopAccessHandlers = (
     (args) => (args.length === 1 ? nonEmptyString(args[0]) : undefined),
     (handleId) => access.killShellHandle(handleId)
   );
+  handle(
+    'desktop:access-set-browser-config',
+    mainOwners,
+    (args) => (args.length === 1 ? parseBrowserConfigRequest(args[0]) : undefined),
+    (req) => access.setBrowserConfig(req)
+  );
+  handle('desktop:access-browser-connect', mainOwners, noArgs, () => access.browserConnect());
+  handle('desktop:access-browser-disconnect', mainOwners, noArgs, () => access.browserDisconnect());
 };
