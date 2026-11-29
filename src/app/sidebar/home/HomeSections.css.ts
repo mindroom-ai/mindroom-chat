@@ -3,9 +3,6 @@ import { color, config, toRem } from 'folds';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { CategoryButton } from '../room-nav/RoomNavCategoryButton.css';
 
-export const AllThreadsItem = style({
-  '@media': { '(pointer: coarse)': { marginBlockEnd: config.space.S200 } },
-});
 export const AllThreadsLink = style(touchTarget('22px', '', { blockReach: toRem(4) }));
 
 /** Subtle muted icon inside Home's compact section cap toggle row (`Show all` / `Show less`). */
@@ -41,10 +38,8 @@ export const AgentStartError = style({
   margin: 0,
 });
 
-/** Full-width search field at the top of populated Home, spaced by the parent column gap. */
-export const PopulatedSearchField = style({
-  inlineSize: '100%',
-});
+/** Together with the parent column gap, matches Space's spacing below its shortcuts. */
+export const TopNavCategory = style({ marginBlockEnd: config.space.S100 });
 
 /** Top divider separating Home's secondary sections (Direct messages, Agents, Threads) from rooms/spaces. */
 export const SecondarySectionGroup = style({
