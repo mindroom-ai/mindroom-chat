@@ -118,7 +118,7 @@ export function AllThreadsContent({
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const defaultFilters = useMemo(createDefaultThreadFilterState, []);
+  const defaultFilters = useMemo(() => createDefaultThreadFilterState(), []);
   const resetAll = () => {
     setSearchResetKey((key) => key + 1);
     resetFilters();

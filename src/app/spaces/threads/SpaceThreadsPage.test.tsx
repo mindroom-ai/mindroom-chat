@@ -632,7 +632,9 @@ describe('SpaceThreadsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search threads' }));
     const search = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search threads' });
     // Let Search take focus before typing, without advancing the draft debounce.
-    act(() => vi.advanceTimersByTime(0));
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
     expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: 'Garden plans' } });
 
@@ -647,7 +649,9 @@ describe('SpaceThreadsPage', () => {
     const saved = () => within(drawer()).getByRole('button', { name: 'Weekly Triage' });
     expect(saved().getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByText('Design System')).toBeTruthy();
-    act(() => vi.advanceTimersByTime(250));
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
     expect(drawer()).toBe(originalDrawer);
     expect(saved().getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText('Design System')).toBeNull();
@@ -662,7 +666,9 @@ describe('SpaceThreadsPage', () => {
     expect(search.value).toBe('Garden plans');
     openFacet(container, 'saved');
     expect(document.activeElement).toBe(within(drawer()).getByRole('tab', { name: 'Saved' }));
-    act(() => vi.advanceTimersByTime(250));
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
     expect(screen.queryByText('Design System')).toBeNull();
   });
 

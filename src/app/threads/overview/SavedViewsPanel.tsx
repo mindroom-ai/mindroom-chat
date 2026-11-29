@@ -1,6 +1,6 @@
 import { IconCheck, IconPencil, IconStar, IconTrash, IconX } from '@tabler/icons-react';
 import { Button, Text } from 'folds';
-import { useRef, useState, type SubmitEvent } from 'react';
+import { useRef, useState, type KeyboardEvent, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   createDefaultThreadFilterState,
@@ -158,23 +158,25 @@ export function SavedViewsPanel({
     const editing = view.id === editingId;
     const EditIcon = editing ? IconCheck : IconPencil;
     const EndIcon = editing ? IconX : IconTrash;
+    const cancelOnEscape = (event: KeyboardEvent<HTMLInputElement | HTMLButtonElement>) => {
+      const row = event.currentTarget.form;
+      if (!editing || event.key !== 'Escape' || !row) return;
+      event.preventDefault();
+      event.stopPropagation();
+      finishRename(row);
+    };
     return (
       <form
         key={view.id}
         className={shared.OptionRow}
         onSubmit={(event) => submitName(event, view.id)}
-        onKeyDown={(event) => {
-          if (!editing || event.key !== 'Escape') return;
-          event.preventDefault();
-          event.stopPropagation();
-          finishRename(event.currentTarget);
-        }}
       >
         {editing ? (
           <input
             {...nameInput}
             ref={focusRename}
             aria-label={renameLabel}
+            onKeyDown={cancelOnEscape}
             defaultValue={view.name}
           />
         ) : (
@@ -184,6 +186,7 @@ export function SavedViewsPanel({
           type={editing ? 'submit' : 'button'}
           size="300"
           aria-label={editing ? saveLabel : renameLabel}
+          onKeyDown={cancelOnEscape}
           onClick={(event) => {
             if (editing) return;
             // This button becomes a submitter when editing starts. Cancel the original click.
@@ -199,6 +202,7 @@ export function SavedViewsPanel({
           aria-label={
             editing ? t('allThreads.views.cancel') : t('allThreads.views.delete', { name })
           }
+          onKeyDown={cancelOnEscape}
           onClick={(event) => {
             const row = event.currentTarget.form;
             if (!row) return;
