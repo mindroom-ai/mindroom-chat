@@ -69,13 +69,13 @@ it.each([ScreenSize.Desktop, ScreenSize.Mobile])('routes to /threads/ from a Spa
   expect(screen.getByRole('status').textContent).toBe('/threads/');
 });
 
-it('keeps Everything checked and stays on /threads/ when already there on desktop', () => {
-  showSwitcher(ScreenSize.Desktop, '/threads/', ALL_THREADS_SCOPE);
+it.each(['/threads/', '/Threads'])('keeps Everything checked and stays on %s', (path) => {
+  showSwitcher(ScreenSize.Desktop, path, ALL_THREADS_SCOPE);
   fireEvent.click(screen.getByRole('button', { name: /Switch space/ }));
-  const first = screen.getAllByRole('menuitemradio')[0]!;
-  expect(first.getAttribute('aria-checked')).toBe('true');
-  fireEvent.click(first);
-  expect(screen.getByRole('status').textContent).toBe('/threads/');
+  const everything = screen.getByRole('menuitemradio', { name: 'Everything (All threads)' });
+  expect(everything.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(everything);
+  expect(screen.getByRole('status').textContent).toBe(path);
 });
 
 it('shows only the heading when no Spaces are joined', () => {
