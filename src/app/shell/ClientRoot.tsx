@@ -62,6 +62,7 @@ import {
   DeviceIdentityVerificationError,
   MissingCryptoStoreError,
 } from '../matrix/client/cryptoStoreContinuity';
+import * as css from './ClientRoot.css';
 
 /**
  * Whether the client restored rooms from its store, so the shell can render
@@ -235,7 +236,9 @@ function StartupSplash({ session, mx }: StartupScreenProps) {
   const loadingMessages = useClientConfig().splash?.loadingMessages;
   return (
     <MindRoomSplashScreen loadingMessages={loadingMessages}>
-      <StartupRecoveryMenu session={session} mx={mx} />
+      <div className={css.StartupRecoveryFade}>
+        <StartupRecoveryMenu session={session} mx={mx} />
+      </div>
     </MindRoomSplashScreen>
   );
 }
