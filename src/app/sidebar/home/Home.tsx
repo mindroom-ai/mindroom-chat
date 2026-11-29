@@ -429,8 +429,13 @@ export function Home() {
           />
         }
       >
-        <NavItem aria-selected={!phone && atHomeIndex} radii="400" variant="Background">
-          <NavLink to={phone ? THREADS_PATH : HOME_PATH}>
+        <NavItem
+          className={homeSectionsCss.AllThreadsItem}
+          aria-selected={!phone && atHomeIndex}
+          radii="400"
+          variant="Background"
+        >
+          <NavLink className={homeSectionsCss.AllThreadsLink} to={phone ? THREADS_PATH : HOME_PATH}>
             <NavItemContent>
               <Box as="span" alignItems="Center" gap="200" grow="Yes">
                 <Icon size="200" src={Icons.Thread} aria-hidden="true" />

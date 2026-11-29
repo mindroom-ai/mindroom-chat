@@ -30,6 +30,7 @@ export const ToolbarHeader = style({
   placeItems: 'center start',
   columnGap: config.space.S200,
   rowGap: config.space.S100,
+  '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
 });
 
 export const BarToggleLabel = style({
@@ -55,7 +56,7 @@ const TOGGLE_SIZE = toRem(32);
 
 // Extend the controls’ hit areas into the gaps between them.
 export const ToggleButton = style([
-  touchTarget('2px', '', { blockReach: '2px', layer: '::before' }),
+  touchTarget('5px', '', { layer: '::before' }),
   {
     position: 'relative',
     display: 'inline-grid',
@@ -91,7 +92,7 @@ export const ToggleButton = style([
 ]);
 
 export const SortButton = style([
-  touchTarget('5px', '', { blockReach: '2px' }),
+  touchTarget('5px'),
   {
     display: 'inline-flex',
     columnGap: config.space.S100,
@@ -156,7 +157,7 @@ export const FilterContainer = style({
   flexShrink: 0,
 });
 
-export const FilterButton = style({
+export const FilterButtonBase = style({
   display: 'inline-flex',
   columnGap: config.space.S100,
   placeItems: 'center',
@@ -185,6 +186,8 @@ export const FilterButton = style({
   },
 });
 
+export const FilterButton = style([FilterButtonBase, touchTarget('5px')]);
+
 export const FilterDropdown = style({
   position: 'absolute',
   top: `calc(${TOGGLE_SIZE} + ${config.space.S100})`,
@@ -204,33 +207,36 @@ export const BoundedPopover = style({
   boxSizing: 'border-box',
 });
 
-export const InfoButton = style({
-  display: 'inline-grid',
-  placeItems: 'center',
-  boxSizing: 'border-box',
-  width: TOGGLE_SIZE,
-  height: TOGGLE_SIZE,
-  minWidth: TOGGLE_SIZE,
-  border: 'none',
-  borderRadius: config.radii.R400,
-  background: 'none',
-  color: color.SurfaceVariant.OnContainer,
-  cursor: 'pointer',
-  padding: 0,
-  font: 'inherit',
-  transition: transition(['background-color'], motion.duration.Normal),
-  '@media': {
-    '(hover: hover)': {
-      selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
+export const InfoButton = style([
+  touchTarget('6px'),
+  {
+    display: 'inline-grid',
+    placeItems: 'center',
+    boxSizing: 'border-box',
+    width: TOGGLE_SIZE,
+    height: TOGGLE_SIZE,
+    minWidth: TOGGLE_SIZE,
+    border: 'none',
+    borderRadius: config.radii.R400,
+    background: 'none',
+    color: color.SurfaceVariant.OnContainer,
+    cursor: 'pointer',
+    padding: 0,
+    font: 'inherit',
+    transition: transition(['background-color'], motion.duration.Normal),
+    '@media': {
+      '(hover: hover)': {
+        selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
+      },
+    },
+    selectors: {
+      '&:focus-visible': {
+        outline: `2px solid ${color.Primary.Main}`,
+        outlineOffset: '1px',
+      },
     },
   },
-  selectors: {
-    '&:focus-visible': {
-      outline: `2px solid ${color.Primary.Main}`,
-      outlineOffset: '1px',
-    },
-  },
-});
+]);
 
 // After InfoButton, whose background and color it overrides.
 export const SearchButtonFiltering = style({

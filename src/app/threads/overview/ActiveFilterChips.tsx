@@ -21,7 +21,6 @@ import {
   type ThreadFilterView,
   type UpdateThreadFilters,
 } from './threadFilterFacets';
-import * as shared from './ThreadFilterDropdown.css';
 import * as css from './ActiveFilterChips.css';
 
 export function ActiveFilterChips({
@@ -197,7 +196,7 @@ export function ActiveFilterChips({
       ))}
       <button
         type="button"
-        className={shared.Clear}
+        className={css.ClearButton}
         onClick={(event) => {
           event.currentTarget.parentElement?.parentElement
             ?.querySelector<HTMLElement>('[data-filters-button]')

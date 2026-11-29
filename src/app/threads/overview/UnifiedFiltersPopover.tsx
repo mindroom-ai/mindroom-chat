@@ -208,7 +208,11 @@ export function UnifiedFiltersPopover({
         <>
           <IconFilter size={14} aria-hidden="true" />
           <Text size="T200">{label}</Text>
-          {count > 0 && <span className={css.Badge}>{digits(count)}</span>}
+          {count > 0 && (
+            <span aria-hidden="true" className={css.Badge}>
+              {digits(count)}
+            </span>
+          )}
         </>
       }
     >

@@ -95,6 +95,7 @@ it('counts only owned facets, switches them with the keyboard, and clears them w
     />
   );
   const button = screen.getByRole('button', { name: 'Filters (1)' });
+  expect(within(button).getByText('1').getAttribute('aria-hidden')).toBe('true');
   fireEvent.click(button);
   const panel = screen.getByRole('dialog');
   expect(panel.hasAttribute('data-owns-focus')).toBe(true);
