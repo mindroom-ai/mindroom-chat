@@ -30,18 +30,9 @@ type SpaceSwitcherProps = {
   avatarSrc?: string;
 };
 
-export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
-  const { t } = useTranslation();
-  const mx = useMatrixClient();
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const mobile = useScreenSizeContext() === ScreenSize.Mobile;
+export function SpaceSwitcherProfile({ scope, title, avatarSrc }: SpaceSwitcherProps) {
   const space = scope.kind === 'space' ? scope.space : undefined;
-  const everythingPath =
-    mobile || matchesIndexPath(pathname, THREADS_PATH) ? THREADS_PATH : HOME_PATH;
-  const onEverythingPage = matchesIndexPath(pathname, everythingPath);
-  const everythingLabel = t('allThreads.everything');
-  const profile = (
+  return (
     <>
       {space ? (
         <SpaceAvatar roomId={space.roomId} name={title} src={avatarSrc} />
@@ -53,6 +44,20 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
       </Text>
     </>
   );
+}
+
+export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
+  const { t } = useTranslation();
+  const mx = useMatrixClient();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const mobile = useScreenSizeContext() === ScreenSize.Mobile;
+  const space = scope.kind === 'space' ? scope.space : undefined;
+  const everythingPath =
+    mobile || matchesIndexPath(pathname, THREADS_PATH) ? THREADS_PATH : HOME_PATH;
+  const onEverythingPage = matchesIndexPath(pathname, everythingPath);
+  const everythingLabel = t('allThreads.everything');
+  const profile = <SpaceSwitcherProfile scope={scope} title={title} avatarSrc={avatarSrc} />;
   const authenticated = useMediaAuthentication();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const roomToParents = useAtomValue(roomToParentsAtom);

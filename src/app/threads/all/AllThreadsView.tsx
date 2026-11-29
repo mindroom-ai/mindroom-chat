@@ -131,7 +131,6 @@ export function AllThreadsContent({
         scope={scope}
         activeRoomCount={showRoomControls ? activeRoomIds.length : undefined}
         totalRoomCount={showRoomControls ? rooms.length : undefined}
-        showSpaceSwitcher
         viewsMenu={
           showRoomControls ? (
             <PresetsAndSavedViewsMenu

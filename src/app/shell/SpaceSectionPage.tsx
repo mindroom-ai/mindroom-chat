@@ -34,11 +34,11 @@ import { SpacePageRoot } from '../sidebar/Navigation';
 import { CollapsiblePageNav } from '../sidebar/ResizablePageNav';
 import { Space } from '../sidebar/space/Space';
 import {
-  SpaceThreadsPassiveContext,
   SpaceUnderLayerContext,
   type SpaceUnderLayerContextValue,
 } from '../spaces/spaceUnderLayerContext';
 import { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
+import { AllThreadsPassiveContext } from '../threads/all/allThreadsPassiveContext';
 import * as css from './SpaceSectionPage.css';
 
 const isThisSpaceThreadsPath = (
@@ -266,11 +266,11 @@ export function SpaceSectionPage() {
               data-space-threads-layer={phone ? '' : undefined}
             >
               <PassivePeekContext.Provider value={parked}>
-                <SpaceThreadsPassiveContext.Provider value={parked && peekingThreads}>
+                <AllThreadsPassiveContext.Provider value={parked && peekingThreads}>
                   <Activity mode={threadsVisible ? 'visible' : 'hidden'}>
                     <SpaceThreadsPage />
                   </Activity>
-                </SpaceThreadsPassiveContext.Provider>
+                </AllThreadsPassiveContext.Provider>
               </PassivePeekContext.Provider>
             </div>
           )}
