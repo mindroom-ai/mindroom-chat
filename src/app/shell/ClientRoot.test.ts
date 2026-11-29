@@ -631,8 +631,22 @@ describe('ClientRoot', () => {
 
     it('shows Retry after a second failure and restores the automatic retry after a click', async () => {
       page.visibilityState = 'hidden';
-      vi.mocked(initClient).mockRejectedValue(new Error('selectQuery failed for users'));
+      const error = new Error('selectQuery failed for users');
+      let rejectRetry!: (error: Error) => void;
+      vi.mocked(initClient)
+        .mockRejectedValueOnce(error)
+        .mockReturnValueOnce(
+          new Promise((_resolve, reject) => {
+            rejectRetry = reject;
+          })
+        )
+        .mockRejectedValue(error);
       await mount();
+      await flushUpdate(() => changeVisibility('visible'));
+      expect(initClient).toHaveBeenCalledTimes(2);
+
+      changeVisibility('hidden');
+      await flushUpdate(() => rejectRetry(error));
       await flushUpdate(() => changeVisibility('visible'));
       expect(initClient).toHaveBeenCalledTimes(2);
       expect(startupError()).toHaveLength(1);
