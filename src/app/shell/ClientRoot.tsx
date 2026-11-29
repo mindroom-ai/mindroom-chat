@@ -205,6 +205,7 @@ function StartupRecoveryMenu({ session, mx }: StartupScreenProps) {
 
   return (
     <Box
+      className={css.StartupRecoveryFade}
       style={{
         position: 'absolute',
         insetInlineEnd: config.space.S400,
@@ -236,9 +237,7 @@ function StartupSplash({ session, mx }: StartupScreenProps) {
   const loadingMessages = useClientConfig().splash?.loadingMessages;
   return (
     <MindRoomSplashScreen loadingMessages={loadingMessages}>
-      <div className={css.StartupRecoveryFade}>
-        <StartupRecoveryMenu session={session} mx={mx} />
-      </div>
+      <StartupRecoveryMenu session={session} mx={mx} />
     </MindRoomSplashScreen>
   );
 }
