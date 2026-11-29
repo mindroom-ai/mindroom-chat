@@ -72,14 +72,17 @@ export const readSavedThreadViewEdits = (views: unknown): SavedThreadViewEdits =
   return Object.fromEntries(entries);
 };
 
-const capped = (edits: SavedThreadViewEdits): [string, StoredSavedThreadView][] =>
+export const capSavedThreadViews = (
+  edits: SavedThreadViewEdits,
+  limit = MAX_SAVED_THREAD_VIEWS
+): [string, StoredSavedThreadView][] =>
   Object.entries(edits)
     .filter((entry): entry is [string, StoredSavedThreadView] => entry[1] !== null)
     .sort(
       ([aId, a], [bId, b]) =>
         b.updated_at - a.updated_at || b.created_at - a.created_at || compare(aId, bId)
     )
-    .slice(0, MAX_SAVED_THREAD_VIEWS);
+    .slice(0, limit);
 export const mergeSavedThreadViews = (content: unknown, edits: SavedThreadViewEdits) => {
   const stored = isRecord(content) ? content : {};
   const { version } = stored;
@@ -88,7 +91,7 @@ export const mergeSavedThreadViews = (content: unknown, edits: SavedThreadViewEd
   return {
     ...stored,
     version: SAVED_THREAD_VIEWS_VERSION,
-    views: Object.fromEntries(capped({ ...base, ...edits })),
+    views: Object.fromEntries(capSavedThreadViews({ ...base, ...edits })),
   };
 };
 export const readSavedThreadViews = (content: unknown) =>
@@ -136,7 +139,12 @@ export const effectiveSavedThreadViewsAtom = atom((get) => {
   const pending = get(pendingSavedThreadViewsAtom);
   if (!account) return [];
   const edits = pending?.userId === account.userId ? pending.edits : {};
-  return capped({ ...account.legacyViews, ...account.views, ...edits })
+  const known = { ...account.views, ...edits };
+  const synced = capSavedThreadViews(known);
+  const legacy = Object.fromEntries(
+    Object.entries(account.legacyViews).filter(([id]) => !Object.hasOwn(known, id))
+  );
+  return [...synced, ...capSavedThreadViews(legacy, MAX_SAVED_THREAD_VIEWS - synced.length)]
     .sort(([aId, a], [bId, b]) => a.created_at - b.created_at || compare(aId, bId))
     .map(([id, row]) => toView(id, row));
 });
@@ -157,6 +165,7 @@ type NameError = 'empty' | 'tooLong' | 'duplicateName';
 type Result<Reason> = { ok: true; view: SavedThreadView } | { ok: false; reason: Reason };
 export type SaveSavedViewResult = Result<NameError | 'limit' | 'unavailable'>;
 export type RenameSavedViewResult = Result<NameError | 'notFound' | 'unavailable'>;
+export type DeleteSavedViewResult = { ok: true } | { ok: false; reason: 'storage' | 'unavailable' };
 const unavailable = { ok: false, reason: 'unavailable' } as const;
 function writeView(store: Store, name: string, filter: ThreadFilterState): SaveSavedViewResult;
 function writeView(store: Store, name: string, id: string): RenameSavedViewResult;
@@ -195,10 +204,13 @@ export const saveSavedThreadView = (store: Store, name: string, state: ThreadFil
   writeView(store, name, state);
 export const renameSavedThreadView = (store: Store, id: string, name: string) =>
   writeView(store, name, id);
-export const deleteSavedThreadView = (store: Store, id: string): void => {
+export const deleteSavedThreadView = (store: Store, id: string): DeleteSavedViewResult => {
+  const edit = editFor(store);
+  if (!edit) return unavailable;
   // A save may already be in flight. The binding clears deletes when absence is confirmed.
-  if (store.get(effectiveSavedThreadViewsAtom).some((view) => view.id === id))
-    editFor(store)?.(id, null);
+  return !store.get(effectiveSavedThreadViewsAtom).some((view) => view.id === id) || edit(id, null)
+    ? { ok: true }
+    : { ok: false, reason: 'storage' };
 };
 
 export const useSavedThreadViews = () => {

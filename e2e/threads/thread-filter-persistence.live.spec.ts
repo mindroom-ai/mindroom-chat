@@ -134,7 +134,7 @@ for (const width of [1280, 390]) {
       .getByRole('group', { name: 'Status' })
       .getByRole('button', { name: 'All' });
     const includeSnoozed = visibility
-      .getByRole('group', { name: 'Schedule', exact: true })
+      .getByRole('group', { name: 'Schedule' })
       .getByRole('button', { name: 'All' });
     await expect(includeDone).toHaveAttribute('aria-pressed', 'false');
     await expect(includeSnoozed).toHaveAttribute('aria-pressed', 'false');

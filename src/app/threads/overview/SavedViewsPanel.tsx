@@ -8,12 +8,9 @@ import {
 } from '../../event-store/threads/roomThreadOverviewModel';
 import {
   canonicalFilterMatchKey,
-  findMatchingSavedView,
-  isCrossRoomOnlySavedView,
   MAX_SAVED_THREAD_VIEWS,
   MAX_SAVED_THREAD_VIEW_NAME_LENGTH,
-  stripCrossRoomFilters,
-  useSavedThreadViews,
+  type DeleteSavedViewResult,
   type RenameSavedViewResult,
   type SavedThreadView,
   type SaveSavedViewResult,
@@ -21,7 +18,7 @@ import {
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import * as shared from './ThreadFilterDropdown.css';
-import type { SavedViewsFacet } from './threadFilterFacets';
+import type { SavedViewsFacet } from './useSavedViewsFacet';
 import * as css from './UnifiedFiltersPopover.css';
 
 const presets = [
@@ -32,52 +29,19 @@ const presets = [
   { label: 'allThreads.views.humansOnly', filter: { agent: 'exclude' } },
 ] as const;
 
-type ViewError = Extract<SaveSavedViewResult | RenameSavedViewResult, { ok: false }>['reason'];
+type ViewError = Extract<
+  SaveSavedViewResult | RenameSavedViewResult | DeleteSavedViewResult,
+  { ok: false }
+>['reason'];
 const errors = {
   empty: 'allThreads.views.emptyName',
   tooLong: 'allThreads.views.nameTooLong',
   duplicateName: 'allThreads.views.duplicateName',
   limit: 'allThreads.views.limit',
   unavailable: 'allThreads.views.storageError',
+  storage: 'allThreads.views.storageError',
   notFound: 'allThreads.views.storageError',
 } as const satisfies Record<ViewError, string>;
-
-export function useSavedViewsFacet({
-  state,
-  defaults,
-  grouped,
-  crossRoomDsl,
-  hasMindroomAgents,
-  onApplyView,
-  getCurrentViewState,
-}: Pick<SavedViewsFacet, 'grouped' | 'crossRoomDsl' | 'hasMindroomAgents' | 'onApplyView'> & {
-  state: ThreadFilterState;
-  defaults: ThreadFilterState;
-  getCurrentViewState?: (() => ThreadFilterState) | undefined;
-}): SavedViewsFacet {
-  const { views, saveView, renameView, deleteView } = useSavedThreadViews();
-  const project = crossRoomDsl ? (filter: ThreadFilterState) => filter : stripCrossRoomFilters;
-  const current = project(state);
-  const projectedDefaults = project(defaults);
-  const ctx = { grouped, hasMindroomAgents };
-  const visibleViews = crossRoomDsl
-    ? views
-    : views
-        .filter((view) => !isCrossRoomOnlySavedView(view, projectedDefaults))
-        .map((view) => ({ ...view, state: project(view.state) }));
-  return {
-    views: visibleViews,
-    matchedSavedView: findMatchingSavedView(visibleViews, current, projectedDefaults, ctx),
-    canSave:
-      canonicalFilterMatchKey(current, ctx) !== canonicalFilterMatchKey(projectedDefaults, ctx),
-    ...ctx,
-    crossRoomDsl,
-    onApplyView: (filter) => onApplyView(project(filter)),
-    onSaveView: (name) => saveView(name, getCurrentViewState?.() ?? state),
-    onRenameView: renameView,
-    onDeleteView: deleteView,
-  };
-}
 
 const focusRename = (input: HTMLInputElement | null) => input?.focus({ preventScroll: true });
 const nameInput = {
@@ -89,17 +53,15 @@ const nameInput = {
 
 export function SavedViewsPanel({
   facet,
-  state,
   autoFocusSave,
   onClose,
 }: {
   facet: SavedViewsFacet;
-  state: ThreadFilterState;
   autoFocusSave?: boolean | undefined;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const { views, canSave, matchedSavedView, crossRoomDsl } = facet;
+  const { views, canSave, matchKey, matchedSavedView, crossRoomDsl } = facet;
   const [editingId, setEditingId] = useState<string>();
   const [error, setError] = useState<ViewError>();
   const saveInput = useRef<HTMLInputElement>(null);
@@ -125,11 +87,9 @@ export function SavedViewsPanel({
     clearError();
   };
   const saveLabel = t('allThreads.views.save');
-  const keyOf = (filter: ThreadFilterState) => canonicalFilterMatchKey(filter, facet);
-  const matchKey = keyOf(crossRoomDsl ? state : stripCrossRoomFilters(state));
   const applyButton = (label: string, filter: ThreadFilterState, key: string, preset = false) => {
     const active = preset
-      ? !matchedSavedView && matchKey === keyOf(filter)
+      ? !matchedSavedView && matchKey === canonicalFilterMatchKey(filter, facet)
       : key === matchedSavedView?.id;
     const Glyph = active ? IconCheck : preset ? undefined : IconStar;
     return (
@@ -209,8 +169,10 @@ export function SavedViewsPanel({
             if (editing) return finishRename(row);
             const adjacent = row.nextElementSibling ?? row.previousElementSibling;
             const fallback = canSave ? saveInput.current : firstPreset.current;
-            (adjacent?.querySelector<HTMLElement>('input, button') ?? fallback)?.focus();
-            facet.onDeleteView(view.id);
+            const nextFocus = adjacent?.querySelector<HTMLElement>('input, button') ?? fallback;
+            const result = facet.onDeleteView(view.id);
+            if (!result.ok) return setError(result.reason);
+            nextFocus?.focus();
             clearError();
           }}
         >

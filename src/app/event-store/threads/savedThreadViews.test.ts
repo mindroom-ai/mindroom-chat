@@ -86,6 +86,7 @@ it('validates names and limits, snapshots draft filters, and edits immutably wit
   const draft = { ...defaults, tags, time, freeText: 'Weekly Triage' };
   const save = (name: string) => saveSavedThreadView(store, name, draft);
   expect(save('Garden Club')).toEqual({ ok: false, reason: 'unavailable' });
+  expect(deleteSavedThreadView(store, 'garden')).toEqual({ ok: false, reason: 'unavailable' });
   store.set(savedThreadViewsAccountAtom, { userId, views: {}, legacyViews: {} });
   store.set(pendingSavedThreadViewsAtom, { userId, deviceId: 'garden', edits: {} });
   expect(save(' ')).toEqual({ ok: false, reason: 'empty' });
@@ -118,8 +119,11 @@ it('validates names and limits, snapshots draft filters, and edits immutably wit
   expect(before?.edits[id]?.name).toBe('Garden Club');
   if (!renamed.ok) throw new Error(renamed.reason);
   expect(renamed.view.updatedAt).toBeGreaterThan(saved.view.updatedAt);
-  deleteSavedThreadView(store, id);
+  expect(deleteSavedThreadView(store, id)).toEqual({ ok: true });
   expect(store.get(effectiveSavedThreadViewsAtom)).toEqual([]);
+  const deleted = store.get(pendingSavedThreadViewsAtom);
+  expect(deleteSavedThreadView(store, id)).toEqual({ ok: true });
+  expect(store.get(pendingSavedThreadViewsAtom)).toBe(deleted);
   for (let i = 0; i < MAX_SAVED_THREAD_VIEWS; i++) expect(save(`Weekly Triage ${i}`).ok).toBe(true);
   expect(save('Garden Club')).toEqual({ ok: false, reason: 'limit' });
   store.set(savedThreadViewsAccountAtom, {

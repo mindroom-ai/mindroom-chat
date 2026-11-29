@@ -5,7 +5,6 @@ import { Text } from 'folds';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import {
   addTagFilter,
-  createDefaultThreadFilterState,
   removeTagFilter,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
@@ -16,7 +15,6 @@ import {
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
-import { useSavedViewsFacet } from '../overview/SavedViewsPanel';
 import type { CompactThreadLayout } from '../overview/compactRoomSections';
 import { useCompactColumnsAvailable } from '../overview/useCompactColumnsAvailable';
 import { AllThreadsComposer } from './AllThreadsComposer';
@@ -123,7 +121,6 @@ export function AllThreadsContent({
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const defaultFilters = useMemo(() => createDefaultThreadFilterState(), []);
   const resetAll = () => {
     setSearchResetKey((key) => key + 1);
     resetFilters();
@@ -133,15 +130,6 @@ export function AllThreadsContent({
     // Cross-room lists always sort by activity; natural timeline order is room-only.
     applyView(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state);
   };
-  const savedViewsFacet = useSavedViewsFacet({
-    state: effectiveFilterState,
-    defaults: defaultFilters,
-    grouped: sectionsEnabled,
-    crossRoomDsl: true,
-    hasMindroomAgents,
-    onApplyView: applySelectedView,
-    getCurrentViewState,
-  });
   return (
     <Page ref={pageRef} data-space-threads-page={scope.kind === 'space' ? scopeKey : undefined}>
       <AllThreadsHeader
@@ -160,7 +148,7 @@ export function AllThreadsContent({
               crossRoomDsl
               view="space"
               roomsFacet={roomsFacet}
-              savedViewsFacet={savedViewsFacet}
+              savedViewsControls={{ onApplyView: applySelectedView, getCurrentViewState }}
               peopleFacet={{
                 rooms: memberLookupRooms,
                 onShown: hydratePeopleRooms,

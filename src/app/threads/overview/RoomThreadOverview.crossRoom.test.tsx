@@ -1,19 +1,20 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import {
   applyThreadSearchQuery,
   createDefaultThreadFilterState,
+  type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import {
   pendingSavedThreadViewsAtom,
   savedThreadViewsAccountAtom,
   saveSavedThreadView,
 } from '../../event-store/threads/savedThreadViews';
+import { useDebouncedThreadSearch } from '../all/useDebouncedThreadSearch';
 import { RoomThreadOverview } from './RoomThreadOverview';
-import { useSavedViewsFacet } from './SavedViewsPanel';
 
 const noop = () => undefined;
 const overviewProps = {
@@ -28,7 +29,10 @@ const overviewProps = {
   onAddTag: noop,
   onRemoveTag: noop,
 };
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 it('offers cross-room search and a single Time filter without agents', () => {
   const initialQuery = 'in:"sample space"';
@@ -65,36 +69,39 @@ it('offers cross-room search and a single Time filter without agents', () => {
   expect(input.value).toBe(draft);
 });
 
-it('matches existing and newly saved searches before the search commits', () => {
+it('saves draft searches, reapplies views, and restores focus on chip removal', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const defaults = createDefaultThreadFilterState();
-  const state = { ...defaults, freeText: 'Garden Club' };
+  const garden = { ...defaults, freeText: 'Garden Club' };
   const store = createStore();
   const userId = '@tester:example.org';
   store.set(savedThreadViewsAccountAtom, { userId, views: {}, legacyViews: {} });
   store.set(pendingSavedThreadViewsAtom, { userId, deviceId: 'GARDEN', edits: {} });
-  saveSavedThreadView(store, 'Garden Club', state);
+  saveSavedThreadView(store, 'Garden Club', garden);
   saveSavedThreadView(store, 'Design System', { ...defaults, freeText: 'Design System' });
-  let draft = state;
 
   function Overview() {
-    const savedViewsFacet = useSavedViewsFacet({
-      state,
-      defaults,
-      grouped: false,
-      crossRoomDsl: true,
-      hasMindroomAgents: false,
-      getCurrentViewState: () => draft,
-      onApplyView: noop,
-    });
+    const [state, setState] = useState(garden);
+    const [searchResetKey, setSearchResetKey] = useState(0);
+    const { update, search, clear, read } = useDebouncedThreadSearch(setState, false, true);
+    const applyView = (filter: ThreadFilterState) => {
+      clear();
+      setState(filter);
+      setSearchResetKey((key) => key + 1);
+    };
     return (
       <RoomThreadOverview
         {...overviewProps}
         view="space"
         state={state}
-        savedViewsFacet={savedViewsFacet}
-        onSearchQueryChange={(query) => {
-          draft = applyThreadSearchQuery(state, query, false, { crossRoom: true });
+        searchResetKey={searchResetKey}
+        savedViewsControls={{
+          getCurrentViewState: () => read(state),
+          onApplyView: applyView,
         }}
+        onSearchQueryChange={search}
+        onUpdateFilters={update}
+        onReset={() => applyView(defaults)}
       />
     );
   }
@@ -118,13 +125,43 @@ it('matches existing and newly saved searches before the search commits', () => 
   expect(chips().queryByRole('button', { name: 'Design System' })).toBeNull();
   fireEvent.click(chips().getByRole('button', { name: 'Save filter' }));
   const name = screen.getByRole('textbox', { name: 'View name' });
+  expect(document.activeElement).toBe(name);
   fireEvent.change(name, { target: { value: 'Weekly Triage' } });
   fireEvent.submit(name.closest('form')!);
   expect(chips().getByRole('button', { name: 'Weekly Triage' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Weekly Triage', pressed: true })).toBeTruthy();
 
+  fireEvent.keyDown(name, { key: 'Escape' });
   // Reverting to the canonical query must replace the match from the previous draft.
   type('Garden Club');
   expect(chips().getByRole('button', { name: 'Garden Club' })).toBeTruthy();
   expect(chips().queryByRole('button', { name: 'Weekly Triage' })).toBeNull();
+
+  type('');
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+  expect(screen.getByRole('button', { name: 'Everything', pressed: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Garden Club', pressed: false }));
+  expect(input).toHaveProperty('value', 'Garden Club');
+  expect(chips().getByRole('button', { name: 'Garden Club' })).toBeTruthy();
+
+  type('Design System ');
+  act(() => void vi.runOnlyPendingTimers());
+  expect(input).toHaveProperty('value', 'Design System ');
+  const activateWithKeyboard = (button: HTMLElement) => {
+    button.focus();
+    // JSDOM does not synthesize the native click from a keypress.
+    fireEvent.click(button, { detail: 0 });
+  };
+  activateWithKeyboard(chips().getByRole('button', { name: 'Remove filter: Design System' }));
+  expect(input).toHaveProperty('value', '');
+  expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filters' }));
+
+  type('Garden Club from:"Design System"');
+  act(() => void vi.runOnlyPendingTimers());
+  activateWithKeyboard(
+    chips().getByRole('button', { name: 'Remove filter: from:"Design System"' })
+  );
+  expect(input).toHaveProperty('value', 'Garden Club');
+  expect(document.activeElement).toBe(chips().getByRole('button', { name: 'Garden Club' }));
 });

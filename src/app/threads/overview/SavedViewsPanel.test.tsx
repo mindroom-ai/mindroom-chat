@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -11,7 +11,8 @@ import {
   savedThreadViewsAccountAtom,
   saveSavedThreadView,
 } from '../../event-store/threads/savedThreadViews';
-import { SavedViewsPanel, useSavedViewsFacet } from './SavedViewsPanel';
+import { SavedViewsPanel } from './SavedViewsPanel';
+import { useSavedViewsFacet } from './useSavedViewsFacet';
 import { ToolbarPopover } from './ToolbarPopover';
 
 vi.mock('react-i18next', async () => {
@@ -44,24 +45,16 @@ function openPanel(
   for (const [name, filter] of entries) saveSavedThreadView(store, name, filter);
   const onApplyView = vi.fn();
   const TestPanel = () => {
-    const facet = useSavedViewsFacet({
+    const facet = useSavedViewsFacet(
+      { onApplyView, getCurrentViewState },
       state,
-      defaults,
-      grouped: false,
-      hasMindroomAgents: true,
-      crossRoomDsl,
-      onApplyView,
-      getCurrentViewState,
-    });
+      crossRoomDsl ? 'space' : 'threads',
+      { crossRoomDsl, hasMindroomAgents: true, grouped: false }
+    )!;
     return (
       <ToolbarPopover name="filters" label="Filters" trigger="Filters">
         {(onClose) => (
-          <SavedViewsPanel
-            facet={facet}
-            state={state}
-            autoFocusSave={facet.canSave}
-            onClose={onClose}
-          />
+          <SavedViewsPanel facet={facet} autoFocusSave={facet.canSave} onClose={onClose} />
         )}
       </ToolbarPopover>
     );
@@ -72,13 +65,13 @@ function openPanel(
     </Provider>
   );
   fireEvent.click(button('Filters'));
-  return onApplyView;
+  return { onApplyView, store };
 }
 
 it('keeps focus on pointer Save and snapshots the latest search draft only on submit', () => {
   let draft: ThreadFilterState = unread;
   const readDraft = vi.fn(() => draft);
-  const onApply = openPanel(unread, [], readDraft, true);
+  const { onApplyView } = openPanel(unread, [], readDraft, true);
   const name = field();
   expect(document.activeElement).toBe(name);
   expect(fireEvent.mouseDown(name)).toBe(true);
@@ -96,7 +89,7 @@ it('keeps focus on pointer Save and snapshots the latest search draft only on su
 
   const saved = screen.getByRole('button', { name: 'Weekly Triage', pressed: false });
   clickViewButton(within(saved).getByText('Weekly Triage'));
-  expect(onApply).toHaveBeenCalledWith(draft);
+  expect(onApplyView).toHaveBeenCalledWith(draft);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -131,8 +124,27 @@ it('renames inline, keeps Escape inside the editor, and restores focus when dele
   );
 });
 
+it('keeps the saved row and keyboard focus when local storage refuses deletion', () => {
+  const { store } = openPanel(defaults, [
+    ['Garden Club', unread],
+    ['Weekly Triage', { ...unread, forMe: true }],
+  ]);
+  act(() => {
+    const account = store.get(savedThreadViewsAccountAtom)!;
+    store.set(savedThreadViewsAccountAtom, { ...account, replacePending: () => false });
+  });
+  const remove = button('Delete Garden Club');
+  act(() => remove.focus());
+  clickViewButton(remove);
+  expect(screen.getByRole('alert').textContent).toBe(
+    'Could not update saved views on this device.'
+  );
+  expect(button('Garden Club')).toBeTruthy();
+  expect(document.activeElement).toBe(remove);
+});
+
 it('hides cross-room-only views and matches and applies a projected mixed view in a room', () => {
-  const onApply = openPanel(unread, [
+  const { onApplyView } = openPanel(unread, [
     ['Garden Club', { ...defaults, waiting: 'include' }],
     ['Weekly Triage', { ...unread, agent: 'exclude' }],
   ]);
@@ -140,6 +152,6 @@ it('hides cross-room-only views and matches and applies a projected mixed view i
   expect(screen.queryByRole('button', { name: 'Waiting on me' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Unread', pressed: false })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Weekly Triage', pressed: true }));
-  expect(onApply).toHaveBeenCalledWith(unread);
+  expect(onApplyView).toHaveBeenCalledWith(unread);
   expect(screen.queryByRole('dialog')).toBeNull();
 });

@@ -19,7 +19,7 @@ const version = saved.SAVED_THREAD_VIEWS_VERSION;
 const bindViews = bindRoamingAccountData<Views, Edits, Edits[string], undefined>;
 
 const signature = ({ name, state }: saved.StoredSavedThreadView) =>
-  JSON.stringify([name, saved.serializedFilterMatchKey(state)]);
+  JSON.stringify([name, state.sortBy, state.sortDirection, saved.serializedFilterMatchKey(state)]);
 const representedBy = (views: Views) => {
   const signatures = new Set(Object.values(views).map(signature));
   return (id: string, row: saved.StoredSavedThreadView) =>
@@ -32,12 +32,12 @@ export const bindSavedThreadViews = (mx: MatrixClient, store: Store) => {
   if (!userId || !deviceId) return () => undefined;
   const cacheKey = savedThreadViewsCacheStorageKey(userId);
   const pendingKey = savedThreadViewsPendingStorageKey(userId, deviceId);
-  let replace: ((edits: Edits) => boolean) | undefined;
   let account = {
     userId,
     views: {} as Views,
     legacyViews: saved.loadLegacySavedThreadViews(userId),
-    replacePending: (edits: Edits) => replace?.(edits) ?? false,
+    // Initial publication can notify subscribers before the binding returns.
+    replacePending: (_edits: Edits): boolean => false,
   };
   const ownsAccount = () => store.get(saved.savedThreadViewsAccountAtom) === account;
   const getPending = () => store.get(saved.pendingSavedThreadViewsAtom)?.edits ?? {};
@@ -53,7 +53,7 @@ export const bindSavedThreadViews = (mx: MatrixClient, store: Store) => {
         return !(represented(id, row) && shown(id, row));
       });
       if (remaining.length < entries.length) {
-        // Keep older entries that didn't fit the cap for a later local edit or rebind.
+        // Keep overflow on disk for a later local edit or rebind.
         legacyViews = Object.fromEntries(remaining);
         const views = remaining.map(([id, row]) => ({ id, ...row }));
         setLocalStorageItem(
@@ -65,7 +65,7 @@ export const bindSavedThreadViews = (mx: MatrixClient, store: Store) => {
     account = { ...account, views, legacyViews };
     store.set(saved.savedThreadViewsAccountAtom, account);
   };
-  const binding = bindViews(mx, userId, deviceId, {
+  const { replacePending: replace, stop } = bindViews(mx, userId, deviceId, {
     eventType: saved.SAVED_THREAD_VIEWS_EVENT_TYPE,
     pendingKey: savedThreadViewsPendingStorageKey,
     pendingPrefix: SAVED_THREAD_VIEWS_PENDING_STORAGE_KEY_PREFIX,
@@ -90,25 +90,37 @@ export const bindSavedThreadViews = (mx: MatrixClient, store: Store) => {
     missing: null,
     overlay: (base, edits) => ({ ...base, ...edits }),
     plan: (content, patch, server) => {
-      const represented = representedBy(server);
-      const pending = getPending();
-      const additions = Object.entries(account.legacyViews).filter(
-        ([id, row]) => !Object.hasOwn(pending, id) && !represented(id, row)
-      );
-      const next = saved.mergeSavedThreadViews(content, {
-        ...Object.fromEntries(additions),
-        ...patch,
-      });
+      const next = saved.mergeSavedThreadViews(content, patch);
       if (!next) return undefined;
+      if (!Object.keys(account.legacyViews).length) return { next, patch, expected: next.views };
+      const represented = representedBy(server);
+      const representedAfterEdits = representedBy(next.views);
+      // The full pending map includes deletes that the GET already confirmed absent.
+      const pending = getPending();
+      const candidates = Object.fromEntries(
+        Object.entries(account.legacyViews).filter(
+          ([id, row]) =>
+            !Object.hasOwn(pending, id) && !represented(id, row) && !representedAfterEdits(id, row)
+        )
+      );
+      const delta = Object.fromEntries(
+        saved.capSavedThreadViews(
+          candidates,
+          saved.MAX_SAVED_THREAD_VIEWS - Object.keys(next.views).length
+        )
+      );
       // A GET can confirm an already displayed view or a deleted legacy row, not an unsynced PUT.
-      if (Object.keys(account.legacyViews).length) publish(account.views, server);
-      const delta = Object.fromEntries(additions.filter(([id]) => Object.hasOwn(next.views, id)));
-      return { next, patch: { ...delta, ...patch }, expected: next.views };
+      publish(account.views, server);
+      const views = { ...next.views, ...delta };
+      return { next: { ...next, views }, patch: { ...delta, ...patch }, expected: views };
     },
   });
-  replace = binding.replacePending;
+  if (ownsAccount()) {
+    account = { ...account, replacePending: replace };
+    store.set(saved.savedThreadViewsAccountAtom, account);
+  }
   return () => {
-    binding.stop();
+    stop();
     if (ownsAccount()) {
       store.set(saved.savedThreadViewsAccountAtom, null);
       store.set(saved.pendingSavedThreadViewsAtom, undefined);

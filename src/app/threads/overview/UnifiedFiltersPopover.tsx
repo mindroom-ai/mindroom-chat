@@ -17,19 +17,41 @@ import { TagFilterPanel, type ThreadTagFilterProps } from './ThreadTagFilter';
 import {
   FILTER_FACET_LABELS,
   isLiftedVisibility,
-  visibilityCount,
   visibilityLabels,
   visibilityRows,
   type FilterFacetId,
   type RoomsFacet,
-  type SavedViewsFacet,
   type ThreadFilterView,
   type UpdateThreadFilters,
 } from './threadFilterFacets';
+import type { SavedViewsFacet } from './useSavedViewsFacet';
 import * as shared from './ThreadFilterDropdown.css';
 import * as css from './UnifiedFiltersPopover.css';
 
-type OpenRequest = { tab: FilterFacetId; focusSave?: boolean; seq: number };
+export function useFiltersPopover() {
+  const [selection, setSelection] = useState<{
+    open: boolean;
+    tab?: FilterFacetId;
+    focusSave: boolean;
+    focusSeq: number;
+  }>({ open: false, focusSave: false, focusSeq: 0 });
+  return {
+    popover: {
+      ...selection,
+      onOpenChange: (open: boolean) =>
+        setSelection((prev) => ({ ...prev, open, focusSave: false })),
+      onTabChange: (tab: FilterFacetId) =>
+        setSelection((prev) => ({ ...prev, tab, focusSave: false })),
+    },
+    openFacet: (tab: FilterFacetId, options?: { focusSave?: boolean }) =>
+      setSelection((prev) => ({
+        open: true,
+        tab,
+        focusSave: options?.focusSave ?? false,
+        focusSeq: prev.focusSeq + 1,
+      })),
+  };
+}
 
 export function UnifiedFiltersPopover({
   state,
@@ -41,9 +63,7 @@ export function UnifiedFiltersPopover({
   peopleFacet,
   tagsFacet,
   savedViewsFacet,
-  open,
-  onOpenChange,
-  openRequest,
+  popover: { open, tab, focusSave: saveFocusRequested, focusSeq, onOpenChange, onTabChange },
   onUpdate,
 }: {
   state: ThreadFilterState;
@@ -55,18 +75,11 @@ export function UnifiedFiltersPopover({
   peopleFacet?: ThreadPeopleFilterProps;
   tagsFacet: ThreadTagFilterProps;
   savedViewsFacet?: SavedViewsFacet | undefined;
-  open?: boolean | undefined;
-  onOpenChange?: ((open: boolean) => void) | undefined;
-  openRequest?: OpenRequest | undefined;
+  popover: ReturnType<typeof useFiltersPopover>['popover'];
   onUpdate: UpdateThreadFilters;
 }) {
   const { t, i18n } = useTranslation();
   const id = useId();
-  const [selection, setSelection] = useState<Partial<OpenRequest>>({});
-  // Apply the request before commit so ToolbarPopover focuses the new tab or input.
-  if (openRequest && openRequest.seq !== selection.seq) setSelection(openRequest);
-  const setTab = (tab: FilterFacetId) =>
-    setSelection((prev) => ({ ...prev, tab, focusSave: false }));
   const [tabList, setTabList] = useState<HTMLDivElement | null>(null);
   const [vertical, setVertical] = useState(false);
   useLayoutEffect(() => {
@@ -81,7 +94,11 @@ export function UnifiedFiltersPopover({
   const orQuery = state.statusMode === 'or';
   const defaults = createDefaultRoomThreadFilterState(view);
   const rows = visibilityRows(grouped, hasMindroomAgents);
-  const visibilityFacetCount = visibilityCount(state, view, grouped, hasMindroomAgents);
+  const visibilityFacetCount = rows.filter(({ key }) =>
+    key === 'ignored'
+      ? isIgnoredFilterActive(state)
+      : !isLiftedVisibility(key, state[key], grouped) && state[key] !== defaults[key]
+  ).length;
   const digits = (n: number) => localDigits(String(n), i18n.language);
   const name = (label: string, n: number) =>
     n ? t('threadFilter.activeCount', { label, number: digits(n) }) : label;
@@ -175,10 +192,8 @@ export function UnifiedFiltersPopover({
     </div>
   );
   if (savedViewsFacet) addFacet('saved', 0, null);
-  const active = facets.find((facet) => facet.id === selection.tab) ?? facets[0]!;
-  const focusSave = Boolean(
-    openRequest && selection.focusSave && active.id === 'saved' && savedViewsFacet?.canSave
-  );
+  const active = facets.find((facet) => facet.id === tab) ?? facets[0]!;
+  const focusSave = saveFocusRequested && active.id === 'saved' && savedViewsFacet?.canSave;
   const count = facets.reduce((sum, facet) => sum + facet.count, 0);
   const canClear = isIgnoredFilterActive(state) || count > (orQuery ? visibilityFacetCount : 0);
   const label = t('thread.filters.open');
@@ -198,7 +213,7 @@ export function UnifiedFiltersPopover({
             : undefined;
     if (!next) return;
     event.preventDefault();
-    setTab(next.id);
+    onTabChange(next.id);
     document.getElementById(`${id}-${next.id}`)?.focus();
   };
 
@@ -209,12 +224,8 @@ export function UnifiedFiltersPopover({
       active={count > 0}
       className={css.Popover}
       open={open}
-      onOpenChange={(next) => {
-        // The parent retains the request sequence; only the name focus is one-shot.
-        if (!next && selection.focusSave) setSelection((prev) => ({ ...prev, focusSave: false }));
-        onOpenChange?.(next);
-      }}
-      focusSeq={selection.seq}
+      onOpenChange={onOpenChange}
+      focusSeq={focusSeq}
       trigger={
         <>
           <IconFilter size={14} aria-hidden="true" />
@@ -250,7 +261,7 @@ export function UnifiedFiltersPopover({
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     event.currentTarget.focus();
-                    setTab(facet.id);
+                    onTabChange(facet.id);
                   }}
                 >
                   {facet.label}
@@ -278,7 +289,6 @@ export function UnifiedFiltersPopover({
                   (facet.id === 'saved' && savedViewsFacet ? (
                     <SavedViewsPanel
                       facet={savedViewsFacet}
-                      state={state}
                       autoFocusSave={focusSave}
                       onClose={close}
                     />

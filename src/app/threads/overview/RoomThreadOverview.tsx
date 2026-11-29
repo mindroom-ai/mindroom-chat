@@ -8,20 +8,15 @@ import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
 import * as css from './RoomThreadOverview.css';
 import { ThreadLayoutPill } from './ThreadLayoutPill';
 import { ThreadTimeFilter } from './ThreadTimeFilter';
-import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
+import { UnifiedFiltersPopover, useFiltersPopover } from './UnifiedFiltersPopover';
 import { ActiveFilterChips } from './ActiveFilterChips';
 import { resolveSelectedPersonLabels, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { ThreadInfoPopover } from './ThreadInfoPopover';
 import { ThreadSearchBar } from './ThreadSearchBar';
 import { ThreadSortControl } from './ThreadSortControl';
 import type { CompactThreadLayout } from './compactRoomSections';
-import type {
-  FilterFacetId,
-  RoomsFacet,
-  SavedViewsFacet,
-  ThreadFilterView,
-  UpdateThreadFilters,
-} from './threadFilterFacets';
+import type { RoomsFacet, ThreadFilterView, UpdateThreadFilters } from './threadFilterFacets';
+import { useSavedViewsFacet, type SavedViewsControls } from './useSavedViewsFacet';
 import type {
   ThreadFilterState,
   ThreadFilterKey,
@@ -32,13 +27,8 @@ import {
   hasSearchOnlyThreadFilters,
   showsFilteredEmptyState,
   applyThreadSearchQuery,
-  createDefaultRoomThreadFilterState,
   serializeThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
-import {
-  canonicalFilterMatchKey,
-  findMatchingSavedView,
-} from '../../event-store/threads/savedThreadViews';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
 
 // How long a filter change's summary stays in the live region.
@@ -76,7 +66,7 @@ export type RoomThreadOverviewProps = {
   onSearchQueryChange: (query: string) => void;
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
-  savedViewsFacet?: SavedViewsFacet | undefined;
+  savedViewsControls?: SavedViewsControls | undefined;
   layout?: CompactThreadLayout;
   showColumns?: boolean;
   onSelectLayout?: (layout: CompactThreadLayout) => void;
@@ -157,7 +147,7 @@ export function RoomThreadOverview({
   onSearchQueryChange,
   roomsFacet,
   peopleFacet,
-  savedViewsFacet,
+  savedViewsControls,
   layout = 'list',
   showColumns = false,
   onSelectLayout,
@@ -167,16 +157,7 @@ export function RoomThreadOverview({
   const { t } = useTranslation();
   const filtersActive = hasActiveThreadFilters(state);
   const grouped = layout !== 'list';
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [filterOpenRequest, setFilterOpenRequest] = useState<{
-    tab: FilterFacetId;
-    focusSave?: boolean;
-    seq: number;
-  }>();
-  const openFacet = (tab: FilterFacetId, options?: { focusSave?: boolean }) => {
-    setFilterOpenRequest((prev) => ({ tab, ...options, seq: (prev?.seq ?? 0) + 1 }));
-    setFiltersOpen(true);
-  };
+  const { popover, openFacet } = useFiltersPopover();
   const canonicalQueryOf = useCallback(
     (filters: ThreadFilterState) =>
       hasMindroomAgents || crossRoomDsl
@@ -189,47 +170,57 @@ export function RoomThreadOverview({
     peopleFacet && state.people?.length
       ? resolveSelectedPersonLabels(peopleFacet.rooms ?? [peopleFacet.room], state.people)
       : undefined;
-  const [searchQueryDraft, setSearchQueryDraft] = useState<string>();
   const searchStateKey = searchDraftKey(canonicalSearchQuery, state.time, searchResetKey);
-  const expectedSearchStateKey = useRef<string>(undefined);
-
+  const [searchDraft, setSearchDraft] = useState<{
+    query: string;
+    baseKey: string;
+    expectedKey: string;
+  }>();
   useEffect(() => {
-    const matchesLastEdit = expectedSearchStateKey.current === searchStateKey;
-    expectedSearchStateKey.current = undefined;
-    if (!matchesLastEdit) setSearchQueryDraft(undefined);
+    setSearchDraft((draft) => {
+      if (!draft || draft.baseKey === searchStateKey) return draft;
+      return draft.expectedKey === searchStateKey ? { ...draft, baseKey: searchStateKey } : undefined;
+    });
   }, [searchStateKey]);
 
   const handleSearch = useCallback(
     (query: string) => {
-      setSearchQueryDraft(query);
       const next = applyThreadSearchQuery(state, query, hasMindroomAgents, {
         crossRoom: crossRoomDsl,
       });
-      expectedSearchStateKey.current = searchDraftKey(
-        canonicalQueryOf(next),
-        next.time,
-        searchResetKey
-      );
+      setSearchDraft({
+        query,
+        baseKey: searchStateKey,
+        expectedKey: searchDraftKey(canonicalQueryOf(next), next.time, searchResetKey),
+      });
       onSearchQueryChange(query);
     },
-    [canonicalQueryOf, crossRoomDsl, hasMindroomAgents, onSearchQueryChange, searchResetKey, state]
+    [
+      canonicalQueryOf,
+      crossRoomDsl,
+      hasMindroomAgents,
+      onSearchQueryChange,
+      searchResetKey,
+      searchStateKey,
+      state,
+    ]
   );
 
-  const searchQuery = searchQueryDraft ?? canonicalSearchQuery;
-  let savedFacet = savedViewsFacet;
-  if (savedFacet && searchQuery !== canonicalSearchQuery) {
-    // Match what is visible in the search box while the list still uses committed filters.
-    const draft = applyThreadSearchQuery(state, searchQuery, hasMindroomAgents, {
-      crossRoom: crossRoomDsl,
-    });
-    const defaults = createDefaultRoomThreadFilterState(view);
-    savedFacet = {
-      ...savedFacet,
-      matchedSavedView: findMatchingSavedView(savedFacet.views, draft, defaults, savedFacet),
-      canSave:
-        canonicalFilterMatchKey(draft, savedFacet) !== canonicalFilterMatchKey(defaults, savedFacet),
-    };
-  }
+  // Ignore an invalidated draft in this render, before chips reconcile keyboard focus.
+  const searchQuery =
+    searchDraft &&
+    (searchDraft.baseKey === searchStateKey || searchDraft.expectedKey === searchStateKey)
+      ? searchDraft.query
+      : canonicalSearchQuery;
+  // Saved views match the visible query even while the list still uses committed filters.
+  const savedFacet = useSavedViewsFacet(
+    savedViewsControls,
+    savedViewsControls && searchQuery !== canonicalSearchQuery
+      ? applyThreadSearchQuery(state, searchQuery, hasMindroomAgents, { crossRoom: crossRoomDsl })
+      : state,
+    view,
+    { crossRoomDsl, hasMindroomAgents, grouped }
+  );
 
   const countSummary = filtersActive
     ? t('mindroomUi.threads.roomThreadOverview.showingFilteredThreads', {
@@ -385,9 +376,7 @@ export function RoomThreadOverview({
           roomsFacet={roomsFacet}
           peopleFacet={peopleFacet}
           savedViewsFacet={savedFacet}
-          open={filtersOpen}
-          onOpenChange={setFiltersOpen}
-          openRequest={filterOpenRequest}
+          popover={popover}
           tagsFacet={{
             tags: availableTags,
             counts: tagCounts,

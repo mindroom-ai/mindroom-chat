@@ -17,6 +17,7 @@ import {
   SAVED_THREAD_VIEWS_EVENT_TYPE as EVENT,
   deleteSavedThreadView,
   effectiveSavedThreadViewsAtom,
+  pendingSavedThreadViewsAtom,
   renameSavedThreadView,
   saveSavedThreadView,
   type SavedThreadViewsMap,
@@ -35,10 +36,12 @@ const row = {
 };
 const content = (views: SavedThreadViewsMap = {}) => ({ version: 1, views });
 type Content = ReturnType<typeof content>;
-const legacy = (...views: { id: string; name: string }[]) =>
+const legacy = (
+  ...views: { id: string; name: string; created_at?: number; state?: typeof row.state }[]
+) =>
   localStorage.setItem(
     legacyKey,
-    JSON.stringify({ v: 1, views: views.map((view) => ({ ...view, state: row.state })) })
+    JSON.stringify({ v: 1, views: views.map((view) => ({ state: row.state, ...view })) })
   );
 const debounce = () => vi.advanceTimersByTimeAsync(200);
 const stops: (() => void)[] = [];
@@ -94,6 +97,17 @@ const login = (offline = false) => {
   };
 };
 
+it('only accepts mutations after binding initialization completes', () => {
+  const client = login();
+  client.echo(content({ garden: row }));
+  const removeDuringStartup = vi.fn(() => deleteSavedThreadView(client.store, 'garden'));
+  const unsub = client.store.sub(pendingSavedThreadViewsAtom, removeDuringStartup);
+  client.open();
+  unsub();
+  expect(removeDuringStartup).toHaveReturnedWith({ ok: false, reason: 'storage' });
+  expect(deleteSavedThreadView(client.store, 'garden')).toEqual({ ok: true });
+});
+
 it('migrates the legacy order without flicker, preferring synced IDs and equivalent names with the same filters', async () => {
   legacy(
     { id: 'z', name: 'Weekly Triage' },
@@ -101,7 +115,7 @@ it('migrates the legacy order without flicker, preferring synced IDs and equival
     { id: 'garden', name: 'Garden Club' }
   );
   const client = login();
-  const server = content({ synced: { ...row, state: { ...row.state, sortBy: 'natural' } } });
+  const server = content({ synced: row });
   client.commit(server);
   client.open();
   expect(client.views().map(({ id, createdAt }) => [id, createdAt])).toEqual([
@@ -123,6 +137,27 @@ it('migrates the legacy order without flicker, preferring synced IDs and equival
   expect(localStorage.getItem(legacyKey)).toBeNull();
 });
 
+it('migrates same-name views that differ only in sort field or direction', async () => {
+  const byStart = { ...row.state, sortBy: 'natural' as const };
+  const ascending = { ...row.state, sortDirection: 'asc' as const };
+  legacy(
+    { id: 'natural', name: row.name, state: byStart },
+    { id: 'ascending', name: row.name, state: ascending }
+  );
+  const client = login();
+  client.commit(content({ garden: row }));
+  client.open();
+  await debounce();
+  expect(client.write).toHaveBeenCalledExactlyOnceWith(
+    EVENT,
+    content({
+      garden: row,
+      natural: { ...row, state: byStart, created_at: 1, updated_at: 1 },
+      ascending: { ...row, state: ascending, created_at: 2, updated_at: 2 },
+    })
+  );
+});
+
 it('migrates long names without splitting emoji or colliding with an existing short name', async () => {
   const shortName = 'Garden Club'.padEnd(79, 'x');
   const shortened = `${shortName.slice(0, 76)} (2)`;
@@ -139,8 +174,12 @@ it('migrates long names without splitting emoji or colliding with an existing sh
   expect(localStorage.getItem(legacyKey)).toBeNull();
 });
 
-it('retains older legacy views on disk when they do not fit in the synced cap', async () => {
-  legacy({ id: 'design', name: 'Design System' }, { id: 'garden-0', name: 'Garden Club 0' });
+it('does not evict synced views for newer legacy overflow, and migrates as capacity frees up', async () => {
+  legacy(
+    { id: 'design', name: 'Design System', created_at: 200 },
+    { id: 'triage', name: 'Weekly Triage', created_at: 150 },
+    { id: 'garden-0', name: 'Garden Club 0', created_at: 300 }
+  );
   const client = login();
   const current = content(
     Object.fromEntries(
@@ -152,19 +191,31 @@ it('retains older legacy views on disk when they do not fit in the synced cap', 
   );
   client.commit(current);
   client.echo(current);
-  client.open();
+  const stop = client.open();
+  const synced = Object.keys(current.views).sort();
   await debounce();
   expect(client.write).not.toHaveBeenCalled();
-  expect(client.views()).toHaveLength(MAX_SAVED_THREAD_VIEWS);
+  expect(client.views().map(({ id }) => id)).toEqual(synced);
   expect(localStorage.getItem(legacyKey)).toContain('Design System');
   expect(localStorage.getItem(legacyKey)).not.toContain('Garden Club 0');
-  deleteSavedThreadView(client.store, 'garden-0');
+  expect(deleteSavedThreadView(client.store, 'garden-0')).toEqual({ ok: true });
   await debounce();
   const next = client.write.mock.calls[0]?.[1];
   if (!next) throw new Error('Expected a migration');
-  expect(next.views.design?.name).toBe('Design System');
-  expect(localStorage.getItem(legacyKey)).not.toBeNull();
+  expect(Object.keys(next.views).sort()).toEqual(['design', ...synced.slice(1)]);
+  expect(localStorage.getItem(legacyKey)).toContain('Design System');
   client.echo(next);
+  expect(localStorage.getItem(legacyKey)).not.toContain('Design System');
+  expect(localStorage.getItem(legacyKey)).toContain('Weekly Triage');
+
+  stop();
+  client.open();
+  expect(deleteSavedThreadView(client.store, 'garden-1')).toEqual({ ok: true });
+  await debounce();
+  const later = client.write.mock.calls[1]?.[1];
+  if (!later) throw new Error('Expected another migration');
+  expect(Object.keys(later.views).sort()).toEqual(['design', ...synced.slice(2), 'triage']);
+  client.echo(later);
   expect(localStorage.getItem(legacyKey)).toBeNull();
 });
 
@@ -186,6 +237,19 @@ it('retires an already represented legacy view without PUT and never re-adds a p
   expect(client.views().map(({ name }) => name)).toEqual(['Weekly Triage']);
   expect(snapshots.flat()).not.toContain('design');
   expect(localStorage.getItem(pendingKey)).toBeNull();
+  expect(localStorage.getItem(legacyKey)).toBeNull();
+});
+
+it('does not import a legacy duplicate of an explicit pending edit', async () => {
+  legacy({ id: 'garden', name: 'Garden Club' });
+  localStorage.setItem(pendingKey, JSON.stringify({ design: row }));
+  const client = login();
+  client.open();
+  await debounce();
+  const next = content({ design: row });
+  expect(client.write).toHaveBeenCalledExactlyOnceWith(EVENT, next);
+  expect(localStorage.getItem(legacyKey)).not.toBeNull();
+  client.echo(next);
   expect(localStorage.getItem(legacyKey)).toBeNull();
 });
 
@@ -234,7 +298,7 @@ it('rejects offline mutations when pending storage refuses writes', async () => 
     ok: false,
     reason: 'unavailable',
   });
-  deleteSavedThreadView(client.store, 'garden');
+  expect(deleteSavedThreadView(client.store, 'garden')).toEqual({ ok: false, reason: 'storage' });
   expect(client.views().map(({ name }) => name)).toEqual(['Garden Club']);
   expect(localStorage.getItem(pendingKey)).toBeNull();
   await debounce();

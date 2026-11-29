@@ -355,9 +355,7 @@ const check = async (page: Page, world: World, engine: string, quietRoomId: stri
     visibility.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'All' })
   ).toHaveAttribute('aria-pressed', 'true');
   await expect(
-    visibility
-      .getByRole('group', { name: 'Schedule', exact: true })
-      .getByRole('button', { name: 'All' })
+    visibility.getByRole('group', { name: 'Schedule' }).getByRole('button', { name: 'All' })
   ).toHaveAttribute('aria-pressed', 'true');
   await closeFilterPopover(toolbar);
 

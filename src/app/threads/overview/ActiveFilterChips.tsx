@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import { IconPlus, IconStarFilled, IconX } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
@@ -40,16 +40,6 @@ type Chip = {
   update: FilterUpdate | 'clear';
 };
 
-const removeWithFocus = (remove: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
-  const button = event.currentTarget;
-  const row = button.closest('[data-active-filter-chips]');
-  const next = button
-    .closest('[data-active-filter-chip]')
-    ?.nextElementSibling?.querySelector('button');
-  (next ?? row?.parentElement?.querySelector<HTMLElement>('[data-filters-button]'))?.focus();
-  remove();
-};
-
 export function ActiveFilterChips({
   state,
   view,
@@ -79,6 +69,40 @@ export function ActiveFilterChips({
 }) {
   const { t, i18n } = useTranslation();
   const timeLabels = useThreadTimeLabels();
+  const pendingFocus = useRef<{
+    button: HTMLButtonElement;
+    row: Element;
+    parent: HTMLElement | null;
+    index: number;
+  }>(undefined);
+  useLayoutEffect(() => {
+    const pending = pendingFocus.current;
+    pendingFocus.current = undefined;
+    if (!pending || pending.button.isConnected) return;
+    const { row, parent, index } = pending;
+    const chips = row.isConnected ? row.querySelectorAll('[data-active-filter-chip]') : [];
+    const chip = chips[Math.min(index, chips.length - 1)];
+    const next =
+      chip?.querySelector('button') ??
+      parent?.querySelector<HTMLButtonElement>('[data-filters-button]');
+    next?.focus();
+  });
+  const removeWithFocus =
+    (remove: () => void, index = 0) =>
+    ({ currentTarget: button }: MouseEvent<HTMLButtonElement>) => {
+      const row = button.closest('[data-active-filter-chips]');
+      if (!row || button.ownerDocument.activeElement !== button) {
+        remove();
+        return;
+      }
+      const pending = { button, row, parent: row.parentElement, index };
+      pendingFocus.current = pending;
+      remove();
+      // A no-op removal must not affect focus on a later render.
+      queueMicrotask(() => {
+        if (pendingFocus.current === pending) pendingFocus.current = undefined;
+      });
+    };
   const defaults = createDefaultRoomThreadFilterState(view);
   const chips: Chip[] = [];
   const reset = (key: keyof ThreadFilterState) => (prev: ThreadFilterState) => ({
@@ -216,7 +240,7 @@ export function ActiveFilterChips({
           ? { ...next, statusMode: 'and' }
           : next;
       },
-      'visibility'
+      key === 'scheduled' || key === 'idle' ? undefined : 'visibility'
     );
   });
   const visibleChips: Chip[] = matchedSavedView
@@ -230,7 +254,7 @@ export function ActiveFilterChips({
         },
       ]
     : chips;
-  if (!visibleChips.length && !onSaveFilter) return null;
+  if (!visibleChips.length) return null;
 
   return (
     <div
@@ -239,7 +263,7 @@ export function ActiveFilterChips({
       role="group"
       aria-label={t('threadFilter.activeFilters')}
     >
-      {visibleChips.map(({ key, label, ariaLabel, facet, icon, update }) => {
+      {visibleChips.map(({ key, label, ariaLabel, facet, icon, update }, index) => {
         const canOpen =
           facet &&
           onOpenFacet &&
@@ -248,7 +272,14 @@ export function ActiveFilterChips({
         const content = (
           <>
             {icon}
-            <Text as="span" size="T200" className={css.Label} truncate {...ownDirectionLine}>
+            <Text
+              as="span"
+              size="T200"
+              className={css.Label}
+              title={label}
+              truncate
+              {...ownDirectionLine}
+            >
               {label}
             </Text>
           </>
@@ -274,7 +305,10 @@ export function ActiveFilterChips({
               type="button"
               className={css.Action}
               aria-label={t('threadFilter.removeChip', { value: ariaLabel ?? label })}
-              onClick={removeWithFocus(update === 'clear' ? onClear : () => onUpdate(update))}
+              onClick={removeWithFocus(
+                update === 'clear' ? onClear : () => onUpdate(update),
+                index
+              )}
             >
               {!facet && content}
               <IconX size={13} aria-hidden="true" />

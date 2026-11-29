@@ -66,13 +66,13 @@ import {
   type ThreadSortFreezeState,
 } from '../event-store/threads/roomThreadOverviewModel';
 import { stripCrossRoomFilters } from '../event-store/threads/savedThreadViews';
-import { useSavedViewsFacet } from '../threads/overview/SavedViewsPanel';
+import type { SavedViewsControls } from '../threads/overview/useSavedViewsFacet';
 import { roomThreadFilterAtomFamily } from '../threads/overview/roomThreadFilterState';
 import {
   getCompactRoomSectionsAtom,
   type CompactThreadLayout,
 } from '../threads/overview/compactRoomSections';
-import type { SavedViewsFacet, UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
+import type { UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import { useRoomThreadSummaryState } from '../event-store/threads/useRoomThreadSummaryState';
 import { toggleThreadPerson } from '../event-store/threads/threadPeopleFilter';
@@ -122,7 +122,7 @@ export type RoomViewThreadState = {
   handleToggleForMe: () => void;
   handleTogglePerson: (userId: string) => void;
   handleRoomMessageSent: (eventId: string) => boolean;
-  savedViewsFacet: SavedViewsFacet;
+  savedViewsControls: SavedViewsControls;
   searchResetKey: number;
   setThreadSortFreezeState: Dispatch<SetStateAction<ThreadSortFreezeState | null>>;
   storeThreadSummary: ReturnType<typeof useRoomThreadSummaryState>['storeThreadSummary'];
@@ -611,24 +611,6 @@ export const useRoomViewThreadState = ({
     () => replaceFilters(defaultFilters),
     [defaultFilters, replaceFilters]
   );
-  const savedViewsFacet = useSavedViewsFacet({
-    state: effectiveThreadFilterState,
-    defaults: defaultFilters,
-    grouped: threadSections,
-    crossRoomDsl: false,
-    hasMindroomAgents,
-    onApplyView: (state) => {
-      setThreadSortFreezeState(null);
-      replaceFilters(state);
-    },
-    getCurrentViewState: () => {
-      const query = pendingSearchQueryRef.current;
-      return query === undefined
-        ? effectiveThreadFilterState
-        : applyThreadSearchQuery(effectiveThreadFilterState, query, hasMindroomAgents);
-    },
-  });
-
   const handleAddTag = useCallback(
     (tag: string) => {
       setThreadFilterState(addTagFilter(flushPendingSearchQuery(), tag));
@@ -749,7 +731,18 @@ export const useRoomViewThreadState = ({
     handleToggleForMe,
     handleTogglePerson,
     handleRoomMessageSent,
-    savedViewsFacet,
+    savedViewsControls: {
+      onApplyView: (state) => {
+        setThreadSortFreezeState(null);
+        replaceFilters(state);
+      },
+      getCurrentViewState: () => {
+        const query = pendingSearchQueryRef.current;
+        return query === undefined
+          ? effectiveThreadFilterState
+          : applyThreadSearchQuery(effectiveThreadFilterState, query, hasMindroomAgents);
+      },
+    },
     searchResetKey,
     setThreadSortFreezeState,
     storeThreadSummary,
