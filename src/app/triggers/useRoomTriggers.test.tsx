@@ -16,6 +16,7 @@ import { EXTERNAL_TRIGGER_ID_KEY, SOURCE_KIND_KEY } from '../matrix/protocol/tri
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRoomTriggers } from './useRoomTriggers';
+import { roomTriggersQueryKey } from './useClientTriggers';
 import { triggerRowJson } from './useRoomTriggers.test.shared';
 
 type SendFn = (path: string, init?: RequestInit) => Promise<Response>;
@@ -45,9 +46,12 @@ const makeRow = (id: string, enabled = true) =>
     disabled_reason: enabled ? null : 'manual',
   });
 
+const ROOM_ID = '!roomA:example.org';
+const clientResponse = (...rows: ReturnType<typeof makeRow>[]) =>
+  new Response(JSON.stringify({ rooms: { [ROOM_ID]: rows } }));
 const mx = { getUserId: () => '@alice:example.org' } as unknown as MatrixClient;
 const makeRoom = (roomId: string, membership = 'join'): Room =>
-  ({ roomId, getMyMembership: () => membership }) as unknown as Room;
+  ({ roomId, getMyMembership: () => membership } as unknown as Room);
 
 const makeWrapper = (queryClient: QueryClient, client = mx) =>
   function Wrapper({ children }: { children: ReactNode }) {
@@ -63,13 +67,16 @@ const makeLiveRoom = () => {
   const client = createClient({ baseUrl: 'https://example.org', userId: viewer });
   const room = new Room('!roomA:example.org', client, viewer);
   vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
+  client.store.storeRoom(room);
+  client.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomStateEvent.Events]);
   return { client, room };
 };
 
-const listenerCounts = (room: Room, client: MatrixClient) => [
-  room.listenerCount(RoomEvent.Timeline),
-  room.listenerCount(RoomStateEvent.Events),
+const listenerCounts = (client: MatrixClient) => [
+  client.listenerCount(RoomEvent.Timeline),
+  client.listenerCount(RoomStateEvent.Events),
   client.listenerCount(MatrixEventEvent.Decrypted),
+  client.listenerCount(RoomEvent.MyMembership),
 ];
 
 const emitTimeline = (room: Room, event: MatrixEvent, backfill = false, liveEvent?: boolean) =>
@@ -82,10 +89,7 @@ const advance = (ms: number) =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
-const mockGet = () =>
-  mocks.send.mockImplementation(() =>
-    Promise.resolve(new Response(JSON.stringify({ triggers: [makeRow('tr_a')] })))
-  );
+const mockGet = () => mocks.send.mockImplementation(async () => clientResponse(makeRow('tr_a')));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -98,9 +102,7 @@ describe('useRoomTriggers', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const room = makeRoom('!roomA:example.org');
 
-    mocks.send.mockResolvedValueOnce(
-      new Response(JSON.stringify({ triggers: [makeRow('tr_a', true)] }), { status: 200 })
-    );
+    mocks.send.mockResolvedValueOnce(clientResponse(makeRow('tr_a')));
     const { result } = renderHook(() => useRoomTriggers(room), {
       wrapper: makeWrapper(queryClient),
     });
@@ -115,15 +117,13 @@ describe('useRoomTriggers', () => {
     expect(result.current.triggers.map((t) => t.triggerId)).toEqual(['tr_a']);
 
     // Seed another room's triggers cache so we verify mutations invalidate all rooms (watch targets).
-    const otherRoomKey = ['room-triggers', '!roomB:example.org', 'https://mindroom.example.org'];
+    const otherRoomKey = roomTriggersQueryKey(mx, mocks.server.apiUrl!, '!roomB:example.org');
     queryClient.setQueryData(otherRoomKey, []);
 
     // Toggle sends PATCH and invalidates the room-triggers prefix, clearing loadFailed when GET succeeds.
     mocks.send
       .mockResolvedValueOnce(new Response(null, { status: 200 }))
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ triggers: [makeRow('tr_a', false)] }), { status: 200 })
-      );
+      .mockResolvedValueOnce(clientResponse(makeRow('tr_a', false)));
     await act(async () => {
       await result.current.toggleTrigger('tr_a', false);
     });
@@ -143,7 +143,7 @@ describe('useRoomTriggers', () => {
     // Delete sends DELETE and invalidates; a rejected refetch after cached [] still marks loadFailed.
     mocks.send
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ triggers: [] }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ rooms: {} }), { status: 200 }));
     await act(async () => {
       await result.current.deleteTrigger('tr_a');
     });
@@ -188,15 +188,16 @@ describe('useRoomTriggers', () => {
       emitTimeline(room, new MatrixEvent({ type: 'm.room.message', content }), backfill, liveEvent);
     mockGet();
     const wrapper = makeWrapper(queryClient, client);
-    const baseline = listenerCounts(room, client);
+    const baseline = listenerCounts(client);
     const first = renderHook(() => useRoomTriggers(room), { wrapper });
     const second = renderHook(() => useRoomTriggers(room), { wrapper });
     await waitFor(() => expect(second.result.current.triggers).toHaveLength(1));
     expect(mocks.send).toHaveBeenCalledTimes(1);
-    expect(listenerCounts(room, client)).toEqual(baseline.map((count) => count + 1));
+    expect(listenerCounts(client)).toEqual(baseline.map((count) => count + 1));
 
     vi.useFakeTimers();
     const wake = { [SOURCE_KIND_KEY]: 'reactive_trigger' };
+    setRuns([]); // First state event observed after mounting: never report a removal.
     setRuns(['$thread1', '$thread2']); // run start
     setRuns(['$thread1', '$thread2']); // heartbeat
     emitMessage(wake, true);
@@ -218,16 +219,19 @@ describe('useRoomTriggers', () => {
     setRuns(['$thread2']);
     await advance(250);
     expect(mocks.send).toHaveBeenCalledTimes(3);
+    client.emit(RoomEvent.MyMembership, room, 'join');
+    await advance(250);
+    expect(mocks.send).toHaveBeenCalledTimes(4);
     emitMessage(wake);
     second.unmount();
     await advance(250);
-    expect(mocks.send).toHaveBeenCalledTimes(3);
-    expect(listenerCounts(room, client)).toEqual(baseline);
+    expect(mocks.send).toHaveBeenCalledTimes(4);
+    expect(listenerCounts(client)).toEqual(baseline);
   });
 
   it('invalidates after a live trigger wake decrypts but not for a backfilled wake', async () => {
     const { client, room } = makeLiveRoom();
-    const baseline = listenerCounts(room, client);
+    const baseline = listenerCounts(client);
     mockGet();
     const { result, unmount } = renderHook(() => useRoomTriggers(room), {
       wrapper: makeWrapper(new QueryClient(), client),
@@ -264,10 +268,10 @@ describe('useRoomTriggers', () => {
     await advance(1);
     expect(mocks.send).toHaveBeenCalledTimes(2);
     unmount();
-    expect(listenerCounts(room, client)).toEqual(baseline);
+    expect(listenerCounts(client)).toEqual(baseline);
   });
 
-  it('marks loadFailed on no server, 404, or failed first load', async () => {
+  it('marks loadFailed on no server or failed first load', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const room = makeRoom('!roomA:example.org');
 
@@ -286,13 +290,41 @@ describe('useRoomTriggers', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.triggers).toEqual([]);
     expect(result.current.loadFailed).toBe(true);
+  });
 
-    mocks.send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  it('falls back after one 404 and refreshes and mutates through the older endpoint', async () => {
+    const legacy = 'https://legacy.example.org';
+    mocks.server = { apiUrl: legacy, pending: false };
+    const room = makeRoom(ROOM_ID);
+    const roomPath = '/api/rooms/!roomA%3Aexample.org/triggers';
+    mocks.send.mockImplementation(async (path, init) => {
+      if (path === '/api/client/triggers') return new Response(null, { status: 404 });
+      if (init?.method === 'PATCH') return new Response(null, { status: 204 });
+      return new Response(JSON.stringify({ triggers: [makeRow('tr_a')] }));
+    });
+    const mount = () =>
+      renderHook(() => useRoomTriggers(room), {
+        wrapper: makeWrapper(new QueryClient()),
+      });
+    const { result, unmount } = mount();
+    await waitFor(() => expect(result.current.triggers).toHaveLength(1));
     await act(async () => {
       await result.current.refetch();
     });
-    expect(result.current.triggers).toEqual([]);
-    expect(result.current.loadFailed).toBe(true);
+    await act(async () => {
+      await result.current.toggleTrigger('tr_a', false);
+    });
+    unmount();
+    const remounted = mount();
+    await waitFor(() => expect(remounted.result.current.triggers).toHaveLength(1));
+    expect(mocks.send.mock.calls.map(([path]) => path)).toEqual([
+      '/api/client/triggers',
+      roomPath,
+      roomPath,
+      `${roomPath}/tr_a`,
+      roomPath,
+      roomPath,
+    ]);
   });
 
   it('ignores refetch while server resolution is pending with a provisional URL or when not joined', async () => {
@@ -311,9 +343,7 @@ describe('useRoomTriggers', () => {
 
     // Settling the server enables the query and triggers a single fetch.
     mocks.server = { apiUrl: 'https://settled.example.org', pending: false };
-    mocks.send.mockResolvedValueOnce(
-      new Response(JSON.stringify({ triggers: [makeRow('tr_a', true)] }), { status: 200 })
-    );
+    mocks.send.mockResolvedValueOnce(clientResponse(makeRow('tr_a')));
     rerender();
     await waitFor(() => expect(result.current.triggers).toHaveLength(1));
     expect(mocks.send).toHaveBeenCalledTimes(1);

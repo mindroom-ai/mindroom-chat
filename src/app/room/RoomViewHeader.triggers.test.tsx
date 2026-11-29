@@ -133,7 +133,7 @@ const makeRoom = (roomId: string) =>
     isSpaceRoom: () => false,
     getMember: () => null,
     loadMembersIfNeeded: async () => true,
-  }) as unknown as Room;
+  } as unknown as Room);
 
 const renderRoomHeader = (withWakePill?: string) => {
   const emitter = new EventEmitter();
@@ -194,9 +194,7 @@ afterEach(() => {
 
 describe('RoomViewHeader triggers integration', () => {
   it('hides the header entry at 0 triggers and does not GET while server resolution is pending', async () => {
-    mocks.send.mockResolvedValueOnce(
-      new Response(JSON.stringify({ triggers: [] }), { status: 200 })
-    );
+    mocks.send.mockResolvedValueOnce(new Response(JSON.stringify({ rooms: {} }), { status: 200 }));
     const { queryClient } = renderRoomHeader();
     await waitFor(() => {
       expect(mocks.send).toHaveBeenCalledTimes(1);
@@ -218,7 +216,8 @@ describe('RoomViewHeader triggers integration', () => {
 
   it('shows the header button when >0, refetches on open, closes via real FocusTrap, and clears atom on room change', async () => {
     mocks.send.mockImplementation(
-      async () => new Response(JSON.stringify({ triggers: [rowJson()] }), { status: 200 })
+      async () =>
+        new Response(JSON.stringify({ rooms: { [ROOM_ID]: [rowJson()] } }), { status: 200 })
     );
     const { store, switchRoom } = renderRoomHeader();
     const button = await screen.findByRole('button', { name: 'Triggers (1)' });
@@ -251,7 +250,8 @@ describe('RoomViewHeader triggers integration', () => {
 
   it('opens the dialog highlighted on the wake pill row, refetches on open, and closes on Escape', async () => {
     mocks.send.mockImplementation(
-      async () => new Response(JSON.stringify({ triggers: [rowJson()] }), { status: 200 })
+      async () =>
+        new Response(JSON.stringify({ rooms: { [ROOM_ID]: [rowJson()] } }), { status: 200 })
     );
     renderRoomHeader('tr_design');
     await screen.findByRole('button', { name: 'Triggers (1)' });
