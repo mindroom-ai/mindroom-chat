@@ -11,6 +11,7 @@ import {
   type ThreadFilterState,
   type ThreadSortFreezeState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import type { ThreadWorkflowBucket } from '../../event-store/threads/threadWorkflow';
 import { usePinnedEventIdsByRoom } from '../../event-store/threads/useThreadPinning';
@@ -39,6 +40,8 @@ import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
 import { getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
+import { useVisibleThreadMembers } from './useVisibleThreadMembers';
+import { useWaitingSignalsVersion } from './useWaitingSignalsVersion';
 import { useDebouncedThreadSearch } from './useDebouncedThreadSearch';
 
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
@@ -81,7 +84,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
 
   const indexSnapshot = useAtomValue(crossRoomThreadIndexAtom);
   const { items: sidebarItems } = useShownSidebarItems();
-  const [simpleMode] = useSetting(settingsAtom, 'simpleThreadFilters');
+  const [simpleMode, setSimpleMode] = useSetting(settingsAtom, 'simpleThreadFilters');
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
   );
@@ -133,6 +136,24 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     [filterState.scope, orderedRoomIds, scopeGroups.roomIdsByRule]
   );
   const activeRoomIds = useMemo(() => [...allowedRoomIds], [allowedRoomIds]);
+  const waitingFilter = isRestrictedTriState(filterState.waiting);
+  const waitingSignalsVersion = useWaitingSignalsVersion(
+    mx,
+    activeRoomIds,
+    waitingFilter && !paused
+  );
+  const hydrateForSearch =
+    filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me') ?? false;
+  const threadMembers = useVisibleThreadMembers({
+    mx,
+    rooms,
+    activeRoomIds,
+    paused,
+    hydrateForSearch,
+  });
+  // Ordinary card hydration must not redo filter/sort work. `from:` can resolve new names.
+  const searchMemberVersion = hydrateForSearch ? threadMembers.loadedMembersVersion : 0;
+  const searchMetaVersion = hydrateForSearch ? metaVersion : 0;
 
   const allEntries = useMemo(
     () =>
@@ -146,57 +167,75 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   );
   const quietNow = Math.max(snoozeNow, quietClock.now);
 
-  const result = useMemo(
-    () =>
-      measureDeepTracePhase('spaceThreads.filterSort', () =>
-        filterAndSortMultiRoomThreads({
-          entries: allEntries,
-          roomsById,
-          allowedRoomIds,
-          filterState,
-          simpleMode,
-          snoozeNow,
-          quietNow,
-          hasMindroomAgents,
-          groupSections: sectionsEnabled,
-          sectionOrder: compactSections.order,
-          pinnedKeys,
-          signalsOf: sectionsEnabled
+  const result = useMemo(() => {
+    void searchMemberVersion;
+    void searchMetaVersion;
+    void waitingSignalsVersion;
+    const filterNow = Date.now();
+    return measureDeepTracePhase('spaceThreads.filterSort', () =>
+      filterAndSortMultiRoomThreads({
+        entries: allEntries,
+        roomsById,
+        allowedRoomIds,
+        filterState,
+        simpleMode,
+        snoozeNow,
+        quietNow,
+        filterNow,
+        viewerUserId: myUserId,
+        userDisplayName: (id) => mx.getUser?.(id)?.displayName,
+        hasMindroomAgents,
+        groupSections: sectionsEnabled,
+        sectionOrder: compactSections.order,
+        pinnedKeys,
+        signalsOf:
+          sectionsEnabled || waitingFilter
             ? (entry) => {
                 const room = roomsById.get(entry.roomId)?.room;
                 return room
-                  ? getThreadSignalsReader(mx).read(room, entry, myUserId, quietNow)
+                  ? getThreadSignalsReader(mx).read(
+                      room,
+                      entry,
+                      myUserId,
+                      waitingFilter ? filterNow : quietNow
+                    )
                   : undefined;
               }
             : undefined,
-        })
-      ),
-    [
-      allEntries,
-      allowedRoomIds,
-      filterState,
-      hasMindroomAgents,
-      mx,
-      myUserId,
-      pinnedKeys,
-      quietNow,
-      compactSections.order,
-      roomsById,
-      sectionsEnabled,
-      simpleMode,
-      snoozeNow,
-    ]
-  );
+      })
+    );
+  }, [
+    allEntries,
+    allowedRoomIds,
+    filterState,
+    hasMindroomAgents,
+    mx,
+    myUserId,
+    pinnedKeys,
+    quietNow,
+    compactSections.order,
+    roomsById,
+    sectionsEnabled,
+    searchMemberVersion,
+    searchMetaVersion,
+    simpleMode,
+    snoozeNow,
+    waitingFilter,
+    waitingSignalsVersion,
+  ]);
 
-  const nextQuietWakeTs = result.nextQuietWakeTs;
+  const nextWakeTs = Math.min(
+    result.nextQuietWakeTs ?? Infinity,
+    result.nextFilterWakeTs ?? Infinity
+  );
   useEffect(() => {
-    if (paused || !sectionsEnabled || nextQuietWakeTs === undefined) return undefined;
+    if (paused || !Number.isFinite(nextWakeTs)) return undefined;
     const timer = setTimeout(
-      () => setQuietClock({ enabled: true, now: Date.now() }),
-      Math.max(0, Math.min(nextQuietWakeTs - Date.now(), MAX_TIMEOUT_MS))
+      () => setQuietClock({ enabled: sectionsEnabled, now: Date.now() }),
+      Math.max(0, Math.min(nextWakeTs - Date.now(), MAX_TIMEOUT_MS))
     );
     return () => clearTimeout(timer);
-  }, [nextQuietWakeTs, paused, quietClock.now, sectionsEnabled]);
+  }, [nextWakeTs, paused, quietClock.now, sectionsEnabled]);
 
   const sortControlSignature = useMemo(
     () =>
@@ -232,11 +271,17 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     update: updateFilter,
     search,
     clear: clearPendingSearch,
-  } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents);
-  const resetFilters = () => {
+    read: readPendingSearch,
+  } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents, true);
+  const applyView = (state: ThreadFilterState) => {
     clearPendingSearch();
-    setFilterState(resetThreadFilterState());
+    setThreadSortFreezeState(null);
+    // A saved workflow tab is only visible in the advanced toolbar.
+    if (simpleMode && hasMindroomAgents && state.tab && state.tab !== 'all') setSimpleMode(false);
+    setFilterState(state);
   };
+  const resetFilters = () => applyView(resetThreadFilterState());
+  const getCurrentViewState = () => readPendingSearch(result.effectiveFilterState);
   const handleOpenThread = useCallback(
     (roomId: string, threadRootId: string) =>
       navigateRoomThread(roomId, threadRootId, undefined, { returnToOrigin: true }),
@@ -285,6 +330,8 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
 
   return {
     mx,
+    myUserId,
+    threadMembers,
     pageRef,
     paused,
     scopeKey,
@@ -313,6 +360,8 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     updateFilter,
     updateCompactSections,
     resetFilters,
+    applyView,
+    getCurrentViewState,
     search,
     handleOpenThread,
     handleThreadCreated,

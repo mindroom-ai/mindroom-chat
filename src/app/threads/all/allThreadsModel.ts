@@ -22,19 +22,22 @@ import {
 import type { ThreadWorkflowCounts } from '../../event-store/threads/threadWorkflow';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
-import type { SpaceRoomItem } from './roomCatalog';
+import { createCrossRoomThreadMatcher, type ThreadSearchRoom } from './crossRoomThreadMatch';
 
 export type FilterAndSortMultiRoomThreadsOptions = {
   /** Entries already scoped to this Space's visible rooms. */
   entries: readonly CrossRoomThreadIndexEntry[];
   /** Insertion-ordered room catalog for every visible room in the Space. */
-  roomsById: ReadonlyMap<string, Pick<SpaceRoomItem, 'name'>>;
+  roomsById: ReadonlyMap<string, ThreadSearchRoom>;
   /** Rooms surviving the scope rules; empty means no matches. */
   allowedRoomIds: ReadonlySet<string>;
   filterState: ThreadFilterState;
   simpleMode: boolean;
   snoozeNow: number;
   quietNow?: number;
+  filterNow?: number;
+  viewerUserId?: string;
+  userDisplayName?: (userId: string) => string | undefined;
   hasMindroomAgents: boolean;
   groupSections?: boolean;
   sectionOrder?: readonly CompactThreadSectionId[];
@@ -50,6 +53,7 @@ export type AllThreadsResult = {
   orderedKeys: string[];
   sections: CompactThreadSection[];
   nextQuietWakeTs?: number;
+  nextFilterWakeTs?: number;
   bucketCounts: ThreadWorkflowCounts;
   statusCounts: StatusCounts;
   tagCounts: Record<string, number>;
@@ -65,6 +69,9 @@ export const filterAndSortMultiRoomThreads = ({
   simpleMode,
   snoozeNow,
   quietNow = snoozeNow,
+  filterNow = quietNow,
+  viewerUserId,
+  userDisplayName,
   hasMindroomAgents,
   groupSections = false,
   sectionOrder,
@@ -92,15 +99,28 @@ export const filterAndSortMultiRoomThreads = ({
   const statusCounts = computeThreadRecordStatusCounts(scopedKeys, keyedRecordMap, snoozeNow);
   const tagCounts = computeThreadRecordTagCounts(scopedKeys, keyedRecordMap);
 
-  const effective = projectThreadFilterState(filterState, simpleMode, hasMindroomAgents);
+  const effective = projectThreadFilterState(filterState, simpleMode, hasMindroomAgents, {
+    crossRoom: true,
+  });
   const searchTokens = normalizeThreadSearchText(effective.freeText).split(' ').filter(Boolean);
+  const matcher = createCrossRoomThreadMatcher({
+    state: effective,
+    now: filterNow,
+    roomsById,
+    viewerUserId,
+    userDisplayName,
+    signalsOf,
+  });
   const searchMatchedKeys =
-    searchTokens.length > 0
+    searchTokens.length || matcher.active
       ? scopedKeys.filter((key) => {
           const entry = entryByKey.get(key)!;
-          const roomName = roomsById.get(entry.roomId)?.name ?? entry.roomName;
-          const haystack = normalizeThreadSearchText(`${entry.searchableText} ${roomName}`);
-          return searchTokens.every((token) => haystack.includes(token));
+          if (searchTokens.length > 0) {
+            const roomName = roomsById.get(entry.roomId)?.name ?? entry.roomName;
+            const haystack = normalizeThreadSearchText(`${entry.searchableText} ${roomName}`);
+            if (!searchTokens.every((token) => haystack.includes(token))) return false;
+          }
+          return !matcher.active || matcher.matches(entry);
         })
       : scopedKeys;
 
@@ -151,6 +171,7 @@ export const filterAndSortMultiRoomThreads = ({
     orderedKeys,
     sections: grouped?.sections ?? [],
     nextQuietWakeTs: grouped?.nextQuietWakeTs,
+    nextFilterWakeTs: matcher.nextWakeTs(),
     bucketCounts,
     statusCounts,
     tagCounts,

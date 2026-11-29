@@ -17,6 +17,12 @@ it('shows stale scope rules and removes exactly one active filter before Reset c
     ...createDefaultThreadFilterState(),
     scope: { include: ['room:!gone'], exclude: ['space:!tech'] },
     unread: 'include',
+    recency: '7d',
+    waiting: 'exclude',
+    dm: 'include',
+    agent: 'exclude',
+    inTerms: [{ value: 'Sample Space', state: 'include' }],
+    fromTerms: [{ value: 'Sample Person', state: 'exclude' }],
     tags: new Map([['review', 'exclude']]),
     freeText: 'sample',
     forMe: true,
@@ -42,6 +48,12 @@ it('shows stale scope rules and removes exactly one active filter before Reset c
   for (const label of [
     'Exclude: Technology',
     'Unread',
+    'Last 7 days',
+    'Exclude: Waiting on me',
+    'Direct messages',
+    'Humans only',
+    'in:"Sample Space"',
+    '-from:"Sample Person"',
     'Exclude: Tag: review',
     'Search: sample',
     'For me',
@@ -49,6 +61,9 @@ it('shows stale scope rules and removes exactly one active filter before Reset c
   ]) {
     expect(chip(label)).toBeTruthy();
   }
+  fireEvent.click(chip('in:"Sample Space"'));
+  expect(bar.queryByText('in:"Sample Space"')).toBeNull();
+  expect(chip('-from:"Sample Person"')).toBeTruthy();
   fireEvent.click(chip('Search: sample'));
   expect(bar.queryByText('Search: sample')).toBeNull();
   expect(chip('Exclude: Tag: review')).toBeTruthy();

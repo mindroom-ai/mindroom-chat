@@ -1,5 +1,29 @@
 {
   "allThreads": {
+    "searchPlaceholder": "Cari: in:… from:…",
+    "recency": {
+      "label": "Aktivitas terbaru",
+      "anyTime": "Kapan saja",
+      "today": "Hari ini",
+      "last7Days": "7 hari terakhir",
+      "last30Days": "30 hari terakhir"
+    },
+    "views": {
+      "label": "Tampilan",
+      "everything": "Semuanya",
+      "waitingOnMe": "Menunggu saya",
+      "agentsOnly": "Hanya agen",
+      "humansOnly": "Hanya manusia",
+      "savedViews": "Tampilan tersimpan",
+      "saveCurrent": "Simpan tampilan saat ini…",
+      "name": "Nama tampilan",
+      "save": "Simpan",
+      "cancel": "Batal",
+      "delete": "Hapus {{name}}",
+      "duplicateName": "Sudah ada tampilan dengan nama tersebut.",
+      "limit": "Anda dapat menyimpan hingga {{max}} tampilan.",
+      "storageError": "Tampilan tersimpan tidak dapat diperbarui di perangkat ini."
+    },
     "everything": "Semuanya (Semua utas)",
     "badge": {
       "dm": "Pesan langsung · {{name}}",

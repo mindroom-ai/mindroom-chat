@@ -1,5 +1,29 @@
 {
   "allThreads": {
+    "searchPlaceholder": "खोजें: in:… from:…",
+    "recency": {
+      "label": "हाल की गतिविधि",
+      "anyTime": "किसी भी समय",
+      "today": "आज",
+      "last7Days": "पिछले 7 दिन",
+      "last30Days": "पिछले 30 दिन"
+    },
+    "views": {
+      "label": "व्यू",
+      "everything": "सब कुछ",
+      "waitingOnMe": "मेरी प्रतीक्षा में",
+      "agentsOnly": "केवल एजेंट",
+      "humansOnly": "केवल लोग",
+      "savedViews": "सहेजे गए व्यू",
+      "saveCurrent": "मौजूदा व्यू सहेजें…",
+      "name": "व्यू का नाम",
+      "save": "सहेजें",
+      "cancel": "रद्द करें",
+      "delete": "{{name}} हटाएँ",
+      "duplicateName": "इस नाम का एक व्यू पहले से मौजूद है।",
+      "limit": "आप ज़्यादा से ज़्यादा {{max}} व्यू सहेज सकते हैं।",
+      "storageError": "इस डिवाइस पर सहेजे गए व्यू अपडेट नहीं किए जा सके।"
+    },
     "everything": "सब कुछ (सभी थ्रेड)",
     "badge": {
       "dm": "सीधा संदेश · {{name}}",

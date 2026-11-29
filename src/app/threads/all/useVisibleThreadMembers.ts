@@ -11,11 +11,13 @@ export const useVisibleThreadMembers = ({
   rooms,
   activeRoomIds,
   paused,
+  hydrateForSearch,
 }: {
   mx: MatrixClient;
   rooms: readonly ThreadRoomItem[];
   activeRoomIds: readonly string[];
   paused: boolean;
+  hydrateForSearch: boolean;
 }) => {
   const [mountedRooms, setMountedRooms] = useState<ReadonlyMap<string, number>>(() => new Map());
   const onRoomMounted = useCallback((id: string) => {
@@ -41,11 +43,12 @@ export const useVisibleThreadMembers = ({
   }, [activeRoomIds, rooms]);
   const ids = useMemo(() => {
     if (paused) return NO_ROOMS;
+    if (hydrateForSearch) return activeRoomIds;
     const visibleIds = [...mountedRooms.keys()];
     return hydratePeople
       ? [...visibleIds, ...memberLookupRooms.map((room) => room.roomId)]
       : visibleIds;
-  }, [hydratePeople, memberLookupRooms, mountedRooms, paused]);
+  }, [activeRoomIds, hydrateForSearch, hydratePeople, memberLookupRooms, mountedRooms, paused]);
   const loadedMembersVersion = useLoadedRoomMembers(mx, ids);
   return { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted };
 };

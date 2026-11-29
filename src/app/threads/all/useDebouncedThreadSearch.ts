@@ -9,7 +9,8 @@ const SEARCH_DELAY_MS = 250;
 /** The input is immediate; only the canonical query used to filter the list is delayed. */
 export const useDebouncedThreadSearch = (
   commit: (update: (state: ThreadFilterState) => ThreadFilterState) => void,
-  hasMindroomAgents: boolean
+  hasMindroomAgents: boolean,
+  crossRoom = false
 ) => {
   const pending = useRef<string | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -24,8 +25,10 @@ export const useDebouncedThreadSearch = (
 
   const apply = useCallback(
     (state: ThreadFilterState, query: string | undefined) =>
-      query === undefined ? state : applyThreadSearchQuery(state, query, hasMindroomAgents),
-    [hasMindroomAgents]
+      query === undefined
+        ? state
+        : applyThreadSearchQuery(state, query, hasMindroomAgents, { crossRoom }),
+    [crossRoom, hasMindroomAgents]
   );
   const update = useCallback(
     (mutate: (state: ThreadFilterState) => ThreadFilterState) => {
@@ -45,5 +48,10 @@ export const useDebouncedThreadSearch = (
     },
     [apply, clear, commit]
   );
-  return { update, search, clear };
+  return {
+    update,
+    search,
+    clear,
+    read: (state: ThreadFilterState) => apply(state, pending.current),
+  };
 };

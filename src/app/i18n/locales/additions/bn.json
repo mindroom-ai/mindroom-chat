@@ -1,5 +1,29 @@
 {
   "allThreads": {
+    "searchPlaceholder": "খুঁজুন: in:… from:…",
+    "recency": {
+      "label": "সাম্প্রতিক কার্যকলাপ",
+      "anyTime": "যেকোনো সময়",
+      "today": "আজ",
+      "last7Days": "গত ৭ দিন",
+      "last30Days": "গত ৩০ দিন"
+    },
+    "views": {
+      "label": "ভিউ",
+      "everything": "সবকিছু",
+      "waitingOnMe": "আমার অপেক্ষায়",
+      "agentsOnly": "শুধু এজেন্ট",
+      "humansOnly": "শুধু মানুষ",
+      "savedViews": "সংরক্ষিত ভিউ",
+      "saveCurrent": "বর্তমান ভিউ সংরক্ষণ করুন…",
+      "name": "ভিউয়ের নাম",
+      "save": "সংরক্ষণ করুন",
+      "cancel": "বাতিল করুন",
+      "delete": "{{name}} মুছুন",
+      "duplicateName": "এই নামে একটি ভিউ ইতিমধ্যে আছে।",
+      "limit": "আপনি সর্বোচ্চ {{max}}টি ভিউ সংরক্ষণ করতে পারেন।",
+      "storageError": "এই ডিভাইসে সংরক্ষিত ভিউ আপডেট করা যায়নি।"
+    },
     "everything": "সবকিছু (সব থ্রেড)",
     "badge": {
       "dm": "সরাসরি বার্তা · {{name}}",

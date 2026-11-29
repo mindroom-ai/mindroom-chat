@@ -8,6 +8,8 @@ import {
   THREAD_FILTER_KEYS,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
+import { serializeThreadTextTerm } from '../../event-store/threads/threadFilterDsl';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import {
   getScopeRuleChips,
@@ -93,6 +95,54 @@ export function ActiveFilterChips({
     }));
   }
   if (state.forMe) add('forMe', t('threadNav.forMe'), (prev) => ({ ...prev, forMe: false }));
+  if (state.recency) {
+    const key = ({ today: 'today', '7d': 'last7Days', '30d': 'last30Days' } as const)[
+      state.recency
+    ];
+    add('recency', t(`allThreads.recency.${key}`), (prev) => ({ ...prev, recency: undefined }));
+  }
+  if (isRestrictedTriState(state.waiting)) {
+    add(
+      'waiting',
+      t('allThreads.views.waitingOnMe'),
+      (prev) => ({ ...prev, waiting: undefined }),
+      state.waiting === 'exclude'
+    );
+  }
+  if (isRestrictedTriState(state.dm)) {
+    add(
+      'dm',
+      t(SCOPE_GROUP_LABELS['group:dm']),
+      (prev) => ({ ...prev, dm: undefined }),
+      state.dm === 'exclude'
+    );
+  }
+  if (isRestrictedTriState(state.agent)) {
+    add(
+      'agent',
+      t(state.agent === 'include' ? 'allThreads.views.agentsOnly' : 'allThreads.views.humansOnly'),
+      (prev) => ({ ...prev, agent: undefined })
+    );
+  }
+  for (const [field, token] of [
+    ['inTerms', 'in'],
+    ['fromTerms', 'from'],
+  ] as const) {
+    for (const term of state[field] ?? []) {
+      const key = serializeThreadTextTerm(token, term);
+      chips.push({
+        key,
+        label: revealDirectionControls(key),
+        excluded: term.state === 'exclude',
+        remove: (prev) => ({
+          ...prev,
+          [field]: prev[field]?.filter(
+            ({ value }) => value.toLowerCase() !== term.value.toLowerCase()
+          ),
+        }),
+      });
+    }
+  }
   const query = [state.freeText, state.unsupportedQuery].filter(Boolean).join(' ');
   if (query) {
     add(

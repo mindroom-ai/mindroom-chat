@@ -1,5 +1,29 @@
 {
   "allThreads": {
+    "searchPlaceholder": "Pesquisar: in:… from:…",
+    "recency": {
+      "label": "Atividade recente",
+      "anyTime": "A qualquer momento",
+      "today": "Hoje",
+      "last7Days": "Últimos 7 dias",
+      "last30Days": "Últimos 30 dias"
+    },
+    "views": {
+      "label": "Visualizações",
+      "everything": "Tudo",
+      "waitingOnMe": "Pendente de mim",
+      "agentsOnly": "Somente agentes",
+      "humansOnly": "Somente pessoas",
+      "savedViews": "Visualizações salvas",
+      "saveCurrent": "Salvar visualização atual…",
+      "name": "Nome da visualização",
+      "save": "Salvar",
+      "cancel": "Cancelar",
+      "delete": "Excluir {{name}}",
+      "duplicateName": "Já existe uma visualização com esse nome.",
+      "limit": "Você pode salvar até {{max}} visualizações.",
+      "storageError": "Não foi possível atualizar as visualizações salvas neste dispositivo."
+    },
     "everything": "Tudo (Todas as conversas)",
     "badge": {
       "dm": "Mensagem direta · {{name}}",

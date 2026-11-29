@@ -1,5 +1,29 @@
 {
   "allThreads": {
+    "searchPlaceholder": "بحث: ⁨in:…⁩ ⁨from:…⁩",
+    "recency": {
+      "label": "حداثة النشاط",
+      "anyTime": "أي وقت",
+      "today": "اليوم",
+      "last7Days": "آخر 7 أيام",
+      "last30Days": "آخر 30 يومًا"
+    },
+    "views": {
+      "label": "طرق العرض",
+      "everything": "الكل",
+      "waitingOnMe": "بانتظاري",
+      "agentsOnly": "الوكلاء فقط",
+      "humansOnly": "البشر فقط",
+      "savedViews": "طرق العرض المحفوظة",
+      "saveCurrent": "حفظ العرض الحالي…",
+      "name": "اسم العرض",
+      "save": "حفظ",
+      "cancel": "إلغاء",
+      "delete": "حذف ⁨{{name}}⁩",
+      "duplicateName": "يوجد عرض بهذا الاسم بالفعل.",
+      "limit": "يمكنك حفظ ما يصل إلى ⁨{{max}}⁩ من طرق العرض.",
+      "storageError": "تعذّر تحديث طرق العرض المحفوظة على هذا الجهاز."
+    },
     "everything": "الكل (كل المحادثات المتفرعة)",
     "badge": {
       "dm": "رسالة مباشرة · ⁨{{name}}⁩",

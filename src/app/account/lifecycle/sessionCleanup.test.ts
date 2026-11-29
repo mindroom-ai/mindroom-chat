@@ -94,6 +94,18 @@ it('removes the keys each module keeps for the logged-out account, and no other 
   expect([...values.keys()]).toEqual(bobKeys);
 });
 
+it('clears saved thread views by exact account key, even when one user ID prefixes another', async () => {
+  const values = stubLocalStorage();
+  const key = 'mindroom.savedThreadViews:@alice:example.org';
+  const otherKey = 'mindroom.savedThreadViews:@alice:example.org:8448';
+  seed(values, [key, otherKey]);
+
+  await clearUserUiState('@alice:example.org');
+
+  expect(values.has(key)).toBe(false);
+  expect(values.has(otherKey)).toBe(true);
+});
+
 const perPanelOrDevice = (userId: string) => [
   pluginPanelWidthStorageKey(userId, 'notes/list'),
   pendingRoamingSettingsKey(userId, 'DEVICE'),

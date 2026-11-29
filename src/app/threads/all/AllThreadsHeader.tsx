@@ -1,4 +1,5 @@
-import { Box, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text, config } from 'folds';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { Room } from 'matrix-js-sdk';
@@ -19,7 +20,11 @@ import type { AllThreadsScope } from './roomCatalog';
 import * as css from './SpaceThreads.css';
 
 type Counts = { activeRoomCount?: number; totalRoomCount?: number };
-type AllThreadsHeaderProps = Counts & { scope: AllThreadsScope; showSpaceSwitcher?: boolean };
+type AllThreadsHeaderProps = Counts & {
+  scope: AllThreadsScope;
+  showSpaceSwitcher?: boolean;
+  viewsMenu?: ReactNode;
+};
 
 function RoomCount({ activeRoomCount, totalRoomCount }: Counts) {
   const { t } = useTranslation();
@@ -95,6 +100,7 @@ function SpaceHeading({
 export function AllThreadsHeader({
   scope,
   showSpaceSwitcher = true,
+  viewsMenu,
   ...counts
 }: AllThreadsHeaderProps) {
   const { t } = useTranslation();
@@ -113,6 +119,11 @@ export function AllThreadsHeader({
           </>
         )}
       </Box>
+      {viewsMenu && (
+        <Box alignItems="Center" style={{ marginInlineStart: config.space.S200 }}>
+          {viewsMenu}
+        </Box>
+      )}
     </PageHeader>
   );
 }

@@ -1,5 +1,29 @@
 {
   "allThreads": {
+    "searchPlaceholder": "Suchen: in:… from:…",
+    "recency": {
+      "label": "Aktivitätszeitraum",
+      "anyTime": "Jederzeit",
+      "today": "Heute",
+      "last7Days": "Letzte 7 Tage",
+      "last30Days": "Letzte 30 Tage"
+    },
+    "views": {
+      "label": "Ansichten",
+      "everything": "Alles",
+      "waitingOnMe": "Wartet auf mich",
+      "agentsOnly": "Nur Agenten",
+      "humansOnly": "Nur Menschen",
+      "savedViews": "Gespeicherte Ansichten",
+      "saveCurrent": "Aktuelle Ansicht speichern…",
+      "name": "Name der Ansicht",
+      "save": "Speichern",
+      "cancel": "Abbrechen",
+      "delete": "{{name}} löschen",
+      "duplicateName": "Eine Ansicht mit diesem Namen gibt es bereits.",
+      "limit": "Du kannst bis zu {{max}} Ansichten speichern.",
+      "storageError": "Die gespeicherten Ansichten konnten auf diesem Gerät nicht aktualisiert werden."
+    },
     "everything": "Alles (Alle Threads)",
     "badge": {
       "dm": "Direktnachricht · {{name}}",

@@ -3,6 +3,7 @@ import {
   addTagFilter,
   removeTagFilter,
   selectThreadWorkflowTab,
+  type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { Page } from '../../ui/page/Page';
@@ -16,7 +17,8 @@ import { ActiveFilterChips } from './ActiveFilterChips';
 import { toggleScopeRule } from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
-import { useVisibleThreadMembers } from './useVisibleThreadMembers';
+import { RecencyFilter } from './RecencyFilter';
+import { PresetsAndSavedViewsMenu } from './PresetsAndSavedViewsMenu';
 import * as css from './SpaceThreads.css';
 
 type ViewProps = { scope: AllThreadsScope; onboardingSlot?: ReactNode };
@@ -36,9 +38,9 @@ export function AllThreadsContent({
   controller: ReturnType<typeof useAllThreadsController>;
 }) {
   const {
-    mx,
+    myUserId,
+    threadMembers,
     pageRef,
-    paused,
     scopeKey,
     rooms,
     roomsById,
@@ -64,18 +66,24 @@ export function AllThreadsContent({
     updateFilter,
     updateCompactSections,
     resetFilters,
+    applyView,
+    getCurrentViewState,
     search,
     handleOpenThread,
     handleThreadCreated,
     scrollMemory,
   } = controller;
   const { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted } =
-    useVisibleThreadMembers({ mx, rooms, activeRoomIds, paused });
+    threadMembers;
   const { effectiveFilterState } = result;
   const [searchResetKey, setSearchResetKey] = useState(0);
   const resetAll = () => {
     setSearchResetKey((key) => key + 1);
     resetFilters();
+  };
+  const applySelectedView = (state: ThreadFilterState) => {
+    setSearchResetKey((key) => key + 1);
+    applyView(state);
   };
   return (
     <Page ref={pageRef} data-space-threads-page={scope.kind === 'space' ? scopeKey : undefined}>
@@ -84,6 +92,15 @@ export function AllThreadsContent({
         activeRoomCount={showRoomControls ? activeRoomIds.length : undefined}
         totalRoomCount={showRoomControls ? rooms.length : undefined}
         showSpaceSwitcher
+        viewsMenu={
+          showRoomControls ? (
+            <PresetsAndSavedViewsMenu
+              userId={myUserId}
+              onApply={applySelectedView}
+              getCurrentState={getCurrentViewState}
+            />
+          ) : undefined
+        }
       />
 
       <div className={css.PageBody}>
@@ -91,6 +108,13 @@ export function AllThreadsContent({
         {showRoomControls && (rooms.length > 0 || effectiveFilterState.scope) && (
           <div className={css.OverviewSlot}>
             <RoomThreadOverview
+              crossRoomDsl
+              recencyFilter={
+                <RecencyFilter
+                  value={effectiveFilterState.recency}
+                  onChange={(recency) => updateFilter((prev) => ({ ...prev, recency }))}
+                />
+              }
               roomsFilter={
                 <ScopeRoomFilter
                   appWide={scope.kind === 'all'}

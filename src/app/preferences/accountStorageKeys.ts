@@ -61,6 +61,10 @@ export const dictationAvailabilityStorageKey = (userId: string): string =>
 export const homeExpandedDirectSectionsStorageKey = (userId: string): string =>
   `mindroom.home.expandedDirectSections:${userId}`;
 
+/** The filters this account saved as named views in All Threads. */
+export const savedThreadViewsStorageKey = (userId: string): string =>
+  `mindroom.savedThreadViews:${userId}`;
+
 /** Every key above of one account. */
 export const accountStorageKeys = (userId: string): string[] => [
   legacySpaceOrderStorageKey(userId),
@@ -80,6 +84,7 @@ export const accountStorageKeys = (userId: string): string[] => [
   modelCatalogStorageKey(userId),
   dictationAvailabilityStorageKey(userId),
   homeExpandedDirectSectionsStorageKey(userId),
+  savedThreadViewsStorageKey(userId),
 ];
 
 /** The starts of the account's keys that hold one value per panel or device. */

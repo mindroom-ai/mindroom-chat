@@ -25,6 +25,7 @@ export type ThreadRoomItem = SpaceRoomItem & {
   badgeLabel: string;
   parentSpaceName?: string;
   ancestorSpaceIds: readonly string[];
+  searchNames?: readonly string[];
 };
 
 const EMPTY_AGENT_IDS: ReadonlySet<string> = new Set();
@@ -88,13 +89,25 @@ export const buildRoomCatalog = ({
     const ancestorSpaceIds = getAncestorSpaceIds(parents, room.roomId).filter(
       (id) => visibleIds.has(id) && isSpace(mx.getRoom(id))
     );
-    const parent = ancestorSpaceIds[0] ? mx.getRoom(ancestorSpaceIds[0]) : null;
+    const ancestors = ancestorSpaceIds.flatMap((id) => {
+      const space = mx.getRoom(id);
+      return space ? [space] : [];
+    });
+    const parent = ancestors[0];
     return {
       room,
       kind,
       name: displayName(room),
       accentColor: getRoomAccentColor(room.roomId),
       ancestorSpaceIds,
+      searchNames: [
+        room.name,
+        ...ancestors.map((space) => space.name),
+        ...[room, ...ancestors].flatMap((candidate) => [
+          candidate.getCanonicalAlias?.(),
+          ...(candidate.getAltAliases?.() ?? []),
+        ]),
+      ].filter((name): name is string => !!name),
       parentSpaceName: parent ? displayName(parent) : undefined,
     };
   });
