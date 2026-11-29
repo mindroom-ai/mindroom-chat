@@ -170,7 +170,7 @@ describe('useThreadForks', () => {
     const fork = root('~local', 10, { thread_id: '$parent', event_id: '$point' });
     const userId = fork.getSender()!;
     const mx = createClient({ baseUrl: 'https://example.org', userId });
-    client.emitter = mx as unknown as EventEmitter;
+    client.emitter = new EventEmitter();
     const room = new Room(ROOM, mx, userId);
     fork.setStatus(EventStatus.SENDING);
     room.addPendingEvent(fork, 'fork-transaction');
