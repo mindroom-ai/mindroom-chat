@@ -57,7 +57,6 @@ import {
 import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import {
   addTagFilter,
-  applyThreadSearchQuery,
   createDefaultRoomThreadFilterState,
   cycleSortMode,
   projectThreadFilterState,
@@ -73,6 +72,7 @@ import {
   type CompactThreadLayout,
 } from '../threads/overview/compactRoomSections';
 import type { UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
+import { useDebouncedThreadSearch } from '../threads/overview/useDebouncedThreadSearch';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import { useRoomThreadSummaryState } from '../event-store/threads/useRoomThreadSummaryState';
 import { toggleThreadPerson } from '../event-store/threads/threadPeopleFilter';
@@ -502,80 +502,42 @@ export const useRoomViewThreadState = ({
     });
   }, [effectiveThreadId, resolveThreadExit, startAnimatedBack, swipes]);
 
-  // Typed queries apply on a pause, not per keystroke: structured tokens
-  // (tag:/is:) parsed mid-word would otherwise refilter the overview with
-  // transient one-letter filters ("u", "ur", …) and churn the sort-freeze
-  // signature. The search input renders its own draft, so typing stays
-  // responsive. Instant filter mutations (facets, people, tags, sort) FLUSH
-  // the pending query first and compose on top of it — the trailing timer
-  // would otherwise clobber a click made inside the debounce window, since
-  // applyParsedThreadFilterQuery rebuilds every DSL-owned dimension.
-  const searchQueryDebounceRef = useRef<ReturnType<typeof globalThis.setTimeout>>(undefined);
-  const pendingSearchQueryRef = useRef<string>(undefined);
-  const threadFilterStateRef = useRef(threadFilterState);
-  const hasMindroomAgentsRef = useRef(hasMindroomAgents);
-  threadFilterStateRef.current = threadFilterState;
-  hasMindroomAgentsRef.current = hasMindroomAgents;
-  useEffect(() => () => globalThis.clearTimeout(searchQueryDebounceRef.current), []);
-
-  const flushPendingSearchQuery = useCallback((): ThreadFilterState => {
-    if (searchQueryDebounceRef.current !== undefined) {
-      globalThis.clearTimeout(searchQueryDebounceRef.current);
-      searchQueryDebounceRef.current = undefined;
-    }
-    const pendingQuery = pendingSearchQueryRef.current;
-    pendingSearchQueryRef.current = undefined;
-    if (pendingQuery === undefined) return threadFilterStateRef.current;
-    const applied = applyThreadSearchQuery(
-      threadFilterStateRef.current,
-      pendingQuery,
-      hasMindroomAgentsRef.current
-    );
-    threadFilterStateRef.current = applied;
-    setThreadFilterState(applied);
-    return applied;
-  }, [setThreadFilterState]);
-
-  const handleSearchQueryChange = useCallback(
-    (query: string) => {
-      globalThis.clearTimeout(searchQueryDebounceRef.current);
-      pendingSearchQueryRef.current = query;
-      searchQueryDebounceRef.current = globalThis.setTimeout(() => {
-        searchQueryDebounceRef.current = undefined;
-        flushPendingSearchQuery();
-      }, 300);
-    },
-    [flushPendingSearchQuery]
+  const searchContext = useLatestRef({ defaultFilters, hasMindroomAgents });
+  const commitFilter = useCallback<UpdateThreadFilters>(
+    (update) =>
+      setThreadFilterState((state) => update(state ?? searchContext.current.defaultFilters)),
+    [searchContext, setThreadFilterState]
   );
-
-  const handleUpdateFilters = useCallback<UpdateThreadFilters>(
-    (update) => {
-      setThreadFilterState(update(flushPendingSearchQuery()));
-    },
-    [flushPendingSearchQuery, setThreadFilterState]
+  // Agent controls can become available while a query is pending.
+  const readAgentAvailability = useCallback(
+    () => searchContext.current.hasMindroomAgents,
+    [searchContext]
   );
+  const {
+    update: handleUpdateFilters,
+    search: handleSearchQueryChange,
+    clear: clearPendingSearch,
+    read: readPendingSearch,
+  } = useDebouncedThreadSearch(commitFilter, readAgentAvailability, {
+    crossRoom: false,
+    delayMs: 300,
+  });
 
   const handleToggleForMe = useCallback(() => {
-    const base = flushPendingSearchQuery();
-    setThreadFilterState({ ...base, forMe: !base.forMe });
-  }, [flushPendingSearchQuery, setThreadFilterState]);
+    handleUpdateFilters((base) => ({ ...base, forMe: !base.forMe }));
+  }, [handleUpdateFilters]);
 
   // The People filter: checks or unchecks one person.
   const handleTogglePerson = useCallback(
     (userId: string) => {
-      const base = flushPendingSearchQuery();
-      setThreadFilterState({ ...base, people: toggleThreadPerson(base.people, userId) });
+      handleUpdateFilters((base) => ({ ...base, people: toggleThreadPerson(base.people, userId) }));
     },
-    [flushPendingSearchQuery, setThreadFilterState]
+    [handleUpdateFilters]
   );
 
   const handleSortDirectionChange = useCallback(() => {
-    const base = flushPendingSearchQuery();
-    setThreadFilterState({
-      ...base,
-      ...cycleSortMode(base),
-    });
-  }, [flushPendingSearchQuery, setThreadFilterState]);
+    handleUpdateFilters((base) => ({ ...base, ...cycleSortMode(base) }));
+  }, [handleUpdateFilters]);
 
   const handleToggleThreadSortFreeze = useCallback(() => {
     setThreadSortFreezeState((currentState) =>
@@ -598,31 +560,30 @@ export const useRoomViewThreadState = ({
   const [searchResetKey, setSearchResetKey] = useState(0);
   const replaceFilters = useCallback(
     (state: ThreadFilterState) => {
-      globalThis.clearTimeout(searchQueryDebounceRef.current);
-      searchQueryDebounceRef.current = undefined;
-      pendingSearchQueryRef.current = undefined;
+      clearPendingSearch();
       // An identical committed state still replaces whatever was typed into the draft.
       setSearchResetKey((key) => key + 1);
       setThreadFilterState(state);
     },
-    [setThreadFilterState]
+    [clearPendingSearch, setThreadFilterState]
   );
   const handleReset = useCallback(
     () => replaceFilters(defaultFilters),
     [defaultFilters, replaceFilters]
   );
+
   const handleAddTag = useCallback(
     (tag: string) => {
-      setThreadFilterState(addTagFilter(flushPendingSearchQuery(), tag));
+      handleUpdateFilters((base) => addTagFilter(base, tag));
     },
-    [flushPendingSearchQuery, setThreadFilterState]
+    [handleUpdateFilters]
   );
 
   const handleRemoveTag = useCallback(
     (tag: string) => {
-      setThreadFilterState(removeTagFilter(flushPendingSearchQuery(), tag));
+      handleUpdateFilters((base) => removeTagFilter(base, tag));
     },
-    [flushPendingSearchQuery, setThreadFilterState]
+    [handleUpdateFilters]
   );
 
   const handleShowSnoozed = useCallback(() => {
@@ -736,12 +697,7 @@ export const useRoomViewThreadState = ({
         setThreadSortFreezeState(null);
         replaceFilters(state);
       },
-      getCurrentViewState: () => {
-        const query = pendingSearchQueryRef.current;
-        return query === undefined
-          ? effectiveThreadFilterState
-          : applyThreadSearchQuery(effectiveThreadFilterState, query, hasMindroomAgents);
-      },
+      getCurrentViewState: () => readPendingSearch(effectiveThreadFilterState),
     },
     searchResetKey,
     setThreadSortFreezeState,

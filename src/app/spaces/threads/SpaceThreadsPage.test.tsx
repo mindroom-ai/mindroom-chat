@@ -27,7 +27,6 @@ import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { SpaceProvider } from '../../matrix/hooks/useSpace';
-import { ROOM_THREAD_MODE_EVENT, type RoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { archivedRoomsAtom } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -42,6 +41,7 @@ import {
 } from '../../event-store/threads/savedThreadViews';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
+import { AllThreadsPassiveContext } from '../../threads/all/allThreadsPassiveContext';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
@@ -55,12 +55,14 @@ import {
 import { COMPACT_COLUMNS_MIN_WIDTH_PX } from '../../threads/overview/compactColumnsLayout';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import type { FilterFacetId } from '../../threads/overview/threadFilterFacets';
-import { SpaceThreadsPassiveContext } from '../spaceUnderLayerContext';
-import { SpaceThreadsPage } from './SpaceThreadsPage';
 import {
+  ALL_THREADS_TEST_USER_ID as ME,
   makeSpaceThreadEntry,
   SPACE_THREADS_TEST_NOW as NOW,
 } from '../../threads/all/allThreads.test.shared';
+import { createEmitter } from '../../threads/all/test-utils/createEmitter';
+import { makeFakeRoom as makeRoom, type FakeRoom } from '../../threads/all/test-utils/fakeRoom';
+import { SpaceThreadsPage } from './SpaceThreadsPage';
 
 const mocks = vi.hoisted(() => ({
   navigateRoom: vi.fn(),
@@ -138,177 +140,11 @@ vi.mock('../../threads/overview/ThreadCardBadges', () => ({
   },
 }));
 
-const ME = '@me:example.org';
 const BLOCKED_USER = '@blocked:example.org';
 const SPACE_ID = '!space:example.org';
 const ROOM_ENG = '!eng:example.org';
 const ROOM_DES = '!des:example.org';
 const ROOM_OPS = '!ops:example.org';
-
-type Listener = (...args: unknown[]) => void;
-
-const createEmitter = () => {
-  const map = new Map<string, Set<Listener>>();
-  const remove = vi.fn((event: string, fn: Listener) => {
-    map.get(event)?.delete(fn);
-  });
-  return {
-    on: vi.fn((event: string, fn: Listener) => {
-      const set = map.get(event) ?? new Set<Listener>();
-      set.add(fn);
-      map.set(event, set);
-    }),
-    off: remove,
-    removeListener: remove,
-    emit: (event: string, ...args: unknown[]) => {
-      map.get(event)?.forEach((fn) => fn(...args));
-    },
-  };
-};
-
-type FakeMemberInput = {
-  userId: string;
-  membership: string;
-  name: string;
-  rawDisplayName?: string;
-  avatarMxc?: string;
-};
-
-const toFakeMember = (member: FakeMemberInput) => ({
-  ...member,
-  rawDisplayName: member.rawDisplayName ?? member.name,
-  getMxcAvatarUrl: () => member.avatarMxc ?? null,
-});
-
-type FakeRoom = Room & {
-  emit: (event: string, ...args: unknown[]) => void;
-  setName: (next: string) => void;
-  setMembers: (next: FakeMemberInput[]) => void;
-  setPinnedEventIds: (next: string[]) => void;
-  setPowerLevels: (next: Record<string, unknown>) => void;
-  setTimelineEvents: (next: unknown[]) => void;
-  setReadReceipt: (next: { eventId: string; ts: number } | null) => void;
-};
-
-const makeRoom = (
-  roomId: string,
-  initialName: string,
-  opts: {
-    isSpace?: boolean;
-    canSend?: boolean;
-    hasAgent?: boolean;
-    canonicalAlias?: string | null;
-    threadMode?: RoomThreadMode;
-    timelineEvents?: unknown[];
-    pinnedEventIds?: string[];
-    membersLoaded?: boolean;
-    loadMembersIfNeeded?: () => Promise<boolean>;
-    members?: FakeMemberInput[];
-  } = {}
-): FakeRoom => {
-  const emitter = createEmitter();
-  const canSend = opts.canSend ?? true;
-  let name = initialName;
-  let membersLoaded = opts.membersLoaded ?? true;
-  let members = (
-    opts.members ??
-    (opts.hasAgent
-      ? [{ userId: '@mindroom_code:example.org', membership: 'join', name: 'Code' }]
-      : [{ userId: ME, membership: 'join', name: 'Me' }])
-  ).map(toFakeMember);
-  let pinnedEventIds = opts.pinnedEventIds ?? [];
-  let timelineEvents = opts.timelineEvents ?? [];
-  let readReceipt: { eventId: string; data: { ts: number } } | null = null;
-
-  let powerLevelsContent: Record<string, unknown> = {
-    users_default: 0,
-    events_default: canSend ? 0 : 50,
-  };
-  const powerEvent = {
-    getContent: () => powerLevelsContent,
-  };
-  const threadModeEvent = opts.threadMode
-    ? { getContent: () => ({ mode: opts.threadMode }) }
-    : null;
-  const state = {
-    getStateEvents: (type: string) => {
-      if (type === 'm.room.power_levels') return powerEvent;
-      if (type === (StateEvent.RoomCreate as string)) {
-        return { getContent: () => (opts.isSpace ? { type: 'm.space' } : {}), getTs: () => 0 };
-      }
-      if (type === (StateEvent.RoomPinnedEvents as string)) {
-        return { getContent: () => ({ pinned: pinnedEventIds }) };
-      }
-      return null;
-    },
-  };
-
-  return {
-    roomId,
-    get name() {
-      return name;
-    },
-    isSpaceRoom: () => opts.isSpace === true,
-    getType: () => (opts.isSpace ? 'm.space' : undefined),
-    getMyMembership: () => 'join',
-    getCanonicalAlias: () => opts.canonicalAlias ?? null,
-    getMxcAvatarUrl: () => null,
-    getJoinRule: () => 'invite',
-    getAvatarFallbackMember: () => null,
-    membersLoaded: () => membersLoaded,
-    loadMembersIfNeeded: () =>
-      (opts.loadMembersIfNeeded?.() ?? Promise.resolve(true)).then((loaded) => {
-        membersLoaded = true;
-        return loaded;
-      }),
-    getMembers: () => members,
-    getMember: (userId: string) => members.find((member) => member.userId === userId) ?? null,
-    getThread: () => undefined,
-    findEventById: (eventId: string) =>
-      (timelineEvents as Array<{ getId?: () => string }>).find((e) => e.getId?.() === eventId),
-    getOldestThreadedReceiptTs: () => 0,
-    getThreadUnreadNotificationCount: () => 0,
-    getEventReadUpTo: () => null,
-    getReadReceiptForUserId: (userId: string) => (userId === ME ? readReceipt : null),
-    getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
-    currentState: {
-      getStateEvents: (type?: string, stateKey?: string) => {
-        if (type === ROOM_THREAD_MODE_EVENT && stateKey === '') return threadModeEvent;
-        return stateKey === undefined ? [] : null;
-      },
-    },
-    getLiveTimeline: () => ({
-      getEvents: () => timelineEvents,
-      getState: () => state,
-    }),
-    on: emitter.on,
-    off: emitter.off,
-    removeListener: emitter.removeListener,
-    emit: emitter.emit,
-    setName: (next: string) => {
-      name = next;
-    },
-    setMembers: (next: FakeMemberInput[]) => {
-      members = next.map(toFakeMember);
-    },
-    setPinnedEventIds: (next: string[]) => {
-      pinnedEventIds = next;
-    },
-    setPowerLevels: (next: Record<string, unknown>) => {
-      powerLevelsContent = next;
-    },
-    setTimelineEvents: (next: unknown[]) => {
-      timelineEvents = next;
-    },
-    setReadReceipt: (next: { eventId: string; ts: number } | null) => {
-      readReceipt = next ? { eventId: next.eventId, data: { ts: next.ts } } : null;
-    },
-    client: {
-      on: vi.fn(),
-      removeListener: vi.fn(),
-    },
-  } as unknown as FakeRoom;
-};
 
 const makeEntry = (
   roomId: string,
@@ -426,11 +262,11 @@ const renderSpaceThreads = ({
           <MemoryRouter initialEntries={[`/${encodeURIComponent(SPACE_ID)}/threads/`]}>
             <SpaceProvider value={space}>
               <PassivePeekContext.Provider value={current !== 'active'}>
-                <SpaceThreadsPassiveContext.Provider value={current === 'peek'}>
+                <AllThreadsPassiveContext.Provider value={current === 'peek'}>
                   <Activity mode={current === 'hidden' ? 'hidden' : 'visible'}>
                     <SpaceThreadsPage />
                   </Activity>
-                </SpaceThreadsPassiveContext.Provider>
+                </AllThreadsPassiveContext.Provider>
               </PassivePeekContext.Provider>
             </SpaceProvider>
           </MemoryRouter>
@@ -470,8 +306,11 @@ const openFacet = (container: HTMLElement, facet: FilterFacetId) => {
   if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab);
 };
 const openRoomsDropdown = (container: HTMLElement) => openFacet(container, 'rooms');
-const filtersLabel = (container: HTMLElement) =>
-  container.querySelector('[data-filters-button]')?.getAttribute('aria-label');
+const expectFiltersName = (container: HTMLElement, name: string) => {
+  const button = within(container).getByRole('button', { name });
+  expect(button).toBe(container.querySelector('[data-filters-button]'));
+  expect(button.hasAttribute('aria-label')).toBe(false);
+};
 
 const toggleRoomOption = (container: HTMLElement, roomId: string) => {
   openRoomsDropdown(container);
@@ -555,7 +394,7 @@ describe('SpaceThreadsPage', () => {
       container.querySelector('[data-thread-root-id="$t-eng"]')?.getAttribute('aria-label')
     ).toContain('Engineering');
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('3 rooms');
-    expect(filtersLabel(container)).toBe('Filters');
+    expectFiltersName(container, 'Filters');
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
 
     // Open Rooms facet, verify unified popover tabs without nested dialog, search, then downselect to Design (1 room).
@@ -580,7 +419,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.queryByText('Cluster upgrade')).toBeNull();
     expect(container.querySelectorAll('[data-space-thread-room-badge]').length).toBe(0);
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('1 of 3 rooms');
-    expect(filtersLabel(container)).toBe('Filters (1)');
+    expectFiltersName(container, 'Filters 1');
     expect(container.querySelectorAll('[data-active-filter-chips="true"]')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Remove filter: Include: Design' })).toBeTruthy();
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_DES);
@@ -590,14 +429,14 @@ describe('SpaceThreadsPage', () => {
       returnToOrigin: true,
     });
 
-    // Check a 2nd room: room badges reappear and trigger shows "Filters (2)".
+    // Check a 2nd room: room badges reappear and trigger shows "Filters 2".
     toggleRoomOption(container, ROOM_OPS);
     expect(screen.queryByText('Build failure')).toBeNull();
     expect(screen.getByText('New button spec')).toBeTruthy();
     expect(screen.getByText('Cluster upgrade')).toBeTruthy();
     expect(container.querySelectorAll('[data-space-thread-room-badge]').length).toBe(2);
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('2 of 3 rooms');
-    expect(filtersLabel(container)).toBe('Filters (2)');
+    expectFiltersName(container, 'Filters 2');
 
     // Click Clear inside the popover: restores all 3 rooms and resets trigger to "Filters".
     fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
@@ -606,7 +445,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByText('Cluster upgrade')).toBeTruthy();
     expect(container.querySelectorAll('[data-space-thread-room-badge]').length).toBe(3);
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('3 rooms');
-    expect(filtersLabel(container)).toBe('Filters');
+    expectFiltersName(container, 'Filters');
 
     fireEvent.click(container.querySelector('[data-thread-root-id="$t-eng"]')!);
     expect(mocks.navigateRoomThread).toHaveBeenCalledWith(ROOM_ENG, '$t-eng', undefined, {
@@ -736,7 +575,7 @@ describe('SpaceThreadsPage', () => {
     });
     expect(screen.getByText('Allowed thread')).toBeTruthy();
     expect(screen.queryByText('Spam thread')).toBeNull();
-    expect(filtersLabel(container)).toBe('Filters');
+    expectFiltersName(container, 'Filters');
     expect(container.querySelector('[data-thread-count="true"]')?.textContent).toContain('1');
 
     // Unblocking brings it back; blocking again removes it immediately.
@@ -1144,7 +983,7 @@ describe('SpaceThreadsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: `Remove filter: Include: ${ROOM_DES}` }));
     expect(screen.getByText('Build failure')).toBeTruthy();
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('1 room');
-    expect(filtersLabel(container)).toBe('Filters');
+    expectFiltersName(container, 'Filters');
 
     const timelineOnCountBefore = (eng.on as ReturnType<typeof vi.fn>).mock.calls.filter(
       ([eventName]) => eventName === RoomEvent.Timeline
@@ -1583,7 +1422,7 @@ describe('SpaceThreadsPage', () => {
       entries,
       store: createStore(),
     });
-    expect(filtersLabel(restored.container)).toBe('Filters (3)');
+    expectFiltersName(restored.container, 'Filters 3');
     expect(screen.getByText('API migration')).toBeTruthy();
     expect(screen.queryByText('Color tokens')).toBeNull();
     expect(screen.queryByText('Deploy script')).toBeNull();
@@ -1594,7 +1433,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByText('API migration')).toBeTruthy();
     expect(screen.getByText('Color tokens')).toBeTruthy();
     expect(screen.getByText('Deploy script')).toBeTruthy();
-    expect(filtersLabel(restored.container)).toBe('Filters');
+    expectFiltersName(restored.container, 'Filters');
 
     // Confirm Reset persisted across another remount.
     cleanup();
@@ -1603,7 +1442,7 @@ describe('SpaceThreadsPage', () => {
       entries,
       store: createStore(),
     });
-    expect(filtersLabel(afterReset.container)).toBe('Filters');
+    expectFiltersName(afterReset.container, 'Filters');
     expect(screen.getByText('Deploy script')).toBeTruthy();
   });
 

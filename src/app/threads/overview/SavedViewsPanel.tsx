@@ -17,6 +17,7 @@ import {
 } from '../../event-store/threads/savedThreadViews';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
+import { iconSizeStyle } from '../../ui/iconSize';
 import * as shared from './ThreadFilterDropdown.css';
 import type { SavedViewsFacet } from './useSavedViewsFacet';
 import * as css from './UnifiedFiltersPopover.css';
@@ -105,7 +106,7 @@ export function SavedViewsPanel({
           onClose();
         }}
       >
-        {Glyph && <Glyph size={14} aria-hidden="true" />}
+        {Glyph && <Glyph style={iconSizeStyle(14)} aria-hidden="true" />}
         <Text as="span" size="T300" truncate {...ownDirectionLine}>
           {label}
         </Text>
@@ -145,6 +146,7 @@ export function SavedViewsPanel({
         <IconButton
           type={editing ? 'submit' : 'button'}
           size="300"
+          className={css.SavedViewAction}
           aria-label={editing ? saveLabel : renameLabel}
           onKeyDown={cancelOnEscape}
           onClick={(event) => {
@@ -154,11 +156,12 @@ export function SavedViewsPanel({
             editView(view.id);
           }}
         >
-          <EditIcon size={14} aria-hidden="true" />
+          <EditIcon style={iconSizeStyle(14)} aria-hidden="true" />
         </IconButton>
         <IconButton
           type="button"
           size="300"
+          className={css.SavedViewAction}
           aria-label={
             editing ? t('allThreads.views.cancel') : t('allThreads.views.delete', { name })
           }
@@ -176,7 +179,7 @@ export function SavedViewsPanel({
             clearError();
           }}
         >
-          <EndIcon size={14} aria-hidden="true" />
+          <EndIcon style={iconSizeStyle(14)} aria-hidden="true" />
         </IconButton>
       </form>
     );
@@ -202,7 +205,13 @@ export function SavedViewsPanel({
           }
           data-initial-focus={autoFocusSave ? '' : undefined}
         />
-        <Button type="submit" size="300" variant="Primary" disabled={!canSave}>
+        <Button
+          type="submit"
+          size="300"
+          variant="Primary"
+          className={css.SavedViewAction}
+          disabled={!canSave}
+        >
           <Text size="B300">{saveLabel}</Text>
         </Button>
       </form>

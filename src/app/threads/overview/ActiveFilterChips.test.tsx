@@ -41,15 +41,15 @@ it('names each non-default filter and lets it be removed independently', () => {
   function Example() {
     const [state, setState] = useState<ThreadFilterState>({
       ...defaults,
-      scope: { include: ['room:!sample:example.org'] },
+      scope: { include: ['room:!garden:example.org'] },
       forMe: true,
-      people: ['@sample:example.org'],
+      people: ['@sam:example.org'],
       resolved: 'include',
       snoozed: 'any',
       unread: 'exclude',
       streaming: 'include',
       time: { kind: 'within', days: 7 },
-      tags: new Map([['sample', 'exclude']]),
+      tags: new Map([['Design System', 'exclude']]),
       unsupportedQuery: 'example:value',
     });
     return (
@@ -62,10 +62,10 @@ it('names each non-default filter and lets it be removed independently', () => {
         canOpenRoomsFacet
         canOpenPeopleFacet
         onOpenFacet={openFacet}
-        personLabels={new Map([['@sample:example.org', 'Sample Person']])}
+        personLabels={new Map([['@sam:example.org', 'Sam']])}
         roomsFacet={{
           panel: null,
-          labels: new Map([['room:!sample:example.org', 'Garden Club']]),
+          labelOf: () => 'Garden Club',
         }}
       />
     );
@@ -74,8 +74,8 @@ it('names each non-default filter and lets it be removed independently', () => {
   const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
   for (const label of [
     'Include: Garden Club',
-    'Person: Sample Person',
-    'Excluded tag: sample',
+    'Person: Sam',
+    'Excluded tag: Design System',
     'Time: Last 7 days',
     'Include Snoozed',
     'Done',
@@ -90,8 +90,8 @@ it('names each non-default filter and lets it be removed independently', () => {
   expect(within(room).getByText('Garden Club').getAttribute('title')).toBe('Garden Club');
   fireEvent.click(room);
   expect(openFacet).toHaveBeenLastCalledWith('rooms');
-  const person = chips.getByRole('button', { name: 'Person: Sample Person' });
-  expect(within(person).getByText('Sample Person').getAttribute('dir')).toBe('auto');
+  const person = chips.getByRole('button', { name: 'Person: Sam' });
+  expect(within(person).getByText('Sam').getAttribute('dir')).toBe('auto');
   fireEvent.click(person);
   expect(openFacet).toHaveBeenLastCalledWith('people');
   fireEvent.click(chips.getByRole('button', { name: 'Remove filter: Include: Garden Club' }));
@@ -140,8 +140,8 @@ it('removes stale scope rules and each cross-room search filter from the same ro
       waiting: 'exclude',
       dm: 'include',
       agent: 'exclude',
-      inTerms: [{ value: 'Sample Space', state: 'include' }],
-      fromTerms: [{ value: 'Sample Person', state: 'exclude' }],
+      inTerms: [{ value: 'Garden Club', state: 'include' }],
+      fromTerms: [{ value: 'Sam', state: 'exclude' }],
       time: { kind: 'within', days: 7 },
     });
     return (
@@ -149,6 +149,7 @@ it('removes stale scope rules and each cross-room search filter from the same ro
         state={state}
         view="space"
         grouped={false}
+        roomsFacet={{ panel: null, labelOf: () => '!gone' }}
         onUpdate={setState}
         onClear={() => setState(defaults)}
       />
@@ -157,15 +158,15 @@ it('removes stale scope rules and each cross-room search filter from the same ro
   render(<Example />);
   const row = screen.getByRole('group', { name: 'Active thread filters' });
   const chips = within(row);
-  expect(chips.getByText('in:"Sample Space"').getAttribute('title')).toBe('in:"Sample Space"');
+  expect(chips.getByText('in:"Garden Club"').getAttribute('title')).toBe('in:"Garden Club"');
   expect(chips.getByText('Exclude: !gone').getAttribute('title')).toBe('Exclude: !gone');
   for (const value of [
     'Exclude: !gone',
     'Exclude: Waiting on me',
     'Direct messages',
     'Humans only',
-    'in:"Sample Space"',
-    '-from:"Sample Person"',
+    'in:"Garden Club"',
+    '-from:Sam',
   ]) {
     const name = `Remove filter: ${value}`;
     fireEvent.click(chips.getByRole('button', { name }));

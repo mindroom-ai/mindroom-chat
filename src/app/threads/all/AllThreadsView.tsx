@@ -1,17 +1,8 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { useAtomValue } from 'jotai';
+import { useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
-import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
-import {
-  addTagFilter,
-  removeTagFilter,
-  type ThreadFilterState,
-} from '../../event-store/threads/roomThreadOverviewModel';
-import {
-  getScopeRuleChips,
-  hasThreadScopeRules,
-} from '../../event-store/threads/threadFilterScope';
+import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
+import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
@@ -27,32 +18,36 @@ import { useAllThreadsController } from './useAllThreadsController';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
 import * as css from './SpaceThreads.css';
 
-type ViewProps = {
+export function AllThreadsView({
+  scope,
+  showBackToHome,
+}: {
   scope: AllThreadsScope;
-  onboardingSlot?: ReactNode;
   showBackToHome?: boolean;
-};
-
-export function AllThreadsView(props: ViewProps) {
-  const controller = useAllThreadsController(props.scope);
-  return <AllThreadsContent {...props} controller={controller} />;
+}) {
+  const controller = useAllThreadsController(scope);
+  return <AllThreadsContent controller={controller} showBackToHome={showBackToHome} />;
 }
 
 export function AllThreadsContent({
-  scope,
   onboardingSlot,
   controller,
   showRoomControls = true,
   showBackToHome,
-}: ViewProps & {
+}: {
+  onboardingSlot?: ReactNode;
+  showBackToHome?: boolean;
   showRoomControls?: boolean;
   controller: ReturnType<typeof useAllThreadsController>;
 }) {
   const { t } = useTranslation();
   const {
-    myUserId,
     threadMembers,
+    scope,
     scopeKey,
+    scopeActive,
+    draftKey,
+    hasDraft,
     rooms,
     roomsById,
     scopeGroups,
@@ -61,7 +56,7 @@ export function AllThreadsContent({
     activeRoomIds,
     displayKeys,
     compactSections,
-    pinnedByRoom,
+    pinnedKeys,
     sectionsEnabled,
     snoozeNow,
     metaVersion,
@@ -78,6 +73,7 @@ export function AllThreadsContent({
     applyView,
     getCurrentViewState,
     search,
+    searchResetKey,
     handleOpenThread,
     handleThreadCreated,
     scrollMemory,
@@ -90,25 +86,22 @@ export function AllThreadsContent({
     threadMembers;
   const { effectiveFilterState } = result;
   const { scope: scopeRules, resolved, sortBy, sortDirection, statusMode } = effectiveFilterState;
-  const scopeActive = hasThreadScopeRules(scopeRules);
   const layout: CompactThreadLayout = columnsEnabled
     ? 'columns'
     : sectionsEnabled
       ? 'group'
       : 'list';
+  const labelOf = (id: ScopeRuleId) =>
+    getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
   const roomsFacet =
     scopeGroups.spaces.length > 0 || scopeGroups.categories.length > 0 || scopeActive
       ? {
-          labels: new Map(
-            getScopeRuleChips(scopeRules).map(({ id }) => [
-              id,
-              getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group])),
-            ])
-          ),
+          labelOf,
           panel: (
             <ScopeRoomFilter
               appWide={scope.kind === 'all'}
               groups={scopeGroups}
+              labelOf={labelOf}
               rules={scopeRules}
               roomCounts={result.roomCounts}
               onToggle={(id, mode) =>
@@ -118,29 +111,16 @@ export function AllThreadsContent({
           ),
         }
       : undefined;
-  const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
-  const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
-  const [searchResetKey, setSearchResetKey] = useState(0);
-  const resetAll = () => {
-    setSearchResetKey((key) => key + 1);
-    resetFilters();
-  };
-  const applySelectedView = (state: ThreadFilterState) => {
-    setSearchResetKey((key) => key + 1);
-    // Cross-room lists always sort by activity; natural timeline order is room-only.
-    applyView(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state);
-  };
   return (
     <Page ref={pageRef} data-space-threads-page={scope.kind === 'space' ? scopeKey : undefined}>
       <AllThreadsHeader
         scope={scope}
         activeRoomCount={showRoomControls ? activeRoomIds.length : undefined}
         totalRoomCount={showRoomControls ? rooms.length : undefined}
-        showSpaceSwitcher
         showBackToHome={showBackToHome}
       />
 
-      <div className={css.PageBody}>
+      <div className={css.ThreadListHost}>
         {onboardingSlot}
         {showRoomControls && (rooms.length > 0 || scopeActive) && (
           <div className={css.OverviewSlot}>
@@ -148,7 +128,12 @@ export function AllThreadsContent({
               crossRoomDsl
               view="space"
               roomsFacet={roomsFacet}
-              savedViewsControls={{ onApplyView: applySelectedView, getCurrentViewState }}
+              savedViewsControls={{
+                // Natural timeline order is room-only.
+                onApplyView: (state) =>
+                  applyView(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state),
+                getCurrentViewState,
+              }}
               peopleFacet={{
                 rooms: memberLookupRooms,
                 onShown: hydratePeopleRooms,
@@ -190,7 +175,7 @@ export function AllThreadsContent({
                 )
               }
               onToggleForMe={() => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe }))}
-              onReset={resetAll}
+              onReset={resetFilters}
               onAddTag={(tag) => updateFilter((prev) => addTagFilter(prev, tag))}
               onRemoveTag={(tag) => updateFilter((prev) => removeTagFilter(prev, tag))}
               onUpdateFilters={updateFilter}
@@ -233,13 +218,13 @@ export function AllThreadsContent({
           timeBands={
             sortBy === 'lastReply' && sortDirection === 'desc' && !effectiveSortFreezeState
           }
-          countsSettled={isSettled}
+          isSettled={isSettled}
           filterScopeKey={sortControlSignature}
           ignoredFilter={effectiveFilterState.ignored}
           onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
           onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
           roomsById={roomsById}
-          pinnedByRoom={pinnedByRoom}
+          pinnedKeys={pinnedKeys}
           showRoomBadge={scope.kind === 'all' || activeRoomIds.length > 1}
           snoozeNow={snoozeNow}
           metaVersion={metaVersion}
@@ -250,14 +235,14 @@ export function AllThreadsContent({
           emptyKey={emptyKey}
           scrollMemory={scrollMemory}
           scrollMemoryKey={scopeKey}
-          indexPending={!isSettled}
           onOpenThread={handleOpenThread}
         />
 
         {showRoomControls && (rooms.length > 0 || scopeActive || hasDraft) && (
           <AllThreadsComposer
             scope={scope}
-            rooms={rooms}
+            draftKey={draftKey}
+            hasDraft={hasDraft}
             roomsById={roomsById}
             activeRoomIds={activeRoomIds}
             fileDropContainerRef={pageRef}

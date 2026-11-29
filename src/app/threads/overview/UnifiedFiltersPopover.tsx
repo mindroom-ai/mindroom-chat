@@ -10,6 +10,7 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { localDigits } from '../../lib/localDigits';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { SavedViewsPanel } from './SavedViewsPanel';
 import { ToolbarPopover } from './ToolbarPopover';
 import { PeoplePanel, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
@@ -221,6 +222,7 @@ export function UnifiedFiltersPopover({
     <ToolbarPopover
       name="filters"
       label={name(label, count)}
+      buttonLabel={null}
       active={count > 0}
       className={css.Popover}
       open={open}
@@ -228,9 +230,14 @@ export function UnifiedFiltersPopover({
       focusSeq={focusSeq}
       trigger={
         <>
-          <IconFilter size={14} aria-hidden="true" />
+          <IconFilter style={iconSizeStyle(14)} aria-hidden="true" />
           <Text size="T200">{label}</Text>
-          {count > 0 && <span className={css.Badge}>{digits(count)}</span>}
+          {count > 0 && (
+            <>
+              {' '}
+              <span className={css.Badge}>{digits(count)}</span>
+            </>
+          )}
         </>
       }
     >
@@ -254,7 +261,6 @@ export function UnifiedFiltersPopover({
                   className={css.Tab}
                   aria-selected={facet === active}
                   tabIndex={facet === active ? 0 : -1}
-                  aria-label={name(facet.label, facet.count)}
                   data-filter-facet={facet.id}
                   data-initial-focus={facet === active && !focusSave ? '' : undefined}
                   onKeyDown={navigate}
@@ -266,12 +272,13 @@ export function UnifiedFiltersPopover({
                 >
                   {facet.label}
                   {facet.id === 'saved' && savedViewsFacet?.matchedSavedView && (
-                    <IconStarFilled size={13} aria-hidden="true" />
+                    <IconStarFilled style={iconSizeStyle(13)} aria-hidden="true" />
                   )}
                   {facet.count > 0 && (
-                    <span aria-hidden="true" className={css.Badge}>
-                      {digits(facet.count)}
-                    </span>
+                    <>
+                      {' '}
+                      <span className={css.Badge}>{digits(facet.count)}</span>
+                    </>
                   )}
                 </button>
               ))}

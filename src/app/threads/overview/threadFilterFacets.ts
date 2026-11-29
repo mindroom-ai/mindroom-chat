@@ -18,7 +18,7 @@ export type FilterFacetId = keyof typeof FILTER_FACET_LABELS;
 
 export type RoomsFacet = {
   panel: React.ReactNode;
-  labels: ReadonlyMap<ScopeRuleId, string>;
+  labelOf: (id: ScopeRuleId) => string;
 };
 
 const VISIBILITY_ROWS = [

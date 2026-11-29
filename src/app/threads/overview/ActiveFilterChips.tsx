@@ -14,6 +14,7 @@ import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomF
 import { serializeThreadTextTerm } from '../../event-store/threads/threadFilterDsl';
 import { getScopeRuleChips, removeScopeRule } from '../../event-store/threads/threadFilterScope';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { localDigits } from '../../lib/localDigits';
 import { tagColor } from '../tags/threadTagColor';
@@ -129,9 +130,7 @@ export function ActiveFilterChips({
   };
 
   addFacet('rooms', getScopeRuleChips(state.scope), ({ id, mode }) => {
-    const name = revealDirectionControls(
-      roomsFacet?.labels.get(id) ?? id.slice(id.indexOf(':') + 1)
-    );
+    const name = roomsFacet?.labelOf(id) ?? revealDirectionControls(id.slice(id.indexOf(':') + 1));
     const ariaLabel = t(
       mode === 'include' ? 'allThreads.scope.include' : 'allThreads.scope.exclude',
       { name }
@@ -248,7 +247,7 @@ export function ActiveFilterChips({
         {
           key: 'saved',
           label: revealDirectionControls(matchedSavedView.name),
-          icon: <IconStarFilled size={13} aria-hidden="true" />,
+          icon: <IconStarFilled style={iconSizeStyle(13)} aria-hidden="true" />,
           facet: 'saved',
           update: 'clear',
         },
@@ -311,7 +310,7 @@ export function ActiveFilterChips({
               )}
             >
               {!facet && content}
-              <IconX size={13} aria-hidden="true" />
+              <IconX style={iconSizeStyle(13)} aria-hidden="true" />
             </button>
           </span>
         );
@@ -324,7 +323,7 @@ export function ActiveFilterChips({
           onMouseDown={(event) => event.preventDefault()}
           onClick={onSaveFilter}
         >
-          <IconPlus size={13} aria-hidden="true" />
+          <IconPlus style={iconSizeStyle(13)} aria-hidden="true" />
           {t('threadFilter.saveFilter')}
         </button>
       )}

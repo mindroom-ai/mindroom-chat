@@ -13,8 +13,8 @@ import {
   savedThreadViewsAccountAtom,
   saveSavedThreadView,
 } from '../../event-store/threads/savedThreadViews';
-import { useDebouncedThreadSearch } from '../all/useDebouncedThreadSearch';
 import { RoomThreadOverview } from './RoomThreadOverview';
+import { useDebouncedThreadSearch } from './useDebouncedThreadSearch';
 
 const noop = () => undefined;
 const overviewProps = {
@@ -83,7 +83,10 @@ it('saves draft searches, reapplies views, and restores focus on chip removal', 
   function Overview() {
     const [state, setState] = useState(garden);
     const [searchResetKey, setSearchResetKey] = useState(0);
-    const { update, search, clear, read } = useDebouncedThreadSearch(setState, false, true);
+    const { update, search, clear, read } = useDebouncedThreadSearch(setState, false, {
+      crossRoom: true,
+      delayMs: 250,
+    });
     const applyView = (filter: ThreadFilterState) => {
       clear();
       setState(filter);
