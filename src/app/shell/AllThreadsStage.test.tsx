@@ -260,7 +260,7 @@ it.each([
     expect(main()).toContain(screen.getByTestId('thread'));
     if (roomPath === spaceRoom) expect(probe.space?.hasWarmSpaceThreads()).toBe(false);
     act(() => skipActiveLiveSlide());
-    expect(overview).not.toBeVisible();
+    expect(overview.style.display).toBe('none');
     expect(probe.mounts).toBe(1);
 
     const lastPoll = probe.activePolls;
@@ -272,14 +272,14 @@ it.each([
       scene = begin();
     });
     expect(layer.hasAttribute('data-swipe-under-thread')).toBe(true);
-    expect(overview).toBeVisible();
+    expect(overview.style.display).not.toBe('none');
     expect(overview.dataset.passive).toBe('true');
     expect(overview.scrollTop).toBe(230);
     expect(probe.activePolls).toBe(lastPoll);
     expect(overview.querySelector('[aria-label="Back"]') !== null).toBe(kind === 'threads');
     expect(main()).not.toContain(overview);
     act(() => scene!.cleanup(false));
-    expect(overview).not.toBeVisible();
+    expect(overview.style.display).toBe('none');
     expect(probe.hideWithMarker.at(-1)).toBe(true);
     expect(layer.hasAttribute('data-swipe-under-thread')).toBe(false);
 
@@ -310,7 +310,7 @@ it('defers an alias entry slide and survives alias and local-echo replacement, b
   await navigate(alias, { state });
   expect(isLiveSlideActive()).toBe(false);
   expect(overview.isConnected).toBe(true);
-  expect(overview).not.toBeVisible();
+  expect(overview.style.display).toBe('none');
   await navigate(`${homeRoom}?threadId=~draft`, { replace: true, state });
   waitForAlias(false);
   expect(isLiveSlideActive()).toBe(true);
