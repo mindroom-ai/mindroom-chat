@@ -26,10 +26,8 @@ let motion: ReturnType<typeof standInForListMotion>;
 const list = () => screen.getByTestId('list');
 const row = (key: string) => list().querySelector<HTMLElement>(`[data-motion-row="${key}"]`)!;
 const rows = (count: number) => Array.from({ length: count }, (_, index) => `row${index}`);
-const transition = (target: Element, type: string, propertyName?: string) => {
-  const event = new Event(type, { bubbles: true });
-  target.dispatchEvent(propertyName ? Object.assign(event, { propertyName }) : event);
-};
+const transition = (target: Element, type: string, propertyName: string) =>
+  target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { propertyName }));
 
 // jsdom doesn't paint the first frame: take a copy of the inline styles at the style flush.
 const observeStarts = () => {
@@ -131,8 +129,9 @@ describe('useListMotion', () => {
     });
     expect(motion.glided()).toEqual(['c']);
 
-    // A synthetic transitionend with no property name finishes the whole play.
-    transition(left!, 'transitionend');
+    transition(left!, 'transitionend', 'opacity');
+    expect(left?.isConnected).toBe(true);
+    transition(left!, 'transitionend', 'scale');
     expect(left?.isConnected).toBe(false);
   });
 

@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { RenderMessageContent } from '../content/RenderMessageContent';
+import { MarkPop, optionPulse } from './QuestionCard.css';
 
 const answerQuestion = vi.hoisted(() => vi.fn());
 vi.mock('../reactions/answerQuestion', () => ({ answerQuestion }));
@@ -286,8 +287,7 @@ describe('QuestionCard', () => {
     }
   );
 
-  it('pulses an answered single option without folding or locking the card width', () => {
-    vi.useFakeTimers();
+  it('keeps the checkmark pop while a single option pulses, without locking the card width', () => {
     const held: { relations?: EventEmitter & { getRelations: () => MatrixEvent[] } } = {};
     const content = {
       ...questionContent(QUESTION_HTML.replace('<li>🔴 Red</li>\n', '')),
@@ -311,10 +311,14 @@ describe('QuestionCard', () => {
     expect(buttons()).toEqual([green]);
     expect(box.style.width).toBe('');
     expect(green?.hasAttribute('data-question-pulse')).toBe(true);
+    expect(box.querySelector(`.${MarkPop}`)).not.toBeNull();
     act(() => {
-      vi.advanceTimersByTime(380);
+      green?.dispatchEvent(
+        Object.assign(new Event('animationend'), { animationName: optionPulse })
+      );
     });
     expect(green?.hasAttribute('data-question-pulse')).toBe(false);
+    expect(box.querySelector(`.${MarkPop}`)).toBeNull();
   });
 
   it("moves focus from an option someone else's answer removes to the chosen one", () => {

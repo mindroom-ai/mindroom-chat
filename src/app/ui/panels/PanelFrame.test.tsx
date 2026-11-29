@@ -7,6 +7,7 @@ import { PanelHeaderControls } from './PanelFrame';
 import { ControlPill } from './PanelFrame.css';
 import { PanelFrameProvider, type PanelFrame } from './panelFrameContext';
 import { usePanelSlot } from './panelPresence';
+import { panelExit } from './panelPresence.css';
 import { ResizablePanel } from './ResizablePanel';
 import type { PanelLayout } from './roomPanels';
 
@@ -73,6 +74,7 @@ describe('the frame of a side panel', () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -179,10 +181,16 @@ describe('the frame of a side panel', () => {
 
   it('folded, closes at once instead of moving out from its width beside the conversation', () => {
     const { rerender } = render(<Slot panel={framed('folded', vi.fn())} />, { container: row() });
-    const getAnimations = vi.fn(() => []);
-    Object.defineProperty(panel(), 'getAnimations', { value: getAnimations });
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = computed(element, pseudo);
+      if (element.getAttribute('data-panel-motion') === 'exit') {
+        Object.defineProperty(style, 'animationName', { value: panelExit });
+      }
+      return style;
+    });
+
     rerender(<Slot />);
-    expect(getAnimations).not.toHaveBeenCalled();
     expect(screen.queryByTestId('panel')).toBeNull();
   });
   it('renders an open Fill/Fold strip when openStrip is enabled for legacy own-title panels', () => {

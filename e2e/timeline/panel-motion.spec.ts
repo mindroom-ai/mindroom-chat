@@ -8,6 +8,12 @@ import {
   seedRoomOverviewState,
   sendRoomMessage,
 } from '../helpers/matrix';
+import {
+  holdNextPanelMotion,
+  setPanelPlaybackRate,
+  watchPanelMotion,
+  type PanelMotionWindow,
+} from '../helpers/panelMotion';
 import { blockWebKitServiceWorkers } from '../helpers/webkit';
 
 // Panels beside the content (the page navigation and the room's members panel) open and close in
@@ -27,38 +33,12 @@ test.use({ viewport: { width: 1280, height: 900 }, video: 'off', ...blockWebKitS
 const NAV = '[data-testid="resizable-page-nav"]';
 const MEMBERS = '[data-testid="resizable-members-panel"]';
 
-type MotionWindow = {
-  panelHold?: string;
-  panelHeld?: CSSAnimation;
-  panelRate?: number;
-};
-
 test.beforeEach(async ({ page }) => {
   // The local Matrix fixture has no provisioning service.
   await page.route('**/v1/local-mindroom/connections', (route) =>
     route.fulfill({ json: { connections: [] } })
   );
-  // Observe CSS motions before the next paint. Hold one for stepping, or slow live sampling.
-  await page.addInitScript(() => {
-    const state = window as unknown as MotionWindow;
-    new MutationObserver((records) => {
-      for (const { target } of records) {
-        if (!(target instanceof HTMLElement) || !target.hasAttribute('data-panel-motion')) continue;
-        const hold = state.panelHold && target.matches(state.panelHold);
-        if (!hold && state.panelRate === undefined) continue;
-        const motion = target
-          .getAnimations()
-          .find((animation) => animation instanceof CSSAnimation);
-        if (!motion) continue;
-        if (hold) {
-          motion.pause();
-          motion.currentTime = 0;
-          state.panelHeld = motion;
-          state.panelHold = undefined;
-        } else if (state.panelRate !== undefined) motion.playbackRate = state.panelRate;
-      }
-    }).observe(document, { subtree: true, attributeFilter: ['data-panel-motion'] });
-  });
+  await watchPanelMotion(page);
   // Counts React's commits through the hook React DevTools uses (also in production builds).
   await page.addInitScript(() => {
     const commits = { count: 0 };
@@ -189,15 +169,15 @@ const stepMotion = async (
   selector: string,
   action: () => Promise<unknown>
 ): Promise<Stepped> => {
-  await page.evaluate((panelSelector) => {
-    Object.assign(window, { panelHold: panelSelector, panelHeld: undefined });
-  }, selector);
+  await holdNextPanelMotion(page, selector);
   await action();
-  await page.waitForFunction(() => !!(window as unknown as MotionWindow).panelHeld, undefined, {
-    timeout: 10_000,
-  });
+  await page.waitForFunction(
+    () => !!(window as unknown as PanelMotionWindow).panelHeld,
+    undefined,
+    { timeout: 10_000 }
+  );
   return page.evaluate(async (panelSelector) => {
-    const { panelHeld: animation } = window as unknown as MotionWindow;
+    const { panelHeld: animation } = window as unknown as PanelMotionWindow;
     if (!animation) throw new Error('No CSS panel animation to step.');
     const panel = document.querySelector(panelSelector);
     if (!panel) throw new Error(`No ${panelSelector} to step.`);
@@ -370,9 +350,7 @@ test('the page navigation and the members panel open and close in one motion @we
       to
     );
   }
-  await page.evaluate(() => {
-    (window as unknown as MotionWindow).panelRate = 0.25;
-  });
+  await setPanelPlaybackRate(page, 0.25);
   for (const [index, { selector, button, from, to }] of toggles.entries()) {
     const moved = await sample(page, selector, () => button.click());
     expectSmooth(moved.widths, from, to, 1);
@@ -389,10 +367,8 @@ test('the page navigation and the members panel open and close in one motion @we
   }
 
   // Right to left mirrors the motion: the members panel still closes toward its own edge.
-  await page.evaluate(() => {
-    (window as unknown as MotionWindow).panelRate = undefined;
-    document.documentElement.setAttribute('dir', 'rtl');
-  });
+  await setPanelPlaybackRate(page);
+  await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
   await expectStepped(
     page,
     MEMBERS,

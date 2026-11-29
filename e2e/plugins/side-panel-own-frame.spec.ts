@@ -197,7 +197,7 @@ test("on a phone the example plugin's own-frame card covers the conversation unt
 });
 
 type Panel = 'card' | 'members';
-type Motion = { animation: CSSAnimation; easing: string };
+type Motion = { animation: CSSAnimation; easing: string; target: HTMLElement };
 type MotionWindow = { panelMotions: Record<Panel, Motion[]> };
 
 /** Observes the real CSSAnimations before paint, so the test can choose when they finish. */
@@ -219,7 +219,8 @@ const watchPanelMotions = (page: Page, holdMembers = false) =>
           animation.pause();
           animation.currentTime = 0;
         }
-        motions.push({ animation, easing: getComputedStyle(target).animationTimingFunction });
+        const easing = getComputedStyle(target).animationTimingFunction;
+        motions.push({ animation, easing, target });
       }
     }).observe(document, { subtree: true, attributeFilter: ['data-panel-motion'] });
   }, holdMembers);
@@ -284,18 +285,11 @@ test("the example plugin's own-frame card moves in and out as the room's panels 
     expect(await widthOf(box)).toBe(336);
     await step(110);
     await expect(card(page)).toBeVisible();
-    // Keep the exit running on the exact frame where the turnaround reads it.
-    await page.evaluate(async () => {
-      const { animation } = (window as unknown as MotionWindow).panelMotions.card.at(-1)!;
-      animation.updatePlaybackRate(0);
-      animation.play();
-      await animation.ready;
-    });
     const leaving = await widthOf(box);
     expect(leaving).toBeGreaterThan(0);
     expect(leaving).toBeLessThan(336);
 
-    // Turned around as it moves out, it moves on from where it is and settles at its width.
+    // Turned around mid-exit, it moves on from where it is, even with native playback paused.
     await toggleCard(page, false);
     await expect(box).toHaveAttribute('data-panel-motion', 'enter');
     expect(await widthOf(box)).toBeCloseTo(leaving, -1);
@@ -312,13 +306,12 @@ test("the example plugin's own-frame card moves in and out as the room's panels 
     expect(await widthOf(box)).toBe(0);
     await step(110);
 
-    // The enter animation aims at the current styled width, not a captured endpoint. Cancel must
-    // restore that style and remove the motion's marker and custom properties in the same task.
+    // The enter aims at the current styled width, not a captured endpoint. Interrupting the
+    // animation in CSS dispatches animationcancel, which clears the marker and custom properties.
     const wider = 400;
     const probe = await box.evaluate(async (element: HTMLElement, width) => {
-      const { animation } = (window as unknown as MotionWindow).panelMotions.card.at(-1)!;
       const { style } = element;
-      const originalWidth = style.width;
+      const { width: originalWidth, animationName: originalName } = style;
       const size = () => element.getBoundingClientRect().width;
       const before = size();
       style.width = `${width}px`;
@@ -326,10 +319,14 @@ test("the example plugin's own-frame card moves in and out as the room's panels 
       const retargeted = size();
       const customProperties = () => Array.from(style).filter((name) => name.startsWith('--'));
       const motionProperties = customProperties();
-      animation.cancel();
+      await new Promise<void>((resolve) => {
+        element.addEventListener('animationcancel', () => resolve(), { once: true });
+        style.animationName = 'none';
+      });
       const marker = element.getAttribute('data-panel-motion');
       const propertiesAfterCancel = customProperties();
       const canceledWidth = size();
+      style.animationName = originalName;
       style.width = originalWidth;
       return {
         before,
@@ -374,12 +371,17 @@ test("a panel swapped out as it moves out leaves the next panel's exit alone, th
     const conversation = roomHeader(page);
     const members = panelLocator(page, 'members');
     await watchPanelMotions(page, true);
-    /** Ends the last motion of the card's box or of the members panel, and lets the room render. */
+    /** Ends the last motion (simulating late delivery if detached), then lets the room render. */
     const finish = (which: Panel) =>
       page.evaluate(async (name) => {
         const last = (window as unknown as MotionWindow).panelMotions[name].at(-1);
         if (!last) throw new Error(`No CSS animation for ${name}`);
-        last.animation.finish();
+        if (last.target.isConnected) last.animation.finish();
+        else {
+          last.target.dispatchEvent(
+            new AnimationEvent('animationend', { animationName: last.animation.animationName })
+          );
+        }
         const frame = () => new Promise(requestAnimationFrame);
         await frame();
         await frame();

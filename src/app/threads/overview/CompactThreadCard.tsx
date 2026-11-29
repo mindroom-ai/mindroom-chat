@@ -13,7 +13,7 @@ import { iconSizeStyle } from '../../ui/iconSize';
 import { ThreadStreamingDot } from '../ThreadStreamingDot';
 import { ThreadTagPill } from '../tags/ThreadTagPill';
 import { ownDirectionBlock } from '../../ui/directional';
-import { badgePop, restartCssAnimation } from '../../ui/cssMotion';
+import { popBadge, restartCssAnimation } from '../../ui/cssMotion';
 import { motionAllowed } from '../../ui/listMotion';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { OverflowChip } from '../ThreadContextBanner.css';
@@ -57,8 +57,8 @@ type Shown = Pick<CompactThreadCardViewModel, 'lastActivityTs' | 'isStreaming' |
 const useShowChange = (cardRef: RefObject<HTMLElement | null>, now: Shown): void => {
   const { lastActivityTs, isStreaming, messageCount } = now;
   const shownRef = useRef<Shown>(now);
-  const active = useRef(new Map<string, { element: HTMLElement; cancel: () => void }>());
-  useEffect(() => () => active.current.forEach(({ cancel }) => cancel()), []);
+  const active = useRef(new Set<() => void>());
+  useEffect(() => () => active.current.forEach((cancel) => cancel()), []);
   useEffect(() => {
     const before = shownRef.current;
     shownRef.current = { lastActivityTs, isStreaming, messageCount };
@@ -72,30 +72,27 @@ const useShowChange = (cardRef: RefObject<HTMLElement | null>, now: Shown): void
     if (!card || !(justReplied || runEnded) || !motionAllowed()) return;
     const show = (
       element: HTMLElement | null,
-      attr: string,
-      ms: number,
-      animationName: string,
-      pseudoElement?: string
+      start: (element: HTMLElement, onCleanup: () => void) => () => void
     ) => {
-      const prior = active.current.get(attr);
-      if (prior?.element !== element) prior?.cancel();
       if (!element) return;
-      const cancel = restartCssAnimation(element, attr, ms, {
-        animationName,
-        pseudoElement,
-        onCleanup: () => active.current.delete(attr),
-      });
-      active.current.set(attr, { element, cancel });
+      const cancel = start(element, () => active.current.delete(cancel));
+      active.current.add(cancel);
     };
-    show(card, 'data-compact-card-changed', 1650, css.cardTint, '::after');
-    show(
-      card.querySelector('[data-compact-card-preview]'),
-      'data-compact-card-preview-in',
-      320,
-      css.previewIn
+    show(card, (element, onCleanup) =>
+      restartCssAnimation(element, 'data-compact-card-changed', 1650, {
+        animationName: css.cardTint,
+        pseudoElement: '::after',
+        onCleanup,
+      })
+    );
+    show(card.querySelector('[data-compact-card-preview]'), (element, onCleanup) =>
+      restartCssAnimation(element, 'data-compact-card-preview-in', 320, {
+        animationName: css.previewIn,
+        onCleanup,
+      })
     );
     if (messageCount > before.messageCount) {
-      show(card.querySelector('[data-compact-card-reply-count]'), 'data-motion-pop', 360, badgePop);
+      show(card.querySelector('[data-compact-card-reply-count]'), popBadge);
     }
   }, [cardRef, lastActivityTs, isStreaming, messageCount]);
 };

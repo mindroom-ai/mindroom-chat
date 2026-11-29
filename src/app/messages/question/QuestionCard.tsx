@@ -14,7 +14,7 @@ import {
   type InteractiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
 import { ownDirectionLine } from '../../ui/directional';
-import { restartCssAnimation } from '../../ui/cssMotion';
+import { onCssTransitionDone, restartCssAnimation } from '../../ui/cssMotion';
 import { transition } from '../../ui/styles/transition';
 import { LONGEST_PLAY_MS, motionAllowed } from '../../ui/listMotion';
 import { answerQuestion } from '../reactions/answerQuestion';
@@ -61,15 +61,16 @@ const useReactions = (mEvent: MatrixEvent, roomId: string | undefined): MatrixEv
   return relations?.getRelations() ?? [];
 };
 
+const FOLDED = Object.entries({
+  height: '0px',
+  opacity: '0',
+  'margin-block-start': '0px',
+  'padding-block-start': '0px',
+  'padding-block-end': '0px',
+  'border-width': '0px',
+});
 const FOLD_TRANSITION = transition(
-  [
-    'height',
-    'opacity',
-    'margin-block-start',
-    'padding-block-start',
-    'padding-block-end',
-    'border-width',
-  ],
+  FOLDED.map(([property]) => property),
   '320ms',
   'cubic-bezier(.2, .8, .2, 1)'
 );
@@ -89,9 +90,6 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
   }
   // The card's width while it waits, which it keeps while the options fold.
   const openWidth = useRef<number>(undefined);
-  const cancelPulse = useRef<() => void>(undefined);
-  // A single option keeps pulsing after folding ends; only withdrawal/unmount interrupts it.
-  useLayoutEffect(() => () => cancelPulse.current?.(), [answered]);
   useEffect(() => {
     const card = cardRef.current;
     if (answered || !card || typeof ResizeObserver === 'undefined') return undefined;
@@ -115,18 +113,25 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
       const { marginBlockStart, paddingBlockStart, paddingBlockEnd } = getComputedStyle(row);
       return { height, marginBlockStart, paddingBlockStart, paddingBlockEnd };
     });
+    let live = true;
+    const finish = () => {
+      if (live) setFolding(false);
+    };
     const chosen = card.querySelector<HTMLElement>('button[aria-pressed="true"]');
-    if (chosen) {
-      cancelPulse.current = restartCssAnimation(chosen, 'data-question-pulse', 380, {
+    const cancelPulse =
+      chosen &&
+      restartCssAnimation(chosen, 'data-question-pulse', 380, {
         animationName: css.optionPulse,
-        onCleanup: () => {
-          cancelPulse.current = undefined;
-        },
+        onCleanup: others.length === 0 ? finish : undefined,
       });
-    }
+    const stopPulse = () => {
+      live = false;
+      cancelPulse?.();
+    };
     if (others.length === 0) {
-      setFolding(false);
-      return undefined;
+      // Keep the checkmark pop in the same phase as the lone option's pulse, without a fold.
+      if (!cancelPulse) finish();
+      return stopPulse;
     }
     card.style.width = `${openWidth.current ?? width}px`;
     others.forEach((row, i) =>
@@ -138,47 +143,30 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
       style.opacity = '0.35';
     });
 
-    const pending = new Set<EventTarget>(others);
-    const end = (event: TransitionEvent) => {
-      if (
-        event.target !== event.currentTarget ||
-        (event.propertyName && event.propertyName !== 'height')
-      )
-        return;
-      if (event.currentTarget && pending.delete(event.currentTarget) && pending.size === 0)
-        setFolding(false);
-    };
+    let remaining = others.length;
+    const detach: (() => void)[] = [];
     const fold = window.setTimeout(() => {
       others.forEach((row) => {
-        row.addEventListener('transitionend', end);
-        Object.assign(row.style, {
-          transition: FOLD_TRANSITION,
-          height: '0px',
-          opacity: '0',
-          marginBlockStart: '0px',
-          paddingBlockStart: '0px',
-          paddingBlockEnd: '0px',
-          borderWidth: '0px',
-        });
+        detach.push(
+          onCssTransitionDone(row, ['height'], () => {
+            remaining -= 1;
+            if (remaining === 0) finish();
+          })
+        );
+        row.style.transition = FOLD_TRANSITION;
+        FOLDED.forEach(([property, value]) => row.style.setProperty(property, value));
       });
     }, 220);
-    const deadline = window.setTimeout(() => setFolding(false), LONGEST_PLAY_MS);
+    const deadline = window.setTimeout(finish, LONGEST_PLAY_MS);
     return () => {
       window.clearTimeout(fold);
       window.clearTimeout(deadline);
-      cancelPulse.current?.();
+      stopPulse();
+      detach.forEach((stop) => stop());
       card.style.width = '';
-      others.forEach((row) => {
-        row.removeEventListener('transitionend', end);
-        Object.assign(row.style, {
-          transition: '',
-          height: '',
-          opacity: '',
-          marginBlockStart: '',
-          paddingBlockStart: '',
-          paddingBlockEnd: '',
-          borderWidth: '',
-        });
+      others.forEach(({ style }) => {
+        style.transition = '';
+        FOLDED.forEach(([property]) => style.removeProperty(property));
       });
     };
   }, [cardRef, folding]);

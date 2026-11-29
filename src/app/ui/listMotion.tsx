@@ -33,7 +33,6 @@ const LEAVE_TRANSITION = transition(
 type RowPlay = {
   row: HTMLElement;
   kind: 'glide' | 'enter' | 'leave';
-  paused: boolean;
   detach?: () => void;
   finish: () => void;
 };
@@ -137,7 +136,6 @@ const startGlide = (play: RowPlay) => {
   play.detach = onCssTransitionDone(row, GLIDE_PROPERTIES, play.finish);
   row.style.transition = GLIDE_TRANSITION;
   row.style.translate = 'none';
-  play.paused = false;
 };
 
 /** Plays the change from `before` to the list as it is now. */
@@ -205,11 +203,7 @@ const play = (
     if (kind === 'leave') list.prepend(row);
   });
   // Commit all first frames in one style-only pass, before setting any destinations.
-  starts.forEach(({ row, kind }) => {
-    const shown = getComputedStyle(row);
-    if (kind === 'glide') void shown.translate;
-    else void shown.opacity;
-  });
+  starts.forEach(({ row }) => void getComputedStyle(row).opacity);
 
   const batch = new Set<RowPlay>();
   const timer = window.setTimeout(() => batch.forEach(({ finish }) => finish()), LONGEST_PLAY_MS);
@@ -217,7 +211,6 @@ const play = (
     const run: RowPlay = {
       row,
       kind,
-      paused: kind === 'glide' && holdOnStart,
       finish: () => {
         if (!active.delete(run)) return;
         run.detach?.();
@@ -237,7 +230,7 @@ const play = (
     active.add(run);
     batch.add(run);
     if (kind === 'glide') {
-      if (!run.paused) startGlide(run);
+      if (!holdOnStart) startGlide(run);
     } else if (kind === 'enter') {
       run.detach = onCssTransitionDone(row, ENTER_PROPERTIES, run.finish);
       Object.assign(row.style, {
@@ -261,7 +254,6 @@ const holdNow = (play: RowPlay): void => {
     play.finish();
     return;
   }
-  play.paused = true;
   play.detach?.();
   play.detach = undefined;
   row.style.transition = 'none';
@@ -349,7 +341,9 @@ export const useListMotion = (
     [listRef]
   );
   const letGo = useCallback(() => {
-    const held = [...runningRef.current].filter(({ paused, row }) => paused && row.isConnected);
+    const held = [...runningRef.current].filter(
+      ({ kind, detach, row }) => kind === 'glide' && !detach && row.isConnected
+    );
     held.forEach(({ row }) => void getComputedStyle(row).translate);
     held.forEach(startGlide);
     pressRef.current = undefined;
@@ -417,7 +411,7 @@ export const useListMotion = (
       const pressed = ({ row }: RowPlay) => Number(row.contains(target));
       // Hold the pressed row before it can glide further away from the pointer.
       [...runningRef.current]
-        .filter(({ kind, paused }) => kind === 'glide' && !paused)
+        .filter(({ kind, detach }) => kind === 'glide' && !!detach)
         .sort((a, b) => pressed(b) - pressed(a))
         .forEach(holdNow);
       pressRef.current = { id, at: performance.now() };

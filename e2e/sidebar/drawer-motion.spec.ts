@@ -8,6 +8,12 @@ import {
   setAccountData,
   setDirectAccountData,
 } from '../helpers/matrix';
+import {
+  holdNextPanelMotion,
+  setPanelPlaybackRate,
+  watchPanelMotion,
+  type PanelMotionWindow,
+} from '../helpers/panelMotion';
 import { blockWebKitServiceWorkers, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -126,44 +132,17 @@ const account = (): Promise<Account> => {
   return seeded;
 };
 
-type DrawerWindow = {
-  drawerHold?: boolean;
-  drawerHeld?: CSSAnimation;
-  drawerRate?: number;
+type DrawerWindow = PanelMotionWindow & {
   drawerPage?: Element | null;
   drawerSampling?: Promise<number[]>;
 };
-
-/** Observes the panel's CSS animation before paint, to step it or slow live sampling. */
-const watchDrawer = (page: Page) =>
-  page.addInitScript((selector: string) => {
-    const state = window as unknown as DrawerWindow;
-    new MutationObserver((records) => {
-      if (!state.drawerHold && state.drawerRate === undefined) return;
-      for (const { target } of records) {
-        if (!(target instanceof HTMLElement) || !target.matches(`${selector}[data-panel-motion]`))
-          continue;
-        const motion = target
-          .getAnimations()
-          .find((animation) => animation instanceof CSSAnimation);
-        if (!motion) continue;
-        if (state.drawerHold) {
-          motion.pause();
-          motion.currentTime = 0;
-          state.drawerHeld = motion;
-          state.drawerHold = false;
-        } else if (state.drawerRate !== undefined) motion.playbackRate = state.drawerRate;
-        break;
-      }
-    }).observe(document, { subtree: true, attributeFilter: ['data-panel-motion'] });
-  }, NAV);
 
 const signIn = async (page: Page, username: string) => {
   // The slot has no provisioning service.
   await page.route('**/v1/local-mindroom/connections', (route) =>
     route.fulfill({ json: { connections: [] } })
   );
-  await watchDrawer(page);
+  await watchPanelMotion(page, NAV);
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
   // Until the first sync, a catching-up bar above the shell changes the layout.
   await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 60_000 });
@@ -188,23 +167,21 @@ type Motion = {
  */
 const stepMotion = async (page: Page, action: () => Promise<unknown>): Promise<Motion> => {
   await page.evaluate(() => {
-    const state = window as unknown as DrawerWindow;
-    state.drawerHold = true;
-    state.drawerHeld = undefined;
-    state.drawerPage = document.querySelector('main[data-page-main]');
+    (window as unknown as DrawerWindow).drawerPage = document.querySelector('main[data-page-main]');
   });
+  await holdNextPanelMotion(page, NAV);
   await action();
   return page.evaluate(async (selector) => {
     const state = window as unknown as DrawerWindow;
     const nextFrame = () => new Promise(requestAnimationFrame);
     // A motion starts in the commit the action causes; a busy page may take a few frames.
-    for (let frame = 0; frame < 30 && !state.drawerHeld; frame += 1) await nextFrame();
-    state.drawerHold = false;
+    for (let frame = 0; frame < 30 && !state.panelHeld; frame += 1) await nextFrame();
+    state.panelHold = undefined;
     const samePage =
       !!state.drawerPage && state.drawerPage === document.querySelector('main[data-page-main]');
     const width = () =>
       Math.round((document.querySelector(selector)?.getBoundingClientRect().width ?? 0) * 10) / 10;
-    const animation = state.drawerHeld;
+    const animation = state.panelHeld;
     if (!animation) return { moved: false, frames: [width()], duration: 0, to: 0, samePage };
     const duration = Number(animation.effect?.getComputedTiming().duration);
     const frames: number[] = [];
@@ -278,12 +255,6 @@ const collapseButton = (page: Page) => railButton(page, 'Collapse navigation pan
 const expandButton = (page: Page) => railButton(page, 'Expand navigation panel');
 const toggleButton = (page: Page) =>
   rail(page).getByRole('button', { name: /^(Collapse|Expand) navigation panel$/ });
-
-/** Slows each new panel motion, so a busy machine still renders many intermediate frames. */
-const setPlaybackRate = (page: Page, rate?: number) =>
-  page.evaluate((playbackRate) => {
-    (window as unknown as DrawerWindow).drawerRate = playbackRate;
-  }, rate);
 
 /**
  * Opens and closes the panel every way there is, on a desktop window, and checks that each one
@@ -399,7 +370,7 @@ const checkDesktop = async (page: Page, { username, spaces }: Account) => {
     );
 
     // Live, frame by frame: a space click opens the panel as the toggle does.
-    await setPlaybackRate(page, 0.25);
+    await setPanelPlaybackRate(page, 0.25);
     await collapseButton(page).click();
     await expect.poll(() => widthOf(page)).toBe(0);
     const toggled = await sampleFrames(page, () => expandButton(page).click());
@@ -407,7 +378,7 @@ const checkDesktop = async (page: Page, { username, spaces }: Account) => {
     await expect.poll(() => widthOf(page)).toBe(0);
     const clicked = await sampleFrames(page, () => spaceButton(page, at(7)).click());
     report.push(`live toggle: ${toggled}`, `live space click: ${clicked}`);
-    await setPlaybackRate(page);
+    await setPanelPlaybackRate(page);
     expectGrows('live toggle', toggled, WIDTH);
     expectGrows('live space click', clicked, WIDTH);
 

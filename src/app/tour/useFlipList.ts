@@ -56,10 +56,7 @@ export const useFlipList = (listRef: RefObject<HTMLElement | null>, order: strin
         style.transition = '';
         style.translate = '';
         if (arrival) style.opacity = '';
-        if (active.size === 0) {
-          window.clearTimeout(timer);
-          if (stopRef.current === stop) stopRef.current = undefined;
-        }
+        if (active.size === 0) window.clearTimeout(timer);
       };
       const detach = onCssTransitionDone(row, properties, cleanup);
       active.add(cleanup);

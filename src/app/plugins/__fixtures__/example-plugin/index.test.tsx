@@ -12,7 +12,12 @@ import {
   type PluginEvent,
 } from '@mindroom/client-sdk/core';
 import { renderPluginComponent } from '@mindroom/client-sdk/testing';
-import { animatePanel, type PanelPresence, type SurfacePinch } from '@mindroom/client-sdk/ui';
+import {
+  animatePanel,
+  type PanelMotion,
+  type PanelPresence,
+  type SurfacePinch,
+} from '@mindroom/client-sdk/ui';
 import plugin from './index';
 
 // jsdom lays nothing out, so a focus trap finds nothing it could focus and throws; its menu's trap
@@ -592,13 +597,15 @@ describe('example plugin', () => {
     async (_where, layout, screenSize, moves) => {
       const card = plugin.sidePanels?.find(({ id }) => id === 'card');
       if (!card) throw new Error('the example plugin has no card');
-      let finish!: (motion: Animation) => void;
+      let finish!: (motion: PanelMotion) => void;
       // The plugin only waits for the result's completion; CSS is tested by the app and E2E.
-      const exit = {
-        finished: new Promise<Animation>((resolve) => {
+      const exit: PanelMotion = {
+        playState: 'running',
+        cancel: vi.fn(),
+        finished: new Promise<PanelMotion>((resolve) => {
           finish = resolve;
         }),
-      } as Animation;
+      };
       const motion = vi.mocked(animatePanel);
       motion.mockClear();
       if (moves) motion.mockReturnValueOnce(exit);

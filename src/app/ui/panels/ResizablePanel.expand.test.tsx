@@ -184,6 +184,7 @@ describe('dragging a side panel past its widest', () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     for (const name of ['setPointerCapture', 'hasPointerCapture', 'releasePointerCapture']) {
       Reflect.deleteProperty(HTMLElement.prototype, name);
@@ -462,16 +463,17 @@ describe('dragging a side panel past its widest', () => {
     expect(stored()).toBe(240);
   });
 
-  it('clears collapse overlay and charging on exit phase while gliding out from minWidth', () => {
+  it('clears collapse overlay and charging on exit phase while gliding out from minWidth', async () => {
     renderStatefulPanel();
     const panel = panelEl();
-    const exit = {
-      animationName: panelExit,
-      playState: 'running',
-      cancel: vi.fn(),
-      finished: new Promise(() => undefined),
-    };
-    Object.defineProperty(panel, 'getAnimations', { value: () => [exit] });
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = computed(element, pseudo);
+      if (element === panel && element.getAttribute('data-panel-motion') === 'exit') {
+        Object.defineProperty(style, 'animationName', { value: panelExit });
+      }
+      return style;
+    });
 
     dragTo(150);
     expectCollapse(ARMED_COLLAPSE);
@@ -481,6 +483,13 @@ describe('dragging a side panel past its widest', () => {
     expect(panel.dataset.panelMotion).toBe('exit');
     expect(panel.style.getPropertyValue('--mr-panel-from-width')).toBe('200px');
     expect(panel.style.getPropertyValue('--mr-panel-to-width')).toBe('0px');
+
+    await act(async () => {
+      for (const type of ['animationstart', 'animationend']) {
+        panel.dispatchEvent(Object.assign(new Event(type), { animationName: panelExit }));
+      }
+    });
+    expect(screen.queryByTestId('panel')).toBeNull();
   });
 
   it('leaves non-collapsible panels unaffected and omits the fold badge without collapseLabel', () => {

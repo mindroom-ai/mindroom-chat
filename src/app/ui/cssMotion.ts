@@ -1,4 +1,4 @@
-export { badgePop } from './cssMotion.css';
+import { badgePop } from './cssMotion.css';
 
 const activeAnimations = new WeakMap<HTMLElement, Map<string, () => void>>();
 
@@ -58,6 +58,9 @@ export const restartCssAnimation = (
   return cleanup;
 };
 
+export const popBadge = (element: HTMLElement, onCleanup?: () => void): (() => void) =>
+  restartCssAnimation(element, 'data-motion-pop', 360, { animationName: badgePop, onCleanup });
+
 /** Listen only to this run's properties, not a child or a superseded transition. */
 export const onCssTransitionDone = (
   row: HTMLElement,
@@ -73,9 +76,8 @@ export const onCssTransitionDone = (
   const finish = (event: TransitionEvent) => {
     if (!own(event) || (event.isTrusted && !running.has(event.propertyName))) return;
     if (
-      !event.propertyName ||
-      (pending.delete(event.propertyName) &&
-        (event.type === 'transitioncancel' || pending.size === 0))
+      pending.delete(event.propertyName) &&
+      (event.type === 'transitioncancel' || pending.size === 0)
     )
       done();
   };

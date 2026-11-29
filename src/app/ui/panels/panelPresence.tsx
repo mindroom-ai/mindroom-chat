@@ -11,7 +11,7 @@ import {
   useState,
 } from 'react';
 
-import { panelEnter, panelExit } from './panelPresence.css';
+import { panelEnter, panelExit, panelMotionMs } from './panelPresence.css';
 
 /**
  * Where a panel is in its life: `shown` (there from the first render, so it does not move in),
@@ -153,6 +153,11 @@ export function usePanelForm<Form>(form: Form): Form {
 /** A panel's width and the gap it adds beside itself, both in pixels. */
 export type PanelSize = { width: number; gap: number };
 
+/** Observe or cancel panel motion without exposing a native animation object. */
+export type PanelMotion = Pick<Animation, 'playState' | 'cancel'> & {
+  readonly finished: Promise<PanelMotion>;
+};
+
 const prefersReducedMotion = (): boolean =>
   typeof window !== 'undefined' &&
   typeof window.matchMedia === 'function' &&
@@ -225,9 +230,15 @@ export const animatePanel = (
   from: PanelSize,
   to: PanelSize,
   hold: boolean
-): Animation | undefined => {
+): PanelMotion | undefined => {
   panelMotions.get(panel)?.();
-  if (prefersReducedMotion() || typeof panel.getAnimations !== 'function') return undefined;
+  if (
+    prefersReducedMotion() ||
+    typeof panel.setAttribute !== 'function' ||
+    typeof getComputedStyle !== 'function' ||
+    !panel.isConnected
+  )
+    return undefined;
   void getComputedStyle(panel).animationName;
   panel.style.setProperty('--mr-panel-from-width', `${from.width}px`);
   panel.style.setProperty('--mr-panel-from-margin', `${-from.gap}px`);
@@ -236,33 +247,86 @@ export const animatePanel = (
     panel.style.setProperty('--mr-panel-to-margin', `${-to.gap}px`);
   }
   panel.setAttribute('data-panel-motion', hold ? 'exit' : 'enter');
-  void getComputedStyle(panel).animationName;
+  const { animationName: activeName, display } = getComputedStyle(panel);
   const expectedName = hold ? panelExit : panelEnter;
-  const animation = panel
-    .getAnimations()
-    .find((candidate) => 'animationName' in candidate && candidate.animationName === expectedName);
-  if (!animation) {
+  if (
+    display === 'none' ||
+    !activeName ||
+    !activeName.split(',').some((name) => name.trim() === expectedName)
+  ) {
     clearPanelMotion(panel);
     return undefined;
   }
-  const cleanup = () => {
-    if (panelMotions.get(panel) !== cleanup) return;
+
+  let playState: PanelMotion['playState'] = 'running';
+  let resolve!: (motion: PanelMotion) => void;
+  let reject!: (reason: DOMException) => void;
+  const finished = new Promise<PanelMotion>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  // Consumers need not observe an enter's promise just to be able to cancel it.
+  void finished.catch(() => undefined);
+  const motion: PanelMotion = {
+    get playState() {
+      return playState;
+    },
+    cancel,
+    finished,
+  };
+  const { ownerDocument } = panel;
+  const clear = () => {
+    if (panelMotions.get(panel) !== cancel) return;
     panelMotions.delete(panel);
     clearPanelMotion(panel);
   };
-  panelMotions.set(panel, cleanup);
-  // Clients can cancel and immediately read the layout. Promise rejection alone is too late,
-  // and a completed, forward-filled exit's finished promise will never reject.
-  const cancel = animation.cancel.bind(animation);
-  Object.defineProperty(animation, 'cancel', {
-    configurable: true,
-    value: () => {
-      cleanup();
-      cancel();
-    },
-  });
-  void animation.finished.then(hold ? undefined : cleanup, cleanup);
-  return animation;
+  const stopWatching = () => {
+    window.clearTimeout(startup);
+    panel.removeEventListener('animationstart', onStart);
+    panel.removeEventListener('animationend', onEnd);
+    panel.removeEventListener('animationcancel', onCancel);
+    ownerDocument.removeEventListener('visibilitychange', onVisibility);
+  };
+  function cancel() {
+    if (playState === 'idle') return;
+    playState = 'idle';
+    stopWatching();
+    clear();
+    reject(new DOMException('The animation was cancelled.', 'AbortError'));
+  }
+  const complete = () => {
+    if (playState !== 'running') return;
+    playState = 'finished';
+    stopWatching();
+    if (!hold) clear();
+    resolve(motion);
+  };
+  const matches = (event: AnimationEvent) =>
+    event.target === panel && event.animationName === expectedName && !event.pseudoElement;
+  let started = false;
+  const onStart = (event: AnimationEvent) => {
+    if (!matches(event)) return;
+    started = true;
+    window.clearTimeout(startup);
+  };
+  // A previous CSS run's cancellation can be delivered after its replacement installs listeners.
+  const isCurrent = (event: AnimationEvent) => matches(event) && (started || !event.isTrusted);
+  const onEnd = (event: AnimationEvent) => {
+    if (isCurrent(event)) complete();
+  };
+  const onCancel = (event: AnimationEvent) => {
+    if (isCurrent(event)) cancel();
+  };
+  const onVisibility = () => {
+    if (ownerDocument.visibilityState === 'hidden') complete();
+  };
+  const startup = window.setTimeout(complete, panelMotionMs + 150);
+  panelMotions.set(panel, cancel);
+  panel.addEventListener('animationstart', onStart);
+  panel.addEventListener('animationend', onEnd);
+  panel.addEventListener('animationcancel', onCancel);
+  ownerDocument.addEventListener('visibilitychange', onVisibility);
+  return motion;
 };
 
 /** How long `data-just-filled` stays on after filling to drive the Fill button landing pulse. */

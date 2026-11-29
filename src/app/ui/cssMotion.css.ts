@@ -7,6 +7,6 @@ export const badgePop = keyframes({
 });
 
 globalStyle('[data-motion-pop="true"]', {
-  animation: `${badgePop} 240ms`,
+  animation: `${badgePop} 240ms linear`,
   '@media': { '(prefers-reduced-motion: reduce)': { animation: 'none' } },
 });

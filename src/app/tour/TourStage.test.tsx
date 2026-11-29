@@ -244,12 +244,16 @@ describe('TourStage', () => {
     const count = () => parts('filterBar')[0]?.querySelector('[data-thread-count]')?.textContent;
     const filtersText = () =>
       parts('filterUnresolved')[0]?.textContent?.trim().replace(/\s+/g, ' ');
+    const fadingCards = () =>
+      [...stage().querySelectorAll<HTMLElement>('[data-tour-card]')]
+        .filter((row) => row.style.transition.includes('opacity'))
+        .map((row) => row.dataset.tourCard);
     const { rerender } = render(at(1));
     expect(filtersText()).toBe('Filters');
     expect(cardIds()).toEqual(['launch', 'budget', 'website']);
     expect(count()).toBe('3');
     // The cards the list starts with do not fade in.
-    expect(stage().querySelector('[data-tour-card][style*="transition"]')).toBeNull();
+    expect(fadingCards()).toEqual([]);
 
     // jsdom does not render the first frame; observe it when FLIP flushes the start styles.
     const fadedIn = new Set<string>();
@@ -278,18 +282,22 @@ describe('TourStage', () => {
     const vendor = stage().querySelector<HTMLElement>('[data-tour-card="vendor"]')!;
     expect(vendor.querySelector('[data-compact-card-resolved-badge]')).toBeTruthy();
     expect([...fadedIn]).toEqual(['vendor']);
-    expect(vendor.style.transition).toContain('opacity');
+    expect(fadingCards()).toEqual(['vendor']);
 
     // After fading in, the same card stays still as the ring moves to it.
-    vendor.dispatchEvent(new Event('transitionend'));
+    for (const propertyName of ['opacity', 'translate']) {
+      vendor.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName }));
+    }
     rerender(at(3));
     expect(stage().querySelector('[data-tour-card="vendor"]')).toBe(vendor);
     expect(vendor.style.transition).toBe('');
+    expect(fadingCards()).toEqual([]);
 
     rerender(at(4));
     expect(filtersText()).toBe('Filters');
     expect(cardIds()).toEqual(['launch', 'budget', 'website']);
     expect(count()).toBe('3');
+    expect(fadingCards()).toEqual([]);
   });
 
   it("shows each thread's first message with its real reply chip and participants in the Threads view", () => {

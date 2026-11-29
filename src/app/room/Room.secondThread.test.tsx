@@ -241,6 +241,7 @@ afterEach(() => {
   cleanup();
   getDefaultStore().set(callPanelRoomAtom, undefined);
   clearCallWindowStore('@alice:example.org');
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -386,23 +387,25 @@ describe('the second thread beside the open one', () => {
     expect(panel()?.querySelector('[data-thread-view="$b"]')).toBeTruthy();
   });
   it('a closing B keeps no live thread view while its panel moves out', async () => {
-    // The exit motion never finishes, so the panel's shell stays on screen.
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
-    const exit = {
-      animationName: panelExit,
-      playState: 'running',
-      cancel: vi.fn(),
-      finished: new Promise(() => undefined),
-    };
     await renderRoom('$a');
     await openBeside('$b');
     const shell = panel()!;
-    Object.defineProperty(shell, 'getAnimations', { value: () => [exit] });
+    const computed = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = computed(element, pseudo);
+      if (element === shell && element.getAttribute('data-panel-motion') === 'exit') {
+        Object.defineProperty(style, 'animationName', { value: panelExit });
+      }
+      return style;
+    });
     expect(liveViews()).toBe(1);
 
     await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
     expect(panel()).toBe(shell);
     expect(shell.dataset.panelMotion).toBe('exit');
+    // Leave the exit in flight so reopening B interrupts it.
+    shell.dispatchEvent(Object.assign(new Event('animationstart'), { animationName: panelExit }));
     expect(liveViews()).toBe(0);
 
     await openBeside('$b');

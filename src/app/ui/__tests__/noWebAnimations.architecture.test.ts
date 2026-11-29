@@ -2,19 +2,12 @@ import { relative } from 'node:path';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
 import {
+  accessedMemberName,
   parseSourceFile,
   REPO_ROOT,
   repoFile,
   walkProductionSources,
 } from '../../../test/architecture';
-
-const memberName = (member: ts.Expression): string | undefined => {
-  if (ts.isPropertyAccessExpression(member)) return member.name.text;
-  if (ts.isElementAccessExpression(member) && ts.isStringLiteralLike(member.argumentExpression)) {
-    return member.argumentExpression.text;
-  }
-  return undefined;
-};
 
 const startsWebAnimation = (node: ts.Node): boolean => {
   if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return false;
@@ -27,7 +20,7 @@ const startsWebAnimation = (node: ts.Node): boolean => {
     ts.isTypeAssertionExpression(callee)
   )
     callee = callee.expression;
-  const member = memberName(callee);
+  const member = accessedMemberName(callee);
   if (ts.isCallExpression(node)) return member === 'animate';
   const name = ts.isIdentifier(callee) ? callee.text : member;
   return name === 'Animation' || name === 'KeyframeEffect';

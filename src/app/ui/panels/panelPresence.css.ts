@@ -1,9 +1,8 @@
 import { globalStyle, keyframes } from '@vanilla-extract/css';
 import { motion } from '../styles/Motion.css';
 
-export const PANEL_MOTION_MS = 220;
-export const PANEL_MOTION_EASING = motion.easing.Standard;
-const timing = `${PANEL_MOTION_MS}ms ${PANEL_MOTION_EASING}`;
+export const panelMotionMs = 220;
+const timing = `${panelMotionMs}ms ${motion.easing.Standard}`;
 const reducedMotion = '(prefers-reduced-motion: reduce)';
 const from = {
   width: 'var(--mr-panel-from-width)',
@@ -23,5 +22,5 @@ globalStyle('[data-panel-motion="enter"]', {
 });
 globalStyle('[data-panel-motion="exit"]', {
   animation: `${panelExit} ${timing} forwards`,
-  '@media': { [reducedMotion]: { animation: 'none' } },
+  '@media': { [reducedMotion]: { animationDuration: '0s' } },
 });
