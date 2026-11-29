@@ -125,6 +125,7 @@ export const applyParsedThreadFilterQuery = (
   return next;
 };
 
+// Time is serialized separately in the filter state and shown in the Time control.
 export const serializeThreadFilterQuery = (state: ThreadFilterState): string => {
   const statuses = (triState: TriState, prefix: 'is:' | '-is:') =>
     STATUS_KEYS.filter((key) => state[key] === triState).map((key) => `${prefix}${key}`);

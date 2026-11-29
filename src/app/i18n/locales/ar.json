@@ -413,11 +413,6 @@
       "sheetAria": "عوامل تصفية سلاسل المحادثات",
       "closeAria": "إغلاق عوامل تصفية سلاسل المحادثات"
     },
-    "simpleFilter": {
-      "unresolved": "غير محلولة",
-      "showingUnresolved": "تُعرض سلاسل المحادثات غير المحلولة. انقر لعرض الكل.",
-      "showingAll": "تُعرض كل سلاسل المحادثات. انقر لعرض غير المحلولة فقط."
-    },
     "replyCount_few": "⁨{{count}}⁩ ردود",
     "replyCount_many": "⁨{{count}}⁩ ردًا",
     "replyCount_two": "ردّان (⁨{{count}}⁩)",

@@ -2,13 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Box, Icon, Icons, type IconSrc, Text, Tooltip, toRem } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
-import {
-  IconLock,
-  IconLockOpen,
-  IconMessages,
-  IconSortAscending,
-  IconSortDescending,
-} from '@tabler/icons-react';
+import { IconLock, IconLockOpen } from '@tabler/icons-react';
 import classNames from 'classnames';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
 import * as css from './RoomThreadOverview.css';
@@ -17,10 +11,10 @@ import { ThreadTimeFilter } from './ThreadTimeFilter';
 import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
 import { ActiveFilterChips } from './ActiveFilterChips';
 import { resolveSelectedPersonLabels, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
-import { ToolbarPopover } from './ToolbarPopover';
+import { ThreadInfoPopover } from './ThreadInfoPopover';
+import { ThreadSortControl } from './ThreadSortControl';
 import type { CompactThreadLayout } from './compactRoomSections';
 import type { RoomsFacet, ThreadFilterView, UpdateThreadFilters } from './threadFilterFacets';
-import { localDigits } from '../../lib/localDigits';
 import type {
   ThreadFilterState,
   ThreadFilterKey,
@@ -30,14 +24,10 @@ import {
   hasActiveThreadFilters,
   hasSearchOnlyThreadFilters,
   showsFilteredEmptyState,
-  normalizeThreadSearchText,
+  applyThreadSearchQuery,
   serializeThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
-import {
-  applyParsedThreadFilterQuery,
-  parseThreadFilterQuery,
-  serializeThreadFilterQuery,
-} from '../../event-store/threads/threadFilterDsl';
+import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
 
 // How long a filter change's summary stays in the live region.
 const SPOKEN_SUMMARY_MS = 5_000;
@@ -50,86 +40,6 @@ const VISUALLY_HIDDEN = {
 } as const;
 
 export type { ThreadFilterState, ThreadFilterKey };
-
-// ─── ThreadInfoPopover ──────────────────────────────────────────────────────
-
-const STATUS_LABEL_KEYS = {
-  resolved: 'thread.status.resolved',
-  snoozed: 'thread.status.snoozed',
-  streaming: 'thread.status.streaming',
-  scheduled: 'thread.status.scheduled',
-  unread: 'thread.status.unread',
-  idle: 'thread.status.idle',
-} as const satisfies Record<ThreadFilterKey, string>;
-
-function ThreadInfoPopover({
-  statusCounts,
-  tagCounts,
-  threadCount,
-  totalThreadCount,
-}: {
-  statusCounts?: StatusCounts;
-  tagCounts?: Record<string, number>;
-  threadCount: number;
-  totalThreadCount: number;
-}) {
-  const { t, i18n } = useTranslation();
-  const digits = (count: number) => localDigits(String(count), i18n.language);
-  const tagEntries = tagCounts ? Object.entries(tagCounts).sort((a, b) => b[1] - a[1]) : [];
-  const isFiltered = threadCount !== totalThreadCount;
-
-  return (
-    <ToolbarPopover
-      name="info"
-      label={`${t('thread.stats.aria')}: ${t('thread.stats.threadCount', { count: threadCount })}`}
-      className={css.InfoPopover}
-      buttonData={{ 'data-thread-count': 'true' }}
-      trigger={
-        <>
-          <IconMessages size={14} stroke={1.8} aria-hidden="true" />
-          <Text
-            size="T200"
-            className={css.CompactCountValue}
-            data-reserve={digits(totalThreadCount)}
-          >
-            {digits(threadCount)}
-          </Text>
-        </>
-      }
-    >
-      {() => (
-        <>
-          <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(4) }}>
-            {isFiltered
-              ? t('thread.stats.showing', { shown: threadCount, total: totalThreadCount })
-              : t('thread.stats.threadCount', { count: totalThreadCount })}
-          </Text>
-          {statusCounts &&
-            (Object.keys(STATUS_LABEL_KEYS) as ThreadFilterKey[]).map((key) => (
-              <div key={key} className={css.InfoStatRow}>
-                <Text size="T200">{t(STATUS_LABEL_KEYS[key])}</Text>
-                <Text size="T200">{digits(statusCounts[key])}</Text>
-              </div>
-            ))}
-          {tagEntries.length > 0 && (
-            <>
-              <div className={css.InfoSectionDivider} />
-              <Text size="T200" style={{ fontWeight: 600, marginBottom: toRem(2) }}>
-                {t('thread.stats.tags')}
-              </Text>
-              {tagEntries.map(([tag, count]) => (
-                <div key={tag} className={css.InfoStatRow}>
-                  <Text size="T200">{tag}</Text>
-                  <Text size="T200">{digits(count)}</Text>
-                </div>
-              ))}
-            </>
-          )}
-        </>
-      )}
-    </ToolbarPopover>
-  );
-}
 
 // ─── ThreadSearchBar ────────────────────────────────────────────────────────
 
@@ -229,7 +139,6 @@ export type RoomThreadOverviewProps = {
   onUpdateFilters?: UpdateThreadFilters;
   onAddTag: (tag: string) => void;
   onRemoveTag: (tag: string) => void;
-  onClearTags: () => void;
   onSearchQueryChange: (query: string) => void;
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
@@ -241,6 +150,11 @@ export type RoomThreadOverviewProps = {
 };
 
 const noop = () => {};
+
+// The Time control owns the committed filter, so it isn't in the serialized search.
+// Still include it in draft reconciliation: removing a Time chip must discard its old token.
+const searchDraftKey = (query: string, time: ThreadFilterState['time']) =>
+  JSON.stringify([query, time?.kind, time?.days]);
 
 /** A filter-bar toggle that shows only its icon on a narrow bar. */
 function ThreadBarToggle({
@@ -285,57 +199,6 @@ function ThreadBarToggle({
   );
 }
 
-function ThreadSortControl({
-  state,
-  onChange,
-}: {
-  state: ThreadFilterState;
-  onChange: () => void;
-}) {
-  const { t } = useTranslation();
-  const sortLabel =
-    state.sortBy === 'natural'
-      ? t('mindroomUi.threads.roomThreadOverview.natural')
-      : t('mindroomUi.threads.roomThreadOverview.lastReply');
-
-  return (
-    <TooltipProvider
-      position="Bottom"
-      align="Center"
-      tooltip={
-        <Tooltip style={{ maxWidth: toRem(220) }}>
-          <Text size="T200">{sortLabel}</Text>
-        </Tooltip>
-      }
-    >
-      {(triggerRef) => (
-        <button
-          ref={triggerRef}
-          type="button"
-          className={css.SortButton}
-          onClick={onChange}
-          aria-label={sortLabel}
-          data-sort-by={state.sortBy}
-          data-sort-direction={state.sortDirection}
-        >
-          {state.sortBy === 'natural' ? (
-            <Text size="T200">{t('mindroomUi.threads.roomThreadOverview.natural')}</Text>
-          ) : (
-            <>
-              <Text size="T200">{t('mindroomUi.threads.roomThreadOverview.lastReply')}</Text>
-              {state.sortDirection === 'desc' ? (
-                <IconSortDescending size={14} stroke={1.8} aria-hidden="true" />
-              ) : (
-                <IconSortAscending size={14} stroke={1.8} aria-hidden="true" />
-              )}
-            </>
-          )}
-        </button>
-      )}
-    </TooltipProvider>
-  );
-}
-
 export function RoomThreadOverview({
   hasMindroomAgents,
   view = 'threads',
@@ -353,7 +216,6 @@ export function RoomThreadOverview({
   onUpdateFilters = noop,
   onAddTag,
   onRemoveTag,
-  onClearTags,
   onSearchQueryChange,
   roomsFacet,
   peopleFacet,
@@ -374,28 +236,23 @@ export function RoomThreadOverview({
       ? resolveSelectedPersonLabels(peopleFacet.rooms ?? [peopleFacet.room], state.people)
       : undefined;
   const [searchQueryDraft, setSearchQueryDraft] = useState(canonicalSearchQuery);
-  const pendingSearchCanonicalRef = useRef<string>(undefined);
+  const searchStateKey = searchDraftKey(canonicalSearchQuery, state.time);
+  const expectedSearchStateKey = useRef<string>(undefined);
 
   useEffect(() => {
-    if (pendingSearchCanonicalRef.current === canonicalSearchQuery) {
-      pendingSearchCanonicalRef.current = undefined;
-      return;
-    }
-    pendingSearchCanonicalRef.current = undefined;
-    setSearchQueryDraft(canonicalSearchQuery);
-  }, [canonicalSearchQuery]);
-  const handleSort = useCallback(() => {
-    onSortDirectionChange();
-  }, [onSortDirectionChange]);
+    const matchesLastEdit = expectedSearchStateKey.current === searchStateKey;
+    expectedSearchStateKey.current = undefined;
+    if (!matchesLastEdit) setSearchQueryDraft(canonicalSearchQuery);
+  }, [canonicalSearchQuery, searchStateKey]);
 
   const handleSearch = useCallback(
     (query: string) => {
       setSearchQueryDraft(query);
-      pendingSearchCanonicalRef.current = hasMindroomAgents
-        ? serializeThreadFilterQuery(
-            applyParsedThreadFilterQuery(state, parseThreadFilterQuery(query))
-          )
-        : normalizeThreadSearchText(query);
+      const next = applyThreadSearchQuery(state, query, hasMindroomAgents);
+      expectedSearchStateKey.current = searchDraftKey(
+        hasMindroomAgents ? serializeThreadFilterQuery(next) : next.freeText,
+        next.time
+      );
       onSearchQueryChange(query);
     },
     [hasMindroomAgents, onSearchQueryChange, state]
@@ -507,7 +364,7 @@ export function RoomThreadOverview({
         {onSelectLayout && (
           <ThreadLayoutPill layout={layout} showColumns={showColumns} onSelect={onSelectLayout} />
         )}
-        {!grouped && <ThreadSortControl state={state} onChange={handleSort} />}
+        {!grouped && <ThreadSortControl state={state} onChange={onSortDirectionChange} />}
         {!grouped && state.sortBy !== 'natural' && (
           <TooltipProvider
             position="Bottom"
@@ -546,6 +403,7 @@ export function RoomThreadOverview({
           onChange={(time) => onUpdateFilters((prev) => ({ ...prev, time }))}
         />
         <UnifiedFiltersPopover
+          hasMindroomAgents={hasMindroomAgents}
           state={state}
           view={view}
           grouped={grouped}
@@ -557,7 +415,6 @@ export function RoomThreadOverview({
             selected: state.tags,
             onAdd: onAddTag,
             onRemove: onRemoveTag,
-            onClear: onClearTags,
           }}
           onUpdate={onUpdateFilters}
         />

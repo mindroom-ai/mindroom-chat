@@ -222,6 +222,7 @@ const shot = async (page: Page, name: string, panelOpen = false) => {
   await page.mouse.move(0, 0);
   // Blurring a non-modal panel would dismiss it.
   if (!panelOpen) await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(page.getByTestId('client-sync-status')).toBeHidden();
   await page.screenshot({ path: `${SHOTS}/after-${name}.png`, animations: 'disabled' });
 };
 
@@ -347,9 +348,12 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await expectCardOrder(compact, read, today);
 
     const visibility = await openFilterFacet(toolbar, 'Visibility');
-    await visibility.getByText('Include Done', { exact: true }).click();
+    await visibility
+      .getByRole('group', { name: 'Status' })
+      .getByRole('button', { name: 'All' })
+      .click();
     await expect(doneCard).toBeVisible();
-    await visibility.getByText('Unread only', { exact: true }).click();
+    await visibility.getByRole('button', { name: 'Unread', exact: true }).click();
     await expect(
       visibility.getByRole('tab', { name: 'Visibility (2)', exact: true })
     ).toHaveAttribute('aria-selected', 'true');

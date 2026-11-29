@@ -351,8 +351,12 @@ const check = async (page: Page, world: World, engine: string, quietRoomId: stri
     'true'
   );
   const visibility = await openFilterFacet(toolbar, 'Visibility');
-  await expect(visibility.getByRole('checkbox', { name: 'Include Done' })).toBeChecked();
-  await expect(visibility.getByRole('checkbox', { name: 'Include Snoozed' })).toBeChecked();
+  await expect(
+    visibility.getByRole('group', { name: 'Status' }).getByRole('button', { name: 'All' })
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    visibility.getByRole('group', { name: 'Schedule' }).getByRole('button', { name: 'All' })
+  ).toHaveAttribute('aria-pressed', 'true');
   await closeFilterPopover(toolbar);
 
   // The reader watches the room while every agent starts replies in many threads.

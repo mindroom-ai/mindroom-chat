@@ -112,8 +112,8 @@ test.describe('room view defaults', () => {
     const viewSwitch = page.locator('[data-room-view-switch]');
     const filterButton = page.locator('[data-thread-filter-bar-toggle]');
     await expect(viewSwitch).toHaveAttribute('aria-pressed', 'false');
-    await expect(overview.locator('[data-filters-button]')).toBeVisible();
-    await expect(filterButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(overview).toHaveCount(0);
+    await expect(filterButton).toHaveCount(0);
     if (SCREENSHOT) await page.screenshot({ path: `${SCREENSHOT}/V1-people-room-threads.png` });
     await testInfo.attach('people room', {
       body: await page.screenshot(),
@@ -125,10 +125,14 @@ test.describe('room view defaults', () => {
     await expect(page.locator('[data-compact-room-view]')).toBeVisible();
     await expect(viewSwitch).toHaveAttribute('aria-pressed', 'true');
     await expect(filterButton).toHaveAttribute('aria-pressed', 'true');
+    const compactVisibility = await openFilterFacet(overview, 'Visibility');
+    await expect(compactVisibility.getByRole('group', { name: 'Activity' })).toHaveCount(0);
+    await closeFilterPopover(overview);
     await viewSwitch.click();
     await expect(page.locator('[data-compact-room-view]')).toHaveCount(0);
     await expect(viewSwitch).toHaveAttribute('aria-pressed', 'false');
-    await expect(filterButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(filterButton).toHaveCount(0);
+    await expect(overview).toHaveCount(0);
     await expect(rows.filter({ hasText: laterRoot })).toHaveCount(1);
     await expect(rows.filter({ hasText: threadReply })).toHaveCount(0);
 
@@ -146,7 +150,7 @@ test.describe('room view defaults', () => {
     const chips = overview.locator('[data-active-filter-chips]');
     await expect(chips).toHaveCount(0);
     const visibility = await openFilterFacet(overview, 'Visibility');
-    await expect(visibility.getByRole('checkbox', { name: 'Include Done' })).not.toBeChecked();
+    await expect(visibility.getByRole('button', { name: 'Open', pressed: true })).toBeVisible();
     await closeFilterPopover(overview);
     if (SCREENSHOT) await page.screenshot({ path: `${SCREENSHOT}/V3-agent-room-toolbar.png` });
     await testInfo.attach('unified toolbar', {

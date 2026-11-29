@@ -3,10 +3,14 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react';
 import {
   addTagFilter,
+  applyThreadSearchQuery,
   createDefaultRoomThreadFilterState,
   serializeThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { filterThreadRecordRootIds } from '../../event-store/threads/threadRecordOverview';
+import type { ThreadRecord } from '../../event-store/threads/types';
+import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
 import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
 import type { ThreadFilterView } from './threadFilterFacets';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -23,11 +27,13 @@ const TestFilters = ({
   view = 'compact',
   grouped = false,
   rooms = false,
+  hasMindroomAgents,
 }: {
   initial?: ThreadFilterState;
   view?: ThreadFilterView;
   grouped?: boolean;
   rooms?: boolean;
+  hasMindroomAgents?: boolean;
 }) => {
   const [state, setState] = useState(initial ?? createDefaultRoomThreadFilterState(view));
   return (
@@ -36,6 +42,7 @@ const TestFilters = ({
         state={state}
         view={view}
         grouped={grouped}
+        hasMindroomAgents={hasMindroomAgents}
         onUpdate={setState}
         roomsFacet={
           rooms
@@ -47,9 +54,12 @@ const TestFilters = ({
           selected: state.tags,
           onAdd: (tag) => setState(addTagFilter(state, tag)),
           onRemove: vi.fn(),
-          onClear: vi.fn(),
         }}
       />
+      <output data-testid="matches">
+        {filterThreadRecordRootIds([...records.keys()], state, records, now).join(' ')}
+      </output>
+      <output data-testid="query">{serializeThreadFilterQuery(state)}</output>
       <output data-testid="state">{JSON.stringify(serializeThreadFilterState(state))}</output>
     </>
   );
@@ -89,33 +99,116 @@ it('counts only owned facets, switches them with the keyboard, and clears them w
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-it('does not badge a DSL status that Visibility cannot represent', () => {
-  render(
-    <TestFilters
-      initial={{ ...createDefaultRoomThreadFilterState('compact'), unread: 'exclude' }}
-    />
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-  expect(screen.queryByRole('button', { name: 'Clear facet filters' })).toBeNull();
+const now = 1_000;
+const record = (id: string, overrides: Partial<ThreadRecord['status']> = {}): ThreadRecord => ({
+  roomId: '!sample:example.org',
+  threadRootId: id,
+  rootEventId: id,
+  presentation: { messageCount: 0, participantIds: [], replyParticipantIds: [] },
+  status: {
+    isKnownThreadRoot: true,
+    replyCount: 0,
+    isResolved: false,
+    isUnread: false,
+    isStreaming: false,
+    scheduledTaskCount: 0,
+    tags: [],
+    ...overrides,
+  },
+  cache: { eventCount: 0, relationSnapshotComplete: true, tailLoaded: false },
+  absoluteIndex: 0,
+});
+const records = new Map([
+  ['open', record('open')],
+  ['done', record('done', { isResolved: true })],
+  ['later', record('later', { snoozedUntilTs: now + 1_000 })],
+  ['unread', record('unread', { isUnread: true })],
+  ['stream', record('stream', { isStreaming: true })],
+  ['scheduled', record('scheduled', { scheduledTaskCount: 1 })],
+]);
+
+const openVisibility = (count = 0) => {
+  const countSuffix = count ? ` (${count})` : '';
+  const trigger = screen.getByRole('button', { name: `Filters${countSuffix}` });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('tab', { name: `Visibility${countSuffix}` }));
+  return { trigger, panel: within(screen.getByRole('tabpanel')) };
+};
+
+it.each<[ThreadFilterView, boolean, boolean, string[]]>([
+  ['compact', false, true, ['Status', 'Schedule', 'Read', 'Activity']],
+  ['compact', true, true, ['Read', 'Activity']],
+  ['threads', false, true, ['Status', 'Schedule', 'Read', 'Activity']],
+  ['space', true, true, ['Read', 'Activity']],
+  ['compact', false, false, ['Status', 'Schedule', 'Read']],
+])(
+  'projects visibility for %s (grouped=%s, agents=%s)',
+  (view, grouped, hasMindroomAgents, names) => {
+    render(<TestFilters view={view} grouped={grouped} hasMindroomAgents={hasMindroomAgents} />);
+    const { panel } = openVisibility();
+    expect(panel.getAllByRole('group')).toEqual(
+      names.map((name) => panel.getByRole('group', { name }))
+    );
+  }
+);
+
+it.each([
+  ['Status', 'Done', 'done'],
+  ['Status', 'Open', 'open later unread stream scheduled'],
+  ['Schedule', 'Later', 'later'],
+  ['Read', 'Unread', 'unread'],
+  ['Activity', 'Streaming', 'stream'],
+])('applies %s → %s to thread records', (group, name, matches) => {
+  render(<TestFilters view="space" />);
+  const { trigger, panel } = openVisibility();
+  const segment = within(panel.getByRole('group', { name: group })).getByRole('button', { name });
+  fireEvent.click(segment);
+  expect(segment.getAttribute('aria-pressed')).toBe('true');
+  expect(document.activeElement).toBe(segment);
+  expect(screen.getByTestId('matches').textContent).toBe(matches);
+  expect(trigger.getAttribute('aria-label')).toBe('Filters (1)');
+  expect(screen.getByRole('tab', { name: 'Visibility (1)' })).toBeDefined();
 });
 
-it.each<[ThreadFilterView, boolean, string[]]>([
-  ['compact', false, ['Include Done', 'Include Snoozed', 'Unread only']],
-  ['compact', true, ['Unread only']],
-  ['threads', false, ['Hide Done', 'Unread only']],
-  ['space', true, ['Hide Done', 'Unread only']],
-])('shows the right visibility controls for %s (grouped=%s)', (view, grouped, names) => {
-  render(<TestFilters view={view} grouped={grouped} />);
-  const button = screen.getByRole('button', { name: 'Filters' });
-  fireEvent.click(button);
-  expect(screen.queryByRole('tab', { name: 'Rooms' })).toBeNull();
-  fireEvent.click(screen.getByRole('tab', { name: 'Visibility' }));
-  const panel = screen.getByRole('tabpanel');
-  const toggles = within(panel).getAllByRole<HTMLInputElement>('checkbox');
-  expect(toggles).toEqual(
-    names.map((name) => within(panel).getByRole('checkbox', { name, checked: false }))
+it('counts a grouped inclusion and a DSL Read-only restriction, but not lifted List overrides', () => {
+  render(
+    <TestFilters
+      view="space"
+      grouped
+      initial={{
+        ...createDefaultRoomThreadFilterState('space'),
+        resolved: 'exclude',
+        snoozed: 'include',
+        unread: 'exclude',
+      }}
+    />
   );
-  fireEvent.click(toggles[0]!);
-  expect(button.getAttribute('aria-label')).toBe('Filters (1)');
-  expect(screen.getByRole('tab', { name: 'Visibility (1)' })).toBeDefined();
+  const { panel } = openVisibility(2);
+  expect(panel.queryByRole('group', { name: 'Status' })).toBeNull();
+  expect(panel.queryByRole('group', { name: 'Schedule' })).toBeNull();
+  expect(
+    within(panel.getByRole('group', { name: 'Read' })).queryByRole('button', { pressed: true })
+  ).toBeNull();
+});
+
+it('keeps a typed OR query and its matches intact until the facets are explicitly cleared', () => {
+  const query = 'is:resolved OR is:scheduled';
+  render(
+    <TestFilters
+      view="threads"
+      initial={applyThreadSearchQuery(createDefaultRoomThreadFilterState('threads'), query, true)}
+    />
+  );
+  const { panel } = openVisibility(1);
+  expect(panel.getByText(/An OR search is active/)).toBeTruthy();
+  expect(panel.getAllByRole<HTMLButtonElement>('button').every((button) => button.disabled)).toBe(
+    true
+  );
+  fireEvent.click(panel.getByRole('button', { name: 'Unread' }));
+  expect(screen.getByTestId('query').textContent).toBe(query);
+  expect(screen.getByTestId('matches').textContent).toBe('done scheduled');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
+  expect(screen.getByTestId('state').textContent).toContain('"statusMode":"and"');
+  expect(screen.getByTestId('query').textContent).toBe('');
+  expect(screen.getByTestId('matches').textContent).toBe('open done later unread stream scheduled');
 });

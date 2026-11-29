@@ -20,7 +20,6 @@ const props: RoomThreadOverviewProps = {
   onSortDirectionChange: vi.fn(),
   onToggleThreadSortFreeze: vi.fn(),
   onReset: vi.fn(),
-  onClearTags: vi.fn(),
   onAddTag: vi.fn(),
   onRemoveTag: vi.fn(),
   onSearchQueryChange: vi.fn(),

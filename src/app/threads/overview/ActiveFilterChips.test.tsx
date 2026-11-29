@@ -72,9 +72,9 @@ it('names each non-default filter and lets it be removed independently', () => {
     'Excluded tag: sample',
     'Time: Last 7 days',
     'Include Snoozed',
-    'Status: Done',
-    'Status: Working',
-    'Status: Read',
+    'Done',
+    'Streaming',
+    'Read only',
     'Unsupported query: example:value',
   ]) {
     expect(chips.getByRole('button', { name: `Remove filter: ${label}` })).toBeDefined();
@@ -84,7 +84,34 @@ it('names each non-default filter and lets it be removed independently', () => {
   expect(onRemove).toHaveBeenCalledWith('!sample:example.org');
   fireEvent.click(chips.getByRole('button', { name: 'Remove filter: Time: Last 7 days' }));
   expect(chips.queryByRole('button', { name: /Time/ })).toBeNull();
-  expect(chips.getByRole('button', { name: 'Remove filter: Status: Done' })).toBeDefined();
+  expect(chips.getByRole('button', { name: 'Remove filter: Done' })).toBeDefined();
   fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
-  expect(chips.queryByRole('button', { name: 'Remove filter: Status: Done' })).toBeNull();
+  expect(chips.queryByRole('button', { name: 'Remove filter: Done' })).toBeNull();
+});
+
+it('keeps grouped Space chips aligned with the effective restrictions', () => {
+  const { rerender } = render(
+    <ActiveFilterChips
+      view="space"
+      grouped
+      state={{
+        ...createDefaultRoomThreadFilterState('space'),
+        resolved: 'exclude',
+        snoozed: 'exclude',
+      }}
+      onUpdate={vi.fn()}
+      onClear={vi.fn()}
+    />
+  );
+  expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
+  rerender(
+    <ActiveFilterChips
+      view="space"
+      grouped
+      state={{ ...createDefaultRoomThreadFilterState('space'), resolved: 'include' }}
+      onUpdate={vi.fn()}
+      onClear={vi.fn()}
+    />
+  );
+  expect(screen.getByRole('button', { name: 'Remove filter: Done' })).toBeTruthy();
 });

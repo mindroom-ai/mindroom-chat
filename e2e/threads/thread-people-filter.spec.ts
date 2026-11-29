@@ -188,13 +188,13 @@ test.describe('thread People filter', () => {
     await expect(cards).toHaveCount(withAdaOrGrace.length, { timeout: 120_000 });
     await expect(filtersButton).toHaveAccessibleName('Filters (2)');
 
-    // Switching facets keeps the People selection; its own Clear resets it.
+    // Switching facets keeps the People selection; the shared Clear resets it.
     await openFilterFacet(toolbar, 'Visibility');
     await expect(cards).toHaveCount(withAdaOrGrace.length);
     await popover.getByRole('tab', { name: 'People (2)', exact: true }).click();
     await expect(person(ada.userId).getByRole('checkbox')).toBeChecked();
     await expect(person(grace.userId).getByRole('checkbox')).toBeChecked();
-    await panel.locator('[data-people-filter-clear]').click();
+    await popover.getByRole('button', { name: 'Clear facet filters' }).click();
     await closeFilterPopover(toolbar);
     await expect(filtersButton).toHaveAccessibleName('Filters');
     await expect(cards).toHaveCount(threads.length);

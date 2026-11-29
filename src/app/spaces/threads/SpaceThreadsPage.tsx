@@ -352,16 +352,14 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
                 labels: resolveSelectedRoomLabels(rooms, result.effectiveFilterState.rooms ?? []),
                 onRemove: (id) =>
                   updateRoomSelection((current, allRoomIds) =>
-                    current?.has(id) ? toggleSpaceRoomSelection(current, id, allRoomIds) : undefined
+                    current?.has(id) ? toggleSpaceRoomSelection(current, id, allRoomIds) : current
                   ),
                 panel: (
                   <RoomFilterPanel
-                    embedded
                     rooms={rooms}
                     roomCounts={result.roomCounts}
                     selectedRoomIds={effectiveSelectedRoomIds}
                     groups={roomFilterGroups}
-                    onSelectAll={() => updateFilter((prev) => ({ ...prev, rooms: undefined }))}
                     onToggleRoom={(id) =>
                       updateRoomSelection((current, allRoomIds) =>
                         toggleSpaceRoomSelection(current, id, allRoomIds)
@@ -384,7 +382,6 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
                     ...prev,
                     people: toggleThreadPerson(prev.people, userId),
                   })),
-                onClear: () => updateFilter((prev) => ({ ...prev, people: undefined })),
               }}
               hasMindroomAgents={hasMindroomAgents}
               threadCount={displayKeys.length}
@@ -417,7 +414,6 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
               onReset={() => setFilterState(defaultFilterState)}
               onAddTag={(tag) => updateFilter((prev) => addTagFilter(prev, tag))}
               onRemoveTag={(tag) => updateFilter((prev) => removeTagFilter(prev, tag))}
-              onClearTags={() => updateFilter((prev) => ({ ...prev, tags: new Map() }))}
               onSearchQueryChange={(query) =>
                 updateFilter((prev) => applyThreadSearchQuery(prev, query, hasMindroomAgents))
               }

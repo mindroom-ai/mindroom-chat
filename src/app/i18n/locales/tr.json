@@ -404,11 +404,6 @@
       "search": "Konularda ara",
       "sheetAria": "Konu filtreleri",
       "closeAria": "Konu filtrelerini kapat"
-    },
-    "simpleFilter": {
-      "unresolved": "Çözülmemiş",
-      "showingUnresolved": "Çözülmemiş konular gösteriliyor. Tümünü göstermek için tıklayın.",
-      "showingAll": "Tüm konular gösteriliyor. Yalnızca çözülmemişleri göstermek için tıklayın."
     }
   },
   "sharedUi": {

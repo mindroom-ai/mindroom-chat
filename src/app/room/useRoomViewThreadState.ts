@@ -102,8 +102,6 @@ export type RoomViewThreadState = {
   effectiveThreadId?: string;
   handleAddTag: (tag: string) => void;
   handleShowSnoozed: () => void;
-  handleClearPeople: () => void;
-  handleClearTags: () => void;
   handleExitThread: () => void;
   handleOpenThread: (threadId: string) => void;
   handleThreadRootDeleted: () => void;
@@ -163,15 +161,11 @@ export const useRoomViewThreadState = ({
     [roomId, userId]
   );
   const [storedThreadFilterState, setThreadFilterState] = useAtom(threadFilterAtom);
-  const defaultFilters = useMemo(() => {
-    const defaults = createDefaultRoomThreadFilterState(
-      effectiveViewMode === 'compact' ? 'compact' : 'threads'
-    );
-    // Preserve the ordinary message order when there is no agent workflow.
-    return !hasMindroomAgents && effectiveViewMode !== 'compact'
-      ? { ...defaults, sortBy: 'natural' as const }
-      : defaults;
-  }, [effectiveViewMode, hasMindroomAgents]);
+  const defaultFilters = useMemo(
+    () =>
+      createDefaultRoomThreadFilterState(effectiveViewMode === 'compact' ? 'compact' : 'threads'),
+    [effectiveViewMode]
+  );
   const threadFilterState = storedThreadFilterState ?? defaultFilters;
   const effectiveThreadFilterState = useMemo(
     () => projectThreadFilterState(threadFilterState, hasMindroomAgents),
@@ -549,15 +543,6 @@ export const useRoomViewThreadState = ({
     [flushPendingSearchQuery, setThreadFilterState]
   );
 
-  // The Clear buttons of the People and Tags dropdowns: one change, so no choice survives.
-  const handleClearPeople = useCallback(() => {
-    setThreadFilterState({ ...flushPendingSearchQuery(), people: [] });
-  }, [flushPendingSearchQuery, setThreadFilterState]);
-
-  const handleClearTags = useCallback(() => {
-    setThreadFilterState({ ...flushPendingSearchQuery(), tags: new Map() });
-  }, [flushPendingSearchQuery, setThreadFilterState]);
-
   const handleSortDirectionChange = useCallback(() => {
     const base = flushPendingSearchQuery();
     setThreadFilterState({
@@ -681,8 +666,6 @@ export const useRoomViewThreadState = ({
     effectiveThreadId,
     handleAddTag,
     handleShowSnoozed,
-    handleClearPeople,
-    handleClearTags,
     handleExitThread,
     handleOpenThread,
     handleThreadRootDeleted,

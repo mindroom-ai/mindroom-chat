@@ -3,7 +3,7 @@ import classNames from 'classnames';
 import { Text } from 'folds';
 import type { TriState } from '../../event-store/threads/roomThreadOverviewModel';
 import { tagColor } from '../tags/threadTagColor';
-import { ThreadFilterDropdown, ThreadFilterPanel } from './ThreadFilterDropdown';
+import { ThreadFilterPanel } from './ThreadFilterDropdown';
 import * as css from './ThreadFilterDropdown.css';
 import { buildThreadTagOptions, matchesThreadTagSearch } from './threadTagOptions';
 
@@ -16,25 +16,14 @@ export type ThreadTagFilterProps = {
   selected: ReadonlyMap<string, TriState>;
   onAdd: (tag: string) => void;
   onRemove: (tag: string) => void;
-  onClear: () => void;
 };
 
-export function TagFilterPanel({
-  embedded,
-  tags,
-  counts,
-  selected,
-  onAdd,
-  onRemove,
-  onClear,
-}: ThreadTagFilterProps & { embedded?: boolean }) {
+export function TagFilterPanel({ tags, counts, selected, onAdd, onRemove }: ThreadTagFilterProps) {
   const { t } = useTranslation();
   return (
     <ThreadFilterPanel
       name="tag"
-      embedded={embedded}
       optionAttribute="data-tag-option"
-      label={t('mindroomUi.threads.threadTagFilter.ariaLabel')}
       searchLabel={t('mindroomUi.threads.threadTagFilter.search')}
       noMatchLabel={t('mindroomUi.threads.threadTagFilter.noMatch')}
       options={(query) =>
@@ -69,33 +58,6 @@ export function TagFilterPanel({
           }))
       }
       onToggle={(tag) => (selected.has(tag) ? onRemove(tag) : onAdd(tag))}
-      onClear={selected.size > 0 ? onClear : undefined}
     />
-  );
-}
-
-/**
- * The filter bar's Tags dropdown: a search field over a checkbox for every tag of the room's
- * threads. A thread stays when it carries every checked tag; a tag excluded through the search
- * (`-tag:name`) shows checked and marked, and unchecking it drops that filter.
- */
-export function ThreadTagFilter(props: ThreadTagFilterProps) {
-  const { t } = useTranslation();
-  const count = props.selected.size;
-  const [only] = props.selected;
-  return (
-    <ThreadFilterDropdown
-      name="tag"
-      label={t('mindroomUi.threads.threadTagFilter.label')}
-      value={count === 1 && only?.[1] === 'include' ? only[0] : undefined}
-      count={count}
-      ariaLabel={
-        count > 0
-          ? t('mindroomUi.threads.threadTagFilter.ariaLabelActive', { number: count })
-          : t('mindroomUi.threads.threadTagFilter.ariaLabel')
-      }
-    >
-      <TagFilterPanel {...props} />
-    </ThreadFilterDropdown>
   );
 }

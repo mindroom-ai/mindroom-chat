@@ -10,7 +10,8 @@ import {
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { useThreadTimeLabels } from './ThreadTimeFilter';
 import {
-  visibilityOptions,
+  isLiftedVisibility,
+  visibilityChipLabel,
   type RoomsFacet,
   type ThreadFilterView,
   type UpdateThreadFilters,
@@ -88,37 +89,15 @@ export function ActiveFilterChips({
       t('threadFilter.unsupportedChip', { value: state.unsupportedQuery }),
       (prev) => ({ ...prev, unsupportedQuery: '' })
     );
-  const options = visibilityOptions(view, grouped);
   THREAD_FILTER_KEYS.forEach((key) => {
     const current = state[key];
-    const shown =
-      state.statusMode === 'and'
-        ? options.find((option) => option.key === key && option.on === current)
-        : undefined;
-    if (current === defaults[key]) return;
-    if (
-      grouped &&
-      view === 'compact' &&
-      (key === 'resolved' || key === 'snoozed') &&
-      current !== 'include'
-    )
-      return;
-    const status =
-      key === 'resolved'
-        ? t('thread.workflow.done')
-        : key === 'streaming'
-          ? t('thread.workflow.working')
-          : t(`thread.status.${key}`);
-    const label = shown
-      ? t(shown.label)
-      : key === 'unread' && current === 'exclude'
-        ? t('threadFilter.readOnly')
-        : current === 'any'
-          ? t(key === 'resolved' ? 'threadFilter.includeDone' : 'threadFilter.includeSnoozed')
-          : t(
-              current === 'include' ? 'threadFilter.statusChip' : 'threadFilter.excludedStatusChip',
-              { value: status }
-            );
+    if (current === defaults[key] || isLiftedVisibility(key, current, grouped)) return;
+    const labelKey = visibilityChipLabel(key, current);
+    const label = labelKey
+      ? t(labelKey)
+      : t(current === 'include' ? 'threadFilter.statusChip' : 'threadFilter.excludedStatusChip', {
+          value: t(`thread.status.${key}`),
+        });
     add(key, label, (prev) => ({ ...prev, [key]: defaults[key] }));
   });
   if (!chips.length) return null;

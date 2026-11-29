@@ -14,9 +14,8 @@
     "visibility": "Visibilità",
     "includeDone": "Includi completate",
     "includeSnoozed": "Includi rimandate",
-    "hideDone": "Nascondi completate",
     "unreadOnly": "Solo non lette",
-    "readOnly": "Stato: letta",
+    "readOnly": "Solo letti",
     "clearFacets": "Cancella i filtri di categoria",
     "activeCount": "{{label}} ({{number}})",
     "activeFilters": "Filtri delle conversazioni attivi",
@@ -40,7 +39,16 @@
       "today": "Oggi",
       "thisWeek": "Questa settimana",
       "older": "Meno recenti"
-    }
+    },
+    "status": "Stato",
+    "open": "Aperti",
+    "schedule": "Pianificazione",
+    "active": "Attivi",
+    "read": "Lettura",
+    "activity": "Attività",
+    "notStreaming": "Non in streaming",
+    "orQueryNote": "È attiva una ricerca OR. Modificala o cancellala per cambiare la visibilità.",
+    "all": "Tutti"
   },
   "errors": {
     "noConnection": "Impossibile raggiungere il server. Controlla la connessione e riprova.",
@@ -1568,22 +1576,15 @@
         "mindroomSettings": "Impostazioni MindRoom"
       },
       "roomThreadOverview": {
-        "advancedFilters": "Filtri avanzati",
-        "includeResolvedThreads": "Includi i thread risolti",
-        "hideResolvedThreads": "Nascondi i thread risolti",
         "forMeSummary": "{{summary}}. Filtro Per me attivo."
       },
       "threadPeopleFilter": {
         "label": "Persone",
-        "ariaLabel": "Filtra i thread per persone",
-        "ariaLabelActive": "Filtra i thread per persone (selezionate: {{number}})",
         "search": "Cerca persone",
         "noMatch": "Nessuno corrisponde"
       },
       "threadTagFilter": {
         "label": "Tag",
-        "ariaLabel": "Filtra i thread per tag",
-        "ariaLabelActive": "Filtra i thread per tag (selezionati: {{number}})",
         "search": "Cerca tag",
         "noMatch": "Nessun tag corrisponde",
         "excluded": "Escluso"
@@ -2241,15 +2242,7 @@
       "working": "In corso",
       "later": "Più tardi",
       "quiet": "Tranquilli",
-      "done": "Completati",
-      "all": "Tutti",
-      "description": {
-        "needsYou": "Serve un’approvazione per un’attività in background, oppure non ci sono attività in corso o pianificate.",
-        "working": "Un agente sta rispondendo, oppure è in esecuzione un sottoagente o uno strumento in background.",
-        "later": "Posticipati o in attesa di un’attività pianificata.",
-        "done": "Thread risolti.",
-        "all": "Tutti i thread che corrispondono agli altri filtri."
-      }
+      "done": "Completati"
     },
     "renameHint": "Fai doppio clic per rinominare",
     "close": "Chiudi il thread",
@@ -2557,7 +2550,7 @@
       },
       "filters": {
         "title": "I filtri nascondono i thread risolti",
-        "text": "Il comando Filtri delle conversazioni nell’intestazione o nel menu della stanza mostra o nasconde questa barra. Nell’elenco Compatto, apri Filtri, scegli Visibilità e attiva Includi completate. Puoi includere anche quelle rimandate. Periodo filtra per attività recente e Ultima risposta cambia l’ordinamento."
+        "text": "Il comando Filtri delle conversazioni nell’intestazione o nel menu della stanza mostra o nasconde questa barra. Nell’elenco Compatto, apri Filtri → Visibilità e imposta Stato su Tutti per includere i thread risolti o su Completati per vedere solo quelli. Periodo filtra per attività recente e Ultima risposta cambia l’ordinamento."
       },
       "views": {
         "title": "Due viste di una stanza",
@@ -2814,9 +2807,6 @@
     },
     "roomFilter": {
       "label": "Stanze",
-      "ariaLabel": "Filtra i thread per stanza",
-      "ariaLabelActive": "Filtra i thread per stanza (selezionate: {{number}})",
-      "ariaLabelOne": "Stanze: {{room}}",
       "search": "Cerca stanze",
       "noMatch": "Nessuna stanza corrispondente"
     },

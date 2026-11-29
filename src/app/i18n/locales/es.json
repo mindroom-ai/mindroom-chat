@@ -407,11 +407,6 @@
       "sheetAria": "Filtros de hilos",
       "closeAria": "Cerrar los filtros de hilos"
     },
-    "simpleFilter": {
-      "unresolved": "No resueltos",
-      "showingUnresolved": "Se muestran los hilos no resueltos. Haz clic para mostrarlos todos.",
-      "showingAll": "Se muestran todos los hilos. Haz clic para mostrar solo los no resueltos."
-    },
     "replyCount_many": "{{count}} respuestas"
   },
   "sharedUi": {

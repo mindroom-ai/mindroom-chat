@@ -404,11 +404,6 @@
       "search": "Cari utas",
       "sheetAria": "Filter utas",
       "closeAria": "Tutup filter utas"
-    },
-    "simpleFilter": {
-      "unresolved": "Belum selesai",
-      "showingUnresolved": "Menampilkan utas yang belum selesai. Klik untuk menampilkan semua.",
-      "showingAll": "Menampilkan semua utas. Klik untuk menampilkan yang belum selesai saja."
     }
   },
   "sharedUi": {

@@ -496,13 +496,14 @@ test.describe('compact filter timing', () => {
         expect(showingUnresolved.first).toHaveLength(6);
         expect(showingUnresolved.first).not.toEqual(showingAll.first);
         const visibility = await openFilterFacet(toolbar, 'Visibility');
-        const includeDone = visibility.getByRole('checkbox', { name: 'Include Done' });
-        const toggleDone = () => includeDone.click();
+        const status = visibility.getByRole('group', { name: 'Status' });
+        const includeDone = status.getByRole('button', { name: 'All' });
+        const openOnly = status.getByRole('button', { name: 'Open' });
         // One untimed round first.
-        await expect(includeDone).toBeChecked();
-        await toggleDone();
+        await expect(includeDone).toHaveAttribute('aria-pressed', 'true');
+        await openOnly.click();
         await expect(view).toHaveAttribute('data-compact-card-count', String(total - RESOLVED));
-        await toggleDone();
+        await includeDone.click();
         await expect(view).toHaveAttribute('data-compact-card-count', String(total));
 
         const cdp = engine === 'chromium' && PROFILE ? await context.newCDPSession(page) : null;
@@ -541,8 +542,10 @@ test.describe('compact filter timing', () => {
         };
 
         for (let round = 0; round < ROUNDS; round += 1) {
-          await record('include done off', { ...showingUnresolved, resolved: 0 }, toggleDone);
-          await record('include done on', showingAll, toggleDone);
+          await record('include done off', { ...showingUnresolved, resolved: 0 }, () =>
+            openOnly.click()
+          );
+          await record('include done on', showingAll, () => includeDone.click());
         }
         await closeFilterPopover(toolbar);
         const searchToggle = toolbar.getByRole('button', { name: 'Search threads' });
@@ -582,7 +585,7 @@ test.describe('compact filter timing', () => {
           measure: async () => {
             const busy: number[] = [];
             await openFilterFacet(toolbar, 'Visibility');
-            await expect(includeDone).toBeChecked();
+            await expect(includeDone).toHaveAttribute('aria-pressed', 'true');
             for (let round = 0; round < ROUNDS * 2; round += 1) {
               const timing = await profiled(`busy-${round}`, () =>
                 timeChange(

@@ -33,6 +33,7 @@ import {
   filterThreadRecordRootIds,
 } from '../../event-store/threads/threadRecordOverview';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import { listedThreadFilterState } from '../../event-store/timeline/roomTimelineViewState';
 
 export type SpaceRoomItem = {
   room: Room;
@@ -376,7 +377,7 @@ export const filterAndSortSpaceThreads = ({
       : scopedKeys;
 
   const isForUser = (key: string) => entryByKey.get(key)?.isForUser ?? false;
-  const recordFilter: ThreadFilterState = { ...effective, freeText: '' };
+  const recordFilter = { ...listedThreadFilterState(effective, groupSections), freeText: '' };
   const orderedKeys = [
     ...filterThreadRecordRootIds(
       searchMatchedKeys,

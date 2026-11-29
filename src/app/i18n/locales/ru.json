@@ -409,11 +409,6 @@
       "sheetAria": "Фильтры веток",
       "closeAria": "Закрыть фильтры веток"
     },
-    "simpleFilter": {
-      "unresolved": "Нерешённые",
-      "showingUnresolved": "Показаны нерешённые ветки. Нажмите, чтобы показать все.",
-      "showingAll": "Показаны все ветки. Нажмите, чтобы показать только нерешённые."
-    },
     "replyCount_few": "{{count}} ответа",
     "replyCount_many": "{{count}} ответов"
   },

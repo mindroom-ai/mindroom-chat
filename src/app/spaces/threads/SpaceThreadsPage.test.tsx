@@ -566,7 +566,7 @@ describe('SpaceThreadsPage', () => {
     expect(filtersLabel(container)).toBe('Filters (2)');
 
     // Click Clear inside the dropdown: restores all 3 rooms and resets trigger to "Rooms".
-    fireEvent.click(container.querySelector('[data-room-filter-clear]')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
     expect(screen.getByText('Build failure')).toBeTruthy();
     expect(screen.getByText('New button spec')).toBeTruthy();
     expect(screen.getByText('Cluster upgrade')).toBeTruthy();
@@ -1118,7 +1118,7 @@ describe('SpaceThreadsPage', () => {
       ),
     ];
     const store = createStore();
-    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_ON', on: true });
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });
 
     const { container } = renderSpaceThreads({ rooms: [eng], entries, store });
     expect(container.querySelector('[data-compact-section="needsYou"]')).toBeTruthy();
@@ -1145,7 +1145,7 @@ describe('SpaceThreadsPage', () => {
       makeEntry(ROOM_DES, 'Design', '$quiet-stale', 'Unpinned stale thread', staleTs, ME, 0),
     ];
     const store = createStore();
-    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_ON', on: true });
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });
 
     const { container } = renderSpaceThreads({ rooms: [eng, des], entries, store });
     expect(container.querySelector('[data-compact-section="needsYou"]')).toBeTruthy();
@@ -1351,7 +1351,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.queryByText('API migration')).toBeNull();
     expect(screen.queryByText('Cache tuning')).toBeNull();
 
-    fireEvent.click(container.querySelector('[data-people-filter-clear]')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
     expect(screen.getByText('API migration')).toBeTruthy();
     expect(screen.getByText('Color tokens')).toBeTruthy();
 
@@ -1372,7 +1372,11 @@ describe('SpaceThreadsPage', () => {
     expect(container.querySelector(`[data-person-option="${alice}"]`)?.textContent).toContain(
       'Alice Design'
     );
-    fireEvent.click(container.querySelector('[data-people-filter-clear]')!);
+    fireEvent.click(
+      within(container.querySelector<HTMLElement>(`[data-person-option="${alice}"]`)!).getByRole(
+        'checkbox'
+      )
+    );
 
     // Scoping to Engineering limits People options to Engineering's participants.
     toggleRoomOption(container, ROOM_DES);
@@ -1453,6 +1457,27 @@ describe('SpaceThreadsPage', () => {
     });
     expect(filtersLabel(afterReset.container)).toBe('Filters');
     expect(screen.getByText('Deploy script')).toBeTruthy();
+  });
+
+  it('keeps Space List cards in cross-room activity order with pins in both directions', () => {
+    const now = Date.now();
+    const eng = makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true, pinnedEventIds: ['$pinned'] });
+    const des = makeRoom(ROOM_DES, 'Design', { hasAgent: true });
+    const entries = [
+      makeEntry(ROOM_DES, 'Design', '$latest', 'Latest card', now),
+      makeEntry(ROOM_ENG, 'Engineering', '$pinned', 'Pinned card', now - 2 * 86_400_000),
+      makeEntry(ROOM_DES, 'Design', '$older', 'Older card', now - 8 * 86_400_000),
+    ];
+    const { container } = renderSpaceThreads({ rooms: [eng, des], entries });
+    const order = () =>
+      Array.from(container.querySelectorAll('[data-scroll-anchor]'), (row) =>
+        row.getAttribute('data-scroll-anchor')
+      );
+    expect(order()).toEqual(['$latest', '$pinned', '$older']);
+    expect(container.querySelectorAll('[data-time-band]')).toHaveLength(3);
+    fireEvent.click(container.querySelector('[data-sort-direction="desc"]')!);
+    expect(container.querySelector('[data-sort-direction="asc"]')).toBeTruthy();
+    expect(order()).toEqual(['$older', '$pinned', '$latest']);
   });
 
   it('tracks pinned state in flat mode and refreshes card permissions live on power-level updates', () => {
@@ -1589,7 +1614,7 @@ describe('SpaceThreadsPage', () => {
     ).toBe('Unpin thread');
   });
 
-  it('enables width-gated Columns mode in wide SpaceThreadsPage and falls back cleanly when narrowed', () => {
+  it('lifts Open in Group and width-gated Columns without losing it in List', () => {
     let observedWidth = COMPACT_COLUMNS_MIN_WIDTH_PX + 80;
     const observers: Array<{ cb: ResizeObserverCallback; targets: Set<Element> }> = [];
     const origRO = globalThis.ResizeObserver;
@@ -1621,6 +1646,13 @@ describe('SpaceThreadsPage', () => {
       const eng = makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true });
       const entries = [
         makeEntry(ROOM_ENG, 'Engineering', '$needs', 'Needs attention', now - 5_000, ME, 0),
+        makeSpaceThreadEntry({
+          roomId: ROOM_ENG,
+          threadRootId: '$done',
+          isResolved: true,
+          summaryText: 'Done item',
+          lastActivityTs: now,
+        }),
         makeEntry(
           ROOM_ENG,
           'Engineering',
@@ -1634,6 +1666,19 @@ describe('SpaceThreadsPage', () => {
       const store = createStore();
       const { container } = renderSpaceThreads({ rooms: [eng], entries, store });
 
+      openFacet(container, 'Visibility');
+      fireEvent.click(
+        within(screen.getByRole('group', { name: 'Status' })).getByRole('button', { name: 'Open' })
+      );
+      expect(screen.queryByText('Done item')).toBeNull();
+
+      fireEvent.click(container.querySelector('[data-layout-option="group"]')!);
+      const done = container.querySelector<HTMLElement>('[data-compact-section="done"]')!;
+      expect(
+        within(done).getByRole('button', { name: 'Done · 1' }).getAttribute('aria-expanded')
+      ).toBe('false');
+      expect(screen.queryByText('Done item')).toBeNull();
+
       const columnsBtn = container.querySelector<HTMLButtonElement>(
         '[data-layout-option="columns"]'
       );
@@ -1642,6 +1687,9 @@ describe('SpaceThreadsPage', () => {
 
       expect(container.querySelector('[data-compact-columns-board]')).toBeTruthy();
       expect(container.querySelector('[data-compact-column="needsYou"]')).toBeTruthy();
+      expect(
+        container.querySelector('[data-compact-column="done"][data-collapsed="true"]')
+      ).toBeTruthy();
       expect(
         container.querySelector('[data-compact-column="quiet"][data-collapsed="true"]')
       ).toBeTruthy();
@@ -1665,6 +1713,16 @@ describe('SpaceThreadsPage', () => {
       expect(container.querySelector('[data-compact-columns-board]')).toBeNull();
       expect(container.querySelector('[data-compact-section="needsYou"]')).toBeTruthy();
       expect(store.get(getCompactRoomSectionsAtom(ME)).columns).toBe(true);
+
+      fireEvent.click(container.querySelector('[data-layout-option="list"]')!);
+      expect(screen.queryByText('Done item')).toBeNull();
+      openFacet(container, 'Visibility');
+      expect(
+        within(screen.getByRole('group', { name: 'Status' })).getByRole('button', {
+          name: 'Open',
+          pressed: true,
+        })
+      ).toBeTruthy();
     } finally {
       vi.stubGlobal('ResizeObserver', origRO);
     }

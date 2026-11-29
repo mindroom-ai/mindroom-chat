@@ -6,7 +6,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
-import { resolveSelectedRoomLabels, RoomFilterPanel, SpaceRoomFilter } from './SpaceRoomFilter';
+import { resolveSelectedRoomLabels, RoomFilterPanel } from './SpaceRoomFilter';
 import {
   toggleSpaceRoomGroupSelection,
   toggleSpaceRoomSelection,
@@ -58,12 +58,6 @@ const makeClient = (): MatrixClient =>
       mxc ? mxc.replace('mxc://', 'https://example.org/_matrix/media/v3/download/') : null,
   }) as unknown as MatrixClient;
 
-const openDropdown = (container: HTMLElement) => {
-  if (!container.querySelector('[data-room-filter-panel]')) {
-    fireEvent.click(container.querySelector('[data-room-filter-button]')!);
-  }
-};
-
 afterEach(() => {
   cleanup();
 });
@@ -107,17 +101,15 @@ describe('SpaceRoomFilter', () => {
     const { container } = render(
       <Provider store={store}>
         <MatrixClientProvider value={makeClient()}>
-          <SpaceRoomFilter
+          <RoomFilterPanel
             rooms={rooms}
             roomCounts={new Map()}
             selectedRoomIds={undefined}
             onToggleRoom={vi.fn()}
-            onSelectAll={vi.fn()}
           />
         </MatrixClientProvider>
       </Provider>
     );
-    openDropdown(container);
 
     const engRow = container.querySelector<HTMLElement>(`[data-room-option="${ROOM_ENG}"]`)!;
     expect(engRow.querySelector('img')?.getAttribute('src')).toBe(
@@ -142,7 +134,7 @@ describe('SpaceRoomFilter', () => {
     ).toBe('B');
   });
 
-  it('supports subspace checkboxes, indeterminate state, trigger label, search, and rename freshness', () => {
+  it('supports subspace checkboxes, indeterminate state, search, and rename freshness', () => {
     const subRoom = makeRoom(SUB_PLATFORM, 'Platform');
     const items: SpaceRoomItem[] = [
       { room: makeRoom(ROOM_ENG, 'Engineering'), name: 'Engineering', accentColor: '#4f8ff7' },
@@ -171,12 +163,11 @@ describe('SpaceRoomFilter', () => {
     function Harness() {
       const [selected, setSelected] = useState<Set<string> | undefined>(undefined);
       return (
-        <SpaceRoomFilter
+        <RoomFilterPanel
           rooms={items}
           roomCounts={counts}
           selectedRoomIds={selected}
           groups={groups}
-          onSelectAll={() => setSelected(undefined)}
           onToggleRoom={(id) => setSelected((cur) => toggleSpaceRoomSelection(cur, id, allIds))}
           onToggleRoomGroup={(ids) =>
             setSelected((cur) => toggleSpaceRoomGroupSelection(cur, ids, allIds))
@@ -195,7 +186,6 @@ describe('SpaceRoomFilter', () => {
       </Provider>
     );
 
-    openDropdown(container);
     const getSubspaceCheckbox = () =>
       within(
         container.querySelector<HTMLElement>(`[data-subspace-option="${SUB_PLATFORM}"]`)!
@@ -215,25 +205,21 @@ describe('SpaceRoomFilter', () => {
     ).toContain('5');
     expect(getSubspaceCheckbox().getAttribute('aria-checked')).toBe('false');
 
-    // Checking Platform selects Design + Ops and labels the trigger "Platform".
+    // Checking Platform selects Design + Ops in one action.
     fireEvent.click(getSubspaceCheckbox());
-    expect(container.querySelector('[data-room-filter-button]')?.textContent).toBe('Platform');
     expect(getSubspaceCheckbox().getAttribute('aria-checked')).toBe('true');
 
     // Unchecking Design makes Platform indeterminate (aria-checked="mixed").
     toggleRoom(ROOM_DES);
-    expect(container.querySelector('[data-room-filter-button]')?.textContent).toBe('Ops');
     expect(getSubspaceCheckbox().getAttribute('aria-checked')).toBe('mixed');
     expect(getSubspaceCheckbox().indeterminate).toBe(true);
 
     // Clicking indeterminate Platform re-checks all rooms in Platform.
     fireEvent.click(getSubspaceCheckbox());
-    expect(container.querySelector('[data-room-filter-button]')?.textContent).toBe('Platform');
     expect(getSubspaceCheckbox().getAttribute('aria-checked')).toBe('true');
 
-    // Clicking checked Platform unchecks its rooms and restores "Rooms".
+    // Clicking checked Platform unchecks its rooms .
     fireEvent.click(getSubspaceCheckbox());
-    expect(container.querySelector('[data-room-filter-button]')?.textContent).toBe('Rooms');
 
     // Search matches subspace name (shows subspace + rooms) and room name (keeps ancestor header).
     const search = container.querySelector<HTMLInputElement>('[data-room-filter-search]')!;
@@ -248,10 +234,9 @@ describe('SpaceRoomFilter', () => {
     expect(container.querySelector(`[data-room-option="${ROOM_OPS}"]`)).toBeTruthy();
     expect(container.querySelector(`[data-room-option="${ROOM_DES}"]`)).toBeNull();
 
-    // Renaming the subspace updates its label and search match on dropdown reopen.
-    fireEvent.click(container.querySelector('[data-room-filter-button]')!);
+    // Renaming the subspace updates its label and search match.
     subRoom.setName('Infrastructure');
-    openDropdown(container);
+    fireEvent.change(search, { target: { value: '' } });
     expect(
       container.querySelector(`[data-subspace-option="${SUB_PLATFORM}"]`)?.textContent
     ).toContain('Infrastructure');
@@ -264,18 +249,14 @@ describe('SpaceRoomFilter', () => {
 });
 
 it('embeds Rooms without an overlay and resolves selected labels', () => {
-  const rooms = [
-    { room: makeRoom(ROOM_ENG, 'Sample Room'), name: 'Sample Room', accentColor: '' },
-  ];
+  const rooms = [{ room: makeRoom(ROOM_ENG, 'Sample Room'), name: 'Sample Room', accentColor: '' }];
   const { container } = render(
     <MatrixClientProvider value={makeClient()}>
       <RoomFilterPanel
-        embedded
         rooms={rooms}
         roomCounts={new Map()}
         selectedRoomIds={new Set([ROOM_ENG])}
         onToggleRoom={vi.fn()}
-        onSelectAll={vi.fn()}
       />
     </MatrixClientProvider>
   );

@@ -18,6 +18,7 @@ import type { ThreadSortFreezeState } from '../event-store/threads/roomThreadOve
 import { RoomThreadOverview } from '../threads/overview/RoomThreadOverview';
 import { useThreadSortFreezeController } from '../threads/overview/threadSortFreezeController';
 import {
+  DIRECT_ROOM_TIMELINE_FILTER_STATE,
   listedThreadFilterState,
   resolveRoomTimelineViewState,
 } from '../event-store/timeline/roomTimelineViewState';
@@ -103,6 +104,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const { mx, alive, engine, sessionId, settings, filters } = env;
   const compactViewRequested = viewMode === 'compact';
   const clientCatchingUp = useInitialClientCatchup(compactViewRequested ? mx : undefined);
+  const plainConversation = viewMode === 'threaded' && !hasMindroomAgents;
   const listedFilterState = useMemo(
     () => listedThreadFilterState(threadFilterState, props.threadSections === true),
     [props.threadSections, threadFilterState]
@@ -110,7 +112,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const viewState = resolveRoomTimelineViewState({
     eventId,
     focusEventInRoom: props.focusEventInRoom,
-    threadFilterState: listedFilterState,
+    threadFilterState: plainConversation ? DIRECT_ROOM_TIMELINE_FILTER_STATE : listedFilterState,
     threadId: undefined,
     viewMode,
   });
@@ -538,7 +540,8 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     unreadInfo,
   });
 
-  const filterBarShown = viewState.showRoomThreadOverviewControls && !settings.hideThreadFilterBar;
+  const filterBarShown =
+    viewState.showRoomThreadOverviewControls && !plainConversation && !settings.hideThreadFilterBar;
   const sectionsOffered = compactCards && hasMindroomAgents;
   const threadSectionsShown = sectionsOffered && props.threadSections === true;
   const columnsOffered = sectionsOffered && props.threadColumnsAvailable === true;
@@ -571,7 +574,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         onReset={props.onReset ?? NOOP}
         onAddTag={props.onAddTag ?? NOOP}
         onRemoveTag={props.onRemoveTag ?? NOOP}
-        onClearTags={props.onClearTags ?? NOOP}
         onSearchQueryChange={props.onSearchQueryChange ?? NOOP}
         layout={threadColumnsShown ? 'columns' : threadSectionsShown ? 'group' : 'list'}
         onSelectLayout={sectionsOffered ? props.onSelectLayout : undefined}
@@ -585,7 +587,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
                 selected: threadFilterState.people,
                 onShown: onPeopleListShown,
                 onToggle: props.onTogglePerson,
-                onClear: props.onClearPeople ?? NOOP,
               }
             : undefined
         }

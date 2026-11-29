@@ -9,7 +9,7 @@ import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthenticatio
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
 import { getMemberAvatarMxc, getMemberDisplayName, splitUserIdSuffix } from '../../matrix/room';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
-import { ThreadFilterDropdown, ThreadFilterPanel } from './ThreadFilterDropdown';
+import { ThreadFilterPanel } from './ThreadFilterDropdown';
 import * as css from './ThreadFilterDropdown.css';
 import {
   buildThreadPeopleActivity,
@@ -26,8 +26,6 @@ export type ThreadPeopleFilterProps = (
   /** Called when the list opens: its counts need every thread's writers. */
   onShown?: () => void;
   onToggle: (userId: string) => void;
-  /** Unchecks everyone. */
-  onClear: () => void;
 };
 
 type PersonOption = {
@@ -59,15 +57,13 @@ export const resolveSelectedPersonLabels = (rooms: readonly Room[], selected: re
   new Map(selected.map((id) => [id, resolvePersonName(rooms, id)]));
 
 export function PeoplePanel({
-  embedded,
   room,
   rooms,
   records,
   selected,
   onShown,
   onToggle,
-  onClear,
-}: ThreadPeopleFilterProps & { embedded?: boolean }) {
+}: ThreadPeopleFilterProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const authenticatedMedia = useMediaAuthentication();
@@ -126,9 +122,7 @@ export function PeoplePanel({
   return (
     <ThreadFilterPanel
       name="people"
-      embedded={embedded}
       optionAttribute="data-person-option"
-      label={t('mindroomUi.threads.threadPeopleFilter.ariaLabel')}
       searchLabel={t('mindroomUi.threads.threadPeopleFilter.search')}
       noMatchLabel={t('mindroomUi.threads.threadPeopleFilter.noMatch')}
       options={(query) =>
@@ -173,31 +167,6 @@ export function PeoplePanel({
           }))
       }
       onToggle={onToggle}
-      onClear={chosen.size > 0 ? onClear : undefined}
     />
-  );
-}
-
-/**
- * The filter bar's People dropdown: a search field over a checkbox for everyone who took part in
- * the room's threads. A thread stays when any checked person took part in it.
- */
-export function ThreadPeopleFilter(props: ThreadPeopleFilterProps) {
-  const { t } = useTranslation();
-  const count = props.selected?.length ?? 0;
-
-  return (
-    <ThreadFilterDropdown
-      name="people"
-      label={t('mindroomUi.threads.threadPeopleFilter.label')}
-      count={count}
-      ariaLabel={
-        count > 0
-          ? t('mindroomUi.threads.threadPeopleFilter.ariaLabelActive', { number: count })
-          : t('mindroomUi.threads.threadPeopleFilter.ariaLabel')
-      }
-    >
-      <PeoplePanel {...props} />
-    </ThreadFilterDropdown>
   );
 }

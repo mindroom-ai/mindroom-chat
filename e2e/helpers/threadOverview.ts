@@ -45,17 +45,19 @@ export const showResolvedThreads = async (scope: Page | Locator) => {
   const toolbar = 'goto' in scope ? threadOverview(scope) : scope;
   await expect(toolbar.locator('[data-filters-button]')).toBeVisible({ timeout: 60_000 });
   const popover = await openFilterFacet(toolbar, 'Visibility');
-  const includeDone = popover.getByRole('checkbox', { name: 'Include Done' });
-  if (!(await includeDone.isChecked())) await includeDone.click();
-  await expect(includeDone).toBeChecked();
+  const allStatuses = popover
+    .getByRole('group', { name: 'Status' })
+    .getByRole('button', { name: 'All' });
+  if ((await allStatuses.getAttribute('aria-pressed')) !== 'true') await allStatuses.click();
+  await expect(allStatuses).toHaveAttribute('aria-pressed', 'true');
   await closeFilterPopover(toolbar);
 };
 
 export const enableUnreadOnly = async (toolbar: Locator) => {
   const popover = await openFilterFacet(toolbar, 'Visibility');
-  const unread = popover.getByRole('checkbox', { name: 'Unread only' });
-  if (!(await unread.isChecked())) await unread.click();
-  await expect(unread).toBeChecked();
+  const unread = popover.getByRole('button', { name: 'Unread', exact: true });
+  if ((await unread.getAttribute('aria-pressed')) !== 'true') await unread.click();
+  await expect(unread).toHaveAttribute('aria-pressed', 'true');
   await closeFilterPopover(toolbar);
   await expect(toolbar.locator('[data-filters-button]')).toHaveAccessibleName(/Filters \(/);
 };

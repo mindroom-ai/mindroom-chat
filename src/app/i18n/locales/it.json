@@ -407,11 +407,6 @@
       "sheetAria": "Filtri dei thread",
       "closeAria": "Chiudi filtri dei thread"
     },
-    "simpleFilter": {
-      "unresolved": "Irrisolto",
-      "showingUnresolved": "Sono mostrati i thread irrisolti. Fai clic per mostrarli tutti.",
-      "showingAll": "Sono mostrati tutti i thread. Fai clic per mostrare solo quelli irrisolti."
-    },
     "replyCount_many": "{{count}} risposte"
   },
   "sharedUi": {

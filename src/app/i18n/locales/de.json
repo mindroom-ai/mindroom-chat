@@ -404,11 +404,6 @@
       "search": "Threads durchsuchen",
       "sheetAria": "Thread-Filter",
       "closeAria": "Thread-Filter schließen"
-    },
-    "simpleFilter": {
-      "unresolved": "Ungelöst",
-      "showingUnresolved": "Zeigt ungelöste Threads. Klicken, um alle anzuzeigen.",
-      "showingAll": "Zeigt alle Threads. Klicken, um nur ungelöste anzuzeigen."
     }
   },
   "sharedUi": {

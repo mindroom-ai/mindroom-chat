@@ -404,11 +404,6 @@
       "search": "Search threads",
       "sheetAria": "Thread filters",
       "closeAria": "Close thread filters"
-    },
-    "simpleFilter": {
-      "unresolved": "Unresolved",
-      "showingUnresolved": "Showing unresolved threads. Click to show all.",
-      "showingAll": "Showing all threads. Click to show only unresolved."
     }
   },
   "sharedUi": {

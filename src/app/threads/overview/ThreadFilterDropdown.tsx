@@ -1,23 +1,11 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FocusEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react';
-import { useTranslation } from 'react-i18next';
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
-import { IconChevronDown } from '@tabler/icons-react';
 import { Checkbox, config, Text, toRem } from 'folds';
-import { Surface } from '../../ui/glass/GlassPrimitives';
-import * as overviewCss from './RoomThreadOverview.css';
 import * as css from './ThreadFilterDropdown.css';
-import { useKeepInsideToolbar } from './useKeepInsideToolbar';
 
 /** The data attribute of one part of the `name` dropdown: `data-<name>-filter-<part>`. */
-const dataPart = (name: string, part: string, value: string | number = 'true') => ({
-  [`data-${name}-filter-${part}`]: value,
+const dataPart = (name: string, part: string) => ({
+  [`data-${name}-filter-${part}`]: 'true',
 });
 
 /** One checkable row of a filter dropdown. */
@@ -43,59 +31,39 @@ export type ThreadFilterOption = {
 };
 
 export type ThreadFilterPanelProps = {
-  /** Names the panel's data attributes: `data-<name>-filter-panel`, `-search`, `-list`, `-clear`. */
+  /** Names the panel's data attributes: `data-<name>-filter-panel`, `-search`, `-list`. */
   name: string;
   /** The data attribute that carries each row's ID, such as `data-tag-option`. */
   optionAttribute: string;
-  label: string;
   searchLabel: string;
   noMatchLabel: string;
-  embedded?: boolean;
   /** The rows that match the search, in list order. Called only while the panel is open. */
   options: (query: string) => ThreadFilterOption[];
   onToggle: (id: string) => void;
-  /** Unchecks every row; without it, while nothing is chosen, there is no Clear button. */
-  onClear?: () => void;
 };
 
-/**
- * A filter dropdown's panel: a search field over a checkbox per row, and Clear while something is
- * chosen. The arrow keys walk the search field, the rows and Clear; Enter toggles a row as Space
- * does; Escape empties the search before the dropdown closes.
- */
+/** A searchable checklist. Arrows move between rows, Enter toggles, and Escape clears search first. */
 export function ThreadFilterPanel({
   name,
   optionAttribute,
-  label,
   searchLabel,
   noMatchLabel,
-  embedded = false,
   options,
   onToggle,
-  onClear,
 }: ThreadFilterPanelProps) {
-  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-  // The panel opens to search; the trigger takes focus back when it closes. Without scrolling:
-  // a panel wider than the room's free space would shift the room sideways.
-  useEffect(() => {
-    if (!embedded) searchRef.current?.focus({ preventScroll: true });
-  }, [embedded]);
-  const overlayRef = useRef<HTMLDivElement>(null);
-  useKeepInsideToolbar(overlayRef);
-
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement;
-    if (event.key === 'Enter' && target instanceof HTMLInputElement && target.type === 'checkbox') {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (event.key === 'Enter' && target.type === 'checkbox') {
       event.preventDefault();
       target.click();
       return;
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    const stops = [...(panelRef.current?.querySelectorAll<HTMLElement>('input, button') ?? [])];
+    const stops = [...(panelRef.current?.querySelectorAll<HTMLInputElement>('input') ?? [])];
     const at = stops.indexOf(target);
     if (at < 0) return;
     event.preventDefault();
@@ -112,15 +80,14 @@ export function ThreadFilterPanel({
   };
 
   const rows = options(query);
-  const panel = (
+  return (
     <div
       ref={panelRef}
       className={css.Panel}
       onKeyDown={handleKeyDown}
-      {...(embedded ? dataPart(name, 'panel') : undefined)}
+      {...dataPart(name, 'panel')}
     >
       <input
-        ref={searchRef}
         className={css.Search}
         type="search"
         value={query}
@@ -184,125 +151,6 @@ export function ThreadFilterPanel({
           </Text>
         )}
       </div>
-      {onClear && (
-        // Like the rows, a press here keeps the focus (Safari would drop it and close the panel).
-        <div className={css.Footer} onMouseDown={(event) => event.preventDefault()}>
-          <button
-            type="button"
-            className={css.Clear}
-            onClick={() => {
-              // The button leaves with the choice; the search keeps the focus in the panel.
-              searchRef.current?.focus({ preventScroll: true });
-              onClear();
-            }}
-            {...dataPart(name, 'clear')}
-          >
-            {t('thread.filters.clear')}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-  return embedded ? (
-    panel
-  ) : (
-    <Surface
-      ref={overlayRef}
-      level="overlay"
-      variant="SurfaceVariant"
-      className={classNames(overviewCss.FilterDropdown, css.StandalonePanel)}
-      role="dialog"
-      aria-label={label}
-      data-owns-focus=""
-      {...dataPart(name, 'panel')}
-    >
-      {panel}
-    </Surface>
-  );
-}
-
-export type ThreadFilterDropdownProps = {
-  /** Names the trigger's data attributes: `data-<name>-filter-button` and `-count`. */
-  name: string;
-  label: string;
-  /** Shown in place of the label and the count: the one chosen value, such as a tag. */
-  value?: string;
-  /** How many values are chosen; the trigger is highlighted while any are. */
-  count: number;
-  ariaLabel: string;
-  /** The panel (ThreadFilterPanel), mounted only while the dropdown is open. */
-  children: ReactNode;
-};
-
-/** A dropdown of the thread filter bar, such as People or Tags: its trigger and open state. */
-export function ThreadFilterDropdown({
-  name,
-  label,
-  value,
-  count,
-  ariaLabel,
-  children,
-}: ThreadFilterDropdownProps) {
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  const handleBlur = (event: FocusEvent) => {
-    if (!containerRef.current?.contains(event.relatedTarget)) setOpen(false);
-  };
-  const handleKeyDown = (event: KeyboardEvent) => {
-    if (open && event.key === 'Escape') {
-      if (document.activeElement !== triggerRef.current) event.preventDefault();
-      event.stopPropagation();
-      setOpen(false);
-      triggerRef.current?.focus();
-    }
-  };
-
-  return (
-    <div
-      ref={containerRef}
-      className={overviewCss.FilterContainer}
-      onBlur={handleBlur}
-      onKeyDown={handleKeyDown}
-    >
-      <button
-        ref={triggerRef}
-        type="button"
-        className={classNames(overviewCss.FilterButton, count > 0 && css.TriggerActive)}
-        // While open, a press keeps the focus in the panel: Safari focuses no button, so the
-        // panel would lose the focus to nothing and close, and the click would open it again.
-        onMouseDown={(event) => {
-          if (open) event.preventDefault();
-        }}
-        onClick={() => {
-          // Closing hands the focus to the button, as Escape does.
-          if (open) triggerRef.current?.focus();
-          setOpen(!open);
-        }}
-        aria-label={ariaLabel}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        {...dataPart(name, 'button')}
-        {...dataPart(name, 'count', count)}
-      >
-        {value === undefined ? (
-          <>
-            <Text size="T200">{label}</Text>
-            {count > 0 && (
-              <Text size="T200" className={css.Count}>
-                {count}
-              </Text>
-            )}
-          </>
-        ) : (
-          <Text size="T200" truncate className={css.TriggerValue}>
-            {value}
-          </Text>
-        )}
-        <IconChevronDown size={14} stroke={1.8} aria-hidden="true" />
-      </button>
-      {open && children}
     </div>
   );
 }

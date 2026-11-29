@@ -14,9 +14,8 @@
     "visibility": "表示設定",
     "includeDone": "完了したスレッドを含める",
     "includeSnoozed": "スヌーズしたスレッドを含める",
-    "hideDone": "完了したスレッドを隠す",
     "unreadOnly": "未読のみ",
-    "readOnly": "状態：既読",
+    "readOnly": "既読のみ",
     "clearFacets": "カテゴリ別フィルターを解除",
     "activeCount": "{{label}}（{{number}}）",
     "activeFilters": "適用中のスレッドフィルター",
@@ -36,7 +35,16 @@
       "today": "今日",
       "thisWeek": "今週",
       "older": "それ以前"
-    }
+    },
+    "status": "状態",
+    "open": "未完了",
+    "schedule": "スケジュール",
+    "active": "アクティブ",
+    "read": "既読状態",
+    "activity": "アクティビティ",
+    "notStreaming": "配信なし",
+    "orQueryNote": "OR 検索が有効です。表示設定を変えるには検索を編集するか消去してください。",
+    "all": "すべて"
   },
   "errors": {
     "noConnection": "サーバーに接続できませんでした。接続を確認して、もう一度試してください。",
@@ -1488,22 +1496,15 @@
         "mindroomSettings": "MindRoom設定"
       },
       "roomThreadOverview": {
-        "advancedFilters": "詳細フィルター",
-        "includeResolvedThreads": "解決済みのスレッドを含める",
-        "hideResolvedThreads": "解決済みのスレッドを非表示にする",
         "forMeSummary": "{{summary}}。「自分向け」フィルターはオンです。"
       },
       "threadPeopleFilter": {
         "label": "参加者",
-        "ariaLabel": "参加者でスレッドを絞り込む",
-        "ariaLabelActive": "参加者でスレッドを絞り込む（{{number}} 人を選択中）",
         "search": "参加者を検索",
         "noMatch": "一致する参加者はいません"
       },
       "threadTagFilter": {
         "label": "タグ",
-        "ariaLabel": "タグでスレッドを絞り込む",
-        "ariaLabelActive": "タグでスレッドを絞り込む（{{number}} 件を選択中）",
         "search": "タグを検索",
         "noMatch": "一致するタグはありません",
         "excluded": "除外"
@@ -2099,15 +2100,7 @@
       "working": "作業中",
       "later": "後で",
       "quiet": "休止中",
-      "done": "完了",
-      "all": "すべて",
-      "description": {
-        "needsYou": "バックグラウンド処理の承認が必要か、実行中・予定されている処理がありません。",
-        "working": "エージェントが返信中か、サブエージェントまたはバックグラウンドツールが実行中です。",
-        "later": "スヌーズ中、または予定されたタスクの実行待ちです。",
-        "done": "解決済みのスレッドです。",
-        "all": "他のフィルター条件に一致するすべてのスレッドです。"
-      }
+      "done": "完了"
     },
     "renameHint": "ダブルクリックで名前を変更",
     "close": "スレッドを閉じる",
@@ -2397,7 +2390,7 @@
       },
       "filters": {
         "title": "フィルターは解決済みのスレッドを隠す",
-        "text": "ルームのヘッダーやメニューの「スレッドフィルター」で、このバーを表示または非表示にします。コンパクトのリストでは「フィルター」を開き、「表示設定」で「完了したスレッドを含める」を有効にすると、完了したスレッドが再表示されます。スヌーズしたスレッドも表示できます。「期間」で最近の活動に絞り、「最終返信」で並び順を変えられます。"
+        "text": "ルームのヘッダーやメニューの「スレッドフィルター」でこのバーの表示を切り替えます。コンパクトのリストで「フィルター」→「表示設定」を開き、「状態」を「すべて」にすると完了したスレッドも表示され、「完了」にすると完了したものだけが表示されます。「期間」で最近の活動に絞り、「最終返信」で並び順を変えられます。"
       },
       "views": {
         "title": "ルームの2つの表示",
@@ -2634,9 +2627,6 @@
     },
     "roomFilter": {
       "label": "ルーム",
-      "ariaLabel": "ルームでスレッドを絞り込む",
-      "ariaLabelActive": "ルームでスレッドを絞り込む（{{number}} 件を選択中）",
-      "ariaLabelOne": "ルーム: {{room}}",
       "search": "ルームを検索",
       "noMatch": "一致するルームがありません"
     },

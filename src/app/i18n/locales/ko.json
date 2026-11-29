@@ -404,11 +404,6 @@
       "search": "스레드 검색",
       "sheetAria": "스레드 필터",
       "closeAria": "스레드 필터 닫기"
-    },
-    "simpleFilter": {
-      "unresolved": "미해결",
-      "showingUnresolved": "미해결 스레드를 표시 중입니다. 클릭하면 모두 표시합니다.",
-      "showingAll": "모든 스레드를 표시 중입니다. 클릭하면 미해결 스레드만 표시합니다."
     }
   },
   "sharedUi": {

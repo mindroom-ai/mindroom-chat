@@ -24,7 +24,6 @@ describe('the thread filter bar search', () => {
           onSortDirectionChange={noop}
           onToggleThreadSortFreeze={noop}
           onReset={noop}
-          onClearTags={noop}
           onAddTag={noop}
           onRemoveTag={noop}
           onSearchQueryChange={noop}

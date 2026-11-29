@@ -8,7 +8,6 @@ import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthenticatio
 import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../matrix/room';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import {
-  ThreadFilterDropdown,
   ThreadFilterPanel,
   type ThreadFilterOption,
 } from '../../threads/overview/ThreadFilterDropdown';
@@ -31,7 +30,6 @@ export type SpaceRoomFilterProps = {
   groups?: SpaceRoomFilterGroups;
   onToggleRoom: (roomId: string) => void;
   onToggleRoomGroup?: (roomIds: readonly string[]) => void;
-  onSelectAll: () => void;
 };
 
 export const resolveSelectedRoomLabels = (
@@ -43,20 +41,17 @@ export const resolveSelectedRoomLabels = (
 };
 
 export function RoomFilterPanel({
-  embedded,
   rooms,
   roomCounts,
   selectedRoomIds,
   groups,
   onToggleRoom,
   onToggleRoomGroup,
-  onSelectAll,
-}: SpaceRoomFilterProps & { embedded?: boolean }) {
+}: SpaceRoomFilterProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const authenticated = useMediaAuthentication();
   const mDirect = useAtomValue(mDirectAtom);
-  const selectedCount = selectedRoomIds?.size ?? 0;
   const subspaceById = groups
     ? new Map(groups.subspaces.map((group) => [group.spaceId, group]))
     : undefined;
@@ -102,9 +97,7 @@ export function RoomFilterPanel({
   return (
     <ThreadFilterPanel
       name="room"
-      embedded={embedded}
       optionAttribute="data-room-option"
-      label={t('spaceThreads.roomFilter.ariaLabel')}
       searchLabel={t('spaceThreads.roomFilter.search')}
       noMatchLabel={t('spaceThreads.roomFilter.noMatch')}
       options={(query) => {
@@ -203,55 +196,6 @@ export function RoomFilterPanel({
         if (group && onToggleRoomGroup) onToggleRoomGroup(group.subtreeRoomIds);
         else onToggleRoom(id);
       }}
-      onClear={selectedCount > 0 ? onSelectAll : undefined}
     />
-  );
-}
-
-/**
- * The Space Threads toolbar's Rooms dropdown: a search field over a checkbox for every visible
- * room in the Space. Unchecked (0 selected) shows all rooms; checking 1 or more restricts the view.
- */
-export function SpaceRoomFilter(props: SpaceRoomFilterProps) {
-  const { rooms, selectedRoomIds, groups } = props;
-  const { t } = useTranslation();
-
-  if (rooms.length <= 1) return null;
-
-  const selectedCount = selectedRoomIds?.size ?? 0;
-  const soleRoomName =
-    selectedCount === 1
-      ? rooms.find((item) => selectedRoomIds?.has(item.room.roomId))?.name
-      : undefined;
-  const soleSubspaceName =
-    !soleRoomName && selectedCount > 1 && selectedRoomIds && groups
-      ? (() => {
-          const matches = groups.subspaces.filter(
-            (group) =>
-              group.subtreeRoomIds.length === selectedCount &&
-              group.subtreeRoomIds.every((id) => selectedRoomIds.has(id))
-          );
-          return matches.length === 1 ? getSubspaceName(matches[0]!) : undefined;
-        })()
-      : undefined;
-  const soleLabel = soleRoomName ?? soleSubspaceName;
-  const label = t('spaceThreads.roomFilter.label');
-  const ariaLabel = t('spaceThreads.roomFilter.ariaLabel');
-  const triggerAriaLabel = soleLabel
-    ? t('spaceThreads.roomFilter.ariaLabelOne', { room: soleLabel })
-    : selectedCount > 0
-      ? t('spaceThreads.roomFilter.ariaLabelActive', { number: selectedCount })
-      : ariaLabel;
-
-  return (
-    <ThreadFilterDropdown
-      name="room"
-      label={label}
-      value={soleLabel}
-      count={selectedCount}
-      ariaLabel={triggerAriaLabel}
-    >
-      <RoomFilterPanel {...props} />
-    </ThreadFilterDropdown>
   );
 }

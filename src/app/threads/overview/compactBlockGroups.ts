@@ -13,6 +13,21 @@ export type CompactBlockGroup = {
   band?: CompactTimeBandId;
 };
 
+/** Decorate the existing display order, never moving cards to make the dividers fit. */
+export const listedTimeBandBlockGroups = (
+  rootIds: readonly string[],
+  getTs: (id: string) => number | undefined,
+  bandNow: number | undefined
+): CompactBlockGroup[] => {
+  const bands =
+    bandNow === undefined ? undefined : partitionListedTimeBands(rootIds, getTs, bandNow);
+  return (
+    bands?.map((band) => ({ key: `band:${band.band}`, ...band })) ?? [
+      { key: 'ordinary', rootIds: [...rootIds] },
+    ]
+  );
+};
+
 export const compactListBlockGroups = (
   rootIds: readonly string[],
   pinnedIds: ReadonlySet<string>,
@@ -22,13 +37,9 @@ export const compactListBlockGroups = (
   const pinned: string[] = [];
   const ordinary: string[] = [];
   for (const id of rootIds) (pinnedIds.has(id) ? pinned : ordinary).push(id);
-  const bands =
-    bandNow === undefined ? undefined : partitionListedTimeBands(ordinary, getTs, bandNow);
   return [
     ...(pinned.length > 0 ? [{ key: 'pinned', rootIds: pinned, pinned: true }] : []),
-    ...(bands?.map((band) => ({ key: `band:${band.band}`, ...band })) ?? [
-      { key: 'ordinary', rootIds: ordinary },
-    ]),
+    ...listedTimeBandBlockGroups(ordinary, getTs, bandNow),
   ];
 };
 

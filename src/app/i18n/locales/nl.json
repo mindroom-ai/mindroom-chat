@@ -404,11 +404,6 @@
       "search": "Threads doorzoeken",
       "sheetAria": "Threadfilters",
       "closeAria": "Threadfilters sluiten"
-    },
-    "simpleFilter": {
-      "unresolved": "Onopgelost",
-      "showingUnresolved": "Toont onopgeloste threads. Klik om alle threads te tonen.",
-      "showingAll": "Toont alle threads. Klik om alleen onopgeloste te tonen."
     }
   },
   "sharedUi": {

@@ -44,11 +44,9 @@ export type RoomTimelineProps = {
   onUpdateFilters?: UpdateThreadFilters;
   onToggleForMe?: () => void;
   onTogglePerson?: (userId: string) => void;
-  onClearPeople?: () => void;
   onReset?: () => void;
   onAddTag?: (tag: string) => void;
   onRemoveTag?: (tag: string) => void;
-  onClearTags?: () => void;
   onShowSnoozed?: () => void;
   onSearchQueryChange?: (query: string) => void;
   /** Compact shows its cards in sections (Needs you, Working, Later, Done). */

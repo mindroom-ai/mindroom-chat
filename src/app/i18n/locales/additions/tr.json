@@ -14,9 +14,8 @@
     "visibility": "Görünürlük",
     "includeDone": "Tamamlananları göster",
     "includeSnoozed": "Ertelenenleri göster",
-    "hideDone": "Tamamlananları gizle",
     "unreadOnly": "Yalnızca okunmamışlar",
-    "readOnly": "Durum: Okundu",
+    "readOnly": "Yalnızca okunanlar",
     "clearFacets": "Kategori filtrelerini temizle",
     "activeCount": "{{label}} ({{number}})",
     "activeFilters": "Etkin konuşma dizisi filtreleri",
@@ -38,7 +37,16 @@
       "today": "Bugün",
       "thisWeek": "Bu hafta",
       "older": "Daha eski"
-    }
+    },
+    "status": "Durum",
+    "open": "Açık",
+    "schedule": "Zamanlama",
+    "active": "Etkin",
+    "read": "Okunma durumu",
+    "activity": "Etkinlik",
+    "notStreaming": "Akış yok",
+    "orQueryNote": "OR araması etkin. Görünürlüğü değiştirmek için aramayı düzenleyin veya temizleyin.",
+    "all": "Tümü"
   },
   "errors": {
     "noConnection": "Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
@@ -1528,22 +1536,15 @@
         "mindroomSettings": "MindRoom ayarları"
       },
       "roomThreadOverview": {
-        "advancedFilters": "Gelişmiş filtreler",
-        "includeResolvedThreads": "Çözümlenen konuları dahil et",
-        "hideResolvedThreads": "Çözümlenen konuları gizle",
         "forMeSummary": "{{summary}}. Benim için filtresi açık."
       },
       "threadPeopleFilter": {
         "label": "Kişiler",
-        "ariaLabel": "Konuları kişilere göre filtrele",
-        "ariaLabelActive": "Konuları kişilere göre filtrele ({{number}} seçili)",
         "search": "Kişi ara",
         "noMatch": "Eşleşen kimse yok"
       },
       "threadTagFilter": {
         "label": "Etiketler",
-        "ariaLabel": "Konuları etiketlere göre filtrele",
-        "ariaLabelActive": "Konuları etiketlere göre filtrele ({{number}} seçili)",
         "search": "Etiket ara",
         "noMatch": "Eşleşen etiket yok",
         "excluded": "Hariç tutuldu"
@@ -2170,15 +2171,7 @@
       "working": "Çalışıyor",
       "later": "Sonra",
       "quiet": "Sakin",
-      "done": "Tamamlandı",
-      "all": "Tümü",
-      "description": {
-        "needsYou": "Bir arka plan görevi onay bekliyor veya çalışan ya da zamanlanmış bir iş yok.",
-        "working": "Bir ajan yanıt veriyor veya bir alt ajan ya da arka plan aracı çalışıyor.",
-        "later": "Ertelenmiş veya zamanlanmış bir görevi bekliyor.",
-        "done": "Çözümlenmiş konular.",
-        "all": "Diğer filtrelerinize uyan tüm konular."
-      }
+      "done": "Tamamlandı"
     },
     "renameHint": "Yeniden adlandırmak için çift tıklayın",
     "close": "Konuyu kapat",
@@ -2477,7 +2470,7 @@
       },
       "filters": {
         "title": "Filtreler çözülen konuları gizler",
-        "text": "Oda başlığındaki veya menüsündeki konuşma dizisi filtreleri bu çubuğu gösterir ya da gizler. Kompakt listede Filtreler’i açın, Görünürlük’ü seçin ve Tamamlananları göster’i açın. Ertelenenleri de gösterebilirsiniz. Zaman yakın zamandaki etkinliğe göre filtreler, Son yanıt sıralamayı değiştirir."
+        "text": "Oda başlığındaki veya menüsündeki konuşma dizisi filtreleri bu çubuğu gösterir ya da gizler. Kompakt listede Filtreler → Görünürlük’ü açın. Tamamlananları da görmek için Durum’u Tümü, yalnızca tamamlananları görmek için Tamamlandı olarak ayarlayın. Zaman, yakın zamandaki etkinliğe göre filtreler. Son yanıt sıralamayı değiştirir."
       },
       "views": {
         "title": "Bir odanın iki görünümü",
@@ -2724,9 +2717,6 @@
     },
     "roomFilter": {
       "label": "Odalar",
-      "ariaLabel": "Konuları odaya göre filtrele",
-      "ariaLabelActive": "Konuları odaya göre filtrele ({{number}} seçili)",
-      "ariaLabelOne": "Odalar: {{room}}",
       "search": "Odaları ara",
       "noMatch": "Eşleşen oda yok"
     },

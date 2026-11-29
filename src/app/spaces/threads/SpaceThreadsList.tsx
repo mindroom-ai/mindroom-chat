@@ -1,6 +1,5 @@
 import {
   lazy,
-  memo,
   Suspense,
   useCallback,
   useLayoutEffect,
@@ -17,7 +16,6 @@ import { canPinRoomEvents, setRoomEventPinned } from '../../event-store/threads/
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import {
   getPowersLevelFromMatrixEvent,
   PowerLevelsContextProvider,
@@ -39,23 +37,14 @@ import * as compactCss from '../../threads/overview/CompactRoomView.css';
 import { findCompactCard } from '../../threads/overview/compactCardKeys';
 import { useWorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
 import {
-  compactListBlockGroups,
   compactSectionBlockGroups,
+  listedTimeBandBlockGroups,
 } from '../../threads/overview/compactBlockGroups';
 import { buildTimeBandBeforeIdMap, useTimeBandNow } from '../../threads/overview/compactTimeBands';
-import {
-  CompactThreadCardRow,
-  getCompactCardRowActions,
-  type ThreadActionsMenuState,
-} from '../../threads/overview/CompactThreadCardRow';
-import {
-  buildCompactThreadCardViewModelFromRecord,
-  getForkedFrom,
-} from '../../threads/overview/compactThreadCardViewModel';
+import type { ThreadActionsMenuState } from '../../threads/overview/CompactThreadCardRow';
 import { setThreadResolved, unsnoozeThread } from '../../threads/tags/useMutateThreadTags';
-import { ownDirectionLine } from '../../ui/directional';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { RoomDot } from './RoomDot';
+import { SpaceThreadCardRow } from './SpaceThreadCardRow';
 import { useIsSpaceThreadsPassive } from '../spaceUnderLayerContext';
 import type { SpaceRoomItem } from './spaceThreadsModel';
 import { SpaceThreadsColumnsBody } from './SpaceThreadsColumnsBody';
@@ -145,147 +134,6 @@ export function SpaceThreadsNotice({
     </div>
   );
 }
-
-type SpaceThreadCardRowProps = {
-  entry: CrossRoomThreadIndexEntry;
-  room: Room;
-  roomName: string;
-  accentColor: string;
-  scrollRootRef: RefObject<HTMLDivElement | null>;
-  showRoomBadge: boolean;
-  pinned: boolean;
-  canToggle: boolean;
-  canPin: boolean;
-  resolving: boolean;
-  pinning: boolean;
-  menuOpen: boolean;
-  passive: boolean;
-  snoozeNow: number;
-  metaVersion: number;
-  onOpenThread: (roomId: string, threadRootId: string) => void;
-  onSetResolved: (roomId: string, threadRootId: string, resolved: boolean) => void;
-  onUnsnooze: (roomId: string, threadRootId: string) => void;
-  onPin: (roomId: string, threadRootId: string, pinned: boolean) => void;
-  onOpenMenu: (menu: ThreadActionsMenuState) => void;
-};
-
-const SpaceThreadCardRow = memo(function SpaceThreadCardRow({
-  entry,
-  room,
-  roomName,
-  accentColor,
-  scrollRootRef,
-  showRoomBadge,
-  pinned,
-  canToggle,
-  canPin,
-  resolving,
-  pinning,
-  menuOpen,
-  passive,
-  snoozeNow,
-  metaVersion,
-  onOpenThread,
-  onSetResolved,
-  onUnsnooze,
-  onPin,
-  onOpenMenu,
-}: SpaceThreadCardRowProps) {
-  const { t, i18n } = useTranslation();
-  const mx = useMatrixClient();
-  const myUserId = mx.getSafeUserId();
-  const useAuthentication = useMediaAuthentication();
-
-  const viewModel = useMemo(() => {
-    void metaVersion;
-    return buildCompactThreadCardViewModelFromRecord({
-      record: entry.threadRecord,
-      room,
-      forkedFrom: getForkedFrom(room, entry.threadRootId),
-      now: snoozeNow,
-      currentUserId: myUserId,
-      mx,
-      useAuthentication,
-      t,
-      locale: i18n.language,
-    });
-  }, [
-    entry.threadRecord,
-    entry.threadRootId,
-    i18n.language,
-    metaVersion,
-    mx,
-    myUserId,
-    room,
-    snoozeNow,
-    t,
-    useAuthentication,
-  ]);
-
-  const leadingBadges = useMemo(
-    () =>
-      showRoomBadge ? (
-        <span className={css.RoomBadge} data-space-thread-room-badge={entry.roomId}>
-          <RoomDot color={accentColor} />
-          <span className={css.RoomBadgeName} {...ownDirectionLine}>
-            {roomName}
-          </span>
-        </span>
-      ) : undefined,
-    [accentColor, entry.roomId, roomName, showRoomBadge]
-  );
-
-  const handleClick = useCallback(
-    (rootId: string) => onOpenThread(entry.roomId, rootId),
-    [entry.roomId, onOpenThread]
-  );
-  const handleSetResolved = useCallback(
-    (rootId: string, resolved: boolean) => onSetResolved(entry.roomId, rootId, resolved),
-    [entry.roomId, onSetResolved]
-  );
-  const handleUnsnooze = useCallback(
-    (rootId: string) => onUnsnooze(entry.roomId, rootId),
-    [entry.roomId, onUnsnooze]
-  );
-  const handlePin = useCallback(
-    (rootId: string, isPinned: boolean) => onPin(entry.roomId, rootId, isPinned),
-    [entry.roomId, onPin]
-  );
-
-  const actions = getCompactCardRowActions({
-    rootId: entry.threadRootId,
-    isResolved: viewModel.isResolved,
-    pinned,
-    canToggle,
-    canPin,
-    resolving,
-    pinning,
-    menuOpen,
-  });
-
-  return (
-    <CompactThreadCardRow
-      room={room}
-      scrollRootRef={scrollRootRef}
-      viewModel={viewModel}
-      roomName={showRoomBadge ? roomName : undefined}
-      leadingBadges={leadingBadges}
-      pinned={pinned}
-      {...actions}
-      menuOpen={menuOpen}
-      passive={passive}
-      resolveLabel={t('thread.resolve')}
-      reopenLabel={t('threadActions.reopen')}
-      snoozeLabel={t('thread.snooze')}
-      unsnoozeLabel={t('thread.unsnooze')}
-      onThreadClick={handleClick}
-      onSetResolved={handleSetResolved}
-      onUnsnooze={handleUnsnooze}
-      onPin={handlePin}
-      onOpenMenu={onOpenMenu}
-    />
-  );
-});
 
 export type SpaceThreadsListProps = {
   entryKeys: readonly string[];
@@ -455,13 +303,11 @@ export function SpaceThreadsList({
     if (sections) {
       return compactSectionBlockGroups(sections, foldedSections, pins, needsYouActivityTs, bandNow);
     }
-    if (!listTimeBandsEnabled) return [{ key: 'ordinary', rootIds: [...entryKeys] }];
-    // Match the activity timestamp in Space's cross-room sort, including a local pending reply.
-    return compactListBlockGroups(
+    // Space List keeps its activity order across rooms, even for pinned threads.
+    return listedTimeBandBlockGroups(
       entryKeys,
-      pins,
       (id) => entryByKey.get(id)?.lastActivityTs,
-      bandNow
+      listTimeBandsEnabled ? bandNow : undefined
     );
   }, [
     bandNow,

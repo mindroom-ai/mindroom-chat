@@ -270,7 +270,8 @@ export function RoomViewHeader({
   const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents);
   const [filterBarHidden, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
-  const hasFilterBar = !threadId && viewMode !== 'classic';
+  const hasFilterBar =
+    !threadId && (viewMode === 'compact' || (viewMode === 'threaded' && !!hasMindroomAgents));
   const hiddenFiltersActive =
     filterBarHidden && !!threadFilterState && hasChosenThreadFilters(threadFilterState);
   const navigate = useNavigate();

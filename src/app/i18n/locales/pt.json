@@ -407,11 +407,6 @@
       "sheetAria": "Filtros de tópicos",
       "closeAria": "Fechar os filtros de tópicos"
     },
-    "simpleFilter": {
-      "unresolved": "Não resolvidos",
-      "showingUnresolved": "A mostrar os tópicos não resolvidos. Clique para mostrar todos.",
-      "showingAll": "A mostrar todos os tópicos. Clique para mostrar apenas os não resolvidos."
-    },
     "replyCount_many": "{{count}} respostas"
   },
   "sharedUi": {

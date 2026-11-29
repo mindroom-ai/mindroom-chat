@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  resetThreadFilterState,
   createDefaultThreadFilterState,
   deserializeThreadFilterState,
   hasActiveThreadFilters,
@@ -115,7 +114,7 @@ describe('the People filter', () => {
     );
     expect(deserializeThreadFilterState({ ...stored, people: [ALICE, 7] }).people).toEqual([ALICE]);
 
-    expect(hasActiveThreadFilters(resetThreadFilterState())).toBe(false);
+    expect(hasActiveThreadFilters(createDefaultThreadFilterState())).toBe(false);
   });
 
   it('checks and unchecks one person', () => {

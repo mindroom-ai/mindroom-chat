@@ -177,18 +177,14 @@ describe('roomThreadOverviewModel', () => {
     });
 
     it('counts For me as an active choice only when enabled', async () => {
-      const {
-        createDefaultThreadFilterState,
-        hasActiveThreadFilters,
-        hasChosenThreadFilters,
-        resetThreadFilterState,
-      } = await import('./roomThreadOverviewModel');
+      const { hasActiveThreadFilters, hasChosenThreadFilters } =
+        await import('./roomThreadOverviewModel');
       const defaults = createDefaultThreadFilterState();
       const active = { ...defaults, forMe: true };
       expect(hasActiveThreadFilters(active)).toBe(true);
       expect(hasChosenThreadFilters(active)).toBe(true);
       expect(defaults.forMe).toBe(false);
-      expect(resetThreadFilterState().forMe).toBe(false);
+      expect(createDefaultThreadFilterState().forMe).toBe(false);
     });
 
     it('cycles natural/last-reply sort modes in the UI order', async () => {
@@ -213,19 +209,13 @@ describe('roomThreadOverviewModel', () => {
     });
 
     it('detects active/default room-overview states', async () => {
-      const {
-        createDefaultThreadFilterState,
-        hasActiveThreadFilters,
-        isOrModeStatusChip,
-        isRoomThreadOverviewActive,
-        resetThreadFilterState,
-      } = await import('./roomThreadOverviewModel');
+      const { hasActiveThreadFilters, isRoomThreadOverviewActive } =
+        await import('./roomThreadOverviewModel');
 
       const defaultState = createDefaultThreadFilterState();
       expect(hasActiveThreadFilters(defaultState)).toBe(false);
       expect(isRoomThreadOverviewActive(undefined, defaultState)).toBe(true);
       expect(isRoomThreadOverviewActive('$thread', defaultState)).toBe(false);
-      expect(resetThreadFilterState()).toEqual(defaultState);
 
       const workingState = makeDefaultState({
         streaming: 'include',
@@ -233,8 +223,6 @@ describe('roomThreadOverviewModel', () => {
         statusMode: 'or',
       });
       expect(hasActiveThreadFilters(workingState)).toBe(true);
-      expect(isOrModeStatusChip(workingState, 'streaming')).toBe(true);
-      expect(isOrModeStatusChip(workingState, 'resolved')).toBe(false);
     });
 
     it('counts only the filters that just the search query shows', async () => {
@@ -377,13 +365,8 @@ it.each([
 
 describe('space rooms filter persistence and projection', () => {
   it('deduplicates, sorts, and round-trips rooms, keeps them in agentless rooms, and clears on reset', async () => {
-    const {
-      createDefaultThreadFilterState,
-      serializeThreadFilterState,
-      deserializeThreadFilterState,
-      resetThreadFilterState,
-      projectThreadFilterState,
-    } = await import('./roomThreadOverviewModel');
+    const { serializeThreadFilterState, deserializeThreadFilterState, projectThreadFilterState } =
+      await import('./roomThreadOverviewModel');
 
     const withRooms = {
       ...createDefaultThreadFilterState(),
@@ -407,7 +390,7 @@ describe('space rooms filter persistence and projection', () => {
     expect(deserializeThreadFilterState({ ...serialized, rooms: [] }).rooms).toBeUndefined();
 
     expect(projectThreadFilterState(withRooms, false).rooms).toEqual(withRooms.rooms);
-    expect(resetThreadFilterState().rooms).toBeUndefined();
+    expect(createDefaultThreadFilterState().rooms).toBeUndefined();
   });
 });
 

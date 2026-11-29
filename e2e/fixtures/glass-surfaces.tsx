@@ -203,7 +203,6 @@ function Fixture() {
             onToggleThreadSortFreeze={() => setThreadSortFrozen((frozen) => !frozen)}
             onReset={() => setThreadState(createDefaultThreadFilterState())}
             onUpdateFilters={setThreadState}
-            onClearTags={() => setThreadState((state) => ({ ...state, tags: new Map() }))}
             onRemoveTag={(tag) =>
               setThreadState((state) => {
                 const tags = new Map(state.tags);

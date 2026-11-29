@@ -1,14 +1,20 @@
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconFilter } from '@tabler/icons-react';
-import { Checkbox, Text } from 'folds';
+import { Text } from 'folds';
+import {
+  createDefaultRoomThreadFilterState,
+  THREAD_FILTER_KEYS,
+} from '../../event-store/threads/roomThreadOverviewModel';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { localDigits } from '../../lib/localDigits';
 import { ToolbarPopover } from './ToolbarPopover';
 import { PeoplePanel, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { TagFilterPanel, type ThreadTagFilterProps } from './ThreadTagFilter';
 import {
-  visibilityOptions,
+  visibilityCount,
+  visibilityLabels,
+  visibilityRows,
   type RoomsFacet,
   type ThreadFilterView,
   type UpdateThreadFilters,
@@ -20,6 +26,7 @@ export function UnifiedFiltersPopover({
   state,
   view,
   grouped,
+  hasMindroomAgents = true,
   roomsFacet,
   peopleFacet,
   tagsFacet,
@@ -28,6 +35,7 @@ export function UnifiedFiltersPopover({
   state: ThreadFilterState;
   view: ThreadFilterView;
   grouped: boolean;
+  hasMindroomAgents?: boolean;
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
   tagsFacet: ThreadTagFilterProps;
@@ -36,7 +44,18 @@ export function UnifiedFiltersPopover({
   const { t, i18n } = useTranslation();
   const id = useId();
   const [tab, setTab] = useState<string>();
-  const options = visibilityOptions(view, grouped);
+  const [tabList, setTabList] = useState<HTMLDivElement | null>(null);
+  const [vertical, setVertical] = useState(false);
+  useLayoutEffect(() => {
+    if (!tabList) return undefined;
+    const measure = () => setVertical(getComputedStyle(tabList).flexDirection === 'column');
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(tabList.closest('[role="toolbar"]') ?? tabList);
+    return () => observer.disconnect();
+  }, [tabList]);
+  const orQuery = state.statusMode === 'or';
   const facets = [
     ...(roomsFacet
       ? [
@@ -54,7 +73,7 @@ export function UnifiedFiltersPopover({
             id: 'people',
             label: t('mindroomUi.threads.threadPeopleFilter.label'),
             count: state.people?.length ?? 0,
-            panel: <PeoplePanel {...peopleFacet} embedded />,
+            panel: <PeoplePanel {...peopleFacet} />,
           },
         ]
       : []),
@@ -62,37 +81,44 @@ export function UnifiedFiltersPopover({
       id: 'tags',
       label: t('mindroomUi.threads.threadTagFilter.label'),
       count: state.tags.size,
-      panel: <TagFilterPanel {...tagsFacet} embedded />,
+      panel: <TagFilterPanel {...tagsFacet} />,
     },
     {
       id: 'visibility',
       label: t('threadFilter.visibility'),
-      count: options.filter(({ key, on }) => state[key] === on).length,
+      count: visibilityCount(state, view, grouped, hasMindroomAgents),
       panel: (
-        <div className={css.Visibility} onMouseDown={(event) => event.preventDefault()}>
-          {options.map(({ key, label, on, off }) => (
-            <label key={key} className={shared.Option}>
-              <Checkbox
-                variant="Primary"
-                size="200"
-                checked={state[key] === on}
-                readOnly
-                onClick={() =>
-                  onUpdate((prev) => {
-                    const next = prev[key] === on ? off : on;
-                    // Unread only is a restriction, not an extra alternative in an OR query.
-                    return {
-                      ...prev,
-                      [key]: next,
-                      statusMode: key === 'unread' && next === on ? 'and' : prev.statusMode,
-                    };
-                  })
-                }
-              />
-              <Text as="span" size="T200">
+        <div className={css.Visibility}>
+          {orQuery && <Text size="T200">{t('threadFilter.orQueryNote')}</Text>}
+          {visibilityRows(grouped, hasMindroomAgents).map(({ key, label, values }) => (
+            <div key={key} className={css.VisibilityRow} role="group" aria-label={t(label)}>
+              <Text as="span" size="T200" aria-hidden="true">
                 {t(label)}
               </Text>
-            </label>
+              <div className={css.Segments}>
+                {values.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={css.Segment}
+                    aria-pressed={state[key] === value}
+                    disabled={orQuery}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={(event) => {
+                      event.currentTarget.focus();
+                      // Room updates may first flush a newly typed OR query.
+                      onUpdate((prev) =>
+                        prev.statusMode === 'or' || prev[key] === value
+                          ? prev
+                          : { ...prev, [key]: value }
+                      );
+                    }}
+                  >
+                    {t(visibilityLabels[key][value])}
+                  </button>
+                ))}
+              </div>
+            </div>
           ))}
         </div>
       ),
@@ -107,18 +133,9 @@ export function UnifiedFiltersPopover({
   const navigate = (event: KeyboardEvent<HTMLButtonElement>) => {
     const at = facets.indexOf(active);
     const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
-    const verticalStep = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-    const step =
-      verticalStep ||
-      (event.key === 'ArrowRight'
-        ? rtl
-          ? -1
-          : 1
-        : event.key === 'ArrowLeft'
-          ? rtl
-            ? 1
-            : -1
-          : 0);
+    const step = vertical
+      ? Number(event.key === 'ArrowDown') - Number(event.key === 'ArrowUp')
+      : (Number(event.key === 'ArrowRight') - Number(event.key === 'ArrowLeft')) * (rtl ? -1 : 1);
     const next =
       event.key === 'Home'
         ? facets[0]
@@ -150,7 +167,13 @@ export function UnifiedFiltersPopover({
       {() => (
         <>
           <div className={css.Body}>
-            <div className={css.Tabs} role="tablist" aria-label={label}>
+            <div
+              ref={setTabList}
+              className={css.Tabs}
+              role="tablist"
+              aria-label={label}
+              aria-orientation={vertical ? 'vertical' : 'horizontal'}
+            >
               {facets.map((facet) => (
                 <button
                   key={facet.id}
@@ -192,7 +215,7 @@ export function UnifiedFiltersPopover({
               </div>
             ))}
           </div>
-          {count > 0 && (
+          {(count > 0 || orQuery) && (
             <div className={shared.Footer} onMouseDown={(event) => event.preventDefault()}>
               <button
                 type="button"
@@ -200,11 +223,16 @@ export function UnifiedFiltersPopover({
                 onClick={() => {
                   document.getElementById(`${id}-${active.id}`)?.focus();
                   onUpdate((prev) => {
-                    const next: ThreadFilterState = { ...prev, tags: new Map() };
+                    const defaults = createDefaultRoomThreadFilterState(view);
+                    const next: ThreadFilterState = {
+                      ...prev,
+                      tags: defaults.tags,
+                      statusMode: defaults.statusMode,
+                    };
                     if (roomsFacet) next.rooms = undefined;
                     if (peopleFacet) next.people = undefined;
-                    options.forEach(({ key, on, off }) => {
-                      if (prev[key] === on) next[key] = off;
+                    THREAD_FILTER_KEYS.forEach((key) => {
+                      next[key] = defaults[key];
                     });
                     return next;
                   });

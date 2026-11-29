@@ -130,10 +130,14 @@ for (const width of [1280, 390]) {
     await expect(count).toHaveText('4');
 
     const visibility = await openFilterFacet(toolbar, 'Visibility');
-    const includeDone = visibility.getByRole('checkbox', { name: 'Include Done' });
-    const includeSnoozed = visibility.getByRole('checkbox', { name: 'Include Snoozed' });
-    await expect(includeDone).not.toBeChecked();
-    await expect(includeSnoozed).not.toBeChecked();
+    const includeDone = visibility
+      .getByRole('group', { name: 'Status' })
+      .getByRole('button', { name: 'All' });
+    const includeSnoozed = visibility
+      .getByRole('group', { name: 'Schedule' })
+      .getByRole('button', { name: 'All' });
+    await expect(includeDone).toHaveAttribute('aria-pressed', 'false');
+    await expect(includeSnoozed).toHaveAttribute('aria-pressed', 'false');
     await includeDone.click();
     await expect(count).toHaveText('5');
     await includeSnoozed.click();
@@ -159,8 +163,8 @@ for (const width of [1280, 390]) {
 
     await selectThreadLayout(toolbar, 'list');
     await openFilterFacet(toolbar, 'Visibility');
-    await expect(includeDone).toBeChecked();
-    await expect(includeSnoozed).toBeChecked();
+    await expect(includeDone).toHaveAttribute('aria-pressed', 'true');
+    await expect(includeSnoozed).toHaveAttribute('aria-pressed', 'true');
     await closeFilterPopover(toolbar);
     await expect(count).toHaveText('6');
 

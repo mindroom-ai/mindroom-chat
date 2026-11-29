@@ -404,11 +404,6 @@
       "search": "搜索讨论串",
       "sheetAria": "讨论串过滤器",
       "closeAria": "关闭讨论串过滤器"
-    },
-    "simpleFilter": {
-      "unresolved": "未解决",
-      "showingUnresolved": "显示未解决的讨论串。单击以显示全部。",
-      "showingAll": "显示所有讨论串。单击仅显示未解决的问题。"
     }
   },
   "sharedUi": {

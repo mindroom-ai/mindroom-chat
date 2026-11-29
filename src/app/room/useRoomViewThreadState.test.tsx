@@ -453,15 +453,15 @@ describe('useRoomViewThreadState', () => {
     });
     const { store, current } = mountThreadState();
 
-    act(() => current().handleClearTags());
+    act(() => current().handleUpdateFilters((prev) => ({ ...prev, tags: new Map() })));
     expect(current().threadFilterState.tags.size).toBe(0);
     expect(current().threadFilterState.people).toEqual(['@bob:example.org', '@carol:example.org']);
 
-    act(() => current().handleClearPeople());
-    expect(current().threadFilterState.people).toEqual([]);
+    act(() => current().handleUpdateFilters((prev) => ({ ...prev, people: undefined })));
+    expect(current().threadFilterState.people).toBeUndefined();
     expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))).toMatchObject({
       resolved: 'exclude',
-      people: [],
+      people: undefined,
     });
   });
 
@@ -469,7 +469,7 @@ describe('useRoomViewThreadState', () => {
     const { current } = mountThreadState();
 
     act(() => current().handleSearchQueryChange('tag:bug launch'));
-    act(() => current().handleClearTags());
+    act(() => current().handleUpdateFilters((prev) => ({ ...prev, tags: new Map() })));
 
     expect(current().threadFilterState.tags.size).toBe(0);
     expect(current().threadFilterState.freeText).toBe('launch');

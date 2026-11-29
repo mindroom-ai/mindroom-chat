@@ -285,9 +285,6 @@ export const matchesTagFilters = (
   return true;
 };
 
-export const isOrModeStatusChip = (state: ThreadFilterState, key: ThreadFilterKey): boolean =>
-  state.statusMode === 'or' && state[key] === 'include';
-
 export const hasActiveThreadFilters = (state: ThreadFilterState): boolean =>
   THREAD_FILTER_KEYS.some((key) => state[key] !== 'any') ||
   state.tags.size > 0 ||
@@ -364,11 +361,6 @@ export const applyFrozenThreadOrder = (
 
   return resolvedOrderedIds;
 };
-
-export const resetThreadFilterState = (): ThreadFilterState => ({
-  ...createDefaultThreadFilterState(),
-  forMe: false,
-});
 
 export const normalizeThreadSearchText = (query: string): string =>
   query.trim().split(/\s+/).filter(Boolean).join(' ');

@@ -64,6 +64,7 @@ function TimeOptions({
       className={css.Options}
       onKeyDown={(event) => {
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        if (event.target instanceof HTMLInputElement && event.target.type === 'number') return;
         const stops = [...event.currentTarget.querySelectorAll<HTMLElement>('button, input')];
         const at = stops.indexOf(event.target as HTMLElement);
         event.preventDefault();

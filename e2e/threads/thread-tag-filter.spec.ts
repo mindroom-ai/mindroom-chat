@@ -245,8 +245,6 @@ const checkTagFilter = async (page: Page, engine: string) => {
   await expect(search).toHaveValue('');
   await expect(options).toHaveCount(TAG_COUNTS.length);
   await page.keyboard.press('ArrowUp');
-  await expect(panel.locator('[data-tag-filter-clear]')).toBeFocused();
-  await page.keyboard.press('ArrowUp');
   await expect(box('research')).toBeFocused();
   if (engine === 'chromium') {
     await search.focus();
@@ -266,12 +264,13 @@ const checkTagFilter = async (page: Page, engine: string) => {
   await expect(urgentChip).toBeVisible();
   await expect(cards).toHaveCount(11);
 
-  // Clear brings every thread back and keeps the panel open on its search.
-  await panel.locator('[data-tag-filter-clear]').click();
+  // Shared Clear brings every thread back and returns focus to the selected tab.
+  const clear = popover.getByRole('button', { name: 'Clear facet filters' });
+  await clear.click();
   await expect(button).toHaveAccessibleName('Filters');
   await expectCompactCardCount(view, TOPICS.length);
-  await expect(panel.locator('[data-tag-filter-clear]')).toHaveCount(0);
-  await expect(search).toBeFocused();
+  await expect(clear).toHaveCount(0);
+  await expect(tagsTab).toBeFocused();
   // A second press on the trigger closes the shared popover.
   await button.click();
   await expect(popover).toHaveCount(0);

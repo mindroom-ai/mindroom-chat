@@ -15,19 +15,6 @@ export const TriggerActive = style({
   },
 });
 
-export const Count = style({
-  fontVariantNumeric: 'tabular-nums',
-});
-
-// The one chosen value the trigger names in place of its label.
-export const TriggerValue = style({
-  maxWidth: toRem(140),
-});
-
-export const StandalonePanel = style({
-  selectors: { '&&&': { minWidth: toRem(240), maxWidth: toRem(300) } },
-});
-
 export const Panel = style({
   minInlineSize: 0,
   display: 'flex',

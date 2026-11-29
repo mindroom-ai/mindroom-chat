@@ -404,11 +404,6 @@
       "search": "搜尋討論串",
       "sheetAria": "討論串篩選器",
       "closeAria": "關閉討論串篩選條件"
-    },
-    "simpleFilter": {
-      "unresolved": "未解決",
-      "showingUnresolved": "顯示未解決的討論串。按一下以顯示全部。",
-      "showingAll": "顯示所有討論串。按一下僅顯示未解決的問題。"
     }
   },
   "sharedUi": {

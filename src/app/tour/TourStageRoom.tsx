@@ -291,7 +291,6 @@ function TourFilterBar({ scene, live }: Pick<RoomProps, 'scene' | 'live'>) {
         onReset={nothing}
         onAddTag={nothing}
         onRemoveTag={nothing}
-        onClearTags={nothing}
         onSearchQueryChange={nothing}
         onSelectLayout={nothing}
       />

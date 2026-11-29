@@ -54,9 +54,9 @@ it('opens with ArrowDown, wraps through the options, and closes on Escape or lea
   fireEvent.keyDown(selected, { key: 'ArrowDown' });
   const input = screen.getByRole('spinbutton', { name: 'Custom days' });
   expect(document.activeElement).toBe(input);
-  fireEvent.keyDown(input, { key: 'ArrowUp' });
-  expect(document.activeElement).toBe(selected);
-  fireEvent.keyDown(selected, { key: 'Escape' });
+  expect(fireEvent.keyDown(input, { key: 'ArrowUp' })).toBe(true);
+  expect(document.activeElement).toBe(input);
+  fireEvent.keyDown(input, { key: 'Escape' });
   expect(document.activeElement).toBe(trigger);
   fireEvent.click(trigger);
   const outside = screen.getByRole('button', { name: 'Outside' });

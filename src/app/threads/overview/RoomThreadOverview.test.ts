@@ -117,7 +117,6 @@ const defaultProps = {
   onSortDirectionChange: vi.fn(),
   onToggleThreadSortFreeze: vi.fn(),
   onReset: vi.fn(),
-  onClearTags: vi.fn(),
   onAddTag: vi.fn(),
   onRemoveTag: vi.fn(),
   onSearchQueryChange: vi.fn(),
@@ -600,6 +599,49 @@ describe('RoomThreadOverview', () => {
     renderer.unmount();
   });
 
+  it.each([
+    ['updated:7d', '', 'hello'],
+    ['updated:7d foo', 'foo', 'foo bar'],
+  ])(
+    'does not restore Time on the next keystroke after removing its chip (%s)',
+    (query, remaining, edited) => {
+      let state = makeDefaultState();
+      function Harness() {
+        const [current, setState] = React.useState(state);
+        state = current;
+        return React.createElement(RoomThreadOverview, {
+          ...defaultProps,
+          state: current,
+          onUpdateFilters: setState,
+          onSearchQueryChange: (next: string) =>
+            setState((prev) => applyParsedThreadFilterQuery(prev, parseThreadFilterQuery(next))),
+        });
+      }
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(React.createElement(Harness));
+      });
+      const data = (name: string) => renderer.root.find((node) => node.props[name] === 'true');
+      act(() => data('data-search-toggle').props.onClick());
+      const type = (value: string) =>
+        act(() => data('data-search-input').props.onChange({ target: { value } }));
+
+      type(query);
+      expect(data('data-search-input').props.value).toBe(query);
+      expect(state.time).toEqual({ kind: 'within', days: 7 });
+      act(() =>
+        renderer.root
+          .findByProps({ 'aria-label': 'Remove filter: Time: Last 7 days' })
+          .props.onClick({ currentTarget: {} })
+      );
+      expect(data('data-search-input').props.value).toBe(remaining);
+      type(`${data('data-search-input').props.value}${remaining ? ' bar' : ' hello'}`);
+      expect(state.time).toBeUndefined();
+      expect(state.freeText).toBe(edited);
+      act(() => renderer.unmount());
+    }
+  );
+
   it('preserves an agentless plain-text search draft while canonical state updates', () => {
     function Harness() {
       const [state, setState] = React.useState(makeDefaultState());
@@ -745,36 +787,6 @@ describe('RoomThreadOverview', () => {
     expect(
       renderer.root.findAll((node) => node.props['data-tag-filter-panel'] === 'true')
     ).toHaveLength(1);
-
-    renderer.unmount();
-  });
-
-  it('drops every tag filter with the Clear of the Tags dropdown', () => {
-    const onClearTags = vi.fn();
-
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(
-        React.createElement(RoomThreadOverview, {
-          ...defaultProps,
-          onClearTags,
-          availableTags: ['blocked', 'resolved'],
-          state: makeDefaultState({
-            tags: new Map([
-              ['resolved', 'include'],
-              ['blocked', 'include'],
-            ]),
-          }),
-        })
-      );
-    });
-
-    openTags(renderer);
-    const clear = renderer.root.find((node) => node.props['data-tag-filter-clear'] === 'true');
-    act(() => {
-      clear.props.onClick();
-    });
-    expect(onClearTags).toHaveBeenCalledTimes(1);
 
     renderer.unmount();
   });
