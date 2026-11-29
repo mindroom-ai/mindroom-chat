@@ -85,7 +85,11 @@ const loadFolds = (key: string): SidebarFoldsMap =>
 export const loadSidebarFoldsCache = (userId: string): SidebarFoldsMap =>
   loadFolds(sidebarFoldsCacheStorageKey(userId));
 export const saveSidebarFoldsCache = (userId: string, folds: SidebarFoldsMap): void => {
-  setLocalStorageItem(sidebarFoldsCacheStorageKey(userId), readFolds(folds));
+  const cache = readFolds(folds);
+  setLocalStorageItem(
+    sidebarFoldsCacheStorageKey(userId),
+    Object.keys(cache).length ? cache : undefined
+  );
 };
 
 export const loadPendingSidebarFolds = (userId: string, deviceId: string): SidebarFoldsMap =>
