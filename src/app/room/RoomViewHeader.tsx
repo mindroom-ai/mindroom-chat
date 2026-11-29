@@ -81,9 +81,11 @@ import type { RoomViewMode } from '../navigation/roomViewMode';
 import { useRoomCommands, type RoomCommand } from '../navigation/roomCommands';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import {
+  createDefaultRoomThreadFilterState,
   hasChosenThreadFilters,
   type ThreadFilterState,
 } from '../event-store/threads/roomThreadOverviewModel';
+import { listedThreadFilterState } from '../event-store/timeline/roomTimelineViewState';
 import { RoomActionsMenu, useRoomActionDialog } from './RoomActionsMenu';
 import { sendCancelScheduledTask } from './roomScheduleActions';
 import { CompactViewIcon } from './CompactViewIcon';
@@ -111,6 +113,7 @@ export type RoomViewHeaderProps = {
   openThreadId?: string;
   /** The room's thread filters: the filter button marks them while their bar is hidden. */
   threadFilterState?: ThreadFilterState;
+  threadSections?: boolean;
   /** Focuses the target conversation composer after an action closes a header dialog. */
   onFocusComposer?: (targetThreadId?: string) => void;
   /** False when the active view has no eligible composer to receive an edit command. */
@@ -242,6 +245,7 @@ export function RoomViewHeader({
   threadId,
   openThreadId = threadId,
   threadFilterState,
+  threadSections: grouped = false,
   onFocusComposer,
   canEditSchedule = true,
   computerAvailable,
@@ -272,11 +276,17 @@ export function RoomViewHeader({
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
   const hasFilterBar =
     !threadId && (viewMode === 'compact' || (viewMode === 'threaded' && !!hasMindroomAgents));
+  const defaults = createDefaultRoomThreadFilterState(
+    viewMode === 'compact' ? 'compact' : 'threads'
+  );
   const hiddenFiltersActive =
     hasFilterBar &&
     filterBarHidden &&
     !!threadFilterState &&
-    hasChosenThreadFilters(threadFilterState, viewMode === 'compact' ? 'compact' : 'threads');
+    hasChosenThreadFilters(
+      listedThreadFilterState(threadFilterState, grouped),
+      listedThreadFilterState(defaults, grouped)
+    );
   const navigate = useNavigate();
   const { navigateRoomThread } = useRoomNavigate();
   const pinnedCount = useRoomPinnedEvents(room).length;

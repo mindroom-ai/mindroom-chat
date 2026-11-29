@@ -264,7 +264,7 @@ export function UnifiedFiltersPopover({
                     };
                     if (prev.statusMode !== 'or') {
                       VISIBILITY_ROWS.forEach(({ key }) => {
-                        next[key] = defaults[key];
+                        if (!isLiftedVisibility(key, prev[key], grouped)) next[key] = defaults[key];
                       });
                     }
                     return next;

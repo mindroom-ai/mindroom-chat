@@ -14,6 +14,7 @@ import {
   roomThreadOverviewType,
 } from '../test-utils/RoomTimeline.test.shared';
 import {
+  applyThreadSearchQuery,
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
@@ -77,6 +78,17 @@ describe('RoomTimeline Compact sections wiring', () => {
     act(() => renderer.unmount());
   });
 
+  it('keeps Done collapsible for a mixed OR search', async () => {
+    const state = applyThreadSearchQuery(
+      createDefaultThreadFilterState(),
+      'is:resolved OR is:unread',
+      true
+    );
+    const { renderer, cards } = await renderCompact({ threadSections: true }, state);
+    expect(cards().expandDone).toBe(false);
+    act(() => renderer.unmount());
+  });
+
   it('keeps Columns with explicit filters and falls back to Group when narrow', async () => {
     const state = { ...createDefaultThreadFilterState(), resolved: 'include' as const };
     const options = { threadSections: true, threadColumns: true, onSelectLayout: vi.fn() };
@@ -90,6 +102,7 @@ describe('RoomTimeline Compact sections wiring', () => {
     expect(narrow.bar().layout).toBe('group');
     expect(narrow.bar().showColumns).toBe(false);
     expect(narrow.cards().columnsMode).toBe(false);
+    expect(narrow.cards().expandDone).toBe(true);
     act(() => narrow.renderer.unmount());
   });
 

@@ -643,6 +643,7 @@ export function RoomView({
               openThreadId={peekingOnly ? undefined : openThreadId}
               passive={peekingOnly}
               threadFilterState={threadState.threadFilterState}
+              threadSections={threadState.threadSections}
               onFocusComposer={focusScheduleComposer}
               canEditSchedule={composerShown && !hidden}
               {...headerProps}

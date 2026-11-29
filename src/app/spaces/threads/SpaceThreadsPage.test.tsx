@@ -1614,6 +1614,32 @@ describe('SpaceThreadsPage', () => {
     ).toBe('Unpin thread');
   });
 
+  it('only forces Done open for a resolved search without OR', () => {
+    const { container } = renderSpaceThreads({
+      rooms: [makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true })],
+      entries: [
+        makeSpaceThreadEntry({
+          roomId: ROOM_ENG,
+          threadRootId: '$done',
+          isResolved: true,
+          summaryText: 'Done item',
+        }),
+      ],
+    });
+    fireEvent.click(container.querySelector('[data-layout-option="group"]')!);
+    fireEvent.click(container.querySelector('[data-search-toggle]')!);
+    const input = container.querySelector('[data-search-input]')!;
+    fireEvent.change(input, { target: { value: 'is:resolved OR is:unread' } });
+    const toggle = screen.getByRole('button', { name: 'Done · 1', expanded: false });
+    fireEvent.click(toggle);
+    expect(screen.getByText('Done item')).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByText('Done item')).toBeNull();
+    fireEvent.change(input, { target: { value: 'is:resolved' } });
+    expect(screen.getByText('Done item')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Done · 1' })).toBeNull();
+  });
+
   it('lifts Open in Group and width-gated Columns without losing it in List', () => {
     let observedWidth = COMPACT_COLUMNS_MIN_WIDTH_PX + 80;
     const observers: Array<{ cb: ResizeObserverCallback; targets: Set<Element> }> = [];

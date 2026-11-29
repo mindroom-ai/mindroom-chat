@@ -57,6 +57,7 @@ export type CompactRoomVerticalBodyProps = {
   scrollbarClassName: string;
   sectionRowKey: (id: CompactThreadSectionId) => string;
   sectionOfRow: (key: string) => CompactThreadSectionId | undefined;
+  fixedDone: boolean;
   onToggleFold: (id: CompactThreadSectionId) => void;
   onThreadClick: (threadRootId: string, summaryText?: string) => void;
   onSetResolved: (threadRootId: string, resolved: boolean) => void;
@@ -95,6 +96,7 @@ export function CompactRoomVerticalBody({
   scrollbarClassName,
   sectionRowKey,
   sectionOfRow,
+  fixedDone,
   onToggleFold,
   onThreadClick,
   onSetResolved,
@@ -250,6 +252,7 @@ export function CompactRoomVerticalBody({
             bucketMotion,
             rows: blocks.rows,
             folded,
+            fixedDone,
             onToggle: onToggleFold,
             scrollRef: viewRef,
             renderCard: renderModelCard,

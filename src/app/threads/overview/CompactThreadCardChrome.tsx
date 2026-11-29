@@ -118,6 +118,7 @@ export const renderCompactSections = (p: {
   groupDescriptors: readonly CompactBlockGroup[];
   rows: readonly (readonly CompactBlockRow[])[];
   folded: readonly CompactThreadSectionId[];
+  fixedDone: boolean;
   onToggle: (id: CompactThreadSectionId) => void;
   scrollRef: RefObject<HTMLElement | null>;
   renderCard: (id: string) => ReactNode;
@@ -136,7 +137,7 @@ export const renderCompactSections = (p: {
         id={section.id}
         count={p.getCount ? p.getCount(section) : section.rootIds.length}
         closed={p.folded.includes(section.id)}
-        onToggle={p.onToggle}
+        onToggle={p.fixedDone && section.id === 'done' ? undefined : () => p.onToggle(section.id)}
         motionRow={p.motionKey?.(section.id)}
         motion={p.bucketMotion}
       />

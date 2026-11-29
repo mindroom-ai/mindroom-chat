@@ -20,6 +20,7 @@ export function CompactRoomSurface({
   state: RoomSurfaceState;
 }) {
   const { room, eventId, focusEventInRoom, threadFilterState } = props;
+  const { resolved, statusMode, sortBy, sortDirection } = threadFilterState;
   const {
     threadIndex,
     env: { navigateRoomThread },
@@ -72,13 +73,11 @@ export function CompactRoomSurface({
         focusScope={threadIndex.threadSortControlSignature}
         filterScopeKey={threadIndex.threadSortControlSignature}
         countsSettled={threadIndex.threadListSettled}
-        listTimeBandsEnabled={
-          threadFilterState.sortBy === 'lastReply' && threadFilterState.sortDirection === 'desc'
-        }
+        listTimeBandsEnabled={sortBy === 'lastReply' && sortDirection === 'desc'}
         filterBarShown={state.filterBarShown}
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}
         columnsMode={state.threadColumnsShown}
-        expandDone={threadFilterState.resolved === 'include'}
+        expandDone={resolved === 'include' && statusMode !== 'or'}
         emptyState={{
           filterState: threadFilterState,
           now: threadIndex.snoozeNow,

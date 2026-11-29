@@ -309,6 +309,11 @@ describe('the Compact room in sections', () => {
       const storedFold = localStorage.getItem(key);
       rerender(grouped(true));
       expect(doneCard()).not.toBeNull();
+      expect(
+        container.querySelector(
+          '[data-compact-section="done"] button, button[data-compact-column-header="done"]'
+        )
+      ).toBeNull();
       expect(localStorage.getItem(key)).toBe(storedFold);
       rerender(grouped(false));
       expect(doneCard()).toBeNull();

@@ -40,6 +40,7 @@ export type CompactRoomColumnsBodyProps = {
   pinError: boolean;
   viewModelByRootRef: MutableRefObject<ReadonlyMap<string, CompactThreadCardViewModel>>;
   boardProps: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
+  fixedDone: boolean;
   onToggleFold: (id: CompactThreadSectionId) => void;
   onReorder: (order: CompactThreadSectionId[]) => void;
   renderCard: (
@@ -66,6 +67,7 @@ export function CompactRoomColumnsBody({
   pinError,
   viewModelByRootRef,
   boardProps,
+  fixedDone,
   onToggleFold,
   onReorder,
   renderCard,
@@ -169,6 +171,7 @@ export function CompactRoomColumnsBody({
         getSignal={(section) =>
           getCompactColumnSignal(section, (id, status) => threadRecordMap.get(id)?.status[status])
         }
+        fixedDone={fixedDone}
         onToggleFold={onToggleFold}
         onReorder={onReorder}
         renderCard={renderModelCard}

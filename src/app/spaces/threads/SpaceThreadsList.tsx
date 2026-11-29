@@ -196,12 +196,6 @@ export function SpaceThreadsList({
       doneForcedOpen ? storedFoldedSections.filter((id) => id !== 'done') : storedFoldedSections,
     [doneForcedOpen, storedFoldedSections]
   );
-  const toggleSectionFold = useCallback(
-    (id: CompactThreadSectionId) => {
-      if (id !== 'done' || !doneForcedOpen) onToggleSectionFold(id);
-    },
-    [doneForcedOpen, onToggleSectionFold]
-  );
   const myUserId = mx.getSafeUserId();
   const passive = useIsSpaceThreadsPassive();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -402,7 +396,8 @@ export function SpaceThreadsList({
           scrollMemoryKey={scrollMemoryKey}
           pinError={pinError}
           cardIdOf={spaceCardIdOf}
-          onToggleSectionFold={toggleSectionFold}
+          fixedDone={doneForcedOpen}
+          onToggleSectionFold={onToggleSectionFold}
           onReorderSections={onReorderSections}
           renderCard={renderCard}
         />
@@ -428,7 +423,8 @@ export function SpaceThreadsList({
               )}
             </>
           }
-          onToggleSectionFold={toggleSectionFold}
+          fixedDone={doneForcedOpen}
+          onToggleSectionFold={onToggleSectionFold}
           renderCard={renderCard}
         />
       )}

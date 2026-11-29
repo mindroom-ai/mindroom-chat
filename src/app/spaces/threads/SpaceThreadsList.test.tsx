@@ -1096,7 +1096,7 @@ describe('SpaceThreadsList', () => {
     'reveals Done without overriding the saved fold (columns: %s)',
     (columns) => {
       const done = entry(ROOM_A, '$done', 'Done thread', { isResolved: true });
-      const { rerenderProps } = renderScenario({
+      const { container, rerenderProps } = renderScenario({
         rooms: [makeRoom(ROOM_A, 'Engineering')],
         entries: [done],
         sections: [{ id: 'done', rootIds: [done.key] }],
@@ -1106,6 +1106,11 @@ describe('SpaceThreadsList', () => {
       expect(screen.queryByText('Done thread')).toBeNull();
       rerenderProps({ columns, foldedSections, expandDone: true });
       expect(screen.getByText('Done thread')).toBeTruthy();
+      expect(
+        container.querySelector(
+          '[data-compact-section="done"] button, button[data-compact-column-header="done"]'
+        )
+      ).toBeNull();
       rerenderProps({ columns, foldedSections });
       expect(screen.queryByText('Done thread')).toBeNull();
     }

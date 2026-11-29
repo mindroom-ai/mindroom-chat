@@ -151,12 +151,12 @@ describe('roomThreadOverviewModel', () => {
     it('shows the hidden-filters dot only for choices beyond the view defaults', () => {
       const compact = createDefaultRoomThreadFilterState('compact');
       expect(hasActiveThreadFilters(compact)).toBe(true);
-      expect(hasChosenThreadFilters(compact, 'compact')).toBe(false);
-      expect(hasChosenThreadFilters({ ...compact, resolved: 'any' }, 'compact')).toBe(true);
-      expect(hasChosenThreadFilters({ ...compact, snoozed: 'any' }, 'compact')).toBe(true);
+      expect(hasChosenThreadFilters(compact, compact)).toBe(false);
+      expect(hasChosenThreadFilters({ ...compact, resolved: 'any' }, compact)).toBe(true);
+      expect(hasChosenThreadFilters({ ...compact, snoozed: 'any' }, compact)).toBe(true);
       const threads = createDefaultRoomThreadFilterState('threads');
-      expect(hasChosenThreadFilters(threads, 'threads')).toBe(false);
-      expect(hasChosenThreadFilters({ ...threads, snoozed: 'exclude' }, 'threads')).toBe(true);
+      expect(hasChosenThreadFilters(threads, threads)).toBe(false);
+      expect(hasChosenThreadFilters({ ...threads, snoozed: 'exclude' }, threads)).toBe(true);
     });
 
     it('counts For me as an active choice only when enabled', async () => {
@@ -165,7 +165,7 @@ describe('roomThreadOverviewModel', () => {
       const defaults = createDefaultThreadFilterState();
       const active = { ...defaults, forMe: true };
       expect(hasActiveThreadFilters(active)).toBe(true);
-      expect(hasChosenThreadFilters(active, 'threads')).toBe(true);
+      expect(hasChosenThreadFilters(active, defaults)).toBe(true);
       expect(defaults.forMe).toBe(false);
       expect(createDefaultThreadFilterState().forMe).toBe(false);
     });
@@ -423,7 +423,7 @@ describe('room defaults and time filters', () => {
     const state = { ...base, time };
     expect(serializeThreadFilterState(base)).not.toHaveProperty('time');
     expect(hasActiveThreadFilters(state)).toBe(true);
-    expect(hasChosenThreadFilters(state, 'threads')).toBe(true);
+    expect(hasChosenThreadFilters(state, base)).toBe(true);
     expect(hasSearchOnlyThreadFilters(state)).toBe(false);
     const signature = createThreadSortControlSignature({ state });
     expect(signature).not.toBe(createThreadSortControlSignature({ state: base }));

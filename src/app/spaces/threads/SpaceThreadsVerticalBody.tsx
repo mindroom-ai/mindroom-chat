@@ -28,6 +28,7 @@ export type SpaceThreadsVerticalBodyProps = {
   pinError: boolean;
   getRowId: (row: Element) => string | undefined;
   notice?: ReactNode;
+  fixedDone: boolean;
   onToggleSectionFold: (id: CompactThreadSectionId) => void;
   renderCard: (key: string, rowScrollRef: RefObject<HTMLDivElement | null>) => ReactNode;
 };
@@ -47,6 +48,7 @@ export function SpaceThreadsVerticalBody({
   pinError,
   getRowId,
   notice,
+  fixedDone,
   onToggleSectionFold,
   renderCard,
 }: SpaceThreadsVerticalBodyProps) {
@@ -93,6 +95,7 @@ export function SpaceThreadsVerticalBody({
           bucketMotion,
           rows: blocks.rows,
           folded: foldedSections,
+          fixedDone,
           onToggle: onToggleSectionFold,
           scrollRef,
           renderCard: (key) => renderCard(key, scrollRef),

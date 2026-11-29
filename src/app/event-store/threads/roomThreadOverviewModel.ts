@@ -302,14 +302,10 @@ export const hasActiveThreadFilters = (state: ThreadFilterState): boolean =>
 /** Whether the reader chose filters other than this view's defaults. */
 export const hasChosenThreadFilters = (
   state: ThreadFilterState,
-  view: Parameters<typeof createDefaultRoomThreadFilterState>[0]
-): boolean => {
-  const defaults = createDefaultRoomThreadFilterState(view);
-  return (
-    THREAD_FILTER_KEYS.some((key) => state[key] !== defaults[key]) ||
-    hasNonStatusThreadFilters(state)
-  );
-};
+  defaults: ThreadFilterState
+): boolean =>
+  THREAD_FILTER_KEYS.some((key) => state[key] !== defaults[key]) ||
+  hasNonStatusThreadFilters(state);
 
 export const isRoomThreadOverviewActive = (
   threadId: string | undefined,

@@ -324,6 +324,7 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
     result.scopedTotalCount,
     result.effectiveFilterState
   );
+  const { resolved, statusMode, sortBy, sortDirection } = result.effectiveFilterState;
   const emptyKey: SpaceThreadsEmptyKey | undefined = showLoading
     ? undefined
     : spaceRooms.length === 0
@@ -442,12 +443,9 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
           entryByKey={result.entryByKey}
           sections={sectionsEnabled ? result.sections : undefined}
           needsYouActivityTs={result.needsYouActivityTs}
-          listTimeBandsEnabled={
-            result.effectiveFilterState.sortBy === 'lastReply' &&
-            result.effectiveFilterState.sortDirection === 'desc'
-          }
+          listTimeBandsEnabled={sortBy === 'lastReply' && sortDirection === 'desc'}
           foldedSections={compactSections.folded}
-          expandDone={result.effectiveFilterState.resolved === 'include'}
+          expandDone={resolved === 'include' && statusMode !== 'or'}
           sectionOrder={compactSections.order}
           columns={columnsEnabled}
           onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}

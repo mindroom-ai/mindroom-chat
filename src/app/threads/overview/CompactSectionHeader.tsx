@@ -13,7 +13,7 @@ export type CompactSectionHeaderProps = {
   id: CompactThreadSectionId;
   count: number;
   closed: boolean;
-  onToggle: (id: CompactThreadSectionId) => void;
+  onToggle?: () => void;
   motionRow?: string;
   motion?: WorkflowBucketMotion;
 };
@@ -40,18 +40,21 @@ export function CompactSectionHeader({
   return (
     <div className={css.SectionHeader} data-motion-row={motionRow} data-compact-section={id}>
       <Button
+        as={onToggle ? 'button' : 'div'}
         size="300"
         variant="Secondary"
         fill="None"
         radii="300"
-        aria-expanded={!closed}
-        onClick={() => onToggle(id)}
+        aria-expanded={onToggle ? !closed : undefined}
+        onClick={onToggle}
         before={
-          <Icon
-            size="100"
-            src={closed ? Icons.ChevronRight : Icons.ChevronBottom}
-            data-directional={closed || undefined}
-          />
+          onToggle && (
+            <Icon
+              size="100"
+              src={closed ? Icons.ChevronRight : Icons.ChevronBottom}
+              data-directional={closed || undefined}
+            />
+          )
         }
       >
         {label}

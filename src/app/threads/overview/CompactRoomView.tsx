@@ -167,10 +167,8 @@ export function CompactRoomView({
     [doneForcedOpen, sectionsChoice.folded]
   );
   const toggleFold = useCallback(
-    (id: CompactThreadSectionId) => {
-      if (id !== 'done' || !doneForcedOpen) updateSectionsChoice({ type: 'TOGGLE_FOLD', id });
-    },
-    [doneForcedOpen, updateSectionsChoice]
+    (id: CompactThreadSectionId) => updateSectionsChoice({ type: 'TOGGLE_FOLD', id }),
+    [updateSectionsChoice]
   );
   const reorderSections = useCallback(
     (order: CompactThreadSectionId[]) => updateSectionsChoice({ type: 'REORDER_SECTIONS', order }),
@@ -411,6 +409,7 @@ export function CompactRoomView({
           pinError={!!pinning.error}
           viewModelByRootRef={viewModelByRootRef}
           boardProps={sharedInteractionProps}
+          fixedDone={doneForcedOpen}
           onToggleFold={toggleFold}
           onReorder={reorderSections}
           renderCard={renderCard}
@@ -443,6 +442,7 @@ export function CompactRoomView({
           scrollbarClassName={overlay.Scrollbar}
           sectionRowKey={sectionRowKey}
           sectionOfRow={sectionOfRow}
+          fixedDone={doneForcedOpen}
           onToggleFold={toggleFold}
           onThreadClick={onThreadClick}
           onSetResolved={handleSetResolved}

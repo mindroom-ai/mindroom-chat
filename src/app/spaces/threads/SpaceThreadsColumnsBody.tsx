@@ -29,6 +29,7 @@ export type SpaceThreadsColumnsBodyProps = {
   scrollMemoryKey: string;
   pinError: boolean;
   cardIdOf: (card: HTMLElement) => string | undefined;
+  fixedDone: boolean;
   onToggleSectionFold: (id: CompactThreadSectionId) => void;
   onReorderSections?: (order: CompactThreadSectionId[]) => void;
   renderCard: (key: string, rowScrollRef: RefObject<HTMLDivElement | null>) => ReactNode;
@@ -49,6 +50,7 @@ export function SpaceThreadsColumnsBody({
   scrollMemoryKey,
   pinError,
   cardIdOf,
+  fixedDone,
   onToggleSectionFold,
   onReorderSections,
   renderCard,
@@ -93,6 +95,7 @@ export function SpaceThreadsColumnsBody({
             return (status === 'isUnread' && entry?.isUnread) || entry?.threadRecord.status[status];
           })
         }
+        fixedDone={fixedDone}
         onToggleFold={onToggleSectionFold}
         onReorder={onReorderSections ?? NOOP_REORDER}
         renderCard={renderCard}

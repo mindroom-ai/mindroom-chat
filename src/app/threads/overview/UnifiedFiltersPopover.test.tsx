@@ -261,6 +261,26 @@ it.each(['compact', 'space'] as const)(
   }
 );
 
+it('preserves Space List Open when clearing a tag in Group', () => {
+  const { rerender } = render(<TestFilters view="space" />);
+  const { panel } = openVisibility();
+  fireEvent.click(
+    within(panel.getByRole('group', { name: 'Status' })).getByRole('button', { name: 'Open' })
+  );
+  rerender(<TestFilters view="space" grouped />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Tags' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'sample' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
+  rerender(<TestFilters view="space" />);
+  fireEvent.click(screen.getByRole('tab', { name: /^Visibility/ }));
+  expect(
+    within(panel.getByRole('group', { name: 'Status' })).getByRole('button', {
+      name: 'Open',
+      pressed: true,
+    })
+  ).toBeTruthy();
+});
+
 it.each(['is:scheduled', 'is:idle'])(
   'clears a tag and Visibility but retains %s, Time and search text',
   (status) => {

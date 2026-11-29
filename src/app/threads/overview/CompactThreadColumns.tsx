@@ -100,6 +100,7 @@ export type CompactThreadColumnsProps = Omit<ComponentPropsWithoutRef<'div'>, 'c
   bucketMotion?: WorkflowBucketMotion;
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   getSignal?: (section: CompactThreadSection) => CompactColumnSignal | undefined;
+  fixedDone?: boolean;
   onToggleFold: (id: CompactThreadSectionId) => void;
   onReorder: (order: CompactThreadSectionId[]) => void;
   renderCard: (id: string, scrollRootRef: RefObject<HTMLDivElement | null>) => ReactNode;
@@ -237,8 +238,8 @@ type SortableCompactColumnProps = {
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
   setColumnRef: (node: HTMLElement | null) => void;
-  onClick: () => void;
-  onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
+  onClick?: () => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
   renderCard: (id: string, scrollRootRef: RefObject<HTMLDivElement | null>) => ReactNode;
 };
 
@@ -281,6 +282,8 @@ function SortableCompactColumn({
     transition: motionAllowed() ? transition : undefined,
   };
   const sectionName = t(`thread.workflow.${id}`);
+  const Header = onClick ? 'button' : 'div';
+  const toggleLabel = closed ? 'threadNav.expandColumn' : 'threadNav.collapseColumn';
 
   return (
     <section
@@ -291,29 +294,29 @@ function SortableCompactColumn({
       data-collapsed={closed ? 'true' : undefined}
       data-dragging={isDragging ? 'true' : undefined}
     >
-      <button
+      <Header
         ref={setActivatorNodeRef}
-        type="button"
+        type={onClick ? 'button' : undefined}
         className={closed ? css.ColumnRail : css.ColumnHeader}
+        style={!onClick && dragDisabled ? { pointerEvents: 'none' } : undefined}
         data-compact-column-rail={closed ? id : undefined}
         data-compact-column-header={closed ? undefined : id}
-        aria-expanded={!closed}
-        aria-label={t(closed ? 'threadNav.expandColumn' : 'threadNav.collapseColumn', {
-          section: sectionName,
-          count,
-        })}
+        aria-expanded={onClick ? !closed : undefined}
+        aria-label={onClick && t(toggleLabel, { section: sectionName, count })}
         {...listeners}
         onClick={onClick}
-        onKeyDown={onKeyDown}
+        onKeyDown={onClick ? onKeyDown : undefined}
       >
         <span key={String(closed)} className={css.ColumnTriggerSurface} aria-hidden="true" />
-        <ColumnDragGrip key={closed ? 'rail' : 'header'} />
-        <Icon
-          size="100"
-          src={closed ? Icons.ChevronRight : Icons.ChevronBottom}
-          data-directional={closed ? 'true' : undefined}
-          aria-hidden="true"
-        />
+        {(!dragDisabled || onClick) && <ColumnDragGrip key={closed ? 'rail' : 'header'} />}
+        {onClick && (
+          <Icon
+            size="100"
+            src={closed ? Icons.ChevronRight : Icons.ChevronBottom}
+            data-directional={closed ? 'true' : undefined}
+            aria-hidden="true"
+          />
+        )}
         {closed && <ColumnSignalDot id={id} signal={signal} />}
         <WorkflowBucketIcon id={id} motion={bucketMotion} />
         <Text as="span" size="B300" className={closed ? css.RailLabel : css.HeaderLabel}>
@@ -323,15 +326,13 @@ function SortableCompactColumn({
         <Text as="span" size="B300" className={css.UprightCount}>
           <WorkflowBucketCount id={id} value={count} motion={bucketMotion} />
         </Text>
-        {!closed && (
-          <>
-            <ColumnSignalDot id={id} signal={signal} />
-            <Text size="T200" className={css.FoldCue} aria-hidden="true">
-              {t('threadNav.foldColumn')}
-            </Text>
-          </>
+        {!closed && <ColumnSignalDot id={id} signal={signal} />}
+        {!closed && onClick && (
+          <Text size="T200" className={css.FoldCue} aria-hidden="true">
+            {t('threadNav.foldColumn')}
+          </Text>
         )}
-      </button>
+      </Header>
       {!closed && (
         <CompactOpenColumnBody
           section={section}
@@ -363,6 +364,7 @@ export function CompactThreadColumns({
   getSignal,
   bucketMotion,
   bandBeforeId,
+  fixedDone,
   onToggleFold,
   onReorder,
   renderCard,
@@ -492,7 +494,7 @@ export function CompactThreadColumns({
                 onShowMore={onShowMore}
                 scrollTops={scrollTops}
                 setColumnRef={setColumnRef(id)}
-                onClick={handleHeaderClick(id)}
+                onClick={fixedDone && id === 'done' ? undefined : handleHeaderClick(id)}
                 onKeyDown={handleHeaderKeyDown(id)}
                 renderCard={renderCard}
               />
