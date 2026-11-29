@@ -35,7 +35,10 @@ import {
   createDefaultRoomThreadFilterState,
   serializeThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
-import { canonicalFilterMatchKey } from '../../event-store/threads/savedThreadViews';
+import {
+  canonicalFilterMatchKey,
+  findMatchingSavedView,
+} from '../../event-store/threads/savedThreadViews';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
 
 // How long a filter change's summary stays in the live region.
@@ -170,10 +173,8 @@ export function RoomThreadOverview({
     focusSave?: boolean;
     seq: number;
   }>();
-  const filterOpenSequence = useRef(0);
   const openFacet = (tab: FilterFacetId, options?: { focusSave?: boolean }) => {
-    filterOpenSequence.current += 1;
-    setFilterOpenRequest({ tab, ...options, seq: filterOpenSequence.current });
+    setFilterOpenRequest((prev) => ({ tab, ...options, seq: (prev?.seq ?? 0) + 1 }));
     setFiltersOpen(true);
   };
   const canonicalQueryOf = useCallback(
@@ -188,15 +189,15 @@ export function RoomThreadOverview({
     peopleFacet && state.people?.length
       ? resolveSelectedPersonLabels(peopleFacet.rooms ?? [peopleFacet.room], state.people)
       : undefined;
-  const [searchQueryDraft, setSearchQueryDraft] = useState(canonicalSearchQuery);
+  const [searchQueryDraft, setSearchQueryDraft] = useState<string>();
   const searchStateKey = searchDraftKey(canonicalSearchQuery, state.time, searchResetKey);
   const expectedSearchStateKey = useRef<string>(undefined);
 
   useEffect(() => {
     const matchesLastEdit = expectedSearchStateKey.current === searchStateKey;
     expectedSearchStateKey.current = undefined;
-    if (!matchesLastEdit) setSearchQueryDraft(canonicalSearchQuery);
-  }, [canonicalSearchQuery, searchStateKey]);
+    if (!matchesLastEdit) setSearchQueryDraft(undefined);
+  }, [searchStateKey]);
 
   const handleSearch = useCallback(
     (query: string) => {
@@ -214,22 +215,20 @@ export function RoomThreadOverview({
     [canonicalQueryOf, crossRoomDsl, hasMindroomAgents, onSearchQueryChange, searchResetKey, state]
   );
 
+  const searchQuery = searchQueryDraft ?? canonicalSearchQuery;
   let savedFacet = savedViewsFacet;
-  if (savedFacet && searchQueryDraft !== canonicalSearchQuery) {
-    // Don't claim the committed view still matches while the typed query is being debounced.
-    const draft = applyThreadSearchQuery(state, searchQueryDraft, hasMindroomAgents, {
+  if (savedFacet && searchQuery !== canonicalSearchQuery) {
+    // Match what is visible in the search box while the list still uses committed filters.
+    const draft = applyThreadSearchQuery(state, searchQuery, hasMindroomAgents, {
       crossRoom: crossRoomDsl,
     });
-    const ctx = { grouped, hasMindroomAgents };
-    const draftKey = canonicalFilterMatchKey(draft, ctx);
-    if (draftKey !== canonicalFilterMatchKey(state, ctx)) {
-      savedFacet = {
-        ...savedFacet,
-        matchedSavedView: undefined,
-        canSave:
-          draftKey !== canonicalFilterMatchKey(createDefaultRoomThreadFilterState(view), ctx),
-      };
-    }
+    const defaults = createDefaultRoomThreadFilterState(view);
+    savedFacet = {
+      ...savedFacet,
+      matchedSavedView: findMatchingSavedView(savedFacet.views, draft, defaults, savedFacet),
+      canSave:
+        canonicalFilterMatchKey(draft, savedFacet) !== canonicalFilterMatchKey(defaults, savedFacet),
+    };
   }
 
   const countSummary = filtersActive
@@ -387,10 +386,7 @@ export function RoomThreadOverview({
           peopleFacet={peopleFacet}
           savedViewsFacet={savedFacet}
           open={filtersOpen}
-          onOpenChange={(open) => {
-            setFiltersOpen(open);
-            if (!open) setFilterOpenRequest(undefined);
-          }}
+          onOpenChange={setFiltersOpen}
           openRequest={filterOpenRequest}
           tagsFacet={{
             tags: availableTags,
@@ -403,7 +399,7 @@ export function RoomThreadOverview({
         />
         <ThreadSearchBar
           crossRoomDsl={crossRoomDsl}
-          searchQuery={searchQueryDraft}
+          searchQuery={searchQuery}
           filtering={hasSearchOnlyThreadFilters(state)}
           onSearchQueryChange={handleSearch}
         />

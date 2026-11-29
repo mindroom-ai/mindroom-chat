@@ -13,9 +13,11 @@ import {
   serializeThreadFilterState,
 } from './roomThreadOverviewModel';
 import {
+  MAX_SAVED_THREAD_VIEWS,
   SAVED_THREAD_VIEWS_EVENT_TYPE as EVENT,
   deleteSavedThreadView,
   effectiveSavedThreadViewsAtom,
+  renameSavedThreadView,
   saveSavedThreadView,
   type SavedThreadViewsMap,
 } from './savedThreadViews';
@@ -45,6 +47,7 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   stops.splice(0).forEach((stop) => stop());
   vi.useRealTimers();
+  vi.restoreAllMocks();
   localStorage.clear();
 });
 
@@ -120,6 +123,51 @@ it('migrates the legacy order without flicker, preferring synced IDs and equival
   expect(localStorage.getItem(legacyKey)).toBeNull();
 });
 
+it('migrates long names without splitting emoji or colliding with an existing short name', async () => {
+  const shortName = 'Garden Club'.padEnd(79, 'x');
+  const shortened = `${shortName.slice(0, 76)} (2)`;
+  legacy({ id: 'garden', name: `${shortName}🌱 Weekly Triage` }, { id: 'design', name: shortName });
+  const client = login();
+  client.open();
+  expect(client.views().map(({ name }) => name)).toEqual([shortened, shortName]);
+  await debounce();
+  const next = client.write.mock.calls[0]?.[1];
+  if (!next) throw new Error('Expected a migration');
+  expect(localStorage.getItem(legacyKey)).not.toBeNull();
+  client.echo(next);
+  expect(client.views().map(({ name }) => name)).toEqual([shortened, shortName]);
+  expect(localStorage.getItem(legacyKey)).toBeNull();
+});
+
+it('retains older legacy views on disk when they do not fit in the synced cap', async () => {
+  legacy({ id: 'design', name: 'Design System' }, { id: 'garden-0', name: 'Garden Club 0' });
+  const client = login();
+  const current = content(
+    Object.fromEntries(
+      Array.from({ length: MAX_SAVED_THREAD_VIEWS }, (_, index) => [
+        `garden-${index}`,
+        { ...row, name: `Garden Club ${index}` },
+      ])
+    )
+  );
+  client.commit(current);
+  client.echo(current);
+  client.open();
+  await debounce();
+  expect(client.write).not.toHaveBeenCalled();
+  expect(client.views()).toHaveLength(MAX_SAVED_THREAD_VIEWS);
+  expect(localStorage.getItem(legacyKey)).toContain('Design System');
+  expect(localStorage.getItem(legacyKey)).not.toContain('Garden Club 0');
+  deleteSavedThreadView(client.store, 'garden-0');
+  await debounce();
+  const next = client.write.mock.calls[0]?.[1];
+  if (!next) throw new Error('Expected a migration');
+  expect(next.views.design?.name).toBe('Design System');
+  expect(localStorage.getItem(legacyKey)).not.toBeNull();
+  client.echo(next);
+  expect(localStorage.getItem(legacyKey)).toBeNull();
+});
+
 it('retires an already represented legacy view without PUT and never re-adds a pending legacy deletion', async () => {
   legacy({ id: 'garden', name: 'Garden Club' }, { id: 'design', name: 'Design System' });
   const client = login();
@@ -166,6 +214,31 @@ it('uses the cache offline, restores pending edits on rebind and retries failure
   if (!next) throw new Error('Expected a retry');
   second.echo(next);
   expect(localStorage.getItem(pendingKey)).toBeNull();
+});
+
+it('rejects offline mutations when pending storage refuses writes', async () => {
+  localStorage.setItem(
+    savedThreadViewsCacheStorageKey(userId),
+    JSON.stringify(content({ garden: row }))
+  );
+  const client = login(true);
+  client.open();
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('Storage blocked');
+  });
+  expect(saveSavedThreadView(client.store, 'Design System', filters)).toEqual({
+    ok: false,
+    reason: 'unavailable',
+  });
+  expect(renameSavedThreadView(client.store, 'garden', 'Weekly Triage')).toEqual({
+    ok: false,
+    reason: 'unavailable',
+  });
+  deleteSavedThreadView(client.store, 'garden');
+  expect(client.views().map(({ name }) => name)).toEqual(['Garden Club']);
+  expect(localStorage.getItem(pendingKey)).toBeNull();
+  await debounce();
+  expect(client.write).not.toHaveBeenCalled();
 });
 
 it('keeps a deletion made while a save PUT is in flight, even through the stale save echo', async () => {

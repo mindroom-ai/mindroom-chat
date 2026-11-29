@@ -12,6 +12,12 @@ import {
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  pendingSavedThreadViewsAtom,
+  savedThreadViewsAccountAtom,
+  saveSavedThreadView,
+} from '../../event-store/threads/savedThreadViews';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -177,4 +183,31 @@ it('leaves loading when the server refuses the initial thread list', async () =>
 
   expect(await screen.findByText('Welcome')).toBeTruthy();
   expect(screen.queryByText('Loading threads...')).toBeNull();
+});
+
+it('uses activity sorting in All Threads when applying a saved room timeline sort', async () => {
+  const { store, waitForListRequest, reply } = renderHome(FeatureSupport.None);
+  await waitForListRequest();
+  await replyWithWorkshop(reply);
+  expect(await screen.findByRole('button', { name: /Workshop notes/ })).toBeTruthy();
+
+  act(() => {
+    store.set(savedThreadViewsAccountAtom, { userId: READER, views: {}, legacyViews: {} });
+    store.set(pendingSavedThreadViewsAtom, { userId: READER, deviceId: 'GARDEN', edits: {} });
+    saveSavedThreadView(store, 'Garden Club', {
+      ...createDefaultThreadFilterState(),
+      sortBy: 'natural',
+      freeText: TITLE,
+    });
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Saved' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Garden Club' }));
+
+  const sort = screen.getByRole('button', { name: 'Last Reply' });
+  expect(sort.getAttribute('data-sort-by')).toBe('lastReply');
+  expect(sort.getAttribute('data-sort-direction')).toBe('desc');
+  expect(
+    screen.getByRole('button', { name: 'Lock sort order (currently Last Reply)' })
+  ).toBeTruthy();
 });

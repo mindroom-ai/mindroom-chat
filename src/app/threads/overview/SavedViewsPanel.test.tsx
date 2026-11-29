@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -26,6 +26,10 @@ const button = (name: string) => screen.getByRole('button', { name });
 const field = (name = 'View name') => screen.getByRole<HTMLInputElement>('textbox', { name });
 const change = (field: HTMLInputElement, value: string) =>
   fireEvent.change(field, { target: { value } });
+const clickViewButton = (target: Element) => {
+  expect(fireEvent.mouseDown(target)).toBe(false);
+  fireEvent.click(target);
+};
 
 function openPanel(
   state: ThreadFilterState,
@@ -71,17 +75,27 @@ function openPanel(
   return onApplyView;
 }
 
-it('saves the latest search draft without closing and applies it from the active row', () => {
+it('keeps focus on pointer Save and snapshots the latest search draft only on submit', () => {
   let draft: ThreadFilterState = unread;
-  const onApply = openPanel(unread, [], () => draft, true);
-  expect(document.activeElement).toBe(field());
-  fireEvent.click(button('Save'));
+  const readDraft = vi.fn(() => draft);
+  const onApply = openPanel(unread, [], readDraft, true);
+  const name = field();
+  expect(document.activeElement).toBe(name);
+  expect(fireEvent.mouseDown(name)).toBe(true);
+  expect(readDraft).not.toHaveBeenCalled();
+
+  clickViewButton(screen.getByText('Save'));
   expect(screen.getByRole('alert').textContent).toBe('Enter a view name.');
+  readDraft.mockClear();
   draft = { ...unread, freeText: 'Garden Club' };
-  change(field(), 'Weekly Triage');
-  fireEvent.click(button('Save'));
-  expect(field().value).toBe('');
-  fireEvent.click(screen.getByRole('button', { name: 'Weekly Triage', pressed: true }));
+  change(name, 'Weekly Triage');
+  clickViewButton(screen.getByText('Save'));
+  expect(document.activeElement).toBe(name);
+  expect(name.value).toBe('');
+  expect(readDraft).toHaveBeenCalledOnce();
+
+  const saved = screen.getByRole('button', { name: 'Weekly Triage', pressed: false });
+  clickViewButton(within(saved).getByText('Weekly Triage'));
   expect(onApply).toHaveBeenCalledWith(draft);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
@@ -92,19 +106,26 @@ it('renames inline, keeps Escape inside the editor, and restores focus when dele
     ['Weekly Triage', { ...unread, forMe: true }],
   ]);
   expect(field().disabled).toBe(true);
-  fireEvent.click(button('Rename Garden Club'));
+  clickViewButton(button('Rename Garden Club'));
   const edit = field('Rename Garden Club');
   expect(document.activeElement).toBe(edit);
   change(edit, 'Design System');
   fireEvent.keyDown(edit, { key: 'Escape' });
   expect(document.activeElement).toBe(button('Rename Garden Club'));
-  fireEvent.click(button('Rename Garden Club'));
+
+  clickViewButton(button('Rename Garden Club'));
   const rename = field('Rename Garden Club');
+  const row = rename.form!;
+  change(rename, 'Weekly Triage');
+  fireEvent.submit(row);
+  expect(screen.getByRole('alert').textContent).toBe('A view with that name already exists.');
+  expect(document.activeElement).toBe(rename);
   change(rename, 'Design System');
-  fireEvent.submit(rename.closest('form')!);
-  fireEvent.click(button('Delete Design System'));
+  clickViewButton(within(row).getByRole('button', { name: 'Save' }));
+  expect(document.activeElement).toBe(button('Rename Design System'));
+  clickViewButton(button('Delete Design System'));
   expect(document.activeElement).toBe(button('Weekly Triage'));
-  fireEvent.click(button('Delete Weekly Triage'));
+  clickViewButton(button('Delete Weekly Triage'));
   expect(document.activeElement).toBe(
     screen.getByRole('button', { name: 'Everything', pressed: true })
   );

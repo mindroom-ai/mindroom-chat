@@ -10,138 +10,108 @@ import {
   savedThreadViewsPendingStorageKey,
   savedThreadViewsStorageKey,
 } from '../../preferences/accountStorageKeys';
-import { deserializeThreadFilterState } from './roomThreadOverviewModel';
-import {
-  SAVED_THREAD_VIEWS_EVENT_TYPE,
-  SAVED_THREAD_VIEWS_VERSION,
-  canonicalFilterMatchKey,
-  loadLegacySavedThreadViews,
-  mergeSavedThreadViews,
-  pendingSavedThreadViewsAtom,
-  readSavedThreadViewEdits,
-  readSavedThreadViews,
-  sameSavedThreadViewEdit,
-  savedThreadViewsAccountAtom,
-  setSavedThreadViewsAwaitingEcho,
-  type SavedThreadViewEdits,
-  type SavedThreadViewsMap,
-  type StoredSavedThreadView,
-} from './savedThreadViews';
+import * as saved from './savedThreadViews';
 
-const signature = ({ name, state }: StoredSavedThreadView): string =>
-  JSON.stringify([
-    name,
-    canonicalFilterMatchKey(deserializeThreadFilterState(state), {
-      grouped: false,
-      hasMindroomAgents: true,
-    }),
-  ]);
+type Edits = saved.SavedThreadViewEdits;
+type Views = saved.SavedThreadViewsMap;
+type Store = ReturnType<typeof useStore>;
+const version = saved.SAVED_THREAD_VIEWS_VERSION;
+const bindViews = bindRoamingAccountData<Views, Edits, Edits[string], undefined>;
 
-export const bindSavedThreadViews = (
-  mx: MatrixClient,
-  store: ReturnType<typeof useStore>
-): (() => void) => {
+const signature = ({ name, state }: saved.StoredSavedThreadView) =>
+  JSON.stringify([name, saved.serializedFilterMatchKey(state)]);
+const representedBy = (views: Views) => {
+  const signatures = new Set(Object.values(views).map(signature));
+  return (id: string, row: saved.StoredSavedThreadView) =>
+    Object.hasOwn(views, id) || signatures.has(signature(row));
+};
+
+export const bindSavedThreadViews = (mx: MatrixClient, store: Store) => {
   const userId = mx.getUserId();
   const deviceId = mx.getDeviceId();
   if (!userId || !deviceId) return () => undefined;
-  let account = { userId, views: {}, legacyViews: loadLegacySavedThreadViews(userId) };
-  let migration: { ids: string[]; accepted: boolean } | undefined;
-  const ownsAccount = () => store.get(savedThreadViewsAccountAtom) === account;
-  const publish = (views: SavedThreadViewsMap, canRetire: boolean) => {
-    const retire = canRetire && migration?.ids.every((id) => Object.hasOwn(views, id));
-    if (retire) {
-      setLocalStorageItem(savedThreadViewsStorageKey(userId), undefined);
-      migration = undefined;
-    }
-    account = { userId, views, legacyViews: retire ? {} : account.legacyViews };
-    store.set(savedThreadViewsAccountAtom, account);
+  const cacheKey = savedThreadViewsCacheStorageKey(userId);
+  const pendingKey = savedThreadViewsPendingStorageKey(userId, deviceId);
+  let replace: ((edits: Edits) => boolean) | undefined;
+  let account = {
+    userId,
+    views: {} as Views,
+    legacyViews: saved.loadLegacySavedThreadViews(userId),
+    replacePending: (edits: Edits) => replace?.(edits) ?? false,
   };
-  const getPending = () => store.get(pendingSavedThreadViewsAtom)?.edits ?? {};
-  const { stop } = bindRoamingAccountData<
-    SavedThreadViewsMap,
-    SavedThreadViewEdits,
-    StoredSavedThreadView | null,
-    undefined
-  >(mx, userId, deviceId, {
-    eventType: SAVED_THREAD_VIEWS_EVENT_TYPE,
+  const ownsAccount = () => store.get(saved.savedThreadViewsAccountAtom) === account;
+  const getPending = () => store.get(saved.pendingSavedThreadViewsAtom)?.edits ?? {};
+  const publish = (views: Views, confirmed?: Views) => {
+    let { legacyViews } = account;
+    if (confirmed && Object.keys(legacyViews).length) {
+      const shown = representedBy(views);
+      const represented = confirmed === views ? shown : representedBy(confirmed);
+      const pending = getPending();
+      const entries = Object.entries(legacyViews);
+      const remaining = entries.filter(([id, row]) => {
+        if (pending[id] === null && !Object.hasOwn(confirmed, id)) return false;
+        return !(represented(id, row) && shown(id, row));
+      });
+      if (remaining.length < entries.length) {
+        // Keep older entries that didn't fit the cap for a later local edit or rebind.
+        legacyViews = Object.fromEntries(remaining);
+        const views = remaining.map(([id, row]) => ({ id, ...row }));
+        setLocalStorageItem(
+          savedThreadViewsStorageKey(userId),
+          views.length ? { v: 1, views } : undefined
+        );
+      }
+    }
+    account = { ...account, views, legacyViews };
+    store.set(saved.savedThreadViewsAccountAtom, account);
+  };
+  const binding = bindViews(mx, userId, deviceId, {
+    eventType: saved.SAVED_THREAD_VIEWS_EVENT_TYPE,
     pendingKey: savedThreadViewsPendingStorageKey,
     pendingPrefix: SAVED_THREAD_VIEWS_PENDING_STORAGE_KEY_PREFIX,
-    read: readSavedThreadViews,
-    loadCache: (user) =>
-      readSavedThreadViews(
-        getLocalStorageItem<unknown>(savedThreadViewsCacheStorageKey(user), null)
-      ),
-    saveCache: (user, views) => {
-      setLocalStorageItem(savedThreadViewsCacheStorageKey(user), {
-        version: SAVED_THREAD_VIEWS_VERSION,
-        views,
-      });
-    },
-    loadPending: (user, device) =>
-      readSavedThreadViewEdits(
-        getLocalStorageItem<unknown>(savedThreadViewsPendingStorageKey(user, device), null)
-      ),
-    savePending: (user, device, edits) => {
-      setLocalStorageItem(
-        savedThreadViewsPendingStorageKey(user, device),
-        Object.keys(edits).length ? edits : undefined
-      );
-    },
+    read: saved.readSavedThreadViews,
+    loadCache: () => saved.readSavedThreadViews(getLocalStorageItem(cacheKey, null)),
+    saveCache: (_, views) => setLocalStorageItem(cacheKey, { version, views }),
+    loadPending: () => saved.readSavedThreadViewEdits(getLocalStorageItem(pendingKey, null)),
+    savePending: (_, __, edits) =>
+      setLocalStorageItem(pendingKey, Object.keys(edits).length ? edits : undefined),
     ownsAccount,
     publish: (views, content, echo) =>
-      publish(views, echo && isRecord(content) && content.version === SAVED_THREAD_VIEWS_VERSION),
+      publish(views, echo && isRecord(content) && content.version === version ? views : undefined),
     getPending,
-    setPending: (edits) => store.set(pendingSavedThreadViewsAtom, { userId, deviceId, edits }),
-    subPending: (listener) => store.sub(pendingSavedThreadViewsAtom, listener),
-    awaitingEcho: (edits) => setSavedThreadViewsAwaitingEcho(store, edits),
-    needsMigration: () => !migration?.accepted && Object.keys(account.legacyViews).length > 0,
+    setPending: (edits) =>
+      store.set(saved.pendingSavedThreadViewsAtom, { userId, deviceId, edits }),
+    subPending: (listener) => store.sub(saved.pendingSavedThreadViewsAtom, listener),
+    needsMigration: () => Object.keys(account.legacyViews).length > 0,
     at: (edits, id) => (Object.hasOwn(edits, id) ? edits[id] : undefined),
     filter: (edits, keep) =>
       Object.fromEntries(Object.entries(edits).filter(([id, edit]) => keep(edit, id, undefined))),
-    equal: sameSavedThreadViewEdit,
+    equal: (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
     missing: null,
     overlay: (base, edits) => ({ ...base, ...edits }),
     plan: (content, patch, server) => {
-      let edits = patch;
-      let ids = migration?.ids;
-      if (!migration?.accepted && Object.keys(account.legacyViews).length) {
-        const serverIds = new Map(Object.entries(server).map(([id, row]) => [signature(row), id]));
-        const pending = getPending();
-        const migrationPatch = new Map<string, StoredSavedThreadView>();
-        ids = Object.entries(account.legacyViews).map(([id, row]) => {
-          // A pending delete may have already matched the GET and be absent from `patch`.
-          if (Object.hasOwn(server, id) || Object.hasOwn(pending, id)) return id;
-          const existing = serverIds.get(signature(row));
-          if (existing) return existing;
-          migrationPatch.set(id, row);
-          return id;
-        });
-        edits = { ...Object.fromEntries(migrationPatch), ...patch };
-      }
-      const next = mergeSavedThreadViews(content, edits);
+      const represented = representedBy(server);
+      const pending = getPending();
+      const additions = Object.entries(account.legacyViews).filter(
+        ([id, row]) => !Object.hasOwn(pending, id) && !represented(id, row)
+      );
+      const next = saved.mergeSavedThreadViews(content, {
+        ...Object.fromEntries(additions),
+        ...patch,
+      });
       if (!next) return undefined;
-      if (ids) {
-        // A follow-up edit may delete a migrated view before the migration's echo arrives.
-        migration = {
-          ids: ids.filter((id) => Object.hasOwn(next.views, id)),
-          accepted: !!migration?.accepted,
-        };
-      }
-      const accept = () => {
-        if (!migration) return;
-        migration.accepted = true;
-        // Keep the local view and disk copy until the synced views can take over.
-        publish(account.views, true);
-      };
-      if (!Object.keys(edits).length) accept();
-      return { next, patch: edits, expected: next.views, onAccepted: accept };
+      // A GET can confirm an already displayed view or a deleted legacy row, not an unsynced PUT.
+      if (Object.keys(account.legacyViews).length) publish(account.views, server);
+      const delta = Object.fromEntries(additions.filter(([id]) => Object.hasOwn(next.views, id)));
+      return { next, patch: { ...delta, ...patch }, expected: next.views };
     },
   });
+  replace = binding.replacePending;
   return () => {
-    stop();
+    binding.stop();
     if (ownsAccount()) {
-      store.set(savedThreadViewsAccountAtom, null);
-      store.set(pendingSavedThreadViewsAtom, undefined);
+      store.set(saved.savedThreadViewsAccountAtom, null);
+      store.set(saved.pendingSavedThreadViewsAtom, undefined);
     }
   };
 };

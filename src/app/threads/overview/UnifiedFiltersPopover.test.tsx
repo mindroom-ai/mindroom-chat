@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   addTagFilter,
   applyThreadSearchQuery,
@@ -46,9 +46,15 @@ const TestFilters = ({
   const [state, setState] = useState(initial ?? createDefaultRoomThreadFilterState(view));
   const [open, setOpen] = useState(false);
   const [request, setRequest] = useState<{ tab: FilterFacetId; focusSave: boolean; seq: number }>();
+  const requestSequence = useRef(0);
   const openFacet = (tab: FilterFacetId, focusSave = false) => {
-    setRequest((prev) => ({ tab, focusSave, seq: (prev?.seq ?? 0) + 1 }));
+    requestSequence.current += 1;
+    setRequest({ tab, focusSave, seq: requestSequence.current });
     setOpen(true);
+  };
+  const setFilterOpen = (next: boolean) => {
+    setOpen(next);
+    if (!next) setRequest(undefined);
   };
   return (
     <>
@@ -61,7 +67,7 @@ const TestFilters = ({
         onUpdate={setState}
         savedViewsFacet={savedViewsFacet}
         open={savedViewsFacet ? open : undefined}
-        onOpenChange={savedViewsFacet ? setOpen : undefined}
+        onOpenChange={savedViewsFacet ? setFilterOpen : undefined}
         openRequest={request}
         roomsFacet={rooms ? { panel: <span>Room options</span>, labels: new Map() } : undefined}
         tagsFacet={{
@@ -129,6 +135,8 @@ it('counts only owned facets, switches them with the keyboard, and clears them w
   fireEvent.keyDown(tags, { key: 'Escape' });
   expect(document.activeElement).toBe(button);
   expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.keyDown(button, { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Tags', selected: true }));
 });
 
 const now = 1_000;
@@ -439,9 +447,17 @@ it('switches controlled facets from chips without closing and focuses Save only 
   act(() => saved.focus());
   fireEvent.click(save);
   expect(document.activeElement).toBe(name);
-  fireEvent.keyDown(name, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('tab', { name: 'Tags' }));
+  fireEvent.click(saved);
+  expect(document.activeElement).toBe(saved);
+  expect(saved.hasAttribute('data-initial-focus')).toBe(true);
+  fireEvent.keyDown(saved, { key: 'Escape' });
   expect(document.activeElement).toBe(trigger);
   expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(save);
+  const reopenedName = screen.getByRole('textbox', { name: 'View name' });
+  expect(document.activeElement).toBe(reopenedName);
+  fireEvent.keyDown(reopenedName, { key: 'Escape' });
   fireEvent.click(trigger);
   expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Saved', selected: true }));
   fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));

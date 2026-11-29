@@ -125,7 +125,8 @@ export function AllThreadsContent({
   };
   const applySelectedView = (state: ThreadFilterState) => {
     setSearchResetKey((key) => key + 1);
-    applyView(state);
+    // Cross-room lists always sort by activity; natural timeline order is room-only.
+    applyView(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state);
   };
   const savedViewsFacet = useSavedViewsFacet({
     state: effectiveFilterState,

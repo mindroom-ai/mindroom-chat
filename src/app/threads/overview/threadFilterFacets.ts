@@ -14,7 +14,14 @@ import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 export type ThreadFilterView = 'compact' | 'threads' | 'space';
 export type UpdateThreadFilters = (update: (state: ThreadFilterState) => ThreadFilterState) => void;
 
-export type FilterFacetId = 'rooms' | 'people' | 'tags' | 'visibility' | 'saved';
+export const FILTER_FACET_LABELS = {
+  rooms: 'spaceThreads.roomFilter.label',
+  people: 'mindroomUi.threads.threadPeopleFilter.label',
+  tags: 'mindroomUi.threads.threadTagFilter.label',
+  visibility: 'threadFilter.visibility',
+  saved: 'threadFilter.saved',
+} as const;
+export type FilterFacetId = keyof typeof FILTER_FACET_LABELS;
 
 export interface SavedViewsFacet {
   views: readonly SavedThreadView[];

@@ -1,6 +1,6 @@
 import { IconCheck, IconPencil, IconStar, IconTrash, IconX } from '@tabler/icons-react';
 import { Button, Text } from 'folds';
-import { useRef, useState } from 'react';
+import { useRef, useState, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   createDefaultThreadFilterState,
@@ -15,6 +15,7 @@ import {
   stripCrossRoomFilters,
   useSavedThreadViews,
   type RenameSavedViewResult,
+  type SavedThreadView,
   type SaveSavedViewResult,
 } from '../../event-store/threads/savedThreadViews';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
@@ -32,6 +33,14 @@ const presets = [
 ] as const;
 
 type ViewError = Extract<SaveSavedViewResult | RenameSavedViewResult, { ok: false }>['reason'];
+const errors = {
+  empty: 'allThreads.views.emptyName',
+  tooLong: 'allThreads.views.nameTooLong',
+  duplicateName: 'allThreads.views.duplicateName',
+  limit: 'allThreads.views.limit',
+  unavailable: 'allThreads.views.storageError',
+  notFound: 'allThreads.views.storageError',
+} as const satisfies Record<ViewError, string>;
 
 export function useSavedViewsFacet({
   state,
@@ -41,19 +50,14 @@ export function useSavedViewsFacet({
   hasMindroomAgents,
   onApplyView,
   getCurrentViewState,
-}: {
+}: Pick<SavedViewsFacet, 'grouped' | 'crossRoomDsl' | 'hasMindroomAgents' | 'onApplyView'> & {
   state: ThreadFilterState;
   defaults: ThreadFilterState;
-  grouped: boolean;
-  crossRoomDsl: boolean;
-  hasMindroomAgents: boolean;
-  onApplyView: (state: ThreadFilterState) => void;
   getCurrentViewState?: (() => ThreadFilterState) | undefined;
 }): SavedViewsFacet {
   const { views, saveView, renameView, deleteView } = useSavedThreadViews();
-  const project = (filter: ThreadFilterState) =>
-    crossRoomDsl ? filter : stripCrossRoomFilters(filter);
-  const current = project(getCurrentViewState?.() ?? state);
+  const project = crossRoomDsl ? (filter: ThreadFilterState) => filter : stripCrossRoomFilters;
+  const current = project(state);
   const projectedDefaults = project(defaults);
   const ctx = { grouped, hasMindroomAgents };
   const visibleViews = crossRoomDsl
@@ -66,9 +70,8 @@ export function useSavedViewsFacet({
     matchedSavedView: findMatchingSavedView(visibleViews, current, projectedDefaults, ctx),
     canSave:
       canonicalFilterMatchKey(current, ctx) !== canonicalFilterMatchKey(projectedDefaults, ctx),
-    grouped,
+    ...ctx,
     crossRoomDsl,
-    hasMindroomAgents,
     onApplyView: (filter) => onApplyView(project(filter)),
     onSaveView: (name) => saveView(name, getCurrentViewState?.() ?? state),
     onRenameView: renameView,
@@ -77,10 +80,7 @@ export function useSavedViewsFacet({
 }
 
 const focusRename = (input: HTMLInputElement | null) => input?.focus({ preventScroll: true });
-const readName = (form: HTMLFormElement) =>
-  form.querySelector<HTMLInputElement>('input[name="viewName"]')?.value ?? '';
 const nameInput = {
-  name: 'viewName',
   className: css.SavedViewInput,
   maxLength: MAX_SAVED_THREAD_VIEW_NAME_LENGTH,
   autoComplete: 'off',
@@ -99,42 +99,47 @@ export function SavedViewsPanel({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const { views, canSave, matchedSavedView, crossRoomDsl } = facet;
   const [editingId, setEditingId] = useState<string>();
   const [error, setError] = useState<ViewError>();
   const saveInput = useRef<HTMLInputElement>(null);
   const firstPreset = useRef<HTMLButtonElement>(null);
   const clearError = () => setError(undefined);
-  const finishRename = (row: HTMLFormElement) => {
-    row.querySelector<HTMLElement>('button[type="submit"]')?.focus({ preventScroll: true });
-    setEditingId(undefined);
+  const editView = (id?: string) => {
+    setEditingId(id);
     clearError();
   };
-  const storageError = t('allThreads.views.storageError');
-  const errorText =
-    error &&
-    {
-      empty: t('allThreads.views.emptyName'),
-      tooLong: t('allThreads.views.nameTooLong', { max: MAX_SAVED_THREAD_VIEW_NAME_LENGTH }),
-      duplicateName: t('allThreads.views.duplicateName'),
-      limit: t('allThreads.views.limit', { max: MAX_SAVED_THREAD_VIEWS }),
-      unavailable: storageError,
-      notFound: storageError,
-    }[error];
-  const applyButton = (
-    label: string,
-    filter: ThreadFilterState,
-    active: boolean,
-    saved: boolean,
-    first = false
-  ) => {
-    const Glyph = active ? IconCheck : saved ? IconStar : undefined;
+  const finishRename = (row: HTMLFormElement) => {
+    row.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus({ preventScroll: true });
+    editView();
+  };
+  const submitName = (event: SubmitEvent<HTMLFormElement>, id?: string) => {
+    event.preventDefault();
+    if (id ? id !== editingId : !canSave) return;
+    const row = event.currentTarget;
+    const name = row.querySelector('input')?.value ?? '';
+    const result = id ? facet.onRenameView(id, name) : facet.onSaveView(name);
+    if (!result.ok) return setError(result.reason);
+    if (id) return finishRename(row);
+    row.reset();
+    clearError();
+  };
+  const saveLabel = t('allThreads.views.save');
+  const keyOf = (filter: ThreadFilterState) => canonicalFilterMatchKey(filter, facet);
+  const matchKey = keyOf(crossRoomDsl ? state : stripCrossRoomFilters(state));
+  const applyButton = (label: string, filter: ThreadFilterState, key: string, preset = false) => {
+    const active = preset
+      ? !matchedSavedView && matchKey === keyOf(filter)
+      : key === matchedSavedView?.id;
+    const Glyph = active ? IconCheck : preset ? undefined : IconStar;
     return (
       <button
+        key={key}
         type="button"
         className={css.SavedViewApply}
         aria-pressed={active}
-        ref={first ? firstPreset : undefined}
-        title={saved ? label : undefined}
+        ref={preset && key === presets[0].label ? firstPreset : undefined}
+        title={preset ? undefined : label}
         onClick={() => {
           facet.onApplyView(filter);
           onClose();
@@ -147,144 +152,112 @@ export function SavedViewsPanel({
       </button>
     );
   };
-  const matchKey = canonicalFilterMatchKey(
-    facet.crossRoomDsl ? state : stripCrossRoomFilters(state),
-    facet
-  );
-  return (
-    <div className={shared.Panel}>
+  const savedRow = (view: SavedThreadView) => {
+    const name = revealDirectionControls(view.name);
+    const renameLabel = t('threadFilter.renameView', { name });
+    const editing = view.id === editingId;
+    const EditIcon = editing ? IconCheck : IconPencil;
+    const EndIcon = editing ? IconX : IconTrash;
+    return (
       <form
+        key={view.id}
         className={shared.OptionRow}
-        onChange={clearError}
-        onSubmit={(event) => {
+        onSubmit={(event) => submitName(event, view.id)}
+        onKeyDown={(event) => {
+          if (!editing || event.key !== 'Escape') return;
           event.preventDefault();
-          if (!facet.canSave) return;
-          const result = facet.onSaveView(readName(event.currentTarget));
-          setError(result.ok ? undefined : result.reason);
-          if (result.ok) event.currentTarget.reset();
+          event.stopPropagation();
+          finishRename(event.currentTarget);
         }}
       >
+        {editing ? (
+          <input
+            {...nameInput}
+            ref={focusRename}
+            aria-label={renameLabel}
+            defaultValue={view.name}
+          />
+        ) : (
+          applyButton(name, view.state, view.id)
+        )}
+        <IconButton
+          type={editing ? 'submit' : 'button'}
+          size="300"
+          aria-label={editing ? saveLabel : renameLabel}
+          onClick={editing ? undefined : () => editView(view.id)}
+        >
+          <EditIcon size={14} aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          type="button"
+          size="300"
+          aria-label={
+            editing ? t('allThreads.views.cancel') : t('allThreads.views.delete', { name })
+          }
+          onClick={(event) => {
+            const row = event.currentTarget.form;
+            if (!row) return;
+            if (editing) return finishRename(row);
+            const adjacent = row.nextElementSibling ?? row.previousElementSibling;
+            const fallback = canSave ? saveInput.current : firstPreset.current;
+            (adjacent?.querySelector<HTMLElement>('input, button') ?? fallback)?.focus();
+            facet.onDeleteView(view.id);
+            clearError();
+          }}
+        >
+          <EndIcon size={14} aria-hidden="true" />
+        </IconButton>
+      </form>
+    );
+  };
+  return (
+    <div
+      className={shared.Panel}
+      onChange={clearError}
+      onMouseDown={(event) => {
+        // Safari blurs the focused control before a clicked button can submit or apply.
+        const { target } = event;
+        if (target instanceof Element && target.closest('button')) event.preventDefault();
+      }}
+    >
+      <form className={shared.OptionRow} onSubmit={submitName}>
         <input
           {...nameInput}
           ref={saveInput}
-          disabled={!facet.canSave}
+          disabled={!canSave}
           aria-label={t('allThreads.views.name')}
           placeholder={
-            facet.canSave ? t('allThreads.views.saveCurrent') : t('threadFilter.saveCurrentHint')
+            canSave ? t('allThreads.views.saveCurrent') : t('threadFilter.saveCurrentHint')
           }
           data-initial-focus={autoFocusSave ? '' : undefined}
         />
-        <Button type="submit" size="300" variant="Primary" disabled={!facet.canSave}>
-          <Text size="B300">{t('allThreads.views.save')}</Text>
+        <Button type="submit" size="300" variant="Primary" disabled={!canSave}>
+          <Text size="B300">{saveLabel}</Text>
         </Button>
       </form>
-      {errorText && (
+      {error && (
         <Text as="p" size="T200" role="alert">
-          {errorText}
+          {t(errors[error], {
+            max: error === 'limit' ? MAX_SAVED_THREAD_VIEWS : MAX_SAVED_THREAD_VIEW_NAME_LENGTH,
+          })}
         </Text>
       )}
-      {facet.views.length > 0 && (
+      {views.length > 0 && (
         <>
           <Text as="div" size="L400" className={shared.SectionLabel}>
             {t('allThreads.views.savedViews')}
           </Text>
-          <div className={shared.List}>
-            {facet.views.map((view) => {
-              const name = revealDirectionControls(view.name);
-              const renameLabel = t('threadFilter.renameView', { name });
-              const editing = view.id === editingId;
-              const EditIcon = editing ? IconCheck : IconPencil;
-              const EndIcon = editing ? IconX : IconTrash;
-              return (
-                <form
-                  key={view.id}
-                  className={shared.OptionRow}
-                  onChange={clearError}
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!editing) return;
-                    const result = facet.onRenameView(view.id, readName(event.currentTarget));
-                    if (result.ok) finishRename(event.currentTarget);
-                    else setError(result.reason);
-                  }}
-                  onKeyDown={(event) => {
-                    if (!editing || event.key !== 'Escape') return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    finishRename(event.currentTarget);
-                  }}
-                >
-                  {editing ? (
-                    <input
-                      {...nameInput}
-                      ref={focusRename}
-                      aria-label={renameLabel}
-                      defaultValue={view.name}
-                    />
-                  ) : (
-                    applyButton(name, view.state, facet.matchedSavedView?.id === view.id, true)
-                  )}
-                  <IconButton
-                    type={editing ? 'submit' : 'button'}
-                    size="300"
-                    aria-label={editing ? t('allThreads.views.save') : renameLabel}
-                    onClick={
-                      editing
-                        ? undefined
-                        : () => {
-                            setEditingId(view.id);
-                            clearError();
-                          }
-                    }
-                  >
-                    <EditIcon size={14} aria-hidden="true" />
-                  </IconButton>
-                  <IconButton
-                    type="button"
-                    size="300"
-                    aria-label={
-                      editing
-                        ? t('allThreads.views.cancel')
-                        : t('allThreads.views.delete', { name })
-                    }
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={(event) => {
-                      const row = event.currentTarget.form;
-                      if (!row) return;
-                      if (editing) {
-                        finishRename(row);
-                        return;
-                      }
-                      const adjacent = row.nextElementSibling ?? row.previousElementSibling;
-                      const fallback = facet.canSave ? saveInput.current : firstPreset.current;
-                      (adjacent?.querySelector<HTMLElement>('input, button') ?? fallback)?.focus();
-                      facet.onDeleteView(view.id);
-                      clearError();
-                    }}
-                  >
-                    <EndIcon size={14} aria-hidden="true" />
-                  </IconButton>
-                </form>
-              );
-            })}
-          </div>
+          <div className={shared.List}>{views.map(savedRow)}</div>
         </>
       )}
       <Text as="div" size="L400" className={shared.SectionLabel}>
         {t('threadFilter.presets')}
       </Text>
       {presets
-        .filter((preset) => facet.crossRoomDsl || 'room' in preset)
-        .map(({ label, filter }, index) => {
-          const preset = { ...createDefaultThreadFilterState(), ...filter };
-          const active =
-            !facet.matchedSavedView && matchKey === canonicalFilterMatchKey(preset, facet);
-          return (
-            <div key={label} className={shared.OptionRow}>
-              {applyButton(t(label), preset, active, false, index === 0)}
-            </div>
-          );
-        })}
+        .filter((preset) => crossRoomDsl || 'room' in preset)
+        .map(({ label, filter }) =>
+          applyButton(t(label), { ...createDefaultThreadFilterState(), ...filter }, label, true)
+        )}
     </div>
   );
 }

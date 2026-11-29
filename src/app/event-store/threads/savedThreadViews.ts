@@ -1,5 +1,4 @@
 import { atom, useAtomValue, useStore } from 'jotai';
-import { useMemo } from 'react';
 import { isRecord } from '../../lib/isRecord';
 import { randomUuid } from '../../lib/randomUuid';
 import { getLocalStorageItem } from '../../lib/state/atomWithLocalStorage';
@@ -23,6 +22,7 @@ export const SAVED_THREAD_VIEWS_VERSION = 1;
 export const MAX_SAVED_THREAD_VIEWS = 30;
 export const MAX_SAVED_THREAD_VIEW_NAME_LENGTH = 80;
 
+type Edit = StoredSavedThreadView | null;
 export type StoredSavedThreadView = {
   name: string;
   state: SerializedThreadFilterState;
@@ -30,7 +30,7 @@ export type StoredSavedThreadView = {
   updated_at: number;
 };
 export type SavedThreadViewsMap = Record<string, StoredSavedThreadView>;
-export type SavedThreadViewsContent = { version: 1; views: SavedThreadViewsMap };
+export type SavedThreadViewEdits = Record<string, Edit>;
 export type SavedThreadView = {
   id: string;
   name: string;
@@ -38,105 +38,88 @@ export type SavedThreadView = {
   createdAt: number;
   updatedAt: number;
 };
-type Edit = StoredSavedThreadView | null;
-export type SavedThreadViewEdits = Record<string, Edit>;
 type Store = ReturnType<typeof useStore>;
-type Account = { userId: string; views: SavedThreadViewsMap; legacyViews: SavedThreadViewsMap };
+export const savedThreadViewsAccountAtom = atom<{
+  userId: string;
+  views: SavedThreadViewsMap;
+  legacyViews: SavedThreadViewsMap;
+  replacePending?: (edits: SavedThreadViewEdits) => boolean;
+} | null>(null);
 type Pending = { userId: string; deviceId: string; edits: SavedThreadViewEdits };
-export const savedThreadViewsAccountAtom = atom<Account | null>(null);
 export const pendingSavedThreadViewsAtom = atom<Pending | undefined>(undefined);
 
-const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-const validId = (id: unknown): id is string =>
-  typeof id === 'string' && id.length > 0 && !/\s/.test(id);
-const isTimestamp = (value: unknown): value is number =>
+const compare = (a: string, b: string) => (a < b ? -1 : Number(a > b));
+const validId = (id: unknown): id is string => typeof id === 'string' && !!id && !/\s/.test(id);
+const isStamp = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
-const validName = (name: string): boolean =>
-  name.length > 0 && name.length <= MAX_SAVED_THREAD_VIEW_NAME_LENGTH;
-const snapshotState = (state: unknown): SerializedThreadFilterState =>
-  serializeThreadFilterState(deserializeThreadFilterState(state));
-
-const readEntry = (value: unknown): StoredSavedThreadView | undefined => {
+const readEntry = (value: unknown, legacy = false): StoredSavedThreadView | undefined => {
   if (!isRecord(value)) return undefined;
   const { state, created_at, updated_at } = value;
   const name = typeof value.name === 'string' ? value.name.trim() : '';
-  if (
-    !validName(name) ||
-    !isRecord(state) ||
-    (state.v !== 1 && state.v !== 2) ||
-    !isTimestamp(created_at) ||
-    !isTimestamp(updated_at)
-  )
-    return undefined;
-  return { name, state: snapshotState(state), created_at, updated_at };
+  if (!name || (!legacy && name.length > MAX_SAVED_THREAD_VIEW_NAME_LENGTH)) return undefined;
+  if (!isRecord(state) || (state.v !== 1 && state.v !== 2)) return undefined;
+  if (!isStamp(created_at) || !isStamp(updated_at)) return undefined;
+  const snapshot = serializeThreadFilterState(deserializeThreadFilterState(state));
+  return { name, state: snapshot, created_at, updated_at };
 };
 
-export const readSavedThreadViewEdits = (views: unknown): SavedThreadViewEdits =>
-  isRecord(views)
-    ? Object.fromEntries(
-        Object.entries(views).flatMap(([id, value]) => {
-          const edit = value === null ? null : readEntry(value);
-          return validId(id) && edit !== undefined ? [[id, edit] as const] : [];
-        })
-      )
-    : {};
-
-const applyEdits = (base: SavedThreadViewsMap, edits: SavedThreadViewEdits) => {
-  const entries = new Map(Object.entries(base));
-  for (const [id, edit] of Object.entries(edits)) {
-    if (edit) entries.set(id, edit);
-    else entries.delete(id);
-  }
-  return Object.fromEntries(
-    [...entries]
-      .sort(
-        ([aId, a], [bId, b]) =>
-          b.updated_at - a.updated_at || b.created_at - a.created_at || compare(aId, bId)
-      )
-      .slice(0, MAX_SAVED_THREAD_VIEWS)
-  );
+export const readSavedThreadViewEdits = (views: unknown): SavedThreadViewEdits => {
+  if (!isRecord(views)) return {};
+  const entries = Object.entries(views).flatMap(([id, value]) => {
+    const edit = value === null ? null : readEntry(value);
+    return validId(id) && edit !== undefined ? [[id, edit] as const] : [];
+  });
+  return Object.fromEntries(entries);
 };
-const storedEdits = (content: unknown): SavedThreadViewEdits =>
-  isRecord(content) && content.version === SAVED_THREAD_VIEWS_VERSION
-    ? readSavedThreadViewEdits(content.views)
-    : {};
-export const readSavedThreadViews = (content: unknown): SavedThreadViewsMap =>
-  applyEdits({}, storedEdits(content));
 
-export const mergeSavedThreadViews = (
-  content: unknown,
-  edits: SavedThreadViewEdits
-): (SavedThreadViewsContent & Record<string, unknown>) | undefined => {
+const capped = (edits: SavedThreadViewEdits): [string, StoredSavedThreadView][] =>
+  Object.entries(edits)
+    .filter((entry): entry is [string, StoredSavedThreadView] => entry[1] !== null)
+    .sort(
+      ([aId, a], [bId, b]) =>
+        b.updated_at - a.updated_at || b.created_at - a.created_at || compare(aId, bId)
+    )
+    .slice(0, MAX_SAVED_THREAD_VIEWS);
+export const mergeSavedThreadViews = (content: unknown, edits: SavedThreadViewEdits) => {
   const stored = isRecord(content) ? content : {};
-  if (typeof stored.version === 'number' && stored.version > SAVED_THREAD_VIEWS_VERSION)
-    return undefined;
+  const { version } = stored;
+  if (typeof version === 'number' && version > SAVED_THREAD_VIEWS_VERSION) return undefined;
+  const base = version === SAVED_THREAD_VIEWS_VERSION ? readSavedThreadViewEdits(stored.views) : {};
   return {
     ...stored,
     version: SAVED_THREAD_VIEWS_VERSION,
-    views: applyEdits({}, { ...storedEdits(stored), ...readSavedThreadViewEdits(edits) }),
+    views: Object.fromEntries(capped({ ...base, ...edits })),
   };
 };
+export const readSavedThreadViews = (content: unknown) =>
+  mergeSavedThreadViews(content, {})?.views ?? {};
 
-export const sameSavedThreadViewEdit = (a: Edit | undefined, b: Edit | undefined): boolean =>
-  a === b ||
-  (!!a &&
-    !!b &&
-    a.name === b.name &&
-    a.created_at === b.created_at &&
-    a.updated_at === b.updated_at &&
-    JSON.stringify(a.state) === JSON.stringify(b.state));
-
+const clipName = (name: string, max: number) => {
+  // Don't cut between the two UTF-16 units of a supplementary character.
+  const last = name.codePointAt(max - 1) ?? 0;
+  return name.slice(0, last > 0xffff ? max - 1 : max).trimEnd();
+};
 export const loadLegacySavedThreadViews = (userId: string): SavedThreadViewsMap => {
   const value = getLocalStorageItem<unknown>(savedThreadViewsStorageKey(userId), null);
+  if (!isRecord(value) || value.v !== 1 || !Array.isArray(value.views)) return {};
   const entries = new Map<string, StoredSavedThreadView>();
-  if (isRecord(value) && value.v === 1 && Array.isArray(value.views)) {
-    for (const row of value.views as unknown[]) {
-      if (!isRecord(row) || !validId(row.id) || entries.has(row.id)) continue;
-      const stamp = entries.size + 1;
-      const entry = readEntry({ ...row, created_at: stamp, updated_at: stamp });
-      if (entry) entries.set(row.id, entry);
-      if (entries.size >= MAX_SAVED_THREAD_VIEWS) break;
+  for (const row of value.views as unknown[]) {
+    if (!isRecord(row) || !validId(row.id) || entries.has(row.id)) continue;
+    const stamp = isStamp(row.created_at) ? row.created_at : entries.size + 1;
+    const entry = readEntry({ ...row, created_at: stamp, updated_at: stamp }, true);
+    if (entry) entries.set(row.id, entry);
+  }
+  const limit = MAX_SAVED_THREAD_VIEW_NAME_LENGTH;
+  const names = new Set([...entries.values()].map(({ name }) => name.toLowerCase()));
+  for (const entry of entries.values()) {
+    if (entry.name.length <= limit) continue;
+    let shortened = clipName(entry.name, limit);
+    for (let i = 2; names.has(shortened.toLowerCase()); i++) {
+      const suffix = ` (${i})`;
+      shortened = clipName(entry.name, limit - suffix.length) + suffix;
     }
+    entry.name = shortened;
+    names.add(shortened.toLowerCase());
   }
   return Object.fromEntries(entries);
 };
@@ -152,149 +135,95 @@ export const effectiveSavedThreadViewsAtom = atom((get) => {
   const account = get(savedThreadViewsAccountAtom);
   const pending = get(pendingSavedThreadViewsAtom);
   if (!account) return [];
-  return Object.entries(
-    applyEdits(
-      { ...account.legacyViews, ...account.views },
-      pending?.userId === account.userId ? pending.edits : {}
-    )
-  )
+  const edits = pending?.userId === account.userId ? pending.edits : {};
+  return capped({ ...account.legacyViews, ...account.views, ...edits })
     .sort(([aId, a], [bId, b]) => a.created_at - b.created_at || compare(aId, bId))
     .map(([id, row]) => toView(id, row));
 });
 
-// After a PUT starts, a reversal matching the old account state must still be sent.
-const awaitingEcho = new WeakMap<Store, SavedThreadViewEdits>();
-export const setSavedThreadViewsAwaitingEcho = (store: Store, edits?: SavedThreadViewEdits) => {
-  if (edits && Object.keys(edits).length) awaitingEcho.set(store, edits);
-  else awaitingEcho.delete(store);
-};
-const activeAccount = (store: Store) => {
+const editFor = (store: Store) => {
   const account = store.get(savedThreadViewsAccountAtom);
   const pending = store.get(pendingSavedThreadViewsAtom);
-  return account && pending?.userId === account.userId ? { account, pending } : undefined;
-};
-const editView = (
-  store: Store,
-  { account, pending }: NonNullable<ReturnType<typeof activeAccount>>,
-  id: string,
-  edit: Edit
-): void => {
-  const edits = { ...pending.edits, [id]: edit };
-  const baseline = Object.hasOwn(account.views, id)
-    ? account.views[id]
-    : Object.hasOwn(account.legacyViews, id)
-      ? account.legacyViews[id]
-      : null;
-  const inFlight = awaitingEcho.get(store);
-  if (sameSavedThreadViewEdit(edit, baseline) && (!inFlight || !Object.hasOwn(inFlight, id)))
-    delete edits[id];
-  store.set(pendingSavedThreadViewsAtom, { ...pending, edits });
+  if (!account || pending?.userId !== account.userId) return undefined;
+  return (id: string, edit: Edit) => {
+    const edits = { ...pending.edits, [id]: edit };
+    if (account.replacePending) return account.replacePending(edits);
+    store.set(pendingSavedThreadViewsAtom, { ...pending, edits });
+    return true;
+  };
 };
 
 type NameError = 'empty' | 'tooLong' | 'duplicateName';
 type Result<Reason> = { ok: true; view: SavedThreadView } | { ok: false; reason: Reason };
 export type SaveSavedViewResult = Result<NameError | 'limit' | 'unavailable'>;
 export type RenameSavedViewResult = Result<NameError | 'notFound' | 'unavailable'>;
-const nameError = (
-  name: string,
-  views: readonly SavedThreadView[],
-  id?: string
-): NameError | undefined => {
-  if (!name) return 'empty';
-  if (!validName(name)) return 'tooLong';
-  if (views.some((view) => view.id !== id && view.name.toLowerCase() === name.toLowerCase()))
-    return 'duplicateName';
-  return undefined;
-};
-
-export const saveSavedThreadView = (
-  store: Store,
-  name: string,
-  state: ThreadFilterState
-): SaveSavedViewResult => {
-  const account = activeAccount(store);
-  if (!account) return { ok: false, reason: 'unavailable' };
+const unavailable = { ok: false, reason: 'unavailable' } as const;
+function writeView(store: Store, name: string, filter: ThreadFilterState): SaveSavedViewResult;
+function writeView(store: Store, name: string, id: string): RenameSavedViewResult;
+function writeView(store: Store, name: string, source: ThreadFilterState | string) {
+  const edit = editFor(store);
+  if (!edit) return unavailable;
   const views = store.get(effectiveSavedThreadViewsAtom);
+  const view = typeof source === 'string' ? views.find(({ id }) => id === source) : undefined;
+  const state = typeof source === 'string' ? view?.state : source;
+  if (!state) return { ok: false, reason: 'notFound' } as const;
   const trimmed = name.trim();
-  const reason = nameError(trimmed, views);
-  if (reason) return { ok: false, reason };
-  if (views.length >= MAX_SAVED_THREAD_VIEWS) return { ok: false, reason: 'limit' };
-  const id = randomUuid();
-  const stamp = Math.max(1, Date.now(), ...views.map((view) => view.createdAt + 1));
+  if (view?.name === trimmed) return { ok: true, view } as const;
+  if (!trimmed) return { ok: false, reason: 'empty' } as const;
+  if (trimmed.length > MAX_SAVED_THREAD_VIEW_NAME_LENGTH)
+    return { ok: false, reason: 'tooLong' } as const;
+  if (views.some(({ id, name }) => id !== view?.id && name.toLowerCase() === trimmed.toLowerCase()))
+    return { ok: false, reason: 'duplicateName' } as const;
+  if (!view && views.length >= MAX_SAVED_THREAD_VIEWS)
+    return { ok: false, reason: 'limit' } as const;
+  const id = view?.id ?? randomUuid();
+  const previousStamp = view
+    ? view.updatedAt
+    : Math.max(0, ...views.map(({ createdAt }) => createdAt));
+  const stamp = Math.max(Date.now(), previousStamp + 1);
+  const snapshot = serializeThreadFilterState(state);
+  if (state.time) snapshot.time = { kind: state.time.kind, days: state.time.days };
   const row = {
     name: trimmed,
-    state: snapshotState(serializeThreadFilterState(state)),
-    created_at: stamp,
+    state: snapshot,
+    created_at: view?.createdAt ?? stamp,
     updated_at: stamp,
   };
-  editView(store, account, id, row);
-  return { ok: true, view: toView(id, row) };
-};
-
-export const renameSavedThreadView = (
-  store: Store,
-  id: string,
-  name: string
-): RenameSavedViewResult => {
-  const account = activeAccount(store);
-  if (!account) return { ok: false, reason: 'unavailable' };
-  const views = store.get(effectiveSavedThreadViewsAtom);
-  const view = views.find((item) => item.id === id);
-  if (!view) return { ok: false, reason: 'notFound' };
-  const trimmed = name.trim();
-  if (view.name === trimmed) return { ok: true, view };
-  const reason = nameError(trimmed, views, id);
-  if (reason) return { ok: false, reason };
-  const row = {
-    name: trimmed,
-    state: serializeThreadFilterState(view.state),
-    created_at: view.createdAt,
-    updated_at: Math.max(Date.now(), view.updatedAt + 1),
-  };
-  editView(store, account, id, row);
-  return { ok: true, view: toView(id, row) };
-};
-
+  return edit(id, row) ? ({ ok: true, view: toView(id, row) } as const) : unavailable;
+}
+export const saveSavedThreadView = (store: Store, name: string, state: ThreadFilterState) =>
+  writeView(store, name, state);
+export const renameSavedThreadView = (store: Store, id: string, name: string) =>
+  writeView(store, name, id);
 export const deleteSavedThreadView = (store: Store, id: string): void => {
-  const account = activeAccount(store);
-  if (account && store.get(effectiveSavedThreadViewsAtom).some((view) => view.id === id))
-    editView(store, account, id, null);
+  // A save may already be in flight. The binding clears deletes when absence is confirmed.
+  if (store.get(effectiveSavedThreadViewsAtom).some((view) => view.id === id))
+    editFor(store)?.(id, null);
 };
 
 export const useSavedThreadViews = () => {
   const store = useStore();
-  const views = useAtomValue(effectiveSavedThreadViewsAtom);
-  return useMemo(
-    () => ({
-      views,
-      saveView: (name: string, state: ThreadFilterState) => saveSavedThreadView(store, name, state),
-      renameView: (id: string, name: string) => renameSavedThreadView(store, id, name),
-      deleteView: (id: string) => deleteSavedThreadView(store, id),
-    }),
-    [store, views]
-  );
+  return {
+    views: useAtomValue(effectiveSavedThreadViewsAtom),
+    saveView: (name: string, state: ThreadFilterState) => saveSavedThreadView(store, name, state),
+    renameView: (id: string, name: string) => renameSavedThreadView(store, id, name),
+    deleteView: (id: string) => deleteSavedThreadView(store, id),
+  };
 };
 
-export const hasCrossRoomSavedFilters = (state: ThreadFilterState): boolean =>
+export const hasCrossRoomSavedFilters = (state: ThreadFilterState) =>
   hasThreadScopeRules(state.scope) || hasCrossRoomThreadFilters(state);
-
-export const stripCrossRoomFilters = ({
-  scope,
-  waiting,
-  dm,
-  agent,
-  inTerms,
-  fromTerms,
-  ...state
-}: ThreadFilterState): ThreadFilterState => state;
-
+export const stripCrossRoomFilters = (filter: ThreadFilterState): ThreadFilterState => {
+  const { scope, waiting, dm, agent, inTerms, fromTerms, ...state } = filter;
+  return state;
+};
 export const isCrossRoomOnlySavedView = (
   view: SavedThreadView,
   roomDefaults: ThreadFilterState
-): boolean => {
+) => {
   if (!hasCrossRoomSavedFilters(view.state)) return false;
   const stripped = stripCrossRoomFilters(view.state);
-  // All Threads does not hide done and snoozed by default as Compact / List does.
+  // All Threads and Compact List have different visibility defaults.
   return (
     !hasChosenThreadFilters(stripped, roomDefaults) ||
     !hasChosenThreadFilters(stripped, createDefaultThreadFilterState())
@@ -304,32 +233,29 @@ export const isCrossRoomOnlySavedView = (
 type MatchContext = { grouped: boolean; hasMindroomAgents: boolean };
 const projectForMatch = (state: ThreadFilterState, { grouped, hasMindroomAgents }: MatchContext) =>
   listedThreadFilterState(projectThreadFilterState(state, hasMindroomAgents), grouped);
-
-export const canonicalFilterMatchKey = (
-  state: ThreadFilterState,
-  context: MatchContext
-): string => {
-  const { sortBy, sortDirection, forMe, time, tags, inTerms, fromTerms, ...filters } =
-    serializeThreadFilterState(projectForMatch(state, context));
-  const orderedTerms = (terms: typeof inTerms) => terms?.sort((a, b) => compare(a.value, b.value));
+export const serializedFilterMatchKey = (state: SerializedThreadFilterState) => {
+  const { sortBy, sortDirection, forMe, time, tags, inTerms, fromTerms, ...filters } = state;
+  const ordered = (terms: typeof inTerms) =>
+    terms?.slice().sort((a, b) => compare(a.value, b.value));
   return JSON.stringify({
     ...filters,
     forMe: Boolean(forMe),
-    time: time && { kind: time.kind, days: time.days },
-    tags: Object.fromEntries(Object.entries(tags).sort(([a], [b]) => compare(a, b))),
-    inTerms: orderedTerms(inTerms),
-    fromTerms: orderedTerms(fromTerms),
+    time: time && [time.kind, time.days],
+    tags: Object.entries(tags).sort(([a], [b]) => compare(a, b)),
+    inTerms: ordered(inTerms),
+    fromTerms: ordered(fromTerms),
   });
 };
-
+export const canonicalFilterMatchKey = (state: ThreadFilterState, context: MatchContext) =>
+  serializedFilterMatchKey(serializeThreadFilterState(projectForMatch(state, context)));
 export const findMatchingSavedView = (
   views: readonly SavedThreadView[],
   state: ThreadFilterState,
   defaults: ThreadFilterState,
   context: MatchContext
 ): SavedThreadView | undefined => {
-  if (!hasChosenThreadFilters(projectForMatch(state, context), projectForMatch(defaults, context)))
-    return undefined;
-  const key = canonicalFilterMatchKey(state, context);
+  const projected = projectForMatch(state, context);
+  if (!hasChosenThreadFilters(projected, projectForMatch(defaults, context))) return undefined;
+  const key = serializedFilterMatchKey(serializeThreadFilterState(projected));
   return views.find((view) => canonicalFilterMatchKey(view.state, context) === key);
 };

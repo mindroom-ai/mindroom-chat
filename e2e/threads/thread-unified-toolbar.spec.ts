@@ -15,12 +15,7 @@ import {
   sendRoomMessage,
   sendStateEvent,
 } from '../helpers/matrix';
-import {
-  closeFilterPopover,
-  filterFacetTab,
-  openFilterFacet,
-  selectThreadLayout,
-} from '../helpers/threadOverview';
+import { closeFilterPopover, openFilterFacet, selectThreadLayout } from '../helpers/threadOverview';
 
 const SHOTS = process.env.UNIFIED_TOOLBAR_SHOTS;
 const HOUR_MS = 60 * 60 * 1000;
@@ -434,14 +429,14 @@ test.describe('375 px', () => {
     await personOptions.last().tap();
     await closeFilterPopover(toolbar);
 
-    const strip = overview.locator('[data-active-filter-chips]');
+    const strip = overview.getByRole('group', { name: 'Active thread filters', exact: true });
     await expect(strip.getByRole('button', { name: 'Remove filter: Tags (2)' })).toBeVisible();
     await expect(strip.getByRole('button', { name: 'Remove filter: People (2)' })).toBeVisible();
     await strip.getByRole('button', { name: 'Tags (2)', exact: true }).tap();
-    await expect(filterFacetTab(tags, 'Tags')).toHaveAttribute('aria-selected', 'true');
+    await expect(tags.getByRole('tab', { name: 'Tags (2)', exact: true })).toBeFocused();
     await closeFilterPopover(toolbar);
     await strip.getByRole('button', { name: 'People (2)', exact: true }).tap();
-    await expect(filterFacetTab(people, 'People')).toHaveAttribute('aria-selected', 'true');
+    await expect(people.getByRole('tab', { name: 'People (2)', exact: true })).toBeFocused();
     await closeFilterPopover(toolbar);
 
     const { centers, scrolls, documentWidth } = await strip.evaluate((el) => {
@@ -459,5 +454,17 @@ test.describe('375 px', () => {
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
     expect(scrolls).toBe(true);
     expect(documentWidth).toBeLessThanOrEqual(375);
+
+    await strip.getByRole('button', { name: 'Save filter', exact: true }).tap();
+    await expectInsideViewport(filters);
+    await expect(filters.getByRole('tab', { name: 'Saved', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    const name = filters.getByRole('textbox', { name: 'View name', exact: true });
+    await expect(name).toBeFocused();
+    await name.press('Escape');
+    await expect(filters).toHaveCount(0);
+    await expect(toolbar.locator('[data-filters-button]')).toBeFocused();
   });
 });

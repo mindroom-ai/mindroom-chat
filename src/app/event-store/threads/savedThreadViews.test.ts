@@ -82,7 +82,8 @@ it('validates names and limits, snapshots draft filters, and edits immutably wit
   const store = createStore();
   const userId = '@gardener:example.org';
   const tags = new Map<string, 'include'>([['Design System', 'include']]);
-  const draft = { ...defaults, tags, freeText: 'Weekly Triage' };
+  const time = { kind: 'within' as const, days: 7 };
+  const draft = { ...defaults, tags, time, freeText: 'Weekly Triage' };
   const save = (name: string) => saveSavedThreadView(store, name, draft);
   expect(save('Garden Club')).toEqual({ ok: false, reason: 'unavailable' });
   store.set(savedThreadViewsAccountAtom, { userId, views: {}, legacyViews: {} });
@@ -94,6 +95,7 @@ it('validates names and limits, snapshots draft filters, and edits immutably wit
   const { id, createdAt } = saved.view;
   const before = store.get(pendingSavedThreadViewsAtom);
   tags.clear();
+  time.days = 30;
   expect(save(' garden club ')).toEqual({ ok: false, reason: 'duplicateName' });
   expect(renameSavedThreadView(store, 'missing', 'Design System')).toEqual({
     ok: false,
@@ -106,14 +108,18 @@ it('validates names and limits, snapshots draft filters, and edits immutably wit
       id,
       name: 'Design System',
       createdAt,
-      state: { freeText: 'Weekly Triage', tags: new Map([['Design System', 'include']]) },
+      state: {
+        freeText: 'Weekly Triage',
+        tags: new Map([['Design System', 'include']]),
+        time: { kind: 'within', days: 7 },
+      },
     },
   });
   expect(before?.edits[id]?.name).toBe('Garden Club');
   if (!renamed.ok) throw new Error(renamed.reason);
   expect(renamed.view.updatedAt).toBeGreaterThan(saved.view.updatedAt);
   deleteSavedThreadView(store, id);
-  expect(store.get(pendingSavedThreadViewsAtom)?.edits).toEqual({});
+  expect(store.get(effectiveSavedThreadViewsAtom)).toEqual([]);
   for (let i = 0; i < MAX_SAVED_THREAD_VIEWS; i++) expect(save(`Weekly Triage ${i}`).ok).toBe(true);
   expect(save('Garden Club')).toEqual({ ok: false, reason: 'limit' });
   store.set(savedThreadViewsAccountAtom, {

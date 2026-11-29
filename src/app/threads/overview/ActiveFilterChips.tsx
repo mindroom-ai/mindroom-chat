@@ -19,6 +19,7 @@ import { localDigits } from '../../lib/localDigits';
 import { tagColor } from '../tags/threadTagColor';
 import { useThreadTimeLabels } from './ThreadTimeFilter';
 import {
+  FILTER_FACET_LABELS,
   isLiftedVisibility,
   visibilityChipLabel,
   type FilterFacetId,
@@ -29,13 +30,14 @@ import {
 import * as shared from './ThreadFilterDropdown.css';
 import * as css from './ActiveFilterChips.css';
 
+type FilterUpdate = Parameters<UpdateThreadFilters>[0];
 type Chip = {
   key: string;
   label: string;
   ariaLabel?: string;
   icon?: ReactNode;
-  facet?: FilterFacetId;
-  remove: () => void;
+  facet?: FilterFacetId | undefined;
+  update: FilterUpdate | 'clear';
 };
 
 const removeWithFocus = (remove: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -83,30 +85,26 @@ export function ActiveFilterChips({
     ...prev,
     [key]: defaults[key],
   });
-  const add = (
-    key: string,
-    label: string,
-    update: Parameters<UpdateThreadFilters>[0],
-    options?: Pick<Chip, 'facet' | 'ariaLabel' | 'icon'>
-  ) => chips.push({ key, label, remove: () => onUpdate(update), ...options });
-  const addGroup = (
-    facet: FilterFacetId,
-    label: string,
-    count: number,
-    update: Parameters<UpdateThreadFilters>[0]
-  ) =>
-    add(
-      facet,
-      t('threadFilter.activeCount', { label, number: localDigits(String(count), i18n.language) }),
-      update,
-      { facet }
-    );
+  const add = (key: string, label: string, update: FilterUpdate, facet?: FilterFacetId) =>
+    chips.push({ key, label, update, facet });
+  const addReset = (key: keyof ThreadFilterState, label: string) => add(key, label, reset(key));
+  const addFacet = <T,>(
+    facet: 'rooms' | 'people' | 'tags',
+    values: readonly T[],
+    single: (value: T) => Omit<Chip, 'key' | 'facet'>
+  ) => {
+    const [first] = values;
+    if (values.length > 1) {
+      const label = t(FILTER_FACET_LABELS[facet]);
+      const number = localDigits(String(values.length), i18n.language);
+      const update = reset(facet === 'rooms' ? 'scope' : facet);
+      add(facet, t('threadFilter.activeCount', { label, number }), update, facet);
+    } else if (first) {
+      chips.push({ key: facet, facet, ...single(first) });
+    }
+  };
 
-  const rules = getScopeRuleChips(state.scope);
-  if (rules.length > 1) {
-    addGroup('rooms', t('spaceThreads.roomFilter.label'), rules.length, reset('scope'));
-  } else if (rules[0]) {
-    const { id, mode } = rules[0];
+  addFacet('rooms', getScopeRuleChips(state.scope), ({ id, mode }) => {
     const name = revealDirectionControls(
       roomsFacet?.labels.get(id) ?? id.slice(id.indexOf(':') + 1)
     );
@@ -114,37 +112,25 @@ export function ActiveFilterChips({
       mode === 'include' ? 'allThreads.scope.include' : 'allThreads.scope.exclude',
       { name }
     );
-    add(
-      'rooms',
-      mode === 'include' ? name : ariaLabel,
-      (prev) => ({ ...prev, scope: removeScopeRule(prev.scope, mode, id) }),
-      {
-        facet: 'rooms',
-        ariaLabel,
-      }
-    );
-  }
-  if (isRestrictedTriState(state.waiting)) {
-    const label = t('allThreads.views.waitingOnMe');
-    add(
-      'waiting',
-      state.waiting === 'include' ? label : t('allThreads.scope.exclude', { name: label }),
-      reset('waiting')
-    );
-  }
-  if (isRestrictedTriState(state.dm)) {
-    const label = t('featureUi.homeNav.directMessages');
-    add(
-      'dm',
-      state.dm === 'include' ? label : t('allThreads.scope.exclude', { name: label }),
-      reset('dm')
-    );
+    return {
+      label: mode === 'include' ? name : ariaLabel,
+      ariaLabel,
+      update: (prev) => ({ ...prev, scope: removeScopeRule(prev.scope, mode, id) }),
+    };
+  });
+  for (const [key, labelKey] of [
+    ['waiting', 'allThreads.views.waitingOnMe'],
+    ['dm', 'featureUi.homeNav.directMessages'],
+  ] as const) {
+    const value = state[key];
+    if (!isRestrictedTriState(value)) continue;
+    const label = t(labelKey);
+    addReset(key, value === 'include' ? label : t('allThreads.scope.exclude', { name: label }));
   }
   if (isRestrictedTriState(state.agent)) {
-    add(
+    addReset(
       'agent',
-      t(state.agent === 'include' ? 'allThreads.views.agentsOnly' : 'allThreads.views.humansOnly'),
-      reset('agent')
+      t(state.agent === 'include' ? 'allThreads.views.agentsOnly' : 'allThreads.views.humansOnly')
     );
   }
   for (const [field, token] of [
@@ -161,44 +147,30 @@ export function ActiveFilterChips({
       });
     }
   }
-  const [person] = state.people ?? [];
-  if (state.people && state.people.length > 1) {
-    addGroup(
-      'people',
-      t('mindroomUi.threads.threadPeopleFilter.label'),
-      state.people.length,
-      reset('people')
-    );
-  } else if (person) {
+  addFacet('people', state.people ?? [], (person) => {
     const label = revealDirectionControls(personLabels?.get(person) ?? person);
-    add(
-      'people',
+    return {
       label,
-      (prev) => ({
+      ariaLabel: t('threadFilter.personChip', { value: label }),
+      update: (prev) => ({
         ...prev,
         people: prev.people?.includes(person)
           ? toggleThreadPerson(prev.people, person)
           : prev.people,
       }),
-      { facet: 'people', ariaLabel: t('threadFilter.personChip', { value: label }) }
-    );
-  }
+    };
+  });
   const tags = [...state.tags].filter(([, status]) => status !== 'any');
-  if (tags.length > 1) {
-    addGroup('tags', t('mindroomUi.threads.threadTagFilter.label'), tags.length, (prev) => ({
-      ...prev,
-      tags: new Map(),
-    }));
-  } else if (tags[0]) {
-    const [tag, status] = tags[0];
+  addFacet('tags', tags, ([tag, status]) => {
     const value = revealDirectionControls(tag);
     const ariaLabel = t(
       status === 'exclude' ? 'threadFilter.excludedTagChip' : 'threadFilter.tagChip',
       { value }
     );
-    add('tags', status === 'exclude' ? ariaLabel : value, (prev) => removeTagFilter(prev, tag), {
-      facet: 'tags',
+    return {
+      label: status === 'exclude' ? ariaLabel : value,
       ariaLabel,
+      update: (prev) => removeTagFilter(prev, tag),
       icon: (
         <span
           className={shared.Swatch}
@@ -206,28 +178,23 @@ export function ActiveFilterChips({
           aria-hidden="true"
         />
       ),
-    });
-  }
+    };
+  });
   if (state.time)
-    add('time', t('threadFilter.timeChip', { value: timeLabels.long(state.time) }), reset('time'));
-  if (state.freeText)
-    add(
-      'search',
-      t('threadFilter.searchChip', { value: revealDirectionControls(state.freeText) }),
-      reset('freeText')
-    );
-  if (state.unsupportedQuery)
-    add(
-      'unsupported',
-      t('threadFilter.unsupportedChip', { value: revealDirectionControls(state.unsupportedQuery) }),
-      reset('unsupportedQuery')
-    );
+    addReset('time', t('threadFilter.timeChip', { value: timeLabels.long(state.time) }));
+  for (const [key, labelKey] of [
+    ['freeText', 'threadFilter.searchChip'],
+    ['unsupportedQuery', 'threadFilter.unsupportedChip'],
+  ] as const) {
+    const value = state[key];
+    if (value) addReset(key, t(labelKey, { value: revealDirectionControls(value) }));
+  }
   if (isIgnoredFilterActive(state)) {
     add(
       'ignored',
       t(state.ignored === 'include' ? 'threadFilters.onlyIgnored' : 'threadFilters.showIgnored'),
       (prev) => ({ ...prev, ignored: 'exclude' }),
-      { facet: 'visibility' }
+      'visibility'
     );
   }
   THREAD_FILTER_KEYS.forEach((key) => {
@@ -244,15 +211,12 @@ export function ActiveFilterChips({
       label,
       (prev) => {
         const next = { ...prev, [key]: defaults[key] };
-        if (
-          next.statusMode === 'or' &&
+        return next.statusMode === 'or' &&
           THREAD_FILTER_KEYS.filter((status) => next[status] === 'include').length < 2
-        ) {
-          next.statusMode = 'and';
-        }
-        return next;
+          ? { ...next, statusMode: 'and' }
+          : next;
       },
-      { facet: 'visibility' }
+      'visibility'
     );
   });
   const visibleChips: Chip[] = matchedSavedView
@@ -262,7 +226,7 @@ export function ActiveFilterChips({
           label: revealDirectionControls(matchedSavedView.name),
           icon: <IconStarFilled size={13} aria-hidden="true" />,
           facet: 'saved',
-          remove: onClear,
+          update: 'clear',
         },
       ]
     : chips;
@@ -275,7 +239,7 @@ export function ActiveFilterChips({
       role="group"
       aria-label={t('threadFilter.activeFilters')}
     >
-      {visibleChips.map(({ key, label, ariaLabel, facet, icon, remove }) => {
+      {visibleChips.map(({ key, label, ariaLabel, facet, icon, update }) => {
         const canOpen =
           facet &&
           onOpenFacet &&
@@ -310,7 +274,7 @@ export function ActiveFilterChips({
               type="button"
               className={css.Action}
               aria-label={t('threadFilter.removeChip', { value: ariaLabel ?? label })}
-              onClick={removeWithFocus(remove)}
+              onClick={removeWithFocus(update === 'clear' ? onClear : () => onUpdate(update))}
             >
               {!facet && content}
               <IconX size={13} aria-hidden="true" />
@@ -318,24 +282,22 @@ export function ActiveFilterChips({
           </span>
         );
       })}
+      {!matchedSavedView && onSaveFilter && (
+        <button
+          type="button"
+          className={css.Trailing}
+          data-save-filter-button=""
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onSaveFilter}
+        >
+          <IconPlus size={13} aria-hidden="true" />
+          {t('threadFilter.saveFilter')}
+        </button>
+      )}
       {!matchedSavedView && (
-        <>
-          {onSaveFilter && (
-            <button
-              type="button"
-              className={css.Trailing}
-              data-save-filter-button=""
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={onSaveFilter}
-            >
-              <IconPlus size={13} aria-hidden="true" />
-              {t('threadFilter.saveFilter')}
-            </button>
-          )}
-          <button type="button" className={css.Trailing} onClick={removeWithFocus(onClear)}>
-            {t('thread.filters.clear')}
-          </button>
-        </>
+        <button type="button" className={css.Trailing} onClick={removeWithFocus(onClear)}>
+          {t('thread.filters.clear')}
+        </button>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
   CHROMIUM_WITH_SCROLLBARS,
@@ -372,11 +372,13 @@ test('time filters seeded events and named views persist across devices and relo
     await expect(filterFacetTab(views, 'Saved')).toHaveAttribute('aria-selected', 'true');
     await viewButton(views, `Rename ${SAVED_VIEW}`).click();
     const rename = views.getByRole('textbox', { name: `Rename ${SAVED_VIEW}`, exact: true });
+    await expect(rename).toBeFocused();
     await expect(rename).toHaveValue(SAVED_VIEW);
     await rename.fill(RENAMED_VIEW);
     await rename.press('Enter');
     await expect(viewButton(views, RENAMED_VIEW)).toBeVisible();
     await expect(chipLabel(page, RENAMED_VIEW)).toBeVisible();
+    await expect(chipLabel(second, RENAMED_VIEW)).toBeVisible({ timeout: 30_000 });
     if (process.env.CAPTURE_SHOTS === '1') {
       await page.screenshot({ path: test.info().outputPath('all-threads-saved-views.png') });
     }
@@ -385,6 +387,8 @@ test('time filters seeded events and named views persist across devices and relo
     await expect(filterFacetTab(views, 'Saved')).toHaveAttribute('aria-selected', 'true');
     await expect(viewButton(views, RENAMED_VIEW)).toHaveCount(0);
     await expect(chipLabel(page, RENAMED_VIEW)).toHaveCount(0);
+    await expect(chipLabel(second, RENAMED_VIEW)).toHaveCount(0, { timeout: 30_000 });
+    await expect(removeChip(second, `Include: ${SPACE}`)).toBeVisible();
     await expect(removeChip(page, `Include: ${SPACE}`)).toBeVisible();
     await expect(removeChip(page, 'Time: Last 30 days')).toBeVisible();
     await expectThreads(page, [SKETCH, CUTTING]);

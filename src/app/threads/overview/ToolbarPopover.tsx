@@ -80,10 +80,7 @@ export function ToolbarPopover({
         onMouseDown={(event) => {
           if (open) event.preventDefault();
         }}
-        onClick={() => {
-          if (open) close();
-          else setOpen(true);
-        }}
+        onClick={open ? close : () => setOpen(true)}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' && !open) {
             event.preventDefault();
