@@ -443,7 +443,7 @@ export function Home() {
             <NavCategory className={homeSectionsCss.TopNavCategory}>
               {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
               <NavItem radii="400" variant="Background">
-                <NavLink to={THREADS_PATH}>
+                <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
                   <HomeActionRowContent
                     icon={Icons.Thread}
                     label={t('home.recent.allThreads')}

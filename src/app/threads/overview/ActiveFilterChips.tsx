@@ -12,6 +12,7 @@ import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomF
 import { serializeThreadTextTerm } from '../../event-store/threads/threadFilterDsl';
 import { getScopeRuleChips, removeScopeRule } from '../../event-store/threads/threadFilterScope';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
+import { iconSizeStyle } from '../../ui/iconSize';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { useThreadTimeLabels } from './ThreadTimeFilter';
 import {
@@ -21,7 +22,6 @@ import {
   type ThreadFilterView,
   type UpdateThreadFilters,
 } from './threadFilterFacets';
-import * as shared from './ThreadFilterDropdown.css';
 import * as css from './ActiveFilterChips.css';
 
 export function ActiveFilterChips({
@@ -192,12 +192,12 @@ export function ActiveFilterChips({
           <Text as="span" size="T200" truncate {...ownDirectionLine}>
             {label}
           </Text>
-          <IconX size={13} aria-hidden="true" />
+          <IconX style={iconSizeStyle(13)} aria-hidden="true" />
         </button>
       ))}
       <button
         type="button"
-        className={shared.Clear}
+        className={css.ClearButton}
         onClick={(event) => {
           event.currentTarget.parentElement?.parentElement
             ?.querySelector<HTMLElement>('[data-filters-button]')
