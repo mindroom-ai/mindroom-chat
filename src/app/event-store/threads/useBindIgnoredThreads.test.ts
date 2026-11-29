@@ -10,8 +10,10 @@ import {
   Room,
   RoomEvent,
   SyncState,
+  type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ignoredThreadsPendingStorageKey } from '../../preferences/accountStorageKeys';
 import {
@@ -43,7 +45,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const login = ({ cached = false, deviceId = 'garden' } = {}) => {
+const login = ({ cached = false, deviceId = 'garden', supportsThreads = false } = {}) => {
   const emitter = new EventEmitter();
   let state: SyncState = SyncState.Prepared;
   let fromCache = cached;
@@ -78,8 +80,10 @@ const login = ({ cached = false, deviceId = 'garden' } = {}) => {
     getSyncStateData: () => ({ fromCache }),
     on: emitter.on.bind(emitter),
     removeListener: emitter.removeListener.bind(emitter),
-    supportsThreads: () => false,
+    supportsThreads: () => supportsThreads,
+    getRooms: () => [room],
     getRoom: (id: string) => (id === roomId ? room : null),
+    getEventMapper: () => (raw: Partial<IEvent>) => new MatrixEvent(raw),
     http: { authedRequest: read },
     setAccountDataRaw: write,
     fetchRoomEvent,
@@ -260,7 +264,27 @@ it('looks up only a missing mention edit target and wakes its ignored thread', a
   expect(client.write).toHaveBeenCalledExactlyOnceWith(EVENT, content({}));
 });
 
-it.each(['seed', 'account data', 'reconnect'] as const)(
+const gardenRoot = (latest: MatrixEvent) =>
+  new MatrixEvent({
+    event_id: rootId,
+    room_id: roomId,
+    sender: author,
+    type: 'm.room.message',
+    origin_server_ts: 50,
+    content: { msgtype: 'm.text', body: 'Plan the garden beds' },
+    unsigned: {
+      'm.relations': {
+        'm.thread': {
+          count: 1,
+          current_user_participated: false,
+          latest_event: latest.event,
+          'io.mindroom.latest_reply': latest.event,
+        },
+      },
+    },
+  });
+
+it.each(['seed', 'account data', 'reconnect', 'timeline'] as const)(
   'persists a wake from a loaded reply at %s without clearing rooms not in the client',
   async (arrival) => {
     const client = login({ cached: arrival === 'reconnect' });
@@ -268,23 +292,28 @@ it.each(['seed', 'account data', 'reconnect'] as const)(
     const synced = content({ ...ignoredGarden, ...unseen });
     const loadReply = () => {
       const mentioned = reply('$offline-reply', author, { user_ids: [userId] });
-      const root = new MatrixEvent({
-        event_id: rootId,
-        room_id: roomId,
-        sender: author,
-        type: 'm.room.message',
-        origin_server_ts: 50,
-        content: { msgtype: 'm.text', body: 'Plan the garden beds' },
-        unsigned: {
-          'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': mentioned.event } },
-        },
-      });
+      const root = gardenRoot(mentioned);
       client.room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+      return root;
     };
     if (arrival !== 'account data') client.receive(synced);
     if (arrival === 'seed') loadReply();
     const view = client.open();
-    if (arrival !== 'seed') loadReply();
+    if (arrival !== 'seed') {
+      const root = loadReply();
+      if (arrival === 'timeline') {
+        const timeline = client.room.getLiveTimeline();
+        client.emit(RoomEvent.Timeline, root, client.room, false, false, {
+          timeline,
+          liveEvent: false,
+        });
+        expect(view.ignored()).toEqual(entry);
+        client.emit(RoomEvent.Timeline, root, client.room, false, false, {
+          timeline,
+          liveEvent: true,
+        });
+      }
+    }
     if (arrival === 'account data') client.receive(synced);
     if (arrival === 'reconnect') {
       expect(view.ignored()).toEqual(entry);
@@ -296,6 +325,30 @@ it.each(['seed', 'account data', 'reconnect'] as const)(
     expect(client.write).toHaveBeenCalledExactlyOnceWith(EVENT, content(unseen));
   }
 );
+
+it('persists a wake when the thread list refreshes an unopened root with a bundled mention', async () => {
+  const support = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  try {
+    const client = login({ supportsThreads: true });
+    const earlier = new MatrixEvent({ ...reply('$planting').event, origin_server_ts: 80 });
+    client.room.processListedThreadRoots([gardenRoot(earlier)], true);
+    await debounce(0);
+    client.receive(content(ignoredGarden));
+    const view = client.open();
+    expect(view.ignored()).toEqual(entry);
+
+    const mentioned = reply('$offline-reply', author, { user_ids: [userId] });
+    client.room.processListedThreadRoots([gardenRoot(mentioned)], true);
+    await debounce(0);
+    expect(view.ignored()).toBeUndefined();
+    expect(loadPendingIgnoredThreads(userId, 'garden')).toEqual({ [roomId]: { [rootId]: null } });
+    await debounce();
+    expect(client.write).toHaveBeenCalledExactlyOnceWith(EVENT, content({}));
+  } finally {
+    Thread.hasServerSideSupport = support;
+  }
+});
 
 it('discards backfilled events but immediately stores a live wake tombstone and syncs it', async () => {
   const client = login();

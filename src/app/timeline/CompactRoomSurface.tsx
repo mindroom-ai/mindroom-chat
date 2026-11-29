@@ -86,7 +86,11 @@ export function CompactRoomSurface({
           canCompose: state.trusted.canCompose,
           onReset: props.onReset ?? NOOP,
           // Show all is an explicit override, while Reset restores Compact's exclusions.
-          onShowAll: () => props.onUpdateFilters?.(createDefaultThreadFilterState),
+          onShowAll: () =>
+            props.onUpdateFilters?.(() => ({
+              ...createDefaultThreadFilterState(),
+              ignored: 'any',
+            })),
           onToggleForMe: props.onToggleForMe,
           onShowSnoozed: props.onShowSnoozed ?? props.onReset ?? NOOP,
           onShowIgnored: props.onShowIgnored,

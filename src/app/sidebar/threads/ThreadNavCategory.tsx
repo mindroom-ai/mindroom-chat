@@ -87,8 +87,8 @@ type ThreadNavCategoryProps = {
  * latest activity, the user's pinned ones first; or, with Group on, threads in Idle (Needs you),
  * Working, Later, Quiet and Resolved (Done) (`buildSidebarThreadSections`), each section folding on
  * its own.
- * Direct messages, archived rooms and personally ignored threads are left out. It collapses like the ROOMS category, but
- * starts collapsed until the person opens it (`ClientInitStorageAtom`).
+ * Direct messages, archived rooms and personally ignored threads are left out. It collapses like
+ * the ROOMS category, but starts collapsed until the person opens it (`ClientInitStorageAtom`).
  */
 export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
   const { t } = useTranslation();

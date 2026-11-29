@@ -11,6 +11,7 @@ import {
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { bindRoamingAccountData } from '../../matrix/hooks/bindRoamingAccountData';
+import { watchRoomThreads } from '../../matrix/watchRoomThreads';
 import {
   IGNORED_THREADS_PENDING_STORAGE_KEY_PREFIX,
   ignoredThreadsPendingStorageKey,
@@ -49,15 +50,22 @@ export const bindIgnoredThreads = (
   const userId = mx.getUserId();
   const deviceId = mx.getDeviceId();
   if (!userId || !deviceId) return () => undefined;
+  const reconcileRoot = (room: Room, threadRootId: string, entry: IgnoredThreadEntry) => {
+    if (!isThreadCurrentlyIgnored({ room, threadRootId, userId, entry })) {
+      unignoreThread(store, room.roomId, threadRootId);
+    }
+  };
+  const reconcileBundled = (room: Room, rootId: string, entry: IgnoredThreadEntry) => {
+    const root = room.getThread(rootId)?.rootEvent ?? room.findEventById(rootId);
+    if (root?.getServerAggregatedRelation(RelationType.Thread)) reconcileRoot(room, rootId, entry);
+  };
   const reconcileLoaded = () => {
     // The client can already hold a reply or bundled edit without emitting another live event.
     for (const [roomId, roots] of Object.entries(store.get(effectiveIgnoredThreadsAtom))) {
       const room = mx.getRoom(roomId);
       if (!room) continue;
       for (const [threadRootId, entry] of Object.entries(roots)) {
-        if (!isThreadCurrentlyIgnored({ room, threadRootId, userId, entry })) {
-          unignoreThread(store, roomId, threadRootId);
-        }
+        reconcileRoot(room, threadRootId, entry);
       }
     }
   };
@@ -106,7 +114,11 @@ export const bindIgnoredThreads = (
     },
   });
 
-  const wake = (event: MatrixEvent, room: Room | undefined, original?: MatrixEvent) => {
+  const wake = (
+    event: MatrixEvent,
+    room: Room | undefined,
+    { original, checkBundle }: { original?: MatrixEvent; checkBundle?: boolean } = {}
+  ) => {
     if (!room) return;
     const roots = store.get(effectiveIgnoredThreadsAtom)[room.roomId];
     if (!roots) return;
@@ -114,13 +126,11 @@ export const bindIgnoredThreads = (
       ? (original.threadRootId ?? original.getId())
       : getThreadIgnoreEventRootId(room, event);
     const entry = rootId ? roots[rootId] : undefined;
-    if (
-      rootId &&
-      entry &&
-      ownsBinding() &&
-      shouldEventWakeIgnoredThread({ room, event, userId, entry, original })
-    ) {
+    if (!rootId || !entry || !ownsBinding()) return;
+    if (shouldEventWakeIgnoredThread({ room, event, userId, entry, original })) {
       unignoreThread(store, room.roomId, rootId);
+    } else if (checkBundle && mx.getRoom(room.roomId) === room) {
+      reconcileBundled(room, rootId, entry);
     }
   };
   const prepended = new WeakSet<MatrixEvent>();
@@ -128,12 +138,13 @@ export const bindIgnoredThreads = (
     event,
     room,
     toStartOfTimeline,
-    removed
+    removed,
+    data
   ) => {
     if (toStartOfTimeline) prepended.add(event);
     else if (!removed) {
       prepended.delete(event);
-      wake(event, room);
+      wake(event, room, { checkBundle: data?.liveEvent === true });
     }
   };
   const onEcho: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (event, room) =>
@@ -175,7 +186,7 @@ export const bindIgnoredThreads = (
         const original = new MatrixEvent({ ...raw, room_id: room.roomId });
         await mx.decryptEventIfNeeded(original);
         if (mx.getRoom(room.roomId) === room)
-          wake(event, room, findThreadIgnoreEditTarget(room, event) ?? original);
+          wake(event, room, { original: findThreadIgnoreEditTarget(room, event) ?? original });
       })
       .catch(() => undefined);
   };
@@ -189,6 +200,15 @@ export const bindIgnoredThreads = (
     if (event.isRelation(RelationType.Replace)) onChanged(event);
   };
 
+  // `/threads` can update a bundle without a reply Timeline event. Actual replies use Timeline.
+  const stopThreads = watchRoomThreads(mx, {
+    onThread: (room, { id }) => {
+      const entry = store.get(effectiveIgnoredThreadsAtom)[room.roomId]?.[id];
+      if (entry && ownsBinding() && mx.getRoom(room.roomId) === room)
+        reconcileBundled(room, id, entry);
+    },
+  });
+
   mx.on(ClientEvent.Event, onEvent);
   mx.on(RoomEvent.Timeline, onTimeline);
   mx.on(RoomEvent.LocalEchoUpdated, onEcho);
@@ -196,6 +216,7 @@ export const bindIgnoredThreads = (
   mx.on(MatrixEventEvent.Replaced, onReplaced);
   return () => {
     stop();
+    stopThreads();
     if (ownsAccount()) store.set(pendingIgnoredThreadsAtom, undefined);
     mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(RoomEvent.Timeline, onTimeline);

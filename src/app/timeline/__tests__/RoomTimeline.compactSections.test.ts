@@ -15,9 +15,11 @@ import {
 } from '../test-utils/RoomTimeline.test.shared';
 import {
   applyThreadSearchQuery,
+  createDefaultRoomThreadFilterState,
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import type { UpdateThreadFilters } from '../../threads/overview/threadFilterFacets';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
 const renderCompact = async (
@@ -86,6 +88,24 @@ describe('RoomTimeline Compact sections wiring', () => {
     );
     const { renderer, cards } = await renderCompact({ threadSections: true }, state);
     expect(cards().expandDone).toBe(false);
+    act(() => renderer.unmount());
+  });
+
+  it('keeps ignored threads visible when Show all removes the default Compact exclusions', async () => {
+    const state: ThreadFilterState = {
+      ...createDefaultRoomThreadFilterState('compact'),
+      ignored: 'any',
+    };
+    const onUpdateFilters = vi.fn<UpdateThreadFilters>();
+    const { renderer, cards } = await renderCompact({ onUpdateFilters }, state);
+
+    cards().emptyState.onShowAll();
+
+    expect(onUpdateFilters.mock.calls[0]?.[0](state)).toMatchObject({
+      resolved: 'any',
+      snoozed: 'any',
+      ignored: 'any',
+    });
     act(() => renderer.unmount());
   });
 
