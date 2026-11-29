@@ -16,7 +16,9 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
-import { sectionBlockGroups } from './CompactThreadCardChrome';
+import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
+import { compactListBlockGroups, compactSectionBlockGroups } from './compactBlockGroups';
+import { buildTimeBandBeforeIdMap, useTimeBandNow } from './compactTimeBands';
 import {
   CompactThreadCardRow,
   getCompactCardRowActions,
@@ -67,6 +69,7 @@ export type CompactRoomViewProps = {
   /** Counts represent the live index only after initial loading and pagination settle. */
   countsSettled?: boolean;
   filterScopeKey?: string;
+  listTimeBandsEnabled?: boolean;
   /** Whether the thread filter bar floats over the cards: they move down for it, and glide. */
   filterBarShown?: boolean;
   /**
@@ -107,6 +110,7 @@ export function CompactRoomView({
   focusScope,
   countsSettled = false,
   filterScopeKey = '',
+  listTimeBandsEnabled = false,
   filterBarShown = false,
   sectionsNow,
   columnsMode = false,
@@ -134,7 +138,7 @@ export function CompactRoomView({
   const [sectionsChoice, updateSectionsChoice] = useAtom(
     useMemo(() => getCompactRoomSectionsAtom(room.myUserId ?? ''), [room.myUserId])
   );
-  const threadSections = useCompactThreadSections({
+  const sectionResult = useCompactThreadSections({
     room,
     now: sectionsNow,
     threadRootIds,
@@ -142,6 +146,8 @@ export function CompactRoomView({
     pinnedRootIds,
     sectionOrder: sectionsChoice.order,
   });
+  const threadSections = sectionResult?.sections;
+  const needsYouActivityTs = sectionResult?.needsYouActivityTs;
   const { roomId } = room;
   const shownRef = useRef<{
     roomId: string;
@@ -204,14 +210,42 @@ export function CompactRoomView({
   const columnsShown = Boolean(
     columnsMode && heldSections && !singleBucketTab && threadRootIds.length > 0
   );
-  const groups = useMemo((): Record<string, string[]> => {
-    if (heldSections) return { pinned: [], ...sectionBlockGroups(heldSections, folded) };
-    const pins = new Set(pinnedRootIds);
-    return {
-      pinned: shownRows.filter((id) => pins.has(id)),
-      ordinary: shownRows.filter((id) => !pins.has(id)),
-    };
-  }, [folded, heldSections, pinnedRootIds, shownRows]);
+  const bandNow = useTimeBandNow(Boolean(heldSections) || listTimeBandsEnabled);
+  const pins = useMemo(() => new Set(pinnedRootIds), [pinnedRootIds]);
+  const groupDescriptors = useMemo(() => {
+    if (heldSections) {
+      return compactSectionBlockGroups(
+        heldSections,
+        folded,
+        singleBucketTab,
+        pins,
+        needsYouActivityTs,
+        bandNow
+      );
+    }
+    return compactListBlockGroups(
+      shownRows,
+      pins,
+      (id) => {
+        const record = threadRecordMap.get(id);
+        return record && getThreadRecordActivityTs(record);
+      },
+      listTimeBandsEnabled ? bandNow : undefined
+    );
+  }, [
+    bandNow, folded, heldSections, listTimeBandsEnabled, needsYouActivityTs,
+    pins, shownRows, singleBucketTab, threadRecordMap,
+  ]);
+  const groups = useMemo(
+    () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
+    [groupDescriptors]
+  );
+  const bandBeforeId = useMemo(() => {
+    const needsYou = columnsShown && heldSections?.find(({ id }) => id === 'needsYou');
+    return needsYou && needsYouActivityTs
+      ? buildTimeBandBeforeIdMap(needsYou.rootIds, pins, (id) => needsYouActivityTs.get(id), bandNow)
+      : undefined;
+  }, [bandNow, columnsShown, heldSections, needsYouActivityTs, pins]);
   const activeCardIds = useMemo(() => Object.values(groups).flat(), [groups]);
   const unreachable = useHomeserverUnreachable(room.client);
   const { canToggle, setResolved, unsnooze, updatingThreadRootIds, error } =
@@ -371,6 +405,7 @@ export function CompactRoomView({
         <CompactRoomColumnsBody
           room={room}
           sections={heldSections}
+          bandBeforeId={bandBeforeId}
           folded={folded}
           fullOrder={sectionsChoice.order}
           sectionCounts={sectionCounts}
@@ -389,7 +424,7 @@ export function CompactRoomView({
         <CompactRoomVerticalBody
           room={room}
           groups={groups}
-          heldSections={heldSections}
+          groupDescriptors={groupDescriptors}
           folded={folded}
           singleBucketTab={singleBucketTab}
           sectionCounts={sectionCounts}

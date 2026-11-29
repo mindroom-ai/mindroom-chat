@@ -39,7 +39,14 @@ import type {
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
 import { findCompactCard } from '../../threads/overview/compactCardKeys';
 import { useWorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
-import { sectionBlockGroups } from '../../threads/overview/CompactThreadCardChrome';
+import {
+  compactListBlockGroups,
+  compactSectionBlockGroups,
+} from '../../threads/overview/compactBlockGroups';
+import {
+  buildTimeBandBeforeIdMap,
+  useTimeBandNow,
+} from '../../threads/overview/compactTimeBands';
 import {
   CompactThreadCardRow,
   getCompactCardRowActions,
@@ -288,6 +295,8 @@ export type SpaceThreadsListProps = {
   entryKeys: readonly string[];
   entryByKey: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
   sections?: readonly CompactThreadSection[];
+  needsYouActivityTs?: ReadonlyMap<string, number>;
+  listTimeBandsEnabled?: boolean;
   foldedSections: readonly CompactThreadSectionId[];
   sectionOrder?: readonly CompactThreadSectionId[];
   columns?: boolean;
@@ -313,6 +322,8 @@ export function SpaceThreadsList({
   entryKeys,
   entryByKey,
   sections,
+  needsYouActivityTs,
+  listTimeBandsEnabled = false,
   foldedSections,
   sectionOrder,
   columns = false,
@@ -438,13 +449,42 @@ export function SpaceThreadsList({
     counts: sectionCounts,
     countsSettled,
   });
+  const bandNow = useTimeBandNow(Boolean(sections) || listTimeBandsEnabled);
+  const pins = useMemo(() => {
+    const ids = new Set<string>();
+    pinnedByRoom?.forEach((rootIds, roomId) => {
+      rootIds.forEach((id) => ids.add(getCrossRoomThreadIndexKey(roomId, id)));
+    });
+    return ids;
+  }, [pinnedByRoom]);
+  const groupDescriptors = useMemo(() => {
+    if (sections) {
+      return compactSectionBlockGroups(
+        sections,
+        foldedSections,
+        singleBucketTab,
+        pins,
+        needsYouActivityTs,
+        bandNow
+      );
+    }
+    if (!listTimeBandsEnabled) return [{ key: 'ordinary', rootIds: [...entryKeys] }];
+    // Match the activity timestamp in Space's cross-room sort, including a local pending reply.
+    return compactListBlockGroups(entryKeys, pins, (id) => entryByKey.get(id)?.lastActivityTs, bandNow);
+  }, [
+    bandNow, entryByKey, entryKeys, foldedSections, listTimeBandsEnabled, needsYouActivityTs,
+    pins, sections, singleBucketTab,
+  ]);
   const groups = useMemo(
-    () =>
-      sections
-        ? sectionBlockGroups(sections, foldedSections, singleBucketTab)
-        : { all: [...entryKeys] },
-    [entryKeys, foldedSections, sections, singleBucketTab]
+    () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
+    [groupDescriptors]
   );
+  const bandBeforeId = useMemo(() => {
+    const needsYou = columnsShown && sections?.find(({ id }) => id === 'needsYou');
+    return needsYou && needsYouActivityTs
+      ? buildTimeBandBeforeIdMap(needsYou.rootIds, pins, (id) => needsYouActivityTs.get(id), bandNow)
+      : undefined;
+  }, [bandNow, columnsShown, needsYouActivityTs, pins, sections]);
   const resolvedMemory = scrollMemory ?? fallbackMemoryRef.current;
   const spaceCardIdOf = useCallback(
     (card: HTMLElement) =>
@@ -490,6 +530,7 @@ export function SpaceThreadsList({
       {columnsShown && sections ? (
         <SpaceThreadsColumnsBody
           sections={sections}
+          bandBeforeId={bandBeforeId}
           bucketMotion={bucketMotion}
           foldedSections={foldedSections}
           sectionOrder={sectionOrder}
@@ -506,7 +547,7 @@ export function SpaceThreadsList({
         <SpaceThreadsVerticalBody
           groups={groups}
           bucketMotion={bucketMotion}
-          sections={sections}
+          groupDescriptors={groupDescriptors}
           foldedSections={foldedSections}
           singleBucketTab={singleBucketTab}
           entryByKey={entryByKey}

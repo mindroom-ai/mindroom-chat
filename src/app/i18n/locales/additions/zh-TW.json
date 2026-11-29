@@ -1,4 +1,11 @@
 {
+  "threadFilter": {
+    "timeBand": {
+      "today": "今天",
+      "thisWeek": "本週",
+      "older": "更早"
+    }
+  },
   "errors": {
     "noConnection": "無法連線到伺服器。請檢查您的網路連線，然後再試一次。",
     "newVersion": "MindRoom 有新版本可用。重新載入即可使用。",

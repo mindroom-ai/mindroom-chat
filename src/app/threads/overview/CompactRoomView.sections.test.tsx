@@ -24,6 +24,7 @@ const NOW = 1_000;
 const state = vi.hoisted(() => ({
   pinned: [] as string[],
   sections: undefined as CompactThreadSection[] | undefined,
+  needsYouActivityTs: undefined as ReadonlyMap<string, number> | undefined,
   enabled: [] as boolean[],
   lastViewModelIds: [] as string[],
   unreachable: false,
@@ -52,7 +53,9 @@ const viewModel = (threadRootId: string): CompactThreadCardViewModel => ({
 vi.mock('./useCompactThreadSections', () => ({
   useCompactThreadSections: ({ now }: { now: number | undefined }) => {
     state.enabled.push(now !== undefined);
-    return now !== undefined ? state.sections : undefined;
+    return now !== undefined && state.sections
+      ? { sections: state.sections, needsYouActivityTs: state.needsYouActivityTs }
+      : undefined;
   },
 }));
 vi.mock('./compactThreadCardViewModel', () => ({
@@ -96,12 +99,15 @@ const view = (
   sections = true,
   activeRoom = room,
   singleBucketTab?: ThreadWorkflowBucket,
-  columnsMode = false
+  columnsMode = false,
+  listTimeBandsEnabled = false,
+  threadRecordMap: ReadonlyMap<string, ThreadRecord> = new Map()
 ) => (
   <CompactRoomView
     room={activeRoom}
     threadRootIds={threadRootIds}
-    threadRecordMap={new Map()}
+    threadRecordMap={threadRecordMap}
+    listTimeBandsEnabled={listTimeBandsEnabled}
     onThreadClick={vi.fn()}
     compactRoomScrollStateRef={{ current: viewMemory }}
     sectionsNow={sections ? NOW : undefined}
@@ -129,6 +135,7 @@ beforeEach(() => {
   viewMemory.clear();
   state.pinned = [];
   state.enabled = [];
+  state.needsYouActivityTs = undefined;
   state.sections = [
     { id: 'needsYou', rootIds: ['$read'] },
     { id: 'working', rootIds: ['$job', '$streaming'] },
@@ -140,8 +147,56 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   clearCompactRoomSectionsStore(ME);
   localStorage.clear();
+});
+
+describe('Compact workflow time bands', () => {
+  const ids = ['$pin', '$today', '$week', '$older'];
+  const now = new Date(2026, 10, 29, 13).getTime();
+  const timestamps = [now - 10 * 86_400_000, now, now - 86_400_000, now - 8 * 86_400_000];
+  const bandRows = () => Array.from(
+    document.querySelectorAll<HTMLElement>('[data-time-band], [data-compact-section], [data-scroll-anchor]'),
+    (row) => row.dataset.timeBand ?? row.dataset.compactSection ?? row.dataset.scrollAnchor
+  );
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
+    state.pinned = ['$pin'];
+    state.needsYouActivityTs = new Map(ids.map((id, index) => [id, timestamps[index]!]));
+    state.sections = [{ id: 'needsYou', rootIds: ids }];
+  });
+
+  it('bands List only in newest-activity sort, with pins above and no extra card anchors', () => {
+    const records = new Map(ids.map((id, index) => [id, {
+      status: { lastActivityTs: index === 2 ? undefined : timestamps[index] },
+      cache: { oldestTs: timestamps[index] },
+    } as ThreadRecord]));
+    const { container, rerender } = render(view(ids, false, room, undefined, false, true, records));
+    expect(container.querySelector('[data-pinned-threads] [data-scroll-anchor="$pin"]')).not.toBeNull();
+    expect(bandRows()).toEqual(['$pin', 'today', '$today', 'thisWeek', '$week', 'older', '$older']);
+    const dividers = [...container.querySelectorAll('[data-time-band]')];
+    expect(dividers.map((node) => node.textContent)).toEqual([
+      'threadFilter.timeBand.today', 'threadFilter.timeBand.thisWeek', 'threadFilter.timeBand.older',
+    ]);
+    for (const divider of dividers) {
+      expect(divider.matches('[data-scroll-anchor], [data-compact-card], [data-motion-row], [tabindex]')).toBe(false);
+    }
+    const selected = container.querySelector('[data-scroll-anchor="$week"]');
+    rerender(view(ids, false, room, undefined, false, false, records));
+    expect(bandRows()).toEqual(ids);
+    expect(container.querySelector('[data-scroll-anchor="$week"]')).toBe(selected);
+  });
+
+  it('keeps one Group header, puts the pin before time bands, and hides bands when folded', () => {
+    const { container } = render(view(ids));
+    expect(bandRows()).toEqual(['needsYou', '$pin', 'today', '$today', 'thisWeek', '$week', 'older', '$older']);
+    expect(container.querySelectorAll('[data-compact-section="needsYou"]')).toHaveLength(1);
+    fireEvent.click(header('needsYou'));
+    expect(bandRows()).toEqual(['needsYou']);
+  });
 });
 
 describe('the Compact room in sections', () => {

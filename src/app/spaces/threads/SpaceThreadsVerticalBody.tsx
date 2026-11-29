@@ -7,10 +7,8 @@ import {
   CompactCardList,
   renderCompactSections,
 } from '../../threads/overview/CompactThreadCardChrome';
-import type {
-  CompactThreadSection,
-  CompactThreadSectionId,
-} from '../../threads/overview/compactThreadSections';
+import type { CompactThreadSectionId } from '../../threads/overview/compactThreadSections';
+import type { CompactBlockGroup } from '../../threads/overview/compactBlockGroups';
 import { useVirtualCompactList } from '../../threads/overview/useVirtualCompactList';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { SpaceRoomItem } from './spaceThreadsModel';
@@ -20,7 +18,7 @@ import * as css from './SpaceThreads.css';
 export type SpaceThreadsVerticalBodyProps = {
   bucketMotion?: WorkflowBucketMotion;
   groups: Record<string, string[]>;
-  sections?: readonly CompactThreadSection[];
+  groupDescriptors: readonly CompactBlockGroup[];
   foldedSections: readonly CompactThreadSectionId[];
   singleBucketTab?: ThreadWorkflowBucket;
   entryByKey: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
@@ -39,7 +37,7 @@ export type SpaceThreadsVerticalBodyProps = {
 /** Vertical virtualized list body for SpaceThreadsList, mounted only when Columns mode is off. */
 export function SpaceThreadsVerticalBody({
   groups,
-  sections,
+  groupDescriptors,
   foldedSections,
   bucketMotion,
   singleBucketTab,
@@ -94,7 +92,7 @@ export function SpaceThreadsVerticalBody({
         )}
         {notice}
         {renderCompactSections({
-          sections,
+          groupDescriptors,
           bucketMotion,
           rows: blocks.rows,
           folded: foldedSections,

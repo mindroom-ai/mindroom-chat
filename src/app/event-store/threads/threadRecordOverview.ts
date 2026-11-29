@@ -153,8 +153,8 @@ export const sortThreadRecordRootIds = (
     const b = recordMap.get(bId);
     if (!a || !b) return 0;
 
-    const aLastActivityTs = a.status.lastActivityTs ?? 0;
-    const bLastActivityTs = b.status.lastActivityTs ?? 0;
+    const aLastActivityTs = getThreadRecordActivityTs(a) ?? 0;
+    const bLastActivityTs = getThreadRecordActivityTs(b) ?? 0;
     const diff =
       sortDirection === 'asc'
         ? aLastActivityTs - bLastActivityTs

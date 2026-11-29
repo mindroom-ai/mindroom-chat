@@ -319,6 +319,7 @@ export type SpaceThreadsResult = {
   scopedRecords: ReadonlyMap<string, ThreadRecord>;
   orderedKeys: string[];
   sections: CompactThreadSection[];
+  needsYouActivityTs?: ReadonlyMap<string, number>;
   nextQuietWakeTs?: number;
   bucketCounts: ThreadWorkflowCounts;
   statusCounts: StatusCounts;
@@ -425,6 +426,7 @@ export const filterAndSortSpaceThreads = ({
     scopedRecords: keyedRecordMap,
     orderedKeys,
     sections: grouped?.sections ?? [],
+    needsYouActivityTs: grouped?.needsYouActivityTs,
     nextQuietWakeTs: grouped?.nextQuietWakeTs,
     bucketCounts,
     statusCounts,

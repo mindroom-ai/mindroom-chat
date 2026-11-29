@@ -304,6 +304,10 @@ describe('spaceThreadsModel', () => {
       pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_B, '$pinnedOld')],
     });
     expect(grouped.sections.map((section) => section.id)).toEqual(['needsYou', 'quiet']);
+    expect(grouped.needsYouActivityTs).toEqual(new Map([
+      [getCrossRoomThreadIndexKey(ROOM_B, '$pinnedOld'), staleTs],
+      [getCrossRoomThreadIndexKey(ROOM_A, '$recent'), NOW - 1_000],
+    ]));
     expect(
       grouped.sections[0]?.rootIds.map((key) => grouped.entryByKey.get(key)?.threadRootId)
     ).toEqual(['$pinnedOld', '$recent']);

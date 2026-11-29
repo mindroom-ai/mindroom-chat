@@ -451,6 +451,30 @@ const toggleRoomOption = (container: HTMLElement, roomId: string) => {
 };
 
 describe('SpaceThreadsPage', () => {
+  it('bands newest activity across rooms and keeps the bands when grouping by workflow', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const now = new Date(2026, 10, 29, 12).getTime();
+    vi.setSystemTime(now);
+    const day = 86_400_000;
+    const rooms = [
+      makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true }),
+      makeRoom(ROOM_DES, 'Design', { hasAgent: true }),
+    ];
+    const entries = [
+      makeEntry(ROOM_ENG, 'Engineering', '$today', 'Today card', now),
+      makeEntry(ROOM_DES, 'Design', '$week', 'Week card', now - 2 * day),
+      makeEntry(ROOM_DES, 'Design', '$old', 'Older card', now - 8 * day, ME, 0),
+    ];
+    const { container, store } = renderSpaceThreads({ rooms, entries });
+    const bands = () => Array.from(
+      container.querySelectorAll<HTMLElement>('[data-time-band]'),
+      (node) => node.dataset.timeBand
+    );
+    expect(bands()).toEqual(['today', 'thisWeek', 'older']);
+    act(() => store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' }));
+    expect(bands()).toEqual(['today', 'thisWeek']);
+  });
+
   it('starts model discovery only when the parked Space composer becomes active', ({
     onTestFinished,
   }) => {

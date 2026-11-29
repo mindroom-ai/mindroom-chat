@@ -20,8 +20,6 @@ import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import * as css from './CompactRoomView.css';
 import {
   CompactCardList,
-  PinnedThreadsSection,
-  renderCompactBlockRow,
   renderCompactSections,
 } from './CompactThreadCardChrome';
 import {
@@ -31,7 +29,8 @@ import {
   meetCompactFocusRequest,
 } from './compactFocusRequest';
 import { useCompactThreadCardViewModels } from './compactThreadCardViewModel';
-import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
+import type { CompactBlockGroup } from './compactBlockGroups';
+import type { CompactThreadSectionId } from './compactThreadSections';
 import { useCompactScrollFallback } from './useCompactScrollFallback';
 import { useVirtualCompactList } from './useVirtualCompactList';
 
@@ -39,7 +38,7 @@ export type CompactRoomVerticalBodyProps = {
   bucketMotion?: WorkflowBucketMotion;
   room: Room;
   groups: Record<string, string[]>;
-  heldSections: CompactThreadSection[] | undefined;
+  groupDescriptors: readonly CompactBlockGroup[];
   folded: CompactThreadSectionId[];
   singleBucketTab: ThreadWorkflowBucket | undefined;
   sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
@@ -77,7 +76,7 @@ export type CompactRoomVerticalBodyProps = {
 export function CompactRoomVerticalBody({
   room,
   groups,
-  heldSections,
+  groupDescriptors,
   folded,
   singleBucketTab,
   sectionCounts,
@@ -225,11 +224,6 @@ export function CompactRoomVerticalBody({
             {t('thread.pinFailed')}
           </Text>
         )}
-        {!!groups.pinned?.length && (
-          <PinnedThreadsSection>
-            {blocks.rows[0]?.map((row) => renderCompactBlockRow(row, viewRef, renderModelCard))}
-          </PinnedThreadsSection>
-        )}
         {threadRootIds.length === 0 ? (
           showRichEmptyState ? (
             <CompactRoomEmptyState
@@ -257,9 +251,9 @@ export function CompactRoomVerticalBody({
           )
         ) : (
           renderCompactSections({
-            sections: heldSections,
+            groupDescriptors,
             bucketMotion,
-            rows: blocks.rows.slice(1),
+            rows: blocks.rows,
             folded,
             singleBucketTab,
             onToggle: onToggleFold,

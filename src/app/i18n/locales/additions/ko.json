@@ -1,4 +1,11 @@
 {
+  "threadFilter": {
+    "timeBand": {
+      "today": "오늘",
+      "thisWeek": "이번 주",
+      "older": "그 이전"
+    }
+  },
   "errors": {
     "noConnection": "서버에 연결하지 못했습니다. 연결을 확인한 후 다시 시도하세요.",
     "newVersion": "MindRoom의 새 버전이 있습니다. 사용하려면 새로고침하세요.",

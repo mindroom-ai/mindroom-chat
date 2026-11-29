@@ -454,6 +454,11 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
           entryKeys={displayKeys}
           entryByKey={result.entryByKey}
           sections={sectionsEnabled ? result.sections : undefined}
+          needsYouActivityTs={result.needsYouActivityTs}
+          listTimeBandsEnabled={
+            result.effectiveFilterState.sortBy === 'lastReply' &&
+            result.effectiveFilterState.sortDirection === 'desc'
+          }
           foldedSections={compactSections.folded}
           sectionOrder={compactSections.order}
           columns={columnsEnabled}

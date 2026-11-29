@@ -1,4 +1,11 @@
 {
+  "threadFilter": {
+    "timeBand": {
+      "today": "今日",
+      "thisWeek": "今週",
+      "older": "それ以前"
+    }
+  },
   "errors": {
     "noConnection": "サーバーに接続できませんでした。接続を確認して、もう一度試してください。",
     "newVersion": "MindRoom の新しいバージョンがあります。使うには再読み込みしてください。",

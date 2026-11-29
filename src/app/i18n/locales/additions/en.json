@@ -1,4 +1,11 @@
 {
+  "threadFilter": {
+    "timeBand": {
+      "today": "Today",
+      "thisWeek": "This week",
+      "older": "Older"
+    }
+  },
   "errors": {
     "noConnection": "Couldn't reach the server. Check your connection and try again.",
     "newVersion": "A new version of MindRoom is available. Reload to use it.",

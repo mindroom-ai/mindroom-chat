@@ -112,6 +112,25 @@ describe('buildCompactThreadSections', () => {
     expect(build({ threadRootIds: ['$woke'], records })).toEqual([['needsYou', ['$woke']]]);
   });
 
+  it('exports the exact Needs you ordering timestamps, including expired snoozes', () => {
+    const records = recordsOf(
+      record('$woke', { lastActivityTs: 100, snoozedUntilTs: 900 }),
+      record('$replied', { lastActivityTs: 700 }),
+      record('$unknown'),
+      record('$done', { isResolved: true, lastActivityTs: 950 })
+    );
+    const { sections, needsYouActivityTs } = buildCompactThreadSections({
+      threadRootIds: [...records.keys()],
+      recordMap: records,
+      entryOf: () => undefined,
+      signalsOf: () => undefined,
+      pinnedRootIds: [],
+      now: NOW,
+    });
+    expect(sections[0]?.rootIds).toEqual(['$woke', '$replied', '$unknown']);
+    expect([...needsYouActivityTs]).toEqual([['$woke', 900], ['$replied', 700], ['$unknown', 0]]);
+  });
+
   it('uses the waiting flag from the index and never reads signals for an active snooze', () => {
     const snoozed = record('$snoozed', { snoozedUntilTs: NOW + 1, activeTriggerCount: 1 });
     const trigger = record('$trigger', {

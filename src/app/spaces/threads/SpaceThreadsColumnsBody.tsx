@@ -12,6 +12,7 @@ import type {
 } from '../../threads/overview/compactThreadSections';
 import { useCompactColumnsBoard } from '../../threads/overview/useCompactColumnsBoard';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { CompactTimeBandId } from '../../threads/overview/compactTimeBands';
 import type { WorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
 import * as css from './SpaceThreads.css';
 
@@ -19,6 +20,7 @@ const NOOP_REORDER = () => undefined;
 
 export type SpaceThreadsColumnsBodyProps = {
   bucketMotion?: WorkflowBucketMotion;
+  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   sections: readonly CompactThreadSection[];
   foldedSections: readonly CompactThreadSectionId[];
   sectionOrder?: readonly CompactThreadSectionId[];
@@ -40,6 +42,7 @@ export function SpaceThreadsColumnsBody({
   sections,
   foldedSections,
   bucketMotion,
+  bandBeforeId,
   sectionOrder,
   entryByKey,
   scrollMemory,
@@ -83,6 +86,7 @@ export function SpaceThreadsColumnsBody({
         onShowMore={board.showMore}
         scrollTops={board.scrollTops}
         bucketMotion={bucketMotion}
+        bandBeforeId={bandBeforeId}
         getSignal={(section) =>
           getCompactColumnSignal(section, (key, status) => {
             const entry = entryByKey.get(key);

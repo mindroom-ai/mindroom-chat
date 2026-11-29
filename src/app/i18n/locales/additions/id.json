@@ -1,4 +1,11 @@
 {
+  "threadFilter": {
+    "timeBand": {
+      "today": "Hari ini",
+      "thisWeek": "Minggu ini",
+      "older": "Lebih lama"
+    }
+  },
   "errors": {
     "noConnection": "Tidak dapat menjangkau server. Periksa koneksi Anda dan coba lagi.",
     "newVersion": "Versi baru MindRoom tersedia. Muat ulang untuk menggunakannya.",

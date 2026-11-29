@@ -1,4 +1,5 @@
 import {
+  Fragment,
   type ComponentPropsWithoutRef,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -45,6 +46,8 @@ import { useCompactColumnDrag } from './useCompactColumnDrag';
 import { useCompactColumnMotion } from './useCompactColumnMotion';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import { WorkflowBucketCount, WorkflowBucketIcon, type WorkflowBucketMotion } from './WorkflowBucketChrome';
+import { CompactTimeBandDivider } from './CompactTimeBandDivider';
+import type { CompactTimeBandId } from './compactTimeBands';
 import * as css from './CompactThreadColumns.css';
 
 const DRAG_ACTIVATION_DISTANCE_PX = 6;
@@ -95,6 +98,7 @@ export type CompactThreadColumnsProps = Omit<ComponentPropsWithoutRef<'div'>, 'c
   scrollTops?: Map<CompactThreadSectionId, number>;
   getCount?: (section: CompactThreadSection) => number;
   bucketMotion?: WorkflowBucketMotion;
+  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   getSignal?: (section: CompactThreadSection) => CompactColumnSignal | undefined;
   onToggleFold: (id: CompactThreadSectionId) => void;
   onReorder: (order: CompactThreadSectionId[]) => void;
@@ -137,6 +141,7 @@ function ColumnSignalDot({
 function CompactOpenColumnBody({
   section,
   limit,
+  bandBeforeId,
   touchSwipeEnabled,
   onShowMore,
   scrollTops,
@@ -144,6 +149,7 @@ function CompactOpenColumnBody({
 }: {
   section: CompactThreadSection;
   limit: number;
+  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   touchSwipeEnabled: boolean;
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
@@ -194,7 +200,15 @@ function CompactOpenColumnBody({
       data-compact-column-body={section.id}
       onKeyDown={handleCardArrowKey}
     >
-      {visibleIds.map((id) => renderCard(id, bodyRef))}
+      {visibleIds.map((id) => {
+        const band = bandBeforeId?.get(id);
+        return (
+          <Fragment key={id}>
+            {band && <CompactTimeBandDivider band={band} />}
+            {renderCard(id, bodyRef)}
+          </Fragment>
+        );
+      })}
       {remaining > 0 && onShowMore && (
         <button
           ref={sentinelRef}
@@ -215,6 +229,7 @@ type SortableCompactColumnProps = {
   closed: boolean;
   count: number;
   bucketMotion?: WorkflowBucketMotion;
+  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   signal?: CompactColumnSignal;
   limit: number;
   dragDisabled: boolean;
@@ -232,6 +247,7 @@ function SortableCompactColumn({
   closed,
   count,
   bucketMotion,
+  bandBeforeId,
   signal,
   limit,
   dragDisabled,
@@ -320,6 +336,7 @@ function SortableCompactColumn({
         <CompactOpenColumnBody
           section={section}
           limit={limit}
+          bandBeforeId={bandBeforeId}
           touchSwipeEnabled={touchSwipeEnabled}
           onShowMore={onShowMore}
           scrollTops={scrollTops}
@@ -345,6 +362,7 @@ export function CompactThreadColumns({
   getCount,
   getSignal,
   bucketMotion,
+  bandBeforeId,
   onToggleFold,
   onReorder,
   renderCard,
@@ -466,6 +484,7 @@ export function CompactThreadColumns({
                 closed={foldedSet.has(id)}
                 count={getCount ? getCount(section) : section.rootIds.length}
                 bucketMotion={bucketMotion}
+                bandBeforeId={id === 'needsYou' ? bandBeforeId : undefined}
                 signal={getSignal?.(section)}
                 limit={columnLimits?.get(id) ?? COMPACT_COLUMN_INITIAL_CARDS}
                 dragDisabled={dragDisabled}

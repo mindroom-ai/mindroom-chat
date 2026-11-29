@@ -1,4 +1,11 @@
 {
+  "threadFilter": {
+    "timeBand": {
+      "today": "اليوم",
+      "thisWeek": "هذا الأسبوع",
+      "older": "أقدم"
+    }
+  },
   "errors": {
     "noConnection": "تعذر الوصول إلى الخادم. تحقق من اتصالك وحاول مرة أخرى.",
     "newVersion": "يتوفر إصدار جديد من MindRoom. أعد التحميل لاستخدامه.",
