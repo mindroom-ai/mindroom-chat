@@ -30,6 +30,7 @@ import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteU
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { usePointerOverCards } from './useCompactScrollFallback';
 import type { CompactFocusRequest } from './compactFocusRequest';
+import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
 import { useCompactThreadSections } from './useCompactThreadSections';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
@@ -63,6 +64,9 @@ export type CompactRoomViewProps = {
   indexPending?: boolean;
   /** Changes with the sort and filters: a key's pending focus does not outlive it. */
   focusScope?: string;
+  /** Counts represent the live index only after initial loading and pagination settle. */
+  countsSettled?: boolean;
+  filterScopeKey?: string;
   /** Whether the thread filter bar floats over the cards: they move down for it, and glide. */
   filterBarShown?: boolean;
   /**
@@ -101,6 +105,8 @@ export function CompactRoomView({
   focusRequest,
   indexPending,
   focusScope,
+  countsSettled = false,
+  filterScopeKey = '',
   filterBarShown = false,
   sectionsNow,
   columnsMode = false,
@@ -235,6 +241,11 @@ export function CompactRoomView({
     () => new Map((threadSections ?? []).map(({ id, rootIds }) => [id, rootIds.length] as const)),
     [threadSections]
   );
+  const bucketMotion = useWorkflowBucketMotion({
+    scopeKey: `${roomId}|${columnsShown ? 'columns' : heldSections ? 'group' : 'list'}|${filterScopeKey}`,
+    counts: sectionCounts,
+    countsSettled,
+  });
 
   // A fully stable click handler keeps the memoized cards from re-rendering
   // when unrelated threads update; the per-thread summary text and the latest
@@ -363,6 +374,7 @@ export function CompactRoomView({
           folded={folded}
           fullOrder={sectionsChoice.order}
           sectionCounts={sectionCounts}
+          bucketMotion={bucketMotion}
           threadRecordMap={threadRecordMap}
           memory={compactRoomScrollStateRef.current}
           focusRequest={focusRequest}
@@ -381,6 +393,7 @@ export function CompactRoomView({
           folded={folded}
           singleBucketTab={singleBucketTab}
           sectionCounts={sectionCounts}
+          bucketMotion={bucketMotion}
           shownRows={shownRows}
           pinnedRootIds={pinnedRootIds}
           threadRootIds={threadRootIds}

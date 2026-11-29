@@ -44,6 +44,7 @@ import { COMPACT_COLUMN_INITIAL_CARDS, mergeVisibleSectionOrder } from './compac
 import { useCompactColumnDrag } from './useCompactColumnDrag';
 import { useCompactColumnMotion } from './useCompactColumnMotion';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
+import { WorkflowBucketCount, WorkflowBucketIcon, type WorkflowBucketMotion } from './WorkflowBucketChrome';
 import * as css from './CompactThreadColumns.css';
 
 const DRAG_ACTIVATION_DISTANCE_PX = 6;
@@ -93,6 +94,7 @@ export type CompactThreadColumnsProps = Omit<ComponentPropsWithoutRef<'div'>, 'c
   onShowMore?: (id: CompactThreadSectionId) => void;
   scrollTops?: Map<CompactThreadSectionId, number>;
   getCount?: (section: CompactThreadSection) => number;
+  bucketMotion?: WorkflowBucketMotion;
   getSignal?: (section: CompactThreadSection) => CompactColumnSignal | undefined;
   onToggleFold: (id: CompactThreadSectionId) => void;
   onReorder: (order: CompactThreadSectionId[]) => void;
@@ -212,6 +214,7 @@ type SortableCompactColumnProps = {
   section: CompactThreadSection;
   closed: boolean;
   count: number;
+  bucketMotion?: WorkflowBucketMotion;
   signal?: CompactColumnSignal;
   limit: number;
   dragDisabled: boolean;
@@ -228,6 +231,7 @@ function SortableCompactColumn({
   section,
   closed,
   count,
+  bucketMotion,
   signal,
   limit,
   dragDisabled,
@@ -261,7 +265,6 @@ function SortableCompactColumn({
     transition: motionAllowed() ? transition : undefined,
   };
   const sectionName = t(`thread.workflow.${id}`);
-  const headingText = `${sectionName} · ${count}`;
 
   return (
     <section
@@ -296,8 +299,13 @@ function SortableCompactColumn({
           aria-hidden="true"
         />
         {closed && <ColumnSignalDot id={id} signal={signal} />}
-        <Text size="B300" className={closed ? css.RailLabel : css.HeaderLabel}>
-          {headingText}
+        <WorkflowBucketIcon id={id} motion={bucketMotion} />
+        <Text as="span" size="B300" className={closed ? css.RailLabel : css.HeaderLabel}>
+          {sectionName}
+        </Text>
+        {!closed && <span aria-hidden="true">·</span>}
+        <Text as="span" size="B300" className={css.UprightCount}>
+          <WorkflowBucketCount id={id} value={count} motion={bucketMotion} />
         </Text>
         {!closed && (
           <>
@@ -336,6 +344,7 @@ export function CompactThreadColumns({
   scrollTops,
   getCount,
   getSignal,
+  bucketMotion,
   onToggleFold,
   onReorder,
   renderCard,
@@ -456,6 +465,7 @@ export function CompactThreadColumns({
                 section={section}
                 closed={foldedSet.has(id)}
                 count={getCount ? getCount(section) : section.rootIds.length}
+                bucketMotion={bucketMotion}
                 signal={getSignal?.(section)}
                 limit={columnLimits?.get(id) ?? COMPACT_COLUMN_INITIAL_CARDS}
                 dragDisabled={dragDisabled}

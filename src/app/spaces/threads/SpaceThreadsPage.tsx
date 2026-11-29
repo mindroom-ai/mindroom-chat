@@ -470,6 +470,8 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
           scrollMemory={getSpaceThreadsScrollMemory(mx)}
           scrollMemoryKey={space.roomId}
           indexPending={!isSettled}
+          countsSettled={isSettled}
+          filterScopeKey={sortControlSignature}
           onOpenThread={handleOpenThread}
         />
 

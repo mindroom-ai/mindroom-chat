@@ -19,6 +19,7 @@ import { handleCardArrowKey, isKeyboardFocus, navigationIn } from './compactCard
 import * as css from './CompactRoomView.css';
 import { CompactSectionHeader } from './CompactSectionHeader';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
+import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import type { CompactBlockRow } from './useCompactBlocks';
 
 class CompactHeightGuard extends Component<{
@@ -134,6 +135,7 @@ export const renderCompactSections = (p: {
   renderCard: (id: string) => ReactNode;
   getCount?: (section: CompactThreadSection) => number;
   motionKey?: (id: CompactThreadSectionId) => string;
+  bucketMotion?: WorkflowBucketMotion;
 }): ReactNode[] =>
   p.rows.flatMap((groupRows, index) => {
     const section = p.sections?.[index];
@@ -146,6 +148,7 @@ export const renderCompactSections = (p: {
         fixedOpen={section.id === p.singleBucketTab}
         onToggle={p.onToggle}
         motionRow={p.motionKey?.(section.id)}
+        motion={p.bucketMotion}
       />
     );
     const cards = groupRows.map((row) => renderCompactBlockRow(row, p.scrollRef, p.renderCard));

@@ -16,6 +16,7 @@ import { InsetScrollbar } from '../../ui/InsetScrollbar';
 import { MOST_ROWS_IN_MOTION, useListMotion } from '../../ui/listMotion';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
+import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import * as css from './CompactRoomView.css';
 import {
   CompactCardList,
@@ -35,6 +36,7 @@ import { useCompactScrollFallback } from './useCompactScrollFallback';
 import { useVirtualCompactList } from './useVirtualCompactList';
 
 export type CompactRoomVerticalBodyProps = {
+  bucketMotion?: WorkflowBucketMotion;
   room: Room;
   groups: Record<string, string[]>;
   heldSections: CompactThreadSection[] | undefined;
@@ -79,6 +81,7 @@ export function CompactRoomVerticalBody({
   folded,
   singleBucketTab,
   sectionCounts,
+  bucketMotion,
   shownRows,
   pinnedRootIds,
   threadRootIds,
@@ -255,6 +258,7 @@ export function CompactRoomVerticalBody({
         ) : (
           renderCompactSections({
             sections: heldSections,
+            bucketMotion,
             rows: blocks.rows.slice(1),
             folded,
             singleBucketTab,

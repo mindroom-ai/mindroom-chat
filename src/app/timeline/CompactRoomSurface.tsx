@@ -69,6 +69,8 @@ export function CompactRoomSurface({
           (eventId ? state.clientCatchingUp : state.hydrating) || threadIndex.threadListLoading
         }
         focusScope={threadIndex.threadSortControlSignature}
+        filterScopeKey={threadIndex.threadSortControlSignature}
+        countsSettled={threadIndex.threadListSettled}
         filterBarShown={state.filterBarShown}
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}
         columnsMode={state.threadColumnsShown}

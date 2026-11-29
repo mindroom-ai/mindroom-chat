@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import * as css from './CompactRoomView.css';
 import type { CompactThreadSectionId } from './compactThreadSections';
 
+import { WorkflowBucketCount, WorkflowBucketIcon, type WorkflowBucketMotion } from './WorkflowBucketChrome';
+
 export type CompactSectionHeaderProps = {
   id: CompactThreadSectionId;
   count: number;
@@ -10,6 +12,7 @@ export type CompactSectionHeaderProps = {
   fixedOpen?: boolean;
   onToggle: (id: CompactThreadSectionId) => void;
   motionRow?: string;
+  motion?: WorkflowBucketMotion;
 };
 
 /** Collapsible workflow section header shared by Compact room views and Space Threads. */
@@ -20,9 +23,18 @@ export function CompactSectionHeader({
   fixedOpen = false,
   onToggle,
   motionRow,
+  motion,
 }: CompactSectionHeaderProps) {
   const { t } = useTranslation();
-  const label = <Text size="B300">{`${t(`thread.workflow.${id}`)} · ${count}`}</Text>;
+  const label = (
+    <>
+      <WorkflowBucketIcon id={id} motion={motion} />
+      <Text size="B300">
+        {`${t(`thread.workflow.${id}`)} · `}
+        <WorkflowBucketCount id={id} value={count} motion={motion} />
+      </Text>
+    </>
+  );
   return (
     <div className={css.SectionHeader} data-motion-row={motionRow} data-compact-section={id}>
       {fixedOpen ? (

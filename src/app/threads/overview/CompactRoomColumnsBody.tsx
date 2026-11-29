@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import * as css from './CompactRoomView.css';
 import { findCompactCard } from './compactCardKeys';
 import {
@@ -25,6 +26,7 @@ import type { CompactThreadSection, CompactThreadSectionId } from './compactThre
 import { useCompactColumnsBoard } from './useCompactColumnsBoard';
 
 export type CompactRoomColumnsBodyProps = {
+  bucketMotion?: WorkflowBucketMotion;
   room: Room;
   sections: readonly CompactThreadSection[];
   folded: readonly CompactThreadSectionId[];
@@ -54,6 +56,7 @@ export function CompactRoomColumnsBody({
   folded,
   fullOrder,
   sectionCounts,
+  bucketMotion,
   threadRecordMap,
   memory,
   focusRequest,
@@ -157,6 +160,7 @@ export function CompactRoomColumnsBody({
         columnLimits={board.limits}
         onShowMore={board.showMore}
         scrollTops={board.scrollTops}
+        bucketMotion={bucketMotion}
         getCount={(section) => sectionCounts.get(section.id) ?? 0}
         getSignal={(section) =>
           getCompactColumnSignal(section, (id, status) => threadRecordMap.get(id)?.status[status])

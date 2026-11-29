@@ -14,9 +14,11 @@ import type {
 import { useVirtualCompactList } from '../../threads/overview/useVirtualCompactList';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { SpaceRoomItem } from './spaceThreadsModel';
+import type { WorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
 import * as css from './SpaceThreads.css';
 
 export type SpaceThreadsVerticalBodyProps = {
+  bucketMotion?: WorkflowBucketMotion;
   groups: Record<string, string[]>;
   sections?: readonly CompactThreadSection[];
   foldedSections: readonly CompactThreadSectionId[];
@@ -39,6 +41,7 @@ export function SpaceThreadsVerticalBody({
   groups,
   sections,
   foldedSections,
+  bucketMotion,
   singleBucketTab,
   entryByKey,
   roomsById,
@@ -92,6 +95,7 @@ export function SpaceThreadsVerticalBody({
         {notice}
         {renderCompactSections({
           sections,
+          bucketMotion,
           rows: blocks.rows,
           folded: foldedSections,
           singleBucketTab,

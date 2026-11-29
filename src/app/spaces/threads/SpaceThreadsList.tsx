@@ -38,6 +38,7 @@ import type {
 } from '../../threads/overview/compactThreadSections';
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
 import { findCompactCard } from '../../threads/overview/compactCardKeys';
+import { useWorkflowBucketMotion } from '../../threads/overview/WorkflowBucketChrome';
 import { sectionBlockGroups } from '../../threads/overview/CompactThreadCardChrome';
 import {
   CompactThreadCardRow,
@@ -303,6 +304,8 @@ export type SpaceThreadsListProps = {
   scrollMemory?: ScrollAnchorMemory;
   scrollMemoryKey: string;
   indexPending?: boolean;
+  countsSettled?: boolean;
+  filterScopeKey?: string;
   onOpenThread: (roomId: string, threadRootId: string) => void;
 };
 
@@ -326,6 +329,8 @@ export function SpaceThreadsList({
   scrollMemory,
   scrollMemoryKey,
   indexPending = false,
+  countsSettled = false,
+  filterScopeKey = '',
   onOpenThread,
 }: SpaceThreadsListProps) {
   const { t } = useTranslation();
@@ -424,6 +429,15 @@ export function SpaceThreadsList({
   const columnsShown = Boolean(
     columns && sections && !singleBucketTab && !showLoading && !emptyKey && entryKeys.length > 0
   );
+  const sectionCounts = useMemo(
+    () => new Map(sections?.map(({ id, rootIds }) => [id, rootIds.length] as const)),
+    [sections]
+  );
+  const bucketMotion = useWorkflowBucketMotion({
+    scopeKey: `${scrollMemoryKey}|${columnsShown ? 'columns' : sections ? 'group' : 'list'}|${filterScopeKey}`,
+    counts: sectionCounts,
+    countsSettled,
+  });
   const groups = useMemo(
     () =>
       sections
@@ -476,6 +490,7 @@ export function SpaceThreadsList({
       {columnsShown && sections ? (
         <SpaceThreadsColumnsBody
           sections={sections}
+          bucketMotion={bucketMotion}
           foldedSections={foldedSections}
           sectionOrder={sectionOrder}
           entryByKey={entryByKey}
@@ -490,6 +505,7 @@ export function SpaceThreadsList({
       ) : (
         <SpaceThreadsVerticalBody
           groups={groups}
+          bucketMotion={bucketMotion}
           sections={sections}
           foldedSections={foldedSections}
           singleBucketTab={singleBucketTab}
