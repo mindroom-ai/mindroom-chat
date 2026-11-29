@@ -71,7 +71,9 @@ it('bounds and wraps the collapsed excerpt even for a single long source line', 
   const code = container.querySelector('code');
   expect(code?.style.overflowWrap).toBe('anywhere');
   expect(code?.textContent).not.toBe(source);
+  expect(code?.parentElement?.style.maxHeight).toBe('');
   fireEvent.click(toggle);
   expect(code?.textContent).toBe(source);
+  expect(code?.parentElement?.style.maxHeight).toBe('18.75rem');
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
 });

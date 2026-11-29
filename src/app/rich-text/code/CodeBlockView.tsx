@@ -255,7 +255,11 @@ export function CodeBlockView({
     </button>
   );
 
-  const maxHeight = collapsed && !plainText ? `${collapsedLines * 1.5}em` : expandedMaxHeight;
+  const maxHeight = expanded
+    ? expandedMaxHeight
+    : collapsed && !plainText
+      ? `${collapsedLines * 1.5}em`
+      : undefined;
   const sourceBody = (
     <>
       {/* Native scroll areas need a tab stop for keyboard scrolling. */}
