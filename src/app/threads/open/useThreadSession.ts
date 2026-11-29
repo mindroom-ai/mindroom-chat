@@ -1,5 +1,6 @@
 import { startTransition, useLayoutEffect, useRef, useState } from 'react';
 import { Direction } from 'matrix-js-sdk';
+import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
@@ -26,20 +27,6 @@ import type {
   ThreadTargetCommands,
   ThreadSessionCommands,
 } from './threadSessionTypes';
-
-const afterNextPaint = (run: () => void) => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const schedule = () => {
-    timer = setTimeout(run, 0);
-  };
-  const frame =
-    typeof requestAnimationFrame === 'function' ? requestAnimationFrame(schedule) : undefined;
-  if (frame === undefined) schedule();
-  return () => {
-    if (frame !== undefined) cancelAnimationFrame(frame);
-    clearTimeout(timer);
-  };
-};
 
 const initialState = {
   open: {
@@ -487,7 +474,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           );
           void load().catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
         };
-        // React 19 can flush this passive effect inside the native click, and Chromium
+        // React can start the open effect inside the native click, and Chromium
         // keeps its event priority through microtasks. Start work after the slide's first frame.
         const cancelWork = deferWork ? afterNextPaint(startWork) : undefined;
         if (!cancelWork) startWork();

@@ -11,6 +11,7 @@ import {
   type ThreadRecordChanges,
 } from '../../event-store/threads/threadRecord';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
+import { afterNextPaint } from '../../lib/nextPaint';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { useSyncEngine } from '../../event-store/engine/engineContext';
@@ -84,21 +85,6 @@ const getRootRevision = (room: Room, rootEvent: MatrixEvent): number => {
   );
 };
 
-// A passive effect can run in flushSync. Queue a task after the next frame, not inside it.
-const afterRoomPaint = (run: () => void) => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const schedule = () => {
-    timer = setTimeout(run, 0);
-  };
-  const frame =
-    typeof requestAnimationFrame === 'function' ? requestAnimationFrame(schedule) : undefined;
-  if (frame === undefined) schedule();
-  return () => {
-    if (frame !== undefined) cancelAnimationFrame(frame);
-    clearTimeout(timer);
-  };
-};
-
 /**
  * The room's threads, unread first and then by activity, and their unread marks.
  * `overviewChanges` and `overviewRefreshCounter` are the room's (`useThreadOverviewRefreshCounter`):
@@ -165,7 +151,7 @@ export const useRoomThreadList = (
       }
     };
     const cancelRestore = roomThreadListIsListed(room)
-      ? afterRoomPaint(() => {
+      ? afterNextPaint(() => {
           void restore();
         })
       : undefined;
@@ -317,7 +303,7 @@ export const useRoomThreadList = (
     const signal = abortController.signal;
     const cancelRootCheck =
       !paused && listed
-        ? afterRoomPaint(() => {
+        ? afterNextPaint(() => {
             void loadThreads(signal, true);
           })
         : undefined;

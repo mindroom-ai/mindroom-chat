@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'events';
 import { act, renderHook } from '@testing-library/react';
-import { MatrixEvent, MatrixEventEvent, RoomEvent, ThreadEvent, type Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  RoomEvent,
+  ThreadEvent,
+} from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { groupThreadForks, useThreadForks, useWarmThreadForkIndex } from './useThreadForks';
 
@@ -156,6 +164,26 @@ describe('useThreadForks', () => {
     nextThread.unmount();
     expect(emitter.listenerCount(ThreadEvent.New)).toBe(0);
     expect(clientEmitter.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+  });
+
+  it('rekeys a warm fork when the SDK confirms its local echo without inserting a new event', () => {
+    const fork = root('~local', 10, { thread_id: '$parent', event_id: '$point' });
+    const userId = fork.getSender()!;
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    client.emitter = mx as unknown as EventEmitter;
+    const room = new Room(ROOM, mx, userId);
+    fork.setStatus(EventStatus.SENDING);
+    room.addPendingEvent(fork, 'fork-transaction');
+    const getThreads = vi.spyOn(room, 'getThreads');
+    const { result, unmount } = renderHook(() => useThreadForks(room, '$parent'));
+    expect(result.current.get('$point')).toEqual([{ threadId: '~local', ts: 10 }]);
+
+    act(() => room.updatePendingEvent(fork, EventStatus.SENT, '$confirmed'));
+    expect(fork.getId()).toBe('$confirmed');
+    expect(result.current.get('$point')).toEqual([{ threadId: '$confirmed', ts: 10 }]);
+    expect(getThreads).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(room.listenerCount(RoomEvent.LocalEchoUpdated)).toBe(0);
   });
 
   it('reads the roots of the room: its threads and its loaded timeline', () => {

@@ -194,7 +194,7 @@ it('includes ownership if an attachment is admitted between the edit-only probe 
   ]);
 });
 
-it('retires an attachment when its root and a later text revision land in separate thread scopes in one batch', async () => {
+it('never admits an attachment superseded by text in another scope of the same batch', async () => {
   const ctx = client();
   const original = raw('$owner', 1, text);
   const root = persistThreadEventCacheSnapshotCommitted({
@@ -205,9 +205,7 @@ it('retires an attachment when its root and a later text revision land in separa
   }).write;
   const newer = writeThread(ctx, edited(original, 3, text));
   expect(await Promise.all([root, newer])).toEqual([true, true]);
-  expect(await readOwnerRefs(ctx.sessionId, '$owner')).toMatchObject([
-    { mxcUri: '', revisionId: '$edit-3' },
-  ]);
+  expect(await readOwnerRefs(ctx.sessionId, '$owner')).toEqual([]);
 });
 
 it.each(['room', 'thread', 'room-thread-reply'] as const)(
@@ -367,6 +365,36 @@ it('keeps newer attachment ownership when another scope first receives an older 
   ).toEqual([
     expect.objectContaining({ eventId: '$owner', revisionId: '$latest', status: 'cached' }),
   ]);
+});
+
+it('does not restore attachment ownership when room backfill sees an older edit of a cached thread root', async () => {
+  const ctx = client();
+  const original = raw('$root', 1, text);
+  const newer = edited(original, 3, { ...text, body: 'newer plain text' });
+  createEnginePersistFacade({ sessionId: ctx.sessionId }).persistThreadEventCache(
+    ctx.room,
+    '$root',
+    [],
+    newer
+  );
+  await vi.waitFor(async () => {
+    const root = await loadCachedThreadEvent(ctx.sessionId, roomId, '$root', '$root');
+    expect(root?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe('$edit-3');
+  });
+  expect(await readOwnerRefs(ctx.sessionId, '$root')).toEqual([]);
+
+  const older = edited(original, 2, body('obsolete'));
+  const backfill = await persistRoomChunkWithPreferLive({
+    ...ctx,
+    chunk: [original, older.replacingEvent()!.event],
+  });
+  const roomCopy = await loadCachedRoomEvent(ctx.sessionId, roomId, '$root');
+  expect(roomCopy?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe('$edit-2');
+  expect(await readRoomAttachmentStorage(ctx.sessionId, roomId)).toMatchObject({
+    missingEssential: 0,
+  });
+  await prefetchEventAttachments(ctx.mx, backfill!.events);
+  expect(await loadCachedAttachment(ctx.sessionId, 'mxc://test/obsolete')).toBeUndefined();
 });
 
 it('admits attachment ownership for a metadata-only thread root', async () => {

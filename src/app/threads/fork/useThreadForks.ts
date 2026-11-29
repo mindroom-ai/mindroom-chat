@@ -7,6 +7,7 @@ import {
   type MatrixClient,
   type MatrixEvent,
   type Room,
+  type RoomEventHandlerMap,
   type Thread,
 } from 'matrix-js-sdk';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
@@ -108,12 +109,18 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
     parents.forEach((_roots, parent) => publish(parent));
   };
   const notify = () => subscribers.forEach((listener) => listener());
-  const update = (event: MatrixEvent) => {
+  const update = (event: MatrixEvent, oldEventId?: string) => {
     const id = event.getId();
     if (!id) return;
     const next = readFork(room, event);
+    const replacedParent = oldEventId && oldEventId !== id ? remove(oldEventId) : undefined;
     const before = forks.get(id);
-    if (before?.parent === next?.parent && before?.point === next?.point && before?.ts === next?.ts)
+    if (
+      !replacedParent &&
+      before?.parent === next?.parent &&
+      before?.point === next?.point &&
+      before?.ts === next?.ts
+    )
       return;
     const oldParent = remove(id);
     if (next) {
@@ -121,6 +128,8 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
       publish(next.parent);
     }
     if (oldParent && oldParent !== next?.parent) publish(oldParent);
+    if (replacedParent && replacedParent !== oldParent && replacedParent !== next?.parent)
+      publish(replacedParent);
     notify();
   };
   const onTimeline = (
@@ -132,6 +141,13 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
     if (eventRoom !== room) return;
     if (!removed) update(event);
     else if (forks.has(event.getId() ?? '')) onReset(room);
+  };
+  const onLocalEcho: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (
+    event,
+    eventRoom,
+    oldId
+  ) => {
+    if (eventRoom === room && oldId && oldId !== event.getId()) update(event, oldId);
   };
   const onDecrypted = (event: MatrixEvent) => {
     if (event.getRoomId() === room.roomId) update(event);
@@ -162,6 +178,7 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
         mx.on(RoomEvent.TimelineReset, onReset);
         mx.on(RoomEvent.Redaction, onRedaction);
         mx.on(MatrixEventEvent.Decrypted, onDecrypted);
+        room.on(RoomEvent.LocalEchoUpdated, onLocalEcho);
         room.on(ThreadEvent.New, onThread);
         room.on(ThreadEvent.Delete, onDelete);
         rebuild();
@@ -174,6 +191,7 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
         mx.removeListener(RoomEvent.TimelineReset, onReset);
         mx.removeListener(RoomEvent.Redaction, onRedaction);
         mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
+        room.removeListener(RoomEvent.LocalEchoUpdated, onLocalEcho);
         room.removeListener(ThreadEvent.New, onThread);
         room.removeListener(ThreadEvent.Delete, onDelete);
         forkIndexes.delete(room);
