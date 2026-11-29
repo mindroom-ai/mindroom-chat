@@ -10,6 +10,7 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { listSessions } from '../session/sessions';
+import { getSafeLocalStorage } from '../../lib/safeLocalStorage';
 import { sidebarFoldsPendingStorageKey } from '../../preferences/accountStorageKeys';
 import {
   SIDEBAR_FOLDS_EVENT_TYPE,
@@ -190,9 +191,26 @@ export const bindSidebarFolds = (
   const onAccountData = (event: MatrixEvent) => {
     if (event.getType() === SIDEBAR_FOLDS_EVENT_TYPE && ownsBinding()) publish(event.getContent());
   };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== key) return;
+    const storage = getSafeLocalStorage();
+    if (!storage || event.storageArea !== storage || !ownsBinding()) return;
+    try {
+      // A queued event can be older than this tab's latest edit. Ignore it, or a denied read.
+      if (storage.getItem(key) !== event.newValue) return;
+    } catch {
+      return;
+    }
+    const folds = loadPendingSidebarFolds(userId, deviceId);
+    const edited = Object.entries(folds).some(([id, closed]) => previous[id] !== closed);
+    previous = folds; // Adopt the other tab's snapshot without persisting it back.
+    store.set(pendingSidebarFoldsAtom, { userId, deviceId, folds });
+    if (edited) schedule();
+  };
   const stopPending = store.sub(pendingSidebarFoldsAtom, () => {
     if (!ownsBinding()) return;
     const folds = pending();
+    if (folds === previous) return;
     const edits = changed(folds, previous);
     // Other tabs on this device may have persisted edits since this tab loaded its own.
     const persisted = loadPendingSidebarFolds(userId, deviceId);
@@ -208,12 +226,14 @@ export const bindSidebarFolds = (
   });
   mx.on(ClientEvent.Sync, onSync);
   mx.on(ClientEvent.AccountData, onAccountData);
+  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
   schedule();
   return () => {
     active = false;
     clearTimeout(timer);
     stopPending();
     stopDefaults();
+    if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
     mx.removeListener(ClientEvent.Sync, onSync);
     mx.removeListener(ClientEvent.AccountData, onAccountData);
   };

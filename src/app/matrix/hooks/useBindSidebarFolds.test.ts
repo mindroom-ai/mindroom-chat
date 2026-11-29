@@ -236,6 +236,26 @@ it('keeps edits from two offline tabs after closing both and reloading', async (
   expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({});
 });
 
+it('flushes an offline edit from a closed tab when the other tab reconnects', async () => {
+  const first = login(ALICE, 'A', true).open();
+  const client = login(ALICE, 'A', true);
+  const surviving = client.open();
+  first.toggle(WORK, true);
+  first.stop();
+
+  const key = sidebarFoldsPendingStorageKey(ALICE, 'A');
+  const newValue = localStorage.getItem(key);
+  const setItem = vi.spyOn(Storage.prototype, 'setItem');
+  window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage, newValue }));
+  const echoedWrites = setItem.mock.calls.length;
+  setItem.mockRestore();
+  expect(echoedWrites).toBe(0);
+  expect(surviving.closed(WORK)).toBe(true);
+  client.sync();
+  await debounce();
+  expect(client.write).toHaveBeenCalledExactlyOnceWith(EVENT, content({ [WORK]: true }));
+});
+
 it('does not delete newer or unrelated persisted edits when a tab confirms its own', async () => {
   const client = login();
   const a = client.open();
