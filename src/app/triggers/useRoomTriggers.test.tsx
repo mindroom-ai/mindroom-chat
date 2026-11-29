@@ -17,7 +17,11 @@ import { EXTERNAL_TRIGGER_ID_KEY, SOURCE_KIND_KEY } from '../matrix/protocol/tri
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRoomTriggers } from './useRoomTriggers';
-import { roomTriggersQueryKey } from './useClientTriggers';
+import {
+  invalidateTriggerQueries,
+  isClientTriggersUnsupported,
+  roomTriggersQueryKey,
+} from './useClientTriggers';
 import { triggerRowJson } from './useRoomTriggers.test.shared';
 
 type SendFn = (path: string, init?: RequestInit) => Promise<Response>;
@@ -288,9 +292,9 @@ describe('useRoomTriggers', () => {
     expect(mocks.send).not.toHaveBeenCalled();
 
     mocks.server = { apiUrl: 'https://mindroom.example.org', pending: false };
-    mocks.send.mockRejectedValueOnce(new Error('offline'));
+    mocks.send.mockRejectedValue(new Error('offline'));
     rerender();
-    await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.triggers).toEqual([]);
     expect(result.current.loadFailed).toBe(true);
@@ -312,6 +316,7 @@ describe('useRoomTriggers', () => {
       });
     const { result, unmount } = mount();
     await waitFor(() => expect(result.current.triggers).toHaveLength(1));
+    expect(isClientTriggersUnsupported(legacy)).toBe(true);
     await act(async () => {
       await result.current.refetch();
     });
@@ -329,6 +334,48 @@ describe('useRoomTriggers', () => {
       roomPath,
       roomPath,
     ]);
+  });
+
+  it('falls back after a transport error without disabling the shared query', async () => {
+    const apiUrl = 'https://cross-origin.example.org';
+    mocks.server = { apiUrl, pending: false };
+    const queryClient = new QueryClient();
+    const room = makeRoom(ROOM_ID);
+    const roomPath = `/api/rooms/${encodeURIComponent(ROOM_ID)}/triggers`;
+    mocks.send.mockImplementation(async (path) => {
+      if (path === roomPath) return new Response(JSON.stringify({ triggers: [makeRow('room')] }));
+      throw new TypeError('Failed to fetch');
+    });
+
+    const { result } = renderHook(() => useRoomTriggers(room), {
+      wrapper: makeWrapper(queryClient),
+    });
+    await waitFor(() => expect(result.current.triggers.map((t) => t.triggerId)).toEqual(['room']));
+    expect(result.current.loadFailed).toBe(false);
+    expect(isClientTriggersUnsupported(apiUrl)).toBe(false);
+
+    mocks.send.mockRejectedValue(new TypeError('Failed to fetch'));
+    await act(async () => {
+      await result.current.refetch();
+    });
+    await waitFor(() => expect(result.current.loadFailed).toBe(true));
+    expect(mocks.send.mock.calls.map(([path]) => path)).toEqual([
+      '/api/client/triggers',
+      roomPath,
+      roomPath,
+    ]);
+
+    mocks.send.mockImplementation(async (path) => {
+      if (path === '/api/client/triggers') return clientResponse(makeRow('client'));
+      throw new TypeError('Failed to fetch');
+    });
+    await act(async () => {
+      await invalidateTriggerQueries(queryClient, mx, apiUrl);
+    });
+    await waitFor(() =>
+      expect(result.current.triggers.map((t) => t.triggerId)).toEqual(['client'])
+    );
+    expect(result.current.loadFailed).toBe(false);
   });
 
   it('ignores refetch while server resolution is pending with a provisional URL or when not joined', async () => {

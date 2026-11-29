@@ -32,7 +32,11 @@ export function useRoomTriggers(room: Room) {
     ...clientTriggersOptions(mx, apiUrl ?? ''),
     enabled: enabled && !unsupported,
   });
-  const useFallback = unsupported || clientQuery.data === 'unsupported';
+  // Older cross-origin servers can reject the preflight instead of returning a readable 404.
+  const useFallback =
+    unsupported ||
+    clientQuery.data === 'unsupported' ||
+    (clientQuery.isError && clientQuery.data == null);
   const roomQuery = useQuery({
     ...triggerCacheOptions,
     queryKey: roomTriggersQueryKey(
