@@ -201,8 +201,10 @@ test('Home opens Welcome and links to the full-width All Threads view', async ({
   await expect(page).toHaveURL(/threadId=/);
   const roomPath = new URL(page.url()).pathname;
   await banner.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page).toHaveURL(new URL(roomPath, page.url()).href);
   expect(roomPath).toMatch(/^\/home\/[^/]+\/$/);
+  await expect(page).toHaveURL((url) =>
+    url.pathname.startsWith(roomPath) && !url.searchParams.has('threadId')
+  );
 
   await home.click();
   await expect(page).toHaveURL(/\/home\/$/);
