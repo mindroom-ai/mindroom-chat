@@ -144,7 +144,7 @@ export function AllThreadsStage({
               >
                 <PassivePeekContext.Provider value={stage.parked}>
                   <AllThreadsPassiveContext.Provider value={stage.parked && stage.peeking}>
-                    <Activity mode={stage.underVisible ? 'visible' : 'hidden'}>
+                    <Activity key={overview} mode={stage.underVisible ? 'visible' : 'hidden'}>
                       <Suspense fallback={null}>{overview === 'home' ? home : threads}</Suspense>
                     </Activity>
                   </AllThreadsPassiveContext.Provider>
