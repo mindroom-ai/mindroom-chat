@@ -18,6 +18,8 @@ import {
 const API = 'http://127.0.0.1:29597';
 const before = process.env.TRIGGER_LATER_BEFORE === '1';
 const phase = before ? 'before' : 'after';
+// Keep the mocked deployment config in use when navigating from sign-in into the room.
+test.use({ serviceWorkers: 'block' });
 const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, content-type',
