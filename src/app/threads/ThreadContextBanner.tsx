@@ -237,6 +237,36 @@ function TagPills({
   );
 }
 
+function SubtitleStatus({ text, snoozed = false }: { text: string; snoozed?: boolean }) {
+  return (
+    <Box
+      as="span"
+      className={classNames(
+        css.ScheduledIndicator,
+        snoozed && threadIndicatorCss.ThreadScheduledIndicator
+      )}
+      alignItems="Center"
+      gap="100"
+      data-thread-snoozed={snoozed ? 'true' : undefined}
+      data-thread-ignored={snoozed ? undefined : 'true'}
+    >
+      {snoozed ? (
+        <IconClock
+          size={12}
+          stroke={1.8}
+          className={threadIndicatorCss.ThreadScheduledIcon}
+          aria-hidden="true"
+        />
+      ) : (
+        <Icon size="50" src={Icons.EyeBlind} aria-hidden="true" />
+      )}
+      <Text as="span" size="T200" priority="300" truncate>
+        {text}
+      </Text>
+    </Box>
+  );
+}
+
 export function ThreadContextBanner({
   room,
   threadId,
@@ -685,23 +715,7 @@ export function ThreadContextBanner({
                     {snoozedText && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
                         {(title || hasScheduled || hasTriggers) && metadataDot}
-                        <Box
-                          as="span"
-                          className={`${css.ScheduledIndicator} ${threadIndicatorCss.ThreadScheduledIndicator}`}
-                          alignItems="Center"
-                          gap="100"
-                          data-thread-snoozed="true"
-                        >
-                          <IconClock
-                            size={12}
-                            stroke={1.8}
-                            className={threadIndicatorCss.ThreadScheduledIcon}
-                            aria-hidden="true"
-                          />
-                          <Text as="span" size="T200" priority="300" truncate>
-                            {snoozedText}
-                          </Text>
-                        </Box>
+                        <SubtitleStatus snoozed text={snoozedText} />
                         {headerModel.canEdit && (
                           <button
                             type="button"
@@ -718,18 +732,7 @@ export function ThreadContextBanner({
                     {isIgnored && (
                       <Box as="span" className={css.ScheduledWrap} alignItems="Center" gap="100">
                         {(title || hasScheduled || hasTriggers || snoozedText) && metadataDot}
-                        <Box
-                          as="span"
-                          className={css.ScheduledIndicator}
-                          alignItems="Center"
-                          gap="100"
-                          data-thread-ignored="true"
-                        >
-                          <Icon size="50" src={Icons.EyeBlind} aria-hidden="true" />
-                          <Text as="span" size="T200" priority="300" truncate>
-                            {t('threadActions.ignored')}
-                          </Text>
-                        </Box>
+                        <SubtitleStatus text={t('threadActions.ignored')} />
                         <button
                           type="button"
                           className={css.SubtitleAction}

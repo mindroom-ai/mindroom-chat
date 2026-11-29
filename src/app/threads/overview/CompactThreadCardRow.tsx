@@ -258,13 +258,19 @@ export const CompactThreadCardRow = React.memo(
             ignored={viewModel.isIgnored}
             ignoreLabel={
               confirmed
-                ? t(viewModel.isIgnored ? 'threadActions.unignoreShort' : 'threadActions.ignoreShort')
+                ? t(
+                    viewModel.isIgnored
+                      ? 'threadActions.unignoreShort'
+                      : 'threadActions.ignoreShort'
+                  )
                 : undefined
             }
             snoozed={snoozed}
             snoozeLabel={canSnooze ? (snoozed ? unsnoozeLabel : snoozeLabel) : undefined}
             onIgnore={handleIgnore}
-            onSwipe={swipeEnabled ? (wasResolved) => onSetResolved(rootId, !wasResolved) : undefined}
+            onSwipe={
+              swipeEnabled ? (wasResolved) => onSetResolved(rootId, !wasResolved) : undefined
+            }
             onSnooze={canSnooze ? handleSnooze : undefined}
           >
             <MessageRowBoundary

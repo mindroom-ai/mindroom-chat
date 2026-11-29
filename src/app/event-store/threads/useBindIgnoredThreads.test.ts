@@ -120,7 +120,8 @@ it('cancels an ignore undone before debounce without writing, and delivers later
   const second = login({ deviceId: 'bakery' });
   const a = first.open();
   const b = second.open();
-  a.ignore();
+  expect(a.ignore()).toBe(true);
+  expect(a.ignore()).toBe(false);
   expect(a.ignored()).toEqual(entry);
   await debounce(199);
   a.undo();
@@ -179,6 +180,7 @@ it('restores offline edits and retries transient failures against the homeserver
   expect(first.ignored()).toEqual(entry);
   first.undo();
   first.stop();
+  expect(first.ignore()).toBe(false);
   const client = login({ cached: true });
   const second = client.open();
   client.receive(content(ignoredGarden));
@@ -206,6 +208,7 @@ it('adopts pending edits from another tab and does not overwrite unsupported acc
   window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
   expect(view.ignored()).toEqual(entry);
   await debounce();
+  expect(client.read).toHaveBeenCalledTimes(1);
   expect(client.write).not.toHaveBeenCalled();
 });
 

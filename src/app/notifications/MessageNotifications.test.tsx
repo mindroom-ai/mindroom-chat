@@ -243,7 +243,7 @@ describe('MessageNotificationsFeature', () => {
     const watermark = Date.now() - 1_000;
     store.set(ignoredThreadsAccountAtom, {
       userId: ME,
-      rooms: { [ROOM]: { '$herbs': { ignored_at: watermark, watermark_ts: watermark } } },
+      rooms: { [ROOM]: { $herbs: { ignored_at: watermark, watermark_ts: watermark } } },
     });
     render('/home/', true, store);
     actions = { notify: true, tweaks: { highlight: true, sound: 'default' } };

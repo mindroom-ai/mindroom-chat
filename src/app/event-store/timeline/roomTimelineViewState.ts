@@ -31,7 +31,8 @@ export const listedThreadFilterState = (
   state: ThreadFilterState,
   threadSections: boolean
 ): ThreadFilterState => {
-  if (!threadSections || (state.snoozed !== 'exclude' && state.resolved !== 'exclude')) return state;
+  if (!threadSections || (state.snoozed !== 'exclude' && state.resolved !== 'exclude'))
+    return state;
   return {
     ...state,
     snoozed: state.snoozed === 'exclude' ? 'any' : state.snoozed,

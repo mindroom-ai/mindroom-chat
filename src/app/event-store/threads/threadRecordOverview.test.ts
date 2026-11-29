@@ -459,7 +459,7 @@ it('hides ignored threads ahead of status OR, including with no other filters', 
   expect(filterThreadRecordRootIds(ids, makeDefaultState(), records)).toEqual(['$pottery']);
   expect(filterThreadRecordRootIds(ids, status, records)).toEqual(['$pottery']);
   expect(filterThreadRecordRootIds(ids, { ...status, ignored: 'any' }, records)).toEqual(ids);
-  expect(filterThreadRecordRootIds(ids, makeDefaultState({ ignored: 'include' }), records)).toEqual([
-    '$herbs',
-  ]);
+  expect(filterThreadRecordRootIds(ids, makeDefaultState({ ignored: 'include' }), records)).toEqual(
+    ['$herbs']
+  );
 });

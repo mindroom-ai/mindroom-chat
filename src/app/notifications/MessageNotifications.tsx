@@ -28,9 +28,9 @@ import { getSenderName } from '../matrix/room';
 import { MINDROOM_FAVICON_SRC } from '../ui/branding/branding';
 import { revealDirectionControls } from '../ui/directional';
 import { createDecryptionWaits, isAwaitingDecryption } from '../matrix/decryptionWaits';
+import { getCurrentThreadIgnoreEntry } from '../event-store/threads/threadIgnoreLookup';
 import {
   getThreadIgnoreEventRootId,
-  isThreadCurrentlyIgnored,
   shouldEventWakeIgnoredThread,
 } from '../event-store/threads/threadIgnoreWake';
 import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
@@ -220,13 +220,9 @@ export function MessageNotificationsFeature() {
       if (!ignored || !userId) return false;
       const threadRootId =
         notice.threadId ?? getThreadIgnoreEventRootId(room, event) ?? notice.eventId;
-      const entry = ignored[threadRootId];
+      const entry = getCurrentThreadIgnoreEntry(room, threadRootId, userId, ignored[threadRootId]);
       // The wake listener need not have seen this event yet.
-      return (
-        !!entry &&
-        isThreadCurrentlyIgnored({ room, threadRootId, userId, entry }) &&
-        !shouldEventWakeIgnoredThread({ room, event, userId, entry })
-      );
+      return !!entry && !shouldEventWakeIgnoredThread({ room, event, userId, entry });
     };
     const consider = (event: MatrixEvent, room: Room) => {
       const now = Date.now();
@@ -243,7 +239,8 @@ export function MessageNotificationsFeature() {
           if (
             !readMessageNotice(client, room, event, now) ||
             isMutedByThreadIgnore(notice, event, room)
-          ) return;
+          )
+            return;
           showNotice(client, notice, settings, activeByRoom);
         }, FINISHED_REPLY_HOLD_MS);
         held.add(timer);

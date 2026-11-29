@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
-import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWake';
+import { isThreadIgnoredIn } from '../event-store/threads/threadIgnoreLookup';
 import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { allInvitesAtom } from '../matrix/state/inviteList';
@@ -58,14 +58,8 @@ const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } 
     };
     const built = buildActivityRows({
       entries: index.entries.values(),
-      isThreadIgnored: ({ roomId, threadRootId, threadRecord }) => {
-        const entry = ignoredThreads[roomId]?.[threadRootId];
-        const room = entry && mx.getRoom(roomId);
-        return Boolean(
-          room &&
-            isThreadCurrentlyIgnored({ room, threadRootId, userId, entry, record: threadRecord })
-        );
-      },
+      isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
+        isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
       signals,
       invites: readActivityInvites(mx, inviteIds),
       now,

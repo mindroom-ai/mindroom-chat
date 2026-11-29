@@ -45,7 +45,9 @@ describe('roomThreadOverviewModel', () => {
       const show = makeDefaultState({ ignored: 'any' });
       const only = makeDefaultState({ ignored: 'include' });
       expect(deserializeThreadFilterState(serializeThreadFilterState(show)).ignored).toBe('any');
-      expect(deserializeThreadFilterState(serializeThreadFilterState(only)).ignored).toBe('include');
+      expect(deserializeThreadFilterState(serializeThreadFilterState(only)).ignored).toBe(
+        'include'
+      );
       expect(hasActiveThreadFilters(show)).toBe(true);
       expect(createThreadSortControlSignature({ state: show })).not.toBe(
         createThreadSortControlSignature({ state: only })

@@ -24,13 +24,14 @@ export const useToggleThreadIgnore = (room: Room, threadRootId: string, record?:
       beforeChange?.(!ignored);
       if (ignored) {
         unignoreThread(store, roomId, threadRootId);
-      } else {
+      } else if (
         ignoreThread(
           store,
           roomId,
           threadRootId,
           computeThreadIgnoreWatermarkTs({ room, threadRootId, record, now: Date.now() })
-        );
+        )
+      ) {
         showThreadIgnoreUndo(store, roomId, threadRootId);
       }
     },

@@ -794,11 +794,13 @@ describe('CompactRoomView', () => {
       editor = create(React.createElement(CompactRoomView, props));
     });
     const swipeActions = (renderer: ReturnType<typeof create>) =>
-      renderer.root.findAllByType(CompactCardSwipe).map(({ props }) => [
-        props.enabled,
-        typeof props.onIgnore === 'function',
-        typeof props.onSwipe === 'function',
-      ]);
+      renderer.root
+        .findAllByType(CompactCardSwipe)
+        .map(({ props }) => [
+          props.enabled,
+          typeof props.onIgnore === 'function',
+          typeof props.onSwipe === 'function',
+        ]);
 
     expect(swipeActions(editor)).toEqual([
       [true, true, false],

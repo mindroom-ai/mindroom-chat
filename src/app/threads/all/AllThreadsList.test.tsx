@@ -137,7 +137,10 @@ describe('AllThreadsList', () => {
     };
     rerenderProps({
       ignoredFilter: 'any',
-      entryByKey: new Map([[first.key, ignored], [second.key, second]]),
+      entryByKey: new Map([
+        [first.key, ignored],
+        [second.key, second],
+      ]),
     });
     const card = screen.getByRole('button', { name: /Potting herbs.*Ignored$/ });
     expect(card.getAttribute('data-thread-ignored')).toBe('true');
@@ -149,6 +152,15 @@ describe('AllThreadsList', () => {
     fireEvent.click(show);
     expect(document.activeElement).toBe(show);
     expect(store.get(effectiveIgnoredThreadsAtom)[ROOM_A]).toBeUndefined();
+  });
+
+  it('does not offer Undo when the ignore account is unbound', () => {
+    const thread = makeEntry(ROOM_A, '$herbs', 'Potting herbs', NOW);
+    const { store } = renderList([thread]);
+    act(() => store.set(ignoredThreadsAccountAtom, undefined));
+    fireEvent.click(screen.getByRole('button', { name: 'Not for me' }));
+    expect(store.get(effectiveIgnoredThreadsAtom)[ROOM_A]).toBeUndefined();
+    expect(store.get(threadIgnoreUndoAtom)).toBeUndefined();
   });
 
   it('bands List only when timeBands is enabled and never reorders pinned cards', () => {

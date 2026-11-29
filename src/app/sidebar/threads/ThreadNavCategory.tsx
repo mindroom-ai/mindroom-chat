@@ -30,7 +30,7 @@ import { useCategoryHandler } from '../../ui/nav/useCategoryHandler';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
-import { isThreadCurrentlyIgnored } from '../../event-store/threads/threadIgnoreWake';
+import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
 import { effectiveIgnoredThreadsAtom } from '../../preferences/roamingIgnoredThreads';
 import { isInSpace } from '../../matrix/state/spaceAncestors';
 import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
@@ -133,24 +133,9 @@ export function ThreadNavCategory({ spaceId }: ThreadNavCategoryProps) {
         ) {
           return false;
         }
-        const entry = ignoredThreads[roomId]?.[threadRootId];
-        const room = entry && mx.getRoom(roomId);
-        return (
-          !room ||
-          !isThreadCurrentlyIgnored({ room, threadRootId, userId, entry, record: threadRecord })
-        );
+        return !isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord);
       }),
-    [
-      archivedRooms,
-      ignoredThreads,
-      index.entries,
-      involvedOnly,
-      mx,
-      pinned,
-      roomToParents,
-      spaceId,
-      userId,
-    ]
+    [archivedRooms, ignoredThreads, index.entries, involvedOnly, mx, pinned, roomToParents, spaceId]
   );
   const entries = useMemo(
     () =>

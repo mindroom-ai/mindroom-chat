@@ -89,7 +89,7 @@ import {
   useRoomIgnoredThreads,
   type IgnoredThreadEntry,
 } from '../../preferences/roamingIgnoredThreads';
-import { isThreadCurrentlyIgnored } from '../../event-store/threads/threadIgnoreWake';
+import { getCurrentThreadIgnoreEntry } from '../../event-store/threads/threadIgnoreLookup';
 
 type ThreadResolutionLike = {
   isResolved: boolean;
@@ -821,12 +821,8 @@ export const useThreadIndex = ({
         const triggers = triggerStates.get(id);
         const isStreaming = activeRunThreads.has(id);
         const hasWaitingSignal = waitingRootIds.has(id) || undefined;
-        const entry = roomIgnored[id];
-        const isIgnored = Boolean(
-          currentUserId &&
-          entry &&
-          isThreadCurrentlyIgnored({ room, threadRootId: id, userId: currentUserId, entry, record })
-        );
+        const entry = getCurrentThreadIgnoreEntry(room, id, currentUserId, roomIgnored[id], record);
+        const isIgnored = !!entry;
         if (
           !flags &&
           !triggers &&

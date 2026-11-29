@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWake';
+import { getCurrentThreadIgnoreEntry } from '../event-store/threads/threadIgnoreLookup';
 import { effectiveIgnoredThreadsAtom } from '../preferences/roamingIgnoredThreads';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
 import { getThreadsPath } from '../routes/pathUtils';
@@ -97,20 +97,17 @@ export function HomeRecentThreads() {
   const index = useAtomValue(crossRoomThreadIndexAtom);
   const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
   const archived = useAtomValue(archivedRoomsAtom);
-  const visible = useMemo(
-    () =>
-      Array.from(index.entries.values()).filter(({ roomId, threadRootId, threadRecord }) => {
-        const room = mx.getRoom(roomId);
-        if (!room || !isRoomVisible(roomId, archived)) return false;
-        const entry = ignoredThreads[roomId]?.[threadRootId];
-        const userId = entry && mx.getUserId();
-        return (
-          !userId ||
-          !isThreadCurrentlyIgnored({ room, threadRootId, userId, entry, record: threadRecord })
-        );
-      }),
-    [archived, ignoredThreads, index.entries, mx]
-  );
+  const visible = useMemo(() => {
+    const userId = mx.getUserId();
+    return Array.from(index.entries.values()).filter(({ roomId, threadRootId, threadRecord }) => {
+      if (!isRoomVisible(roomId, archived)) return false;
+      const room = mx.getRoom(roomId);
+      const entry = ignoredThreads[roomId]?.[threadRootId];
+      return (
+        !!room && !getCurrentThreadIgnoreEntry(room, threadRootId, userId, entry, threadRecord)
+      );
+    });
+  }, [archived, ignoredThreads, index.entries, mx]);
   // Renewed when a snooze ends, so its thread is listed again then, as in the sidebar.
   const now = useSnoozeNow(useMemo(() => visible.map((entry) => entry.snoozedUntilTs), [visible]));
   const entries = useMemo(

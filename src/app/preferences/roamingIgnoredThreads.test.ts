@@ -63,13 +63,15 @@ it('caps by newest choice then room and root IDs, after applying deletions', () 
 it('shares unchanged room maps through optimistic edits and echoes, with no empty rooms', () => {
   const store = createStore();
   const synced = { [garden]: { $soil: entry }, [bakery]: { $bread: entry } };
+  expect(ignoreThread(store, garden, '$soil', entry)).toBe(false);
   store.set(ignoredThreadsAccountAtom, { userId, rooms: synced });
   store.set(pendingIgnoredThreadsAtom, { userId, deviceId: 'garden', edits: {} });
   const before = store.get(effectiveIgnoredThreadsAtom);
   unignoreThread(store, garden, '$soil');
   expect(store.get(pendingIgnoredThreadsAtom)?.edits).toEqual({ [garden]: { $soil: null } });
   expect(store.get(effectiveIgnoredThreadsAtom)).toEqual({ [bakery]: { $bread: entry } });
-  ignoreThread(store, garden, '$soil', entry);
+  expect(ignoreThread(store, garden, '$soil', entry)).toBe(true);
+  expect(ignoreThread(store, garden, '$soil', entry)).toBe(false);
   expect(store.get(pendingIgnoredThreadsAtom)?.edits).toEqual({});
   store.set(ignoredThreadsAccountAtom, {
     userId,

@@ -100,30 +100,30 @@ const capRooms = (rooms: IgnoredThreadsByRoom): IgnoredThreadsByRoom => {
   return capped;
 };
 
-const readRooms = (content: unknown): IgnoredThreadsByRoom =>
-  isRecord(content) && content.version === IGNORED_THREADS_VERSION
-    ? applyEdits(EMPTY_ROOMS, readEdits(content.rooms))
-    : EMPTY_ROOMS;
-
-export const capIgnoredThreads = (rooms: unknown): IgnoredThreadsByRoom =>
-  capRooms(applyEdits(EMPTY_ROOMS, readEdits(rooms)));
+const readRooms = (value: unknown, edits?: IgnoredThreadEdits): IgnoredThreadsByRoom => {
+  const rooms = applyEdits(EMPTY_ROOMS, readEdits(value));
+  return capRooms(edits ? applyEdits(rooms, edits) : rooms);
+};
 
 export const readIgnoredThreads = (content: unknown): IgnoredThreadsByRoom =>
   isRecord(content) && content.version === IGNORED_THREADS_VERSION
-    ? capIgnoredThreads(content.rooms)
+    ? readRooms(content.rooms)
     : EMPTY_ROOMS;
 
 export const mergeIgnoredThreads = (
   content: unknown,
   edits: IgnoredThreadEdits
-): Record<string, unknown> | undefined => {
+): (IgnoredThreadsContent & Record<string, unknown>) | undefined => {
   const stored = isRecord(content) ? content : {};
   if (typeof stored.version === 'number' && stored.version > IGNORED_THREADS_VERSION)
     return undefined;
   return {
     ...stored,
     version: IGNORED_THREADS_VERSION,
-    rooms: capRooms(applyEdits(readRooms(stored), readEdits(edits))),
+    rooms: readRooms(
+      stored.version === IGNORED_THREADS_VERSION ? stored.rooms : undefined,
+      readEdits(edits)
+    ),
   };
 };
 
@@ -136,10 +136,7 @@ const ignoredThreadsOverlayAtom = atom((get) => {
     : account.rooms;
 });
 
-export const effectiveIgnoredThreadsAtom = selectAtom<
-  IgnoredThreadsByRoom,
-  IgnoredThreadsByRoom
->(
+export const effectiveIgnoredThreadsAtom = selectAtom<IgnoredThreadsByRoom, IgnoredThreadsByRoom>(
   ignoredThreadsOverlayAtom,
   (rooms, previous) => {
     if (!previous) return rooms;
@@ -177,7 +174,7 @@ export const useRoomIgnoredThreads = (
 };
 
 export const loadIgnoredThreadsCache = (userId: string): IgnoredThreadsByRoom =>
-  capIgnoredThreads(getLocalStorageItem<unknown>(ignoredThreadsCacheStorageKey(userId), null));
+  readRooms(getLocalStorageItem<unknown>(ignoredThreadsCacheStorageKey(userId), null));
 
 export const saveIgnoredThreadsCache = (userId: string, rooms: IgnoredThreadsByRoom): void => {
   setLocalStorageItem(
@@ -203,12 +200,12 @@ export const savePendingIgnoredThreads = (
 // A reversal matching the old account copy is still an edit once an opposing PUT has started.
 // The binding owns this transient baseline; only the pending edits are stored on disk.
 const awaitingEcho = new WeakMap<Store, IgnoredThreadEdits>();
-export const setIgnoredThreadsAwaitingEcho = (store: Store, edits: IgnoredThreadEdits): void => {
-  if (Object.keys(edits).length) awaitingEcho.set(store, edits);
+export const setIgnoredThreadsAwaitingEcho = (store: Store, edits?: IgnoredThreadEdits): void => {
+  if (edits && Object.keys(edits).length) awaitingEcho.set(store, edits);
   else awaitingEcho.delete(store);
 };
 
-const editIgnoredThread = (store: Store, roomId: string, rootId: string, entry: Edit): void => {
+const editIgnoredThread = (store: Store, roomId: string, rootId: string, entry: Edit): boolean => {
   const account = store.get(ignoredThreadsAccountAtom);
   const pending = store.get(pendingIgnoredThreadsAtom);
   if (
@@ -218,7 +215,7 @@ const editIgnoredThread = (store: Store, roomId: string, rootId: string, entry: 
     !rootId.startsWith('$') ||
     (entry !== null && !isEntry(entry))
   )
-    return;
+    return false;
   const inFlight = awaitingEcho.get(store)?.[roomId]?.[rootId];
   const synced = account.rooms[roomId]?.[rootId] ?? null;
   const minimal =
@@ -226,7 +223,7 @@ const editIgnoredThread = (store: Store, roomId: string, rootId: string, entry: 
     (inFlight === undefined || sameIgnoredThreadEdit(entry, inFlight))
       ? undefined
       : entry;
-  if (sameIgnoredThreadEdit(minimal, pending.edits[roomId]?.[rootId])) return;
+  if (sameIgnoredThreadEdit(minimal, pending.edits[roomId]?.[rootId])) return false;
   const edits = { ...pending.edits };
   const roots = { ...edits[roomId] };
   if (minimal === undefined) delete roots[rootId];
@@ -234,6 +231,7 @@ const editIgnoredThread = (store: Store, roomId: string, rootId: string, entry: 
   if (Object.keys(roots).length) edits[roomId] = roots;
   else delete edits[roomId];
   store.set(pendingIgnoredThreadsAtom, { ...pending, edits });
+  return true;
 };
 
 export const ignoreThread = (
@@ -241,7 +239,8 @@ export const ignoreThread = (
   roomId: string,
   threadRootId: string,
   entry: IgnoredThreadEntry
-): void => editIgnoredThread(store, roomId, threadRootId, entry);
+): boolean => editIgnoredThread(store, roomId, threadRootId, entry);
 
-export const unignoreThread = (store: Store, roomId: string, threadRootId: string): void =>
+export const unignoreThread = (store: Store, roomId: string, threadRootId: string): void => {
   editIgnoredThread(store, roomId, threadRootId, null);
+};

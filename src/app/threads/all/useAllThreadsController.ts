@@ -12,7 +12,7 @@ import {
   type ThreadSortFreezeState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
-import { isThreadCurrentlyIgnored } from '../../event-store/threads/threadIgnoreWake';
+import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { usePinnedEventIdsByRoom } from '../../event-store/threads/useThreadPinning';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
@@ -201,20 +201,8 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
         groupSections: sectionsEnabled,
         sectionOrder: compactSections.order,
         pinnedKeys,
-        isThreadIgnored: ({ roomId, threadRootId, threadRecord }) => {
-          const entry = ignoredThreads[roomId]?.[threadRootId];
-          const room = entry && roomsById.get(roomId)?.room;
-          return Boolean(
-            room &&
-              isThreadCurrentlyIgnored({
-                room,
-                threadRootId,
-                userId: myUserId,
-                entry,
-                record: threadRecord,
-              })
-          );
-        },
+        isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
+          isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
         signalsOf: (entry) => {
           const room = roomsById.get(entry.roomId)?.room;
           return room
