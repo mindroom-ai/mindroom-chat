@@ -113,7 +113,7 @@ type ShownCard = {
   thread?: Thread | null | undefined;
   syncCount: number;
   timer?: ReturnType<typeof setTimeout> | undefined;
-  armed?: { thread: Thread; syncCount: number; until?: number | undefined } | undefined;
+  armed?: { thread: Thread; syncCount: number } | undefined;
 };
 
 const clearDwellTimer = (card: ShownCard) => {
@@ -128,18 +128,14 @@ const syncDwell = (card: ShownCard) => {
     card.armed = undefined;
     return;
   }
-  if (card.armed?.thread !== thread || card.armed.syncCount !== syncCount) {
-    clearDwellTimer(card);
-    card.armed = { thread, syncCount, until: Date.now() + SHOWN_THREAD_DWELL_MS };
-  }
   // Discovering the same thread in render after ThreadEvent.New must not restart its dwell.
-  const armed = card.armed;
-  if (card.timer === undefined && armed.until !== undefined) {
-    card.timer = setTimeout(() => {
-      card.timer = armed.until = undefined;
-      void thread.initialize();
-    }, armed.until - Date.now());
-  }
+  if (card.armed?.thread === thread && card.armed.syncCount === syncCount) return;
+  clearDwellTimer(card);
+  card.armed = { thread, syncCount };
+  card.timer = setTimeout(() => {
+    card.timer = undefined;
+    void thread.initialize();
+  }, SHOWN_THREAD_DWELL_MS);
 };
 
 const observeCard = (card: ShownCard) => {
@@ -228,7 +224,6 @@ export const useInitializeShownThread = (
     liveSync.listeners.add(onSync);
     onSync();
     return () => {
-      clearDwellTimer(card);
       liveSync.listeners.delete(onSync);
       if (waiting) room.removeListener(ThreadEvent.New, onNewThread);
     };

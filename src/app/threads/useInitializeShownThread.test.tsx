@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { Activity, StrictMode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   ClientEvent,
@@ -79,11 +79,13 @@ const fixture = (createNodeMock: () => unknown = () => ({})) => {
   );
   const Card = () => <div ref={useInitializeShownThread(roomId, rootId)} />;
   let renderer: ReactTestRenderer | undefined;
-  const render = () =>
+  const render = (mode: 'visible' | 'hidden' = 'visible') =>
     act(() => {
       const element = (
         <MatrixClientProvider value={mx}>
-          <Card />
+          <Activity mode={mode}>
+            <Card />
+          </Activity>
         </MatrixClientProvider>
       );
       if (renderer) renderer.update(element);
@@ -282,6 +284,28 @@ describe('useInitializeShownThread', () => {
     await f.settle();
     expect(initialize).toHaveBeenCalledOnce();
     act(() => renderer.unmount());
+  });
+
+  it('starts a fresh dwell after an Activity hides the card', () => {
+    const f = fixture();
+    const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
+    const advance = (ms: number) =>
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+    f.render();
+    f.goLive();
+    advance(SHOWN_THREAD_DWELL_MS / 2);
+    f.render('hidden');
+    advance(SHOWN_THREAD_DWELL_MS);
+    expect(initialize).not.toHaveBeenCalled();
+
+    f.render();
+    advance(SHOWN_THREAD_DWELL_MS - 1);
+    expect(initialize).not.toHaveBeenCalled();
+    advance(1);
+    expect(initialize).toHaveBeenCalledOnce();
+    f.unmount();
   });
 
   it('skips cards scrolled past and retries a failed load after reconnecting', async () => {

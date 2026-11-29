@@ -71,9 +71,7 @@ export function useCompactBlocks(options: Options) {
       geometry: rooms.get(memory)?.get(roomId) ?? empty,
       saved: memory.get(roomId),
       order: undefined as string | undefined,
-      probeSlot: -1,
-      probeOrder: undefined as string | undefined,
-      probeLocked: false,
+      probeHold: undefined as { slot: number; order: string } | undefined,
       blank: new Map<string, boolean>(),
       reachable: undefined as string | undefined,
       placed: false,
@@ -189,13 +187,14 @@ export function useCompactBlocks(options: Options) {
     : missing >= 0 || reader[0]! > 0
       ? missing
       : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
+  const { probeHold } = state;
   const canHoldProbe =
     probingAllowed &&
-    state.probeOrder === order &&
-    state.probeSlot >= 0 &&
-    state.probeSlot < blocks.length &&
-    (missing >= 0 || reader[0]! === 0 || state.probeSlot >= reader[0]!);
-  const probe = state.probeLocked ? (canHoldProbe ? state.probeSlot : -1) : nextProbe;
+    probeHold?.order === order &&
+    probeHold.slot >= 0 &&
+    probeHold.slot < blocks.length &&
+    (missing >= 0 || reader[0]! === 0 || probeHold.slot >= reader[0]!);
+  const probe = probeHold ? (canHoldProbe ? probeHold.slot : -1) : nextProbe;
   const focused = cardId(contentRef.current?.querySelector?.(':focus'), getRowId);
   const retained = new Set([focused, protectedId, state.gesture?.id, ...held]);
   const projectedIds: string[] = [];
@@ -362,18 +361,14 @@ export function useCompactBlocks(options: Options) {
       state.placed = false;
       state.left = false;
       state.reachable = undefined;
-      state.probeSlot = -1;
-      state.probeOrder = undefined;
-      state.probeLocked = false;
+      state.probeHold = undefined;
     };
   }, [geometry, roomId, scrollRef, state]);
   useLayoutEffect(() => {
     mounted.current = liveIds;
     if (freezeDiscovery) {
       state.end = false;
-      state.probeSlot = -1;
-      state.probeOrder = undefined;
-      state.probeLocked = false;
+      state.probeHold = undefined;
       // Check computed styles on return, but keep offscreen heights fresh if metrics match.
       geometry.styleCache = undefined;
       return undefined;
@@ -469,13 +464,9 @@ export function useCompactBlocks(options: Options) {
     const changed = runLayout();
     // Parent updates may commit before the frame that advances discovery.
     if (!small && canMeasure && (probe >= 0 || changed)) {
-      state.probeSlot = probe;
-      state.probeOrder = order;
-      state.probeLocked = true;
+      state.probeHold = { slot: probe, order };
     } else if (small || (probe < 0 && nextProbe < 0)) {
-      state.probeSlot = -1;
-      state.probeOrder = undefined;
-      state.probeLocked = false;
+      state.probeHold = undefined;
     }
     const hasWork = () => canMeasure && (pending || (back && state.placed));
     state.onWrite = () => {
@@ -495,7 +486,7 @@ export function useCompactBlocks(options: Options) {
       state.end = false;
       // Advance from the last pass; only an external invalidation needs fresh geometry.
       if (reason === 'check') runLayout(true);
-      if (canMeasure) state.probeLocked = false;
+      if (canMeasure) state.probeHold = undefined;
       return hasWork();
     };
     if (hole) render();
