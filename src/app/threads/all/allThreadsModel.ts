@@ -1,7 +1,4 @@
-import {
-  normalizeThreadSearchText,
-  type CrossRoomThreadIndexEntry,
-} from '../../threads/cross-room/crossRoomThreadIndex';
+import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../../threads/cross-room/threadSignals';
 import {
   buildCompactThreadSections,
@@ -93,7 +90,6 @@ export const filterAndSortMultiRoomThreads = ({
   const effective = projectThreadFilterState(filterState, hasMindroomAgents);
   const listed = listedThreadFilterState(effective, groupSections);
   const hideIgnored = effectiveIgnoredFilter(effective) === 'exclude';
-  const searchTokens = normalizeThreadSearchText(effective.freeText).split(' ').filter(Boolean);
   const matcher = createCrossRoomThreadMatcher({
     state: listed,
     now: filterNow,
@@ -137,22 +133,13 @@ export const filterAndSortMultiRoomThreads = ({
   const statusCounts = computeThreadRecordStatusCounts(scopedKeys, keyedRecordMap, snoozeNow);
   const tagCounts = computeThreadRecordTagCounts(scopedKeys, keyedRecordMap);
 
-  const searchMatchedKeys =
-    searchTokens.length || matcher.active
-      ? scopedKeys.filter((key) => {
-          const entry = entryByKey.get(key)!;
-          if (searchTokens.length > 0) {
-            const roomName = roomsById.get(entry.roomId)?.name ?? entry.roomName;
-            const haystack = normalizeThreadSearchText(`${entry.searchableText} ${roomName}`);
-            if (!searchTokens.every((token) => haystack.includes(token))) return false;
-          }
-          return !matcher.active || matcher.matches(entry);
-        })
-      : scopedKeys;
+  const searchMatchedKeys = matcher.active
+    ? scopedKeys.filter((key) => matcher.matches(entryByKey.get(key)!))
+    : scopedKeys;
 
   const isForUser = (key: string) => entryByKey.get(key)?.isForUser ?? false;
   // Text and Time already matched against the cross-room index's searchable text and activity.
-  const recordFilter: ThreadFilterState = { ...listed, time: undefined, freeText: '' };
+  const recordFilter: ThreadFilterState = { ...listed, time: undefined };
   const orderedKeys = [
     ...filterThreadRecordRootIds(
       searchMatchedKeys,

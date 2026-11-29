@@ -8,10 +8,7 @@ import {
   removeTagFilter,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
-import {
-  getScopeRuleChips,
-  hasThreadScopeRules,
-} from '../../event-store/threads/threadFilterScope';
+import { hasThreadScopeRules, type ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
@@ -92,19 +89,17 @@ export function AllThreadsContent({
     : sectionsEnabled
       ? 'group'
       : 'list';
+  const labelOf = (id: ScopeRuleId) =>
+    getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
   const roomsFacet =
     scopeGroups.spaces.length > 0 || scopeGroups.categories.length > 0 || scopeActive
       ? {
-          labels: new Map(
-            getScopeRuleChips(scopeRules).map(({ id }) => [
-              id,
-              getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group])),
-            ])
-          ),
+          labelOf,
           panel: (
             <ScopeRoomFilter
               appWide={scope.kind === 'all'}
               groups={scopeGroups}
+              labelOf={labelOf}
               rules={scopeRules}
               roomCounts={result.roomCounts}
               onToggle={(id, mode) =>

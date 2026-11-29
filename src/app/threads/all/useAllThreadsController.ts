@@ -82,7 +82,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
 
   const indexSnapshot = useAtomValue(crossRoomThreadIndexAtom);
   const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
-  const { items: sidebarItems } = useShownSidebarItems();
+  const { railSpaceIds } = useShownSidebarItems();
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
   );
@@ -119,14 +119,12 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
       buildRoomScopeGroups({
         mx,
         spaceId,
-        railSpaceIds: sidebarItems.flatMap((item) =>
-          typeof item === 'string' ? [item] : item.content
-        ),
+        railSpaceIds,
         visibleRoomIds: visibleIds,
         parents,
         rooms,
       }),
-    [mx, parents, rooms, sidebarItems, spaceId, visibleIds]
+    [mx, parents, railSpaceIds, rooms, spaceId, visibleIds]
   );
   const allowedRoomIds = useMemo(
     () => resolveScopeRoomIds(filterState.scope, orderedRoomIds, scopeGroups.roomIdsByRule),

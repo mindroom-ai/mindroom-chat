@@ -8,6 +8,7 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
+import { getOrderedSpaceEntries } from '../../navigation/spaceRoomSections';
 import { filterAndSortMultiRoomThreads } from '../../threads/all/allThreadsModel';
 import {
   makeSpaceThreadEntry,
@@ -18,7 +19,6 @@ import {
   mergeMultiRoomThreadEntries,
   scanStandaloneThreadEntries,
 } from '../../threads/all/standaloneThreadEntries';
-import { buildSwitchableSpaceItems } from '../../threads/all/switchableSpaces';
 import { makeFakeRoom } from '../../threads/all/test-utils/fakeRoom';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import type { CompactThreadSectionId } from '../../threads/overview/compactThreadSections';
@@ -392,7 +392,7 @@ describe('spaceThreadsModel', () => {
     expect(merged.map((e) => e.threadRootId)).toEqual(['$ok-indexed', '$ok-root']);
   });
 
-  it('builds cycle-safe switchable space items in rail order with nested subspace depths', () => {
+  it('orders spaces by the rail with nested subspace depths and handles cycles', () => {
     const spaces = [
       makeFakeRoom('!s1:example.org', 'Engineering', { isSpace: true }),
       makeFakeRoom('!sub-z:example.org', 'Zeta', { isSpace: true }),
@@ -413,7 +413,7 @@ describe('spaceThreadsModel', () => {
       ['!cyc-b:example.org', new Set(['!cyc-a:example.org'])],
     ]);
 
-    const items = buildSwitchableSpaceItems(
+    const items = getOrderedSpaceEntries(
       mx,
       ['!s1:example.org', '!s2:example.org'],
       spaces.map((r) => r.roomId),

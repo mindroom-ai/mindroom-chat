@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   applyThreadSearchQuery,
   createDefaultThreadFilterState,
@@ -240,6 +240,28 @@ it('lifts List exclusions in groups without changing the stored visibility or Ti
     { id: 'later', rootIds: [entries[1]!.key] },
     { id: 'done', rootIds: [entries[0]!.key] },
   ]);
+});
+
+it('matches free text in the room and thread before reading waiting signals', () => {
+  const roomId = '!sketches:example.org';
+  const hit = makeSpaceThreadEntry({ roomId, threadRootId: '$hit', searchableText: 'release' });
+  const miss = makeSpaceThreadEntry({ roomId, threadRootId: '$miss', searchableText: 'draft' });
+  const signalsOf = vi.fn(() => undefined);
+  const result = filterAndSortMultiRoomThreads({
+    entries: [hit, miss],
+    roomsById: new Map([[roomId, { name: 'Sketch book' }]]),
+    allowedRoomIds: new Set([roomId]),
+    filterState: {
+      ...createDefaultThreadFilterState(),
+      freeText: '  Sketch   RELEASE  ',
+      waiting: 'exclude',
+    },
+    hasMindroomAgents: false,
+    snoozeNow: NOW,
+    signalsOf,
+  });
+  expect(result.orderedKeys).toEqual([hit.key]);
+  expect(signalsOf.mock.calls).toEqual([[hit]]);
 });
 
 it('intersects symbolic room and sender terms with DM, waiting and agent predicates', () => {

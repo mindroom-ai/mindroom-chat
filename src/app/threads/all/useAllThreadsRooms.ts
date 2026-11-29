@@ -18,7 +18,6 @@ import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
-import { getOneToOneAgentPartnerId } from '../../matrix/protocol/agentDirectRoom';
 import { hasActiveMindroomAgent } from '../../matrix/protocol/agentIdentity';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
@@ -32,11 +31,15 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
 import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
-import { buildRoomCatalog, useConversationRooms, type AllThreadsScope } from './roomCatalog';
+import {
+  buildRoomCatalog,
+  getThreadRoomKind,
+  useConversationRooms,
+  type AllThreadsScope,
+} from './roomCatalog';
 import { scanStandaloneThreadEntries } from './standaloneThreadEntries';
 
 const DEBOUNCE_MS = 150;
-const EMPTY_AGENT_IDS: ReadonlySet<string> = new Set();
 const ROOT_STATE_TYPES: ReadonlySet<string> = new Set([
   MINDROOM_THREAD_TAGS_EVENT,
   MINDROOM_SCHEDULED_TASK_EVENT,
@@ -140,11 +143,9 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       const current = latest.current;
       const classificationChanged = [...changedDirects].some((id) => {
         const room = current.roomById.get(id);
-        return (
-          room &&
-          Boolean(getOneToOneAgentPartnerId(room, EMPTY_AGENT_IDS, current.rawDirects)) !==
-            (current.roomsById.get(id)?.kind === 'agent-dm')
-        );
+        if (!room) return false;
+        const isAgent = getThreadRoomKind(room, true, current.rawDirects) === 'agent-dm';
+        return isAgent !== (current.roomsById.get(id)?.kind === 'agent-dm');
       });
       if (metadataDirty) bumpMetaVersion((version) => version + 1);
       if (catalogDirty || classificationChanged) bumpCatalogVersion((version) => version + 1);
