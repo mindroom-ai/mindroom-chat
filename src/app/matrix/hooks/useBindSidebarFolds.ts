@@ -21,6 +21,7 @@ import {
   loadSidebarFoldsCache,
   mergeSidebarFolds,
   pendingSidebarFoldsAtom,
+  readLegacySidebarFoldChoices,
   readLegacySidebarFoldsSnapshot,
   readSidebarFolds,
   savePendingSidebarFolds,
@@ -64,12 +65,14 @@ export const bindSidebarFolds = (
 
   // The gate binds before the shell/sidebar registers defaults.
   const snapshot = readLegacySidebarFoldsSnapshot(userId);
-  let legacy = snapshot.closed.length > 0 || snapshot.initialized.length > 0;
+  const legacyFolds = readLegacySidebarFoldChoices(snapshot.closed, snapshot.initialized);
+  let legacy = Object.keys(legacyFolds).length > 0;
   let online = isLive(mx.getSyncState(), mx.getSyncStateData());
   const initial = mx.getAccountData(EVENT);
   let account = {
     userId,
     folds: initial || online ? readSidebarFolds(initial?.getContent()) : loadSidebarFoldsCache(userId),
+    ...(legacy ? { legacyFolds } : {}),
   };
   if (online) saveSidebarFoldsCache(userId, account.folds);
   let previous = loadPendingSidebarFolds(userId, deviceId);
@@ -97,12 +100,17 @@ export const bindSidebarFolds = (
       store.set(pendingSidebarFoldsAtom, { userId, deviceId, folds: Object.fromEntries(rest) });
     }
   };
-  const publish = (content: unknown) => {
+  const setAccount = (folds: SidebarFoldsMap, retireLegacy: boolean) => {
+    if (retireLegacy) clearLegacySidebarFoldsLocalStorage(userId);
+    account = retireLegacy ? { userId, folds } : { ...account, folds };
+    store.set(sidebarFoldsAccountAtom, account);
+  };
+  const publish = (content: unknown, fromEcho = true) => {
     const folds = readSidebarFolds(content);
     saveSidebarFoldsCache(userId, folds);
-    account = { userId, folds };
-    store.set(sidebarFoldsAccountAtom, account);
-    if (ownsBinding()) confirm();
+    const retire = fromEcho && !legacy && !!account.legacyFolds && !!mergeSidebarFolds(content, {});
+    setAccount(folds, retire);
+    if (fromEcho && ownsBinding()) confirm();
   };
 
   const flush = async () => {
@@ -138,10 +146,18 @@ export const bindSidebarFolds = (
       [...snapshot.closed, ...snapshot.initialized].every(
         (id) => allows(id) || Object.hasOwn(server, id)
       ) &&
-      (!writing || mergeSidebarFolds(mx.getAccountData(EVENT)?.getContent(), {}))
+      mergeSidebarFolds(mx.getAccountData(EVENT)?.getContent(), {})
     ) {
-      clearLegacySidebarFoldsLocalStorage(userId);
       legacy = false;
+      // Retain the local view (and disk snapshot) until sync has caught up with this PUT.
+      const written = readSidebarFolds(next);
+      if (
+        Object.keys(legacyFolds).every(
+          (id) => Object.hasOwn(account.folds, id) || !Object.hasOwn(written, id)
+        )
+      ) {
+        setAccount(account.folds, true);
+      }
     }
   };
 
@@ -167,7 +183,7 @@ export const bindSidebarFolds = (
     online = live;
     if (reconnected && ownsBinding()) {
       // No event after a live sync is authoritative too; the offline cache may be stale.
-      if (!mx.getAccountData(EVENT)) publish(undefined);
+      if (!mx.getAccountData(EVENT)) publish(undefined, false);
       schedule();
     }
   };
@@ -177,9 +193,15 @@ export const bindSidebarFolds = (
   const stopPending = store.sub(pendingSidebarFoldsAtom, () => {
     if (!ownsBinding()) return;
     const folds = pending();
-    savePendingSidebarFolds(userId, deviceId, folds);
-    if (Object.entries(folds).some(([id, closed]) => previous[id] !== closed)) schedule();
+    const edits = changed(folds, previous);
+    // Other tabs on this device may have persisted edits since this tab loaded its own.
+    const persisted = loadPendingSidebarFolds(userId, deviceId);
+    for (const [id, closed] of Object.entries(previous)) {
+      if (!Object.hasOwn(folds, id) && persisted[id] === closed) delete persisted[id];
+    }
+    savePendingSidebarFolds(userId, deviceId, { ...persisted, ...edits });
     previous = folds;
+    if (Object.keys(edits).length) schedule();
   });
   const stopDefaults = store.sub(sidebarFoldsHomeDefaultsAtom, () => {
     if (legacy) schedule();

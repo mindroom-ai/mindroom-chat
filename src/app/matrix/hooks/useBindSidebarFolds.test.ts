@@ -215,6 +215,43 @@ it('restores offline edits on reload and retries only on reconnect', async () =>
   expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({});
 });
 
+it('keeps edits from two offline tabs after closing both and reloading', async () => {
+  const a = login(ALICE, 'A', true).open();
+  const b = login(ALICE, 'A', true).open();
+  a.toggle(WORK, true);
+  b.toggle(ROOMS, true);
+  a.stop();
+  b.stop();
+
+  const client = login(ALICE, 'A', true);
+  const reloaded = client.open();
+  expect(reloaded.closed(WORK)).toBe(true);
+  expect(reloaded.closed(ROOMS)).toBe(true);
+  client.sync();
+  await debounce();
+  expect(client.write).toHaveBeenCalledExactlyOnceWith(
+    EVENT,
+    content({ [WORK]: true, [ROOMS]: true })
+  );
+  expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({});
+});
+
+it('does not delete newer or unrelated persisted edits when a tab confirms its own', async () => {
+  const client = login();
+  const a = client.open();
+  const b = login(ALICE, 'A', true).open();
+  a.toggle(WORK, true);
+  a.toggle(THREADS, false);
+  b.toggle(WORK, false);
+  b.toggle(ROOMS, true);
+  await debounce();
+  expect(client.write).toHaveBeenCalledExactlyOnceWith(
+    EVENT,
+    content({ [WORK]: true, [THREADS]: false })
+  );
+  expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({ [WORK]: false, [ROOMS]: true });
+});
+
 it.each([true, false])('discards absent server folds when live (cached start: %s)', (cached) => {
   saveSidebarFoldsCache(ALICE, { [ROOMS]: true });
   const client = login(ALICE, 'A', cached);
@@ -222,6 +259,34 @@ it.each([true, false])('discards absent server folds when live (cached start: %s
   expect(sidebar.closed(ROOMS)).toBe(cached);
   client.sync();
   expect(sidebar.closed(ROOMS)).toBe(false);
+});
+
+it('keeps legacy folds visible on an offline upgrade until the migration echo', async () => {
+  localStorage.setItem(CLOSED_KEY, JSON.stringify([ROOMS, 'mindroom|threads|snoozed']));
+  localStorage.setItem(INIT_KEY, JSON.stringify([THREADS]));
+  const client = login(ALICE, 'A', true);
+  const sidebar = client.open();
+  const later = 'mindroom|threads|later';
+  const visible = () => [ROOMS, THREADS, later].map(sidebar.closed);
+  expect(visible()).toEqual([true, false, true]);
+  await debounce();
+  expect(client.write).not.toHaveBeenCalled();
+
+  client.write.mockImplementationOnce((_type, next) => {
+    client.commit(next);
+    return Promise.resolve();
+  });
+  client.sync();
+  await debounce();
+  const migrated = content({ [ROOMS]: true, [THREADS]: false, [later]: true });
+  expect(client.write).toHaveBeenCalledExactlyOnceWith(EVENT, migrated);
+  expect(visible()).toEqual([true, false, true]);
+  expect(localStorage.getItem(CLOSED_KEY)).not.toBeNull();
+
+  client.echo(migrated);
+  expect(visible()).toEqual([true, false, true]);
+  expect(localStorage.getItem(CLOSED_KEY)).toBeNull();
+  expect(sidebar.store.get(sidebarFoldsAccountAtom)?.legacyFolds).toBeUndefined();
 });
 
 it('migrates static choices without waiting for Home, and Home choices when known', async () => {
@@ -274,9 +339,9 @@ it('keeps legacy and pending edits on a future version without overwriting it', 
   localStorage.setItem(CLOSED_KEY, JSON.stringify([ROOMS]));
   const client = login();
   client.echo(content({}));
-  client.commit({ version: 2, folds: { [ROOMS]: true } });
+  client.commit({ version: 2, folds: { [ROOMS]: false } });
   const sidebar = client.open();
-  expect(sidebar.closed(ROOMS)).toBe(false);
+  expect(sidebar.closed(ROOMS)).toBe(true); // The unsupported schema leaves the legacy view intact.
   sidebar.toggle(WORK, true);
   await debounce();
   expect(client.write).not.toHaveBeenCalled();

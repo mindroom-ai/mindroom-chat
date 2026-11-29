@@ -22,7 +22,9 @@ export const SIDEBAR_FOLDS_VERSION = 1;
 export type SidebarFoldsMap = Record<string, boolean>;
 
 type AccountFolds = { userId: string; folds: SidebarFoldsMap };
-export const sidebarFoldsAccountAtom = atom<AccountFolds | undefined>(undefined);
+export const sidebarFoldsAccountAtom = atom<
+  (AccountFolds & { legacyFolds?: SidebarFoldsMap }) | undefined
+>(undefined);
 export const pendingSidebarFoldsAtom = atom<(AccountFolds & { deviceId: string }) | undefined>(
   undefined
 );
@@ -60,16 +62,23 @@ export const mergeSidebarFolds = (
   return { ...stored, version: SIDEBAR_FOLDS_VERSION, folds };
 };
 
+export const readLegacySidebarFoldChoices = (
+  closed: readonly string[],
+  initialized: readonly string[]
+): SidebarFoldsMap => {
+  // Closed overrides initialized for the same ID; then the canonical ID beats its alias.
+  const legacy = new Map<string, boolean>(initialized.map((id) => [id, false]));
+  for (const id of closed) legacy.set(id, true);
+  return readFolds(Object.fromEntries(legacy));
+};
+
 export const computeLegacySidebarFoldsMigration = (
   legacyClosed: readonly string[],
   legacyInitialized: readonly string[],
   defaultClosedIds: ReadonlySet<string>,
   serverFolds: SidebarFoldsMap
 ): SidebarFoldsMap => {
-  // Closed overrides initialized for the same ID; then the canonical ID beats its alias.
-  const legacy = new Map<string, boolean>(legacyInitialized.map((id) => [id, false]));
-  for (const id of legacyClosed) legacy.set(id, true);
-  const choices = readFolds(Object.fromEntries(legacy));
+  const choices = readLegacySidebarFoldChoices(legacyClosed, legacyInitialized);
   const defaults = new Set(Array.from(defaultClosedIds, normalizeSidebarFoldId));
   const account = readFolds(serverFolds);
   return Object.fromEntries(

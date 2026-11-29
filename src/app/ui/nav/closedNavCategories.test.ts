@@ -29,10 +29,14 @@ afterEach(() => {
 });
 
 describe('closed navigation categories', () => {
-  it('keeps pending and account choices above defaults without modifying legacy state', () => {
+  it('ranks pending and account choices above legacy folds and defaults', () => {
     const store = createStore();
     const work = 'home|space|!work';
-    const account = { userId: USER_ID, folds: { [work]: true } };
+    const account = {
+      userId: USER_ID,
+      folds: { [work]: true, [RECENTLY_OPENED_NAV_CATEGORY_ID]: true },
+      legacyFolds: { [work]: true, [RECENTLY_OPENED_NAV_CATEGORY_ID]: false },
+    };
     const pending = { userId: USER_ID, deviceId: 'A', folds: { [work]: false } };
     store.set(sidebarFoldsAccountAtom, account);
     store.set(pendingSidebarFoldsAtom, pending);

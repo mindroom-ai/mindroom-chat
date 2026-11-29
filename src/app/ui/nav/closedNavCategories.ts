@@ -95,7 +95,11 @@ export const makeClosedNavCategoriesAtom = (
       const pending = get(pendingSidebarFoldsAtom);
       const closed = new Set(defaults);
       if (home?.userId === userId) home.ids.forEach((id) => closed.add(id));
-      const folds = { ...account.folds, ...(pending?.userId === userId ? pending.folds : {}) };
+      const folds = {
+        ...account.legacyFolds,
+        ...account.folds,
+        ...(pending?.userId === userId ? pending.folds : {}),
+      };
       for (const [id, folded] of Object.entries(folds)) {
         if (folded) closed.add(id);
         else closed.delete(id);
