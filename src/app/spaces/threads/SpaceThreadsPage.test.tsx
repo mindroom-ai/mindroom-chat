@@ -522,7 +522,6 @@ describe('SpaceThreadsPage', () => {
         ...createDefaultThreadFilterState(),
         freeText: 'Garden plans',
         sortBy: 'natural',
-        sortDirection: 'asc',
       }).ok
     ).toBe(true);
     const { container } = renderSpaceThreads({
@@ -532,8 +531,13 @@ describe('SpaceThreadsPage', () => {
     });
     openFacet(container, 'saved');
     fireEvent.click(screen.getByRole('button', { name: 'Weekly Triage' }));
+    const sort = screen.getByRole('button', { name: 'Last Reply' });
+    expect(sort.getAttribute('data-sort-by')).toBe('lastReply');
+    expect(sort.getAttribute('data-sort-direction')).toBe('desc');
     expect(
-      container.querySelector('[data-sort-by="lastReply"][data-sort-direction="asc"]')
+      within(screen.getByRole('group', { name: 'Active thread filters' })).getByRole('button', {
+        name: 'Weekly Triage',
+      })
     ).toBeTruthy();
   });
 
