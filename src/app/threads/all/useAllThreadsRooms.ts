@@ -106,6 +106,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     );
   }, [conversationRooms, metaVersion, rooms]);
   const latest = useLatestRef({ roomById, visibleIdSet, directIds, rawDirects, roomsById });
+  const onDirectSummary = useRef<(room: Room) => void>(undefined);
 
   const refreshStandalone = useCallback(
     (rooms: ReadonlyMap<string, Room>, refreshIds: Iterable<string>, userId: string) => {
@@ -142,7 +143,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       const current = latest.current;
       const classificationChanged = [...changedDirects].some((id) => {
         const room = current.roomById.get(id);
-        if (!room) return false;
+        if (!room || !current.directIds.has(id)) return false;
         const isAgent = getThreadRoomKind(room, true, current.rawDirects) === 'agent-dm';
         return isAgent !== (current.roomsById.get(id)?.kind === 'agent-dm');
       });
@@ -159,6 +160,13 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     // Batch bursts without starving refreshes when events keep arriving.
     const schedule = () => {
       timer ??= setTimeout(flush, DEBOUNCE_MS);
+    };
+    onDirectSummary.current = (room) => {
+      const current = latest.current;
+      const id = room.roomId;
+      if (!current.directIds.has(id) || current.roomById.get(id) !== room) return;
+      changedDirects.add(id);
+      schedule();
     };
     const dirtyRoom = (id: string | undefined) => {
       if (!id || !latest.current.roomById.has(id)) return;
@@ -208,18 +216,19 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     };
     const onState = (event: MatrixEvent, state: RoomState) => {
       const id = state?.roomId ?? event.getRoomId?.();
-      if (!id || !latest.current.roomById.has(id)) return;
+      if (!id || !latest.current.visibleIdSet.has(id)) return;
       const type = event.getType();
+      if (type === (StateEvent.RoomCanonicalAlias as string) && event.getStateKey() === '') {
+        catalogDirty = true;
+        schedule();
+      }
+      if (!latest.current.roomById.has(id)) return;
       if (ROOT_STATE_TYPES.has(type)) dirtyRoom(id);
       if (isAgentTrustStateEvent(type) && latest.current.directIds.has(id)) {
         changedDirects.add(id);
         schedule();
       }
       if (event.getStateKey() !== '') return;
-      if (type === (StateEvent.RoomCanonicalAlias as string)) {
-        catalogDirty = true;
-        schedule();
-      }
       if (
         type === (StateEvent.RoomPowerLevels as string) ||
         type === (StateEvent.RoomCreate as string)
@@ -250,6 +259,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     return () => {
       catalogDirtyOnReveal.current = true;
+      onDirectSummary.current = undefined;
       clearTimeout(timer);
       mx.removeListener(RoomEvent.Name, onName);
       mx.removeListener(RoomEvent.Timeline, onTimelineEvent);
@@ -263,6 +273,20 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
     };
   }, [latest, mx, passive, refreshStandalone, store]);
+
+  // The SDK emits Summary on the room, not on the client.
+  useEffect(() => {
+    if (passive) return undefined;
+    const cleanups: (() => void)[] = [];
+    roomById.forEach((room, id) => {
+      if (!directIds.has(id)) return;
+      if (typeof room.on !== 'function' || typeof room.removeListener !== 'function') return;
+      const onSummary = () => onDirectSummary.current?.(room);
+      room.on(RoomEvent.Summary, onSummary);
+      cleanups.push(() => room.removeListener(RoomEvent.Summary, onSummary));
+    });
+    return () => cleanups.forEach((cleanup) => cleanup());
+  }, [directIds, passive, roomById]);
 
   return {
     rooms,
