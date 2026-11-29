@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { ThreadFilterState } from './roomThreadOverviewModel';
+import {
+  createDefaultRoomThreadFilterState,
+  createDefaultThreadFilterState,
+  createThreadSortControlSignature,
+  deserializeThreadFilterState,
+  hasActiveThreadFilters,
+  hasChosenThreadFilters,
+  hasSearchOnlyThreadFilters,
+  projectThreadFilterState,
+  serializeThreadFilterState,
+  type ThreadFilterState,
+} from './roomThreadOverviewModel';
 
 const makeDefaultState = (overrides?: Partial<ThreadFilterState>): ThreadFilterState => ({
   resolved: 'any',
@@ -474,5 +485,70 @@ describe('space rooms filter persistence and projection', () => {
     expect(simplifyAgentlessSimpleThreadFilterState(withRooms).rooms).toEqual(withRooms.rooms);
     expect(simplifyAgentlessThreadFilterState(withRooms).rooms).toEqual(withRooms.rooms);
     expect(resetThreadFilterState().rooms).toBeUndefined();
+  });
+});
+
+
+describe('room defaults and time filters', () => {
+  it('provides fresh view-specific defaults', () => {
+    expect(createDefaultRoomThreadFilterState('compact')).toEqual({
+      ...createDefaultThreadFilterState(),
+      resolved: 'exclude',
+      snoozed: 'exclude',
+      sortBy: 'lastReply',
+      sortDirection: 'desc',
+      forMe: false,
+    });
+    for (const view of ['threads', 'space'] as const) {
+      expect(createDefaultRoomThreadFilterState(view)).toEqual(createDefaultThreadFilterState());
+    }
+    expect(createDefaultRoomThreadFilterState('compact').tags).not.toBe(
+      createDefaultRoomThreadFilterState('compact').tags
+    );
+  });
+
+  it.each([
+    { kind: 'within', days: 1 },
+    { kind: 'olderThan', days: 3650 },
+  ] as const)('round-trips $kind $days', (time) => {
+    const state = { ...createDefaultThreadFilterState(), time };
+    const serialized = serializeThreadFilterState(state);
+    expect(serialized.time).toEqual(time);
+    expect(deserializeThreadFilterState(serialized)).toEqual(state);
+  });
+
+  it.each([
+    null,
+    { kind: 'around', days: 1 },
+    { kind: 'within', days: '3' },
+    { kind: 'within', days: 0 },
+    { kind: 'within', days: 3.5 },
+    { kind: 'olderThan', days: 3651 },
+    { kind: 'olderThan', days: Infinity },
+  ])('drops invalid time %j', (time) => {
+    expect(deserializeThreadFilterState({ v: 2, time })).not.toHaveProperty('time');
+  });
+
+  it('treats time as a chosen filter with its own control and freezes by its exact value', () => {
+    const base = createDefaultThreadFilterState();
+    const time = { kind: 'within', days: 1 } as const;
+    const state = { ...base, time };
+    expect(serializeThreadFilterState(base)).not.toHaveProperty('time');
+    expect(hasActiveThreadFilters(state)).toBe(true);
+    expect(hasChosenThreadFilters(state)).toBe(true);
+    expect(hasSearchOnlyThreadFilters(state)).toBe(false);
+    const signature = createThreadSortControlSignature({ state });
+    expect(signature).not.toBe(createThreadSortControlSignature({ state: base }));
+    expect(signature).not.toBe(
+      createThreadSortControlSignature({ state: { ...base, time: { ...time, days: 2 } } })
+    );
+    expect(signature).not.toBe(
+      createThreadSortControlSignature({ state: { ...base, time: { ...time, kind: 'olderThan' } } })
+    );
+    for (const simple of [true, false]) {
+      for (const agents of [true, false]) {
+        expect(projectThreadFilterState(state, simple, agents).time).toEqual(time);
+      }
+    }
   });
 });

@@ -1,6 +1,11 @@
 import { THREAD_WORKFLOW_TABS, type ThreadWorkflowTab } from './threadWorkflow';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
 import { applyParsedThreadFilterQuery, parseThreadFilterQuery } from './threadFilterDsl';
+import { isThreadTimeFilterDays } from './threadTimeFilter';
+
+export { THREAD_TIME_FILTER_MIN_DAYS, THREAD_TIME_FILTER_MAX_DAYS } from './threadTimeFilter';
+
+export type ThreadTimeFilter = { kind: 'within'; days: number } | { kind: 'olderThan'; days: number };
 
 // ─── Tri-state types ─────────────────────────────────────────────────────────
 
@@ -31,6 +36,7 @@ export interface ThreadFilterState {
   sortDirection: 'asc' | 'desc';
   // Tag filters
   tags: Map<string, TriState>;
+  time?: ThreadTimeFilter;
   // Canonical search state. The visible DSL query is derived from the
   // structured filters plus these text fragments.
   freeText: string;
@@ -68,7 +74,15 @@ export const createDefaultThreadFilterState = (): ThreadFilterState => ({
   forMe: DEFAULT_THREAD_FILTER_FOR_ME,
 });
 
+export const createDefaultRoomThreadFilterState = (
+  viewMode: 'compact' | 'threads' | 'space'
+): ThreadFilterState => {
+  const state = createDefaultThreadFilterState();
+  return viewMode === 'compact' ? { ...state, resolved: 'exclude', snoozed: 'exclude' } : state;
+};
+
 export interface SerializedThreadFilterState {
+  time?: ThreadTimeFilter;
   tab?: ThreadWorkflowTab;
   v: 2;
   resolved: TriState;
@@ -90,6 +104,15 @@ export interface SerializedThreadFilterState {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const deserializeTime = (value: unknown): ThreadTimeFilter | undefined => {
+  if (!isRecord(value)) return undefined;
+  const { kind, days } = value;
+  if ((kind === 'within' || kind === 'olderThan') && isThreadTimeFilterDays(days)) {
+    return { kind, days };
+  }
+  return undefined;
+};
 
 const isTriState = (value: unknown): value is TriState =>
   value === 'any' || value === 'include' || value === 'exclude';
@@ -133,6 +156,7 @@ export const serializeThreadFilterState = (
 
   return {
     v: 2,
+    ...(state.time !== undefined ? { time: state.time } : {}),
     ...(state.tab ? { tab: state.tab } : {}),
     resolved: isTriState(state.resolved) ? state.resolved : 'any',
     snoozed: storedSnoozed(state.snoozed),
@@ -190,7 +214,9 @@ export const deserializeThreadFilterState = (value: unknown): ThreadFilterState 
       });
   }
 
+  const time = deserializeTime(value.time);
   const state: ThreadFilterState = {
+    ...(time !== undefined ? { time } : {}),
     ...(THREAD_WORKFLOW_TABS.includes(value.tab as ThreadWorkflowTab)
       ? { tab: value.tab as ThreadWorkflowTab }
       : {}),
@@ -252,6 +278,7 @@ export const hasActiveThreadFilters = (state: ThreadFilterState): boolean =>
   (state.tab !== undefined && state.tab !== 'all') ||
   THREAD_FILTER_KEYS.some((key) => state[key] !== 'any') ||
   state.tags.size > 0 ||
+  state.time !== undefined ||
   (state.freeText ?? '').length > 0 ||
   (state.unsupportedQuery ?? '').length > 0 ||
   (state.people?.length ?? 0) > 0 ||
@@ -266,7 +293,7 @@ export const hasChosenThreadFilters = (state: ThreadFilterState): boolean =>
 
 /**
  * Whether the search query filters by something no other toolbar control shows: free text, a term
- * the parser keeps unsupported, or a status. Tags, people and the workflow tab have their own
+ * the parser keeps unsupported, or a status. Tags, people, time and the workflow tab have their own
  * controls, and hiding snoozed threads alone is the default (see hasChosenThreadFilters).
  */
 export const hasSearchOnlyThreadFilters = (state: ThreadFilterState): boolean =>
@@ -309,6 +336,7 @@ export const createThreadSortControlSignature = ({
     unread: state.unread,
     idle: state.idle,
     statusMode: state.statusMode,
+    time: state.time ? [state.time.kind, state.time.days] : undefined,
     tags: [...state.tags.entries()].sort(([tagA], [tagB]) => tagA.localeCompare(tagB)),
     searchQuery: searchQuery ?? state.freeText ?? '',
     viewMode: viewMode ?? 'threaded',
@@ -345,7 +373,7 @@ export const normalizeThreadSearchText = (query: string): string =>
 
 /**
  * Project a persisted filter state onto the subspace reachable in simple
- * mode: defaults everywhere except sorting, For me, and the resolved and snoozed
+ * mode: defaults everywhere except sorting, For me, time, and the resolved and snoozed
  * dimensions, of which only 'exclude' survives ("unresolved only", and the
  * snoozed threads Compact hides). Controls for the other dimensions are
  * hidden in simple mode, so their persisted values must not
@@ -361,6 +389,7 @@ export const simplifyThreadFilterState = (state: ThreadFilterState): ThreadFilte
     resolved: state.resolved === 'exclude' ? 'exclude' : 'any',
     snoozed: state.snoozed === 'exclude' ? 'exclude' : 'any',
     forMe: state.forMe,
+    ...(state.time ? { time: state.time } : {}),
     sortBy: state.sortBy,
     sortDirection: state.sortDirection,
     ...(state.rooms?.length ? { rooms: state.rooms } : {}),
@@ -369,7 +398,7 @@ export const simplifyThreadFilterState = (state: ThreadFilterState): ThreadFilte
 
 /**
  * Agentless Simple Mode exposes sorting but not the agent-specific unresolved
- * filter. Keep For me and the sort choice while leaving hidden filters inactive.
+ * filter. Keep For me, time, and the sort choice while leaving hidden filters inactive.
  */
 export const simplifyAgentlessSimpleThreadFilterState = (
   state: ThreadFilterState
@@ -396,6 +425,7 @@ export const simplifyAgentlessThreadFilterState = (
   unsupportedQuery: state.unsupportedQuery,
   people: state.people,
   forMe: state.forMe,
+  ...(state.time ? { time: state.time } : {}),
   ...(state.rooms?.length ? { rooms: state.rooms } : {}),
 });
 

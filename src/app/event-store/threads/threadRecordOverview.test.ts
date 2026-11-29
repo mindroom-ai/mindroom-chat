@@ -5,7 +5,9 @@ import {
   computeThreadRecordStatusCounts,
   computeThreadRecordTagCounts,
   computeThreadWorkflowCounts,
+  filterThreadRecordRootIds,
   matchesThreadRecordFilterState,
+  matchesThreadTimeFilter,
   resolveThreadRecordOverviewRootIds,
 } from './threadRecordOverview';
 
@@ -437,4 +439,50 @@ it('moves unread trigger and scheduled threads to Needs you without changing the
   expect(
     matchesThreadRecordFilterState(scheduled, makeDefaultState({ scheduled: 'include' }), 100)
   ).toBe(true);
+});
+
+
+describe('thread time filtering', () => {
+  const day = 86_400_000;
+  const now = 100 * day;
+  const cutoff = now - day;
+  const within = { kind: 'within', days: 1 } as const;
+  const olderThan = { kind: 'olderThan', days: 1 } as const;
+  const recordAt = (id: string, activity?: number, oldest?: number) => {
+    const record = makeRecord(id);
+    return {
+      ...record,
+      status: { ...record.status, lastActivityTs: activity },
+      cache: { ...record.cache, oldestTs: oldest },
+    };
+  };
+
+  it.each([
+    [recordAt('$boundary', cutoff), true, false],
+    [recordAt('$older', cutoff - 1), false, true],
+    [recordAt('$fallback', undefined, cutoff), true, false],
+    [recordAt('$live-wins', cutoff, cutoff - 1), true, false],
+    [recordAt('$unknown'), false, false],
+  ] as const)('compares timestamps (%j)', (record, recent, old) => {
+    expect(matchesThreadTimeFilter(record, undefined, now)).toBe(true);
+    expect(matchesThreadTimeFilter(record, within, now)).toBe(recent);
+    expect(matchesThreadTimeFilter(record, olderThan, now)).toBe(old);
+  });
+
+  it('filters by time alone and requires it even with OR statuses', () => {
+    const old = makeResolvedRecord('$old');
+    const recent = recordAt('$recent', cutoff);
+    const recordMap = new Map([[old.threadRootId, old], [recent.threadRootId, recent]]);
+    expect(
+      filterThreadRecordRootIds([...recordMap.keys()], makeDefaultState({ time: within }), recordMap, now)
+    ).toEqual(['$recent']);
+    expect(
+      filterThreadRecordRootIds(
+        [...recordMap.keys()],
+        makeDefaultState({ time: within, resolved: 'include', statusMode: 'or' }),
+        recordMap,
+        now
+      )
+    ).toEqual([]);
+  });
 });

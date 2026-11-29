@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ThreadFilterState } from './roomThreadOverviewModel';
-import { parseThreadFilterQuery, serializeThreadFilterQuery } from './threadFilterDsl';
+import {
+  applyParsedThreadFilterQuery,
+  parseThreadFilterQuery,
+  serializeThreadFilterQuery,
+} from './threadFilterDsl';
 
 const makeState = (overrides: Partial<ThreadFilterState> = {}): ThreadFilterState => ({
   resolved: 'any',
@@ -135,5 +139,44 @@ describe('threadFilterDsl', () => {
         })
       )
     ).toBe(text);
+  });
+});
+
+
+describe('updated filter syntax', () => {
+  it.each([
+    ['updated:24h', { kind: 'within', days: 1 }],
+    ['updated:7d', { kind: 'within', days: 7 }],
+    ['updated:>3650d', { kind: 'olderThan', days: 3650 }],
+  ])('parses %s without serializing it into search text', (token, time) => {
+    const parsed = parseThreadFilterQuery(`hello ${token} world`);
+    expect(parsed).toMatchObject({ time, freeText: 'hello world', unsupportedTail: '' });
+    expect(serializeThreadFilterQuery(applyParsedThreadFilterQuery(makeState(), parsed))).toBe(
+      'hello world'
+    );
+  });
+
+  it.each([
+    'updated:0d',
+    'updated:>3651d',
+    'updated:1.5d',
+    'updated:48h',
+    '-updated:7d',
+    'updated:7d OR is:unread',
+  ])('keeps invalid syntax %s as unsupported text', (token) => {
+    const parsed = parseThreadFilterQuery(token);
+    expect(parsed.time).toBeUndefined();
+    expect(parsed.unsupportedTail).toBe(token);
+  });
+
+  it('only replaces a stored time when the query contains a valid updated filter', () => {
+    const time = { kind: 'within', days: 7 } as const;
+    const state = makeState({ time });
+    expect(applyParsedThreadFilterQuery(state, parseThreadFilterQuery('hello')).time).toBe(time);
+    expect(applyParsedThreadFilterQuery(state, parseThreadFilterQuery('updated:0d')).time).toBe(time);
+    expect(applyParsedThreadFilterQuery(state, parseThreadFilterQuery('updated:>30d')).time).toEqual({
+      kind: 'olderThan',
+      days: 30,
+    });
   });
 });

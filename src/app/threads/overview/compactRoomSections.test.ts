@@ -74,6 +74,22 @@ describe('compactRoomSections', () => {
     expect(store.get(sectionsAtom)).toMatchObject({ on: false, columns: false });
   });
 
+  it('sets each layout atomically without changing folds or manual order', () => {
+    const store = createStore();
+    const sectionsAtom = getCompactRoomSectionsAtom(ME);
+    store.set(sectionsAtom, { type: 'TOGGLE_FOLD', id: 'later' });
+    store.set(sectionsAtom, { type: 'REORDER_SECTIONS', order: ['working', 'needsYou'] });
+    const { folded, order } = store.get(sectionsAtom);
+    for (const [layout, on, columns] of [
+      ['columns', true, true],
+      ['group', true, false],
+      ['list', false, false],
+    ] as const) {
+      store.set(sectionsAtom, { type: 'SET_LAYOUT', layout });
+      expect(store.get(sectionsAtom)).toEqual({ on, columns, folded, order });
+    }
+  });
+
   it('reorders sections while deduplicating and preserving every valid bucket', () => {
     const store = createStore();
     const sectionsAtom = getCompactRoomSectionsAtom(ME);

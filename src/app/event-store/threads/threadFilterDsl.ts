@@ -1,4 +1,10 @@
-import type { ThreadFilterKey, ThreadFilterState, TriState } from './roomThreadOverviewModel';
+import type {
+  ThreadFilterKey,
+  ThreadFilterState,
+  ThreadTimeFilter,
+  TriState,
+} from './roomThreadOverviewModel';
+import { isThreadTimeFilterDays } from './threadTimeFilter';
 
 const STATUS_KEYS: ThreadFilterKey[] = [
   'resolved',
@@ -13,7 +19,7 @@ const isOrToken = (token: string) => token.toLowerCase() === 'or';
 const stripNegation = (token: string) => (token.startsWith('-') ? token.slice(1) : token);
 const looksLikeDslToken = (token: string) => {
   const lowered = stripNegation(token).toLowerCase();
-  return lowered.startsWith('is:') || lowered.startsWith('tag:');
+  return lowered.startsWith('is:') || lowered.startsWith('tag:') || lowered.startsWith('updated:');
 };
 
 export type ParsedThreadFilterQuery = {
@@ -22,11 +28,13 @@ export type ParsedThreadFilterQuery = {
   statusMode: 'and' | 'or';
   freeText: string;
   unsupportedTail: string;
+  time?: ThreadTimeFilter;
 };
 
 type ParsedAtom =
   | { kind: 'status'; key: ThreadFilterKey; state: TriState }
-  | { kind: 'tag'; key: string; state: TriState };
+  | { kind: 'tag'; key: string; state: TriState }
+  | { kind: 'time'; time: ThreadTimeFilter };
 
 const parseAtom = (token: string): ParsedAtom | null => {
   const state: TriState = token.startsWith('-') ? 'exclude' : 'include';
@@ -35,6 +43,14 @@ const parseAtom = (token: string): ParsedAtom | null => {
   if (lowered.startsWith('is:')) {
     const key = lowered.slice(3) as ThreadFilterKey;
     return STATUS_KEYS.includes(key) ? { kind: 'status', key, state } : null;
+  }
+  if (lowered.startsWith('updated:') && state === 'include') {
+    if (lowered === 'updated:24h') return { kind: 'time', time: { kind: 'within', days: 1 } };
+    const match = /^updated:(>?)([0-9]+)d$/.exec(lowered);
+    if (!match) return null;
+    const days = Number(match[2]);
+    if (!isThreadTimeFilterDays(days)) return null;
+    return { kind: 'time', time: { kind: match[1] === '>' ? 'olderThan' : 'within', days } };
   }
   if (!body.startsWith('tag:')) return null;
   const key = body.slice(4);
@@ -48,6 +64,7 @@ export const parseThreadFilterQuery = (text: string): ParsedThreadFilterQuery =>
   const freeText: string[] = [];
   const unsupported: string[] = [];
   let statusMode: 'and' | 'or' = 'and';
+  let time: ThreadTimeFilter | undefined;
 
   for (let i = 0; i < tokens.length;) {
     if (i + 1 < tokens.length && isOrToken(tokens[i + 1]!)) {
@@ -77,6 +94,7 @@ export const parseThreadFilterQuery = (text: string): ParsedThreadFilterQuery =>
     const atom = parseAtom(token);
     if (atom?.kind === 'status') status[atom.key] = atom.state;
     else if (atom?.kind === 'tag') tags.set(atom.key, atom.state);
+    else if (atom?.kind === 'time') time = atom.time;
     else if (isOrToken(token) || looksLikeDslToken(token)) unsupported.push(token);
     else freeText.push(token);
     i += 1;
@@ -88,6 +106,7 @@ export const parseThreadFilterQuery = (text: string): ParsedThreadFilterQuery =>
     statusMode,
     freeText: freeText.join(' '),
     unsupportedTail: unsupported.join(' '),
+    ...(time !== undefined ? { time } : {}),
   };
 };
 
@@ -100,6 +119,7 @@ export const applyParsedThreadFilterQuery = (
     next[key] = parsed.status[key] ?? 'any';
   });
   if (Object.keys(parsed.status).length > 0) next.tab = undefined;
+  if (parsed.time !== undefined) next.time = parsed.time;
   next.statusMode = parsed.statusMode;
   next.freeText = parsed.freeText;
   next.unsupportedQuery = parsed.unsupportedTail;

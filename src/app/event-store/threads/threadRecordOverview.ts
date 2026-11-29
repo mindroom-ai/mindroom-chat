@@ -8,11 +8,14 @@ import {
   type ThreadFilterKey,
   type ThreadFilterState,
   type ThreadSortFreezeState,
+  type ThreadTimeFilter,
 } from './roomThreadOverviewModel';
 import { classifyThreadWorkflow, type ThreadWorkflowCounts } from './threadWorkflow';
 import { matchesThreadPeopleFilter } from './threadPeopleFilter';
 import { isSnoozedAt } from './threadSnooze';
 import type { ThreadRecord } from './types';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 type ThreadForMeMatcher = (threadRootId: string) => boolean;
 
@@ -48,8 +51,24 @@ const hasStructuredThreadFilters = (state: ThreadFilterState): boolean =>
   (state.tab !== undefined && state.tab !== 'all') ||
   THREAD_FILTER_KEYS.some((key) => state[key] !== 'any') ||
   state.tags.size > 0 ||
+  state.time !== undefined ||
   (state.people?.length ?? 0) > 0 ||
   state.forMe === true;
+
+export const getThreadRecordActivityTs = (record: ThreadRecord): number | undefined =>
+  record.status.lastActivityTs ?? record.cache.oldestTs;
+
+export const matchesThreadTimeFilter = (
+  record: ThreadRecord,
+  time: ThreadTimeFilter | undefined,
+  now: number
+): boolean => {
+  if (time === undefined) return true;
+  const ts = getThreadRecordActivityTs(record);
+  if (ts === undefined) return false;
+  const cutoff = now - time.days * DAY_MS;
+  return time.kind === 'within' ? ts >= cutoff : ts < cutoff;
+};
 
 /** Whether `record` passes `state`; a snooze counts while its time is later than `now`. */
 export const matchesThreadRecordFilterState = (
@@ -62,6 +81,7 @@ export const matchesThreadRecordFilterState = (
     return false;
   if (state.forMe && !isForUser?.(record.threadRootId)) return false;
   if (!matchesThreadPeopleFilter(record, state.people)) return false;
+  if (!matchesThreadTimeFilter(record, state.time, now)) return false;
   if (state.statusMode === 'or') {
     for (const key of THREAD_FILTER_KEYS) {
       if (state[key] === 'exclude' && getThreadRecordDimension(record, key, now)) return false;
@@ -163,7 +183,7 @@ export const resolveThreadRecordOverviewRootIds = ({
   isForUser?: ThreadForMeMatcher;
   threadSortFreezeState: ThreadSortFreezeState | null;
   threadSortControlSignature: string;
-  /** The clock the snoozed filter reads. */
+  /** The clock for the snoozed and updated filters. */
   now?: number;
 }): {
   filteredIds: string[];
