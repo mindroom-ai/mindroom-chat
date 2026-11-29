@@ -11,12 +11,15 @@ import { GLIDE_EASING, GLIDE_MS, prefersReducedMotion } from './tourMotion';
 export const useFlipList = (listRef: RefObject<HTMLElement | null>, order: string): void => {
   const tops = useRef(new Map<string, number>());
   const shownOrder = useRef(order);
+  const stopRef = useRef<() => void>(undefined);
+  useLayoutEffect(() => () => stopRef.current?.(), []);
 
   useLayoutEffect(() => {
     const list = listRef.current;
-    if (!list) return undefined;
+    if (!list) return;
     const moved = shownOrder.current !== order && !prefersReducedMotion();
     shownOrder.current = order;
+    if (moved) stopRef.current?.();
     const before = tops.current;
     const now = new Map<string, number>();
     const moves: { row: HTMLElement; dy: number; arrival: boolean }[] = [];
@@ -32,7 +35,7 @@ export const useFlipList = (listRef: RefObject<HTMLElement | null>, order: strin
       }
     });
     tops.current = now;
-    if (moves.length === 0) return undefined;
+    if (moves.length === 0) return;
 
     moves.forEach(({ row: { style }, dy, arrival }) => {
       style.transition = 'none';
@@ -42,6 +45,7 @@ export const useFlipList = (listRef: RefObject<HTMLElement | null>, order: strin
     moves.forEach(({ row }) => void getComputedStyle(row).translate);
     const active = new Set<() => void>();
     const stop = () => active.forEach((cleanup) => cleanup());
+    stopRef.current = stop;
     const timer = window.setTimeout(stop, GLIDE_MS + 120);
     moves.forEach(({ row, arrival }) => {
       const properties = arrival ? ['translate', 'opacity'] : ['translate'];
@@ -52,7 +56,10 @@ export const useFlipList = (listRef: RefObject<HTMLElement | null>, order: strin
         style.transition = '';
         style.translate = '';
         if (arrival) style.opacity = '';
-        if (active.size === 0) window.clearTimeout(timer);
+        if (active.size === 0) {
+          window.clearTimeout(timer);
+          if (stopRef.current === stop) stopRef.current = undefined;
+        }
       };
       const detach = onCssTransitionDone(row, properties, cleanup);
       active.add(cleanup);
@@ -60,6 +67,5 @@ export const useFlipList = (listRef: RefObject<HTMLElement | null>, order: strin
       style.translate = 'none';
       if (arrival) style.opacity = '1';
     });
-    return stop;
   });
 };

@@ -192,6 +192,16 @@ describe('useListMotion', () => {
     expect(motion.left()).toEqual([]);
   });
 
+  it('plays nothing when a change takes the list over the row limit', () => {
+    const items = rows(MOST_ROWS_IN_MOTION);
+    const { rerender } = render(<List order={items} />);
+    rerender(<List order={['new', ...items]} />);
+
+    expect(motion.glided()).toEqual([]);
+    expect(row('new').style.transition).toBe('');
+    expect(motion.left()).toEqual([]);
+  });
+
   it('retargets a moving row from its current visual position without restarting an unchanged glide', () => {
     const { rerender } = render(<List order={['a', 'b', 'c']} />);
     const frames = observeStarts();
@@ -236,8 +246,10 @@ describe('useListMotion', () => {
 
   describe('under a press', () => {
     // jsdom has no PointerEvent: a MouseEvent with the pointer's type and id stands in.
-    const pointer = (type: string, target: Element, pointerId = 1) =>
-      target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true }), { pointerId }));
+    const pointer = (type: string, target: Element, pointerId = 1, button = 0) =>
+      target.dispatchEvent(
+        Object.assign(new MouseEvent(type, { bubbles: true, button }), { pointerId })
+      );
 
     it('pins each glide at its computed translate, starting with the pressed row, until its click', () => {
       const { rerender } = render(<List order={['a', 'b', 'c']} />);
@@ -260,12 +272,70 @@ describe('useListMotion', () => {
 
       transition(pressed, 'transitionend', 'translate');
       pointer('pointerup', pressed);
-      pointer('click', row('a'), 2);
       expect(pressed.style).toMatchObject({ transition: 'none', translate: '0px -40px' });
 
       pointer('click', pressed);
       expect(pressed.style.translate).toBe('none');
       expect(motion.glided()).toEqual(['c', 'a', 'b']);
+    });
+
+    it("ignores another pointer's press while the first holds the rows", () => {
+      const { rerender } = render(<List order={['a', 'b', 'c']} />);
+      pointer('pointerdown', row('b'));
+      rerender(<List order={['c', 'a', 'b']} />);
+      pointer('pointerdown', row('c'), 2);
+      pointer('pointercancel', row('c'), 2);
+      expect(row('c').style.transition).toBe('none');
+
+      pointer('pointercancel', row('b'));
+      expect(motion.glided()).toEqual(['c', 'a', 'b']);
+    });
+
+    it("ignores another pointer's click even after the first lifts", () => {
+      const { rerender } = render(<List order={['a', 'b']} />);
+      pointer('pointerdown', row('a'));
+      rerender(<List order={['b', 'a']} />);
+      pointer('pointerup', row('a'));
+      pointer('click', row('b'), 2);
+      expect(row('b').style.transition).toBe('none');
+
+      pointer('click', row('a'));
+      expect(motion.glided()).toEqual(['b', 'a']);
+    });
+
+    it('does not hold glides for a press outside the list or with another button', () => {
+      const { rerender } = render(<List order={['a', 'b']} />);
+      rerender(<List order={['b', 'a']} />);
+      pointer('pointerdown', document.body);
+      expect(motion.glided()).toEqual(['b', 'a']);
+
+      pointer('pointerdown', row('b'), 1, 2);
+      expect(motion.glided()).toEqual(['b', 'a']);
+    });
+
+    it('keeps the hold after release through a change that starts no play', () => {
+      const { rerender } = render(<List order={['a', 'b', 'c']} />);
+      pointer('pointerdown', row('a'));
+      rerender(<List order={['c', 'a', 'b']} />);
+      pointer('pointerup', row('a'));
+      // Reparent the first row without moving any row to a different position.
+      rerender(<List order={['c', 'a', 'b']} pinned={['c']} />);
+      expect(row('a').style.transition).toBe('none');
+      expect(row('b').style.transition).toBe('none');
+      expect(motion.glided()).toEqual([]);
+
+      pointer('click', row('a'));
+      expect(motion.glided()).toEqual(['a', 'b']);
+    });
+
+    it('starts glides immediately when the press is older than the play deadline', () => {
+      vi.useFakeTimers({ toFake: ['performance'] });
+      const { rerender } = render(<List order={['a', 'b']} />);
+      pointer('pointerdown', row('a'));
+      vi.advanceTimersByTime(LONGEST_PLAY_MS + 1);
+      rerender(<List order={['b', 'a']} />);
+
+      expect(motion.glided()).toEqual(['b', 'a']);
     });
 
     it('starts glides pinned during a press, lets fades run, and resumes glides on pointer cancel', () => {

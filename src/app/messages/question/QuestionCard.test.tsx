@@ -286,6 +286,37 @@ describe('QuestionCard', () => {
     }
   );
 
+  it('pulses an answered single option without folding or locking the card width', () => {
+    vi.useFakeTimers();
+    const held: { relations?: EventEmitter & { getRelations: () => MatrixEvent[] } } = {};
+    const content = {
+      ...questionContent(QUESTION_HTML.replace('<li>🔴 Red</li>\n', '')),
+      'io.mindroom.interactive': {
+        question_text: 'Which color?',
+        options: { '🟢': 'green' },
+        option_labels: { '🟢': 'Green' },
+      },
+    };
+    const mEvent = render(content, [], { relationsOf: () => held.relations });
+    const box = card()!;
+    Object.defineProperty(box, 'offsetWidth', { value: 336 });
+    const [green] = buttons();
+    held.relations = Object.assign(new EventEmitter(), {
+      getRelations: () => [reaction(COLLEAGUE, '🟢')],
+    });
+    act(() => {
+      mEvent.emit(MatrixEventEvent.RelationsCreated, RelationType.Annotation, 'm.reaction');
+    });
+
+    expect(buttons()).toEqual([green]);
+    expect(box.style.width).toBe('');
+    expect(green?.hasAttribute('data-question-pulse')).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(380);
+    });
+    expect(green?.hasAttribute('data-question-pulse')).toBe(false);
+  });
+
   it("moves focus from an option someone else's answer removes to the chosen one", () => {
     const held: { relations?: EventEmitter & { getRelations: () => MatrixEvent[] } } = {};
     const mEvent = render(questionContent(QUESTION_HTML), [], {

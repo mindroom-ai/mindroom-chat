@@ -29,14 +29,20 @@ export const formatBadgeCount = (count: number, language: string): string =>
 const usePopOnGrowth = (count: number) => {
   const badgeRef = useRef<HTMLDivElement>(null);
   const shownRef = useRef(count);
+  const cancelPop = useRef<() => void>(undefined);
+  useEffect(() => () => cancelPop.current?.(), []);
   useEffect(() => {
     const grew = count > shownRef.current;
     shownRef.current = count;
     const badge = badgeRef.current;
     if (grew && badge && motionAllowed()) {
-      return restartCssAnimation(badge, 'data-motion-pop', 360, { animationName: badgePop });
-    }
-    return undefined;
+      cancelPop.current = restartCssAnimation(badge, 'data-motion-pop', 360, {
+        animationName: badgePop,
+        onCleanup: () => {
+          cancelPop.current = undefined;
+        },
+      });
+    } else cancelPop.current?.();
   }, [count]);
   return badgeRef;
 };

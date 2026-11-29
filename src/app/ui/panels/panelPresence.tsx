@@ -226,9 +226,7 @@ export const animatePanel = (
   to: PanelSize,
   hold: boolean
 ): Animation | undefined => {
-  const prior = panelMotions.get(panel);
-  if (prior) prior();
-  else clearPanelMotion(panel);
+  panelMotions.get(panel)?.();
   if (prefersReducedMotion() || typeof panel.getAnimations !== 'function') return undefined;
   void getComputedStyle(panel).animationName;
   panel.style.setProperty('--mr-panel-from-width', `${from.width}px`);

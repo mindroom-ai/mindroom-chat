@@ -57,8 +57,8 @@ type Shown = Pick<CompactThreadCardViewModel, 'lastActivityTs' | 'isStreaming' |
 const useShowChange = (cardRef: RefObject<HTMLElement | null>, now: Shown): void => {
   const { lastActivityTs, isStreaming, messageCount } = now;
   const shownRef = useRef<Shown>(now);
-  const active = useRef(new Map<string, () => void>());
-  useEffect(() => () => active.current.forEach((cancel) => cancel()), []);
+  const active = useRef(new Map<string, { element: HTMLElement; cancel: () => void }>());
+  useEffect(() => () => active.current.forEach(({ cancel }) => cancel()), []);
   useEffect(() => {
     const before = shownRef.current;
     shownRef.current = { lastActivityTs, isStreaming, messageCount };
@@ -77,16 +77,15 @@ const useShowChange = (cardRef: RefObject<HTMLElement | null>, now: Shown): void
       animationName: string,
       pseudoElement?: string
     ) => {
-      active.current.get(attr)?.();
+      const prior = active.current.get(attr);
+      if (prior?.element !== element) prior?.cancel();
       if (!element) return;
-      active.current.set(
-        attr,
-        restartCssAnimation(element, attr, ms, {
-          animationName,
-          pseudoElement,
-          onCleanup: () => active.current.delete(attr),
-        })
-      );
+      const cancel = restartCssAnimation(element, attr, ms, {
+        animationName,
+        pseudoElement,
+        onCleanup: () => active.current.delete(attr),
+      });
+      active.current.set(attr, { element, cancel });
     };
     show(card, 'data-compact-card-changed', 1650, css.cardTint, '::after');
     show(

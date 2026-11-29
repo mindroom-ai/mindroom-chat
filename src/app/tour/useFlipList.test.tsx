@@ -63,6 +63,18 @@ describe('useFlipList', () => {
     expect(moving(container)).toEqual(['a', 'b']);
   });
 
+  it('keeps gliding through a rerender with the same order', () => {
+    const { container, rerender } = render(<List order={['a', 'b']} />);
+    rerender(<List order={['b', 'a']} />);
+    const [b] = rows(container);
+    expect(moving(container)).toEqual(['b', 'a']);
+
+    rerender(<List order={['b', 'a']} />);
+    expect(moving(container)).toEqual(['b', 'a']);
+    transition(b!, 'transitionend', 'translate');
+    expect(moving(container)).toEqual(['a']);
+  });
+
   it('leaves a stationary row alone and only fades a row that just joined', () => {
     const { container, rerender } = render(<List order={['a', 'b']} />);
     rerender(<List order={['a', 'new', 'b']} />);

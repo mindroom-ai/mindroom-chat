@@ -28,6 +28,23 @@ describe('UnreadBadge', () => {
     expect(pop(container)).toBeNull();
   });
 
+  it('flushes styles only when a new count restarts a running pop', () => {
+    const computed = vi.spyOn(window, 'getComputedStyle');
+    try {
+      const { container, rerender } = render(<UnreadBadge count={2} />);
+      rerender(<UnreadBadge count={3} />);
+      const badge = pop(container)!;
+      const reads = () => computed.mock.calls.filter(([element]) => element === badge);
+      expect(reads()).toHaveLength(0);
+
+      rerender(<UnreadBadge count={4} />);
+      expect(pop(container)).toBe(badge);
+      expect(reads()).toHaveLength(1);
+    } finally {
+      computed.mockRestore();
+    }
+  });
+
   it('pops when a dot for unread activity gets its first count and clears on unmount', () => {
     const { container, rerender, unmount } = render(<UnreadBadge count={0} />);
     rerender(<UnreadBadge count={1} />);

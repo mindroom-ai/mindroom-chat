@@ -89,6 +89,9 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
   }
   // The card's width while it waits, which it keeps while the options fold.
   const openWidth = useRef<number>(undefined);
+  const cancelPulse = useRef<() => void>(undefined);
+  // A single option keeps pulsing after folding ends; only withdrawal/unmount interrupts it.
+  useLayoutEffect(() => () => cancelPulse.current?.(), [answered]);
   useEffect(() => {
     const card = cardRef.current;
     if (answered || !card || typeof ResizeObserver === 'undefined') return undefined;
@@ -103,7 +106,7 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
     if (!folding || !card) return undefined;
     const others = Array.from(card.querySelectorAll<HTMLElement>('button[aria-pressed="false"]'));
     const width = card.offsetWidth;
-    if (!motionAllowed() || others.length === 0 || width === 0) {
+    if (!motionAllowed() || width === 0) {
       setFolding(false);
       return undefined;
     }
@@ -112,13 +115,20 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
       const { marginBlockStart, paddingBlockStart, paddingBlockEnd } = getComputedStyle(row);
       return { height, marginBlockStart, paddingBlockStart, paddingBlockEnd };
     });
-    card.style.width = `${openWidth.current ?? width}px`;
     const chosen = card.querySelector<HTMLElement>('button[aria-pressed="true"]');
-    const cancelPulse =
-      chosen &&
-      restartCssAnimation(chosen, 'data-question-pulse', 380, {
+    if (chosen) {
+      cancelPulse.current = restartCssAnimation(chosen, 'data-question-pulse', 380, {
         animationName: css.optionPulse,
+        onCleanup: () => {
+          cancelPulse.current = undefined;
+        },
       });
+    }
+    if (others.length === 0) {
+      setFolding(false);
+      return undefined;
+    }
+    card.style.width = `${openWidth.current ?? width}px`;
     others.forEach((row, i) =>
       Object.assign(row.style, starts[i], { transition: 'none', opacity: '1' })
     );
@@ -156,7 +166,7 @@ const useFoldOnAnswer = (cardRef: RefObject<HTMLElement | null>, answered: boole
     return () => {
       window.clearTimeout(fold);
       window.clearTimeout(deadline);
-      cancelPulse?.();
+      cancelPulse.current?.();
       card.style.width = '';
       others.forEach((row) => {
         row.removeEventListener('transitionend', end);

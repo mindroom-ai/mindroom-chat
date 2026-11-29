@@ -12,9 +12,7 @@ import {
   type PluginEvent,
 } from '@mindroom/client-sdk/core';
 import { renderPluginComponent } from '@mindroom/client-sdk/testing';
-import type { PanelPresence, SurfacePinch } from '@mindroom/client-sdk/ui';
-// Only the jsdom animation fixture needs the generated CSS keyframe name.
-import { panelExit } from '../../../ui/panels/panelPresence.css';
+import { animatePanel, type PanelPresence, type SurfacePinch } from '@mindroom/client-sdk/ui';
 import plugin from './index';
 
 // jsdom lays nothing out, so a focus trap finds nothing it could focus and throws; its menu's trap
@@ -67,6 +65,7 @@ vi.mock('@mindroom/client-sdk/ui', async (importOriginal) => {
   const ui = await importOriginal<typeof import('@mindroom/client-sdk/ui')>();
   return {
     ...ui,
+    animatePanel: vi.fn(ui.animatePanel),
     usePanelPresence: () => place.presence,
     usePinchSurface: (...args: Parameters<typeof ui.usePinchSurface>) => {
       place.onPinch = args[1].onPinch;
@@ -593,16 +592,16 @@ describe('example plugin', () => {
     async (_where, layout, screenSize, moves) => {
       const card = plugin.sidePanels?.find(({ id }) => id === 'card');
       if (!card) throw new Error('the example plugin has no card');
-      let finish = () => {};
+      let finish!: (motion: Animation) => void;
+      // The plugin only waits for the result's completion; CSS is tested by the app and E2E.
       const exit = {
-        animationName: panelExit,
-        playState: 'running',
-        cancel: vi.fn(),
-        finished: new Promise<void>((resolve) => {
+        finished: new Promise<Animation>((resolve) => {
           finish = resolve;
         }),
-      };
-      const getAnimations = vi.fn(() => [exit]);
+      } as Animation;
+      const motion = vi.mocked(animatePanel);
+      motion.mockClear();
+      if (moves) motion.mockReturnValueOnce(exit);
       // Called, it unregisters; its own `done` is the one the card calls.
       const unregister = Object.assign(vi.fn(), { done: vi.fn() });
       const presence: PanelPresence = {
@@ -626,16 +625,19 @@ describe('example plugin', () => {
         frame.layout = layout;
         view.rerender(ui());
         const box = view.container.querySelector<HTMLElement>('[data-example-card-box]')!;
-        Object.defineProperties(box, {
-          offsetWidth: { get: () => (box.isConnected ? 336 : 0) },
-          getAnimations: { value: getAnimations },
-        });
+        Object.defineProperty(box, 'offsetWidth', { get: () => (box.isConnected ? 336 : 0) });
         place.presence = { ...presence, phase: 'exit' };
         view.rerender(ui());
-        expect(getAnimations).toHaveBeenCalledTimes(moves ? 1 : 0);
-        expect(box.dataset.panelMotion).toBe(moves ? 'exit' : undefined);
+        expect(motion).toHaveBeenCalledTimes(moves ? 1 : 0);
+        if (moves)
+          expect(motion).toHaveBeenCalledWith(
+            box,
+            { width: 336, gap: 0 },
+            { width: 0, gap: 0 },
+            true
+          );
         expect(unregister.done).toHaveBeenCalledTimes(moves ? 0 : 1);
-        await act(async () => finish());
+        await act(async () => finish(exit));
         expect(unregister.done).toHaveBeenCalledTimes(1);
         expect(presence.done).not.toHaveBeenCalled();
         view.unmount();

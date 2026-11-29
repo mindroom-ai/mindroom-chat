@@ -92,7 +92,7 @@ const readRows = (all: HTMLElement[]): Map<string, Place> => {
 };
 
 const readBefore = (list: HTMLElement): Before | undefined => {
-  if (!motionAllowed()) return undefined;
+  if (!motionAllowed() || typeof list.querySelectorAll !== 'function') return undefined;
   const all = rowsOf(list);
   if (all.length > MOST_ROWS_IN_MOTION) return undefined;
   const rows = readRows(all);

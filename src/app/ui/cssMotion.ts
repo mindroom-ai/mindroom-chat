@@ -15,11 +15,14 @@ export const restartCssAnimation = (
   fallbackMs: number,
   { animationName, pseudoElement, onCleanup }: AnimationOptions = {}
 ): (() => void) => {
+  const hadAttr = element.hasAttribute(dataAttr);
   activeAnimations.get(element)?.get(dataAttr)?.();
   const active = activeAnimations.get(element) ?? new Map<string, () => void>();
   activeAnimations.set(element, active);
-  element.removeAttribute(dataAttr);
-  void getComputedStyle(element, pseudoElement).animationName;
+  if (hadAttr) {
+    element.removeAttribute(dataAttr);
+    void getComputedStyle(element, pseudoElement).animationName;
+  }
   element.setAttribute(dataAttr, 'true');
 
   const matches = (event: AnimationEvent) =>
