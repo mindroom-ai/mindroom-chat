@@ -10,7 +10,7 @@ import { DarkTheme } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { SpaceThreadsList } from '../../src/app/spaces/threads/SpaceThreadsList';
-import * as css from '../../src/app/spaces/threads/SpaceThreads.css';
+import * as css from '../../src/app/threads/all/SpaceThreads.css';
 import { makeSpaceThreadEntry } from '../../src/app/spaces/threads/spaceThreads.test.shared';
 import type { SpaceRoomItem } from '../../src/app/spaces/threads/spaceThreadsModel';
 import type {

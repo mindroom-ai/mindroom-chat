@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "everything": "すべて（すべてのスレッド）",
+    "badge": {
+      "dm": "ダイレクトメッセージ · {{name}}",
+      "agent": "エージェント · {{name}}"
+    },
+    "empty": {
+      "noRooms": "会話ルームはまだありません。"
+    },
+    "composer": {
+      "postToRoom": "{{room}}に投稿",
+      "draftPinned": "{{room}}への下書き",
+      "readOnly": "選択したルームには投稿できません。",
+      "searchRooms": "投稿先を検索",
+      "noMatches": "検索に一致する投稿先がありません。"
+    },
+    "onboarding": {
+      "openSetup": "セットアップを開く"
+    }
+  },
   "errors": {
     "noConnection": "サーバーに接続できませんでした。接続を確認して、もう一度試してください。",
     "newVersion": "MindRoom の新しいバージョンがあります。使うには再読み込みしてください。",

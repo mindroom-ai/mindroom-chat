@@ -9,7 +9,6 @@ import { clearRecentlyOpenedPanelHeightStore } from '../../preferences/recentlyO
 import { clearCallWindowStore } from '../../calls/window/callWindowState';
 import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/threadSidebarPreferences';
 import { clearQuickCaptureRoomStore } from '../../preferences/quickCaptureRoom';
-import { clearThreadsScopeStore } from '../../threads/page/threadsScope';
 import { clearRoomThreadFiltersStore } from '../../threads/overview/roomThreadFilterState';
 import { clearCompactRoomSectionsStore } from '../../threads/overview/compactRoomSections';
 import { clearExpandedHomeDirectSectionsStore } from '../../ui/nav/homeExpandedDirectSections';
@@ -151,10 +150,6 @@ vi.mock('../../threads/cross-room/threadSidebarPreferences', () => ({
 
 vi.mock('../../preferences/quickCaptureRoom', () => ({
   clearQuickCaptureRoomStore: vi.fn(),
-}));
-
-vi.mock('../../threads/page/threadsScope', () => ({
-  clearThreadsScopeStore: vi.fn(),
 }));
 
 vi.mock('../../threads/overview/compactRoomSections', () => ({
@@ -306,10 +301,10 @@ describe('MindRoom session cleanup', () => {
       '@alice:example.com'
     );
     expect(removeItem).toHaveBeenCalledWith('crossRoomThreadFilters:@alice:example.com');
-    expect(vi.mocked(clearThreadsScopeStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(vi.mocked(clearQuickCaptureRoomStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(vi.mocked(clearRecentThreadsStore)).toHaveBeenCalledWith('@alice:example.com');
     expect(removeItem).toHaveBeenCalledWith('recentRooms:@alice:example.com');
+    expect(removeItem).toHaveBeenCalledWith('threadsScope:@alice:example.com');
     expect(vi.mocked(clearRecentlyOpenedPanelHeightStore)).toHaveBeenCalledWith(
       '@alice:example.com'
     );

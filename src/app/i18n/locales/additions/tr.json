@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "everything": "Her şey (Tüm konu dizileri)",
+    "badge": {
+      "dm": "Doğrudan mesaj · {{name}}",
+      "agent": "Aracı · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Henüz konuşma odası yok."
+    },
+    "composer": {
+      "postToRoom": "{{room}} odasında paylaş",
+      "draftPinned": "{{room}} için taslak",
+      "readOnly": "Seçili odaların hiçbirinde paylaşım yapılamaz.",
+      "searchRooms": "Hedef ara",
+      "noMatches": "Aramanızla eşleşen hedef yok."
+    },
+    "onboarding": {
+      "openSetup": "Kurulumu aç"
+    }
+  },
   "errors": {
     "noConnection": "Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
     "newVersion": "MindRoom'un yeni bir sürümü kullanılabilir. Kullanmak için yeniden yükleyin.",

@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "everything": "全部（所有话题）",
+    "badge": {
+      "dm": "私信 · {{name}}",
+      "agent": "智能体 · {{name}}"
+    },
+    "empty": {
+      "noRooms": "还没有会话房间。"
+    },
+    "composer": {
+      "postToRoom": "发送到{{room}}",
+      "draftPinned": "发往{{room}}的草稿",
+      "readOnly": "选中的房间均不允许发言。",
+      "searchRooms": "搜索发送目标",
+      "noMatches": "没有符合搜索条件的发送目标。"
+    },
+    "onboarding": {
+      "openSetup": "打开设置"
+    }
+  },
   "errors": {
     "noConnection": "无法连接到服务器。请检查您的网络连接，然后重试。",
     "newVersion": "MindRoom 有新版本可用。重新加载即可使用。",

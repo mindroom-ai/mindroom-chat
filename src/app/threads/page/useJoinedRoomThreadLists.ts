@@ -37,16 +37,28 @@ export const useJoinedRoomThreadLists = (
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const roomIdsKey = (roomIds ?? joinedRoomIds).join('\0');
   const targetRoomIds = useMemo(() => (roomIdsKey ? roomIdsKey.split('\0') : []), [roomIdsKey]);
-  const listedRef = useRef(new Set<string>());
-  const [, setPagesLoaded] = useState(0);
+  const listedRef = useRef<{ client: typeof mx; rooms: Set<string> }>(undefined);
+  const targetRooms = useMemo(
+    () => targetRoomIds.map((roomId) => mx.getRoom(roomId)).filter(isListedRoom),
+    [mx, targetRoomIds]
+  );
+  const [settled, setSettled] = useState(() => targetRooms.every(roomThreadListIsComplete));
 
   useEffect(() => {
     if (!enabled) return undefined;
-    const listed = listedRef.current;
-    const waiting = targetRoomIds
-      .filter((roomId) => !listed.has(roomId))
-      .map((roomId) => mx.getRoom(roomId))
-      .filter(isListedRoom);
+    if (listedRef.current?.client !== mx) listedRef.current = { client: mx, rooms: new Set() };
+    const listed = listedRef.current.rooms;
+    let lastSettled = targetRooms.every(roomThreadListIsComplete);
+    setSettled(lastSettled);
+    const updateSettled = () => {
+      const next = targetRooms.every(roomThreadListIsComplete);
+      if (next === lastSettled) return;
+      lastSettled = next;
+      setSettled(next);
+    };
+    const waiting = targetRooms.filter((room) => !listed.has(room.roomId));
+    const lastActive = new Map(waiting.map((room) => [room, room.getLastActiveTimestamp?.() ?? 0]));
+    waiting.sort((a, b) => lastActive.get(b)! - lastActive.get(a)!);
     if (waiting.length === 0) return undefined;
 
     const visit = new AbortController();
@@ -57,10 +69,10 @@ export const useJoinedRoomThreadLists = (
       // room view, when it is open too, keeps paging through the rest.
       const page = new AbortController();
       const leave = () => page.abort();
-      const pageLoaded = () => setPagesLoaded((count) => count + 1);
       visit.signal.addEventListener('abort', leave, { once: true });
       try {
-        await loadRoomThreads(room, allPages ? pageLoaded : leave, page.signal);
+        await loadRoomThreads(room, allPages ? updateSettled : leave, page.signal);
+        if (!visit.signal.aborted) updateSettled();
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) listed.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.
@@ -74,10 +86,7 @@ export const useJoinedRoomThreadLists = (
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRoomIds, allPages, enabled]);
+  }, [mx, targetRooms, allPages, enabled]);
 
-  return targetRoomIds
-    .map((roomId) => mx.getRoom(roomId))
-    .filter(isListedRoom)
-    .every(roomThreadListIsComplete);
+  return settled && targetRooms.every(roomThreadListIsComplete);
 };

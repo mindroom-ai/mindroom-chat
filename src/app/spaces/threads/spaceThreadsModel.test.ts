@@ -16,15 +16,36 @@ import {
 import {
   buildSpaceRoomFilterGroups,
   buildSwitchableSpaceItems,
-  collectSpaceThreadEntries,
   filterAndSortSpaceThreads,
   getRoomAccentColor,
   pruneSpaceRoomSelection,
-  resolveComposerTargetRoom,
   toggleSpaceRoomGroupSelection,
   toggleSpaceRoomSelection,
 } from './spaceThreadsModel';
+import {
+  resolveComposerTargetRoom as resolveTarget,
+  type ResolveComposerTargetRoomOptions,
+} from '../../threads/all/allThreadsModel';
+import {
+  mergeMultiRoomThreadEntries,
+  scanStandaloneThreadEntries,
+} from '../../threads/all/standaloneThreadEntries';
+
 import { makeSpaceThreadEntry, SPACE_THREADS_TEST_NOW as NOW } from './spaceThreads.test.shared';
+
+const resolveComposerTargetRoom = (options: ResolveComposerTargetRoomOptions) =>
+  resolveTarget({ ...options, allowUnfilteredFallback: true });
+const collectSpaceThreadEntries = (
+  indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>,
+  rooms: readonly Room[],
+  userId: string,
+  ignored?: ReadonlySet<string>
+) => {
+  const standalone = new Map(
+    rooms.map((room) => [room.roomId, scanStandaloneThreadEntries(room, userId)])
+  );
+  return mergeMultiRoomThreadEntries(indexed, standalone, new Set(standalone.keys()), ignored);
+};
 
 const ROOM_A = '!alpha:example.org';
 const ROOM_B = '!beta:example.org';
@@ -536,12 +557,7 @@ describe('spaceThreadsModel', () => {
     const idleLiveSpy = vi.fn(() => []);
     const idleCurrentSpy = vi.fn(() => []);
     const alreadyIndexed = makeSpaceThreadEntry({ roomId: ROOM_B, threadRootId: '$indexed' });
-    const roomWithoutStandalones = makeStatefulRoom(
-      ROOM_B,
-      [makeEvent('$indexed', 'Already indexed')],
-      idleLiveSpy,
-      idleCurrentSpy
-    );
+    const roomWithoutStandalones = makeStatefulRoom(ROOM_B, [], idleLiveSpy, idleCurrentSpy);
 
     const collected = collectSpaceThreadEntries(
       new Map([[alreadyIndexed.key, alreadyIndexed]]),

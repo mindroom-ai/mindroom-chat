@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "everything": "Everything (All threads)",
+    "badge": {
+      "dm": "DM · {{name}}",
+      "agent": "Agent · {{name}}"
+    },
+    "empty": {
+      "noRooms": "No conversation rooms yet."
+    },
+    "composer": {
+      "postToRoom": "Post to {{room}}",
+      "draftPinned": "Draft for {{room}}",
+      "readOnly": "No selected rooms allow posting.",
+      "searchRooms": "Search destinations",
+      "noMatches": "No destinations match your search."
+    },
+    "onboarding": {
+      "openSetup": "Open setup"
+    }
+  },
   "errors": {
     "noConnection": "Couldn't reach the server. Check your connection and try again.",
     "newVersion": "A new version of MindRoom is available. Reload to use it.",

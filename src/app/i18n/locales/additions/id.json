@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "everything": "Semuanya (Semua utas)",
+    "badge": {
+      "dm": "Pesan langsung · {{name}}",
+      "agent": "Agen · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Belum ada ruang percakapan."
+    },
+    "composer": {
+      "postToRoom": "Kirim ke {{room}}",
+      "draftPinned": "Draf untuk {{room}}",
+      "readOnly": "Tidak ada ruang terpilih yang mengizinkan pengiriman.",
+      "searchRooms": "Cari tujuan",
+      "noMatches": "Tidak ada tujuan yang cocok dengan pencarian Anda."
+    },
+    "onboarding": {
+      "openSetup": "Buka penyiapan"
+    }
+  },
   "errors": {
     "noConnection": "Tidak dapat menjangkau server. Periksa koneksi Anda dan coba lagi.",
     "newVersion": "Versi baru MindRoom tersedia. Muat ulang untuk menggunakannya.",

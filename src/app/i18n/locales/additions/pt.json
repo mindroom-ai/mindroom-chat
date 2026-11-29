@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "everything": "Tudo (Todas as conversas)",
+    "badge": {
+      "dm": "Mensagem direta · {{name}}",
+      "agent": "Agente · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Ainda não há salas de conversa."
+    },
+    "composer": {
+      "postToRoom": "Publicar em {{room}}",
+      "draftPinned": "Rascunho para {{room}}",
+      "readOnly": "Nenhuma sala selecionada permite publicar.",
+      "searchRooms": "Pesquisar destinos",
+      "noMatches": "Nenhum destino corresponde à sua pesquisa."
+    },
+    "onboarding": {
+      "openSetup": "Abrir configuração"
+    }
+  },
   "errors": {
     "noConnection": "Não foi possível contactar o servidor. Verifique a sua ligação e tente novamente.",
     "newVersion": "Está disponível uma nova versão do MindRoom. Recarregue para a utilizar.",

@@ -14,6 +14,8 @@ import {
   findHistoryOrigin,
   historyPageOf,
   isSpaceThreadsPage,
+  isAllThreadsPage,
+  isThreadOverviewPage,
   OPENED_FROM_OUTSIDE_STATE,
   previousHistoryOrigin,
   previousHistoryPathname,
@@ -371,4 +373,17 @@ describe('returnToOrigin propagation', () => {
     });
     tree?.unmount();
   });
+});
+
+it.each([
+  ['/home/', true, true],
+  ['/threads/', true, true],
+  ['/!space:example.org/threads/', false, true],
+  ['/home/!room:example.org/', false, false],
+  ['/threads/!room:example.org/$event/', false, false],
+  ['/direct/', false, false],
+])('recognizes overview origins, not room routes (%s)', (pathname, global, overview) => {
+  const entry = { pathname, search: '?example=1' };
+  expect(isAllThreadsPage(entry)).toBe(global);
+  expect(isThreadOverviewPage(entry)).toBe(overview);
 });

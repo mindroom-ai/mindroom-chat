@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "everything": "Alles (Alle Threads)",
+    "badge": {
+      "dm": "Direktnachricht · {{name}}",
+      "agent": "Agent · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Noch keine Unterhaltungsräume."
+    },
+    "composer": {
+      "postToRoom": "In {{room}} posten",
+      "draftPinned": "Entwurf für {{room}}",
+      "readOnly": "In keinem ausgewählten Raum ist das Posten erlaubt.",
+      "searchRooms": "Ziele suchen",
+      "noMatches": "Keine Ziele entsprechen deiner Suche."
+    },
+    "onboarding": {
+      "openSetup": "Einrichtung öffnen"
+    }
+  },
   "errors": {
     "noConnection": "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
     "newVersion": "Eine neue Version von MindRoom ist verfügbar. Lade neu, um sie zu verwenden.",

@@ -1,4 +1,24 @@
 {
+  "allThreads": {
+    "everything": "Alles (Alle gesprekken)",
+    "badge": {
+      "dm": "Direct bericht · {{name}}",
+      "agent": "Agent · {{name}}"
+    },
+    "empty": {
+      "noRooms": "Er zijn nog geen gespreksruimten."
+    },
+    "composer": {
+      "postToRoom": "Plaatsen in {{room}}",
+      "draftPinned": "Concept voor {{room}}",
+      "readOnly": "In geen van de geselecteerde ruimten kun je iets plaatsen.",
+      "searchRooms": "Bestemmingen zoeken",
+      "noMatches": "Geen bestemmingen komen overeen met je zoekopdracht."
+    },
+    "onboarding": {
+      "openSetup": "Installatie openen"
+    }
+  },
   "errors": {
     "noConnection": "Kan de server niet bereiken. Controleer je verbinding en probeer het opnieuw.",
     "newVersion": "Er is een nieuwe versie van MindRoom beschikbaar. Laad opnieuw om die te gebruiken.",

@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
 import { Icons, Text } from 'folds';
 import { useAtom, useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import classNames from 'classnames';
-import { ComposerMenuButton, ComposerRadioMenuEntry } from '../../composer/ComposerMenuButton';
+import {
+  ComposerMenuButton,
+  ComposerRadioMenuEntry,
+  type ComposerMenuControls,
+} from '../../composer/ComposerMenuButton';
 import { RoomInput } from '../../composer/RoomInput';
 import {
   getSpaceThreadsDraftKey,
@@ -27,28 +31,84 @@ import { StateEvent } from '../../matrix/types/room';
 import * as overviewCss from '../../threads/overview/RoomThreadOverview.css';
 import { ownDirectionLine } from '../../ui/directional';
 import { RoomDot } from './RoomDot';
-import { resolveComposerTargetRoom, type SpaceRoomItem } from './spaceThreadsModel';
+import { resolveComposerTargetRoom } from './allThreadsModel';
+import { getAllThreadsScopeKey, type AllThreadsScope, type ThreadRoomItem } from './roomCatalog';
+import { normalizeThreadSearchText } from '../cross-room/crossRoomThreadIndex';
 import * as css from './SpaceThreads.css';
 
 const MAX_INLINE_PILLS = 4;
+const SEARCH_THRESHOLD = 10;
 
-export type SpaceThreadComposerProps = {
-  spaceId: string;
-  rooms: readonly SpaceRoomItem[];
-  roomsById: ReadonlyMap<string, SpaceRoomItem>;
+function DestinationOptions({
+  rooms,
+  targetId,
+  choose,
+  onSelect,
+}: {
+  rooms: readonly ThreadRoomItem[];
+  targetId: string;
+  choose: ComposerMenuControls['choose'];
+  onSelect: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState('');
+  const search = rooms.length > SEARCH_THRESHOLD;
+  const needle = normalizeThreadSearchText(query);
+  const matches =
+    search && needle
+      ? rooms.filter(({ badgeLabel, room }) =>
+          normalizeThreadSearchText(`${badgeLabel} ${room.getCanonicalAlias?.() ?? ''}`).includes(
+            needle
+          )
+        )
+      : rooms;
+  return (
+    <>
+      {search && (
+        <input
+          className={css.ComposerRoomSearch}
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t('allThreads.composer.searchRooms')}
+          aria-label={t('allThreads.composer.searchRooms')}
+        />
+      )}
+      {matches.map((item) => (
+        <ComposerRadioMenuEntry
+          key={item.room.roomId}
+          label={item.badgeLabel}
+          checked={item.room.roomId === targetId}
+          badge={<RoomDot color={item.accentColor} />}
+          onSelect={choose(() => onSelect(item.room.roomId))}
+        />
+      ))}
+      {matches.length === 0 && (
+        <Text size="T200" role="status">
+          {t('allThreads.composer.noMatches')}
+        </Text>
+      )}
+    </>
+  );
+}
+
+type AllThreadsComposerProps = {
+  scope: AllThreadsScope;
+  rooms: readonly ThreadRoomItem[];
+  roomsById: ReadonlyMap<string, ThreadRoomItem>;
   activeRoomIds: readonly string[];
   fileDropContainerRef: RefObject<HTMLElement | null>;
   onThreadCreated: (roomId: string, eventId: string) => void;
 };
 
-export function SpaceThreadComposer({
-  spaceId,
+export function AllThreadsComposer({
+  scope,
   rooms,
   roomsById,
   activeRoomIds,
   fileDropContainerRef,
   onThreadCreated,
-}: SpaceThreadComposerProps) {
+}: AllThreadsComposerProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
@@ -56,7 +116,7 @@ export function SpaceThreadComposer({
   const passive = usePassivePeek();
   const editor = useEditor();
   const [permissionsVersion, refreshPermissions] = useForceUpdate();
-  const draftKey = getSpaceThreadsDraftKey(myUserId, spaceId);
+  const draftKey = getSpaceThreadsDraftKey(myUserId, getAllThreadsScopeKey(scope));
   const [chosenTargetRoomId, setChosenTargetRoomId] = useAtom(
     spaceThreadsDestinationAtomFamily(draftKey)
   );
@@ -88,6 +148,7 @@ export function SpaceThreadComposer({
   }, [myUserId, permissionsVersion, rooms]);
 
   // Returns a boolean so subsequent keystrokes do not re-render this dock.
+  const allowUnfilteredFallback = scope.kind === 'space';
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
 
   const { targetRoomId, destinationRoomIds } = useMemo(
@@ -97,8 +158,9 @@ export function SpaceThreadComposer({
         sendableRoomIds,
         currentTargetRoomId: chosenTargetRoomId,
         hasDraft,
+        allowUnfilteredFallback,
       }),
-    [activeRoomIds, chosenTargetRoomId, hasDraft, sendableRoomIds]
+    [activeRoomIds, allowUnfilteredFallback, chosenTargetRoomId, hasDraft, sendableRoomIds]
   );
   // Freeze destination once the composer holds a draft when none is stored yet, so a temporarily
   // non-sendable stored target stays intact while displaying the resolver fallback.
@@ -128,7 +190,9 @@ export function SpaceThreadComposer({
     return (
       <div className={css.ComposerDock} data-space-composer="true">
         <Text size="T200" className={css.ReadOnlyNotice}>
-          {t('spaceThreads.composer.readOnly')}
+          {t(
+            scope.kind === 'all' ? 'allThreads.composer.readOnly' : 'spaceThreads.composer.readOnly'
+          )}
         </Text>
       </div>
     );
@@ -136,10 +200,13 @@ export function SpaceThreadComposer({
 
   const eligibleRooms = destinationRoomIds
     .map((id) => roomsById.get(id))
-    .filter((item): item is SpaceRoomItem => Boolean(item));
+    .filter((item): item is ThreadRoomItem => Boolean(item));
   const draftPinnedOutsideFilter = hasDraft && !activeRoomIds.includes(targetRoom.room.roomId);
   const useDropdown = screenSize === ScreenSize.Mobile || eligibleRooms.length > MAX_INLINE_PILLS;
-  const postToRoomLabel = t('spaceThreads.composer.postToRoom', { room: targetRoom.name });
+  const postToRoomLabel = t(
+    scope.kind === 'all' ? 'allThreads.composer.postToRoom' : 'spaceThreads.composer.postToRoom',
+    { room: targetRoom.badgeLabel }
+  );
 
   return (
     <div
@@ -165,17 +232,14 @@ export function SpaceThreadComposer({
                 label: postToRoomLabel,
               }}
             >
-              {({ choose }) =>
-                eligibleRooms.map((item) => (
-                  <ComposerRadioMenuEntry
-                    key={item.room.roomId}
-                    label={item.name}
-                    checked={item.room.roomId === targetRoom.room.roomId}
-                    badge={<RoomDot color={item.accentColor} />}
-                    onSelect={choose(() => setChosenTargetRoomId(item.room.roomId))}
-                  />
-                ))
-              }
+              {(controls) => (
+                <DestinationOptions
+                  rooms={eligibleRooms}
+                  targetId={targetRoom.room.roomId}
+                  choose={controls.choose}
+                  onSelect={setChosenTargetRoomId}
+                />
+              )}
             </ComposerMenuButton>
           </span>
         ) : (
@@ -199,7 +263,7 @@ export function SpaceThreadComposer({
                 >
                   <RoomDot color={item.accentColor} />
                   <Text as="span" size="T200" className={css.RoomChipName} {...ownDirectionLine}>
-                    {item.name}
+                    {item.badgeLabel}
                   </Text>
                 </button>
               );
@@ -213,7 +277,12 @@ export function SpaceThreadComposer({
             className={css.ComposerDraftNote}
             data-space-composer-draft-pinned={targetRoom.room.roomId}
           >
-            {t('spaceThreads.composer.draftPinned', { room: targetRoom.name })}
+            {t(
+              scope.kind === 'all'
+                ? 'allThreads.composer.draftPinned'
+                : 'spaceThreads.composer.draftPinned',
+              { room: targetRoom.badgeLabel }
+            )}
           </Text>
         )}
       </div>

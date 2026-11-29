@@ -362,6 +362,23 @@ const renderSpaceThreads = ({
     ...rooms.map((r) => [r.roomId, r] as const),
   ]);
   const clientEmitter = createEmitter();
+  // The SDK re-emits room and room-state events from sync-created rooms on MatrixClient.
+  roomMap.forEach((room) => {
+    room.on(RoomEvent.Name, () => clientEmitter.emit(RoomEvent.Name, room));
+    room.on(RoomEvent.Timeline, (event) => clientEmitter.emit(RoomEvent.Timeline, event, room));
+    room.on(RoomEvent.Receipt, (event) => clientEmitter.emit(RoomEvent.Receipt, event, room));
+    const state = { roomId: room.roomId };
+    room.on(RoomStateEvent.Members, (event) =>
+      clientEmitter.emit(RoomStateEvent.Members, event, state)
+    );
+    room.on(RoomStateEvent.Events, (event) =>
+      clientEmitter.emit(
+        RoomStateEvent.Events,
+        { ...(event as object), getRoomId: () => room.roomId },
+        state
+      )
+    );
+  });
   let ignoredEvent =
     ignoredUsers.length > 0 ? makeIgnoredAccountDataEvent(ignoredUsers) : undefined;
   const client = {
@@ -709,10 +726,10 @@ describe('SpaceThreadsPage', () => {
   });
 
   it('reopens the composer room picker menu without throwing and lists only eligible rooms', () => {
-    const sevenRooms = Array.from({ length: 7 }, (_, i) =>
+    const destinations = Array.from({ length: 12 }, (_, i) =>
       makeRoom(`!room${i}:example.org`, `Room ${i}`)
     );
-    const { container } = renderSpaceThreads({ rooms: sevenRooms, entries: [] });
+    const { container } = renderSpaceThreads({ rooms: destinations, entries: [] });
     expect(container.querySelector('[data-room-filter-button]')).toBeTruthy();
 
     const trigger = container.querySelector<HTMLButtonElement>(
@@ -725,6 +742,9 @@ describe('SpaceThreadsPage', () => {
     fireEvent.click(trigger);
     expect(screen.getByRole('menu')).toBeTruthy();
 
+    const search = screen.getByRole('searchbox', { name: 'Search destinations' });
+    fireEvent.change(search, { target: { value: 'room 3' } });
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(1);
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Room 3' }));
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(
       '!room3:example.org'
@@ -993,10 +1013,12 @@ describe('SpaceThreadsPage', () => {
     ).length;
     expect(container.querySelector('[data-thread-count="true"]')).toBeNull();
     act(() => {
+      vi.useFakeTimers();
       eng.setName('Platform');
       eng.emit(RoomEvent.Name);
       eng.setMembers([{ userId: '@mindroom_code:example.org', membership: 'join', name: 'Code' }]);
       eng.emit(RoomStateEvent.Members);
+      vi.advanceTimersByTime(150);
     });
     expect(
       container.querySelector(`[data-space-composer-target="${ROOM_ENG}"]`)?.textContent
@@ -1153,6 +1175,7 @@ describe('SpaceThreadsPage', () => {
   });
 
   it('updates memoized card sender display name when child room members load or change without changing entry', async () => {
+    vi.useFakeTimers();
     const bobId = '@bob:example.org';
     let resolveLoadMembers!: (loaded: boolean) => void;
     const loadMembersPromise = new Promise<boolean>((resolve) => {
@@ -1187,6 +1210,9 @@ describe('SpaceThreadsPage', () => {
       resolveLoadMembers(true);
       await loadMembersPromise;
     });
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
     expect(screen.getByText('Bob Builder: Checking in')).toBeTruthy();
     expect(store.get(crossRoomThreadIndexAtom).entries.get(entry.key)).toBe(entry);
 
@@ -1196,6 +1222,7 @@ describe('SpaceThreadsPage', () => {
         { userId: bobId, membership: 'join', name: 'Robert Builder' },
       ]);
       eng.emit(RoomStateEvent.Members);
+      vi.advanceTimersByTime(150);
     });
     expect(screen.getByText('Robert Builder: Checking in')).toBeTruthy();
     expect(store.get(crossRoomThreadIndexAtom).entries.get(entry.key)).toBe(entry);
@@ -1489,12 +1516,14 @@ describe('SpaceThreadsPage', () => {
     expect(openShell().querySelector('[data-compact-thread-pin]')).toBeNull();
 
     // Promote user to moderator via RoomPowerLevels state event -> live permission refresh.
+    vi.useFakeTimers();
     act(() => {
       eng.setPowerLevels({ users_default: 50, state_default: 50, events_default: 0 });
       eng.emit(RoomStateEvent.Events, {
         getType: () => StateEvent.RoomPowerLevels,
         getStateKey: () => '',
       });
+      vi.advanceTimersByTime(150);
     });
 
     // Open card gets Resolve + Pin; pinned card omits Resolve and shows Unpin even in flat mode.

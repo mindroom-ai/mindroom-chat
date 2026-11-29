@@ -21,7 +21,7 @@ vi.mock('../../event-store/threads/roomThreadList', () => ({
   roomThreadListIsComplete: (room: { roomId: string }) => completeRooms.has(room.roomId),
 }));
 
-const rooms: Record<string, { membership: string; space?: boolean }> = {
+const rooms: Record<string, { membership: string; space?: boolean; lastActive?: number }> = {
   '!a': { membership: 'join' },
   '!b': { membership: 'join' },
   '!c': { membership: 'join' },
@@ -33,7 +33,12 @@ const client = {
   getRoom: (roomId: string) => {
     const room = rooms[roomId];
     return room
-      ? { roomId, getMyMembership: () => room.membership, isSpaceRoom: () => !!room.space }
+      ? {
+          roomId,
+          getMyMembership: () => room.membership,
+          isSpaceRoom: () => !!room.space,
+          getLastActiveTimestamp: () => room.lastActive ?? 0,
+        }
       : null;
   },
 };
@@ -98,6 +103,17 @@ it('lists the joined rooms that are not spaces, three at a time, first page only
   await firstPage(defined(first, 'the first load'));
   expect(first?.signal?.aborted).toBe(true);
   expect(loads.map((load) => load.roomId)).toEqual(['!a', '!b', '!c', '!d']);
+});
+
+it('prioritizes the most recently active rooms before using the remaining lanes', () => {
+  const room = defined(rooms['!d'], 'a listed room');
+  room.lastActive = 1000;
+  try {
+    mount(['!a', '!b', '!c', '!d'], true);
+    expect(loads.map((load) => load.roomId)).toEqual(['!d', '!a', '!b']);
+  } finally {
+    delete room.lastActive;
+  }
 });
 
 it('lists a room once while the page stays open, and again on the next visit', async () => {

@@ -13,7 +13,7 @@ import type {
 } from '../../threads/overview/compactThreadSections';
 import { useVirtualCompactList } from '../../threads/overview/useVirtualCompactList';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import type { SpaceRoomItem } from './spaceThreadsModel';
+import type { SpaceRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
 
 export type SpaceThreadsVerticalBodyProps = {
