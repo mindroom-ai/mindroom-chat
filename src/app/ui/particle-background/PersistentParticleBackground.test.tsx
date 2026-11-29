@@ -74,9 +74,13 @@ describe('PersistentParticleBackground', () => {
       );
     });
 
-    await act(async () => vi.advanceTimersByTimeAsync(99));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(99);
+    });
     expect(lifecycle).toEqual({ mounts: 1, unmounts: 0 });
-    await act(async () => vi.advanceTimersByTimeAsync(1));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     expect(lifecycle).toEqual({ mounts: 1, unmounts: 1 });
     act(() => renderer!.unmount());
   });
