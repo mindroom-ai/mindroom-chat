@@ -2,10 +2,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useWaitingSignalsVersion } from './useWaitingSignalsVersion';
+import { useRoomSignalsVersion } from './useWaitingSignals';
 
 const { listeners } = vi.hoisted(() => ({ listeners: new Map<string, () => void>() }));
-vi.mock('../cross-room/threadSignalsReader', () => ({
+vi.mock('./threadSignalsReader', () => ({
   subscribeRoomSignals: (_mx: MatrixClient, roomId: string, notify: () => void) => {
     listeners.set(roomId, notify);
     return () => listeners.delete(roomId);
@@ -22,7 +22,7 @@ it('invalidates the waiting filter on signal-only changes and detaches when inac
   const mx = {} as MatrixClient;
   const roomIds = ['!sketch:example.org', '!samples:example.org'];
   const { result, rerender } = renderHook(
-    ({ enabled }) => useWaitingSignalsVersion(mx, roomIds, enabled),
+    ({ enabled }) => useRoomSignalsVersion(mx, roomIds, { enabled }).version,
     { initialProps: { enabled: false } }
   );
   expect(listeners.size).toBe(0);
@@ -40,4 +40,25 @@ it('invalidates the waiting filter on signal-only changes and detaches when inac
   });
   expect(listeners.size).toBe(0);
   expect(result.current).toBe(1);
+});
+
+it('wakes at the exact wait deadline, even without a Matrix update', () => {
+  vi.useFakeTimers();
+  const mx = {} as MatrixClient;
+  const roomIds: string[] = [];
+  const deadline = Date.now() + 250;
+  const { result } = renderHook(() =>
+    useRoomSignalsVersion(mx, roomIds, {
+      enabled: true,
+      nextExpiryTs: deadline,
+    })
+  );
+  act(() => {
+    vi.advanceTimersByTime(249);
+  });
+  expect(result.current.version).toBe(0);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(result.current.version).toBe(1);
 });

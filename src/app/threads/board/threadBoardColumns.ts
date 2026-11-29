@@ -10,7 +10,10 @@ import {
   getThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
-import { sameThreadTriggerState, type ThreadTriggerState } from '../../triggers/threadTriggerIndex';
+import {
+  sameThreadTriggerState,
+  type ThreadTriggerState,
+} from '../../event-store/threads/threadTriggerIndex';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
 /** The board's columns, left to right. */
@@ -116,7 +119,7 @@ export const groupThreadBoard = (
   });
   const laterTs = ({ status }: ThreadRecord) =>
     Math.min(
-      isSnoozedAt(status.snoozedUntilTs, now) ? (status.snoozedUntilTs ?? Infinity) : Infinity,
+      isSnoozedAt(status.snoozedUntilTs, now) ? status.snoozedUntilTs ?? Infinity : Infinity,
       status.nextScheduledTs ?? Infinity
     );
   const soonest = (a: ThreadRecord, b: ThreadRecord) =>

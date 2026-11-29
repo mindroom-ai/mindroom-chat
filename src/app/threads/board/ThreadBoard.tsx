@@ -17,14 +17,14 @@ import { useRoomTriggers } from '../../triggers/useRoomTriggers';
 import {
   activeThreadTriggerExpiryTimes,
   indexThreadTriggers,
-} from '../../triggers/threadTriggerIndex';
+} from '../../event-store/threads/threadTriggerIndex';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
 import {
   crossRoomThreadIndexAtom,
   crossRoomThreadIndexBootstrappedAtom,
 } from '../cross-room/crossRoomThreadIndex';
 import { isCrossRoomThreadEntryEligible } from '../cross-room/crossRoomThreadOrder';
-import { useRoomWaitingSignals } from '../cross-room/useRoomWaitingSignals';
+import { useWaitingThreadIds } from '../cross-room/useWaitingSignals';
 import {
   loadRoomThreads,
   roomThreadListIsComplete,
@@ -186,7 +186,13 @@ export function ThreadBoard({ room, onOpenThread }: ThreadBoardProps) {
         : []
     );
   }, [automationRecords, jobs, now, triggerStates, scheduledTaskEvents.length]);
-  const waitingRootIds = useRoomWaitingSignals(room, room.client, room.myUserId, waitingCandidates);
+  const waitingRootIds = useWaitingThreadIds(
+    room,
+    room.client,
+    room.myUserId,
+    waitingCandidates,
+    true
+  );
   const records = useMemo(() => {
     if (waitingRootIds.size === 0) return automationRecords;
     const result = new Map(automationRecords);

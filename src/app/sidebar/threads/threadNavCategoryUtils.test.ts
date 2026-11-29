@@ -39,7 +39,7 @@ const makeEntry = ({
     isResolved,
     roomName: key,
     threadRootId: key,
-  }) as CrossRoomThreadIndexEntry;
+  } as CrossRoomThreadIndexEntry);
 
 describe('matchesSidebarThreadInvolvement', () => {
   const entries = [
@@ -177,10 +177,19 @@ const makeSectionEntry = ({
     ...(resolvedTs !== undefined ? { resolvedTs } : {}),
     ...(snoozedUntilTs !== undefined ? { snoozedUntilTs } : {}),
     threadRecord: {
-      status: { isStreaming, hasPendingSend, scheduledTaskCount, nextScheduledTs, replyCount },
+      status: {
+        isResolved,
+        isUnread,
+        snoozedUntilTs,
+        isStreaming,
+        hasPendingSend,
+        scheduledTaskCount,
+        nextScheduledTs,
+        replyCount,
+      },
       cache: oldestTs !== undefined ? { oldestTs } : {},
     },
-  }) as CrossRoomThreadIndexEntry;
+  } as CrossRoomThreadIndexEntry);
 
 const NO_SIGNALS = () => undefined;
 
