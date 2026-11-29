@@ -13,6 +13,7 @@ import { useBindReplacedRoomsAtom } from '../matrix/state/replacedRooms';
 import { useBindAccountSettings } from '../matrix/hooks/useAccountSettings';
 import { useBindRoamingSettings } from '../matrix/hooks/useBindRoamingSettings';
 import { useBindSidebarFolds } from '../matrix/hooks/useBindSidebarFolds';
+import { STATIC_SIDEBAR_FOLD_DEFAULTS } from './ClientInitStorageAtom';
 
 vi.mock('../matrix/state/mDirectList', () => ({ mDirectAtom: {}, useBindMDirectAtom: vi.fn() }));
 vi.mock('../matrix/state/inviteList', () => ({
@@ -110,7 +111,7 @@ describe('useBindAtoms', () => {
     });
 
     expect(useBindRoamingSettings).toHaveBeenCalledWith(client);
-    expect(useBindSidebarFolds).toHaveBeenCalledWith(client);
+    expect(useBindSidebarFolds).toHaveBeenCalledWith(client, STATIC_SIDEBAR_FOLD_DEFAULTS);
     act(() => renderer?.unmount());
   });
 

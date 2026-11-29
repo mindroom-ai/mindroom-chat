@@ -5,7 +5,6 @@ import { reachesSpaceDirectly } from '../matrix/state/spaceAncestors';
 import { getJoinedSubspaces, getSpaceOwnRooms } from '../matrix/state/useSpaceSearchRooms';
 import type { RoomToParents, RoomToUnread } from '../matrix/types/room';
 import { makeNavCategoryId } from '../ui/nav/closedNavCategories';
-import { HOME_SPACE_FOLD_ID_PREFIX } from '../preferences/roamingSidebarFolds';
 import { type AttachedNode, attachSpaceSectionNodes } from './spaceSectionTree';
 
 export type SpaceRoomSection = {
@@ -345,7 +344,7 @@ export const getHomeSpaceSections = (
         false,
         parentSpaceId,
         ancestorSpaceIds,
-        `${HOME_SPACE_FOLD_ID_PREFIX}${spaceId}`
+        makeNavCategoryId('home', 'space', spaceId)
       )
   );
 

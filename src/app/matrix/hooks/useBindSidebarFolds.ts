@@ -2,17 +2,17 @@ import { useEffect } from 'react';
 import { useStore } from 'jotai';
 import {
   ClientEvent,
+  MatrixError,
+  Method,
   SyncState,
   type MatrixClient,
   type MatrixEvent,
   type SyncStateData,
 } from 'matrix-js-sdk';
-import { listSessions, subscribeToSessionStore } from '../session/sessions';
+import { listSessions } from '../session/sessions';
 import { sidebarFoldsPendingStorageKey } from '../../preferences/accountStorageKeys';
 import {
-  HOME_SPACE_FOLD_ID_PREFIX,
   SIDEBAR_FOLDS_EVENT_TYPE,
-  STATIC_SIDEBAR_FOLD_DEFAULTS,
   type SidebarFoldsMap,
   clearLegacySidebarFoldsLocalStorage,
   computeLegacySidebarFoldsMigration,
@@ -33,179 +33,171 @@ const EVENT = SIDEBAR_FOLDS_EVENT_TYPE as never;
 const writes = new WeakMap<MatrixClient, Promise<void>>();
 const isLive = (state: SyncState | null, data?: SyncStateData | null): boolean =>
   (state === SyncState.Prepared || state === SyncState.Syncing) && !data?.fromCache;
-const withoutMatches = (folds: SidebarFoldsMap, other: SidebarFoldsMap): SidebarFoldsMap =>
-  Object.fromEntries(Object.entries(folds).filter(([id, closed]) => other[id] !== closed));
-const hasFolds = (folds: SidebarFoldsMap): boolean => Object.keys(folds).length > 0;
-const loginKeys = () =>
-  listSessions().map((s) => sidebarFoldsPendingStorageKey(s.userId, s.deviceId));
+const changed = (folds: SidebarFoldsMap, base: SidebarFoldsMap): SidebarFoldsMap =>
+  Object.fromEntries(Object.entries(folds).filter(([id, closed]) => base[id] !== closed));
+const isHomeSpace = (id: string): boolean => id.startsWith('home|space|');
+
+// The regular SDK getter and setter consult the sync copy. Read the homeserver and use the
+// SDK's HTTP-acknowledged setter so a reversal cannot be skipped against an old sync echo.
+const fetchFolds = (mx: MatrixClient, userId: string): Promise<unknown> =>
+  mx.http
+    .authedRequest<unknown>(
+      Method.Get,
+      `/user/${encodeURIComponent(userId)}/account_data/${SIDEBAR_FOLDS_EVENT_TYPE}`
+    )
+    .catch((error: unknown) => {
+      if (error instanceof MatrixError && error.errcode === 'M_NOT_FOUND') return undefined;
+      throw error;
+    });
 
 export const bindSidebarFolds = (
   mx: MatrixClient,
-  store: ReturnType<typeof useStore>
+  store: ReturnType<typeof useStore>,
+  staticDefaults: readonly string[] = []
 ): (() => void) => {
   const userId = mx.getUserId();
   const deviceId = mx.getDeviceId();
   if (!userId || !deviceId) return () => undefined;
   const key = sidebarFoldsPendingStorageKey(userId, deviceId);
-  const keys = loginKeys();
-  forgetOrphanedPendingSidebarFolds([...keys, key]);
+  const known = listSessions().map((s) => sidebarFoldsPendingStorageKey(s.userId, s.deviceId));
+  forgetOrphanedPendingSidebarFolds([...known, key]);
 
-  // The binding gate runs this before any sidebar defaults are initialized.
-  let legacy: ReturnType<typeof readLegacySidebarFoldsSnapshot> | undefined =
-    readLegacySidebarFoldsSnapshot(userId);
+  // The gate binds before the shell/sidebar registers defaults.
+  const snapshot = readLegacySidebarFoldsSnapshot(userId);
+  let legacy = snapshot.closed.length > 0 || snapshot.initialized.length > 0;
   let online = isLive(mx.getSyncState(), mx.getSyncStateData());
-  const event = mx.getAccountData(EVENT);
+  const initial = mx.getAccountData(EVENT);
   let account = {
     userId,
-    folds: event ? readSidebarFolds(event.getContent()) : loadSidebarFoldsCache(userId),
+    folds: initial || online ? readSidebarFolds(initial?.getContent()) : loadSidebarFoldsCache(userId),
   };
-  if (event && online) saveSidebarFoldsCache(userId, account.folds);
+  if (online) saveSidebarFoldsCache(userId, account.folds);
   let previous = loadPendingSidebarFolds(userId, deviceId);
   store.set(sidebarFoldsAccountAtom, account);
   store.set(pendingSidebarFoldsAtom, { userId, deviceId, folds: previous });
   store.set(sidebarFoldsHomeDefaultsAtom, undefined);
 
-  let bound = true;
+  let active = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let queued = false;
-  let sending = false;
-  // setAccountData can resolve on another device's echo. Don't mistake an older copy for
-  // confirmation of an edit that reverses a write sync hasn't shown us yet.
-  let unseen: SidebarFoldsMap = {};
-  const ownsBinding = () => bound && store.get(sidebarFoldsAccountAtom) === account;
-  const pending = () => {
-    const value = store.get(pendingSidebarFoldsAtom);
-    return value?.userId === userId && value.deviceId === deviceId ? value.folds : {};
-  };
-  const confirm = (sent: SidebarFoldsMap) => {
-    if (!ownsBinding()) return;
+  const remembered = known.includes(key);
+  const ownsBinding = () =>
+    active &&
+    store.get(sidebarFoldsAccountAtom) === account &&
+    (!remembered || listSessions().some((s) => s.userId === userId && s.deviceId === deviceId));
+  const pending = () => store.get(pendingSidebarFoldsAtom)?.folds ?? {};
+  // Keep the overlay over old echoes until sync shows the acknowledged value. An unsent
+  // reversal cannot be confirmed by an echo of another request, even if the values match.
+  let accepted: SidebarFoldsMap = {};
+  const confirm = () => {
     const edits = pending();
-    const folds = Object.fromEntries(
-      Object.entries(edits).filter(
-        ([id, closed]) =>
-          sent[id] !== closed || account.folds[id] !== closed || Object.hasOwn(unseen, id)
-      )
+    const rest = Object.entries(edits).filter(
+      ([id, closed]) => accepted[id] !== closed || account.folds[id] !== closed
     );
-    if (Object.keys(folds).length !== Object.keys(edits).length) {
-      store.set(pendingSidebarFoldsAtom, { userId, deviceId, folds });
+    if (rest.length !== Object.keys(edits).length) {
+      store.set(pendingSidebarFoldsAtom, { userId, deviceId, folds: Object.fromEntries(rest) });
     }
+  };
+  const publish = (content: unknown) => {
+    const folds = readSidebarFolds(content);
+    saveSidebarFoldsCache(userId, folds);
+    account = { userId, folds };
+    store.set(sidebarFoldsAccountAtom, account);
+    if (ownsBinding()) confirm();
   };
 
   const flush = async () => {
-    queued = false;
+    if (!online || !ownsBinding() || (!legacy && !Object.keys(pending()).length)) return;
+    const content = await fetchFolds(mx, userId);
     if (!online || !ownsBinding() || timer !== undefined) return;
-    // While live, the SDK's getAccountDataFromServer also reads this copy.
-    const content: unknown = mx.getAccountData(EVENT)?.getContent();
     const server = readSidebarFolds(content);
-    const home = store.get(sidebarFoldsHomeDefaultsAtom);
-    // Home is route-scoped. Wait to classify its legacy IDs until it has applied its policy.
-    const awaitingHome =
-      home?.userId !== userId &&
-      legacy &&
-      [...legacy.closed, ...legacy.initialized].some(
-        (id) => id.startsWith(HOME_SPACE_FOLD_ID_PREFIX) && !Object.hasOwn(server, id)
-      );
-    const migrate = awaitingHome ? undefined : legacy;
-    const migration = migrate
+    const home = store.get(sidebarFoldsHomeDefaultsAtom)?.ids;
+    const allows = (id: string) => home !== undefined || !isHomeSpace(id);
+    const migration = legacy
       ? computeLegacySidebarFoldsMigration(
-          migrate.closed,
-          migrate.initialized,
-          new Set([...STATIC_SIDEBAR_FOLD_DEFAULTS, ...(home?.ids ?? [])]),
+          snapshot.closed.filter(allows),
+          snapshot.initialized.filter(allows),
+          new Set([...staticDefaults, ...(home ?? [])]),
           server
         )
       : {};
     const sent = pending();
-    const patch = {
-      ...migration,
-      ...Object.fromEntries(
-        Object.entries(sent).filter(
-          ([id, closed]) => server[id] !== closed || Object.hasOwn(unseen, id)
-        )
-      ),
-    };
+    const patch = { ...migration, ...changed(sent, server) };
     const next = mergeSidebarFolds(content, patch);
     if (!next) return;
-    if (hasFolds(patch)) {
-      sending = true;
-      try {
-        await mx.setAccountData(EVENT, next as never);
-      } finally {
-        sending = false;
-      }
-      if (!ownsBinding() || !mergeSidebarFolds(mx.getAccountData(EVENT)?.getContent(), {})) return;
-      unseen = withoutMatches(patch, account.folds);
+    const before = account;
+    const writing = Object.keys(patch).length > 0;
+    if (writing) {
+      accepted = {};
+      await mx.setAccountDataRaw(EVENT, next as never);
     }
-    // An unrelated sync echo need not contain what we just migrated. Keep the snapshot then.
-    if (migrate && Object.keys(migration).every((id) => Object.hasOwn(account.folds, id))) {
+    if (!ownsBinding()) return;
+    accepted = sent;
+    if (!writing || account !== before) confirm();
+    if (
+      legacy &&
+      [...snapshot.closed, ...snapshot.initialized].every(
+        (id) => allows(id) || Object.hasOwn(server, id)
+      ) &&
+      (!writing || mergeSidebarFolds(mx.getAccountData(EVENT)?.getContent(), {}))
+    ) {
       clearLegacySidebarFoldsLocalStorage(userId);
-      legacy = undefined;
+      legacy = false;
     }
-    confirm(sent);
   };
 
   const schedule = () => {
-    if (!online || !ownsBinding() || (!legacy && !hasFolds(pending()))) return;
+    if (!online || !ownsBinding()) return;
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = undefined;
-      if (queued) return;
-      queued = true;
-      // Only an edit, a defaults registration or reconnect can trigger another attempt.
-      writes.set(mx, (writes.get(mx) ?? Promise.resolve()).then(flush).catch(() => undefined));
+    const ticket = setTimeout(() => {
+      const task = (writes.get(mx) ?? Promise.resolve())
+        .then(() => {
+          if (timer !== ticket) return;
+          timer = undefined;
+          return flush();
+        })
+        .catch(() => undefined);
+      writes.set(mx, task);
     }, 200);
+    timer = ticket;
   };
   const onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
-    if (state === SyncState.Stopped) {
-      stop();
-      return;
-    }
+    if (state === SyncState.Stopped) active = false;
     const live = isLive(state, data);
     const reconnected = live && !online;
     online = live;
-    if (reconnected) schedule();
+    if (reconnected && ownsBinding()) {
+      // No event after a live sync is authoritative too; the offline cache may be stale.
+      if (!mx.getAccountData(EVENT)) publish(undefined);
+      schedule();
+    }
   };
-  const onAccountData = (incoming: MatrixEvent) => {
-    if (incoming.getType() !== SIDEBAR_FOLDS_EVENT_TYPE || !ownsBinding()) return;
-    const folds = readSidebarFolds(incoming.getContent());
-    saveSidebarFoldsCache(userId, folds);
-    unseen = withoutMatches(unseen, folds);
-    account = { userId, folds };
-    store.set(sidebarFoldsAccountAtom, account);
-    if (!sending && !queued && timer === undefined) confirm(pending());
+  const onAccountData = (event: MatrixEvent) => {
+    if (event.getType() === SIDEBAR_FOLDS_EVENT_TYPE && ownsBinding()) publish(event.getContent());
   };
   const stopPending = store.sub(pendingSidebarFoldsAtom, () => {
     if (!ownsBinding()) return;
     const folds = pending();
     savePendingSidebarFolds(userId, deviceId, folds);
-    const edited = hasFolds(withoutMatches(folds, previous));
+    if (Object.entries(folds).some(([id, closed]) => previous[id] !== closed)) schedule();
     previous = folds;
-    if (edited) schedule();
   });
   const stopDefaults = store.sub(sidebarFoldsHomeDefaultsAtom, () => {
     if (legacy) schedule();
   });
-  const stopRegistry = keys.includes(key)
-    ? subscribeToSessionStore(() => {
-        if (!loginKeys().includes(key)) stop();
-      })
-    : undefined;
-  const stop = () => {
-    if (!bound) return;
-    bound = false;
-    clearTimeout(timer);
-    stopPending();
-    stopDefaults();
-    stopRegistry?.();
-    mx.removeListener(ClientEvent.Sync, onSync);
-    mx.removeListener(ClientEvent.AccountData, onAccountData);
-  };
   mx.on(ClientEvent.Sync, onSync);
   mx.on(ClientEvent.AccountData, onAccountData);
   schedule();
-  return stop;
+  return () => {
+    active = false;
+    clearTimeout(timer);
+    stopPending();
+    stopDefaults();
+    mx.removeListener(ClientEvent.Sync, onSync);
+    mx.removeListener(ClientEvent.AccountData, onAccountData);
+  };
 };
 
-export const useBindSidebarFolds = (mx: MatrixClient): void => {
+export const useBindSidebarFolds = (mx: MatrixClient, staticDefaults: readonly string[]): void => {
   const store = useStore();
-  useEffect(() => bindSidebarFolds(mx, store), [mx, store]);
+  useEffect(() => bindSidebarFolds(mx, store, staticDefaults), [mx, store, staticDefaults]);
 };

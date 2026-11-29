@@ -2,11 +2,7 @@
  * Collapsed sidebar categories, per user: pending edits override account choices and defaults.
  */
 import { atom, type WritableAtom } from 'jotai';
-import {
-  atomWithLocalStorage,
-  getLocalStorageItem,
-  setLocalStorageItem,
-} from '../../lib/state/atomWithLocalStorage';
+import { atomWithLocalStorage, setLocalStorageItem } from '../../lib/state/atomWithLocalStorage';
 import {
   legacyClosedNavCategoriesStorageKey,
   legacyInitializedNavCategoriesStorageKey,
@@ -16,6 +12,7 @@ import {
   clearSidebarFoldsLocalStorage,
   normalizeSidebarFoldId,
   pendingSidebarFoldsAtom,
+  readLegacySidebarFoldIds,
   sidebarFoldsAccountAtom,
   sidebarFoldsHomeDefaultsAtom,
 } from '../../preferences/roamingSidebarFolds';
@@ -30,81 +27,50 @@ export type ClosedNavCategoriesAtom = WritableAtom<Set<string>, [ClosedNavCatego
 /** A category ID from its parts, for example `makeNavCategoryId('home', 'rooms')`. */
 export const makeNavCategoryId = (...parts: string[]): string => parts.join('|');
 
-const readStringArray = (key: string): string[] => {
-  const value = getLocalStorageItem<unknown>(key, []);
-  if (!Array.isArray(value)) return [];
-  return Array.from(new Set(value.filter((item): item is string => typeof item === 'string')));
-};
-
-const initializeCategories = (closedKey: string, initializedKey: string, categoryIds: string[]) => {
-  const initialized = readStringArray(initializedKey);
-  const pending = categoryIds.filter((categoryId) => !initialized.includes(categoryId));
-  if (pending.length === 0) return;
-
-  const closed = readStringArray(closedKey);
-  setLocalStorageItem(closedKey, Array.from(new Set([...closed, ...pending])));
-  setLocalStorageItem(initializedKey, [...initialized, ...pending]);
-};
-
 const makeLegacyClosedNavCategoriesAtom = (
   userId: string,
-  initiallyClosedCategoryIds: readonly string[]
+  defaults: readonly string[]
 ): ClosedNavCategoriesAtom => {
   const closedKey = legacyClosedNavCategoriesStorageKey(userId);
   const initializedKey = legacyInitializedNavCategoriesStorageKey(userId);
-  initializeCategories(
-    closedKey,
-    initializedKey,
-    Array.from(new Set(initiallyClosedCategoryIds))
-  );
-
-  // Mirrors initializedKey in memory so storage-refused contexts still respect manual toggles.
-  const initializedMemory = new Set<string>(readStringArray(initializedKey));
-  const syncInitialized = (): Set<string> => {
-    readStringArray(initializedKey).forEach((id) => initializedMemory.add(id));
-    return initializedMemory;
+  const initialized = new Set<string>();
+  const initialize = (ids: readonly string[]): string[] => {
+    readLegacySidebarFoldIds(initializedKey).forEach((id) => initialized.add(id));
+    const added: string[] = [];
+    for (const id of ids) {
+      if (initialized.has(id)) continue;
+      initialized.add(id);
+      added.push(id);
+    }
+    if (added.length) setLocalStorageItem(initializedKey, [...initialized]);
+    return added;
   };
-
-  const closedAtom = atomWithLocalStorage<Set<string>>(
+  const added = initialize(defaults);
+  if (added.length) {
+    setLocalStorageItem(closedKey, [...new Set([...readLegacySidebarFoldIds(closedKey), ...added])]);
+  }
+  const closed = atomWithLocalStorage<Set<string>>(
     closedKey,
-    // Preserve the fold of the section formerly named Snoozed. Next write uses Later.
-    (key) => new Set(readStringArray(key).map(normalizeSidebarFoldId)),
-    (key, categories) => setLocalStorageItem(key, Array.from(categories))
+    (key) => new Set(readLegacySidebarFoldIds(key).map(normalizeSidebarFoldId)),
+    (key, ids) => setLocalStorageItem(key, [...ids])
   );
-
   return atom<Set<string>, [ClosedNavCategoriesAction], void>(
-    (get) => get(closedAtom),
+    (get) => get(closed),
     (get, set, action) => {
+      const current = get(closed);
       if (action.type === 'INIT_CLOSED') {
-        if (action.categoryIds.length === 0) return;
-        const initialized = syncInitialized();
-        const pending = Array.from(new Set(action.categoryIds)).filter(
-          (categoryId) => !initialized.has(categoryId)
-        );
-        if (pending.length === 0) return;
-
-        pending.forEach((categoryId) => initialized.add(categoryId));
-        setLocalStorageItem(initializedKey, Array.from(initialized));
-
-        const current = get(closedAtom);
-        const next = new Set([...current, ...pending]);
-        if (next.size !== current.size) set(closedAtom, next);
-        return;
+        const next = new Set([...current, ...initialize(action.categoryIds)]);
+        if (next.size !== current.size) set(closed, next);
+      } else {
+        const { categoryId } = action;
+        initialize([categoryId]);
+        const fold = action.type === 'PUT';
+        if (fold === current.has(categoryId)) return;
+        const next = new Set(current);
+        if (fold) next.add(categoryId);
+        else next.delete(categoryId);
+        set(closed, next);
       }
-
-      const { type, categoryId } = action;
-      const initialized = syncInitialized();
-      if (!initialized.has(categoryId)) {
-        initialized.add(categoryId);
-        setLocalStorageItem(initializedKey, Array.from(initialized));
-      }
-
-      const current = get(closedAtom);
-      if ((type === 'PUT') === current.has(categoryId)) return;
-      const next = new Set(current);
-      if (type === 'PUT') next.add(categoryId);
-      else next.delete(categoryId);
-      set(closedAtom, next);
     }
   );
 };

@@ -32,19 +32,8 @@ export const sidebarFoldsHomeDefaultsAtom = atom<{ userId: string; ids: Set<stri
   undefined
 );
 
-export const RECENTLY_OPENED_NAV_CATEGORY_ID = 'mindroom|recently-opened';
-export const THREAD_NAV_CATEGORY_ID = 'mindroom|threads';
-export const threadNavSectionCategoryId = (id: string): string => `${THREAD_NAV_CATEGORY_ID}|${id}`;
-export const HOME_SPACE_FOLD_ID_PREFIX = 'home|space|';
-export const STATIC_SIDEBAR_FOLD_DEFAULTS = [
-  RECENTLY_OPENED_NAV_CATEGORY_ID,
-  THREAD_NAV_CATEGORY_ID,
-  threadNavSectionCategoryId('quiet'),
-  threadNavSectionCategoryId('resolved'),
-] as const;
-
 export const normalizeSidebarFoldId = (id: string): string =>
-  id === threadNavSectionCategoryId('snoozed') ? threadNavSectionCategoryId('later') : id;
+  id === 'mindroom|threads|snoozed' ? 'mindroom|threads|later' : id;
 
 const readFolds = (value: unknown): SidebarFoldsMap => {
   if (!isRecord(value)) return {};
@@ -130,15 +119,15 @@ export const clearSidebarFoldsLocalStorage = (
 export const forgetOrphanedPendingSidebarFolds = (keepKeys: readonly string[]): void =>
   clearPending(SIDEBAR_FOLDS_PENDING_STORAGE_KEY_PREFIX, keepKeys);
 
-const readLegacyIds = (key: string): string[] => {
+export const readLegacySidebarFoldIds = (key: string): string[] => {
   const value = getLocalStorageItem<unknown>(key, []);
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
 };
 
 /** Capture the original IDs before initializing or migrating the sidebar. */
 export const readLegacySidebarFoldsSnapshot = (userId: string) => ({
-  closed: readLegacyIds(legacyClosedNavCategoriesStorageKey(userId)),
-  initialized: readLegacyIds(legacyInitializedNavCategoriesStorageKey(userId)),
+  closed: readLegacySidebarFoldIds(legacyClosedNavCategoriesStorageKey(userId)),
+  initialized: readLegacySidebarFoldIds(legacyInitializedNavCategoriesStorageKey(userId)),
 });
 
 export const clearLegacySidebarFoldsLocalStorage = (userId: string): void => {

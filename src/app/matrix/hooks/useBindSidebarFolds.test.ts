@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import { createStore } from 'jotai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ClientEvent, SyncState, type MatrixClient } from 'matrix-js-sdk';
+import { ClientEvent, MatrixError, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import {
   legacyClosedNavCategoriesStorageKey,
   legacyInitializedNavCategoriesStorageKey,
@@ -11,8 +11,6 @@ import {
 } from '../../preferences/accountStorageKeys';
 import {
   SIDEBAR_FOLDS_EVENT_TYPE as EVENT,
-  STATIC_SIDEBAR_FOLD_DEFAULTS,
-  THREAD_NAV_CATEGORY_ID as THREADS,
   loadPendingSidebarFolds,
   savePendingSidebarFolds,
   saveSidebarFoldsCache,
@@ -29,6 +27,8 @@ const ALICE = '@alice:example.org';
 const BOB = '@bob:example.org';
 const WORK = 'home|space|!work';
 const ROOMS = 'home|room';
+const THREADS = 'mindroom|threads';
+const DEFAULTS = [THREADS];
 const CLOSED_KEY = legacyClosedNavCategoriesStorageKey(ALICE);
 const INIT_KEY = legacyInitializedNavCategoriesStorageKey(ALICE);
 const content = (folds: Record<string, boolean>) => ({ version: 1, folds });
@@ -55,11 +55,22 @@ const login = (userId = ALICE, deviceId = 'A', cached = false) => {
   const emitter = new EventEmitter();
   let state: SyncState = SyncState.Prepared;
   let data = { fromCache: cached };
+  let server: Record<string, unknown> | undefined;
   let held: Record<string, unknown> | undefined;
-  const receive = (next: Record<string, unknown>) => {
+  const commit = (next: Record<string, unknown>) => {
+    server = next;
+  };
+  const echo = (next: Record<string, unknown>) => {
     held = next;
     emitter.emit(ClientEvent.AccountData, { getType: () => EVENT, getContent: () => next });
   };
+  const receive = (next: Record<string, unknown>) => {
+    commit(next);
+    echo(next);
+  };
+  const read = vi.fn(() =>
+    server ? Promise.resolve(server) : Promise.reject(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404))
+  );
   const write = vi.fn((_type: string, next: Record<string, unknown>) => {
     receive(next);
     return Promise.resolve();
@@ -72,10 +83,14 @@ const login = (userId = ALICE, deviceId = 'A', cached = false) => {
     getSyncStateData: () => data,
     on: emitter.on.bind(emitter),
     removeListener: emitter.removeListener.bind(emitter),
-    setAccountData: write,
+    http: { authedRequest: read },
+    setAccountDataRaw: write,
   } as unknown as MatrixClient;
   return {
+    commit,
+    echo,
     receive,
+    read,
     write,
     sync(next: SyncState = SyncState.Syncing) {
       const previous = state;
@@ -84,9 +99,9 @@ const login = (userId = ALICE, deviceId = 'A', cached = false) => {
       emitter.emit(ClientEvent.Sync, next, previous, data);
     },
     open(store = createStore()) {
-      const stop = bindSidebarFolds(mx, store);
+      const stop = bindSidebarFolds(mx, store, DEFAULTS);
       stops.push(stop);
-      const categories = makeClosedNavCategoriesAtom(userId, STATIC_SIDEBAR_FOLD_DEFAULTS, false);
+      const categories = makeClosedNavCategoriesAtom(userId, DEFAULTS, false);
       return {
         store,
         stop,
@@ -105,6 +120,8 @@ it.each(['before', 'after'])(
   async (order) => {
     const a = login();
     const first = a.open();
+    const b = login(ALICE, 'B', true);
+    const second = b.open(); // Both devices start before the shared test storage receives A's cache.
     first.defaults(WORK);
     first.toggle(WORK, false);
     await debounce();
@@ -112,8 +129,6 @@ it.each(['before', 'after'])(
 
     const sent = a.write.mock.calls[0]?.[1];
     if (!sent) throw new Error('No account data to deliver to the second device');
-    const b = login(ALICE, 'B', true);
-    const second = b.open();
     if (order === 'before') b.receive(sent);
     second.defaults(WORK);
     expect(second.closed(WORK)).toBe(order === 'after');
@@ -126,11 +141,14 @@ it.each(['before', 'after'])(
   }
 );
 
-it('debounces and serializes writes through an unrelated echo', async () => {
+it('debounces and serializes a reversal despite stale sync echoes', async () => {
   const client = login();
   const first = deferred();
   client.receive({ ...content({ [WORK]: false }), extension: 'kept' });
-  client.write.mockImplementationOnce(() => first.promise);
+  client.write.mockImplementationOnce((_type, next) => {
+    client.commit(next);
+    return first.promise;
+  });
   const sidebar = client.open();
   sidebar.toggle(WORK, true);
   await debounce(150);
@@ -146,15 +164,22 @@ it('debounces and serializes writes through an unrelated echo', async () => {
   sidebar.toggle(WORK, false);
   await debounce();
   expect(client.write).toHaveBeenCalledTimes(1);
-  // The SDK's first write can finish on this account-data event from another device.
-  client.receive({ ...content({ [WORK]: false, [ROOMS]: true, other: true }), extension: 'kept' });
+  // The server already holds A's first edit, plus a remote change sync has not seen.
+  const older = { ...content({ [WORK]: true, [ROOMS]: true, other: true }), extension: 'kept' };
+  client.commit(older);
+  client.echo(content({ [WORK]: false, [ROOMS]: true }));
+  client.write.mockImplementationOnce((_type, next) => {
+    client.commit(next);
+    return Promise.resolve(); // the PUT is acknowledged before sync catches up
+  });
   first.resolve();
   await debounce(0);
-  expect(client.write).toHaveBeenNthCalledWith(2, EVENT, {
-    ...content({ [WORK]: false, [ROOMS]: true, other: true }),
-    extension: 'kept',
-  });
+  const newest = { ...older, folds: { ...older.folds, [WORK]: false } };
+  expect(client.write).toHaveBeenNthCalledWith(2, EVENT, newest);
+  expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({ [WORK]: false });
+  client.echo(older);
   expect(sidebar.closed(WORK)).toBe(false);
+  client.echo(newest);
   expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({});
 });
 
@@ -190,7 +215,16 @@ it('restores offline edits on reload and retries only on reconnect', async () =>
   expect(loadPendingSidebarFolds(ALICE, 'A')).toEqual({});
 });
 
-it('migrates missing legacy choices after Home registers its defaults', async () => {
+it.each([true, false])('discards absent server folds when live (cached start: %s)', (cached) => {
+  saveSidebarFoldsCache(ALICE, { [ROOMS]: true });
+  const client = login(ALICE, 'A', cached);
+  const sidebar = client.open();
+  expect(sidebar.closed(ROOMS)).toBe(cached);
+  client.sync();
+  expect(sidebar.closed(ROOMS)).toBe(false);
+});
+
+it('migrates static choices without waiting for Home, and Home choices when known', async () => {
   const garden = 'home|space|!garden';
   localStorage.setItem(CLOSED_KEY, JSON.stringify([WORK, ROOMS]));
   localStorage.setItem(INIT_KEY, JSON.stringify([WORK, garden, THREADS, ROOMS]));
@@ -199,9 +233,12 @@ it('migrates missing legacy choices after Home registers its defaults', async ()
   client.receive(content({ [ROOMS]: false }));
   client.sync();
   await debounce();
-  expect(client.write).not.toHaveBeenCalled();
+  expect(client.write).toHaveBeenCalledExactlyOnceWith(
+    EVENT,
+    content({ [ROOMS]: false, [THREADS]: false })
+  );
   expect(localStorage.getItem(CLOSED_KEY)).toBe(JSON.stringify([WORK, ROOMS]));
-  client.write.mockRejectedValueOnce(new Error('connection lost'));
+  client.read.mockRejectedValueOnce(new Error('connection lost'));
   sidebar.defaults(WORK, garden);
   await debounce();
   expect(localStorage.getItem(INIT_KEY)).not.toBeNull();
@@ -236,7 +273,8 @@ it('retires legacy defaults without sending an account-data write', async () => 
 it('keeps legacy and pending edits on a future version without overwriting it', async () => {
   localStorage.setItem(CLOSED_KEY, JSON.stringify([ROOMS]));
   const client = login();
-  client.receive({ version: 2, folds: { [ROOMS]: true } });
+  client.echo(content({}));
+  client.commit({ version: 2, folds: { [ROOMS]: true } });
   const sidebar = client.open();
   expect(sidebar.closed(ROOMS)).toBe(false);
   sidebar.toggle(WORK, true);

@@ -31,13 +31,13 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { isInSpace } from '../../matrix/state/spaceAncestors';
-import {
-  THREAD_NAV_CATEGORY_ID,
-  threadNavSectionCategoryId,
-} from '../../preferences/roamingSidebarFolds';
+import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { useClosedNavCategoriesAtom } from '../../ui/nav/useClosedNavCategories';
 
-export { THREAD_NAV_CATEGORY_ID, threadNavSectionCategoryId };
+export const THREAD_NAV_CATEGORY_ID = makeNavCategoryId('mindroom', 'threads');
+/** The fold of one section of the Sections layout, kept with the sidebar's other categories. */
+export const threadNavSectionCategoryId = (id: SidebarThreadSectionId): string =>
+  makeNavCategoryId('mindroom', 'threads', id);
 
 function HeaderToggle({
   label,
