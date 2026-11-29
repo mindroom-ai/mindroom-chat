@@ -1,3 +1,4 @@
+import { setSwipeMotionActive } from './motionState';
 import './interactiveSwipe.css';
 import { type MutableRefObject, type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { isDeepTraceRecording, recordDeepTraceEvent } from '../diagnostics/deepTrace';
@@ -123,6 +124,16 @@ let activeSettle: ActiveSettle | null = null;
 let activeBlockerObserver: MutationObserver | null = null;
 let clearPendingClickSuppressor: (() => void) | null = null;
 let interactivePhoneSlideClaimed = false;
+
+const setActiveGesture = (gesture: ActiveGesture | null) => {
+  activeGesture = gesture;
+  setSwipeMotionActive(isInteractiveSwipeActive(true));
+};
+
+const setActiveSettle = (settle: ActiveSettle | null) => {
+  activeSettle = settle;
+  setSwipeMotionActive(isInteractiveSwipeActive(true));
+};
 
 /** Marks whether an interactive phone slide handoff is awaiting async route commit. */
 export const setInteractivePhoneSlideClaimed = (claimed: boolean): void => {
@@ -524,7 +535,7 @@ const abortActiveGesture = () => {
   disconnectBlockerObserver();
   if (!activeGesture) return;
   const gesture = activeGesture;
-  activeGesture = null;
+  setActiveGesture(null);
   recordSwipeAbort(gesture, false);
   cleanupGestureImmediate(gesture);
 };
@@ -532,7 +543,7 @@ const abortActiveGesture = () => {
 const abortActiveSettle = () => {
   if (!activeSettle) return;
   const settle = activeSettle;
-  activeSettle = null;
+  setActiveSettle(null);
   if (!activeGesture) disconnectBlockerObserver();
   settle.aborted = true;
   // A synchronous commit can unmount the registration, but the settle already succeeded.
@@ -573,7 +584,7 @@ const startGesture = (
   const discreteMinPx = entry.zone === 'edge' ? EDGE_DISCRETE_MIN_PX : PANEL_DISCRETE_MIN_PX;
   const overlayScope = entry.zone === 'element' ? entry.elementRef?.current : entry.within?.current;
 
-  activeGesture = {
+  setActiveGesture({
     entry,
     bodyStart,
     tracker: createSwipeTracker({
@@ -594,7 +605,7 @@ const startGesture = (
     sceneBegun: false,
     lockedOnce: false,
     cleanedUp: false,
-  };
+  });
   connectBlockerObserver();
 };
 
@@ -769,7 +780,7 @@ const handleActiveEnd = (
     return;
   }
 
-  activeGesture = null;
+  setActiveGesture(null);
   disconnectBlockerObserver();
 
   if (gesture.lockedOnce) {
@@ -814,14 +825,14 @@ const handleActiveEnd = (
     Math.max(0, durationMs) + SETTLE_WATCHDOG_GRACE_MS
   );
 
-  activeSettle = {
+  setActiveSettle({
     token: settleToken,
     gesture,
     watchdogId,
     abortHandlers: new Set(),
     aborted: false,
     committing: false,
-  };
+  });
   // Watches on through the settle (see `connectBlockerObserver`), until it ends or is aborted.
   connectBlockerObserver();
 
@@ -851,7 +862,7 @@ const handleActiveEnd = (
     } finally {
       clearTimeout(watchdogId);
       if (activeSettle?.token === settleToken) {
-        activeSettle = null;
+        setActiveSettle(null);
         disconnectBlockerObserver();
       }
       if (!gesture.cleanedUp) {

@@ -9,7 +9,6 @@ import {
 } from '../../event-store/engine';
 import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
-import type { TimelineEventEntry } from '../../event-store/timeline/roomTimelineEvents';
 import { useThreadOverviewResumeController } from './threadOverviewResumeController';
 
 const resumeState = vi.hoisted(() => ({
@@ -50,7 +49,6 @@ const mockedLoadRoomThreads = vi.mocked(loadRoomThreads);
 type HarnessProps = {
   compactViewRequested: boolean;
   candidateIds?: string[];
-  visibleEntries?: TimelineEventEntry[];
   mx: MatrixClient;
   onApplyThreadRelations: Mock;
   persistThreadEventCache: Mock;
@@ -64,7 +62,6 @@ type HarnessProps = {
 function Harness({
   compactViewRequested,
   candidateIds = ['$thread-root', '$thread-root-2'],
-  visibleEntries = [],
   mx,
   onApplyThreadRelations,
   persistThreadEventCache,
@@ -75,13 +72,13 @@ function Harness({
   threadIdRef,
 }: HarnessProps) {
   useThreadOverviewResumeController({
-    activeTimelineRange: { start: 0, end: visibleEntries.length },
+    activeTimelineRange: { start: 0, end: 0 },
     alive: () => true,
-    compactFilteredThreadRootIds: candidateIds,
     compactViewRequested,
     debugTraceId: 'resume-test',
-    filteredThreadRootIds: candidateIds,
     mx,
+    newestFirst: true,
+    overviewThreadRootIds: candidateIds,
     onApplyThreadRelations,
     onStoreThreadSummary: vi.fn(),
     beginThreadCacheWrite: () => persistThreadEventCache,
@@ -89,14 +86,11 @@ function Harness({
     room,
     sessionId: 'resume-session',
     setOverviewRefreshCounter,
-    showCompactRoomView: compactViewRequested,
-    threadFilteredEventEntries: visibleEntries,
+    threadFilteredEventEntries: undefined,
     threadId,
     threadIdRef,
     threadReplyCountMap: new Map(),
-    threadResolutionMap: new Map(
-      visibleEntries.map(({ event }) => [event.getId()!, { isResolved: false }])
-    ),
+    threadResolutionMap: new Map(),
   });
   return null;
 }
@@ -120,10 +114,6 @@ describe('useThreadOverviewResumeController', () => {
     const engine = { scheduler: createBackfillScheduler() } as SyncEngine;
     const refreshCompactThreadList = vi.fn(async () => undefined);
     const candidateIds = Array.from({ length: 20 }, (_, index) => `$candidate-${index}`);
-    const visibleEntries = ['$visible-old', '$visible-new'].map((event_id, absoluteIndex) => ({
-      event: new MatrixEvent({ event_id, type: 'm.room.message', content: { body: 'root' } }),
-      absoluteIndex,
-    }));
     let renderer!: ReactTestRenderer;
     await act(async () => {
       renderer = create(
@@ -131,7 +121,6 @@ describe('useThreadOverviewResumeController', () => {
           <Harness
             compactViewRequested
             candidateIds={candidateIds}
-            visibleEntries={visibleEntries}
             mx={mx}
             onApplyThreadRelations={vi.fn()}
             persistThreadEventCache={vi.fn()}
@@ -150,11 +139,9 @@ describe('useThreadOverviewResumeController', () => {
         resumeState.callback?.(reason);
       });
     await resumeAt(100_000, 'visibility');
-    expect(mockedFetchAndPersistThreadContent.mock.calls.map(([job]) => job.threadId)).toEqual([
-      '$visible-new',
-      '$visible-old',
-      ...candidateIds.slice(0, 10),
-    ]);
+    expect(mockedFetchAndPersistThreadContent.mock.calls.map(([job]) => job.threadId)).toEqual(
+      candidateIds.slice(0, 12)
+    );
 
     await resumeAt(102_000, 'focus');
     expect(refreshCompactThreadList).toHaveBeenCalledOnce();

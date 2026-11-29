@@ -5,7 +5,7 @@ import { createStore, Provider } from 'jotai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { defined } from '../../../test/utils/defined';
-import * as slide from '../../navigation/phonePageSlide';
+import { setSlideMotionActive } from '../../navigation/motionState';
 import { useJoinedRoomThreadLists } from './useJoinedRoomThreadLists';
 
 type Load = { roomId: string; onProgress?: () => void; signal?: AbortSignal; finish: () => void };
@@ -78,6 +78,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setSlideMotionActive(false);
   act(() => root.unmount());
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -206,7 +207,7 @@ it('loads and checks completion only for explicit roomIds when provided', async 
 it('paces background rooms, skips fetched first pages, and cancels scheduled work on room changes', async () => {
   vi.useFakeTimers();
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  const sliding = vi.spyOn(slide, 'isLiveSlideActive').mockReturnValue(true);
+  setSlideMotionActive(true);
   const ids = ['!a', '!b', '!c', '!d'];
   firstPages.add('!a');
   mount(ids, false, undefined, 'background');
@@ -216,7 +217,7 @@ it('paces background rooms, skips fetched first pages, and cancels scheduled wor
   hidden.mockReturnValue(false);
   await advance(500);
   expect(loads).toHaveLength(0);
-  sliding.mockReturnValue(false);
+  setSlideMotionActive(false);
   await advance(500);
   expect(loads.map(({ roomId }) => roomId)).toEqual(['!b']);
 

@@ -185,11 +185,9 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const hydrating = roomInitialCacheHydratedKey !== room.roomId || clientCatchingUp;
   const rowsTimelineMounted = !(compactCards && (hydrating || threadIndex.showCompactRoomView));
   const { sortBy, sortDirection } = threadIndex.effectiveThreadFilterState;
+  const sortedNewestFirst = sortBy === 'lastReply' && sortDirection === 'desc';
   const latestAtTop =
-    !compactViewRequested &&
-    threadIndex.roomThreadFilterActive &&
-    sortBy === 'lastReply' &&
-    sortDirection === 'desc';
+    !compactViewRequested && threadIndex.roomThreadFilterActive && sortedNewestFirst;
   const latestAtTopRef = useLatestRef(latestAtTop);
 
   useThreadSortFreezeController({
@@ -203,8 +201,12 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const windowState = useRoomTimelineWindowController({
     // Empty Compact rooms can fall back to real rows, and event routes look up loaded rows
     // even when the cards render the target. Neither needs speculative seeds in Compact.
-    skipRows: !rowsTimelineMounted && !eventId,
-    skipPrewarm: paused || compactCards,
+    mode:
+      !rowsTimelineMounted && !eventId
+        ? 'none'
+        : paused || compactCards
+          ? 'rows'
+          : 'rows-and-prewarm',
     eventId,
     threadFilterState: threadIndex.effectiveThreadFilterState,
     normalThreadRecordMap: threadIndex.normalThreadRecordMap,
@@ -484,24 +486,29 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     onStoreThreadSummary: props.onStoreThreadSummary,
     beginThreadCacheWrite,
   });
+  const showingCompactCards = compactCards && threadIndex.showCompactRoomView;
   useThreadOverviewResumeController({
     alive,
     enabled: !uncommittedBackPeek && !paused,
     activeTimelineRange: stateRange,
-    compactFilteredThreadRootIds: threadIndex.compactFilteredThreadRootIds,
     compactViewRequested,
     debugTraceId: roomDebugTraceId,
-    filteredThreadRootIds: threadIndex.filteredThreadRootIds,
     mx,
     onStoreThreadSummary: props.onStoreThreadSummary,
     onApplyThreadRelations: applyThreadRelations,
     beginThreadCacheWrite,
+    newestFirst: threadIndex.roomOverviewOrderActive && sortedNewestFirst,
+    overviewThreadRootIds: showingCompactCards
+      ? threadIndex.compactOverviewOrdering.displayOrderedIds
+      : threadIndex.normalOverviewOrdering.displayOrderedIds,
     refreshCompactThreadList: threadIndex.refreshRoomThreadList,
     room,
     sessionId,
     setOverviewRefreshCounter,
-    showCompactRoomView: threadIndex.showCompactRoomView,
-    threadFilteredEventEntries: windowState.threadFilteredEventEntries,
+    // Compact cards already have their own display order and may not build timeline rows.
+    threadFilteredEventEntries: showingCompactCards
+      ? undefined
+      : windowState.threadFilteredEventEntries,
     threadId: undefined,
     threadIdRef: NOOP_THREAD_ID_REF,
     threadReplyCountMap: threadIndex.threadReplyCountMap,

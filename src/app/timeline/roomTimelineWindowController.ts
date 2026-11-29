@@ -53,8 +53,7 @@ const EMPTY_WINDOW = { start: 0, end: 0 };
 const EMPTY_PREWARM_TARGETS: ReturnType<typeof collectPriorityThreadSeedPrewarmRoots> = [];
 
 export const useRoomTimelineWindowController = (o: {
-  skipRows: boolean;
-  skipPrewarm: boolean;
+  mode: 'none' | 'rows' | 'rows-and-prewarm';
   eventId: string | undefined;
   threadFilterState: ThreadFilterState;
   normalThreadRecordMap: ReadonlyMap<string, ThreadRecord>;
@@ -73,8 +72,10 @@ export const useRoomTimelineWindowController = (o: {
   timeline: Timeline;
   unreadInfo?: { readUptoEventId?: string };
 }) => {
+  const skipRows = o.mode === 'none';
+  const prewarm = o.mode === 'rows-and-prewarm';
   const threadFilteredEvents = useMemo(() => {
-    if (o.skipRows) return EMPTY_EVENTS;
+    if (skipRows) return EMPTY_EVENTS;
     return o.filteredRoomOverviewOrderActive
       ? resolveOrderedRoomOverviewEvents({
           orderedRootIds: o.overviewThreadRootIds,
@@ -90,11 +91,11 @@ export const useRoomTimelineWindowController = (o: {
     o.room,
     o.roomSurfaceEventEntries,
     o.roomThreadListThreads,
-    o.skipRows,
+    skipRows,
   ]);
 
   const threadFilteredEventEntries = useMemo(() => {
-    if (o.skipRows) return EMPTY_ENTRIES;
+    if (skipRows) return EMPTY_ENTRIES;
     if (!o.filteredRoomOverviewOrderActive) return o.renderableEventEntries;
     const byId = new Map(
       o.roomSurfaceEventEntries.flatMap((e) => {
@@ -110,7 +111,7 @@ export const useRoomTimelineWindowController = (o: {
     o.filteredRoomOverviewOrderActive,
     o.renderableEventEntries,
     o.roomSurfaceEventEntries,
-    o.skipRows,
+    skipRows,
     threadFilteredEvents,
   ]);
 
@@ -118,7 +119,7 @@ export const useRoomTimelineWindowController = (o: {
   // also count in. The virtual rows skip these roots when drawing the window.
   const naturalHiddenThreadRootIds = useMemo<ReadonlySet<string>>(() => {
     if (
-      o.skipRows ||
+      skipRows ||
       o.filteredRoomOverviewOrderActive ||
       effectiveIgnoredFilter(o.threadFilterState) !== 'exclude'
     ) {
@@ -145,12 +146,12 @@ export const useRoomTimelineWindowController = (o: {
     o.normalThreadRecordMap,
     o.room,
     o.roomThreadListThreads,
-    o.skipRows,
+    skipRows,
     o.threadFilterState,
     o.timeline.linkedTimelines,
   ]);
 
-  const readUptoEventId = o.skipRows ? undefined : o.unreadInfo?.readUptoEventId;
+  const readUptoEventId = skipRows ? undefined : o.unreadInfo?.readUptoEventId;
   const readUptoAbsoluteIndex = useMemo(
     () =>
       readUptoEventId
@@ -170,7 +171,7 @@ export const useRoomTimelineWindowController = (o: {
 
   const activeTimelineRange = useMemo(
     () =>
-      o.skipRows
+      skipRows
         ? EMPTY_WINDOW
         : getActiveTimelineRange(
             undefined,
@@ -184,12 +185,12 @@ export const useRoomTimelineWindowController = (o: {
       o.timeline.range,
       threadFilteredEvents.length,
       o.prefetchDepth,
-      o.skipRows,
+      skipRows,
     ]
   );
 
   const priorityThreadSeedPrewarmRoots = useMemo(() => {
-    if (o.skipRows || o.skipPrewarm) return EMPTY_PREWARM_TARGETS;
+    if (!prewarm) return EMPTY_PREWARM_TARGETS;
     void o.overviewRefreshCounter;
     return collectPriorityThreadSeedPrewarmRoots({
       room: o.room,
@@ -205,8 +206,7 @@ export const useRoomTimelineWindowController = (o: {
     activeTimelineRange.start,
     o.overviewRefreshCounter,
     o.room,
-    o.skipPrewarm,
-    o.skipRows,
+    prewarm,
     threadFilteredEventEntries,
     o.threadReplyCountMap,
     o.threadResolutionMap,

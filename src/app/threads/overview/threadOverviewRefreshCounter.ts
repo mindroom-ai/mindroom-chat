@@ -7,7 +7,6 @@ import {
   RoomEvent,
   RoomMemberEvent,
   RoomStateEvent,
-  ThreadEvent,
 } from 'matrix-js-sdk';
 import type {
   EventTimelineSet,
@@ -17,7 +16,6 @@ import type {
   RoomMember,
   RoomEventHandlerMap,
   RoomState,
-  Thread,
 } from 'matrix-js-sdk';
 import {
   createThreadRecordChanges,
@@ -27,8 +25,8 @@ import {
 import {
   cancelRoomThreadListUpdate,
   deferRoomThreadListUpdate,
+  listenRoomThreadListChanges,
 } from '../../event-store/threads/roomThreadList';
-import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { isRecord } from '../../lib/isRecord';
@@ -202,11 +200,6 @@ export const listenThreadOverview = (
   const stopSeenRoots = onSeenThreadRootsChange((roomId, eventId) => {
     if (roomId === room.roomId) mark(eventId);
   });
-  const handleThread = (thread: Thread | undefined) => mark(thread?.id);
-  const handleNew = (thread: Thread | undefined, historical: boolean) =>
-    mark(thread?.id, historical);
-  const handleUpdate = (thread: Thread | undefined) =>
-    mark(thread?.id, !!thread && !hasLoadedFirstThreadPage(thread));
 
   // The events of a batch decrypt one by one: they are marked at once and counted once.
   let decryptedBump: ReturnType<typeof setTimeout> | undefined;
@@ -230,10 +223,7 @@ export const listenThreadOverview = (
   client?.on?.(RoomStateEvent.Events, handleState);
   client?.on?.(RoomMemberEvent.Name, handleMember);
   client?.on?.(RoomMemberEvent.Membership, handleMember);
-  room.on(ThreadEvent.New, handleNew);
-  room.on(ThreadEvent.Update, handleUpdate);
-  room.on(ThreadEvent.NewReply, handleThread);
-  room.on(ThreadEvent.Delete, handleThread);
+  const stopThreadListChanges = listenRoomThreadListChanges(room, mark);
   return () => {
     room.removeListener(RoomEvent.Timeline, handleTimeline);
     room.removeListener(RoomEvent.Receipt, handleReceipt);
@@ -251,10 +241,7 @@ export const listenThreadOverview = (
     overviewChanges.listened = false;
     stopForgotten();
     stopSeenRoots();
-    room.removeListener(ThreadEvent.New, handleNew);
-    room.removeListener(ThreadEvent.Update, handleUpdate);
-    room.removeListener(ThreadEvent.NewReply, handleThread);
-    room.removeListener(ThreadEvent.Delete, handleThread);
+    stopThreadListChanges();
   };
 };
 

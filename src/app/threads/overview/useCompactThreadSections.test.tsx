@@ -113,7 +113,7 @@ describe('useCompactThreadSections', () => {
     expect(getStateEvents).not.toHaveBeenCalled();
   });
 
-  it('reuses committed sections across a paused remount, then rebuilds on resume or in another room', () => {
+  it('reuses each room’s committed sections across paused remounts and rebuilds on resume', () => {
     const { room: firstRoom } = room();
     const { room: otherRoom } = room();
     const ids = ['$root'];
@@ -141,6 +141,13 @@ describe('useCompactThreadSections', () => {
     const snapshot = visible.result.current;
     expect(snapshot?.sections).toEqual([{ id: 'needsYou', rootIds: ids }]);
     visible.unmount();
+    const other = renderHook(useSections, {
+      wrapper,
+      initialProps: { activeRoom: otherRoom, records: changed },
+    });
+    const otherSnapshot = other.result.current;
+    expect(otherSnapshot?.sections).toEqual([{ id: 'done', rootIds: ids }]);
+    other.unmount();
 
     paused = true;
     const peek = renderHook(useSections, {
@@ -148,8 +155,8 @@ describe('useCompactThreadSections', () => {
       initialProps: { activeRoom: firstRoom, records: changed },
     });
     expect(peek.result.current).toBe(snapshot);
-    peek.rerender({ activeRoom: otherRoom, records: changed });
-    expect(peek.result.current?.sections).toEqual([{ id: 'done', rootIds: ids }]);
+    peek.rerender({ activeRoom: otherRoom, records: before });
+    expect(peek.result.current).toBe(otherSnapshot);
 
     paused = false;
     peek.rerender({ activeRoom: firstRoom, records: changed });

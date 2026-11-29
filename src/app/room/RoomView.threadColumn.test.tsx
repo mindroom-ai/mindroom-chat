@@ -23,11 +23,14 @@ import {
   SWIPE_UNDER_THREAD,
   type LiveThreadBackUnder,
 } from '../navigation/phonePageSlide';
+import { isNavigationMotionActive } from '../navigation/motionState';
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
 import {
   SpaceUnderLayerContext,
   type SpaceUnderLayerContextValue,
 } from '../spaces/spaceUnderLayerContext';
+import { buildThreadRecordMap } from '../event-store/threads/threadRecord';
+import { clearSeenThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
 import { shownConversationViewsAtom } from '../navigation/conversationView';
 import type { RoomTimelineProps } from '../timeline/RoomTimeline';
 import type { ThreadContextBannerProps } from '../threads/ThreadContextBanner';
@@ -394,6 +397,7 @@ beforeEach(() => {
 afterEach(() => {
   skipActiveLiveSlide();
   cleanup();
+  clearSeenThreadRoots(room.myUserId);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   getDefaultStore().set(conversationBehindPanelAtom, false);
@@ -1144,11 +1148,13 @@ it('keeps a live room peek mounted and releases its handoff on back commit witho
   const stage = live!.stage;
   act(() => scene!.commit());
   expect(isLiveHandoffActive()).toBe(true);
+  expect(isNavigationMotionActive()).toBe(true);
   expect(stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(true);
 
   rerender(phoneTree());
 
   expect(isLiveHandoffActive()).toBe(false);
+  expect(isNavigationMotionActive()).toBe(false);
   expect(stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(false);
   expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(false);
   expect(state.timelineMounts).toBe(2);
@@ -1159,6 +1165,46 @@ it('keeps a live room peek mounted and releases its handoff on back commit witho
   expect(screen.getAllByTestId('header-slot')).toHaveLength(1);
   expect(screen.getByTestId('room-header').dataset.passive).toBe('false');
   scene!.cleanup(true);
+});
+
+it('keeps a thread read in the overview after closing its full-page view without a close mark', () => {
+  const id = '$thread';
+  const root = new MatrixEvent({
+    event_id: id,
+    room_id: room.roomId,
+    sender: '@reader:example.org',
+    origin_server_ts: 2_000,
+    type: 'm.room.message',
+    content: { body: 'Thread root', msgtype: 'm.text' },
+  });
+  state.thread = undefined;
+  const { rerender } = renderView();
+  const overview = state.main!.roomOverviewReuse!;
+  const buildOverview = (previous?: ReturnType<typeof buildThreadRecordMap>) =>
+    buildThreadRecordMap({
+      room,
+      threadRootIds: [id],
+      threadRootEventMap: new Map([[id, root]]),
+      currentUserId: room.myUserId,
+      reuse: { previous, changes: overview.overviewChanges },
+    });
+  const before = buildOverview();
+  expect(before.get(id)?.status.isUnread).toBe(true);
+
+  state.thread = id;
+  rerender(tree());
+  expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
+  expect(screen.queryByTestId('messages')).toBeNull();
+  // Reading a root locally does not send a receipt; the overview listens to this store.
+  const beforeRead = overview.getCounter();
+  act(() => rememberSeenThreadRoot(room.myUserId, room.roomId, root, -Infinity));
+  expect(overview.getCounter()).toBe(beforeRead + 1);
+
+  state.thread = undefined;
+  rerender(tree());
+  expect(screen.getByTestId('messages')).toBeDefined();
+  expect(overview.getCounter()).toBe(beforeRead + 1);
+  expect(buildOverview(before).get(id)?.status.isUnread).toBe(false);
 });
 
 it('still marks the closed root in the desktop overview beside its thread', () => {

@@ -1,3 +1,4 @@
+import { setSlideMotionActive } from './motionState';
 import { isDeepTraceRecording, recordDeepTraceEvent } from '../diagnostics/deepTrace';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import {
@@ -49,6 +50,16 @@ let activeSlide: { direction: 'forward' | 'back'; skip: (sync?: boolean) => void
 let activeHandoff: { complete: (committed: boolean, sync?: boolean) => void } | undefined;
 let activeHistoryBackSlide: (() => boolean) | undefined;
 let liveSlideSyncExit = true;
+
+const setActiveSlide = (slide: typeof activeSlide) => {
+  activeSlide = slide;
+  setSlideMotionActive(isLiveSlideActive());
+};
+
+const setActiveHandoff = (handoff: typeof activeHandoff) => {
+  activeHandoff = handoff;
+  setSlideMotionActive(isLiveSlideActive());
+};
 
 const invokeExit = (exit: (committed: boolean) => void, committed: boolean, sync: boolean) => {
   const prev = liveSlideSyncExit;
@@ -205,7 +216,7 @@ const handoffCommit = (
     observer?.disconnect();
     document.removeEventListener('visibilitychange', onHide);
     if (activeHandoff === handoff) {
-      activeHandoff = undefined;
+      setActiveHandoff(undefined);
       setInteractivePhoneSlideClaimed(false);
     }
     try {
@@ -215,7 +226,7 @@ const handoffCommit = (
     }
   };
   const handoff = { complete };
-  activeHandoff = handoff;
+  setActiveHandoff(handoff);
   setInteractivePhoneSlideClaimed(true);
   document.addEventListener('visibilitychange', onHide);
   if (watchDisconnect && typeof MutationObserver !== 'undefined') {
@@ -359,7 +370,7 @@ export const playLiveSlide = ({
     detach();
     abortController.abort();
     if (activeSlide === record) {
-      activeSlide = undefined;
+      setActiveSlide(undefined);
       setInteractivePhoneSlideClaimed(false);
     }
     try {
@@ -378,7 +389,7 @@ export const playLiveSlide = ({
   };
 
   const record = { direction, skip: (sync = true) => finish(false, sync) };
-  activeSlide = record;
+  setActiveSlide(record);
   setInteractivePhoneSlideClaimed(true);
   document.addEventListener('visibilitychange', onHide);
   window.addEventListener('popstate', onPopstate, true);
@@ -407,7 +418,7 @@ export const playLiveSlide = ({
         ended = true;
         detach();
         dim.remove();
-        if (activeSlide === record) activeSlide = undefined;
+        if (activeSlide === record) setActiveSlide(undefined);
         handoffCommit(
           false,
           over,

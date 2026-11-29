@@ -11,6 +11,8 @@ import {
   makeRoom,
   roomThreadOverviewType,
 } from '../test-utils/RoomTimeline.test.shared';
+import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import * as refreshTargets from '../../threads/overview/threadOverviewRefreshTargets';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
 vi.mock('../../threads/overview/threadIndexRecords', async (importOriginal) => {
@@ -98,6 +100,37 @@ describe("RoomTimeline's first build of the thread records", () => {
       1
     );
     act(() => list.renderer.unmount());
+  });
+
+  it('uses the displayed Compact card order for resume refresh without building overview rows', async () => {
+    const targets = vi.spyOn(refreshTargets, 'resolveThreadOverviewRefreshTargets');
+    const { RoomTimeline } = await import('../RoomTimeline');
+    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
+    const roots = Array.from({ length: 24 }, (_, i) =>
+      makeEvent(`$root-${i}`, { isThreadRoot: true, ts: i + 1 })
+    );
+    const room = makeRoom({ liveEvents: roots });
+    let view!: ReturnType<typeof create>;
+    try {
+      await act(async () => {
+        view = create(
+          React.createElement(ControlledRoomTimeline, {
+            room,
+            initialViewMode: 'compact',
+            initialThreadFilterState: createDefaultThreadFilterState(),
+          })
+        );
+        await flushAsyncWork(5);
+      });
+      const newest = roots.map((root) => root.getId()).reverse();
+      const cardIds: unknown = view.root.findByType(compactPlaceholderType).props.threadRootIds;
+      expect(cardIds).toEqual(newest);
+      expect(targets.mock.lastCall?.[0].threadFilteredEventEntries).toBeUndefined();
+      expect(targets.mock.results.at(-1)?.value).toEqual(newest.slice(0, 12));
+    } finally {
+      act(() => view?.unmount());
+      targets.mockRestore();
+    }
   });
 
   it('restores the filter bar inset on the first commit after remount, then tracks height changes', async () => {

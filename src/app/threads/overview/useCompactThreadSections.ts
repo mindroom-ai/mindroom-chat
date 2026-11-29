@@ -14,14 +14,14 @@ import { useQuietClock, useQuietClockDeadline } from './useQuietClock';
 type SectionSnapshot = ReturnType<typeof buildCompactThreadSections>;
 
 // Like the warm thread index, this survives the overview unmounting under a filling thread.
-let lastWarmSections:
-  | {
-      room: Room;
-      threadRootIds: string[];
-      sectionOrder: readonly CompactThreadSectionId[] | undefined;
-      result: SectionSnapshot;
-    }
-  | undefined;
+const warmSectionsByRoom = new WeakMap<
+  Room,
+  {
+    threadRootIds: string[];
+    sectionOrder: readonly CompactThreadSectionId[] | undefined;
+    result: SectionSnapshot;
+  }
+>();
 
 const noUnreadAtom = atom<Unread | undefined>(() => undefined);
 
@@ -53,13 +53,10 @@ export const useCompactThreadSections = ({
 }): SectionSnapshot | undefined => {
   const enabled = now !== undefined;
   const paused = usePanePaused();
+  const warm = paused && enabled ? warmSectionsByRoom.get(room) : undefined;
   const warmPeek =
-    paused &&
-    enabled &&
-    lastWarmSections?.room === room &&
-    lastWarmSections.threadRootIds === threadRootIds &&
-    lastWarmSections.sectionOrder === sectionOrder
-      ? lastWarmSections.result
+    warm && warm.threadRootIds === threadRootIds && warm.sectionOrder === sectionOrder
+      ? warm.result
       : undefined;
   const entries = useAtomValue(
     useMemo(() => (enabled ? roomEntriesAtom(room.roomId) : noEntriesAtom), [enabled, room.roomId])
@@ -108,8 +105,9 @@ export const useCompactThreadSections = ({
     warmPeek,
   ]);
   useLayoutEffect(() => {
-    if (!paused)
-      lastWarmSections = result ? { room, threadRootIds, sectionOrder, result } : undefined;
+    if (paused) return;
+    if (result) warmSectionsByRoom.set(room, { threadRootIds, sectionOrder, result });
+    else warmSectionsByRoom.delete(room);
   }, [paused, result, room, sectionOrder, threadRootIds]);
 
   useQuietClockDeadline(quietClock, running ? result?.nextQuietWakeTs : undefined);

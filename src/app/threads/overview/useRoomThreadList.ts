@@ -2,7 +2,6 @@ import {
   MatrixEvent,
   Room,
   RoomEvent,
-  ThreadEvent,
   type IEvent,
   type RoomEventHandlerMap,
   type Thread,
@@ -11,12 +10,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   cancelRoomThreadListUpdate,
   deferRoomThreadListUpdate,
+  listenRoomThreadListChanges,
   loadRoomThreads,
   roomThreadListIsComplete,
   roomThreadListIsListed,
   sortThreadsByActivity,
 } from '../../event-store/threads/roomThreadList';
-import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import {
   buildThreadUnreadMap,
   type ThreadRecordChanges,
@@ -398,19 +397,13 @@ export const useRoomThreadList = (
   useEffect(() => {
     if (!enabled) return undefined;
 
-    const handleThreadUpdate = (fromList = false) => {
+    const handleThreadUpdate = (_threadId?: string, fromList = false) => {
       if (pausedRef.current) {
         dirtyVersionRef.current = true;
         return;
       }
       if (!fromList || !deferRoomThreadListUpdate(room, publishVersion)) publishVersion();
     };
-    // /threads creates historical roots and refreshes unopened ones. A live reply, deletion or
-    // newly created live thread still flushes immediately while the older pages are loading.
-    const handleNew = (_thread: Thread, historical: boolean) => handleThreadUpdate(historical);
-    const handleUpdate = (thread: Thread) =>
-      handleThreadUpdate(!!thread && !hasLoadedFirstThreadPage(thread));
-    const handleLive = () => handleThreadUpdate();
     const handleTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
       _event,
       _room,
@@ -418,20 +411,14 @@ export const useRoomThreadList = (
       _removed,
       data
     ) => {
-      if (data?.liveEvent && cancelRoomThreadListUpdate(room, publishVersion)) handleLive();
+      if (data?.liveEvent && cancelRoomThreadListUpdate(room, publishVersion)) handleThreadUpdate();
     };
 
-    room.on(ThreadEvent.New, handleNew);
-    room.on(ThreadEvent.Update, handleUpdate);
-    room.on(ThreadEvent.NewReply, handleLive);
-    room.on(ThreadEvent.Delete, handleLive);
+    const stopThreadListChanges = listenRoomThreadListChanges(room, handleThreadUpdate);
     room.on(RoomEvent.Timeline, handleTimeline);
 
     return () => {
-      room.removeListener(ThreadEvent.New, handleNew);
-      room.removeListener(ThreadEvent.Update, handleUpdate);
-      room.removeListener(ThreadEvent.NewReply, handleLive);
-      room.removeListener(ThreadEvent.Delete, handleLive);
+      stopThreadListChanges();
       room.removeListener(RoomEvent.Timeline, handleTimeline);
     };
   }, [enabled, publishVersion, room]);

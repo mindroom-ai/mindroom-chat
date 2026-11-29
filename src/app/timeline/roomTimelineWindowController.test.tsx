@@ -11,7 +11,7 @@ import { useRoomTimelineWindowController } from './roomTimelineWindowController'
 
 type HookProps = Pick<
   Parameters<typeof useRoomTimelineWindowController>[0],
-  'eventId' | 'threadFilterState' | 'skipRows' | 'skipPrewarm'
+  'eventId' | 'threadFilterState' | 'mode'
 >;
 
 afterEach(cleanup);
@@ -36,10 +36,9 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
     ReturnType<typeof useRoomTimelineWindowController>,
     HookProps
   >(
-    ({ eventId, threadFilterState, skipRows, skipPrewarm }) =>
+    ({ eventId, threadFilterState, mode }) =>
       useRoomTimelineWindowController({
-        skipRows,
-        skipPrewarm,
+        mode,
         eventId,
         threadFilterState,
         normalThreadRecordMap: new Map([[root, record]]),
@@ -61,8 +60,7 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
       initialProps: {
         eventId: undefined,
         threadFilterState: NATURAL_ROOM_TIMELINE_FILTER_STATE,
-        skipRows: false,
-        skipPrewarm: false,
+        mode: 'rows-and-prewarm',
       },
     }
   );
@@ -75,8 +73,7 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
   rerender({
     eventId: undefined,
     threadFilterState: NATURAL_ROOM_TIMELINE_FILTER_STATE,
-    skipRows: false,
-    skipPrewarm: true,
+    mode: 'rows',
   });
   expect(result.current.threadFilteredEvents).toBe(renderableEvents);
   expect(result.current.priorityThreadSeedPrewarmRoots).toEqual([]);
@@ -85,8 +82,7 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
   rerender({
     eventId: undefined,
     threadFilterState: NATURAL_ROOM_TIMELINE_FILTER_STATE,
-    skipRows: true,
-    skipPrewarm: false,
+    mode: 'none',
   });
   expect(result.current.threadFilteredEvents).toEqual([]);
   expect(result.current.naturalHiddenThreadRootIds.size).toBe(0);
@@ -95,15 +91,13 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
   rerender({
     eventId: root,
     threadFilterState: NATURAL_ROOM_TIMELINE_FILTER_STATE,
-    skipRows: false,
-    skipPrewarm: false,
+    mode: 'rows-and-prewarm',
   });
   expect(result.current.naturalHiddenThreadRootIds.size).toBe(0);
   rerender({
     eventId: undefined,
     threadFilterState: DIRECT_ROOM_TIMELINE_FILTER_STATE,
-    skipRows: false,
-    skipPrewarm: false,
+    mode: 'rows-and-prewarm',
   });
   expect(result.current.naturalHiddenThreadRootIds.size).toBe(0);
 });

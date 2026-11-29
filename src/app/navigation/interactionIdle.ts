@@ -1,11 +1,9 @@
 import { abortableDelay } from '../lib/waitForScheduledWork';
-import { isInteractiveSwipeActive } from './interactiveSwipe';
-import { isLiveSlideActive } from './phonePageSlide';
+import { isNavigationMotionActive } from './motionState';
+
+export { isNavigationMotionActive };
 
 export const INTERACTION_IDLE_POLL_MS = 50;
-
-export const isNavigationMotionActive = (): boolean =>
-  isInteractiveSwipeActive(true) || isLiveSlideActive();
 
 export const waitForInteractionIdle = async (
   signal: AbortSignal,

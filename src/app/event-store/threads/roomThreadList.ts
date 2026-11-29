@@ -4,7 +4,8 @@ import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
 import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
-import { Thread } from 'matrix-js-sdk/lib/models/thread';
+import { Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
+import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import { unthreadedReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
@@ -168,6 +169,28 @@ const flushListUpdates = (load: RoomThreadListLoad) => {
   updates.forEach((notify) => notify());
 };
 
+/** /threads creates historical roots and updates unopened ones; replies and deletes are live. */
+export const listenRoomThreadListChanges = (
+  room: Room,
+  onChange: (threadId: string | undefined, fromList: boolean) => void
+): (() => void) => {
+  const onNew = (thread: Thread | undefined, historical: boolean) =>
+    onChange(thread?.id, historical);
+  const onUpdate = (thread: Thread | undefined) =>
+    onChange(thread?.id, !!thread && !hasLoadedFirstThreadPage(thread));
+  const onLive = (thread: Thread | undefined) => onChange(thread?.id, false);
+  room.on(ThreadEvent.New, onNew);
+  room.on(ThreadEvent.Update, onUpdate);
+  room.on(ThreadEvent.NewReply, onLive);
+  room.on(ThreadEvent.Delete, onLive);
+  return () => {
+    room.removeListener(ThreadEvent.New, onNew);
+    room.removeListener(ThreadEvent.Update, onUpdate);
+    room.removeListener(ThreadEvent.NewReply, onLive);
+    room.removeListener(ThreadEvent.Delete, onLive);
+  };
+};
+
 /** Coalesce later SDK pages, including their updates emitted before progress is reported. */
 export const deferRoomThreadListUpdate = (room: Room, notify: () => void): boolean => {
   const load = roomThreadListLoads.get(room);
@@ -191,6 +214,7 @@ export const cancelRoomThreadListUpdate = (room: Room, notify: () => void): bool
 const waitBeforePage = async (load: RoomThreadListLoad) => {
   const wait = new AbortController();
   load.pageWait = wait;
+  // afterNextPaint intentionally yields while the tab is hidden.
   await waitForScheduledWork(wait.signal, afterNextPaint);
   await waitForInteractionIdle(wait.signal);
   load.pageWait = undefined;
@@ -284,20 +308,21 @@ const loadRoomThreadsOnce = async (
       if (!shouldContinue()) return;
 
       let hasMore: boolean;
-      load.paging = true;
       try {
-        hasMore = await room.client.paginateEventTimeline(allThreadsLiveTimeline, {
-          backwards: true,
-        });
-        reportProgress(load);
+        load.paging = true;
+        try {
+          hasMore = await room.client.paginateEventTimeline(allThreadsLiveTimeline, {
+            backwards: true,
+          });
+          reportProgress(load);
+        } finally {
+          load.paging = false;
+        }
       } catch (err) {
-        load.paging = false;
         const retrying = retry.after(err, currentToken);
         if (!retrying) throw err;
         if (!(await retrying)) return;
         continue;
-      } finally {
-        load.paging = false;
       }
 
       const nextToken = allThreadsLiveTimeline.getPaginationToken(Direction.Backward);

@@ -29,11 +29,11 @@ export const useThreadOverviewResumeController = ({
   alive,
   enabled = true,
   activeTimelineRange,
-  compactFilteredThreadRootIds,
   compactViewRequested,
   debugTraceId,
-  filteredThreadRootIds,
   mx,
+  newestFirst,
+  overviewThreadRootIds,
   onStoreThreadSummary,
   onApplyThreadRelations,
   beginThreadCacheWrite,
@@ -41,7 +41,6 @@ export const useThreadOverviewResumeController = ({
   room,
   sessionId,
   setOverviewRefreshCounter,
-  showCompactRoomView,
   threadFilteredEventEntries,
   threadId,
   threadIdRef,
@@ -51,11 +50,11 @@ export const useThreadOverviewResumeController = ({
   alive: () => boolean;
   enabled?: boolean;
   activeTimelineRange: Timeline['range'];
-  compactFilteredThreadRootIds: string[];
   compactViewRequested: boolean;
   debugTraceId: string;
-  filteredThreadRootIds: string[];
   mx: MatrixClient;
+  newestFirst: boolean;
+  overviewThreadRootIds: string[];
   onStoreThreadSummary: (threadRootId: string, info: ThreadSummaryInfo | undefined) => void;
   onApplyThreadRelations: (options: FetchedRelationOverviewUpdateOptions) => void;
   beginThreadCacheWrite: () => PersistThreadEventCache;
@@ -63,8 +62,7 @@ export const useThreadOverviewResumeController = ({
   room: Room;
   sessionId: string;
   setOverviewRefreshCounter: Dispatch<SetStateAction<number>>;
-  showCompactRoomView: boolean;
-  threadFilteredEventEntries: TimelineEventEntry[];
+  threadFilteredEventEntries: TimelineEventEntry[] | undefined;
   threadId: string | undefined;
   threadIdRef: MutableRefObject<string | undefined>;
   threadReplyCountMap: Map<string, number>;
@@ -82,11 +80,10 @@ export const useThreadOverviewResumeController = ({
     () =>
       resolveThreadOverviewRefreshTargets({
         activeTimelineRange,
-        compactFilteredThreadRootIds,
-        filteredThreadRootIds,
         limit: MAX_RESUME_THREAD_REFRESHES,
+        newestFirst,
+        overviewThreadRootIds,
         room,
-        showCompactRoomView,
         threadFilteredEventEntries,
         threadId,
         threadReplyCountMap,
@@ -94,10 +91,9 @@ export const useThreadOverviewResumeController = ({
       }),
     [
       activeTimelineRange,
-      compactFilteredThreadRootIds,
-      filteredThreadRootIds,
+      newestFirst,
+      overviewThreadRootIds,
       room,
-      showCompactRoomView,
       threadFilteredEventEntries,
       threadId,
       threadReplyCountMap,
