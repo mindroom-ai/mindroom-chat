@@ -4,6 +4,7 @@ import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
+import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
   type CompactFocusRequest,
@@ -344,6 +345,53 @@ describe('the Compact room in sections', () => {
       folded: ['quiet', 'working'],
       order: ['needsYou', 'working', 'later', 'quiet', 'done'],
     });
+  });
+
+  it('fades cards in the folded section, not cards swapped for a spacer', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('CSS', { supports: () => true });
+    const layout = stubCompactLayout();
+    const rect = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!;
+    const motion = standInForListMotion();
+    motion.rects.mockImplementation(function rectInList(this: HTMLElement) {
+      return rect.call(this.closest<HTMLElement>('[data-scroll-anchor]') ?? this);
+    });
+    const folding = Array.from({ length: 24 }, (_, i) => `$fold${i}`);
+    const staying = Array.from({ length: 36 }, (_, i) => `$stay${i}`);
+    state.sections = [
+      { id: 'needsYou', rootIds: folding },
+      { id: 'working', rootIds: staying },
+    ];
+    try {
+      const { container } = render(view([...folding, ...staying]));
+      const scroller = container.querySelector<HTMLElement>('[data-compact-room-view]')!;
+      const card = (id: string) => scroller.querySelector(`[data-scroll-anchor="${id}"]`);
+      tickFrames(8);
+      // At the section boundary, one card above and one below the viewport are still mounted.
+      layout.scroll(scroller, 2400);
+      expect(card('$fold23')).not.toBeNull();
+      expect(card('$stay3')).not.toBeNull();
+
+      fireEvent.click(header('needsYou'));
+
+      expect(card('$stay3')).toBeNull();
+      expect(scroller.querySelector('[data-compact-spacer]')).not.toBeNull();
+      const faded = motion
+        .left()
+        .map((copy) =>
+          copy.querySelector('[data-thread-root-id]')?.getAttribute('data-thread-root-id')
+        );
+      expect(faded).toContain('$fold23');
+      expect(faded).not.toContain('$stay3');
+
+      await motion.finish();
+      layout.scroll(scroller, 0);
+      expect(card('$stay3')).not.toBeNull();
+    } finally {
+      cleanup();
+      motion.restore();
+      vi.restoreAllMocks();
+    }
   });
 
   it('starts Quiet folded and expands on click', () => {
@@ -1336,14 +1384,11 @@ describe('a focus request on the mounted Compact room', () => {
       expect(document.querySelector('[data-scroll-anchor="$card0"]')).not.toBeNull();
     });
 
-    it('pins content minHeight across card/spacer swaps when overflow-anchor is absent', () => {
-      memory.clear();
-      const origCSS = globalThis.CSS;
-      Object.defineProperty(globalThis, 'CSS', {
-        configurable: true,
-        value: { supports: () => false },
-      });
-      try {
+    it.each([false, true])(
+      'pins content minHeight across card/spacer swaps (overflow-anchor support: %s)',
+      (supports) => {
+        memory.clear();
+        vi.stubGlobal('CSS', { supports: () => supports });
         render(at(undefined, large.slice(0, 36)));
         measure();
         const content = scroller().firstElementChild as HTMLElement;
@@ -1354,13 +1399,10 @@ describe('a focus request on the mounted Compact room', () => {
           return removeChild(child);
         });
         layout.scroll(scroller(), 3300);
-        expect(observed.length).toBeGreaterThan(0);
-        expect(observed.every((v) => v === '3600px')).toBe(true);
+        expect(new Set(observed)).toEqual(new Set(['3600px']));
         expect(content.style.minHeight).toBe('');
-      } finally {
-        Object.defineProperty(globalThis, 'CSS', { configurable: true, value: origCSS });
       }
-    });
+    );
   });
 
   it('stays where the reader is for a request of an entry the router replaced', () => {

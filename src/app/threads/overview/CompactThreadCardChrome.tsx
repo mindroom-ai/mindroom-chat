@@ -40,7 +40,8 @@ class CompactHeightGuard extends Component<{
   override getSnapshotBeforeUpdate(prev: CompactHeightGuard['props']): boolean {
     const [view, content] = [this.props.scrollRef.current, this.props.contentRef.current];
     if (!view?.scrollTop || !content || prev.liveIds === this.props.liveIds) return false;
-    if (globalThis.CSS?.supports?.('overflow-anchor', 'auto')) return false;
+    // WebKit 26 reports overflow-anchor support but can clamp scrollTop after React deletes
+    // rows, before it inserts the replacement cards and spacers in the same commit.
     const height = content.getBoundingClientRect?.().height ?? 0;
     if (height <= 0) return false;
     content.style.minHeight = `${height}px`;
