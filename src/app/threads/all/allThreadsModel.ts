@@ -17,12 +17,7 @@ import {
   computeThreadRecordTagCounts,
   filterThreadRecordRootIds,
 } from '../../event-store/threads/threadRecordOverview';
-import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
-import {
-  classifyThreadWorkflow,
-  isWaitingOnYou,
-  type ThreadWorkflowStatus,
-} from '../../event-store/threads/threadWorkflow';
+import { canPromoteWaitingThread, isWaitingOnYou } from '../../event-store/threads/threadWorkflow';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
 import { createCrossRoomThreadMatcher, type ThreadSearchRoom } from './crossRoomThreadMatch';
@@ -63,9 +58,6 @@ export type AllThreadsResult = {
   tagCounts: Record<string, number>;
   effectiveFilterState: ThreadFilterState;
 };
-
-export const canPromoteWaitingThread = (status: ThreadWorkflowStatus, now: number): boolean =>
-  classifyThreadWorkflow(status, now) === 'later' && !isSnoozedAt(status.snoozedUntilTs, now);
 
 /** Filters, counts, sorts, and optionally groups already-scoped threads belonging to a Matrix Space. */
 export const filterAndSortMultiRoomThreads = ({
@@ -184,38 +176,5 @@ export const filterAndSortMultiRoomThreads = ({
     statusCounts,
     tagCounts,
     effectiveFilterState: effective,
-  };
-};
-
-export type ResolveComposerTargetRoomOptions = {
-  activeRoomIds: readonly string[];
-  sendableRoomIds: readonly string[];
-  currentTargetRoomId?: string;
-  hasDraft: boolean;
-};
-
-export type ComposerTargetResolution = {
-  targetRoomId: string | undefined;
-  destinationRoomIds: string[];
-};
-
-/** A draft for an unavailable destination stays parked; never redirect it to another room. */
-export const resolveComposerTargetRoom = ({
-  activeRoomIds,
-  sendableRoomIds,
-  currentTargetRoomId,
-  hasDraft,
-}: ResolveComposerTargetRoomOptions): ComposerTargetResolution => {
-  const sendable = new Set(sendableRoomIds);
-  const destinationRoomIds = activeRoomIds.filter((id) => sendable.has(id));
-  if (hasDraft && currentTargetRoomId && !destinationRoomIds.includes(currentTargetRoomId)) {
-    return { targetRoomId: undefined, destinationRoomIds };
-  }
-  return {
-    targetRoomId:
-      currentTargetRoomId && destinationRoomIds.includes(currentTargetRoomId)
-        ? currentTargetRoomId
-        : destinationRoomIds[0],
-    destinationRoomIds,
   };
 };

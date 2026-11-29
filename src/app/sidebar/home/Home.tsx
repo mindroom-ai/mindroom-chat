@@ -34,6 +34,7 @@ import {
 } from '../../ui/nav/NavItem';
 import { VirtualTile } from '../../ui/VirtualTile';
 import { JoinAddressPrompt } from '../../rooms/join/JoinAddressPrompt';
+import { getJoinedHomeRoomPath } from '../../rooms/join/joinAddress';
 import { HOME_ROOM_LIST, type RoomOrder } from '../room-nav/roomOrder';
 import { getRoomActivityTimestamp } from '../room-nav/roomActivity';
 import {
@@ -70,7 +71,7 @@ import { RecentlyOpenedNavCategory } from '../threads/RecentlyOpenedNavCategory'
 import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteSearchField';
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { getHomeCreatePath, getHomeRoomPath, withSearchParam } from '../../routes/pathUtils';
+import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
 import { HOME_PATH, THREADS_PATH } from '../../routes/paths';
 import { useRailButtons } from '../../settings/railButtons';
 import { type RenderedSpaceRoomSection, SpaceRoomSection } from '../space/SpaceRoomSection';
@@ -384,11 +385,7 @@ export function Home() {
 
   const handleJoinOpen = (roomIdOrAlias: string, viaServers?: string[], eventId?: string) => {
     setJoinPrompt(null);
-    void navigate(
-      withSearchParam(getHomeRoomPath(roomIdOrAlias, eventId), {
-        viaServers: viaServers && viaServers.length > 0 ? viaServers.join(',') : undefined,
-      })
-    );
+    void navigate(getJoinedHomeRoomPath(roomIdOrAlias, viaServers, eventId));
   };
 
   const emptyRoomActions = (

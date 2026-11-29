@@ -29,6 +29,7 @@ export const renderAllThreadsList = ({
     entryByKey: new Map(entries.map((entry) => [entry.key, entry])),
     foldedSections: [],
     onToggleSectionFold: vi.fn(),
+    onReorderSections: vi.fn(),
     roomsById: new Map(
       rooms.map((room, i) => [
         room.roomId,
@@ -39,6 +40,7 @@ export const renderAllThreadsList = ({
     snoozeNow: NOW,
     metaVersion: 1,
     showLoading: false,
+    isSettled: true,
     scrollMemory: new Map(),
     scrollMemoryKey: '!space:example.org',
     onOpenThread: vi.fn<(roomId: string, threadRootId: string) => void>(),

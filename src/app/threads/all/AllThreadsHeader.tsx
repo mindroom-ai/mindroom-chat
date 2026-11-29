@@ -105,9 +105,7 @@ export function AllThreadsHeader({
           <SpaceHeading space={scope.space} showSpaceSwitcher={showSpaceSwitcher} {...counts} />
         ) : (
           <>
-            {mobile && matchesIndexPath(pathname, THREADS_PATH) && (
-              <PhoneBackButton to={HOME_PATH} />
-            )}
+            {matchesIndexPath(pathname, THREADS_PATH) && <PhoneBackButton to={HOME_PATH} />}
             <SpaceSwitcher scope={scope} title={t('home.recent.allThreads')} />
             <RoomCount {...counts} />
           </>

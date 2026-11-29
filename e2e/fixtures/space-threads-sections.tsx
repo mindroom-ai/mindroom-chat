@@ -202,13 +202,14 @@ function Fixture() {
   return (
     <MemoryRouter initialEntries={['/!space:example.org/threads']}>
       <MatrixClientProvider value={mx}>
-        <div className={css.PageBody} style={{ width: 1100, height: 680 }}>
+        <div className={css.ThreadListHost} style={{ width: 1100, height: 680 }}>
           <AllThreadsList
             entryKeys={allEntries.map((e) => e.key)}
             entryByKey={entryByKey}
             sections={isFlat ? undefined : sections}
             needsYouActivityTs={isFlat ? undefined : needsYouActivityTs}
             foldedSections={folded}
+            onReorderSections={() => undefined}
             onToggleSectionFold={(id) =>
               setFolded((prev) =>
                 prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -218,6 +219,7 @@ function Fixture() {
             showRoomBadge
             snoozeNow={NOW}
             metaVersion={1}
+            isSettled
             showLoading={false}
             scrollMemory={scrollMemory}
             scrollMemoryKey="!space:example.org"

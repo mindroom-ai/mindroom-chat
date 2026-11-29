@@ -34,6 +34,7 @@ import {
   makeFakeListRoom as makeRoom,
 } from '../../threads/all/test-utils/fakeListRoom';
 import { renderAllThreadsList } from '../../threads/all/test-utils/renderAllThreadsList';
+import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndex';
 
 const ROOM_A = '!eng:example.org';
 const ROOM_B = '!des:example.org';
@@ -96,7 +97,7 @@ const renderScenario = ({
   rooms: Room[];
   entries: ReturnType<typeof makeSpaceThreadEntry>[];
   sendStateEvent?: Parameters<typeof makeFakeListClient>[1];
-} & Partial<Pick<AllThreadsListProps, 'sections' | 'pinnedByRoom' | 'scrollMemory' | 'scrollMemoryKey'>>) => {
+} & Partial<Pick<AllThreadsListProps, 'sections' | 'pinnedKeys' | 'scrollMemory' | 'scrollMemoryKey'>>) => {
   const needsYouKeys = new Set(props.sections?.find(({ id }) => id === 'needsYou')?.rootIds);
   return renderAllThreadsList({
     mx: makeFakeListClient(rooms, sendStateEvent),
@@ -194,7 +195,7 @@ describe('AllThreadsList in a Space', () => {
         entry(ROOM_A, '~local-root', 'Sending locally'),
         entry(ROOM_B, '$b1', 'Read-only'),
       ],
-      pinnedByRoom: new Map([[ROOM_A, ['$a-pinned']]]),
+      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$a-pinned')],
       sendStateEvent,
     });
 
@@ -254,7 +255,7 @@ describe('AllThreadsList in a Space', () => {
         entry(ROOM_A, '$a-pinned', 'Pinned'),
         entry(ROOM_B, '$b-open', 'Read-only'),
       ],
-      pinnedByRoom: new Map([[ROOM_A, ['$a-pinned']]]),
+      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$a-pinned')],
       sendStateEvent,
     });
 
@@ -347,7 +348,7 @@ describe('AllThreadsList in a Space', () => {
       fireEvent.keyDown(resolveB, { key: 'F10', shiftKey: true });
       await Promise.resolve();
     });
-    rerenderProps({ pinnedByRoom: new Map([[ROOM_B, ['$shared']]]) });
+    rerenderProps({ pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_B, '$shared')] });
     expect(resolveB.isConnected).toBe(false);
     act(() => menuProps.mock.lastCall![0].onClose());
     expect(document.activeElement).toBe(cardButtonB);
@@ -388,7 +389,7 @@ describe('AllThreadsList in a Space', () => {
         entry(ROOM_A, '$a-pinned', 'Pinned'),
         entry(ROOM_B, '$b-open', 'Read-only'),
       ],
-      pinnedByRoom: new Map([[ROOM_A, ['$a-pinned']]]),
+      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$a-pinned')],
       sendStateEvent,
     });
 
@@ -628,11 +629,13 @@ describe('AllThreadsList in a Space', () => {
                 entryKeys={keys}
                 entryByKey={byKey}
                 foldedSections={[]}
+                onReorderSections={() => undefined}
                 onToggleSectionFold={() => undefined}
                 roomsById={roomsById}
                 showRoomBadge
                 snoozeNow={1_000}
                 metaVersion={0}
+                isSettled
                 showLoading={false}
                 scrollMemory={scrollMemory}
                 scrollMemoryKey="!space:example.org"

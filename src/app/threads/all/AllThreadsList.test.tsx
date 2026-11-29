@@ -8,6 +8,7 @@ import {
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
 } from '../../preferences/roamingIgnoredThreads';
+import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
 import { ALL_THREADS_TEST_USER_ID as ME, makeSpaceThreadEntry } from './allThreads.test.shared';
@@ -137,7 +138,7 @@ describe('AllThreadsList', () => {
     const pinnedWeek = makeEntry(ROOM_A, '$pinned', 'Pinned week thread', NOW - 2 * DAY_MS);
     const older = makeEntry(ROOM_B, '$older', 'Older thread', NOW - 8 * DAY_MS);
     const { container, rerenderProps } = renderList([today, pinnedWeek, older], {
-      pinnedByRoom: new Map([[ROOM_A, ['$pinned']]]),
+      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pinned')],
       timeBands: true,
     });
 
@@ -152,7 +153,7 @@ describe('AllThreadsList', () => {
     expect(container.querySelector('[data-pinned-threads]')).toBeNull();
 
     rerenderProps({
-      pinnedByRoom: new Map([[ROOM_A, ['$pinned']]]),
+      pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pinned')],
       timeBands: false,
     });
     expect(bandAndCardOrder(container)).toEqual(['$today', '$pinned', '$older']);
@@ -175,7 +176,7 @@ describe('AllThreadsList', () => {
         columns,
         sections,
         needsYouActivityTs,
-        pinnedByRoom: new Map([[ROOM_A, ['$pin']]]),
+        pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pin')],
       });
 
       const expected = columns
@@ -187,7 +188,7 @@ describe('AllThreadsList', () => {
         columns,
         sections,
         needsYouActivityTs,
-        pinnedByRoom: new Map([[ROOM_A, ['$pin']]]),
+        pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pin')],
         foldedSections: ['needsYou'],
       });
       expect(container.querySelectorAll('[data-time-band]')).toHaveLength(0);
@@ -229,7 +230,7 @@ describe('AllThreadsList', () => {
       const { container, rerenderProps } = renderList([first], {
         columns,
         sections: [{ id: 'needsYou', rootIds: [first.key] }],
-        countsSettled: true,
+        isSettled: true,
         filterScopeKey: 'scope-a',
       });
 
@@ -244,7 +245,7 @@ describe('AllThreadsList', () => {
           [second.key, second],
         ]),
         sections: [{ id: 'needsYou', rootIds: [first.key, second.key] }],
-        countsSettled: true,
+        isSettled: true,
         needsYouActivityTs: new Map([
           [first.key, first.lastActivityTs],
           [second.key, second.lastActivityTs],

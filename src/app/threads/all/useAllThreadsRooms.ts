@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
@@ -37,7 +37,7 @@ import {
   useConversationRooms,
   type AllThreadsScope,
 } from './roomCatalog';
-import { scanStandaloneThreadEntries } from './standaloneThreadEntries';
+import { scanStandaloneThreadEntries, type StandaloneRoomEntries } from './standaloneThreadEntries';
 
 const DEBOUNCE_MS = 150;
 const ROOT_STATE_TYPES: ReadonlySet<string> = new Set([
@@ -65,8 +65,6 @@ const shouldRescanTimeline = (
   return !isNestedThreadReplyEvent(event);
 };
 
-type StandaloneCache = ReadonlyMap<string, CrossRoomThreadIndexEntry[]>;
-
 /** A single client subscription tracks only the rooms in this overview. */
 export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
   const mx = useMatrixClient();
@@ -80,13 +78,12 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     [conversationRooms]
   );
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
-  const roomIds = useMemo(() => new Set(orderedRoomIds), [orderedRoomIds]);
   const threadListsSettled = useJoinedRoomThreadLists(true, orderedRoomIds, !passive);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
-  const [standalone, setStandalone] = useState<StandaloneCache>(() => new Map());
+  const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
+  const standaloneCache = useRef(standalone);
   const catalogDirtyOnReveal = useRef(false);
-  const scannedRooms = useRef(new Map<string, Room>());
   const roomsById = useMemo(() => {
     void catalogVersion;
     return buildRoomCatalog({
@@ -108,27 +105,29 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       conversationRooms.some((room) => hasActiveMindroomAgent(room.getMembers?.() ?? []))
     );
   }, [conversationRooms, metaVersion, rooms]);
-  const roomIdsRef = useLatestRef(roomIds);
   const latest = useLatestRef({ roomById, visibleIdSet, directIds, rawDirects, roomsById });
 
+  const refreshStandalone = useCallback(
+    (rooms: ReadonlyMap<string, Room>, refreshIds: Iterable<string>, userId: string) => {
+      const next = new Map(standaloneCache.current);
+      for (const id of next.keys()) if (!rooms.has(id)) next.delete(id);
+      for (const id of refreshIds) {
+        const room = rooms.get(id);
+        if (room) next.set(id, { room, entries: scanStandaloneThreadEntries(room, userId) });
+      }
+      standaloneCache.current = next;
+      setStandalone(next);
+    },
+    []
+  );
   // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
   useEffect(() => {
     if (passive) return;
-    const userId = mx.getSafeUserId();
-    const previous = scannedRooms.current;
-    const missing = conversationRooms.filter((room) => previous.get(room.roomId) !== room);
+    const previous = standaloneCache.current;
+    const missing = conversationRooms.filter((room) => previous.get(room.roomId)?.room !== room);
     if (missing.length === 0 && previous.size === roomById.size) return;
-    scannedRooms.current = roomById;
-    const updates = missing.map(
-      (room) => [room.roomId, scanStandaloneThreadEntries(room, userId)] as const
-    );
-    setStandalone((old) => {
-      const next = new Map(old);
-      for (const id of old.keys()) if (!roomById.has(id)) next.delete(id);
-      updates.forEach(([id, entries]) => next.set(id, entries));
-      return next;
-    });
-  }, [conversationRooms, mx, passive, roomById]);
+    refreshStandalone(roomById, missing.map((room) => room.roomId), mx.getSafeUserId());
+  }, [conversationRooms, mx, passive, refreshStandalone, roomById]);
 
   useEffect(() => {
     if (passive) return undefined;
@@ -153,19 +152,16 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       catalogDirty = false;
       changedDirects.clear();
       if (dirtyRoomIds.size === 0) return;
-      const updates = [...dirtyRoomIds].flatMap((id) => {
-        const room = current.roomById.get(id);
-        return room ? [[id, scanStandaloneThreadEntries(room, myUserId)] as const] : [];
-      });
+      const presentIds = [...dirtyRoomIds].filter((id) => current.roomById.has(id));
       dirtyRoomIds.clear();
-      if (updates.length > 0) setStandalone((old) => new Map([...old, ...updates]));
+      if (presentIds.length > 0) refreshStandalone(current.roomById, presentIds, myUserId);
     };
     // Batch bursts without starving refreshes when events keep arriving.
     const schedule = () => {
       timer ??= setTimeout(flush, DEBOUNCE_MS);
     };
     const dirtyRoom = (id: string | undefined) => {
-      if (!id || !roomIdsRef.current.has(id)) return;
+      if (!id || !latest.current.roomById.has(id)) return;
       dirtyRoomIds.add(id);
       schedule();
     };
@@ -176,7 +172,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       removed?: boolean
     ) => {
       const id = room?.roomId ?? event.getRoomId?.();
-      if (!id || !roomIdsRef.current.has(id)) return;
+      if (!id || !latest.current.roomById.has(id)) return;
       const target = room ?? latest.current.roomById.get(id);
       if (
         target &&
@@ -187,13 +183,13 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       }
     };
     const onReset = (room?: Room) => {
-      if (!room || !roomIdsRef.current.has(room.roomId)) return;
+      if (!room || !latest.current.roomById.has(room.roomId)) return;
       dirtyRoom(room.roomId);
       metadataDirty = true;
     };
     const onReceipt = (event: MatrixEvent, room: Room) => {
       const id = room.roomId;
-      if (roomIdsRef.current.has(id) && receiptThreadIds(event, myUserId) === undefined)
+      if (latest.current.roomById.has(id) && receiptThreadIds(event, myUserId) === undefined)
         dirtyRoom(id);
     };
     const onRedaction = (event: MatrixEvent, room: Room) =>
@@ -205,14 +201,14 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     };
     const onMembers = (event: MatrixEvent, state: RoomState) => {
       const id = state?.roomId ?? event.getRoomId?.();
-      if (!id || !roomIdsRef.current.has(id)) return;
+      if (!id || !latest.current.roomById.has(id)) return;
       metadataDirty = true;
       if (latest.current.directIds.has(id)) changedDirects.add(id);
       schedule();
     };
     const onState = (event: MatrixEvent, state: RoomState) => {
       const id = state?.roomId ?? event.getRoomId?.();
-      if (!id || !roomIdsRef.current.has(id)) return;
+      if (!id || !latest.current.roomById.has(id)) return;
       const type = event.getType();
       if (ROOT_STATE_TYPES.has(type)) dirtyRoom(id);
       if (isAgentTrustStateEvent(type) && latest.current.directIds.has(id)) {
@@ -238,7 +234,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     if (catalogDirtyOnReveal.current) {
       catalogDirty = true;
       metadataDirty = true;
-      roomIdsRef.current.forEach((id) => dirtyRoomIds.add(id));
+      latest.current.roomById.forEach((_room, id) => dirtyRoomIds.add(id));
       flush();
     }
     catalogDirtyOnReveal.current = false;
@@ -266,12 +262,12 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       mx.removeListener(RoomStateEvent.Events, onState);
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
     };
-  }, [latest, mx, passive, roomIdsRef, store]);
+  }, [latest, mx, passive, refreshStandalone, store]);
 
   return {
     rooms,
     roomsById,
-    roomIds,
+    roomById,
     conversationRooms,
     orderedRoomIds,
     visibleIds,

@@ -7,7 +7,7 @@ import {
 } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ThreadSearchRoom } from './crossRoomThreadMatch';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
-import { filterAndSortMultiRoomThreads, resolveComposerTargetRoom } from './allThreadsModel';
+import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 
 it('keeps catalog counts for the picker but returns no cards or scoped counts when no rooms survive', () => {
   const entry = makeSpaceThreadEntry({ roomId: '!sample', threadRootId: '$sample' });
@@ -64,42 +64,6 @@ it('counts ignored threads separately and hides them even when pinned in grouped
   expect(only.entryByKey.get(hidden.key)?.threadRecord.status.isIgnored).toBe(true);
   expect(only.roomCounts.get(roomId)).toBe(2);
   expect(hidden.threadRecord.status.isIgnored).toBeUndefined();
-});
-
-it('never picks an out-of-scope room when no allowed room is sendable or when a draft is parked', () => {
-  const activeRoomIds = ['!active'];
-  const currentTargetRoomId = '!excluded';
-  expect(
-    resolveComposerTargetRoom({
-      activeRoomIds,
-      sendableRoomIds: [currentTargetRoomId],
-      hasDraft: false,
-    })
-  ).toEqual({ targetRoomId: undefined, destinationRoomIds: [] });
-  const options = {
-    activeRoomIds,
-    currentTargetRoomId,
-    sendableRoomIds: [currentTargetRoomId, '!active'],
-  };
-  expect(resolveComposerTargetRoom({ ...options, hasDraft: true })).toEqual({
-    targetRoomId: undefined,
-    destinationRoomIds: activeRoomIds,
-  });
-  expect(resolveComposerTargetRoom({ ...options, hasDraft: false })).toEqual({
-    targetRoomId: '!active',
-    destinationRoomIds: activeRoomIds,
-  });
-});
-
-it('parks a draft when its room is still in scope but stops allowing posts', () => {
-  expect(
-    resolveComposerTargetRoom({
-      activeRoomIds: ['!original', '!alternative'],
-      currentTargetRoomId: '!original',
-      sendableRoomIds: ['!alternative'],
-      hasDraft: true,
-    })
-  ).toEqual({ targetRoomId: undefined, destinationRoomIds: ['!alternative'] });
 });
 
 const NOW = new Date(2026, 4, 20, 15, 23).getTime();
