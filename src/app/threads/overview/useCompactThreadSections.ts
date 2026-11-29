@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { atom, useAtomValue } from 'jotai';
+import { selectAtom } from 'jotai/utils';
 import type { Room } from 'matrix-js-sdk';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';

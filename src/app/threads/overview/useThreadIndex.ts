@@ -789,7 +789,7 @@ export const useThreadIndex = ({
         const status = changed
           ? { ...record.status, isStreaming, ...flags, ...triggers }
           : record.status;
-        const entry = entries.get(id);
+        const entry = watchWaiting ? entries.get(id) : undefined;
         let hasWaitingSignal: true | undefined;
         if (
           entry &&
@@ -837,6 +837,7 @@ export const useThreadIndex = ({
     activeRunThreads,
     triggerStates,
     liveOverlays,
+    watchWaiting,
     entries,
     currentUserId,
     mx,
@@ -846,7 +847,10 @@ export const useThreadIndex = ({
   ]);
   useEffect(() => {
     if (waitingExpiry === undefined) return undefined;
-    const timer = createExpiryTimer(refreshSignals);
+    const timer = createExpiryTimer(() => {
+      if (Date.now() >= waitingExpiry) refreshSignals();
+      else timer.arm(waitingExpiry);
+    });
     timer.arm(waitingExpiry);
     return timer.clear;
   }, [waitingExpiry, refreshSignals]);
