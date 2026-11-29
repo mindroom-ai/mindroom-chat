@@ -27,6 +27,9 @@ export const ToolbarHeader = style({
   // Wrap controls into recognizable rows when the room is narrow.
   flexWrap: 'wrap',
   containerType: 'inline-size',
+  // Older WebKit isolates this container. Keep its popovers above the filter chips.
+  position: 'relative',
+  zIndex: 1,
   placeItems: 'center start',
   columnGap: config.space.S200,
   rowGap: config.space.S100,
