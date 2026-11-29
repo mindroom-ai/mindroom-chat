@@ -591,7 +591,7 @@ test.describe('compact filter timing', () => {
                 timeChange(
                   page,
                   round % 2 === 0 ? { hidden: RESOLVED, resolved: 0 } : { hidden: 0 },
-                  toggleDone
+                  () => (round % 2 === 0 ? openOnly : includeDone).click()
                 )
               );
               busy.push(timing.shown);

@@ -622,23 +622,30 @@ describe('RoomThreadOverview', () => {
         renderer = create(React.createElement(Harness));
       });
       const data = (name: string) => renderer.root.find((node) => node.props[name] === 'true');
-      act(() => data('data-search-toggle').props.onClick());
-      const type = (value: string) =>
-        act(() => data('data-search-input').props.onChange({ target: { value } }));
+      act(() => {
+        data('data-search-toggle').props.onClick();
+      });
+      const type = (value: string) => {
+        act(() => {
+          data('data-search-input').props.onChange({ target: { value } });
+        });
+      };
 
       type(query);
       expect(data('data-search-input').props.value).toBe(query);
       expect(state.time).toEqual({ kind: 'within', days: 7 });
-      act(() =>
+      act(() => {
         renderer.root
           .findByProps({ 'aria-label': 'Remove filter: Time: Last 7 days' })
-          .props.onClick({ currentTarget: {} })
-      );
+          .props.onClick({ currentTarget: {} });
+      });
       expect(data('data-search-input').props.value).toBe(remaining);
       type(`${data('data-search-input').props.value}${remaining ? ' bar' : ' hello'}`);
       expect(state.time).toBeUndefined();
       expect(state.freeText).toBe(edited);
-      act(() => renderer.unmount());
+      act(() => {
+        renderer.unmount();
+      });
     }
   );
 

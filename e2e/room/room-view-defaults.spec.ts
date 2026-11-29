@@ -36,7 +36,7 @@ const timelineRowTexts = (page: Page) =>
 test.describe('room view defaults', () => {
   test.skip(!hasPrimaryCredentials(), 'Requires a Matrix test account');
 
-  test('a room of people opens in Threads and a room with an agent as Compact cards, both with the same toolbar', async ({
+  test('a room of people opens in plain Threads and an agent room as Compact cards with filters', async ({
     page,
   }, testInfo) => {
     // Two rooms, two room loads and a reload on a loaded machine.

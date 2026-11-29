@@ -16,12 +16,18 @@ it('keeps a stable clock across unrelated renders and refreshes only at the boun
     ({ time }: { time?: ThreadTimeFilter }) => useThreadTimeNow(time, activity, false),
     { initialProps: { time: { kind: 'within', days: 1 } } }
   );
-  act(() => vi.advanceTimersByTime(100));
+  act(() => {
+    vi.advanceTimersByTime(100);
+  });
   rerender({ time: { kind: 'within', days: 1 } });
   expect(result.current).toBe(start);
-  act(() => vi.advanceTimersByTime(1));
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
   expect(result.current).toBe(start + 101);
-  act(() => vi.advanceTimersByTime(99));
+  act(() => {
+    vi.advanceTimersByTime(99);
+  });
   rerender({ time: { kind: 'within', days: 7 } });
   expect(result.current).toBe(start + 200);
   rerender({ time: undefined });

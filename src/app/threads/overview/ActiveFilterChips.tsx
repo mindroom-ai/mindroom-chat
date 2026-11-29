@@ -121,7 +121,7 @@ export function ActiveFilterChips({
             // The last chip and Clear both disappear together.
             if (chips.length === 1)
               row?.parentElement?.querySelector<HTMLElement>('[data-filters-button]')?.focus();
-            else if (next instanceof HTMLElement) next.focus();
+            else if (next && next instanceof HTMLElement) next.focus();
             remove();
           }}
         >

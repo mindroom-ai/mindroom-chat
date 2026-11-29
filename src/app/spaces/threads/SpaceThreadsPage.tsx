@@ -286,7 +286,7 @@ function SpaceThreadsPageContent({ space }: { space: Room }) {
       mutate: (
         current: ReadonlySet<string> | undefined,
         allRoomIds: readonly string[]
-      ) => Set<string> | undefined
+      ) => ReadonlySet<string> | undefined
     ) =>
       updateFilter((prev) => {
         const current = pruneSpaceRoomSelection(

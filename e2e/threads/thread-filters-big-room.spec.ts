@@ -301,8 +301,8 @@ const checkFilters = async (page: Page, room: SeededRoom, engine: string) => {
   await selectThreadLayout(toolbar, 'group');
   await expect(view.locator('[data-compact-section="needsYou"]')).toBeVisible();
   const doneSection = view.locator('[data-compact-section="done"]');
-  await expect(doneSection.locator('[data-workflow-count="done"]')).toHaveText(
-    String(rootsWhere(room, isResolved).length)
+  await expect(doneSection.getByRole('button')).toHaveAccessibleName(
+    `Done · ${rootsWhere(room, isResolved).length}`
   );
   await expect(view.locator('[data-compact-section="working"]')).toHaveCount(0);
   await shot(page, `${engine}-group`);

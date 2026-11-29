@@ -330,7 +330,7 @@ test.describe.serial('Space Threads overview', () => {
       await expect(platformCheckbox).toBeChecked();
       await expect(page.getByText('Cache build artifacts across runners')).toBeVisible();
 
-      await roomsPanel.getByRole('button', { name: 'Clear facet filters' }).click();
+      await popover.getByRole('button', { name: 'Clear facet filters' }).click();
       await expect(filtersButton).toHaveAccessibleName('Filters');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('4 rooms');
 
@@ -362,7 +362,7 @@ test.describe.serial('Space Threads overview', () => {
 
       // Clearing Rooms restores all four rooms and room badges.
       await openFilterFacet(toolbar, 'Rooms');
-      await roomsPanel.getByRole('button', { name: 'Clear facet filters' }).click();
+      await popover.getByRole('button', { name: 'Clear facet filters' }).click();
       await closeFilterPopover(toolbar);
       await expect(webChip).toHaveCount(0);
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('4 rooms');

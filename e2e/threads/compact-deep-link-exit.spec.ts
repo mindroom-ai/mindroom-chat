@@ -392,7 +392,9 @@ test('scrollbar End reaches the real end below two short last sections (WebKit)'
     await expect(view).not.toHaveAttribute('data-cards-pending', 'true', { timeout: 30_000 });
     for (const section of ['working', 'done']) {
       // eslint-disable-next-line no-await-in-loop
-      await expect(view.locator(`[data-compact-section="${section}"]`)).toHaveText(/· 1$/, {
+      await expect(
+        view.locator(`[data-compact-section="${section}"]`).getByRole('button')
+      ).toHaveAccessibleName(/· 1$/, {
         timeout: 30_000,
       });
     }

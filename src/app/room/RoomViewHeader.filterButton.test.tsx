@@ -185,7 +185,7 @@ describe('the room header filter button', () => {
     renderHeader({ mode: 'threaded' });
     expect(filterButtons()).toHaveLength(1);
     renderHeader({ mode: 'threaded', hasMindroomAgents: false });
-    expect(filterButtons()).toHaveLength(1);
+    expect(filterButtons()).toHaveLength(0);
     renderHeader({ mode: 'classic' });
     expect(filterButtons()).toHaveLength(0);
     renderHeader({ mode: 'compact', threadId: '$thread' });

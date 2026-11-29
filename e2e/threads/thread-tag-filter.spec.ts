@@ -184,8 +184,7 @@ const fill = (button: Locator) =>
 
 /** Everything the Tags facet does, on a signed-in page that shows the seeded room. */
 const checkTagFilter = async (page: Page, engine: string) => {
-  const { cards, toolbar, button, popover, panel, search, options, option, box } =
-    tagFilterOf(page);
+  const { cards, toolbar, button, popover, search, options, option, box } = tagFilterOf(page);
   const urgentChip = toolbar.getByRole('button', {
     name: 'Remove filter: Tag: urgent',
     exact: true,

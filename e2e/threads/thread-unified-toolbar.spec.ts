@@ -336,6 +336,7 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
 
   await test.step('Tag search and Visibility combine, with badges and a shared Clear', async () => {
     const tags = await openFilterFacet(toolbar, 'Tags');
+    await expect(tags.getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical');
     await expect(tags.locator('[data-tag-option="planning"]')).toBeVisible();
     await tags.getByRole('searchbox', { name: 'Search tags' }).fill('supp');
     await expect(tags.locator('[data-tag-option="planning"]')).toHaveCount(0);
@@ -410,6 +411,7 @@ test.describe('390 px', () => {
     await expect(toolbar.locator('[data-time-filter-popover]')).toHaveCount(0);
     const filters = await openFilterFacet(toolbar, 'Visibility');
     await expectInsideViewport(filters);
+    await expect(filters.getByRole('tablist')).toHaveAttribute('aria-orientation', 'horizontal');
     await closeFilterPopover(toolbar);
     await shot(page, 'narrow');
   });
