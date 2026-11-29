@@ -11,7 +11,7 @@ import {
 
 const startsWebAnimation = (node: ts.Node): boolean => {
   if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return false;
-  let callee = node.expression;
+  let callee: ts.Expression = node.expression;
   while (
     ts.isParenthesizedExpression(callee) ||
     ts.isNonNullExpression(callee) ||
