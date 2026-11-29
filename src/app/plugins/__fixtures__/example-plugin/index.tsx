@@ -145,6 +145,7 @@ import {
 } from '@mindroom/client-sdk/matrix';
 import {
   createSubRoom,
+  getResolvedThreadIds,
   offersSubRooms,
   UserProfileCard,
   useOpenUserProfile,
@@ -152,6 +153,7 @@ import {
   useRoomHref,
   useRoomNavigate,
   useShownThread,
+  useThreadTitle,
   ThreadBoard,
   ThreadView,
 } from '@mindroom/client-sdk/room';
@@ -894,6 +896,16 @@ function ExamplePanel({ roomId, request }: { roomId: string; request?: unknown }
   );
 }
 
+function ExampleThreadTitle({ room, threadId }: { room: Room; threadId: string }) {
+  const title = useThreadTitle(room, threadId);
+  return (
+    <p>
+      {title}
+      {getResolvedThreadIds(room).has(threadId) ? ' (resolved)' : ''}
+    </p>
+  );
+}
+
 /** The thread the room showed as the panel opened, kept while the room shows another. */
 function ExampleThread({ roomId }: { roomId: string }) {
   const client = useMatrixClient();
@@ -937,6 +949,7 @@ function ExampleThread({ roomId }: { roomId: string }) {
       style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}
     >
       {title}
+      <ExampleThreadTitle room={room} threadId={threadId} />
       <ThreadView room={room} threadId={threadId} />
     </div>
   );
@@ -1134,6 +1147,18 @@ function ItemHoverCard({ href }: MessageLinkHoverCardProps) {
   return <div>Example item preview {new URL(href).pathname.split('/').pop()}</div>;
 }
 
+/** An item preview with its own control; a click on the link still opens the panel. */
+function PanelItemHoverCard(props: MessageLinkHoverCardProps) {
+  return (
+    <>
+      <ItemHoverCard {...props} />
+      <button type="button" onClick={props.close}>
+        Close preview
+      </button>
+    </>
+  );
+}
+
 /** The card a click on a link to an item of example.org shows. */
 function ItemCard({ href, close }: MessageLinkCardProps) {
   const panel = useRoomSidePanel('example', 'panel');
@@ -1325,6 +1350,8 @@ const plugin: ClientPlugin = {
       match: (url) => url.hostname === 'example.org' && /^\/panel-items\/[^/]+$/.test(url.pathname),
       Component: ItemCard,
       sidePanel: { id: 'panel', request: (url) => ({ item: url.pathname.split('/')[2] }) },
+      hoverCard: PanelItemHoverCard,
+      hoverCardInteractive: true,
     },
   ],
   threadCardBadges: [{ Component: GreetingBadge }],
