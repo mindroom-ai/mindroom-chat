@@ -1,6 +1,5 @@
-import { useLayoutEffect, useMemo, useReducer } from 'react';
+import { useLayoutEffect, useReducer, useRef } from 'react';
 import type { Room } from 'matrix-js-sdk';
-import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import {
   createThreadRecordChanges,
@@ -14,13 +13,16 @@ type OverviewCache = {
   threadUnreads?: ReadonlyMap<string, boolean>;
 };
 
-const createRoomOverviewReuse = (room: Room, paused: { current: boolean }) => {
+const createRoomOverviewReuse = (room: Room) => {
   const overviewChanges = createThreadRecordChanges();
   const reuseCacheRef: { current: OverviewCache } = { current: {} };
   const listeners = new Set<() => void>();
   let count = 0;
-  const publish = () => {
-    if (!paused.current) listeners.forEach((listener) => listener());
+  let paused = true;
+  const publish = () => listeners.forEach((listener) => listener());
+  const bump = () => {
+    count += 1;
+    if (!paused) publish();
   };
   return {
     overviewChanges,
@@ -32,20 +34,26 @@ const createRoomOverviewReuse = (room: Room, paused: { current: boolean }) => {
         listeners.delete(listener);
       };
     },
-    listen: () =>
-      listenThreadOverview(room, overviewChanges, () => {
-        count += 1;
-        publish();
-      }),
+    setPaused(next: boolean) {
+      if (paused === next) return;
+      paused = next;
+      if (!paused) publish();
+    },
+    listen() {
+      const stop = listenThreadOverview(room, overviewChanges, bump, false);
+      count += 1;
+      // A surface waiting for readiness must wake even if its owner is paused for a slide.
+      publish();
+      return stop;
+    },
     setOverviewRefreshCounter: ((next) => {
       markThreadRecordChange(overviewChanges);
       count = typeof next === 'function' ? next(count) : next;
-      publish();
+      if (!paused) publish();
     }) satisfies ThreadOverviewRefresh['setOverviewRefreshCounter'],
-    // The navigation render itself will read the next count; no second notification is needed.
     markThreadChanged(id: string) {
       markThreadRecordChange(overviewChanges, id);
-      count += 1;
+      bump();
     },
   };
 };
@@ -54,12 +62,13 @@ export type RoomOverviewReuse = ReturnType<typeof createRoomOverviewReuse>;
 
 /** The room's listener and committed builds outlive its collapsible conversation surface. */
 export const useRoomOverviewReuse = (room: Room, enabled: boolean, paused: boolean) => {
-  const panePaused = usePanePaused();
-  const pausedRef = useLatestRef(paused || panePaused);
-  const reuse = useMemo(
-    () => (enabled ? createRoomOverviewReuse(room, pausedRef) : undefined),
-    [room, enabled, pausedRef]
-  );
+  const inactive = usePanePaused() || paused;
+  const held = useRef<{ room: Room; reuse: RoomOverviewReuse }>(undefined);
+  if (held.current?.room !== room) held.current = { room, reuse: createRoomOverviewReuse(room) };
+  const reuse = enabled ? held.current.reuse : undefined;
+  useLayoutEffect(() => {
+    reuse?.setPaused(inactive);
+  }, [inactive, reuse]);
   useLayoutEffect(() => {
     if (!reuse) return undefined;
     const stop = reuse.listen();
@@ -75,15 +84,22 @@ export const useRoomOverviewReuse = (room: Room, enabled: boolean, paused: boole
 export const useReusedRoomOverview = (
   reuse: RoomOverviewReuse | undefined
 ): ThreadOverviewRefresh | undefined => {
+  const paused = usePanePaused();
   const [, refresh] = useReducer((version: number) => version + 1, 0);
   const count = reuse?.getCounter() ?? 0;
-  const rendered = useLatestRef(count);
+  const rendered = useRef(count);
   useLayoutEffect(() => {
-    if (!reuse) return undefined;
-    const stop = reuse.subscribe(refresh);
-    if (reuse.getCounter() !== rendered.current) refresh();
+    rendered.current = count;
+  }, [count]);
+  useLayoutEffect(() => {
+    if (!reuse || paused) return undefined;
+    const update = () => {
+      if (reuse.getCounter() !== rendered.current) refresh();
+    };
+    const stop = reuse.subscribe(update);
+    update();
     return stop;
-  }, [reuse, rendered]);
+  }, [reuse, paused]);
   return (
     reuse && {
       overviewRefreshCounter: count,

@@ -504,19 +504,55 @@ describe('persisted room catalogs', () => {
     expect(setup(false, viewer, '!room1:test').snapshot().eligible).toBe(false);
   });
 
+  const largeModels = Array.from({ length: 24 }, (_, index) => ({
+    key: `model-${index}`,
+    display_name: 'Model name '.repeat(90),
+    provider: 'local',
+    id: 'model-id'.repeat(125),
+  }));
+
   it('bounds the stored JSON even when many rooms have large valid catalogs', async () => {
-    const models = Array.from({ length: 24 }, (_, index) => ({
-      key: `model-${index}`,
-      display_name: 'Model name '.repeat(90),
-      provider: 'local',
-      id: 'model-id'.repeat(125),
-    }));
     for (let room = 0; room < 10; room += 1) {
-      await setup(false, viewer, `!large${room}:test`).discover({ models });
+      await setup(false, viewer, `!large${room}:test`).discover({ models: largeModels });
     }
     expect(values.get(key)!.length * 2).toBeLessThanOrEqual(512 * 1024);
-    expect(setup(false, viewer, '!large9:test').snapshot().models).toEqual(models);
+    expect(setup(false, viewer, '!large9:test').snapshot().models).toEqual(largeModels);
     expect(setup(false, viewer, '!large0:test').snapshot().eligible).toBe(false);
+  });
+
+  it('persists an unchanged catalog again after the storage cap displaced it', async () => {
+    const h = setup(false, viewer, '!first:test');
+    const other = h.addRoom('!second:test');
+    const curves = ['curve', 'curve2', 'curve3'];
+    for (const curve of curves.slice(1)) {
+      h.devices.get(router)!.set(curve, h.device(router, curve, curve));
+    }
+    // Each answer fits the wire limit; two rooms with three catalogs each exceed the disk cap.
+    const discover = async (room: Room) => {
+      const stop = h.controller.subscribe(room, '$root', () => {});
+      await flush();
+      const request = h.request();
+      for (const curve of curves) {
+        h.response(request, { models: largeModels }, { senderCurve25519KeyBase64: curve });
+      }
+      await flush();
+      stop();
+    };
+    const diskRooms = () =>
+      Object.keys(
+        (
+          JSON.parse(values.get(key)!) as {
+            rooms: Record<string, unknown>;
+          }
+        ).rooms
+      );
+    await discover(h.room);
+    expect(diskRooms()).toEqual([h.room.roomId]);
+    await discover(other);
+    expect(diskRooms()).toEqual([other.roomId]);
+    await discover(h.room);
+    expect(diskRooms()).toEqual([h.room.roomId]);
+    expect(setup(false, viewer, h.room.roomId).snapshot().eligible).toBe(true);
   });
 
   it('reloads disk seeds when explicitly restarting a disposed controller', async () => {

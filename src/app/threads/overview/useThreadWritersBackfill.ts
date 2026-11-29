@@ -84,7 +84,7 @@ type BackfillState = {
   cache: CacheBackfill;
   alive: boolean;
   fetching: boolean;
-  pending: Set<string>;
+  scheduleCacheRead?: () => void;
   fetched: Set<string>;
 };
 
@@ -101,7 +101,6 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
       cache: getCacheBackfill(room, sessionId),
       alive: true,
       fetching: false,
-      pending: new Set(),
       fetched: new Set(),
     };
   }
@@ -137,65 +136,77 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
     });
   }).current;
 
+  // Each effect lifetime owns its pending reads, even when StrictMode replays the same mount.
   useEffect(() => {
     state.alive = true;
-    return () => {
-      state.alive = false;
-      // A new mount can pick up work that did not finish on this one.
-      state.pending.forEach((id) => state.cache.cacheRead.delete(id));
-      state.pending.clear();
-    };
-  }, [state]);
-
-  // The cache first: each thread missing writers, without repeating the first pass on remount.
-  useEffect(
-    () =>
-      afterNextPaint(() => {
-        if (!state.alive) return;
-        const ids = getThreadsMissingWriters(room, records, getThreadWriters(room)).filter(
-          (rootId) => !cacheRead.has(rootId)
-        );
-        ids.forEach((rootId) => {
-          cacheRead.add(rootId);
-          state.pending.add(rootId);
+    let cancelled = false;
+    let cancelWork: (() => void) | undefined;
+    const pending = new Set<string>();
+    const readCache = async (available: ReadonlyMap<string, ThreadRecord>) => {
+      const ids = getThreadsMissingWriters(room, available, getThreadWriters(room)).filter(
+        (rootId) => !cacheRead.has(rootId)
+      );
+      ids.forEach((rootId) => {
+        cacheRead.add(rootId);
+        pending.add(rootId);
+      });
+      for (let offset = 0; offset < ids.length && !cancelled; offset += CACHE_BATCH_SIZE) {
+        const batch = ids.slice(offset, offset + CACHE_BATCH_SIZE);
+        // eslint-disable-next-line no-await-in-loop
+        const pages = await loadLatestCachedThreadEventsBatch(
+          sessionId,
+          room.roomId,
+          batch,
+          CACHE_EVENT_LIMIT
+        ).catch(() => undefined);
+        if (cancelled) return;
+        pages?.forEach((page, rootId) => {
+          if (page.events.length === 0) return;
+          const { replyCount, writerIds } = readRawThreadReplies(page.events, rootId);
+          const complete =
+            page.relationSnapshotComplete === true ||
+            replyCount >= (latestRef.current.records.get(rootId)?.status.replyCount ?? 0);
+          recordThreadWriters(room, rootId, writerIds, complete);
+          if (complete) cacheComplete.add(rootId);
         });
-        const readCache = async () => {
-          for (let offset = 0; offset < ids.length && state.alive; offset += CACHE_BATCH_SIZE) {
-            const batch = ids.slice(offset, offset + CACHE_BATCH_SIZE);
-            // eslint-disable-next-line no-await-in-loop
-            const pages = await loadLatestCachedThreadEventsBatch(
-              sessionId,
-              room.roomId,
-              batch,
-              CACHE_EVENT_LIMIT
-            ).catch(() => undefined);
-            if (!state.alive) break;
-            pages?.forEach((page, rootId) => {
-              if (page.events.length === 0) return;
-              const { replyCount, writerIds } = readRawThreadReplies(page.events, rootId);
-              const complete =
-                page.relationSnapshotComplete === true ||
-                replyCount >= (latestRef.current.records.get(rootId)?.status.replyCount ?? 0);
-              recordThreadWriters(room, rootId, writerIds, complete);
-              if (complete) cacheComplete.add(rootId);
-            });
-            batch.forEach((rootId) => {
-              state.pending.delete(rootId);
-              cacheDone.add(rootId);
-            });
-            fetchThreads(batch.filter((rootId) => !cacheComplete.has(rootId)));
-            if (offset + CACHE_BATCH_SIZE < ids.length) {
-              // eslint-disable-next-line no-await-in-loop
-              await new Promise<void>((resolve) => {
-                setTimeout(resolve, 0);
-              });
-            }
-          }
-        };
-        void readCache();
-      }),
-    [cacheComplete, cacheDone, cacheRead, fetchThreads, records, room, sessionId, state]
-  );
+        batch.forEach((rootId) => {
+          pending.delete(rootId);
+          cacheDone.add(rootId);
+        });
+        fetchThreads(batch.filter((rootId) => !cacheComplete.has(rootId)));
+        if (offset + CACHE_BATCH_SIZE < ids.length) {
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+          });
+        }
+      }
+    };
+    const scheduleCacheRead = () => {
+      if (cancelled || cancelWork) return;
+      cancelWork = afterNextPaint(() => {
+        if (cancelled) return;
+        const available = latestRef.current.records;
+        void readCache(available).finally(() => {
+          cancelWork = undefined;
+          if (latestRef.current.records !== available) scheduleCacheRead();
+        });
+      });
+    };
+    state.scheduleCacheRead = scheduleCacheRead;
+    return () => {
+      cancelled = true;
+      state.alive = false;
+      state.scheduleCacheRead = undefined;
+      cancelWork?.();
+      // A new mount can pick up work that did not finish on this one.
+      pending.forEach((id) => cacheRead.delete(id));
+    };
+  }, [cacheComplete, cacheDone, cacheRead, fetchThreads, room, sessionId, state]);
+
+  useEffect(() => {
+    state.scheduleCacheRead?.();
+  }, [records, state]);
 
   // Then the server, while People is in use, for the threads the cache could not complete.
   useEffect(() => {

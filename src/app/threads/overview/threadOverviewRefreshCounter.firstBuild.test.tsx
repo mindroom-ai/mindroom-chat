@@ -476,7 +476,9 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
     const reuse = useRoomOverviewReuse(room, true, collapsed)!;
     retained = reuse;
     // A side effect of opening the thread can change its SDK rows without emitting a room event.
-    if (collapsed) reuse.markThreadChanged('$a');
+    useLayoutEffect(() => {
+      if (collapsed) reuse.markThreadChanged('$a');
+    }, [collapsed, reuse]);
     return <ReusedList reuse={reuse} collapsed={collapsed} />;
   }
   const engine = createSyncEngine({ mx });

@@ -45,16 +45,20 @@ const parseRoomCatalog = (value: unknown): RoomCatalog | undefined => {
 
 const decodeRoomCatalogs = (raw: string | null | undefined) => {
   const rooms = new Map<string, RoomCatalog[]>();
-  if (!raw) return rooms;
+  const persistedRooms = new Set<string>();
+  const decoded = { rooms, persistedRooms };
+  if (!raw) return decoded;
   let stored: unknown;
   try {
     stored = JSON.parse(raw);
   } catch {
-    return rooms;
+    return decoded;
   }
   if (!isRecord(stored) || stored.version !== STORAGE_VERSION || !isRecord(stored.rooms))
-    return rooms;
-  for (const [roomId, rawCatalogs] of Object.entries(stored.rooms).slice(-ROOM_CATALOG_LIMIT)) {
+    return decoded;
+  const entries = Object.entries(stored.rooms);
+  entries.forEach(([id]) => persistedRooms.add(id));
+  for (const [roomId, rawCatalogs] of entries.slice(-ROOM_CATALOG_LIMIT)) {
     if (!roomId.startsWith('!') || !Array.isArray(rawCatalogs)) continue;
     const catalogs = new Map<string, RoomCatalog>();
     for (const value of rawCatalogs.slice(0, 256) as unknown[]) {
@@ -63,7 +67,7 @@ const decodeRoomCatalogs = (raw: string | null | undefined) => {
     }
     if (catalogs.size) rooms.set(roomId, [...catalogs.values()]);
   }
-  return rooms;
+  return decoded;
 };
 
 const encodeRoomCatalog = (roomId: string, catalogs: RoomCatalog[]): string =>
@@ -72,19 +76,21 @@ const encodeRoomCatalog = (roomId: string, catalogs: RoomCatalog[]): string =>
 const encodeRoomCatalogs = (
   orderedRoomIds: Iterable<string>,
   encoded: ReadonlyMap<string, string>
-): string | null => {
+): { payload: string | null; roomIds: Set<string> } => {
   const start = `{"version":${STORAGE_VERSION},"rooms":{`;
   const budget = STORAGE_CHAR_LIMIT - start.length - 2;
   const entries: string[] = [];
+  const roomIds = new Set<string>();
   let remaining = budget;
   for (const roomId of [...orderedRoomIds].reverse()) {
     const entry = encoded.get(roomId);
     if (!entry || entry.length > budget) continue;
     if (entry.length > remaining) break;
     entries.push(entry);
+    roomIds.add(roomId);
     remaining -= entry.length + 1;
   }
-  return entries.length ? `${start}${entries.reverse().join(',')}}}` : null;
+  return { payload: entries.length ? `${start}${entries.reverse().join(',')}}}` : null, roomIds };
 };
 
 /** Read once per lifetime. Tabs keep independent display seeds; the last writer wins. */
@@ -93,7 +99,9 @@ export const loadRoomCatalogs = (userId: string | null) => {
   const storage = key ? getSafeLocalStorage() : undefined;
   const raw = key ? getStorageItemSafe(storage, key) : null;
   let saved = raw && raw.length > STORAGE_CHAR_LIMIT ? undefined : raw;
-  const rooms = decodeRoomCatalogs(saved);
+  const decoded = decodeRoomCatalogs(saved);
+  const { rooms } = decoded;
+  let { persistedRooms } = decoded;
   const encoded = new Map(
     [...rooms].map(([id, catalogs]) => [id, encodeRoomCatalog(id, catalogs)])
   );
@@ -116,17 +124,23 @@ export const loadRoomCatalogs = (userId: string | null) => {
           if (!rooms.has(id)) changed = encoded.delete(id) || changed;
         });
       }
-      // An unchanged query still moves the room to the tail in memory. Only serialize order
-      // again when the next change actually needs a disk write.
-      if (!changed && !retryWrite) return;
-      const next = encodeRoomCatalogs(rooms.keys(), encoded);
+      // An unchanged query still moves the room to the tail in memory. Write it if the
+      // previous payload had no room for it, even though its entry is still encoded here.
+      const missingOnDisk = roomId !== undefined && catalogs && !persistedRooms.has(roomId);
+      if (!changed && !missingOnDisk && !retryWrite) return;
+      const { payload, roomIds } = encodeRoomCatalogs(rooms.keys(), encoded);
       retryWrite = false;
-      if (next === saved) return;
-      if (next && setStorageItemSafe(storage, key, next)) saved = next;
-      else {
+      if (payload === saved) return;
+      if (payload && setStorageItemSafe(storage, key, payload)) {
+        saved = payload;
+        persistedRooms = roomIds;
+      } else {
         // A failed rewrite must not leave a possibly invalidated blob in place.
-        if (removeStorageItemSafe(storage, key)) saved = null;
-        retryWrite = saved !== next;
+        if (removeStorageItemSafe(storage, key)) {
+          saved = null;
+          persistedRooms.clear();
+        }
+        retryWrite = saved !== payload;
       }
     },
   };

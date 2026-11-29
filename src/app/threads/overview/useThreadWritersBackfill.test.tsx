@@ -44,10 +44,18 @@ it('does not re-read checked threads on remount, but resumes the unfinished batc
         finishRead = resolve;
       })
     );
-    const first = renderHook(() => useThreadWritersBackfill(options));
+    const first = renderHook<void, UseThreadWritersBackfillOptions>(useThreadWritersBackfill, {
+      initialProps: { ...options, records: new Map<string, ThreadRecord>() },
+      reactStrictMode: true,
+    });
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
     expect(read).not.toHaveBeenCalled();
+    // The first records arrive after the frame. Use the queued task rather than wait another frame.
+    first.rerender(options);
     await act(async () => {
-      await vi.runAllTimersAsync();
+      await vi.advanceTimersByTimeAsync(1);
     });
     expect(read.mock.calls).toEqual([[options.sessionId, room.roomId, ids.slice(0, 16), 200]]);
     await act(async () => {

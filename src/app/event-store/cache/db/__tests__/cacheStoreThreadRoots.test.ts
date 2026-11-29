@@ -18,6 +18,7 @@ import { loadCachedEventAcrossRoomScopes, loadRoomOfflineEventBatch } from '../c
 import { openCacheStore } from '../cacheStoreDb';
 import {
   EVENTS_BY_ROOM_EVENT_INDEX,
+  EVENTS_BY_SCOPE_TS_INDEX,
   EVENTS_STORE,
   META_STORE,
   buildEventCacheKey,
@@ -205,6 +206,19 @@ describe('cached thread roots', () => {
     expect(summary?.current_user_participated).toBe(true);
   });
 
+  it('reconciles a requested root summary with a reply saved without the root', async () => {
+    const first = reply('completed');
+    const second = { ...first, event_id: '$reply2', origin_server_ts: 3_000 };
+    await save([first], root(first, 1));
+    await save([second]);
+
+    const [cached] = await loadCachedThreadRootsByIds(SESSION_ID, ROOM_ID, [ROOT_ID]);
+    expect(cached?.rootEvent.unsigned?.['m.relations']?.['m.thread']).toMatchObject({
+      count: 2,
+      latest_event: { event_id: '$reply2' },
+    });
+  });
+
   it('take the newest edit the cache holds for the summary’s own latest reply', async () => {
     await save([], root(reply('pending', edit('$step', 'streaming', 3_000)), 1));
     await save([reply('pending', edit('$done', 'completed', 4_000))]);
@@ -244,8 +258,8 @@ describe('a cached thread whose root is another room’s', () => {
     resetCacheStoreForTesting();
   });
 
-  it('point-reads just the requested roots and merges a room copy without reading replies', async () => {
-    const { room_id: _roomId, ...withoutRoom } = root(reply('pending'), 1);
+  it('point-reads just the requested roots and skips reply lookups for plain roots', async () => {
+    const { room_id: _roomId, unsigned: _summary, ...withoutRoom } = root(reply('pending'), 1);
     const roomCopy = root(notice('$latest', 5_000), 2);
     await save([], withoutRoom);
     await saveRoomEventsToCache(SESSION_ID, ROOM_ID, [roomCopy]);
@@ -279,9 +293,10 @@ describe('a cached thread whose root is another room’s', () => {
       expect(point.mock.calls).toEqual(
         [ROOT_ID, '$foreign', '$room-only'].map((id) => [buildMetaKey(ROOM_ID, id)])
       );
-      expect(index.mock.calls).toEqual([
-        [EVENTS_BY_ROOM_EVENT_INDEX],
-        [EVENTS_BY_ROOM_EVENT_INDEX],
+      expect(index.mock.calls.map(([name]) => name).sort()).toEqual([
+        EVENTS_BY_ROOM_EVENT_INDEX,
+        EVENTS_BY_ROOM_EVENT_INDEX,
+        EVENTS_BY_SCOPE_TS_INDEX,
       ]);
       expect(copies.mock.calls).toEqual([[[ROOM_ID, ROOT_ID]], [[ROOM_ID, '$room-only']]]);
     } finally {

@@ -1247,10 +1247,12 @@ const readNewestRootReplies = (
   events: IDBObjectStore,
   roomId: string,
   scope: string,
-  entry: CachedThreadRoot
+  entry: CachedThreadRoot,
+  summarizedOnly = false
 ): void => {
   const { rootEvent } = entry;
   const summaryLatest = getSummaryLatestEvent(rootEvent);
+  if (summarizedOnly && !summaryLatest) return;
   const newerReplies: Partial<IEvent>[] = [];
   const latest = events
     .index(EVENTS_BY_SCOPE_TS_INDEX)
@@ -1348,7 +1350,7 @@ export const loadCachedThreadRootsForRoom = (
   return read;
 };
 
-/** Read just the requested roots, without reconstructing their latest replies. */
+/** Read just the requested roots, reconciling bundled summaries with newer cached replies. */
 export const loadCachedThreadRootsByIds = async (
   sessionId: string,
   roomId: string,
@@ -1372,6 +1374,7 @@ export const loadCachedThreadRootsByIds = async (
             meta.result as CachedMetaRecord | undefined,
             (entry) => {
               roots.push(entry);
+              readNewestRootReplies(events, roomId, id, entry, true);
             }
           );
         };

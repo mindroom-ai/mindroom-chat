@@ -348,12 +348,14 @@ export function RoomView({
   columnFillsRef.current = columnFills;
   const roomOverviewReuse = useRoomOverviewReuse(room, true, columnFills);
   const previousOverviewThread = useRef({ room, openThreadId });
-  const previous = previousOverviewThread.current;
-  if (previous.room === room && previous.openThreadId !== openThreadId) {
-    if (previous.openThreadId) roomOverviewReuse?.markThreadChanged(previous.openThreadId);
-    if (openThreadId) roomOverviewReuse?.markThreadChanged(openThreadId);
-  }
-  previousOverviewThread.current = { room, openThreadId };
+  useLayoutEffect(() => {
+    const previous = previousOverviewThread.current;
+    if (previous.room === room && previous.openThreadId !== openThreadId) {
+      if (previous.openThreadId) roomOverviewReuse?.markThreadChanged(previous.openThreadId);
+      if (openThreadId) roomOverviewReuse?.markThreadChanged(openThreadId);
+    }
+    previousOverviewThread.current = { room, openThreadId };
+  }, [openThreadId, room, roomOverviewReuse]);
 
   // Detect same-room forward push (Room -> Thread) synchronously during render so
   // ConversationLayout stays uncollapsed as the live under-layer during the 280 ms slide.
