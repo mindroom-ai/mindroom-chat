@@ -50,6 +50,7 @@ import {
   phoneNavDrawerOpenAtom,
   phoneNavSectionRootAtom,
   phoneNavSlotAtom,
+  phonePageElementAtom,
   phoneSheetOpenAtom,
   phoneSheetSlotAtom,
 } from '../navigation/phoneNavDrawer';
@@ -170,6 +171,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(phoneNavSlotAtom),
   toInitial(phoneNavSectionRootAtom),
   toInitial(phoneSheetSlotAtom),
+  toInitial(phonePageElementAtom),
   toInitial(phoneSheetOpenAtom),
   toInitial(conversationCoveredAtom),
   toInitial(conversationBehindPanelAtom),
