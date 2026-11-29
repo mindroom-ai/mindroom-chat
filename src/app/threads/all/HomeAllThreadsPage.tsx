@@ -33,7 +33,10 @@ export function HomeAllThreadsPage({
 
   // A cold room-only snapshot is not yet an active overview: show its loading state without
   // briefly mounting the room toolbar or composer before deciding whether to show Welcome.
-  const showActiveHome = hasActivity || clientsWithActivity.has(mx);
+  const showActiveHome =
+    hasActivity ||
+    clientsWithActivity.has(mx) ||
+    Boolean(controller.result.effectiveFilterState.scope);
   if (controller.isSettled && !showActiveHome) return welcome;
   return (
     <AllThreadsContent

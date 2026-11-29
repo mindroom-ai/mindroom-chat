@@ -29,7 +29,7 @@ import { useStateEventCallback } from '../../matrix/hooks/useStateEventCallback'
 import { canSendMessageInRoom } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import * as overviewCss from '../../threads/overview/RoomThreadOverview.css';
-import { ownDirectionLine } from '../../ui/directional';
+import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { RoomDot } from './RoomDot';
 import { resolveComposerTargetRoom } from './allThreadsModel';
 import { getAllThreadsScopeKey, type AllThreadsScope, type ThreadRoomItem } from './roomCatalog';
@@ -148,7 +148,6 @@ export function AllThreadsComposer({
   }, [myUserId, permissionsVersion, rooms]);
 
   // Returns a boolean so subsequent keystrokes do not re-render this dock.
-  const allowUnfilteredFallback = scope.kind === 'space';
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
 
   const { targetRoomId, destinationRoomIds } = useMemo(
@@ -158,9 +157,8 @@ export function AllThreadsComposer({
         sendableRoomIds,
         currentTargetRoomId: chosenTargetRoomId,
         hasDraft,
-        allowUnfilteredFallback,
       }),
-    [activeRoomIds, allowUnfilteredFallback, chosenTargetRoomId, hasDraft, sendableRoomIds]
+    [activeRoomIds, chosenTargetRoomId, hasDraft, sendableRoomIds]
   );
   // Freeze destination once the composer holds a draft when none is stored yet, so a temporarily
   // non-sendable stored target stays intact while displaying the resolver fallback.
@@ -187,12 +185,22 @@ export function AllThreadsComposer({
   );
 
   if (!targetRoom) {
+    const draftRoom =
+      hasDraft && chosenTargetRoomId && !activeRoomIds.includes(chosenTargetRoomId)
+        ? (roomsById.get(chosenTargetRoomId)?.badgeLabel ??
+          revealDirectionControls(chosenTargetRoomId))
+        : undefined;
+    const notice = draftRoom
+      ? t('allThreads.scope.draftOutside', { room: draftRoom })
+      : activeRoomIds.length === 0
+        ? t('allThreads.scope.noDestinations')
+        : t(
+            scope.kind === 'all' ? 'allThreads.composer.readOnly' : 'spaceThreads.composer.readOnly'
+          );
     return (
       <div className={css.ComposerDock} data-space-composer="true">
-        <Text size="T200" className={css.ReadOnlyNotice}>
-          {t(
-            scope.kind === 'all' ? 'allThreads.composer.readOnly' : 'spaceThreads.composer.readOnly'
-          )}
+        <Text size="T200" className={css.ReadOnlyNotice} role="status" {...ownDirectionLine}>
+          {notice}
         </Text>
       </div>
     );
@@ -201,7 +209,6 @@ export function AllThreadsComposer({
   const eligibleRooms = destinationRoomIds
     .map((id) => roomsById.get(id))
     .filter((item): item is ThreadRoomItem => Boolean(item));
-  const draftPinnedOutsideFilter = hasDraft && !activeRoomIds.includes(targetRoom.room.roomId);
   const useDropdown = screenSize === ScreenSize.Mobile || eligibleRooms.length > MAX_INLINE_PILLS;
   const postToRoomLabel = t(
     scope.kind === 'all' ? 'allThreads.composer.postToRoom' : 'spaceThreads.composer.postToRoom',
@@ -269,21 +276,6 @@ export function AllThreadsComposer({
               );
             })}
           </>
-        )}
-        {draftPinnedOutsideFilter && (
-          <Text
-            as="span"
-            size="T200"
-            className={css.ComposerDraftNote}
-            data-space-composer-draft-pinned={targetRoom.room.roomId}
-          >
-            {t(
-              scope.kind === 'all'
-                ? 'allThreads.composer.draftPinned'
-                : 'spaceThreads.composer.draftPinned',
-              { room: targetRoom.badgeLabel }
-            )}
-          </Text>
         )}
       </div>
       <RoomInput

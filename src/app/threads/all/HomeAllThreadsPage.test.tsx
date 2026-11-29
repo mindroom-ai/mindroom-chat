@@ -5,13 +5,19 @@ import { ClientEvent, SyncState, type MatrixClient, type SyncStateData } from 'm
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import type { ThreadScopeRules } from '../../event-store/threads/roomThreadOverviewModel';
 import { HomeAllThreadsPage } from './HomeAllThreadsPage';
 
-const data = vi.hoisted(() => ({ bootstrapped: false, threads: 0 }));
+const data = vi.hoisted(() => ({
+  bootstrapped: false,
+  threads: 0,
+  scope: undefined as ThreadScopeRules | undefined,
+}));
 vi.mock('./useAllThreadsController', () => ({
   useAllThreadsController: (_scope: unknown, syncPending: boolean) => ({
     isSettled: data.bootstrapped && !syncPending,
     unfilteredThreadCount: data.threads,
+    result: { effectiveFilterState: { scope: data.scope } },
   }),
 }));
 vi.mock('./AllThreadsView', () => ({
@@ -24,6 +30,7 @@ afterEach(() => {
   cleanup();
   data.bootstrapped = false;
   data.threads = 0;
+  data.scope = undefined;
 });
 
 function makeHome() {
@@ -78,6 +85,16 @@ it('shows inline onboarding once active and does not regress to Welcome on an em
   view.unmount();
   data.threads = 0;
   render(page());
+  expect(screen.getByText('Onboarding')).toBeTruthy();
+  expect(screen.queryByText('Welcome')).toBeNull();
+});
+
+it('does not replace away the controls that can clear a persisted scope on an empty cold load', () => {
+  data.bootstrapped = true;
+  data.scope = { include: ['room:!missing'] };
+  const { page, sync } = makeHome();
+  render(page());
+  sync(SyncState.Syncing);
   expect(screen.getByText('Onboarding')).toBeTruthy();
   expect(screen.queryByText('Welcome')).toBeNull();
 });

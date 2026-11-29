@@ -1,4 +1,22 @@
 {
+  "allThreads": {
+    "scope": {
+      "ariaLabel": "Threads nach Geltungsbereich filtern",
+      "search": "Räume und Spaces suchen",
+      "noMatch": "Keine passenden Räume oder Spaces",
+      "unspaced": "Räume ohne Space",
+      "include": "Einschließen: {{name}}",
+      "exclude": "Ausschließen: {{name}}",
+      "draftOutside": "Der Entwurf für {{room}} liegt außerhalb des aktuellen Geltungsbereichs. Ändere den Bereich, um fortzufahren.",
+      "noDestinations": "Keine Räume im aktuellen Geltungsbereich. Ändere den Bereich, um einen Thread zu erstellen."
+    },
+    "chips": {
+      "label": "Aktive Thread-Filter",
+      "remove": "Filter entfernen: {{filter}}",
+      "tag": "Tag: {{tag}}",
+      "query": "Suche: {{query}}"
+    }
+  },
   "messageTable": {
     "label": "Scrollbare Tabelle",
     "scrollHint": "Horizontal scrollen",

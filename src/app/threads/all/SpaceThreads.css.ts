@@ -162,17 +162,6 @@ export const ComposerTargetBar = style({
   minInlineSize: 0,
 });
 
-export const ComposerDraftNote = style([
-  PillBase,
-  {
-    paddingBlock: toRem(2),
-    backgroundColor: color.Warning.Container,
-    color: color.Warning.OnContainer,
-    marginInlineStart: 'auto',
-    whiteSpace: 'nowrap',
-  },
-]);
-
 export const ReadOnlyNotice = style({
   paddingBlock: config.space.S200,
   paddingInline: config.space.S400,

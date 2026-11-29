@@ -21,7 +21,7 @@ import { SpaceAvatar } from '../../avatars/SpaceAvatar';
 import { HOME_PATH, THREADS_PATH } from '../../routes/paths';
 import type { AllThreadsScope } from './roomCatalog';
 import { useShownSidebarItems } from '../../navigation/sidebarSpaces';
-import { buildSwitchableSpaceItems } from './spaceRoomGroups';
+import { buildSwitchableSpaceItems } from './switchableSpaces';
 import * as css from './SpaceThreads.css';
 
 type SpaceSwitcherProps = {

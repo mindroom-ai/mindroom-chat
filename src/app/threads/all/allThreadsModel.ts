@@ -24,65 +24,13 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 
 import type { SpaceRoomItem } from './roomCatalog';
 
-/** Prunes room selection to currently visible rooms; returns undefined (= All) when empty or full. */
-export const pruneSpaceRoomSelection = (
-  selectedRoomIds: ReadonlySet<string> | undefined,
-  allRoomIds: readonly string[]
-): Set<string> | undefined => {
-  if (!selectedRoomIds || selectedRoomIds.size === 0) return undefined;
-  const valid = new Set(allRoomIds);
-  const pruned = new Set<string>();
-  selectedRoomIds.forEach((id) => {
-    if (valid.has(id)) pruned.add(id);
-  });
-  return pruned.size === 0 || pruned.size === valid.size ? undefined : pruned;
-};
-
-/**
- * Toggles a room in or out of selection (matching People/Tags dropdown semantics):
- * clicking a room while showing all rooms downselects to that 1 room; unchecking the
- * last chosen room or checking every room resets to undefined (all rooms).
- */
-export const toggleSpaceRoomSelection = (
-  selectedRoomIds: ReadonlySet<string> | undefined,
-  roomId: string,
-  allRoomIds: readonly string[]
-): Set<string> | undefined => {
-  const next = new Set(pruneSpaceRoomSelection(selectedRoomIds, allRoomIds));
-  if (next.has(roomId)) next.delete(roomId);
-  else next.add(roomId);
-  return pruneSpaceRoomSelection(next, allRoomIds);
-};
-
-/**
- * Toggles a subspace group of rooms: if every room in `groupRoomIds` is already selected, removes
- * them; otherwise adds them all. Empty or full selections normalize to `undefined` (all rooms).
- */
-export const toggleSpaceRoomGroupSelection = (
-  selectedRoomIds: ReadonlySet<string> | undefined,
-  groupRoomIds: readonly string[],
-  allRoomIds: readonly string[]
-): Set<string> | undefined => {
-  const valid = new Set(allRoomIds);
-  const target = groupRoomIds.filter((id) => valid.has(id));
-  const current = pruneSpaceRoomSelection(selectedRoomIds, allRoomIds);
-  if (target.length === 0) return current;
-  const next = new Set(current);
-  const allSelected = target.every((id) => next.has(id));
-  target.forEach((id) => {
-    if (allSelected) next.delete(id);
-    else next.add(id);
-  });
-  return pruneSpaceRoomSelection(next, allRoomIds);
-};
-
 export type FilterAndSortMultiRoomThreadsOptions = {
   /** Entries already scoped to this Space's visible rooms. */
   entries: readonly CrossRoomThreadIndexEntry[];
   /** Insertion-ordered room catalog for every visible room in the Space. */
   roomsById: ReadonlyMap<string, Pick<SpaceRoomItem, 'name'>>;
-  /** Already-pruned room selection (`undefined` means all rooms in the Space). */
-  selectedRoomIds: ReadonlySet<string> | undefined;
+  /** Rooms surviving the scope rules; empty means no matches. */
+  allowedRoomIds: ReadonlySet<string>;
   filterState: ThreadFilterState;
   simpleMode: boolean;
   snoozeNow: number;
@@ -112,7 +60,7 @@ export type AllThreadsResult = {
 export const filterAndSortMultiRoomThreads = ({
   entries,
   roomsById,
-  selectedRoomIds,
+  allowedRoomIds,
   filterState,
   simpleMode,
   snoozeNow,
@@ -129,9 +77,7 @@ export const filterAndSortMultiRoomThreads = ({
     roomCounts.set(entry.roomId, (roomCounts.get(entry.roomId) ?? 0) + 1);
   });
 
-  const scoped = selectedRoomIds
-    ? entries.filter((entry) => selectedRoomIds.has(entry.roomId))
-    : entries;
+  const scoped = entries.filter((entry) => allowedRoomIds.has(entry.roomId));
 
   // Re-key records by cross-room `entry.key` so shared single-room helpers cannot collide across rooms.
   const entryByKey = new Map<string, CrossRoomThreadIndexEntry>();
@@ -146,10 +92,7 @@ export const filterAndSortMultiRoomThreads = ({
   const statusCounts = computeThreadRecordStatusCounts(scopedKeys, keyedRecordMap, snoozeNow);
   const tagCounts = computeThreadRecordTagCounts(scopedKeys, keyedRecordMap);
 
-  const effective: ThreadFilterState = {
-    ...projectThreadFilterState(filterState, simpleMode, hasMindroomAgents),
-    rooms: selectedRoomIds ? [...selectedRoomIds].sort() : undefined,
-  };
+  const effective = projectThreadFilterState(filterState, simpleMode, hasMindroomAgents);
   const searchTokens = normalizeThreadSearchText(effective.freeText).split(' ').filter(Boolean);
   const searchMatchedKeys =
     searchTokens.length > 0
@@ -220,7 +163,6 @@ export type ResolveComposerTargetRoomOptions = {
   sendableRoomIds: readonly string[];
   currentTargetRoomId?: string;
   hasDraft: boolean;
-  allowUnfilteredFallback?: boolean;
 };
 
 export type ComposerTargetResolution = {
@@ -228,33 +170,23 @@ export type ComposerTargetResolution = {
   destinationRoomIds: string[];
 };
 
-/**
- * Resolves the destination room and eligible destination list for the Space bottom composer.
- * Draft safety invariant: while `hasDraft` is true and `currentTargetRoomId` is sendable,
- * keep `currentTargetRoomId` (and include it in `destinationRoomIds`) even when room filters change.
- */
+/** A draft for an out-of-scope destination stays parked; never redirect it to another room. */
 export const resolveComposerTargetRoom = ({
   activeRoomIds,
   sendableRoomIds,
   currentTargetRoomId,
   hasDraft,
-  allowUnfilteredFallback = false,
 }: ResolveComposerTargetRoomOptions): ComposerTargetResolution => {
-  const sendableSet = new Set(sendableRoomIds);
-  const activeSendable = activeRoomIds.filter((roomId) => sendableSet.has(roomId));
-  const baseDestinations =
-    activeSendable.length > 0 || !allowUnfilteredFallback ? activeSendable : [...sendableRoomIds];
-
-  if (hasDraft && currentTargetRoomId && sendableSet.has(currentTargetRoomId)) {
-    const destinationRoomIds = baseDestinations.includes(currentTargetRoomId)
-      ? baseDestinations
-      : [currentTargetRoomId, ...baseDestinations];
-    return { targetRoomId: currentTargetRoomId, destinationRoomIds };
+  const sendable = new Set(sendableRoomIds);
+  const destinationRoomIds = activeRoomIds.filter((id) => sendable.has(id));
+  if (hasDraft && currentTargetRoomId && !activeRoomIds.includes(currentTargetRoomId)) {
+    return { targetRoomId: undefined, destinationRoomIds };
   }
-
-  const targetRoomId =
-    currentTargetRoomId && baseDestinations.includes(currentTargetRoomId)
-      ? currentTargetRoomId
-      : baseDestinations[0];
-  return { targetRoomId, destinationRoomIds: baseDestinations };
+  return {
+    targetRoomId:
+      currentTargetRoomId && destinationRoomIds.includes(currentTargetRoomId)
+        ? currentTargetRoomId
+        : destinationRoomIds[0],
+    destinationRoomIds,
+  };
 };

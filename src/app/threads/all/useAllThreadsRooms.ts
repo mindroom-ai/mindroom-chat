@@ -268,6 +268,8 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     roomIds,
     conversationRooms,
     orderedRoomIds,
+    visibleIds,
+    parents,
     hasMindroomAgents,
     threadListsSettled,
     metaVersion,

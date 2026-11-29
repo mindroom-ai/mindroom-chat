@@ -18,9 +18,7 @@ import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getRoomThreadMode } from '../../matrix/protocol/roomThreadMode';
-import { mDirectAtom } from '../../matrix/state/mDirectList';
-import { allRoomsAtom } from '../../matrix/state/roomList';
-import { chatRoomParentsAtom, roomToParentsAtom } from '../../matrix/state/roomToParents';
+import { useShownSidebarItems } from '../../navigation/sidebarSpaces';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { settingsAtom } from '../../preferences/settings';
 import { useSetting } from '../../preferences/useSetting';
@@ -36,8 +34,8 @@ import { useThreadSortFreezeController } from '../../threads/overview/threadSort
 import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { AllThreadsEmptyKey } from './AllThreadsList';
-import { filterAndSortMultiRoomThreads, pruneSpaceRoomSelection } from './allThreadsModel';
-import { buildSpaceRoomFilterGroups } from './spaceRoomGroups';
+import { filterAndSortMultiRoomThreads } from './allThreadsModel';
+import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
 import { getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
@@ -69,6 +67,8 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     rooms,
     roomIds,
     orderedRoomIds,
+    visibleIds,
+    parents,
     hasMindroomAgents,
     threadListsSettled,
     metaVersion,
@@ -80,10 +80,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
   );
 
   const indexSnapshot = useAtomValue(crossRoomThreadIndexAtom);
-  const joinedRoomIds = useAtomValue(allRoomsAtom);
-  const directRoomIds = useAtomValue(mDirectAtom);
-  const roomToParents = useAtomValue(roomToParentsAtom);
-  const chatRooms = useAtomValue(chatRoomParentsAtom);
+  const { items: sidebarItems } = useShownSidebarItems();
   const [simpleMode] = useSetting(settingsAtom, 'simpleThreadFilters');
   const [storedFilterState, setFilterState] = useAtom(
     useMemo(() => roomThreadFilterAtomFamily(myUserId, scopeKey), [myUserId, scopeKey])
@@ -117,37 +114,25 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     });
   }
 
-  const storedSelectedRoomIds = useMemo(
-    () => (filterState.rooms?.length ? new Set(filterState.rooms) : undefined),
-    [filterState.rooms]
-  );
-  const effectiveSelectedRoomIds = useMemo(
-    () => pruneSpaceRoomSelection(storedSelectedRoomIds, orderedRoomIds),
-    [orderedRoomIds, storedSelectedRoomIds]
-  );
-  const roomFilterGroups = useMemo(
+  const scopeGroups = useMemo(
     () =>
-      spaceId
-        ? buildSpaceRoomFilterGroups({
-            mx,
-            spaceId,
-            roomsById,
-            orderedRoomIds,
-            joinedRoomIds,
-            directs: directRoomIds,
-            roomToParents,
-            chatRooms,
-          })
-        : undefined,
-    [chatRooms, directRoomIds, joinedRoomIds, mx, orderedRoomIds, roomToParents, roomsById, spaceId]
+      buildRoomScopeGroups({
+        mx,
+        spaceId,
+        railSpaceIds: sidebarItems.flatMap((item) =>
+          typeof item === 'string' ? [item] : item.content
+        ),
+        visibleRoomIds: visibleIds,
+        parents,
+        rooms,
+      }),
+    [mx, parents, rooms, sidebarItems, spaceId, visibleIds]
   );
-  const activeRoomIds = useMemo(
-    () =>
-      effectiveSelectedRoomIds
-        ? orderedRoomIds.filter((roomId) => effectiveSelectedRoomIds.has(roomId))
-        : orderedRoomIds,
-    [effectiveSelectedRoomIds, orderedRoomIds]
+  const allowedRoomIds = useMemo(
+    () => resolveScopeRoomIds(filterState.scope, orderedRoomIds, scopeGroups.roomIdsByRule),
+    [filterState.scope, orderedRoomIds, scopeGroups.roomIdsByRule]
   );
+  const activeRoomIds = useMemo(() => [...allowedRoomIds], [allowedRoomIds]);
 
   const allEntries = useMemo(
     () =>
@@ -167,7 +152,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
         filterAndSortMultiRoomThreads({
           entries: allEntries,
           roomsById,
-          selectedRoomIds: effectiveSelectedRoomIds,
+          allowedRoomIds,
           filterState,
           simpleMode,
           snoozeNow,
@@ -188,7 +173,7 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
       ),
     [
       allEntries,
-      effectiveSelectedRoomIds,
+      allowedRoomIds,
       filterState,
       hasMindroomAgents,
       mx,
@@ -252,23 +237,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     clearPendingSearch();
     setFilterState(resetThreadFilterState());
   };
-  const updateRoomSelection = useCallback(
-    (
-      mutate: (
-        current: ReadonlySet<string> | undefined,
-        allRoomIds: readonly string[]
-      ) => Set<string> | undefined
-    ) =>
-      updateFilter((prev) => {
-        const current = pruneSpaceRoomSelection(
-          prev.rooms?.length ? new Set(prev.rooms) : undefined,
-          orderedRoomIds
-        );
-        const next = mutate(current, orderedRoomIds);
-        return { ...prev, rooms: next ? [...next].sort() : undefined };
-      }),
-    [orderedRoomIds, updateFilter]
-  );
   const handleOpenThread = useCallback(
     (roomId: string, threadRootId: string) =>
       navigateRoomThread(roomId, threadRootId, undefined, { returnToOrigin: true }),
@@ -297,21 +265,23 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     indexSnapshot.bootstrapped &&
     threadListsSettled &&
     orderedRoomIds.every((id) => standalone.has(id));
-  const showLoading = !isSettled && result.scopedTotalCount === 0;
+  const showLoading =
+    !isSettled && result.scopedTotalCount === 0 && (!filterState.scope || activeRoomIds.length > 0);
   const overviewShowsFilteredEmpty = showsFilteredEmptyState(
     displayKeys.length,
     result.scopedTotalCount,
     result.effectiveFilterState
   );
-  const emptyKey: AllThreadsEmptyKey | undefined = showLoading
-    ? undefined
-    : conversationRooms.length === 0
-      ? 'no-rooms'
-      : allEntries.length === 0
-        ? 'no-threads'
-        : displayKeys.length === 0 && !overviewShowsFilteredEmpty
-          ? 'no-matching'
-          : undefined;
+  const emptyKey: AllThreadsEmptyKey | undefined =
+    showLoading || overviewShowsFilteredEmpty
+      ? undefined
+      : conversationRooms.length === 0
+        ? 'no-rooms'
+        : allEntries.length === 0
+          ? 'no-threads'
+          : displayKeys.length === 0
+            ? 'no-matching'
+            : undefined;
 
   return {
     mx,
@@ -320,9 +290,8 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     scopeKey,
     rooms,
     roomsById,
-    roomFilterGroups,
+    scopeGroups,
     hasMindroomAgents,
-    effectiveSelectedRoomIds,
     result,
     activeRoomIds,
     displayKeys,
@@ -342,7 +311,6 @@ export function useAllThreadsController(scope: AllThreadsScope, syncPending = fa
     sortControlSignature,
     setThreadSortFreezeState,
     updateFilter,
-    updateRoomSelection,
     updateCompactSections,
     resetFilters,
     search,

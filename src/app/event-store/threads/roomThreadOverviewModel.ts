@@ -1,6 +1,13 @@
 import { THREAD_WORKFLOW_TABS, type ThreadWorkflowTab } from './threadWorkflow';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
 import { applyParsedThreadFilterQuery, parseThreadFilterQuery } from './threadFilterDsl';
+import {
+  hasThreadScopeRules,
+  normalizeThreadScope,
+  type ThreadScopeRules,
+} from './threadFilterScope';
+
+export type { ScopeRuleId, ThreadScopeRules } from './threadFilterScope';
 
 // ─── Tri-state types ─────────────────────────────────────────────────────────
 
@@ -39,8 +46,8 @@ export interface ThreadFilterState {
   statusMode: 'and' | 'or';
   // People filter (user IDs): a thread matches when any of them took part. Absent or empty: all.
   people?: string[];
-  // Room filter (room IDs) for Space thread overviews. Absent or empty: all rooms.
-  rooms?: string[];
+  // Room scope rules for multi-room thread overviews. Absent or empty: all rooms.
+  scope?: ThreadScopeRules;
   /** Only threads for this account. Absent on older filters and presets, meaning off. */
   forMe?: boolean;
 }
@@ -84,7 +91,7 @@ export interface SerializedThreadFilterState {
   unsupportedQuery?: string;
   statusMode?: ThreadFilterState['statusMode'];
   people?: string[];
-  rooms?: string[];
+  scope?: ThreadScopeRules;
   forMe?: boolean;
 }
 
@@ -123,7 +130,7 @@ export const serializeThreadFilterState = (
   const unsupportedQuery = typeof state.unsupportedQuery === 'string' ? state.unsupportedQuery : '';
   const statusMode = isStatusMode(state.statusMode) ? state.statusMode : 'and';
   const people = [...new Set(state.people ?? [])].sort();
-  const rooms = [...new Set(state.rooms ?? [])].sort();
+  const scope = normalizeThreadScope(state.scope);
 
   const tags = Object.fromEntries(
     [...state.tags.entries()]
@@ -147,7 +154,7 @@ export const serializeThreadFilterState = (
     unsupportedQuery,
     statusMode,
     ...(people.length > 0 ? { people } : {}),
-    ...(rooms.length > 0 ? { rooms } : {}),
+    ...(scope ? { scope } : {}),
     ...(typeof state.forMe === 'boolean' ? { forMe: state.forMe } : {}),
   };
 };
@@ -173,11 +180,7 @@ export const deserializeThreadFilterState = (value: unknown): ThreadFilterState 
   const people = Array.isArray(value.people)
     ? value.people.filter((userId): userId is string => typeof userId === 'string')
     : [];
-  const rooms = Array.isArray(value.rooms)
-    ? [
-        ...new Set(value.rooms.filter((roomId): roomId is string => typeof roomId === 'string')),
-      ].sort()
-    : [];
+  const scope = normalizeThreadScope(value.scope, value.rooms);
 
   const tags = new Map<string, TriState>();
   if (isRecord(value.tags)) {
@@ -207,7 +210,7 @@ export const deserializeThreadFilterState = (value: unknown): ThreadFilterState 
     unsupportedQuery,
     statusMode,
     ...(people.length > 0 ? { people } : {}),
-    ...(rooms.length > 0 ? { rooms } : {}),
+    ...(scope ? { scope } : {}),
     ...(typeof value.forMe === 'boolean' ? { forMe: value.forMe } : {}),
   };
 
@@ -255,6 +258,7 @@ export const hasActiveThreadFilters = (state: ThreadFilterState): boolean =>
   (state.freeText ?? '').length > 0 ||
   (state.unsupportedQuery ?? '').length > 0 ||
   (state.people?.length ?? 0) > 0 ||
+  hasThreadScopeRules(state.scope) ||
   state.forMe === true;
 
 /**
@@ -313,6 +317,7 @@ export const createThreadSortControlSignature = ({
     searchQuery: searchQuery ?? state.freeText ?? '',
     viewMode: viewMode ?? 'threaded',
     ...(state.people?.length ? { people: state.people } : {}),
+    scope: normalizeThreadScope(state.scope),
     ...(state.forMe ? { forMe: true } : {}),
   });
 
@@ -363,7 +368,7 @@ export const simplifyThreadFilterState = (state: ThreadFilterState): ThreadFilte
     forMe: state.forMe,
     sortBy: state.sortBy,
     sortDirection: state.sortDirection,
-    ...(state.rooms?.length ? { rooms: state.rooms } : {}),
+    ...(hasThreadScopeRules(state.scope) ? { scope: state.scope } : {}),
   };
 };
 
@@ -396,7 +401,7 @@ export const simplifyAgentlessThreadFilterState = (
   unsupportedQuery: state.unsupportedQuery,
   people: state.people,
   forMe: state.forMe,
-  ...(state.rooms?.length ? { rooms: state.rooms } : {}),
+  ...(hasThreadScopeRules(state.scope) ? { scope: state.scope } : {}),
 });
 
 // ─── Tag filter helpers ──────────────────────────────────────────────────────
@@ -490,4 +495,6 @@ export const showsFilteredEmptyState = (
   threadCount: number,
   totalThreadCount: number,
   state: ThreadFilterState
-): boolean => threadCount === 0 && totalThreadCount > 0 && hasActiveThreadFilters(state);
+): boolean =>
+  threadCount === 0 &&
+  (hasThreadScopeRules(state.scope) || (totalThreadCount > 0 && hasActiveThreadFilters(state)));

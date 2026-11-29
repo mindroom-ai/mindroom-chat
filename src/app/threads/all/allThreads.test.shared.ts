@@ -2,7 +2,7 @@ import {
   getCrossRoomThreadIndexKey,
   normalizeThreadSearchText,
   type CrossRoomThreadIndexEntry,
-} from '../../threads/cross-room/crossRoomThreadIndex';
+} from '../cross-room/crossRoomThreadIndex';
 
 export const SPACE_THREADS_TEST_NOW = 1_700_000_000_000;
 

@@ -290,7 +290,9 @@ export type RoomThreadOverviewProps = {
   /** The Tags dropdown's Clear: drops every tag filter. */
   onClearTags: () => void;
   onSearchQueryChange: (query: string) => void;
-  /** The Rooms dropdown (SpaceRoomFilter), shown in Space thread overviews. */
+  /** Changes when an external Reset discards locally typed search text. */
+  searchResetKey?: number;
+  /** The room scope picker, shown in multi-room thread overviews. */
   roomsFilter?: React.ReactNode;
   /** The People dropdown (ThreadPeopleFilter), shown with the advanced filters. */
   peopleFilter?: React.ReactNode;
@@ -430,6 +432,7 @@ export function RoomThreadOverview({
   onRemoveTag,
   onClearTags,
   onSearchQueryChange,
+  searchResetKey,
   roomsFilter,
   peopleFilter,
   threadSections = false,
@@ -446,16 +449,14 @@ export function RoomThreadOverview({
   const filtersActive = hasActiveThreadFilters(state);
   const canonicalSearchQuery = serializeThreadFilterQuery(state);
   const [searchQueryDraft, setSearchQueryDraft] = useState(canonicalSearchQuery);
-  const pendingSearchCanonicalRef = useRef<string>(undefined);
+  const pendingSearchCanonicalRef = useRef<{ query: string; resetKey?: number }>(undefined);
 
   useEffect(() => {
-    if (pendingSearchCanonicalRef.current === canonicalSearchQuery) {
-      pendingSearchCanonicalRef.current = undefined;
-      return;
-    }
+    const pending = pendingSearchCanonicalRef.current;
     pendingSearchCanonicalRef.current = undefined;
+    if (pending?.query === canonicalSearchQuery && pending.resetKey === searchResetKey) return;
     setSearchQueryDraft(canonicalSearchQuery);
-  }, [canonicalSearchQuery]);
+  }, [canonicalSearchQuery, searchResetKey]);
   const handleSort = useCallback(() => {
     onSortDirectionChange();
   }, [onSortDirectionChange]);
@@ -463,14 +464,17 @@ export function RoomThreadOverview({
   const handleSearch = useCallback(
     (query: string) => {
       setSearchQueryDraft(query);
-      pendingSearchCanonicalRef.current = hasMindroomAgents
-        ? serializeThreadFilterQuery(
-            applyParsedThreadFilterQuery(state, parseThreadFilterQuery(query))
-          )
-        : normalizeThreadSearchText(query);
+      pendingSearchCanonicalRef.current = {
+        resetKey: searchResetKey,
+        query: hasMindroomAgents
+          ? serializeThreadFilterQuery(
+              applyParsedThreadFilterQuery(state, parseThreadFilterQuery(query))
+            )
+          : normalizeThreadSearchText(query),
+      };
       onSearchQueryChange(query);
     },
-    [hasMindroomAgents, onSearchQueryChange, state]
+    [hasMindroomAgents, onSearchQueryChange, searchResetKey, state]
   );
 
   const countSummary = filtersActive

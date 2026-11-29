@@ -142,7 +142,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
       room={room}
       scrollRootRef={scrollRootRef}
       viewModel={viewModel}
-      roomName={showRoomBadge ? name : undefined}
+      roomName={showRoomBadge ? badgeLabel : undefined}
       leadingBadges={leadingBadges}
       pinned={pinned}
       {...actions}
