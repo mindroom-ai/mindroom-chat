@@ -1416,6 +1416,43 @@ describe('a focus request on the mounted Compact room', () => {
       expect(content.querySelector(`.${ScrollExtentStrut}`)).toBe(strut);
       expect(strut.style.height).toBe('');
     });
+
+    it('preserves the scroll extent while a leading spacer is replaced by cards', () => {
+      memory.clear();
+      const blockSize = 12;
+      const ids = large.slice(0, 3 * blockSize);
+      render(at(undefined, ids));
+      measure();
+      const view = scroller();
+      const content = view.firstElementChild!;
+      const strut = content.querySelector<HTMLElement>(`.${ScrollExtentStrut}`)!;
+      const extent = view.scrollHeight;
+      layout.scroll(view, extent - VIEW_HEIGHT);
+      const spacer = content.querySelector<HTMLElement>('[data-compact-spacer]')!;
+      const liveCards = () => [...content.querySelectorAll<HTMLElement>('[data-scroll-anchor]')];
+      const before = liveCards();
+      expect(before.map((card) => card.dataset.scrollAnchor)).toEqual(ids.slice(blockSize));
+      expect(spacer.style.height).toBe(`${blockSize * ROW_HEIGHT}px`);
+
+      const during: { height: number; cards: number }[] = [];
+      const styleChanges = new MutationObserver(() => {});
+      styleChanges.observe(content, { attributeFilter: ['style'] });
+      const removeChild = content.removeChild.bind(content);
+      vi.spyOn(content, 'removeChild').mockImplementation((child) => {
+        const removed = removeChild(child);
+        if (child === spacer) during.push({ height: view.scrollHeight, cards: liveCards().length });
+        return removed;
+      });
+      layout.scroll(view, (blockSize - 1) * ROW_HEIGHT);
+      const mutations = styleChanges.takeRecords();
+      styleChanges.disconnect();
+      const after = liveCards();
+      expect(after.map((card) => card.dataset.scrollAnchor)).toEqual(ids);
+      expect(before.every((card, i) => card === after[i + blockSize])).toBe(true);
+      expect(during).toEqual([{ height: extent, cards: before.length }]);
+      expect(mutations).toEqual([]);
+      expect(strut.style.height).toBe('');
+    });
   });
 
   it('prepends a live card without writing to the list height', () => {

@@ -44,7 +44,12 @@ class CompactHeightGuard extends Component<{
     const [view, strut] = [scrollRef.current, this.strutRef.current];
     if (!view || !strut || prev.liveIds === liveIds) return null;
     const next = new Set(liveIds);
-    if (!prev.liveIds.some((id) => !next.has(id))) return null;
+    if (
+      !prev.liveIds.some((id) => !next.has(id)) &&
+      !strut.parentElement?.querySelector('[data-compact-spacer]')
+    ) {
+      return null;
+    }
     const scrollTop = view.scrollTop;
     if (!scrollTop) return null;
 
