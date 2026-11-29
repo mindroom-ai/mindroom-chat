@@ -375,7 +375,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const isHiddenWithoutPastes = useCallback(
     (event: MatrixEvent) =>
-      secretRequestTimeline.hiddenEventIds.has(event.getId() ?? '') ||
       isTimelineRowHidden(event, {
         messageData: { approvalTimeline, voiceTranscripts, replyCards, modelChanges },
         ignoredUsersSet,
@@ -383,7 +382,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         isHiddenByPlugin,
       }),
     [
-      secretRequestTimeline,
       approvalTimeline,
       voiceTranscripts,
       replyCards,
@@ -396,7 +394,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const pasteAttachments = usePasteAttachmentPlan({
     events: threadEvents,
     getContent: getRowContent,
-    isHidden: isHiddenWithoutPastes,
+    isHidden: (event) =>
+      secretRequestTimeline.hiddenEventIds.has(event.getId() ?? '') || isHiddenWithoutPastes(event),
     keepFile: (id) =>
       pluginRevealedRef.current.has(id) || feature.forksByPoint.has(id) || id === shownForkPoint,
   });

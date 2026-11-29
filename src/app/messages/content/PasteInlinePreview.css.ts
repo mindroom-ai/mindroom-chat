@@ -1,6 +1,5 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { CodeBlockAction } from '../../rich-text/CustomHtml.css';
 
 export const Preview = style({ overflow: 'hidden' });
 export const Label = style({
@@ -18,13 +17,10 @@ export const Description = style({
 });
 export const Meta = style({ opacity: 0.75 });
 
-export const Footer = style([
-  CodeBlockAction,
-  {
-    display: 'block',
-    inlineSize: '100%',
-    paddingBlock: config.space.S200,
-    borderBlockStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-    fontSize: toRem(12),
-  },
-]);
+export const Footer = style({
+  display: 'block',
+  inlineSize: '100%',
+  paddingBlock: config.space.S200,
+  borderBlockStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+  fontSize: toRem(12),
+});

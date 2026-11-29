@@ -85,7 +85,6 @@ function PastePreview({
       mimeType={mimeType}
       encInfo={encInfo}
       owner={owner}
-      className={code.CodeBlockAction}
     />
   );
   if (text !== undefined) {
@@ -128,7 +127,7 @@ function PastePreview({
               {long && (
                 <button
                   type="button"
-                  className={css.Footer}
+                  className={classNames(code.CodeBlockAction, css.Footer)}
                   aria-expanded={expanded}
                   onClick={toggleExpanded}
                 >
@@ -155,7 +154,7 @@ function PastePreview({
         ) : loaded !== 'binary' ? (
           <button
             type="button"
-            className={css.Footer}
+            className={classNames(code.CodeBlockAction, css.Footer)}
             onClick={() => setRequested(fullView ? 'full' : 'preview')}
           >
             {failed
