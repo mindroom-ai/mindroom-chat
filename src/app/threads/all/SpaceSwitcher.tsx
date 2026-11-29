@@ -36,8 +36,7 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const space = scope.kind === 'space' ? scope.space : undefined;
-  const everythingPath = THREADS_PATH;
-  const onEverythingPage = matchesIndexPath(pathname, everythingPath);
+  const onEverythingPage = matchesIndexPath(pathname, THREADS_PATH);
   const everythingLabel = t('allThreads.everything');
   const profile = (
     <>
@@ -133,7 +132,7 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
                   onClick={() => {
                     refocusRef.current = onEverythingPage;
                     setAnchor(undefined);
-                    if (!onEverythingPage) void navigate(everythingPath);
+                    if (!onEverythingPage) void navigate(THREADS_PATH);
                   }}
                 >
                   <Text size="T300" truncate style={{ flexGrow: 1 }} {...ownDirectionLine}>

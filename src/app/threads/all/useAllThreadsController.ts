@@ -332,10 +332,8 @@ export function useAllThreadsController(scope: AllThreadsScope) {
             : undefined;
 
   return {
-    mx,
     myUserId,
     threadMembers,
-    paused,
     scopeKey,
     rooms,
     roomsById,
