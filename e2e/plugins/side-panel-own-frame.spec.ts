@@ -284,16 +284,18 @@ test("the example plugin's own-frame card moves in and out as the room's panels 
     expect(await widthOf(box)).toBe(336);
     await step(110);
     await expect(card(page)).toBeVisible();
+    // Keep the exit running on the exact frame where the turnaround reads it.
+    await page.evaluate(async () => {
+      const { animation } = (window as unknown as MotionWindow).panelMotions.card.at(-1)!;
+      animation.updatePlaybackRate(0);
+      animation.play();
+      await animation.ready;
+    });
     const leaving = await widthOf(box);
     expect(leaving).toBeGreaterThan(0);
     expect(leaving).toBeLessThan(336);
 
     // Turned around as it moves out, it moves on from where it is and settles at its width.
-    await page.evaluate(() => {
-      const { animation } = (window as unknown as MotionWindow).panelMotions.card.at(-1)!;
-      animation.playbackRate = 0.001;
-      animation.play();
-    });
     await toggleCard(page, false);
     await expect(box).toHaveAttribute('data-panel-motion', 'enter');
     expect(await widthOf(box)).toBeCloseTo(leaving, -1);

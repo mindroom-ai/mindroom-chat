@@ -161,7 +161,7 @@ describe('a card whose thread changes while it shows', () => {
       );
     end(preview, previewIn);
     expect(preview.hasAttribute('data-compact-card-preview-in')).toBe(false);
-    end(card, cardTint);
+    end(card, cardTint, '::before');
     expect(card.hasAttribute('data-compact-card-changed')).toBe(true);
     end(card, cardTint, '::after');
     expect(card.hasAttribute('data-compact-card-changed')).toBe(false);

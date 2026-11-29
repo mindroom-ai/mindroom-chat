@@ -47,8 +47,8 @@ test.use({
   ...blockWebKitServiceWorkers,
   video: 'off',
   // Headless Chromium hides scrollbars by default. WebKit does not accept Chromium's flags.
-  launchOptions: async ({ browserName }, use) =>
-    use(
+  launchOptions: async ({ browserName }, provide) =>
+    provide(
       browserName === 'chromium' ? CHROMIUM_WITH_SCROLLBARS : { executablePath: WEBKIT_EXECUTABLE }
     ),
 });
