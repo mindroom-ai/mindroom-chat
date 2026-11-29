@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import {
@@ -33,9 +33,7 @@ export function HomeAllThreadsPage({
   const hasAskActivity = useAtomValue(useMemo(() => homeAskHasActivityAtom(userId), [userId]));
   const hasThreads = controller.unfilteredThreadCount > 0;
   const hasOverviewActivity = hasThreads || hasDraft;
-  useLayoutEffect(() => {
-    if (hasOverviewActivity && !hasAskActivity) clientsWithActivity.add(mx);
-  }, [hasAskActivity, hasOverviewActivity, mx]);
+  const [welcomeMountMx, setWelcomeMountMx] = useState<MatrixClient | null>(null);
 
   // A cold room-only snapshot is not yet an active overview: show its loading state without
   // briefly mounting the room toolbar or composer before deciding whether to show Welcome.
@@ -43,8 +41,18 @@ export function HomeAllThreadsPage({
     hasOverviewActivity ||
     clientsWithActivity.has(mx) ||
     Boolean(controller.result.effectiveFilterState.scope);
-  // A room join or the question's local echo can change the index while Ask still needs Welcome.
-  if (hasAskActivity || (controller.isSettled && !showActiveHome)) return welcome;
+  // A room join or question echo can change the index after this mount entered Welcome.
+  const enteredWelcome = welcomeMountMx === mx;
+  const canEnterWelcome = controller.isSettled && !showActiveHome;
+  const showWelcome = canEnterWelcome || (enteredWelcome && (!showActiveHome || hasAskActivity));
+  const nextWelcomeMountMx = showWelcome ? mx : null;
+  if (welcomeMountMx !== nextWelcomeMountMx) setWelcomeMountMx(nextWelcomeMountMx);
+
+  useLayoutEffect(() => {
+    if (hasOverviewActivity && !showWelcome) clientsWithActivity.add(mx);
+  }, [hasOverviewActivity, mx, showWelcome]);
+
+  if (showWelcome) return welcome;
   return (
     <AllThreadsContent
       scope={ALL_THREADS_SCOPE}

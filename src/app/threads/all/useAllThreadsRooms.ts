@@ -20,6 +20,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
 import { getOneToOneAgentPartnerId } from '../../matrix/protocol/agentDirectRoom';
 import { hasActiveMindroomAgent } from '../../matrix/protocol/agentIdentity';
+import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { useMDirectContent } from '../../matrix/state/mDirectList';
@@ -213,6 +214,10 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       if (!id || !roomIdsRef.current.has(id)) return;
       const type = event.getType();
       if (ROOT_STATE_TYPES.has(type)) dirtyRoom(id);
+      if (isAgentTrustStateEvent(type) && latest.current.directIds.has(id)) {
+        changedDirects.add(id);
+        schedule();
+      }
       if (event.getStateKey() !== '') return;
       if (type === (StateEvent.RoomCanonicalAlias as string)) {
         catalogDirty = true;

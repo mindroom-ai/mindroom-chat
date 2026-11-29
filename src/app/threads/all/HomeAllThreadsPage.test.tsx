@@ -90,6 +90,19 @@ it('does not show Welcome from the cached sync or during server catch-up or inde
   expect(screen.getByText('Welcome')).toBeTruthy();
 });
 
+it('shows All Threads on a fresh active Home despite a draft from Direct', () => {
+  data.threads = 1;
+  data.bootstrapped = true;
+  const { page, sync, store } = makeHome();
+  store.set(roomIdToMsgDraftAtomFamily(ASK_DRAFT_KEY), [
+    { type: 'paragraph', children: [{ text: 'A question drafted in Direct' }] },
+  ]);
+  render(page());
+  sync(SyncState.Syncing);
+  expect(screen.getByRole('main')).toBeTruthy();
+  expect(screen.queryByText('Welcome')).toBeNull();
+});
+
 it('shows inline onboarding once active and does not regress to Welcome on an empty remount', () => {
   const { page, sync } = makeHome();
   const view = render(page());
@@ -119,19 +132,40 @@ function renderWelcome() {
   const { page, sync, store } = makeHome();
   const view = render(page());
   sync(SyncState.Syncing);
-  return { store, welcome: screen.getByText('Welcome'), refresh: () => view.rerender(page()) };
+  return {
+    store,
+    page,
+    view,
+    welcome: screen.getByText('Welcome'),
+    refresh: () => view.rerender(page()),
+  };
 }
 
 it('replaces idle Welcome immediately when the first thread arrives', () => {
-  const { refresh } = renderWelcome();
+  const { store, refresh } = renderWelcome();
   data.threads = 1;
   refresh();
   expect(screen.queryByText('Welcome')).toBeNull();
   expect(screen.getByText('Onboarding')).toBeTruthy();
+
+  // Later activity in Direct must not revive the Welcome this mount left.
+  act(() => {
+    store.set(roomIdToMsgDraftAtomFamily(ASK_DRAFT_KEY), [
+      { type: 'paragraph', children: [{ text: 'A later question' }] },
+    ]);
+  });
+  expect(screen.queryByText('Welcome')).toBeNull();
+});
+
+it('keeps Welcome mounted while a new agent DM joins before there is Ask activity', () => {
+  const { welcome, refresh } = renderWelcome();
+  data.bootstrapped = false;
+  refresh();
+  expect(screen.getByText('Welcome')).toBe(welcome);
 });
 
 it('keeps Welcome mounted through a join and a question echo until Ask settles', () => {
-  const { store, welcome, refresh } = renderWelcome();
+  const { store, page, view, welcome, refresh } = renderWelcome();
   const draft = roomIdToMsgDraftAtomFamily(ASK_DRAFT_KEY);
   const pending = homeAskPendingAtomFamily(ME);
   const target = { agentId: '@mindroom_helper:example.org', roomId: '!room', isDirect: false };
@@ -159,6 +193,11 @@ it('keeps Welcome mounted through a join and a question echo until Ask settles',
   act(() => store.set(pending, undefined));
   expect(screen.queryByText('Welcome')).toBeNull();
   expect(screen.getByText('Onboarding')).toBeTruthy();
+
+  view.unmount();
+  render(page());
+  expect(screen.getByText('Onboarding')).toBeTruthy();
+  expect(screen.queryByText('Welcome')).toBeNull();
 });
 
 it('keeps Welcome for an Ask attachment alone without marking Home as active', () => {
@@ -181,6 +220,5 @@ it('keeps Welcome for an Ask attachment alone without marking Home as active', (
   // A transient indexed thread while Ask held Welcome must not latch the overview.
   data.threads = 0;
   act(() => store.set(uploads, { type: 'DELETE', item }));
-  expect(screen.getByRole('main')).toBeTruthy();
-  expect(screen.queryByText('Onboarding')).toBeNull();
+  expect(screen.getByText('Welcome')).toBe(welcome);
 });
