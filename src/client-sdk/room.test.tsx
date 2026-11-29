@@ -1,5 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import 'fake-indexeddb/auto';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
 import { getDefaultStore, Provider as StoreProvider } from 'jotai';
 import {
@@ -21,6 +30,8 @@ import {
   useLocation,
 } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { saveCachedThreadSummary } from '../app/event-store/cache/db';
+import { clearThreadSummarySharedState } from '../app/event-store/threads/threadSummaryState';
 import { setRoomEventPinned } from '../app/event-store/threads/threadPinning';
 import {
   buildPerTagStateKey,
@@ -32,6 +43,7 @@ import {
   setPendingThreadTag,
 } from '../app/threads/tags/threadTagPending';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
+import { putSession, removeSession } from '../app/matrix/session/sessions';
 import { popOutPx } from '../test/popOutPlacement';
 import { useBindMDirectAtom } from '../app/matrix/state/mDirectList';
 import { roomToParentsAtom, useBindRoomToParentsAtom } from '../app/matrix/state/roomToParents';
@@ -578,6 +590,27 @@ describe('SDK thread titles and resolution', () => {
       wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
     });
     expect(result.current).toBe('Review with Ada');
+  });
+
+  it('picks up a saved summary without loading the thread or its replies', async ({
+    onTestFinished,
+  }) => {
+    const { mx, room } = makeRoom();
+    const { sessionId } = putSession({
+      baseUrl: mx.getHomeserverUrl(),
+      userId,
+      deviceId: 'test-device',
+      accessToken: 'test-token',
+    });
+    onTestFinished(() => {
+      clearThreadSummarySharedState(sessionId);
+      removeSession(sessionId);
+    });
+    await saveCachedThreadSummary(sessionId, ROOM, THREAD, { summaryText: 'Review plan' });
+    const { result } = renderHook(() => useThreadTitle(room, THREAD), {
+      wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
+    });
+    await waitFor(() => expect(result.current).toBe('Review plan'));
   });
 
   it('reads live tags and optimistic changes together, with pinning taking precedence', async () => {

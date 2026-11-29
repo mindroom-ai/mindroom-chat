@@ -14,6 +14,7 @@ import {
   getPendingPinnedEventIds,
   getPinnedEventIds,
 } from '../app/event-store/threads/threadPinning';
+import { useThreadSummaryStateMap } from '../app/event-store/threads/threadSummaryState';
 import {
   aggregateThreadTagEvents,
   isThreadResolved,
@@ -21,6 +22,7 @@ import {
 } from '../app/event-store/threads/threadTags';
 import { useMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { getStateEvent } from '../app/matrix/room';
+import { useActiveSession } from '../app/matrix/session/useSessionStore';
 import { StateEvent } from '../app/matrix/types/room';
 import { useRoomNavigate as useAppRoomNavigate } from '../app/navigation/useRoomNavigate';
 import { UserRoomProfile } from '../app/members/profile/UserRoomProfile';
@@ -115,8 +117,11 @@ export const useShownThread = (): string | undefined =>
   useContext(PluginPanelControlsContext)?.thread;
 
 /** A thread's AI summary, root message preview, or fallback, as Chat names it. */
-export const useThreadTitle = (room: Room, threadId: string): string =>
-  useAppThreadTitle(room, threadId, undefined, undefined);
+export const useThreadTitle = (room: Room, threadId: string): string => {
+  const sessionId = useActiveSession()?.sessionId;
+  const summaryMap = useThreadSummaryStateMap({ roomId: room.roomId, sessionId });
+  return useAppThreadTitle(room, threadId, undefined, summaryMap.get(threadId));
+};
 
 /** Reads resolved root IDs once, including this client's pending changes. Pinned threads are open. */
 export const getResolvedThreadIds = (room: Room): ReadonlySet<string> => {

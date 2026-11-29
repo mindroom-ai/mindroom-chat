@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
@@ -345,11 +345,16 @@ function HoverCard(props: MessageLinkHoverCardProps) {
 }
 
 function InteractiveHoverCard({ close }: MessageLinkHoverCardProps) {
+  const [broken, setBroken] = useState(false);
+  if (broken) throw new Error('interactive preview failed');
   return (
     <div data-testid="scrollable-preview">
       <button type="button">Preview action</button>
       <button type="button" onClick={close}>
         Close preview
+      </button>
+      <button type="button" onClick={() => setBroken(true)}>
+        Break preview
       </button>
     </div>
   );
@@ -695,9 +700,10 @@ describe('MessageLinkCards hover cards', () => {
 
     rest('Interactive');
     wait();
-    expect(screen.queryByRole('dialog')).not.toBeNull();
+    act(() => screen.getByRole('button', { name: 'Preview action' }).focus());
     fireEvent.scroll(window);
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(element);
   });
 
   it('lets Tab and pointer use its controls and restores focus on Escape and close()', () => {
@@ -733,6 +739,18 @@ describe('MessageLinkCards hover cards', () => {
     expect(document.activeElement).toBe(element);
     wait();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('restores focus when an already open interactive hover card throws', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderHover();
+    const element = rest('Interactive');
+    wait();
+    const action = screen.getByRole('button', { name: 'Break preview' });
+    act(() => action.focus());
+    fireEvent.click(action);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(element);
   });
 
   it('still opens the side panel on a plain click of the interactive preview link', () => {

@@ -46,6 +46,12 @@ const describe = (link: Element, id: string, on: boolean) => {
   else link.removeAttribute('aria-describedby');
 };
 
+const restoreHoverFocus = (link: HTMLAnchorElement, surface: Element | null) => {
+  if (surface?.contains(document.activeElement) && link.isConnected && !link.closest('[inert]')) {
+    link.focus({ preventScroll: true });
+  }
+};
+
 const reportFailure = (tag: string, thrown: unknown, componentStack?: string | null) => {
   // eslint-disable-next-line no-console
   console.error(`[plugin ${tag}] failed to render its message link card`, thrown);
@@ -199,14 +205,7 @@ export function MessageLinkCards({
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('scroll', onScroll, true);
       if (title !== null && !link.hasAttribute('title')) link.setAttribute('title', title);
-      if (
-        dismiss &&
-        inCard(document.activeElement) &&
-        link.isConnected &&
-        !link.closest('[inert]')
-      ) {
-        link.focus({ preventScroll: true });
-      }
+      restoreHoverFocus(link, interactiveSurface.current);
       link = undefined;
       if (hideActive === hide) hideActive = undefined;
       setHovered(undefined);
@@ -376,8 +375,11 @@ export function MessageLinkCards({
     let resize: ResizeObserver | undefined;
     // Once the card loads, wire up its surface and reposition as its data grows it.
     const surface = (element: HTMLDivElement | null) => {
-      if (interactive) interactiveSurface.current = element;
-      else describe(visible.link, hoverId, !!element);
+      if (interactive) {
+        // React detaches the surface before an error boundary can call hide().
+        if (!element) restoreHoverFocus(visible.link, interactiveSurface.current);
+        interactiveSurface.current = element;
+      } else describe(visible.link, hoverId, !!element);
       resize?.disconnect();
       if (!element || typeof ResizeObserver === 'undefined') return;
       resize = new ResizeObserver(() => relayout());

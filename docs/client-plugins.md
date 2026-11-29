@@ -51,6 +51,7 @@ it is undefined while the page shows the room's own timeline, until the room has
 
 `useThreadTitle(room, threadId)` (since version 72) names a thread by its AI summary, then its root message preview (including from the event cache), then the app's fallback. It replaces Matrix user IDs in the title with display names the room knows.
 `getResolvedThreadIds(room)` (since version 72) returns a `ReadonlySet<string>` of resolved root event IDs, including this client's pending tag and pin changes. Pinned threads count as open. This is a synchronous snapshot, not a hook or a subscription; read it again for a later answer.
+It scans the room's tag state, so call it once per room snapshot rather than once per thread.
 
 #### Sub-rooms
 
