@@ -1066,9 +1066,10 @@
         "waitingOnMac": "Menunggu konfirmasi di {{mac}}..."
       },
       "browserControl": {
-        "cdpUrlDescription": "Biarkan kosong untuk default helper, atau masukkan endpoint debugging lokal seperti http://127.0.0.1:9222.",
-        "cdpUrlInvalid": "Masukkan URL http://, https://, ws://, atau wss:// yang valid tanpa kredensial.",
-        "cdpUrlTitle": "URL CDP Lokal (opsional)",
+        "cdpUrlDescription": "Wajib untuk mode CDP Lokal. Masukkan endpoint debugging loopback seperti http://127.0.0.1:9222, lalu klik Simpan.",
+        "cdpUrlInvalid": "Masukkan URL loopback http://, https://, ws://, atau wss:// yang valid (localhost, 127.0.0.1, atau ::1) tanpa kredensial.",
+        "cdpUrlRequired": "Masukkan URL CDP loopback lokal (misalnya http://127.0.0.1:9222) untuk menggunakan mode CDP Lokal.",
+        "cdpUrlTitle": "URL CDP Lokal",
         "connect": "Hubungkan",
         "connectionBridgeStopped": "Mulai akses komputer dengan agen yang dipasangkan sebelum menghubungkan browser.",
         "connectionDisabled": "Aktifkan kontrol browser desktop di atas untuk menghubungkan.",
@@ -1076,6 +1077,7 @@
         "connectionIdle": "Browser terputus. Klik Hubungkan untuk memulai kontrol browser.",
         "connectionReady": "Otomatisasi browser terhubung dan siap digunakan agen yang dipasangkan.",
         "connectionRuntimeMissing": "Node.js (npx) diperlukan untuk otomatisasi browser desktop di Mac ini.",
+        "connectionSaveCdpFirst": "Masukkan dan simpan URL CDP Lokal Anda di atas sebelum menghubungkan browser.",
         "connectionTitle": "Koneksi browser",
         "disconnect": "Putuskan",
         "enableDescription": "Izinkan agen yang dipasangkan menjelajahi dan berinteraksi dengan halaman web melalui desktop helper.",

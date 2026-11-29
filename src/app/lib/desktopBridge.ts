@@ -219,8 +219,6 @@ export type DesktopAccessSetBrowserConfigRequest = {
   enabled: boolean;
   mode?: DesktopBrowserMode;
   cdpUrl?: string | null;
-  executablePath?: string | null;
-  userDataDir?: string | null;
 };
 
 export type DesktopShellDecisionRequest = {

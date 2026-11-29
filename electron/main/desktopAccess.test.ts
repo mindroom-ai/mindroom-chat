@@ -2476,7 +2476,7 @@ describe('desktopAccess', () => {
 });
 
 describe('desktop browser config IPC and policy', () => {
-  it('validates setBrowserConfig IPC payloads strictly including optional CDP URLs', () => {
+  it('validates setBrowserConfig IPC payloads strictly including loopback-only CDP URLs', () => {
     expect(parseBrowserConfigRequest({ enabled: true })).toEqual({ enabled: true });
     expect(
       parseBrowserConfigRequest({
@@ -2491,18 +2491,36 @@ describe('desktop browser config IPC and policy', () => {
     });
     expect(
       parseBrowserConfigRequest({
+        enabled: true,
+        mode: 'cdp',
+        cdpUrl: 'ws://localhost:9222/devtools/browser/abc',
+      })
+    ).toEqual({
+      enabled: true,
+      mode: 'cdp',
+      cdpUrl: 'ws://localhost:9222/devtools/browser/abc',
+    });
+    expect(
+      parseBrowserConfigRequest({
+        enabled: true,
+        mode: 'cdp',
+        cdpUrl: 'http://[::1]:9222',
+      })
+    ).toEqual({
+      enabled: true,
+      mode: 'cdp',
+      cdpUrl: 'http://[::1]:9222',
+    });
+    expect(
+      parseBrowserConfigRequest({
         enabled: false,
         mode: 'profile',
         cdpUrl: null,
-        executablePath: null,
-        userDataDir: null,
       })
     ).toEqual({
       enabled: false,
       mode: 'profile',
       cdpUrl: null,
-      executablePath: null,
-      userDataDir: null,
     });
 
     for (const invalid of [
@@ -2511,8 +2529,14 @@ describe('desktop browser config IPC and policy', () => {
       { enabled: 'yes' },
       { enabled: true, mode: 'unknown' },
       { enabled: true, mode: 'cdp', cdpUrl: 'file:///etc/passwd' },
+      { enabled: true, mode: 'cdp', cdpUrl: 'http://example.com:9222' },
+      { enabled: true, mode: 'cdp', cdpUrl: 'http://0.0.0.0:9222' },
+      { enabled: true, mode: 'cdp', cdpUrl: 'http://192.168.1.10:9222' },
+      { enabled: true, mode: 'cdp', cdpUrl: 'http://localhost.evil.com:9222' },
       { enabled: true, mode: 'cdp', cdpUrl: 'http://user:pass@127.0.0.1:9222' },
       { enabled: true, mode: 'cdp', cdpUrl: '   ' },
+      { enabled: true, executablePath: '/Applications/Google Chrome.app' },
+      { enabled: true, userDataDir: '/tmp/profile' },
       { enabled: true, extra: 1 },
     ]) {
       expect(parseBrowserConfigRequest(invalid)).toBeUndefined();
@@ -2757,10 +2781,19 @@ describe('desktop browser config IPC and policy', () => {
       },
     });
 
-    // Subsequent toggle skips sending mode/cdp_url directly for the same helper process.
+    // Subsequent toggle skips sending mode/cdp_url and keeps mode degraded to null.
     access.noteGesture();
     const offRes = await access.setBrowserConfig({ enabled: false });
     expect(offRes.ok).toBe(true);
+    if (offRes.ok) {
+      expect(offRes.value.status?.browser?.configured).toBe(false);
+      expect(offRes.value.status?.browser?.mode).toBeNull();
+    }
+    const statusAfter = await access.getStatus();
+    expect(statusAfter.ok).toBe(true);
+    if (statusAfter.ok) {
+      expect(statusAfter.value.status?.browser?.mode).toBeNull();
+    }
     const allBrowserCalls = fake.calls.filter((c) => c.action === 'set_browser_config');
     expect(allBrowserCalls).toHaveLength(3);
     expect(allBrowserCalls[2]?.parameters).toEqual({

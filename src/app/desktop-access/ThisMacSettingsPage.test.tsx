@@ -378,7 +378,7 @@ describe('ThisMacSettingsPage', () => {
     expect(screen.queryByRole('button', { name: 'Revoke All Access' })).toBeNull();
   });
 
-  it('supports enabling browser control, switching modes, validating and saving CDP URL, and Connect/Disconnect controls', async () => {
+  it('supports enabling browser control, switching to Local CDP with loopback validation, and Connect/Disconnect controls', async () => {
     const snapshot = makeSnapshot();
     const access = installDesktopAccess(snapshot);
     const store = createStore();
@@ -396,7 +396,7 @@ describe('ThisMacSettingsPage', () => {
     });
     expect(document.querySelector('[data-setting-id="thisMacBrowserControl"]')).not.toBeNull();
     expect(browserSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(screen.queryByRole('textbox', { name: 'Local CDP URL (optional)' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Local CDP URL' })).toBeNull();
 
     // Toggle browser control on (defaults to Dedicated profile).
     fireEvent.click(browserSwitch);
@@ -408,34 +408,39 @@ describe('ThisMacSettingsPage', () => {
       });
       expect(browserSwitch.getAttribute('aria-checked')).toBe('true');
       expect(
-        (screen.getByRole('button', { name: 'Dedicated profile' }) as HTMLButtonElement).disabled
+        screen.getByRole<HTMLButtonElement>('button', { name: 'Dedicated profile' }).disabled
       ).toBe(false);
     });
 
-    // Switch mode from Dedicated profile to Local CDP.
+    // Picking Local CDP reveals the URL field immediately without sending a failing cdp_url: null call.
     fireEvent.click(screen.getByRole('button', { name: 'Dedicated profile' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Local CDP' }));
-    await waitFor(() => {
-      expect(access.setBrowserConfig).toHaveBeenCalledWith({
-        enabled: true,
-        mode: 'cdp',
-        cdpUrl: null,
-      });
+    const cdpInput = await screen.findByRole<HTMLInputElement>('textbox', {
+      name: 'Local CDP URL',
     });
+    expect(access.setBrowserConfig).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect' }).disabled).toBe(true);
 
-    // Optional CDP URL input appears in CDP mode and rejects invalid protocols before calling IPC.
-    const cdpInput = await screen.findByRole('textbox', { name: 'Local CDP URL (optional)' });
-    await waitFor(() => {
-      expect((cdpInput as HTMLInputElement).disabled).toBe(false);
-    });
+    // Submitting blank, non-loopback, or unsupported protocols surfaces alerts without calling IPC.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/Enter a local loopback CDP URL/i)).toBeTruthy();
+    expect(access.setBrowserConfig).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(cdpInput, { target: { value: 'http://example.com:9222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText(/valid loopback http:\/\/, https:\/\/, ws:\/\/, or wss:\/\/ URL/i)
+    ).toBeTruthy();
+    expect(access.setBrowserConfig).toHaveBeenCalledTimes(1);
+
     fireEvent.change(cdpInput, { target: { value: 'ftp://127.0.0.1:9222' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(
-      await screen.findByText(/valid http:\/\/, https:\/\/, ws:\/\/, or wss:\/\/ URL/i)
+      await screen.findByText(/valid loopback http:\/\/, https:\/\/, ws:\/\/, or wss:\/\/ URL/i)
     ).toBeTruthy();
-    expect(access.setBrowserConfig).toHaveBeenCalledTimes(2);
+    expect(access.setBrowserConfig).toHaveBeenCalledTimes(1);
 
-    // Valid CDP URL saves cleanly.
+    // Valid loopback CDP URL saves mode and cdpUrl together.
     fireEvent.change(cdpInput, { target: { value: 'http://127.0.0.1:9222' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
@@ -444,7 +449,7 @@ describe('ThisMacSettingsPage', () => {
         mode: 'cdp',
         cdpUrl: 'http://127.0.0.1:9222',
       });
-      expect((screen.getByRole('button', { name: 'Connect' }) as HTMLButtonElement).disabled).toBe(
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect' }).disabled).toBe(
         false
       );
     });
@@ -457,17 +462,51 @@ describe('ThisMacSettingsPage', () => {
     expect(await screen.findByText('Connected')).toBeTruthy();
 
     await waitFor(() => {
-      const disconnectButtons = screen.getAllByRole('button', { name: 'Disconnect' });
-      expect((disconnectButtons[disconnectButtons.length - 1] as HTMLButtonElement).disabled).toBe(
-        false
-      );
+      const disconnectButtons = screen.getAllByRole<HTMLButtonElement>('button', {
+        name: 'Disconnect',
+      });
+      expect(disconnectButtons[disconnectButtons.length - 1]?.disabled).toBe(false);
     });
-    const disconnectButtons = screen.getAllByRole('button', { name: 'Disconnect' });
+    const disconnectButtons = screen.getAllByRole<HTMLButtonElement>('button', {
+      name: 'Disconnect',
+    });
     fireEvent.click(disconnectButtons[disconnectButtons.length - 1]!);
     await waitFor(() => {
       expect(access.browserDisconnect).toHaveBeenCalledTimes(1);
     });
     expect(await screen.findByText('Disconnected')).toBeTruthy();
+  });
+
+  it('requires a valid loopback CDP URL before enabling pending Local CDP mode and cancels cleanly back to saved mode', async () => {
+    const snapshot = makeSnapshot();
+    const access = installDesktopAccess(snapshot);
+    const store = createStore();
+
+    render(
+      <Provider store={store}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    const browserSwitch = await screen.findByRole('switch', {
+      name: 'Allow desktop browser control',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dedicated profile' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Local CDP' }));
+    await screen.findByRole<HTMLInputElement>('textbox', { name: 'Local CDP URL' });
+
+    // Turning browser control ON with empty CDP URL blocks IPC and shows a clear prompt.
+    fireEvent.click(browserSwitch);
+    expect(await screen.findByText(/Enter a local loopback CDP URL/i)).toBeTruthy();
+    expect(access.setBrowserConfig).not.toHaveBeenCalled();
+
+    // Switching back to the already-saved Dedicated profile cancels pending mode with no IPC call.
+    fireEvent.click(screen.getByRole('button', { name: 'Local CDP' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dedicated profile' }));
+    expect(screen.queryByRole('textbox', { name: 'Local CDP URL' })).toBeNull();
+    expect(access.setBrowserConfig).not.toHaveBeenCalled();
   });
 
   it('gracefully degrades to basic enabled toggle when helper does not advertise browser mode', async () => {
@@ -502,7 +541,7 @@ describe('ThisMacSettingsPage', () => {
 
     expect(await screen.findByText(/supports basic browser control only/i)).toBeTruthy();
     expect(screen.queryByText('Browser mode')).toBeNull();
-    expect(screen.queryByRole('textbox', { name: 'Local CDP URL (optional)' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Local CDP URL' })).toBeNull();
 
     fireEvent.click(screen.getByRole('switch', { name: 'Allow desktop browser control' }));
     await waitFor(() => {
@@ -542,7 +581,7 @@ describe('ThisMacSettingsPage', () => {
 
     expect(await screen.findByText('Runtime missing')).toBeTruthy();
     expect(screen.getByText('npx executable not found')).toBeTruthy();
-    const connectButton = screen.getByRole('button', { name: 'Connect' }) as HTMLButtonElement;
+    const connectButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Connect' });
     expect(connectButton.disabled).toBe(true);
   });
 });

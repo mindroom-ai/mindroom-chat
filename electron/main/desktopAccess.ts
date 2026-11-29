@@ -865,10 +865,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         latestStatus = result.status;
         if (result.modeFallback) {
           browserModeUnsupported = true;
-        } else if (
-          result.status.browser?.mode !== null &&
-          result.status.browser?.mode !== undefined
-        ) {
+        } else if (result.modeSent) {
           browserModeUnsupported = false;
         }
         return syncUi();

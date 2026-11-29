@@ -15,13 +15,14 @@ import { useDesktopT } from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
 
 const CDP_URL_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
+const LOOPBACK_CDP_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
-const isValidCdpUrl = (value: string): boolean => {
+const isValidLocalCdpUrl = (value: string): boolean => {
   try {
     const parsed = new URL(value);
     return (
       CDP_URL_PROTOCOLS.has(parsed.protocol) &&
-      parsed.hostname.length > 0 &&
+      LOOPBACK_CDP_HOSTS.has(parsed.hostname.toLowerCase()) &&
       !parsed.username &&
       !parsed.password
     );
@@ -43,7 +44,7 @@ type BrowserStatusPillInfo = {
 
 type BusyAction = 'toggle' | 'mode' | 'cdp' | 'connect' | 'disconnect';
 
-/** Settings -> This Mac -> Browser Control: toggle, mode selector, optional CDP URL, and live status. */
+/** Settings -> This Mac -> Browser Control: toggle, mode selector, Local CDP URL, and live status. */
 export function BrowserControlSection({
   snapshot,
   disabled = false,
@@ -57,13 +58,13 @@ export function BrowserControlSection({
   const enabled = browser?.configured ?? false;
   const advertisedMode = browser?.mode ?? null;
   const modeSupported = advertisedMode !== null;
-  const selectedMode: DesktopBrowserMode = advertisedMode ?? 'profile';
   const savedCdpUrl = browser?.cdp_url ?? '';
   const runtimeMissing = browser?.runtime === 'missing';
   const connectionState = browser?.extension ?? (enabled ? 'disconnected' : 'disabled');
 
   const [busyKey, setBusyKey] = useState<BusyAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingMode, setPendingMode] = useState<DesktopBrowserMode | null>(null);
   const [cdpDraft, setCdpDraft] = useState(savedCdpUrl);
   const [cdpError, setCdpError] = useState<string | null>(null);
 
@@ -72,15 +73,35 @@ export function BrowserControlSection({
     setCdpError(null);
   }, [savedCdpUrl]);
 
+  const effectivePendingMode =
+    modeSupported && pendingMode !== null && pendingMode !== advertisedMode ? pendingMode : null;
+  const selectedMode: DesktopBrowserMode = effectivePendingMode ?? advertisedMode ?? 'profile';
+
   const controlsDisabled = disabled || busyKey !== null || !configReady;
   const trimmedCdpDraft = cdpDraft.trim();
   const cdpDirty = trimmedCdpDraft !== savedCdpUrl.trim();
+  const cdpNeedsSave = effectivePendingMode === 'cdp' || cdpDirty;
 
-  const runAction = async (key: BusyAction, fn: () => Promise<DesktopAccessSnapshot>) => {
+  const cdpRequiredMessage = dt(
+    'featureUi.desktopAccess.browserControl.cdpUrlRequired',
+    'Enter a local loopback CDP URL (for example http://127.0.0.1:9222) to use Local CDP mode.'
+  );
+  const cdpInvalidMessage = dt(
+    'featureUi.desktopAccess.browserControl.cdpUrlInvalid',
+    'Enter a valid loopback http://, https://, ws://, or wss:// URL (localhost, 127.0.0.1, or ::1) without credentials.'
+  );
+
+  const runAction = async (
+    key: BusyAction,
+    fn: () => Promise<DesktopAccessSnapshot>,
+    onSuccess?: () => void
+  ) => {
     setBusyKey(key);
     setActionError(null);
     try {
-      onSnapshot(await fn());
+      const next = await fn();
+      onSuccess?.();
+      onSnapshot(next);
     } catch (cause) {
       setActionError(errorMessage(cause));
     } finally {
@@ -88,11 +109,17 @@ export function BrowserControlSection({
     }
   };
 
-  const resolvedCdpForMode = (mode: DesktopBrowserMode): string | null => {
-    if (mode !== 'cdp') return null;
-    if (trimmedCdpDraft === '') return null;
-    if (isValidCdpUrl(trimmedCdpDraft)) return trimmedCdpDraft;
-    return savedCdpUrl.trim() || null;
+  const validateRequiredLocalCdpUrl = (): string | null => {
+    if (trimmedCdpDraft === '') {
+      setCdpError(cdpRequiredMessage);
+      return null;
+    }
+    if (!isValidLocalCdpUrl(trimmedCdpDraft)) {
+      setCdpError(cdpInvalidMessage);
+      return null;
+    }
+    setCdpError(null);
+    return trimmedCdpDraft;
   };
 
   const handleToggleEnabled = (nextEnabled: boolean): void => {
@@ -100,45 +127,91 @@ export function BrowserControlSection({
       void runAction('toggle', () => setDesktopBrowserConfig({ enabled: nextEnabled }));
       return;
     }
-    void runAction('toggle', () =>
-      setDesktopBrowserConfig({
-        enabled: nextEnabled,
-        mode: selectedMode,
-        cdpUrl: resolvedCdpForMode(selectedMode),
-      })
+    if (selectedMode === 'cdp') {
+      if (nextEnabled) {
+        const validCdpUrl = validateRequiredLocalCdpUrl();
+        if (!validCdpUrl) return;
+        void runAction(
+          'toggle',
+          () => setDesktopBrowserConfig({ enabled: true, mode: 'cdp', cdpUrl: validCdpUrl }),
+          () => setPendingMode(null)
+        );
+        return;
+      }
+      if (trimmedCdpDraft !== '' && isValidLocalCdpUrl(trimmedCdpDraft)) {
+        void runAction(
+          'toggle',
+          () => setDesktopBrowserConfig({ enabled: false, mode: 'cdp', cdpUrl: trimmedCdpDraft }),
+          () => setPendingMode(null)
+        );
+        return;
+      }
+      if (effectivePendingMode === 'cdp') {
+        void runAction('toggle', () =>
+          setDesktopBrowserConfig({
+            enabled: false,
+            mode: advertisedMode ?? 'profile',
+            cdpUrl: null,
+          })
+        );
+        return;
+      }
+      void runAction('toggle', () =>
+        setDesktopBrowserConfig({
+          enabled: false,
+          mode: 'cdp',
+          cdpUrl: savedCdpUrl.trim() || null,
+        })
+      );
+      return;
+    }
+
+    void runAction(
+      'toggle',
+      () => setDesktopBrowserConfig({ enabled: nextEnabled, mode: selectedMode, cdpUrl: null }),
+      () => setPendingMode(null)
     );
   };
 
   const handleModeChange = (nextMode: DesktopBrowserMode): void => {
     if (nextMode === selectedMode) return;
     setCdpError(null);
-    void runAction('mode', () =>
-      setDesktopBrowserConfig({
-        enabled,
-        mode: nextMode,
-        cdpUrl: resolvedCdpForMode(nextMode),
-      })
+    setActionError(null);
+
+    if (nextMode === 'cdp') {
+      if (trimmedCdpDraft !== '' && isValidLocalCdpUrl(trimmedCdpDraft)) {
+        void runAction(
+          'mode',
+          () => setDesktopBrowserConfig({ enabled, mode: 'cdp', cdpUrl: trimmedCdpDraft }),
+          () => setPendingMode(null)
+        );
+        return;
+      }
+      // Reveal the Local CDP URL input before saving so mode and cdp_url are persisted together.
+      setPendingMode('cdp');
+      return;
+    }
+
+    if (nextMode === advertisedMode) {
+      setPendingMode(null);
+      return;
+    }
+
+    void runAction(
+      'mode',
+      () => setDesktopBrowserConfig({ enabled, mode: nextMode, cdpUrl: null }),
+      () => setPendingMode(null)
     );
   };
 
   const handleCdpSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (trimmedCdpDraft !== '' && !isValidCdpUrl(trimmedCdpDraft)) {
-      setCdpError(
-        dt(
-          'featureUi.desktopAccess.browserControl.cdpUrlInvalid',
-          'Enter a valid http://, https://, ws://, or wss:// URL without credentials.'
-        )
-      );
-      return;
-    }
-    setCdpError(null);
-    void runAction('cdp', () =>
-      setDesktopBrowserConfig({
-        enabled,
-        mode: 'cdp',
-        cdpUrl: trimmedCdpDraft === '' ? null : trimmedCdpDraft,
-      })
+    const validCdpUrl = validateRequiredLocalCdpUrl();
+    if (!validCdpUrl) return;
+    void runAction(
+      'cdp',
+      () => setDesktopBrowserConfig({ enabled, mode: 'cdp', cdpUrl: validCdpUrl }),
+      () => setPendingMode(null)
     );
   };
 
@@ -206,40 +279,42 @@ export function BrowserControlSection({
         'featureUi.desktopAccess.browserControl.connectionRuntimeMissing',
         'Node.js (npx) is required for desktop browser automation on this Mac.'
       )
-    : !enabled
+    : effectivePendingMode === 'cdp'
       ? dt(
-          'featureUi.desktopAccess.browserControl.connectionDisabled',
-          'Enable desktop browser control above to connect.'
+          'featureUi.desktopAccess.browserControl.connectionSaveCdpFirst',
+          'Enter and save your Local CDP URL above before connecting the browser.'
         )
-      : !bridgeActive
+      : !enabled
         ? dt(
-            'featureUi.desktopAccess.browserControl.connectionBridgeStopped',
-            'Start computer access with a paired agent before connecting the browser.'
+            'featureUi.desktopAccess.browserControl.connectionDisabled',
+            'Enable desktop browser control above to connect.'
           )
-        : connectionState === 'connected'
+        : !bridgeActive
           ? dt(
-              'featureUi.desktopAccess.browserControl.connectionReady',
-              'Browser automation is connected and ready for paired agents.'
+              'featureUi.desktopAccess.browserControl.connectionBridgeStopped',
+              'Start computer access with a paired agent before connecting the browser.'
             )
-          : modeSupported && selectedMode === 'extension' && !browser?.reconnect_token_configured
+          : connectionState === 'connected'
             ? dt(
-                'featureUi.desktopAccess.browserControl.connectionExtensionHint',
-                'Browser is disconnected. Connect to attach through the browser extension.'
+                'featureUi.desktopAccess.browserControl.connectionReady',
+                'Browser automation is connected and ready for paired agents.'
               )
-            : dt(
-                'featureUi.desktopAccess.browserControl.connectionIdle',
-                'Browser is disconnected. Click Connect to start browser control.'
-              );
+            : modeSupported && selectedMode === 'extension' && !browser?.reconnect_token_configured
+              ? dt(
+                  'featureUi.desktopAccess.browserControl.connectionExtensionHint',
+                  'Browser is disconnected. Connect to attach through the browser extension.'
+                )
+              : dt(
+                  'featureUi.desktopAccess.browserControl.connectionIdle',
+                  'Browser is disconnected. Click Connect to start browser control.'
+                );
 
   const enableTitle = dt(
     'featureUi.desktopAccess.browserControl.enableTitle',
     'Allow desktop browser control'
   );
   const modeTitle = dt('featureUi.desktopAccess.browserControl.modeTitle', 'Browser mode');
-  const cdpUrlTitle = dt(
-    'featureUi.desktopAccess.browserControl.cdpUrlTitle',
-    'Local CDP URL (optional)'
-  );
+  const cdpUrlTitle = dt('featureUi.desktopAccess.browserControl.cdpUrlTitle', 'Local CDP URL');
   const displayError = actionError ?? browser?.last_error ?? null;
 
   return (
@@ -312,7 +387,7 @@ export function BrowserControlSection({
           title={cdpUrlTitle}
           description={dt(
             'featureUi.desktopAccess.browserControl.cdpUrlDescription',
-            'Leave blank for the helper default, or enter a local debugging endpoint such as http://127.0.0.1:9222.'
+            'Required for Local CDP mode. Enter a loopback debugging endpoint such as http://127.0.0.1:9222, then click Save.'
           )}
         >
           <Box as="form" direction="Column" gap="100" onSubmit={handleCdpSubmit}>
@@ -343,7 +418,7 @@ export function BrowserControlSection({
                 radii="300"
                 variant="Primary"
                 fill="Soft"
-                disabled={controlsDisabled || !cdpDirty}
+                disabled={controlsDisabled || !cdpNeedsSave}
                 before={busyKey === 'cdp' ? <Spinner size="100" /> : undefined}
               >
                 <Text size="B300">{dt('featureUi.desktopAccess.browserControl.save', 'Save')}</Text>
@@ -397,7 +472,8 @@ export function BrowserControlSection({
                   !configReady ||
                   !enabled ||
                   !bridgeActive ||
-                  runtimeMissing
+                  runtimeMissing ||
+                  effectivePendingMode !== null
                 }
                 before={busyKey === 'connect' ? <Spinner size="100" /> : undefined}
                 onClick={handleConnect}

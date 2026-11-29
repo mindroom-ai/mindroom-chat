@@ -10,16 +10,47 @@ import { parseArgs } from 'node:util';
 import { readHelperPin } from './fetch-desktop-helper.mjs';
 
 export const DEFAULT_PIN_PATH = 'scripts/desktop-helper-pin.json';
-export const RELEASE_TAG_RE = /^v\d{4}\.\d{1,2}\.\d+$/;
+export const RELEASE_TAG_RE = /^v(\d{4})\.(\d{1,2})\.(\d+)$/;
 const VERSION_RE = /^\d{4}\.\d{1,2}\.\d+$/;
 export const SHA256_RE = /^[0-9a-f]{64}$/;
 export const PENDING_SHA256 = '0'.repeat(64);
-const ASSET_RE = /^[A-Za-z0-9._-]+$/;
+export const ASSET_RE = /^[A-Za-z0-9._-]+$/;
 
 /** @param {unknown} ok @param {string} message */
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
 };
+
+/**
+ * Parse a CalVer release tag (`vYYYY.M.N`) into numeric `[year, month, patch]`.
+ * @param {string} tag
+ * @returns {[number, number, number]}
+ */
+export function parseCalVerTag(tag) {
+  const match = RELEASE_TAG_RE.exec(tag);
+  check(
+    match !== null,
+    `Invalid release tag '${tag}': expected vYYYY.M.N (for example v2026.11.750).`
+  );
+  const parts = /** @type {RegExpExecArray} */ (match);
+  return [Number(parts[1]), Number(parts[2]), Number(parts[3])];
+}
+
+/**
+ * Compare two CalVer tags (`vYYYY.M.N`) numerically by `(year, month, patch)`.
+ * @param {string} left
+ * @param {string} right
+ * @returns {-1 | 0 | 1}
+ */
+export function compareCalVerTags(left, right) {
+  const a = parseCalVerTag(left);
+  const b = parseCalVerTag(right);
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] < b[i]) return -1;
+    if (a[i] > b[i]) return 1;
+  }
+  return 0;
+}
 
 /**
  * Validate and normalize a MindRoom release tag or version to `vYYYY.M.N`.
@@ -80,7 +111,13 @@ export function buildReleaseAssetUrl({ repo, tag, asset }) {
 
 /**
  * Download the release asset and confirm its SHA-256 matches the expected digest.
- * @param {{ repo: string; tag: string; asset: string; sha256: string; fetchImpl?: (url: string, init?: RequestInit) => Promise<Response> }} options
+ * @param {{
+ *   repo: string;
+ *   tag: string;
+ *   asset: string;
+ *   sha256: string;
+ *   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+ * }} options
  */
 export async function verifyReleaseAsset({ repo, tag, asset, sha256, fetchImpl = fetch }) {
   const expected = validateSha256(sha256);
@@ -105,7 +142,7 @@ export async function verifyReleaseAsset({ repo, tag, asset, sha256, fetchImpl =
 }
 
 /**
- * Update scripts/desktop-helper-pin.json if the target tag, sha256, or asset differs.
+ * Update scripts/desktop-helper-pin.json if the target tag, sha256, or asset advances the pin.
  * @param {{
  *   pinPath?: string;
  *   tag?: string;
@@ -135,8 +172,20 @@ export async function bumpDesktopHelperPin({
   if (trimmedAsset) {
     check(ASSET_RE.test(trimmedAsset), `Invalid release asset filename '${trimmedAsset}'.`);
   }
-  const nextAsset = trimmedAsset || current.asset;
 
+  if (RELEASE_TAG_RE.test(current.tag) && compareCalVerTags(nextTag, current.tag) < 0) {
+    return {
+      changed: false,
+      reason: 'older_than_current',
+      message: `Incoming tag ${nextTag} is older than current pin ${current.tag}; skipping downgrade.`,
+      previousTag: current.tag,
+      previousSha256: current.sha256,
+      pin: current,
+      url: buildReleaseAssetUrl(current),
+    };
+  }
+
+  const nextAsset = trimmedAsset || current.asset;
   const nextPin = {
     repo: current.repo,
     tag: nextTag,
@@ -179,6 +228,10 @@ export async function bumpDesktopHelperPin({
 
   return {
     changed,
+    reason: changed ? 'updated' : 'already_current',
+    message: changed
+      ? `Updated desktop helper pin from ${current.tag} to ${nextPin.tag}.`
+      : `Desktop helper pin is already up to date at ${current.tag}.`,
     previousTag: current.tag,
     previousSha256: current.sha256,
     pin: nextPin,

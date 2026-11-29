@@ -10,6 +10,7 @@ import { afterEach, test } from 'node:test';
 import {
   PENDING_SHA256,
   bumpDesktopHelperPin,
+  compareCalVerTags,
   normalizeReleaseTag,
   validateSha256,
   verifyReleaseAsset,
@@ -200,4 +201,38 @@ test('CLI bumps pin file and emits JSON summary, and fails closed on invalid inp
   );
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /Invalid release tag/);
+});
+
+test('compareCalVerTags compares year, month, and patch numerically', () => {
+  assert.equal(compareCalVerTags('v2026.11.750', 'v2026.11.750'), 0);
+  assert.equal(compareCalVerTags('v2026.11.750', 'v2026.11.99'), 1);
+  assert.equal(compareCalVerTags('v2026.2.900', 'v2026.11.1'), -1);
+  assert.equal(compareCalVerTags('v2027.1.0', 'v2026.12.999'), 1);
+  assert.equal(compareCalVerTags('v2026.11.748', 'v2026.11.749'), -1);
+});
+
+test('bumpDesktopHelperPin treats older incoming tags as a no-op without downgrading or fetching', async () => {
+  const currentSha = 'c'.repeat(64);
+  const pinPath = makePinFile({ tag: 'v2026.11.750', sha256: currentSha });
+  const beforeText = fs.readFileSync(pinPath, 'utf8');
+  let fetchCalled = false;
+
+  const res = await bumpDesktopHelperPin({
+    pinPath,
+    tag: 'v2026.11.749',
+    sha256: 'd'.repeat(64),
+    verifyAsset: true,
+    fetchImpl: async () => {
+      fetchCalled = true;
+      return new Response('should-not-fetch', { status: 200 });
+    },
+  });
+
+  assert.equal(res.changed, false);
+  assert.equal(res.reason, 'older_than_current');
+  assert.match(res.message, /older than current pin v2026\.11\.750/i);
+  assert.equal(res.pin.tag, 'v2026.11.750');
+  assert.equal(res.pin.sha256, currentSha);
+  assert.equal(fetchCalled, false);
+  assert.equal(fs.readFileSync(pinPath, 'utf8'), beforeText);
 });

@@ -21,8 +21,10 @@ import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
+  ASSET_RE,
   RELEASE_TAG_RE,
   bumpDesktopHelperPin,
+  compareCalVerTags,
   normalizeReleaseTag,
   validateSha256,
   verifyReleaseAsset,
@@ -537,12 +539,14 @@ describe('scripts/desktop-helper-pin.json and scripts/fetch-desktop-helper.mjs',
     expect(pin).toEqual({
       repo: 'mindroom-ai/mindroom',
       tag: raw.tag,
-      asset: 'MindRoom-Desktop-Helper-arm64.tar.gz',
+      asset: raw.asset,
       sha256: raw.sha256,
       bundleId: 'chat.mindroom.desktophelper',
       teamId: 'DNA6966LGZ',
     });
     expect(pin.tag).toMatch(RELEASE_TAG_RE);
+    expect(pin.asset).toMatch(ASSET_RE);
+    expect(pin.asset.endsWith('.tar.gz')).toBe(true);
     expect(pin.sha256).not.toBe(PENDING_SHA256);
     expect(pin.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
@@ -1424,6 +1428,16 @@ describe('scripts/bump-desktop-helper-pin.mjs and bump-desktop-helper-pin.yml', 
       sha256: nextSha,
     });
     expect(repeated.changed).toBe(false);
+    expect(repeated.reason).toBe('already_current');
+
+    const older = await bumpDesktopHelperPin({
+      pinPath,
+      tag: 'v2026.11.748',
+      sha256: 'c'.repeat(64),
+    });
+    expect(older.changed).toBe(false);
+    expect(older.reason).toBe('older_than_current');
+    expect(compareCalVerTags('v2026.11.750', 'v2026.11.99')).toBe(1);
   });
 
   it('rejects invalid tags, pending or malformed digests, and asset hash mismatches', async () => {
@@ -1499,6 +1513,7 @@ describe('scripts/bump-desktop-helper-pin.mjs and bump-desktop-helper-pin.yml', 
     const prStep = bumpJob?.steps.find((s) => s.name === 'Open or update pull request');
     expect(prStep?.if).toBe("steps.bump.outputs.changed == 'true'");
     expect(prStep?.run).toContain('chore(desktop): bump desktop helper pin to ${TAG}');
+    expect(prStep?.run).toContain('git merge-base --is-ancestor origin/main');
     expect(prStep?.run).toContain('gh pr edit');
     expect(prStep?.run).toContain('gh pr create');
   });

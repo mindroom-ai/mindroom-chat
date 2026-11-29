@@ -1066,9 +1066,10 @@
         "waitingOnMac": "正在等待 {{mac}} 确认..."
       },
       "browserControl": {
-        "cdpUrlDescription": "留空以使用助手默认值，或输入本地调试端点（例如 http://127.0.0.1:9222）。",
-        "cdpUrlInvalid": "请输入不含凭据的有效 http://、https://、ws:// 或 wss:// URL。",
-        "cdpUrlTitle": "本地 CDP URL（可选）",
+        "cdpUrlDescription": "本地 CDP 模式必填。请输入环回调试端点（例如 http://127.0.0.1:9222），然后点击“保存”。",
+        "cdpUrlInvalid": "请输入不含凭据的有效环回 http://、https://、ws:// 或 wss:// URL（localhost、127.0.0.1 或 ::1）。",
+        "cdpUrlRequired": "请输入本地环回 CDP URL（例如 http://127.0.0.1:9222）以使用本地 CDP 模式。",
+        "cdpUrlTitle": "本地 CDP URL",
         "connect": "连接",
         "connectionBridgeStopped": "在连接浏览器之前，请先通过已配对的代理启动电脑访问。",
         "connectionDisabled": "请先在上方启用桌面浏览器控制后再连接。",
@@ -1076,6 +1077,7 @@
         "connectionIdle": "浏览器未连接。点击“连接”开始浏览器控制。",
         "connectionReady": "浏览器自动化已连接，可供已配对的代理使用。",
         "connectionRuntimeMissing": "在此 Mac 上使用桌面浏览器自动化需要 Node.js (npx)。",
+        "connectionSaveCdpFirst": "在连接浏览器之前，请先在上方输入并保存本地 CDP URL。",
         "connectionTitle": "浏览器连接",
         "disconnect": "断开连接",
         "enableDescription": "允许已配对的代理通过桌面助手浏览并与网页交互。",

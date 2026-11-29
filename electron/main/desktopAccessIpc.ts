@@ -117,8 +117,9 @@ const DECIDE_SHELL_KEYS = new Set([
   'autoApproveSeconds',
   'autoApproveUntilRevoked',
 ]);
-const BROWSER_CONFIG_KEYS = new Set(['enabled', 'mode', 'cdpUrl', 'executablePath', 'userDataDir']);
+const BROWSER_CONFIG_KEYS = new Set(['enabled', 'mode', 'cdpUrl']);
 const CDP_URL_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
+const LOOPBACK_CDP_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 const parseBrowserMode = (value: unknown): DesktopBrowserMode | undefined =>
   value === 'profile' || value === 'cdp' || value === 'extension' ? value : undefined;
@@ -128,7 +129,7 @@ const isValidCdpUrl = (value: string): boolean => {
     const parsed = new URL(value);
     return (
       CDP_URL_PROTOCOLS.has(parsed.protocol) &&
-      parsed.hostname.length > 0 &&
+      LOOPBACK_CDP_HOSTS.has(parsed.hostname.toLowerCase()) &&
       !parsed.username &&
       !parsed.password
     );
@@ -311,13 +312,9 @@ export const parseBrowserConfigRequest = (
   if (typeof raw.enabled !== 'boolean') return undefined;
   const mode = raw.mode === undefined ? undefined : (parseBrowserMode(raw.mode) ?? null);
   const cdpUrl = optNullableString(raw.cdpUrl, 2048);
-  const executablePath = optNullableString(raw.executablePath);
-  const userDataDir = optNullableString(raw.userDataDir);
   if (
     mode === null ||
     !cdpUrl.ok ||
-    !executablePath.ok ||
-    !userDataDir.ok ||
     (typeof cdpUrl.value === 'string' && !isValidCdpUrl(cdpUrl.value))
   ) {
     return undefined;
@@ -326,8 +323,6 @@ export const parseBrowserConfigRequest = (
     enabled: raw.enabled,
     ...(mode !== undefined ? { mode } : {}),
     ...(cdpUrl.value !== undefined ? { cdpUrl: cdpUrl.value } : {}),
-    ...(executablePath.value !== undefined ? { executablePath: executablePath.value } : {}),
-    ...(userDataDir.value !== undefined ? { userDataDir: userDataDir.value } : {}),
   };
 };
 

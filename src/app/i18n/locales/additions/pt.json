@@ -1104,9 +1104,10 @@
         "waitingOnMac": "Aguardando confirmação em {{mac}}..."
       },
       "browserControl": {
-        "cdpUrlDescription": "Deixe em branco para usar o padrão do assistente ou informe um endpoint de depuração local como http://127.0.0.1:9222.",
-        "cdpUrlInvalid": "Informe uma URL http://, https://, ws:// ou wss:// válida sem credenciais.",
-        "cdpUrlTitle": "URL CDP local (opcional)",
+        "cdpUrlDescription": "Obrigatório para o modo CDP local. Informe um endpoint de depuração de loopback como http://127.0.0.1:9222 e clique em Salvar.",
+        "cdpUrlInvalid": "Informe uma URL de loopback http://, https://, ws:// ou wss:// válida (localhost, 127.0.0.1 ou ::1) sem credenciais.",
+        "cdpUrlRequired": "Informe uma URL CDP de loopback local (por exemplo http://127.0.0.1:9222) para usar o modo CDP local.",
+        "cdpUrlTitle": "URL CDP local",
         "connect": "Conectar",
         "connectionBridgeStopped": "Inicie o acesso ao computador com um agente pareado antes de conectar o navegador.",
         "connectionDisabled": "Ative o controle do navegador desktop acima para conectar.",
@@ -1114,6 +1115,7 @@
         "connectionIdle": "O navegador está desconectado. Clique em Conectar para iniciar o controle do navegador.",
         "connectionReady": "A automação do navegador está conectada e pronta para os agentes pareados.",
         "connectionRuntimeMissing": "Node.js (npx) é necessário para a automação do navegador desktop neste Mac.",
+        "connectionSaveCdpFirst": "Informe e salve acima sua URL CDP local antes de conectar o navegador.",
         "connectionTitle": "Conexão do navegador",
         "disconnect": "Desconectar",
         "enableDescription": "Permita que agentes pareados naveguem e interajam com páginas web pelo assistente desktop.",

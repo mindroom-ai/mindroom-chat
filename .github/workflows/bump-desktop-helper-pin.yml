@@ -81,6 +81,8 @@ jobs:
           fi
           result=$(node "${args[@]}")
           changed=$(jq -r '.changed' <<<"$result")
+          reason=$(jq -r '.reason' <<<"$result")
+          message=$(jq -r '.message' <<<"$result")
           tag=$(jq -r '.pin.tag' <<<"$result")
           previous_tag=$(jq -r '.previousTag' <<<"$result")
           sha256=$(jq -r '.pin.sha256' <<<"$result")
@@ -89,6 +91,7 @@ jobs:
           url=$(jq -r '.url' <<<"$result")
           {
             echo "changed=$changed"
+            echo "reason=$reason"
             echo "tag=$tag"
             echo "previous_tag=$previous_tag"
             echo "sha256=$sha256"
@@ -97,7 +100,7 @@ jobs:
             echo "url=$url"
           } >> "$GITHUB_OUTPUT"
           if [[ "$changed" != "true" ]]; then
-            echo "::notice::Desktop helper pin is already up to date at $tag."
+            echo "::notice::${message}"
           fi
 
       - name: Run pin updater script tests
@@ -144,8 +147,9 @@ jobs:
 
           should_push="true"
           if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-            git fetch origin "$branch"
-            if git diff --quiet "origin/${branch}" HEAD -- scripts/desktop-helper-pin.json; then
+            git fetch --depth=2 origin "$branch"
+            if git diff --quiet "origin/${branch}" HEAD -- scripts/desktop-helper-pin.json && \
+              git merge-base --is-ancestor origin/main "origin/${branch}"; then
               should_push="false"
             fi
           fi

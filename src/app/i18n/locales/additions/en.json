@@ -1085,9 +1085,10 @@
         "waitingOnMac": "Waiting for confirmation on {{mac}}..."
       },
       "browserControl": {
-        "cdpUrlDescription": "Leave blank for the helper default, or enter a local debugging endpoint such as http://127.0.0.1:9222.",
-        "cdpUrlInvalid": "Enter a valid http://, https://, ws://, or wss:// URL without credentials.",
-        "cdpUrlTitle": "Local CDP URL (optional)",
+        "cdpUrlDescription": "Required for Local CDP mode. Enter a loopback debugging endpoint such as http://127.0.0.1:9222, then click Save.",
+        "cdpUrlInvalid": "Enter a valid loopback http://, https://, ws://, or wss:// URL (localhost, 127.0.0.1, or ::1) without credentials.",
+        "cdpUrlRequired": "Enter a local loopback CDP URL (for example http://127.0.0.1:9222) to use Local CDP mode.",
+        "cdpUrlTitle": "Local CDP URL",
         "connect": "Connect",
         "connectionBridgeStopped": "Start computer access with a paired agent before connecting the browser.",
         "connectionDisabled": "Enable desktop browser control above to connect.",
@@ -1095,6 +1096,7 @@
         "connectionIdle": "Browser is disconnected. Click Connect to start browser control.",
         "connectionReady": "Browser automation is connected and ready for paired agents.",
         "connectionRuntimeMissing": "Node.js (npx) is required for desktop browser automation on this Mac.",
+        "connectionSaveCdpFirst": "Enter and save your Local CDP URL above before connecting the browser.",
         "connectionTitle": "Browser connection",
         "disconnect": "Disconnect",
         "enableDescription": "Let paired agents browse and interact with web pages through the desktop helper.",

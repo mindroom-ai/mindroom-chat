@@ -1104,9 +1104,10 @@
         "waitingOnMac": "En attente de confirmation sur {{mac}}..."
       },
       "browserControl": {
-        "cdpUrlDescription": "Laissez vide pour la valeur par défaut de l’assistant ou saisissez un point de débogage local tel que http://127.0.0.1:9222.",
-        "cdpUrlInvalid": "Saisissez une URL http://, https://, ws:// ou wss:// valide sans identifiants.",
-        "cdpUrlTitle": "URL CDP locale (facultatif)",
+        "cdpUrlDescription": "Requis pour le mode CDP local. Saisissez un point de débogage local tel que http://127.0.0.1:9222, puis cliquez sur Enregistrer.",
+        "cdpUrlInvalid": "Saisissez une URL locale http://, https://, ws:// ou wss:// valide (localhost, 127.0.0.1 ou ::1) sans identifiants.",
+        "cdpUrlRequired": "Saisissez une URL CDP locale (par exemple http://127.0.0.1:9222) pour utiliser le mode CDP local.",
+        "cdpUrlTitle": "URL CDP locale",
         "connect": "Connecter",
         "connectionBridgeStopped": "Démarrez l’accès à l’ordinateur avec un agent associé avant de connecter le navigateur.",
         "connectionDisabled": "Activez le contrôle du navigateur de bureau ci-dessus pour vous connecter.",
@@ -1114,6 +1115,7 @@
         "connectionIdle": "Le navigateur est déconnecté. Cliquez sur Connecter pour démarrer le contrôle du navigateur.",
         "connectionReady": "L’automatisation du navigateur est connectée et prête pour les agents associés.",
         "connectionRuntimeMissing": "Node.js (npx) est requis pour l’automatisation du navigateur sur ce Mac.",
+        "connectionSaveCdpFirst": "Saisissez et enregistrez votre URL CDP locale ci-dessus avant de connecter le navigateur.",
         "connectionTitle": "Connexion du navigateur",
         "disconnect": "Déconnecter",
         "enableDescription": "Autorise les agents associés à consulter et manipuler des pages web via l’assistant de bureau.",

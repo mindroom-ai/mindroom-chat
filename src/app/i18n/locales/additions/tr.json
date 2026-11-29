@@ -1085,9 +1085,10 @@
         "waitingOnMac": "{{mac}} üzerinde onay bekleniyor..."
       },
       "browserControl": {
-        "cdpUrlDescription": "Yardımcı varsayılanı için boş bırakın veya http://127.0.0.1:9222 gibi yerel bir hata ayıklama uç noktası girin.",
-        "cdpUrlInvalid": "Kimlik bilgisi içermeyen geçerli bir http://, https://, ws:// veya wss:// URL girin.",
-        "cdpUrlTitle": "Yerel CDP URL (isteğe bağlı)",
+        "cdpUrlDescription": "Yerel CDP modu için gereklidir. http://127.0.0.1:9222 gibi bir loopback hata ayıklama uç noktası girin ve Kaydet’e tıklayın.",
+        "cdpUrlInvalid": "Kimlik bilgisi içermeyen geçerli bir loopback http://, https://, ws:// veya wss:// URL (localhost, 127.0.0.1 veya ::1) girin.",
+        "cdpUrlRequired": "Yerel CDP modunu kullanmak için yerel bir loopback CDP URL’si (örneğin http://127.0.0.1:9222) girin.",
+        "cdpUrlTitle": "Yerel CDP URL",
         "connect": "Bağlan",
         "connectionBridgeStopped": "Tarayıcıyı bağlamadan önce eşleştirilmiş bir ajanla bilgisayar erişimini başlatın.",
         "connectionDisabled": "Bağlanmak için yukarıdan masaüstü tarayıcı kontrolünü etkinleştirin.",
@@ -1095,6 +1096,7 @@
         "connectionIdle": "Tarayıcı bağlı değil. Tarayıcı kontrolünü başlatmak için Bağlan’a tıklayın.",
         "connectionReady": "Tarayıcı otomasyonu bağlı ve eşleştirilmiş ajanlar için hazır.",
         "connectionRuntimeMissing": "Bu Mac’te masaüstü tarayıcı otomasyonu için Node.js (npx) gerekir.",
+        "connectionSaveCdpFirst": "Tarayıcıyı bağlamadan önce yukarıda Yerel CDP URL’nizi girip kaydedin.",
         "connectionTitle": "Tarayıcı bağlantısı",
         "disconnect": "Bağlantıyı kes",
         "enableDescription": "Eşleştirilmiş ajanların masaüstü yardımcısı üzerinden web sayfalarına göz atmasına ve etkileşim kurmasına izin verin.",

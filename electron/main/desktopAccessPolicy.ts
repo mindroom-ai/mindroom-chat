@@ -329,6 +329,7 @@ export const isUnsupportedBrowserFieldError = (error: unknown): boolean =>
 export type ApplySetBrowserConfigResult = {
   status: DesktopAccessHelperStatus;
   modeFallback: boolean;
+  modeSent: boolean;
 };
 
 export const applySetBrowserConfig = async (
@@ -341,12 +342,8 @@ export const applySetBrowserConfig = async (
 
   const legacyBrowserPayload = {
     enabled: req.enabled,
-    executable_path:
-      req.executablePath !== undefined
-        ? req.executablePath
-        : (status.browser?.executable_path ?? null),
-    user_data_dir:
-      req.userDataDir !== undefined ? req.userDataDir : (status.browser?.user_data_dir ?? null),
+    executable_path: status.browser?.executable_path ?? null,
+    user_data_dir: status.browser?.user_data_dir ?? null,
   };
 
   const allowMode = options?.allowMode ?? true;
@@ -394,6 +391,7 @@ export const applySetBrowserConfig = async (
   }
 
   let modeFallback = false;
+  let modeSent = false;
   try {
     const sendConfig = async (browser: Record<string, unknown>): Promise<void> => {
       const res = await ctx.client.request<{ status?: DesktopAccessHelperStatus }>(
@@ -409,6 +407,7 @@ export const applySetBrowserConfig = async (
     if (shouldSendMode) {
       try {
         await sendConfig(fullBrowserPayload);
+        modeSent = true;
       } catch (error) {
         if (!isUnsupportedBrowserFieldError(error)) throw error;
         status = ctx.getLatest() ?? (await ctx.getStatus());
@@ -425,5 +424,5 @@ export const applySetBrowserConfig = async (
   }
 
   const finalStatus = await restartIfNeeded(status);
-  return { status: finalStatus, modeFallback };
+  return { status: finalStatus, modeFallback, modeSent };
 };

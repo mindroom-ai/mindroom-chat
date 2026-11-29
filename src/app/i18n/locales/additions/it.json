@@ -1104,9 +1104,10 @@
         "waitingOnMac": "In attesa di conferma su {{mac}}..."
       },
       "browserControl": {
-        "cdpUrlDescription": "Lascia vuoto per il valore predefinito dell’helper oppure inserisci un endpoint di debug locale come http://127.0.0.1:9222.",
-        "cdpUrlInvalid": "Inserisci un URL http://, https://, ws:// o wss:// valido senza credenziali.",
-        "cdpUrlTitle": "URL CDP locale (facoltativo)",
+        "cdpUrlDescription": "Obbligatorio per la modalità CDP locale. Inserisci un endpoint di debug di loopback come http://127.0.0.1:9222, quindi fai clic su Salva.",
+        "cdpUrlInvalid": "Inserisci un URL di loopback http://, https://, ws:// o wss:// valido (localhost, 127.0.0.1 o ::1) senza credenziali.",
+        "cdpUrlRequired": "Inserisci un URL CDP di loopback locale (ad esempio http://127.0.0.1:9222) per usare la modalità CDP locale.",
+        "cdpUrlTitle": "URL CDP locale",
         "connect": "Connetti",
         "connectionBridgeStopped": "Avvia l’accesso al computer con un agente associato prima di connettere il browser.",
         "connectionDisabled": "Abilita sopra il controllo del browser desktop per connetterti.",
@@ -1114,6 +1115,7 @@
         "connectionIdle": "Il browser è disconnesso. Fai clic su Connetti per avviare il controllo del browser.",
         "connectionReady": "L’automazione del browser è connessa e pronta per gli agenti associati.",
         "connectionRuntimeMissing": "Node.js (npx) è necessario per l’automazione del browser desktop su questo Mac.",
+        "connectionSaveCdpFirst": "Inserisci e salva sopra il tuo URL CDP locale prima di connettere il browser.",
         "connectionTitle": "Connessione browser",
         "disconnect": "Disconnetti",
         "enableDescription": "Consenti agli agenti associati di navigare e interagire con le pagine web tramite l’helper desktop.",

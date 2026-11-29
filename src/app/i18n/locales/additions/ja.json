@@ -1066,9 +1066,10 @@
         "waitingOnMac": "{{mac}} での確認を待機しています..."
       },
       "browserControl": {
-        "cdpUrlDescription": "ヘルパーのデフォルトを使う場合は空のままにし、指定する場合は http://127.0.0.1:9222 のようなローカルデバッグ URL を入力してください。",
-        "cdpUrlInvalid": "認証情報を含まない有効な http://、https://、ws://、または wss:// URL を入力してください。",
-        "cdpUrlTitle": "ローカル CDP URL（任意）",
+        "cdpUrlDescription": "ローカル CDP モードでは必須です。http://127.0.0.1:9222 のようなループバックデバッグ URL を入力して保存をクリックしてください。",
+        "cdpUrlInvalid": "認証情報を含まない有効なループバックの http://、https://、ws://、または wss:// URL（localhost、127.0.0.1、::1）を入力してください。",
+        "cdpUrlRequired": "ローカル CDP モードを使用するには、ローカルのループバック CDP URL（例: http://127.0.0.1:9222）を入力してください。",
+        "cdpUrlTitle": "ローカル CDP URL",
         "connect": "接続",
         "connectionBridgeStopped": "ブラウザを接続する前に、ペアリング済みのエージェントでコンピュータアクセスを開始してください。",
         "connectionDisabled": "接続するには上のデスクトップブラウザ制御を有効にしてください。",
@@ -1076,6 +1077,7 @@
         "connectionIdle": "ブラウザは未接続です。接続をクリックしてブラウザ制御を開始してください。",
         "connectionReady": "ブラウザ自動化が接続され、ペアリング済みエージェントで利用できます。",
         "connectionRuntimeMissing": "この Mac でデスクトップブラウザ自動化を使うには Node.js (npx) が必要です。",
+        "connectionSaveCdpFirst": "ブラウザを接続する前に、上でローカル CDP URL を入力して保存してください。",
         "connectionTitle": "ブラウザ接続",
         "disconnect": "切断",
         "enableDescription": "ペアリング済みエージェントがデスクトップヘルパー経由で Web ページを閲覧・操作できるようにします。",

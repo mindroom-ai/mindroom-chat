@@ -1066,9 +1066,10 @@
         "waitingOnMac": "正在等待 {{mac}} 確認..."
       },
       "browserControl": {
-        "cdpUrlDescription": "留空以使用助手預設值，或輸入本機除錯端點（例如 http://127.0.0.1:9222）。",
-        "cdpUrlInvalid": "請輸入不含憑證的有效 http://、https://、ws:// 或 wss:// URL。",
-        "cdpUrlTitle": "本機 CDP URL（選填）",
+        "cdpUrlDescription": "本機 CDP 模式必填。請輸入迴路除錯端點（例如 http://127.0.0.1:9222），然後點擊「儲存」。",
+        "cdpUrlInvalid": "請輸入不含憑證的有效迴路 http://、https://、ws:// 或 wss:// URL（localhost、127.0.0.1 或 ::1）。",
+        "cdpUrlRequired": "請輸入本機迴路 CDP URL（例如 http://127.0.0.1:9222）以使用本機 CDP 模式。",
+        "cdpUrlTitle": "本機 CDP URL",
         "connect": "連線",
         "connectionBridgeStopped": "在連線瀏覽器之前，請先透過已配對的代理啟動電腦存取。",
         "connectionDisabled": "請先在上方啟用桌面瀏覽器控制後再連線。",
@@ -1076,6 +1077,7 @@
         "connectionIdle": "瀏覽器未連線。點擊「連線」開始瀏覽器控制。",
         "connectionReady": "瀏覽器自動化已連線，可供已配對的代理使用。",
         "connectionRuntimeMissing": "在此 Mac 上使用桌面瀏覽器自動化需要 Node.js (npx)。",
+        "connectionSaveCdpFirst": "在連線瀏覽器之前，請先在上方輸入並儲存本機 CDP URL。",
         "connectionTitle": "瀏覽器連線",
         "disconnect": "中斷連線",
         "enableDescription": "允許已配對的代理透過桌面助手瀏覽並與網頁互動。",

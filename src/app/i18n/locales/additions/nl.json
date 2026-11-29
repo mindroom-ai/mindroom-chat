@@ -1085,9 +1085,10 @@
         "waitingOnMac": "Wachten op bevestiging op {{mac}}..."
       },
       "browserControl": {
-        "cdpUrlDescription": "Laat leeg voor de standaard van de helper, of voer een lokaal debugging-eindpunt in zoals http://127.0.0.1:9222.",
-        "cdpUrlInvalid": "Voer een geldige http://-, https://-, ws://- of wss://-URL in zonder inloggegevens.",
-        "cdpUrlTitle": "Lokale CDP-URL (optioneel)",
+        "cdpUrlDescription": "Vereist voor de modus Lokale CDP. Voer een loopback-debugging-eindpunt in zoals http://127.0.0.1:9222 en klik op Opslaan.",
+        "cdpUrlInvalid": "Voer een geldige loopback-URL met http://, https://, ws:// of wss:// in (localhost, 127.0.0.1 of ::1) zonder inloggegevens.",
+        "cdpUrlRequired": "Voer een lokale loopback-CDP-URL in (bijvoorbeeld http://127.0.0.1:9222) om Lokale CDP te gebruiken.",
+        "cdpUrlTitle": "Lokale CDP-URL",
         "connect": "Verbinden",
         "connectionBridgeStopped": "Start eerst computertoegang met een gekoppelde agent voordat je de browser verbindt.",
         "connectionDisabled": "Schakel desktopbrowserbediening hierboven in om te verbinden.",
@@ -1095,6 +1096,7 @@
         "connectionIdle": "Browser is niet verbonden. Klik op Verbinden om browserbediening te starten.",
         "connectionReady": "Browserautomatisering is verbonden en klaar voor gekoppelde agents.",
         "connectionRuntimeMissing": "Node.js (npx) is vereist voor desktopbrowserautomatisering op deze Mac.",
+        "connectionSaveCdpFirst": "Voer hierboven je lokale CDP-URL in en sla deze op voordat je de browser verbindt.",
         "connectionTitle": "Browserverbinding",
         "disconnect": "Verbreken",
         "enableDescription": "Laat gekoppelde agents webpagina’s bekijken en bedienen via de desktophelper.",

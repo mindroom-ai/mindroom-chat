@@ -1104,9 +1104,10 @@
         "waitingOnMac": "Esperando confirmación en {{mac}}..."
       },
       "browserControl": {
-        "cdpUrlDescription": "Déjalo vacío para usar el valor predeterminado del asistente o introduce un punto de depuración local como http://127.0.0.1:9222.",
-        "cdpUrlInvalid": "Introduce una URL válida http://, https://, ws:// o wss:// sin credenciales.",
-        "cdpUrlTitle": "URL de CDP local (opcional)",
+        "cdpUrlDescription": "Obligatorio para el modo CDP local. Introduce un punto de depuración de bucle local como http://127.0.0.1:9222 y haz clic en Guardar.",
+        "cdpUrlInvalid": "Introduce una URL de bucle local válida http://, https://, ws:// o wss:// (localhost, 127.0.0.1 o ::1) sin credenciales.",
+        "cdpUrlRequired": "Introduce una URL de CDP de bucle local (por ejemplo http://127.0.0.1:9222) para usar el modo CDP local.",
+        "cdpUrlTitle": "URL de CDP local",
         "connect": "Conectar",
         "connectionBridgeStopped": "Inicia el acceso al equipo con un agente vinculado antes de conectar el navegador.",
         "connectionDisabled": "Activa arriba el control del navegador de escritorio para conectar.",
@@ -1114,6 +1115,7 @@
         "connectionIdle": "El navegador está desconectado. Haz clic en Conectar para iniciar el control del navegador.",
         "connectionReady": "La automatización del navegador está conectada y lista para los agentes vinculados.",
         "connectionRuntimeMissing": "Se requiere Node.js (npx) para la automatización del navegador de escritorio en este Mac.",
+        "connectionSaveCdpFirst": "Introduce y guarda arriba tu URL de CDP local antes de conectar el navegador.",
         "connectionTitle": "Conexión del navegador",
         "disconnect": "Desconectar",
         "enableDescription": "Permite que los agentes vinculados naveguen e interactúen con páginas web mediante el asistente de escritorio.",
