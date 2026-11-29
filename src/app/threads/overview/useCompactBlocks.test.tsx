@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
-import { Activity, useEffect, useReducer, useRef } from 'react';
+import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -37,17 +37,8 @@ type Props = {
   onEnd?: (prepareEnd: () => void) => void;
   roomId?: string;
   blank?: (id: string) => boolean;
-  onRowMounted?: () => void;
+  renderCard?: (id: string) => ReactNode;
 };
-
-function Row({ id, onMounted }: { id: string; onMounted: (() => void) | undefined }) {
-  useEffect(() => onMounted?.(), [onMounted]);
-  return (
-    <button type="button" data-scroll-anchor={id}>
-      {id}
-    </button>
-  );
-}
 
 function List(props: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -83,7 +74,11 @@ function List(props: Props) {
         {block.rows.flat().map((row) =>
           // eslint-disable-next-line no-nested-ternary
           typeof row === 'string' && props.blank?.(row) ? null : typeof row === 'string' ? (
-            <Row key={row} id={row} onMounted={props.onRowMounted} />
+            (props.renderCard?.(row) ?? (
+              <button key={row} type="button" data-scroll-anchor={row}>
+                {row}
+              </button>
+            ))
           ) : (
             <div
               key={`spacer:${row.key}`}
@@ -193,95 +188,54 @@ it('measures in blocks, slides without detaching staying cards, and remounts evi
   expect(anchor(view, '$row60')).toBeNull();
 });
 
-it.each([false, true])(
-  'advances one probe per frame despite card mount effects (StrictMode: %s)',
-  (reactStrictMode) => {
-    const shown = { cards: Array.from({ length: 720 }, (_, i) => `$row${i}`) };
-    const memory: ScrollAnchorMemory = new Map();
-    const onIds = vi.fn<(ids: string[]) => void>();
-    const errors = vi.spyOn(console, 'error');
-    function Parent() {
-      const [, onRowMounted] = useReducer((count: number) => count + 1, 0);
-      return <List shown={shown} memory={memory} onIds={onIds} onRowMounted={onRowMounted} />;
+it('only admits the next offscreen probe on a frame, even when the parent rerenders', () => {
+  const { view, rerender } = mount();
+  for (const id of ['$row24', '$row36']) {
+    for (let i = 0; i < 3; i += 1) {
+      rerender();
+      expect(anchor(view, id)).toBeNull();
     }
-    const { container } = render(<Parent />, { reactStrictMode });
-    const view = container.querySelector<HTMLElement>('[data-view]')!;
-    const inBand = shown.cards.slice(0, 24);
-    const expectStableRenders = (probe: string[]) => {
-      expect(onIds.mock.calls.length).toBeGreaterThan(1);
-      expect(onIds.mock.calls.every(([live]) => live.join() === [...inBand, ...probe].join())).toBe(
-        true
-      );
-      expect(onIds.mock.lastCall?.[0]).toBe(onIds.mock.calls.at(-2)?.[0]);
-      onIds.mockClear();
-    };
-    expectStableRenders([]);
-    for (let offset = 24; offset < shown.cards.length; offset += 12) {
-      expect(view.dataset.complete).toBe('false');
-      tick(1);
-      expectStableRenders(shown.cards.slice(offset, offset + 12));
-    }
-    // Completeness is published on the frame that retires the final probe.
     tick(1);
-    expect(view.dataset.complete).toBe('true');
-    expect(onIds.mock.lastCall?.[0]).toEqual(inBand);
-    onIds.mockClear();
-    tick(3);
-    expect(onIds).not.toHaveBeenCalled();
-    expect(errors.mock.calls.flat().join(' ')).not.toContain('Maximum update depth exceeded');
+    expect(anchor(view, id)).not.toBeNull();
   }
-);
-
-it('discards the locked probe on order shrink without mounting its replacement before a frame', () => {
-  const { view, rerender } = mount();
-  tick(1);
-  expect(anchor(view, '$row24')).not.toBeNull();
-  rerender({ shown: { cards: [...ids.slice(0, 24), ...ids.slice(36, 72)] } });
-  expect(anchor(view, '$row24')).toBeNull();
-  expect(anchor(view, '$row36')).toBeNull();
-  tick(1);
-  expect(anchor(view, '$row36')).not.toBeNull();
-  tick(4);
+  tick(12);
   expect(view.dataset.complete).toBe('true');
 });
 
-it('stops a locked probe when paused and resumes discovery', () => {
+it('discovers hundreds of cards without a commit and passive-effect update loop', () => {
+  const shown = { cards: Array.from({ length: 720 }, (_, i) => `$row${i}`) };
   const memory: ScrollAnchorMemory = new Map();
-  const onIds = vi.fn<(ids: string[]) => void>();
-  const tree = (paused: boolean) => (
-    <PaneCollapsedContext value={paused}>
-      <List memory={memory} onIds={onIds} />
-    </PaneCollapsedContext>
-  );
-  const { container, rerender } = render(tree(false));
-  tick(1);
-  expect(anchor(container, '$row24')).not.toBeNull();
-  rerender(tree(true));
-  expect(onIds.mock.lastCall?.[0]).toEqual(ids.slice(0, 24));
-  const pausedRenders = onIds.mock.calls.length;
-  tick(3);
-  expect(onIds).toHaveBeenCalledTimes(pausedRenders);
-  rerender(tree(false));
-  tick(8);
-  expect(container.querySelector<HTMLElement>('[data-view]')?.dataset.complete).toBe('true');
-});
+  let mounts = 0;
+  function Card({ id, onMount }: { id: string; onMount: () => void }) {
+    const [, setElement] = useState<HTMLButtonElement | null>(null);
+    useEffect(onMount, [onMount]);
+    return <button type="button" data-scroll-anchor={id} ref={setElement} />;
+  }
+  function Parent() {
+    const [, bump] = useState(0);
+    const onMount = useCallback(() => {
+      mounts += 1;
+      bump((n) => n + 1);
+    }, []);
+    return (
+      <List
+        memory={memory}
+        shown={shown}
+        renderCard={(id) => <Card key={id} id={id} onMount={onMount} />}
+      />
+    );
+  }
 
-it('fills a scroll hole immediately without advancing a locked stale probe', () => {
-  const { view, rerender } = mount();
-  tick(10);
-  fontSize = 20;
-  rerender();
-  tick(1);
-  expect(anchor(view, '$row24')).not.toBeNull();
-  layout.scroll(view, 30 * 199.25);
-  expect(anchor(view, '$row60')).not.toBeNull();
-  expect(anchor(view, '$row24')).toBeNull();
-  expect(visibleSpacerKeys(view)).toEqual([]);
-  layout.scroll(view, 0);
-  expect(anchor(view, '$row36')).toBeNull();
-  tick(10);
+  const { container } = render(<Parent />);
+  const view = container.querySelector<HTMLElement>('[data-view]')!;
+  expect(mounts).toBe(24);
+  for (let i = 0; i < shown.cards.length / 12 && view.dataset.complete !== 'true'; i += 1) {
+    const before = mounts;
+    tick(1);
+    expect(mounts - before).toBeLessThanOrEqual(12);
+  }
   expect(view.dataset.complete).toBe('true');
-  expect(spacerHeight(view)).toBe(ids.slice(24).reduce((sum, id) => sum + height(id) + gap, -gap));
+  expect(mounts).toBe(shown.cards.length);
 });
 
 it.each(['width', 'font'] as const)(
@@ -305,7 +259,10 @@ it.each(['width', 'font'] as const)(
       rerender();
       expect(spacerHeight(view)).toBe(7168.75);
     }
-    tick(12);
+    for (let frame = 0; frame < 12; frame += 1) {
+      if (kind === 'font') rerender();
+      tick(1);
+    }
     // Exact 10602.25px serializes to 6 significant digits (10602.3px) in jsdom 31 CSSOM.
     expect(spacerHeight(view)).toBe(10602.3);
     if (kind === 'font') {

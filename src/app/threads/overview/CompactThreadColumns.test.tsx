@@ -143,6 +143,23 @@ describe('compactColumnsLayout helpers', () => {
 });
 
 describe('CompactThreadColumns', () => {
+  it('sizes the drag grip in rem for Page Zoom', () => {
+    const { container } = render(
+      <CompactThreadColumns
+        sections={SECTIONS}
+        folded={['done']}
+        onToggleFold={vi.fn()}
+        onReorder={vi.fn()}
+        renderCard={() => null}
+      />
+    );
+    const grip = container.querySelector<SVGSVGElement>(
+      '[data-compact-column-rail="done"] [data-compact-column-drag-grip] svg'
+    );
+    expect(grip?.style.width).toBe('0.5rem');
+    expect(grip?.style.height).toBe('0.75rem');
+  });
+
   it('reveals a band only when its first card is rendered, and only in Needs you', () => {
     const sections: CompactThreadSection[] = [
       { id: 'needsYou', rootIds: ['$pin', '$new', '$old'] },
@@ -154,7 +171,13 @@ describe('CompactThreadColumns', () => {
           sections={sections}
           folded={[]}
           columnLimits={new Map([['needsYou', limit]])}
-          bandBeforeId={new Map([['$new', 'today'], ['$old', 'older'], ['$job', 'older']])}
+          bandBeforeId={
+            new Map([
+              ['$new', 'today'],
+              ['$old', 'older'],
+              ['$job', 'older'],
+            ])
+          }
           onToggleFold={() => {}}
           onReorder={() => {}}
           renderCard={(id) => <div data-test-card={id}>{id}</div>}
@@ -162,10 +185,11 @@ describe('CompactThreadColumns', () => {
       );
     }
     const { container, rerender } = render(<Board limit={2} />);
-    const ordered = () => Array.from(
-      container.querySelectorAll<HTMLElement>('[data-time-band], [data-test-card]'),
-      (node) => node.dataset.timeBand ?? node.dataset.testCard
-    );
+    const ordered = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>('[data-time-band], [data-test-card]'),
+        (node) => node.dataset.timeBand ?? node.dataset.testCard
+      );
     expect(ordered()).toEqual(['$pin', 'today', '$new', '$job']);
     rerender(<Board limit={3} />);
     expect(ordered()).toEqual(['$pin', 'today', '$new', 'older', '$old', '$job']);
@@ -202,7 +226,9 @@ describe('CompactThreadColumns', () => {
     const rail = container.querySelector('[data-compact-column-rail="needsYou"]')!;
     expect(rail.querySelector('[data-workflow-bucket-icon] svg')).toBe(glyph);
     expect(rail.querySelector('[data-roll="up"]')).toBe(roll);
-    const label = [...rail.querySelectorAll('span')].find((node) => node.textContent === 'thread.workflow.needsYou');
+    const label = [...rail.querySelectorAll('span')].find(
+      (node) => node.textContent === 'thread.workflow.needsYou'
+    );
     expect(label?.contains(roll)).toBe(false);
     expect(label?.contains(glyph)).toBe(false);
   });
@@ -318,6 +344,7 @@ describe('CompactThreadColumns', () => {
       expect(bodies).toHaveLength(count);
       for (const body of bodies) {
         expect(body.classList.contains(SwipeList)).toBe(touch);
+        expect(body.hasAttribute('data-allow-body-swipe')).toBe(touch);
         const call = vi
           .mocked(useCompactCardSwipeList)
           .mock.calls.findLast(([ref]) => ref.current === body);

@@ -1,69 +1,91 @@
 // @vitest-environment jsdom
-import { act, render, renderHook } from '@testing-library/react';
-import { useEffect } from 'react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { useEffect, useLayoutEffect, useReducer, useState } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
 import { useLoadedRoomMembers } from '../../matrix/hooks/useLoadedRoomMembers';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
 
 vi.mock('../../matrix/hooks/useLoadedRoomMembers', () => ({
   useLoadedRoomMembers: vi.fn(() => 0),
 }));
+afterEach(cleanup);
 
-const load = vi.mocked(useLoadedRoomMembers);
-const mx = {} as MatrixClient;
-const room = '!room:example.org';
-const other = '!other:example.org';
-const options = { mx, rooms: [], activeRoomIds: [], paused: false, hydrateForSearch: false };
+const roomA = '!room-a:example.org';
+const roomB = '!room-b:example.org';
+type CardProps = { onRoomMounted: ReturnType<typeof useVisibleThreadMembers>['onRoomMounted'] };
 
-const mount = (reactStrictMode = false) => {
-  const { result } = renderHook(() => useVisibleThreadMembers(options), { reactStrictMode });
-  const { onRoomMounted } = result.current;
-  function Card({ roomId }: { roomId: string }) {
-    useEffect(() => onRoomMounted(roomId), [roomId]);
-    return null;
+function Card({ onRoomMounted, roomId }: CardProps & { roomId: string }) {
+  useEffect(() => onRoomMounted(roomId), [onRoomMounted, roomId]);
+  return null;
+}
+
+it.each([false, true])(
+  'tracks the rooms with mounted cards without commits for duplicate cards (StrictMode: %s)',
+  (mode) => {
+    const commits: ReadonlyArray<string>[] = [];
+    const mx = {} as MatrixClient;
+    const switchRooms = [['$b0', roomB]] as const;
+    const steps = [
+      [],
+      [['$a0', roomA]],
+      [
+        ['$a0', roomA],
+        ['$a1', roomA],
+      ],
+      [['$a0', roomA]],
+      switchRooms,
+      [['$b1', roomB]],
+      [],
+    ] as const;
+    function Cards({ onRoomMounted, refreshParent }: CardProps & { refreshParent: () => void }) {
+      const [step, setStep] = useState(0);
+      const cards = steps[step];
+      useLayoutEffect(() => {
+        // A pending parent update makes the cleanup and mount updaters read the final set.
+        if (cards === switchRooms) refreshParent();
+      }, [cards, refreshParent]);
+      return (
+        <>
+          <button type="button" onClick={() => setStep((n) => n + 1)}>
+            Next
+          </button>
+          {cards?.map(([id, roomId]) => (
+            <Card key={id} onRoomMounted={onRoomMounted} roomId={roomId} />
+          ))}
+        </>
+      );
+    }
+    function Parent() {
+      const [, refreshParent] = useReducer((n: number) => n + 1, 0);
+      const { onRoomMounted } = useVisibleThreadMembers({
+        mx,
+        rooms: [],
+        activeRoomIds: [],
+        paused: false,
+        hydrateForSearch: false,
+      });
+      useLayoutEffect(() => {
+        commits.push(vi.mocked(useLoadedRoomMembers).mock.lastCall![1]);
+      });
+      return <Cards onRoomMounted={onRoomMounted} refreshParent={refreshParent} />;
+    }
+
+    const { getByRole } = render(<Parent />, { reactStrictMode: mode });
+    expect(commits.at(-1)).toEqual([]);
+    const button = getByRole('button', { name: 'Next' });
+    const next = () => {
+      commits.length = 0;
+      fireEvent.click(button);
+      return commits;
+    };
+    expect(next(), 'first card mounts').toEqual([[roomA]]);
+    expect(next(), 'second card mounts in the same room').toEqual([]);
+    expect(next(), 'second card unmounts').toEqual([]);
+    expect(next(), 'sole card changes rooms').toEqual([[roomB]]);
+    for (const roomIds of next()) {
+      expect(roomIds, 'same-room card swap keeps the room active').toEqual([roomB]);
+    }
+    expect(next(), 'last card unmounts').toEqual([[]]);
   }
-  const { rerender } = render(null, { reactStrictMode });
-  return (...cards: [key: string, roomId: string][]) =>
-    act(async () => {
-      rerender(cards.map(([key, roomId]) => <Card key={key} roomId={roomId} />));
-    });
-};
-
-beforeEach(() => load.mockClear());
-
-it('renders only when the set of rooms with mounted cards changes', async () => {
-  const show = mount();
-  load.mockClear();
-  await show(['a', room]);
-  expect(load.mock.calls).toEqual([[mx, [room]]]);
-  load.mockClear();
-  await show(['a', room], ['b', room]);
-  await show(['b', room]);
-  expect(load).not.toHaveBeenCalled();
-  await show();
-  expect(load.mock.calls).toEqual([[mx, []]]);
-});
-
-it('does not render when replacing the only card in a room in the same commit', async () => {
-  const show = mount();
-  await show(['a', room]);
-  load.mockClear();
-  await show(['b', room]);
-  expect(load).not.toHaveBeenCalled();
-  await show();
-  expect(load.mock.calls).toEqual([[mx, []]]);
-});
-
-it('keeps room membership exact through StrictMode effect replay', async () => {
-  const show = mount(true);
-  await show(['a', room], ['b', room], ['c', other]);
-  expect(load).toHaveBeenLastCalledWith(mx, [room, other]);
-  load.mockClear();
-  await show(['b', room], ['c', other]);
-  expect(load).not.toHaveBeenCalled();
-  await show(['b', room]);
-  expect(load).toHaveBeenLastCalledWith(mx, [room]);
-  await show();
-  expect(load).toHaveBeenLastCalledWith(mx, []);
-});
+);

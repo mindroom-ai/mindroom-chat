@@ -33,7 +33,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import classNames from 'classnames';
-import { Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { animateSortableLayoutDuringDrag } from '../../lib/sortableDrag';
 import { motionAllowed } from '../../ui/listMotion';
@@ -45,7 +45,11 @@ import { COMPACT_COLUMN_INITIAL_CARDS, mergeVisibleSectionOrder } from './compac
 import { useCompactColumnDrag } from './useCompactColumnDrag';
 import { useCompactColumnMotion } from './useCompactColumnMotion';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
-import { WorkflowBucketCount, WorkflowBucketIcon, type WorkflowBucketMotion } from './WorkflowBucketChrome';
+import {
+  WorkflowBucketCount,
+  WorkflowBucketIcon,
+  type WorkflowBucketMotion,
+} from './WorkflowBucketChrome';
 import { CompactTimeBandDivider } from './CompactTimeBandDivider';
 import type { CompactTimeBandId } from './compactTimeBands';
 import * as css from './CompactThreadColumns.css';
@@ -111,7 +115,12 @@ export type CompactThreadColumnsProps = Omit<ComponentPropsWithoutRef<'div'>, 'c
 function ColumnDragGrip() {
   return (
     <span className={css.DragGrip} data-compact-column-drag-grip="true" aria-hidden="true">
-      <svg width="8" height="12" viewBox="0 0 8 12" fill="currentColor" aria-hidden="true">
+      <svg
+        style={{ width: toRem(8), height: toRem(12) }}
+        viewBox="0 0 8 12"
+        fill="currentColor"
+        aria-hidden="true"
+      >
         <circle cx="2" cy="2" r="1.1" />
         <circle cx="6" cy="2" r="1.1" />
         <circle cx="2" cy="6" r="1.1" />
@@ -198,6 +207,7 @@ function CompactOpenColumnBody({
     <div
       ref={bodyRef}
       className={classNames(touchSwipeEnabled && SwipeList, css.ColumnBody)}
+      data-allow-body-swipe={touchSwipeEnabled ? '' : undefined}
       data-compact-column-body={section.id}
       onKeyDown={handleCardArrowKey}
     >

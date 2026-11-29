@@ -321,13 +321,13 @@ it('offers Columns when the All Threads page widens after leaving Welcome', asyn
     rootSenderId: agent,
     summaryText: 'Workshop notes',
   });
-  await act(async () => {
+  act(() =>
     store.set(crossRoomThreadIndexAtom, (index) => ({
       ...index,
       entries: new Map([[entry.key, entry]]),
       version: 1,
-    }));
-  });
+    }))
+  );
   expect(screen.queryByText('Welcome')).toBeNull();
   expect(screen.getByRole('button', { name: /Workshop notes/ })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Group' })).toBeTruthy();

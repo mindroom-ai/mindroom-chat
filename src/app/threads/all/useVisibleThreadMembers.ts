@@ -19,37 +19,28 @@ export const useVisibleThreadMembers = ({
   paused: boolean;
   hydrateForSearch: boolean;
 }) => {
-  const roomCounts = useRef(new Map<string, number>());
-  const [mountedRoomIds, setMountedRoomIds] = useState<ReadonlySet<string>>(() => new Set());
-  const published = useRef(mountedRoomIds);
-  const queued = useRef(false);
+  const countsRef = useRef<Map<string, number>>(new Map());
+  const [mountedRoomIds, setMountedRoomIds] = useState<readonly string[]>(NO_ROOMS);
   const onRoomMounted = useCallback((id: string) => {
-    const counts = roomCounts.current;
-    const publish = () => {
-      if (queued.current) return;
-      queued.current = true;
-      // Wait for all card effects: a replacement card can keep the same room mounted.
-      queueMicrotask(() => {
-        queued.current = false;
-        const prev = published.current;
-        if (counts.size === prev.size && [...counts.keys()].every((key) => prev.has(key))) return;
-        published.current = new Set(counts.keys());
-        setMountedRoomIds(published.current);
+    const counts = countsRef.current;
+    const syncMountedRooms = () => {
+      setMountedRoomIds((prev) => {
+        if (prev.length === counts.size && prev.every((roomId) => counts.has(roomId))) return prev;
+        return counts.size === 0 ? NO_ROOMS : [...counts.keys()];
       });
     };
     const count = counts.get(id) ?? 0;
     counts.set(id, count + 1);
-    if (count === 0) publish();
-    let released = false;
+    if (count === 0) syncMountedRooms();
+    let active = true;
     return () => {
-      if (released) return;
-      released = true;
+      if (!active) return;
+      active = false;
       const remaining = counts.get(id)! - 1;
-      if (remaining > 0) counts.set(id, remaining);
-      else {
+      if (remaining === 0) {
         counts.delete(id);
-        publish();
-      }
+        syncMountedRooms();
+      } else counts.set(id, remaining);
     };
   }, []);
   const [hydratePeople, setHydratePeople] = useState(false);
@@ -64,10 +55,9 @@ export const useVisibleThreadMembers = ({
   const ids = useMemo(() => {
     if (paused) return NO_ROOMS;
     if (hydrateForSearch) return activeRoomIds;
-    const visibleIds = [...mountedRoomIds];
     return hydratePeople
-      ? [...visibleIds, ...memberLookupRooms.map((room) => room.roomId)]
-      : visibleIds;
+      ? [...mountedRoomIds, ...memberLookupRooms.map((room) => room.roomId)]
+      : mountedRoomIds;
   }, [activeRoomIds, hydrateForSearch, hydratePeople, memberLookupRooms, mountedRoomIds, paused]);
   const loadedMembersVersion = useLoadedRoomMembers(mx, ids);
   return { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted };
