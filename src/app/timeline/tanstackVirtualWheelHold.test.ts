@@ -16,7 +16,7 @@ const scroll = (el: HTMLElement) => el.dispatchEvent(new Event('scroll'));
 
 let unmount: (() => void) | undefined;
 
-const mountVirtualizer = () => {
+const mountVirtualizer = (anchorTo: 'start' | 'end' = 'start', initialOffset = 200) => {
   const el = document.createElement('div');
   Object.defineProperties(el, {
     clientWidth: { value: 300 },
@@ -33,7 +33,8 @@ const mountVirtualizer = () => {
     count: 20,
     estimateSize: () => 100,
     getScrollElement: () => el,
-    initialOffset: 200,
+    anchorTo,
+    initialOffset,
     observeElementRect,
     observeElementOffset,
     scrollToFn: elementScroll,
@@ -73,7 +74,7 @@ describe('TanStack virtual-core WebKit wheel hold', () => {
     expect(el.scrollTop).toBe(240);
   });
 
-  it('keeps the last observed offset through idle debounce while the wheel timer is active', () => {
+  it('rebases a held adjustment on the live offset when the wheel comes to rest', () => {
     const { el, v } = mountVirtualizer();
     scroll(el);
     vi.advanceTimersByTime(20);
@@ -84,26 +85,28 @@ describe('TanStack virtual-core WebKit wheel hold', () => {
     el.scrollTop = 210;
     vi.advanceTimersByTime(130);
     expect(v.isScrolling).toBe(false);
-    expect(v).not.toHaveProperty('_wheelTimer', null);
-    expect(v).toHaveProperty('_lastElementOffset', 200);
+    expect(el.scrollTop).toBe(210);
 
     el.scrollTop = 220;
     vi.advanceTimersByTime(20);
     expect(el.scrollTop).toBe(260);
   });
 
-  it.each(['wheel rest', 'top-edge flush'] as const)(
-    'notifies once without snapping a clamped negative hold at %s',
-    (release) => {
-      const { el, v, scrollTo, onChange } = mountVirtualizer();
+  describe.each(['wheel rest', 'top-edge flush'] as const)('at %s', (release) => {
+    const shrinkAboveAndReturnToTop = (anchorTo: 'start' | 'end') => {
+      const list = mountVirtualizer(anchorTo, 0);
+      const { el, v, onChange } = list;
+      el.scrollTop = 200;
+      scroll(el);
       wheel(el);
       v.resizeItem(0, 40);
+      expect(v).toHaveProperty('_holdOffset', -60);
+
       // At t=140 the rest timer will fire before the two-frame top-edge flush.
       if (release === 'wheel rest') vi.advanceTimersByTime(140);
       el.scrollTop = 0;
       scroll(el);
       onChange.mockClear();
-
       if (release === 'wheel rest') {
         vi.advanceTimersByTime(10);
       } else {
@@ -111,14 +114,24 @@ describe('TanStack virtual-core WebKit wheel hold', () => {
         expect(onChange).not.toHaveBeenCalled();
         vi.advanceTimersToNextFrame();
       }
+      return list;
+    };
 
-      expect(onChange).toHaveBeenCalledTimes(1);
-      expect(onChange).toHaveBeenCalledWith(v, true);
+    it('notifies once without snapping a clamped negative hold in an end-anchored list', () => {
+      const { el, v, scrollTo, onChange } = shrinkAboveAndReturnToTop('end');
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(v, true);
       expect(scrollTo).not.toHaveBeenCalled();
       expect(el.scrollTop).toBe(0);
       expect(v.getVirtualItems().find((item) => item.index === 1)?.start).toBe(100);
-    }
-  );
+    });
+
+    it('clears the negative hold without leaving a blank gap in a start-anchored list', () => {
+      const { el, v } = shrinkAboveAndReturnToTop('start');
+      expect(el.scrollTop).toBe(0);
+      expect(v.getVirtualItems()[0]?.start).toBe(0);
+      expect(v).toHaveProperty('_holdOffset', 0);
+    });
+  });
 
   it('flushes the wheel hold before writing an explicit scroll command', () => {
     const { el, v, scrollTo } = mountVirtualizer();

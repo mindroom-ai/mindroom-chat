@@ -20,9 +20,9 @@ On desktop WebKit, synchronous `scrollTop` corrections during wheel input can fi
 +  if (this._holdOffset === 0 && this.scrollOffset < 0) this.scrollOffset = 0
 ```
 
-## PR 3: Never flush negative `_holdOffset` past `scrollTop = 0`
+## PR 3: Clamp negative `_holdOffset` at `scrollTop = 0` only with `anchorTo: 'end'`
 
-**Problem & repro:** While scroll writes are held (`!this._canWriteScroll()`), negative size deltas (rows above the viewport shrinking on first measurement) accumulate a negative `_holdOffset`. If the reader then scrolls upward until `live + _holdOffset < 0`, `_flushHoldIfReady` zeroes `_holdOffset` while `scrollTop` clamps at `0`, snapping every visible row upward by `-(live + _holdOffset)`. Flush only the portion that fits above `0` (`nextHold = live + _holdOffset < 0 ? live + _holdOffset : 0`), leaving the excess held without snapping until a prepend or downward scroll provides room above `0`. If the negative hold stays unchanged when a gesture settles or the top-edge flush runs, notify once so callers at the true start of history can clear it.
+**Problem & repro:** While scroll writes are held (`!this._canWriteScroll()`), negative size deltas (rows above the viewport shrinking on first measurement) accumulate a negative `_holdOffset`. If the reader then scrolls upward until `live + _holdOffset < 0`, `_flushHoldIfReady` zeroes `_holdOffset` while `scrollTop` clamps at `0`, snapping every visible row upward by `-(live + _holdOffset)`. For `anchorTo: 'end'` lists, flush only the portion that fits above `0`, leaving the excess held without snapping until a prepend or downward scroll provides room. If the negative hold stays unchanged when a gesture settles or the top-edge flush runs, notify once so callers at the true start of history can clear it. Start-anchored lists are already at their true top at `0`; clear the full hold so item 0 does not stay offset below a blank gap.
 
 ```diff
    // _flushHoldIfReady(sync):
@@ -32,7 +32,7 @@ On desktop WebKit, synchronous `scrollTop` corrections during wheel input can fi
 -  }
 +  const cmd = this.getCommandWrittenOffset()
 +  const live = cmd === null ? this._readElementOffset() : null
-+  const nextHold = live !== null && live + this._holdOffset < 0 ? live + this._holdOffset : 0
++  const nextHold = this.options.anchorTo === 'end' && live !== null && live + this._holdOffset < 0 ? live + this._holdOffset : 0
 +  if (nextHold === this._holdOffset) {
 +    if (live !== null) this.scrollOffset = nextHold
 +    return
@@ -75,7 +75,7 @@ On desktop WebKit, synchronous `scrollTop` corrections during wheel input can fi
 
 ## PR 5: Keep iOS gesture tail open while `_holdOffset !== 0` and unify live-offset rebase in `_flushHoldIfReady`
 
-**Problem & repro:** During an iOS momentum fling, `scroll` events can pause for >=150 ms while `scrollTop` is still moving. Three issues combined to flush prematurely or from a stale offset: (1) `_iosGesture`'s `tailStillMoving()` only checked live `scrollTop` movement when a scroll command was queued (`scrollState?.phase === 'queued'`), so an active `_holdOffset` (with `scrollState === null`) flushed straight into the live fling; (2) on browsers without `scrollend`, every momentum `scroll` event schedules `observeOffset`'s 150 ms idle `fallback` debounce _before_ `_iosGesture.onScroll` re-arms the 150 ms tail timer, so at `t + 150 ms` the idle callback ran first with `isScrolling = false` and overwrote `this._lastElementOffset = elementOffset`, blinding `tailStillMoving()` to the live movement; and (3) when the iOS tail closed after unseen `scrollTop` movement (whether >=1 px checked by `tailStillMoving()` or sub-1 px quiet-tail drift), `_flushHoldIfReady` wrote from stale `scrollOffset` instead of rebasing from `live`. Extending `tailStillMoving()` to also check live movement when `this._holdOffset !== 0` (appending to `state.samples` only when `queued`), preserving `_lastElementOffset` on `isScrolling = false` debounce callbacks while an iOS gesture tail or the upstream WebKit wheel timer is active, and moving the live-offset rebase into `_flushHoldIfReady` (preserving any pre-gesture `_clampedAdjustment` shortfall when no intervening scroll event cleared `_clampedAdjustment`, matching desktop wheel flushes) makes `_flushHoldIfReady` the single owner for both iOS gesture and desktop WebKit wheel flushes. Reproduce on iOS by starting a touch drag, resizing an above-viewport item (+200 px) to accumulate `_holdOffset = 200`, firing `touchend` followed by a momentum `scroll` at `1880`, advancing `el.scrollTop` to `1860` without another `scroll` event, and waiting 150 ms: without this fix `observeOffset`'s idle callback overwrites `_lastElementOffset = 1860` and `_holdOffset` flushes prematurely into the fling; with this fix `_holdOffset` stays `200` while moving and flushes cleanly to `live + 200` once steady.
+**Problem & repro:** During an iOS momentum fling, `scroll` events can pause for >=150 ms while `scrollTop` is still moving. Three issues combined to flush prematurely or from a stale offset: (1) `_iosGesture`'s `tailStillMoving()` only checked live `scrollTop` movement when a scroll command was queued (`scrollState?.phase === 'queued'`), so an active `_holdOffset` (with `scrollState === null`) flushed straight into the live fling; (2) on browsers without `scrollend`, every momentum `scroll` event schedules `observeOffset`'s 150 ms idle `fallback` debounce _before_ `_iosGesture.onScroll` re-arms the 150 ms tail timer, so at `t + 150 ms` the idle callback ran first with `isScrolling = false` and overwrote `this._lastElementOffset = elementOffset`, blinding `tailStillMoving()` to the live movement; and (3) when the iOS tail closed after unseen `scrollTop` movement (whether >=1 px checked by `tailStillMoving()` or sub-1 px quiet-tail drift), `_flushHoldIfReady` wrote from stale `scrollOffset` instead of rebasing from `live`. Extending `tailStillMoving()` to also check live movement when `this._holdOffset !== 0` (appending to `state.samples` only when `queued`), preserving `_lastElementOffset` on `isScrolling = false` debounce callbacks while an iOS gesture tail is active, and moving the live-offset rebase into `_flushHoldIfReady` (preserving any pre-gesture `_clampedAdjustment` shortfall when no intervening scroll event cleared `_clampedAdjustment`, matching desktop wheel flushes) makes `_flushHoldIfReady` the single owner for both iOS gesture and desktop WebKit wheel flushes. Reproduce on iOS by starting a touch drag, resizing an above-viewport item (+200 px) to accumulate `_holdOffset = 200`, firing `touchend` followed by a momentum `scroll` at `1880`, advancing `el.scrollTop` to `1860` without another `scroll` event, and waiting 150 ms: without this fix `observeOffset`'s idle callback overwrites `_lastElementOffset = 1860` and `_holdOffset` flushes prematurely into the fling; with this fix `_holdOffset` stays `200` while moving and flushes cleanly to `live + 200` once steady.
 
 ```diff
    // _iosGesture host tailStillMoving():
@@ -100,7 +100,7 @@ On desktop WebKit, synchronous `scrollTop` corrections during wheel input can fi
    // observeElementOffset callback:
    const elementOffset = offset
 -  this._lastElementOffset = elementOffset
-+  if (isScrolling || this._lastElementOffset === null || (this._iosGesture.tail() === null && this._wheelTimer === null)) {
++  if (isScrolling || this._lastElementOffset === null || this._iosGesture.tail() === null) {
 +    this._lastElementOffset = elementOffset
 +  }
 

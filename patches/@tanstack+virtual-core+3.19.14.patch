@@ -1,5 +1,5 @@
 diff --git a/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs b/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
-index ce53d05..f40f364 100644
+index ce53d05..9715045 100644
 --- a/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
 +++ b/node_modules/@tanstack/virtual-core/dist/cjs/index.cjs
 @@ -233,7 +233,8 @@ class Virtualizer {
@@ -67,8 +67,8 @@ index ce53d05..f40f364 100644
              this._reportedOverscroll = offset < 0 || elementMax !== null && offset > elementMax + 1;
              const elementOffset = offset;
 -            this._lastElementOffset = elementOffset;
-+            // PR 5: preserve _lastElementOffset during idle debounce callbacks while a tail or wheel hold is active.
-+            if (isScrolling || this._lastElementOffset === null || (this._iosGesture.tail() === null && this._wheelTimer === null)) {
++            // PR 5: preserve _lastElementOffset during idle debounce callbacks while an iOS tail is active.
++            if (isScrolling || this._lastElementOffset === null || this._iosGesture.tail() === null) {
 +              this._lastElementOffset = elementOffset;
 +            }
              offset = this._toLayoutOffset(offset);
@@ -103,10 +103,10 @@ index ce53d05..f40f364 100644
        if (!this._canWriteScroll()) return;
        if (((_a = this.scrollState) == null ? void 0 : _a.phase) === "smooth") return;
 -      this._holdOffset = 0;
-+      // PR 3: never flush a negative hold past scrollTop 0 (which would clamp scrollTop and snap rows).
++      // PR 3: only end-anchored lists can prepend older items above a negative hold.
 +      const cmd = this.getCommandWrittenOffset();
 +      const live = cmd === null ? this._readElementOffset() : null;
-+      const nextHold = live !== null && live + this._holdOffset < 0 ? live + this._holdOffset : 0;
++      const nextHold = this.options.anchorTo === "end" && live !== null && live + this._holdOffset < 0 ? live + this._holdOffset : 0;
 +      if (nextHold === this._holdOffset) {
 +        if (live !== null) this.scrollOffset = nextHold;
 +        return;
@@ -180,7 +180,7 @@ index 216adc5..f1e4b5d 100644
      useScrollendEvent?: boolean;
      enabled?: boolean;
 diff --git a/node_modules/@tanstack/virtual-core/dist/esm/index.js b/node_modules/@tanstack/virtual-core/dist/esm/index.js
-index 510bc25..f4b3582 100644
+index 510bc25..cc378e7 100644
 --- a/node_modules/@tanstack/virtual-core/dist/esm/index.js
 +++ b/node_modules/@tanstack/virtual-core/dist/esm/index.js
 @@ -232,7 +232,8 @@ class Virtualizer {
@@ -248,8 +248,8 @@ index 510bc25..f4b3582 100644
              this._reportedOverscroll = offset < 0 || elementMax !== null && offset > elementMax + 1;
              const elementOffset = offset;
 -            this._lastElementOffset = elementOffset;
-+            // PR 5: preserve _lastElementOffset during idle debounce callbacks while a tail or wheel hold is active.
-+            if (isScrolling || this._lastElementOffset === null || (this._iosGesture.tail() === null && this._wheelTimer === null)) {
++            // PR 5: preserve _lastElementOffset during idle debounce callbacks while an iOS tail is active.
++            if (isScrolling || this._lastElementOffset === null || this._iosGesture.tail() === null) {
 +              this._lastElementOffset = elementOffset;
 +            }
              offset = this._toLayoutOffset(offset);
@@ -284,10 +284,10 @@ index 510bc25..f4b3582 100644
        if (!this._canWriteScroll()) return;
        if (((_a = this.scrollState) == null ? void 0 : _a.phase) === "smooth") return;
 -      this._holdOffset = 0;
-+      // PR 3: never flush a negative hold past scrollTop 0 (which would clamp scrollTop and snap rows).
++      // PR 3: only end-anchored lists can prepend older items above a negative hold.
 +      const cmd = this.getCommandWrittenOffset();
 +      const live = cmd === null ? this._readElementOffset() : null;
-+      const nextHold = live !== null && live + this._holdOffset < 0 ? live + this._holdOffset : 0;
++      const nextHold = this.options.anchorTo === "end" && live !== null && live + this._holdOffset < 0 ? live + this._holdOffset : 0;
 +      if (nextHold === this._holdOffset) {
 +        if (live !== null) this.scrollOffset = nextHold;
 +        return;

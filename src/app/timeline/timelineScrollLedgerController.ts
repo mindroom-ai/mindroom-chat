@@ -79,9 +79,9 @@ export type TimelineScrollLedgerController = {
 };
 
 /**
- * virtual-core 3.19 preserves `_holdOffset` across scroll commands and `cancelScroll()`.
- * Clear it on explicit jumps, pins, and status-bar taps so quiescence cannot shift the landed
- * scroll position away from the target.
+ * virtual-core 3.19.14 releases wheel holds before explicit scroll commands. Touch and overscroll
+ * holds still survive commands and `cancelScroll()`. Clear them on jumps, pins, and status-bar taps
+ * so quiescence cannot shift the landed scroll position away from the target.
  */
 type VirtualizerInternals = {
   _holdOffset?: number;

@@ -259,10 +259,7 @@ describe('batched virtualizer measurement ref', () => {
     const notify = vi.fn();
     virtualizer.setOptions({ ...virtualizer.options, onChange: notify });
     virtualizer.isScrolling = false;
-    (virtualizer as unknown as { _wheelTimer: number | null })._wheelTimer = window.setTimeout(
-      () => undefined,
-      150
-    );
+    (virtualizer as unknown as { _wheelTimer: number | null })._wheelTimer = 1;
 
     const ref = createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer));
     mount(0, ref);
