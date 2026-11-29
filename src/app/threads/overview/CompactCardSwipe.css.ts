@@ -84,7 +84,7 @@ export const TrayButton = style([
     alignItems: 'center',
     justifyContent: 'center',
     gap: config.space.S100,
-    flex: `0 0 calc(${TRAY_WIDTH} / var(--swipe-tray-actions, 2))`,
+    flex: `0 0 calc(${TRAY_WIDTH} / var(--swipe-tray-slots))`,
     minInlineSize: 0,
     padding: config.space.S100,
     overflow: 'hidden',

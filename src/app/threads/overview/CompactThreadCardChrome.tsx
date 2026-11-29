@@ -191,26 +191,6 @@ export function CompactCardActions({
   const moreLabel = t('threadActions.more');
   return (
     <div className={css.CardAction}>
-      {onIgnore && (
-        <IconTooltip label={ignoreLabel} position="Top">
-          {(triggerRef) => (
-            <IconButton
-              ref={triggerRef}
-              className={css.CardQuickAction}
-              type="button"
-              size="300"
-              variant="Secondary"
-              fill="None"
-              radii="300"
-              aria-label={ignoreLabel}
-              onClick={onIgnore}
-              data-compact-thread-ignore="true"
-            >
-              <Icon size="100" src={ignored ? Icons.Eye : Icons.EyeBlind} />
-            </IconButton>
-          )}
-        </IconTooltip>
-      )}
       {showResolveAction && (
         <IconTooltip label={resolveLabel} position="Top">
           {(triggerRef) => (
@@ -249,6 +229,26 @@ export function CompactCardActions({
               data-compact-thread-pin="true"
             >
               <Icon size="100" src={Icons.Pin} filled={pinned} />
+            </IconButton>
+          )}
+        </IconTooltip>
+      )}
+      {onIgnore && (
+        <IconTooltip label={ignoreLabel} position="Top">
+          {(triggerRef) => (
+            <IconButton
+              ref={triggerRef}
+              className={css.CardQuickAction}
+              type="button"
+              size="300"
+              variant="Secondary"
+              fill="None"
+              radii="300"
+              aria-label={ignoreLabel}
+              onClick={onIgnore}
+              data-compact-thread-ignore="true"
+            >
+              <Icon size="100" src={ignored ? Icons.Eye : Icons.EyeBlind} />
             </IconButton>
           )}
         </IconTooltip>

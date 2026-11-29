@@ -189,6 +189,7 @@ vi.mock('./CompactRoomView.css', () => ({
 }));
 
 vi.mock('./CompactCardSwipe.css', () => ({
+  IgnoreButton: 'IgnoreButton',
   ResolveButton: 'ResolveButton',
   SnoozeButton: 'SnoozeButton',
   SwipeAction: 'SwipeAction',
