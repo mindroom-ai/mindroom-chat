@@ -54,7 +54,7 @@ export type CompactRoomVerticalBodyProps = {
   viewModelByRootRef: MutableRefObject<ReadonlyMap<string, CompactThreadCardViewModel>>;
   listProps: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
   scrollbarClassName: string;
-  sectionRowKey: (id: CompactThreadSectionId) => string;
+  sectionRowKey: (id: string) => string;
   sectionOfRow: (key: string) => CompactThreadSectionId | undefined;
   fixedDone: boolean;
   onToggleFold: (id: CompactThreadSectionId) => void;
@@ -106,7 +106,7 @@ export function CompactRoomVerticalBody({
   const contentRef = useRef<HTMLDivElement>(null);
   const { roomId } = room;
 
-  useCompactScrollFallback(shownRows, viewRef, sectionOfRow);
+  useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey);
   const requestKey = focusRequest && `${focusRequest.entryKey ?? ''} ${focusRequest.eventId}`;
   const mountRequestKeyRef = useRef(requestKey);
   const placing = useRef<string>(undefined);

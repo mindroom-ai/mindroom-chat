@@ -83,11 +83,13 @@ const enterRoom = async (page: Page, engine: string) => {
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
 };
 
-const position = (view: Locator, seek?: 'insideLater' | 'middle') =>
+const position = (view: Locator, seek?: 'insideLater' | 'middle' | number) =>
   view.evaluate(async (scroller, seek) => {
+    const needsYou = scroller.querySelector<HTMLElement>('[data-compact-section="needsYou"]')!;
     const later = scroller.querySelector<HTMLElement>('[data-compact-section="later"]')!;
     const done = scroller.querySelector<HTMLElement>('[data-compact-section="done"]')!;
     const height = scroller.clientHeight;
+    if (typeof seek === 'number') scroller.scrollTop = seek;
     if (seek === 'insideLater') scroller.scrollTop += later.offsetHeight;
     if (seek === 'middle') {
       // Keep Working cards above the tappable Later header, with Done cards below it.
@@ -98,6 +100,7 @@ const position = (view: Locator, seek?: 'insideLater' | 'middle') =>
     const read = () => ({
       top: scroller.scrollTop,
       end: scroller.scrollHeight - scroller.clientHeight,
+      needsYouTop: needsYou.getBoundingClientRect().top,
       laterTop: later.getBoundingClientRect().top,
       doneTop: done.getBoundingClientRect().top,
     });
@@ -116,15 +119,15 @@ const position = (view: Locator, seek?: 'insideLater' | 'middle') =>
       const point = { x: x + width / 2, y: y + height / 2 };
       return button.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
     };
-    return { ...read(), height, later: hit(later), done: hit(done) };
+    return { ...read(), height, needsYou: hit(needsYou), later: hit(later), done: hit(done) };
   }, seek);
 
 type Position = Awaited<ReturnType<typeof position>>;
 const near = (actual: number, expected: number, label: string) =>
   expect(Math.abs(actual - expected), `${label}: ${actual} vs ${expected}`).toBeLessThanOrEqual(1);
-const stayed = (before: Position, after: Position) => {
+const stayed = (before: Position, after: Position, id: 'needsYou' | 'later' = 'later') => {
   near(after.top, before.top, 'scrollTop stays put');
-  near(after.laterTop, before.laterTop, 'Later header stays put');
+  near(after[`${id}Top`], before[`${id}Top`], `${id} header stays put`);
 };
 
 const check = async (page: Page, engine: 'chromium' | 'webkit') => {
@@ -145,7 +148,12 @@ const check = async (page: Page, engine: 'chromium' | 'webkit') => {
   }
   await ready(ACTIVE);
 
-  const toggle = async (id: 'later' | 'done', before: Position, open: boolean, count: number) => {
+  const toggle = async (
+    id: 'needsYou' | 'later' | 'done',
+    before: Position,
+    open: boolean,
+    count: number
+  ) => {
     const point = before[id];
     if (!point) throw new Error(`${id} header is not tappable at scrollTop ${before.top}`);
     // Locator.tap() could scroll the button, invalidating the measured starting position.
@@ -154,6 +162,26 @@ const check = async (page: Page, engine: 'chromium' | 'webkit') => {
     await ready(count);
     return position(view);
   };
+
+  // With no card above the tapped header, unfolding must not anchor a card in the next section.
+  const top = await position(view, 0);
+  await toggle('needsYou', top, false, COUNTS.working);
+  const topFolded = await position(view, 10);
+  near(topFolded.top, 10, 'start slightly scrolled with Needs you folded');
+  await shot('top-before-unfold');
+  const topOpen = await toggle('needsYou', topFolded, true, ACTIVE);
+  await shot('top-after-unfold');
+  stayed(topFolded, topOpen, 'needsYou');
+  await expect(
+    view
+      .locator('[data-scroll-anchor]:not([inert])')
+      .filter({ hasText: /Active item \d+/ })
+      .first()
+  ).toBeInViewport();
+  const topFoldedAgain = await toggle('needsYou', topOpen, false, COUNTS.working);
+  await shot('top-after-fold');
+  stayed(topOpen, topFoldedAgain, 'needsYou');
+  await toggle('needsYou', topFoldedAgain, true, ACTIVE);
 
   // End mounts the final virtual window before seeking to the bottom.
   await view.getByRole('scrollbar').dispatchEvent('keydown', { key: 'End' });

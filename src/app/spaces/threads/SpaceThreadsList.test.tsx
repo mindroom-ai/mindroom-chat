@@ -97,7 +97,9 @@ const renderScenario = ({
   rooms: Room[];
   entries: ReturnType<typeof makeSpaceThreadEntry>[];
   sendStateEvent?: Parameters<typeof makeFakeListClient>[1];
-} & Partial<Pick<AllThreadsListProps, 'sections' | 'pinnedKeys' | 'scrollMemory' | 'scrollMemoryKey'>>) => {
+} & Partial<
+  Pick<AllThreadsListProps, 'sections' | 'pinnedKeys' | 'scrollMemory' | 'scrollMemoryKey'>
+>) => {
   const needsYouKeys = new Set(props.sections?.find(({ id }) => id === 'needsYou')?.rootIds);
   return renderAllThreadsList({
     mx: makeFakeListClient(rooms, sendStateEvent),

@@ -12,7 +12,8 @@ describe('useCompactScrollFallback', () => {
   const CARD = 100;
 
   const SECTION_HEADER = 32;
-  const sectionOfRow = (id: string) => (id.startsWith('#') ? id : undefined);
+  const sectionOfRow = (id: string) => (id.startsWith('#') ? id.slice(1) : undefined);
+  const sectionRowKey = (id: string) => `#${id}`;
 
   /** A list scrolled `scrollTop` down, with optional section headers in the order `ids`. */
   const list = (ids: string[], scrollTop: number) => {
@@ -32,9 +33,10 @@ describe('useCompactScrollFallback', () => {
       view.replaceChildren(
         ...shownIds.map((id) => {
           const row = document.createElement('div');
-          const isHeader = sectionOfRow(id) !== undefined;
-          if (!isHeader) row.setAttribute('data-scroll-anchor', id);
-          const height = isHeader ? SECTION_HEADER : CARD;
+          const section = sectionOfRow(id);
+          if (section) row.setAttribute('data-compact-section', section);
+          else row.setAttribute('data-scroll-anchor', id);
+          const height = section ? SECTION_HEADER : CARD;
           const start = rowTop;
           rowTop += height;
           row.getBoundingClientRect = () => {
@@ -140,6 +142,72 @@ describe('useCompactScrollFallback', () => {
     rerender({ order });
     expect(topOfB()).toBe(-10);
     expect(writes).toEqual([SECTION_HEADER + 10]);
+  });
+
+  it.each([
+    ['unfolding', true, false],
+    ['folding', false, true],
+  ])('keeps the top header in place when %s it', (_action, wasFolded, folded) => {
+    const orderFor = (closed: boolean) => [
+      '#needsYou',
+      ...(closed ? [] : ['$a', '$b']),
+      '#working',
+      '$c',
+      '$d',
+      '$e',
+      '$f',
+    ];
+    const order = orderFor(wasFolded);
+    const { view, show, writes } = list(order, 10);
+    const { rerender } = renderHook(
+      ({ rows }) => useCompactScrollFallback(rows, { current: view }, sectionOfRow, sectionRowKey),
+      { initialProps: { rows: order } }
+    );
+    const rows = orderFor(folded);
+    show(rows);
+    rerender({ rows });
+    expect(writes).toEqual([]);
+    expect(view.scrollTop).toBe(10);
+  });
+
+  it('anchors the visible header when a card arrives above it', () => {
+    const order = ['#needsYou', '$a', '#done', '$b', '$c', '$d', '$e'];
+    const { view, show } = list(order, SECTION_HEADER + CARD + 10);
+    const doneTop = () =>
+      view.querySelector('[data-compact-section="done"]')!.getBoundingClientRect().top;
+    const { rerender } = renderHook(
+      ({ rows }) => useCompactScrollFallback(rows, { current: view }, sectionOfRow, sectionRowKey),
+      { initialProps: { rows: order } }
+    );
+    const top = doneTop();
+    // The same refresh adds a card below the header too. It must not affect the scroll offset.
+    const rows = ['#needsYou', '$new', '$a', '#done', '$resolved', '$b', '$c', '$d', '$e'];
+    show(rows);
+    rerender({ rows });
+    expect(view.scrollTop).toBe(SECTION_HEADER + 2 * CARD + 10);
+    expect(doneTop()).toBe(top);
+  });
+
+  it('ignores a prepended inert leave row whose header has returned', () => {
+    const order = ['#working', '$a', '$b', '$c', '$d', '$e'];
+    const { view, show } = list(order, 10);
+    const leaving = document.createElement('div');
+    leaving.setAttribute('data-compact-section', 'working');
+    leaving.setAttribute('inert', '');
+    leaving.getBoundingClientRect = () => {
+      const top = CARD - view.scrollTop;
+      return { top, bottom: top + SECTION_HEADER } as DOMRect;
+    };
+    view.prepend(leaving);
+    const { rerender } = renderHook(
+      ({ rows }) => useCompactScrollFallback(rows, { current: view }, sectionOfRow, sectionRowKey),
+      { initialProps: { rows: order } }
+    );
+    const rows = ['#needsYou', '$new', ...order];
+    show(rows);
+    view.prepend(leaving);
+    rerender({ rows });
+    expect(view.scrollTop).toBe(SECTION_HEADER + CARD + 10);
   });
 
   it("does not move the list on top of another script's scroll, such as the list reopening on a card", () => {
