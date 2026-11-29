@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useRoomTriggers } from './useRoomTriggers';
 import {
+  clientTriggersOptions,
   invalidateTriggerQueries,
   isClientTriggersUnsupported,
   roomTriggersQueryKey,
@@ -347,7 +348,7 @@ describe('useRoomTriggers', () => {
       throw new TypeError('Failed to fetch');
     });
 
-    const { result } = renderHook(() => useRoomTriggers(room), {
+    const { result, rerender } = renderHook(() => useRoomTriggers(room), {
       wrapper: makeWrapper(queryClient),
     });
     await waitFor(() => expect(result.current.triggers.map((t) => t.triggerId)).toEqual(['room']));
@@ -365,12 +366,26 @@ describe('useRoomTriggers', () => {
       roomPath,
     ]);
 
+    let resolveClient!: (response: Response) => void;
+    const pendingClient = new Promise<Response>((resolve) => {
+      resolveClient = resolve;
+    });
     mocks.send.mockImplementation(async (path) => {
-      if (path === '/api/client/triggers') return clientResponse(makeRow('client'));
+      if (path === '/api/client/triggers') return pendingClient;
       throw new TypeError('Failed to fetch');
     });
+    act(() => {
+      void invalidateTriggerQueries(queryClient, mx, apiUrl);
+    });
+    expect(queryClient.getQueryState(clientTriggersOptions(mx, apiUrl).queryKey)).toMatchObject({
+      status: 'pending',
+      fetchStatus: 'fetching',
+    });
+    rerender(); // Observe the pending retry without relying on notification timing.
+    expect(result.current.triggers.map((t) => t.triggerId)).toEqual(['room']);
+
     await act(async () => {
-      await invalidateTriggerQueries(queryClient, mx, apiUrl);
+      resolveClient(clientResponse(makeRow('client')));
     });
     await waitFor(() =>
       expect(result.current.triggers.map((t) => t.triggerId)).toEqual(['client'])

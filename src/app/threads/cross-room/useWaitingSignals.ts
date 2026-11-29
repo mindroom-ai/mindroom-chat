@@ -15,15 +15,7 @@ const NO_WAITING = { waiting: EMPTY, expiry: undefined };
 export function useRoomSignalsVersion(
   mx: MatrixClient,
   roomIds: readonly string[],
-  {
-    enabled,
-    coalesceMs = COALESCE_MS,
-    nextExpiryTs,
-  }: {
-    enabled: boolean;
-    coalesceMs?: number;
-    nextExpiryTs?: number;
-  }
+  { enabled, coalesceMs = COALESCE_MS }: { enabled: boolean; coalesceMs?: number }
 ) {
   const [version, refresh] = useForceUpdate();
   useEffect(() => {
@@ -44,7 +36,6 @@ export function useRoomSignalsVersion(
       unsubscribe.forEach((stop) => stop());
     };
   }, [enabled, coalesceMs, mx, roomIds, refresh]);
-  useWorkflowDeadline(refresh, enabled ? nextExpiryTs : undefined);
   return { version, refresh };
 }
 
@@ -53,10 +44,9 @@ export const useWaitingThreadIds = (
   room: Room,
   mx: MatrixClient,
   userId: string | undefined,
-  candidateRootIds: readonly string[],
-  enabled: boolean
+  candidateRootIds: readonly string[]
 ): ReadonlySet<string> => {
-  const active = enabled && !!userId && typeof mx?.on === 'function' && candidateRootIds.length > 0;
+  const active = candidateRootIds.length > 0 && !!userId && typeof mx?.on === 'function';
   const roomIds = useMemo(() => [room.roomId], [room.roomId]);
   const entries = useAtomValue(active ? roomEntriesAtom(room.roomId) : noEntriesAtom);
   const { version, refresh } = useRoomSignalsVersion(mx, roomIds, {

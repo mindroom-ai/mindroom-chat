@@ -16,7 +16,7 @@ import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomF
 import { hasThreadScopeRules } from '../../event-store/threads/threadFilterScope';
 import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
-import { canPromoteWaitingThread } from '../../event-store/threads/threadWorkflow';
+import { isRestingLater } from '../../event-store/threads/threadWorkflow';
 import {
   collectWorkflowWakeTimes,
   overlayCrossRoomTriggers,
@@ -179,7 +179,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     if (waitingFilter) return activeRoomIds;
     const ids = new Set<string>();
     for (const { roomId, threadRecord } of allEntries) {
-      if (allowedRoomIds.has(roomId) && canPromoteWaitingThread(threadRecord.status, snoozeNow)) {
+      if (allowedRoomIds.has(roomId) && isRestingLater(threadRecord.status, snoozeNow)) {
         ids.add(roomId);
       }
     }

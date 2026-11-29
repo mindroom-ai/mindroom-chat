@@ -763,7 +763,6 @@ export const useThreadIndex = ({
     jobStates,
     refreshVersion: overviewRefreshCounter,
     disabled: Boolean(warmPeek),
-    waitingEnabled: !threadId,
   });
   const normalThreadRecordMap = warmPeek?.normalThreadRecordMap ?? records;
   const compactThreadRecordMap = warmPeek?.compactThreadRecordMap ?? compactRecords;

@@ -14,6 +14,7 @@ import {
   isNestedThreadReplyEvent,
   isZeroReplyStandaloneThreadRootEvent,
 } from '../../event-store/threads/compactThreadRootData';
+import { nextSnoozeWakeTs } from '../../event-store/threads/threadSnooze';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -124,12 +125,10 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
   );
   const nextExpiryTs = useMemo(() => {
     if (passive) return undefined;
-    let next: number | undefined;
-    for (const { nextScheduleExpiryTs } of standalone.values()) {
-      if (nextScheduleExpiryTs !== undefined)
-        next = Math.min(next ?? Infinity, nextScheduleExpiryTs);
-    }
-    return next;
+    return nextSnoozeWakeTs(
+      Array.from(standalone.values(), (s) => s.nextScheduleExpiryTs),
+      -Infinity
+    );
   }, [passive, standalone]);
   const refreshExpired = useCallback(() => {
     const now = Date.now();

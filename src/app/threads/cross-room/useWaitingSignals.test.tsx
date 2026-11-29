@@ -41,24 +41,3 @@ it('invalidates the waiting filter on signal-only changes and detaches when inac
   expect(listeners.size).toBe(0);
   expect(result.current).toBe(1);
 });
-
-it('wakes at the exact wait deadline, even without a Matrix update', () => {
-  vi.useFakeTimers();
-  const mx = {} as MatrixClient;
-  const roomIds: string[] = [];
-  const deadline = Date.now() + 250;
-  const { result } = renderHook(() =>
-    useRoomSignalsVersion(mx, roomIds, {
-      enabled: true,
-      nextExpiryTs: deadline,
-    })
-  );
-  act(() => {
-    vi.advanceTimersByTime(249);
-  });
-  expect(result.current.version).toBe(0);
-  act(() => {
-    vi.advanceTimersByTime(1);
-  });
-  expect(result.current.version).toBe(1);
-});

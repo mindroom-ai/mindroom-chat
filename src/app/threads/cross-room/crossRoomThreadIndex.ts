@@ -271,7 +271,7 @@ const getContentText = (content: Record<string, unknown> | undefined): string | 
 /** Room-wide state read once per synchronous batch of entry builds. */
 export const createCrossRoomThreadEntrySnapshot = (
   room: Room,
-  schedules = getRoomThreadSchedules(room).statusMap
+  schedules: Map<string, ThreadScheduledStatus>
 ) => {
   const tags = getRoomThreadTagSnapshotMap(room);
   const activeRunThreads = roomActiveRuns(room).threads;

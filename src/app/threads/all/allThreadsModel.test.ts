@@ -1,6 +1,6 @@
 import type { Room } from 'matrix-js-sdk';
 import { overlayCrossRoomTriggers } from '../../event-store/threads/threadWorkflowOverlay';
-import { canPromoteWaitingThread } from '../../event-store/threads/threadWorkflow';
+import { isRestingLater } from '../../event-store/threads/threadWorkflow';
 import { parseRoomTriggersResponse } from '../../triggers/roomTriggersApi';
 import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
@@ -164,9 +164,7 @@ it('treats triggers as Later, not scheduled, for indexed and zero-reply roots al
   const all = overlayCrossRoomTriggers(raw, triggers, NOW);
   // A trigger can make a room eligible for signal subscriptions with no schedules at all.
   expect(
-    all
-      .filter(({ threadRecord }) => canPromoteWaitingThread(threadRecord.status, NOW))
-      .map(({ key }) => key)
+    all.filter(({ threadRecord }) => isRestingLater(threadRecord.status, NOW)).map(({ key }) => key)
   ).toEqual([indexed.key, standalone.key]);
   const run = (now: number, waiting = false, filterState = createDefaultThreadFilterState()) =>
     filterAndSortMultiRoomThreads({

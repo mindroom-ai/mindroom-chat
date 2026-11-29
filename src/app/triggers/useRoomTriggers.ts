@@ -36,7 +36,7 @@ export function useRoomTriggers(room: Room) {
   const useFallback =
     unsupported ||
     clientQuery.data === 'unsupported' ||
-    (clientQuery.isError && clientQuery.data == null);
+    (clientQuery.errorUpdatedAt > 0 && clientQuery.data == null);
   const roomQuery = useQuery({
     ...triggerCacheOptions,
     queryKey: roomTriggersQueryKey(

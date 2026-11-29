@@ -36,11 +36,6 @@ export const hasForegroundWaitingSignal = (signals?: {
   pendingQuestion?: unknown;
 }): boolean => Boolean(signals?.pendingApproval || signals?.pendingQuestion);
 
-export const isAutomationLaterStatus = (status: ThreadWorkflowStatus): boolean =>
-  !status.isUnread &&
-  !status.hasWaitingSignal &&
-  (status.scheduledTaskCount > 0 || (status.activeTriggerCount ?? 0) > 0);
-
 /** Shared across thread views. First match wins. */
 export const classifyThreadWorkflow = (
   status: ThreadWorkflowStatus,
@@ -50,14 +45,18 @@ export const classifyThreadWorkflow = (
   if (isSnoozedAt(status.snoozedUntilTs, now)) return 'later';
   if (status.hasBackgroundApproval) return 'needsYou';
   if (status.isStreaming || status.hasBackgroundJob) return 'working';
-  if (isAutomationLaterStatus(status)) return 'later';
+  if (
+    !status.isUnread &&
+    !status.hasWaitingSignal &&
+    (status.scheduledTaskCount > 0 || (status.activeTriggerCount ?? 0) > 0)
+  ) {
+    return 'later';
+  }
   return 'needsYou';
 };
 
 export const isRestingLater = (status: ThreadWorkflowStatus, now: number): boolean =>
   classifyThreadWorkflow(status, now) === 'later' && !isSnoozedAt(status.snoozedUntilTs, now);
-
-export const canPromoteWaitingThread = isRestingLater;
 
 /**
  * When a Later thread comes back: the end of its active snooze, else its next scheduled run, else

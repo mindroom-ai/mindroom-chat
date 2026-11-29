@@ -6,7 +6,7 @@ import {
   type ThreadTrigger,
   type ThreadTriggerState,
 } from './threadTriggerIndex';
-import { canPromoteWaitingThread, hasForegroundWaitingSignal } from './threadWorkflow';
+import { hasForegroundWaitingSignal, isRestingLater } from './threadWorkflow';
 import type { ThreadRecord, ThreadStatusSnapshot } from './types';
 
 type WorkflowOverlay = {
@@ -86,7 +86,7 @@ export const overlayCrossRoomEntryWorkflow = <Entry extends WorkflowEntry>(
     hasWaitingSignal: undefined,
   });
   const unpromoted = withRecord(entry, base);
-  if (!readSignals || !canPromoteWaitingThread(base.status, now)) return { entry: unpromoted };
+  if (!readSignals || !isRestingLater(base.status, now)) return { entry: unpromoted };
   const signals = readSignals(unpromoted);
   if (!hasForegroundWaitingSignal(signals)) return { entry: unpromoted };
   return {
@@ -126,13 +126,11 @@ export const overlayCrossRoomTriggers = <
 
 export const collectWorkflowWakeTimes = (
   statuses: Iterable<{ snoozedUntilTs?: number }>,
-  triggers?: TriggersByRoom,
-  waitsUntil?: number
+  triggers?: TriggersByRoom
 ): (number | undefined)[] => {
   const times = Array.from(statuses, ({ snoozedUntilTs }) => snoozedUntilTs);
   triggers?.forEach((rows, roomId) => {
     for (const expiry of activeThreadTriggerExpiryTimes(rows, roomId)) times.push(expiry);
   });
-  if (waitsUntil !== undefined) times.push(waitsUntil);
   return times;
 };

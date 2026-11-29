@@ -23,7 +23,6 @@ export const buildRoomThreadSchedules = (
   now = Date.now()
 ) => {
   const statusMap = new Map<string, ThreadScheduledStatus>();
-  const completeTimestampThreads = new Set<string>();
   let nextExpiryTs: number | undefined;
 
   scheduledTaskEvents.forEach((event) => {
@@ -42,13 +41,7 @@ export const buildRoomThreadSchedules = (
 
     const current = statusMap.get(parsedTask.threadId) ?? EMPTY_THREAD_SCHEDULED_STATUS;
     const previousTimestampsComplete =
-      current.scheduledTaskCount === 0 || completeTimestampThreads.has(parsedTask.threadId);
-    const allTasksHaveTimestamps = executeAtTs !== undefined && previousTimestampsComplete;
-    if (allTasksHaveTimestamps) {
-      completeTimestampThreads.add(parsedTask.threadId);
-    } else {
-      completeTimestampThreads.delete(parsedTask.threadId);
-    }
+      current.scheduledTaskCount === 0 || current.nextScheduledTs !== undefined;
     const nextScheduledTs =
       executeAtTs === undefined || !previousTimestampsComplete
         ? undefined

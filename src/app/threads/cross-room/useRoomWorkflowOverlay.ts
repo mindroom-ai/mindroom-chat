@@ -5,7 +5,7 @@ import {
   type ThreadTrigger,
 } from '../../event-store/threads/threadTriggerIndex';
 import { getCurrentThreadIgnoreEntry } from '../../event-store/threads/threadIgnoreLookup';
-import { canPromoteWaitingThread } from '../../event-store/threads/threadWorkflow';
+import { isRestingLater } from '../../event-store/threads/threadWorkflow';
 import {
   applyThreadWorkflowOverlay,
   collectWorkflowWakeTimes,
@@ -47,7 +47,6 @@ export function useRoomWorkflowOverlay({
   jobStates,
   refreshVersion,
   disabled = false,
-  waitingEnabled = true,
 }: {
   room: Room;
   mx: MatrixClient;
@@ -60,7 +59,6 @@ export function useRoomWorkflowOverlay({
   jobStates?: ReadonlyMap<string, ThreadBackgroundState>;
   refreshVersion?: number;
   disabled?: boolean;
-  waitingEnabled?: boolean;
 }) {
   const wakeTimes = useMemo(() => {
     if (disabled) return NO_WAKE_TIMES;
@@ -92,7 +90,7 @@ export function useRoomWorkflowOverlay({
         },
         cache
       );
-      if (waitingEnabled && canPromoteWaitingThread(next.status, snoozeNow)) candidates.add(id);
+      if (isRestingLater(next.status, snoozeNow)) candidates.add(id);
       return next;
     };
     const normal = overlayMap(records, overlay);
@@ -108,20 +106,13 @@ export function useRoomWorkflowOverlay({
     triggers,
     room,
     snoozeNow,
-    waitingEnabled,
     activeRunThreads,
     jobStates,
     roomIgnored,
     userId,
     refreshVersion,
   ]);
-  const waitingIds = useWaitingThreadIds(
-    room,
-    mx,
-    userId,
-    unpromoted.candidates,
-    !disabled && waitingEnabled
-  );
+  const waitingIds = useWaitingThreadIds(room, mx, userId, unpromoted.candidates);
   return useMemo(() => {
     const { records, compactRecords } = unpromoted;
     if (disabled || !waitingIds.size) return { records, compactRecords, snoozeNow };
@@ -129,7 +120,7 @@ export function useRoomWorkflowOverlay({
       let next = input;
       for (const id of waitingIds) {
         const record = input.get(id);
-        if (!record || !canPromoteWaitingThread(record.status, snoozeNow)) continue;
+        if (!record || !isRestingLater(record.status, snoozeNow)) continue;
         if (next === input) next = new Map(input);
         next.set(
           id,
