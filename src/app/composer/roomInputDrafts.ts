@@ -343,7 +343,8 @@ export const homeAskHasActivityAtom = (userId: string) => {
   const uploadsAtom = composerUploadItemsAtom(draftKey, HOME_ASK_VIEW);
   const pendingAtom = homeAskPendingAtomFamily(userId);
   return atom(
-    (get) => get(draftAtom).length > 0 || get(uploadsAtom).length > 0 || get(pendingAtom) !== undefined
+    (get) =>
+      get(draftAtom).length > 0 || get(uploadsAtom).length > 0 || get(pendingAtom) !== undefined
   );
 };
 
