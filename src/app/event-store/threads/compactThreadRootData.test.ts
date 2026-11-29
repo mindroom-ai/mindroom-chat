@@ -6,6 +6,7 @@ import {
   getCompactCachedThreadActivityTs,
   getCompactCachedThreadRootPreviewInfo,
   getCompactThreadRootBodyPreviewText,
+  getCompactThreadRootPreviewInfo,
   isZeroReplyStandaloneThreadRootEvent,
   mergeCompactThreadRootData,
   pickPreferredThreadRootPreviewText,
@@ -76,6 +77,47 @@ const makeThread = (id: string, rootEvent?: ReturnType<typeof makeEvent>) =>
     id,
     rootEvent,
   }) as never;
+
+it('memoizes a root preview but not across edits or redaction of the same SDK event', () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@member:example.org' });
+  const room = new Room('!room:example.org', mx, '@member:example.org');
+  const raw = { room_id: room.roomId, sender: '@member:example.org', type: 'm.room.message' };
+  const root = new MatrixEvent({
+    ...raw,
+    event_id: '$root',
+    origin_server_ts: 1,
+    content: { body: 'Original' },
+  });
+  const read = () => getCompactThreadRootPreviewInfo(root);
+  const beforeEdit = read();
+  expect(beforeEdit).toEqual({ sourceTs: 1, previewText: 'Original' });
+  expect(read()).toBe(beforeEdit);
+  root.makeReplaced(
+    new MatrixEvent({
+      ...raw,
+      event_id: '$edit',
+      origin_server_ts: 2,
+      content: {
+        'm.new_content': { body: 'Edited' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      },
+    })
+  );
+  const edited = read();
+  expect(edited).toEqual({ sourceTs: 2, previewText: 'Edited' });
+  expect(read()).toBe(edited);
+  root.makeRedacted(
+    new MatrixEvent({
+      ...raw,
+      event_id: '$redaction',
+      type: 'm.room.redaction',
+      redacts: '$root',
+      content: {},
+    }),
+    room
+  );
+  expect(read()).toBeUndefined();
+});
 
 describe('buildCompactThreadRootData', () => {
   const makeRoom = (eventsById?: Record<string, ReturnType<typeof makeEvent>>) =>

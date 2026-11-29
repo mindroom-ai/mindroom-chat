@@ -27,6 +27,7 @@ import {
 } from '../../event-store/sdk/readOnlyEventMapper';
 import { getSummaryLatestEvent } from '../../event-store/cache/cachedThreadSummary';
 import { isVisibleThreadReplyEvent } from '../../event-store/threads/threadUtils';
+import type { RoomOverviewReuse } from './roomOverviewReuse';
 
 /**
  * Per page, not per mount: returning to a room's overview must not read every
@@ -97,7 +98,8 @@ export const useRoomThreadList = (
   overviewChanges: ThreadRecordChanges,
   overviewRefreshCounter: number,
   uncommittedBackPeek = false,
-  allowWarmCache = true
+  allowWarmCache = true,
+  reuseCacheRef?: RoomOverviewReuse['reuseCacheRef']
 ) => {
   const mx = useMatrixClient();
   const engine = useSyncEngine();
@@ -377,7 +379,7 @@ export const useRoomThreadList = (
   }, [enabled, room, version, warmList]);
   // The marks of the last build. A count checks the threads it marked (a reply, the reader's
   // receipt in a thread), not every thread of the room, and keeps the map while no mark changed.
-  const builtUnreadsRef = useRef<ReadonlyMap<string, boolean>>(undefined);
+  const builtUnreadsRef = useRef(reuseCacheRef?.current.threadUnreads);
   const threadUnreads = useMemo(() => {
     // A receipt raises the count and leaves the list as it was.
     void overviewRefreshCounter;
@@ -398,9 +400,11 @@ export const useRoomThreadList = (
     [enabled, rawThreads, threadUnreads, warmList]
   );
   useLayoutEffect(() => {
-    if (enabled && !paused)
+    if (enabled && !paused) {
       lastWarmThreadList = { room, userId, rawThreads, threadUnreads, threads };
-  }, [enabled, paused, rawThreads, room, threadUnreads, threads, userId]);
+      if (reuseCacheRef) reuseCacheRef.current.threadUnreads = threadUnreads;
+    }
+  }, [enabled, paused, rawThreads, reuseCacheRef, room, threadUnreads, threads, userId]);
   const fullyLoaded = roomThreadListIsComplete(room);
 
   return {

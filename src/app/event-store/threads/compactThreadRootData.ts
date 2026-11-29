@@ -139,6 +139,17 @@ const hasCompactThreadActivity = (thread: Thread, rootEvent: MatrixEvent | undef
   return linkedReplyState ? !linkedReplyState.historyComplete : false;
 };
 
+const previewCache = new WeakMap<
+  MatrixEvent,
+  {
+    editedEvent: MatrixEvent | undefined;
+    isRedacted: boolean;
+    content: ReturnType<MatrixEvent['getContent']>;
+    editContent: ReturnType<MatrixEvent['getContent']> | undefined;
+    preview: CompactThreadRootPreviewInfo | undefined;
+  }
+>();
+
 export const getCompactThreadRootPreviewInfo = (
   event: MatrixEvent | undefined,
   options?: {
@@ -155,16 +166,28 @@ export const getCompactThreadRootPreviewInfo = (
     (options?.eventId && options.room
       ? getEditedEvent(options.eventId, event, options.room.getUnfilteredTimelineSet())
       : undefined);
-  const content = getLatestMessageContent(event, editedEvent) as
-    Record<string, unknown> | null | undefined;
-  const previewText = getThreadMessagePreviewText(content);
-  if (!previewText) return undefined;
+  // Resolve timeline-only replacements before the memo lookup: a detached root may not have
+  // its latest replacement set on the SDK object yet.
+  const isRedacted = event.isRedacted();
+  const content = event.getContent();
+  const editContent = editedEvent?.getContent();
+  const cached = previewCache.get(event);
+  if (
+    cached &&
+    cached.editedEvent === editedEvent &&
+    cached.isRedacted === isRedacted &&
+    cached.content === content &&
+    cached.editContent === editContent
+  )
+    return cached.preview;
 
+  const previewText = getThreadMessagePreviewText(getLatestMessageContent(event, editedEvent));
   const sourceTs = editedEvent?.getTs() ?? event.getTs();
-  return {
-    previewText,
-    sourceTs: Number.isFinite(sourceTs) ? sourceTs : 0,
-  };
+  const preview = previewText
+    ? { previewText, sourceTs: Number.isFinite(sourceTs) ? sourceTs : 0 }
+    : undefined;
+  previewCache.set(event, { editedEvent, isRedacted, content, editContent, preview });
+  return preview;
 };
 
 export const getCompactThreadRootBodyPreviewText = (
