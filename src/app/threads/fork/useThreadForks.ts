@@ -152,8 +152,8 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
   const onDecrypted = (event: MatrixEvent) => {
     if (event.getRoomId() === room.roomId) update(event);
   };
-  const onThread = ({ rootEvent }: Thread) => {
-    if (rootEvent) update(rootEvent);
+  const onThread = (thread: Thread | undefined) => {
+    if (thread?.rootEvent) update(thread.rootEvent);
   };
   const onReset = (eventRoom?: Room, timelineSet?: EventTimelineSet) => {
     if (eventRoom !== room || timelineSet?.thread) return;
