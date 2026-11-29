@@ -30,8 +30,11 @@ const anchorKey = ({ dataset }: HTMLElement, sectionRowKey?: SectionRowKey) => {
 };
 
 const rowsInView = (view: HTMLElement, order: readonly string[], sectionRowKey?: SectionRowKey) => {
-  const viewTop = view.getBoundingClientRect().top;
   const elements = view.querySelectorAll<HTMLElement>(ANCHOR_ROWS);
+  if (elements.length === 0) return undefined;
+  const viewTop =
+    view.getBoundingClientRect().top +
+    (Number.parseFloat(getComputedStyle(view).scrollPaddingTop) || 0);
   // The rows stack in one column: find the first one in view by halving, so a reader far down a
   // long list costs a few layout reads rather than one per row above the view.
   let low = 0;

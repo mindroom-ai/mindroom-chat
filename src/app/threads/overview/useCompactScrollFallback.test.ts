@@ -16,8 +16,9 @@ describe('useCompactScrollFallback', () => {
   const sectionRowKey = (id: string) => `#${id}`;
 
   /** A list scrolled `scrollTop` down, with optional section headers in the order `ids`. */
-  const list = (ids: string[], scrollTop: number) => {
+  const list = (ids: string[], scrollTop: number, contentTop = 0) => {
     const view = document.createElement('div');
+    document.body.append(view);
     let offset = scrollTop;
     const writes: number[] = [];
     Object.defineProperty(view, 'scrollTop', {
@@ -29,7 +30,7 @@ describe('useCompactScrollFallback', () => {
     });
     view.getBoundingClientRect = () => ({ top: 0, bottom: 400 }) as DOMRect;
     const show = (shownIds: string[]) => {
-      let rowTop = 0;
+      let rowTop = contentTop;
       view.replaceChildren(
         ...shownIds.map((id) => {
           const row = document.createElement('div');
@@ -60,6 +61,7 @@ describe('useCompactScrollFallback', () => {
   };
 
   afterEach(() => {
+    document.body.replaceChildren();
     vi.unstubAllGlobals();
   });
 
@@ -88,6 +90,34 @@ describe('useCompactScrollFallback', () => {
     show(['$d', ...ids]);
     rerender({ live: ['$d', ...ids] });
     expect(view.scrollTop).toBe(250);
+  });
+
+  it('anchors the first card below the floating header when a card prepends in its section', () => {
+    const order = ['#working', '$a', '$b', '$c'];
+    const scrollTop = 10;
+    const { view, show } = list(order, scrollTop, 160 + scrollTop - SECTION_HEADER);
+    view.style.scrollPaddingTop = '160px';
+    expect(getComputedStyle(view).scrollPaddingTop).toBe('160px');
+    const cardTop = () =>
+      view.querySelector('[data-scroll-anchor="$a"]')!.getBoundingClientRect().top;
+    const { rerender } = renderHook(
+      ({ rows }) => useCompactScrollFallback(rows, { current: view }, sectionOfRow, sectionRowKey),
+      { initialProps: { rows: order } }
+    );
+    // The floating header fully covers the section header, but not the first card.
+    expect(
+      view.querySelector('[data-compact-section="working"]')!.getBoundingClientRect().bottom
+    ).toBe(160);
+    const top = cardTop();
+    expect(top).toBe(160);
+
+    const rows = ['#working', '$new', '$a', '$b', '$c'];
+    show(rows);
+    rerender({ rows });
+    expect({ scrollTop: view.scrollTop, cardTop: cardTop() }).toEqual({
+      scrollTop: scrollTop + CARD,
+      cardTop: top,
+    });
   });
 
   it('keeps its place when the topmost card in view moves to the top, by the card after it', () => {
@@ -158,16 +188,22 @@ describe('useCompactScrollFallback', () => {
       '$f',
     ];
     const order = orderFor(wasFolded);
-    const { view, show, writes } = list(order, 10);
+    const { view, show, writes } = list(order, 10, 180);
+    view.style.scrollPaddingTop = '160px';
+    const headerTop = () =>
+      view.querySelector('[data-compact-section="needsYou"]')!.getBoundingClientRect().top;
     const { rerender } = renderHook(
       ({ rows }) => useCompactScrollFallback(rows, { current: view }, sectionOfRow, sectionRowKey),
       { initialProps: { rows: order } }
     );
+    const top = headerTop();
+    expect(top).toBe(170);
     const rows = orderFor(folded);
     show(rows);
     rerender({ rows });
     expect(writes).toEqual([]);
     expect(view.scrollTop).toBe(10);
+    expect(headerTop()).toBe(top);
   });
 
   it('anchors the visible header when a card arrives above it', () => {
