@@ -210,6 +210,7 @@ export function AllThreadsContent({
           entryKeys={displayKeys}
           entryByKey={result.entryByKey}
           sections={sectionsEnabled ? result.sections : undefined}
+          needsYouActivityTs={sectionsEnabled ? result.needsYouActivityTs : undefined}
           foldedSections={compactSections.folded}
           sectionOrder={compactSections.order}
           columns={columnsEnabled}

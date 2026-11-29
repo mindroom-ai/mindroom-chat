@@ -271,3 +271,39 @@ it('intersects symbolic room and sender terms with DM, waiting and agent predica
   expect(select('', { agent: 'include' })).toEqual(['$agent', '$agentDm']);
   expect(select('', { agent: 'exclude' })).toEqual(['$foreign', '$dm']);
 });
+
+it('returns needsYouActivityTs for grouped sections regardless of List sort direction', () => {
+  const roomId = '!garden:example.org';
+  const olderTs = NOW - 2 * 24 * 60 * 60 * 1000;
+  const recentTs = NOW - 60_000;
+  const entries = [
+    makeSpaceThreadEntry({
+      roomId,
+      threadRootId: '$older',
+      isUnread: true,
+      lastActivityTs: olderTs,
+    }),
+    makeSpaceThreadEntry({
+      roomId,
+      threadRootId: '$recent',
+      isUnread: true,
+      lastActivityTs: recentTs,
+    }),
+  ];
+  const roomsById = new Map<string, ThreadSearchRoom>([[roomId, { name: 'Garden', kind: 'room' }]]);
+  const result = filterAndSortMultiRoomThreads({
+    entries,
+    roomsById,
+    allowedRoomIds: new Set([roomId]),
+    filterState: { ...createDefaultThreadFilterState(), sortDirection: 'asc' },
+    hasMindroomAgents: true,
+    groupSections: true,
+    snoozeNow: NOW,
+  });
+  expect(result.needsYouActivityTs).toEqual(
+    new Map([
+      [entries[0]!.key, olderTs],
+      [entries[1]!.key, recentTs],
+    ])
+  );
+});

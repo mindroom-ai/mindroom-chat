@@ -56,6 +56,7 @@ export type AllThreadsResult = {
   scopedRecords: ReadonlyMap<string, ThreadRecord>;
   orderedKeys: string[];
   sections: CompactThreadSection[];
+  needsYouActivityTs?: ReadonlyMap<string, number>;
   nextQuietWakeTs?: number;
   nextFilterWakeTs?: number;
   statusCounts: StatusCounts;
@@ -181,6 +182,7 @@ export const filterAndSortMultiRoomThreads = ({
     scopedRecords: keyedRecordMap,
     orderedKeys,
     sections: grouped?.sections ?? [],
+    needsYouActivityTs: grouped?.needsYouActivityTs,
     nextQuietWakeTs: grouped?.nextQuietWakeTs,
     nextFilterWakeTs: matcher.nextWakeTs(),
     statusCounts,

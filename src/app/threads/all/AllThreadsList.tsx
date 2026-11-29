@@ -307,7 +307,7 @@ export function AllThreadsList({
   });
   const resolvedNeedsYouActivityTs = useMemo(() => {
     if (needsYouActivityTs) return needsYouActivityTs;
-    if (!timeBands || !sections) return undefined;
+    if (!sections) return undefined;
     const needsYou = sections.find(({ id }) => id === 'needsYou');
     if (!needsYou) return undefined;
     return new Map(
@@ -316,7 +316,7 @@ export function AllThreadsList({
         return ts === undefined ? [] : ([[id, ts]] as const);
       })
     );
-  }, [entryByKey, needsYouActivityTs, sections, timeBands]);
+  }, [entryByKey, needsYouActivityTs, sections]);
   const bandNow = useTimeBandNow(Boolean(resolvedNeedsYouActivityTs) || timeBands);
   const pins = useMemo(() => {
     const ids = new Set<string>();
