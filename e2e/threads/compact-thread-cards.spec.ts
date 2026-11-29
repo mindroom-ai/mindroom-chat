@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type CDPSession, type Locator, type Page } from '@playwright/test';
+import { ALL_THEME_NAMES } from '../../src/app/preferences/themeNames';
 
 const cardGeometry = (page: Page) =>
   page.locator('[data-thread-root-id]').evaluateAll((cards) =>
@@ -154,6 +155,28 @@ test("a phone card's last row shows each mark whole or not at all, clear of the 
   await page.screenshot({ path: testInfo.outputPath('compact-thread-cards-crowded-phone.png') });
 });
 
+type TouchPoint = { x: number; y: number };
+const dragTouch = async (touch: CDPSession, points: TouchPoint[], { release = true } = {}) => {
+  const [first, ...rest] = points;
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ ...first!, id: 1 }],
+  });
+  for (const point of rest) {
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ ...point, id: 1 }],
+    });
+  }
+  if (release) await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+};
+
+const dragPath = (from: TouchPoint, dx: number, dy: number) =>
+  Array.from({ length: 9 }, (_, step) => ({
+    x: from.x + (dx * step) / 8,
+    y: from.y + (dy * step) / 8,
+  }));
+
 test.describe('compact card swipe', () => {
   test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 500 } });
 
@@ -186,21 +209,6 @@ test.describe('compact card swipe', () => {
     const bounds = await card.boundingBox();
     if (!bounds) throw new Error('Card has no bounds');
     const y = bounds.y + bounds.height / 2;
-    const drag = async (points: { x: number; y: number }[], { release = true } = {}) => {
-      const [first, ...rest] = points;
-      await touch.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [{ ...first!, id: 1 }],
-      });
-      for (const point of rest) {
-        await touch.send('Input.dispatchTouchEvent', {
-          type: 'touchMove',
-          touchPoints: [{ ...point, id: 1 }],
-        });
-      }
-      if (release)
-        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    };
     const across = (fromX: number, toX: number, atY = y) =>
       Array.from({ length: 9 }, (_, step) => ({ x: fromX + ((toX - fromX) * step) / 8, y: atY }));
     const notResolved = async () => {
@@ -209,15 +217,15 @@ test.describe('compact card swipe', () => {
     };
 
     // A short swipe springs back.
-    await drag(across(bounds.x + bounds.width - 30, bounds.x + bounds.width - 90));
+    await dragTouch(touch, across(bounds.x + bounds.width - 30, bounds.x + bounds.width - 90));
     await notResolved();
 
     // A touch that starts at the screen edge belongs to the edge swipe.
-    await drag(across(385, 150));
+    await dragTouch(touch, across(385, 150));
     await notResolved();
 
     // Past the threshold the strip arms; letting go resolves the card.
-    await drag(across(bounds.x + bounds.width - 30, bounds.x + 60), { release: false });
+    await dragTouch(touch, across(bounds.x + bounds.width - 30, bounds.x + 60), { release: false });
     await expect(page.locator('[data-compact-card-swipe="action"]')).toHaveAttribute(
       'data-armed',
       'true'
@@ -229,7 +237,7 @@ test.describe('compact card swipe', () => {
     await expect(page.locator('body')).not.toHaveAttribute('data-opened-thread');
 
     // The same swipe on a resolved card reopens it.
-    await drag(across(bounds.x + bounds.width - 30, bounds.x + 60));
+    await dragTouch(touch, across(bounds.x + bounds.width - 30, bounds.x + 60));
     await expect(card).not.toHaveAttribute('data-attention-state', 'resolved');
 
     // A vertical drag still scrolls the list and resolves nothing.
@@ -239,7 +247,8 @@ test.describe('compact card swipe', () => {
     });
     const box = await view.boundingBox();
     if (!box) throw new Error('View has no bounds');
-    await drag(
+    await dragTouch(
+      touch,
       Array.from({ length: 13 }, (_, step) => ({
         x: box.x + box.width / 2,
         y: box.y + box.height * 0.75 - step * 15,
@@ -251,6 +260,70 @@ test.describe('compact card swipe', () => {
     // A tap still opens the thread.
     await card.tap();
     await expect(page.locator('body')).toHaveAttribute('data-opened-thread', '$thread-2');
+    await touch.detach();
+  });
+
+  test('an overflowing Columns board pans from a card in either direction without swiping it', async ({
+    page,
+  }) => {
+    // At 50% zoom, 420px clears the Columns minimum but cannot fit three open columns.
+    await page.setViewportSize({ width: 420, height: 500 });
+    await page.goto('/e2e/fixtures/compact-thread-cards.html?columns=1');
+    await page.locator('body[data-fixture-ready="true"]').waitFor();
+    const board = page.locator('[data-compact-columns-board]');
+    const bodies = board.locator('[data-compact-column-body]');
+    await expect(bodies).toHaveCount(3);
+    const horizontalOverflow = () => board.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(await horizontalOverflow()).toBeGreaterThan(1);
+    expect(
+      await bodies.evaluateAll((els) => els.map((el) => getComputedStyle(el).touchAction))
+    ).toEqual(['auto', 'auto', 'auto']);
+
+    const touch = await page.context().newCDPSession(page);
+    const card = board.locator('[data-thread-root-id="$thread-24"]');
+    const cardCenter = async (target: Locator) => {
+      const box = await target.boundingBox();
+      if (!box) throw new Error('Card has no bounds');
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const scrollLeft = () => board.evaluate((el) => el.scrollLeft);
+    const swipeAction = board.locator('[data-compact-card-swipe="action"]');
+
+    await dragTouch(touch, dragPath(await cardCenter(card), -145, 0), { release: false });
+    await expect.poll(scrollLeft).toBeGreaterThan(0);
+    await expect(swipeAction).toHaveCount(0);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const scrolled = await scrollLeft();
+    await dragTouch(touch, dragPath(await cardCenter(card), 145, 0));
+    await expect.poll(scrollLeft).toBeLessThan(scrolled);
+    await expect(card).not.toHaveAttribute('data-attention-state', 'resolved');
+    await expect(swipeAction).toHaveCount(0);
+
+    const column = bodies.first();
+    expect(await column.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    const box = await column.boundingBox();
+    if (!box) throw new Error('Column body has no bounds');
+    // Chromium consumes a tap during a fling. Wait for native scrolling to finish before folding.
+    await column.evaluate((el) => {
+      el.addEventListener('scrollend', () => el.setAttribute('data-scroll-settled', 'true'), {
+        once: true,
+      });
+    });
+    await dragTouch(
+      touch,
+      dragPath({ x: box.x + box.width / 2, y: box.y + box.height * 0.75 }, 0, -150)
+    );
+    await expect.poll(() => column.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(column).toHaveAttribute('data-scroll-settled', 'true');
+
+    // Folding the middle column makes the board fit, so card swipes are available again.
+    await board.locator('[data-compact-column-header="working"]').tap();
+    await expect(board.locator('[data-compact-column-rail="working"]')).toBeVisible();
+    await expect.poll(horizontalOverflow).toBeLessThanOrEqual(1);
+    await expect(column).toHaveCSS('touch-action', 'pan-y pinch-zoom');
+    const fittingCard = board.locator('[data-thread-root-id="$thread-25"]');
+    await dragTouch(touch, dragPath(await cardCenter(fittingCard), -145, 0));
+    await expect(fittingCard).toHaveAttribute('data-attention-state', 'resolved');
     await touch.detach();
   });
 
@@ -298,3 +371,93 @@ test.describe('compact card swipe', () => {
     await touch.detach();
   });
 });
+
+const laterFixture = '/e2e/fixtures/compact-thread-cards.html?later=1';
+const beforeLater = process.env.TRIGGER_LATER_BEFORE === '1';
+const phonePalettes = new Set(['light', 'dark', 'matcha', 'catppuccinLatte', 'orange']);
+const shotPalettes = new Set(['light', 'dark', 'matcha', 'orange']);
+
+for (const theme of ALL_THEME_NAMES) {
+  test(`Later card grid: resting, unread and accessible in ${theme}`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(
+      beforeLater && !shotPalettes.has(theme),
+      'Only the comparison palettes need before shots'
+    );
+    await page.setViewportSize({ width: phonePalettes.has(theme) ? 390 : 800, height: 920 });
+    await page.goto(`${laterFixture}&theme=${theme}`);
+    const cards = page.locator('[data-thread-root-id]');
+    await expect(cards).toHaveCount(8);
+    if (shotPalettes.has(theme)) {
+      await page.screenshot({
+        path: testInfo.outputPath(`${beforeLater ? 'before' : 'after'}-card-grid-${theme}.png`),
+      });
+    }
+    if (beforeLater) return;
+
+    const neutral = await cards.last().evaluate((card) => getComputedStyle(card).backgroundColor);
+    for (const index of [3, 4]) {
+      const card = cards.nth(index);
+      await expect(card).toHaveCSS('background-color', neutral);
+      await expect(card).not.toHaveCSS('box-shadow', 'none');
+      await expect(card.locator('[data-compact-card-later-badge]')).toHaveAttribute(
+        'data-compact-card-later-badge',
+        index === 3 ? 'scheduled' : 'trigger'
+      );
+    }
+    await expect(cards.nth(1)).not.toHaveCSS('background-color', neutral);
+    await expect(cards.nth(2)).toHaveCSS(
+      'background-color',
+      await cards.nth(1).evaluate((card) => getComputedStyle(card).backgroundColor)
+    );
+    await expect(cards.nth(0).locator('[data-compact-card-later-badge]')).toHaveCount(0);
+    await expect(cards.nth(0).locator('[data-thread-snoozed]')).toBeVisible();
+    await expect(cards.nth(5).locator('[data-compact-card-resolved-badge]')).toHaveCount(1);
+    await expect(cards.nth(5).locator('[data-compact-card-later-badge]')).toHaveCount(0);
+    const both = cards.nth(6);
+    await expect(both.locator('[data-compact-card-later-badge]')).toHaveAttribute(
+      'data-compact-card-later-badge',
+      'scheduled'
+    );
+    await expect(both.getByRole('img', { name: /Next task/ })).toBeVisible();
+    await expect(both.locator('[data-thread-triggers]')).toHaveAttribute(
+      'title',
+      /documentation project/
+    );
+
+    // Measure the painted preview after compositing its opacity over the tinted card surface.
+    const contrast = await cards.nth(2).evaluate((card) => {
+      const preview = getComputedStyle(card.querySelector('[data-compact-card-preview]')!);
+      const rgb = (color: string) => (color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+      const luminance = (channels: number[]) =>
+        channels.reduce((sum, channel, index) => {
+          const s = channel / 255;
+          return (
+            sum +
+            ([0.2126, 0.7152, 0.0722][index] ?? 0) *
+              (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)
+          );
+        }, 0);
+      const background = rgb(getComputedStyle(card).backgroundColor);
+      const alpha = Number(preview.opacity);
+      const foreground = rgb(preview.color).map(
+        (channel, index) => alpha * channel + (1 - alpha) * (background[index] ?? 0)
+      );
+      const levels = [luminance(background), luminance(foreground)];
+      return (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    if (phonePalettes.has(theme)) {
+      const { indicatorRight, menuLeft } = await both.evaluate((card) => ({
+        indicatorRight: card
+          .querySelector('[data-compact-card-reply-count]')!
+          .getBoundingClientRect().right,
+        menuLeft: card
+          .parentElement!.querySelector('[aria-label="More options"]')!
+          .getBoundingClientRect().left,
+      }));
+      expect(indicatorRight).toBeLessThan(menuLeft);
+    }
+  });
+}

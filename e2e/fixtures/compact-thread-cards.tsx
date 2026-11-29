@@ -8,6 +8,11 @@ import i18n from '../../src/app/i18n/i18n';
 import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { CompactThreadCard } from '../../src/app/threads/overview/CompactThreadCard';
+import { CompactThreadColumns } from '../../src/app/threads/overview/CompactThreadColumns';
+import type {
+  CompactThreadSection,
+  CompactThreadSectionId,
+} from '../../src/app/threads/overview/compactThreadSections';
 import {
   CompactCardSwipe,
   useCompactCardSwipeList,
@@ -28,9 +33,11 @@ import type { CompactThreadCardViewModel } from '../../src/app/event-store/threa
 // its thread in `body[data-opened-thread]`.
 // Query parameters: `lang` (default en), `theme` (a theme name such as dark or green; default
 // light) and `crowded` (any value: busy placeholder cards instead, each with three
-// writers, tags and a client plugin's pull request chips in its last row).
+// writers, tags and a client plugin's pull request chips in its last row), and `columns` (the
+// zoomed-out Columns board).
 
 const params = new URLSearchParams(window.location.search);
+if (params.has('columns')) document.documentElement.style.fontSize = '50%';
 applyThemeToDom(THEMES.find((theme) => theme.id === `${params.get('theme')}-theme`) ?? LightTheme);
 
 const avatar = (background: string, label: string) =>
@@ -60,6 +67,7 @@ type Sample = {
   isStreaming?: boolean;
   isResolved?: boolean;
   scheduled?: string;
+  trigger?: string;
   snoozedUntilTs?: number;
   /** A client plugin's chips on the card (the pull request plugin's), and a count of the rest. */
   pullRequest?: { repo: string; number: number; more?: number };
@@ -187,6 +195,30 @@ const crowdedSamples: Sample[] = [
   },
 ];
 
+const laterSample = (sample: Partial<Sample> & { title: string }): Sample => ({
+  preview: 'The latest notes are ready to review.',
+  messageCount: 4,
+  lastActivityTs: minutes(36),
+  ...sample,
+});
+const schedule = 'Every weekday at 09:00';
+const trigger = 'Watch for new release notes in the documentation project';
+const laterSamples = [
+  laterSample({
+    title: 'Snoozed · Inventory follow-up',
+    snoozedUntilTs: days(-2),
+    scheduled: schedule,
+    trigger,
+  }),
+  laterSample({ title: 'Scheduled · Daily build digest', scheduled: schedule }),
+  laterSample({ title: 'Triggered · Release notes', trigger }),
+  laterSample({ title: 'Unread · Daily metrics', scheduled: schedule, isUnread: true }),
+  laterSample({ title: 'Unread · Documentation watch', trigger, isUnread: true }),
+  laterSample({ title: 'Resolved · First draft', isResolved: true, scheduled: schedule, trigger }),
+  laterSample({ title: 'Scheduled and triggered · Changelog', scheduled: schedule, trigger }),
+  laterSample({ title: 'Open · Planning notes' }),
+];
+
 // The pull request plugin's chips, drawn as its styles.css draws them: a row that keeps its size
 // (`flex: none`), so on a phone the card's last row can run out of room.
 const chipStyle = {
@@ -252,6 +284,10 @@ const toViewModel = (sample: Sample, index: number): CompactThreadCardViewModel 
     scheduledDisplayText: sample.scheduled,
     snoozedUntilTs: sample.snoozedUntilTs,
     scheduledTaskLabel: sample.scheduled ? `Next task ${sample.scheduled}` : undefined,
+    ...(sample.trigger && {
+      triggerDisplayText: sample.trigger,
+      triggerLabel: `Active trigger: ${sample.trigger}`,
+    }),
     lastActivityTs: sample.lastActivityTs,
     lastActivityTitle: new Date(sample.lastActivityTs).toLocaleString(i18n.language),
   };
@@ -262,7 +298,9 @@ const openThread = (threadRootId: string) => {
 };
 
 function Fixture() {
-  const [items, setItems] = useState(params.has('crowded') ? crowdedSamples : samples);
+  const [items, setItems] = useState(
+    params.has('later') ? laterSamples : params.has('crowded') ? crowdedSamples : samples
+  );
   const listRef = useRef<HTMLDivElement>(null);
   useCompactCardSwipeList(listRef);
   const setResolved = (index: number, isResolved: boolean) =>
@@ -328,8 +366,52 @@ function Fixture() {
   );
 }
 
+const columnSections: CompactThreadSection[] = [
+  { id: 'needsYou', rootIds: Array.from({ length: 24 }, (_, index) => String(index)) },
+  { id: 'working', rootIds: ['24'] },
+  { id: 'done', rootIds: ['25'] },
+];
+const columnSample = laterSample({ title: 'Example discussion' });
+
+function ColumnsFixture() {
+  const [folded, setFolded] = useState<CompactThreadSectionId[]>([]);
+  const [resolvedId, setResolvedId] = useState<string>();
+  return (
+    <div className={css.ViewColumns} style={{ blockSize: '300px' }}>
+      <CompactThreadColumns
+        sections={columnSections}
+        folded={folded}
+        onToggleFold={(id) =>
+          setFolded((closed) =>
+            closed.includes(id) ? closed.filter((item) => item !== id) : [...closed, id]
+          )
+        }
+        onReorder={() => undefined}
+        renderCard={(id) => {
+          const isResolved = resolvedId === id;
+          const viewModel = toViewModel({ ...columnSample, isResolved }, Number(id));
+          return (
+            <div key={id} className={css.CardShell}>
+              <CompactCardSwipe
+                enabled
+                resolved={isResolved}
+                label={i18n.t(isResolved ? 'threadActions.reopen' : 'thread.resolve')}
+                onSwipe={(wasResolved) => setResolvedId(wasResolved ? undefined : id)}
+              >
+                <CompactThreadCard viewModel={viewModel} onClick={openThread} />
+              </CompactCardSwipe>
+            </div>
+          );
+        }}
+      />
+    </div>
+  );
+}
+
 void i18n.changeLanguage(params.get('lang') ?? 'en').then(async () => {
-  createRoot(document.getElementById('root')!).render(<Fixture />);
+  createRoot(document.getElementById('root')!).render(
+    params.has('columns') ? <ColumnsFixture /> : <Fixture />
+  );
   await document.fonts.ready;
   document.body.dataset.fixtureReady = 'true';
 });

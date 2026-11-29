@@ -132,6 +132,10 @@ vi.stubGlobal('window', {
   },
 });
 
+vi.mock(
+  '../../triggers/useRoomTriggers',
+  () => import('../../triggers/useRoomTriggers.test.shared')
+);
 vi.mock('../../threads/useInitializeShownThread', () => ({
   useInitializeShownThread: () => undefined,
 }));
@@ -391,7 +395,7 @@ vi.mock('../../navigation/useRoomNavigate', () => ({
 }));
 
 vi.mock('../../native/nativeSso', () => ({
-  isAndroidTouchPlatform: () => false,
+  isMobileTouchPlatform: () => false,
   isIOSStandaloneWebApp: isIOSStandaloneWebAppMock,
   isNativeIOS: isNativeIOSMock,
 }));
