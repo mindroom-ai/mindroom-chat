@@ -14,6 +14,7 @@ import {
 import type { CompactThreadSection } from './compactThreadSections';
 import { clearCompactRoomSectionsStore } from './compactRoomSections';
 import { CompactRoomView } from './CompactRoomView';
+import { ScrollExtentStrut } from './CompactRoomView.css';
 import { stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
 import * as scrollFallback from './useCompactScrollFallback';
 
@@ -1072,10 +1073,12 @@ describe('a focus request on the mounted Compact room', () => {
   const VIEW_HEIGHT = 300;
   const cards = Array.from({ length: 10 }, (_unused, index) => `$card${index}`);
   let inset = 0;
+  let endPadding = 0;
   let layout: ReturnType<typeof stubCompactLayout>;
 
   beforeEach(() => {
     inset = 0;
+    endPadding = 0;
     state.unreachable = false;
     // jsdom 31 reports CSS.supports('overflow-anchor', 'auto') === true without scroll anchoring.
     vi.stubGlobal('CSS', { supports: (property: string) => property !== 'overflow-anchor' });
@@ -1083,6 +1086,7 @@ describe('a focus request on the mounted Compact room', () => {
       width: () => 300,
       clientHeight: VIEW_HEIGHT,
       inset: () => inset,
+      endPadding: () => endPadding,
       clampScrollTop: true,
     });
   });
@@ -1384,25 +1388,51 @@ describe('a focus request on the mounted Compact room', () => {
       expect(document.querySelector('[data-scroll-anchor="$card0"]')).not.toBeNull();
     });
 
-    it.each([false, true])(
-      'pins content minHeight across card/spacer swaps (overflow-anchor support: %s)',
-      (supports) => {
-        memory.clear();
-        vi.stubGlobal('CSS', { supports: () => supports });
-        render(at(undefined, large.slice(0, 36)));
-        measure();
-        const content = scroller().firstElementChild as HTMLElement;
-        const observed: string[] = [];
-        const removeChild = content.removeChild.bind(content);
-        vi.spyOn(content, 'removeChild').mockImplementation((child) => {
-          observed.push(content.style.minHeight);
-          return removeChild(child);
-        });
-        layout.scroll(scroller(), 3300);
-        expect(new Set(observed)).toEqual(new Set(['3600px']));
-        expect(content.style.minHeight).toBe('');
-      }
-    );
+    it('preserves the scroll extent including end padding during card/spacer deletions', () => {
+      memory.clear();
+      inset = 160;
+      endPadding = 24;
+      vi.stubGlobal('CSS', { supports: () => true });
+      render(at(undefined, large.slice(0, 36)));
+      measure();
+      const view = scroller();
+      const content = view.firstElementChild!;
+      const strut = content.querySelector<HTMLElement>(`.${ScrollExtentStrut}`)!;
+      const extent = view.scrollHeight;
+      const during = new Set<number>();
+      const styleChanges = new MutationObserver(() => {});
+      styleChanges.observe(content, { attributeFilter: ['style'] });
+      const removeChild = content.removeChild.bind(content);
+      vi.spyOn(content, 'removeChild').mockImplementation((child) => {
+        const removed = removeChild(child);
+        during.add(view.scrollHeight);
+        return removed;
+      });
+      layout.scroll(view, extent - VIEW_HEIGHT);
+      const mutations = styleChanges.takeRecords();
+      styleChanges.disconnect();
+      expect(during).toEqual(new Set([extent]));
+      expect(mutations).toEqual([]);
+      expect(content.querySelector(`.${ScrollExtentStrut}`)).toBe(strut);
+      expect(strut.style.height).toBe('');
+    });
+  });
+
+  it('prepends a live card without writing to the list height', () => {
+    memory.clear();
+    const { rerender } = render(at());
+    layout.scrollTop = 500;
+    const content = scroller().firstElementChild!;
+    const changes = new MutationObserver(() => {});
+    changes.observe(content, { childList: true, attributeFilter: ['style'] });
+    changes.observe(content.querySelector(`.${ScrollExtentStrut}`)!, {
+      attributeFilter: ['style'],
+    });
+    rerender(at(undefined, ['$new', ...cards]));
+    const records = changes.takeRecords();
+    changes.disconnect();
+    expect(records).toHaveLength(1);
+    expect(records[0]?.addedNodes[0]).toBe(content.querySelector('[data-scroll-anchor="$new"]'));
   });
 
   it('stays where the reader is for a request of an entry the router replaced', () => {

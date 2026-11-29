@@ -80,20 +80,11 @@ const stationaryRows = (
   return stationary;
 };
 
-/** CSS scroll anchoring (Chromium, Firefox) keeps the cards in view in place by itself. */
-const browserAnchorsScroll = (): boolean =>
-  typeof CSS !== 'undefined' &&
-  typeof CSS.supports === 'function' &&
-  CSS.supports('overflow-anchor', 'auto');
-
 /**
  * A reader at the top of the list sees new cards arrive there. Further down, cards that join or
- * grow above the ones in view would push them down, so the list scrolls by as much and the cards
- * in view stay where they are, as Chromium's scroll anchoring keeps them by itself. The list
- * scrolls only in browsers without it (WebKit, so iOS too). It anchors to the topmost card in view
- * from the rows that kept their relative order, even if other cards moved down. It acts only on
- * a render that finds the scroll offset where it recorded the cards. If the reader or another
- * script scrolled since then, it records the cards again without moving them.
+ * grow above the ones in view would push them down unless scroll anchoring compensates. If the
+ * offset has not changed, keep the topmost card that kept its relative order in place. If native
+ * anchoring, the reader, or another script already scrolled, just record the cards again.
  */
 export const useCompactScrollFallback = (
   rows: readonly string[],
@@ -108,10 +99,9 @@ export const useCompactScrollFallback = (
   useLayoutEffect(() => {
     latestRowsRef.current = rows;
     const view = viewRef.current;
-    // With scroll anchoring the browser keeps the cards in place, and nothing needs recording.
-    if (!view || browserAnchorsScroll()) return;
+    if (!view) return;
     const before = cardsInViewRef.current;
-    if (before && view.scrollTop > 0 && view.scrollTop === before.scrollTop) {
+    if (before && before.scrollTop > 0 && view.scrollTop === before.scrollTop) {
       const cards = [...view.querySelectorAll<HTMLElement>('[data-scroll-anchor]')];
       const stationary =
         before.order === rows ? undefined : stationaryRows(before.order, rows, sectionOfRow);
@@ -122,15 +112,17 @@ export const useCompactScrollFallback = (
           card: cards.find((element) => element.getAttribute('data-scroll-anchor') === rootId),
         }))
         .find(({ card }) => card);
+      // WebKit can parse overflow-anchor without keeping these cards in place. Read the card's
+      // geometry before checking the offset again so native anchoring can finish first.
       const moved = anchor?.card ? anchor.card.getBoundingClientRect().top - anchor.top : 0;
-      if (Math.abs(moved) >= 0.5) view.scrollTop += moved;
+      if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) view.scrollTop += moved;
     }
     cardsInViewRef.current = cardsInView(view, rows);
   });
   // The reader's own scrolling moves the cards; the next commit compares from there.
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || browserAnchorsScroll()) return undefined;
+    if (!view) return undefined;
     const record = () => {
       cardsInViewRef.current = cardsInView(view, latestRowsRef.current);
     };

@@ -160,7 +160,10 @@ describe('AllThreadsList in a Space', () => {
     const listEl = headers[0]!.parentElement!;
     expect(listEl.className).toContain(SwipeList);
     expect(listEl.hasAttribute('data-allow-body-swipe')).toBe(true);
-    expect([...listEl.children]).toEqual([headers[0], shells[0], headers[1], shells[1]]);
+    const rows = [...listEl.children].filter((el) =>
+      el.matches('[data-compact-section], [data-scroll-anchor]')
+    );
+    expect(rows).toEqual([headers[0], shells[0], headers[1], shells[1]]);
   });
 
   it('resolves in the right room, clears snooze, disables while in-flight, and hides Resolve on pinned/resolved/read-only cards', async () => {

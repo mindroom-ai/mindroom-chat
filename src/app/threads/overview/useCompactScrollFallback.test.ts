@@ -61,11 +61,7 @@ describe('useCompactScrollFallback', () => {
     vi.unstubAllGlobals();
   });
 
-  const withoutScrollAnchoring = () =>
-    vi.stubGlobal('CSS', { supports: (property: string) => property !== 'overflow-anchor' });
-
   it("does not undo the reader's scroll that a render sees before its scroll event", () => {
-    withoutScrollAnchoring();
     const ids = ['$a', '$b', '$c', '$d', '$e', '$f'];
     const { view, writes, scrollBy } = list(ids, 150);
     const { rerender } = renderHook(
@@ -79,8 +75,8 @@ describe('useCompactScrollFallback', () => {
     expect(writes).toEqual([]);
   });
 
-  it('keeps the cards in view in place when a card joins above them, without scroll anchoring', () => {
-    withoutScrollAnchoring();
+  it('anchors a prepend when CSS claims support but native anchoring does not adjust', () => {
+    vi.stubGlobal('CSS', { supports: () => true });
     const ids = ['$c', '$b', '$a'];
     const { view, show } = list(ids, 150);
     const { rerender } = renderHook(
@@ -93,7 +89,6 @@ describe('useCompactScrollFallback', () => {
   });
 
   it('keeps its place when the topmost card in view moves to the top, by the card after it', () => {
-    withoutScrollAnchoring();
     const ids = ['$a', '$b', '$c', '$d', '$e', '$f'];
     const { view, show, writes } = list(ids, 250);
     const { rerender } = renderHook(
@@ -112,7 +107,6 @@ describe('useCompactScrollFallback', () => {
     ['the topmost card in view', ['$a', '$b', '$d', '$e', '$f', '$c'], '$d'],
     ['a card above the view', ['$b', '$c', '$d', '$e', '$f', '$a'], '$c'],
   ])('anchors the stationary cards when %s moves down', (_label, live, anchor) => {
-    withoutScrollAnchoring();
     const ids = ['$a', '$b', '$c', '$d', '$e', '$f'];
     const { view, show, writes } = list(ids, 250);
     const topOf = () =>
@@ -129,7 +123,6 @@ describe('useCompactScrollFallback', () => {
   });
 
   it('anchors the topmost card when the card just above moves down into a new section', () => {
-    withoutScrollAnchoring();
     const later = ['#later', '$c', '$d', '$e', '$f'];
     const ids = ['#needsYou', '$a', '$b', ...later];
     const { view, show, writes } = list(ids, SECTION_HEADER + CARD + 10);
@@ -150,7 +143,6 @@ describe('useCompactScrollFallback', () => {
   });
 
   it("does not move the list on top of another script's scroll, such as the list reopening on a card", () => {
-    withoutScrollAnchoring();
     const ids = ['$c', '$b', '$a'];
     const { view, show, writes } = list(ids, 150);
     const { rerender } = renderHook(
@@ -166,17 +158,24 @@ describe('useCompactScrollFallback', () => {
     expect(view.scrollTop).toBe(250);
   });
 
-  it("leaves the cards in view to the browser's scroll anchoring where it has one", () => {
-    vi.stubGlobal('CSS', { supports: () => true });
+  it("does not override native anchoring that adjusts when reading a card's geometry", () => {
     const ids = ['$c', '$b', '$a'];
-    const { view, show, writes } = list(ids, 150);
+    const { view, show, writes, scrollBy } = list(ids, 150);
     const { rerender } = renderHook(
       ({ live }) => useCompactScrollFallback(live, { current: view }),
       { initialProps: { live: ids } }
     );
     show(['$d', ...ids]);
+    const anchor = view.querySelector<HTMLElement>('[data-scroll-anchor="$b"]')!;
+    const rect = anchor.getBoundingClientRect.bind(anchor);
+    vi.spyOn(anchor, 'getBoundingClientRect').mockImplementationOnce(() => {
+      // Native anchoring can choose a different element and adjust by a different amount.
+      scrollBy(80);
+      return rect();
+    });
     rerender({ live: ['$d', ...ids] });
     expect(writes).toEqual([]);
+    expect(view.scrollTop).toBe(230);
   });
 });
 
