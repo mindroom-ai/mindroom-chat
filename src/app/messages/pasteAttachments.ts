@@ -15,7 +15,9 @@ import { getBlockPasteMarker, PASTE_MARKER_ATTRIBUTE } from './html/pasteMarkerN
 
 export type PasteAttachmentMatch = { event: MatrixEvent; attachment: PasteAttachmentFile };
 type CaptionPastes = ReadonlyMap<string, PasteAttachmentMatch>;
-export const PasteAttachmentsContext = createContext<CaptionPastes | undefined>(undefined);
+export const PasteAttachmentsContext = createContext<
+  { pastes: CaptionPastes; autoPreview: boolean } | undefined
+>(undefined);
 
 export type PasteAttachmentPlan = {
   byCaption: ReadonlyMap<string, CaptionPastes>;
@@ -159,3 +161,13 @@ export const usePasteAttachmentPlan = (input: Parameters<typeof planPasteAttachm
     previous.current = next;
   return previous.current;
 };
+
+export const captionShowsHiddenPaste = (
+  plan: PasteAttachmentPlan | undefined,
+  captionId: string,
+  fileId: string
+): boolean =>
+  !!plan?.hiddenEventIds.has(fileId) &&
+  [...(plan.byCaption.get(captionId)?.values() ?? [])].some(
+    ({ event }) => event.getId() === fileId
+  );

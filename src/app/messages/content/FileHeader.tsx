@@ -14,6 +14,7 @@ type FileDownloadButtonProps = {
   /**
    * Visible text for a menu row: the button then shows it before the icon and takes
    * `className` instead of the icon button look; `data-error` marks a failed save.
+   * Supply a class without a label for a custom icon-only button.
    */
   label?: string;
   className?: string;
@@ -47,7 +48,7 @@ export function FileDownloadButton({
       <Icon size="100" src={Icons.Download} />
     );
 
-  if (label !== undefined) {
+  if (label !== undefined || className) {
     return (
       <button
         type="button"
@@ -55,7 +56,7 @@ export function FileDownloadButton({
         data-error={status === 'error' || undefined}
         {...buttonProps}
       >
-        <span>{label}</span>
+        {label !== undefined && <span>{label}</span>}
         {icon}
       </button>
     );

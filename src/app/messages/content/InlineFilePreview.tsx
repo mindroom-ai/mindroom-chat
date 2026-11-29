@@ -1,23 +1,18 @@
-import { useEffect, useEffectEvent, useId, useState, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { Icon, Icons, Spinner } from 'folds';
-import {
-  AttachmentByteLimitError,
-  downloadCachedAttachment,
-} from '../../event-store/cache/attachmentRepository';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
-import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
 import { revealDirectionControls } from '../../ui/directional';
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { TextViewer } from '../viewers/TextViewer';
 import { FileContent, ViewerOverlay } from './FileContent';
-import { decodeInlinePreviewText, getFileLanguageName } from './fileTextPreview';
+import { getFileLanguageName } from './fileTextPreview';
 import * as css from './FileRow.css';
+import { inlineTextAttachmentKey, useInlineTextAttachment } from './useInlineTextAttachment';
 
-const MAX_FILE_PREVIEW_BYTES = 1024 * 1024;
 const COLLAPSED_LINES = 5;
 
 type InlineFilePreviewProps = {
@@ -33,21 +28,10 @@ type InlineFilePreviewProps = {
   children: ReactNode;
 };
 
-type ManualRequest = 'preview' | 'full';
-
 /** A new attachment starts closed or auto-loading, never with the old attachment's text. */
 export function InlineFilePreview(props: InlineFilePreviewProps) {
   const { client, url, mimeType, encInfo } = props;
-  const key = JSON.stringify([
-    client.getHomeserverUrl(),
-    client.getUserId(),
-    url,
-    mimeType,
-    encInfo?.v,
-    encInfo?.iv,
-    encInfo?.key,
-    encInfo?.hashes?.sha256,
-  ]);
+  const key = inlineTextAttachmentKey(client, url, mimeType, encInfo);
   return <TextFilePreview key={key} {...props} />;
 }
 
@@ -65,60 +49,18 @@ function TextFilePreview({
 }: InlineFilePreviewProps) {
   const { t } = useTranslation();
   const drawerId = useId();
-  const [requested, setRequested] = useState<ManualRequest | null>();
-  const [failed, setFailed] = useState<ManualRequest>();
-  const [loaded, setLoaded] = useState<{ text: string } | 'binary' | 'oversize'>();
-  const [showPreview, setShowPreview] = useState(false);
-  const [viewerText, setViewerText] = useState<string>();
-  const tooLarge = size !== undefined && size > MAX_FILE_PREVIEW_BYTES;
-  const eligible =
-    autoPreview && size !== undefined && size > 0 && size <= MAX_TEXT_HIGHLIGHT_LENGTH;
-  // Undefined has not attempted a preview yet; null is idle after a click or a settled request.
-  const request = requested === undefined && eligible ? 'auto' : requested;
-
-  const load = useEffectEvent(async (intent: ManualRequest | 'auto', signal: AbortSignal) => {
-    const source = { owner, mxcUri: url, mimeType, encryptedFile: encInfo && { ...encInfo, url } };
-    const maxBytes = intent === 'auto' ? MAX_TEXT_HIGHLIGHT_LENGTH : MAX_FILE_PREVIEW_BYTES;
-    const options = intent === 'full' ? { signal } : { signal, maxBytes };
-    try {
-      const blob = await downloadCachedAttachment(client, source, options).catch(
-        (error: unknown) => {
-          if (
-            intent === 'preview' &&
-            !signal.aborted &&
-            error instanceof AttachmentByteLimitError
-          ) {
-            return downloadCachedAttachment(client, source, { signal });
-          }
-          throw error;
-        }
-      );
-      if (signal.aborted) return;
-      const bytes = await blob.arrayBuffer();
-      if (signal.aborted) return;
-      const text = decodeInlinePreviewText(bytes);
-      const fits = blob.size <= MAX_FILE_PREVIEW_BYTES;
-      setLoaded(text === undefined ? 'binary' : fits ? { text } : 'oversize');
-      if (text !== undefined) {
-        if (intent === 'full' || !fits) setViewerText(text);
-        else setShowPreview(true);
-      }
-      setFailed(undefined);
-    } catch {
-      if (!signal.aborted && intent !== 'auto') setFailed(intent);
-    } finally {
-      if (!signal.aborted) setRequested(null);
-    }
-  });
-
-  useEffect(() => {
-    if (!request) return undefined;
-    const controller = new AbortController();
-    void load(request, controller.signal);
-    return () => controller.abort();
-  }, [client, request]);
-
-  const text = typeof loaded === 'object' ? loaded.text : undefined;
+  const {
+    text,
+    request,
+    tooLarge,
+    loaded,
+    failed,
+    showPreview,
+    viewerText,
+    setRequested,
+    setShowPreview,
+    setViewerText,
+  } = useInlineTextAttachment({ client, url, mimeType, encInfo, owner, size, autoPreview });
   const canPreview = !tooLarge && typeof loaded !== 'string';
   const drawerOpen = showPreview || request === 'auto' || (request === 'preview' && canPreview);
   const previewLabel = t(

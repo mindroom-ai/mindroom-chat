@@ -20,6 +20,7 @@ import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useRoomAutomaticFill } from './roomAutomaticFill';
 import { useThreadApprovalTimeline } from '../approvals/useThreadApprovalTimeline';
 import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
+import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
@@ -166,7 +167,7 @@ export function RoomRowsTimeline({
       );
     },
   });
-  const isHiddenBeforeFolding = useCallback(
+  const isHiddenWithoutPastes = useCallback(
     (event: MatrixEvent) =>
       isHiddenByThreadIgnore(event) ||
       isTimelineRowHidden(event, {
@@ -181,6 +182,18 @@ export function RoomRowsTimeline({
       isHiddenByThreadIgnore,
       settings.showHiddenEvents,
     ]
+  );
+
+  const pasteAttachments = usePasteAttachmentPlan({
+    events: loadedRoomRows,
+    getContent: getRoomRowContent,
+    isHidden: isHiddenWithoutPastes,
+    keepFile: (id) => revealedIdsRef.current.has(id) || feature.forksByPoint.has(id),
+  });
+  const isHiddenBeforeFolding = useCallback(
+    (event: MatrixEvent) =>
+      pasteAttachments.hiddenEventIds.has(event.getId() ?? '') || isHiddenWithoutPastes(event),
+    [pasteAttachments, isHiddenWithoutPastes]
   );
 
   // Separate from rows mounted: the 0-thread compact fallback stays start-aligned with no fill.
@@ -286,6 +299,7 @@ export function RoomRowsTimeline({
   const coarsePointer =
     phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
   const { estimateSize, getItemKey } = timelineRowSizing({
+    inlinePastesByCaption: pasteAttachments.byCaption,
     compactLayout: env.compactLayout,
     showThreadRepliesInRoom,
     hasRoomIntro: hasRoomLeadingTile,
@@ -572,6 +586,7 @@ export function RoomRowsTimeline({
           threadRecordMap: threadIndex.threadRecordMap,
           approvalTimeline,
           voiceTranscripts,
+          pasteAttachments,
           handleOpenReply,
         },
         membershipFolds,
