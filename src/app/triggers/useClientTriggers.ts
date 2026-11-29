@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { queryOptions, useQueries, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
+  ClientEvent,
   MatrixEventEvent,
   RelationType,
   RoomEvent,
@@ -81,6 +82,11 @@ const isTriggerWake = (event: MatrixEvent): boolean => {
   );
 };
 
+const runKeys = (room: Room): Set<string> =>
+  new Set(
+    roomActiveRuns(room).runs.map(({ agentId, threadId }) => JSON.stringify([agentId, threadId]))
+  );
+
 const startInvalidator = (mx: MatrixClient) => {
   const caches = new Map<QueryClient, number>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -111,25 +117,29 @@ const startInvalidator = (mx: MatrixClient) => {
     if (isTriggerWake(event)) invalidate();
   };
   const previousRuns = new WeakMap<Room, Set<string>>();
+  const seedRoomRuns = (room: Room) => {
+    if (room.getMyMembership() === 'join') previousRuns.set(room, runKeys(room));
+    else previousRuns.delete(room);
+  };
+  for (const room of mx.getRooms()) seedRoomRuns(room);
   const onState = (event: MatrixEvent, state: RoomState) => {
     if (event.getType() !== MINDROOM_ACTIVE_RUNS_EVENT) return;
     const room = mx.getRoom(state.roomId);
     if (room?.getMyMembership() !== 'join') return;
-    const next = new Set(
-      roomActiveRuns(room).runs.map(({ agentId, threadId }) => JSON.stringify([agentId, threadId]))
-    );
+    const next = runKeys(room);
     const previous = previousRuns.get(room);
     if (previous && [...previous].some((key) => !next.has(key))) invalidate();
     previousRuns.set(room, next);
   };
   const onMembership = (room: Room) => {
-    previousRuns.delete(room);
+    seedRoomRuns(room);
     invalidate();
   };
   mx.on(RoomEvent.Timeline, onTimeline);
   mx.on(MatrixEventEvent.Decrypted, onDecrypted);
   mx.on(RoomStateEvent.Events, onState);
   mx.on(RoomEvent.MyMembership, onMembership);
+  mx.on(ClientEvent.Room, seedRoomRuns);
   return {
     caches,
     dispose: () => {
@@ -138,6 +148,7 @@ const startInvalidator = (mx: MatrixClient) => {
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
       mx.removeListener(RoomStateEvent.Events, onState);
       mx.removeListener(RoomEvent.MyMembership, onMembership);
+      mx.removeListener(ClientEvent.Room, seedRoomRuns);
     },
   };
 };
@@ -173,7 +184,7 @@ export const useAllRoomTriggers = (
   const urls = useMemo(() => [...new Set(routes.values())], [routes]);
   useTriggerInvalidation(mx, enabled);
   const data = useQueries({
-    queries: urls.map((url) => clientTriggersOptions(mx, url)),
+    queries: urls.map((url) => ({ ...clientTriggersOptions(mx, url), enabled })),
     combine: (results) => results.map((result) => result.data),
   });
   return useMemo(() => {

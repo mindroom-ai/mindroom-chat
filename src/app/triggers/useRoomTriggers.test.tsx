@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
+  ClientEvent,
   createClient,
   MatrixEvent,
   MatrixEventEvent,
@@ -51,7 +52,7 @@ const clientResponse = (...rows: ReturnType<typeof makeRow>[]) =>
   new Response(JSON.stringify({ rooms: { [ROOM_ID]: rows } }));
 const mx = { getUserId: () => '@alice:example.org' } as unknown as MatrixClient;
 const makeRoom = (roomId: string, membership = 'join'): Room =>
-  ({ roomId, getMyMembership: () => membership } as unknown as Room);
+  ({ roomId, getMyMembership: () => membership }) as unknown as Room;
 
 const makeWrapper = (queryClient: QueryClient, client = mx) =>
   function Wrapper({ children }: { children: ReactNode }) {
@@ -73,6 +74,7 @@ const makeLiveRoom = () => {
 };
 
 const listenerCounts = (client: MatrixClient) => [
+  client.listenerCount(ClientEvent.Room),
   client.listenerCount(RoomEvent.Timeline),
   client.listenerCount(RoomStateEvent.Events),
   client.listenerCount(MatrixEventEvent.Decrypted),
@@ -197,7 +199,9 @@ describe('useRoomTriggers', () => {
 
     vi.useFakeTimers();
     const wake = { [SOURCE_KIND_KEY]: 'reactive_trigger' };
-    setRuns([]); // First state event observed after mounting: never report a removal.
+    setRuns([]); // A run that was already active at mount finishes on the first state update.
+    await advance(250);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
     setRuns(['$thread1', '$thread2']); // run start
     setRuns(['$thread1', '$thread2']); // heartbeat
     emitMessage(wake, true);
@@ -205,27 +209,27 @@ describe('useRoomTriggers', () => {
     emitMessage({ ...wake, 'm.relates_to': { rel_type: 'm.replace', event_id: '$wake' } });
     emitMessage({ body: 'ordinary reply' });
     await advance(300);
-    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
 
     first.unmount();
     emitMessage(wake);
     await advance(200);
     emitMessage({ [EXTERNAL_TRIGGER_ID_KEY]: 'tr_a' });
     await advance(249);
-    expect(mocks.send).toHaveBeenCalledTimes(1);
-    await advance(1);
     expect(mocks.send).toHaveBeenCalledTimes(2);
+    await advance(1);
+    expect(mocks.send).toHaveBeenCalledTimes(3);
 
     setRuns(['$thread2']);
     await advance(250);
-    expect(mocks.send).toHaveBeenCalledTimes(3);
+    expect(mocks.send).toHaveBeenCalledTimes(4);
     client.emit(RoomEvent.MyMembership, room, 'join');
     await advance(250);
-    expect(mocks.send).toHaveBeenCalledTimes(4);
+    expect(mocks.send).toHaveBeenCalledTimes(5);
     emitMessage(wake);
     second.unmount();
     await advance(250);
-    expect(mocks.send).toHaveBeenCalledTimes(4);
+    expect(mocks.send).toHaveBeenCalledTimes(5);
     expect(listenerCounts(client)).toEqual(baseline);
   });
 

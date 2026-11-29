@@ -65,8 +65,10 @@ export const applyThreadWorkflowOverlay = (
 type WorkflowEntry = { threadRecord: ThreadRecord };
 type WaitingSignal = { pendingApproval?: unknown; pendingQuestion?: unknown; waitsUntil?: number };
 
-const withRecord = <Entry extends WorkflowEntry>(entry: Entry, threadRecord: ThreadRecord): Entry =>
-  threadRecord === entry.threadRecord ? entry : { ...entry, threadRecord };
+const withRecord = <Entry extends WorkflowEntry>(
+  entry: Entry,
+  threadRecord: ThreadRecord
+): Entry => (threadRecord === entry.threadRecord ? entry : { ...entry, threadRecord });
 
 export const overlayCrossRoomEntryWorkflow = <Entry extends WorkflowEntry>(
   entry: Entry,
@@ -97,7 +99,7 @@ export type TriggersByRoom = ReadonlyMap<string, readonly ThreadTrigger[]>;
 
 /** Apply triggers before picking which rooms need signal subscriptions. */
 export const overlayCrossRoomTriggers = <
-  Entry extends WorkflowEntry & { roomId: string; threadRootId: string }
+  Entry extends WorkflowEntry & { roomId: string; threadRootId: string },
 >(
   entries: readonly Entry[],
   triggers: TriggersByRoom,

@@ -37,7 +37,7 @@ export function useRoomTriggers(room: Room) {
     ...triggerCacheOptions,
     queryKey: roomTriggersQueryKey(
       mx,
-      useFallback ? apiUrl ?? '' : '',
+      useFallback ? (apiUrl ?? '') : '',
       useFallback ? room.roomId : ''
     ),
     enabled: enabled && useFallback,
@@ -69,8 +69,8 @@ export function useRoomTriggers(room: Room) {
   const rows = useFallback
     ? roomQuery.data
     : clientRooms && clientRooms !== 'unsupported'
-    ? clientRooms[room.roomId] ?? EMPTY
-    : undefined;
+      ? (clientRooms[room.roomId] ?? EMPTY)
+      : undefined;
   const loaded = enabled && rows != null;
   const loading = joined && (pending || (enabled && query.isFetching));
   return {

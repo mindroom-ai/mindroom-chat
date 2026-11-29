@@ -345,7 +345,7 @@ const toggleRoomOption = (container: HTMLElement, roomId: string) => {
 };
 
 describe('SpaceThreadsPage', () => {
-  it('shows triggers in Later for read standalone threads but not for unread threads', async () => {
+  it('keeps read standalone trigger threads in Later, including during a back peek', async () => {
     const store = createStore();
     store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });
     const rootId = '$standalone-trigger';
@@ -378,7 +378,7 @@ describe('SpaceThreadsPage', () => {
         ),
       })!,
     });
-    const { container } = renderSpaceThreads({
+    const { container, setPhase } = renderSpaceThreads({
       rooms: [room],
       entries: [unread],
       store,
@@ -399,6 +399,12 @@ describe('SpaceThreadsPage', () => {
       container.querySelector(`[data-thread-root-id="${rootId}"] [data-thread-triggers]`)
     ).toBeTruthy();
     expect(sectionOf('$unread')).toBe('needsYou');
+
+    setPhase('peek');
+    expect(sectionOf(rootId)).toBe('later');
+    expect(sectionOf('$unread')).toBe('needsYou');
+    setPhase('active');
+    expect(sectionOf(rootId)).toBe('later');
   });
 
   it('bands newest activity across rooms and keeps the bands when grouping by workflow', () => {
@@ -1847,7 +1853,7 @@ describe('SpaceThreadsPage', () => {
           if (targets.size === 0) return;
           cb(
             [...targets].map(
-              (target) => ({ target, contentRect: { width: observedWidth } } as ResizeObserverEntry)
+              (target) => ({ target, contentRect: { width: observedWidth } }) as ResizeObserverEntry
             ),
             {} as ResizeObserver
           );

@@ -319,7 +319,7 @@ describe('spaceThreadsModel', () => {
         findEventById: () => undefined,
         getUnfilteredTimelineSet: () => undefined,
         currentState: { getStateEvents: currentSpy },
-      } as unknown as Room);
+      }) as unknown as Room;
 
     const standaloneEvents = ['$s0', '$s1', '$s2', '$s3', '$s4'].map((id) => makeEvent(id, id));
     const roomWithStandalones = makeStatefulRoom(

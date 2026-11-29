@@ -339,8 +339,8 @@ export const resolveThreadIndexSnapshot = ({
   const overviewThreadRootIds = showCompactRoomView
     ? compactOverviewOrdering.displayOrderedIds
     : roomThreadFilterActive
-    ? normalOverviewOrdering.displayOrderedIds
-    : [];
+      ? normalOverviewOrdering.displayOrderedIds
+      : [];
   const rootIds = showCompactRoomView ? compactThreadRootIds : visibleThreadRootIds;
   const ignoredCount = countIgnoredThreadRecords(rootIds, threadRecordMap);
   const countThreadRootIds =

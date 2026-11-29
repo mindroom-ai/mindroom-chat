@@ -530,10 +530,10 @@ export function ThreadContextBanner({
           headerModel.isResolved
             ? css.BannerResolved
             : snoozedText
-            ? css.BannerSnoozed
-            : isLater
-            ? css.BannerLater
-            : css.Banner,
+              ? css.BannerSnoozed
+              : isLater
+                ? css.BannerLater
+                : css.Banner,
           collapsed && css.Collapsed
         )}
         data-thread-context-banner="true"

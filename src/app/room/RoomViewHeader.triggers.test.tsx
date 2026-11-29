@@ -129,11 +129,12 @@ const makeRoom = (roomId: string) =>
     name: roomId,
     myUserId: '@alice:example.org',
     getMyMembership: () => 'join',
+    currentState: { getStateEvents: () => [] },
     getJoinRule: () => undefined,
     isSpaceRoom: () => false,
     getMember: () => null,
     loadMembersIfNeeded: async () => true,
-  } as unknown as Room);
+  }) as unknown as Room;
 
 const renderRoomHeader = (withWakePill?: string) => {
   const emitter = new EventEmitter();
@@ -142,6 +143,7 @@ const renderRoomHeader = (withWakePill?: string) => {
   const mx = Object.assign(emitter, {
     getSafeUserId: () => '@alice:example.org',
     getUserId: () => '@alice:example.org',
+    getRooms: () => [roomA, roomB],
     getRoom: (id: string) => (id === ROOM_ID ? roomA : id === OTHER_ROOM_ID ? roomB : null),
   }) as unknown as MatrixClient;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

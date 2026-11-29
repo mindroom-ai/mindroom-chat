@@ -1,9 +1,18 @@
 import { useEffect, useMemo } from 'react';
-import { ClientEvent, RoomEvent, RoomMemberEvent, RoomStateEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  EventType,
+  KnownMembership,
+  RoomEvent,
+  RoomMemberEvent,
+  RoomStateEvent,
+} from 'matrix-js-sdk';
 import type { MatrixClient, MatrixEvent, RoomMember } from 'matrix-js-sdk';
 import { useMemberListSettled } from '../matrix/hooks/useMemberListSettled';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { isMindroomAgentUserId } from '../matrix/protocol/agentIdentity';
+import { isAgentTrustStateEvent, roomBoundRoster } from '../matrix/protocol/agentRoomState';
+import type { MDirectContent } from '../matrix/types/accountData';
 import { useClientConfig } from '../config/useClientConfig';
 import { roomAgentServers, useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
 import { resolveComputerApiUrl } from './api';
@@ -64,13 +73,13 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId: string) => {
 
 const EMPTY_ROUTES: ReadonlyMap<string, string> = new Map();
 
-/** Route only joined rooms with known joined agents, without loading all rooms' member lists. */
+/** Route joined MindRoom rooms without loading their member lists; keep routes while paused. */
 export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => {
   const { binding, trusted, deploymentUrl } = useRoutingConfig(enabled);
   const [version, refresh] = useForceUpdate();
-  const ready = enabled && binding !== undefined;
+  const ready = binding !== undefined;
   useEffect(() => {
-    if (!ready) return undefined;
+    if (!enabled || !ready) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onChange = () => {
       timer ??= setTimeout(() => {
@@ -79,12 +88,17 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
       }, 0);
     };
     const onState = (event: MatrixEvent) => {
-      if (event.getType() === MINDROOM_SERVER_EVENT) onChange();
+      const type = event.getType();
+      if (type === MINDROOM_SERVER_EVENT || isAgentTrustStateEvent(type)) onChange();
+    };
+    const onAccountData = (event: MatrixEvent) => {
+      if (event.getType() === (EventType.Direct as string)) onChange();
     };
     const onMember = (_event: MatrixEvent, member: RoomMember) => {
       if (isMindroomAgentUserId(member.userId)) onChange();
     };
     mx.on(ClientEvent.Room, onChange);
+    mx.on(ClientEvent.AccountData, onAccountData);
     mx.on(RoomEvent.MyMembership, onChange);
     mx.on(RoomStateEvent.Events, onState);
     mx.on(RoomMemberEvent.Membership, onMember);
@@ -93,21 +107,42 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
     return () => {
       clearTimeout(timer);
       mx.removeListener(ClientEvent.Room, onChange);
+      mx.removeListener(ClientEvent.AccountData, onAccountData);
       mx.removeListener(RoomEvent.MyMembership, onChange);
       mx.removeListener(RoomStateEvent.Events, onState);
       mx.removeListener(RoomMemberEvent.Membership, onMember);
     };
-  }, [mx, ready, refresh]);
+  }, [mx, enabled, ready, refresh]);
   return useMemo((): ReadonlyMap<string, string> => {
     void version;
-    if (!ready) return EMPTY_ROUTES;
+    if (binding === undefined) return EMPTY_ROUTES;
+    const directs = deploymentUrl
+      ? mx.getAccountData(EventType.Direct)?.getContent<MDirectContent>()
+      : undefined;
+    const agentDirects = Object.entries(directs ?? {}).filter(
+      ([userId, roomIds]) => isMindroomAgentUserId(userId) && Array.isArray(roomIds)
+    );
     const routes = new Map<string, string>();
     for (const room of mx.getRooms()) {
-      if (room.getMyMembership() !== 'join' || !hasJoinedAgent(room.getJoinedMembers())) continue;
-      const published = binding === true ? roomAgentServers(room) : [];
-      const url = resolveRoomMindroomServerUrl(true, published, binding, trusted, deploymentUrl);
-      if (url) routes.set(room.roomId, url);
+      if (room.getMyMembership() !== 'join') continue;
+      const published = roomAgentServers(room);
+      const publishedUrl = binding ? trustedServers(published, trusted)[0]?.apiUrl : undefined;
+      if (publishedUrl) {
+        routes.set(room.roomId, publishedUrl);
+      } else if (
+        deploymentUrl &&
+        (published.length > 0 ||
+          hasJoinedAgent(room.getJoinedMembers()) ||
+          roomBoundRoster(room) !== undefined ||
+          agentDirects.some(([userId, roomIds]) => {
+            if (!roomIds.includes(room.roomId)) return false;
+            const membership = room.getMember(userId)?.membership;
+            return membership !== KnownMembership.Leave && membership !== KnownMembership.Ban;
+          }))
+      ) {
+        routes.set(room.roomId, deploymentUrl);
+      }
     }
     return routes;
-  }, [mx, ready, binding, trusted, deploymentUrl, version]);
+  }, [mx, binding, trusted, deploymentUrl, version]);
 };

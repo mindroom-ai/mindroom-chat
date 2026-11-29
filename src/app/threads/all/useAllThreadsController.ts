@@ -326,12 +326,12 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     showLoading || allIgnored || overviewShowsFilteredEmpty
       ? undefined
       : conversationRooms.length === 0
-      ? 'no-rooms'
-      : allEntries.length === 0
-      ? 'no-threads'
-      : displayKeys.length === 0
-      ? 'no-matching'
-      : undefined;
+        ? 'no-rooms'
+        : allEntries.length === 0
+          ? 'no-threads'
+          : displayKeys.length === 0
+            ? 'no-matching'
+            : undefined;
 
   return {
     myUserId,
