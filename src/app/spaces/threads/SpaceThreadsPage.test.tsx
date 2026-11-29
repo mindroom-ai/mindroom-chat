@@ -690,7 +690,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByText(/Draft for Engineering is outside the current scope/)).toBeTruthy();
   });
 
-  it('preserves chosen target across remount, reload, file-only reload, and temporary non-sendable fallback', () => {
+  it('preserves chosen target across remount, reload, and temporary permission loss', () => {
     const spaceDraftKey = getSpaceThreadsDraftKey(ME, SPACE_ID);
     const rooms = [
       makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true }),
@@ -725,24 +725,30 @@ describe('SpaceThreadsPage', () => {
     );
     remounted.unmount();
 
-    // Temporarily non-sendable target displays fallback without overwriting stored Design.
+    // A draft for a temporarily non-sendable room must not fall back to another room.
     const readOnlyDesign = [
       makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true }),
       makeRoom(ROOM_DES, 'Design', { hasAgent: true, canSend: false }),
     ];
-    const fallbackStore = createStore();
-    const fallbackView = renderSpaceThreads({
+    const readOnlyStore = createStore();
+    const readOnlyView = renderSpaceThreads({
       rooms: readOnlyDesign,
       entries: [],
-      store: fallbackStore,
+      store: readOnlyStore,
     });
-    expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
-    expect(fallbackStore.get(spaceThreadsDestinationAtomFamily(spaceDraftKey))).toBe(ROOM_DES);
-    fallbackView.unmount();
+    expect(screen.queryByTestId('mock-room-input')).toBeNull();
+    expect(screen.getByText('Draft for Design')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Move draft to…' })).toBeTruthy();
+    expect(readOnlyStore.get(spaceThreadsDestinationAtomFamily(spaceDraftKey))).toBe(ROOM_DES);
+    readOnlyView.unmount();
 
     // Once Design is sendable again, the stored target returns.
-    const restored = renderSpaceThreads({ rooms, entries: [], store: createStore() });
+    const restoredStore = createStore();
+    const restored = renderSpaceThreads({ rooms, entries: [], store: restoredStore });
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_DES);
+    expect(restoredStore.get(roomIdToMsgDraftAtomFamily(spaceDraftKey))).toMatchObject([
+      { children: [{ text: 'Saved note' }] },
+    ]);
     restored.unmount();
 
     // A file-only draft stays paired with Design and is parked if its room is outside the filter.

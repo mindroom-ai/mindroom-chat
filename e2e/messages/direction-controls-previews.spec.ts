@@ -96,7 +96,8 @@ type World = {
   fileUrl: string;
   /** The member's message, a thread root whose newest reply is the member's file. */
   rootId: string;
-  /** The member's file, in the room's own timeline. */
+  /** The plain message and file quoted in the room timeline. */
+  quoteTargetId: string;
   fileId: string;
   /** The reader's replies to the message and to the file. */
   textReplyId: string;
@@ -105,9 +106,8 @@ type World = {
 
 /**
  * Two people, alone in a room whose name holds controls (so every message of the member notifies
- * the reader), among 24 other rooms; 24 messages of history, then the member's message, their
- * file, the reader's replies to both, and a thread on the message: the reader's reply, then the
- * member's file again.
+ * the reader), among 24 other rooms; 24 messages of history, plain text and file quotes in
+ * the room timeline, and a separate thread whose latest reply is the member's file.
  */
 const seed = async (engine: string): Promise<World> => {
   const reader = await registerAndLogin(`reader_${engine}`, 'Robin Reader');
@@ -133,6 +133,12 @@ const seed = async (engine: string): Promise<World> => {
     msgtype: 'm.text',
     body: PLAIN,
   });
+  // A reply to a thread root can be loaded with the thread's relations. Use a plain
+  // message to exercise the room quote independent of thread preloading.
+  const quoteTargetId = await sendRoomMessage(HOMESERVER, member.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: PLAIN,
+  });
   const fileId = await sendRoomMessage(
     HOMESERVER,
     member.accessToken,
@@ -145,7 +151,7 @@ const seed = async (engine: string): Promise<World> => {
       body,
       'm.relates_to': { 'm.in_reply_to': { event_id: eventId } },
     });
-  const textReplyId = await reply(rootId, 'Done, the report has its new name now.');
+  const textReplyId = await reply(quoteTargetId, 'Done, the report has its new name now.');
   const fileReplyId = await reply(fileId, 'Thanks, I am opening the report now.');
   // The reader takes part in the thread, so Activity shows it; the file is its newest reply.
   await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
@@ -167,7 +173,7 @@ const seed = async (engine: string): Promise<World> => {
       'm.in_reply_to': { event_id: rootId },
     },
   });
-  return { reader, member, roomId, fileUrl, rootId, fileId, textReplyId, fileReplyId };
+  return { reader, member, roomId, fileUrl, rootId, quoteTargetId, fileId, textReplyId, fileReplyId };
 };
 
 const shot = async (page: Page, name: string) => {
@@ -229,7 +235,7 @@ const replyTo = async (page: Page, row: Locator, word: string, phone: boolean) =
 };
 
 const check = async (page: Page, world: World, label: string) => {
-  const { member, roomId, rootId, fileId, textReplyId, fileReplyId } = world;
+  const { member, roomId, rootId, quoteTargetId, fileId, textReplyId, fileReplyId } = world;
   const main = page.locator('main');
 
   // The room list.
@@ -293,12 +299,11 @@ const check = async (page: Page, world: World, label: string) => {
     viewMode: 'threaded',
     filterState: createDefaultThreadFilterState(),
   });
-  // Focus the older reply, so a phone's virtualized timeline includes both quote rows.
-  await go(page, `/home/${encodeURIComponent(roomId)}/${encodeURIComponent(textReplyId)}?focusEvent=1`);
+  await go(page, `/home/${encodeURIComponent(roomId)}/`);
   const quoteOf = (replyId: string, quotedId: string) =>
     messageRow(page, replyId).locator(`[data-event-id="${quotedId}"]:not([data-thread-root-id])`);
   await expect(messageRow(page, fileReplyId)).toBeVisible({ timeout: 60_000 });
-  await expectShown(quoteOf(textReplyId, rootId), PLAIN_SHOWN);
+  await expectShown(quoteOf(textReplyId, quoteTargetId), PLAIN_SHOWN);
   await expectShown(quoteOf(fileReplyId, fileId), FILE_NAME_SHOWN);
   await quoteOf(fileReplyId, fileId).scrollIntoViewIfNeeded();
   await shot(page, `${label}-reply-quotes`);
