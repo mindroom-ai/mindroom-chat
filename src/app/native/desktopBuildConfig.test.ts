@@ -1478,6 +1478,7 @@ describe('scripts/bump-desktop-helper-pin.mjs and bump-desktop-helper-pin.yml', 
             name?: string;
             if?: string;
             uses?: string;
+            with?: Record<string, unknown>;
             env?: Record<string, string>;
             run?: string;
           }>;
@@ -1503,6 +1504,9 @@ describe('scripts/bump-desktop-helper-pin.mjs and bump-desktop-helper-pin.yml', 
     const bumpJob = workflow.jobs['bump'];
     expect(bumpJob?.['runs-on']).toBe('ubuntu-24.04');
     expect(bumpJob?.permissions).toEqual({ contents: 'write', 'pull-requests': 'write' });
+
+    const checkoutStep = bumpJob?.steps.find((s) => s.uses?.startsWith('actions/checkout'));
+    expect(checkoutStep?.with).toEqual({ ref: 'main', 'persist-credentials': false });
 
     const bumpStep = bumpJob?.steps.find((s) => s.id === 'bump');
     expect(bumpStep?.run).toContain('scripts/bump-desktop-helper-pin.mjs');

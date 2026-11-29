@@ -236,3 +236,26 @@ test('bumpDesktopHelperPin treats older incoming tags as a no-op without downgra
   assert.equal(fetchCalled, false);
   assert.equal(fs.readFileSync(pinPath, 'utf8'), beforeText);
 });
+
+test('bumpDesktopHelperPin rejects dot-only, traversal, or non-tarball asset names', async () => {
+  const pinPath = makePinFile();
+  for (const badAsset of [
+    '.',
+    '..',
+    '.hidden.tar.gz',
+    'a..b.tar.gz',
+    'helper.zip',
+    'dir/a.tar.gz',
+  ]) {
+    await assert.rejects(
+      () =>
+        bumpDesktopHelperPin({
+          pinPath,
+          tag: 'v2026.11.750',
+          sha256: 'e'.repeat(64),
+          asset: badAsset,
+        }),
+      /Invalid release asset filename/
+    );
+  }
+});

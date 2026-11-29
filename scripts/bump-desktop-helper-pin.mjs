@@ -14,7 +14,7 @@ export const RELEASE_TAG_RE = /^v(\d{4})\.(\d{1,2})\.(\d+)$/;
 const VERSION_RE = /^\d{4}\.\d{1,2}\.\d+$/;
 export const SHA256_RE = /^[0-9a-f]{64}$/;
 export const PENDING_SHA256 = '0'.repeat(64);
-export const ASSET_RE = /^[A-Za-z0-9._-]+$/;
+export const ASSET_RE = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]*\.tar\.gz$/;
 
 /** @param {unknown} ok @param {string} message */
 const check = (ok, message) => {
@@ -43,12 +43,11 @@ export function parseCalVerTag(tag) {
  * @returns {-1 | 0 | 1}
  */
 export function compareCalVerTags(left, right) {
-  const a = parseCalVerTag(left);
-  const b = parseCalVerTag(right);
-  for (let i = 0; i < 3; i += 1) {
-    if (a[i] < b[i]) return -1;
-    if (a[i] > b[i]) return 1;
-  }
+  const [ay, am, ap] = parseCalVerTag(left);
+  const [by, bm, bp] = parseCalVerTag(right);
+  if (ay !== by) return ay < by ? -1 : 1;
+  if (am !== bm) return am < bm ? -1 : 1;
+  if (ap !== bp) return ap < bp ? -1 : 1;
   return 0;
 }
 
