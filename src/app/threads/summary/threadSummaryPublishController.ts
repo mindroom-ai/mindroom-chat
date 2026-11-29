@@ -6,7 +6,10 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
-import type { ThreadSummaryWriter } from '../../event-store/threads/threadSummaryState';
+import {
+  batchThreadSummaryWrites,
+  type ThreadSummaryWriter,
+} from '../../event-store/threads/threadSummaryState';
 
 export const getActiveThreadSummaryInfo = ({
   thread,
@@ -50,14 +53,16 @@ export const useThreadSummaryPublishController = ({
   );
 
   useEffect(() => {
-    if (threadId) return;
-    threadSummaryInfoMap.forEach((info, threadRootId) => {
-      const knownThread = room.getThread(threadRootId);
-      onStoreThreadSummary(
-        threadRootId,
-        info,
-        ...getThreadSummaryInfosFromEventSources(knownThread?.events, knownThread?.timeline)
-      );
+    if (threadId || threadSummaryInfoMap.size === 0) return;
+    batchThreadSummaryWrites(onStoreThreadSummary, () => {
+      threadSummaryInfoMap.forEach((info, threadRootId) => {
+        const knownThread = room.getThread(threadRootId);
+        onStoreThreadSummary(
+          threadRootId,
+          info,
+          ...getThreadSummaryInfosFromEventSources(knownThread?.events, knownThread?.timeline)
+        );
+      });
     });
   }, [onStoreThreadSummary, room, threadId, threadSummaryInfoMap]);
 

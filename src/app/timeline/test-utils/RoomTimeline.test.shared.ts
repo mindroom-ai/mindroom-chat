@@ -1168,6 +1168,7 @@ vi.mock('../../event-store/cache/db', async (importOriginal) => {
       }
     ),
     loadCachedThreadSummaries: loadCachedThreadSummariesMock,
+    saveCachedThreadSummaries: vi.fn(async () => undefined),
     saveCachedThreadSummary: saveCachedThreadSummaryMock,
     loadCachedRoomEventsBefore: loadCachedRoomEventsBeforeMock,
     loadCachedRoomPaginationToken: loadCachedRoomPaginationTokenMock,

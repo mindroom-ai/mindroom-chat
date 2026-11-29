@@ -43,6 +43,7 @@ import {
 import { createThreadForMeMatcher } from '../../event-store/threads/threadInvolvement';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { ThreadRecordChanges } from '../../event-store/threads/threadRecord';
+import type { ThreadSummaryWriter } from '../../event-store/threads/threadSummaryState';
 import {
   buildVisibleThreadParticipantMap,
   buildVisibleThreadReplyCountMap,
@@ -407,7 +408,7 @@ export type UseThreadIndexOptions = {
   overviewChanges: ThreadRecordChanges;
   sessionId: string;
   mx: MatrixClient;
-  onStoreThreadSummary: (threadRootId: string, info: ThreadSummaryInfo | undefined) => void;
+  onStoreThreadSummary: ThreadSummaryWriter;
 };
 
 export const useThreadIndex = ({

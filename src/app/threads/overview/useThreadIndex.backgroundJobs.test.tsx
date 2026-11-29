@@ -127,7 +127,7 @@ describe('useThreadIndex background updates', () => {
       overviewChanges: createThreadRecordChanges(),
       sessionId: 'session',
       mx: { on: vi.fn() } as unknown as MatrixClient,
-      onStoreThreadSummary: vi.fn(),
+      onStoreThreadSummary: vi.fn<() => void>(),
     };
     let latest!: ReturnType<typeof useThreadIndex>;
     function Probe() {

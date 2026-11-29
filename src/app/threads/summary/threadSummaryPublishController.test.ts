@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi, type Mock } from 'vitest';
+import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import {
   getActiveThreadSummaryInfo,
   useThreadSummaryPublishController,
@@ -23,9 +24,11 @@ const makeSummaryEvent = (summaryText: string, generatedAt: string, messageCount
 const SummaryPublishHarness = ({
   onStoreThreadSummary,
   threadId,
+  threadSummaryInfoMap,
 }: {
   onStoreThreadSummary: Mock;
-  threadId: string;
+  threadId?: string;
+  threadSummaryInfoMap?: Map<string, ThreadSummaryInfo>;
 }) => {
   useThreadSummaryPublishController({
     onStoreThreadSummary,
@@ -33,7 +36,7 @@ const SummaryPublishHarness = ({
     thread: null,
     threadEvents: [makeSummaryEvent('Summary', '2026-01-01T00:00:00Z', 1)],
     threadId,
-    threadSummaryInfoMap: new Map(),
+    threadSummaryInfoMap,
   });
   return null;
 };
@@ -62,6 +65,27 @@ describe('getActiveThreadSummaryInfo', () => {
     });
 
     expect(onStoreThreadSummary).not.toHaveBeenCalled();
+  });
+
+  it('publishes room summaries through an injected writer without batching support', () => {
+    const onStoreThreadSummary = vi.fn();
+    const first = { summaryText: 'First title' };
+    const second = { summaryText: 'Second title' };
+    act(() => {
+      create(
+        React.createElement(SummaryPublishHarness, {
+          onStoreThreadSummary,
+          threadSummaryInfoMap: new Map([
+            ['$first', first],
+            ['$second', second],
+          ]),
+        })
+      );
+    });
+    expect(onStoreThreadSummary.mock.calls).toEqual([
+      ['$first', first],
+      ['$second', second],
+    ]);
   });
 
   it('selects the newest summary from active thread sources', () => {

@@ -27,6 +27,7 @@ import { resolveThreadSummaryInfo } from '../../event-store/threads/threadPresen
 vi.mock('../../event-store/cache/db', () => ({
   loadCachedThreadSummaries: vi.fn().mockResolvedValue(new Map()),
   loadLatestCachedThreadEvents: vi.fn().mockResolvedValue({ events: [], hasMoreBefore: false }),
+  saveCachedThreadSummaries: vi.fn().mockResolvedValue(undefined),
   saveCachedThreadSummary: vi.fn().mockResolvedValue(undefined),
 }));
 
