@@ -180,6 +180,7 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
         mx.on(MatrixEventEvent.Decrypted, onDecrypted);
         room.on(RoomEvent.LocalEchoUpdated, onLocalEcho);
         room.on(ThreadEvent.New, onThread);
+        room.on(ThreadEvent.Update, onThread);
         room.on(ThreadEvent.Delete, onDelete);
         rebuild();
       }
@@ -193,6 +194,7 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
         mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
         room.removeListener(RoomEvent.LocalEchoUpdated, onLocalEcho);
         room.removeListener(ThreadEvent.New, onThread);
+        room.removeListener(ThreadEvent.Update, onThread);
         room.removeListener(ThreadEvent.Delete, onDelete);
         forkIndexes.delete(room);
       };
