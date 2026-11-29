@@ -5,7 +5,6 @@ import { config, Icon, Icons, Text, type RectCords } from 'folds';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { stopPropagation } from '../../lib/keyboard';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -18,7 +17,7 @@ import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import { ownDirectionLine, PopOut } from '../../ui/directional';
 import { Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
 import { SpaceAvatar } from '../../avatars/SpaceAvatar';
-import { HOME_PATH, THREADS_PATH } from '../../routes/paths';
+import { THREADS_PATH } from '../../routes/paths';
 import type { AllThreadsScope } from './roomCatalog';
 import { useShownSidebarItems } from '../../navigation/sidebarSpaces';
 import { buildSwitchableSpaceItems } from './switchableSpaces';
@@ -35,10 +34,8 @@ export function SpaceSwitcher({ scope, title, avatarSrc }: SpaceSwitcherProps) {
   const mx = useMatrixClient();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const mobile = useScreenSizeContext() === ScreenSize.Mobile;
   const space = scope.kind === 'space' ? scope.space : undefined;
-  const everythingPath =
-    mobile || matchesIndexPath(pathname, THREADS_PATH) ? THREADS_PATH : HOME_PATH;
+  const everythingPath = THREADS_PATH;
   const onEverythingPage = matchesIndexPath(pathname, everythingPath);
   const everythingLabel = t('allThreads.everything');
   const profile = (

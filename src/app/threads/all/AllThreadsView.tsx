@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
@@ -28,27 +28,7 @@ import { PresetsAndSavedViewsMenu } from './PresetsAndSavedViewsMenu';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
 import * as css from './SpaceThreads.css';
 
-type ViewProps = {
-  scope: AllThreadsScope;
-  onboardingSlot?: ReactNode;
-  showBackToHome?: boolean;
-};
-
-export function AllThreadsView(props: ViewProps) {
-  const controller = useAllThreadsController(props.scope);
-  return <AllThreadsContent {...props} controller={controller} />;
-}
-
-export function AllThreadsContent({
-  scope,
-  onboardingSlot,
-  controller,
-  showRoomControls = true,
-  showBackToHome,
-}: ViewProps & {
-  showRoomControls?: boolean;
-  controller: ReturnType<typeof useAllThreadsController>;
-}) {
+export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   const { t } = useTranslation();
   const {
     myUserId,
@@ -82,7 +62,7 @@ export function AllThreadsContent({
     handleOpenThread,
     handleThreadCreated,
     scrollMemory,
-  } = controller;
+  } = useAllThreadsController(scope);
   const pageRef = useRef<HTMLDivElement>(null);
   const columnsAvailable = useCompactColumnsAvailable(pageRef);
   const columnsOffered = hasMindroomAgents && columnsAvailable;
@@ -134,24 +114,20 @@ export function AllThreadsContent({
     <Page ref={pageRef} data-space-threads-page={scope.kind === 'space' ? scopeKey : undefined}>
       <AllThreadsHeader
         scope={scope}
-        activeRoomCount={showRoomControls ? activeRoomIds.length : undefined}
-        totalRoomCount={showRoomControls ? rooms.length : undefined}
+        activeRoomCount={activeRoomIds.length}
+        totalRoomCount={rooms.length}
         showSpaceSwitcher
-        showBackToHome={showBackToHome}
         viewsMenu={
-          showRoomControls ? (
-            <PresetsAndSavedViewsMenu
-              userId={myUserId}
-              onApply={applySelectedView}
-              getCurrentState={getCurrentViewState}
-            />
-          ) : undefined
+          <PresetsAndSavedViewsMenu
+            userId={myUserId}
+            onApply={applySelectedView}
+            getCurrentState={getCurrentViewState}
+          />
         }
       />
 
       <div className={css.PageBody}>
-        {onboardingSlot}
-        {showRoomControls && (rooms.length > 0 || scopeActive) && (
+        {(rooms.length > 0 || scopeActive) && (
           <div className={css.OverviewSlot}>
             <RoomThreadOverview
               crossRoomDsl
@@ -262,7 +238,7 @@ export function AllThreadsContent({
           onOpenThread={handleOpenThread}
         />
 
-        {showRoomControls && (rooms.length > 0 || scopeActive || hasDraft) && (
+        {(rooms.length > 0 || scopeActive || hasDraft) && (
           <AllThreadsComposer
             scope={scope}
             rooms={rooms}

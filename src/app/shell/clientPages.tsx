@@ -13,7 +13,7 @@ import { HOME_PATH } from '../routes/paths';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { ClientLayout } from './ClientLayout';
-import { AllThreadsStage, useHomeIndexHost } from './AllThreadsStage';
+import { AllThreadsStage } from './AllThreadsStage';
 import { FloatingCardsContext, useFloatingCardsLayout } from '../ui/page/floatingCards';
 import { FloatingShell } from '../ui/page/floatingCards.css';
 import './layout/floatingCardsLayout.css';
@@ -32,14 +32,10 @@ import { LiveCaptureIndicator } from '../composer/capture/LiveCaptureIndicator';
 export { HomeSearchPage, SpaceSearchPage } from '../search/MessageSearchPage';
 export { PageMain } from '../ui/page/Page';
 export { ConnectionsRoute } from '../connections/ConnectionsRoute';
-import { WelcomePage } from './WelcomePage';
-import { HomeAllThreadsPage as HomeThreads } from '../threads/all/HomeAllThreadsPage';
 import { AllThreadsView } from '../threads/all/AllThreadsView';
 import { ALL_THREADS_SCOPE } from '../threads/all/roomCatalog';
-import { HomeOnboardingNudges } from '../account/onboarding/HomeOnboardingNudges';
-import { LocalMindroomSetup } from '../local-mindroom/LocalMindroomSetup';
 
-export { WelcomePage };
+export { WelcomePage } from './WelcomePage';
 export { RoomRoute } from '../room/RoomRoute';
 export { Home } from '../sidebar/home/Home';
 export { Direct } from '../sidebar/direct/Direct';
@@ -58,17 +54,8 @@ export { ExploreNav } from '../rooms/explore/ExploreNav';
 export { PluginPageRoute } from '../plugins/PluginPageRoute';
 export { InvitePage } from '../invites/InvitePage';
 
-export function HomeAllThreadsPage() {
-  return (
-    <HomeThreads
-      welcome={<WelcomePage />}
-      onboardingSlot={<HomeOnboardingNudges compact localSetup={<LocalMindroomSetup compact />} />}
-    />
-  );
-}
-
 export function AllThreadsPage() {
-  return <AllThreadsView scope={ALL_THREADS_SCOPE} showBackToHome />;
+  return <AllThreadsView scope={ALL_THREADS_SCOPE} />;
 }
 
 /**
@@ -102,7 +89,6 @@ export function SignedInChrome() {
               renderPage={(page, { waitingForAlias }) => (
                 <AllThreadsStage
                   page={page}
-                  home={<HomeAllThreadsPage />}
                   threads={<AllThreadsPage />}
                   waitingForAlias={waitingForAlias}
                 />
@@ -124,15 +110,8 @@ export function SignedInChrome() {
 
 /** A section with its navigation; `navId` names the section whose open page is remembered. */
 export function SectionPage({ nav, navId }: { nav: ReactNode; navId?: string }) {
-  // AllThreadsStage hosts the Home index body and is the Home sidebar's common layout parent.
-  const homeHosted = useHomeIndexHost();
   return (
-    <SectionPageRoot
-      navId={navId}
-      navOnly={navId === 'home' && homeHosted === true}
-      passthroughRoot={navId === 'home' && homeHosted !== null}
-      nav={<CollapsiblePageNav>{nav}</CollapsiblePageNav>}
-    >
+    <SectionPageRoot navId={navId} nav={<CollapsiblePageNav>{nav}</CollapsiblePageNav>}>
       <Outlet />
     </SectionPageRoot>
   );
@@ -152,8 +131,7 @@ export function SectionIndex({
 }) {
   // It is the section's own page, where a phone's drawer comes out.
   useMarkPhoneSectionRoot();
-  const mobile = useScreenSizeContext() === ScreenSize.Mobile;
-  return useHomeIndexHost() ? null : <>{mobile ? phonePage : page}</>;
+  return <>{useScreenSizeContext() === ScreenSize.Mobile ? phonePage : page}</>;
 }
 
 export { SpaceSectionPage } from './SpaceSectionPage';
