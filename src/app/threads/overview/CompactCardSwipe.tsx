@@ -486,6 +486,7 @@ export function CompactCardSwipe(props: CompactCardSwipeProps) {
         ref={trackRef}
         className={view?.settling ? `${css.SwipeTrack} ${css.SwipeTrackSettling}` : css.SwipeTrack}
         data-compact-card-swipe="track"
+        data-no-body-swipe={view ? '' : undefined}
         {...pointerHandlers}
         onClickCapture={(e) => handleClickCapture(e, false)}
         onTransitionEnd={(e) => {
