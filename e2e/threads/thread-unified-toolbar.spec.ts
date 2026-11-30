@@ -649,6 +649,22 @@ test.describe('375 px', () => {
       await page.setViewportSize(viewport);
     });
 
+    await test.step('the whole popover scrolls when the viewport is short', async () => {
+      const viewport = page.viewportSize()!;
+      await page.setViewportSize({ ...viewport, height: 300 });
+      const tabs = filters.getByRole('tablist');
+      expect((await tabs.locator('..').boundingBox())!.height).toBeGreaterThan(0);
+      await tabs.getByRole('tab', { name: 'Tags 2', exact: true }).tap();
+      await tabs.getByRole('tab', { name: 'Visibility 2', exact: true }).tap();
+      const panel = filters.getByRole('tabpanel', { name: 'Visibility 2' });
+      expect((await panel.boundingBox())!.height).toBeGreaterThan(0);
+      const hideIgnored = panel.locator('[data-visibility-option="ignored:exclude"]');
+      await hideIgnored.tap();
+      await expect(hideIgnored).toBeInViewport();
+      expect(await filters.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      await page.setViewportSize(viewport);
+    });
+
     await strip.getByRole('button', { name: 'Tags (2)', exact: true }).tap();
     await expect(
       tags.getByRole('tab', { name: 'Tags 2', exact: true, selected: true })

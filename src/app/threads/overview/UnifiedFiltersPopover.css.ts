@@ -40,19 +40,24 @@ const touchControl = style([
   { '@media': { '(pointer: coarse)': { minInlineSize: '44px' } } },
 ]);
 
+const SHORT_VIEWPORT = '(max-height: 24rem)';
+
 export const Popover = style({
   inlineSize: toRem(424),
   display: 'flex',
   flexDirection: 'column',
   gap: config.space.S200,
   selectors: { '&&': { overflowY: 'hidden', padding: config.space.S200 } },
+  // On short screens the fixed header and footer can leave no room for an inner scroller.
+  '@media': { [SHORT_VIEWPORT]: { selectors: { '&&': { overflowY: 'auto' } } } },
 });
 export const ChipsHeader = style({
   flexShrink: 0,
-  maxBlockSize: toRem(120),
+  maxBlockSize: `min(${toRem(120)}, 22dvb)`,
   overflowY: 'auto',
   borderBlockEnd: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
   selectors: { '&&': { paddingBlockEnd: config.space.S200 } },
+  '@media': { [SHORT_VIEWPORT]: { maxBlockSize: 'none', overflowY: 'visible' } },
 });
 export const Body = style({
   display: 'grid',
@@ -64,6 +69,7 @@ export const Body = style({
   '@container': {
     '(max-width: 27rem)': { gridTemplateColumns: 'minmax(0, 1fr)', gap: config.space.S200 },
   },
+  '@media': { [SHORT_VIEWPORT]: { flex: '0 0 auto', overflowY: 'visible' } },
 });
 export const Tabs = style({
   display: 'flex',
@@ -150,7 +156,7 @@ export const Footer = style({
 });
 export const FooterButton = style([
   Clear,
-  touchTarget('4px', '', { blockReach: toRem(6) }),
+  touchTarget('4px', '', { blockReach: toRem(7) }),
   { blockSize: toRem(30), display: 'inline-flex', alignItems: 'center', gap: config.space.S100 },
 ]);
 export const FooterClear = style([FooterButton, { marginInlineStart: 'auto' }]);
