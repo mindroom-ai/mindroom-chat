@@ -289,6 +289,7 @@ describe('useRoomTriggers', () => {
       wrapper: makeWrapper(queryClient),
     });
     expect(result.current.triggers).toEqual([]);
+    expect(result.current.triggersReady).toBe(true);
     expect(result.current.loadFailed).toBe(true);
     expect(mocks.send).not.toHaveBeenCalled();
 
@@ -298,6 +299,7 @@ describe('useRoomTriggers', () => {
     await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.triggers).toEqual([]);
+    expect(result.current.triggersReady).toBe(false);
     expect(result.current.loadFailed).toBe(true);
   });
 
@@ -402,6 +404,7 @@ describe('useRoomTriggers', () => {
       wrapper: makeWrapper(queryClient),
     });
     expect(result.current.loading).toBe(true);
+    expect(result.current.triggersReady).toBe(false);
     await act(async () => {
       await result.current.refetch();
     });
@@ -412,6 +415,7 @@ describe('useRoomTriggers', () => {
     mocks.send.mockResolvedValueOnce(clientResponse(makeRow('tr_a')));
     rerender();
     await waitFor(() => expect(result.current.triggers).toHaveLength(1));
+    expect(result.current.triggersReady).toBe(true);
     expect(mocks.send).toHaveBeenCalledTimes(1);
 
     // Leaving the room disables refetch again.
@@ -419,9 +423,94 @@ describe('useRoomTriggers', () => {
     const leftHook = renderHook(() => useRoomTriggers(leftRoom), {
       wrapper: makeWrapper(queryClient),
     });
+    expect(leftHook.result.current.triggersReady).toBe(true);
     await act(async () => {
       await leftHook.result.current.refetch();
     });
     expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports triggersReady false while pending, loading, or failed and true on empty success, no server, or unjoined', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const room = makeRoom(ROOM_ID);
+
+    // Server resolution still pending with no URL yet.
+    mocks.server = { apiUrl: undefined, pending: true };
+    const { result, rerender } = renderHook(() => useRoomTriggers(room), {
+      wrapper: makeWrapper(queryClient),
+    });
+    expect(result.current.triggersReady).toBe(false);
+
+    // Unjoined rooms are immediately ready even while server resolution is pending.
+    const unjoined = renderHook(() => useRoomTriggers(makeRoom(ROOM_ID, 'invite')), {
+      wrapper: makeWrapper(queryClient),
+    });
+    expect(unjoined.result.current.triggersReady).toBe(true);
+
+    // Settled with no MindRoom server.
+    mocks.server = { apiUrl: undefined, pending: false };
+    rerender();
+    expect(result.current.triggersReady).toBe(true);
+
+    // Settled with a server: false while loading, true after an empty client response.
+    let resolveClient!: (response: Response) => void;
+    mocks.send.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        resolveClient = resolve;
+      })
+    );
+    mocks.server = { apiUrl: 'https://empty-ready.example.org', pending: false };
+    rerender();
+    expect(result.current.loading).toBe(true);
+    expect(result.current.triggersReady).toBe(false);
+
+    await act(async () => {
+      resolveClient(new Response(JSON.stringify({ rooms: {} }), { status: 200 }));
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.triggers).toEqual([]);
+    expect(result.current.triggersReady).toBe(true);
+
+    // HTTP 500 on client endpoint resolves to null and never marks triggersReady.
+    mocks.send.mockResolvedValueOnce(new Response(null, { status: 500 }));
+    mocks.server = { apiUrl: 'https://http-fail-ready.example.org', pending: false };
+    rerender();
+    expect(result.current.triggersReady).toBe(false);
+    await waitFor(() => expect(result.current.loadFailed).toBe(true));
+    expect(result.current.loading).toBe(false);
+    expect(result.current.triggersReady).toBe(false);
+
+    // Fallback room endpoint stays not ready while loading or failed, then ready on empty [].
+    let resolveFallback!: (response: Response) => void;
+    const legacyFailUrl = 'https://legacy-fail-ready.example.org';
+    const roomPath = `/api/rooms/${encodeURIComponent(ROOM_ID)}/triggers`;
+    mocks.send.mockImplementation(async (path) => {
+      if (path === '/api/client/triggers') return new Response(null, { status: 404 });
+      return new Promise<Response>((resolve) => {
+        resolveFallback = resolve;
+      });
+    });
+    mocks.server = { apiUrl: legacyFailUrl, pending: false };
+    rerender();
+    await waitFor(() => expect(mocks.send).toHaveBeenCalledWith(roomPath, expect.anything()));
+    expect(result.current.loading).toBe(true);
+    expect(result.current.triggersReady).toBe(false);
+
+    await act(async () => {
+      resolveFallback(new Response(null, { status: 500 }));
+    });
+    await waitFor(() => expect(result.current.loadFailed).toBe(true));
+    expect(result.current.loading).toBe(false);
+    expect(result.current.triggersReady).toBe(false);
+
+    mocks.send.mockResolvedValueOnce(
+      new Response(JSON.stringify({ triggers: [] }), { status: 200 })
+    );
+    await act(async () => {
+      await result.current.refetch();
+    });
+    await waitFor(() => expect(result.current.triggersReady).toBe(true));
+    expect(result.current.triggers).toEqual([]);
+    expect(result.current.loadFailed).toBe(false);
   });
 });

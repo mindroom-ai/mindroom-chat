@@ -57,7 +57,8 @@ type CompactThreadListShellProps = {
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   timeBands: boolean;
-  staleCleanup?: CompactStaleBoundary & { onOpen: () => void };
+  staleCleanup?: CompactStaleBoundary & { onOpen: (scopeIds?: ReadonlySet<string>) => void };
+  scopeStaleCleanup?: boolean;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   passive?: boolean;
   memory: ScrollAnchorMemory;
@@ -197,13 +198,26 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         : listedTimeBandBlockGroups(shownRows, getActivityTs, now),
     [getActivityTs, pins, shownRows, variant]
   );
+  const roomStaleCleanup = props.staleCleanup;
+  const staleScopeIds = props.scopeStaleCleanup ? itemIds : undefined;
+  const staleCleanup = useMemo(() => {
+    if (!roomStaleCleanup) return undefined;
+    const reviewCount = staleScopeIds
+      ? staleScopeIds.filter((id) => roomStaleCleanup.eligibleIds.has(id)).length
+      : roomStaleCleanup.eligibleIds.size;
+    return {
+      ...roomStaleCleanup,
+      reviewCount,
+      onOpen: () => roomStaleCleanup.onOpen(staleScopeIds ? new Set(staleScopeIds) : undefined),
+    };
+  }, [roomStaleCleanup, staleScopeIds]);
   const { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId, quietStaleAction } =
     useCompactListLayout({
       scopeKey,
       filterScopeKey,
       countsSettled: props.countsSettled ?? false,
       timeBands: props.timeBands,
-      staleCleanup: props.staleCleanup,
+      staleCleanup,
       needsYouActivityTs: props.needsYouActivityTs,
       countSections: sections,
       layoutSections: heldSections,
@@ -275,7 +289,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           focusScope={props.focusScope}
           pinError={props.pinError}
           passive={passive}
-          onOpenStaleCleanup={props.staleCleanup?.onOpen}
+          onOpenStaleCleanup={staleCleanup?.onOpen}
           indexPending={props.indexPending}
           unreachable={props.unreachable}
           groupDescriptors={groupDescriptors}

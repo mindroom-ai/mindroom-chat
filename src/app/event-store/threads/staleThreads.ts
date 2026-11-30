@@ -78,18 +78,20 @@ export function classifyStaleThreads({
   for (const record of records) {
     const { status, threadRootId } = record;
     if (status.isResolved || status.isIgnored || !isConfirmedMatrixEventId(threadRootId)) continue;
-    const recordTs = getThreadRecordActivityTs(record);
-    if (recordTs !== undefined && recordTs > cutoffTs) continue;
-    const signals = signalsOf?.(threadRootId);
-    const lastActivityTs = threadQuietActivityTs({
-      lastActivityTs: recordTs,
+    const baseActivityTs = threadQuietActivityTs({
+      lastActivityTs: getThreadRecordActivityTs(record),
       snoozedUntilTs: status.snoozedUntilTs,
-      isStreaming: status.isStreaming,
-      outcomeTs: signals?.outcome?.ts,
-      newsTs: signals?.newsTs,
       now,
     });
-    if (!(lastActivityTs > 0 && lastActivityTs <= cutoffTs)) continue;
+    // Signals only move a known activity time forward.
+    if (!(baseActivityTs > 0 && baseActivityTs <= cutoffTs)) continue;
+    const signals = signalsOf?.(threadRootId);
+    const lastActivityTs = Math.max(
+      baseActivityTs,
+      signals?.outcome?.ts ?? 0,
+      status.isStreaming ? 0 : (signals?.newsTs ?? 0)
+    );
+    if (!(lastActivityTs <= cutoffTs)) continue;
     const reason = protection(status, pinnedIds.has(threadRootId), signals, now);
     if (reason) {
       skipped.push({ record, lastActivityTs, reason });

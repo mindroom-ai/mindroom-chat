@@ -46,12 +46,22 @@ export function useCompactListLayout(options: {
     countsSettled: options.countsSettled,
   });
   const bandNow = useTimeBandNow(Boolean(needsYouActivityTs) || timeBands);
+  const staleBoundary = timeBands && !layoutSections ? staleCleanup : undefined;
   const groupDescriptors = useMemo(
     () =>
       layoutSections
         ? compactSectionBlockGroups(layoutSections, folded, pins, needsYouActivityTs, bandNow)
-        : flatGroups(timeBands ? bandNow : undefined, timeBands ? staleCleanup : undefined),
-    [bandNow, flatGroups, folded, layoutSections, needsYouActivityTs, pins, staleCleanup, timeBands]
+        : flatGroups(timeBands ? bandNow : undefined, staleBoundary),
+    [
+      bandNow,
+      flatGroups,
+      folded,
+      layoutSections,
+      needsYouActivityTs,
+      pins,
+      staleBoundary,
+      timeBands,
+    ]
   );
   const bandBeforeId = useMemo(() => {
     if (!columnsShown || !needsYouActivityTs) return undefined;
@@ -61,8 +71,9 @@ export function useCompactListLayout(options: {
   const quietStaleAction = useMemo(() => {
     if (!staleCleanup) return undefined;
     const quiet = layoutSections?.find(({ id }) => id === 'quiet');
-    const count = quiet?.rootIds.filter((id) => staleCleanup.eligibleIds.has(id)).length ?? 0;
-    return count > 0 ? { count, days: staleCleanup.days, onOpen: staleCleanup.onOpen } : undefined;
+    if (!quiet?.rootIds.some((id) => staleCleanup.eligibleIds.has(id))) return undefined;
+    const count = staleCleanup.reviewCount ?? staleCleanup.eligibleIds.size;
+    return { count, days: staleCleanup.days, onOpen: staleCleanup.onOpen };
   }, [layoutSections, staleCleanup]);
   return { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId, quietStaleAction };
 }

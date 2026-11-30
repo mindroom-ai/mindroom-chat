@@ -175,6 +175,8 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   snoozeNow: number;
   /** Each thread's live background jobs and approvals, as the jobs bar lists them. */
   threadBackgroundStates: ReadonlyMap<string, ThreadBackgroundState>;
+  /** Whether room triggers have loaded, or the room is unjoined or has no MindRoom server. */
+  triggersReady: boolean;
 };
 
 export type ResolveThreadIndexSnapshotOptions = {
@@ -669,7 +671,7 @@ export const useThreadIndex = ({
     [compactRoomSurfaceEntries, compactThreadRootData.indexMap]
   );
   const { jobs } = useRoomBackgroundJobs(room);
-  const { triggers: roomTriggers } = useRoomTriggers(room);
+  const { triggers: roomTriggers, triggersReady } = useRoomTriggers(room);
   const jobStates = useMemo(
     () => (warmPeek ? warmPeek.threadBackgroundStates : indexThreadBackgroundJobs(jobs)),
     [warmPeek, jobs]
@@ -846,6 +848,7 @@ export const useThreadIndex = ({
     roomThreadListThreads,
     snoozeNow,
     threadBackgroundStates: jobStates,
+    triggersReady,
   };
 
   useThreadOverviewCacheHydration({

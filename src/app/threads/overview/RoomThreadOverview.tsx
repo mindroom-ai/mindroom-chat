@@ -415,7 +415,7 @@ export function RoomThreadOverview({
                 className={css.SortButton}
                 aria-label={`${t('staleThreads.cleanUp')} · ${new Intl.NumberFormat(i18n.language).format(staleCleanup.count)}`}
                 data-stale-cleanup-trigger="toolbar"
-                onClick={staleCleanup.onOpen}
+                onClick={() => staleCleanup.onOpen()}
               >
                 <Icon size="100" src={Icons.Check} aria-hidden="true" />
                 <Text size="T200" className={css.BarToggleLabel}>

@@ -2757,7 +2757,7 @@
     "cutoffLabel": "Mindestdauer der Inaktivität",
     "cutoffDays_one": "{{count}} Tag",
     "cutoffDays_other": "{{count}} Tage",
-    "reassurance": "Gelöste Threads werden nicht gelöscht. Du kannst sie unter „Erledigt“ weiterhin über die Suche finden. Bei jeder neuen Antwort wird der Thread automatisch wieder geöffnet.",
+    "reassurance": "Gelöste Threads werden nicht gelöscht. Du kannst sie unter „Erledigt“ weiterhin über die Suche finden und jederzeit wieder öffnen.",
     "selectedCount": "{{selected}} von {{total}} ausgewählt",
     "selectAll": "Alle auswählen",
     "none": "Keine",

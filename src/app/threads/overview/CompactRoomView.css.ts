@@ -127,7 +127,7 @@ export const StaleCleanupAction = style({
   alignSelf: 'flex-start',
 });
 
-export const TimeBandDivider = style({
+const timeBandBase = {
   display: 'flex',
   alignItems: 'center',
   gap: config.space.S200,
@@ -135,17 +135,26 @@ export const TimeBandDivider = style({
   paddingInline: config.space.S100,
   flexShrink: 0,
   overflowAnchor: 'none',
-  textTransform: 'uppercase',
-  letterSpacing: '0.06em',
   color: color.SurfaceVariant.OnContainer,
+} as const;
+const bandLabel = { textTransform: 'uppercase', letterSpacing: '0.06em' } as const;
+const bandRule = `1px solid ${color.SurfaceVariant.ContainerLine}`;
+
+export const TimeBandDivider = style({
+  ...timeBandBase,
+  ...bandLabel,
   selectors: {
-    '&::after': {
-      content: '""',
-      flex: 1,
-      borderBlockStart: `1px solid ${color.SurfaceVariant.ContainerLine}`,
-    },
+    '&::after': { content: '""', flex: 1, borderBlockStart: bandRule },
   },
 });
+
+export const StaleBandDivider = style({ ...timeBandBase, flexWrap: 'wrap' });
+export const StaleBandLabel = style({ ...bandLabel, overflowWrap: 'anywhere' });
+export const StaleBandRule = style({
+  flex: `1 0 ${config.space.S200}`,
+  borderBlockStart: bandRule,
+});
+export const StaleBandButton = style({ marginInlineStart: 'auto', whiteSpace: 'normal' });
 
 export const PinnedSection = style({
   marginBlockEnd: config.space.S300,

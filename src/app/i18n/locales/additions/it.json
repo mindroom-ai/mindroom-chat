@@ -2855,7 +2855,7 @@
     "cutoffDays_one": "{{count}} giorno",
     "cutoffDays_many": "{{count}} giorni",
     "cutoffDays_other": "{{count}} giorni",
-    "reassurance": "I thread risolti non vengono eliminati. Puoi ancora trovarli cercando con il filtro «Completati». Ogni nuova risposta li riapre automaticamente.",
+    "reassurance": "I thread risolti non vengono eliminati. Puoi ancora trovarli cercando con il filtro «Completati» e riaprirli in qualsiasi momento.",
     "selectedCount": "Selezionati: {{selected}} su {{total}}",
     "selectAll": "Seleziona tutto",
     "none": "Nessuno",

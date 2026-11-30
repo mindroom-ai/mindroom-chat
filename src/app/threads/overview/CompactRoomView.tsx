@@ -48,7 +48,8 @@ export type CompactRoomViewProps = {
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   listTimeBandsEnabled?: boolean;
-  staleCleanup?: CompactStaleBoundary & { onOpen: () => void };
+  staleCleanup?: CompactStaleBoundary & { onOpen: (scopeIds?: ReadonlySet<string>) => void };
+  scopeStaleCleanup?: boolean;
   /** Whether the thread filter bar floats over the cards: they move down for it, and glide. */
   filterBarShown?: boolean;
   /**

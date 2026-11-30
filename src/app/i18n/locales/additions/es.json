@@ -2855,7 +2855,7 @@
     "cutoffDays_one": "{{count}} día",
     "cutoffDays_many": "{{count}} días",
     "cutoffDays_other": "{{count}} días",
-    "reassurance": "Los hilos resueltos no se borran. Siguen apareciendo en las búsquedas con el filtro «Hecho». Cualquier respuesta nueva los reabre automáticamente.",
+    "reassurance": "Los hilos resueltos no se borran. Siguen apareciendo en las búsquedas con el filtro «Hecho», y puedes reabrirlos en cualquier momento.",
     "selectedCount": "Seleccionados: {{selected}} de {{total}}",
     "selectAll": "Seleccionar todos",
     "none": "Ninguno",

@@ -106,7 +106,7 @@ it('reviews old threads with every row selected and lets the reader change the s
   setup();
   expect(
     screen.getByText(
-      'Resolved threads are not deleted. They stay searchable under Done, and any new reply reopens them automatically.'
+      'Resolved threads are not deleted. They stay searchable under Done, and you can reopen them any time.'
     )
   ).toBeDefined();
   expect(checkbox('Kitchen updates').checked).toBe(true);

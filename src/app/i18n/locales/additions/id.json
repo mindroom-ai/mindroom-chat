@@ -2659,7 +2659,7 @@
     "title": "Selesaikan utas yang tidak aktif",
     "cutoffLabel": "Durasi minimum tanpa aktivitas",
     "cutoffDays_other": "{{count}} hari",
-    "reassurance": "Utas yang telah diselesaikan tidak dihapus. Utas tersebut tetap bisa ditemukan lewat pencarian di bagian “Selesai”, dan balasan baru akan membukanya kembali secara otomatis.",
+    "reassurance": "Utas yang telah diselesaikan tidak dihapus. Utas tersebut tetap bisa ditemukan lewat pencarian di bagian “Selesai”, dan Anda bisa membukanya kembali kapan saja.",
     "selectedCount": "{{selected}} dari {{total}} dipilih",
     "selectAll": "Pilih semua",
     "none": "Tidak ada",

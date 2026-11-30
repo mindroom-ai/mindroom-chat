@@ -31,6 +31,8 @@ import {
   withPendingThreadTags,
 } from './threadTagPending';
 import {
+  BatchUndoError,
+  makeThreadResolveUndoEntry,
   threadResolveUndoAccountGuard,
   threadResolveUndoStackAtom,
   type ThreadResolveUndoEntry,
@@ -155,11 +157,8 @@ function pruneUndo(
     const remaining = items.filter(({ threadRootId }) => !rootIds.has(threadRootId));
     if (items.length === remaining.length) return [entry];
     changed = true;
-    const [first] = remaining;
-    if (!first) return [];
-    return remaining.length === 1
-      ? [{ roomId, ...first }]
-      : [{ roomId, threadRootId: first.threadRootId, batch: remaining }];
+    const nextEntry = makeThreadResolveUndoEntry(roomId, remaining);
+    return nextEntry ? [nextEntry] : [];
   });
   return changed ? next : stack;
 }
@@ -234,23 +233,30 @@ export async function resolveThreadsBatch(
     await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, true);
     const { clearing, snooze } = clearResolveSnooze(mx, room, threadRootId);
     resolved.set(threadRootId, { threadRootId, snooze });
-    if (clearing) await clearing;
+    if (clearing) {
+      await clearing.catch((error: unknown) => {
+        // eslint-disable-next-line no-console
+        console.error(
+          '[resolveThreadsBatch] Resolved thread but failed to clear its snooze:',
+          threadRootId,
+          error
+        );
+      });
+    }
   });
   const items = ids.flatMap((id) => resolved.get(id) ?? []);
   const resolvedIds = items.map(({ threadRootId }) => threadRootId);
-  const [first] = items;
-  if (first && sameAccount()) {
-    const { roomId } = room;
-    const entry: ThreadResolveUndoEntry =
-      items.length === 1
-        ? { roomId, ...first, title: getUndoTitle(mx, room, first.threadRootId) }
-        : { roomId, threadRootId: first.threadRootId, batch: items };
+  const { roomId } = room;
+  const entry = makeThreadResolveUndoEntry(roomId, items);
+  if (entry && sameAccount()) {
+    const undo = entry.batch
+      ? entry
+      : { ...entry, title: getUndoTitle(mx, room, entry.threadRootId) };
     store.set(threadResolveUndoStackAtom, (stack) => [
       ...pruneUndo(stack, roomId, new Set(resolvedIds)),
-      entry,
+      undo,
     ]);
   }
-  // A failed snooze clear still leaves a resolved thread, which belongs in Undo.
   return {
     resolvedIds,
     failedIds: ids.filter((_id, index) => results[index]?.status === 'rejected'),
@@ -276,12 +282,16 @@ export async function undoThreadResolve(
   mx: MatrixClient,
   entry: ThreadResolveUndoEntry
 ): Promise<void> {
-  const room = mx.getRoom(entry.roomId);
+  const { batch, roomId } = entry;
+  const room = mx.getRoom(roomId);
   if (!room) throw new Error('Thread room is unavailable.');
-  if (!entry.batch) return undoResolveItem(mx, room, entry);
-  const results = await settleThreadWrites(entry.batch, (item) => undoResolveItem(mx, room, item));
-  const failed = results.find((result) => result.status === 'rejected');
-  if (failed) throw failed.reason;
+  if (!batch) return undoResolveItem(mx, room, entry);
+  const results = await settleThreadWrites(batch, (item) => undoResolveItem(mx, room, item));
+  const firstFailure = results.find((result) => result.status === 'rejected');
+  if (!firstFailure) return;
+  if (batch.length === 1) throw firstFailure.reason;
+  const failedItems = batch.filter((_item, index) => results[index]?.status === 'rejected');
+  throw new BatchUndoError(firstFailure.reason, roomId, failedItems);
 }
 
 export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {

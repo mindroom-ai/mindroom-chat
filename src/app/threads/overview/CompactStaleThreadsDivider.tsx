@@ -42,16 +42,18 @@ export function CompactStaleThreadsDivider({
 }) {
   const { t } = useTranslation();
   return (
-    <div className={css.TimeBandDivider} data-stale-threads-divider="true">
-      <Text size="T200" priority="300">
+    <div className={css.StaleBandDivider} data-stale-threads-divider="true">
+      <Text size="T200" priority="300" className={css.StaleBandLabel}>
         {t('staleThreads.dividerLabel', { count: eligibleCount, days })}
       </Text>
+      <span className={css.StaleBandRule} aria-hidden="true" />
       <Button
         type="button"
         size="300"
         radii="Pill"
         fill="None"
         variant="Secondary"
+        className={css.StaleBandButton}
         data-stale-cleanup-trigger="divider"
         onClick={onOpen}
       >

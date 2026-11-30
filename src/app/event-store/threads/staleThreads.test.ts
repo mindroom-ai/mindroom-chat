@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { classifyStaleThreads } from './staleThreads';
 import { DAY_MS } from './threadTimeFilter';
 import type { ThreadQuietInput } from './threadWorkflow';
@@ -68,6 +68,20 @@ it('omits resolved, ignored, unconfirmed, and undated records', () => {
   const result = classifyStaleThreads({ records, pinnedIds, now });
   expect(result.eligible).toEqual([]);
   expect(result.skipped).toEqual([]);
+});
+
+it('only reads signals for threads with a known base time at or before the cutoff', () => {
+  const signalsOf = vi.fn(() => undefined);
+  const records = [
+    makeRecord('$recent', { lastActivityTs: cutoffTs + 1 }),
+    makeRecord('$undated', { lastActivityTs: undefined }),
+    makeRecord('$woke-recently', { snoozedUntilTs: cutoffTs + 1 }),
+    makeRecord('$woke-long-ago', { lastActivityTs: undefined, snoozedUntilTs: cutoffTs }),
+    makeRecord('$stale'),
+  ];
+  const { eligibleIds } = classifyStaleThreads({ records, pinnedIds, now, signalsOf });
+  expect(signalsOf.mock.calls).toEqual([['$woke-long-ago'], ['$stale']]);
+  expect(eligibleIds).toEqual(new Set(['$woke-long-ago', '$stale']));
 });
 
 it('uses cache fallback and the latest wake, outcome, or news, then sorts by age and index', () => {

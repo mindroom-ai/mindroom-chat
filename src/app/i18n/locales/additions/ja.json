@@ -2659,7 +2659,7 @@
     "title": "動きのないスレッドを解決",
     "cutoffLabel": "動きがない期間の下限",
     "cutoffDays_other": "{{count}}日",
-    "reassurance": "解決済みのスレッドは削除されません。「完了」で引き続き検索でき、新しい返信があると自動的に再開されます。",
+    "reassurance": "解決済みのスレッドは削除されません。「完了」で引き続き検索でき、いつでも再開できます。",
     "selectedCount": "{{total}}件中{{selected}}件を選択中",
     "selectAll": "すべて選択",
     "none": "選択なし",

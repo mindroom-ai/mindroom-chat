@@ -12,7 +12,10 @@ import {
 import { Direction } from 'matrix-js-sdk';
 import { Box, Spinner } from 'folds';
 import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
-import { DEFAULT_STALE_THREAD_DAYS } from '../event-store/threads/staleThreads';
+import {
+  DEFAULT_STALE_THREAD_DAYS,
+  type StaleThreadCutoffDays,
+} from '../event-store/threads/staleThreads';
 import { lazyPart } from '../lib/lazyPart';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
@@ -576,38 +579,91 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     ? threadIndex.compactThreadRecordMap
     : threadIndex.normalThreadRecordMap;
   const canToggle = useCanToggleThreadTags(room);
-  const { classification, classifyForDays, now } = useRoomStaleThreads({
+  const [staleDialogState, setStaleDialogState] = useState<{
+    roomId: string;
+    scopeIds?: ReadonlySet<string>;
+    openedAt: number;
+  }>();
+  const openerRef = useRef<{
+    roomId: string;
+    element: Element;
+    surface: HTMLElement | null;
+    overview: HTMLElement | null;
+  }>();
+  const { eligibleIds, cutoffTs, classifyForDays, now } = useRoomStaleThreads({
     room,
     records: overviewRecords,
-    enabled: canToggle && !paused && !plainConversation && viewState.showRoomThreadOverviewControls,
+    enabled:
+      canToggle &&
+      !paused &&
+      !plainConversation &&
+      viewState.showRoomThreadOverviewControls &&
+      threadIndex.triggersReady,
     snoozeNow: threadIndex.snoozeNow,
   });
-  const [staleDialogRoomId, setStaleDialogRoomId] = useState<string>();
-  if (staleDialogRoomId && (staleDialogRoomId !== room.roomId || !classification)) {
-    setStaleDialogRoomId(undefined);
-  }
-  const openStaleDialog = useCallback(() => setStaleDialogRoomId(room.roomId), [room.roomId]);
+  const dialogOpen = Boolean(eligibleIds && staleDialogState?.roomId === room.roomId);
+  if (staleDialogState && !dialogOpen) setStaleDialogState(undefined);
+  const openStaleDialog = useCallback(
+    (scopeIds?: ReadonlySet<string>) => {
+      const element = document.activeElement;
+      if (element)
+        openerRef.current = {
+          roomId: room.roomId,
+          element,
+          surface: element.closest<HTMLElement>('[data-compact-room-surface]'),
+          overview: element.closest<HTMLElement>('[data-room-thread-overview]'),
+        };
+      setStaleDialogState({ roomId: room.roomId, scopeIds, openedAt: Date.now() });
+    },
+    [room.roomId]
+  );
   const closeStaleDialog = useCallback(() => {
-    setStaleDialogRoomId((current) => (current === room.roomId ? undefined : current));
+    setStaleDialogState((current) => (current?.roomId === room.roomId ? undefined : current));
   }, [room.roomId]);
+  useLayoutEffect(() => {
+    if (dialogOpen) return undefined;
+    const opener = openerRef.current;
+    openerRef.current = undefined;
+    if (!opener || opener.roomId !== room.roomId) return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (
+        opener.element.isConnected ||
+        (document.activeElement && document.activeElement !== document.body)
+      )
+        return;
+      const target =
+        opener.surface?.querySelector<HTMLElement>('[data-compact-room-view]') ??
+        opener.overview?.querySelector<HTMLElement>('button:not([disabled])');
+      target?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dialogOpen, room.roomId]);
   const staleCleanup = useMemo(
     () =>
-      classification && {
-        count: classification.eligible.length,
-        eligibleIds: classification.eligibleIds,
-        cutoffTs: classification.cutoffTs,
-        days: DEFAULT_STALE_THREAD_DAYS,
-        onOpen: openStaleDialog,
-      },
-    [classification, openStaleDialog]
+      eligibleIds && cutoffTs !== undefined
+        ? {
+            count: eligibleIds.size,
+            eligibleIds,
+            cutoffTs,
+            days: DEFAULT_STALE_THREAD_DAYS,
+            onOpen: openStaleDialog,
+          }
+        : undefined,
+    [cutoffTs, eligibleIds, openStaleDialog]
   );
-  const staleDialog = classification && staleDialogRoomId === room.roomId && (
+  const dialogNow = Math.max(now, staleDialogState?.openedAt ?? 0);
+  const scopeIds = staleDialogState?.scopeIds;
+  const classifyDialog = useCallback(
+    (days: StaleThreadCutoffDays) => classifyForDays(days, scopeIds, dialogNow),
+    [classifyForDays, dialogNow, scopeIds]
+  );
+  const staleDialog = dialogOpen && (
     <Suspense fallback={null}>
       <ResolveOldThreadsDialog
         key={room.roomId}
         room={room}
-        classifyForDays={classifyForDays}
-        now={now}
+        classifyForDays={classifyDialog}
+        now={dialogNow}
         onClose={closeStaleDialog}
       />
     </Suspense>

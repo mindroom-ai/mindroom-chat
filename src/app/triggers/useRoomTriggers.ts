@@ -79,6 +79,7 @@ export function useRoomTriggers(room: Room) {
   const loading = joined && (pending || (enabled && query.isFetching));
   return {
     triggers: loaded ? rows : EMPTY,
+    triggersReady: !joined || (!pending && (!apiUrl || loaded)),
     loading,
     loadFailed: loaded ? query.isError : !loading,
     refetch,

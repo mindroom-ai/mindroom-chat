@@ -2855,7 +2855,7 @@
     "cutoffDays_one": "{{count}} dia",
     "cutoffDays_many": "{{count}} dias",
     "cutoffDays_other": "{{count}} dias",
-    "reassurance": "Os tópicos resolvidos não são eliminados. Ainda é possível encontrá-los na pesquisa com o filtro «Concluído». Uma nova resposta reabre automaticamente o tópico.",
+    "reassurance": "Os tópicos resolvidos não são eliminados. Ainda é possível encontrá-los na pesquisa com o filtro «Concluído», e pode reabri-los em qualquer altura.",
     "selectedCount": "Selecionados: {{selected}} de {{total}}",
     "selectAll": "Selecionar tudo",
     "none": "Nenhum",

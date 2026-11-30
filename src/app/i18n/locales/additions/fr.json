@@ -2855,7 +2855,7 @@
     "cutoffDays_one": "{{count}} jour",
     "cutoffDays_many": "{{count}} jours",
     "cutoffDays_other": "{{count}} jours",
-    "reassurance": "Les fils résolus ne sont pas supprimés. Vous pouvez toujours les retrouver en recherchant avec le filtre « Terminé ». Toute nouvelle réponse les rouvre automatiquement.",
+    "reassurance": "Les fils résolus ne sont pas supprimés. Vous pouvez toujours les retrouver en recherchant avec le filtre « Terminé » et les rouvrir à tout moment.",
     "selectedCount": "Sélection : {{selected}} sur {{total}}",
     "selectAll": "Tout sélectionner",
     "none": "Aucun",

@@ -2757,7 +2757,7 @@
     "cutoffLabel": "Minimale tijd zonder activiteit",
     "cutoffDays_one": "{{count}} dag",
     "cutoffDays_other": "{{count}} dagen",
-    "reassurance": "Opgeloste threads worden niet verwijderd. Je kunt ze onder ‘Klaar’ nog steeds terugvinden via de zoekfunctie. Bij elke nieuwe reactie wordt de thread automatisch heropend.",
+    "reassurance": "Opgeloste threads worden niet verwijderd. Je kunt ze onder ‘Klaar’ nog steeds terugvinden via de zoekfunctie en altijd weer heropenen.",
     "selectedCount": "{{selected}} van {{total}} geselecteerd",
     "selectAll": "Alles selecteren",
     "none": "Geen",

@@ -57,6 +57,7 @@ export default function ResolveOldThreadsDialog({ room, classifyForDays, now, on
 
   const submit = async () => {
     if (inFlight.current) return;
+    // The signal clock is coalesced for the list; check the current SDK state before writing.
     const live = classifyForDays(days);
     const targetIds = selectedIds.filter((id) => live.eligibleIds.has(id));
     if (!targetIds.length) return;

@@ -15,6 +15,29 @@ export type ThreadResolveUndoEntry = ThreadResolveUndoItem &
     batch?: readonly ThreadResolveUndoItem[];
   }>;
 
+export class BatchUndoError extends Error {
+  readonly roomId: string;
+  readonly failedItems: readonly ThreadResolveUndoItem[];
+
+  constructor(firstError: unknown, roomId: string, failedItems: readonly ThreadResolveUndoItem[]) {
+    super('Failed to undo one or more thread resolves.', { cause: firstError });
+    this.name = 'BatchUndoError';
+    this.roomId = roomId;
+    this.failedItems = failedItems;
+  }
+}
+
+export function makeThreadResolveUndoEntry(
+  roomId: string,
+  items: readonly ThreadResolveUndoItem[]
+): ThreadResolveUndoEntry | undefined {
+  const [first] = items;
+  if (!first) return undefined;
+  return items.length === 1
+    ? { roomId, ...first }
+    : { roomId, threadRootId: first.threadRootId, batch: items };
+}
+
 /** Successful resolves, oldest first. Undo pops the last entry. */
 export const threadResolveUndoStackAtom = atom<readonly ThreadResolveUndoEntry[]>([]);
 

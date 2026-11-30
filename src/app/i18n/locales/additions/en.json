@@ -2757,7 +2757,7 @@
     "cutoffLabel": "Minimum time inactive",
     "cutoffDays_one": "{{count}} day",
     "cutoffDays_other": "{{count}} days",
-    "reassurance": "Resolved threads are not deleted. They stay searchable under Done, and any new reply reopens them automatically.",
+    "reassurance": "Resolved threads are not deleted. They stay searchable under Done, and you can reopen them any time.",
     "selectedCount": "{{selected}} of {{total}} selected",
     "selectAll": "Select all",
     "none": "None",

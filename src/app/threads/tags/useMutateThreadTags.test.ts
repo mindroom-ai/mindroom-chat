@@ -22,7 +22,11 @@ import {
 } from '../../event-store/threads/threadTags';
 import { getValidThreadRootEvent } from '../../event-store/threads/threadUtils';
 import bundledThreadRoot from '../../event-store/threads/fixtures/thread-summary-continued.json';
-import { clearThreadResolveUndo, threadResolveUndoStackAtom } from './threadResolveUndo';
+import {
+  BatchUndoError,
+  clearThreadResolveUndo,
+  threadResolveUndoStackAtom,
+} from './threadResolveUndo';
 import {
   resolveThreadsBatch,
   setThreadResolved,
@@ -184,6 +188,7 @@ describe('useMutateThreadTags', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    vi.restoreAllMocks();
     vi.useRealTimers();
     resetPendingThreadTagsForTests();
     clearThreadSummarySharedState();
@@ -462,6 +467,35 @@ describe('useMutateThreadTags', () => {
       }
     });
 
+    it('reports a resolve only as successful when clearing its snooze fails', async () => {
+      const snooze = {
+        set_by: '@alice:example.org',
+        set_at: ISO_1,
+        data: { until: '2099-01-01T00:00:00.000Z' },
+      };
+      const ids = ['$root', '$other'];
+      const { mx, room, store } = setupBatch(ids, [makePerTagEvent('$root', 'snoozed', snooze)]);
+      const error = new Error('Clear failed');
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const snoozeKey = buildPerTagStateKey('$root', 'snoozed');
+      sendStateEvent.mockImplementation((_roomId, _type, _content, stateKey: string) =>
+        stateKey === snoozeKey ? Promise.reject(error) : Promise.resolve()
+      );
+
+      const result = await resolveThreadsBatch(mx, room, ids, store);
+
+      expect(result).toEqual({ resolvedIds: ids, failedIds: [] });
+      expect(pendingTags(room, '$root')?.tags.resolved).toBeDefined();
+      expect(store.get(threadResolveUndoStackAtom).at(-1)?.batch?.[0]?.snooze?.metadata).toEqual(
+        snooze
+      );
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.stringContaining('failed to clear its snooze'),
+        '$root',
+        error
+      );
+    });
+
     it('prunes duplicate Undo items and unwraps a batch after a manual reopen', async () => {
       const ids = ['$root', '$second', '$third', '$fourth'];
       const { mx, room, store } = setupBatch(ids);
@@ -499,8 +533,9 @@ describe('useMutateThreadTags', () => {
     it('limits concurrent writes to four and attempts the whole Undo after an error', async () => {
       const ids = ['$root', '$second', '$third', '$fourth', '$fifth'];
       const { mx, room, store } = setupBatch(ids);
-      const error = new Error('Reopen failed');
-      const failKey = buildPerTagStateKey('$root', 'resolved');
+      const firstError = new Error('First reopen failed');
+      const firstFailKey = buildPerTagStateKey('$root', 'resolved');
+      const thirdFailKey = buildPerTagStateKey('$third', 'resolved');
       let reopening = false;
       let inFlight = 0;
       let peak = 0;
@@ -508,8 +543,11 @@ describe('useMutateThreadTags', () => {
         inFlight += 1;
         peak = Math.max(peak, inFlight);
         await Promise.resolve();
+        // The first item fails after the third, but its error should still be the cause.
+        if (reopening && stateKey === firstFailKey) await Promise.resolve();
         inFlight -= 1;
-        if (reopening && stateKey === failKey) throw error;
+        if (reopening && stateKey === firstFailKey) throw firstError;
+        if (reopening && stateKey === thirdFailKey) throw new Error('Third reopen failed');
       });
 
       await resolveThreadsBatch(mx, room, ids, store);
@@ -518,10 +556,18 @@ describe('useMutateThreadTags', () => {
       reopening = true;
       peak = 0;
       sendStateEvent.mockClear();
-      await expect(pop(mx, store)).rejects.toBe(error);
+      const undo = pop(mx, store);
+      await expect(undo).rejects.toBeInstanceOf(BatchUndoError);
+      await expect(undo).rejects.toMatchObject({
+        roomId: room.roomId,
+        cause: firstError,
+        failedItems: [{ threadRootId: '$root' }, { threadRootId: '$third' }],
+      });
       expect(peak).toBe(4);
       expect(sendStateEvent).toHaveBeenCalledTimes(ids.length);
-      for (const id of ids.slice(1)) expect(pendingTags(room, id)?.tags).toEqual({});
+      for (const id of ['$second', '$fourth', '$fifth']) {
+        expect(pendingTags(room, id)?.tags).toEqual({});
+      }
     });
   });
 

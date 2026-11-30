@@ -1,6 +1,7 @@
 const noop = async () => undefined;
 const empty = {
   triggers: [],
+  triggersReady: true,
   loading: false,
   loadFailed: false,
   refetch: noop,

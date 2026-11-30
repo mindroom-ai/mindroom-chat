@@ -2659,7 +2659,7 @@
     "title": "解決不活躍的討論串",
     "cutoffLabel": "最短未活動時間",
     "cutoffDays_other": "{{count}} 天",
-    "reassurance": "已解決的討論串不會被刪除，仍可在「已完成」中搜尋到。有新回覆時，討論串會自動重新開啟。",
+    "reassurance": "已解決的討論串不會被刪除，仍可在「已完成」中搜尋到，你也可以隨時重新開啟。",
     "selectedCount": "已選取 {{selected}} 個，共 {{total}} 個",
     "selectAll": "全選",
     "none": "全不選",

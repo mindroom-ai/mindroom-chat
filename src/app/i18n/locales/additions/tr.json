@@ -2757,7 +2757,7 @@
     "cutoffLabel": "En kısa hareketsizlik süresi",
     "cutoffDays_one": "{{count}} gün",
     "cutoffDays_other": "{{count}} gün",
-    "reassurance": "Çözülen konular silinmez. “Tamamlandı” altında aramayla bulunabilirler. Yeni bir yanıt geldiğinde ilgili konu otomatik olarak yeniden açılır.",
+    "reassurance": "Çözülen konular silinmez. “Tamamlandı” altında aramayla bulunabilirler ve onları dilediğiniz zaman yeniden açabilirsiniz.",
     "selectedCount": "{{total}} konudan {{selected}} tanesi seçildi",
     "selectAll": "Tümünü seç",
     "none": "Yok",

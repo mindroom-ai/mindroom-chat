@@ -18,6 +18,8 @@ export type CompactStaleBoundary = {
   eligibleIds: ReadonlySet<string>;
   cutoffTs: number;
   days: number;
+  /** Number the review dialog will offer, if its scope includes other cards. */
+  reviewCount?: number;
 };
 
 /** Decorate the existing display order, never moving cards to make the dividers fit. */
@@ -49,7 +51,7 @@ export const listedTimeBandBlockGroups = (
     const divider = {
       key: 'stale',
       rootIds: group.rootIds.slice(split),
-      staleDivider: { eligibleCount, days: stale.days },
+      staleDivider: { eligibleCount: stale.reviewCount ?? eligibleCount, days: stale.days },
     };
     return split === 0
       ? [divider]
