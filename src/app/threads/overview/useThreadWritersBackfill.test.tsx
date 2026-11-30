@@ -201,8 +201,10 @@ it.each(['resume', 'abort'])('yields during writer extraction before %s', async 
 
     renderHook(() => useThreadWritersBackfill(options));
     await act(async () => vi.runAllTimersAsync());
-    expect(read.mock.calls[1]?.[2]).toEqual([unprocessed]);
   }
+  expect(read.mock.calls.map(([, , ids]) => ids)).toEqual(
+    action === 'abort' ? [[rootId, unprocessed], [unprocessed]] : [[rootId, unprocessed]]
+  );
   expect([...getThreadWriters(options.room).keys()]).toEqual([rootId, unprocessed]);
 });
 

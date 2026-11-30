@@ -153,11 +153,15 @@ describe('overview cache publication', () => {
     try {
       const { publishedSizes, refresh } = await mount();
       expect([...visited]).toEqual(['$root-0']);
-      await act(async () => vi.advanceTimersByTimeAsync(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
       expect([...visited]).toEqual(['$root-0']);
       if (action === 'abort') await refresh(undefined, { paused: true });
       moving = false;
-      await act(async () => vi.runAllTimersAsync());
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
       if (action === 'abort') {
         expect([...visited]).toEqual(['$root-0']);
         expect(publishedSizes).toEqual([0]);
