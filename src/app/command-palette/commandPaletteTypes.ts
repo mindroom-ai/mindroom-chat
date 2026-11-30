@@ -96,8 +96,6 @@ export type CommandPaletteThreadItem = CommandPaletteBaseItem & {
   roomId: string;
   threadId: string;
   summaryText: string;
-  /** The indexed title before display localization. */
-  searchSummaryText?: string;
   rawText?: readonly string[];
   isFallbackSummary?: boolean;
   roomName: string;

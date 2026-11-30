@@ -124,7 +124,7 @@ it('shows a title for formatting-only thread roots found by their hidden raw tex
   expect(row.textContent).not.toContain('diagram');
 });
 
-it('shows a German voice title while matching and ranking its original indexed title', async () => {
+it('matches and highlights the localized voice title shown in the palette', async () => {
   const i18n = createInstance();
   await i18n.init({ lng: 'de', resources: { de: { translation: de } } });
   const room = new Room('!studio:example.org', client, client.getSafeUserId());
@@ -142,9 +142,11 @@ it('shows a German voice title while matching and ranking its original indexed t
   const { threads } = renderSource(store, i18n);
   const match = (query: string) =>
     matchCommandPaletteSection({ items: threads, query, config: commandPaletteSearchConfig.threads });
-  const results = match('voice message');
-  expect(results.map(({ item }) => item.threadId)).toEqual(['$voice', '$plain']);
-  expect(match('Sprachnachricht')).toEqual([]);
+  const voiceResults = match('Sprachnachricht');
+  const plainResults = match('tomorrow');
+  expect(voiceResults.map(({ item }) => item.threadId)).toEqual(['$voice']);
+  expect(plainResults.map(({ item }) => item.threadId)).toEqual(['$plain']);
+  const results = [...voiceResults, ...plainResults];
 
   render(
     <I18nextProvider i18n={i18n}>
@@ -167,6 +169,6 @@ it('shows a German voice title while matching and ranking its original indexed t
 
   const [voice, plain] = screen.getAllByRole('option');
   expect(voice?.textContent).toContain('Sprachnachricht');
-  expect(voice?.querySelector('mark')).toBeNull();
-  expect(plain?.querySelector('mark')?.textContent).toBe('voice message');
+  expect(voice?.querySelector('mark')?.textContent).toBe('Sprachnachricht');
+  expect(plain?.querySelector('mark')?.textContent).toBe('tomorrow');
 });
