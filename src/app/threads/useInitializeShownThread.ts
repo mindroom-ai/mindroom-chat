@@ -4,7 +4,6 @@ import {
   SyncState,
   ThreadEvent,
   type MatrixClient,
-  type Room,
   type Thread,
 } from 'matrix-js-sdk';
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
@@ -12,7 +11,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { INTERACTION_IDLE_POLL_MS, isNavigationMotionActive } from '../navigation/interactionIdle';
 
 import { useOptionalSyncEngine, type SyncEngine } from '../event-store/engine';
-import { isCompleteCachedThreadSnapshot } from '../event-store/cache/threadCacheSnapshot';
+import { isCompleteFetchedThreadSnapshot } from '../event-store/cache/threadCacheSnapshot';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import {
@@ -24,15 +23,13 @@ import {
 export const SHOWN_THREAD_DWELL_MS = 500;
 
 const MAX_SPECULATIVE_INITS = 2;
-type ShownRoom = { room?: Room | null; engine?: SyncEngine };
-type ShownInit = ShownRoom & { thread: Thread; syncCount: number };
+type ShownInit = { thread: Thread; syncCount: number; engine?: SyncEngine };
 const shownInits = new Set<ShownInit>();
 let activeInits = 0;
 let retryInits: ReturnType<typeof setTimeout> | undefined;
 
 const persistShownThreadPage = async (
   engine: SyncEngine,
-  room: Room,
   thread: Thread,
   persist: ReturnType<SyncEngine['persist']['forRoom']>
 ) => {
@@ -52,18 +49,14 @@ const persistShownThreadPage = async (
       .map((event) => engine.mx.decryptEventIfNeeded(event))
   );
   if (!persist.isCurrent()) return;
-  const snapshotComplete = isCompleteCachedThreadSnapshot({
-    room,
-    threadId: thread.id,
+  const snapshotComplete = isCompleteFetchedThreadSnapshot(
+    thread.room,
+    thread.id,
     rootEvent,
-    cachedRootEvent: rootEvent,
-    cachedEvents: events,
+    events,
     beforeToken,
-    hasMoreBefore: !relationSnapshotComplete,
-    expectedReplyCount,
-    snapshotComplete: relationSnapshotComplete,
-    tailLoaded: true,
-  });
+    expectedReplyCount
+  );
   persist.persistThreadEventCache(
     thread.id,
     events,
@@ -86,8 +79,8 @@ const startShownInits = () => {
       return;
     }
     shownInits.delete(attempt);
-    const { room, engine, thread } = attempt;
-    const roomPersist = room && engine ? engine.persist.forRoom(room) : undefined;
+    const { engine, thread } = attempt;
+    const roomPersist = engine?.persist.forRoom(thread.room);
     const pending = thread.initialize();
     if (!pending) continue;
     activeInits += 1;
@@ -98,8 +91,8 @@ const startShownInits = () => {
     // A failed initialization can be tried again on reconnect; it must release its lane.
     void pending.then(() => {
       release();
-      if (room && engine && roomPersist?.isCurrent() && hasLoadedFirstThreadPage(thread))
-        void persistShownThreadPage(engine, room, thread, roomPersist).catch(() => undefined);
+      if (engine && roomPersist?.isCurrent() && hasLoadedFirstThreadPage(thread))
+        void persistShownThreadPage(engine, thread, roomPersist).catch(() => undefined);
     }, release);
   }
 };
@@ -200,7 +193,8 @@ const getListScroll = (list: Element): ListScroll => {
   return state;
 };
 
-type ShownCard = ShownRoom & {
+type ShownCard = {
+  engine?: SyncEngine;
   mounted: boolean;
   element?: Element | null;
   list?: Element | null;
@@ -223,7 +217,7 @@ const cancelDwell = (card: ShownCard) => {
 };
 
 const syncDwell = (card: ShownCard) => {
-  const { thread, syncCount, visible, near, room, engine } = card;
+  const { thread, syncCount, visible, near, engine } = card;
   if (!thread || !(visible || near) || syncCount === 0) {
     cancelDwell(card);
     return;
@@ -232,12 +226,11 @@ const syncDwell = (card: ShownCard) => {
   if (
     card.armed?.thread === thread &&
     card.armed.syncCount === syncCount &&
-    card.armed.engine === engine &&
-    card.armed.room === room
+    card.armed.engine === engine
   )
     return;
   cancelDwell(card);
-  const attempt = { thread, syncCount, room, engine };
+  const attempt = { thread, syncCount, engine };
   card.armed = attempt;
   card.timer = setTimeout(() => {
     card.timer = undefined;
@@ -319,7 +312,6 @@ export const useInitializeShownThread = (
   useLayoutEffect(() => {
     const card = controller.current;
     card.engine = engine;
-    card.room = room;
     const liveSync = getLiveSync(mx);
     const onSync = () => {
       card.syncCount = liveSync.count;

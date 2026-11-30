@@ -6,7 +6,7 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
-import { isRecord } from '../../lib/isRecord';
+import { parseDirectRoomIds } from '../../matrix/directRooms';
 import { getSpaceChildIds } from '../../matrix/spaceChildren';
 import { CURRENT_ROOM_DEEP_HISTORY_TARGET, type PrefetchScope } from './prefetchPolicy';
 
@@ -15,37 +15,21 @@ export const RESTRICTED_ROOM_MAX_MEMBERS = 50;
 export const ROOM_AUTO_PREFETCH_MAX_EVENTS = CURRENT_ROOM_DEEP_HISTORY_TARGET;
 export const ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES = 50 * 1024 * 1024;
 
-export const readDirectRoomIds = (mx: MatrixClient): ReadonlySet<string> => {
-  const content = mx.getAccountData?.(EventType.Direct)?.getContent();
-  const result = new Set<string>();
-  if (isRecord(content)) {
-    for (const ids of Object.values(content)) {
-      if (!Array.isArray(ids)) continue;
-      for (const id of ids) if (typeof id === 'string') result.add(id);
-    }
-  }
-  return result;
-};
+export const readDirectRoomIds = (mx: MatrixClient): ReadonlySet<string> =>
+  parseDirectRoomIds(mx.getAccountData?.(EventType.Direct)?.getContent());
 
 export const collectSpaceRoomIds = (
   mx: MatrixClient,
   spaceId: string | undefined
 ): ReadonlySet<string> => {
-  const result = new Set<string>();
-  if (!spaceId) return result;
-  const visited = new Set([spaceId]);
-  const queue = [spaceId];
-  for (const id of queue) {
+  if (!spaceId) return new Set();
+  const rooms = new Set([spaceId]);
+  for (const id of rooms) {
     const space = mx.getRoom(id);
-    if (!space?.isSpaceRoom?.()) continue;
-    for (const childId of getSpaceChildIds(space)) {
-      if (visited.has(childId)) continue;
-      visited.add(childId);
-      result.add(childId);
-      queue.push(childId);
-    }
+    if (space?.isSpaceRoom?.()) getSpaceChildIds(space).forEach((childId) => rooms.add(childId));
   }
-  return result;
+  rooms.delete(spaceId);
+  return rooms;
 };
 
 export const isRoomEligibleForBackgroundPrefetch = (
