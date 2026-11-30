@@ -633,6 +633,44 @@ describe('an update the app itself downloaded', () => {
   const notReady = () => Object.assign(new Error('No update is ready'), { code: 'NOT_READY' });
   const v10 = '2026.11.10';
 
+  it('skips web version checks in Electron but still offers and installs desktop updates', async () => {
+    const {
+      checkForNewVersion,
+      getReadyVersion,
+      reloadForNewVersion,
+      setAppUpdate,
+      watchForNewVersion,
+    } = await loadAppUpdate();
+    const fetchMock = publishes('web-build');
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('mindroomDesktop', {});
+    vi.useFakeTimers();
+    try {
+      const stop = watchForNewVersion();
+      expect(vi.getTimerCount()).toBe(0);
+      failChunk();
+      await checkForNewVersion();
+      stop();
+      expect(getReadyVersion()).toBeUndefined();
+
+      const install = vi.fn(never);
+      const reload = vi.fn();
+      setAppUpdate({ version: v10, install });
+      expect(getReadyVersion()).toBe(v10);
+      const attempt = expect(reloadForNewVersion({ timeoutMs: 30, reload })).rejects.toThrow(
+        'did not restart'
+      );
+      await vi.advanceTimersByTimeAsync(30);
+      await attempt;
+      expect(install).toHaveBeenCalledOnce();
+      expect(reload).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('is ready at once, tells the card once, and leaves when it is withdrawn', async () => {
     const { getNewVersion, getReadyVersion, setAppUpdate, subscribeToNewVersion } =
       await loadAppUpdate();

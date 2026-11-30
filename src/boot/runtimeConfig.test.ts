@@ -1,10 +1,12 @@
 import { runInNewContext } from 'node:vm';
 import { execFileSync } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildAuthenticationRecoveryAssets } from '../../scripts/authentication-recovery-assets.mjs';
 
 const assets = await buildAuthenticationRecoveryAssets();
 const source = assets['runtime-config.js'];
+const native = { Capacitor: { isNativePlatform: () => true } };
+const marker = 'mindroom_native_sw_retired';
 
 function load(settings: Record<string, unknown> = {}, prefix = '', scriptSource = source) {
   const scripts: HTMLScriptElement[] = [];
@@ -54,8 +56,15 @@ describe('runtime configuration bootstrap', () => {
     expect(scripts[0]!.src).toBe('https://chat.example/chat/authentication-recovery.js');
   });
 
-  it('supplies standalone defaults', () => {
-    const { window, scripts } = load();
+  it('supplies web defaults without touching the service worker or caches', () => {
+    const serviceWorker = vi.fn();
+    const keys = vi.fn();
+    const { window, scripts } = load({
+      navigator: Object.defineProperty({}, 'serviceWorker', { get: serviceWorker }),
+      caches: { keys },
+    });
+    expect(serviceWorker).not.toHaveBeenCalled();
+    expect(keys).not.toHaveBeenCalled();
     expect(window).toMatchObject({
       __APP_BASE_PATH__: '/',
       __ENABLE_SERVICE_WORKER__: true,
@@ -63,6 +72,93 @@ describe('runtime configuration bootstrap', () => {
       __AUTHENTICATION_RECOVERY_CONFIG__: null,
     });
     expect(scripts[0]!.src).toBe('https://chat.example/authentication-recovery.js');
+  });
+
+  it('disables the worker in the desktop shell even without worker or storage APIs', () => {
+    expect(load({ mindroomDesktop: {} }).window.__ENABLE_SERVICE_WORKER__).toBe(false);
+  });
+
+  it('unregisters legacy Android workers and reloads only once while still controlled', async () => {
+    const unregister = vi.fn().mockResolvedValue(true);
+    const refused = vi.fn().mockResolvedValue(false);
+    const getRegistrations = vi.fn().mockResolvedValueOnce([{ unregister }, { unregister: refused }]);
+    getRegistrations.mockResolvedValue([]);
+    const reload = vi.fn();
+    const keys = vi.fn().mockResolvedValue([]);
+    const storage = new Map<string, string>();
+    const settings = {
+      ...native,
+      __ENABLE_SERVICE_WORKER__: true,
+      navigator: { serviceWorker: { controller: {}, getRegistrations } },
+      sessionStorage: { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) },
+      location: { reload },
+      caches: { keys },
+    };
+
+    expect(load(settings).window.__ENABLE_SERVICE_WORKER__).toBe(false);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(unregister).toHaveBeenCalledOnce();
+    expect(refused).toHaveBeenCalledOnce();
+    expect(storage.get(marker)).toBe('1');
+    expect(keys).not.toHaveBeenCalled();
+
+    load(settings);
+    await vi.waitFor(() => expect(keys).toHaveBeenCalledOnce());
+    expect(getRegistrations).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    'unregister returns false',
+    'unregister rejects',
+    'storage read fails',
+    'storage write fails',
+  ])('clears caches without reloading if %s', async (failure) => {
+    const unavailable = () => {
+      throw new Error(failure);
+    };
+    const unregister = vi.fn().mockResolvedValue(failure !== 'unregister returns false');
+    if (failure === 'unregister rejects') unregister.mockRejectedValue(new Error(failure));
+    const reload = vi.fn();
+    const keys = vi.fn().mockResolvedValue([]);
+    load({
+      ...native,
+      navigator: {
+        serviceWorker: { controller: {}, getRegistrations: async () => [{ unregister }] },
+      },
+      sessionStorage: {
+        getItem: failure === 'storage read fails' ? unavailable : () => null,
+        setItem: failure === 'storage write fails' ? unavailable : vi.fn(),
+      },
+      location: { reload },
+      caches: { keys },
+    });
+    await vi.waitFor(() => expect(keys).toHaveBeenCalledOnce());
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('unregisters an idle worker and clears only worker caches without reloading', async () => {
+    const unregister = vi.fn().mockResolvedValue(true);
+    const removeItem = vi.fn();
+    const reload = vi.fn();
+    const names = [
+      'workbox-precache-v2-https://localhost/',
+      'mindroom-build-assets',
+      'mindroom-languages',
+      'mindroom-development-offline',
+    ];
+    const deleteCache = vi.fn().mockResolvedValue(true);
+    load({
+      ...native,
+      navigator: { serviceWorker: { controller: null, getRegistrations: async () => [{ unregister }] } },
+      sessionStorage: { removeItem },
+      location: { reload },
+      caches: { keys: async () => [...names, 'mindroom-avatars-v1', 'unrelated'], delete: deleteCache },
+    });
+    await vi.waitFor(() => expect(deleteCache.mock.calls).toEqual(names.map((name) => [name])));
+    expect(unregister).toHaveBeenCalledOnce();
+    expect(removeItem).toHaveBeenCalledExactlyOnceWith(marker);
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it.each(['onload', 'onerror'] as const)('settles readiness after %s', async (event) => {

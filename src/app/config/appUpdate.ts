@@ -33,8 +33,8 @@
 // another version than this page's, the page unregisters its worker and the reload comes from the
 // server. Offline, the worker stays: the reload needs it.
 //
-// The Mac app's page never differs from its version.json: both are bundled. Its updater downloads
-// each release itself and sets it here instead (setAppUpdate, from src/app/native/nativeUpdate.ts);
+// Bundled apps don't check version.json: there is no separate deployment to check. The desktop
+// updater downloads each release itself and sets it here (setAppUpdate, from nativeUpdate.ts);
 // a reload for it installs the update and restarts the app. If the app is still running after
 // the timeout, the reload rejects so the card gives its button back; it cannot take back a request
 // the app already has.
@@ -46,6 +46,7 @@ import {
 } from './appVersion';
 import { createServiceWorkerUrl } from './serviceWorkerRegistration';
 import { ensureBasePathTrailingSlash, getAppBasePath } from '../lib/basePath';
+import { isBundledApp } from '../lib/nativeShell';
 import { leavePage } from '../../boot/inviteFragment';
 
 /** How long a reload waits for the new worker to install and take over before it goes ahead. */
@@ -135,6 +136,7 @@ const serviceWorkers = (): ServiceWorkerContainer | undefined =>
  * another reason and loads again on its next use. A version not yet ready waits for its own worker.
  */
 export const checkForNewVersion = (): Promise<void> => {
+  if (isBundledApp()) return Promise.resolve();
   checking ??= fetchPublishedAppVersion()
     .then((published) => {
       if (!published || published === APP_BUILD_VERSION || published === newVersion) return;
@@ -163,6 +165,7 @@ export const checkForNewVersion = (): Promise<void> => {
  * shown. Returns a function that stops it.
  */
 export const watchForNewVersion = (target: Window = window): (() => void) => {
+  if (isBundledApp()) return () => undefined;
   const check = () => {
     checkForNewVersion().catch(() => undefined);
   };
