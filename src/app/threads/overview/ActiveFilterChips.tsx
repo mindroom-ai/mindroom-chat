@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { IconPlus, IconStarFilled, IconX } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
+import classNames from 'classnames';
 import {
   createDefaultRoomThreadFilterState,
   isIgnoredFilterActive,
@@ -41,7 +42,11 @@ type Chip = {
   update: FilterUpdate | 'clear';
 };
 
+// Safari can blur the panel before a click on its buttons.
+const keepPanelFocus = (event: MouseEvent<HTMLButtonElement>) => event.preventDefault();
+
 export function ActiveFilterChips({
+  className,
   state,
   view,
   grouped,
@@ -55,24 +60,26 @@ export function ActiveFilterChips({
   onUpdate,
   onClear,
 }: {
+  className?: string;
   state: ThreadFilterState;
   view: ThreadFilterView;
   grouped: boolean;
   roomsFacet?: RoomsFacet | undefined;
   personLabels?: ReadonlyMap<string, string> | undefined;
   matchedSavedView?: SavedThreadView | undefined;
-  onOpenFacet?: ((facet: FilterFacetId, options?: { focusSave?: boolean }) => void) | undefined;
+  onOpenFacet?: ((facet: FilterFacetId) => void) | undefined;
   onSaveFilter?: (() => void) | undefined;
   canOpenPeopleFacet?: boolean | undefined;
   canOpenRoomsFacet?: boolean | undefined;
   onUpdate: UpdateThreadFilters;
-  onClear: () => void;
+  onClear?: (() => void) | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const timeLabels = useThreadTimeLabels();
   const pendingFocus = useRef<{
     button: HTMLButtonElement;
     row: Element;
+    panel: Element | null;
     parent: HTMLElement | null;
     index: number;
   }>(undefined);
@@ -80,11 +87,12 @@ export function ActiveFilterChips({
     const pending = pendingFocus.current;
     pendingFocus.current = undefined;
     if (!pending || pending.button.isConnected) return;
-    const { row, parent, index } = pending;
+    const { row, panel, parent, index } = pending;
     const chips = row.isConnected ? row.querySelectorAll('[data-active-filter-chip]') : [];
     const chip = chips[Math.min(index, chips.length - 1)];
     const next =
       chip?.querySelector('button') ??
+      panel?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]') ??
       parent?.querySelector<HTMLButtonElement>('[data-filters-button]');
     next?.focus();
   });
@@ -92,11 +100,13 @@ export function ActiveFilterChips({
     (remove: () => void, index = 0) =>
     ({ currentTarget: button }: MouseEvent<HTMLButtonElement>) => {
       const row = button.closest('[data-active-filter-chips]');
+      const panel = row?.closest('[data-filters-popover]') ?? null;
+      if (panel) button.focus({ preventScroll: true });
       if (!row || button.ownerDocument.activeElement !== button) {
         remove();
         return;
       }
-      const pending = { button, row, parent: row.parentElement, index };
+      const pending = { button, row, panel, parent: row.parentElement, index };
       pendingFocus.current = pending;
       remove();
       // A no-op removal must not affect focus on a later render.
@@ -258,7 +268,7 @@ export function ActiveFilterChips({
 
   return (
     <div
-      className={css.Row}
+      className={classNames(css.Row, className)}
       data-active-filter-chips="true"
       role="group"
       aria-label={t('threadFilter.activeFilters')}
@@ -269,6 +279,7 @@ export function ActiveFilterChips({
           onOpenFacet &&
           (facet !== 'rooms' || canOpenRoomsFacet) &&
           (facet !== 'people' || canOpenPeopleFacet);
+        const remove = update === 'clear' ? onClear : () => onUpdate(update);
         const content = (
           <>
             {icon}
@@ -292,8 +303,7 @@ export function ActiveFilterChips({
                   type="button"
                   className={css.Action}
                   aria-label={ariaLabel}
-                  // Keep an already-open popover focused until this click requests the facet.
-                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseDown={keepPanelFocus}
                   onClick={() => onOpenFacet(facet)}
                 >
                   {content}
@@ -301,18 +311,18 @@ export function ActiveFilterChips({
               ) : (
                 <span className={css.Part}>{content}</span>
               ))}
-            <button
-              type="button"
-              className={css.Action}
-              aria-label={t('threadFilter.removeChip', { value: ariaLabel ?? label })}
-              onClick={removeWithFocus(
-                update === 'clear' ? onClear : () => onUpdate(update),
-                index
-              )}
-            >
-              {!facet && content}
-              <IconX style={iconSizeStyle(13)} aria-hidden="true" />
-            </button>
+            {remove && (
+              <button
+                type="button"
+                className={css.Action}
+                aria-label={t('threadFilter.removeChip', { value: ariaLabel ?? label })}
+                onMouseDown={keepPanelFocus}
+                onClick={removeWithFocus(remove, index)}
+              >
+                {!facet && content}
+                <IconX style={iconSizeStyle(13)} aria-hidden="true" />
+              </button>
+            )}
           </span>
         );
       })}
@@ -321,15 +331,20 @@ export function ActiveFilterChips({
           type="button"
           className={css.Trailing}
           data-save-filter-button=""
-          onMouseDown={(event) => event.preventDefault()}
+          onMouseDown={keepPanelFocus}
           onClick={onSaveFilter}
         >
           <IconPlus style={iconSizeStyle(13)} aria-hidden="true" />
           {t('threadFilter.saveFilter')}
         </button>
       )}
-      {!matchedSavedView && (
-        <button type="button" className={css.Trailing} onClick={removeWithFocus(onClear)}>
+      {!matchedSavedView && onClear && (
+        <button
+          type="button"
+          className={css.Trailing}
+          onMouseDown={keepPanelFocus}
+          onClick={removeWithFocus(onClear)}
+        >
           {t('thread.filters.clear')}
         </button>
       )}

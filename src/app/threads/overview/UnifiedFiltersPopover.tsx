@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconFilter, IconStarFilled } from '@tabler/icons-react';
+import { IconFilter, IconStarFilled, IconX } from '@tabler/icons-react';
 import { Text } from 'folds';
 import {
   createDefaultRoomThreadFilterState,
@@ -9,8 +9,11 @@ import {
   THREAD_FILTER_KEYS,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
+import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { localDigits } from '../../lib/localDigits';
 import { iconSizeStyle } from '../../ui/iconSize';
+import { ActiveFilterChips } from './ActiveFilterChips';
 import { SavedViewsPanel } from './SavedViewsPanel';
 import { ToolbarPopover } from './ToolbarPopover';
 import { PeoplePanel, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
@@ -29,31 +32,6 @@ import type { SavedViewsFacet } from './useSavedViewsFacet';
 import * as shared from './ThreadFilterDropdown.css';
 import * as css from './UnifiedFiltersPopover.css';
 
-export function useFiltersPopover() {
-  const [selection, setSelection] = useState<{
-    open: boolean;
-    tab?: FilterFacetId;
-    focusSave: boolean;
-    focusSeq: number;
-  }>({ open: false, focusSave: false, focusSeq: 0 });
-  return {
-    popover: {
-      ...selection,
-      onOpenChange: (open: boolean) =>
-        setSelection((prev) => ({ ...prev, open, focusSave: false })),
-      onTabChange: (tab: FilterFacetId) =>
-        setSelection((prev) => ({ ...prev, tab, focusSave: false })),
-    },
-    openFacet: (tab: FilterFacetId, options?: { focusSave?: boolean }) =>
-      setSelection((prev) => ({
-        open: true,
-        tab,
-        focusSave: options?.focusSave ?? false,
-        focusSeq: prev.focusSeq + 1,
-      })),
-  };
-}
-
 export function UnifiedFiltersPopover({
   state,
   view,
@@ -62,10 +40,11 @@ export function UnifiedFiltersPopover({
   ignoredCount,
   roomsFacet,
   peopleFacet,
+  personLabels,
   tagsFacet,
   savedViewsFacet,
-  popover: { open, tab, focusSave: saveFocusRequested, focusSeq, onOpenChange, onTabChange },
   onUpdate,
+  onClear,
 }: {
   state: ThreadFilterState;
   view: ThreadFilterView;
@@ -74,13 +53,23 @@ export function UnifiedFiltersPopover({
   ignoredCount: number;
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
+  personLabels?: ReadonlyMap<string, string> | undefined;
   tagsFacet: ThreadTagFilterProps;
   savedViewsFacet?: SavedViewsFacet | undefined;
-  popover: ReturnType<typeof useFiltersPopover>['popover'];
   onUpdate: UpdateThreadFilters;
+  onClear?: (() => void) | undefined;
 }) {
   const { t, i18n } = useTranslation();
   const id = useId();
+  const [open, setOpen] = useState(false);
+  const [selection, setSelection] = useState<{ tab?: FilterFacetId; saveRequest: number }>({
+    saveRequest: 0,
+  });
+  const focusTab = (facet: FilterFacetId) => document.getElementById(`${id}-${facet}`)?.focus();
+  const selectTab = (tab: FilterFacetId) => {
+    focusTab(tab);
+    setSelection({ tab, saveRequest: 0 });
+  };
   const [tabList, setTabList] = useState<HTMLDivElement | null>(null);
   const [vertical, setVertical] = useState(false);
   useLayoutEffect(() => {
@@ -129,7 +118,7 @@ export function UnifiedFiltersPopover({
             type="button"
             className={shared.Clear}
             onClick={() => {
-              document.getElementById(`${id}-visibility`)?.focus();
+              focusTab('visibility');
               onUpdate((prev) => {
                 if (prev.statusMode !== 'or') return prev;
                 const next: ThreadFilterState = { ...prev, statusMode: 'and' };
@@ -193,10 +182,35 @@ export function UnifiedFiltersPopover({
     </div>
   );
   if (savedViewsFacet) addFacet('saved', 0, null);
-  const active = facets.find((facet) => facet.id === tab) ?? facets[0]!;
-  const focusSave = saveFocusRequested && active.id === 'saved' && savedViewsFacet?.canSave;
-  const count = facets.reduce((sum, facet) => sum + facet.count, 0);
+  const active = facets.find((facet) => facet.id === selection.tab) ?? facets[0]!;
+  const focusSave = selection.saveRequest > 0 && active.id === 'saved' && savedViewsFacet?.canSave;
+  const { matchedSavedView } = savedViewsFacet ?? {};
+  const savedName = matchedSavedView && revealDirectionControls(matchedSavedView.name);
+  const presetCount = [state.waiting, state.dm, state.agent].filter(isRestrictedTriState).length;
+  const count = facets.reduce((sum, facet) => sum + facet.count, 0) + presetCount;
   const canClear = isIgnoredFilterActive(state) || count > (orQuery ? visibilityFacetCount : 0);
+  const clearFacets = () => {
+    onUpdate((prev) => {
+      const next: ThreadFilterState = {
+        ...prev,
+        scope: undefined,
+        people: undefined,
+        tags: defaults.tags,
+        ignored: 'exclude',
+        waiting: defaults.waiting,
+        dm: defaults.dm,
+        agent: defaults.agent,
+      };
+      if (prev.statusMode !== 'or') {
+        rows.forEach(({ key }) => {
+          if (key !== 'ignored' && !isLiftedVisibility(key, prev[key], grouped)) {
+            next[key] = defaults[key];
+          }
+        });
+      }
+      return next;
+    });
+  };
   const label = t('thread.filters.open');
   const navigate = (event: KeyboardEvent<HTMLButtonElement>) => {
     const at = facets.indexOf(active);
@@ -214,8 +228,7 @@ export function UnifiedFiltersPopover({
             : undefined;
     if (!next) return;
     event.preventDefault();
-    onTabChange(next.id);
-    document.getElementById(`${id}-${next.id}`)?.focus();
+    selectTab(next.id);
   };
 
   return (
@@ -223,26 +236,92 @@ export function UnifiedFiltersPopover({
       name="filters"
       label={name(label, count)}
       buttonLabel={null}
-      active={count > 0}
       className={css.Popover}
       open={open}
-      onOpenChange={onOpenChange}
-      focusSeq={focusSeq}
+      onOpenChange={(next) => {
+        setSelection((prev) => (prev.saveRequest ? { ...prev, saveRequest: 0 } : prev));
+        setOpen(next);
+      }}
+      focusSeq={focusSave ? selection.saveRequest : undefined}
+      trailingAction={
+        count > 0 || matchedSavedView
+          ? (close) => (
+              <button
+                type="button"
+                className={css.SplitClear}
+                data-filters-clear="true"
+                aria-label={t(
+                  matchedSavedView ? 'thread.filters.clear' : 'threadFilter.clearFacets'
+                )}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  close();
+                  if (matchedSavedView && onClear) onClear();
+                  else clearFacets();
+                }}
+              >
+                <IconX style={iconSizeStyle(14)} aria-hidden="true" />
+              </button>
+            )
+          : undefined
+      }
       trigger={
-        <>
-          <IconFilter style={iconSizeStyle(14)} aria-hidden="true" />
-          <Text size="T200">{label}</Text>
-          {count > 0 && (
-            <>
-              {' '}
-              <span className={css.Badge}>{digits(count)}</span>
-            </>
-          )}
-        </>
+        savedName ? (
+          <>
+            <IconStarFilled style={iconSizeStyle(13)} aria-hidden="true" />
+            <span className={css.VisuallyHidden}>{label}</span>{' '}
+            <Text
+              as="span"
+              size="T200"
+              className={css.SavedViewTriggerLabel}
+              truncate
+              title={savedName}
+              {...ownDirectionLine}
+            >
+              {savedName}
+            </Text>
+          </>
+        ) : (
+          <>
+            <IconFilter style={iconSizeStyle(14)} aria-hidden="true" />
+            <Text as="span" size="T200" className={count > 0 ? css.FiltersLabel : undefined}>
+              {label}
+            </Text>
+            {count > 0 && (
+              <>
+                {' '}
+                <span className={css.Badge}>{digits(count)}</span>
+              </>
+            )}
+          </>
+        )
       }
     >
       {(close) => (
         <>
+          <ActiveFilterChips
+            className={css.ChipsHeader}
+            state={state}
+            view={view}
+            grouped={grouped}
+            roomsFacet={roomsFacet}
+            personLabels={personLabels}
+            matchedSavedView={matchedSavedView}
+            onOpenFacet={selectTab}
+            onSaveFilter={
+              savedViewsFacet?.canSave
+                ? () =>
+                    setSelection(({ saveRequest }) => ({
+                      tab: 'saved',
+                      saveRequest: saveRequest + 1,
+                    }))
+                : undefined
+            }
+            canOpenRoomsFacet={!!roomsFacet}
+            canOpenPeopleFacet={!!peopleFacet}
+            onUpdate={onUpdate}
+            onClear={onClear}
+          />
           <div className={css.Body}>
             <div
               ref={setTabList}
@@ -265,13 +344,10 @@ export function UnifiedFiltersPopover({
                   data-initial-focus={facet === active && !focusSave ? '' : undefined}
                   onKeyDown={navigate}
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={(event) => {
-                    event.currentTarget.focus();
-                    onTabChange(facet.id);
-                  }}
+                  onClick={() => selectTab(facet.id)}
                 >
                   {facet.label}
-                  {facet.id === 'saved' && savedViewsFacet?.matchedSavedView && (
+                  {facet.id === 'saved' && matchedSavedView && (
                     <IconStarFilled style={iconSizeStyle(13)} aria-hidden="true" />
                   )}
                   {facet.count > 0 && (
@@ -305,30 +381,14 @@ export function UnifiedFiltersPopover({
               </div>
             ))}
           </div>
-          {canClear && (
+          {canClear && (!onClear || matchedSavedView) && (
             <div className={shared.Footer} onMouseDown={(event) => event.preventDefault()}>
               <button
                 type="button"
                 className={shared.Clear}
                 onClick={() => {
-                  document.getElementById(`${id}-${active.id}`)?.focus();
-                  onUpdate((prev) => {
-                    const next: ThreadFilterState = {
-                      ...prev,
-                      scope: undefined,
-                      people: undefined,
-                      tags: defaults.tags,
-                      ignored: 'exclude',
-                    };
-                    if (prev.statusMode !== 'or') {
-                      rows.forEach(({ key }) => {
-                        if (key !== 'ignored' && !isLiftedVisibility(key, prev[key], grouped)) {
-                          next[key] = defaults[key];
-                        }
-                      });
-                    }
-                    return next;
-                  });
+                  focusTab(active.id);
+                  clearFacets();
                 }}
               >
                 {t('threadFilter.clearFacets')}

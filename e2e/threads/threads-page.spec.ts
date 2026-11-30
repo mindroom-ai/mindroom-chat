@@ -21,6 +21,7 @@ import {
   closeFilterPopover,
   filterFacetTab,
   openFilterFacet,
+  openFilters,
   saveCurrentThreadFilter,
 } from '../helpers/threadOverview';
 
@@ -41,7 +42,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const overview = (page: Page) => page.getByRole('main').locator('[data-room-thread-overview]');
 const list = (page: Page) => page.getByRole('main').locator('[data-space-threads-list]');
-const chips = (page: Page) => overview(page).locator('[data-active-filter-chips]');
+const chips = (page: Page) =>
+  overview(page).locator('[data-filters-popover] [data-active-filter-chips]');
+const filtersButton = (page: Page) => overview(page).locator('[data-filters-button]');
 const removeChip = (page: Page, label: string) =>
   chips(page).getByRole('button', { name: `Remove filter: ${label}`, exact: true });
 const chipLabel = (page: Page, name: string) =>
@@ -65,7 +68,7 @@ const openScope = async (page: Page) => {
 
 const openViews = (page: Page) => openFilterFacet(overview(page), 'Saved');
 const viewButton = (panel: Locator, name: string) =>
-  panel.getByRole('button', { name, exact: true });
+  panel.getByRole('tabpanel').getByRole('button', { name, exact: true });
 
 const applyView = async (page: Page, name: string) => {
   const panel = await openViews(page);
@@ -210,8 +213,8 @@ test('Home opens Welcome and links to the full-width All Threads view', async ({
   const roomPath = new URL(page.url()).pathname;
   await banner.getByRole('button', { name: 'Back', exact: true }).click();
   expect(roomPath).toMatch(/^\/home\/[^/]+\/?$/);
-  await expect(page).toHaveURL((url) =>
-    url.pathname.startsWith(roomPath) && !url.searchParams.has('threadId')
+  await expect(page).toHaveURL(
+    (url) => url.pathname.startsWith(roomPath) && !url.searchParams.has('threadId')
   );
 
   await home.click();
@@ -286,6 +289,7 @@ test('scope includes a Space subtree, excludes individual rooms, and exposes rem
   await panel.getByRole('button', { name: `Exclude: ${SKETCH_ROOM}`, exact: true }).click();
   await closeFilterPopover(overview(page));
   await expect(noMatches(page)).toBeVisible();
+  await openFilters(overview(page));
   await removeChip(page, 'Rooms (3)').click();
   await expect(chips(page)).toBeHidden();
   await expectThreads(page, TITLES);
@@ -296,7 +300,6 @@ test('scope includes a Space subtree, excludes individual rooms, and exposes rem
   await panel.getByRole('checkbox', { name: `Include: ${CUTTING_ROOM}`, exact: true }).click();
   await expectThreads(page, [SKETCH, CUTTING]);
   const popover = await openFilterFacet(overview(page), 'Visibility');
-  await closeFilterPopover(overview(page));
   await expect(removeChip(page, 'Rooms (2)')).toBeVisible();
   await chipLabel(page, 'Rooms (2)').click();
   await expect(filterFacetTab(popover, 'Rooms')).toHaveAttribute('aria-selected', 'true');
@@ -318,6 +321,7 @@ test('cross-room search works with Space, DM, and waiting tokens', async ({ page
   await expectThreads(page, [HUMAN_DM]);
   await search.fill('is:waiting');
   await expectThreads(page, [AGENT_DM]);
+  await openFilters(overview(page));
   await chips(page).getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(search).toHaveValue('');
   await expectThreads(page, TITLES);
@@ -336,8 +340,8 @@ test('built-in views replace the current filters', async ({ page }) => {
   await expectThreads(page, [SKETCH, CUTTING, UNSPACED, HUMAN_DM]);
   await applyView(page, 'Everything');
   await expectThreads(page, TITLES);
-  await expect(chips(page)).toBeHidden();
   const saved = await openViews(page);
+  await expect(chips(page)).toHaveCount(0);
   await expect(viewButton(saved, 'Everything')).toHaveAttribute('aria-pressed', 'true');
   await expect(viewButton(saved, 'Unread')).toHaveAttribute('aria-pressed', 'false');
 });
@@ -386,7 +390,13 @@ test('time filters seeded events and named views persist across devices and relo
     await expectThreads(second, [SKETCH, CUTTING]);
     await expect(timeControl(second)).toHaveAccessibleName('Time: Last 30 days');
 
-    await applyView(page, 'Everything');
+    await expect(filtersButton(page)).toHaveAccessibleName(`Filters ${SAVED_VIEW}`);
+    const clear = overview(page).locator('[data-filters-clear]');
+    await expect(clear).toHaveAccessibleName('Clear');
+    await clear.press('Enter');
+    await expect(views).toHaveCount(0);
+    await expect(filtersButton(page)).toBeFocused();
+    await expect(timeControl(page)).toHaveAccessibleName('Time');
     await expectThreads(page, TITLES);
     await page.reload();
     await expectThreads(page, TITLES);
@@ -398,11 +408,14 @@ test('time filters seeded events and named views persist across devices and relo
     await overview(page).locator('[data-search-toggle]').click();
     const search = overview(page).locator('[data-search-input]');
     await search.fill('lantern');
-    await expect(chipLabel(page, SAVED_VIEW)).toHaveCount(0);
-    await expect(removeChip(page, `Include: ${SPACE}`)).toBeVisible();
+    await expect(filtersButton(page)).toHaveAccessibleName('Filters 1');
     await expectThreads(page, [SKETCH]);
+    await openFilters(overview(page));
+    await expect(removeChip(page, `Include: ${SPACE}`)).toBeVisible();
+    await closeFilterPopover(overview(page));
     await search.fill('');
-    await expect(chipLabel(page, SAVED_VIEW)).toBeVisible();
+    await expect(filtersButton(page)).toHaveAccessibleName(`Filters ${SAVED_VIEW}`);
+    await openFilters(overview(page));
 
     await chipLabel(page, SAVED_VIEW).click();
     await expect(filterFacetTab(views, 'Saved')).toHaveAttribute('aria-selected', 'true');
@@ -414,7 +427,9 @@ test('time filters seeded events and named views persist across devices and relo
     await rename.press('Enter');
     await expect(viewButton(views, RENAMED_VIEW)).toBeVisible();
     await expect(chipLabel(page, RENAMED_VIEW)).toBeVisible();
-    await expect(chipLabel(second, RENAMED_VIEW)).toBeVisible({ timeout: 30_000 });
+    await expect(filtersButton(second)).toHaveAccessibleName(`Filters ${RENAMED_VIEW}`, {
+      timeout: 30_000,
+    });
     if (process.env.CAPTURE_SHOTS === '1') {
       await page.screenshot({ path: test.info().outputPath('all-threads-saved-views.png') });
     }
@@ -423,7 +438,8 @@ test('time filters seeded events and named views persist across devices and relo
     await expect(filterFacetTab(views, 'Saved')).toHaveAttribute('aria-selected', 'true');
     await expect(viewButton(views, RENAMED_VIEW)).toHaveCount(0);
     await expect(chipLabel(page, RENAMED_VIEW)).toHaveCount(0);
-    await expect(chipLabel(second, RENAMED_VIEW)).toHaveCount(0, { timeout: 30_000 });
+    await expect(filtersButton(second)).toHaveAccessibleName('Filters 1', { timeout: 30_000 });
+    await openFilters(overview(second));
     await expect(removeChip(second, `Include: ${SPACE}`)).toBeVisible();
     await expect(removeChip(page, `Include: ${SPACE}`)).toBeVisible();
     await expect(removeChip(page, 'Time: Last 30 days')).toBeVisible();
@@ -447,6 +463,6 @@ test('applying a saved visibility filter restores Done status', async ({ page })
   await expectThreads(page, TITLES);
 
   await applyView(page, 'Completed sketches');
-  await expect(chipLabel(page, 'Completed sketches')).toBeVisible();
+  await expect(filtersButton(page)).toHaveAccessibleName('Filters Completed sketches');
   await expect(noMatches(page)).toBeVisible();
 });

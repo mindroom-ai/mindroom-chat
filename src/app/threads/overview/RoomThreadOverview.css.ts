@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
@@ -21,6 +21,8 @@ export const Overview = style([
 
 /** At this toolbar width, layout options and toggles fold to their icons. */
 export const NARROW_BAR = '(max-width: 40rem)';
+const TIGHT_BAR = '(max-width: 24rem)';
+const toolbarGap = createVar();
 
 export const ToolbarHeader = style({
   display: 'flex',
@@ -29,16 +31,29 @@ export const ToolbarHeader = style({
   containerType: 'inline-size',
   position: 'relative',
   // iOS 17 WebKit isolates this inline-size container. Keep its popovers above
-  // ActiveFilterChips and the glassSurface specular rim (z-index: 2 in Glass.css.ts).
+  // the glassSurface specular rim (z-index: 2 in Glass.css.ts).
   zIndex: 3,
   placeItems: 'center start',
-  columnGap: config.space.S200,
+  vars: { [toolbarGap]: config.space.S200 },
+  columnGap: toolbarGap,
   rowGap: config.space.S100,
-  '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
+  '@media': {
+    '(max-width: 26rem)': { vars: { [toolbarGap]: toRem(2) } },
+    '(pointer: coarse)': { rowGap: config.space.S300 },
+  },
 });
 
 export const BarToggleLabel = style({
   '@container': { [NARROW_BAR]: { display: 'none' } },
+});
+
+export const TightTriggerLabel = style({
+  display: 'contents',
+  '@container': { [TIGHT_BAR]: { display: 'none' } },
+});
+export const TightTriggerIcon = style({
+  display: 'none',
+  '@container': { [TIGHT_BAR]: { display: 'inline-flex' } },
 });
 
 // An invisible, zero-height copy of the total (`data-reserve`) makes the count as wide as the total,
@@ -58,7 +73,7 @@ export const CompactCountValue = style({
 
 const TOGGLE_SIZE = toRem(32);
 // The hit layer starts at the padding box: allow half the gap plus the button's border.
-const TOOLBAR_INLINE_REACH = `calc(${config.space.S100} + ${config.borderWidth.B300})`;
+const TOOLBAR_INLINE_REACH = `calc(${fallbackVar(toolbarGap, config.space.S200)} / 2 + ${config.borderWidth.B300})`;
 const TOOLBAR_BLOCK_REACH = `calc(${toRem(6)} + ${config.borderWidth.B300})`;
 
 // Extend the controls’ hit areas into the gaps between them.
@@ -117,6 +132,7 @@ export const SortButton = style([
     whiteSpace: 'nowrap',
     transition: transition(['background-color', 'border-color'], motion.duration.Normal),
 
+    '@container': { [TIGHT_BAR]: { paddingInline: config.space.S100 } },
     '@media': {
       '(hover: hover)': {
         selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
@@ -180,6 +196,15 @@ export const FilterButtonBase = style({
   whiteSpace: 'nowrap',
   font: 'inherit',
   transition: transition(['background-color', 'border-color'], motion.duration.Normal),
+  '@container': {
+    [TIGHT_BAR]: {
+      selectors: {
+        '&:is([data-thread-count], [data-time-filter-button], [data-layout-option])': {
+          paddingInline: config.space.S100,
+        },
+      },
+    },
+  },
   '@media': {
     '(hover: hover)': {
       selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
@@ -196,6 +221,37 @@ export const FilterButtonBase = style({
 export const FilterButton = style([
   FilterButtonBase,
   touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH }),
+]);
+
+export const SplitFilterContainer = style({
+  borderRadius: config.radii.R400,
+  border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
+  backgroundColor: color.Primary.Container,
+  color: color.Primary.OnContainer,
+  '@container': {
+    [TIGHT_BAR]: { flex: `1 1 ${toRem(68)}`, minInlineSize: 0, maxInlineSize: 'max-content' },
+  },
+});
+
+export const SplitFilterButton = style([
+  FilterButtonBase,
+  touchTarget('0px', '', { blockReach: TOOLBAR_BLOCK_REACH }),
+  {
+    height: `calc(${TOGGLE_SIZE} - 2 * ${config.borderWidth.B300})`,
+    border: 'none',
+    borderStartEndRadius: 0,
+    borderEndEndRadius: 0,
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    minInlineSize: 0,
+    '@container': { [TIGHT_BAR]: { paddingInline: config.space.S100 } },
+    '@media': {
+      '(hover: hover)': {
+        selectors: { '&&:hover': { backgroundColor: color.Primary.ContainerHover } },
+      },
+    },
+    selectors: { '&&:focus-visible': { outlineOffset: '-2px' } },
+  },
 ]);
 
 export const FilterDropdown = style({
@@ -235,6 +291,12 @@ export const InfoButton = style([
     padding: 0,
     font: 'inherit',
     transition: transition(['background-color'], motion.duration.Normal),
+    '@container': {
+      [TIGHT_BAR]: {
+        // A growing saved-view pill can push Search flush with the toolbar edge.
+        selectors: { '&&[aria-expanded="false"]::after': { insetInline: 0 } },
+      },
+    },
     '@media': {
       '(hover: hover)': {
         selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },

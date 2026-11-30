@@ -1,7 +1,36 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import * as segmented from '../../ui/styles/Segmented.css';
+import { NARROW_BAR, SplitFilterButton } from './RoomThreadOverview.css';
 import { Clear, Search } from './ThreadFilterDropdown.css';
+
+const visuallyHidden = {
+  position: 'absolute',
+  inlineSize: '1px',
+  blockSize: '1px',
+  overflow: 'hidden',
+  clipPath: 'inset(50%)',
+} as const;
+export const VisuallyHidden = style(visuallyHidden);
+export const FiltersLabel = style({ '@container': { [NARROW_BAR]: visuallyHidden } });
+export const SavedViewTriggerLabel = style({
+  maxInlineSize: toRem(140),
+  '@container': { [NARROW_BAR]: { maxInlineSize: toRem(72) } },
+});
+export const SplitClear = style([
+  SplitFilterButton,
+  {
+    inlineSize: toRem(30),
+    flexShrink: 0,
+    justifyContent: 'center',
+    selectors: { '&&': { paddingInline: 0 } },
+    borderStartStartRadius: 0,
+    borderEndStartRadius: 0,
+    borderStartEndRadius: config.radii.R400,
+    borderEndEndRadius: config.radii.R400,
+    borderInlineStart: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
+  },
+]);
 
 // The panel's controls sit close together. Size the boxes rather than expanding their hit layers.
 const touchBlockSize = style({ '@media': { '(pointer: coarse)': { minBlockSize: '44px' } } });
@@ -11,6 +40,10 @@ const touchControl = style([
 ]);
 
 export const Popover = style({ inlineSize: toRem(424), display: 'grid', gap: config.space.S100 });
+export const ChipsHeader = style({
+  borderBlockEnd: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+  paddingBlockEnd: config.space.S100,
+});
 export const Body = style({
   display: 'grid',
   gap: config.space.S100,

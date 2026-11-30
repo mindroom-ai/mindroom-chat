@@ -9,8 +9,7 @@ import { iconSizeStyle } from '../../ui/iconSize';
 import * as css from './RoomThreadOverview.css';
 import { ThreadLayoutPill } from './ThreadLayoutPill';
 import { ThreadTimeFilter } from './ThreadTimeFilter';
-import { UnifiedFiltersPopover, useFiltersPopover } from './UnifiedFiltersPopover';
-import { ActiveFilterChips } from './ActiveFilterChips';
+import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
 import { resolveSelectedPersonLabels, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
 import { ThreadInfoPopover } from './ThreadInfoPopover';
 import { ThreadSearchBar } from './ThreadSearchBar';
@@ -158,7 +157,6 @@ export function RoomThreadOverview({
   const { t } = useTranslation();
   const filtersActive = hasActiveThreadFilters(state);
   const grouped = layout !== 'list';
-  const { popover, openFacet } = useFiltersPopover();
   const canonicalQueryOf = useCallback(
     (filters: ThreadFilterState) =>
       hasMindroomAgents || crossRoomDsl
@@ -180,7 +178,9 @@ export function RoomThreadOverview({
   useEffect(() => {
     setSearchDraft((draft) => {
       if (!draft || draft.baseKey === searchStateKey) return draft;
-      return draft.expectedKey === searchStateKey ? { ...draft, baseKey: searchStateKey } : undefined;
+      return draft.expectedKey === searchStateKey
+        ? { ...draft, baseKey: searchStateKey }
+        : undefined;
     });
   }, [searchStateKey]);
 
@@ -376,8 +376,8 @@ export function RoomThreadOverview({
           grouped={grouped}
           roomsFacet={roomsFacet}
           peopleFacet={peopleFacet}
+          personLabels={personLabels}
           savedViewsFacet={savedFacet}
-          popover={popover}
           tagsFacet={{
             tags: availableTags,
             counts: tagCounts,
@@ -386,6 +386,7 @@ export function RoomThreadOverview({
             onRemove: onRemoveTag,
           }}
           onUpdate={onUpdateFilters}
+          onClear={onReset}
         />
         <ThreadSearchBar
           crossRoomDsl={crossRoomDsl}
@@ -394,22 +395,6 @@ export function RoomThreadOverview({
           onSearchQueryChange={handleSearch}
         />
       </div>
-      <ActiveFilterChips
-        state={state}
-        view={view}
-        grouped={grouped}
-        roomsFacet={roomsFacet}
-        personLabels={personLabels}
-        matchedSavedView={savedFacet?.matchedSavedView}
-        onOpenFacet={openFacet}
-        onSaveFilter={
-          savedFacet?.canSave ? () => openFacet('saved', { focusSave: true }) : undefined
-        }
-        canOpenRoomsFacet={!!roomsFacet}
-        canOpenPeopleFacet={!!peopleFacet}
-        onUpdate={onUpdateFilters}
-        onClear={onReset}
-      />
       {emptyFilteredState}
     </Box>
   );

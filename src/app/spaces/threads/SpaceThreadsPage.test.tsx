@@ -526,8 +526,9 @@ describe('SpaceThreadsPage', () => {
     expect(container.querySelector('[data-space-rooms-badge]')?.textContent).toBe('2 of 3 rooms');
     expectFiltersName(container, 'Filters 2');
 
-    // Click Clear inside the popover: restores all 3 rooms and resets trigger to "Filters".
-    fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
+    // The chip header owns Clear; the split action is outside the popover.
+    expect(within(popover).queryByRole('button', { name: 'Clear facet filters' })).toBeNull();
+    fireEvent.click(within(popover).getByRole('button', { name: 'Clear' }));
     expect(screen.getByText('Build failure')).toBeTruthy();
     expect(screen.getByText('New button spec')).toBeTruthy();
     expect(screen.getByText('Cluster upgrade')).toBeTruthy();
@@ -565,6 +566,7 @@ describe('SpaceThreadsPage', () => {
     expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: 'Garden plans' } });
 
+    openRoomsDropdown(container);
     const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
     fireEvent.click(chips.getByRole('button', { name: 'Save filter' }));
     const drawer = () => screen.getByRole('dialog', { name: /^Filters/ });
@@ -573,7 +575,8 @@ describe('SpaceThreadsPage', () => {
     expect(document.activeElement).toBe(name);
     fireEvent.change(name, { target: { value: 'Weekly Triage' } });
     fireEvent.click(within(originalDrawer).getByRole('button', { name: 'Save' }));
-    const saved = () => within(drawer()).getByRole('button', { name: 'Weekly Triage' });
+    const saved = () =>
+      within(within(drawer()).getByRole('tabpanel')).getByRole('button', { name: 'Weekly Triage' });
     expect(saved().getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByText('Design System')).toBeTruthy();
     act(() => {
@@ -620,11 +623,7 @@ describe('SpaceThreadsPage', () => {
     const sort = screen.getByRole('button', { name: 'Last Reply' });
     expect(sort.getAttribute('data-sort-by')).toBe('lastReply');
     expect(sort.getAttribute('data-sort-direction')).toBe('desc');
-    expect(
-      within(screen.getByRole('group', { name: 'Active thread filters' })).getByRole('button', {
-        name: 'Weekly Triage',
-      })
-    ).toBeTruthy();
+    expectFiltersName(container, 'Filters Weekly Triage');
   });
 
   it('excludes the entire Space without falling back, then restores threads and posting in one click', () => {
@@ -647,7 +646,8 @@ describe('SpaceThreadsPage', () => {
     const search = container.querySelector<HTMLInputElement>('[data-search-input]')!;
     fireEvent.change(search, { target: { value: 'Not yet applied' } });
     expect(search.value).toBe('Not yet applied');
-    fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
+    openRoomsDropdown(container);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(search.value).toBe('');
     expect(screen.getByText('Example thread')).toBeTruthy();
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
@@ -1458,7 +1458,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.queryByText('API migration')).toBeNull();
     expect(screen.queryByText('Cache tuning')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.getByText('API migration')).toBeTruthy();
     expect(screen.getByText('Color tokens')).toBeTruthy();
 
@@ -1534,6 +1534,7 @@ describe('SpaceThreadsPage', () => {
     // Unmount and transiently remount with an empty room list before hydration.
     cleanup();
     const transient = renderSpaceThreads({ rooms: [], entries: [], store: createStore() });
+    openRoomsDropdown(transient.container);
     expect(
       within(transient.container).getByRole('group', { name: 'Active thread filters' })
     ).toBeTruthy();

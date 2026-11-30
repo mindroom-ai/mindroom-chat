@@ -21,7 +21,7 @@ it.each([
   ['threads', false],
   ['space', false],
   ['space', true],
-] as const)('has no second row without chips in %s (For me: %s)', (view, forMe) => {
+] as const)('renders no chip group without active chips in %s (For me: %s)', (view, forMe) => {
   const { container } = render(
     <ActiveFilterChips
       state={{ ...createDefaultRoomThreadFilterState(view), forMe }}
@@ -158,7 +158,7 @@ it('keeps grouped Space chips aligned with the effective restrictions', () => {
   expect(screen.getByRole('button', { name: 'Remove filter: Done' })).toBeTruthy();
 });
 
-it('removes stale scope rules and each cross-room search filter from the same row', () => {
+it('removes stale scope rules and each cross-room search filter individually', () => {
   const defaults = createDefaultRoomThreadFilterState('space');
   function Example() {
     const [state, setState] = useState<ThreadFilterState>({
