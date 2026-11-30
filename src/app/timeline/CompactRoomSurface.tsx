@@ -76,6 +76,7 @@ export function CompactRoomSurface({
         countsSettled={threadIndex.threadListSettled}
         listTimeBandsEnabled={sortBy === 'lastReply' && sortDirection === 'desc'}
         filterBarShown={state.filterBarShown}
+        staleCleanup={state.staleCleanup}
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}
         columnsMode={state.threadColumnsShown}
         expandDone={resolved === 'include' && statusMode !== 'or'}

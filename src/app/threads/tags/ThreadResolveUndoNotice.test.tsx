@@ -152,6 +152,24 @@ describe('ThreadResolveUndoNotice', () => {
     expect(pill()).toBeNull();
   });
 
+  it('shows the localized thread count and dispatches one Undo for the batch', () => {
+    const { show, store } = setup();
+    const { roomId, ...cover } = second;
+    const batch = {
+      roomId,
+      threadRootId: cover.threadRootId,
+      batch: [cover, { threadRootId: '$ink' }, { threadRootId: '$pen' }, { threadRootId: '$pad' }],
+    };
+    show(first, batch);
+
+    expect(screen.getByText('Resolved 4 threads')).toBeTruthy();
+    expect(screen.getByText('+1')).toBeTruthy();
+    fireEvent.click(undo());
+
+    expect(undoThreadResolve).toHaveBeenCalledExactlyOnceWith(mx, batch);
+    expect(store.get(threadResolveUndoStackAtom)).toEqual([first]);
+  });
+
   it('pauses both countdowns on non-touch hover and keyboard focus and resumes the remaining time', () => {
     const { show, store } = setup();
     show(first);

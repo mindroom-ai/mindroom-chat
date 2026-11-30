@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -11,6 +12,8 @@ import {
 import { Direction } from 'matrix-js-sdk';
 import { Box, Spinner } from 'folds';
 import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
+import { DEFAULT_STALE_THREAD_DAYS } from '../event-store/threads/staleThreads';
+import { lazyPart } from '../lib/lazyPart';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { useInitialClientCatchup } from '../matrix/hooks/useInitialClientCatchup';
@@ -52,7 +55,11 @@ import {
 import { useTimelineDebugTraceIds } from './timelineDebugController';
 import { useThreadIndex } from '../threads/overview/useThreadIndex';
 import { useReusedRoomOverview } from '../threads/overview/roomOverviewReuse';
-import { useRoomThreadResolutionMap } from '../threads/tags/useRoomThreadTags';
+import { useRoomStaleThreads } from '../threads/overview/useRoomStaleThreads';
+import {
+  useCanToggleThreadTags,
+  useRoomThreadResolutionMap,
+} from '../threads/tags/useRoomThreadTags';
 import { useThreadSeedPrewarmController } from '../threads/open/threadSeedPrewarmController';
 import { useThreadSummaryPublishController } from '../threads/summary/threadSummaryPublishController';
 import { ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE } from '../event-store/cache/preloadSettings';
@@ -82,6 +89,10 @@ import { useWarmThreadForkIndex } from '../threads/fork/useThreadForks';
 import { CompactRoomSurface } from './CompactRoomSurface';
 import { RoomRowsTimeline } from './RoomRowsTimeline';
 import type { RoomTimelineProps } from './RoomTimeline';
+
+const ResolveOldThreadsDialog = lazyPart(
+  () => import('../threads/overview/ResolveOldThreadsDialog')
+);
 
 const NOOP = () => undefined;
 const EMPTY_THREAD_RECORD_MAP: ReadonlyMap<string, never> = new Map<string, never>();
@@ -564,6 +575,43 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const overviewRecords = compactCards
     ? threadIndex.compactThreadRecordMap
     : threadIndex.normalThreadRecordMap;
+  const canToggle = useCanToggleThreadTags(room);
+  const { classification, classifyForDays, now } = useRoomStaleThreads({
+    room,
+    records: overviewRecords,
+    enabled: canToggle && !paused && !plainConversation && viewState.showRoomThreadOverviewControls,
+    snoozeNow: threadIndex.snoozeNow,
+  });
+  const [staleDialogRoomId, setStaleDialogRoomId] = useState<string>();
+  if (staleDialogRoomId && (staleDialogRoomId !== room.roomId || !classification)) {
+    setStaleDialogRoomId(undefined);
+  }
+  const openStaleDialog = useCallback(() => setStaleDialogRoomId(room.roomId), [room.roomId]);
+  const closeStaleDialog = useCallback(() => {
+    setStaleDialogRoomId((current) => (current === room.roomId ? undefined : current));
+  }, [room.roomId]);
+  const staleCleanup = useMemo(
+    () =>
+      classification && {
+        count: classification.eligible.length,
+        eligibleIds: classification.eligibleIds,
+        cutoffTs: classification.cutoffTs,
+        days: DEFAULT_STALE_THREAD_DAYS,
+        onOpen: openStaleDialog,
+      },
+    [classification, openStaleDialog]
+  );
+  const staleDialog = classification && staleDialogRoomId === room.roomId && (
+    <Suspense fallback={null}>
+      <ResolveOldThreadsDialog
+        key={room.roomId}
+        room={room}
+        classifyForDays={classifyForDays}
+        now={now}
+        onClose={closeStaleDialog}
+      />
+    </Suspense>
+  );
   const filterBarView = compactCards ? 'compact' : 'threads';
   const reuseCacheRef = props.roomOverviewReuse?.reuseCacheRef;
   const [measurement, setMeasurement] = useState<{
@@ -588,6 +636,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     <FilterBarSlot onHeight={setFilterBarHeight}>
       <RoomThreadOverview
         view={filterBarView}
+        staleCleanup={staleCleanup}
         hasMindroomAgents={hasMindroomAgents}
         threadCount={overviewOrdering.displayOrderedIds.length}
         totalThreadCount={threadIndex.totalThreadCount}
@@ -656,6 +705,8 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     setAtBottom,
     handleOpenEvent,
     filterBar,
+    staleCleanup,
+    staleDialog,
     filterBarShown,
     filterBarHeight,
     roomStyle: roomViewStyleUnder(filterBarHeight),
@@ -711,12 +762,16 @@ function RoomSurfaceContent(
       </Box>
     );
   }
-  if (state.compactCards && state.threadIndex.showCompactRoomView) {
-    return <CompactRoomSurface props={props} state={state} />;
-  }
   return (
-    <ThreadActivityFilterBarHeightContext value={state.filterBarHeight}>
-      <RoomRowsTimeline props={props} state={state} />
-    </ThreadActivityFilterBarHeightContext>
+    <>
+      {state.compactCards && state.threadIndex.showCompactRoomView ? (
+        <CompactRoomSurface props={props} state={state} />
+      ) : (
+        <ThreadActivityFilterBarHeightContext value={state.filterBarHeight}>
+          <RoomRowsTimeline props={props} state={state} />
+        </ThreadActivityFilterBarHeightContext>
+      )}
+      {state.staleDialog}
+    </>
   );
 }

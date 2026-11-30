@@ -1273,6 +1273,7 @@ vi.mock('../../event-store/threads/useThreadStreamingState', () => ({
 }));
 
 vi.mock('../../threads/tags/useRoomThreadTags', () => ({
+  useCanToggleThreadTags: () => false,
   useRoomThreadResolutionMap: () => threadResolutionMapMock,
 }));
 

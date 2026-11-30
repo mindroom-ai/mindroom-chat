@@ -715,6 +715,7 @@ vi.mock('../../threads/overview/CompactRoomView', () => ({
 }));
 
 vi.mock('../../threads/tags/useRoomThreadTags', () => ({
+  useCanToggleThreadTags: () => false,
   useRoomThreadResolutionMap: () => threadResolutionMapMock,
 }));
 

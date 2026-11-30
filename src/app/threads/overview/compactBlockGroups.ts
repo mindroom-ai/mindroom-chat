@@ -11,35 +11,65 @@ export type CompactBlockGroup = {
   pinned?: boolean;
   section?: CompactThreadSection;
   band?: CompactTimeBandId;
+  staleDivider?: { eligibleCount: number; days: number };
+};
+
+export type CompactStaleBoundary = {
+  eligibleIds: ReadonlySet<string>;
+  cutoffTs: number;
+  days: number;
 };
 
 /** Decorate the existing display order, never moving cards to make the dividers fit. */
 export const listedTimeBandBlockGroups = (
   rootIds: readonly string[],
   getTs: (id: string) => number | undefined,
-  bandNow: number | undefined
+  bandNow: number | undefined,
+  stale?: CompactStaleBoundary
 ): CompactBlockGroup[] => {
   const bands =
     bandNow === undefined ? undefined : partitionListedTimeBands(rootIds, getTs, bandNow);
-  return (
-    bands?.map((band) => ({ key: `band:${band.band}`, ...band })) ?? [
-      { key: 'ordinary', rootIds: [...rootIds] },
-    ]
-  );
+  const groups: CompactBlockGroup[] = bands?.map((band) => ({
+    key: `band:${band.band}`,
+    ...band,
+  })) ?? [{ key: 'ordinary', rootIds: [...rootIds] }];
+  if (!stale || bandNow === undefined || !stale.eligibleIds.size) return groups;
+
+  const isOld = (id: string) => (getTs(id) ?? Infinity) <= stale.cutoffTs;
+  const boundary = rootIds.findIndex(isOld);
+  if (boundary < 0) return groups;
+  const tail = rootIds.slice(boundary);
+  if (!tail.every(isOld)) return groups;
+  const eligibleCount = tail.filter((id) => stale.eligibleIds.has(id)).length;
+  if (!eligibleCount) return groups;
+
+  return groups.flatMap((group) => {
+    const split = group.rootIds.indexOf(rootIds[boundary]!);
+    if (split < 0) return [group];
+    const divider = {
+      key: 'stale',
+      rootIds: group.rootIds.slice(split),
+      staleDivider: { eligibleCount, days: stale.days },
+    };
+    return split === 0
+      ? [divider]
+      : [{ ...group, rootIds: group.rootIds.slice(0, split) }, divider];
+  });
 };
 
 export const compactListBlockGroups = (
   rootIds: readonly string[],
   pinnedIds: ReadonlySet<string>,
   getTs: (id: string) => number | undefined,
-  bandNow: number | undefined
+  bandNow: number | undefined,
+  stale?: CompactStaleBoundary
 ): CompactBlockGroup[] => {
   const pinned: string[] = [];
   const ordinary: string[] = [];
   for (const id of rootIds) (pinnedIds.has(id) ? pinned : ordinary).push(id);
   return [
     ...(pinned.length > 0 ? [{ key: 'pinned', rootIds: pinned, pinned: true }] : []),
-    ...listedTimeBandBlockGroups(ordinary, getTs, bandNow),
+    ...listedTimeBandBlockGroups(ordinary, getTs, bandNow, stale),
   ];
 };
 

@@ -6,7 +6,11 @@ import type { ThreadFilterState } from '../../event-store/threads/roomThreadOver
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
-import { compactListBlockGroups, listedTimeBandBlockGroups } from './compactBlockGroups';
+import {
+  compactListBlockGroups,
+  listedTimeBandBlockGroups,
+  type CompactStaleBoundary,
+} from './compactBlockGroups';
 import { isKeyboardFocus } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
@@ -53,6 +57,7 @@ type CompactThreadListShellProps = {
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   timeBands: boolean;
+  staleCleanup?: CompactStaleBoundary & { onOpen: () => void };
   needsYouActivityTs?: ReadonlyMap<string, number>;
   passive?: boolean;
   memory: ScrollAnchorMemory;
@@ -186,25 +191,27 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   );
   const pins = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   const flatGroups = useCallback(
-    (now: number | undefined) =>
+    (now: number | undefined, stale?: CompactStaleBoundary) =>
       variant === 'room'
-        ? compactListBlockGroups(shownRows, pins, getActivityTs, now)
+        ? compactListBlockGroups(shownRows, pins, getActivityTs, now, stale)
         : listedTimeBandBlockGroups(shownRows, getActivityTs, now),
     [getActivityTs, pins, shownRows, variant]
   );
-  const { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId } = useCompactListLayout({
-    scopeKey,
-    filterScopeKey,
-    countsSettled: props.countsSettled ?? false,
-    timeBands: props.timeBands,
-    needsYouActivityTs: props.needsYouActivityTs,
-    countSections: sections,
-    layoutSections: heldSections,
-    columnsShown,
-    folded,
-    pins,
-    flatGroups,
-  });
+  const { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId, quietStaleAction } =
+    useCompactListLayout({
+      scopeKey,
+      filterScopeKey,
+      countsSettled: props.countsSettled ?? false,
+      timeBands: props.timeBands,
+      staleCleanup: props.staleCleanup,
+      needsYouActivityTs: props.needsYouActivityTs,
+      countSections: sections,
+      layoutSections: heldSections,
+      columnsShown,
+      folded,
+      pins,
+      flatGroups,
+    });
 
   const sharedInteractionProps = {
     style: props.contentStyle,
@@ -251,6 +258,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           bucketMotion={bucketMotion}
           bandBeforeId={bandBeforeId}
           boardProps={sharedInteractionProps}
+          quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
           onToggleFold={props.onToggleFold}
           onReorder={props.onReorder}
@@ -267,6 +275,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           focusScope={props.focusScope}
           pinError={props.pinError}
           passive={passive}
+          onOpenStaleCleanup={props.staleCleanup?.onOpen}
           indexPending={props.indexPending}
           unreachable={props.unreachable}
           groupDescriptors={groupDescriptors}
@@ -282,6 +291,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           notice={props.notice}
           listProps={sharedInteractionProps}
           scrollbarClassName={props.scrollbarClassName}
+          quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
           onToggleFold={props.onToggleFold}
         />

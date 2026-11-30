@@ -122,6 +122,11 @@ export const SectionHeader = style({
   paddingBlockStart: config.space.S200,
 });
 
+export const StaleCleanupAction = style({
+  marginInlineStart: 'auto',
+  alignSelf: 'flex-start',
+});
+
 export const TimeBandDivider = style({
   display: 'flex',
   alignItems: 'center',

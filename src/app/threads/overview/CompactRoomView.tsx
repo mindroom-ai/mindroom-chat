@@ -26,6 +26,7 @@ import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './Compa
 import { getCompactRoomSectionsAtom } from './compactRoomSections';
 import * as css from './CompactRoomView.css';
 import { CompactThreadCardRow } from './CompactThreadCardRow';
+import type { CompactStaleBoundary } from './compactBlockGroups';
 import { CompactThreadListShell } from './CompactThreadListShell';
 import type { CompactThreadSectionId } from './compactThreadSections';
 import { useCompactThreadSections } from './useCompactThreadSections';
@@ -47,6 +48,7 @@ export type CompactRoomViewProps = {
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   listTimeBandsEnabled?: boolean;
+  staleCleanup?: CompactStaleBoundary & { onOpen: () => void };
   /** Whether the thread filter bar floats over the cards: they move down for it, and glide. */
   filterBarShown?: boolean;
   /**

@@ -4,6 +4,7 @@ import { FocusTrap } from 'focus-trap-react';
 import { Overlay, OverlayBackdrop, OverlayCenter } from 'folds';
 import { Modal } from './glass/GlassPrimitives';
 import { glassDenseOverBackdrop } from './styles/Glass.css';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { stopPropagation } from '../lib/keyboard';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import * as css from './Modal500.css';
@@ -11,6 +12,7 @@ import * as css from './Modal500.css';
 interface Modal500Props {
   /** Runs on Escape (outside a text field) and on a click outside the dialog. */
   requestClose: () => void;
+  closeDisabled?: boolean;
   /**
    * On phones, fill the screen instead of floating inside a margin. Personal settings keep the
    * margin; the other large dialogs (room and space settings, the account switcher, creating a
@@ -30,15 +32,6 @@ interface Modal500Props {
 }
 
 type TrapOptions = NonNullable<ComponentProps<typeof FocusTrap>['focusTrapOptions']>;
-
-/** Focus stays in the dialog; any way of leaving it (Escape, outside click) means "close". */
-const closingTrap = (onClose: () => void): TrapOptions => ({
-  initialFocus: false,
-  returnFocusOnDeactivate: true,
-  clickOutsideDeactivates: true,
-  escapeDeactivates: stopPropagation,
-  onDeactivate: onClose,
-});
 
 /**
  * Names the dialog after the element marked `data-dialog-title` (the "Settings" of a settings
@@ -73,6 +66,7 @@ const centerClass = (phone: boolean, fillPhoneScreen: boolean): string => {
  */
 export function Modal500({
   requestClose,
+  closeDisabled = false,
   fillPhoneScreen = false,
   fitContent = false,
   narrow = false,
@@ -82,12 +76,23 @@ export function Modal500({
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const fullScreen = phone && fillPhoneScreen;
   const modalRef = useNamedByHeading();
+  // FocusTrap reads its options only on mount. The callbacks must see the current close lock.
+  const close = useLatestRef({ closeDisabled, requestClose });
+  const trapOptions: TrapOptions = {
+    initialFocus: false,
+    returnFocusOnDeactivate: true,
+    clickOutsideDeactivates: () => !close.current.closeDisabled,
+    escapeDeactivates: (event) => stopPropagation(event) && !close.current.closeDisabled,
+    onDeactivate: () => {
+      if (!close.current.closeDisabled) close.current.requestClose();
+    },
+  };
   // The glass is tinted nearly opaque: settings and the other large dialogs hold dense text, and
   // the page behind them would otherwise read through their menus and lower their contrast.
   return (
     <Overlay open backdrop={<OverlayBackdrop />}>
       <OverlayCenter className={centerClass(phone, fillPhoneScreen)}>
-        <FocusTrap focusTrapOptions={closingTrap(requestClose)}>
+        <FocusTrap focusTrapOptions={trapOptions}>
           <Modal
             ref={modalRef}
             role="dialog"

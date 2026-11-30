@@ -1,7 +1,12 @@
 import { useMemo } from 'react';
-import { compactSectionBlockGroups, type CompactBlockGroup } from './compactBlockGroups';
+import {
+  compactSectionBlockGroups,
+  type CompactBlockGroup,
+  type CompactStaleBoundary,
+} from './compactBlockGroups';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import { buildTimeBandBeforeIdMap, useTimeBandNow } from './compactTimeBands';
+import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
 
 export function useCompactListLayout(options: {
@@ -15,7 +20,8 @@ export function useCompactListLayout(options: {
   pins: ReadonlySet<string>;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   timeBands: boolean;
-  flatGroups: (now: number | undefined) => CompactBlockGroup[];
+  staleCleanup?: CompactStaleBoundary & Pick<StaleCleanupAction, 'onOpen'>;
+  flatGroups: (now: number | undefined, stale?: CompactStaleBoundary) => CompactBlockGroup[];
 }) {
   const {
     countSections,
@@ -26,6 +32,7 @@ export function useCompactListLayout(options: {
     needsYouActivityTs,
     timeBands,
     flatGroups,
+    staleCleanup,
   } = options;
   // Count live threads even while the reader holds the displayed order in place.
   const sectionCounts = useMemo(
@@ -43,13 +50,19 @@ export function useCompactListLayout(options: {
     () =>
       layoutSections
         ? compactSectionBlockGroups(layoutSections, folded, pins, needsYouActivityTs, bandNow)
-        : flatGroups(timeBands ? bandNow : undefined),
-    [bandNow, flatGroups, folded, layoutSections, needsYouActivityTs, pins, timeBands]
+        : flatGroups(timeBands ? bandNow : undefined, timeBands ? staleCleanup : undefined),
+    [bandNow, flatGroups, folded, layoutSections, needsYouActivityTs, pins, staleCleanup, timeBands]
   );
   const bandBeforeId = useMemo(() => {
     if (!columnsShown || !needsYouActivityTs) return undefined;
     const ids = layoutSections?.find(({ id }) => id === 'needsYou')?.rootIds;
     return ids && buildTimeBandBeforeIdMap(ids, pins, (id) => needsYouActivityTs.get(id), bandNow);
   }, [bandNow, columnsShown, layoutSections, needsYouActivityTs, pins]);
-  return { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId };
+  const quietStaleAction = useMemo(() => {
+    if (!staleCleanup) return undefined;
+    const quiet = layoutSections?.find(({ id }) => id === 'quiet');
+    const count = quiet?.rootIds.filter((id) => staleCleanup.eligibleIds.has(id)).length ?? 0;
+    return count > 0 ? { count, days: staleCleanup.days, onOpen: staleCleanup.onOpen } : undefined;
+  }, [layoutSections, staleCleanup]);
+  return { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId, quietStaleAction };
 }
