@@ -163,6 +163,13 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     () => overlayCrossRoomTriggers(mergedEntries, triggers, snoozeNow),
     [mergedEntries, triggers, snoozeNow]
   );
+  const roomLatestActivityTs = useMemo(() => {
+    const latest = new Map<string, number>();
+    for (const { roomId, lastActivityTs } of allEntries) {
+      latest.set(roomId, Math.max(latest.get(roomId) ?? 0, lastActivityTs));
+    }
+    return latest;
+  }, [allEntries]);
   const quietNow = Math.max(snoozeNow, quietClock.now);
   const activity = useMemo(
     () =>
@@ -268,6 +275,16 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     [effectiveSortFreezeState, result.orderedKeys, sortControlSignature]
   );
 
+  const { entryByKey } = result;
+  const matchedRoomIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const key of displayKeys) {
+      const entry = entryByKey.get(key);
+      if (entry) ids.add(entry.roomId);
+    }
+    return ids;
+  }, [displayKeys, entryByKey]);
+
   const commitFilter = useCallback(
     (mutate: (prev: ThreadFilterState) => ThreadFilterState) =>
       setFilterState((prev) => mutate(prev ?? defaultFilterState)),
@@ -347,6 +364,8 @@ export function useAllThreadsController(scope: AllThreadsScope) {
     result,
     activeRoomIds,
     displayKeys,
+    matchedRoomIds,
+    roomLatestActivityTs,
     compactSections,
     pinnedKeys,
     sectionsEnabled,
