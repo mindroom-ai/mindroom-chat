@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Input, Spinner, Switch, Text, color } from 'folds';
 import type { DesktopAccessSnapshot, DesktopBrowserMode } from '../lib/desktopBridge';
@@ -9,6 +9,7 @@ import { SettingsSection } from '../ui/settings/SettingsSection';
 import {
   connectDesktopBrowser,
   disconnectDesktopBrowser,
+  openBrowserExtensionDir,
   setDesktopBrowserConfig,
 } from './desktopAccessController';
 import { useDesktopT } from './desktopAccessHelpers';
@@ -16,6 +17,7 @@ import * as css from './desktopAccess.css';
 
 const CDP_URL_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
 const LOOPBACK_CDP_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const COPIED_RESET_MS = 2000;
 
 const isValidLocalCdpUrl = (value: string): boolean => {
   try {
@@ -44,7 +46,7 @@ type BrowserStatusPillInfo = {
 
 type BusyAction = 'toggle' | 'mode' | 'cdp' | 'connect' | 'disconnect';
 
-/** Settings -> This Mac -> Browser Control: toggle, mode selector, Local CDP URL, and live status. */
+/** Settings -> This Mac -> Browser Control: toggle, mode selector, extension setup, Local CDP URL, and live status. */
 export function BrowserControlSection({
   snapshot,
   disabled = false,
@@ -52,6 +54,7 @@ export function BrowserControlSection({
 }: BrowserControlSectionProps) {
   const dt = useDesktopT();
   const browser = snapshot.status?.browser;
+  const browserExtension = snapshot.browserExtension;
   const configReady = snapshot.status?.config.state === 'ready';
   const bridgeState = snapshot.status?.bridge.state ?? 'stopped';
   const bridgeActive = bridgeState === 'observe_only' || bridgeState === 'control';
@@ -61,17 +64,32 @@ export function BrowserControlSection({
   const savedCdpUrl = browser?.cdp_url ?? '';
   const runtimeMissing = browser?.runtime === 'missing';
   const connectionState = browser?.extension ?? (enabled ? 'disconnected' : 'disabled');
+  const extensionPeer = browser?.extensionPeer ?? null;
+  const extensionConnected = extensionPeer?.state === 'connected';
 
   const [busyKey, setBusyKey] = useState<BusyAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingMode, setPendingMode] = useState<DesktopBrowserMode | null>(null);
   const [cdpDraft, setCdpDraft] = useState(savedCdpUrl);
   const [cdpError, setCdpError] = useState<string | null>(null);
+  const [openingExtensionDir, setOpeningExtensionDir] = useState(false);
+  const [extensionActionError, setExtensionActionError] = useState<string | null>(null);
+  const [pathCopied, setPathCopied] = useState(false);
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setCdpDraft(savedCdpUrl);
     setCdpError(null);
   }, [savedCdpUrl]);
+
+  useEffect(
+    () => () => {
+      if (copyResetTimerRef.current !== null) {
+        clearTimeout(copyResetTimerRef.current);
+      }
+    },
+    []
+  );
 
   const effectivePendingMode =
     modeSupported && pendingMode !== null && pendingMode !== advertisedMode ? pendingMode : null;
@@ -223,6 +241,59 @@ export function BrowserControlSection({
     void runAction('disconnect', () => disconnectDesktopBrowser());
   };
 
+  const handleOpenExtensionDir = (): void => {
+    setOpeningExtensionDir(true);
+    setExtensionActionError(null);
+    void openBrowserExtensionDir()
+      .then((result) => {
+        if (!result.ok) {
+          setExtensionActionError(
+            result.error ??
+              dt(
+                'featureUi.desktopAccess.browserControl.openExtensionFolderFailed',
+                'Could not open the MindRoom extension folder.'
+              )
+          );
+        }
+      })
+      .catch((cause) => {
+        setExtensionActionError(errorMessage(cause));
+      })
+      .finally(() => {
+        setOpeningExtensionDir(false);
+      });
+  };
+
+  const handleCopyExtensionPath = (): void => {
+    const extensionDir = browserExtension?.extensionDir;
+    if (!extensionDir) return;
+    setExtensionActionError(null);
+    if (!navigator.clipboard?.writeText) {
+      setExtensionActionError(
+        dt(
+          'featureUi.desktopAccess.browserControl.copyPathFailed',
+          'Clipboard access is unavailable.'
+        )
+      );
+      return;
+    }
+    void navigator.clipboard
+      .writeText(extensionDir)
+      .then(() => {
+        setPathCopied(true);
+        if (copyResetTimerRef.current !== null) {
+          clearTimeout(copyResetTimerRef.current);
+        }
+        copyResetTimerRef.current = setTimeout(() => {
+          setPathCopied(false);
+          copyResetTimerRef.current = null;
+        }, COPIED_RESET_MS);
+      })
+      .catch((cause) => {
+        setExtensionActionError(errorMessage(cause));
+      });
+  };
+
   const modeChoices: ReadonlyArray<Choice<DesktopBrowserMode>> = [
     {
       value: 'profile',
@@ -254,6 +325,70 @@ export function BrowserControlSection({
             'Launches an isolated browser profile managed by the desktop helper.'
           );
 
+  const runtimeMissingDescription =
+    selectedMode === 'extension'
+      ? dt(
+          'featureUi.desktopAccess.browserControl.connectionRuntimeMissingExtension',
+          'The bundled desktop helper Playwright runtime is unavailable. Reinstalling MindRoom Chat restores it.'
+        )
+      : selectedMode === 'cdp'
+        ? dt(
+            'featureUi.desktopAccess.browserControl.connectionRuntimeMissingCdp',
+            'The bundled Playwright runtime is unavailable to attach to the remote-debugging endpoint.'
+          )
+        : dt(
+            'featureUi.desktopAccess.browserControl.connectionRuntimeMissingProfile',
+            'Playwright or Chromium is unavailable for the dedicated MindRoom browser profile.'
+          );
+
+  const extensionBrowserName =
+    extensionPeer?.browserName?.trim() ||
+    extensionPeer?.connectedBrowsers.find((name) => name.trim().length > 0)?.trim() ||
+    null;
+
+  const extensionStatusPill: BrowserStatusPillInfo = (() => {
+    if (extensionPeer?.state !== 'connected') {
+      return {
+        label: dt(
+          'featureUi.desktopAccess.browserControl.extensionPeerWaiting',
+          'Waiting for extension'
+        ),
+        tone: 'neutral',
+      };
+    }
+    if (extensionPeer.paused) {
+      return {
+        label: extensionBrowserName
+          ? dt(
+              'featureUi.desktopAccess.browserControl.extensionPeerPausedWithBrowser',
+              'Extension paused ({{browser}})',
+              { browser: extensionBrowserName }
+            )
+          : dt('featureUi.desktopAccess.browserControl.extensionPeerPaused', 'Extension paused'),
+        tone: 'waiting',
+      };
+    }
+    const baseLabel = extensionBrowserName
+      ? dt(
+          'featureUi.desktopAccess.browserControl.extensionPeerConnectedWithBrowser',
+          'Extension connected ({{browser}})',
+          { browser: extensionBrowserName }
+        )
+      : dt('featureUi.desktopAccess.browserControl.extensionPeerConnected', 'Extension connected');
+    if (extensionPeer.attachedTabCount <= 0) {
+      return { label: baseLabel, tone: 'active' };
+    }
+    const tabCountLabel =
+      extensionPeer.attachedTabCount === 1
+        ? dt('featureUi.desktopAccess.browserControl.extensionAttachedTabOne', '1 tab attached')
+        : dt(
+            'featureUi.desktopAccess.browserControl.extensionAttachedTabOther',
+            '{{count}} tabs attached',
+            { count: extensionPeer.attachedTabCount }
+          );
+    return { label: `${baseLabel} · ${tabCountLabel}`, tone: 'active' };
+  })();
+
   const statusPill: BrowserStatusPillInfo = runtimeMissing
     ? {
         label: dt('featureUi.desktopAccess.browserControl.statusRuntimeMissing', 'Runtime missing'),
@@ -275,10 +410,7 @@ export function BrowserControlSection({
           };
 
   const connectionDescription = runtimeMissing
-    ? dt(
-        'featureUi.desktopAccess.browserControl.connectionRuntimeMissing',
-        'Node.js (npx) is required for desktop browser automation on this Mac.'
-      )
+    ? runtimeMissingDescription
     : effectivePendingMode === 'cdp'
       ? dt(
           'featureUi.desktopAccess.browserControl.connectionSaveCdpFirst',
@@ -380,6 +512,120 @@ export function BrowserControlSection({
             </Box>
           }
         />
+      )}
+
+      {modeSupported && selectedMode === 'extension' && (
+        <SettingTile>
+          <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" wrap="Wrap">
+            <Text size="T300">
+              {dt(
+                'featureUi.desktopAccess.browserControl.extensionTitle',
+                'MindRoom browser extension'
+              )}
+            </Text>
+            <span
+              className={classNames(css.StatusPill, css.StatusPillTone[extensionStatusPill.tone])}
+            >
+              <span
+                className={classNames(css.StatusDot, css.StatusDotTone[extensionStatusPill.tone])}
+              />
+              <Text as="span" size="T200">
+                {extensionStatusPill.label}
+              </Text>
+            </span>
+          </Box>
+          <Text priority="300" size="T200">
+            {browserExtension && !browserExtension.installed
+              ? dt(
+                  'featureUi.desktopAccess.browserControl.extensionNotBundledNote',
+                  'The bundled MindRoom browser extension is included in the updated desktop helper bundle.'
+                )
+              : dt(
+                  'featureUi.desktopAccess.browserControl.extensionDescription',
+                  'Load the MindRoom extension in Brave, Chrome, or another Chromium browser to control your existing session.'
+                )}
+          </Text>
+          {browserExtension?.installed && (
+            <div className={css.ExtensionPanelBody}>
+              <Box alignItems="Center" gap="200" wrap="Wrap">
+                <Button
+                  type="button"
+                  size="300"
+                  radii="300"
+                  variant="Primary"
+                  fill="Soft"
+                  disabled={disabled || openingExtensionDir}
+                  before={openingExtensionDir ? <Spinner size="100" /> : undefined}
+                  onClick={handleOpenExtensionDir}
+                >
+                  <Text size="B300">
+                    {dt(
+                      'featureUi.desktopAccess.browserControl.openExtensionFolder',
+                      'Open Extension Folder'
+                    )}
+                  </Text>
+                </Button>
+                <Button
+                  type="button"
+                  size="300"
+                  radii="300"
+                  variant="Secondary"
+                  fill="Soft"
+                  disabled={disabled}
+                  onClick={handleCopyExtensionPath}
+                >
+                  <Text size="B300">
+                    {pathCopied
+                      ? dt('featureUi.desktopAccess.browserControl.copied', 'Copied')
+                      : dt('featureUi.desktopAccess.browserControl.copyPath', 'Copy Path')}
+                  </Text>
+                </Button>
+              </Box>
+              {extensionActionError && (
+                <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+                  {extensionActionError}
+                </Text>
+              )}
+              {browserExtension.syncError && (
+                <Text size="T200" priority="300" role="note">
+                  {browserExtension.syncError}
+                </Text>
+              )}
+              <details
+                key={extensionConnected ? 'connected' : 'waiting'}
+                open={!extensionConnected}
+                className={css.ExtensionGuide}
+              >
+                <summary className={css.ExtensionGuideSummary}>
+                  <Text as="span" size="T200">
+                    {dt(
+                      'featureUi.desktopAccess.browserControl.extensionInstallGuideTitle',
+                      'Install steps'
+                    )}
+                  </Text>
+                </summary>
+                <ol className={css.ExtensionGuideList}>
+                  <li>
+                    <Text as="span" size="T200" priority="400">
+                      Open <code className={css.MonospaceText}>brave://extensions</code> or{' '}
+                      <code className={css.MonospaceText}>chrome://extensions</code>.
+                    </Text>
+                  </li>
+                  <li>
+                    <Text as="span" size="T200" priority="400">
+                      Turn on <strong>Developer mode</strong> in the top right.
+                    </Text>
+                  </li>
+                  <li>
+                    <Text as="span" size="T200" priority="400">
+                      Click <strong>Load unpacked</strong> and select the MindRoom extension folder.
+                    </Text>
+                  </li>
+                </ol>
+              </details>
+            </div>
+          )}
+        </SettingTile>
       )}
 
       {modeSupported && selectedMode === 'cdp' && (

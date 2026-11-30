@@ -565,30 +565,112 @@ describe('ThisMacSettingsPage', () => {
     });
   });
 
-  it('disables Connect and surfaces helper status when browser runtime is missing', async () => {
+  it('shows mode-aware runtimeMissing explanations for extension, profile, and cdp without mentioning Node.js or npx', async () => {
+    const cases: Array<{ mode: 'extension' | 'profile' | 'cdp'; expectedText: RegExp }> = [
+      {
+        mode: 'extension',
+        expectedText:
+          /bundled desktop helper Playwright runtime is unavailable\. Reinstalling MindRoom Chat restores it/i,
+      },
+      {
+        mode: 'profile',
+        expectedText:
+          /Playwright or Chromium is unavailable for the dedicated MindRoom browser profile/i,
+      },
+      {
+        mode: 'cdp',
+        expectedText:
+          /bundled Playwright runtime is unavailable to attach to the remote-debugging endpoint/i,
+      },
+    ];
+
+    for (const testCase of cases) {
+      cleanup();
+      const base = makeSnapshot();
+      installDesktopAccess(
+        makeSnapshot({
+          status: {
+            ...base.status!,
+            browser: {
+              configured: true,
+              mode: testCase.mode,
+              cdp_url: testCase.mode === 'cdp' ? 'http://127.0.0.1:9222' : null,
+              executable_path: null,
+              user_data_dir: null,
+              runtime: 'missing',
+              extension: 'disconnected',
+              reconnect_token_configured: false,
+              last_error: 'Bundled Playwright runtime unavailable',
+              stable_targeting: false,
+              extensionPeer: null,
+            },
+          },
+        })
+      );
+      const store = createStore();
+
+      render(
+        <Provider store={store}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <ThisMacSettingsPage requestClose={vi.fn()} />
+          </ScreenSizeProvider>
+        </Provider>
+      );
+
+      expect(await screen.findByText('Runtime missing')).toBeTruthy();
+      expect(screen.getByText(testCase.expectedText)).toBeTruthy();
+      expect(screen.getByText('Bundled Playwright runtime unavailable')).toBeTruthy();
+      expect(document.body.textContent ?? '').not.toMatch(/Node\.js|npx/i);
+      const connectButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Connect' });
+      expect(connectButton.disabled).toBe(true);
+    }
+  });
+
+  it('shows extension setup guide expanded when waiting, handles Open Extension Folder and Copy Path, and surfaces errors', async () => {
+    const extensionDir = '/Users/alice/Library/Application Support/MindRoom/browser-extension';
     const base = makeSnapshot();
-    installDesktopAccess(
+    const access = installDesktopAccess(
       makeSnapshot({
         status: {
           ...base.status!,
           browser: {
             configured: true,
-            mode: 'profile',
+            mode: 'extension',
             cdp_url: null,
             executable_path: null,
             user_data_dir: null,
-            runtime: 'missing',
+            runtime: 'available',
             extension: 'disconnected',
             reconnect_token_configured: false,
-            last_error: 'npx executable not found',
-            stable_targeting: false,
-            extensionPeer: null,
+            last_error: null,
+            stable_targeting: true,
+            extensionPeer: {
+              state: 'waiting',
+              browserName: null,
+              extensionVersion: null,
+              paused: false,
+              attachedTabCount: 0,
+              connectedBrowsers: [],
+            },
           },
+        },
+        browserExtension: {
+          extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
+          extensionDir,
+          installed: true,
+          installedManifestBrowsers: ['Brave'],
+          syncError: 'Chrome: EACCES permission denied',
         },
       })
     );
-    const store = createStore();
 
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const store = createStore();
     render(
       <Provider store={store}>
         <ScreenSizeProvider value={ScreenSize.Desktop}>
@@ -597,9 +679,185 @@ describe('ThisMacSettingsPage', () => {
       </Provider>
     );
 
-    expect(await screen.findByText('Runtime missing')).toBeTruthy();
-    expect(screen.getByText('npx executable not found')).toBeTruthy();
-    const connectButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Connect' });
-    expect(connectButton.disabled).toBe(true);
+    expect(await screen.findByText('Waiting for extension')).toBeTruthy();
+    expect(screen.getByText('Chrome: EACCES permission denied')).toBeTruthy();
+
+    const details = document.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(true);
+    expect(screen.getByText('brave://extensions')).toBeTruthy();
+    expect(screen.getByText('chrome://extensions')).toBeTruthy();
+    expect(screen.getByText('Developer mode')).toBeTruthy();
+    expect(screen.getByText('Load unpacked')).toBeTruthy();
+
+    // Open Extension Folder triggers IPC and surfaces inline error when openPath fails.
+    fireEvent.click(screen.getByRole('button', { name: 'Open Extension Folder' }));
+    await waitFor(() => {
+      expect(access.openBrowserExtensionDir).toHaveBeenCalledTimes(1);
+    });
+
+    vi.mocked(access.openBrowserExtensionDir).mockResolvedValueOnce({
+      ok: true,
+      value: { ok: false, extensionDir, error: 'Finder failed to open folder' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open Extension Folder' }));
+    expect(await screen.findByText('Finder failed to open folder')).toBeTruthy();
+
+    // Copy Path copies extensionDir and briefly displays Copied.
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Path' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(extensionDir);
+    });
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
+  });
+
+  it('shows connected and paused extension peer states with collapsed install guide and attached tab count', async () => {
+    const extensionDir = '/Users/alice/Library/Application Support/MindRoom/browser-extension';
+    const base = makeSnapshot();
+    installDesktopAccess(
+      makeSnapshot({
+        status: {
+          ...base.status!,
+          browser: {
+            configured: true,
+            mode: 'extension',
+            cdp_url: null,
+            executable_path: null,
+            user_data_dir: null,
+            runtime: 'available',
+            extension: 'connected',
+            reconnect_token_configured: true,
+            last_error: null,
+            stable_targeting: true,
+            extensionPeer: {
+              state: 'connected',
+              browserName: 'Brave',
+              extensionVersion: '0.1.0',
+              paused: false,
+              attachedTabCount: 2,
+              connectedBrowsers: ['Brave'],
+            },
+          },
+        },
+        browserExtension: {
+          extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
+          extensionDir,
+          installed: true,
+          installedManifestBrowsers: ['Brave'],
+          syncError: null,
+        },
+      })
+    );
+
+    const store = createStore();
+    render(
+      <Provider store={store}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    expect(await screen.findByText('Extension connected (Brave) · 2 tabs attached')).toBeTruthy();
+    const details = document.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+
+    // Paused extension shows amber paused status and keeps guide collapsed.
+    cleanup();
+    installDesktopAccess(
+      makeSnapshot({
+        status: {
+          ...base.status!,
+          browser: {
+            configured: true,
+            mode: 'extension',
+            cdp_url: null,
+            executable_path: null,
+            user_data_dir: null,
+            runtime: 'available',
+            extension: 'connected',
+            reconnect_token_configured: true,
+            last_error: null,
+            stable_targeting: true,
+            extensionPeer: {
+              state: 'connected',
+              browserName: 'Brave',
+              extensionVersion: '0.1.0',
+              paused: true,
+              attachedTabCount: 1,
+              connectedBrowsers: ['Brave'],
+            },
+          },
+        },
+        browserExtension: {
+          extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
+          extensionDir,
+          installed: true,
+          installedManifestBrowsers: ['Brave'],
+          syncError: null,
+        },
+      })
+    );
+
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    expect(await screen.findByText('Extension paused (Brave)')).toBeTruthy();
+    expect(document.querySelector('details')?.open).toBe(false);
+  });
+
+  it('shows concise updated-helper note and hides Open Extension Folder when bundled extension is not installed', async () => {
+    const base = makeSnapshot();
+    installDesktopAccess(
+      makeSnapshot({
+        status: {
+          ...base.status!,
+          browser: {
+            configured: true,
+            mode: 'extension',
+            cdp_url: null,
+            executable_path: null,
+            user_data_dir: null,
+            runtime: 'available',
+            extension: 'disconnected',
+            reconnect_token_configured: false,
+            last_error: null,
+            stable_targeting: false,
+            extensionPeer: null,
+          },
+        },
+        browserExtension: {
+          extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
+          extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
+          installed: false,
+          installedManifestBrowsers: [],
+          syncError: null,
+        },
+      })
+    );
+
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    expect(await screen.findByText('Waiting for extension')).toBeTruthy();
+    expect(
+      screen.getByText(
+        /bundled MindRoom browser extension is included in the updated desktop helper/i
+      )
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copy Path' })).toBeNull();
+    expect(document.querySelector('details')).toBeNull();
   });
 });
