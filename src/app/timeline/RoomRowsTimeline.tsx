@@ -199,7 +199,7 @@ export function RoomRowsTimeline({
 
   // Separate from rows mounted: the 0-thread compact fallback stays start-aligned with no fill.
   const roomSurfaceShown = !compactViewRequested;
-  const { threadReturnPlace, returnedRef, setFocusItem } = state;
+  const { threadReturnPlace, returnedPlaceRef, setFocusItem } = state;
   const sameRoomSwitchRef = useRef(
     state.liveEndViewStateRef.current.roomId === room.roomId &&
       state.liveEndViewStateRef.current.view !== state.committedView
@@ -488,8 +488,9 @@ export function RoomRowsTimeline({
     ? roomRows.findIndex((e) => e.getId() === threadReturnPlace.eventId)
     : -1;
   useLayoutEffect(() => {
-    if (!threadReturnPlace || returnRowIndex === -1 || returnedRef.current) return;
-    returnedRef.current = true;
+    if (!threadReturnPlace || returnRowIndex === -1 || returnedPlaceRef.current === threadReturnPlace)
+      return;
+    returnedPlaceRef.current = threadReturnPlace;
     setFocusItem({
       eventId: threadReturnPlace.eventId,
       index: returnRowIndex,
@@ -497,7 +498,7 @@ export function RoomRowsTimeline({
       highlight: false,
       offset: threadReturnPlace.offset,
     });
-  }, [returnRowIndex, returnedRef, setFocusItem, threadReturnPlace]);
+  }, [returnRowIndex, returnedPlaceRef, setFocusItem, threadReturnPlace]);
 
   const { expandAll, toggleExpandAll } = feature;
   const handleToggleExpandAll = useCallback(

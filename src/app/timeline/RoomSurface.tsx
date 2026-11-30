@@ -296,8 +296,9 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     roomRowsShown: !compactViewRequested,
     latestAtTop,
     scrollRef,
+    scrollToBottomRef,
   });
-  const returnedRef = useRef(false);
+  const returnedPlaceRef = useRef<RoomRowsPlace>(undefined);
   const committedView = `${room.roomId}||${viewMode}`;
   const liveEndViewStateRef = useRef<TimelineLiveEndViewState>({
     view: committedView,
@@ -665,7 +666,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadColumnsShown,
     committedView,
     threadReturnPlace,
-    returnedRef,
+    returnedPlaceRef,
     liveEndViewStateRef,
     expansionState,
     membershipOpenState,
