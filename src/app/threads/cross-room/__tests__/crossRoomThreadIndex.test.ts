@@ -22,6 +22,9 @@ import { matchesEnum } from '../../../lib/matchesEnum';
 import { MINDROOM_BACKGROUND_JOB_CANCEL_EVENT } from '../../../matrix/protocol/backgroundJobsContract';
 import { ORIGINAL_SENDER_KEY } from '../../../matrix/protocol/originalSender';
 import { readThreadSignals } from '../threadSignals';
+import { threadTitleText } from '../threadText';
+import { getCompactThreadRootBodyPreviewText } from '../../../event-store/threads/compactThreadRootData';
+import { getThreadPrimarySummaryText } from '../../../event-store/threads/threadPresentation';
 import { getBundledThreadPreviews } from '../../../event-store/threads/threadBundledPreviews';
 import { hasLoadedEveryThreadReply } from '../../../event-store/threads/threadUtils';
 import {
@@ -503,6 +506,30 @@ describe('thread involvement and agent attribution with SDK events', () => {
 });
 
 describe('crossRoomThreadIndex', () => {
+  it('uses the room preview for an untitled Markdown table while keeping its link searchable', () => {
+    const url = 'https://example.org/useId';
+    const root = makeEvent({
+      id: '$root',
+      content: {
+        msgtype: 'm.text',
+        body: `| Tree | Color |\n| :--- | ---: |\n| Pine | [Green](${url}) |`,
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          '<table><thead><tr><th>Tree</th><th>Color</th></tr></thead>' +
+          `<tbody><tr><td>Pine</td><td><a href="${url}">Green</a></td></tr></tbody></table>`,
+      },
+    });
+    const room = makeRoom({ root });
+    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root' })!;
+    const preview = 'Tree · Color · Pine · Green';
+
+    expect(getCompactThreadRootBodyPreviewText(root, { room, eventId: '$root' })).toBe(preview);
+    expect(getThreadPrimarySummaryText(entry.threadRecord.presentation)).toBe(preview);
+    expect(threadTitleText(entry)).toBe(preview);
+    expect(entry.rootPreviewText).toBe(preview);
+    expect(entry.searchableText).toContain(url);
+  });
+
   it('builds entries from root preview and summary text only', () => {
     const root = makeEvent({ id: '$root', body: 'Root preview', ts: 100 });
     const reply = makeEvent({
@@ -522,8 +549,8 @@ describe('crossRoomThreadIndex', () => {
     });
 
     expect(entry).toBeDefined();
-    expect(entry?.searchableText).toContain('root preview');
-    expect(entry?.searchableText).toContain('summary text');
+    expect(entry?.searchableText).toContain('Root preview');
+    expect(entry?.searchableText).toContain('Summary text');
     expect(entry?.searchableText).not.toContain('reply-only-secret-token');
   });
 

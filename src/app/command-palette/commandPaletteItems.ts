@@ -255,6 +255,7 @@ export const useCommandPaletteSource = ({
           roomId: entry.roomId,
           threadId: entry.threadRootId,
           summaryText: entry.summaryText || entry.rootPreviewText,
+          rawText: entry.threadRecord.presentation.summaryText ? undefined : [entry.searchableText],
           isFallbackSummary: !entry.summaryText,
           roomName: entry.roomName,
           tags: entry.tags,

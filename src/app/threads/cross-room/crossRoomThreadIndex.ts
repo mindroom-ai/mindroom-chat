@@ -13,7 +13,10 @@ import { resolveThreadInvolvement } from '../../event-store/threads/threadInvolv
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
-import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
+import {
+  getEventPreviewContent,
+  getPreferredVisibleThreadReplyEvents,
+} from '../../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { isThreadResolved } from '../../event-store/threads/threadTags';
@@ -237,37 +240,6 @@ export const getCrossRoomThreadRootsForEvent = (
 export const normalizeThreadSearchText = (value: string): string =>
   value.toLowerCase().replace(/\s+/g, ' ').trim();
 
-const getEventContent = (event: MatrixEvent | undefined): Record<string, unknown> | undefined => {
-  const content = event?.getContent?.();
-  return content && typeof content === 'object' && !Array.isArray(content) ? content : undefined;
-};
-
-const getEffectiveEventContent = (
-  event: MatrixEvent | undefined
-): Record<string, unknown> | undefined =>
-  getEventContent(event?.replacingEvent?.() ?? undefined) ?? getEventContent(event);
-
-const getEditedContent = (
-  content: Record<string, unknown> | undefined
-): Record<string, unknown> | undefined => {
-  const edited = content?.['m.new_content'];
-  return edited && typeof edited === 'object' && !Array.isArray(edited)
-    ? (edited as Record<string, unknown>)
-    : undefined;
-};
-
-const getContentText = (content: Record<string, unknown> | undefined): string | undefined => {
-  // The body the SDK gives an event it cannot decrypt is its error text; the shared preview
-  // resolver names such an event instead.
-  if (content?.msgtype === 'm.bad.encrypted') return undefined;
-  const edited = getEditedContent(content);
-  const body = edited?.body ?? content?.body;
-  const topic = edited?.topic ?? content?.topic;
-  const name = edited?.name ?? content?.name;
-  const text = body ?? topic ?? name;
-  return typeof text === 'string' ? text : undefined;
-};
-
 /** Room-wide state read once per synchronous batch of entry builds. */
 export const createCrossRoomThreadEntrySnapshot = (
   room: Room,
@@ -309,8 +281,6 @@ export const buildCrossRoomThreadIndexEntry = ({
 
   const resolvedTagSnapshot =
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
-  const rootPreviewText =
-    getContentText(getEffectiveEventContent(resolvedRootEvent)) ?? summaryInfo?.summaryText ?? '';
   const bundledPreviews = getBundledThreadPreviews(room, resolvedRootEvent);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
   const record = buildThreadRecord({
@@ -319,7 +289,6 @@ export const buildCrossRoomThreadIndexEntry = ({
     threadRootEvent: resolvedRootEvent,
     bundledPreviews,
     summaryInfo,
-    rootPreviewText,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
     threadResolution: resolvedTagSnapshot
@@ -333,6 +302,11 @@ export const buildCrossRoomThreadIndexEntry = ({
       : undefined,
     currentUserId,
   });
+  const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';
+  const rootContent = getEventPreviewContent(resolvedRootEvent);
+  const raw = rootContent?.body ?? rootContent?.topic ?? rootContent?.name;
+  const rootSearchText =
+    typeof raw === 'string' && rootContent?.msgtype !== 'm.bad.encrypted' ? raw : rootPreviewText;
   const visibleReplies = getPreferredVisibleThreadReplyEvents(thread);
   const { isInvolved, isForUser, pendingOwnFirstReplyTs } = resolveThreadInvolvement({
     room,
@@ -406,7 +380,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     isForUser,
     summaryText,
     rootPreviewText,
-    searchableText: normalizeThreadSearchText(`${rootPreviewText} ${summaryText}`),
+    searchableText: `${rootSearchText} ${summaryText}`.trim(),
     tags: threadRecord.status.tags,
     generation: 0,
   };

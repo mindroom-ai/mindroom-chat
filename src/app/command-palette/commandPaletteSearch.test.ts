@@ -107,6 +107,7 @@ describe('commandPaletteSearchConfig', () => {
     expect(shape(commandPaletteSearchConfig.threads)).toEqual([
       ['summaryText', 1, false],
       ['tags', 0.7, false],
+      ['rawText', 0.7, false],
       ['roomName', 0.5, false],
       ['participantNames', 0.5, false],
     ]);
@@ -146,6 +147,15 @@ describe('matchCommandPaletteSection rows', () => {
     ];
 
     expect(searchThreads(items, 'urgent')).toEqual(['$thread-1']);
+  });
+
+  it('finds an untitled thread by its preview link without marking the title', () => {
+    const rawText = ['review the [docs](https://example.org/useId)'];
+    const item = { ...thread('$t', 'Review the docs', { isFallbackSummary: true }), rawText };
+    const config = commandPaletteSearchConfig.threads;
+    const [match] = matchCommandPaletteSection({ items: [item], query: 'id', config });
+    expect(match?.item.summaryText).toBe('Review the docs');
+    expect(match?.marks).toEqual({});
   });
 
   it('breaks equal matches by boost, then rank, then ID', () => {
