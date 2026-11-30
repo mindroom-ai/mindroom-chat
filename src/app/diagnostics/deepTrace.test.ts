@@ -3,6 +3,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { holdModalSheet } from '../lib/portalOverlay';
+import { classifyFlightRecorderAction } from './flightRecorder';
 import { logTimelineDebug } from './timelineDebug';
 import { registerMemoryGauge, sampleMemory } from './memorySampler';
 import { SCHEDULER_WAKEUP_REPLACED_EVENT } from './schedulerWakeup';
@@ -478,6 +479,68 @@ describe('opt-in deep diagnostic trace', () => {
     expect(JSON.stringify(snapshot)).not.toContain('fake.js');
   });
 
+  it('records ResizeObserver loop errors as code 14 without storing or suppressing the message', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const example = new ErrorEvent('error', {
+      cancelable: true,
+      message: 'ResizeObserver loop completed with undelivered notifications. Example fixture',
+    });
+    expect(window.dispatchEvent(example)).toBe(true);
+    window.dispatchEvent(new ErrorEvent('error', { error: new TypeError('Example script error') }));
+    const { events } = await readDeepTraceSnapshot();
+    const errors = events.filter(({ name }) => name === 'error.global');
+    expect(errors.map(({ data }) => data?.error_code)).toEqual([14, 7]);
+    expect(JSON.stringify(errors)).not.toContain('Example');
+  });
+
+  it('samples one rAF per loop tick, reports a pending stall once and discards stale callbacks', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) =>
+      frames.push(callback)
+    );
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+    const tick = (at: number) => {
+      clock.mockReturnValue(at);
+      vi.advanceTimersByTime(1000);
+    };
+    const run = (id: number, at: number) => {
+      clock.mockReturnValue(at);
+      frames[id - 1]?.(at);
+    };
+    await setDeepTraceEnabled(true, storage);
+    tick(1000);
+    run(1, 1300);
+    expect(frames).toHaveLength(1); // A completed probe does not start another frame.
+    tick(2000);
+    tick(3000);
+    tick(4000);
+    expect(frames).toHaveLength(2); // No overlapping probes during a stall.
+    run(2, 4200);
+    tick(5000);
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(cancel).toHaveBeenLastCalledWith(3);
+    tick(6000);
+    expect(frames).toHaveLength(3);
+    visibility.mockReturnValue('visible');
+    tick(7000);
+    run(3, 7800); // Even if already queued, the old callback cannot clear the fresh probe.
+    window.dispatchEvent(new Event('pageshow'));
+    expect(cancel).toHaveBeenLastCalledWith(4);
+    tick(8000);
+    await setDeepTraceEnabled(false, storage);
+    expect(cancel).toHaveBeenLastCalledWith(5);
+    run(4, 8500);
+    run(5, 8600);
+
+    const { events } = await readDeepTraceSnapshot();
+    expect(
+      events.filter(({ name }) => name === 'performance.raf_stall').map(({ data }) => data)
+    ).toEqual([{ delay_ms: 300 }, { delay_ms: 1000, pending: true }, { delay_ms: 2200 }]);
+  });
+
   it('records whether a surface tap hit the live slide shield during a slide', async () => {
     await setDeepTraceEnabled(true, storage);
     const stage = document.createElement('div');
@@ -546,6 +609,35 @@ describe('opt-in deep diagnostic trace', () => {
       release();
       wrapper.remove();
       conversation.remove();
+    }
+  });
+
+  it('records normalized control hit metadata without exporting unknown tags or roles', async () => {
+    await setDeepTraceEnabled(true, storage);
+    const control = document.body.appendChild(document.createElement('div'));
+    control.setAttribute('role', '  REGION ');
+    const hit = control.appendChild(document.createElement('caption'));
+    const unknownHit = control.appendChild(document.createElement('fixture-custom-widget'));
+    const button = control.appendChild(document.createElement('button'));
+    try {
+      hit.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      control.setAttribute('role', 'fixture-unknown-role');
+      unknownHit.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      expect(classifyFlightRecorderAction(button)).toEqual({ kind: 'button', surface: 'app' });
+      recordDeepTraceEvent('interaction.pointer.control.app', {
+        hit_tag: 'fixture-custom-widget',
+        hit_role: 7,
+        pointer_count: 1,
+      });
+      const { events } = await readDeepTraceSnapshot();
+      const controls = events.filter(({ name }) => name === 'interaction.pointer.control.app');
+      expect(controls.map(({ data }) => data)).toEqual([
+        { hit_tag: 'caption', hit_role: 'region', pointer_count: 0 },
+        { hit_tag: 'other', hit_role: 'other', pointer_count: 0 },
+        { pointer_count: 1 },
+      ]);
+    } finally {
+      control.remove();
     }
   });
 

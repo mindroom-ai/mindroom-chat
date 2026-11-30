@@ -122,23 +122,44 @@ describe('native diagnostics reader', () => {
     });
   });
 
-  it('passes valid WebContent termination reasons and memory headroom through', async () => {
+  it('passes valid WebContent termination and responsiveness data through', async () => {
     vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
     vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
-    const event = (sequence: number, terminationReason: string) => ({
+    const termination = (sequence: number, terminationReason: string) => ({
       at: sequence,
       monotonicMs: sequence,
       sequence,
       sessionId,
       name: 'webview.termination_reason',
-      data: { terminationReason, availableMemoryBytes: 1024, msSinceMemoryWarning: 50 },
+      data: {
+        terminationReason,
+        availableMemoryBytes: 1024,
+        msSinceMemoryWarning: 50,
+        unresponsiveMs: 4000,
+      },
     });
     const validEvents = [
-      event(1, 'memory'),
-      event(2, 'unknown(7)'),
-      event(3, 'unknown(-1)'),
-      event(4, 'unknown(9223372036854775807)'),
+      termination(1, 'memory'),
+      termination(2, 'unknown(7)'),
+      termination(3, 'unknown(-1)'),
+      termination(4, 'unknown(9223372036854775807)'),
+      {
+        at: 5,
+        monotonicMs: 5,
+        sequence: 5,
+        sessionId,
+        name: 'webview.unresponsive',
+        data: { unresponsiveMs: 3000 },
+      },
+      {
+        at: 6,
+        monotonicMs: 6,
+        sequence: 6,
+        sessionId,
+        name: 'webview.responsive',
+        data: { unresponsiveMs: 4500 },
+      },
     ];
     nativePlugin.read.mockResolvedValue({
       schemaVersion: 1,
@@ -186,7 +207,10 @@ describe('native diagnostics reader', () => {
     { availableMemoryBytes: 1.5 },
     { msSinceMemoryWarning: -1 },
     { msSinceMemoryWarning: 1.5 },
-  ])('rejects invalid memory headroom data %o', async (invalidField) => {
+    { unresponsiveMs: -1 },
+    { unresponsiveMs: 1.5 },
+    { unresponsiveMs: Number.MAX_SAFE_INTEGER + 1 },
+  ])('rejects invalid WebContent numeric data %o', async (invalidField) => {
     vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
     vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);

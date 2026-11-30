@@ -15,6 +15,8 @@ import {
 import {
   classifyFlightRecorderAction,
   classifyFlightRecorderRoute,
+  CONTROL_HIT_ROLES,
+  CONTROL_HIT_TAGS,
   setFlightRecorderLastAction,
 } from './flightRecorder';
 
@@ -172,6 +174,8 @@ type Runtime = {
   activationSequence: number;
   starting: boolean;
   loopTimer?: number;
+  rafGeneration: number;
+  rafProbe?: { handle: number; startedAt: number; pendingReported: boolean };
   loafObserver?: PerformanceObserver;
   lastLoopTick: number;
   lastRoute?: string;
@@ -291,6 +295,7 @@ const STATIC_EVENT_NAMES = new Set([
   ...Object.values(DEEP_TRACE_PHASE_EVENTS),
   'performance.event_loop_stall',
   'performance.long_animation_frame',
+  'performance.raf_stall',
   'performance.scheduler_wakeup_replaced',
   'storage.cache.close',
   'storage.cache.eviction',
@@ -312,7 +317,7 @@ const STATIC_EVENT_NAMES = new Set([
 
 // Exact values only: DOM attributes, including test IDs, can come from message or plugin HTML.
 const SURFACE_HIT_TAG =
-  /^(a|article|aside|body|button|canvas|div|em|footer|g|header|html|i|iframe|img|input|label|li|main|nav|ol|p|path|pre|section|small|span|strong|svg|table|tbody|td|tr|ul|video)$/;
+  /^(a|article|aside|body|button|canvas|caption|code|div|em|footer|g|header|html|i|iframe|img|input|label|li|main|nav|ol|p|path|pre|section|small|span|strong|svg|table|tbody|td|th|thead|tr|ul|video)$/;
 const SURFACE_HIT_TEST_IDS = new Set([
   ...['plugin', 'call', 'computer', 'transcript', 'subagents', 'canvas', 'members'].map(
     (panel) => `resizable-${panel}-panel`
@@ -359,12 +364,27 @@ const safeEventName = (value: string): string | undefined => {
 
 const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData | undefined => {
   if (!value) return undefined;
+  if (name === 'performance.raf_stall') {
+    const { delay_ms, pending } = value;
+    if (typeof delay_ms !== 'number' || !Number.isFinite(delay_ms) || delay_ms < 0)
+      return undefined;
+    return typeof pending === 'boolean' ? { delay_ms, pending } : { delay_ms };
+  }
 
   const entries = Object.entries(value)
     .filter(([key, item]) => {
       if (!/^[a-z][a-z0-9_]{0,39}$/.test(key)) return false;
       if (key === 'operation' && name.startsWith('storage.cache.transaction_')) {
         return CACHE_TRANSACTION_OPERATIONS.some((op) => op === item);
+      }
+      if (
+        name.startsWith('interaction.pointer.control.') &&
+        (key === 'hit_tag' || key === 'hit_role')
+      ) {
+        return (
+          typeof item === 'string' &&
+          (key === 'hit_tag' ? CONTROL_HIT_TAGS : CONTROL_HIT_ROLES).has(item)
+        );
       }
       if (typeof item === 'string') {
         if (name.startsWith('network.matrix.')) {
@@ -811,6 +831,12 @@ const getStackLocation = (stack: string | undefined, skipFrames = 0): DeepTraceD
   return {};
 };
 
+const cancelRafProbe = (target: Runtime): void => {
+  target.rafGeneration += 1;
+  if (target.rafProbe) window.cancelAnimationFrame(target.rafProbe.handle);
+  target.rafProbe = undefined;
+};
+
 const startGlobalCapture = (target: Runtime): void => {
   const removers: Array<() => void> = [];
   const listen = (
@@ -825,11 +851,16 @@ const startGlobalCapture = (target: Runtime): void => {
   const visibility = () => {
     const state = document.visibilityState === 'visible' ? 'visible' : 'hidden';
     target.lastLoopTick = nowMonotonic();
+    if (state === 'hidden') cancelRafProbe(target);
     recordDeepTraceEvent(`lifecycle.${state}`, undefined, { flush: state === 'hidden' });
   };
-  const pageHide = () => recordDeepTraceEvent('lifecycle.pagehide', undefined, { flush: true });
+  const pageHide = () => {
+    cancelRafProbe(target);
+    recordDeepTraceEvent('lifecycle.pagehide', undefined, { flush: true });
+  };
   const pageShow = () => {
     target.lastLoopTick = nowMonotonic();
+    cancelRafProbe(target);
     recordDeepTraceEvent('lifecycle.pageshow', undefined, { flush: true });
   };
   const online = () => recordDeepTraceEvent('network.online');
@@ -847,7 +878,10 @@ const startGlobalCapture = (target: Runtime): void => {
     recordDeepTraceEvent(
       'error.global',
       {
-        error_code: getErrorCode(event.error),
+        error_code:
+          typeof event.message === 'string' && /^ResizeObserver loop\b/i.test(event.message)
+            ? 14
+            : getErrorCode(event.error),
         source_code: getSourceCode(event.filename),
         line: event.lineno || 0,
         column: event.colno || 0,
@@ -896,6 +930,9 @@ const startGlobalCapture = (target: Runtime): void => {
     const appRoot = surface && document.getElementById('root');
     recordDeepTraceEvent(`interaction.pointer.${action.kind}.${action.surface}`, {
       ...slideDetails,
+      ...(action.kind === 'control'
+        ? { hit_tag: action.hitTag ?? 'other', hit_role: action.hitRole ?? 'other' }
+        : undefined),
       ...(surface
         ? {
             hit_tag: surface.localName,
@@ -1038,6 +1075,38 @@ export const classifyDeepTraceRoute = (href: string = window.location.href): str
   return fallback;
 };
 
+const sampleAnimationFrame = (target: Runtime, tick: number): void => {
+  if (target.rafProbe) {
+    if (!target.rafProbe.pendingReported) {
+      target.rafProbe.pendingReported = true;
+      recordDeepTraceEvent(
+        'performance.raf_stall',
+        {
+          delay_ms: roundMetric(tick - target.rafProbe.startedAt),
+          pending: true,
+        },
+        { flush: true }
+      );
+    }
+    return;
+  }
+  if (typeof window.requestAnimationFrame !== 'function') return;
+  const generation = target.rafGeneration;
+  const handle = window.requestAnimationFrame(() => {
+    if (generation !== target.rafGeneration) return;
+    target.rafProbe = undefined;
+    const delay = nowMonotonic() - tick;
+    if (document.visibilityState === 'visible' && delay >= LOOP_STALL_THRESHOLD_MS) {
+      recordDeepTraceEvent(
+        'performance.raf_stall',
+        { delay_ms: roundMetric(delay) },
+        { flush: true }
+      );
+    }
+  });
+  target.rafProbe = { handle, startedAt: tick, pendingReported: false };
+};
+
 const startPerformanceCapture = (target: Runtime): void => {
   target.loafObserver = startLongAnimationFrameCapture((data) => {
     if (runtime !== target || !target.enabled || target.disposed) return;
@@ -1047,6 +1116,7 @@ const startPerformanceCapture = (target: Runtime): void => {
   target.loopTimer = window.setInterval(() => {
     const tick = nowMonotonic();
     if (document.visibilityState === 'visible') {
+      sampleAnimationFrame(target, tick);
       const delay = tick - target.lastLoopTick - LOOP_INTERVAL_MS;
       if (delay >= LOOP_STALL_THRESHOLD_MS) {
         recordDeepTraceEvent(
@@ -1128,6 +1198,7 @@ const stopCapture = (target: Runtime): void => {
   target.removeListeners = () => undefined;
   if (target.loopTimer !== undefined) window.clearInterval(target.loopTimer);
   target.loopTimer = undefined;
+  cancelRafProbe(target);
   target.loafObserver?.disconnect();
   target.loafObserver = undefined;
 };
@@ -1261,6 +1332,7 @@ export const initializeDeepTraceRecorder = (
     droppedMemoryEvents: 0,
     activationSequence: 0,
     lastLoopTick: 0,
+    rafGeneration: 0,
     lastFailure: readPersistedFailure(storage),
     removeListeners: () => undefined,
   };

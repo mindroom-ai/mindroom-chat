@@ -18,6 +18,8 @@ enum MindRoomDiagnosticEventName: String, Codable {
     case navigationFinished = "navigation.finished"
     case navigationFailed = "navigation.failed"
     case navigationProvisionalFailed = "navigation.provisional_failed"
+    case webViewUnresponsive = "webview.unresponsive"
+    case webViewResponsive = "webview.responsive"
     case webViewTerminated = "webview.terminated"
     case webViewTerminationReason = "webview.termination_reason"
 }
@@ -44,6 +46,7 @@ struct MindRoomDiagnosticState: Codable, Equatable {
     var terminationReason: String?
     var availableMemoryBytes: Int?
     var msSinceMemoryWarning: Int?
+    var unresponsiveMs: Int?
 
     init(
         applicationState: Int? = nil,
@@ -59,7 +62,8 @@ struct MindRoomDiagnosticState: Codable, Equatable {
         errorCode: Int? = nil,
         terminationReason: String? = nil,
         availableMemoryBytes: Int? = nil,
-        msSinceMemoryWarning: Int? = nil
+        msSinceMemoryWarning: Int? = nil,
+        unresponsiveMs: Int? = nil
     ) {
         self.applicationState = applicationState
         self.sceneState = sceneState
@@ -75,6 +79,7 @@ struct MindRoomDiagnosticState: Codable, Equatable {
         self.terminationReason = terminationReason
         self.availableMemoryBytes = availableMemoryBytes
         self.msSinceMemoryWarning = msSinceMemoryWarning
+        self.unresponsiveMs = unresponsiveMs
     }
 
     init(error: Error) {
@@ -96,7 +101,8 @@ struct MindRoomDiagnosticState: Codable, Equatable {
         applicationState == nil && sceneState == nil && loading == nil && progress == nil &&
             attached == nil && hidden == nil && opaque == nil && transparent == nil &&
             emptyBounds == nil && errorDomain == nil && errorCode == nil &&
-            terminationReason == nil && availableMemoryBytes == nil && msSinceMemoryWarning == nil
+            terminationReason == nil && availableMemoryBytes == nil && msSinceMemoryWarning == nil &&
+            unresponsiveMs == nil
     }
 
     static func isValidTerminationReason(_ value: String) -> Bool {
@@ -120,7 +126,8 @@ struct MindRoomDiagnosticState: Codable, Equatable {
         return (progress?.isFinite ?? true) &&
             (terminationReason.map(Self.isValidTerminationReason) ?? true) &&
             (availableMemoryBytes.map(safeRange.contains) ?? true) &&
-            (msSinceMemoryWarning.map(safeRange.contains) ?? true)
+            (msSinceMemoryWarning.map(safeRange.contains) ?? true) &&
+            (unresponsiveMs.map(safeRange.contains) ?? true)
     }
 }
 
