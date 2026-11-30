@@ -46,9 +46,5 @@ export const createBackgroundStorageGate = ({
         return false;
       }
     },
-    isPaused: () => paused,
-    invalidateQuotaCache: () => {
-      quotaCache = undefined;
-    },
   };
 };

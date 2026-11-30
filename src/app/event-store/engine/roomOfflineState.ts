@@ -112,3 +112,22 @@ export const createOfflineRoomRegistry = () => {
     },
   };
 };
+
+export const summarizeOfflineHistory = (
+  progress: {
+    opened?: boolean;
+    exhausted?: boolean;
+    savedEvents?: number;
+    undecryptedEventIds?: string[];
+    unresolvedRelations?: Record<string, string>;
+  },
+  hasGap: boolean
+) => ({
+  opened: progress.opened === true,
+  historyExhausted: progress.exhausted === true,
+  historyComplete: progress.exhausted === true && !hasGap,
+  hasGap,
+  savedEvents: progress.savedEvents ?? 0,
+  undecryptedEvents: progress.undecryptedEventIds?.length ?? 0,
+  unresolvedRelations: Object.keys(progress.unresolvedRelations ?? {}).length,
+});

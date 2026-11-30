@@ -1,4 +1,14 @@
-import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  BACKGROUND_IMAGE_MAX_BYTES,
+  collectEventAttachments,
+} from '../../matrix/protocol/eventAttachments';
+import type { PrefetchEventAttachmentsOptions } from '../cache/attachmentRepository';
+import {
+  createPreferLiveEventMapper,
+  decryptWithoutCacheWriteThrough,
+} from '../cache/eventRepository';
+import type { BackfillScheduler } from './backfillScheduler';
 import { isNavigationMotionActive, waitForInteractionIdle } from '../../navigation/interactionIdle';
 import {
   collectSpaceRoomIds,
@@ -12,66 +22,67 @@ import type { PrefetchScope } from './prefetchPolicy';
 
 type Progress = { exhausted?: boolean; nextToken?: string | null; savedEvents?: number };
 type Admit = () => Promise<boolean>;
-type SaveAttachments = (
-  room: Room,
+type SweepAttachmentTier = 'essential' | 'images';
+type AttachmentWriter = (
   events: MatrixEvent[],
-  tier: 'essential' | 'images',
-  admit: Admit
-) => Promise<boolean>;
+  options: PrefetchEventAttachmentsOptions
+) => Promise<void>;
 
 export const createBackgroundPrefetchSweep = ({
   mx,
+  scheduler,
   connection,
   isRunning,
   isCacheWritable,
   hasActiveForegroundOfflineWork,
   getScope,
-  getActiveSpace,
   getFocusedRoom,
   isExcluded,
   storageGate,
   readProgress,
-  readLedgerBytes,
+  readTextBytes,
   warmTimeline,
   fetchPage,
   readMissingEventIds,
-  loadImageEvents,
-  saveAttachments,
+  readEvents,
+  attachmentWriter,
 }: {
   mx: MatrixClient;
+  scheduler: BackfillScheduler;
   connection: OfflineConnection;
   isRunning: () => boolean;
   isCacheWritable: () => boolean;
   hasActiveForegroundOfflineWork: () => boolean;
   getScope: () => PrefetchScope;
-  getActiveSpace: () => string | undefined;
   getFocusedRoom: () => string | undefined;
   isExcluded: (roomId: string) => boolean;
   storageGate: { canContinue: Admit };
   readProgress: (roomId: string) => Promise<Progress>;
-  readLedgerBytes: (roomId: string) => Promise<number>;
+  readTextBytes: (roomId: string) => Promise<number>;
   warmTimeline: (room: Room) => Promise<MatrixEvent[]>;
   fetchPage: (
     room: Room,
     current: () => boolean,
     admit: Admit
   ) => Promise<MatrixEvent[] | undefined>;
-  readMissingEventIds: (roomId: string) => Promise<string[]>;
-  loadImageEvents: (room: Room, ids: string[]) => Promise<MatrixEvent[]>;
-  saveAttachments: SaveAttachments;
+  readMissingEventIds: (roomId: string, tier: SweepAttachmentTier) => Promise<string[]>;
+  readEvents: (roomId: string, ids: string[]) => Promise<Map<string, Partial<IEvent>>>;
+  attachmentWriter: (roomId: string) => AttachmentWriter;
 }) => {
   const failed = new Set<string>();
   const visitedThisRound = new Set<string>();
-  const attemptedImages = new Map<string, Set<string>>();
+  const attemptedEssentialEventIds = new Map<string, Set<string>>();
+  const attemptedImageEventIds = new Map<string, Set<string>>();
+  let activeSpaceId: string | undefined;
   let pendingBodies: { room: Room; events: MatrixEvent[] } | undefined;
   let active: AbortController | undefined;
   let requested = false;
 
-  const roomAllowed = (room: Room, images: boolean, directIds = readDirectRoomIds(mx)) =>
+  const roomAllowed = (room: Room, includeFocused: boolean, directIds = readDirectRoomIds(mx)) =>
     !isExcluded(room.roomId) &&
     !failed.has(room.roomId) &&
     (getFocusedRoom() === room.roomId
-      ? images && isRoomEligibleForBackgroundPrefetch(room, 'all-rooms', directIds)
+      ? includeFocused && isRoomEligibleForBackgroundPrefetch(room, 'all-rooms', directIds)
       : isRoomEligibleForBackgroundPrefetch(room, getScope(), directIds));
 
   const canWork = (signal: AbortSignal) => {
@@ -88,11 +99,58 @@ export const createBackgroundPrefetchSweep = ({
   const isIdle = (signal: AbortSignal) =>
     canWork(signal) && !hasActiveForegroundOfflineWork() && !isNavigationMotionActive();
 
+  const loadEvents = async (room: Room, ids: string[]) => {
+    const cached = await readEvents(room.roomId, ids);
+    const map = createPreferLiveEventMapper(
+      room,
+      mx.getEventMapper({ decrypt: false, preventReEmit: true })
+    );
+    return Promise.all(
+      [...cached.values()].map(async (raw) => {
+        const event = map(raw);
+        await decryptWithoutCacheWriteThrough(mx, event);
+        const replacement = event.replacingEvent();
+        if (replacement) await decryptWithoutCacheWriteThrough(mx, replacement);
+        return event;
+      })
+    );
+  };
+  const saveAttachments = (
+    room: Room,
+    events: MatrixEvent[],
+    tier: SweepAttachmentTier,
+    admit: () => Promise<boolean>
+  ) => {
+    if (!events.length) return Promise.resolve(true);
+    const prefetch = attachmentWriter(room.roomId);
+    return scheduler.enqueue({
+      roomId: room.roomId,
+      kind: 'room-attachments',
+      priority: 4,
+      execute: async (signal) => {
+        let admitted = await admit();
+        if (!admitted || signal.aborted) return false;
+        await prefetch(events, {
+          tiers: [tier],
+          maxImageBytes: BACKGROUND_IMAGE_MAX_BYTES,
+          skipEvictionCheck: true,
+          signal,
+          canDownload: async () => {
+            admitted = admitted && (await admit());
+            return admitted;
+          },
+        });
+        return admitted;
+      },
+    });
+  };
+
   const run = async (signal: AbortSignal) => {
     const hasSpace = async () =>
       isIdle(signal) && (await storageGate.canContinue()) && isIdle(signal);
     const firstPageChecked = new Set<string>();
     const textComplete = new Set<string>();
+    const essentialChecked = new Set<string>();
     const imagesChecked = new Set<string>();
     const attempt = async (room: Room, work: () => Promise<boolean>) => {
       try {
@@ -115,6 +173,37 @@ export const createBackgroundPrefetchSweep = ({
       }
       if (!signal.aborted && (recent.length || events?.length))
         pendingBodies = { room, events: [...recent, ...(events ?? [])] };
+    };
+
+    const scanMissing = async (
+      rooms: Room[],
+      tier: SweepAttachmentTier,
+      checked: Set<string>,
+      attempts: Map<string, Set<string>>
+    ) => {
+      for (const room of rooms) {
+        if (checked.has(room.roomId)) continue;
+        const advanced = await attempt(room, async () => {
+          const attempted = attempts.get(room.roomId) ?? new Set<string>();
+          attempts.set(room.roomId, attempted);
+          const ids = (await readMissingEventIds(room.roomId, tier))
+            .filter((id) => !attempted.has(id))
+            .slice(0, 50);
+          if (!ids.length) {
+            checked.add(room.roomId);
+            return false;
+          }
+          const admit = async () =>
+            roomAllowed(room, true) && (await hasSpace()) && roomAllowed(room, true);
+          if (!(await admit())) return true;
+          const events = await loadEvents(room, ids);
+          if (await saveAttachments(room, events, tier, admit))
+            ids.forEach((id) => attempted.add(id));
+          return true;
+        });
+        if (advanced) return true;
+      }
+      return false;
     };
 
     while (canWork(signal) && !hasActiveForegroundOfflineWork()) {
@@ -145,7 +234,7 @@ export const createBackgroundPrefetchSweep = ({
       const directIds = readDirectRoomIds(mx);
       const ranked = rankBackgroundPrefetchRooms(
         (mx.getRooms?.() ?? []).filter((room) => roomAllowed(room, true, directIds)),
-        collectSpaceRoomIds(mx, getActiveSpace())
+        collectSpaceRoomIds(mx, activeSpaceId)
       );
       const textRooms = ranked.filter((room) => room.roomId !== getFocusedRoom());
       const needsFirst = textRooms.filter((room) => !firstPageChecked.has(room.roomId));
@@ -171,10 +260,7 @@ export const createBackgroundPrefetchSweep = ({
           const progress = await readProgress(room.roomId);
           if (
             progress.exhausted ||
-            hasReachedRoomRunawayGuard(
-              progress.savedEvents ?? 0,
-              await readLedgerBytes(room.roomId)
-            )
+            hasReachedRoomRunawayGuard(progress.savedEvents ?? 0, await readTextBytes(room.roomId))
           ) {
             textComplete.add(room.roomId);
             return false;
@@ -190,29 +276,11 @@ export const createBackgroundPrefetchSweep = ({
         continue;
       }
 
-      for (const room of ranked) {
-        if (imagesChecked.has(room.roomId)) continue;
-        advanced = await attempt(room, async () => {
-          const attempted = attemptedImages.get(room.roomId) ?? new Set<string>();
-          attemptedImages.set(room.roomId, attempted);
-          const ids = (await readMissingEventIds(room.roomId))
-            .filter((id) => !attempted.has(id))
-            .slice(0, 50);
-          if (!ids.length) {
-            imagesChecked.add(room.roomId);
-            return false;
-          }
-          const admit = async () =>
-            roomAllowed(room, true) && (await hasSpace()) && roomAllowed(room, true);
-          if (!(await admit())) return true;
-          const events = await loadImageEvents(room, ids);
-          if (await saveAttachments(room, events, 'images', admit))
-            ids.forEach((id) => attempted.add(id));
-          return true;
-        });
-        if (advanced) break;
-      }
-      if (!advanced) return;
+      // Retry durable bodies (including from previous sweeps) before downloading optional media.
+      if (await scanMissing(ranked, 'essential', essentialChecked, attemptedEssentialEventIds))
+        continue;
+      if (await scanMissing(ranked, 'images', imagesChecked, attemptedImageEventIds)) continue;
+      return;
     }
   };
 
@@ -238,8 +306,39 @@ export const createBackgroundPrefetchSweep = ({
       pendingBodies = undefined;
       visitedThisRound.clear();
     },
-    resetImageAttempts: () => {
-      attemptedImages.clear();
+    setActiveSpace: (spaceId: string | undefined) => {
+      if (spaceId === activeSpaceId) return;
+      activeSpaceId = spaceId;
+      kick();
+    },
+    observeLiveImages: (roomId: string, events: MatrixEvent[]) => {
+      const { connected, unmetered } = connection.getSnapshot();
+      if (!isRunning() || !connected || !unmetered) return;
+      const ids = collectEventAttachments(events)
+        .filter((owner) =>
+          owner.attachments.some(
+            (attachment) =>
+              attachment.tier === 'images' &&
+              attachment.size !== undefined &&
+              attachment.size <= BACKGROUND_IMAGE_MAX_BYTES
+          )
+        )
+        .map((owner) => owner.eventId);
+      if (!ids.length) return;
+      const room = mx.getRoom(roomId);
+      if (!room || !roomAllowed(room, true)) return;
+      // An in-flight scan must not mark the newer event revision as already attempted.
+      const attempted = attemptedImageEventIds.get(roomId);
+      if (attempted) {
+        const remaining = new Set(attempted);
+        ids.forEach((id) => remaining.delete(id));
+        attemptedImageEventIds.set(roomId, remaining);
+      }
+      kick();
+    },
+    resetSweepRetries: () => {
+      attemptedEssentialEventIds.clear();
+      attemptedImageEventIds.clear();
       failed.clear();
     },
   };

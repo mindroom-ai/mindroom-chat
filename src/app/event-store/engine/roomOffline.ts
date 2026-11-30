@@ -12,7 +12,7 @@ import {
   loadCachedEventsAcrossRoomScopes,
   setEvictionDownloadingRoomIds,
   getCacheStoreByteBudget,
-  readRoomLedgerBytes,
+  readRoomTextBytes,
   readSessionTotalCachedBytes,
   type CacheStoreWriteLease,
 } from '../cache/db';
@@ -27,12 +27,12 @@ import { CURRENT_ROOM_DEEP_HISTORY_TARGET, type PrefetchConfig } from './prefetc
 import type { BackfillScheduler } from './backfillScheduler';
 
 import { createBackgroundPrefetchSweep } from './backgroundPrefetchSweep';
-import { createBackgroundPrefetchWork } from './backgroundPrefetchWork';
 import { createBackgroundStorageGate } from './backgroundStorageGate';
 import { isRoomEligibleForBackgroundPrefetch, readDirectRoomIds } from './backgroundPrefetchPolicy';
 import {
   createOfflineRoomRegistry,
   initialSnapshot,
+  summarizeOfflineHistory,
   type OfflineRoomController,
   type OfflineRoomStatus,
 } from './roomOfflineState';
@@ -73,7 +73,6 @@ export const createRoomOfflineController = ({
 }) => {
   const { rooms, state, publish, subscribe, isObserved } = createOfflineRoomRegistry();
   let focused: string | undefined;
-  let activeSpaceId: string | undefined;
   let started = false;
   let unsubscribe: (() => void) | undefined;
   // Eviction frees whole unprotected rooms; a requested download must not be one.
@@ -123,7 +122,7 @@ export const createRoomOfflineController = ({
   ) => {
     try {
       const [progress, attachments, gap] = await Promise.all([
-        readRoomOfflineProgress(sessionId, roomId),
+        readProgress(roomId),
         readRoomAttachmentStorage(sessionId, roomId),
         loadRoomTailDiscontinuity(sessionId, roomId),
       ]);
@@ -131,13 +130,7 @@ export const createRoomOfflineController = ({
       publish(roomId, {
         ...attachments,
         loaded: true,
-        opened: progress.opened === true,
-        historyExhausted: progress.exhausted === true,
-        historyComplete: progress.exhausted === true && !gap,
-        hasGap: !!gap,
-        savedEvents: progress.savedEvents ?? 0,
-        undecryptedEvents: progress.undecryptedEventIds?.length ?? 0,
-        unresolvedRelations: Object.keys(progress.unresolvedRelations ?? {}).length,
+        ...summarizeOfflineHistory(progress, !!gap),
       });
     } catch {
       if (isCacheStoreWriteLeaseCurrent(lease))
@@ -217,6 +210,7 @@ export const createRoomOfflineController = ({
     isForegroundRoom(roomId) || connection.getSnapshot().unmetered ? allowance(roomId) : 0;
   const background = createBackgroundPrefetchSweep({
     mx,
+    scheduler,
     connection,
     isRunning: () => started && isLive(),
     isCacheWritable,
@@ -225,12 +219,11 @@ export const createRoomOfflineController = ({
         ([id, intent]) => intent.running && !intent.canceled && (id === focused || intent.explicit)
       ),
     getScope: () => getPrefetchConfig().scope,
-    getActiveSpace: () => activeSpaceId,
     getFocusedRoom: () => focused,
     isExcluded: (id) => !!(rooms.get(id)?.canceled || rooms.get(id)?.explicit),
     storageGate,
     readProgress,
-    readLedgerBytes: (id) => readRoomLedgerBytes(sessionId, id),
+    readTextBytes: (id) => readRoomTextBytes(sessionId, id),
     warmTimeline: async (room) => {
       const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
       const recent = room.getLiveTimeline?.()?.getEvents?.().slice(-200) ?? [];
@@ -256,19 +249,16 @@ export const createRoomOfflineController = ({
       }
       return page?.events;
     },
-    readMissingEventIds: missingAttachmentIds,
-    ...createBackgroundPrefetchWork({
-      mx,
-      scheduler,
-      readEvents: (id, ids) => loadCachedEventsAcrossRoomScopes(sessionId, id, ids),
-      attachmentWriter: (roomId) => {
-        const writeLease = captureCacheStoreWriteLease(sessionId, roomId);
-        return async (events, options) => {
-          await prefetchEventAttachments(mx, events, { ...options, writeLease });
-          if (isObserved(roomId)) await refresh(roomId, writeLease);
-        };
-      },
-    }),
+    readMissingEventIds: (id, tier) =>
+      readRoomMissingAttachmentEventIds(sessionId, id, tier === 'essential'),
+    readEvents: (id, ids) => loadCachedEventsAcrossRoomScopes(sessionId, id, ids),
+    attachmentWriter: (roomId) => {
+      const writeLease = captureCacheStoreWriteLease(sessionId, roomId);
+      return async (events, options) => {
+        await prefetchEventAttachments(mx, events, { ...options, writeLease });
+        if (isObserved(roomId)) await refresh(roomId, writeLease);
+      };
+    },
   });
 
   const run = async (roomId: string): Promise<void> => {
@@ -375,8 +365,11 @@ export const createRoomOfflineController = ({
       } else if (roomId === focused || intent.explicit) void run(roomId);
     });
     onPolicyChange?.();
-    background.resetImageAttempts();
     background.kick();
+  };
+  const recheckPolicy = () => {
+    background.resetSweepRetries();
+    recheck();
   };
   const abortRoomBackfill = (roomId: string) => {
     scheduler.abort(roomId, undefined, 'room-deep-history');
@@ -428,6 +421,7 @@ export const createRoomOfflineController = ({
         status: isCacheWritable() ? 'idle' : 'read-only',
       });
       onChanged(roomId);
+      background.resetSweepRetries();
       onPolicyChange?.();
       background.kick();
     },
@@ -441,11 +435,8 @@ export const createRoomOfflineController = ({
     isForegroundRoom,
     reservePage,
     recheck,
-    setActiveSpace: (spaceId: string | undefined) => {
-      if (spaceId === activeSpaceId) return;
-      activeSpaceId = spaceId;
-      background.kick();
-    },
+    recheckPolicy,
+    setActiveSpace: background.setActiveSpace,
     focus: (roomId: string) => {
       if (focused === roomId) return;
       const previous = focused;
@@ -470,22 +461,17 @@ export const createRoomOfflineController = ({
       lease = captureCacheStoreWriteLease(sessionId, roomId)
     ): Promise<void> => {
       try {
-        if (!started || !isCacheStoreWriteLeaseCurrent(lease) || rooms.get(roomId)?.canceled)
-          return;
+        const current = () =>
+          started && isCacheStoreWriteLeaseCurrent(lease) && !rooms.get(roomId)?.canceled;
+        if (!current()) return;
+        background.observeLiveImages(roomId, events);
         if (
           !isObserved(roomId) &&
           (pauseReason(roomId, false) ||
-            selectEligibleAttachmentEvents(events, rooms.get(roomId)).length === 0)
+            !selectEligibleAttachmentEvents(events, rooms.get(roomId)).length)
         )
           return;
-        const progress = await readRoomOfflineProgress(sessionId, roomId);
-        if (
-          !progress.opened ||
-          !started ||
-          !isCacheStoreWriteLeaseCurrent(lease) ||
-          rooms.get(roomId)?.canceled
-        )
-          return;
+        if (!(await readProgress(roomId)).opened || !current()) return;
         await bodyBatch(roomId, events, lease, true);
         if (isObserved(roomId)) await refresh(roomId, lease);
       } catch {
@@ -496,11 +482,9 @@ export const createRoomOfflineController = ({
       started = true;
       // stop() released the protection; downloads it paused resume on recheck.
       protectDownloads();
-      unsubscribe = connection.subscribe(recheck);
+      unsubscribe = connection.subscribe(recheckPolicy);
       background.kick();
-      void (typeof navigator === 'undefined' ? undefined : navigator.storage?.persist?.())?.catch(
-        () => undefined
-      );
+      void globalThis.navigator?.storage?.persist?.().catch(() => undefined);
     },
     stop: () => {
       started = false;

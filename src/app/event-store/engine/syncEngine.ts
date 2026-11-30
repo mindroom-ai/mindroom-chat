@@ -1,30 +1,12 @@
-/**
- * ISSUE-207 P3.1: SyncEngine core.
- *
- * The engine is the client-level owner of Tier-1 cache writes (plan
- * decision D2). It attaches SDK listeners at the client scope so live
- * events reach the cache regardless of which room is mounted in the
- * UI — the fix for finding F1 (background room cache freshness).
- *
- * Lifecycle:
- *   - `start()` / `stop()` are idempotent and listener-symmetric.
- *   - `liveMode` flips true the first time the sync state reaches
- *     Prepared, Syncing, or Catchup. It deliberately does NOT flip
- *     back false on Reconnecting/Error — mid-session reconnect events
- *     are exactly the ones we want to keep persisting. Only `stop()`
- *     resets it.
- *   - Live events (and redactions) are dispatched to the write-through,
- *     which persists them.
- *
- * Verified against SDK 45.1.0: `ClientNonUIFeatures.tsx` (mx.on
- * RoomEvent.Timeline at client scope) is the reference precedent for
- * client-level event handling; the Room class re-emits Room events
- * to the client, so the room-scoped `useLiveEventArrive` we're
- * replacing and this client-scoped listener are functionally
- * equivalent per event, just wider in coverage.
- */
-
-import { ClientEvent, RoomEvent, MatrixEventEvent, RelationType, SyncState } from 'matrix-js-sdk';
+/** Client-wide owner of live cache writes and offline history. Live mode survives reconnects. */
+import {
+  ClientEvent,
+  RoomEvent,
+  MatrixEventEvent,
+  RelationType,
+  KnownMembership,
+  SyncState,
+} from 'matrix-js-sdk';
 import type {
   ClientEventHandlerMap,
   MatrixClient,
@@ -235,6 +217,15 @@ export const createSyncEngine = ({
     }
   };
 
+  const handleMembership: RoomEventHandlerMap[RoomEvent.MyMembership] = (
+    _room,
+    current,
+    previous
+  ) => {
+    if (liveMode && (current === KnownMembership.Join) !== (previous === KnownMembership.Join))
+      offline.recheck();
+  };
+
   /** Confirmed events already saved from a timeline, so their echo is not saved again. */
   const confirmedTimelineEvents = new WeakSet<MatrixEvent>();
 
@@ -386,7 +377,7 @@ export const createSyncEngine = ({
 
     mx.on(ClientEvent.Sync, handleSync);
     mx.on(RoomEvent.Timeline, handleTimeline);
-    mx.on(RoomEvent.MyMembership, offline.recheck);
+    mx.on(RoomEvent.MyMembership, handleMembership);
     mx.on(ClientEvent.Event, handleUnplacedEvent);
     mx.on(RoomEvent.Redaction, handleRedaction);
     mx.on(RoomEvent.TimelineReset, handleTimelineReset);
@@ -396,13 +387,16 @@ export const createSyncEngine = ({
     bindableWindow?.addEventListener('pagehide', handlePageHide);
     bindableDocument?.addEventListener('visibilitychange', handleVisibilityChange);
     let lastCacheBudgetBytes = getCacheStoreByteBudget();
+    let lastScope = effectiveGetPrefetchConfig().scope;
     unsubscribePrefetchConfig = subscribePrefetchConfig?.(() => {
       const nextBudget = getCacheStoreByteBudget();
-      offline.recheck();
+      const nextScope = effectiveGetPrefetchConfig().scope;
+      if (nextBudget !== lastCacheBudgetBytes || nextScope !== lastScope) offline.recheckPolicy();
       if (nextBudget < lastCacheBudgetBytes) {
         void runCacheEvictionIfOverBudget(sessionId).catch(() => undefined);
       }
       lastCacheBudgetBytes = nextBudget;
+      lastScope = nextScope;
     });
     if (liveMode) offline.recheck();
   };
@@ -420,7 +414,7 @@ export const createSyncEngine = ({
       // destructive account cleanup may delete these stores immediately.
       mx.removeListener(ClientEvent.Sync, handleSync);
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
-      mx.removeListener(RoomEvent.MyMembership, offline.recheck);
+      mx.removeListener(RoomEvent.MyMembership, handleMembership);
       mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);

@@ -12,23 +12,17 @@ it('stops at 75%, stays paused until usage falls to 60%, and reads the latest co
   expect(await gate.canContinue()).toBe(true);
   bytes = 750;
   expect(await gate.canContinue()).toBe(false);
-  expect(gate.isPaused()).toBe(true);
   bytes = 601;
   expect(await gate.canContinue()).toBe(false);
   bytes = 600;
   expect(await gate.canContinue()).toBe(true);
-  expect(gate.isPaused()).toBe(false);
   budget = 800;
   expect(await gate.canContinue()).toBe(false);
 });
 
-it('limits background storage to half the estimated quota and refreshes estimates after 30s or invalidation', async () => {
+it('limits background storage to half the estimated quota and refreshes estimates after 30s', async () => {
   let time = 100;
-  const estimateQuota = vi
-    .fn()
-    .mockResolvedValueOnce(1000)
-    .mockResolvedValueOnce(2000)
-    .mockResolvedValueOnce(1000);
+  const estimateQuota = vi.fn().mockResolvedValueOnce(1000).mockResolvedValueOnce(2000);
   const gate = createBackgroundStorageGate({
     readTotalBytes: async () => 375,
     getBudget: () => 1000,
@@ -41,9 +35,7 @@ it('limits background storage to half the estimated quota and refreshes estimate
   expect(estimateQuota).toHaveBeenCalledOnce();
   time += 1;
   expect(await gate.canContinue()).toBe(true);
-  gate.invalidateQuotaCache();
-  expect(await gate.canContinue()).toBe(false);
-  expect(estimateQuota).toHaveBeenCalledTimes(3);
+  expect(estimateQuota).toHaveBeenCalledTimes(2);
 });
 
 it.each([NaN, Infinity, -1, 0, undefined])(

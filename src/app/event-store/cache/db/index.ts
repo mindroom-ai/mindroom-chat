@@ -98,7 +98,7 @@ export {
   type CachedThreadEventPage,
 } from './cacheStoreEvents';
 
-export { readLedgerSnapshot, readRoomLedgerBytes } from './cacheStoreLedger';
+export { readLedgerSnapshot, readRoomTextBytes } from './cacheStoreLedger';
 export { readSessionTotalCachedBytes } from './cacheStoreAttachmentBytes';
 
 export {

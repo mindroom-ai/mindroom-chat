@@ -10,6 +10,7 @@ import { createLegacyMediaClient } from '../../cache/__tests__/attachmentFixture
 import * as cacheDb from '../../cache/db';
 import { resetCacheHealthForTesting } from '../../cache/cacheHealth';
 import {
+  ATTACHMENT_REFERENCES_STORE,
   __resetEvictionForTests,
   __setCacheStoreByteBudgetForTests,
   loadCachedAttachment,
@@ -19,8 +20,12 @@ import {
   openCacheStore,
   resetCacheStoreForTesting,
   ROOM_LEDGER_STORE,
+  readRoomTextBytes,
+  type CachedAttachmentReferenceRecord,
 } from '../../cache/db';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
+import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
+import { ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES } from '../backgroundPrefetchPolicy';
 import { type PrefetchScope } from '../prefetchPolicy';
 import { createSyncEngine } from '../syncEngine';
 
@@ -214,6 +219,10 @@ it('honors scope and membership changes, and isolates failed rooms until recheck
   vi.mocked(newlyJoined.getMyMembership).mockReturnValue('join');
   f.mx.emit(RoomEvent.MyMembership, newlyJoined, 'join', 'invite');
   await vi.waitFor(() => expect(f.request.mock.calls.some(([id]) => id === '!new')).toBe(true));
+  expect(f.request.mock.calls.filter(([id]) => id === dm.roomId)).toHaveLength(2);
+  f.mx.emit(RoomEvent.MyMembership, newlyJoined, 'ban', 'invite');
+  await idleTurn();
+  expect(f.request.mock.calls.filter(([id]) => id === dm.roomId)).toHaveLength(2);
 });
 
 it('skips deeper background pages at either runaway guard, but explicit Download overrides both', async () => {
@@ -427,3 +436,165 @@ it.each(['metered', 'above watermark'] as const)(
     expect(eviction).not.toHaveBeenCalled();
   }
 );
+
+it('retries a durable missing body before optional images in an exhausted room', async () => {
+  const f = fixture();
+  const { roomId } = f.add('exhausted');
+  const { sessionId } = f.engine;
+  await persistRoomChunkWithPreferLive({
+    mx: f.mx,
+    sessionId,
+    room: f.mx.getRoom(roomId)!,
+    skipEvictionCheck: true,
+    chunk: [
+      text(roomId, 'missing-body', newBody('retry')),
+      text(roomId, 'missing-image', {
+        msgtype: 'm.image',
+        url: 'mxc://test/retry-image',
+        info: { size: 5 },
+      }),
+    ],
+  });
+  await updateRoomOfflineProgress(sessionId, roomId, { opened: true, exhausted: true });
+  const fetch = vi.fn(
+    async (url: string) =>
+      new Response(
+        url.endsWith('/body-retry')
+          ? JSON.stringify({ msgtype: 'm.text', body: 'complete' })
+          : 'image'
+      )
+  );
+  vi.stubGlobal('fetch', fetch);
+  f.engine.start();
+  await vi.waitFor(async () =>
+    expect(await loadCachedAttachment(sessionId, 'mxc://test/retry-image')).toBeDefined()
+  );
+  expect(fetch.mock.calls.map(([url]) => url.split('/').at(-1))).toEqual([
+    'body-retry',
+    'retry-image',
+  ]);
+  expect(await loadCachedAttachment(sessionId, 'mxc://test/body-retry')).toBeDefined();
+  expect(f.request).not.toHaveBeenCalled();
+});
+
+it('restarts a finished sweep for a live image revision previously attempted', async () => {
+  const window = new EventTarget();
+  vi.stubGlobal('window', window);
+  const f = fixture();
+  const room = f.add('live');
+  const { roomId } = room;
+  const { sessionId } = f.engine;
+  const original = text(roomId, 'original', {
+    msgtype: 'm.image',
+    url: 'mxc://test/old-image',
+    info: { size: 10 },
+  });
+  f.request.mockResolvedValueOnce({ chunk: [original] });
+  const fetch = vi.fn(async (url: string) =>
+    url.endsWith('old-image') ? new Response(null, { status: 404 }) : new Response('updated')
+  );
+  vi.stubGlobal('fetch', fetch);
+  f.engine.start();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await idleTurn();
+  const replacement = { msgtype: 'm.image', url: 'mxc://test/new-image', info: { size: 7 } };
+  const edit = new MatrixEvent({
+    ...text(roomId, 'edit', {
+      ...replacement,
+      'm.relates_to': { rel_type: 'm.replace', event_id: original.event_id },
+      'm.new_content': replacement,
+    }),
+    origin_server_ts: 2,
+  });
+  f.mx.emit(ClientEvent.Event, edit);
+  // Flush the debounced edit write as the browser does before page freeze.
+  window.dispatchEvent(new Event('pagehide'));
+  await vi.waitFor(async () =>
+    expect(await loadCachedAttachment(sessionId, 'mxc://test/new-image')).toBeDefined()
+  );
+  expect(fetch.mock.calls.map(([url]) => url.split('/').at(-1))).toEqual([
+    'old-image',
+    'new-image',
+  ]);
+  expect(f.request).toHaveBeenCalledOnce();
+});
+
+it('counts deduplicated cached essential bytes, but not optional media or missing bodies, in the text cap', async () => {
+  const f = fixture();
+  const essential = f.add('essential');
+  const optional = f.add('optional');
+  const { sessionId } = f.engine;
+  const cap = ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES;
+  const ledgerBytes = cap - 1024;
+  await seedLedger(sessionId, essential.roomId, ledgerBytes);
+  await seedLedger(sessionId, optional.roomId, ledgerBytes);
+  await updateRoomOfflineProgress(sessionId, essential.roomId, {
+    savedEvents: 1,
+    nextToken: 'older',
+  });
+  await updateRoomOfflineProgress(sessionId, optional.roomId, {
+    savedEvents: 1,
+    nextToken: 'older',
+  });
+  const db = (await openCacheStore(sessionId))!;
+  await new Promise<void>((resolve, reject) => {
+    const txn = db.transaction(ATTACHMENT_REFERENCES_STORE, 'readwrite');
+    const store = txn.objectStore(ATTACHMENT_REFERENCES_STORE);
+    const records: CachedAttachmentReferenceRecord[] = [
+      {
+        roomId: essential.roomId,
+        referenceKey: 'a',
+        mxcUri: 'mxc://test/body',
+        byteLength: 600,
+        essential: true,
+        status: 'cached',
+        updatedAt: 0,
+      },
+      {
+        roomId: essential.roomId,
+        referenceKey: 'b',
+        mxcUri: 'mxc://test/body',
+        byteLength: 1024,
+        essential: true,
+        status: 'cached',
+        updatedAt: 0,
+      },
+      {
+        roomId: optional.roomId,
+        referenceKey: 'c',
+        mxcUri: 'mxc://test/image',
+        byteLength: 2048,
+        essential: false,
+        status: 'cached',
+        updatedAt: 0,
+      },
+      {
+        roomId: optional.roomId,
+        referenceKey: 'd',
+        mxcUri: 'mxc://test/file',
+        byteLength: 4096,
+        essential: false,
+        status: 'cached',
+        updatedAt: 0,
+      },
+      {
+        roomId: optional.roomId,
+        referenceKey: 'e',
+        mxcUri: 'mxc://test/missing',
+        byteLength: 2048,
+        essential: true,
+        status: 'missing',
+        updatedAt: 0,
+      },
+    ];
+    records.forEach((row) => store.put(row));
+    txn.oncomplete = () => resolve();
+    txn.onerror = () => reject(txn.error);
+  });
+  expect(await readRoomTextBytes(sessionId, essential.roomId)).toBe(cap);
+  expect(await readRoomTextBytes(sessionId, optional.roomId)).toBe(ledgerBytes);
+  f.engine.start();
+  await vi.waitFor(() => expect(f.request.mock.calls.map(([id]) => id)).toEqual([optional.roomId]));
+  await idleTurn();
+  expect(f.request).toHaveBeenCalledOnce();
+});
