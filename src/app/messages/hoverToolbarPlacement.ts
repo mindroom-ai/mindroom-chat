@@ -152,12 +152,12 @@ export const toolbarOffset = (
   // name), move below it when that fits cleanly inside the row; otherwise float above the row edge
   // when at rest with room above and clear, or fall back below it when a fold button or sticky
   // header blocks going above so the name and timestamp stay readable and clickable.
-  // At rest, let pills above the row graze the top of the sender line. Clear it if the pill
-  // reaches past its midpoint (as on Modern headered rows) or has moved down from its usual spot.
+  // A pill anchored above the row may graze the sender line only if it has not moved down
+  // from its usual spot or reached past the sender line's midpoint.
   if (
     senderLine &&
     senderLine.bottom > covered &&
-    (top > usual + 0.5 || top + height > (senderLine.top + senderLine.bottom) / 2) &&
+    (top > usual + 0.5 || usual >= 0 || top + height > (senderLine.top + senderLine.bottom) / 2) &&
     top < senderLine.bottom &&
     top + height > senderLine.top
   ) {

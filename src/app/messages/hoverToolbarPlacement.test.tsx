@@ -371,6 +371,7 @@ describe('headered and collapsed compact toolbar placement', () => {
     const sender = { top: 4, bottom: 48 };
     expect(toolbarOffset(2, -10, 120, 38, [])).toBeUndefined();
     expect(toolbarOffset(2, -10, 120, 38, [], sender)).toBe(56);
+    expect(toolbarOffset(1, -100, 120, 20, [], { top: 2, bottom: 46 })).toBe(54);
   });
 
   it('lets Bubble and Compact pills graze the sender line only at rest', () => {
