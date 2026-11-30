@@ -53,6 +53,7 @@ vi.mock('./UrlPreview', () => {
 });
 vi.mock('./UrlPreviewCard.css', () => ({
   UrlPreviewHolderScroll: 'holder-scroll',
+  UrlPreviewHolderRow: 'holder-row',
   UrlPreviewHolderGradient: () => 'gradient',
   UrlPreviewHolderBtn: () => 'arrow',
 }));

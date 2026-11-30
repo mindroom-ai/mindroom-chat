@@ -227,7 +227,7 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
         visibility="Hover"
         hideTrack
       >
-        <Box shrink="No" alignItems="Center" gap="200">
+        <Box className={css.UrlPreviewHolderRow} shrink="No" alignItems="Center" gap="200">
           {children}
         </Box>
       </Scroll>
