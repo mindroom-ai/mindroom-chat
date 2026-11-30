@@ -422,13 +422,11 @@ export const isTimelineRowHidden = (
   return isHiddenByPlugin(event);
 };
 
-const MemoizedTimelineTile = memo(VirtualTile);
-
 type TimelineRowContentProps = {
   tileKey: VirtualItem['key'];
   roomRowIndex: number | undefined;
   row: TimelineMessageRow | undefined;
-  dayDivider: boolean | undefined;
+  dividerDay: string | undefined;
   unreadDivider: boolean | undefined;
   unreadMarkerRef: Ref<HTMLDivElement>;
   messageData: TimelineMessageData;
@@ -482,7 +480,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
       <>
         {p.forkDividerNode}
         {p.unreadDivider && <UnreadDivider separatorRef={p.unreadMarkerRef} />}
-        {p.dayDivider && <DayDivider ts={message.event.getTs()} />}
+        {p.dividerDay !== undefined && <DayDivider ts={message.event.getTs()} />}
         {p.forkDraftPrefixClassName ? (
           <div className={p.forkDraftPrefixClassName} data-fork-draft-prefix="true">
             {rendered}
@@ -498,7 +496,9 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   const content = row ? (
     <MessageRowBoundary
       render={() =>
-        captureRowEvents ? captureRowEvents.run(tileKey, () => renderMessage(row)) : renderMessage(row)
+        captureRowEvents
+          ? captureRowEvents.run(tileKey, () => renderMessage(row))
+          : renderMessage(row)
       }
     />
   ) : (
@@ -600,6 +600,8 @@ export const renderTimelineTiles = (p: {
   measureElement: (node: Element | null) => void;
 }): ReactNode[] => {
   const { threadId, timelineSet, messageData, turnFolds, membershipFolds } = p;
+  const now = new Date();
+  const localDayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
   const unreadMarkerRef = p.unreadMarkerRef ?? null;
   const leadingNode = threadId ? p.threadLoadOlderNode : p.roomIntroNode;
   const leadingOffset = leadingNode ? 1 : 0;
@@ -645,9 +647,9 @@ export const renderTimelineTiles = (p: {
   const renderTile = (item: VirtualItem): ReactNode => {
     if (leadingOffset && item.index === 0) {
       return (
-        <MemoizedTimelineTile key={item.key} ref={p.measureElement} virtualItem={item}>
+        <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
           {leadingNode}
-        </MemoizedTimelineTile>
+        </VirtualTile>
       );
     }
     const eventIndex = item.index - leadingOffset;
@@ -699,7 +701,7 @@ export const renderTimelineTiles = (p: {
       (p.forkingDivider.index === eventIndex ||
         !!context?.quietRunIndexes?.includes(p.forkingDivider.index));
     return (
-      <MemoizedTimelineTile key={item.key} ref={p.measureElement} virtualItem={item}>
+      <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
         <MemoizedTimelineRowContent
           tileKey={item.key}
           roomRowIndex={threadId ? undefined : eventIndex}
@@ -711,7 +713,7 @@ export const renderTimelineTiles = (p: {
           liveExpansionCandidate={row && p.isLiveExpansionCandidate?.(id)}
           unreadMarkerRef={unreadMarkerRef}
           unreadDivider={context?.unreadDivider}
-          dayDivider={context?.dayDivider}
+          dividerDay={row && context?.dayDivider ? localDayKey : undefined}
           turnBreakFold={turnBreak?.fold}
           turnBreakOpen={turnBreak?.open}
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
@@ -722,7 +724,7 @@ export const renderTimelineTiles = (p: {
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}
         />
-      </MemoizedTimelineTile>
+      </VirtualTile>
     );
   };
   return p.virtualItems.map(renderTile);

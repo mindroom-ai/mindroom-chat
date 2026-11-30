@@ -13,6 +13,7 @@ import {
 type RowsInView = {
   anchors: { id: string; top: number }[];
   scrollTop: number;
+  viewTop: number;
   order: readonly string[];
   low: number;
   prevBottom: number;
@@ -25,7 +26,6 @@ const readAnchorLayout = (
 ) => ({
   elements,
   sections: elements.filter((element) => element.hasAttribute('data-compact-section')),
-  viewTop: elements.length ? view.getBoundingClientRect().top : 0,
   scrollPaddingTop: elements.length
     ? Number.parseFloat(getComputedStyle(view).scrollPaddingTop) || 0
     : 0,
@@ -52,7 +52,8 @@ const anchorKey = (
 
 const rowsInView = (
   view: HTMLElement,
-  { elements, viewTop, scrollPaddingTop }: AnchorLayout,
+  { elements, scrollPaddingTop }: AnchorLayout,
+  viewTop: number,
   order: readonly string[],
   sectionRowKey?: SectionRowKey,
   getRowId?: (row: Element) => string | undefined,
@@ -83,7 +84,7 @@ const rowsInView = (
     if (id) anchors.push({ id, top: rect.top });
   }
   return anchors.length > 0
-    ? { anchors, scrollTop: view.scrollTop, order, low, prevBottom, firstBottom }
+    ? { anchors, scrollTop: view.scrollTop, viewTop, order, low, prevBottom, firstBottom }
     : undefined;
 };
 
@@ -171,8 +172,15 @@ export const useCompactScrollFallback = (
     }
     layoutRef.current = readAnchorLayout(view, elements);
     rowsInViewRef.current =
-      view.scrollTop > 0
-        ? rowsInView(view, layoutRef.current, rows, sectionRowKey, getRowId)
+      view.scrollTop > 0 && elements.length > 0
+        ? rowsInView(
+            view,
+            layoutRef.current,
+            view.getBoundingClientRect().top,
+            rows,
+            sectionRowKey,
+            getRowId
+          )
         : undefined;
   });
   // The reader's own scrolling moves the rows; the next commit compares from there.
@@ -189,17 +197,20 @@ export const useCompactScrollFallback = (
       const usable =
         cached && view.scrollHeight === cached.scrollHeight && cached.elements[0]?.isConnected;
       const layout = usable ? cached : readAnchorLayout(view);
+      const viewTop = view.getBoundingClientRect().top;
       // Unlike the card shells, section headers can themselves glide between commits.
       const moving = layout.sections.some(({ style }) => style.translate || style.scale);
       const before = usable && !moving ? rowsInViewRef.current : undefined;
       if (before) {
-        const anchorLine = layout.viewTop + layout.scrollPaddingTop;
-        const delta = scrollTop - before.scrollTop;
-        if (before.prevBottom - delta <= anchorLine && before.firstBottom - delta > anchorLine) {
-          for (const anchor of before.anchors) anchor.top -= delta;
+        const anchorLine = viewTop + layout.scrollPaddingTop;
+        // A sibling can move the view without a list commit; the rows move with it.
+        const shift = viewTop - before.viewTop - (scrollTop - before.scrollTop);
+        if (before.prevBottom + shift <= anchorLine && before.firstBottom + shift > anchorLine) {
+          for (const anchor of before.anchors) anchor.top += shift;
           before.scrollTop = scrollTop;
-          before.prevBottom -= delta;
-          before.firstBottom -= delta;
+          before.viewTop = viewTop;
+          before.prevBottom += shift;
+          before.firstBottom += shift;
           return;
         }
       }
@@ -207,6 +218,7 @@ export const useCompactScrollFallback = (
       rowsInViewRef.current = rowsInView(
         view,
         layout,
+        viewTop,
         latestRowsRef.current,
         sectionRowKey,
         getRowId,

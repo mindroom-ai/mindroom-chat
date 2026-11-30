@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { act, create } from 'react-test-renderer';
 import { createClient, MatrixEvent, Room, RoomStateEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -64,11 +65,12 @@ const setMember = (...args: Parameters<typeof memberEvent>) =>
 function mount(room: Room, records: ThreadRecord[]) {
   let latest: CompactThreadCardViewModel[] = [];
   const Harness = ({ values }: { values: ThreadRecord[] }) => {
-    latest = useCompactThreadCardViewModels({
-      room,
-      threadRootIds: values.map((value) => value.threadRootId),
-      threadRecordMap: new Map(values.map((value) => [value.threadRootId, value])),
-    });
+    const threadRootIds = useMemo(() => values.map((value) => value.threadRootId), [values]);
+    const threadRecordMap = useMemo(
+      () => new Map(values.map((value) => [value.threadRootId, value])),
+      [values]
+    );
+    latest = useCompactThreadCardViewModels({ room, threadRootIds, threadRecordMap });
     return null;
   };
   let renderer: ReturnType<typeof create>;
@@ -104,6 +106,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -271,6 +274,32 @@ describe('compact card formatting work', () => {
     vi.setSystemTime(15000);
     harness.update([structuredClone(scheduled)]);
     expect(harness.models[0]!.scheduledDisplayText).not.toBe(previous);
+    harness.unmount();
+  });
+
+  it('refreshes the scheduled time and cached activity title when only the device timezone changes', () => {
+    state.locale = 'en-US';
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 0, 10, 18));
+    const ordinary = record('$a');
+    const scheduled = record('$b');
+    const records = [ordinary, scheduled];
+    const activity = new Date(Date.UTC(2026, 0, 10, 17));
+    ordinary.status.lastActivityTs = activity.getTime();
+    scheduled.status.scheduledTaskCount = 1;
+    scheduled.status.nextScheduledTs = Date.UTC(2026, 0, 11, 1, 30);
+    const harness = mount(room, records);
+    const expectTimes = (timeZone: string, schedule: string) => {
+      expect(harness.models[0]!.lastActivityTitle).toBe(
+        activity.toLocaleString(state.locale, { timeZone })
+      );
+      expect(harness.models[1]!.scheduledDisplayText).toContain(schedule);
+    };
+    expectTimes('America/Los_Angeles', '5:30 PM');
+    vi.stubEnv('TZ', 'America/New_York');
+    harness.update(records);
+    expectTimes('America/New_York', '8:30 PM');
     harness.unmount();
   });
 

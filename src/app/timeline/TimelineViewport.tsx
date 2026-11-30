@@ -493,6 +493,8 @@ export function TimelineViewport(p: TimelineViewportProps) {
     () => ({ ...EMPTY_MESSAGE_DATA, ...p.tiles.messageData }),
     [p.tiles.messageData]
   );
+  // Rows call captureRowEvents.run() during render. Commit and prune their buckets here
+  // before the parent useDecryptionRepaint effect reconciles its event subscriptions.
   useLayoutEffect(() => {
     captureRowEvents.prune(new Set(virtualItems.map((item) => item.key)));
   });

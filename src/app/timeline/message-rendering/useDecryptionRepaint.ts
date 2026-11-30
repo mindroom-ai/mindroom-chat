@@ -53,7 +53,8 @@ export const useDecryptionRepaint = (
           captures.current.push([key, bucket]);
         }
       },
-      // The viewport calls this on commit, after the boundary children have rendered.
+      // Rows call captureRowEvents.run() during render. TimelineViewport calls prune() in its
+      // layout effect so the subscription effect below reads only committed row buckets.
       prune(activeKeys) {
         if (!rowBucketsRef) return;
         const buckets = (rowBucketsRef.current ??= new Map());

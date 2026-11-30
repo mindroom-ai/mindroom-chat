@@ -36,30 +36,22 @@ import type {
 import { parseThreadForkRef, type ThreadForkRef } from '../../event-store/threads/threadFork';
 import { getThreadResolverDisplayName } from '../threadResolutionAttribution';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
+import { dateTimeFormat } from '../../lib/time';
 
 const PREVIEW_TEXT_LIMIT = 96;
-
-let dateTimeFormatter:
-  { locale: string | undefined; value: Intl.DateTimeFormat; timeZone: string } | undefined;
-const getDateTimeFormatter = (locale?: string) => {
-  if (!dateTimeFormatter || dateTimeFormatter.locale !== locale) {
-    const value = new Intl.DateTimeFormat(locale, {
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-      second: 'numeric',
-    });
-    dateTimeFormatter = { locale, value, timeZone: value.resolvedOptions().timeZone };
-  }
-  return dateTimeFormatter;
-};
 
 const formatLastActivity = (ts: number | undefined, locale?: string) => {
   if (ts === undefined) return undefined;
   // Date#toLocaleString displays invalid dates; Intl.DateTimeFormat#format throws instead.
-  return Math.abs(ts) <= 8.64e15 ? getDateTimeFormatter(locale).value.format(ts) : 'Invalid Date';
+  if (Number.isNaN(ts) || Math.abs(ts) > 8.64e15) return 'Invalid Date';
+  return dateTimeFormat(locale, {
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  }).format(ts);
 };
 
 const memberVersions = new WeakMap<RoomState, number>();
@@ -368,6 +360,7 @@ export const useCompactThreadCardViewModels = ({
   const mx = useMatrixClient();
   const { t } = useTranslation();
   const language = useAppLanguageCode();
+  const timezoneOffset = new Date().getTimezoneOffset();
   const useAuthentication = useMediaAuthentication();
   const currentUserId = room ? (mx.getUserId() ?? undefined) : undefined;
   const roomState = room?.currentState;
@@ -399,7 +392,7 @@ export const useCompactThreadCardViewModels = ({
       language,
       useAuthentication,
       mx.getHomeserverUrl(),
-      getDateTimeFormatter(language).timeZone,
+      timezoneOffset,
     ]);
     const canReuseInputs =
       previousCache?.mx === mx &&
@@ -476,6 +469,7 @@ export const useCompactThreadCardViewModels = ({
     t,
     threadRecordMap,
     threadRootIds,
+    timezoneOffset,
     useAuthentication,
   ]);
 };
