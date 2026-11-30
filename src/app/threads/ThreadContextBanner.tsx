@@ -1,3 +1,4 @@
+import { coalesceOnNextFrame } from '../lib/nextPaint';
 import React, {
   lazy,
   Suspense,
@@ -134,11 +135,13 @@ const useNarrowBanner = (banner: RefObject<HTMLElement | null>, skip: boolean) =
     const zoom =
       typeof MutationObserver === 'undefined' ? undefined : new MutationObserver(measure);
     zoom?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
-    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    const { schedule, cancel } = coalesceOnNextFrame(measure);
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
     resize?.observe(slot);
     return () => {
       zoom?.disconnect();
       resize?.disconnect();
+      cancel();
     };
   }, [banner, skip]);
   return narrow;
@@ -195,7 +198,8 @@ const usePhoneRowLayout = (row: HTMLElement | null, text: string | undefined): R
     const zoom =
       typeof MutationObserver === 'undefined' ? undefined : new MutationObserver(measure);
     zoom?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
-    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    const { schedule, cancel } = coalesceOnNextFrame(measure);
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
     resize?.observe(row);
     if (title) resize?.observe(title);
     // A plugin's marker joins the buttons after the banner shows.
@@ -203,6 +207,7 @@ const usePhoneRowLayout = (row: HTMLElement | null, text: string | undefined): R
     return () => {
       zoom?.disconnect();
       resize?.disconnect();
+      cancel();
     };
   }, [row, text]);
   return row ? layout : 'row';
