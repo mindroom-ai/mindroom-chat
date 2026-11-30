@@ -60,7 +60,9 @@ type SettingsProps = {
   initialPage?: SettingsPage;
   /** A setting to scroll to, highlight and focus on the page that opens, as a search result is. */
   initialSetting?: string;
+  /** A recently closed page to restore when no explicit page is requested. */
   recoveredPage?: SettingsPageId;
+  /** Reports the active page, or undefined when the phone menu is shown. */
   onActivePageChange?: (page: SettingsPageId | undefined) => void;
   requestClose: () => void;
 };

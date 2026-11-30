@@ -2,7 +2,11 @@ import React from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { settingsModalAtom, type SettingsModalState } from '../navigation/settingsModal';
+import {
+  SETTINGS_PAGE_RECOVERY_COOLDOWN_MS,
+  settingsModalAtom,
+  type SettingsModalState,
+} from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
 import type { SettingsPageId } from '../preferences/settingsRegistry';
 import { SettingsModalRenderer } from './SettingsModalRenderer';
@@ -111,13 +115,13 @@ describe('SettingsModalRenderer', () => {
 
   it.each([
     [20_000, 'appearance'],
-    [60_000, 'appearance'],
-    [60_001, undefined],
+    [SETTINGS_PAGE_RECOVERY_COOLDOWN_MS, 'appearance'],
+    [SETTINGS_PAGE_RECOVERY_COOLDOWN_MS + 1, undefined],
     [-1, undefined],
   ])('handles reopening %i ms after closing', async (elapsed, recovered) => {
     const { renderer, store } = await renderOnAppearance();
     // The selection is already older than a minute by the time Settings closes.
-    vi.setSystemTime(Date.now() + 61_000);
+    vi.setSystemTime(Date.now() + SETTINGS_PAGE_RECOVERY_COOLDOWN_MS + 1);
     await act(async () => settingsView(renderer).requestClose());
 
     vi.setSystemTime(Date.now() + elapsed);
