@@ -493,54 +493,6 @@ describe('opt-in deep diagnostic trace', () => {
     expect(JSON.stringify(errors)).not.toContain('Example');
   });
 
-  it('samples one rAF per loop tick, reports a pending stall once and discards stale callbacks', async () => {
-    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
-    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) =>
-      frames.push(callback)
-    );
-    const cancel = vi.spyOn(window, 'cancelAnimationFrame');
-    const tick = (at: number) => {
-      clock.mockReturnValue(at);
-      vi.advanceTimersByTime(1000);
-    };
-    const run = (id: number, at: number) => {
-      clock.mockReturnValue(at);
-      frames[id - 1]?.(at);
-    };
-    await setDeepTraceEnabled(true, storage);
-    tick(1000);
-    run(1, 1300);
-    expect(frames).toHaveLength(1); // A completed probe does not start another frame.
-    tick(2000);
-    tick(3000);
-    tick(4000);
-    expect(frames).toHaveLength(2); // No overlapping probes during a stall.
-    run(2, 4200);
-    tick(5000);
-    visibility.mockReturnValue('hidden');
-    document.dispatchEvent(new Event('visibilitychange'));
-    expect(cancel).toHaveBeenLastCalledWith(3);
-    tick(6000);
-    expect(frames).toHaveLength(3);
-    visibility.mockReturnValue('visible');
-    tick(7000);
-    run(3, 7800); // Even if already queued, the old callback cannot clear the fresh probe.
-    window.dispatchEvent(new Event('pageshow'));
-    expect(cancel).toHaveBeenLastCalledWith(4);
-    tick(8000);
-    await setDeepTraceEnabled(false, storage);
-    expect(cancel).toHaveBeenLastCalledWith(5);
-    run(4, 8500);
-    run(5, 8600);
-
-    const { events } = await readDeepTraceSnapshot();
-    expect(
-      events.filter(({ name }) => name === 'performance.raf_stall').map(({ data }) => data)
-    ).toEqual([{ delay_ms: 300 }, { delay_ms: 1000, pending: true }, { delay_ms: 2200 }]);
-  });
-
   it('records whether a surface tap hit the live slide shield during a slide', async () => {
     await setDeepTraceEnabled(true, storage);
     const stage = document.createElement('div');

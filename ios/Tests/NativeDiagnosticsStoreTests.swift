@@ -1,7 +1,5 @@
 import Capacitor
 import Foundation
-import UIKit
-import WebKit
 import XCTest
 @testable import RoutingHost
 
@@ -377,77 +375,11 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         XCTAssertFalse(exported.contains("localizedDescription"))
     }
 
-    @MainActor
-    func testWatchdogTracksOneForegroundProbeThroughRecoveryAndTermination() throws {
-        let store = makeStore(directory: try temporaryDirectory(), sessionId: firstSession)
-        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        var uptime: TimeInterval = 100
-        var active = false
-        var completions: [(Error?) -> Void] = []
-        let recorder = MindRoomDiagnosticsRecorder(
-            store: store,
-            uptime: { uptime },
-            isForegroundActive: { _ in active },
-            evaluateProbe: { _, reply in completions.append(reply) }
-        )
-        recorder.armWatchdog(for: view)
-        recorder.watchdogTick()
-        XCTAssertTrue(completions.isEmpty)
-
-        active = true
-        recorder.recordMemoryWarning(application: .shared)
-        uptime = 101
-        recorder.watchdogTick()
-        uptime = 103.5
-        recorder.watchdogTimedOut()
-        XCTAssertEqual(store.read().events.map(\.name), [.memoryWarning])
-        uptime = 104
-        recorder.watchdogTimedOut()
-        recorder.watchdogTimedOut()
-        recorder.watchdogTick()
-        XCTAssertEqual(completions.count, 1)
-        uptime = 106.5
-        try XCTUnwrap(completions.popLast())(nil)
-
-        recorder.watchdogTick()
-        recorder.pauseWatchdog()
-        recorder.armWatchdog(for: view)
-        uptime = 110.5
-        recorder.watchdogTimedOut()
-        recorder.watchdogTick()
-        XCTAssertEqual(completions.count, 1, "A paused evaluation is invalidated, not duplicated")
-        try XCTUnwrap(completions.popLast())(nil)
-
-        recorder.watchdogTick()
-        uptime = 111.5
-        recorder.recordTerminationReason(0, webView: view)
-        try XCTUnwrap(completions.popLast())(nil)
-        recorder.watchdogTick()
-        XCTAssertTrue(completions.isEmpty, "Termination stops the watchdog until it is rearmed")
-
-        let events = store.read().events
-        XCTAssertEqual(
-            events.map(\.name),
-            [.memoryWarning, .webViewUnresponsive, .webViewResponsive, .webViewTerminationReason]
-        )
-        XCTAssertEqual(events.map { $0.data?.unresponsiveMs }, [nil, 3_000, 5_500, 1_000])
-        XCTAssertEqual(events.first { $0.name == .webViewUnresponsive }?.data?.msSinceMemoryWarning, 4_000)
-        XCTAssertNotNil(events.first { $0.name == .webViewUnresponsive }?.data?.availableMemoryBytes)
-
-        recorder.recordNavigation(
-            .navigationProvisionalFailed,
-            notification: Notification(name: .capacitorWebViewNavigationProvisionalFailed, object: view)
-        )
-        recorder.watchdogTick()
-        XCTAssertEqual(completions.count, 1, "A failed provisional load re-arms the foreground page's watchdog")
-    }
-
     func testTerminationReasonStateRoundTripsAndCountsAsNonEmpty() throws {
         XCTAssertTrue(MindRoomDiagnosticState().isEmpty)
         XCTAssertFalse(MindRoomDiagnosticState(terminationReason: "memory").isEmpty)
         XCTAssertFalse(MindRoomDiagnosticState(availableMemoryBytes: 1_024).isEmpty)
         XCTAssertFalse(MindRoomDiagnosticState(msSinceMemoryWarning: 50).isEmpty)
-        XCTAssertFalse(MindRoomDiagnosticState(unresponsiveMs: 0).isEmpty)
 
         let directory = try temporaryDirectory()
         let firstStore = makeStore(directory: directory, sessionId: firstSession)
@@ -456,8 +388,7 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
             data: MindRoomDiagnosticState(
                 terminationReason: "memory",
                 availableMemoryBytes: 1_024,
-                msSinceMemoryWarning: 50,
-                unresponsiveMs: 3_000
+                msSinceMemoryWarning: 50
             )
         )
         _ = firstStore.read()
@@ -468,7 +399,6 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         XCTAssertEqual(event.data?.terminationReason, "memory")
         XCTAssertEqual(event.data?.availableMemoryBytes, 1_024)
         XCTAssertEqual(event.data?.msSinceMemoryWarning, 50)
-        XCTAssertEqual(event.data?.unresponsiveMs, 3_000)
     }
 
     func testMalformedPersistedTerminationReasonIsRejectedAndValidationBoundsHold() throws {
@@ -478,8 +408,6 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         XCTAssertFalse(MindRoomDiagnosticState(terminationReason: "unknown(12345678901234567890)").isValid)
         XCTAssertFalse(MindRoomDiagnosticState(availableMemoryBytes: -1).isValid)
         XCTAssertFalse(MindRoomDiagnosticState(msSinceMemoryWarning: -1).isValid)
-        XCTAssertFalse(MindRoomDiagnosticState(unresponsiveMs: -1).isValid)
-        XCTAssertFalse(MindRoomDiagnosticState(unresponsiveMs: MindRoomDiagnosticsStore.maximumSafeInteger + 1).isValid)
 
         let directory = try temporaryDirectory()
         let firstStore = makeStore(directory: directory, sessionId: firstSession)

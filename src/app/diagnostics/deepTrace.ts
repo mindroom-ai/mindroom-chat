@@ -174,7 +174,6 @@ type Runtime = {
   activationSequence: number;
   starting: boolean;
   loopTimer?: number;
-  rafProbe?: { handle: number; startedAt: number; pendingReported: boolean };
   loafObserver?: PerformanceObserver;
   lastLoopTick: number;
   lastRoute?: string;
@@ -294,7 +293,6 @@ const STATIC_EVENT_NAMES = new Set([
   ...Object.values(DEEP_TRACE_PHASE_EVENTS),
   'performance.event_loop_stall',
   'performance.long_animation_frame',
-  'performance.raf_stall',
   'performance.scheduler_wakeup_replaced',
   'storage.cache.close',
   'storage.cache.eviction',
@@ -361,12 +359,6 @@ const safeEventName = (value: string): string | undefined => {
 
 const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData | undefined => {
   if (!value) return undefined;
-  if (name === 'performance.raf_stall') {
-    const { delay_ms, pending } = value;
-    if (typeof delay_ms !== 'number' || !Number.isFinite(delay_ms) || delay_ms < 0)
-      return undefined;
-    return typeof pending === 'boolean' ? { delay_ms, pending } : { delay_ms };
-  }
 
   const entries = Object.entries(value)
     .filter(([key, item]) => {
@@ -830,11 +822,6 @@ const getStackLocation = (stack: string | undefined, skipFrames = 0): DeepTraceD
   return {};
 };
 
-const cancelRafProbe = (target: Runtime): void => {
-  if (target.rafProbe) window.cancelAnimationFrame(target.rafProbe.handle);
-  target.rafProbe = undefined;
-};
-
 const startGlobalCapture = (target: Runtime): void => {
   const removers: Array<() => void> = [];
   const listen = (
@@ -849,16 +836,11 @@ const startGlobalCapture = (target: Runtime): void => {
   const visibility = () => {
     const state = document.visibilityState === 'visible' ? 'visible' : 'hidden';
     target.lastLoopTick = nowMonotonic();
-    if (state === 'hidden') cancelRafProbe(target);
     recordDeepTraceEvent(`lifecycle.${state}`, undefined, { flush: state === 'hidden' });
   };
-  const pageHide = () => {
-    cancelRafProbe(target);
-    recordDeepTraceEvent('lifecycle.pagehide', undefined, { flush: true });
-  };
+  const pageHide = () => recordDeepTraceEvent('lifecycle.pagehide', undefined, { flush: true });
   const pageShow = () => {
     target.lastLoopTick = nowMonotonic();
-    cancelRafProbe(target);
     recordDeepTraceEvent('lifecycle.pageshow', undefined, { flush: true });
   };
   const online = () => recordDeepTraceEvent('network.online');
@@ -1073,37 +1055,6 @@ export const classifyDeepTraceRoute = (href: string = window.location.href): str
   return fallback;
 };
 
-const sampleAnimationFrame = (target: Runtime, tick: number): void => {
-  if (target.rafProbe) {
-    if (!target.rafProbe.pendingReported) {
-      target.rafProbe.pendingReported = true;
-      recordDeepTraceEvent(
-        'performance.raf_stall',
-        {
-          delay_ms: roundMetric(tick - target.rafProbe.startedAt),
-          pending: true,
-        },
-        { flush: true }
-      );
-    }
-    return;
-  }
-  if (typeof window.requestAnimationFrame !== 'function') return;
-  const handle = window.requestAnimationFrame(() => {
-    if (target.rafProbe?.handle !== handle) return;
-    target.rafProbe = undefined;
-    const delay = nowMonotonic() - tick;
-    if (document.visibilityState === 'visible' && delay >= LOOP_STALL_THRESHOLD_MS) {
-      recordDeepTraceEvent(
-        'performance.raf_stall',
-        { delay_ms: roundMetric(delay) },
-        { flush: true }
-      );
-    }
-  });
-  target.rafProbe = { handle, startedAt: tick, pendingReported: false };
-};
-
 const startPerformanceCapture = (target: Runtime): void => {
   target.loafObserver = startLongAnimationFrameCapture((data) => {
     if (runtime !== target || !target.enabled || target.disposed) return;
@@ -1113,7 +1064,6 @@ const startPerformanceCapture = (target: Runtime): void => {
   target.loopTimer = window.setInterval(() => {
     const tick = nowMonotonic();
     if (document.visibilityState === 'visible') {
-      sampleAnimationFrame(target, tick);
       const delay = tick - target.lastLoopTick - LOOP_INTERVAL_MS;
       if (delay >= LOOP_STALL_THRESHOLD_MS) {
         recordDeepTraceEvent(
@@ -1195,7 +1145,6 @@ const stopCapture = (target: Runtime): void => {
   target.removeListeners = () => undefined;
   if (target.loopTimer !== undefined) window.clearInterval(target.loopTimer);
   target.loopTimer = undefined;
-  cancelRafProbe(target);
   target.loafObserver?.disconnect();
   target.loafObserver = undefined;
 };

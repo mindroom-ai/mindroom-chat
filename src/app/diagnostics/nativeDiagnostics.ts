@@ -17,10 +17,8 @@ const EVENT_NAMES = new Set([
   'scene.disconnected',
   'scene.foreground',
   'scene.inactive',
-  'webview.responsive',
   'webview.terminated',
   'webview.termination_reason',
-  'webview.unresponsive',
 ]);
 
 const ERROR_DOMAINS = new Set(['url', 'webkit', 'cocoa', 'other']);
@@ -33,11 +31,7 @@ const BOOLEAN_DATA_KEYS = new Set([
   'transparent',
 ]);
 const NUMBER_DATA_KEYS = new Set(['applicationState', 'errorCode', 'progress', 'sceneState']);
-const NON_NEGATIVE_INTEGER_DATA_KEYS = new Set([
-  'availableMemoryBytes',
-  'msSinceMemoryWarning',
-  'unresponsiveMs',
-]);
+const NON_NEGATIVE_INTEGER_DATA_KEYS = new Set(['availableMemoryBytes', 'msSinceMemoryWarning']);
 const TERMINATION_REASON =
   /^(memory|cpu|client|crash|shared_process_crash_limit|unknown\(-?\d{1,19}\))$/;
 
@@ -56,7 +50,6 @@ type NativeDiagnosticData = {
   terminationReason?: string;
   availableMemoryBytes?: number;
   msSinceMemoryWarning?: number;
-  unresponsiveMs?: number;
 };
 
 export type NativeDiagnosticEvent = {

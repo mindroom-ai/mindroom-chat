@@ -6,53 +6,13 @@ import WebKit
 final class MindRoomDiagnosticsRecorder {
     static let shared = MindRoomDiagnosticsRecorder(store: .shared)
 
-    typealias ProbeEvaluator = (WKWebView, @escaping (Error?) -> Void) -> Void
-
-    private final class WebViewProbe {
-        weak var webView: WKWebView?
-        let startedAt: TimeInterval
-        var timeout: DispatchWorkItem?
-        var invalidated = false
-        var reported = false
-
-        init(webView: WKWebView, startedAt: TimeInterval) {
-            self.webView = webView
-            self.startedAt = startedAt
-        }
-    }
-
     private let store: MindRoomDiagnosticsStore
-    private let uptime: () -> TimeInterval
-    private let isForegroundActive: (WKWebView) -> Bool
-    private let evaluateProbe: ProbeEvaluator
-    private weak var watchdogWebView: WKWebView?
-    private var watchdogTimer: Timer?
-    private var probe: WebViewProbe?
-    private static let probeInterval: TimeInterval = 5
-    private static let probeTimeout: TimeInterval = 3
     private var notificationTokens: [NSObjectProtocol] = []
     private var didStart = false
     private var lastMemoryWarningUptime: TimeInterval?
 
-    init(
-        store: MindRoomDiagnosticsStore,
-        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        isForegroundActive: @escaping (WKWebView) -> Bool = {
-            $0.window?.windowScene?.activationState == .foregroundActive
-        },
-        evaluateProbe: @escaping ProbeEvaluator = { webView, completion in
-            webView.evaluateJavaScript("1") { _, error in completion(error) }
-        }
-    ) {
+    init(store: MindRoomDiagnosticsStore) {
         self.store = store
-        self.uptime = uptime
-        self.isForegroundActive = isForegroundActive
-        self.evaluateProbe = evaluateProbe
-    }
-
-    deinit {
-        watchdogTimer?.invalidate()
-        probe?.timeout?.cancel()
     }
 
     func start(application: UIApplication) {
@@ -76,7 +36,7 @@ final class MindRoomDiagnosticsRecorder {
 
     func recordMemoryWarning(application: UIApplication) {
         onMain { [self] in
-            lastMemoryWarningUptime = uptime()
+            lastMemoryWarningUptime = ProcessInfo.processInfo.systemUptime
             store.record(
                 name: .memoryWarning,
                 data: MindRoomDiagnosticState(applicationState: application.applicationState.rawValue)
@@ -86,16 +46,7 @@ final class MindRoomDiagnosticsRecorder {
 
     func recordScene(_ name: MindRoomDiagnosticEventName, scene: UIScene) {
         onMain { [self] in
-            let webView = bridgeWebView(in: scene)
-            store.record(name: name, data: webViewState(webView, scene: scene))
-            switch name {
-            case .sceneActive:
-                if let webView { armWatchdog(for: webView) }
-            case .sceneInactive, .sceneBackground, .sceneDisconnected:
-                pauseWatchdog()
-            default:
-                break
-            }
+            store.record(name: name, data: webViewState(bridgeWebView(in: scene), scene: scene))
         }
     }
 
@@ -105,90 +56,17 @@ final class MindRoomDiagnosticsRecorder {
         let names = ["memory", "cpu", "client", "crash", "shared_process_crash_limit"]
         var data = webViewState(webView)
         data.terminationReason = names.indices.contains(reason) ? names[reason] : "unknown(\(reason))"
-        addMemoryState(to: &data)
-        if let probe, probe.webView === webView, !probe.invalidated {
-            data.unresponsiveMs = millisecondsSince(probe.startedAt)
-        }
-        stopTerminatedWatchdog(for: webView)
-        store.record(name: .webViewTerminationReason, data: data)
-    }
-
-    // All watchdog transitions run on main, alongside scene and navigation callbacks.
-    func armWatchdog(for webView: WKWebView) {
-        guard watchdogWebView !== webView else { return }
-        pauseWatchdog()
-        watchdogWebView = webView
-        let timer = Timer(timeInterval: Self.probeInterval, repeats: true) { [weak self] _ in
-            self?.watchdogTick()
-        }
-        watchdogTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
-    func pauseWatchdog() {
-        watchdogTimer?.invalidate()
-        watchdogTimer = nil
-        watchdogWebView = nil
-        // WebKit has no cancellation API. Keep the transport slot occupied until it replies.
-        probe?.invalidated = true
-        probe?.timeout?.cancel()
-    }
-
-    private func stopTerminatedWatchdog(for webView: WKWebView) {
-        if watchdogWebView === webView { pauseWatchdog() }
-        if probe?.webView === webView { probe = nil }
-    }
-
-    func watchdogTick() {
-        guard let webView = watchdogWebView, isForegroundActive(webView), !webView.isLoading,
-              probe?.webView == nil else { return }
-        let next = WebViewProbe(webView: webView, startedAt: uptime())
-        probe = next
-        let timeout = DispatchWorkItem { [weak self, weak next] in
-            guard let self, let next, self.probe === next else { return }
-            self.watchdogTimedOut()
-        }
-        next.timeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.probeTimeout, execute: timeout)
-        evaluateProbe(webView) { [weak self, weak next] error in
-            guard let self, let next else { return }
-            self.onMain {
-                guard self.probe === next else { return }
-                next.timeout?.cancel()
-                // Process death may reject the evaluation before the delegate reports why.
-                let failure = error as NSError?
-                if failure?.domain == WKError.errorDomain,
-                   failure?.code == WKError.Code.webContentProcessTerminated.rawValue { return }
-                self.probe = nil
-                guard !next.invalidated, next.reported, let webView = next.webView,
-                      self.isForegroundActive(webView) else { return }
-                var data = self.webViewState(webView)
-                data.unresponsiveMs = self.millisecondsSince(next.startedAt)
-                self.store.record(name: .webViewResponsive, data: data)
-            }
-        }
-    }
-
-    func watchdogTimedOut() {
-        guard let probe, !probe.invalidated, !probe.reported, let webView = probe.webView,
-              isForegroundActive(webView), uptime() - probe.startedAt >= Self.probeTimeout else { return }
-        probe.reported = true
-        var data = webViewState(webView)
-        data.unresponsiveMs = millisecondsSince(probe.startedAt)
-        addMemoryState(to: &data)
-        store.record(name: .webViewUnresponsive, data: data)
-    }
-
-    private func millisecondsSince(_ startedAt: TimeInterval) -> Int {
-        Int(min(max(0, (uptime() - startedAt) * 1_000), Double(MindRoomDiagnosticsStore.maximumSafeInteger)))
-    }
-
-    private func addMemoryState(to data: inout MindRoomDiagnosticState) {
         data.availableMemoryBytes = min(
             Int(clamping: os_proc_available_memory()),
             MindRoomDiagnosticsStore.maximumSafeInteger
         )
-        data.msSinceMemoryWarning = lastMemoryWarningUptime.map(millisecondsSince)
+        data.msSinceMemoryWarning = lastMemoryWarningUptime.map {
+            min(
+                max(0, Int((ProcessInfo.processInfo.systemUptime - $0) * 1_000)),
+                MindRoomDiagnosticsStore.maximumSafeInteger
+            )
+        }
+        store.record(name: .webViewTerminationReason, data: data)
     }
 
     func read(completion: @escaping (MindRoomDiagnosticsSnapshot) -> Void) {
@@ -207,7 +85,7 @@ final class MindRoomDiagnosticsRecorder {
         )
     }
 
-    func recordNavigation(_ name: MindRoomDiagnosticEventName, notification: Notification) {
+    private func recordNavigation(_ name: MindRoomDiagnosticEventName, notification: Notification) {
         onMain { [self] in
             let webView = notification.object as? WKWebView
             var data = webViewState(webView)
@@ -217,20 +95,6 @@ final class MindRoomDiagnosticsRecorder {
                 data.errorCode = safeError.errorCode
             }
             store.record(name: name, data: data)
-            guard let webView else { return }
-            switch name {
-            case .navigationFailed, .navigationProvisionalFailed:
-                guard !webView.isLoading else { return }
-                fallthrough
-            case .navigationFinished:
-                if isForegroundActive(webView) { armWatchdog(for: webView) }
-            case .navigationStarted:
-                if watchdogWebView === webView { pauseWatchdog() }
-            case .webViewTerminated:
-                stopTerminatedWatchdog(for: webView)
-            default:
-                break
-            }
         }
     }
 

@@ -71,7 +71,6 @@ private extension MindRoomDiagnosticState {
         if let terminationReason { value["terminationReason"] = terminationReason }
         if let availableMemoryBytes { value["availableMemoryBytes"] = availableMemoryBytes }
         if let msSinceMemoryWarning { value["msSinceMemoryWarning"] = msSinceMemoryWarning }
-        if let unresponsiveMs { value["unresponsiveMs"] = unresponsiveMs }
         return value
     }
 }

@@ -62,8 +62,10 @@ export const isUserScrollOrTouchActive = (): boolean => {
   return activeTouches > 0 || time - lastTouchOrScrollAt < USER_SCROLL_COOLDOWN_MS;
 };
 
-export const isBackgroundInteractionBusy = () =>
-  isNavigationMotionActive() || isUserScrollOrTouchActive();
+export const isBackgroundInteractionBusy = () => {
+  const userActive = isUserScrollOrTouchActive();
+  return isNavigationMotionActive() || userActive;
+};
 
 export const resetUserScrollOrTouchForTest = (): void => {
   activeTouches = 0;
