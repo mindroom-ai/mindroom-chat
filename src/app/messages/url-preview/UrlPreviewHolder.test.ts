@@ -4,6 +4,7 @@ import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UrlPreviewCard, UrlPreviewHolder } from './UrlPreviewCard';
+import { UrlPreviewHolderScroll } from './UrlPreviewCard.css';
 
 const { mx } = vi.hoisted(() => ({ mx: { getUrlPreview: vi.fn() } }));
 
@@ -12,10 +13,11 @@ vi.mock('folds', () => {
     (name: string, extra = {}) =>
     ({
       children,
+      className,
       style,
       ref,
     }: Record<string, unknown> & { children?: React.ReactNode; ref?: React.Ref<HTMLElement> }) =>
-      React.createElement(name, { ref, style, ...extra }, children);
+      React.createElement(name, { ref, className, style, ...extra }, children);
   return {
     Box: tag('div'),
     Scroll: tag('div', { 'data-scroll': true }),
@@ -50,6 +52,7 @@ vi.mock('./UrlPreview', () => {
   };
 });
 vi.mock('./UrlPreviewCard.css', () => ({
+  UrlPreviewHolderScroll: 'holder-scroll',
   UrlPreviewHolderGradient: () => 'gradient',
   UrlPreviewHolderBtn: () => 'arrow',
 }));
@@ -150,6 +153,11 @@ afterEach(() => {
 });
 
 describe('UrlPreviewHolder', () => {
+  it('applies the native scrollbar override to the empty scroll viewport', () => {
+    renderCards([]);
+    expect(viewport().classList.contains(UrlPreviewHolderScroll)).toBe(true);
+  });
+
   it('shows no controls when cards fit', async () => {
     renderCards(['https://one.example']);
     await flushPreviews();

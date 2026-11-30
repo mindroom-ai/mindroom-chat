@@ -219,7 +219,14 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
           onClick={() => scrollBy(-1)}
         />
       )}
-      <Scroll ref={scrollRef} direction="Horizontal" size="0" visibility="Hover" hideTrack>
+      <Scroll
+        ref={scrollRef}
+        className={css.UrlPreviewHolderScroll}
+        direction="Horizontal"
+        size="0"
+        visibility="Hover"
+        hideTrack
+      >
         <Box shrink="No" alignItems="Center" gap="200">
           {children}
         </Box>
