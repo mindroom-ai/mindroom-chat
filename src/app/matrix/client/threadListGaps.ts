@@ -3,9 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import {
   ClientEvent,
   Direction,
-  HTTPError,
   RoomEvent,
-  safeGetRetryAfterMs,
   SyncState,
   THREAD_RELATION_TYPE,
   ThreadEvent,
@@ -35,11 +33,10 @@ import { threadListRetryDelay } from './threadListRetryDelay';
 
 /** Roots per thread list page. */
 const PAGE_SIZE = 30;
-const DEFAULT_RETRY_AFTER_MS = 5_000;
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1; // Browsers store timeout delays as signed 32-bit integers.
 
-const isRateLimited = (error: unknown): error is HTTPError =>
-  error instanceof HTTPError && error.isRateLimitError();
+const isRateLimited = (error: unknown): boolean =>
+  (error as { httpStatus?: unknown } | null)?.httpStatus === 429;
 
 const threadActivityTs = (thread: Thread): number =>
   (thread.replyToEvent ?? thread.rootEvent)?.getTs() ?? 0;
@@ -150,7 +147,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
       let reading = false;
       let stopped = false;
       let retryTimer: ReturnType<typeof setTimeout> | undefined;
-      const read = async (retryTransient = true) => {
+      const read = async () => {
         if (stopped || reading || retryTimer !== undefined || pendingTs === undefined) return;
         mx.removeListener(ClientEvent.Sync, onSync);
         reading = true;
@@ -167,22 +164,17 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
             // eslint-disable-next-line no-console
             console.warn('[threadList] reading the thread list after a sync gap failed:', error);
             pendingTs = Math.min(pendingTs ?? since, since);
-            const rateLimited = isRateLimited(error);
-            const delay = rateLimited
-              ? safeGetRetryAfterMs(error, DEFAULT_RETRY_AFTER_MS)
-              : threadListRetryDelay(error, 0);
-            if (delay === undefined || delay < 0) break;
-            // One timed retry per drain unless the server is rate limiting. After that, let a
-            // live sync try again. Permanent errors keep cleanup off until a new gap is repaired.
-            if (retryTransient || rateLimited) {
+            const delay = threadListRetryDelay(error, 0);
+            if (delay === undefined) break;
+            if (isRateLimited(error)) {
               retryTimer = setTimeout(
                 () => {
                   retryTimer = undefined;
-                  void read(rateLimited && retryTransient);
+                  void read();
                 },
-                Math.min(delay || DEFAULT_RETRY_AFTER_MS, MAX_TIMER_DELAY_MS)
+                Math.min(Math.max(0, delay), MAX_TIMER_DELAY_MS)
               );
-            } else {
+            } else if (delay >= 0) {
               mx.on(ClientEvent.Sync, onSync);
             }
             break;
@@ -204,7 +196,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
         // room knew before it.
         const knownTs = Math.max(0, ...room.getThreads().map(threadActivityTs));
         pendingTs = Math.min(pendingTs ?? knownTs, knownTs);
-        void read();
+        if (!mx.listeners(ClientEvent.Sync).includes(onSync)) void read();
       };
       room.on(RoomEvent.TimelineReset, onReset);
       return () => {

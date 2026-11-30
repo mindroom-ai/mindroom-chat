@@ -130,7 +130,7 @@ describe('relistThreadsAfterGaps', () => {
     vi.useFakeTimers();
     const first = deferred<Page>();
     const retry = deferred<Page>();
-    const { room, requests, gap, listedIds, ready, stop } = setup(
+    const { room, requests, gap, listedIds, ready, sync, stop } = setup(
       [first.promise, retry.promise, { chunk: [listedRoot('$missed', 700)] }],
       600
     );
@@ -146,16 +146,18 @@ describe('relistThreadsAfterGaps', () => {
       expect(requests).toEqual([null]);
 
       first.reject(new ConnectionError('first gap failed'));
-      await vi.advanceTimersByTimeAsync(999);
+      await vi.advanceTimersByTimeAsync(1000);
       expect(requests).toEqual([null]);
-      await vi.advanceTimersByTimeAsync(1);
+      sync();
       expect(requests).toEqual([null, null]);
-      retry.reject(new ConnectionError('bounded retry failed'));
+      retry.reject(new ConnectionError('first retry failed'));
       await vi.advanceTimersByTimeAsync(0);
       expect(requests).toEqual([null, null]);
       expect(appJotaiStore.get(ready)).toBe(false);
 
       gap();
+      expect(requests).toEqual([null, null]);
+      sync();
       await vi.advanceTimersByTimeAsync(0);
       expect(listedIds()).toEqual(['$missed']);
       expect(transitions).toEqual([false, true]);
@@ -167,28 +169,25 @@ describe('relistThreadsAfterGaps', () => {
     }
   });
 
-  it('recovers after two outage failures on the next live sync, without another gap', async () => {
+  it('recovers after an outage on the next live sync, without another gap', async () => {
     vi.useFakeTimers();
     const failed = deferred<Page>();
     const { requests, gap, listedIds, ready, sync, stop } = setup(
-      [failed.promise, failed.promise, { chunk: [listedRoot('$missed', 900)] }],
+      [failed.promise, { chunk: [listedRoot('$missed', 900)] }],
       600
     );
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       gap();
       failed.reject(new ConnectionError('offline'));
-      await vi.advanceTimersByTimeAsync(0);
-      sync();
-      expect(requests).toEqual([null]);
       await vi.advanceTimersByTimeAsync(1000);
-      expect(requests).toEqual([null, null]);
+      expect(requests).toEqual([null]);
       expect(appJotaiStore.get(ready)).toBe(false);
 
       sync({ fromCache: true });
       sync({ catchingUp: true });
       await vi.advanceTimersByTimeAsync(0);
-      expect(requests).toEqual([null, null]);
+      expect(requests).toEqual([null]);
       sync();
       await vi.advanceTimersByTimeAsync(0);
       expect(listedIds()).toEqual(['$missed']);
@@ -249,7 +248,7 @@ describe('relistThreadsAfterGaps', () => {
     async (failure) => {
       vi.useFakeTimers();
       const latest = { chunk: [listedRoot('$loaded', 900)] };
-      const { room, gap, ready, stop, paginate } = setup([latest, latest], 600);
+      const { room, gap, ready, sync, stop, paginate } = setup([latest, latest], 600);
       const thread = {
         initialEventsFetched: true,
         pendingTimelineReset: true,
@@ -265,9 +264,10 @@ describe('relistThreadsAfterGaps', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       try {
         gap();
-        await vi.advanceTimersByTimeAsync(999);
+        await vi.advanceTimersByTimeAsync(1000);
         expect(paginate).toHaveBeenCalledOnce();
-        await vi.advanceTimersByTimeAsync(1);
+        sync();
+        await vi.advanceTimersByTimeAsync(0);
         expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
         expect(paginate).toHaveBeenCalledTimes(2);
         expect(appJotaiStore.get(ready)).toBe(false);

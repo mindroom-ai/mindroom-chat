@@ -7,9 +7,11 @@ import {
   getThreadPreviewLocalization,
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
+import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { threadReceiptNamesEvent } from '../../event-store/threads/streamFinish';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import {
   getAiRunInfo,
@@ -64,6 +66,8 @@ export type ThreadOutcome = {
 /** What a thread has for the person: what waits for them, what is new, how its last run ended. */
 export type ThreadSignals = {
   pendingApproval?: ThreadApprovalRecord;
+  /** For stale cleanup even when someone else must decide. */
+  hasPendingApproval?: boolean;
   pendingQuestion?: ThreadQuestion;
   /** For stale cleanup even if Activity no longer shows the question or it asks someone else. */
   hasUnansweredQuestion?: boolean;
@@ -212,10 +216,16 @@ const previewOf = (content: Record<string, unknown>): ThreadPreview => {
 const threadEvents = (room: Room, rootId: string) => {
   const thread = room.getThread(rootId);
   const all = [...(thread?.events ?? [])];
-  const latest = thread?.replyToEvent;
-  if (latest && !all.some((event) => event.getId() === latest.getId())) all.push(latest);
-  all.sort((a, b) => a.getTs() - b.getTs());
   const root = thread?.rootEvent ?? room.findEventById(rootId);
+  const bundled = thread?.initialEventsFetched
+    ? undefined
+    : getBundledThreadPreviews(room, root).reply;
+  for (const reply of [thread?.replyToEvent, bundled]) {
+    const id = reply?.getId();
+    if (!reply || !id || all.some((event) => event.getId() === id)) continue;
+    if (!isKnownRedactedEventId(room, id)) all.push(room.findEventById(id) ?? reply);
+  }
+  all.sort((a, b) => a.getTs() - b.getTs());
   const replies = all
     .filter((event) => event.getId() !== rootId && isFirstOrder(event))
     .slice(-SIGNAL_EVENT_LIMIT);
@@ -335,21 +345,21 @@ export const readThreadSignals = (
         : undefined;
     return edit && !all.includes(edit) ? [edit] : [];
   });
-  const pendingApproval = collectThreadApprovals(
+  const pendingApprovals = collectThreadApprovals(
     [...all, ...syncedCardEdits],
     room.roomId,
     rootId,
     now
-  )
-    .filter(
-      (record) =>
-        record.sender !== userId &&
-        isAgent(record.sender) &&
-        isPendingApproval(record, now) &&
-        !answeredByResolve(all.find((event) => event.getId() === record.eventId)?.getTs()) &&
-        canSubmitApprovalDecision(record, userId, undefined, now)
-    )
-    .at(-1);
+  ).filter(
+    (record) =>
+      isAgent(record.sender) &&
+      isPendingApproval(record, now) &&
+      !answeredByResolve(all.find((event) => event.getId() === record.eventId)?.getTs())
+  );
+  const pendingApproval = pendingApprovals.findLast(
+    (record) =>
+      record.sender !== userId && canSubmitApprovalDecision(record, userId, undefined, now)
+  );
 
   const newestAgentReply = otherCounted.findLast(({ event }) => isAgent(event.getSender()));
   const question = newestAgentReply && readQuestion(newestAgentReply);
@@ -423,8 +433,11 @@ export const readThreadSignals = (
   const lastOtherReply =
     newestOther === newest ? lastReply : newestOther ? toReply(newestOther) : undefined;
 
+  // Keep the cached cleanup signal fresh without changing the viewer's waiting deadline.
+  const waitingApproval =
+    pendingApproval ?? (pendingQuestion ? undefined : pendingApprovals.at(-1));
   const lapses = [
-    pendingApproval && parseToolApprovalExpiryTimestamp(pendingApproval.approval.expiresAt),
+    waitingApproval && parseToolApprovalExpiryTimestamp(waitingApproval.approval.expiresAt),
     pendingQuestion && askedAt + QUESTION_WAITS_MS,
   ].filter((ts): ts is number => typeof ts === 'number');
   return {
@@ -433,6 +446,7 @@ export const readThreadSignals = (
     ...(otherNewsTs > 0 ? { otherNewsTs } : {}),
     ...(personNewsTs > 0 ? { personNewsTs } : {}),
     ...(pendingApproval ? { pendingApproval } : {}),
+    hasPendingApproval: pendingApprovals.length > 0,
     ...(pendingQuestion ? { pendingQuestion } : {}),
     ...(unansweredQuestion ? { hasUnansweredQuestion: true } : {}),
     mentionedMe,
