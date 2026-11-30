@@ -27,7 +27,11 @@ import { CURRENT_ROOM_DEEP_HISTORY_TARGET, type PrefetchConfig } from './prefetc
 import type { BackfillScheduler } from './backfillScheduler';
 import { createBackgroundPrefetchSweep } from './backgroundPrefetchSweep';
 import { createBackgroundStorageGate } from './backgroundStorageGate';
-import { isRoomEligibleForBackgroundPrefetch, readDirectRoomIds } from './backgroundPrefetchPolicy';
+import {
+  isRoomEligibleForBackgroundPrefetch,
+  readDirectRoomIds,
+  ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES,
+} from './backgroundPrefetchPolicy';
 import {
   createOfflineRoomRegistry,
   initialSnapshot,
@@ -142,7 +146,6 @@ export const createRoomOfflineController = ({
   ) => {
     const intent = state(roomId);
     const current = () => !pauseReason(roomId, false) && isCacheStoreWriteLeaseCurrent(lease);
-    const canSave = () => admitRoomWrite(roomId, lease);
     return saveOfflineAttachmentBatch({
       roomId,
       events,
@@ -151,7 +154,11 @@ export const createRoomOfflineController = ({
       live,
       priority: live && isForegroundRoom(roomId) ? 1 : 4,
       current,
-      canSave,
+      canSave: async () =>
+        (!live ||
+          isForegroundRoom(roomId) ||
+          (await readRoomTextBytes(sessionId, roomId)) < ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES) &&
+        admitRoomWrite(roomId, lease),
       prefetch: (event, signal, canDownload) =>
         prefetchEventAttachments(mx, [event], {
           signal,
@@ -202,12 +209,6 @@ export const createRoomOfflineController = ({
     if (!admitted && isObserved(roomId)) publish(roomId, { status: 'space' });
     return admitted && !pauseReason(roomId, false);
   };
-  const gapFillAllowance = (roomId: string) =>
-    isForegroundRoom(roomId) ||
-    getPrefetchConfig().scope === 'all-rooms' ||
-    connection.getSnapshot().unmetered
-      ? allowance(roomId)
-      : 0;
   const background = createBackgroundPrefetchSweep({
     mx,
     scheduler,
@@ -259,7 +260,6 @@ export const createRoomOfflineController = ({
       };
     },
   });
-
   const run = async (roomId: string): Promise<void> => {
     const intent = state(roomId);
     if (intent.running) {
@@ -429,8 +429,8 @@ export const createRoomOfflineController = ({
     controller,
     allowance,
     canSavePage,
-    gapFillAllowance,
-    canSaveForGapFill: async (id: string) => gapFillAllowance(id) > 0 && admitRoomWrite(id),
+    gapFillAllowance: allowance,
+    canSaveForGapFill: async (id: string) => allowance(id) > 0 && admitRoomWrite(id),
     isForegroundRoom,
     reservePage,
     recheck,

@@ -318,7 +318,8 @@ const warmHistoricalContent = async (
   await expect(root.or(moreThreads).filter({ visible: true }).first()).toBeVisible({
     timeout: 10_000,
   });
-  if (!(await root.isVisible()) && (await moreThreads.isVisible())) await moreThreads.click();
+  if (!(await root.isVisible()) && (await moreThreads.isVisible()))
+    await moreThreads.scrollIntoViewIfNeeded();
   await expect(root).toBeVisible({ timeout: 10_000 });
   await root.click();
   await expandFullBody(page, fixture);

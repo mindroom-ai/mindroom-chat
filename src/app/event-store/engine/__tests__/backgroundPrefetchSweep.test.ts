@@ -749,3 +749,38 @@ it('reads missing image IDs once while draining multiple batches', async () => {
     [sessionId, roomId, false],
   ]);
 });
+
+it('persists live events but skips their bodies once an unfocused swept room reaches the text cap', async () => {
+  const f = fixture();
+  const room = f.add('capped');
+  const { roomId } = room;
+  const { sessionId } = f.engine;
+  f.request.mockResolvedValueOnce({ chunk: [text(roomId, 'history')] });
+  const fetch = vi.fn(
+    async () => new Response(JSON.stringify({ msgtype: 'm.text', body: 'Full' }))
+  );
+  vi.stubGlobal('fetch', fetch);
+  const enqueue = vi.spyOn(f.engine.scheduler, 'enqueue');
+  f.engine.start();
+  await vi.waitFor(async () =>
+    expect((await readRoomOfflineProgress(sessionId, roomId)).exhausted).toBe(true)
+  );
+  await seedLedger(sessionId, roomId, ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES);
+  const live = text(roomId, 'live', newBody('capped'));
+  f.mx.emit(RoomEvent.Timeline, new MatrixEvent(live), room, false, false, {
+    liveEvent: true,
+    timeline: room.getLiveTimeline(),
+  });
+  await vi.waitFor(() =>
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        roomId,
+        kind: 'room-attachments',
+        threadId: live.event_id,
+      })
+    )
+  );
+  await vi.waitFor(() => expect(f.engine.scheduler.pendingJobs()).toHaveLength(0));
+  expect(await loadCachedRoomEvent(sessionId, roomId, live.event_id)).toBeDefined();
+  expect(fetch).not.toHaveBeenCalled();
+});
