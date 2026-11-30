@@ -498,3 +498,8 @@ export const ExtensionGuideList = style({
   marginBlockEnd: 0,
   paddingInlineStart: config.space.S400,
 });
+
+export const ExtensionGuideTip = style({
+  marginBlockStart: config.space.S200,
+  marginBlockEnd: 0,
+});

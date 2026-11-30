@@ -18,6 +18,7 @@ export interface BrowserExtensionInstallOptions {
   platform?: NodeJS.Platform;
   homeDir?: string;
   applicationsDir?: string;
+  expectedExtensionId?: string;
 }
 
 export interface NativeMessagingManifestSyncResult {
@@ -53,10 +54,48 @@ const isRegularFile = (filePath: string): boolean => {
   }
 };
 
+/** Derives a 32-char Chromium extension ID (a-p) from a base64 manifest.json "key" value. */
+export const deriveExtensionIdFromManifestKey = (manifestKey: string): string | null => {
+  const normalized = manifestKey.replace(/\s+/g, '');
+  if (!normalized || normalized.length % 4 !== 0 || !/^[A-Za-z0-9+/]+=*$/.test(normalized)) {
+    return null;
+  }
+  const keyBytes = Buffer.from(normalized, 'base64');
+  if (keyBytes.length === 0) return null;
+  const hex = crypto.createHash('sha256').update(keyBytes).digest('hex').slice(0, 32);
+  return [...hex].map((ch) => String.fromCharCode(97 + parseInt(ch, 16))).join('');
+};
+
+const verifyBundledExtensionManifest = (bundledDir: string, expectedId: string): string | null => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(path.join(bundledDir, 'manifest.json'), 'utf8'));
+  } catch (error) {
+    return `Bundled extension manifest.json could not be parsed: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return 'Bundled extension manifest.json is not a JSON object.';
+  }
+  const rawKey = (parsed as Record<string, unknown>).key;
+  if (typeof rawKey !== 'string' || !rawKey.trim()) {
+    return 'Bundled extension manifest.json is missing its public "key" field.';
+  }
+  const derivedId = deriveExtensionIdFromManifestKey(rawKey);
+  if (!derivedId) return 'Bundled extension manifest.json has an invalid base64 "key" field.';
+  if (derivedId !== expectedId) {
+    return `Bundled extension ID mismatch: expected ${expectedId}, got ${derivedId}.`;
+  }
+  return null;
+};
+
+/** Creates dirPath recursively, applying mode only to directories newly created by this call. */
 const ensureDirMode = (dirPath: string, mode: number): void => {
-  fs.mkdirSync(dirPath, { recursive: true, mode });
-  if ((fs.statSync(dirPath).mode & 0o777) !== mode) {
-    fs.chmodSync(dirPath, mode);
+  const created = fs.mkdirSync(dirPath, { recursive: true, mode });
+  if (created === undefined) return;
+  const createdRoot = path.resolve(created);
+  for (let current = path.resolve(dirPath); ; current = path.dirname(current)) {
+    if ((fs.statSync(current).mode & 0o777) !== mode) fs.chmodSync(current, mode);
+    if (current === createdRoot || path.dirname(current) === current) break;
   }
 };
 
@@ -67,19 +106,14 @@ const writeFileAtomicIfChanged = (targetPath: string, contents: Buffer, mode = 0
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-
   if (existingStat && !existingStat.isFile()) {
     fs.rmSync(targetPath, { recursive: true, force: true });
     existingStat = null;
   }
-
-  if (existingStat) {
-    if (fs.readFileSync(targetPath).equals(contents)) {
-      if ((existingStat.mode & 0o777) !== mode) fs.chmodSync(targetPath, mode);
-      return false;
-    }
+  if (existingStat && fs.readFileSync(targetPath).equals(contents)) {
+    if ((existingStat.mode & 0o777) !== mode) fs.chmodSync(targetPath, mode);
+    return false;
   }
-
   const tmpPath = path.join(
     path.dirname(targetPath),
     `.${path.basename(targetPath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
@@ -122,12 +156,11 @@ export const resolveExtensionInstallDir = (
 
 /**
  * Recursively mirrors extension files from sourceDir to targetDir, skipping unchanged files,
- * deleting stale entries, and normalizing directory (0o755) and file (0o644) permissions.
+ * deleting stale entries, and normalizing newly created directory (0o755) and file (0o644) modes.
  */
 export const syncBrowserExtensionFiles = (sourceDir: string, targetDir: string): void => {
   ensureDirMode(targetDir, 0o755);
   const expectedNames = new Set<string>();
-
   for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
     if (entry.isSymbolicLink()) continue;
     const sourcePath = path.join(sourceDir, entry.name);
@@ -147,7 +180,6 @@ export const syncBrowserExtensionFiles = (sourceDir: string, targetDir: string):
       writeFileAtomicIfChanged(targetPath, fs.readFileSync(sourcePath), 0o644);
     }
   }
-
   for (const existing of fs.readdirSync(targetDir, { withFileTypes: true })) {
     if (!expectedNames.has(existing.name)) {
       fs.rmSync(path.join(targetDir, existing.name), { recursive: true, force: true });
@@ -155,42 +187,21 @@ export const syncBrowserExtensionFiles = (sourceDir: string, targetDir: string):
   }
 };
 
-const getBrowserTargets = (
-  platform: NodeJS.Platform,
-  homeDir: string
-): Array<{ name: string; nativeMessagingDir: string; appBundle?: string }> => {
-  if (platform === 'darwin') {
-    const base = path.join(homeDir, 'Library', 'Application Support');
-    return DARWIN_BROWSER_TARGETS.map(([name, segments, appBundle]) => ({
-      name,
-      nativeMessagingDir: path.join(base, ...segments, 'NativeMessagingHosts'),
-      appBundle,
-    }));
-  }
-  if (platform === 'linux') {
-    const base = path.join(homeDir, '.config');
-    return LINUX_BROWSER_TARGETS.map(([name, segments]) => ({
-      name,
-      nativeMessagingDir: path.join(base, ...segments, 'NativeMessagingHosts'),
-    }));
-  }
-  return [];
-};
-
-const isBrowserDetected = (
-  target: { nativeMessagingDir: string; appBundle?: string },
-  platform: NodeJS.Platform,
-  homeDir: string,
-  applicationsDir: string
-): boolean => {
-  if (fs.existsSync(path.dirname(target.nativeMessagingDir))) return true;
-  if (platform === 'darwin' && target.appBundle) {
-    return (
-      fs.existsSync(path.join(applicationsDir, target.appBundle)) ||
-      fs.existsSync(path.join(homeDir, 'Applications', target.appBundle))
-    );
-  }
-  return false;
+const getBrowserTargets = (platform: NodeJS.Platform, homeDir: string) => {
+  const isDarwin = platform === 'darwin';
+  const specs = isDarwin
+    ? DARWIN_BROWSER_TARGETS
+    : platform === 'linux'
+      ? LINUX_BROWSER_TARGETS
+      : [];
+  const base = isDarwin
+    ? path.join(homeDir, 'Library', 'Application Support')
+    : path.join(homeDir, '.config');
+  return specs.map(([name, segments, appBundle]) => ({
+    name,
+    nativeMessagingDir: path.join(base, ...segments, 'NativeMessagingHosts'),
+    appBundle,
+  }));
 };
 
 /**
@@ -204,26 +215,27 @@ export const writeNativeMessagingManifests = (
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? os.homedir();
   const applicationsDir = options.applicationsDir ?? '/Applications';
-  const manifestBytes = Buffer.from(
-    `${JSON.stringify(
-      {
-        name: NATIVE_MESSAGING_HOST_NAME,
-        description: 'MindRoom Desktop Browser Control native messaging host',
-        path: path.resolve(helperExecutablePath),
-        type: 'stdio',
-        allowed_origins: [`chrome-extension://${MINDROOM_BROWSER_EXTENSION_ID}/`],
-      },
-      null,
-      2
-    )}\n`,
-    'utf8'
-  );
-
+  const extensionId = options.expectedExtensionId ?? MINDROOM_BROWSER_EXTENSION_ID;
+  const manifest = {
+    name: NATIVE_MESSAGING_HOST_NAME,
+    description: 'MindRoom Desktop Browser Control native messaging host',
+    path: path.resolve(helperExecutablePath),
+    type: 'stdio',
+    allowed_origins: [`chrome-extension://${extensionId}/`],
+  };
+  const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   const installedManifestBrowsers: string[] = [];
   const errors: string[] = [];
-
   for (const target of getBrowserTargets(platform, homeDir)) {
-    if (!isBrowserDetected(target, platform, homeDir, applicationsDir)) continue;
+    const detected =
+      fs.existsSync(path.dirname(target.nativeMessagingDir)) ||
+      Boolean(
+        platform === 'darwin' &&
+        target.appBundle &&
+        (fs.existsSync(path.join(applicationsDir, target.appBundle)) ||
+          fs.existsSync(path.join(homeDir, 'Applications', target.appBundle)))
+      );
+    if (!detected) continue;
     try {
       ensureDirMode(target.nativeMessagingDir, 0o755);
       const manifestPath = path.join(
@@ -236,13 +248,12 @@ export const writeNativeMessagingManifests = (
       errors.push(`${target.name}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-
   return { installedManifestBrowsers, errors };
 };
 
 /**
  * Syncs bundled browser extension assets and Native Messaging host manifests when the helper
- * bundles the extension; leaves Native Messaging untouched for older helpers without it.
+ * bundles a verified extension; fails closed on manifest key mismatch and skips older helpers.
  */
 export const ensureBrowserExtensionInstalled = (
   helperExecutablePath: string | null,
@@ -250,32 +261,36 @@ export const ensureBrowserExtensionInstalled = (
 ): BrowserExtensionInstallStatus => {
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? os.homedir();
+  const extensionId = options.expectedExtensionId ?? MINDROOM_BROWSER_EXTENSION_ID;
   const extensionDir = resolveExtensionInstallDir(platform, homeDir);
   const notInstalled = (syncError: string | null = null): BrowserExtensionInstallStatus => ({
-    extensionId: MINDROOM_BROWSER_EXTENSION_ID,
+    extensionId,
     extensionDir,
     installed: false,
     installedManifestBrowsers: [],
     syncError,
   });
-
   if (!helperExecutablePath) return notInstalled();
   const bundledDir = resolveBundledExtensionDir(helperExecutablePath);
   if (!bundledDir) return notInstalled();
-
+  const manifestError = verifyBundledExtensionManifest(bundledDir, extensionId);
+  if (manifestError) return notInstalled(manifestError);
   try {
     syncBrowserExtensionFiles(bundledDir, extensionDir);
   } catch (error) {
     return notInstalled(error instanceof Error ? error.message : String(error));
   }
-
   const { installedManifestBrowsers, errors } = writeNativeMessagingManifests(
     helperExecutablePath,
-    { platform, homeDir, applicationsDir: options.applicationsDir }
+    {
+      platform,
+      homeDir,
+      applicationsDir: options.applicationsDir,
+      expectedExtensionId: extensionId,
+    }
   );
-
   return {
-    extensionId: MINDROOM_BROWSER_EXTENSION_ID,
+    extensionId,
     extensionDir,
     installed: true,
     installedManifestBrowsers,

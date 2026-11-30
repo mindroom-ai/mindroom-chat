@@ -175,26 +175,15 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let helperError: string | null = null;
   let latestStatus: DesktopAccessHelperStatus | null = null;
   let browserModeUnsupported = false;
-  let browserExtensionSyncedPath: string | null | undefined;
   let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | null = null;
   let screenRecordingRequested = false;
   let autoScreenRecordingUntil = -Infinity;
 
   const syncBrowserExtension = (force = false): DesktopAccessBrowserExtensionInstall | null => {
-    if (resolvedHelperPath === null) {
-      browserExtensionSyncedPath = null;
-      browserExtensionStatus = null;
-      return null;
+    if (resolvedHelperPath === null) return null;
+    if (force || browserExtensionStatus === null) {
+      browserExtensionStatus = ensureExtension(resolvedHelperPath);
     }
-    if (
-      !force &&
-      browserExtensionSyncedPath === resolvedHelperPath &&
-      browserExtensionStatus !== null
-    ) {
-      return browserExtensionStatus;
-    }
-    browserExtensionSyncedPath = resolvedHelperPath;
-    browserExtensionStatus = ensureExtension(resolvedHelperPath);
     return browserExtensionStatus;
   };
 

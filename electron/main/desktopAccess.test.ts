@@ -49,6 +49,10 @@ const electronMocks = vi.hoisted(() => {
 
 vi.mock('electron', () => electronMocks);
 
+import {
+  deriveExtensionIdFromManifestKey,
+  ensureBrowserExtensionInstalled,
+} from './browserExtensionInstall';
 import { APP_ORIGIN } from './bundleProtocol';
 import {
   MINDROOM_APP_IDS,
@@ -2890,9 +2894,11 @@ describe('desktop browser config IPC and policy', () => {
     fs.mkdirSync(path.dirname(helperPath), { recursive: true });
     fs.writeFileSync(helperPath, '#!/bin/sh\n', { mode: 0o755 });
     fs.mkdirSync(bundledExtDir, { recursive: true });
+    const testKey = Buffer.from('desktop-access-test-extension-key').toString('base64');
+    const testExtensionId = deriveExtensionIdFromManifestKey(testKey)!;
     fs.writeFileSync(
       path.join(bundledExtDir, 'manifest.json'),
-      '{"manifest_version":3,"name":"MindRoom"}\n',
+      `${JSON.stringify({ manifest_version: 3, name: 'MindRoom', key: testKey })}\n`,
       'utf8'
     );
 
@@ -2905,6 +2911,13 @@ describe('desktop browser config IPC and policy', () => {
       homeDir,
       applicationsDir,
       openPath,
+      ensureBrowserExtension: (resolved) =>
+        ensureBrowserExtensionInstalled(resolved, {
+          platform: 'darwin',
+          homeDir,
+          applicationsDir,
+          expectedExtensionId: testExtensionId,
+        }),
       preload: '/fake/preload.js',
       isQuitting: () => false,
       resolution: { availability: 'available', binaryPath: helperPath },
@@ -2939,7 +2952,7 @@ describe('desktop browser config IPC and policy', () => {
     if (!status1.ok) throw new Error('expected ok');
     const extDir = status1.value.browserExtension?.extensionDir ?? '';
     expect(status1.value.browserExtension).toEqual({
-      extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
+      extensionId: testExtensionId,
       extensionDir: path.join(
         homeDir,
         'Library',

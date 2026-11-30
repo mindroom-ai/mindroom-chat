@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   MINDROOM_BROWSER_EXTENSION_ID,
   NATIVE_MESSAGING_HOST_NAME,
+  deriveExtensionIdFromManifestKey,
   ensureBrowserExtensionInstalled,
   resolveBundledExtensionDir,
   resolveExtensionInstallDir,
@@ -13,6 +15,8 @@ import {
 } from './browserExtensionInstall';
 
 const tempDirs: string[] = [];
+const TEST_MANIFEST_KEY = Buffer.from('mindroom-test-extension-public-key-der').toString('base64');
+const TEST_EXTENSION_ID = deriveExtensionIdFromManifestKey(TEST_MANIFEST_KEY)!;
 
 const makeTempDir = (): string => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindroom-browser-ext-'));
@@ -24,7 +28,7 @@ const createFakeHelperApp = (
   root: string,
   layout: 'Resources' | 'Frameworks' | 'none' = 'Resources',
   files: Record<string, string> = {
-    'manifest.json': '{"manifest_version":3,"name":"MindRoom Browser Control"}\n',
+    'manifest.json': `${JSON.stringify({ manifest_version: 3, name: 'MindRoom Browser Control', key: TEST_MANIFEST_KEY })}\n`,
     'background.js': 'console.log("mindroom");\n',
     'icons/icon.png': 'png-bytes',
   }
@@ -55,6 +59,20 @@ afterEach(() => {
 });
 
 describe('browserExtensionInstall', () => {
+  it('derives the 32-char Chromium a-p extension ID from base64 manifest keys and rejects invalid keys', () => {
+    const rawBytes = Buffer.from('test-public-key-bytes');
+    const expectedHex = crypto.createHash('sha256').update(rawBytes).digest('hex').slice(0, 32);
+    const expectedId = [...expectedHex]
+      .map((ch) => String.fromCharCode(97 + parseInt(ch, 16)))
+      .join('');
+
+    expect(deriveExtensionIdFromManifestKey(rawBytes.toString('base64'))).toBe(expectedId);
+    expect(deriveExtensionIdFromManifestKey(`  ${rawBytes.toString('base64')}\n`)).toBe(expectedId);
+    expect(deriveExtensionIdFromManifestKey('')).toBeNull();
+    expect(deriveExtensionIdFromManifestKey('not-valid-base64!')).toBeNull();
+    expect(deriveExtensionIdFromManifestKey('abc')).toBeNull();
+  });
+
   it('discovers bundled extension in Resources, falls back to Frameworks, and returns null when manifest is missing', () => {
     const root1 = makeTempDir();
     const resHelper = createFakeHelperApp(root1, 'Resources');
@@ -142,16 +160,21 @@ describe('browserExtensionInstall', () => {
     expect(fs.existsSync(path.join(targetDir, 'stale-dir'))).toBe(false);
   });
 
-  it('writes Native Messaging manifests for detected macOS browsers via user-data dir or .app bundle and updates helper path', () => {
+  it('writes Native Messaging manifests for detected macOS browsers, updates helper path, and preserves existing 0o700 dir permissions', () => {
     const root = makeTempDir();
     const homeDir = path.join(root, 'home');
     const applicationsDir = path.join(root, 'Applications');
-    fs.mkdirSync(
-      path.join(homeDir, 'Library', 'Application Support', 'BraveSoftware', 'Brave-Browser'),
-      {
-        recursive: true,
-      }
+    const existingBraveNativeDir = path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'BraveSoftware',
+      'Brave-Browser',
+      'NativeMessagingHosts'
     );
+    fs.mkdirSync(existingBraveNativeDir, { recursive: true });
+    fs.chmodSync(existingBraveNativeDir, 0o700);
+
     fs.mkdirSync(path.join(homeDir, 'Library', 'Application Support', 'Arc', 'User Data'), {
       recursive: true,
     });
@@ -169,23 +192,18 @@ describe('browserExtensionInstall', () => {
     expect(first.installedManifestBrowsers).toEqual(['Brave', 'Chrome', 'Arc', 'Vivaldi']);
 
     const braveManifestPath = path.join(
-      homeDir,
-      'Library',
-      'Application Support',
-      'BraveSoftware',
-      'Brave-Browser',
-      'NativeMessagingHosts',
+      existingBraveNativeDir,
       `${NATIVE_MESSAGING_HOST_NAME}.json`
     );
-    const chromeManifestPath = path.join(
+    const chromeNativeDir = path.join(
       homeDir,
       'Library',
       'Application Support',
       'Google',
       'Chrome',
-      'NativeMessagingHosts',
-      `${NATIVE_MESSAGING_HOST_NAME}.json`
+      'NativeMessagingHosts'
     );
+    const chromeManifestPath = path.join(chromeNativeDir, `${NATIVE_MESSAGING_HOST_NAME}.json`);
     const arcManifestPath = path.join(
       homeDir,
       'Library',
@@ -205,6 +223,10 @@ describe('browserExtensionInstall', () => {
     );
 
     expect(fs.existsSync(edgeManifestPath)).toBe(false);
+    // Pre-existing 0o700 NativeMessagingHosts directory must NOT be loosened to 0o755.
+    expect(fs.statSync(existingBraveNativeDir).mode & 0o777).toBe(0o700);
+    // Newly created NativeMessagingHosts directory gets 0o755.
+    expect(fs.statSync(chromeNativeDir).mode & 0o777).toBe(0o755);
     expect(fs.statSync(braveManifestPath).mode & 0o777).toBe(0o644);
 
     const parsedBrave = JSON.parse(fs.readFileSync(braveManifestPath, 'utf8'));
@@ -340,7 +362,63 @@ describe('browserExtensionInstall', () => {
     expect(fs.existsSync(oldResult.extensionDir)).toBe(false);
   });
 
-  it('installs extension files and Native Messaging manifests end-to-end when bundled extension is present', () => {
+  it('fails closed with a clear syncError when bundled manifest key is missing, invalid, or mismatched', () => {
+    const cases: Array<{ name: string; manifest: string; expectedError: RegExp }> = [
+      {
+        name: 'missing key',
+        manifest: '{"manifest_version":3,"name":"MindRoom"}',
+        expectedError: /missing its public "key" field/i,
+      },
+      {
+        name: 'invalid base64',
+        manifest: '{"manifest_version":3,"key":"***bad***"}',
+        expectedError: /invalid base64 "key" field/i,
+      },
+      {
+        name: 'mismatched key',
+        manifest: JSON.stringify({ manifest_version: 3, key: TEST_MANIFEST_KEY }),
+        expectedError: new RegExp(`ID mismatch: expected ${MINDROOM_BROWSER_EXTENSION_ID}`),
+      },
+      {
+        name: 'malformed JSON',
+        manifest: '{not-json',
+        expectedError: /could not be parsed/i,
+      },
+    ];
+
+    for (const testCase of cases) {
+      const root = makeTempDir();
+      const homeDir = path.join(root, 'home');
+      const applicationsDir = path.join(root, 'Applications');
+      fs.mkdirSync(path.join(applicationsDir, 'Brave Browser.app'), { recursive: true });
+      const helper = createFakeHelperApp(root, 'Resources', {
+        'manifest.json': testCase.manifest,
+      });
+
+      const status = ensureBrowserExtensionInstalled(helper.helperPath, {
+        platform: 'darwin',
+        homeDir,
+        applicationsDir,
+      });
+
+      expect(status.installed, testCase.name).toBe(false);
+      expect(status.installedManifestBrowsers, testCase.name).toEqual([]);
+      expect(status.syncError, testCase.name).toMatch(testCase.expectedError);
+      expect(fs.existsSync(status.extensionDir), testCase.name).toBe(false);
+      const braveManifestPath = path.join(
+        homeDir,
+        'Library',
+        'Application Support',
+        'BraveSoftware',
+        'Brave-Browser',
+        'NativeMessagingHosts',
+        `${NATIVE_MESSAGING_HOST_NAME}.json`
+      );
+      expect(fs.existsSync(braveManifestPath), testCase.name).toBe(false);
+    }
+  });
+
+  it('installs verified extension files and Native Messaging manifests end-to-end when bundled extension matches', () => {
     const root = makeTempDir();
     const homeDir = path.join(root, 'home');
     const applicationsDir = path.join(root, 'Applications');
@@ -366,9 +444,10 @@ describe('browserExtensionInstall', () => {
       platform: 'darwin',
       homeDir,
       applicationsDir,
+      expectedExtensionId: TEST_EXTENSION_ID,
     });
 
-    expect(status.extensionId).toBe(MINDROOM_BROWSER_EXTENSION_ID);
+    expect(status.extensionId).toBe(TEST_EXTENSION_ID);
     expect(status.extensionDir).toBe(resolveExtensionInstallDir('darwin', homeDir));
     expect(status.installed).toBe(true);
     expect(status.installedManifestBrowsers).toEqual(['Brave']);
