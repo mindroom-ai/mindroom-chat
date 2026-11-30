@@ -783,12 +783,15 @@ describe('BackfillScheduler (ISSUE-207 P4.1)', () => {
 
 it.each([false, true])('reserves a foreground lane (dedup promotion: %s)', async (promote) => {
   const scheduler = createBackfillScheduler();
-  const first = Promise.withResolvers<void>();
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const background = scheduler.enqueue({
     roomId: '!first',
     kind: 'gap-fill',
     priority: 4,
-    execute: () => first.promise,
+    execute: () => first,
   });
   const execute = vi.fn(async () => undefined);
   const second = scheduler.enqueue({ roomId: '!second', kind: 'gap-fill', priority: 4, execute });
@@ -811,7 +814,7 @@ it.each([false, true])('reserves a foreground lane (dedup promotion: %s)', async
     expect(foreground).toHaveBeenCalledOnce();
     expect(execute).not.toHaveBeenCalled();
   }
-  first.resolve();
+  release();
   await Promise.all([background, second]);
   expect(execute).toHaveBeenCalledOnce();
 });

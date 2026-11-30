@@ -1,4 +1,11 @@
-import { EventType, NotificationCountType, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  EventType,
+  JoinRule,
+  KnownMembership,
+  NotificationCountType,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { getSpaceChildIds } from '../../matrix/spaceChildren';
 import { CURRENT_ROOM_DEEP_HISTORY_TARGET, type PrefetchScope } from './prefetchPolicy';
@@ -46,16 +53,16 @@ export const isRoomEligibleForBackgroundPrefetch = (
   scope: PrefetchScope,
   directRoomIds: ReadonlySet<string>
 ): boolean => {
-  if (room?.getMyMembership?.() !== 'join' || room.isSpaceRoom?.()) return false;
+  if (room?.getMyMembership?.() !== KnownMembership.Join || room.isSpaceRoom?.()) return false;
   if (scope === 'current-room-only') return false;
   if (scope === 'all-rooms' || directRoomIds.has(room.roomId)) return true;
   const joinRule = room.getJoinRule?.();
   const memberCount = room.getJoinedMemberCount?.();
   if (typeof memberCount !== 'number' || !Number.isFinite(memberCount) || memberCount < 0)
     return false;
-  if (joinRule === 'invite' || joinRule === 'private')
+  if (joinRule === JoinRule.Invite || joinRule === JoinRule.Private)
     return memberCount <= PRIVATE_ROOM_MAX_MEMBERS;
-  if (joinRule === 'restricted' || joinRule === 'knock_restricted')
+  if (joinRule === JoinRule.Restricted || joinRule === JoinRule.KnockRestricted)
     return memberCount <= RESTRICTED_ROOM_MAX_MEMBERS;
   return false;
 };
@@ -63,8 +70,7 @@ export const isRoomEligibleForBackgroundPrefetch = (
 export const hasUnreadRoomActivity = (room: Room): boolean =>
   (room.getUnreadNotificationCount?.(NotificationCountType.Total) ?? 0) > 0 ||
   (room.getUnreadNotificationCount?.(NotificationCountType.Highlight) ?? 0) > 0 ||
-  ((room as Room & { serverUnreadNotifications?: { notification_count?: number } })
-    .serverUnreadNotifications?.notification_count ?? 0) > 0;
+  (room.serverUnreadNotifications?.notification_count ?? 0) > 0;
 
 export const rankBackgroundPrefetchRooms = (
   rooms: readonly Room[],

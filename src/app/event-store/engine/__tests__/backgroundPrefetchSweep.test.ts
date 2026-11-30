@@ -1,15 +1,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { encryptAttachment } from 'browser-encrypt-attachment';
-import {
-  ClientEvent,
-  JoinRule,
-  MatrixEvent,
-  Room,
-  RoomEvent,
-  SyncState,
-  type IEvent,
-} from 'matrix-js-sdk';
+import { ClientEvent, JoinRule, MatrixEvent, Room, RoomEvent, SyncState } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { registerNavigationMotion } from '../../../navigation/motionState';
 import { INLINE_MEDIA_CONTENT_KEY } from '../../../matrix/protocol/inlineMedia';
@@ -45,11 +37,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const text = (
-  roomId: string,
-  suffix: string,
-  content: Record<string, unknown> = {}
-): Partial<IEvent> => ({
+const text = (roomId: string, suffix: string, content: Record<string, unknown> = {}) => ({
   event_id: `$${suffix}${roomId}`,
   room_id: roomId,
   sender: '@alice:test',

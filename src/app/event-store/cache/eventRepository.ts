@@ -54,6 +54,7 @@ import {
 import { getThreadOpenSeedSnapshot, saveThreadOpenSeedSnapshot } from './threadOpenSeedCache';
 import {
   forgetRedactedThreadSummaries,
+  runThreadSummaryBatch,
   storeThreadSummaryInState,
 } from '../threads/threadSummaryState';
 import { countCacheProbe } from './cacheProbe';
@@ -836,6 +837,8 @@ export type ThreadEventCacheSnapshotWrite = {
   write: Promise<void | boolean>;
 };
 
+type CollectThreadSummaries = (threadId: string, summaries: ThreadSummaryInfo[]) => void;
+
 export type PersistThreadEventCacheSnapshotArgs = {
   writeLease?: CacheStoreWriteLease;
   sessionId: string;
@@ -852,6 +855,7 @@ export type PersistThreadEventCacheSnapshotArgs = {
   /** Raw server observations used when their relation snapshot is authoritative. */
   authoritativeRawEvents?: Partial<IEvent>[];
   save?: SaveThreadEventsToCache;
+  onThreadSummaries?: CollectThreadSummaries;
 };
 
 const sanitizeAuthoritativeRawEvents = (
@@ -989,6 +993,7 @@ export const persistThreadEventCacheSnapshot = ({
   authoritativeRawEvents,
   writeLease,
   save = saveThreadEventsToCacheCommitted,
+  onThreadSummaries,
 }: PersistThreadEventCacheSnapshotArgs): ThreadEventCacheSnapshotWrite => {
   const resolvedRootEvent = rootEvent ?? undefined;
   const loadedReplyCount = buildThreadReplyCountMap(events).get(threadId) ?? 0;
@@ -1039,10 +1044,18 @@ export const persistThreadEventCacheSnapshot = ({
     (info): info is ThreadSummaryInfo => !!info?.summaryText
   );
   if (summaries.length > 0) {
-    const lease = writeLease ?? captureCacheStoreWriteLease(sessionId, room.roomId);
-    publishCachedThreadSummaries(sessionId, room.roomId, threadId, summaries, write, lease).catch(
-      () => undefined
-    );
+    if (onThreadSummaries) onThreadSummaries(threadId, summaries);
+    else {
+      const lease = writeLease ?? captureCacheStoreWriteLease(sessionId, room.roomId);
+      void publishCachedThreadSummaries(
+        sessionId,
+        room.roomId,
+        threadId,
+        summaries,
+        write,
+        lease
+      ).catch(() => undefined);
+    }
   }
 
   return {
@@ -1094,6 +1107,7 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
   getSeedSnapshot = getThreadOpenSeedSnapshot,
   saveSeedSnapshot = saveThreadOpenSeedSnapshot,
   saveThreadSnapshot = saveThreadEventsToCacheCommitted,
+  onThreadSummaries,
 }: {
   sessionId: string;
   room: Room;
@@ -1102,6 +1116,7 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
   getSeedSnapshot?: typeof getThreadOpenSeedSnapshot;
   saveSeedSnapshot?: typeof saveThreadOpenSeedSnapshot;
   saveThreadSnapshot?: SaveThreadEventsToCache;
+  onThreadSummaries?: CollectThreadSummaries;
 }): ThreadCacheFromRoomEventsWrite[] => {
   const writes: ThreadCacheFromRoomEventsWrite[] = [];
   const groupedThreadEvents = groupThreadCacheEvents(
@@ -1157,6 +1172,7 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
       snapshotComplete,
       expectedReplyCount,
       save: saveThreadSnapshot,
+      onThreadSummaries,
     });
 
     writes.push({
@@ -1411,8 +1427,8 @@ export const persistRoomChunkWithPreferLive = async ({
   type ChunkWrite = Parameters<typeof saveRoomChunkToCacheCommitted>[0];
   let roomSave: ChunkWrite['roomSave'];
   const threadSaves: NonNullable<ChunkWrite['threadSaves']>[number][] = [];
-  // Both snapshot collectors run synchronously. If either throws, no commit is started
-  // and this resolves false for any thread-summary publishers already waiting.
+  const summariesByThread = new Map<string, ThreadSummaryInfo[]>();
+  // Snapshot collectors run synchronously before the shared chunk transaction starts.
   let commit: Promise<boolean> | false = false;
   const chunkCommitPromise = Promise.resolve().then(() => commit);
   persistThreadCacheFromRoomEventsSnapshot({
@@ -1421,6 +1437,7 @@ export const persistRoomChunkWithPreferLive = async ({
     events: resolvedEvents,
     opts: { roomTailLoaded, threadScope: threadId ? { threadId, events: mapped } : undefined },
     saveSeedSnapshot: () => undefined,
+    onThreadSummaries: (id, summaries) => summariesByThread.set(id, summaries),
     saveThreadSnapshot: (
       _sessionId,
       _roomId,
@@ -1542,5 +1559,43 @@ export const persistRoomChunkWithPreferLive = async ({
     },
   });
   if (!(await chunkCommitPromise)) throw new Error('cache chunk did not commit');
+  await publishRoomChunkSummaries(sessionId, room.roomId, summariesByThread, writeLease).catch(
+    () => undefined
+  );
   return { ...roomWrite, events: resolvedEvents };
+};
+
+/** Verify the committed copies in one read, then publish once to disk and subscribers. */
+const publishRoomChunkSummaries = async (
+  sessionId: string,
+  roomId: string,
+  summariesByThread: ReadonlyMap<string, ThreadSummaryInfo[]>,
+  lease: CacheStoreWriteLease
+) => {
+  if (!summariesByThread.size || !isCacheStoreWriteLeaseCurrent(lease)) return;
+  const eventIds = [
+    ...new Set(
+      [...summariesByThread.values()].flatMap((summaries) =>
+        summaries.flatMap(({ eventId }) => (eventId ? [eventId] : []))
+      )
+    ),
+  ];
+  if (!eventIds.length) return;
+  const cached = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, eventIds);
+  if (!isCacheStoreWriteLeaseCurrent(lease)) return;
+  runThreadSummaryBatch(sessionId, roomId, () => {
+    for (const [threadId, summaries] of summariesByThread) {
+      const kept = summaries.filter(({ eventId, replacingEventId }) => {
+        const raw = eventId ? cached.get(eventId) : undefined;
+        if (!raw || raw.unsigned?.redacted_because) return false;
+        if (!replacingEventId) return true;
+        const replacement = raw.unsigned?.['m.relations']?.[RelationType.Replace] as
+          Partial<IEvent> | undefined;
+        return (
+          replacement?.event_id === replacingEventId && !replacement.unsigned?.redacted_because
+        );
+      });
+      if (kept.length) storeThreadSummaryInState(sessionId, roomId, threadId, ...kept);
+    }
+  });
 };

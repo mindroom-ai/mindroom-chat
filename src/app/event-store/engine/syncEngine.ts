@@ -24,14 +24,13 @@
  * equivalent per event, just wider in coverage.
  */
 
-import { ClientEvent, RoomEvent, MatrixEventEvent, RelationType } from 'matrix-js-sdk';
+import { ClientEvent, RoomEvent, MatrixEventEvent, RelationType, SyncState } from 'matrix-js-sdk';
 import type {
   ClientEventHandlerMap,
   MatrixClient,
   MatrixEvent,
   Room,
   RoomEventHandlerMap,
-  SyncState,
 } from 'matrix-js-sdk';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -227,8 +226,9 @@ export const createSyncEngine = ({
   const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current) => {
     const enteredLiveMode = !liveMode && isLiveSyncState(current);
     if (enteredLiveMode) liveMode = true;
-    if (enteredLiveMode || (current as string) === 'PREPARED') offline.recheck();
-    if (current && (current as string) === 'PREPARED') {
+    const prepared = current === SyncState.Prepared;
+    if (enteredLiveMode || prepared) offline.recheck();
+    if (prepared) {
       void effectiveGapTracker.handleSyncPrepared().catch(() => undefined);
     }
   };
