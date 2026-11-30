@@ -656,6 +656,8 @@ export const getLatestMessageContent = (
   targetEvent: MatrixEvent,
   editedEvent: MatrixEvent | undefined
 ): IContent => {
+  // A mapped redaction can leave both the original message and its edits on the SDK event.
+  if (targetEvent.isRedacted?.()) return targetEvent.isState?.() ? targetEvent.getContent() : {};
   if (!editedEvent || !isSameSenderEditEvent(targetEvent, editedEvent)) {
     return getOwnContent(targetEvent);
   }
