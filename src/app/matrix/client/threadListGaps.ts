@@ -1,8 +1,12 @@
 import { atom, type PrimitiveAtom } from 'jotai';
 import { useCallback, useSyncExternalStore } from 'react';
 import {
+  ClientEvent,
   Direction,
+  HTTPError,
   RoomEvent,
+  safeGetRetryAfterMs,
+  SyncState,
   THREAD_RELATION_TYPE,
   ThreadEvent,
   ThreadFilterType,
@@ -11,6 +15,7 @@ import {
   type MatrixClient,
   type MatrixEvent,
   type Room,
+  type SyncStateData,
   type Thread,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
@@ -29,6 +34,11 @@ import { watchRoomThreads } from '../watchRoomThreads';
 
 /** Roots per thread list page. */
 const PAGE_SIZE = 30;
+const DEFAULT_RETRY_AFTER_MS = 5_000;
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1; // Browsers store timeout delays as signed 32-bit integers.
+
+const isRateLimited = (error: unknown): error is HTTPError =>
+  error instanceof HTTPError && error.isRateLimitError();
 
 const threadActivityTs = (thread: Thread): number =>
   (thread.replyToEvent ?? thread.rootEvent)?.getTs() ?? 0;
@@ -112,7 +122,12 @@ const relistSince = async (
     const results = await Promise.allSettled(
       loaded.map((thread) => catchUpLoadedThread(mx, thread, unfinishedPages))
     );
-    const failure = results.find((result) => result.status === 'rejected');
+    const failures = results.filter((result) => result.status === 'rejected');
+    // A loaded thread's 429 must hold off the relist even if another thread also failed.
+    for (const { reason } of failures) {
+      if (isRateLimited(reason)) throw reason;
+    }
+    const failure = failures[0];
     if (failure) throw new Error('Refreshing a loaded thread failed', { cause: failure.reason });
     if (news.length < roots.length || !page.end || page.end === from) return;
     from = page.end;
@@ -133,9 +148,10 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
       let pendingTs: number | undefined;
       let reading = false;
       let stopped = false;
-      const read = async (knownTs: number) => {
-        pendingTs = Math.min(pendingTs ?? knownTs, knownTs);
-        if (reading) return;
+      let retryTimer: ReturnType<typeof setTimeout> | undefined;
+      const read = async () => {
+        if (stopped || reading || retryTimer !== undefined || pendingTs === undefined) return;
+        mx.removeListener(ClientEvent.Sync, onSync);
         reading = true;
         const ready = threadListGapReadyAtom(room);
         appJotaiStore.set(ready, false);
@@ -147,17 +163,34 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
             // eslint-disable-next-line no-await-in-loop
             await relistSince(mx, room, since, unfinishedPages);
           } catch (error) {
+            if (stopped) break;
             // eslint-disable-next-line no-console
             console.warn('[threadList] reading the thread list after a sync gap failed:', error);
             const queued = pendingTs !== undefined;
             pendingTs = Math.min(pendingTs ?? since, since);
+            if (isRateLimited(error)) {
+              const delay = safeGetRetryAfterMs(error, DEFAULT_RETRY_AFTER_MS);
+              retryTimer = setTimeout(() => {
+                retryTimer = undefined;
+                void read();
+              }, Math.min(delay > 0 ? delay : DEFAULT_RETRY_AFTER_MS, MAX_TIMER_DELAY_MS));
+              break;
+            }
             if (queued) continue;
-            if (!retry) break;
+            if (!retry) {
+              mx.on(ClientEvent.Sync, onSync);
+              break;
+            }
             retry = false;
           }
         }
         reading = false;
         if (!stopped && pendingTs === undefined) appJotaiStore.set(ready, true);
+      };
+      const onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
+        if (state === SyncState.Syncing && data?.fromCache !== true && data?.catchingUp !== true) {
+          void read();
+        }
       };
       const onReset = (_room: Room | undefined, timelineSet: EventTimelineSet | undefined) => {
         // Only the room's own timeline resets at a gap; a thread's timeline resets for other reasons.
@@ -166,11 +199,14 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
         // The reset comes before the events after the gap, so the threads still show what the
         // room knew before it.
         const knownTs = Math.max(0, ...room.getThreads().map(threadActivityTs));
-        void read(knownTs);
+        pendingTs = Math.min(pendingTs ?? knownTs, knownTs);
+        void read();
       };
       room.on(RoomEvent.TimelineReset, onReset);
       return () => {
         stopped = true;
+        clearTimeout(retryTimer);
+        mx.removeListener(ClientEvent.Sync, onSync);
         room.removeListener(RoomEvent.TimelineReset, onReset);
       };
     },

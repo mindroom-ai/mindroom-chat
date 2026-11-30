@@ -11,7 +11,6 @@ import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { resolveThreadsBatch } from '../tags/useMutateThreadTags';
 import ResolveOldThreadsDialog from './ResolveOldThreadsDialog';
-import { useStaleCleanupDialog } from './useStaleCleanupDialog';
 
 const { mx } = vi.hoisted(() => ({ mx: {} }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
@@ -183,14 +182,8 @@ it('submits only the checked threads still eligible at click time', async () => 
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 });
 
-it('keeps the review and its partial result during reconnect, without accepting new writes', async () => {
-  const records = new Map(
-    [
-      record('$first', 'Kitchen updates', 52),
-      record('$second', 'Budget draft', 41),
-      record('$third', 'Travel plans', 38),
-    ].map((row) => [row.threadRootId, row])
-  );
+async function renderReview(records: ReadonlyMap<string, ThreadRecord>) {
+  const { useStaleCleanupDialog } = await import('./useStaleCleanupDialog');
   function Review({ enabled }: { enabled: boolean }) {
     const { staleCleanup, staleDialog } = useStaleCleanupDialog({
       room,
@@ -210,11 +203,23 @@ it('keeps the review and its partial result during reconnect, without accepting 
     );
   }
   const { rerender } = render(<Review enabled />);
+  return (enabled: boolean) => rerender(<Review enabled={enabled} />);
+}
+
+it('keeps the review and its partial result during reconnect, without accepting new writes', async () => {
+  const records = new Map(
+    [
+      record('$first', 'Kitchen updates', 52),
+      record('$second', 'Budget draft', 41),
+      record('$third', 'Travel plans', 38),
+    ].map((row) => [row.threadRootId, row])
+  );
+  const setEnabled = await renderReview(records);
   fireEvent.click(button('Review'));
   const unchecked = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Travel plans' });
   fireEvent.click(unchecked);
   unchecked.focus();
-  rerender(<Review enabled={false} />);
+  setEnabled(false);
   expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
   expect(document.activeElement).toBe(unchecked);
   expect(checkbox('Travel plans').checked).toBe(false);
@@ -222,7 +227,7 @@ it('keeps the review and its partial result during reconnect, without accepting 
   fireEvent.click(button('Resolve 2 threads'));
   expect(resolveThreadsBatch).not.toHaveBeenCalled();
 
-  rerender(<Review enabled />);
+  setEnabled(true);
   type Result = Awaited<ReturnType<typeof resolveThreadsBatch>>;
   let finish!: (result: Result) => void;
   vi.mocked(resolveThreadsBatch).mockReturnValue(
@@ -238,7 +243,7 @@ it('keeps the review and its partial result during reconnect, without accepting 
   expect(checkbox('Budget draft').disabled).toBe(true);
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
   expect(screen.getByRole('dialog')).toBeDefined();
-  rerender(<Review enabled={false} />);
+  setEnabled(false);
   finish({ resolvedIds: ['$first'], failedIds: ['$second'] });
   expect((await screen.findByRole('alert')).textContent).toBe(
     'Could not finish resolving 1 thread.'
@@ -247,4 +252,27 @@ it('keeps the review and its partial result during reconnect, without accepting 
   expect(screen.getByRole<HTMLButtonElement>('button', { name: /^Resolve \d/ }).disabled).toBe(true);
   fireEvent.click(button('Cancel'));
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('offers Retry and Close on a failed load, and reopening tries the dialog again', async () => {
+  vi.resetModules(); // Do not reuse the lazy part loaded by the reconnect test.
+  vi.doMock('./ResolveOldThreadsDialog', () => {
+    throw new TypeError('Failed to fetch dynamically imported module');
+  });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    await renderReview(new Map());
+    fireEvent.click(button('Review'));
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeDefined();
+    expect(screen.getByRole('dialog')).toBeDefined();
+    fireEvent.click(button('Close'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    vi.doUnmock('./ResolveOldThreadsDialog');
+    fireEvent.click(button('Review'));
+    expect(await screen.findByText('No threads are eligible at this cutoff.')).toBeDefined();
+  } finally {
+    vi.doUnmock('./ResolveOldThreadsDialog');
+    warn.mockRestore();
+  }
 });

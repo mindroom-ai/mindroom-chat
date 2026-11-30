@@ -163,16 +163,31 @@ function pruneUndo(
   return changed ? next : stack;
 }
 
-function clearResolveSnooze(mx: MatrixClient, room: Room, threadRootId: string) {
-  const metadata = getEffectiveThreadTags(room, threadRootId).tags[SNOOZED_TAG];
-  const clearing = metadata && unsnoozeThread(mx, room, threadRootId);
-  const snooze =
-    clearing &&
-    metadata?.set_by === mx.getSafeUserId() &&
-    isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())
-      ? { metadata, clearing }
-      : undefined;
-  return { clearing, snooze };
+/** Writes the resolve tag and starts clearing any snooze without waiting for the clear. */
+async function writeResolve(
+  mx: MatrixClient,
+  room: Room,
+  threadRootId: string,
+  resolved: boolean,
+  onClearError?: (error: unknown) => void
+) {
+  await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
+  if (!resolved) return {};
+  try {
+    const metadata = getEffectiveThreadTags(room, threadRootId).tags[SNOOZED_TAG];
+    const clearing = metadata && unsnoozeThread(mx, room, threadRootId);
+    const snooze =
+      clearing &&
+      metadata?.set_by === mx.getSafeUserId() &&
+      isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())
+        ? { metadata, clearing }
+        : undefined;
+    return { clearing, snooze };
+  } catch (error) {
+    if (!onClearError) throw error;
+    onClearError(error);
+    return {};
+  }
 }
 
 /** Resolves or reopens a thread, ending its snooze on resolve and updating the app's Undo stack. */
@@ -186,8 +201,7 @@ export async function setThreadResolved(
   const sameAccount = store && threadResolveUndoAccountGuard(store);
   const shouldPushUndo =
     !!store && resolved && !isThreadResolved(getEffectiveThreadTags(room, threadRootId));
-  await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
-  const { clearing, snooze } = resolved ? clearResolveSnooze(mx, room, threadRootId) : {};
+  const { clearing, snooze } = await writeResolve(mx, room, threadRootId, resolved);
   // The resolve already succeeded even if clearing the snooze takes longer or fails.
   if (store && sameAccount?.() && (shouldPushUndo || !resolved)) {
     const { roomId } = room;
@@ -231,20 +245,13 @@ export async function resolveThreadsBatch(
     ids,
     async (threadRootId): Promise<ThreadResolveUndoItem | undefined> => {
       if (isThreadResolved(getEffectiveThreadTags(room, threadRootId))) return undefined;
-      await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, true);
-      let snooze: ThreadResolveUndoItem['snooze'];
-      try {
-        const cleared = clearResolveSnooze(mx, room, threadRootId);
-        snooze = cleared.snooze;
-        await cleared.clearing;
-      } catch (error) {
+      const onClearError = (error: unknown) => {
+        const message = '[resolveThreadsBatch] Resolved thread but failed to clear its snooze:';
         // eslint-disable-next-line no-console
-        console.error(
-          '[resolveThreadsBatch] Resolved thread but failed to clear its snooze:',
-          threadRootId,
-          error
-        );
-      }
+        console.error(message, threadRootId, error);
+      };
+      const { clearing, snooze } = await writeResolve(mx, room, threadRootId, true, onClearError);
+      if (clearing) await clearing.catch(onClearError);
       return { threadRootId, snooze };
     }
   );

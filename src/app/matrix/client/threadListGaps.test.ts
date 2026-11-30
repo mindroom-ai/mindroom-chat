@@ -1,11 +1,15 @@
 import { EventEmitter } from 'events';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ClientEvent,
+  MatrixError,
   RoomEvent,
+  SyncState,
   type IEvent,
   type MatrixClient,
   type MatrixEvent,
   type Room,
+  type SyncStateData,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps';
@@ -67,7 +71,8 @@ const setup = (pages: (Page | Promise<Page>)[], knownTs: number) => {
   const listedIds = () =>
     room.processListedThreadRoots.mock.calls.flatMap(([events]) => events.map((e) => e.getId()));
   const ready = threadListGapReadyAtom(room as unknown as Room);
-  return { room, requests, gap, listedIds, ready, stop, paginate: mx.paginateEventTimeline };
+  const sync = (data?: SyncStateData) => mx.emit(ClientEvent.Sync, SyncState.Syncing, null, data);
+  return { room, requests, gap, listedIds, ready, sync, stop, paginate: mx.paginateEventTimeline };
 };
 
 const deferred = <T>() => {
@@ -158,6 +163,58 @@ describe('relistThreadsAfterGaps', () => {
       unsubscribe();
       stop();
       warn.mockRestore();
+    }
+  });
+
+  it('recovers after two outage failures on the next live sync, without another gap', async () => {
+    const failed = deferred<Page>();
+    const { requests, gap, listedIds, ready, sync, stop } = setup(
+      [failed.promise, failed.promise, { chunk: [listedRoot('$missed', 900)] }],
+      600
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      gap();
+      failed.reject(new Error('offline'));
+      await settle();
+      expect(requests).toEqual([null, null]);
+      expect(appJotaiStore.get(ready)).toBe(false);
+
+      sync({ fromCache: true });
+      sync({ catchingUp: true });
+      await settle();
+      expect(requests).toEqual([null, null]);
+      sync();
+      await settle();
+      expect(listedIds()).toEqual(['$missed']);
+      expect(appJotaiStore.get(ready)).toBe(true);
+    } finally {
+      stop();
+      warn.mockRestore();
+    }
+  });
+
+  it('waits through live sync and retries a thread-list 429 without another gap', async () => {
+    vi.useFakeTimers();
+    const limited = deferred<Page>();
+    const { requests, gap, ready, sync, stop } = setup([limited.promise, { chunk: [] }], 600);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      gap();
+      limited.reject(new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1000 }, 429));
+      await vi.advanceTimersByTimeAsync(0);
+      sync({ fromCache: false, catchingUp: false });
+      await vi.advanceTimersByTimeAsync(999);
+      expect(requests).toEqual([null]);
+      expect(appJotaiStore.get(ready)).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requests).toEqual([null, null]);
+      expect(appJotaiStore.get(ready)).toBe(true);
+    } finally {
+      stop();
+      warn.mockRestore();
+      vi.useRealTimers();
     }
   });
 
