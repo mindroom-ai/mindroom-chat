@@ -928,6 +928,8 @@ export function Message({
   // Whether a touch or pen press went down while the focus showed the toolbar, until its click.
   const tapWhileShown = useRef(false);
   const noteRowPointer = (evt: PointerEvent<HTMLDivElement>) => {
+    // The row's portaled dialogs do not press or focus the row itself.
+    if (!evt.currentTarget.contains(evt.target as Node)) return;
     pressedPointer.current = evt.pointerType;
     // A press that starts on selected text ends that selection: the browser clears it before the
     // click, so the click can no longer tell.
@@ -946,6 +948,7 @@ export function Message({
   // buttons keeps it: Chromium focuses the button on the tap's mousedown, and a toolbar hidden
   // then is gone before the click, so Reply did nothing.
   const noteRowFocus = (evt: FocusEvent<HTMLDivElement>) => {
+    if (!evt.currentTarget.contains(evt.target)) return;
     const pointer = pressedPointer.current;
     pressedPointer.current = undefined;
     const tapped = evt.target === evt.currentTarget || !!toolbarRef.current?.contains(evt.target);

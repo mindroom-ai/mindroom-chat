@@ -1970,7 +1970,7 @@
         "accessibleLabel_many": "{{baseLabel}}, {{count}} ожидающих запросов на вступление"
       },
       "reactionViewer": {
-        "reactedWith": "Реакция :{{shortcode}}:"
+        "title": "Реакции"
       }
     },
     "settings": {

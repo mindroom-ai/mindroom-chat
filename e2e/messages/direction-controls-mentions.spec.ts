@@ -181,12 +181,11 @@ const check = async (page: Page, world: World, label: string) => {
   // View Reactions names the key the same way.
   await openMessageMenu(page, mention, 'check', label.endsWith('phone'));
   await page.getByRole('menuitem', { name: 'View Reactions' }).click({ timeout: 30_000 });
-  const heading = page.getByText(/^Reacted with /);
-  await expectShown(heading, `Reacted with :${KEY_SHOWN}:`);
-  await expectShown(page.getByRole('tablist'), KEY_SHOWN);
+  const viewer = page.getByRole('dialog', { name: 'Reactions' });
+  await expectShown(viewer.getByRole('tab', { selected: true }), KEY_SHOWN);
   await shot(page, `${label}-reactions`);
   await page.keyboard.press('Escape');
-  await expect(heading).toBeHidden();
+  await expect(viewer).toBeHidden();
 };
 
 const run = async (browser: Browser, baseURL: string | undefined, engine: string) => {
