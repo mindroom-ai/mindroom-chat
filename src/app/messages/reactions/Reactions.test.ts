@@ -87,8 +87,12 @@ vi.mock('./Reaction', () => ({
 }));
 
 vi.mock('./ReactionViewer', () => ({
-  ReactionsDialog: ({ initialKey }: { initialKey: string }) =>
-    React.createElement('div', { role: 'dialog' }, initialKey),
+  ReactionsDialog: ({ initialKey, onDismiss }: { initialKey: string; onDismiss: () => void }) =>
+    React.createElement(
+      'div',
+      { role: 'dialog', 'aria-label': initialKey },
+      React.createElement('button', { type: 'button', 'aria-label': 'Close', onClick: onDismiss })
+    ),
 }));
 
 vi.mock('../styles.css', () => ({
@@ -202,32 +206,53 @@ describe('Reactions', () => {
     return { chip: screen.getByRole('button'), onReactionToggle, parentGesture };
   };
 
-  it('inspects a held reaction without toggling on lift or swallowing touch events', () => {
-    vi.useFakeTimers();
-    const { chip, onReactionToggle, parentGesture } = renderChip();
-    expect(chip.hasAttribute('data-reaction-chip')).toBe(true);
-    const touches = [{ clientX: 8, clientY: 8 }];
-    fireEvent.touchStart(chip, { touches });
-    fireEvent.touchMove(chip, { touches });
-    actDom(() => {
-      vi.advanceTimersByTime(LONG_PRESS_MS);
-    });
-    expect(fireEvent.touchEnd(chip)).toBe(false);
+  const closeViewer = () => {
+    expect(screen.getByRole('dialog', { name: '🔄' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  };
+
+  it.each([false, true])(
+    'inspects a held reaction and accepts activation after dismissal (trailing click: %s)',
+    (trailingClick) => {
+      vi.useFakeTimers();
+      const { chip, onReactionToggle, parentGesture } = renderChip();
+      expect(chip.hasAttribute('data-reaction-chip')).toBe(true);
+      const touches = [{ clientX: 8, clientY: 8 }];
+      fireEvent.touchStart(chip, { touches });
+      fireEvent.touchMove(chip, { touches });
+      actDom(() => {
+        vi.advanceTimersByTime(LONG_PRESS_MS);
+      });
+      expect(fireEvent.touchEnd(chip)).toBe(false);
+      if (trailingClick) fireEvent.click(chip);
+      expect(onReactionToggle).not.toHaveBeenCalled();
+      expect(parentGesture.mock.calls.map(([event]) => event.type)).toEqual([
+        'touchstart',
+        'touchmove',
+        'touchend',
+      ]);
+
+      closeViewer();
+      // Assistive tech can click without a preceding pointerdown or keydown.
+      fireEvent.click(chip);
+      expect(onReactionToggle).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('accepts a standalone click after closing the viewer opened with Shift+F10', () => {
+    const { chip, onReactionToggle } = renderChip();
+    expect(fireEvent.keyDown(chip, { key: 'F10', shiftKey: true })).toBe(false);
+    closeViewer();
     fireEvent.click(chip);
-    expect(screen.getByRole('dialog').textContent).toBe('🔄');
-    expect(onReactionToggle).not.toHaveBeenCalled();
-    expect(parentGesture.mock.calls.map(([event]) => event.type)).toEqual([
-      'touchstart',
-      'touchmove',
-      'touchend',
-    ]);
+    expect(onReactionToggle).toHaveBeenCalledOnce();
   });
 
   it('views a read-only reaction on right click without passing it to the message', () => {
     const { chip, onReactionToggle, parentGesture } = renderChip({ canSendReaction: false });
     expect(chip.getAttribute('aria-disabled')).toBe('true');
     expect(fireEvent.contextMenu(chip)).toBe(false);
-    expect(screen.getByRole('dialog').textContent).toBe('🔄');
+    expect(screen.getByRole('dialog', { name: '🔄' })).toBeTruthy();
     expect(onReactionToggle).not.toHaveBeenCalled();
     expect(parentGesture).not.toHaveBeenCalled();
   });

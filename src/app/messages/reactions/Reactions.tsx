@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type ComponentPropsWithRef } from 'react';
+import { useEffect, useReducer, useState, type ComponentPropsWithRef } from 'react';
 import { Box, Text, Tooltip } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
@@ -53,15 +53,14 @@ const useRelationsUpdates = (relations: Relations): void => {
 
 type ReactionChipProps = ComponentPropsWithRef<typeof Reaction<'button'>> & {
   onInspect?: () => void;
+  viewing: boolean;
 };
 
-function ReactionChip({ onInspect, onClick, ...props }: ReactionChipProps) {
-  const suppressClick = useRef(false);
-  const inspect = () => {
-    suppressClick.current = true;
-    onInspect?.();
-  };
-  const longPress = useLongPress(inspect, () => true);
+function ReactionChip({ onInspect, onClick, viewing, ...props }: ReactionChipProps) {
+  const longPress = useLongPress(
+    () => onInspect?.(),
+    () => true
+  );
   if (!onInspect) return <Reaction {...props} onClick={onClick} />;
 
   return (
@@ -72,36 +71,29 @@ function ReactionChip({ onInspect, onClick, ...props }: ReactionChipProps) {
       aria-disabled={!onClick || undefined}
       {...longPress}
       data-reaction-chip=""
-      onTouchStart={(evt) => {
-        suppressClick.current = false;
-        longPress.onTouchStart(evt);
-      }}
       onTouchEnd={(evt) => {
         // Android can dispatch contextmenu before the timer fires.
-        if (suppressClick.current && evt.cancelable) evt.preventDefault();
+        if (viewing && evt.cancelable) evt.preventDefault();
         longPress.onTouchEnd(evt);
-      }}
-      onPointerDown={() => {
-        suppressClick.current = false;
       }}
       onKeyDown={(evt) => {
         if (evt.key === 'ContextMenu' || (evt.shiftKey && evt.key === 'F10')) {
           evt.preventDefault();
           evt.stopPropagation();
-          inspect();
-        } else if (evt.key === 'Enter' || evt.key === ' ') {
-          suppressClick.current = false;
+          onInspect();
         }
       }}
       onContextMenu={(evt) => {
         evt.preventDefault();
         evt.stopPropagation();
-        inspect();
+        onInspect();
       }}
       onClick={
         onClick &&
         ((evt) => {
-          if (suppressClick.current) {
+          // A trailing touch click can't toggle the chip behind the viewer. Once dismissed,
+          // the first activation must work even if it has no pointer or keyboard event.
+          if (viewing) {
             evt.preventDefault();
             evt.stopPropagation();
           } else onClick(evt);
@@ -193,6 +185,7 @@ export function Reactions({
                 aria-pressed={stopButton ? undefined : mine}
                 aria-label={stopButton ? t('mindroomUi.messages.stopReply.label') : undefined}
                 onInspect={stopButton ? undefined : () => setViewingKey(key)}
+                viewing={viewingKey === key}
                 mx={client}
                 useAuthentication={authenticatedMedia}
                 reaction={key}
