@@ -251,22 +251,29 @@ export const writeNativeMessagingManifests = (
   return { installedManifestBrowsers, errors };
 };
 
+const inspectBundledExtension = (
+  helperExecutablePath: string | null,
+  options: BrowserExtensionInstallOptions = {}
+): { status: BrowserExtensionInstallStatus; bundledDir: string | null } => {
+  const extensionId = options.expectedExtensionId ?? MINDROOM_BROWSER_EXTENSION_ID;
+  const extensionDir = resolveExtensionInstallDir(options.platform, options.homeDir);
+  const base = { extensionId, extensionDir, installedManifestBrowsers: [] as string[] };
+  const bundledDir = helperExecutablePath ? resolveBundledExtensionDir(helperExecutablePath) : null;
+  if (!bundledDir) {
+    return { status: { ...base, installed: false, syncError: null }, bundledDir: null };
+  }
+  const manifestError = verifyBundledExtensionManifest(bundledDir, extensionId);
+  return {
+    status: { ...base, installed: manifestError === null, syncError: manifestError },
+    bundledDir: manifestError === null ? bundledDir : null,
+  };
+};
+
 /** Read-only check for whether the helper bundles a verified extension without writing to disk. */
 export const inspectBrowserExtensionAvailability = (
   helperExecutablePath: string | null,
   options: BrowserExtensionInstallOptions = {}
-): BrowserExtensionInstallStatus => {
-  const platform = options.platform ?? process.platform;
-  const homeDir = options.homeDir ?? os.homedir();
-  const extensionId = options.expectedExtensionId ?? MINDROOM_BROWSER_EXTENSION_ID;
-  const extensionDir = resolveExtensionInstallDir(platform, homeDir);
-  const base = { extensionId, extensionDir, installedManifestBrowsers: [] as string[] };
-  if (!helperExecutablePath) return { ...base, installed: false, syncError: null };
-  const bundledDir = resolveBundledExtensionDir(helperExecutablePath);
-  if (!bundledDir) return { ...base, installed: false, syncError: null };
-  const manifestError = verifyBundledExtensionManifest(bundledDir, extensionId);
-  return { ...base, installed: manifestError === null, syncError: manifestError };
-};
+): BrowserExtensionInstallStatus => inspectBundledExtension(helperExecutablePath, options).status;
 
 /**
  * Syncs bundled browser extension assets and Native Messaging host manifests when the helper
@@ -276,21 +283,17 @@ export const ensureBrowserExtensionInstalled = (
   helperExecutablePath: string | null,
   options: BrowserExtensionInstallOptions = {}
 ): BrowserExtensionInstallStatus => {
-  const availability = inspectBrowserExtensionAvailability(helperExecutablePath, options);
-  const bundledDir =
-    availability.installed && helperExecutablePath
-      ? resolveBundledExtensionDir(helperExecutablePath)
-      : null;
-  if (!bundledDir || !helperExecutablePath) return availability;
+  const { status, bundledDir } = inspectBundledExtension(helperExecutablePath, options);
+  if (!bundledDir || !helperExecutablePath) return status;
   try {
-    syncBrowserExtensionFiles(bundledDir, availability.extensionDir);
+    syncBrowserExtensionFiles(bundledDir, status.extensionDir);
   } catch (error) {
     const syncError = error instanceof Error ? error.message : String(error);
-    return { ...availability, installed: false, syncError };
+    return { ...status, installed: false, syncError };
   }
   const { installedManifestBrowsers, errors } = writeNativeMessagingManifests(
     helperExecutablePath,
     options
   );
-  return { ...availability, installedManifestBrowsers, syncError: errors.join('; ') || null };
+  return { ...status, installedManifestBrowsers, syncError: errors.join('; ') || null };
 };

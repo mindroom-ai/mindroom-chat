@@ -959,4 +959,64 @@ describe('ThisMacSettingsPage', () => {
     expect(screen.queryByText('Update MindRoom to get the browser extension.')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
   });
+
+  it('hides the extension setup tile while Browser Control is disabled in extension mode and shows it once enabled', async () => {
+    const base = makeSnapshot();
+    const access = installDesktopAccess(
+      makeSnapshot({
+        status: {
+          ...base.status!,
+          browser: {
+            configured: false,
+            mode: 'extension',
+            cdp_url: null,
+            executable_path: null,
+            user_data_dir: null,
+            runtime: 'available',
+            extension: 'disabled',
+            reconnect_token_configured: false,
+            last_error: null,
+            stable_targeting: true,
+            extensionPeer: null,
+          },
+        },
+        browserExtension: {
+          extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
+          extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
+          installed: true,
+          installedManifestBrowsers: [],
+          syncError: null,
+        },
+      })
+    );
+
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    const browserSwitch = await screen.findByRole('switch', {
+      name: 'Allow desktop browser control',
+    });
+    expect(browserSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByText('MindRoom browser extension')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copy Path' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
+
+    // Turning Browser Control on reveals the extension setup tile.
+    fireEvent.click(browserSwitch);
+    await waitFor(() => {
+      expect(access.setBrowserConfig).toHaveBeenCalledWith({
+        enabled: true,
+        mode: 'extension',
+        cdpUrl: null,
+      });
+    });
+    expect(await screen.findByText('MindRoom browser extension')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open Extension Folder' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copy Path' })).toBeTruthy();
+  });
 });

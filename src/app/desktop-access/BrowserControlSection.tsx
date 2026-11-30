@@ -331,7 +331,7 @@ export function BrowserControlSection({
         />
       )}
 
-      {modeSupported && selectedMode === 'extension' && (
+      {modeSupported && enabled && selectedMode === 'extension' && (
         <ExtensionSetupTile
           browserExtension={snapshot.browserExtension}
           extensionPeer={browser?.extensionPeer ?? null}
