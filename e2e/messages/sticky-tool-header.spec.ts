@@ -22,7 +22,14 @@ const PASSWORD = 'sticky-tool-header-fixture-password';
 const COLLAPSE_GAP = 8;
 const FILTER_BAR = '[data-room-thread-overview]';
 
-const seed = async (roomMessage: boolean) => {
+const threadRelation = (rootId: string) => ({
+  rel_type: 'm.thread',
+  event_id: rootId,
+  is_falling_back: true,
+  'm.in_reply_to': { event_id: rootId },
+});
+
+const seedThread = async () => {
   const reader = await registerDisposableUser(`sht_reader_${randomUUID().slice(0, 8)}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, 'atlas');
   const roomId = await createRoom(HOMESERVER, reader.accessToken, {
@@ -34,6 +41,11 @@ const seed = async (roomMessage: boolean) => {
     msgtype: 'm.text',
     body: 'Check the mock atlas tiles against the printed key.',
   });
+  return { reader, agent, roomId, rootId };
+};
+
+const seed = async (roomMessage: boolean) => {
+  const { reader, agent, roomId, rootId } = await seedThread();
   const calls = Array.from({ length: 10 }, (_, i) => ({
     type: 'tool_call_completed',
     tool_name: 'inspect_tile',
@@ -54,14 +66,7 @@ const seed = async (roomMessage: boolean) => {
     'io.mindroom.stream_status': 'completed',
     'io.mindroom.tool_trace': { version: 2, events: calls },
     // Threads view shows room messages, not the replies inside their threads.
-    'm.relates_to': roomMessage
-      ? undefined
-      : {
-          rel_type: 'm.thread',
-          event_id: rootId,
-          is_falling_back: true,
-          'm.in_reply_to': { event_id: rootId },
-        },
+    'm.relates_to': roomMessage ? undefined : threadRelation(rootId),
   });
   return { reader, roomId, rootId, replyId };
 };
@@ -392,5 +397,49 @@ test.describe('phone tool header', () => {
     const closed = await measure();
     expect(closed.height, 'collapsed header stays visually slim').toBeLessThanOrEqual(28);
     await expectCollapsedTouchTarget(toggle);
+  });
+
+  test('keeps taps on the first live shell step separate from the collapsed header', async ({
+    page,
+  }) => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    const { reader, agent, roomId, rootId } = await seedThread();
+    const replyId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: '🔧 `bash` [1] ⏳',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>🔧 <code>bash</code> [1] ⏳</p>',
+      'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.tool_trace': {
+        version: 2,
+        events: [
+          { type: 'tool_call_started', tool_name: 'bash', args_preview: 'command=ls tiles' },
+        ],
+      },
+      'm.relates_to': threadRelation(rootId),
+    });
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: reader.username,
+      password: PASSWORD,
+    });
+    await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+
+    const reply = page.locator(`[data-message-id="${replyId}"]`);
+    const toggle = reply.getByRole('button', { name: /^Running 1 tool call\b/ });
+    const step = reply.locator('[data-live-shell]').getByRole('button');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(step).toBeVisible();
+    await expectCollapsedTouchTarget(toggle);
+    const hits = await step.evaluate((button) => {
+      const { x, y, width } = button.getBoundingClientRect();
+      return [1, 2].map((dy) => button.contains(document.elementFromPoint(x + width / 2, y + dy)));
+    });
+    expect(hits, 'the top of the shell step belongs to the step, not the header').toEqual([
+      true,
+      true,
+    ]);
+    await shot(page, 'phone-running-shell');
   });
 });
