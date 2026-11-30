@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderTimelineTiles } from './roomTimelineRows';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
@@ -171,6 +171,46 @@ describe("a fork draft's line at a run of quiet markers", () => {
     ]);
     expect(tileRows(events, [1, 2], 2, quiet, 1)[0]?.shown).toEqual(['$title+$review', 'forking']);
   });
+});
+
+it('moves a quiet-marker tile without rebuilding its content until data changes', () => {
+  const title = event('$title', 'm.room.message', START);
+  const review = event('$review', 'm.room.message', START + 1);
+  const draw = vi.fn(({ event: rowEvent, quietRun }: TimelineMessageRow) => (
+    <p>{[rowEvent.getContent().body, quietRun?.[0]?.eventId].join('+')}</p>
+  ));
+  const args = {
+    roomWindowRows: [title, review],
+    ignoredUsersSet: new Set<string>(),
+    showHiddenEvents: false,
+    timelineSet: {} as EventTimelineSet,
+    focusItem: undefined,
+    messageData,
+    renderEvent: draw,
+    isQuietMarkerRow: () => true,
+    measureElement: () => undefined,
+  };
+  const frame = (start: number, rowDataRevision: string) => (
+    <div>
+      {renderTimelineTiles({
+        ...args,
+        virtualItems: [{ index: 0, key: '$title', start, end: start + 40, size: 40, lane: 0 }],
+        rowDataRevision,
+      })}
+    </div>
+  );
+  let renderer!: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(frame(0, 'initial'));
+  });
+  act(() => renderer.update(frame(100, 'initial')));
+  expect(renderer.root.findByProps({ 'data-index': 0 }).props.style.top).toBe(100);
+  expect(draw).toHaveBeenCalledTimes(1);
+  vi.spyOn(title, 'getContent').mockReturnValue({ body: 'Edited', msgtype: 'm.text' });
+  act(() => renderer.update(frame(100, 'edit')));
+  expect(draw).toHaveBeenCalledTimes(2);
+  expect(renderer.root.findByType('p').children).toEqual(['Edited+$review']);
+  act(() => renderer.unmount());
 });
 
 describe('a folded voice echo', () => {
