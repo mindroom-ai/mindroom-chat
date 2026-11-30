@@ -26,7 +26,8 @@ import {
   collectEventAttachments,
   AUTO_MEDIA_MAX_BYTES,
   BACKGROUND_IMAGE_MAX_BYTES,
-  type AttachmentTier,
+  isBackgroundImageAttachment,
+  type BackgroundAttachmentTier,
   type EventAttachment,
   ESSENTIAL_BODY_MAX_BYTES,
   type EventAttachmentOwner,
@@ -330,37 +331,22 @@ export const clearAttachmentRepositoryMemory = (): void => {
 
 export type PrefetchEventAttachmentsOptions = {
   includeAllMedia?: boolean;
-  tiers?: readonly AttachmentTier[];
-  maxImageBytes?: number;
+  tier?: BackgroundAttachmentTier;
   skipEvictionCheck?: boolean;
-  /** Only message bodies (long text): media and files wait until someone opens them. */
-  essentialOnly?: boolean;
   canDownload?: () => Promise<boolean>;
   signal?: AbortSignal;
   writeLease?: CacheStoreWriteLease;
 };
 
 /** `false` skips the attachment; `undefined` means an unrestricted explicit download. */
-const prefetchByteLimit = (
+export const getAttachmentDownloadMaxBytes = (
   attachment: EventAttachment,
-  {
-    tiers,
-    maxImageBytes = BACKGROUND_IMAGE_MAX_BYTES,
-    includeAllMedia,
-    essentialOnly,
-  }: PrefetchEventAttachmentsOptions
+  { tier, includeAllMedia }: Pick<PrefetchEventAttachmentsOptions, 'tier' | 'includeAllMedia'>
 ): number | undefined | false => {
-  if (tiers) {
-    if (!tiers.includes(attachment.tier)) return false;
-    if (attachment.tier === 'essential') return ESSENTIAL_BODY_MAX_BYTES;
-    if (attachment.tier === 'images')
-      return attachment.size !== undefined && attachment.size <= maxImageBytes
-        ? maxImageBytes
-        : false;
-    return includeAllMedia ? undefined : false;
-  }
+  if (tier === 'images')
+    return isBackgroundImageAttachment(attachment) ? BACKGROUND_IMAGE_MAX_BYTES : false;
   if (attachment.essential) return ESSENTIAL_BODY_MAX_BYTES;
-  if (essentialOnly || !(attachment.autoDownload || includeAllMedia)) return false;
+  if (tier === 'essential' || !(attachment.autoDownload || includeAllMedia)) return false;
   return includeAllMedia ? undefined : AUTO_MEDIA_MAX_BYTES;
 };
 
@@ -383,7 +369,7 @@ export const prefetchEventAttachments = async (
       if (options.signal?.aborted) throw abortError();
       const writeLease = leases.get(message.roomId)!;
       if (!isCacheStoreWriteLeaseCurrent(writeLease)) continue;
-      const maxBytes = prefetchByteLimit(attachment, options);
+      const maxBytes = getAttachmentDownloadMaxBytes(attachment, options);
       if (maxBytes === false) continue;
       const cached = await getCachedAttachmentMetadata(sessionId, attachment.mxcUri);
       if (

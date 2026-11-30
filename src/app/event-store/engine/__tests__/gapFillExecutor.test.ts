@@ -955,8 +955,7 @@ describe('gapFillExecutor (ISSUE-207 P4.2)', () => {
       mx,
       sessionId: SESSION_ID,
       scheduler,
-      priorityForRoom: () => 4,
-      shouldSkipEviction: () => true,
+      isForegroundRoom: () => false,
       persistChunk,
     });
     executor.enqueue({ roomId, reason: 'startup', markedAt: 1 });

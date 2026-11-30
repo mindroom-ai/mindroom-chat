@@ -1,9 +1,11 @@
 import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import {
-  BACKGROUND_IMAGE_MAX_BYTES,
+  isBackgroundImageAttachment,
+  type BackgroundAttachmentTier,
   collectEventAttachments,
 } from '../../matrix/protocol/eventAttachments';
 import type { PrefetchEventAttachmentsOptions } from '../cache/attachmentRepository';
+import { isCacheWritable } from '../cache/cacheHealth';
 import {
   createPreferLiveEventMapper,
   decryptWithoutCacheWriteThrough,
@@ -23,7 +25,6 @@ import type { PrefetchScope } from './prefetchPolicy';
 
 type Progress = { exhausted?: boolean; nextToken?: string | null; savedEvents?: number };
 type Admit = () => Promise<boolean>;
-type SweepAttachmentTier = 'essential' | 'images';
 type AttachmentBatchResult = 'done' | 'paused' | 'text-cap';
 type AttachmentWriter = (
   events: MatrixEvent[],
@@ -35,7 +36,6 @@ export const createBackgroundPrefetchSweep = ({
   scheduler,
   connection,
   isRunning,
-  isCacheWritable,
   hasActiveForegroundOfflineWork,
   getScope,
   getFocusedRoom,
@@ -53,7 +53,6 @@ export const createBackgroundPrefetchSweep = ({
   scheduler: BackfillScheduler;
   connection: OfflineConnection;
   isRunning: () => boolean;
-  isCacheWritable: () => boolean;
   hasActiveForegroundOfflineWork: () => boolean;
   getScope: () => PrefetchScope;
   getFocusedRoom: () => string | undefined;
@@ -67,14 +66,16 @@ export const createBackgroundPrefetchSweep = ({
     current: () => boolean,
     admit: Admit
   ) => Promise<MatrixEvent[] | undefined>;
-  readMissingEventIds: (roomId: string, tier: SweepAttachmentTier) => Promise<string[]>;
+  readMissingEventIds: (roomId: string, tier: BackgroundAttachmentTier) => Promise<string[]>;
   readEvents: (roomId: string, ids: string[]) => Promise<Map<string, Partial<IEvent>>>;
   attachmentWriter: (roomId: string) => AttachmentWriter;
 }) => {
   const failed = new Set<string>();
   const visitedThisRound = new Set<string>();
-  const attemptedEssentialEventIds = new Map<string, Set<string>>();
-  const attemptedImageEventIds = new Map<string, Set<string>>();
+  const attempted: Record<BackgroundAttachmentTier, Map<string, Set<string>>> = {
+    essential: new Map(),
+    images: new Map(),
+  };
   let activeSpaceId: string | undefined;
   let pendingBodies: { room: Room; events: MatrixEvent[] } | undefined;
   let active: AbortController | undefined;
@@ -120,7 +121,7 @@ export const createBackgroundPrefetchSweep = ({
   const saveAttachments = (
     room: Room,
     events: MatrixEvent[],
-    tier: SweepAttachmentTier,
+    tier: BackgroundAttachmentTier,
     admit: () => Promise<boolean>
   ): Promise<AttachmentBatchResult> => {
     if (!events.length) return Promise.resolve('done');
@@ -133,8 +134,7 @@ export const createBackgroundPrefetchSweep = ({
         if (!(await admit()) || signal.aborted) return 'paused';
         let result: AttachmentBatchResult = 'done';
         await prefetch(events, {
-          tiers: [tier],
-          maxImageBytes: BACKGROUND_IMAGE_MAX_BYTES,
+          tier,
           skipEvictionCheck: true,
           signal,
           canDownload: async () => {
@@ -156,10 +156,16 @@ export const createBackgroundPrefetchSweep = ({
   const run = async (signal: AbortSignal) => {
     const hasSpace = async () =>
       isIdle(signal) && (await storageGate.canContinue()) && isIdle(signal);
+    const admitWhile =
+      (ok: () => boolean): Admit =>
+      async () =>
+        ok() && (await hasSpace()) && ok();
     const firstPageChecked = new Set<string>();
     const textComplete = new Set<string>();
-    const essentialChecked = new Set<string>();
-    const imagesChecked = new Set<string>();
+    const checked: Record<BackgroundAttachmentTier, Set<string>> = {
+      essential: new Set(),
+      images: new Set(),
+    };
     const attempt = async (room: Room, work: () => Promise<boolean>) => {
       try {
         return await work();
@@ -176,7 +182,7 @@ export const createBackgroundPrefetchSweep = ({
     };
     const savePage = async (room: Room, first: boolean) => {
       const current = () => canWork(signal) && roomAllowed(room, false);
-      const admit = async () => current() && (await hasSpace()) && current();
+      const admit = admitWhile(current);
       if (!(await admit())) return;
       const recent = first ? await warmTimeline(room) : [];
       const events = await fetchPage(room, current, admit);
@@ -188,22 +194,17 @@ export const createBackgroundPrefetchSweep = ({
         pendingBodies = { room, events: [...recent, ...(events ?? [])] };
     };
 
-    const scanMissing = async (
-      rooms: Room[],
-      tier: SweepAttachmentTier,
-      checked: Set<string>,
-      attempts: Map<string, Set<string>>
-    ) => {
+    const scanMissing = async (rooms: Room[], tier: BackgroundAttachmentTier) => {
+      const attempts = attempted[tier];
       for (const room of rooms) {
-        if (checked.has(room.roomId)) continue;
+        if (checked[tier].has(room.roomId)) continue;
         const advanced = await attempt(room, async () => {
-          const attempted = attempts.get(room.roomId) ?? new Set<string>();
-          attempts.set(room.roomId, attempted);
+          const attemptedIds = attempts.get(room.roomId) ?? new Set<string>();
+          attempts.set(room.roomId, attemptedIds);
           const ids = (await readMissingEventIds(room.roomId, tier)).filter(
-            (id) => !attempted.has(id)
+            (id) => !attemptedIds.has(id)
           );
-          const admit = async () =>
-            roomAllowed(room, true) && (await hasSpace()) && roomAllowed(room, true);
+          const admit = admitWhile(() => roomAllowed(room, true));
           for (let offset = 0; offset < ids.length; offset += 50) {
             if (!(await admit())) return true;
             const batch = ids.slice(offset, offset + 50);
@@ -211,9 +212,9 @@ export const createBackgroundPrefetchSweep = ({
             const result = await saveAttachments(room, events, tier, admit);
             if (result === 'paused') return true;
             if (result === 'text-cap') break;
-            batch.forEach((id) => attempted.add(id));
+            batch.forEach((id) => attemptedIds.add(id));
           }
-          checked.add(room.roomId);
+          checked[tier].add(room.roomId);
           return ids.length > 0;
         });
         if (advanced) return true;
@@ -237,7 +238,7 @@ export const createBackgroundPrefetchSweep = ({
               room,
               events,
               'essential',
-              async () => roomAllowed(room, false) && (await hasSpace()) && roomAllowed(room, false)
+              admitWhile(() => roomAllowed(room, false))
             );
             if (result !== 'paused') pendingBodies = undefined;
             return result !== 'paused';
@@ -292,9 +293,8 @@ export const createBackgroundPrefetchSweep = ({
       }
 
       // Retry durable bodies (including from previous sweeps) before downloading optional media.
-      if (await scanMissing(ranked, 'essential', essentialChecked, attemptedEssentialEventIds))
+      if ((await scanMissing(ranked, 'essential')) || (await scanMissing(ranked, 'images')))
         continue;
-      if (await scanMissing(ranked, 'images', imagesChecked, attemptedImageEventIds)) continue;
       return;
     }
   };
@@ -330,30 +330,23 @@ export const createBackgroundPrefetchSweep = ({
       const { connected, unmetered } = connection.getSnapshot();
       if (!isRunning() || !connected || !unmetered) return;
       const ids = collectEventAttachments(events)
-        .filter((owner) =>
-          owner.attachments.some(
-            (attachment) =>
-              attachment.tier === 'images' &&
-              attachment.size !== undefined &&
-              attachment.size <= BACKGROUND_IMAGE_MAX_BYTES
-          )
-        )
+        .filter((owner) => owner.attachments.some(isBackgroundImageAttachment))
         .map((owner) => owner.eventId);
       if (!ids.length) return;
       const room = mx.getRoom(roomId);
       if (!room || !roomAllowed(room, true)) return;
       // An in-flight scan must not mark the newer event revision as already attempted.
-      const attempted = attemptedImageEventIds.get(roomId);
-      if (attempted) {
-        const remaining = new Set(attempted);
+      const attemptedIds = attempted.images.get(roomId);
+      if (attemptedIds) {
+        const remaining = new Set(attemptedIds);
         ids.forEach((id) => remaining.delete(id));
-        attemptedImageEventIds.set(roomId, remaining);
+        attempted.images.set(roomId, remaining);
       }
       kick();
     },
     resetSweepRetries: () => {
-      attemptedEssentialEventIds.clear();
-      attemptedImageEventIds.clear();
+      attempted.essential.clear();
+      attempted.images.clear();
       failed.clear();
     },
   };

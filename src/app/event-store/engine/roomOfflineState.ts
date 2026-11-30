@@ -9,24 +9,6 @@ export type OfflineRoomStatus =
   | 'limited'
   | 'error'
   | 'unavailable';
-export type OfflineRoomSnapshot = {
-  status: OfflineRoomStatus;
-  loaded: boolean;
-  opened: boolean;
-  storageAvailable: boolean;
-  historyExhausted: boolean;
-  historyComplete: boolean;
-  hasGap: boolean;
-  undecryptedEvents: number;
-  unresolvedRelations: number;
-  savedEvents: number;
-  bytes: number;
-  saved: number;
-  missing: number;
-  missingEssential: number;
-  pinned: boolean;
-  downloading: boolean;
-};
 export type OfflineRoomController = {
   getSnapshot(roomId: string): OfflineRoomSnapshot;
   subscribe(roomId: string, listener: () => void): () => void;
@@ -35,8 +17,8 @@ export type OfflineRoomController = {
   setPinned(roomId: string, pinned: boolean): Promise<void>;
   clear(roomId: string): Promise<void>;
 };
-export const initialSnapshot = (): OfflineRoomSnapshot => ({
-  status: 'idle',
+export const initialSnapshot = () => ({
+  status: 'idle' as OfflineRoomStatus,
   loaded: false,
   opened: false,
   storageAvailable: false,
@@ -53,21 +35,9 @@ export const initialSnapshot = (): OfflineRoomSnapshot => ({
   pinned: false,
   downloading: false,
 });
-export type RoomIntent = {
-  snapshot: OfflineRoomSnapshot;
-  used: number;
-  reserved: number;
-  visit: number;
-  explicit: boolean;
-  fullScanPending: boolean;
-  includeAllMedia: boolean;
-  canceled: boolean;
-  running: boolean;
-  warmed: boolean;
-  dirty: boolean;
-};
+export type OfflineRoomSnapshot = ReturnType<typeof initialSnapshot>;
 
-export const initialRoomIntent = (): RoomIntent => ({
+const initialRoomIntent = () => ({
   snapshot: initialSnapshot(),
   used: 0,
   reserved: 0,
@@ -80,6 +50,8 @@ export const initialRoomIntent = (): RoomIntent => ({
   warmed: false,
   dirty: false,
 });
+
+export type RoomIntent = ReturnType<typeof initialRoomIntent>;
 
 export const createOfflineRoomRegistry = () => {
   const rooms = new Map<string, RoomIntent>();

@@ -149,11 +149,10 @@ export const createSyncEngine = ({
     sessionId,
     scheduler: effectiveScheduler,
     // One controller owns automatic and explicit-download eligibility.
-    pageAllowance: offline.gapFillAllowance,
+    pageAllowance: offline.allowance,
     reservePage: offline.reservePage,
     canSavePage: offline.canSaveForGapFill,
-    priorityForRoom: (roomId) => (offline.isForegroundRoom(roomId) ? 1 : 4),
-    shouldSkipEviction: (roomId) => !offline.isForegroundRoom(roomId),
+    isForegroundRoom: offline.isForegroundRoom,
     onRoomRecovered: (roomId) => {
       offline.recheck();
       Array.from(recoveryListeners.get(roomId) ?? []).forEach((notify) => {

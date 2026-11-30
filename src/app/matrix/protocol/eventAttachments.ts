@@ -8,6 +8,7 @@ export const ESSENTIAL_BODY_MAX_BYTES = 32 * 1024 * 1024;
 export const AUTO_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
 export const BACKGROUND_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 export type AttachmentTier = 'essential' | 'images' | 'files';
+export type BackgroundAttachmentTier = Exclude<AttachmentTier, 'files'>;
 export type EventAttachment = {
   tier: AttachmentTier;
   size?: number;
@@ -19,6 +20,11 @@ export type EventAttachment = {
   maxBytes?: number;
   autoDownload: boolean;
 };
+export const isBackgroundImageAttachment = (attachment: EventAttachment): boolean =>
+  attachment.tier === 'images' &&
+  attachment.size !== undefined &&
+  attachment.size <= BACKGROUND_IMAGE_MAX_BYTES;
+
 export type EventAttachmentOwner = {
   roomId: string;
   eventId: string;

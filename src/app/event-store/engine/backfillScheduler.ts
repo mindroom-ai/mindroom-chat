@@ -182,7 +182,6 @@ export type CreateBackfillSchedulerOptions = {
    * `MAX_CONCURRENT_BACKFILL_JOBS`.
    */
   maxConcurrent?: number;
-  maxBackgroundConcurrent?: number;
 };
 
 const resolveRoomActivityTs = (mx: MatrixClient | undefined, roomId: string): number => {
@@ -197,10 +196,6 @@ export const createBackfillScheduler = (
   options: CreateBackfillSchedulerOptions = {}
 ): BackfillScheduler => {
   const maxConcurrent = options.maxConcurrent ?? MAX_CONCURRENT_BACKFILL_JOBS;
-  const maxBackgroundConcurrent = Math.min(
-    options.maxBackgroundConcurrent ?? MAX_CONCURRENT_BACKGROUND_JOBS,
-    maxConcurrent
-  );
   const mx = options.mx;
 
   // Active jobs normally remain in byKey for queued/running dedup. An
@@ -224,14 +219,8 @@ export const createBackfillScheduler = (
       // A replacement for an aborting/running request must not overlap the
       // SDK request it supersedes. It becomes eligible in finally.
       if (running.has(entry.key)) continue;
-      if (entry.priority === 4 && runningBackground >= maxBackgroundConcurrent) continue;
-      if (bestPriority === undefined) {
-        bestIndex = i;
-        bestPriority = entry.priority;
-        bestActivity = resolveRoomActivityTs(mx, entry.args.roomId);
-        continue;
-      }
-      if (entry.priority < bestPriority) {
+      if (entry.priority === 4 && runningBackground >= MAX_CONCURRENT_BACKGROUND_JOBS) continue;
+      if (bestPriority === undefined || entry.priority < bestPriority) {
         bestIndex = i;
         bestPriority = entry.priority;
         bestActivity = resolveRoomActivityTs(mx, entry.args.roomId);

@@ -463,7 +463,7 @@ it('downloads bounded image-tier media without fetching main video, audio or fil
     image('stream-limit', 10),
   ];
 
-  await saveAndReadCoverage(mx, events, { tiers: ['images'], skipEvictionCheck: true });
+  await saveAndReadCoverage(mx, events, { tier: 'images', skipEvictionCheck: true });
   expect(fetch.mock.calls.map(([url]) => url.split('/').at(-1))).toEqual([
     'thumb-video',
     'thumb-audio',

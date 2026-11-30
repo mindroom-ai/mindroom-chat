@@ -1,5 +1,9 @@
-import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { prefetchEventAttachments } from '../cache/attachmentRepository';
+import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { collectEventAttachments } from '../../matrix/protocol/eventAttachments';
+import {
+  getAttachmentDownloadMaxBytes,
+  prefetchEventAttachments,
+} from '../cache/attachmentRepository';
 import { isCacheWritable } from '../cache/cacheHealth';
 import {
   captureCacheStoreWriteLease,
@@ -38,20 +42,41 @@ import {
   summarizeOfflineHistory,
   type OfflineRoomController,
   type OfflineRoomStatus,
+  type RoomIntent,
 } from './roomOfflineState';
-import {
-  createOfflineAllowance,
-  prepareOfflineRetry,
-  runRoomOfflinePass,
-  saveOfflineAttachmentBatch,
-  selectEligibleAttachmentEvents,
-} from './roomOfflineWork';
 
 export type {
   OfflineRoomController,
   OfflineRoomSnapshot,
   OfflineRoomStatus,
 } from './roomOfflineState';
+
+const recentLiveEvents = (room: Room) => room.getLiveTimeline?.()?.getEvents?.().slice(-200) ?? [];
+
+const attachmentOptions = (intent: RoomIntent | undefined) => ({
+  tier: intent?.explicit ? undefined : ('essential' as const),
+  includeAllMedia: intent?.includeAllMedia,
+});
+
+const selectEligibleAttachmentEvents = (
+  events: MatrixEvent[],
+  intent: RoomIntent | undefined
+): MatrixEvent[] => {
+  if (!events.length) return [];
+  const owners = new Map(collectEventAttachments(events).map((owner) => [owner.eventId, owner]));
+  const essential = (event: MatrixEvent) =>
+    owners.get(event.getId()!)?.attachments.some((item) => item.essential);
+  const options = attachmentOptions(intent);
+  return events
+    .filter((event) =>
+      owners
+        .get(event.getId()!)
+        ?.attachments.some(
+          (attachment) => getAttachmentDownloadMaxBytes(attachment, options) !== false
+        )
+    )
+    .sort((a, b) => Number(essential(b)) - Number(essential(a)));
+};
 
 export const createRoomOfflineController = ({
   mx,
@@ -108,15 +133,30 @@ export const createRoomOfflineController = ({
   };
   const historyBudget = () =>
     connection.getSnapshot().unmetered ? CURRENT_ROOM_DEEP_HISTORY_TARGET : 200;
-  const { allowance, reservePage } = createOfflineAllowance({
-    state,
-    budget: historyBudget,
-    isPaused: (roomId) => !!pauseReason(roomId),
-    currentWrites: (roomId) => {
-      const lease = captureCacheStoreWriteLease(sessionId, roomId);
-      return () => isCacheStoreWriteLeaseCurrent(lease);
-    },
-  });
+  // Focused history and limited-sync gaps share a per-visit allowance.
+  const allowance = (roomId: string) => {
+    if (pauseReason(roomId)) return 0;
+    const intent = state(roomId);
+    return intent.explicit
+      ? 200
+      : Math.max(0, Math.min(200, historyBudget() - intent.used - intent.reserved));
+  };
+  const reservePage = (roomId: string) => {
+    const limit = allowance(roomId);
+    if (!limit) return undefined;
+    const intent = state(roomId);
+    const visit = intent.visit;
+    const lease = captureCacheStoreWriteLease(sessionId, roomId);
+    intent.reserved += limit;
+    return {
+      limit,
+      settle: (count: number) => {
+        if (intent.visit !== visit) return;
+        intent.reserved -= limit;
+        if (isCacheStoreWriteLeaseCurrent(lease)) intent.used += count;
+      },
+    };
+  };
   const refresh = async (
     roomId: string,
     lease = captureCacheStoreWriteLease(sessionId, roomId)
@@ -138,7 +178,7 @@ export const createRoomOfflineController = ({
         publish(roomId, { loaded: true, storageAvailable: false, status: 'unavailable' });
     }
   };
-  const bodyBatch = (
+  const bodyBatch = async (
     roomId: string,
     events: MatrixEvent[],
     lease: CacheStoreWriteLease,
@@ -146,29 +186,46 @@ export const createRoomOfflineController = ({
   ) => {
     const intent = state(roomId);
     const current = () => !pauseReason(roomId, false) && isCacheStoreWriteLeaseCurrent(lease);
-    return saveOfflineAttachmentBatch({
-      roomId,
-      events,
-      scheduler,
-      intent,
-      live,
-      priority: live && isForegroundRoom(roomId) ? 1 : 4,
-      current,
-      canSave: async () =>
-        (!live ||
-          isForegroundRoom(roomId) ||
-          (await readRoomTextBytes(sessionId, roomId)) < ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES) &&
-        admitRoomWrite(roomId, lease),
-      prefetch: (event, signal, canDownload) =>
-        prefetchEventAttachments(mx, [event], {
-          signal,
-          writeLease: lease,
-          includeAllMedia: intent.includeAllMedia,
-          essentialOnly: !intent.explicit,
-          skipEvictionCheck: !isForegroundRoom(roomId),
-          canDownload,
-        }),
-    });
+    if (!events.length || !current()) return;
+    const priority = live && isForegroundRoom(roomId) ? 1 : 4;
+    const canSave = async () =>
+      (!live ||
+        isForegroundRoom(roomId) ||
+        (await readRoomTextBytes(sessionId, roomId)) < ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES) &&
+      admitRoomWrite(roomId, lease);
+    const ordered = selectEligibleAttachmentEvents(events, intent);
+    if (!ordered.length) return;
+    for (const event of ordered) {
+      if (!current()) return;
+      let admitted = true;
+      // A newer live revision cannot join the older revision's in-flight download.
+      if (live) scheduler.abort(roomId, event.getId(), 'room-attachments');
+      await scheduler
+        .enqueue({
+          roomId,
+          threadId: live ? event.getId() : undefined,
+          kind: 'room-attachments',
+          priority,
+          execute: async (signal) => {
+            if (!current()) return;
+            await prefetchEventAttachments(mx, [event], {
+              ...attachmentOptions(intent),
+              signal,
+              writeLease: lease,
+              skipEvictionCheck: !isForegroundRoom(roomId),
+              canDownload: async () => {
+                admitted = await canSave();
+                return admitted && current();
+              },
+            });
+          },
+        })
+        .catch((error: unknown) => {
+          if (!live || !(error instanceof Error) || error.name !== 'AbortError') throw error;
+        });
+      if (!admitted || !(await canSave())) return false;
+    }
+    return true;
   };
   const canSavePage = async (
     roomId: string,
@@ -214,7 +271,6 @@ export const createRoomOfflineController = ({
     scheduler,
     connection,
     isRunning: () => started && isLive(),
-    isCacheWritable,
     hasActiveForegroundOfflineWork: () =>
       [...rooms].some(([id, intent]) => intent.running && !intent.canceled && isForegroundRoom(id)),
     getScope: () => getPrefetchConfig().scope,
@@ -225,7 +281,7 @@ export const createRoomOfflineController = ({
     readTextBytes: (id) => readRoomTextBytes(sessionId, id),
     warmTimeline: async (room) => {
       const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
-      const recent = room.getLiveTimeline?.()?.getEvents?.().slice(-200) ?? [];
+      const recent = recentLiveEvents(room);
       return recent.length ? ((await saveRecent(room, recent, lease, true))?.events ?? []) : [];
     },
     fetchPage: async (room, canRun, admitPage) => {
@@ -260,6 +316,18 @@ export const createRoomOfflineController = ({
       };
     },
   });
+  const loadPendingRetryBatch = async (
+    roomId: string,
+    ids: string[],
+    after: string | undefined
+  ) => {
+    const next = ids.filter((id) => !after || id > after).slice(0, 200);
+    const loaded = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, next);
+    return {
+      events: next.map((id) => loaded.get(id)).filter((event) => event !== undefined),
+      nextEventId: ids.some((id) => id > (next.at(-1) ?? after ?? '')) ? next.at(-1) : undefined,
+    };
+  };
   const run = async (roomId: string): Promise<void> => {
     const intent = state(roomId);
     if (intent.running) {
@@ -273,68 +341,110 @@ export const createRoomOfflineController = ({
       started &&
       isCacheStoreWriteLeaseCurrent(lease) &&
       !intent.canceled &&
-      (focused === roomId || intent.explicit);
+      isForegroundRoom(roomId);
     const pause = (checkAllowance?: boolean) => pauseReason(roomId, checkAllowance);
     const update = (patch: Parameters<typeof updateRoomOfflineProgress>[2]) =>
       updateRoomOfflineProgress(sessionId, roomId, patch, lease);
-    const saveBodies = (events: MatrixEvent[]) => bodyBatch(roomId, events, lease);
     const publishStatus = (status: OfflineRoomStatus) => publish(roomId, { status });
     try {
       await refresh(roomId, lease);
       if (!current() || !intent.snapshot.storageAvailable) return;
       const room = mx.getRoom(roomId);
       if (!room) return;
-      await runRoomOfflinePass({
-        room,
-        intent,
-        current,
-        pause,
-        publishStatus,
-        isCacheWritable,
-        protectDownloads,
-        scanLimit: historyBudget,
-        open: () => update({ opened: true }),
-        warm: (events) => saveRecent(room, events, lease),
-        saveBodies,
-        prepareRetry: () =>
-          prepareOfflineRetry({
-            intent,
-            readProgress: () => readProgress(roomId),
-            readMissingIds: () => missingAttachmentIds(roomId),
-            loadAll: (cursor) => loadRoomOfflineEventBatch(sessionId, roomId, cursor),
-            loadPending: (ids) => loadCachedEventsAcrossRoomScopes(sessionId, roomId, ids),
-          }),
-        saveRetry: (chunk: Partial<IEvent>[]) =>
-          persistRoomChunkWithPreferLive({
-            mx,
-            sessionId,
-            room,
-            chunk,
-            roomTailLoaded: false,
-            writeLease: lease,
-          }),
-        checkpointRetry: (after) => update({ retryAfterEventId: after ?? null }),
-        canSavePage: () => canSavePage(roomId),
-        fetchPage: () =>
-          enqueueRoomDeepHistoryJob({
-            mx,
-            sessionId,
-            scheduler,
-            roomId,
-            writeLease: lease,
-            reservePage,
-            canRun: () => current() && !pause(),
-          }),
-        waitForGap: () =>
-          Promise.allSettled(
+      const reason = pause();
+      if (reason) {
+        publishStatus(reason);
+        return;
+      }
+      // Eviction clears the progress too; a previously warmed room can come back empty.
+      const evictedSinceWarm = !intent.snapshot.opened;
+      if (!(await update({ opened: true }))) {
+        publishStatus(isCacheWritable() ? 'error' : 'read-only');
+        return;
+      }
+      publishStatus('saving');
+      const recent = recentLiveEvents(room);
+      if ((!intent.warmed || evictedSinceWarm) && recent.length) {
+        const saved = await saveRecent(room, recent, lease);
+        if (saved && (await bodyBatch(roomId, saved.events, lease)) === false) {
+          await refresh(roomId, lease);
+          return;
+        }
+      }
+      intent.warmed = true;
+
+      // Explicit downloads also repair old retained data skipped by automatic continuation.
+      const progress = await readProgress(roomId);
+      let after = intent.explicit ? undefined : (progress.retryAfterEventId ?? undefined);
+      const pendingIds = intent.explicit
+        ? []
+        : [
+            ...new Set([
+              ...(await missingAttachmentIds(roomId)),
+              ...(progress.undecryptedEventIds ?? []),
+              ...Object.keys(progress.unresolvedRelations ?? {}),
+            ]),
+          ].sort();
+      intent.fullScanPending = false;
+      let retried = 0;
+      do {
+        if (!current() || pause()) break;
+        const batch = intent.explicit
+          ? await loadRoomOfflineEventBatch(sessionId, roomId, after)
+          : await loadPendingRetryBatch(roomId, pendingIds, after);
+        const saved = await persistRoomChunkWithPreferLive({
+          mx,
+          sessionId,
+          room,
+          chunk: batch.events,
+          roomTailLoaded: false,
+          writeLease: lease,
+        });
+        if (saved && (await bodyBatch(roomId, saved.events, lease)) === false) {
+          await refresh(roomId, lease);
+          return;
+        }
+        if (!current() || pause(false)) return;
+        after = batch.nextEventId;
+        if (!(await update({ retryAfterEventId: after ?? null })) || intent.fullScanPending) return;
+        retried += batch.events.length;
+      } while (after && (intent.explicit || retried < historyBudget()));
+
+      while (current() && !pause()) {
+        if (!(await canSavePage(roomId))) return;
+        const page = await enqueueRoomDeepHistoryJob({
+          mx,
+          sessionId,
+          scheduler,
+          roomId,
+          writeLease: lease,
+          reservePage,
+          canRun: () => current() && !pause(),
+        });
+        if (!current()) return;
+        if (!page) {
+          // A gap page can hold the allowance; keep the active status until it settles.
+          await Promise.allSettled(
             scheduler
               .pendingJobs()
               .filter((job) => job.roomId === roomId && job.kind === 'gap-fill')
               .map((job) => job.promise)
-          ),
-        refresh: () => refresh(roomId, lease),
-        onChanged: () => onChanged(roomId),
-      });
+          );
+          if (current()) publishStatus(pause() ?? 'idle');
+          return;
+        }
+        const bodiesAdmitted = await bodyBatch(roomId, page.events, lease);
+        await refresh(roomId, lease);
+        onChanged(roomId);
+        if (bodiesAdmitted === false || intent.fullScanPending) return;
+        if (page.exhausted) {
+          intent.explicit = intent.explicit && intent.snapshot.hasGap;
+          protectDownloads();
+          publishStatus('ready');
+          return;
+        }
+      }
+      if (current()) publishStatus(pause() ?? 'idle');
     } catch (error) {
       if (current())
         publishStatus(
@@ -429,8 +539,7 @@ export const createRoomOfflineController = ({
     controller,
     allowance,
     canSavePage,
-    gapFillAllowance: allowance,
-    canSaveForGapFill: async (id: string) => allowance(id) > 0 && admitRoomWrite(id),
+    canSaveForGapFill: admitRoomWrite,
     isForegroundRoom,
     reservePage,
     recheck,
