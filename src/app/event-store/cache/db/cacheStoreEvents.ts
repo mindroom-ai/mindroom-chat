@@ -777,7 +777,7 @@ const enqueueBackgroundMetaRead = <T>(sessionId: string, run: () => Promise<T>):
 };
 
 export const PAGE_SIZE = 32;
-const yieldMacrotask = (): Promise<void> =>
+export const yieldMacrotask = (): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
@@ -1013,6 +1013,7 @@ type RoomDelete =
 type QueuedRoomDelete = RoomDelete & { lease: CacheStoreWriteLease };
 const pendingRoomDeletes = new Map<string, Map<string, QueuedRoomDelete[]>>();
 
+// Queue one delete batch per session on enqueueCacheWrite, with one transaction per room.
 const enqueueRoomDelete = (sessionId: string, roomId: string, entry: RoomDelete): void => {
   let rooms = pendingRoomDeletes.get(sessionId);
   if (!rooms) {

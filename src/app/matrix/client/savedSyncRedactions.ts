@@ -27,9 +27,9 @@ import { dropSettledScheduledTasks } from './savedSyncScheduledTasks';
 // agent withdrawing its draft) is saved at once, and redactions that come in a burst (a moderator
 // removing several messages) then share one more save, REDACTION_SAVE_GAP_MS after the last one
 // ended. Other changes wait CHANGE_SAVE_GAP_MS after the last save, so busy rooms do not save
-// with every batch. Active interaction defers these saves, but hiding the page flushes a waiting
-// save at once. A batch the SDK saves itself holds everything before it, so a save still waiting
-// is dropped then.
+// with every batch. Navigation motion defers both kinds; scrolling or pointer interaction only
+// defers other changes. Hiding the page flushes a waiting save at once. A batch the SDK saves
+// itself holds everything before it, so a save still waiting is dropped then.
 //
 // The saved sync keeps each event as the server sent it, so a deleted message kept its text there,
 // with its edits, for as long as the saved timeline held it. Before each save, the text of every
@@ -190,7 +190,8 @@ const trimSavedSync = (mx: MatrixClient): void => {
  */
 export const keepRedactionsInSavedSync = (
   mx: MatrixClient,
-  isNavigationMotionActive?: () => boolean
+  isNavigationMotionActive?: () => boolean,
+  isInteractionActive?: () => boolean
 ): (() => void) => {
   let redactionSinceSave = false;
   let changeSinceSave = false;
@@ -200,13 +201,14 @@ export const keepRedactionsInSavedSync = (
   let lastSaveEndedAt = Number.NEGATIVE_INFINITY;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let waitingUntil = Number.POSITIVE_INFINITY;
+  let waitingForRedaction = false;
   let stopped = false;
 
   const dropWaitingSave = () => {
-    if (waiting === undefined) return;
-    clearTimeout(waiting);
+    if (waiting !== undefined) clearTimeout(waiting);
     waiting = undefined;
     waitingUntil = Number.POSITIVE_INFINITY;
+    waitingForRedaction = false;
   };
 
   const requestSave = (gap: number) => {
@@ -219,19 +221,25 @@ export const keepRedactionsInSavedSync = (
     const now = Date.now();
     const hidden =
       typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden');
-    const motionWait =
-      !hidden && isNavigationMotionActive?.() ? now + NAVIGATION_SAVE_RETRY_MS : -Infinity;
+    // Keep the redaction priority when a timer retries with a zero gap.
+    const isRedaction = waitingForRedaction || gap === REDACTION_SAVE_GAP_MS;
+    const isActive = isRedaction
+      ? isNavigationMotionActive
+      : (isInteractionActive ?? isNavigationMotionActive);
+    const motionWait = !hidden && isActive?.() ? now + NAVIGATION_SAVE_RETRY_MS : -Infinity;
     const due = Math.max(lastSaveEndedAt + gap, motionWait);
     const wait = due - now;
     if (wait > 0) {
-      if (due >= waitingUntil) return;
-      dropWaitingSave();
-      waitingUntil = due;
-      waiting = setTimeout(() => {
-        waiting = undefined;
-        waitingUntil = Number.POSITIVE_INFINITY;
-        requestSave(0);
-      }, wait);
+      if (due < waitingUntil) {
+        dropWaitingSave();
+        waitingUntil = due;
+        waiting = setTimeout(() => {
+          waiting = undefined;
+          waitingUntil = Number.POSITIVE_INFINITY;
+          requestSave(0);
+        }, wait);
+      }
+      waitingForRedaction = isRedaction;
       return;
     }
     dropWaitingSave();

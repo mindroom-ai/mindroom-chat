@@ -1,4 +1,6 @@
 import { Page } from '@playwright/test';
+import type { IJoinedRoom, ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
+import { readSessionStore } from './accounts';
 
 type SessionLike = {
   sessionId: string;
@@ -233,6 +235,21 @@ const readStoreRecords = async (
     },
     { names: dbNames, store: storeName }
   );
+
+/** The active account's joined room from the SDK's persisted sync, not the in-memory state. */
+export const readJoinedRoomFromSavedSync = async (
+  page: Page,
+  roomId: string
+): Promise<IJoinedRoom | undefined> => {
+  const { activeSessionId } = await readSessionStore(page);
+  if (!activeSessionId) return undefined;
+  const [dbName] = getExpectedSessionDbNames({ sessionId: activeSessionId });
+  if (!dbName || !(await readIndexedDbNames(page)).includes(dbName)) return undefined;
+  const records = await readStoreRecords(page, [dbName], 'sync');
+  return records
+    .map(({ roomsData }) => (roomsData as ISyncResponse['rooms'])?.join?.[roomId])
+    .find((room) => room !== undefined);
+};
 
 // ISSUE-207 P2.1 (D8): the two legacy per-domain DBs (`mindroom-room-event-cache`,
 // `mindroom-thread-event-cache`) were consolidated into a single

@@ -1,6 +1,6 @@
 import type { IEvent } from 'matrix-js-sdk';
 import { openCacheStore } from './cacheStoreDb';
-import { PAGE_SIZE } from './cacheStoreEvents';
+import { PAGE_SIZE, yieldMacrotask } from './cacheStoreEvents';
 import {
   EVENTS_BY_SCOPE_TS_INDEX,
   EVENTS_STORE,
@@ -40,9 +40,7 @@ export const loadCachedThreadEventsInSpan = async (
     if (!lastKey) return events;
     range = IDBKeyRange.bound(lastKey, upper, true, true);
     // eslint-disable-next-line no-await-in-loop
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 0);
-    });
+    await yieldMacrotask();
   }
 };
 
