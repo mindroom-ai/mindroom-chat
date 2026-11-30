@@ -25,7 +25,6 @@ import { ORIGINAL_SENDER_KEY } from '../../../matrix/protocol/originalSender';
 import { readThreadSignals } from '../threadSignals';
 import { threadTitleText } from '../threadText';
 import { getCompactThreadRootBodyPreviewText } from '../../../event-store/threads/compactThreadRootData';
-import { getThreadPrimarySummaryText } from '../../../event-store/threads/threadPresentation';
 import { getBundledThreadPreviews } from '../../../event-store/threads/threadBundledPreviews';
 import { hasLoadedEveryThreadReply } from '../../../event-store/threads/threadUtils';
 import {
@@ -507,7 +506,7 @@ describe('thread involvement and agent attribution with SDK events', () => {
 });
 
 describe('crossRoomThreadIndex', () => {
-  it('uses the room preview for an untitled Markdown table while keeping its link searchable', () => {
+  it('uses the Compact preview and link label for an untitled Markdown table', () => {
     const url = 'https://example.org/useId';
     const root = makeEvent({
       id: '$root',
@@ -525,10 +524,8 @@ describe('crossRoomThreadIndex', () => {
     const preview = 'Tree · Color · Pine · Green';
 
     expect(getCompactThreadRootBodyPreviewText(root, { room, eventId: '$root' })).toBe(preview);
-    expect(getThreadPrimarySummaryText(entry.threadRecord.presentation)).toBe(preview);
     expect(threadTitleText(entry, i18next.t)).toBe(preview);
     expect(entry.rootPreviewText).toBe(preview);
-    expect(entry.searchableText).toContain(url);
   });
 
   it('gives a formatting-only root a nonblank title', () => {
@@ -558,8 +555,8 @@ describe('crossRoomThreadIndex', () => {
     });
 
     expect(entry).toBeDefined();
-    expect(entry?.searchableText).toContain('Root preview');
-    expect(entry?.searchableText).toContain('Summary text');
+    expect(entry?.searchableText).toContain('root preview');
+    expect(entry?.searchableText).toContain('summary text');
     expect(entry?.searchableText).not.toContain('reply-only-secret-token');
   });
 

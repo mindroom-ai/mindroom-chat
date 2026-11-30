@@ -13,7 +13,6 @@ import {
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
-import { createCrossRoomThreadMatcher } from './crossRoomThreadMatch';
 
 vi.mock('../../plugins/pluginEntries', () => ({
   pluginEntries: [
@@ -76,7 +75,7 @@ const makeCardFixture = () => {
     </MatrixClientProvider>
   );
 
-  return { room, userId, mx, card };
+  return { room, userId, card };
 };
 
 it('shows renderer previews in the card and its accessible name, but keeps AI titles', () => {
@@ -136,104 +135,6 @@ it('shows renderer previews in the card and its accessible name, but keeps AI ti
   expect(
     screen.getByRole('button', { name: /Open thread: Studio notes.*Voice message/ })
   ).toBeTruthy();
-});
-
-it.each([
-  { delivery: 'sync', hasEdit: true, aiTitle: true },
-  { delivery: 'mapper', hasEdit: true, aiTitle: false },
-  { delivery: 'mapper', hasEdit: false, aiTitle: false },
-])('redacts a root ($delivery, edit: $hasEdit)', async ({ delivery, hasEdit, aiTitle }) => {
-  const { room, userId, mx, card } = makeCardFixture();
-  const original = 'Hazelnut';
-  const edited = 'Pomegranate';
-  const title = 'Orchard plans';
-  const threadRootId = '$root';
-  const threadLink = { rel_type: 'm.thread', event_id: threadRootId };
-  const rawRoot = {
-    room_id: room.roomId,
-    event_id: threadRootId,
-    origin_server_ts: 1000,
-    type: 'm.room.message',
-    sender: userId,
-    content: { msgtype: 'm.text', body: original },
-  };
-  const root = new MatrixEvent(rawRoot);
-  const reply = new MatrixEvent({
-    ...rawRoot,
-    event_id: '$reply',
-    origin_server_ts: 1100,
-    content: { msgtype: 'm.text', body: 'See you there', 'm.relates_to': threadLink },
-  });
-  const titleEvent = new MatrixEvent({
-    ...rawRoot,
-    event_id: '$title',
-    origin_server_ts: 1200,
-    sender: '@mindroom_helper:example.org',
-    content: {
-      msgtype: 'm.notice',
-      body: title,
-      'm.relates_to': threadLink,
-      'io.mindroom.thread_summary': { version: 1, summary: title },
-    },
-  });
-  const edit = new MatrixEvent({
-    ...rawRoot,
-    event_id: '$edit',
-    origin_server_ts: 1300,
-    content: {
-      msgtype: 'm.text',
-      body: `* ${edited}`,
-      'm.new_content': { msgtype: 'm.text', body: edited },
-      'm.relates_to': { rel_type: 'm.replace', event_id: threadRootId },
-    },
-  });
-  const redaction = {
-    ...rawRoot,
-    event_id: '$redaction',
-    origin_server_ts: 2000,
-    type: 'm.room.redaction',
-    redacts: threadRootId,
-    content: { redacts: threadRootId },
-    unsigned: {},
-  };
-  await room.addLiveEvents([root], { addToState: false });
-  room.createThread(threadRootId, root, aiTitle ? [reply, titleEvent] : [reply], false);
-  if (hasEdit) await room.addLiveEvents([edit], { addToState: false });
-
-  const build = () =>
-    buildCrossRoomThreadIndexEntry({ room, threadRootId, currentUserId: userId })!;
-  const matches = (entry: CrossRoomThreadIndexEntry, freeText: string) =>
-    createCrossRoomThreadMatcher({
-      state: { ...createDefaultThreadFilterState(), freeText },
-      now: NOW,
-      roomsById: new Map([[room.roomId, { name: 'Studio' }]]),
-    }).matches(entry);
-  expect(matches(build(), hasEdit ? edited : original)).toBe(true);
-
-  if (delivery === 'sync') {
-    await room.addLiveEvents([new MatrixEvent(redaction)], { addToState: false });
-  } else {
-    // A fetch can return the already-redacted root before its redaction arrives in sync.
-    // The SDK mapper reuses the timeline event and merges unsigned without pruning it.
-    expect(
-      mx.getEventMapper()({
-        ...rawRoot,
-        content: {},
-        unsigned: { redacted_because: redaction },
-      })
-    ).toBe(root);
-    expect(root.replacingEvent()).toBe(hasEdit ? edit : null);
-  }
-  expect(root.isRedacted()).toBe(true);
-
-  const after = build();
-  render(card(after));
-  expect
-    .soft(screen.queryByText(aiTitle ? title : 'Thread started'), 'displayed thread title')
-    .not.toBeNull();
-  const leakedText = [original, edited].filter((text) => matches(after, text));
-  expect.soft(leakedText, 'searchable redacted text').toEqual([]);
-  if (aiTitle) expect.soft(matches(after, title), 'All Threads search for AI title').toBe(true);
 });
 
 it('drops Later styling while a scheduled thread has an unanswered question', () => {

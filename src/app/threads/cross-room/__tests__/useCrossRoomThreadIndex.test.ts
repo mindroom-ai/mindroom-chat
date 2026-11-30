@@ -1114,7 +1114,7 @@ describe('useCrossRoomThreadIndex', () => {
     const entry = store.get(crossRoomThreadIndexAtom).entries.get(key);
     expect(entry?.rootPreviewText).toBe('Decrypted needle root');
     expect(entry?.summaryText).toBe('Decrypted needle root');
-    expect(entry?.searchableText).toContain('Decrypted needle');
+    expect(entry?.searchableText).toContain('decrypted needle');
   });
 
   it('refreshes a tracked entry when one of its visible replies decrypts', async () => {
@@ -1293,7 +1293,7 @@ describe('useCrossRoomThreadIndex', () => {
     const key = getCrossRoomThreadIndexKey(room.roomId, '$root');
     expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.isInvolved).toBe(false);
     expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.searchableText).toContain(
-      'Original reply summary'
+      'original reply summary'
     );
 
     const editedReplyContent = {
@@ -1323,7 +1323,7 @@ describe('useCrossRoomThreadIndex', () => {
 
     const entry = store.get(crossRoomThreadIndexAtom).entries.get(key);
     expect(entry?.isInvolved).toBe(true);
-    expect(entry?.searchableText).toContain('Edited encrypted reply needle');
+    expect(entry?.searchableText).toContain('edited encrypted reply needle');
   });
 
   it('refreshes involvement when a visible reply edit adds and removes a direct mention', async () => {
@@ -1413,7 +1413,7 @@ describe('useCrossRoomThreadIndex', () => {
 
     const key = getCrossRoomThreadIndexKey(room.roomId, '$root');
     expect(store.get(crossRoomThreadIndexAtom).entries.get(key)?.searchableText).not.toContain(
-      'Cached-only needle'
+      'cached-only needle'
     );
 
     await act(async () => {
@@ -1428,7 +1428,7 @@ describe('useCrossRoomThreadIndex', () => {
 
     const entry = store.get(crossRoomThreadIndexAtom).entries.get(key);
     expect(entry?.summaryText).toBe('Cached-only needle summary');
-    expect(entry?.searchableText).toContain('Cached-only needle');
+    expect(entry?.searchableText).toContain('cached-only needle');
   });
 
   it('publishes one snapshot for one coalesced bootstrap flush instead of one per thread', async () => {

@@ -37,10 +37,8 @@ export const threadTitleText = (
   entry: Pick<CrossRoomThreadIndexEntry, 'threadRecord'>,
   t: TFunction
 ): string =>
-  revealDirectionControls(
-    getThreadPrimarySummaryText(entry.threadRecord.presentation, t) ??
-      t('mindroomUi.threads.compactThreadCardViewModel.threadStarted')
-  );
+  getThreadPrimarySummaryText(entry.threadRecord.presentation, t) ??
+  t('mindroomUi.threads.compactThreadCardViewModel.threadStarted');
 
 /**
  * The thread index's own preview of the newest reply, for a thread whose loaded messages hold no

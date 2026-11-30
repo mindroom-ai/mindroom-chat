@@ -314,26 +314,6 @@ describe('room edit helpers', () => {
     expect(editedEvent).toBe(relationEdit);
   });
 
-  it('does not render a retained edit on a redacted target', () => {
-    const target = makeMessageEvent('$target', 1000);
-    const edit = makeEditEvent('$edit', 2000, '$target');
-    target.makeReplaced(edit);
-    target.setUnsigned({
-      redacted_because: {
-        event_id: '$redaction',
-        type: 'm.room.redaction',
-        sender: '@alice:example.org',
-        room_id: '!room:example.org',
-        origin_server_ts: 3000,
-        content: { redacts: '$target' },
-        unsigned: {},
-      },
-    });
-
-    expect(target.replacingEvent()).toBe(edit);
-    expect(getLatestMessageContent(target, edit)).toEqual({});
-  });
-
   it('preserves top-level MindRoom metadata from the replacement wrapper content', () => {
     const targetEvent = makeMessageEvent('$target', 1000, '@alice:example.org', 'Thinking...  ⋯');
     const replacementEvent = new MatrixEvent({

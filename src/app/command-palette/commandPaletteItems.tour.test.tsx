@@ -3,10 +3,11 @@ import type { ReactNode } from 'react';
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import i18next, { createInstance } from 'i18next';
 import { Provider, createStore } from 'jotai';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type IContent } from 'matrix-js-sdk';
 import { I18nextProvider } from 'react-i18next';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import ar from '../i18n/locales/ar.json';
 import de from '../i18n/locales/de.json';
 import { tourAtom } from '../navigation/tourState';
 import {
@@ -59,7 +60,20 @@ vi.mock('./useCommandPalettePeople', async (importOriginal) => ({
 
 afterEach(cleanup);
 
-const renderSource = (store = createStore(), i18n = i18next) => {
+const renderSource = (i18n = i18next, content?: IContent) => {
+  const store = createStore();
+  if (content) {
+    const room = new Room('!studio:example.org', client, client.getSafeUserId());
+    const root = new MatrixEvent({ event_id: '$root', type: 'm.room.message', content });
+    const entry = buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: '$root',
+      threadRootEvent: root,
+    })!;
+    const snapshot = emptyCrossRoomThreadIndexSnapshot();
+    snapshot.entries.set(entry.key, entry);
+    store.set(crossRoomThreadIndexAtom, snapshot);
+  }
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <I18nextProvider i18n={i18n}>
@@ -86,89 +100,36 @@ describe('useCommandPaletteSource tour actions', () => {
   });
 });
 
-it('shows a title for formatting-only thread roots found by their hidden raw text', () => {
-  const room = new Room('!studio:example.org', client, client.getSafeUserId());
-  const root = new MatrixEvent({
-    event_id: '$root',
-    type: 'm.room.message',
-    content: { msgtype: 'm.text', body: '![](mxc://example.org/diagram)' },
+it('matches and marks the localized thread title in the palette', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'de', resources: { de: { translation: de } } });
+  const { threads: items } = renderSource(i18n, {
+    msgtype: 'm.audio',
+    body: 'recording.ogg',
+    'org.matrix.msc3245.voice': {},
   });
-  const entry = buildCrossRoomThreadIndexEntry({
-    room,
-    threadRootId: '$root',
-    threadRootEvent: root,
-  })!;
-  const snapshot = emptyCrossRoomThreadIndexSnapshot();
-  snapshot.entries.set(entry.key, entry);
-  const store = createStore();
-  store.set(crossRoomThreadIndexAtom, snapshot);
-  const { threads } = renderSource(store);
-  const results = matchCommandPaletteSection({
-    items: threads,
-    query: 'diagram',
-    config: commandPaletteSearchConfig.threads,
-  });
+  const title = 'Sprachnachricht';
+  expect(
+    matchCommandPaletteSection({ items, query: title, config: commandPaletteSearchConfig.threads })
+  ).toMatchObject([{ item: { summaryText: title }, marks: { summaryText: [[0, title.length]] } }]);
+});
 
+it('keeps Arabic tool count isolates while revealing a control in thread prose', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'ar', resources: { ar: { translation: ar } } });
+  const { threads: items } = renderSource(i18n, {
+    msgtype: 'm.text',
+    body: '🔧 `lookup` [1]\n\nItem\u202e.txt',
+  });
   render(
     <CommandPaletteList
       id="palette"
       label="Results"
-      sections={[{ id: 'threads', title: 'Threads', items: results.map(({ item }) => item) }]}
+      sections={[{ id: 'threads', title: 'Threads', items }]}
       onHighlight={vi.fn()}
       onSelect={vi.fn()}
     />
   );
-
-  const row = screen.getByRole('option');
-  expect(row.textContent).toContain('Thread started');
-  expect(row.textContent).not.toContain('diagram');
-});
-
-it('matches and highlights the localized voice title shown in the palette', async () => {
-  const i18n = createInstance();
-  await i18n.init({ lng: 'de', resources: { de: { translation: de } } });
-  const room = new Room('!studio:example.org', client, client.getSafeUserId());
-  const snapshot = emptyCrossRoomThreadIndexSnapshot();
-  for (const [id, content] of [
-    ['$voice', { msgtype: 'm.audio', body: 'recording.ogg', 'org.matrix.msc3245.voice': {} }],
-    ['$plain', { msgtype: 'm.text', body: 'Plan a voice message tomorrow' }],
-  ] as const) {
-    const root = new MatrixEvent({ event_id: id, type: 'm.room.message', content });
-    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: id, threadRootEvent: root })!;
-    snapshot.entries.set(entry.key, entry);
-  }
-  const store = createStore();
-  store.set(crossRoomThreadIndexAtom, snapshot);
-  const { threads } = renderSource(store, i18n);
-  const match = (query: string) =>
-    matchCommandPaletteSection({ items: threads, query, config: commandPaletteSearchConfig.threads });
-  const voiceResults = match('Sprachnachricht');
-  const plainResults = match('tomorrow');
-  expect(voiceResults.map(({ item }) => item.threadId)).toEqual(['$voice']);
-  expect(plainResults.map(({ item }) => item.threadId)).toEqual(['$plain']);
-  const results = [...voiceResults, ...plainResults];
-
-  render(
-    <I18nextProvider i18n={i18n}>
-      <CommandPaletteList
-        id="palette"
-        label="Results"
-        sections={[
-          {
-            id: 'threads',
-            title: 'Threads',
-            items: results.map(({ item }) => item),
-            marks: new Map(results.map(({ item, marks }) => [item.id, marks])),
-          },
-        ]}
-        onHighlight={vi.fn()}
-        onSelect={vi.fn()}
-      />
-    </I18nextProvider>
-  );
-
-  const [voice, plain] = screen.getAllByRole('option');
-  expect(voice?.textContent).toContain('Sprachnachricht');
-  expect(voice?.querySelector('mark')?.textContent).toBe('Sprachnachricht');
-  expect(plain?.querySelector('mark')?.textContent).toBe('tomorrow');
+  const count = new Intl.NumberFormat('ar').format(1);
+  expect(screen.getByRole('option').textContent).toContain(`🔧 ⁨${count}⁩ أداة · Item<U+202E>.txt`);
 });

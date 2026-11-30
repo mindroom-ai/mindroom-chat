@@ -96,7 +96,6 @@ export type CommandPaletteThreadItem = CommandPaletteBaseItem & {
   roomId: string;
   threadId: string;
   summaryText: string;
-  rawText?: readonly string[];
   isFallbackSummary?: boolean;
   roomName: string;
   participantNames?: string[];

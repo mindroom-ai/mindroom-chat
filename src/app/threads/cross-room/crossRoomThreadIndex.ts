@@ -13,10 +13,7 @@ import { resolveThreadInvolvement } from '../../event-store/threads/threadInvolv
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
-import {
-  getEventPreviewContent,
-  getPreferredVisibleThreadReplyEvents,
-} from '../../event-store/threads/threadUtils';
+import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { isThreadResolved } from '../../event-store/threads/threadTags';
@@ -303,10 +300,6 @@ export const buildCrossRoomThreadIndexEntry = ({
     currentUserId,
   });
   const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';
-  const rootContent = getEventPreviewContent(resolvedRootEvent);
-  const raw = rootContent?.body ?? rootContent?.topic ?? rootContent?.name;
-  const rootSearchText =
-    typeof raw === 'string' && rootContent?.msgtype !== 'm.bad.encrypted' ? raw : rootPreviewText;
   const visibleReplies = getPreferredVisibleThreadReplyEvents(thread);
   const { isInvolved, isForUser, pendingOwnFirstReplyTs } = resolveThreadInvolvement({
     room,
@@ -380,7 +373,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     isForUser,
     summaryText,
     rootPreviewText,
-    searchableText: `${rootSearchText} ${summaryText}`.trim(),
+    searchableText: normalizeThreadSearchText(`${rootPreviewText} ${summaryText}`),
     tags: threadRecord.status.tags,
     generation: 0,
   };
