@@ -33,6 +33,8 @@ const tokens = createVar();
 const cost = createVar();
 const time = createVar();
 const foldedTitle = createVar();
+const foldedColumns = createVar();
+const typing = createVar();
 // The logo tile of a nested job, of several jobs' stacked sub-agents and of one job's title.
 const smallLogo = '1.25rem';
 const button = config.size.X500;
@@ -47,7 +49,7 @@ const actionReach = '8px';
 const actionGap = createVar();
 const actions = `calc(${actionSlots} * ${button} + (${actionSlots} - 1) * ${actionGap})`;
 const narrowRows = `${logoSize} minmax(0, 1fr) ${time} ${actions}`;
-const narrowFolded = `${logoSize} ${foldedTitle} ${time} auto`;
+const narrowFolded = `${logoSize} ${foldedTitle}`;
 
 // The typing bar's size and material; the rows inside take no surface of their own. Listed jobs
 // sit above the title line, though they follow the title in reading and focus order.
@@ -577,7 +579,8 @@ const inlineStatus = `${Status}:has(> ${InlineTyping})`;
 globalStyle(`${inlineStatus} ${Title}`, {
   '@container': { [compactJumpArea]: visuallyHidden },
 });
-globalStyle(`${inlineStatus} ${Stack}, ${Bar}:has(${InlineTyping}) ${StopAll} > span`, {
+// Keep the compact Stop icon at the same edge with or without typing.
+globalStyle(`${inlineStatus} ${Stack}, ${StopAll} > span`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
 });
 // Let the warning's words give way, but reserve the icon alongside the job and typing counts.
@@ -617,10 +620,14 @@ export const Folded = style({
   gridColumn: '1 / -1',
   position: 'relative',
   minHeight: lineHeight,
-  gridTemplateColumns: `${logoSize} ${foldedTitle} ${calls} ${tokens} ${cost} ${time} auto`,
-  vars: { [logoSize]: smallLogo, [foldedTitle]: 'minmax(0, 1fr)' },
+  gridTemplateColumns: `${foldedColumns} ${time} auto`,
+  vars: {
+    [logoSize]: smallLogo,
+    [foldedTitle]: 'minmax(0, 1fr)',
+    [foldedColumns]: `${narrowFolded} ${calls} ${tokens} ${cost}`,
+  },
   '@container': {
-    [phone]: { gridTemplateColumns: narrowFolded },
+    [phone]: { vars: { [foldedColumns]: narrowFolded } },
   },
 });
 
@@ -631,7 +638,7 @@ globalStyle(`${Quiet} ${GroupHeading}, ${Quiet} ${Job}`, {
   gridTemplateColumns: narrowRows,
 });
 globalStyle(`${Quiet} ${Folded}`, {
-  gridTemplateColumns: narrowFolded,
+  vars: { [foldedColumns]: narrowFolded },
 });
 
 // Its headline, then who and what it does on the same line, in the room the headline leaves, so it
@@ -655,22 +662,23 @@ globalStyle(`${FoldedText} > ${Detail}`, {
 // not reach into the time beside it.
 globalStyle(`${Quiet} ${FoldedText} > ${Headline}`, { minWidth: 0, overflow: 'hidden' });
 
-// After the fixed columns, share the remaining width between the title and a typing name.
+// Share the width left by the fixed columns between the title and a typing name.
 // A count instead gets its full intrinsic width, with the title taking what it leaves.
 const inlineFolded = `${Folded}:has(> ${InlineTyping})`;
 globalStyle(inlineFolded, {
   '@container': {
     [compactJumpArea]: {
+      gridTemplateColumns: `${typing} ${foldedColumns} auto`,
       vars: {
         [gap]: config.space.S100,
         [foldedTitle]: 'minmax(0, 2fr)',
-        [time]: 'minmax(auto, 1fr)',
+        [typing]: 'minmax(auto, 1fr)',
       },
     },
   },
 });
 globalStyle(`${Folded}:has(> ${InlineTyping}[data-typing-count])`, {
-  '@container': { [compactJumpArea]: { vars: { [time]: 'max-content' } } },
+  '@container': { [compactJumpArea]: { vars: { [typing]: 'max-content' } } },
 });
 globalStyle(`${inlineFolded} > ${Elapsed}`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
@@ -726,7 +734,7 @@ export const FoldedActions = style({
 // On the title line its buttons and Stopping are a line tall, as the title line's are, so the bar
 // keeps the typing strip's height with Stop or without it.
 globalStyle(`${FoldedActions} > *`, { blockSize: lineHeight });
-// Leave the first action's hit extension outside the typing button across the compact grid gap.
+// Leave the first action's hit extension outside the title's hit area across the compact grid gap.
 globalStyle(`${inlineFolded} > ${FoldedActions}`, {
   '@container': {
     [compactJumpArea]: {
@@ -735,14 +743,15 @@ globalStyle(`${inlineFolded} > ${FoldedActions}`, {
   },
 });
 
-// Open, Thread and Stop keep their full touch targets. On a phone with all three, give the
-// decorative tile, chevron and some padding to the job title and its approval pill.
-const tightFolded = `${inlineFolded}:has(> ${FoldedActions} > :nth-child(3))`;
+// With all three actions in a narrow room, keep the Stop at the same edge with or without typing.
+// While typing shares the line, give the tile and chevron's room to the title and its approval pill.
+const threeActions = `> ${FoldedActions} > :nth-child(3)`;
+const tightFolded = `${inlineFolded}:has(${threeActions})`;
 const tightRoom = `${roomArea} (width < 26rem)`;
 globalStyle(tightFolded, {
-  '@container': { [tightRoom]: { gridTemplateColumns: `${foldedTitle} ${time} auto` } },
+  '@container': { [tightRoom]: { vars: { [foldedColumns]: foldedTitle } } },
 });
-globalStyle(`${Bar}:has(${Folded} > ${InlineTyping}):has(${FoldedActions} > :nth-child(3))`, {
+globalStyle(`${Bar}:has(${Folded} ${threeActions})`, {
   '@container': {
     [tightRoom]: { '@media': { '(pointer: coarse)': { paddingInline: config.space.S100 } } },
   },

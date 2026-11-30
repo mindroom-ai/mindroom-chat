@@ -318,11 +318,14 @@ it('opens inline typing details without listing the job or putting the live stat
   render(null, true, false, room, undefined, ['Avery']);
   const folded = container.querySelector('[data-job-folded]')!;
   const inline = folded.querySelector<HTMLElement>('[data-inline-typing]')!;
-  const trigger = within(inline).getByRole('button', { name: 'Avery' });
   const message = tr('featureUi.room.typing.statusSingle', { names: '\u2068Avery\u2069' });
+  const trigger = within(inline).getByRole('button', { name: message });
   expect(trigger.querySelector('b[dir="auto"]')?.textContent).toBe('Avery');
   expect(inline.closest('button')).toBeNull();
-  expect(inline.nextElementSibling?.querySelector('[data-cancel-job]')).toBeTruthy();
+  expect(folded.firstElementChild).toBe(inline);
+  expect(inline.nextElementSibling?.matches('[data-job-logo]')).toBe(true);
+  const stop = button(cancelA)!;
+  expect(toggle()!.compareDocumentPosition(stop)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(trigger.nextElementSibling?.matches('[role="status"]')).toBe(true);
   expect(trigger.nextElementSibling?.textContent).toBe(message);
 
@@ -349,11 +352,12 @@ it('keeps the full jobs heading and one jobs status when a compact typing count 
   const message = tr('featureUi.room.typing.statusMultiple', {
     names: '\u2068Avery\u2069 and \u2068ميكا\u2069',
   });
-  expect(inline.previousElementSibling).toBe(jobsToggle);
+  const stopAll = screen.getByRole('button', { name: 'mindroomUi.backgroundJobs.stopAll' });
+  const trigger = within(inline).getByRole('button', { name: message });
+  expect(inline.nextElementSibling).toBe(jobsToggle);
+  expect(jobsToggle.compareDocumentPosition(stopAll)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(inline.dataset.typingCount).toBe('2');
-  const trigger = within(inline).getByRole('button', {
-    name: tr('featureUi.room.typing.inlineCount', { count: 2 }),
-  });
+  expect(trigger.textContent).toBe(tr('featureUi.room.typing.inlineCount', { count: 2 }));
   expect(within(inline).getByRole('status').textContent).toBe(message);
   expect(screen.getByRole('button', { name: fullName })).toBe(jobsToggle);
   expect(within(jobsToggle).getByRole('status').textContent).toBe(heading);

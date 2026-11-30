@@ -5,7 +5,8 @@ import { compactJumpArea } from '../ui/styles/roomArea.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { touchTarget } from '../ui/styles/touchTarget';
 
-const nextToInlineTyping = `${DockBars}:has([data-inline-typing]) +`;
+// Beside jobs, keep the compact chip the same width as typing comes and goes.
+const nextToJobs = `${DockBars}:has([data-jobs-bar]) +`;
 
 // At the end of the dock's row, above the composer, beside the typing strip and the jobs bar: as
 // wide as its names, up to half the row, and as tall as the bars beside it. Short landscape
@@ -19,11 +20,11 @@ export const Following = style({
   marginInlineStart: 'auto',
   '@media': { [shortViewport]: { display: 'none' } },
   '@container': {
-    [compactJumpArea]: { selectors: { [`${nextToInlineTyping} &`]: { flexShrink: 0 } } },
+    [compactJumpArea]: { selectors: { [`${nextToJobs} &`]: { flexShrink: 0 } } },
   },
 });
 
-const compactFollowing = `${nextToInlineTyping} ${Following}`;
+const compactFollowing = `${nextToJobs} ${Following}`;
 
 // A frosted label: tint and blur only, no rim or shadow, lighter than the bars beside it.
 export const FollowingButton = style({

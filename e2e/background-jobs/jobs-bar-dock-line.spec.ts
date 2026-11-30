@@ -40,10 +40,11 @@ const expectWholeCount = async (count: Locator) => {
       const trigger = label.closest('button')!.getBoundingClientRect();
       const bar = label.closest('[data-jobs-bar]')!;
       const toggle = bar.querySelector('button[aria-expanded]');
-      const preceding = bar.querySelector('[data-job-folded]')
-        ? toggle?.parentElement?.parentElement
-        : toggle;
-      const control = bar.querySelector('[data-job-open], button[aria-label="Stop all"]');
+      const folded = bar.querySelector('[data-job-folded]');
+      const title = folded ? toggle?.parentElement?.parentElement : toggle;
+      const stop = folded
+        ? folded.querySelector('[data-cancel-job]')
+        : bar.querySelector('button[aria-label="Stop all"]');
       const range = document.createRange();
       range.selectNodeContents(label);
       const ink = range.getBoundingClientRect();
@@ -51,11 +52,11 @@ const expectWholeCount = async (count: Locator) => {
         ink.width > 0 &&
         ink.left >= trigger.left &&
         ink.right <= trigger.right + 0.5 &&
-        preceding != null &&
-        preceding.getBoundingClientRect().right <= trigger.left + 0.5 &&
-        preceding.scrollWidth <= preceding.clientWidth + 1 &&
-        control !== null &&
-        trigger.right <= control.getBoundingClientRect().left
+        title != null &&
+        trigger.right <= title.getBoundingClientRect().left + 0.5 &&
+        title.scrollWidth <= title.clientWidth + 1 &&
+        stop !== null &&
+        title.getBoundingClientRect().right <= stop.getBoundingClientRect().left
       );
     })
   ).toBe(true);
@@ -219,7 +220,8 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await openRoom(page);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
     const { bar, title, strip, rows, inline, following } = dock(page);
-    const typing = inline.getByRole('button', { name: '2 typing', exact: true });
+    const typing = inline.getByRole('button', { name: / are typing\.$/ });
+    const stopAll = bar.getByRole('button', { name: 'Stop all', exact: true });
     const count = typing.getByText('2 typing', { exact: true });
     const reader = following.getByRole('button', {
       name: `${readerName} is following the conversation.`,
@@ -235,10 +237,12 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await title.tap();
     await expect(rows).toHaveCount(2);
     const beforeTyping = await geometry(page);
+    const stopAllX = (await stopAll.boundingBox())!.x;
     await setTyping(true);
     await expectWholeCount(count);
     await expect(reader).toBeVisible();
-    expect((await reader.boundingBox())!.width).toBeLessThan(readerWidth / 2);
+    expect((await reader.boundingBox())!.width).toBeCloseTo(readerWidth, 0);
+    expect((await stopAll.boundingBox())!.x).toBeCloseTo(stopAllX, 0);
     await expect(strip).toBeHidden();
     await expect(title).toHaveAccessibleName(titleName);
     await expect(bar.getByRole('status').filter({ hasText: /^2 background jobs$/ })).toHaveCount(1);
@@ -253,6 +257,7 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await expectWholeCount(count);
     const closed = await geometry(page);
     expect(closed.line!.top).toBeCloseTo(typedWhileListed.line!.top, 0);
+    await expectSeparateTouchTargets(typing.or(title).or(stopAll).or(reader));
 
     await typing.tap();
     const tip = page.getByRole('tooltip');
@@ -268,6 +273,10 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await page.keyboard.press('Escape');
     await expect(page.getByText('Seen by', { exact: true })).toBeHidden();
 
+    await setTyping(false);
+    await expect(inline).toHaveCount(0);
+    expect((await stopAll.boundingBox())!.x).toBeCloseTo(stopAllX, 0);
+
     // One waiting workflow shows Open, Thread and Stop with typing and Following on the same line.
     await publishJobs([
       { ...jobs[1], kind: 'workflow', workflow: 'wf-11111111111111111111111111111111' },
@@ -279,26 +288,33 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await markRead(workflowLatest);
     const folded = page.locator('[data-job-folded]');
     const actions = folded.locator('[data-job-open], [data-job-thread], [data-cancel-job]');
+    const foldedTitle = folded.getByRole('button', { name: 'Workflow', exact: true });
+    const foldedStop = folded.locator('[data-cancel-job]');
     await expect(actions).toHaveCount(3);
-    await expect(folded.getByRole('button', { name: 'Workflow', exact: true })).toBeVisible();
     await expect(folded.getByRole('button', { name: 'Review approval: Workflow' })).toBeVisible();
-    await expectWholeCount(count);
-
-    await page.setViewportSize({ width: 320, height: 812 });
-    await expectWholeCount(count);
     await expect(reader).toBeVisible();
-    expect(
-      await actions.first().evaluate((button) => getComputedStyle(button.parentElement!).gap)
-    ).toBe('16px');
     const hitTargets = actions.or(typing).or(reader);
-    await expect(hitTargets).toHaveCount(5);
-    await expectSeparateTouchTargets(hitTargets);
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 812 });
+      const stopX = (await foldedStop.boundingBox())!.x;
+      await setTyping(true);
+      await expectWholeCount(count);
+      expect((await foldedStop.boundingBox())!.x).toBeCloseTo(stopX, 0);
+      expect(
+        await actions.first().evaluate((button) => getComputedStyle(button.parentElement!).gap)
+      ).toBe('16px');
+      await expect(hitTargets).toHaveCount(5);
+      await expectSeparateTouchTargets(hitTargets);
+      await foldedTitle.tap({ trial: true });
+      await setTyping(false);
+      await expect(inline).toHaveCount(0);
+      expect((await foldedStop.boundingBox())!.x).toBeCloseTo(stopX, 0);
+    }
   } finally {
     await phone.close();
   }
 
   // Use the default desktop context, signed in as the same reader on a separate device.
-  await setTyping(false);
   await publishJobs(jobs);
   await desktop.setViewportSize({ width: 1280, height: 800 });
   await openRoom(desktop);

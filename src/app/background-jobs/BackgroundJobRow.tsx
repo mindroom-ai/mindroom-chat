@@ -393,6 +393,7 @@ export function BackgroundJobRow({
       data-job-folded={folded ? '' : undefined}
       data-job-reviewable={reviewableRow ? '' : undefined}
     >
+      {folded?.inlineTyping}
       <JobLogo room={room} item={item} small={nested || !!folded} />
       <span className={folded ? css.FoldedText : css.JobText}>
         <span className={css.Headline}>
@@ -477,7 +478,6 @@ export function BackgroundJobRow({
           </span>
         ))}
       <JobElapsed startedAt={item.startedAt} endedAt={endedAt} />
-      {folded?.inlineTyping}
       <span className={folded ? css.FoldedActions : css.Actions}>
         {folded && onOpen && <OpenButton name={headline} onOpen={onOpen} />}
         {elsewhere && <ThreadButton room={room} threadId={item.threadId!} />}

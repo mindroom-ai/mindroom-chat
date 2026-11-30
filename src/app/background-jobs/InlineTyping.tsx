@@ -24,7 +24,7 @@ export function InlineTyping({ names }: { names: readonly string[] }) {
       data-inline-typing=""
       data-typing-count={single ? undefined : names.length}
     >
-      <TipButton className={css.Trigger} tip={message} align="Center">
+      <TipButton className={css.Trigger} tip={message} align="Start" aria-label={message}>
         <TypingDots />
         <Label dir={single ? 'auto' : undefined} className={single ? css.Name : undefined}>
           {single ? names[0] : t('featureUi.room.typing.inlineCount', { count: names.length })}

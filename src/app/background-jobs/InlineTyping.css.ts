@@ -24,8 +24,8 @@ export const InlineTyping = style({
       boxSizing: 'content-box',
       alignItems: 'center',
       minInlineSize: 0,
-      paddingInlineStart: config.space.S100,
-      borderInlineStart: `1px solid ${color.SurfaceVariant.ContainerLine}`,
+      paddingInlineEnd: config.space.S100,
+      borderInlineEnd: `1px solid ${color.SurfaceVariant.ContainerLine}`,
       selectors: {
         // Reserve the divider, dots and localized count rather than truncating the count.
         '&[data-typing-count]': { flex: 'none', minInlineSize: 'min-content' },

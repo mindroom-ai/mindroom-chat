@@ -395,6 +395,7 @@ function BackgroundJobsBarActive({
             />
           ) : (
             <small className={css.Status}>
+              {inlineTyping}
               <button
                 ref={toggle}
                 type="button"
@@ -412,7 +413,6 @@ function BackgroundJobsBarActive({
                   <Icon src={Icons.ChevronTop} size="100" aria-hidden />
                 </span>
               </button>
-              {inlineTyping}
             </small>
           )}
           {expanded && (
