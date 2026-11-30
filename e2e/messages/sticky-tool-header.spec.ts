@@ -85,7 +85,10 @@ const readGeometry = (toggle: Locator, options: GeometryOptions) =>
     });
     const rect = scroller.getBoundingClientRect();
     const { scrollPaddingBottom } = getComputedStyle(scroller);
-    const { y, height } = button.getBoundingClientRect();
+    const { x, y, height } = button.getBoundingClientRect();
+    const icon = button.firstElementChild?.getBoundingClientRect();
+    if (!icon) throw new Error('Tool disclosure has no icon');
+    const top = scroller.scrollTop;
     const chromeBottom = Math.max(
       ...chromeSelectors.map((selector) => {
         const bar = document.querySelector(selector);
@@ -94,10 +97,14 @@ const readGeometry = (toggle: Locator, options: GeometryOptions) =>
       })
     );
     return {
+      x,
       y,
       height,
-      top: scroller.scrollTop,
+      iconX: icon.x,
+      iconDocY: icon.y + top,
+      top,
       max: scroller.scrollHeight - scroller.clientHeight,
+      horizontalOverflow: scroller.scrollWidth - scroller.clientWidth,
       // Scroll padding can extend below the chrome's painted edge.
       visibleTop: chromeBottom,
       visibleBottom: rect.bottom - (parseFloat(scrollPaddingBottom) || 0),
@@ -106,6 +113,13 @@ const readGeometry = (toggle: Locator, options: GeometryOptions) =>
 
 type Geometry = Awaited<ReturnType<typeof readGeometry>>;
 const gapAtEnd = ({ y, top, max, visibleTop }: Geometry) => y + top - max - visibleTop;
+
+const expectIconUnmoved = (before: Geometry, after: Geometry) => {
+  expect(Math.abs(after.iconX - before.iconX), 'icon horizontal shift').toBeLessThanOrEqual(0.5);
+  expect(Math.abs(after.iconDocY - before.iconDocY), 'icon vertical shift').toBeLessThanOrEqual(
+    0.5
+  );
+};
 
 const expectPinned = async (
   measure: (target?: ScrollTarget) => Promise<Geometry>,
@@ -142,6 +156,21 @@ const expectToggleAtPoint = (toggle: Locator, click: { x: number; y: number }) =
       toggle.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), click)
     )
     .toBe(true);
+
+const expectCollapsedTouchTarget = async (toggle: Locator) => {
+  const hits = await toggle.evaluate((button) => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    const cx = x + width / 2;
+    const cy = y + height / 2;
+    return [-23, -21, 21, 23].map((dy) => document.elementFromPoint(cx, cy + dy) === button);
+  });
+  expect(hits, 'only points within the 44px vertical touch target hit the toggle').toEqual([
+    false,
+    true,
+    true,
+    false,
+  ]);
+};
 
 const shot = async (page: Page, name: string) => {
   if (!SHOTS) return;
@@ -275,6 +304,7 @@ for (const surface of ['thread', 'classic', 'threaded'] as const) {
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(lastResult).toBeAttached();
+      expectIconUnmoved(midFolded, await measure(0));
       const middle = await expectPinned(measure, Math.round((pinStart + midFolded.max) / 2));
       expect(midFolded.max - middle.top).toBeGreaterThan(margin);
       // Without a scroll adjustment the folded toggle would be above the click point.
@@ -313,19 +343,35 @@ test.describe('phone tool header', () => {
     );
     await reply.locator('[data-tool-calls-fold] > button').tap();
     const toggle = reply.getByRole('button', { name: /^Ran 10 tool calls\b/ });
-    await toggle.tap();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const measure = (next?: ScrollTarget) =>
       readGeometry(toggle, { chromeSelectors: [header], next });
+    const collapsed = await measure(0);
+    expect(collapsed.top).toBe(0);
+    expect(collapsed.height, 'collapsed header stays visually slim').toBeLessThanOrEqual(28);
+    expect(collapsed.horizontalOverflow).toBeLessThanOrEqual(0);
+    await expectCollapsedTouchTarget(toggle);
+    await shot(page, 'phone-collapsed');
+
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const normal = await measure(0);
+    expect(normal.top).toBe(0);
+    expectIconUnmoved(collapsed, normal);
+    expect(Math.abs(normal.x - collapsed.x), 'toggle horizontal shift').toBeLessThanOrEqual(0.5);
+    expect(Math.abs(normal.y - collapsed.y), 'toggle vertical shift').toBeLessThanOrEqual(0.5);
+    expect(normal.horizontalOverflow).toBeLessThanOrEqual(0);
+    expect(normal.height, 'phone header is as slim as desktop').toBeLessThanOrEqual(28);
+    expect(await toggle.evaluate((button) => getComputedStyle(button, '::after').content)).toBe(
+      'none'
+    );
     expect(normal.y).toBeGreaterThan(normal.visibleTop + 8);
     await shot(page, 'phone-expanded');
     const pinned = await expectPinned(measure, Math.round(normal.y - normal.visibleTop + 200));
     const further = await expectPinned(measure, pinned.top + 40);
     expect(Math.abs(further.y - pinned.y)).toBeLessThanOrEqual(2);
     await shot(page, 'phone-stuck');
-    expect(normal.height, 'phone header is as slim as desktop').toBeLessThanOrEqual(28);
     expect(pinned.height).toBe(normal.height);
     const lastResult = reply.getByRole('button', { name: 'Tile 10: key matched' });
     const box = (await toggle.boundingBox())!;
@@ -344,6 +390,7 @@ test.describe('phone tool header', () => {
       })
       .toBe(true);
     const closed = await measure();
-    expect(closed.height, 'collapsed row retains its larger touch target').toBe(44);
+    expect(closed.height, 'collapsed header stays visually slim').toBeLessThanOrEqual(28);
+    await expectCollapsedTouchTarget(toggle);
   });
 });
