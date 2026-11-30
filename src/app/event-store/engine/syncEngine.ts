@@ -155,6 +155,7 @@ export const createSyncEngine = ({
     scheduler: effectiveScheduler,
     connection,
     getPrefetchConfig: effectiveGetPrefetchConfig,
+    isLive: () => liveMode,
     onChanged: (roomId) => recoveryListeners.get(roomId)?.forEach((notify) => notify()),
     onPolicyChange: () => gapFillExecutor.recheckDeferred(),
   });
@@ -224,9 +225,9 @@ export const createSyncEngine = ({
   };
 
   const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current) => {
-    if (!liveMode && isLiveSyncState(current)) {
-      liveMode = true;
-    }
+    const enteredLiveMode = !liveMode && isLiveSyncState(current);
+    if (enteredLiveMode) liveMode = true;
+    if (enteredLiveMode || (current as string) === 'PREPARED') offline.recheck();
     if (current && (current as string) === 'PREPARED') {
       void effectiveGapTracker.handleSyncPrepared().catch(() => undefined);
     }
@@ -383,6 +384,7 @@ export const createSyncEngine = ({
 
     mx.on(ClientEvent.Sync, handleSync);
     mx.on(RoomEvent.Timeline, handleTimeline);
+    mx.on(RoomEvent.MyMembership, offline.recheck);
     mx.on(ClientEvent.Event, handleUnplacedEvent);
     mx.on(RoomEvent.Redaction, handleRedaction);
     mx.on(RoomEvent.TimelineReset, handleTimelineReset);
@@ -394,13 +396,13 @@ export const createSyncEngine = ({
     let lastCacheBudgetBytes = getCacheStoreByteBudget();
     unsubscribePrefetchConfig = subscribePrefetchConfig?.(() => {
       const nextBudget = getCacheStoreByteBudget();
-      gapFillExecutor.recheckDeferred();
       offline.recheck();
       if (nextBudget < lastCacheBudgetBytes) {
         void runCacheEvictionIfOverBudget(sessionId).catch(() => undefined);
       }
       lastCacheBudgetBytes = nextBudget;
     });
+    if (liveMode) offline.recheck();
   };
 
   const stop = () => {
@@ -416,6 +418,7 @@ export const createSyncEngine = ({
       // destructive account cleanup may delete these stores immediately.
       mx.removeListener(ClientEvent.Sync, handleSync);
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
+      mx.removeListener(RoomEvent.MyMembership, offline.recheck);
       mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
@@ -477,6 +480,7 @@ export const createSyncEngine = ({
     scheduler: effectiveScheduler,
     subscribeRoomRecovery,
     noteRoomFocused,
+    setActiveSpace: offline.setActiveSpace,
     offline: offline.controller,
     backgroundPageAllowance: offline.allowance,
     clearRoomFocus: (roomId) => {

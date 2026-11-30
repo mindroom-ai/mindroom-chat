@@ -1225,6 +1225,19 @@ const eventWriteLeases = new WeakMap<MatrixEvent, CacheStoreWriteLease>();
 // Explicit persistence already awaits these decryptions; their SDK notification
 // must not start a second write. Later key arrivals still use normal write-through.
 const persistingDecryptions = new WeakSet<MatrixEvent>();
+/** Decrypt for an explicit cache operation without echoing the SDK event back to write-through. */
+export const decryptWithoutCacheWriteThrough = async (mx: MatrixClient, event: MatrixEvent) => {
+  if (event.getType() !== 'm.room.encrypted' && !event.isDecryptionFailure()) return;
+  const alreadyTracked = persistingDecryptions.has(event);
+  persistingDecryptions.add(event);
+  try {
+    await mx.decryptEventIfNeeded?.(event);
+  } catch {
+    // A cache read or write can still use the wire event when keys are missing.
+  } finally {
+    if (!alreadyTracked) persistingDecryptions.delete(event);
+  }
+};
 export const rememberEventCacheWriteLease = (
   event: MatrixEvent,
   lease: CacheStoreWriteLease
@@ -1315,15 +1328,7 @@ export const persistRoomChunkWithPreferLive = async ({
   const mapped = mappedEvents ?? chunk.map((raw) => preferLive({ ...raw, room_id: room.roomId }));
   const decryptEvent = async (event: MatrixEvent) => {
     rememberEventCacheWriteLease(event, writeLease);
-    if (event.getType() !== 'm.room.encrypted' && !event.isDecryptionFailure()) return;
-    persistingDecryptions.add(event);
-    try {
-      await mx.decryptEventIfNeeded?.(event);
-    } catch {
-      // Missing keys remain tracked below for the existing bounded retry pass.
-    } finally {
-      persistingDecryptions.delete(event);
-    }
+    await decryptWithoutCacheWriteThrough(mx, event);
   };
   const decrypt = async (event: MatrixEvent) => {
     await decryptEvent(event);

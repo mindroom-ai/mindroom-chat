@@ -25,6 +25,7 @@ export const enqueueRoomDeepHistoryJob = ({
   canRun,
   reservePage,
   skipEvictionCheck,
+  admitPage,
 }: {
   mx: MatrixClient;
   sessionId: string;
@@ -34,6 +35,7 @@ export const enqueueRoomDeepHistoryJob = ({
   canRun: () => boolean;
   reservePage: ReserveHistoryPage;
   skipEvictionCheck?: boolean;
+  admitPage?: () => Promise<boolean>;
 }): Promise<HistoryPage | undefined> =>
   scheduler.enqueue({
     roomId,
@@ -46,6 +48,7 @@ export const enqueueRoomDeepHistoryJob = ({
       if (!room || !current()) return undefined;
       const progress = await readRoomOfflineProgress(sessionId, roomId);
       if (progress.exhausted || !current()) return { events: [], exhausted: !!progress.exhausted };
+      if (admitPage && (!(await admitPage()) || !current())) return undefined;
       const reservation = reservePage(roomId);
       if (!reservation) return undefined;
       let committedCount = 0;
