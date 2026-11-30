@@ -1870,6 +1870,13 @@
         "branches_other": "{{count}} vertakkingen",
         "failed": "Mislukt: {{count}}"
       },
+      "plumbing": {
+        "random": "willekeurig",
+        "now": "nu",
+        "state": "toestand",
+        "send": "verzenden",
+        "inbox": "postvak IN"
+      },
       "node": {
         "reused": "Hergebruikt van de vorige run",
         "queued": "In wachtrij",

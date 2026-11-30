@@ -1870,6 +1870,13 @@
         "branches_other": "{{count}} branches",
         "failed": "Failed: {{count}}"
       },
+      "plumbing": {
+        "random": "random",
+        "now": "now",
+        "state": "state",
+        "send": "send",
+        "inbox": "inbox"
+      },
       "node": {
         "reused": "Reused from the last run",
         "queued": "Queued",

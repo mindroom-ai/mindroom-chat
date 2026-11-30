@@ -1937,6 +1937,13 @@
         "branches_other": "{{count}} ramos",
         "failed": "Falharam: {{count}}"
       },
+      "plumbing": {
+        "random": "aleatório",
+        "now": "agora",
+        "state": "estado",
+        "send": "envio",
+        "inbox": "caixa de entrada"
+      },
       "node": {
         "reused": "Reutilizado da última execução",
         "queued": "Na fila",

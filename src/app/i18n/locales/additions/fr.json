@@ -1937,6 +1937,13 @@
         "branches_other": "{{count}} branches",
         "failed": "Échoués : {{count}}"
       },
+      "plumbing": {
+        "random": "aléatoire",
+        "now": "maintenant",
+        "state": "état",
+        "send": "envoi",
+        "inbox": "boîte de réception"
+      },
       "node": {
         "reused": "Réutilisé depuis la dernière exécution",
         "queued": "En file d'attente",

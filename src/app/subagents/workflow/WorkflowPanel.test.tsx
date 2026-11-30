@@ -281,14 +281,15 @@ describe('WorkflowPanel', () => {
       parent: string | null,
       order: [number, number],
       total: number,
-      branches: number
-    ) => ({ id, label, kind, phase: null, parent, order, total, done: total, failed: 0, branches });
+      branches: number,
+      phase = 0
+    ) => ({ id, label, kind, phase, parent, order, total, done: total, failed: 0, branches });
     const groups = [
-      group('n34', 'Judges', 'parallel', null, [1, 0], 4, 4),
+      group('n34', 'Judges', 'parallel', null, [1, 0], 3, 3, 1),
       group('n35', 'Tests', 'parallel', null, [0, 0], 24, 2),
-      group('fern', 'Cloud Fern', 'parallel', 'n35', [1, 0], 6, 6),
-      group('orchid', 'Moon Orchid', 'parallel', 'n35', [0, 0], 18, 1),
-      group('examples', 'Examples', 'foreach', 'orchid', [0, 0], 18, 6),
+      group('n8', 'Cloud Fern', 'parallel', 'n35', [1, 0], 6, 6),
+      group('n9', 'Moon Orchid', 'parallel', 'n35', [0, 0], 18, 1),
+      group('n10', 'Examples', 'foreach', 'n9', [0, 0], 18, 6),
     ];
     const node = (
       id: string,
@@ -299,7 +300,7 @@ describe('WorkflowPanel', () => {
     ) =>
       makeNode(id, {
         label,
-        phase: null,
+        phase: 0,
         status: 'completed',
         model: undefined,
         order: [lane, step],
@@ -307,21 +308,21 @@ describe('WorkflowPanel', () => {
         ...overrides,
       });
     const examples = Array.from({ length: 6 }, (_, i) => [
-      node(`check-${i}`, `Examples — Shell check ${i + 1}`, i, 0, {
-        group: 'examples',
+      node(`n${11 + 3 * i}`, `Examples — Shell check ${i + 1}`, i, 0, {
+        group: 'n10',
         kind: 'tool',
         agent: undefined,
         sandbox: true,
         workerWaitMs: i === 0 ? 62000 : 65000,
       }),
-      node(`draft-${i}`, `Examples — Draft ${i + 1}`, i, 1, { group: 'examples' }),
-      node(`review-${i}`, `Examples — Review ${i + 1}`, i, 2, { group: 'examples' }),
+      node(`n${12 + 3 * i}`, `Examples — Draft ${i + 1}`, i, 1, { group: 'n10' }),
+      node(`n${13 + 3 * i}`, `Examples — Review ${i + 1}`, i, 2, { group: 'n10' }),
     ]).flat();
     const nodes = [
       ...Array.from({ length: 6 }, (_, i) =>
-        node(`random-${i}`, 'random', i, 0, { group: 'n0', kind: 'value', agent: undefined })
+        node(`n${i + 1}`, 'random', i, 0, { group: 'n0', kind: 'value', agent: undefined })
       ),
-      node('ground-truth', 'Ground truth shell', 6, 0, {
+      node('n7', 'Ground truth shell', 6, 0, {
         group: 'n0',
         kind: 'tool',
         agent: undefined,
@@ -329,11 +330,12 @@ describe('WorkflowPanel', () => {
       }),
       ...examples,
       ...Array.from({ length: 6 }, (_, i) =>
-        node(`fern-${i}`, `Cloud Fern: Sample ${i + 1}`, i, 0, { group: 'fern' })
+        node(`n${i + 36}`, `Cloud Fern: Sample ${i + 1}`, i, 0, { group: 'n8' })
       ),
-      ...Array.from({ length: 4 }, (_, i) =>
-        node(`judge-${i}`, `Judge ${i + 1}`, i, 0, { group: 'n34' })
+      ...Array.from({ length: 3 }, (_, i) =>
+        node(`n${i + 42}`, `Judge ${i + 1}`, i, 0, { group: 'n34', phase: 1 })
       ),
+      node('n45', 'Combine scores', 0, 0, { phase: 2 }),
     ];
     const workflowStore = getWorkflowRunStore(mx);
     const setup = group('n0', 'Prepare', 'run', null, [0, 0], 7, 1);
@@ -341,7 +343,7 @@ describe('WorkflowPanel', () => {
       ROOM_ID,
       AGENT,
       makeSnapshotFrame(
-        { phases: [], groups: [setup, ...groups], nodes },
+        { phases: ['Competition', 'Grading', 'Scoring'], groups: [setup, ...groups], nodes },
         {
           status: 'completed',
           endedAt: 1795389803,
@@ -356,17 +358,28 @@ describe('WorkflowPanel', () => {
       container.querySelectorAll<HTMLElement>('[data-workflow-group-id]'),
       (el) => el.dataset.workflowGroupId
     );
-    expect(groupIds).toEqual(['n0', 'n35', 'orchid', 'examples', 'fern', 'n34']);
+    expect(groupIds).toEqual(['n0', 'n35', 'n9', 'n10', 'n8', 'n34']);
+    const phases = screen.getAllByRole('heading', { level: 3 });
+    expect(phases.map((heading) => heading.textContent)).toEqual([
+      'Competition',
+      'Grading',
+      'Scoring',
+    ]);
+    // The judges' group ID predates the tests' group ID, so skip the backwards arrow.
+    expect(phases[1]!.closest('section')!.previousElementSibling!.querySelector('svg')).toBeNull();
+    expect(
+      phases[2]!.closest('section')!.previousElementSibling!.querySelector('svg')
+    ).toBeTruthy();
     expect(screen.getByText('Moon Orchid')).toBeTruthy();
     expect(screen.getByText('Cloud Fern')).toBeTruthy();
     expect(
-      within(container.querySelector('[data-workflow-group-id="fern"]')!).getByText('Parallel')
+      within(container.querySelector('[data-workflow-group-id="n8"]')!).getByText('Parallel')
     ).toBeTruthy();
     expect(screen.getByText('For each')).toBeTruthy();
     expect(screen.getByText('6 items · 18/18 steps')).toBeTruthy();
     expect(screen.getByText('2 branches · 24/24 steps')).toBeTruthy();
     expect(screen.getByText('1 branch · 18/18 steps')).toBeTruthy();
-    expect(screen.getByText('4/4 steps')).toBeTruthy();
+    expect(screen.getByText('3/3 steps')).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Steps 35' })).toBeTruthy();
     expect(screen.getAllByText('panels')).toEqual([
       within(container.querySelector('header')!).getByText('panels'),
@@ -377,7 +390,10 @@ describe('WorkflowPanel', () => {
     const groundTruth = screen.getByRole('button', { name: /Ground truth shell/ });
     expect(within(groundTruth).queryByText(/worker wait/i)).toBeNull();
     const first = screen.getByRole('button', { name: /Examples — Shell check 1/ });
-    expect(within(first).getByTitle('Examples — Shell check 1').textContent).toBe('Shell check 1');
+    const visibleLabel = within(first).getByTitle('Examples — Shell check 1');
+    expect(visibleLabel.textContent).toBe('Shell check 1');
+    expect(visibleLabel.getAttribute('aria-hidden')).toBe('true');
+    expect(visibleLabel.hasAttribute('aria-label')).toBe(false);
     expect(within(first).getByText('1m 3s · 1m 2s sandbox startup')).toBeTruthy();
     expect(screen.getAllByText('Sandbox')).toHaveLength(6);
     fireEvent.click(screen.getByRole('button', { name: /Examples — Shell check 2/ }));
@@ -395,30 +411,102 @@ describe('WorkflowPanel', () => {
 
   it('uses a shown/total badge for truncated snapshots and retains distinct agent identities', () => {
     const { mx, room } = makeClient();
-    const nodes = Array.from({ length: 20 }, (_, i) =>
+    const nodes = Array.from({ length: 19 }, (_, i) =>
       makeNode(`n${i}`, {
         status: 'completed',
         agent: i === 0 ? 'cedar' : 'panels',
         model: undefined,
       })
     );
+    const session = makeNode('n19', {
+      label: 'Spawn reviewer',
+      kind: 'session',
+      status: 'completed',
+      endedAt: 1795389740,
+    });
+    nodes[0] = { ...nodes[0]!, kind: 'turn', session: session.id };
     getWorkflowRunStore(mx).ingest(
       ROOM_ID,
       AGENT,
-      makeSnapshotFrame({
-        nodes,
-        omitted: { ...emptyOmitted, completed: 15 },
-      }),
+      makeSnapshotFrame(
+        { nodes: [...nodes, session], omitted: { ...emptyOmitted, completed: 15 } },
+        { counts: { ...makeMeta().counts, completed: 35, running: 0 } }
+      ),
       Date.now()
     );
     renderPanel(mx, room);
     expect(screen.getByRole('tab', { name: 'Steps 20/35' })).toBeTruthy();
+    expect(screen.queryByText('Spawn reviewer')).toBeNull();
     expect(
       within(screen.getByRole('button', { name: /Audit n0/ })).getByText('cedar')
     ).toBeTruthy();
     expect(
       within(screen.getByText('Audit n1').closest('button')!).getByText('panels')
     ).toBeTruthy();
+  });
+
+  it('keeps the focused first step mounted when a live branch gains its second step', () => {
+    const { mx, room } = makeClient();
+    const wfStore = getWorkflowRunStore(mx);
+    const now = Date.now();
+    const first = makeNode('n2', { group: 'n1', label: 'Collect samples', order: [0, 0] });
+    const frame = makeSnapshotFrame({
+      groups: [
+        { id: 'n1', kind: 'parallel', phase: 0, parent: null, total: 2, done: 0, failed: 0 },
+      ],
+      nodes: [first],
+    });
+    wfStore.ingest(ROOM_ID, AGENT, frame, now);
+    renderPanel(mx, room);
+    const button = screen.getByRole('button', { name: /Collect samples/ });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+
+    act(() => {
+      wfStore.ingest(
+        ROOM_ID,
+        AGENT,
+        {
+          run: RUN,
+          sid: frame.sid,
+          seq: 2,
+          meta: frame.meta,
+          delta: {
+            nodes: [makeNode('n3', { group: 'n1', label: 'Check samples', order: [0, 1] })],
+          },
+        },
+        now + 1
+      );
+    });
+    expect(screen.getByRole('button', { name: /Check samples/ })).toBeTruthy();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('translates known plumbing tokens and shows only the first three kinds in a pill', async () => {
+    const { mx, room } = makeClient();
+    const nodes = ['random', 'sample', 'now', 'state', 'send'].map((label, index) =>
+      makeNode(`n${index + 1}`, { label, kind: index < 3 ? 'value' : label, status: 'completed' })
+    );
+    getWorkflowRunStore(mx).ingest(ROOM_ID, AGENT, makeSnapshotFrame({ nodes }), Date.now());
+    const previousLanguage = i18next.language;
+    i18next.addResourceBundle(
+      'de',
+      'translation',
+      {
+        mindroomUi: { workflowRun: { plumbing: { random: 'Zufall', now: 'jetzt' } } },
+      },
+      true,
+      true
+    );
+    await i18next.changeLanguage('de');
+    try {
+      renderPanel(mx, room);
+      fireEvent.click(screen.getByRole('button', { name: '1× Zufall · 1× sample · 1× jetzt +2' }));
+      expect(screen.getByRole('button', { name: 'send' })).toBeTruthy();
+    } finally {
+      cleanup();
+      await i18next.changeLanguage(previousLanguage);
+    }
   });
 
   it('stacks a multi-step branch inside three nested levels and limits nested grids to two columns', () => {
@@ -452,7 +540,7 @@ describe('WorkflowPanel', () => {
     const outer = container.querySelector('[data-workflow-group-id="outer"]')!;
     const middle = outer.querySelector('[data-workflow-group-id="middle"]')!;
     const inner = middle.querySelector<HTMLElement>('[data-workflow-group-id="inner"]')!;
-    const grid = inner.parentElement!;
+    const grid = inner.parentElement!.parentElement!;
     expect(grid.children).toHaveLength(3);
     expect(
       Array.from(

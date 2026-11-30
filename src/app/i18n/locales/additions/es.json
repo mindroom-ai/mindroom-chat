@@ -1937,6 +1937,13 @@
         "branches_other": "{{count}} ramas",
         "failed": "Fallidos: {{count}}"
       },
+      "plumbing": {
+        "random": "azar",
+        "now": "ahora",
+        "state": "estado",
+        "send": "envío",
+        "inbox": "bandeja de entrada"
+      },
       "node": {
         "reused": "Reutilizado de la última ejecución",
         "queued": "En cola",

@@ -2138,6 +2138,13 @@
         "branches_other": "الفروع: ⁨{{count}}⁩",
         "failed": "فشل: ⁨{{count}}⁩"
       },
+      "plumbing": {
+        "random": "عشوائي",
+        "now": "الآن",
+        "state": "حالة",
+        "send": "إرسال",
+        "inbox": "الوارد"
+      },
       "node": {
         "reused": "معاد استخدامه من التشغيل السابق",
         "queued": "في الانتظار",

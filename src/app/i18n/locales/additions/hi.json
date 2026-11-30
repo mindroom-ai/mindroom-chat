@@ -1870,6 +1870,13 @@
         "branches_other": "{{count}} शाखाएँ",
         "failed": "विफल: {{count}}"
       },
+      "plumbing": {
+        "random": "यादृच्छिक",
+        "now": "अभी",
+        "state": "स्थिति",
+        "send": "भेजना",
+        "inbox": "इनबॉक्स"
+      },
       "node": {
         "reused": "पिछले रन से पुनः प्रयुक्त",
         "queued": "कतार में",

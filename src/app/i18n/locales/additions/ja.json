@@ -1803,6 +1803,13 @@
         "branches_other": "{{count}} 分岐",
         "failed": "失敗: {{count}}"
       },
+      "plumbing": {
+        "random": "乱数",
+        "now": "現在時刻",
+        "state": "状態",
+        "send": "送信",
+        "inbox": "受信箱"
+      },
       "node": {
         "reused": "前回の実行から再利用",
         "queued": "キュー待機中",

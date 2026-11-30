@@ -1803,6 +1803,13 @@
         "branches_other": "{{count}} 個分支",
         "failed": "失敗：{{count}}"
       },
+      "plumbing": {
+        "random": "隨機",
+        "now": "現在",
+        "state": "狀態",
+        "send": "傳送",
+        "inbox": "收件匣"
+      },
       "node": {
         "reused": "重複使用了上次執行結果",
         "queued": "排隊中",

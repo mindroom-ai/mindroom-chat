@@ -1870,6 +1870,13 @@
         "branches_other": "{{count}} dal",
         "failed": "Başarısız: {{count}}"
       },
+      "plumbing": {
+        "random": "rastgele",
+        "now": "şimdi",
+        "state": "durum",
+        "send": "gönderim",
+        "inbox": "gelen kutusu"
+      },
       "node": {
         "reused": "Son çalıştırmadan yeniden kullanıldı",
         "queued": "Sırada",

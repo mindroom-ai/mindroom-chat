@@ -1870,6 +1870,13 @@
         "branches_other": "{{count}} Zweige",
         "failed": "Fehlgeschlagen: {{count}}"
       },
+      "plumbing": {
+        "random": "Zufall",
+        "now": "jetzt",
+        "state": "Zustand",
+        "send": "Senden",
+        "inbox": "Posteingang"
+      },
       "node": {
         "reused": "Aus dem letzten Lauf wiederverwendet",
         "queued": "In Warteschlange",

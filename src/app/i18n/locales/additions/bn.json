@@ -1870,6 +1870,13 @@
         "branches_other": "{{count}}টি শাখা",
         "failed": "ব্যর্থ: {{count}}"
       },
+      "plumbing": {
+        "random": "এলোমেলো",
+        "now": "এখন",
+        "state": "অবস্থা",
+        "send": "পাঠানো",
+        "inbox": "ইনবক্স"
+      },
       "node": {
         "reused": "শেষ রান থেকে পুনরায় ব্যবহৃত",
         "queued": "সারিতে",

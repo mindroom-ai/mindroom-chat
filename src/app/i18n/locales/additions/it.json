@@ -1937,6 +1937,13 @@
         "branches_other": "{{count}} rami",
         "failed": "Non riusciti: {{count}}"
       },
+      "plumbing": {
+        "random": "casuale",
+        "now": "ora",
+        "state": "stato",
+        "send": "invio",
+        "inbox": "posta in arrivo"
+      },
       "node": {
         "reused": "Riutilizzato dall'ultima esecuzione",
         "queued": "In coda",

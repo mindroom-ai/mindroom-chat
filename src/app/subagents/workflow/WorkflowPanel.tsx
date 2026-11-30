@@ -242,7 +242,8 @@ export function WorkflowPanel({
     tabRefs.current[target]?.focus();
   };
 
-  const shownSteps = layout?.stepCount ?? 0;
+  const wireSteps = graph?.nodes.length ?? 0;
+  const shownSteps = omittedSteps > 0 ? wireSteps : (layout?.stepCount ?? wireSteps);
   const shownStepsText = localDigits(String(shownSteps), language);
   const tabMeta: Record<WorkflowTab, { label: string; countText?: string }> = {
     flow: { label: t('mindroomUi.workflowRun.panel.flow') },

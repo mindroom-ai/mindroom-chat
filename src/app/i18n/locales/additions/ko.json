@@ -1803,6 +1803,13 @@
         "branches_other": "분기 {{count}}개",
         "failed": "실패: {{count}}"
       },
+      "plumbing": {
+        "random": "난수",
+        "now": "현재 시각",
+        "state": "상태",
+        "send": "전송",
+        "inbox": "받은 메시지"
+      },
       "node": {
         "reused": "이전 실행에서 재사용됨",
         "queued": "대기열에 있음",

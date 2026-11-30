@@ -1803,6 +1803,13 @@
         "branches_other": "{{count}} cabang",
         "failed": "Gagal: {{count}}"
       },
+      "plumbing": {
+        "random": "acak",
+        "now": "sekarang",
+        "state": "status",
+        "send": "kirim",
+        "inbox": "kotak masuk"
+      },
       "node": {
         "reused": "Digunakan kembali dari eksekusi terakhir",
         "queued": "Dalam antrean",
