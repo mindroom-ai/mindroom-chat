@@ -1,13 +1,15 @@
 import { useCallback, useState } from 'react';
 import { useStore } from 'jotai';
-import i18n from 'i18next';
 import { EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
+import i18n from '../../i18n/i18n';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { createSessionId } from '../../matrix/session/sessions';
 import {
   aggregateThreadTagEvents,
   buildPerTagEventContent,
   buildPerTagStateKey,
+  isThreadResolved,
   MINDROOM_THREAD_TAGS_EVENT,
   normalizeTagName,
   RESOLVED_TAG,
@@ -21,6 +23,7 @@ import {
   resolveThreadPrimaryPresentation,
 } from '../../event-store/threads/threadPresentation';
 import { truncateRecentThreadSummaryText } from '../../event-store/threads/recentThreadSummaryUtils';
+import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
 import {
   clearPendingThreadTag,
   setPendingThreadTag,
@@ -107,23 +110,25 @@ export async function writeThreadTag(
   }
 }
 
-const getEffectiveSnoozeTag = (room: Room, threadRootId: string) => {
+const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
   const events =
     room
       .getLiveTimeline()
       .getState(EventTimeline.FORWARDS)
       ?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
   const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
-  return withPendingThreadTags(room.roomId, threadRootId, live).tags[SNOOZED_TAG];
+  return withPendingThreadTags(room.roomId, threadRootId, live);
 };
 
-const getUndoTitle = (room: Room, threadRootId: string): string | undefined => {
+const getUndoTitle = (mx: MatrixClient, room: Room, threadRootId: string): string | undefined => {
+  const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
   const title = getThreadPrimarySummaryText(
     resolveThreadPrimaryPresentation({
       room,
       threadRootId,
       thread: room.getThread(threadRootId),
       rootEvent: getResolvableThreadRootEvent(room, threadRootId),
+      preferredSummaryInfo: getThreadSummaryStateSnapshot(sessionId, room.roomId).get(threadRootId),
     }),
     i18n.t
   );
@@ -143,20 +148,30 @@ export async function setThreadResolved(
   store?: ReturnType<typeof useStore>
 ): Promise<void> {
   const sameAccount = store && threadResolveUndoAccountGuard(store);
+  const shouldPushUndo =
+    !!store && resolved && !isThreadResolved(getEffectiveThreadTags(room, threadRootId));
   await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
-  const metadata = resolved ? getEffectiveSnoozeTag(room, threadRootId) : undefined;
-  const active = isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now());
+  const metadata = resolved
+    ? getEffectiveThreadTags(room, threadRootId).tags[SNOOZED_TAG]
+    : undefined;
+  const title =
+    shouldPushUndo && sameAccount?.() ? getUndoTitle(mx, room, threadRootId) : undefined;
   const clearing = metadata && unsnoozeThread(mx, room, threadRootId);
 
   // The resolve already succeeded even if clearing the snooze takes longer or fails.
-  if (store && sameAccount?.()) {
+  if (store && sameAccount?.() && (shouldPushUndo || !resolved)) {
     const { roomId } = room;
-    const entry = resolved
+    const entry = shouldPushUndo
       ? {
           roomId,
           threadRootId,
-          title: getUndoTitle(room, threadRootId),
-          snooze: active && metadata && clearing ? { metadata, clearing } : undefined,
+          title,
+          snooze:
+            clearing &&
+            metadata?.set_by === mx.getSafeUserId() &&
+            isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())
+              ? { metadata, clearing }
+              : undefined,
         }
       : undefined;
     store.set(threadResolveUndoStackAtom, (stack) => {
@@ -181,6 +196,7 @@ export async function undoThreadResolve(
   if (!entry.snooze) return;
 
   const { metadata, clearing } = entry.snooze;
+  if (metadata.set_by !== mx.getSafeUserId()) return;
   // The resolve reports any clear failure. Wait so a slow clear cannot overwrite the restore.
   await clearing.catch(() => undefined);
   if (isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())) {

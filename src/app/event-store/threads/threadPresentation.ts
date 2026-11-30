@@ -101,7 +101,7 @@ export const resolveThreadPrimaryPresentation = (
 ) => {
   const { room, rootEvent, thread, preferredSummaryInfo, bundledPreviews } = options;
   const { title } =
-    bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent, 'title');
+    bundledPreviews ?? getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const summaryInfo = resolveThreadSummaryInfo({
     preferredSummaryInfo: pickLatestThreadSummaryInfo(
       title ? getThreadSummaryEventInfo(title) : undefined,

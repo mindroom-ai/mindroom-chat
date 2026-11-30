@@ -27,7 +27,7 @@ const advance = (ms: number) =>
 
 function setup() {
   const store = createStore();
-  const tree = (composer = true, cover?: 'dialog' | 'sheet') => (
+  const tree = (composer = true, cover?: 'dialog' | 'drawer') => (
     <Provider store={store}>
       <section aria-label="Shell top">
         <NoticeSlot place="page" />
@@ -39,9 +39,9 @@ function setup() {
           </section>
         )}
       </PageMain>
-      {cover === 'sheet' && (
-        <section aria-label="Members sheet">
-          <NoticeSlot place="sheet" />
+      {cover === 'drawer' && (
+        <section aria-label="Navigation drawer">
+          <NoticeSlot place="drawer" />
         </section>
       )}
       {cover === 'dialog' && <DialogFrame aria-label="Resolve dialog" />}
@@ -53,7 +53,7 @@ function setup() {
   const { rerender } = render(tree());
   return {
     store,
-    place: (composer: boolean, cover?: 'dialog' | 'sheet') => rerender(tree(composer, cover)),
+    place: (composer: boolean, cover?: 'dialog' | 'drawer') => rerender(tree(composer, cover)),
     show: (...entries: ThreadResolveUndoEntry[]) =>
       act(() => store.set(threadResolveUndoStackAtom, entries)),
   };
@@ -70,19 +70,23 @@ afterEach(() => {
 });
 
 describe('ThreadResolveUndoNotice', () => {
-  it('uses cover, composer, then main content without restarting the clock', () => {
+  it('moves between composer, dialog, drawer, and main without restarting the clock', () => {
     const { place, show } = setup();
     show(first);
     const inRegion = (name: string) => screen.getByRole('region', { name }).contains(pill());
     expect(inRegion('Conversation')).toBe(true);
     advance(3_000);
+    fireEvent.pointerOver(pill()!);
+    expect(track()?.style.animationPlayState).toBe('paused');
+    advance(6_000);
 
     place(true, 'dialog');
     expect(screen.getByRole('dialog', { name: 'Resolve dialog' }).contains(pill())).toBe(true);
     expect(undo().hasAttribute('aria-keyshortcuts')).toBe(false);
     expect(undo().querySelector('kbd')).toBeNull();
-    place(true, 'sheet');
-    expect(inRegion('Members sheet')).toBe(true);
+    expect(track()?.style.animationPlayState).toBe('running');
+    place(true, 'drawer');
+    expect(inRegion('Navigation drawer')).toBe(true);
     expect(undo().hasAttribute('aria-keyshortcuts')).toBe(true);
     expect(undo().querySelector('kbd')).not.toBeNull();
     expect(track()?.style.animationDelay).toBe('-3000ms');
@@ -100,10 +104,14 @@ describe('ThreadResolveUndoNotice', () => {
     expect(pill()).toBeNull();
     show(first);
     expect(screen.getByText('Thread resolved')).toBeTruthy();
+    const firstTrack = track();
     advance(5_000);
     show(first, second);
     expect(screen.getByText(second.title)).toBeTruthy();
     expect(screen.getByText('+1')).toBeTruthy();
+    const secondTrack = track();
+    expect(secondTrack).not.toBe(firstTrack);
+    expect(secondTrack?.style.animationDelay).toBe('0ms');
     advance(5_000);
 
     vi.mocked(undoThreadResolve).mockImplementationOnce(() => {
@@ -122,6 +130,8 @@ describe('ThreadResolveUndoNotice', () => {
     fireEvent.pointerOut(button);
     expect(undoThreadResolve).toHaveBeenNthCalledWith(1, mx, second);
     expect(screen.queryByText('+1')).toBeNull();
+    expect(track()).not.toBe(secondTrack);
+    expect(track()?.style.animationDelay).toBe('0ms');
     expect(track()?.style.animationPlayState).toBe('running');
     advance(5_999);
 

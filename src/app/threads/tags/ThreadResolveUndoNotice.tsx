@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAtomValue, useStore } from 'jotai';
 import { Button, Icon, IconButton, Icons, Text } from 'folds';
@@ -15,11 +15,10 @@ import {
   coverNoticeSlotAtom,
   pageNoticeSlotAtom,
 } from '../../ui/noticeSlots';
+import { useNoticeCountdown } from '../../ui/useNoticeCountdown';
 import { threadResolveUndoStackAtom } from './threadResolveUndo';
 import { undoThreadResolve } from './useMutateThreadTags';
 import * as css from './ThreadResolveUndoNotice.css';
-
-const DISMISS_MS = 6_000;
 
 export function ThreadResolveUndoNotice() {
   const { t } = useTranslation();
@@ -31,26 +30,20 @@ export function ThreadResolveUndoNotice() {
   const bottomSlot = useAtomValue(bottomNoticeSlotAtom);
   const pageSlot = useAtomValue(pageNoticeSlotAtom);
   const slot = coverSlot ?? composerSlot ?? bottomSlot ?? pageSlot;
-  const hasUndoEntries = stack.length > 0;
+  const liveStack = stack.length ? stack : undefined;
 
   // Keep the last contents for the exit, and restart the track for every live stack change.
   const [display, setDisplay] = useState({ stack, revision: 0 });
-  if (hasUndoEntries && stack !== display.stack) {
-    setDisplay({ stack, revision: display.revision + 1 });
+  if (liveStack && liveStack !== display.stack) {
+    setDisplay({ stack: liveStack, revision: display.revision + 1 });
   }
   const entry = display.stack.at(-1);
-  const leaving = !hasUndoEntries && !!entry;
+  const leaving = !liveStack && !!entry;
   useEffect(() => {
     if (!leaving) return undefined;
     const timer = window.setTimeout(() => setDisplay({ stack: [], revision: 0 }), NOTICE_LEAVE_MS);
     return () => window.clearTimeout(timer);
   }, [leaving]);
-
-  const [interaction, setInteraction] = useState({ slot, hovered: false, focused: false });
-  const paused = interaction.hovered || interaction.focused;
-  if (interaction.slot !== slot || (!hasUndoEntries && paused)) {
-    setInteraction({ slot, hovered: false, focused: false });
-  }
 
   const dismiss = useCallback(() => {
     store.set(threadResolveUndoStackAtom, (current) => (current === stack ? [] : current));
@@ -66,26 +59,9 @@ export function ThreadResolveUndoNotice() {
     });
     return true;
   };
-  useShortcut('undoResolve', undo, hasUndoEntries);
+  useShortcut('undoResolve', undo, !!liveStack);
 
-  const trackRef = useRef<HTMLDivElement>(null);
-  const countdown = useRef({ stack, remaining: DISMISS_MS });
-  useLayoutEffect(() => {
-    if (countdown.current.stack !== stack) countdown.current = { stack, remaining: DISMISS_MS };
-    const time = countdown.current;
-    const track = trackRef.current;
-    // Moving to a different slot remounts the track, not the countdown.
-    if (track && !track.style.animationDelay) {
-      track.style.animationDelay = `${time.remaining - DISMISS_MS}ms`;
-    }
-    if (!stack.length || paused) return undefined;
-    const start = performance.now();
-    const timer = window.setTimeout(dismiss, time.remaining);
-    return () => {
-      window.clearTimeout(timer);
-      time.remaining = Math.max(0, time.remaining - (performance.now() - start));
-    };
-  }, [dismiss, paused, slot, stack]);
+  const countdown = useNoticeCountdown(liveStack, slot, dismiss, ':focus-visible');
 
   if (!entry || !slot) return null;
   const title = entry.title ? revealDirectionControls(entry.title) : undefined;
@@ -99,30 +75,14 @@ export function ThreadResolveUndoNotice() {
       data-thread-resolve-undo="true"
       data-leaving={leaving || undefined}
       inert={leaving}
-      onPointerEnter={(event) => {
-        if (event.pointerType !== 'touch') setInteraction((state) => ({ ...state, hovered: true }));
-      }}
-      onPointerLeave={() => setInteraction((state) => ({ ...state, hovered: false }))}
-      onFocus={({ target }) => {
-        const focused = target.matches(':focus-visible');
-        setInteraction((state) => ({ ...state, focused }));
-      }}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) {
-          setInteraction((state) => ({ ...state, focused: false }));
-        }
-      }}
+      {...countdown.interactionProps}
     >
       {!leaving && (
         <div
           key={display.revision}
-          ref={trackRef}
           className={css.CountdownTrack}
-          style={{
-            animationDuration: `${DISMISS_MS}ms`,
-            animationPlayState: paused ? 'paused' : 'running',
-          }}
           aria-hidden="true"
+          {...countdown.trackProps}
         />
       )}
       <Icon size="200" src={Icons.Check} className={css.Check} aria-hidden="true" />

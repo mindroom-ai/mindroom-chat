@@ -4,6 +4,11 @@ import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventTimeline, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { createSessionId } from '../../matrix/session/sessions';
+import {
+  clearThreadSummarySharedState,
+  storeThreadSummaryInState,
+} from '../../event-store/threads/threadSummaryState';
 import {
   getPendingThreadTagRootIds,
   resetPendingThreadTagsForTests,
@@ -19,6 +24,10 @@ import { getValidThreadRootEvent } from '../../event-store/threads/threadUtils';
 import bundledThreadRoot from '../../event-store/threads/fixtures/thread-summary-continued.json';
 import { clearThreadResolveUndo, threadResolveUndoStackAtom } from './threadResolveUndo';
 import { setThreadResolved, undoThreadResolve, useMutateThreadTags } from './useMutateThreadTags';
+
+vi.mock('../../i18n/i18n', async () => ({
+  default: (await import('i18next')).default,
+}));
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: vi.fn(),
@@ -97,13 +106,18 @@ const makeLegacyThreadTagsEvent = (
     type: MINDROOM_THREAD_TAGS_EVENT,
   });
 
-const makePerTagEvent = (threadRootId: string, tagName: string, content: Record<string, unknown>) =>
+const makePerTagEvent = (
+  threadRootId: string,
+  tagName: string,
+  content: Record<string, unknown>,
+  sender = '@alice:example.org'
+) =>
   new MatrixEvent({
     content,
     event_id: `$per-tag-${threadRootId}-${tagName}`,
     origin_server_ts: 1,
     room_id: '!room:example.org',
-    sender: '@alice:example.org',
+    sender,
     state_key: buildPerTagStateKey(threadRootId, tagName),
     type: MINDROOM_THREAD_TAGS_EVENT,
   });
@@ -148,6 +162,7 @@ describe('useMutateThreadTags', () => {
   const makeClient = (...rooms: Room[]) =>
     ({
       getSafeUserId: () => '@alice:example.org',
+      getHomeserverUrl: () => 'https://example.org',
       sendStateEvent,
       getRoom: (roomId: string) => rooms.find((room) => room.roomId === roomId),
     }) as unknown as MatrixClient;
@@ -166,6 +181,7 @@ describe('useMutateThreadTags', () => {
     vi.clearAllMocks();
     vi.useRealTimers();
     resetPendingThreadTagsForTests();
+    clearThreadSummarySharedState();
   });
 
   describe('resolve Undo', () => {
@@ -187,6 +203,21 @@ describe('useMutateThreadTags', () => {
       expect(room.getThread(rootId)).toBeNull();
     });
 
+    it('names an unopened thread from the session summary when the root has no bundled title', async () => {
+      const rootId = '$unopened';
+      const room = makeRoom([], { [rootId]: makeStandaloneMessageEvent(rootId) });
+      const mx = makeClient(room);
+      const store = createStore();
+      const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
+      storeThreadSummaryInState(sessionId, room.roomId, rootId, {
+        summaryText: 'Launch checklist',
+      });
+
+      await setThreadResolved(mx, room, rootId, true, store);
+
+      expect(store.get(threadResolveUndoStackAtom).at(-1)?.title).toBe('Launch checklist');
+    });
+
     const pop = (mx: MatrixClient, store: ReturnType<typeof createStore>) => {
       const stack = store.get(threadResolveUndoStackAtom);
       const entry = stack.at(-1)!;
@@ -194,7 +225,7 @@ describe('useMutateThreadTags', () => {
       return undoThreadResolve(mx, entry);
     };
 
-    it('dedupes across rooms, pops the newest, and removes manual reopens', async () => {
+    it('preserves Undo order on duplicate resolves and removes manual reopens', async () => {
       const first = makeRoom();
       const second = makeRoom([], {}, '!other:example.org');
       const mx = makeClient(first, second);
@@ -202,39 +233,64 @@ describe('useMutateThreadTags', () => {
       const roomIds = () => store.get(threadResolveUndoStackAtom).map((entry) => entry.roomId);
       await setThreadResolved(mx, first, '$root', true, store);
       await setThreadResolved(mx, second, '$root', true, store);
+      const stack = store.get(threadResolveUndoStackAtom);
+      expect(roomIds()).toEqual([first.roomId, second.roomId]);
       await setThreadResolved(mx, first, '$root', true, store);
-      expect(roomIds()).toEqual([second.roomId, first.roomId]);
+      expect(store.get(threadResolveUndoStackAtom)).toBe(stack);
 
       await pop(mx, store);
       expect(sendStateEvent).toHaveBeenLastCalledWith(
-        first.roomId,
+        second.roomId,
         MINDROOM_THREAD_TAGS_EVENT,
         {},
         '["$root","resolved"]'
       );
       sendStateEvent.mockRejectedValueOnce(new Error('Resolve failed'));
-      await expect(setThreadResolved(mx, first, '$root', true, store)).rejects.toThrow(
+      await expect(setThreadResolved(mx, second, '$root', true, store)).rejects.toThrow(
         'Resolve failed'
       );
-      expect(roomIds()).toEqual([second.roomId]);
-      await setThreadResolved(mx, second, '$root', false, store);
+      expect(roomIds()).toEqual([first.roomId]);
+      await setThreadResolved(mx, first, '$root', false, store);
       expect(roomIds()).toEqual([]);
     });
 
-    it.each([false, true])('restores an active snooze (expired: %s)', async (expired) => {
+    it('does not create Undo for a live resolved tag unless a pending reopen overrides it', async () => {
+      const room = makeRoom([
+        makePerTagEvent('$root', 'resolved', { set_by: '@alice:example.org', set_at: ISO_1 }),
+      ]);
+      const mx = makeClient(room);
+      const store = createStore();
+
+      await setThreadResolved(mx, room, '$root', true, store);
+      expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
+      await setThreadResolved(mx, room, '$root', false, store);
+      await setThreadResolved(mx, room, '$root', true, store);
+      expect(store.get(threadResolveUndoStackAtom)).toHaveLength(1);
+    });
+
+    it.each([
+      ['restores your active snooze unchanged', true, false],
+      ['does not restore an expired snooze', true, true],
+      ["does not restore another user's active snooze", false, false],
+    ] as const)('%s', async (_description, own, expired) => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(new Date(ISO_1));
-      const room = makeRoom();
-      const store = createStore();
-      const mx = makeClient(room);
       const snooze = {
-        set_by: '@bob:example.org',
+        set_by: own ? '@alice:example.org' : '@bob:example.org',
         set_at: ISO_1,
         note: 'Check back later',
         data: { until: ISO_2, extra: { label: 'lunch' } },
       };
-      setPendingThreadTag(room.roomId, '$root', 'snoozed', snooze);
+      const room = own
+        ? makeRoom()
+        : makeRoom([makePerTagEvent('$root', 'snoozed', snooze, snooze.set_by)]);
+      const store = createStore();
+      const mx = makeClient(room);
+      if (own) setPendingThreadTag(room.roomId, '$root', 'snoozed', snooze);
       await setThreadResolved(mx, room, '$root', true, store);
+      expect(store.get(threadResolveUndoStackAtom).at(-1)?.snooze?.metadata).toEqual(
+        own ? snooze : undefined
+      );
       expect(sendStateEvent).toHaveBeenLastCalledWith(
         room.roomId,
         MINDROOM_THREAD_TAGS_EVENT,
@@ -245,10 +301,9 @@ describe('useMutateThreadTags', () => {
       vi.setSystemTime(Date.parse(snooze.data.until) - (expired ? 0 : 1));
       sendStateEvent.mockClear();
       await pop(mx, store);
-      const restored = { ...snooze, set_by: mx.getSafeUserId() };
       expect(sendStateEvent.mock.calls.map((call) => [call[3], call[2]])).toEqual([
         ['["$root","resolved"]', {}],
-        ...(expired ? [] : [['["$root","snoozed"]', restored]]),
+        ...(own && !expired ? [['["$root","snoozed"]', snooze]] : []),
       ]);
     });
 
@@ -274,7 +329,7 @@ describe('useMutateThreadTags', () => {
     });
 
     it('ignores late resolves after clearing the stack for an account change', async () => {
-      const room = makeRoom();
+      const room = makeRoom([], { $second: makeThreadRootEvent('$second') });
       const store = createStore();
       const mx = makeClient(room);
       await setThreadResolved(mx, room, '$root', true, store);
@@ -285,7 +340,7 @@ describe('useMutateThreadTags', () => {
             finish = resolve;
           })
       );
-      const late = setThreadResolved(mx, room, '$root', true, store);
+      const late = setThreadResolved(mx, room, '$second', true, store);
       clearThreadResolveUndo(store);
       expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
       finish();
