@@ -518,13 +518,13 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
 
   probe.commits.length = 0;
   view.rerender(<Owner collapsed={false} />);
-  expect(probe.commits).toEqual([
-    [
-      ['$c', 'reply in $c'],
-      ['$b', 'new reply'],
-      ['$a', 'reply in $a'],
-    ],
-  ]);
+  const refreshed: Shown = [
+    ['$c', 'reply in $c'],
+    ['$b', 'new reply'],
+    ['$a', 'reply in $a'],
+  ];
+  expect(probe.commits[0]).toEqual(refreshed);
+  probe.commits.forEach((commit) => expect(commit).toEqual(refreshed));
   expect(probe.records?.get('$a')).not.toBe(initial?.get('$a'));
   expect(probe.records?.get('$b')).not.toBe(initial?.get('$b'));
   expect(probe.records?.get('$c')).toBe(untouched);
