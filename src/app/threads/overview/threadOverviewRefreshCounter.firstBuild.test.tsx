@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { StrictMode, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { Activity, StrictMode, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act, cleanup, render } from '@testing-library/react';
 import {
@@ -18,6 +18,7 @@ import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/ro
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { SyncEngineProvider } from '../../event-store/engine/engineContext';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
+import { PaneCollapsedContext } from '../../lib/hooks/usePaneCollapsed';
 import { createPreferLiveEventMapper } from '../../event-store/cache/eventRepository';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -464,10 +465,10 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
   const surfaceRenders = vi.fn();
   const before = listeners();
   let retained: RoomOverviewReuse | undefined;
-  function ReusedList({ reuse, collapsed }: { reuse: RoomOverviewReuse; collapsed: boolean }) {
+  function ReusedList({ reuse }: { reuse: RoomOverviewReuse }) {
     const listened = useReusedRoomOverview(reuse);
     surfaceRenders();
-    return !collapsed && listened?.overviewChanges.listened ? (
+    return listened?.overviewChanges.listened ? (
       <Cards listened={listened} probe={probe} reuse={reuse} />
     ) : null;
   }
@@ -479,7 +480,13 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
     useLayoutEffect(() => {
       if (collapsed) reuse.markThreadChanged('$a');
     }, [collapsed, reuse]);
-    return <ReusedList reuse={reuse} collapsed={collapsed} />;
+    return (
+      <PaneCollapsedContext value={collapsed}>
+        <Activity mode={collapsed ? 'hidden' : 'visible'}>
+          <ReusedList reuse={reuse} />
+        </Activity>
+      </PaneCollapsedContext>
+    );
   }
   const engine = createSyncEngine({ mx });
   const view = render(<Owner collapsed={false} />, {
@@ -498,7 +505,7 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
   expect(untouched).toBeDefined();
   expect(untouched?.status.activeTriggerCount).toBeUndefined();
   view.rerender(<Owner collapsed />);
-  // The trigger query may change while the thread's banner is showing and the list is gone.
+  // The trigger query may change while the thread's banner is showing and the list is hidden.
   state.roomTriggers = [];
   ownerRenders.mockClear();
   surfaceRenders.mockClear();

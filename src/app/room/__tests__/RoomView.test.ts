@@ -651,15 +651,16 @@ describe('RoomView', { timeout: 30_000 }, () => {
       vi.advanceTimersByTime(300);
     });
 
-    expect(getTimeline(renderer!).props.threadFilterState.resolved).toBe('include');
+    const timeline = getTimeline(renderer!);
+    expect(timeline.props.threadFilterState.resolved).toBe('include');
 
     // Enter thread — filter should persist
     await act(async () => {
       renderer?.update(React.createElement(RoomView, { room: room as never, threadId: '$thread' }));
     });
 
-    // The thread fills the page; the room's timeline goes from under it.
-    expect(renderer!.root.findAllByType(roomTimelineType as never)).toHaveLength(0);
+    // The filling thread hides the timeline without replacing it.
+    expect(getTimeline(renderer!)).toBe(timeline);
 
     // Exit thread — filter should persist
     await act(async () => {
@@ -875,13 +876,14 @@ describe('RoomView', { timeout: 30_000 }, () => {
       getTimeline(renderer!).props.onToggleThreadSortFreeze();
     });
 
-    expect(getTimeline(renderer!).props.threadSortFreezeState).not.toBeNull();
+    const timeline = getTimeline(renderer!);
+    expect(timeline.props.threadSortFreezeState).not.toBeNull();
 
     await act(async () => {
       renderer?.update(React.createElement(RoomView, { room: room as never, threadId: '$thread' }));
     });
 
-    expect(renderer!.root.findAllByType(roomTimelineType as never)).toHaveLength(0);
+    expect(getTimeline(renderer!)).toBe(timeline);
 
     await act(async () => {
       renderer?.update(React.createElement(RoomView, { room: room as never }));

@@ -1,4 +1,4 @@
-import { createElement, useEffect, useReducer, useRef } from 'react';
+import { Activity, createElement, useEffect, useReducer, useRef } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -1009,6 +1009,42 @@ describe('useThreadReturnPlace', () => {
   it('keeps the place while the reader moves from thread to thread', () => {
     const views = [{}, { threadId: '$t' }, { threadId: '$u' }, {}];
     expect(showViews(scrolledRoomRows(), views).places[3]).toEqual(place);
+  });
+
+  it('offers a new return jump on each Activity reveal, even after a cancelled peek', () => {
+    const scrollRef = { current: scrolledRoomRows() };
+    const memoryRef: { current: RoomRowsPlace | undefined } = { current: undefined };
+    let offered: RoomRowsPlace | undefined;
+    function Rows() {
+      offered = useThreadReturnPlace({
+        memoryRef,
+        roomId: '!room',
+        roomRowsShown: true,
+        eventId: undefined,
+        latestAtTop: true,
+        scrollRef,
+      });
+      return null;
+    }
+    const tree = (mode: 'visible' | 'hidden') =>
+      createElement(Activity, { mode }, createElement(Rows));
+    let renderer: ReactTestRenderer;
+    act(() => {
+      renderer = create(tree('visible'));
+    });
+    act(() => renderer.update(tree('hidden')));
+    const saved = memoryRef.current;
+    expect(saved).toEqual(place);
+    act(() => renderer.update(tree('visible')));
+    const firstOffer = offered;
+    expect(firstOffer).toEqual(saved);
+
+    act(() => renderer.update(tree('hidden')));
+    memoryRef.current = saved; // RoomView's rollback after disconnecting layout effects.
+    act(() => renderer.update(tree('visible')));
+    expect(offered).toEqual(saved);
+    expect(offered).not.toBe(firstOffer);
+    act(() => renderer.unmount());
   });
 
   it('keeps none for a reader at the latest end, a route to an event or Compact', () => {

@@ -488,7 +488,11 @@ export function RoomRowsTimeline({
     ? roomRows.findIndex((e) => e.getId() === threadReturnPlace.eventId)
     : -1;
   useLayoutEffect(() => {
-    if (!threadReturnPlace || returnRowIndex === -1 || returnedPlaceRef.current === threadReturnPlace)
+    if (
+      !threadReturnPlace ||
+      returnRowIndex === -1 ||
+      returnedPlaceRef.current === threadReturnPlace
+    )
       return;
     returnedPlaceRef.current = threadReturnPlace;
     setFocusItem({

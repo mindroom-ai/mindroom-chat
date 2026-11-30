@@ -177,11 +177,23 @@ export const useThreadReturnPlace = ({
     return saved?.roomId === roomId && !threadId && roomRowsShown && !eventId ? saved : undefined;
   };
   const [place, setPlace] = useState(readPlace);
-  const shownRef = useLatestRef({ roomId, threadId, roomRowsShown, latestAtTop, scrollRef, readPlace });
+  const connectedOnce = useRef(false);
+  const shownRef = useLatestRef({
+    roomId,
+    threadId,
+    roomRowsShown,
+    latestAtTop,
+    scrollRef,
+    readPlace,
+  });
   useLayoutEffect(() => {
     const shown = shownRef.current;
-    // On Activity reveal, take the snapshot again. A cancelled peek may have rolled it back.
-    setPlace(shown.readPlace());
+    // A cancelled peek can roll back to the same anchor; each reveal needs its own jump.
+    if (connectedOnce.current) {
+      const saved = shown.readPlace();
+      setPlace(saved && { ...saved });
+    }
+    connectedOnce.current = true;
     if (!shown.threadId) memoryRef.current = undefined;
     return () => {
       const shown = shownRef.current;

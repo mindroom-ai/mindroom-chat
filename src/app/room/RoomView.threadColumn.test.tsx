@@ -469,8 +469,10 @@ it('opens every thread in the column, filling the page with the layout full', ()
   renderView();
   expect(column()?.dataset).toMatchObject({ thread: '$thread', autofocus: 'false' });
   expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
-  // The room's conversation goes from under it: one timeline, one composer, the thread's.
-  expect(screen.queryByTestId('messages')).toBeNull();
+  // Only the thread timeline and composer are visible. A stored Beside choice can briefly
+  // warm the room timeline before the layout atom loads the default.
+  const messages = screen.queryByTestId('messages');
+  expect(messages?.parentElement?.style.display ?? 'none').toBe('none');
   expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
   expect(screen.getByLabelText('Reply')).toBeDefined();
   // From there it can move beside them.
