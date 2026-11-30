@@ -16,6 +16,7 @@ import {
   isRoomEligibleForBackgroundPrefetch,
   rankBackgroundPrefetchRooms,
   readDirectRoomIds,
+  ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES,
 } from './backgroundPrefetchPolicy';
 import type { OfflineConnection } from './offlineConnection';
 import type { PrefetchScope } from './prefetchPolicy';
@@ -23,6 +24,7 @@ import type { PrefetchScope } from './prefetchPolicy';
 type Progress = { exhausted?: boolean; nextToken?: string | null; savedEvents?: number };
 type Admit = () => Promise<boolean>;
 type SweepAttachmentTier = 'essential' | 'images';
+type AttachmentBatchResult = 'done' | 'paused' | 'text-cap';
 type AttachmentWriter = (
   events: MatrixEvent[],
   options: PrefetchEventAttachmentsOptions
@@ -120,27 +122,33 @@ export const createBackgroundPrefetchSweep = ({
     events: MatrixEvent[],
     tier: SweepAttachmentTier,
     admit: () => Promise<boolean>
-  ) => {
-    if (!events.length) return Promise.resolve(true);
+  ): Promise<AttachmentBatchResult> => {
+    if (!events.length) return Promise.resolve('done');
     const prefetch = attachmentWriter(room.roomId);
     return scheduler.enqueue({
       roomId: room.roomId,
       kind: 'room-attachments',
       priority: 4,
       execute: async (signal) => {
-        let admitted = await admit();
-        if (!admitted || signal.aborted) return false;
+        if (!(await admit()) || signal.aborted) return 'paused';
+        let result: AttachmentBatchResult = 'done';
         await prefetch(events, {
           tiers: [tier],
           maxImageBytes: BACKGROUND_IMAGE_MAX_BYTES,
           skipEvictionCheck: true,
           signal,
           canDownload: async () => {
-            admitted = admitted && (await admit());
-            return admitted;
+            if (result !== 'done' || signal.aborted) return false;
+            if (
+              tier === 'essential' &&
+              (await readTextBytes(room.roomId)) >= ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES
+            )
+              result = 'text-cap';
+            else if (!(await admit())) result = 'paused';
+            return result === 'done' && !signal.aborted;
           },
         });
-        return admitted;
+        return result;
       },
     });
   };
@@ -155,8 +163,13 @@ export const createBackgroundPrefetchSweep = ({
     const attempt = async (room: Room, work: () => Promise<boolean>) => {
       try {
         return await work();
-      } catch {
-        if (canWork(signal) && !isExcluded(room.roomId)) failed.add(room.roomId);
+      } catch (error) {
+        if (
+          !(error instanceof Error && error.name === 'AbortError') &&
+          canWork(signal) &&
+          !isExcluded(room.roomId)
+        )
+          failed.add(room.roomId);
         if (pendingBodies?.room === room) pendingBodies = undefined;
         return true;
       }
@@ -186,20 +199,22 @@ export const createBackgroundPrefetchSweep = ({
         const advanced = await attempt(room, async () => {
           const attempted = attempts.get(room.roomId) ?? new Set<string>();
           attempts.set(room.roomId, attempted);
-          const ids = (await readMissingEventIds(room.roomId, tier))
-            .filter((id) => !attempted.has(id))
-            .slice(0, 50);
-          if (!ids.length) {
-            checked.add(room.roomId);
-            return false;
-          }
+          const ids = (await readMissingEventIds(room.roomId, tier)).filter(
+            (id) => !attempted.has(id)
+          );
           const admit = async () =>
             roomAllowed(room, true) && (await hasSpace()) && roomAllowed(room, true);
-          if (!(await admit())) return true;
-          const events = await loadEvents(room, ids);
-          if (await saveAttachments(room, events, tier, admit))
-            ids.forEach((id) => attempted.add(id));
-          return true;
+          for (let offset = 0; offset < ids.length; offset += 50) {
+            if (!(await admit())) return true;
+            const batch = ids.slice(offset, offset + 50);
+            const events = await loadEvents(room, batch);
+            const result = await saveAttachments(room, events, tier, admit);
+            if (result === 'paused') return true;
+            if (result === 'text-cap') break;
+            batch.forEach((id) => attempted.add(id));
+          }
+          checked.add(room.roomId);
+          return ids.length > 0;
         });
         if (advanced) return true;
       }
@@ -218,14 +233,14 @@ export const createBackgroundPrefetchSweep = ({
           pendingBodies = undefined;
         } else {
           await attempt(room, async () => {
-            const done = await saveAttachments(
+            const result = await saveAttachments(
               room,
               events,
               'essential',
               async () => roomAllowed(room, false) && (await hasSpace()) && roomAllowed(room, false)
             );
-            if (done) pendingBodies = undefined;
-            return done;
+            if (result !== 'paused') pendingBodies = undefined;
+            return result !== 'paused';
           });
           continue;
         }

@@ -23,6 +23,7 @@ import {
   readRoomTextBytes,
   type CachedAttachmentReferenceRecord,
 } from '../../cache/db';
+import * as attachmentStore from '../../cache/db/cacheStoreAttachments';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
 import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
 import { ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES } from '../backgroundPrefetchPolicy';
@@ -597,4 +598,154 @@ it('counts deduplicated cached essential bytes, but not optional media or missin
   await vi.waitFor(() => expect(f.request.mock.calls.map(([id]) => id)).toEqual([optional.roomId]));
   await idleTurn();
   expect(f.request).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])(
+  'only warms live bodies in an unopened swept room on unmetered links (unmetered: %s)',
+  async (unmetered) => {
+    const f = fixture('all-rooms');
+    const room = f.add('unopened');
+    const { roomId } = room;
+    const { sessionId } = f.engine;
+    f.request.mockResolvedValueOnce({ chunk: [text(roomId, 'history')] });
+    const fetch = vi.fn(
+      async () => new Response(JSON.stringify({ msgtype: 'm.text', body: 'Full' }))
+    );
+    vi.stubGlobal('fetch', fetch);
+    f.engine.start();
+    await vi.waitFor(async () =>
+      expect(await readRoomOfflineProgress(sessionId, roomId)).toMatchObject({
+        exhausted: true,
+        savedEvents: 1,
+      })
+    );
+    expect((await readRoomOfflineProgress(sessionId, roomId)).opened).toBeUndefined();
+
+    if (!unmetered) f.setNetwork(true, false);
+    const live = text(roomId, 'live', newBody('live'));
+    f.mx.emit(RoomEvent.Timeline, new MatrixEvent(live), room, false, false, {
+      liveEvent: true,
+      timeline: room.getLiveTimeline(),
+    });
+    await vi.waitFor(async () =>
+      expect(await loadCachedRoomEvent(sessionId, roomId, live.event_id)).toBeDefined()
+    );
+    if (unmetered) {
+      await vi.waitFor(async () =>
+        expect(await loadCachedAttachment(sessionId, 'mxc://test/body-live')).toBeDefined()
+      );
+      expect(fetch).toHaveBeenCalledOnce();
+    } else {
+      await idleTurn();
+      expect(fetch).not.toHaveBeenCalled();
+    }
+    expect(f.request).toHaveBeenCalledOnce();
+  }
+);
+
+it('does not fetch a durable missing body in an exhausted room at the text cap', async () => {
+  const f = fixture();
+  const room = f.add('at-cap');
+  const { roomId } = room;
+  const { sessionId } = f.engine;
+  await persistRoomChunkWithPreferLive({
+    mx: f.mx,
+    sessionId,
+    room,
+    skipEvictionCheck: true,
+    chunk: [text(roomId, 'body', newBody('at-cap'))],
+  });
+  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  await seedLedger(sessionId, roomId, ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES);
+  const fetch = vi.fn(
+    async () => new Response(JSON.stringify({ msgtype: 'm.text', body: 'Full' }))
+  );
+  vi.stubGlobal('fetch', fetch);
+  const enqueue = vi.spyOn(f.engine.scheduler, 'enqueue');
+  f.engine.start();
+  await vi.waitFor(() =>
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ roomId, kind: 'room-attachments' })
+    )
+  );
+  await vi.waitFor(() => expect(f.engine.scheduler.pendingJobs()).toHaveLength(0));
+  expect(fetch).not.toHaveBeenCalled();
+  expect(f.request).not.toHaveBeenCalled();
+
+  f.engine.offline.download(roomId);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+});
+
+it('rechecks the text cap between essential downloads from a history page', async () => {
+  const f = fixture();
+  const { roomId } = f.add('near-cap');
+  const { sessionId } = f.engine;
+  await seedLedger(sessionId, roomId, ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES - 64 * 1024);
+  f.request.mockResolvedValueOnce({
+    chunk: [
+      text(roomId, 'first', newBody('first')),
+      text(roomId, 'second', newBody('second')),
+      text(roomId, 'image', { msgtype: 'm.image', url: 'mxc://test/image', info: { size: 1 } }),
+    ],
+  });
+  const fetch = vi.fn(
+    async (url: string) =>
+      new Response(
+        url.endsWith('/image')
+          ? 'i'
+          : JSON.stringify({ msgtype: 'm.text', body: 'x'.repeat(70 * 1024) })
+      )
+  );
+  vi.stubGlobal('fetch', fetch);
+  f.engine.start();
+  await vi.waitFor(async () =>
+    expect(await loadCachedAttachment(sessionId, 'mxc://test/image')).toBeDefined()
+  );
+  expect(fetch.mock.calls.map(([url]) => url.split('/').at(-1))).toEqual(['body-first', 'image']);
+  expect(await readRoomTextBytes(sessionId, roomId)).toBeGreaterThan(
+    ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES
+  );
+});
+
+it('continues sweeping a room after its history attempt aborts', async () => {
+  const f = fixture();
+  const { roomId } = f.add('aborted');
+  const { sessionId } = f.engine;
+  f.request.mockRejectedValueOnce(new DOMException('backfill aborted', 'AbortError'));
+  f.engine.start();
+  await vi.waitFor(async () =>
+    expect((await readRoomOfflineProgress(sessionId, roomId)).exhausted).toBe(true)
+  );
+  expect(f.request).toHaveBeenCalledTimes(2);
+});
+
+it('reads missing image IDs once while draining multiple batches', async () => {
+  const f = fixture();
+  const room = f.add('batched');
+  const { roomId } = room;
+  const { sessionId } = f.engine;
+  await persistRoomChunkWithPreferLive({
+    mx: f.mx,
+    sessionId,
+    room,
+    skipEvictionCheck: true,
+    chunk: Array.from({ length: 51 }, (_, i) =>
+      text(roomId, `image-${i}`, {
+        msgtype: 'm.image',
+        url: `mxc://test/image-${i}`,
+        info: { size: 1 },
+      })
+    ),
+  });
+  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  const read = vi.spyOn(attachmentStore, 'readRoomMissingAttachmentEventIds');
+  const fetch = vi.fn(async () => new Response('i'));
+  vi.stubGlobal('fetch', fetch);
+  f.engine.start();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(51), { timeout: 3000 });
+  await vi.waitFor(() => expect(f.engine.scheduler.pendingJobs()).toHaveLength(0));
+  expect(read.mock.calls).toEqual([
+    [sessionId, roomId, true],
+    [sessionId, roomId, false],
+  ]);
 });

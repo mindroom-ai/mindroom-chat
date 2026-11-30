@@ -14,6 +14,7 @@ import type {
   Room,
   RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
   getCacheStoreByteBudget,
@@ -222,7 +223,10 @@ export const createSyncEngine = ({
     current,
     previous
   ) => {
-    if (liveMode && (current === KnownMembership.Join) !== (previous === KnownMembership.Join))
+    if (
+      liveMode &&
+      matchesEnum(current, KnownMembership.Join) !== matchesEnum(previous, KnownMembership.Join)
+    )
       offline.recheck();
   };
 

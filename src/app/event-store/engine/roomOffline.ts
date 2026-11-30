@@ -25,7 +25,6 @@ import { enqueueRoomDeepHistoryJob } from './deepHistoryJob';
 import { createOfflineConnection, type OfflineConnection } from './offlineConnection';
 import { CURRENT_ROOM_DEEP_HISTORY_TARGET, type PrefetchConfig } from './prefetchPolicy';
 import type { BackfillScheduler } from './backfillScheduler';
-
 import { createBackgroundPrefetchSweep } from './backgroundPrefetchSweep';
 import { createBackgroundStorageGate } from './backgroundStorageGate';
 import { isRoomEligibleForBackgroundPrefetch, readDirectRoomIds } from './backgroundPrefetchPolicy';
@@ -50,8 +49,6 @@ export type {
   OfflineRoomStatus,
 } from './roomOfflineState';
 
-/** Engine-owned intent and coverage. CacheStore owns durable state and leases;
- * BackfillScheduler owns all work slots and deduplication. */
 export const createRoomOfflineController = ({
   mx,
   sessionId,
@@ -145,7 +142,6 @@ export const createRoomOfflineController = ({
   ) => {
     const intent = state(roomId);
     const current = () => !pauseReason(roomId, false) && isCacheStoreWriteLeaseCurrent(lease);
-    const backgroundWork = !isForegroundRoom(roomId);
     const canSave = () => admitRoomWrite(roomId, lease);
     return saveOfflineAttachmentBatch({
       roomId,
@@ -153,7 +149,7 @@ export const createRoomOfflineController = ({
       scheduler,
       intent,
       live,
-      priority: live && !backgroundWork ? 1 : 4,
+      priority: live && isForegroundRoom(roomId) ? 1 : 4,
       current,
       canSave,
       prefetch: (event, signal, canDownload) =>
@@ -162,7 +158,7 @@ export const createRoomOfflineController = ({
           writeLease: lease,
           includeAllMedia: intent.includeAllMedia,
           essentialOnly: !intent.explicit,
-          skipEvictionCheck: backgroundWork || !isForegroundRoom(roomId),
+          skipEvictionCheck: !isForegroundRoom(roomId),
           canDownload,
         }),
     });
@@ -207,7 +203,11 @@ export const createRoomOfflineController = ({
     return admitted && !pauseReason(roomId, false);
   };
   const gapFillAllowance = (roomId: string) =>
-    isForegroundRoom(roomId) || connection.getSnapshot().unmetered ? allowance(roomId) : 0;
+    isForegroundRoom(roomId) ||
+    getPrefetchConfig().scope === 'all-rooms' ||
+    connection.getSnapshot().unmetered
+      ? allowance(roomId)
+      : 0;
   const background = createBackgroundPrefetchSweep({
     mx,
     scheduler,
@@ -215,9 +215,7 @@ export const createRoomOfflineController = ({
     isRunning: () => started && isLive(),
     isCacheWritable,
     hasActiveForegroundOfflineWork: () =>
-      [...rooms].some(
-        ([id, intent]) => intent.running && !intent.canceled && (id === focused || intent.explicit)
-      ),
+      [...rooms].some(([id, intent]) => intent.running && !intent.canceled && isForegroundRoom(id)),
     getScope: () => getPrefetchConfig().scope,
     getFocusedRoom: () => focused,
     isExcluded: (id) => !!(rooms.get(id)?.canceled || rooms.get(id)?.explicit),
@@ -242,6 +240,7 @@ export const createRoomOfflineController = ({
         admitPage,
         reservePage: () => ({ limit: 200, settle: () => undefined }),
         skipEvictionCheck: true,
+        markOpened: false,
       });
       if (page) {
         if (isObserved(roomId)) await refresh(roomId, lease);
@@ -471,16 +470,19 @@ export const createRoomOfflineController = ({
             !selectEligibleAttachmentEvents(events, rooms.get(roomId)).length)
         )
           return;
-        if (!(await readProgress(roomId)).opened || !current()) return;
+        const { opened, exhausted, savedEvents } = await readProgress(roomId);
+        const warmed =
+          opened === true ||
+          (connection.getSnapshot().unmetered && ((savedEvents ?? 0) > 0 || exhausted === true));
+        if (!warmed || !current()) return;
         await bodyBatch(roomId, events, lease, true);
         if (isObserved(roomId)) await refresh(roomId, lease);
       } catch {
-        /* Live paint and ordinary sync persistence remain available. */
+        // Attachment warming must not interrupt live sync.
       }
     },
     start: () => {
       started = true;
-      // stop() released the protection; downloads it paused resume on recheck.
       protectDownloads();
       unsubscribe = connection.subscribe(recheckPolicy);
       background.kick();

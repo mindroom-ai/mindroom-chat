@@ -26,6 +26,7 @@ export const enqueueRoomDeepHistoryJob = ({
   reservePage,
   skipEvictionCheck,
   admitPage,
+  markOpened = true,
 }: {
   mx: MatrixClient;
   sessionId: string;
@@ -36,6 +37,7 @@ export const enqueueRoomDeepHistoryJob = ({
   reservePage: ReserveHistoryPage;
   skipEvictionCheck?: boolean;
   admitPage?: () => Promise<boolean>;
+  markOpened?: boolean;
 }): Promise<HistoryPage | undefined> =>
   scheduler.enqueue({
     roomId,
@@ -69,7 +71,7 @@ export const enqueueRoomDeepHistoryJob = ({
         }
         const chunk = response.chunk ?? [];
         const offlineProgressPatch = {
-          opened: true,
+          ...(markOpened ? { opened: true } : {}),
           nextToken: next,
           exhausted: !next,
           savedEvents: (progress.savedEvents ?? 0) + chunk.length,
