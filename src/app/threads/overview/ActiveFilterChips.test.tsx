@@ -205,7 +205,7 @@ it('removes stale scope rules and each cross-room search filter individually', (
   expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
 });
 
-it('collapses multiple rules per facet and keeps focus on a chip or Filters after removal', () => {
+it('collapses facet rules and keeps focus on the next chip or selected tab after removal', () => {
   const defaults = createDefaultRoomThreadFilterState('space');
   function Example() {
     const [state, setState] = useState<ThreadFilterState>({
@@ -219,10 +219,12 @@ it('collapses multiple rules per facet and keeps focus on a chip or Filters afte
       ]),
     });
     return (
-      <div>
-        <button type="button" data-filters-button="">
-          Filters
-        </button>
+      <div data-filters-popover="true">
+        <div role="tablist">
+          <button type="button" role="tab" aria-selected="true">
+            Tags
+          </button>
+        </div>
         <ActiveFilterChips
           state={state}
           view="space"
@@ -246,7 +248,7 @@ it('collapses multiple rules per facet and keeps focus on a chip or Filters afte
     expect(document.activeElement).toBe(people);
   }
   fireEvent.click(people);
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filters' }));
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Tags', selected: true }));
   expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
 });
 

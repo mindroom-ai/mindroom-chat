@@ -2,7 +2,7 @@ import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import * as segmented from '../../ui/styles/Segmented.css';
 import { NARROW_BAR, SplitFilterButton } from './RoomThreadOverview.css';
-import { Clear, Footer as BaseFooter, Search } from './ThreadFilterDropdown.css';
+import { Clear, Search } from './ThreadFilterDropdown.css';
 
 const visuallyHidden = {
   position: 'absolute',
@@ -62,7 +62,6 @@ export const Body = style({
   gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 3fr)',
   '@container': { '(max-width: 27rem)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
 });
-export const Footer = style([BaseFooter, { flexShrink: 0 }]);
 export const Tabs = style({
   display: 'flex',
   flexWrap: 'wrap',

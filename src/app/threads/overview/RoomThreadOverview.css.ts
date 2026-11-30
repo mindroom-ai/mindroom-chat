@@ -21,7 +21,7 @@ export const Overview = style([
 
 /** At this toolbar width, layout options and toggles fold to their icons. */
 export const NARROW_BAR = '(max-width: 40rem)';
-const TIGHT_BAR = '(max-width: 24rem)';
+const TIGHT_BAR = '(max-width: 36rem)';
 const toolbarGap = createVar();
 
 export const ToolbarHeader = style({
@@ -228,8 +228,13 @@ export const SplitFilterContainer = style({
   border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
   backgroundColor: color.Primary.Container,
   color: color.Primary.OnContainer,
+  flex: '0 1 auto',
+  minInlineSize: 0,
+  maxInlineSize: 'max-content',
   '@container': {
-    [TIGHT_BAR]: { flex: `1 1 ${toRem(68)}`, minInlineSize: 0, maxInlineSize: 'max-content' },
+    // Reserve a short width when forming the row; let the view name use spare space.
+    [NARROW_BAR]: { flex: `1 1 ${toRem(80)}` },
+    [TIGHT_BAR]: { flexBasis: toRem(68) },
   },
 });
 

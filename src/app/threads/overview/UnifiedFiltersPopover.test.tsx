@@ -48,7 +48,8 @@ const TestFilters = ({
   ignoredCount?: number;
   savedViewsEnabled?: boolean;
 }) => {
-  const [state, setState] = useState(initial ?? createDefaultRoomThreadFilterState(view));
+  const defaults = createDefaultRoomThreadFilterState(view);
+  const [state, setState] = useState(initial ?? defaults);
   const savedViewsFacet = useSavedViewsFacet(
     savedViewsEnabled ? { onApplyView: setState, getCurrentViewState: () => state } : undefined,
     state,
@@ -64,6 +65,7 @@ const TestFilters = ({
         hasMindroomAgents={hasMindroomAgents}
         ignoredCount={ignoredCount}
         onUpdate={setState}
+        onClear={() => setState(defaults)}
         savedViewsFacet={savedViewsFacet}
         roomsFacet={rooms ? { panel: <span>Room options</span>, labelOf: (id) => id } : undefined}
         tagsFacet={{
@@ -87,8 +89,7 @@ const TestFilters = ({
   );
 };
 
-const footerClear = () =>
-  within(screen.getByRole('dialog')).queryByRole('button', { name: 'Clear facet filters' });
+const splitClear = () => document.querySelector<HTMLButtonElement>('[data-filters-clear]');
 
 it('counts only owned facets, switches them with the keyboard, and clears them without resetting Time or For me', () => {
   render(
@@ -117,12 +118,11 @@ it('counts only owned facets, switches them with the keyboard, and clears them w
   expect(within(panel).queryAllByRole('dialog')).toHaveLength(0);
   fireEvent.click(within(panel).getByRole('checkbox', { name: 'sample' }));
   expect(screen.getByRole('button', { name: 'Filters 2' })).toBe(button);
-  fireEvent.click(within(panel).getByRole('button', { name: 'Clear facet filters' }));
+  fireEvent.click(splitClear()!);
   expect(screen.getByRole('button', { name: 'Filters' })).toBe(button);
   expect(screen.getByTestId('state').textContent).not.toContain('"scope"');
   expect(screen.getByTestId('state').textContent).toContain('"forMe":true');
   expect(screen.getByTestId('state').textContent).toContain('"time":{"kind":"within","days":7}');
-  fireEvent.keyDown(tags, { key: 'Escape' });
   expect(document.activeElement).toBe(button);
   expect(screen.queryByRole('dialog')).toBeNull();
   fireEvent.keyDown(button, { key: 'ArrowDown' });
@@ -312,11 +312,11 @@ it('preserves Space List Open when clearing a tag in Group', () => {
   rerender(<TestFilters view="space" grouped />);
   fireEvent.click(screen.getByRole('tab', { name: 'Tags' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'sample' }));
-  fireEvent.click(footerClear()!);
+  fireEvent.click(splitClear()!);
   rerender(<TestFilters view="space" />);
-  fireEvent.click(screen.getByRole('tab', { name: /^Visibility/ }));
+  const { panel: restored } = openVisibility(1);
   expect(
-    within(panel.getByRole('group', { name: 'Status' })).getByRole('button', {
+    within(restored.getByRole('group', { name: 'Status' })).getByRole('button', {
       name: 'Open',
       pressed: true,
     })
@@ -333,7 +333,7 @@ it.each(['is:scheduled', 'is:idle', 'is:scheduled -is:idle'])(
     );
     render(<TestFilters view="threads" initial={initial} />);
     fireEvent.click(screen.getByRole('button', { name: 'Filters 2' }));
-    fireEvent.click(footerClear()!);
+    fireEvent.click(splitClear()!);
     expect(screen.getByTestId('query').textContent).toBe(`${status} Design System is:unknown`);
     expect(screen.getByTestId('state').textContent).toContain('"time":{"kind":"within","days":7}');
   }
@@ -354,9 +354,8 @@ it('counts presets even during an OR search and clears them with the split actio
   } as const;
   render(<TestFilters view="space" initial={initial} />);
   const trigger = screen.getByRole('button', { name: 'Filters 5' });
-  const clear = screen.getByRole('button', { name: 'Clear facet filters' });
+  const clear = splitClear()!;
   fireEvent.click(trigger);
-  expect(footerClear()).toBeTruthy();
   act(() => clear.focus());
   fireEvent.click(clear);
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -378,9 +377,8 @@ it('highlights OR-only filters without a split clear, but clears tags added to t
     'is:unread OR is:streaming',
     true
   );
-  const { container } = render(<TestFilters view="threads" initial={initial} />);
+  render(<TestFilters view="threads" initial={initial} />);
   const trigger = screen.getByRole('button', { name: 'Filters 2' });
-  const splitClear = () => container.querySelector('[data-filters-clear]');
   expect(trigger.classList.contains(TriggerActive)).toBe(true);
   expect(splitClear()).toBeNull();
 
@@ -411,26 +409,33 @@ it('clears facets without changing an OR search, and clears the OR search separa
   const panel = within(screen.getByRole('tabpanel'));
   expect(panel.getByText(/An OR search is active/)).toBeTruthy();
   expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Unread' }).disabled).toBe(true);
-  fireEvent.click(footerClear()!);
+  fireEvent.click(splitClear()!);
   expect(screen.getByTestId('query').textContent).toBe(query);
   expect(screen.getByTestId('matches').textContent).toBe('done scheduled');
   expect(screen.getByTestId('state').textContent).toContain('"statusMode":"or"');
-  expect(footerClear()).toBeNull();
+  expect(splitClear()).toBeNull();
 
-  const ignored = within(panel.getByRole('group', { name: 'Ignored (1)' }));
+  const { panel: reopened } = openVisibility(1);
+  const ignored = within(reopened.getByRole('group', { name: 'Ignored (1)' }));
   fireEvent.click(ignored.getByRole('button', { name: 'Only' }));
   expect(ignored.getByRole('button', { name: 'Only', pressed: true })).toBeTruthy();
   expect(screen.getByRole('tab', { name: 'Visibility 2' })).toBeTruthy();
   expect(screen.getByTestId('matches').textContent).toBe('seed-order');
-  fireEvent.click(footerClear()!);
-  expect(ignored.getByRole('button', { name: 'Hide', pressed: true })).toBeTruthy();
+  fireEvent.click(splitClear()!);
   expect(screen.getByTestId('query').textContent).toBe(query);
   expect(screen.getByTestId('matches').textContent).toBe('done scheduled');
+  const { panel: cleared } = openVisibility(1);
+  expect(
+    within(cleared.getByRole('group', { name: 'Ignored (1)' })).getByRole('button', {
+      name: 'Hide',
+      pressed: true,
+    })
+  ).toBeTruthy();
 
-  fireEvent.click(panel.getByRole('button', { name: 'Clear OR search' }));
+  fireEvent.click(cleared.getByRole('button', { name: 'Clear OR search' }));
   expect(screen.getByTestId('state').textContent).toContain('"statusMode":"and"');
   expect(screen.getByTestId('query').textContent).toBe('');
-  expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Unread' }).disabled).toBe(false);
+  expect(cleared.getByRole<HTMLButtonElement>('button', { name: 'Unread' }).disabled).toBe(false);
   expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Visibility' }));
 });
 
@@ -524,7 +529,7 @@ it('switches controlled facets from chips without closing and focuses Save only 
   expect(screen.queryByRole('button', { name: 'Save filter' })).toBeNull();
   fireEvent.click(trigger);
   expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Saved', selected: true }));
-  fireEvent.click(footerClear()!);
+  fireEvent.click(splitClear()!);
   expect(screen.getByRole('button', { name: 'Filters' })).toBe(trigger);
-  expect(footerClear()).toBeNull();
+  expect(splitClear()).toBeNull();
 });

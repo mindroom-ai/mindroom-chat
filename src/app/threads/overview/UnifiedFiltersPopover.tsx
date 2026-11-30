@@ -57,7 +57,7 @@ export function UnifiedFiltersPopover({
   tagsFacet: ThreadTagFilterProps;
   savedViewsFacet?: SavedViewsFacet | undefined;
   onUpdate: UpdateThreadFilters;
-  onClear?: (() => void) | undefined;
+  onClear: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const id = useId();
@@ -259,7 +259,7 @@ export function UnifiedFiltersPopover({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   close();
-                  if (matchedSavedView && onClear) onClear();
+                  if (matchedSavedView) onClear();
                   else clearFacets();
                 }}
               >
@@ -384,20 +384,6 @@ export function UnifiedFiltersPopover({
               </div>
             ))}
           </div>
-          {canClear && !onClear && (
-            <div className={css.Footer} onMouseDown={(event) => event.preventDefault()}>
-              <button
-                type="button"
-                className={shared.Clear}
-                onClick={() => {
-                  focusTab(active.id);
-                  clearFacets();
-                }}
-              >
-                {t('threadFilter.clearFacets')}
-              </button>
-            </div>
-          )}
         </>
       )}
     </ToolbarPopover>

@@ -72,7 +72,7 @@ export function ActiveFilterChips({
   canOpenPeopleFacet?: boolean | undefined;
   canOpenRoomsFacet?: boolean | undefined;
   onUpdate: UpdateThreadFilters;
-  onClear?: (() => void) | undefined;
+  onClear: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const timeLabels = useThreadTimeLabels();
@@ -80,20 +80,18 @@ export function ActiveFilterChips({
     button: HTMLButtonElement;
     row: Element;
     panel: Element | null;
-    parent: HTMLElement | null;
     index: number;
   }>(undefined);
   useLayoutEffect(() => {
     const pending = pendingFocus.current;
     pendingFocus.current = undefined;
     if (!pending || pending.button.isConnected) return;
-    const { row, panel, parent, index } = pending;
+    const { row, panel, index } = pending;
     const chips = row.isConnected ? row.querySelectorAll('[data-active-filter-chip]') : [];
     const chip = chips[Math.min(index, chips.length - 1)];
     const next =
       chip?.querySelector('button') ??
-      panel?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]') ??
-      parent?.querySelector<HTMLButtonElement>('[data-filters-button]');
+      panel?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
     next?.focus();
   });
   const removeWithFocus =
@@ -106,7 +104,7 @@ export function ActiveFilterChips({
         remove();
         return;
       }
-      const pending = { button, row, panel, parent: row.parentElement, index };
+      const pending = { button, row, panel, index };
       pendingFocus.current = pending;
       remove();
       // A no-op removal must not affect focus on a later render.
@@ -311,18 +309,16 @@ export function ActiveFilterChips({
               ) : (
                 <span className={css.Part}>{content}</span>
               ))}
-            {remove && (
-              <button
-                type="button"
-                className={css.Action}
-                aria-label={t('threadFilter.removeChip', { value: ariaLabel ?? label })}
-                onMouseDown={keepPanelFocus}
-                onClick={removeWithFocus(remove, index)}
-              >
-                {!facet && content}
-                <IconX style={iconSizeStyle(13)} aria-hidden="true" />
-              </button>
-            )}
+            <button
+              type="button"
+              className={css.Action}
+              aria-label={t('threadFilter.removeChip', { value: ariaLabel ?? label })}
+              onMouseDown={keepPanelFocus}
+              onClick={removeWithFocus(remove, index)}
+            >
+              {!facet && content}
+              <IconX style={iconSizeStyle(13)} aria-hidden="true" />
+            </button>
           </span>
         );
       })}
@@ -338,7 +334,7 @@ export function ActiveFilterChips({
           {t('threadFilter.saveFilter')}
         </button>
       )}
-      {!matchedSavedView && onClear && (
+      {!matchedSavedView && (
         <button
           type="button"
           className={css.Trailing}

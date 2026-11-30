@@ -3,7 +3,11 @@ import { color, config, toRem } from 'folds';
 import { Clear } from './ThreadFilterDropdown.css';
 
 const PART_BLOCK_SIZE = toRem(26);
-const touchBlockSize = style({ '@media': { '(pointer: coarse)': { minBlockSize: '44px' } } });
+const touchControl = style({
+  '@media': {
+    '(pointer: coarse)': { minBlockSize: '44px', minInlineSize: '44px', justifyContent: 'center' },
+  },
+});
 export const Row = style({
   display: 'flex',
   flexWrap: 'wrap',
@@ -32,14 +36,13 @@ export const Part = style({
 export const Action = style([
   Clear,
   Part,
-  touchBlockSize,
+  touchControl,
   {
     color: 'inherit',
     paddingBlock: 0,
     borderRadius: config.radii.Pill,
-    '@media': { '(pointer: coarse)': { minInlineSize: '44px', justifyContent: 'center' } },
     selectors: { '&&:hover': { backgroundColor: color.Primary.ContainerHover } },
   },
 ]);
 export const Label = style({ maxInlineSize: toRem(180) });
-export const Trailing = style([Clear, Part, touchBlockSize]);
+export const Trailing = style([Clear, Part, touchControl]);

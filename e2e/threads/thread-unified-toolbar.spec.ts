@@ -392,6 +392,43 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
   });
 });
 
+test('Compact List keeps collapsed Search on one row at intermediate widths', async ({ page }) => {
+  await page.setViewportSize({ width: 550, height: 800 });
+  const { overview, toolbar } = await openRoom(page);
+  const trigger = toolbar.locator('[data-filters-button]');
+  const search = toolbar.locator('[data-search-toggle]');
+  const expectSearchOnRow = async () => {
+    await expect(search).toBeVisible();
+    await expect(search).toHaveAttribute('aria-expanded', 'false');
+    const { width } = (await toolbar.boundingBox())!;
+    expect(width).toBeGreaterThanOrEqual(480);
+    expect(width).toBeLessThanOrEqual(550);
+    await expect
+      .poll(() =>
+        toolbar.evaluate((bar) => {
+          const bounds = bar.getBoundingClientRect();
+          const searchBox = bar.querySelector('[data-search-toggle]')?.getBoundingClientRect();
+          return { height: bounds.height, searchOffset: (searchBox?.y ?? 0) - bounds.y };
+        })
+      )
+      .toEqual({ height: 32, searchOffset: 0 });
+  };
+  await expectSearchOnRow();
+
+  const tags = await openFilterFacet(toolbar, 'Tags');
+  await tags.locator('[data-tag-option="supplies"]').click();
+  await closeFilterPopover(toolbar);
+  await expect(trigger).toHaveAccessibleName('Filters 1');
+  await expectSearchOnRow();
+
+  await page.setViewportSize({ width: 580, height: 800 });
+  const view = 'Sample view with a long name';
+  await saveCurrentThreadFilter(overview, view);
+  await closeFilterPopover(toolbar);
+  await expect(trigger).toHaveAccessibleName(`Filters ${view}`);
+  await expectSearchOnRow();
+});
+
 const expectInsideViewport = async (panel: Locator) => {
   await expect(panel).toBeVisible();
   await expect
@@ -466,14 +503,16 @@ test.describe('375 px', () => {
     const strip = filters.getByRole('group', { name: 'Active thread filters', exact: true });
     await expect(strip.getByRole('button', { name: 'Remove filter: Tags (2)' })).toBeVisible();
     await expect(strip.getByRole('button', { name: 'Remove filter: People (2)' })).toBeVisible();
-    const buttonSizes = await strip
-      .getByRole('button')
-      .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height));
-    expect(Math.min(...buttonSizes)).toBeGreaterThanOrEqual(44);
-    const removeWidths = await strip
-      .getByRole('button', { name: /^Remove filter:/ })
-      .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().width));
-    expect(Math.min(...removeWidths)).toBeGreaterThanOrEqual(44);
+    const buttonSizes = await strip.getByRole('button').evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { width, height } = button.getBoundingClientRect();
+        return { width, height };
+      })
+    );
+    for (const { width, height } of buttonSizes) {
+      expect(width).toBeGreaterThanOrEqual(44);
+      expect(height).toBeGreaterThanOrEqual(44);
+    }
 
     await test.step('the chip header stays pinned while the facet body scrolls', async () => {
       const viewport = page.viewportSize()!;

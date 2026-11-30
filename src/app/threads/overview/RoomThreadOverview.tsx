@@ -27,6 +27,7 @@ import {
   hasSearchOnlyThreadFilters,
   showsFilteredEmptyState,
   applyThreadSearchQuery,
+  createDefaultRoomThreadFilterState,
   serializeThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
@@ -156,6 +157,7 @@ export function RoomThreadOverview({
   const glassRef = useLiquidGlass<HTMLDivElement>();
   const { t } = useTranslation();
   const filtersActive = hasActiveThreadFilters(state);
+  const defaults = createDefaultRoomThreadFilterState(view);
   const grouped = layout !== 'list';
   const canonicalQueryOf = useCallback(
     (filters: ThreadFilterState) =>
@@ -389,7 +391,11 @@ export function RoomThreadOverview({
         <ThreadSearchBar
           crossRoomDsl={crossRoomDsl}
           searchQuery={searchQuery}
-          filtering={hasSearchOnlyThreadFilters(state)}
+          filtering={
+            hasSearchOnlyThreadFilters(state) ||
+            state.scheduled !== defaults.scheduled ||
+            state.idle !== defaults.idle
+          }
           onSearchQueryChange={handleSearch}
         />
       </div>
