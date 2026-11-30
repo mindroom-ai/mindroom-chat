@@ -240,6 +240,7 @@ describe('overview cache publication', () => {
       vi.advanceTimersByTime(0);
     });
     expect(getReplyPreviews().get('$root-1')).toBe('Decrypted cached reply');
+    expect(loadBatch.mock.calls.filter(([, , ids]) => ids.includes('$root-1'))).toHaveLength(1);
 
     const liveDecrypted = vi.fn();
     mx.on(MatrixEventEvent.Decrypted, liveDecrypted);

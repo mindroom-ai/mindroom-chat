@@ -365,7 +365,8 @@ export const mapCachedPagesForOverview = async (
   room: Room,
   pages: CachedThreadEventPage[]
 ): Promise<(rawEvent: IEvent) => MatrixEvent> => {
-  const sdkMapper = mx.getEventMapper();
+  // Detached copies must not announce a live decryption that restarts hydration mid-batch.
+  const sdkMapper = mx.getEventMapper({ preventReEmit: true });
   if (!room.hasEncryptionStateEvent()) return sdkMapper;
   const mapped = new Map<string, MatrixEvent>();
   const mapper = (rawEvent: Partial<IEvent>): MatrixEvent => {
