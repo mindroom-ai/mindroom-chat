@@ -17,6 +17,7 @@ import type { VirtualItem } from '@tanstack/react-virtual';
 import { Text, color, config } from 'folds';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
 import { today, timeDayMonthYear, yesterday } from '../lib/time';
+import { usePaneCollapsed } from '../lib/hooks/usePaneCollapsed';
 import { VirtualTile } from '../ui/VirtualTile';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
@@ -74,7 +75,10 @@ export const useRoomRowEntries = (
   }
 ) => {
   const { room, timeline, setTimeline, showThreadRepliesInRoom: classic } = o;
+  const collapsed = usePaneCollapsed();
   const { roomEntryCount, renderableEventEntries } = useMemo(() => {
+    // SDK timelines mutate while the Activity has no live row listeners. Read them on reveal.
+    void collapsed;
     const entries = getRenderableEventEntries(
       timeline.linkedTimelines,
       room,
@@ -108,6 +112,7 @@ export const useRoomRowEntries = (
     };
   }, [
     classic,
+    collapsed,
     o.hideMembershipEvents,
     o.hideNickAvatarEvents,
     o.ignoredUsersSet,

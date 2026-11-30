@@ -1026,8 +1026,11 @@ describe('useThreadReturnPlace', () => {
       });
       return null;
     }
-    const tree = (mode: 'visible' | 'hidden') =>
-      createElement(Activity, { mode }, createElement(Rows));
+    const tree = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <Rows />
+      </Activity>
+    );
     let renderer: ReactTestRenderer;
     act(() => {
       renderer = create(tree('visible'));
