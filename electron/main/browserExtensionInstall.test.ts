@@ -424,17 +424,16 @@ describe('browserExtensionInstall', () => {
     const homeDir = path.join(root, 'home');
     const applicationsDir = path.join(root, 'Applications');
     fs.mkdirSync(path.join(applicationsDir, 'Brave Browser.app'), { recursive: true });
-    fs.mkdirSync(path.join(homeDir, 'Library', 'Application Support', 'Google', 'Chrome'), {
+    fs.mkdirSync(path.join(homeDir, 'Library', 'Application Support', 'Microsoft Edge'), {
       recursive: true,
     });
-    // Force a partial manifest failure on Chrome while Brave succeeds.
+    // Force a partial manifest failure on Microsoft Edge while Brave succeeds.
     fs.writeFileSync(
       path.join(
         homeDir,
         'Library',
         'Application Support',
-        'Google',
-        'Chrome',
+        'Microsoft Edge',
         'NativeMessagingHosts'
       ),
       'blocked'
@@ -452,7 +451,7 @@ describe('browserExtensionInstall', () => {
     expect(status.extensionDir).toBe(resolveExtensionInstallDir('darwin', homeDir));
     expect(status.installed).toBe(true);
     expect(status.installedManifestBrowsers).toEqual(['Brave']);
-    expect(status.syncError).toMatch(/^Chrome:/);
+    expect(status.syncError).toMatch(/^Microsoft Edge:/);
     expect(fs.existsSync(path.join(status.extensionDir, 'manifest.json'))).toBe(true);
     expect(fs.existsSync(path.join(status.extensionDir, 'icons', 'icon.png'))).toBe(true);
   });
@@ -489,5 +488,66 @@ describe('browserExtensionInstall', () => {
       `${NATIVE_MESSAGING_HOST_NAME}.json`
     );
     expect(fs.existsSync(braveManifestPath)).toBe(false);
+  });
+
+  it('writes the Google Chrome Native Messaging manifest on a Brave-only macOS home and deduplicates when Chrome is also present', () => {
+    const root = makeTempDir();
+    const homeDir = path.join(root, 'home');
+    const applicationsDir = path.join(root, 'Applications');
+    fs.mkdirSync(path.join(applicationsDir, 'Brave Browser.app'), { recursive: true });
+
+    const helperPath = path.join(root, 'MindRoom Desktop Helper');
+    const braveOnly = writeNativeMessagingManifests(helperPath, {
+      platform: 'darwin',
+      homeDir,
+      applicationsDir,
+    });
+
+    expect(braveOnly.errors).toEqual([]);
+    expect(braveOnly.installedManifestBrowsers).toEqual(['Brave']);
+
+    const braveManifestPath = path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'BraveSoftware',
+      'Brave-Browser',
+      'NativeMessagingHosts',
+      `${NATIVE_MESSAGING_HOST_NAME}.json`
+    );
+    const chromeManifestPath = path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'Google',
+      'Chrome',
+      'NativeMessagingHosts',
+      `${NATIVE_MESSAGING_HOST_NAME}.json`
+    );
+
+    const expectedManifest = {
+      name: NATIVE_MESSAGING_HOST_NAME,
+      description: 'MindRoom Desktop Browser Control native messaging host',
+      path: path.resolve(helperPath),
+      type: 'stdio',
+      allowed_origins: [`chrome-extension://${MINDROOM_BROWSER_EXTENSION_ID}/`],
+    };
+    expect(JSON.parse(fs.readFileSync(braveManifestPath, 'utf8'))).toEqual(expectedManifest);
+    expect(JSON.parse(fs.readFileSync(chromeManifestPath, 'utf8'))).toEqual(expectedManifest);
+
+    // When Chrome is also installed, the shared Chrome manifest is written once and both browsers succeed.
+    fs.mkdirSync(path.join(applicationsDir, 'Google Chrome.app'), { recursive: true });
+    const oldTime = new Date(1_700_000_000_000);
+    fs.utimesSync(chromeManifestPath, oldTime, oldTime);
+    const beforeMtime = fs.statSync(chromeManifestPath).mtimeMs;
+
+    const both = writeNativeMessagingManifests(helperPath, {
+      platform: 'darwin',
+      homeDir,
+      applicationsDir,
+    });
+    expect(both.errors).toEqual([]);
+    expect(both.installedManifestBrowsers).toEqual(['Brave', 'Chrome']);
+    expect(fs.statSync(chromeManifestPath).mtimeMs).toBe(beforeMtime);
   });
 });

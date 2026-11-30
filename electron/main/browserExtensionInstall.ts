@@ -26,10 +26,16 @@ export interface NativeMessagingManifestSyncResult {
   errors: string[];
 }
 
-type BrowserTargetSpec = readonly [name: string, segments: readonly string[], appBundle?: string];
+type BrowserTargetSpec = readonly [
+  name: string,
+  segments: readonly string[],
+  appBundle?: string,
+  extra?: readonly (readonly string[])[],
+];
 
 const DARWIN_BROWSER_TARGETS: readonly BrowserTargetSpec[] = [
-  ['Brave', ['BraveSoftware', 'Brave-Browser'], 'Brave Browser.app'],
+  // Brave on macOS reads Google/Chrome/NativeMessagingHosts in addition to Brave-Browser.
+  ['Brave', ['BraveSoftware', 'Brave-Browser'], 'Brave Browser.app', [['Google', 'Chrome']]],
   ['Chrome', ['Google', 'Chrome'], 'Google Chrome.app'],
   ['Chrome Beta', ['Google', 'Chrome Beta'], 'Google Chrome Beta.app'],
   ['Chrome Canary', ['Google', 'Chrome Canary'], 'Google Chrome Canary.app'],
@@ -45,6 +51,9 @@ const LINUX_BROWSER_TARGETS: readonly BrowserTargetSpec[] = [
   ['Brave', ['BraveSoftware', 'Brave-Browser']],
   ['Microsoft Edge', ['microsoft-edge']],
 ];
+
+const formatError = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 const isRegularFile = (filePath: string): boolean => {
   try {
@@ -71,7 +80,7 @@ const verifyBundledExtensionManifest = (bundledDir: string, expectedId: string):
   try {
     parsed = JSON.parse(fs.readFileSync(path.join(bundledDir, 'manifest.json'), 'utf8'));
   } catch (error) {
-    return `Bundled extension manifest.json could not be parsed: ${error instanceof Error ? error.message : String(error)}`;
+    return `Bundled extension manifest.json could not be parsed: ${formatError(error)}`;
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return 'Bundled extension manifest.json is not a JSON object.';
@@ -154,10 +163,7 @@ export const resolveExtensionInstallDir = (
     ? path.join(homeDir, 'Library', 'Application Support', 'MindRoom', 'browser-extension')
     : path.join(homeDir, '.local', 'share', 'mindroom', 'browser-extension');
 
-/**
- * Recursively mirrors extension files from sourceDir to targetDir, skipping unchanged files,
- * deleting stale entries, and normalizing newly created directory (0o755) and file (0o644) modes.
- */
+/** Mirrors sourceDir into targetDir, skipping unchanged files, removing stale entries, and normalizing modes. */
 export const syncBrowserExtensionFiles = (sourceDir: string, targetDir: string): void => {
   ensureDirMode(targetDir, 0o755);
   const expectedNames = new Set<string>();
@@ -194,20 +200,17 @@ const getBrowserTargets = (platform: NodeJS.Platform, homeDir: string) => {
     : platform === 'linux'
       ? LINUX_BROWSER_TARGETS
       : [];
-  const base = isDarwin
-    ? path.join(homeDir, 'Library', 'Application Support')
-    : path.join(homeDir, '.config');
-  return specs.map(([name, segments, appBundle]) => ({
+  const base = path.join(homeDir, isDarwin ? 'Library/Application Support' : '.config');
+  const nmDir = (parts: readonly string[]) => path.join(base, ...parts, 'NativeMessagingHosts');
+  return specs.map(([name, segs, appBundle, extra]) => ({
     name,
-    nativeMessagingDir: path.join(base, ...segments, 'NativeMessagingHosts'),
+    primaryDir: nmDir(segs),
+    extraDirs: (extra ?? []).map(nmDir),
     appBundle,
   }));
 };
 
-/**
- * Writes the Native Messaging host manifest atomically for every detected Chromium-family browser,
- * collecting per-browser errors without throwing so one unwritable directory does not abort sync.
- */
+/** Writes Native Messaging manifests atomically for detected Chromium browsers without aborting on per-browser errors. */
 export const writeNativeMessagingManifests = (
   helperExecutablePath: string,
   options: BrowserExtensionInstallOptions = {}
@@ -216,56 +219,55 @@ export const writeNativeMessagingManifests = (
   const homeDir = options.homeDir ?? os.homedir();
   const applicationsDir = options.applicationsDir ?? '/Applications';
   const extensionId = options.expectedExtensionId ?? MINDROOM_BROWSER_EXTENSION_ID;
-  const manifest = {
-    name: NATIVE_MESSAGING_HOST_NAME,
-    description: 'MindRoom Desktop Browser Control native messaging host',
-    path: path.resolve(helperExecutablePath),
-    type: 'stdio',
-    allowed_origins: [`chrome-extension://${extensionId}/`],
-  };
-  const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  const manifestBytes = Buffer.from(
+    `${JSON.stringify({ name: NATIVE_MESSAGING_HOST_NAME, description: 'MindRoom Desktop Browser Control native messaging host', path: path.resolve(helperExecutablePath), type: 'stdio', allowed_origins: [`chrome-extension://${extensionId}/`] }, null, 2)}\n`,
+    'utf8'
+  );
   const installedManifestBrowsers: string[] = [];
   const errors: string[] = [];
-  for (const target of getBrowserTargets(platform, homeDir)) {
-    const detected =
-      fs.existsSync(path.dirname(target.nativeMessagingDir)) ||
-      Boolean(
-        platform === 'darwin' &&
-        target.appBundle &&
-        (fs.existsSync(path.join(applicationsDir, target.appBundle)) ||
-          fs.existsSync(path.join(homeDir, 'Applications', target.appBundle)))
-      );
-    if (!detected) continue;
+  const dirResults = new Map<string, boolean>();
+  const syncManifestDir = (dir: string, label: string): boolean => {
+    const cached = dirResults.get(dir);
+    if (cached !== undefined) return cached;
     try {
-      ensureDirMode(target.nativeMessagingDir, 0o755);
-      const manifestPath = path.join(
-        target.nativeMessagingDir,
-        `${NATIVE_MESSAGING_HOST_NAME}.json`
-      );
-      writeFileAtomicIfChanged(manifestPath, manifestBytes, 0o644);
-      installedManifestBrowsers.push(target.name);
+      ensureDirMode(dir, 0o755);
+      writeFileAtomicIfChanged(path.join(dir, `${NATIVE_MESSAGING_HOST_NAME}.json`), manifestBytes);
+      dirResults.set(dir, true);
+      return true;
     } catch (error) {
-      errors.push(`${target.name}: ${error instanceof Error ? error.message : String(error)}`);
+      errors.push(`${label}: ${formatError(error)}`);
+      dirResults.set(dir, false);
+      return false;
+    }
+  };
+  const detectedTargets = getBrowserTargets(platform, homeDir).filter(
+    ({ primaryDir, appBundle }) =>
+      fs.existsSync(path.dirname(primaryDir)) ||
+      (platform === 'darwin' &&
+        appBundle !== undefined &&
+        (fs.existsSync(path.join(applicationsDir, appBundle)) ||
+          fs.existsSync(path.join(homeDir, 'Applications', appBundle))))
+  );
+  for (const { name, primaryDir, extraDirs } of detectedTargets) {
+    if ([primaryDir, ...extraDirs].map((dir) => syncManifestDir(dir, name)).every(Boolean)) {
+      installedManifestBrowsers.push(name);
     }
   }
   return { installedManifestBrowsers, errors };
 };
 
 const inspectBundledExtension = (
-  helperExecutablePath: string | null,
+  helperPath: string | null,
   options: BrowserExtensionInstallOptions = {}
 ): { status: BrowserExtensionInstallStatus; bundledDir: string | null } => {
   const extensionId = options.expectedExtensionId ?? MINDROOM_BROWSER_EXTENSION_ID;
   const extensionDir = resolveExtensionInstallDir(options.platform, options.homeDir);
-  const base = { extensionId, extensionDir, installedManifestBrowsers: [] as string[] };
-  const bundledDir = helperExecutablePath ? resolveBundledExtensionDir(helperExecutablePath) : null;
-  if (!bundledDir) {
-    return { status: { ...base, installed: false, syncError: null }, bundledDir: null };
-  }
-  const manifestError = verifyBundledExtensionManifest(bundledDir, extensionId);
+  const bundledDir = helperPath ? resolveBundledExtensionDir(helperPath) : null;
+  const syncError = bundledDir ? verifyBundledExtensionManifest(bundledDir, extensionId) : null;
+  const installed = bundledDir !== null && syncError === null;
   return {
-    status: { ...base, installed: manifestError === null, syncError: manifestError },
-    bundledDir: manifestError === null ? bundledDir : null,
+    status: { extensionId, extensionDir, installed, installedManifestBrowsers: [], syncError },
+    bundledDir: installed ? bundledDir : null,
   };
 };
 
@@ -275,10 +277,7 @@ export const inspectBrowserExtensionAvailability = (
   options: BrowserExtensionInstallOptions = {}
 ): BrowserExtensionInstallStatus => inspectBundledExtension(helperExecutablePath, options).status;
 
-/**
- * Syncs bundled browser extension assets and Native Messaging host manifests when the helper
- * bundles a verified extension; fails closed on manifest key mismatch and skips older helpers.
- */
+/** Syncs bundled extension assets and Native Messaging manifests when verified; fails closed on key mismatch. */
 export const ensureBrowserExtensionInstalled = (
   helperExecutablePath: string | null,
   options: BrowserExtensionInstallOptions = {}
@@ -288,8 +287,7 @@ export const ensureBrowserExtensionInstalled = (
   try {
     syncBrowserExtensionFiles(bundledDir, status.extensionDir);
   } catch (error) {
-    const syncError = error instanceof Error ? error.message : String(error);
-    return { ...status, installed: false, syncError };
+    return { ...status, installed: false, syncError: formatError(error) };
   }
   const { installedManifestBrowsers, errors } = writeNativeMessagingManifests(
     helperExecutablePath,
