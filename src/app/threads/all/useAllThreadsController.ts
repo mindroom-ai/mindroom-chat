@@ -276,14 +276,16 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   );
 
   const { entryByKey } = result;
+  const agentFilter = result.effectiveFilterState.agent;
   const matchedRoomIds = useMemo(() => {
+    if (agentFilter === 'any') return undefined;
     const ids = new Set<string>();
     for (const key of displayKeys) {
       const entry = entryByKey.get(key);
       if (entry) ids.add(entry.roomId);
     }
     return ids;
-  }, [displayKeys, entryByKey]);
+  }, [agentFilter, displayKeys, entryByKey]);
 
   const commitFilter = useCallback(
     (mutate: (prev: ThreadFilterState) => ThreadFilterState) =>

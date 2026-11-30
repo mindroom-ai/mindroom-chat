@@ -4,6 +4,7 @@ import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import classNames from 'classnames';
+import { liveCaptureAtom } from '../../composer/capture/liveCapture';
 import {
   ComposerMenuButton,
   ComposerRadioMenuEntry,
@@ -16,6 +17,7 @@ import {
   roomIdToMsgDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   spaceThreadsDestinationAtomFamily,
+  spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
 import { useEditor } from '../../editor/Editor';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -138,6 +140,7 @@ export function AllThreadsComposer({
   const [chosenTargetRoomId, setChosenTargetRoomId] = useAtom(
     spaceThreadsDestinationAtomFamily(draftKey)
   );
+  const hasLiveCapture = Boolean(useAtomValue(liveCaptureAtom));
   const recentRooms = useAtomValue(getRecentRoomsAtom(myUserId));
   const [lastDestinations, setLastDestination] = useAtom(
     getAllThreadsLastDestinationAtom(myUserId)
@@ -198,22 +201,28 @@ export function AllThreadsComposer({
     chosenTarget ?? (hasDraft && chosenTargetRoomId ? undefined : eligibleRooms[0]);
   const targetRoomId = targetRoom?.room.roomId;
   const previousAgentFilter = useRef(agentFilter);
-  // Freeze the destination when the composer first holds a draft. An unavailable destination
-  // must stay unchanged until the user moves or clears it.
+  // Drafts and live captures resist automatic reranking. Only a draft parks an unavailable room.
   useEffect(() => {
     const audienceChanged = previousAgentFilter.current !== agentFilter;
     previousAgentFilter.current = agentFilter;
-    if (hasDraft) {
-      if (targetRoomId && chosenTargetRoomId === undefined) {
-        setChosenTargetRoomId(targetRoomId);
-      }
+    const holdDestination = hasDraft || hasLiveCapture;
+    if (holdDestination && targetRoomId && chosenTargetRoomId === undefined) {
+      setChosenTargetRoomId(targetRoomId);
     } else if (
+      !hasDraft &&
       chosenTargetRoomId !== undefined &&
-      (audienceChanged || targetRoomId !== chosenTargetRoomId)
+      (targetRoomId !== chosenTargetRoomId || (!holdDestination && audienceChanged))
     ) {
       setChosenTargetRoomId(undefined);
     }
-  }, [agentFilter, chosenTargetRoomId, hasDraft, setChosenTargetRoomId, targetRoomId]);
+  }, [
+    agentFilter,
+    chosenTargetRoomId,
+    hasDraft,
+    hasLiveCapture,
+    setChosenTargetRoomId,
+    targetRoomId,
+  ]);
 
   const roomThreadMode = useRoomThreadMode(targetRoomId ?? '', Boolean(targetRoom));
   const onRoomMessageSent = useCallback(
@@ -222,11 +231,19 @@ export function AllThreadsComposer({
         return false;
       }
       setLastDestination({ scopeKey, roomId: targetRoomId });
-      setChosenTargetRoomId(undefined);
+      if (!store.get(spaceThreadsHasDraftAtom(draftKey))) setChosenTargetRoomId(undefined);
       onThreadCreated(targetRoomId, eventId);
       return true;
     },
-    [onThreadCreated, scopeKey, setChosenTargetRoomId, setLastDestination, targetRoomId]
+    [
+      draftKey,
+      onThreadCreated,
+      scopeKey,
+      setChosenTargetRoomId,
+      setLastDestination,
+      store,
+      targetRoomId,
+    ]
   );
 
   const pickerLabel = t(

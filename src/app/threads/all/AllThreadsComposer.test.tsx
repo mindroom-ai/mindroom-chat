@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider, useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import type { ComponentProps, ReactNode } from 'react';
 import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
+import { liveCaptureAtom } from '../../composer/capture/liveCapture';
 import {
   getSpaceThreadsDraftKey,
   keepStagedFileNames,
@@ -15,6 +16,7 @@ import {
   spaceThreadsDestinationAtomFamily,
   spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
+import { createVoiceCaptureSession } from '../../composer/voice/voiceCaptureSession';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AllThreadsComposer } from './AllThreadsComposer';
@@ -87,7 +89,7 @@ const makeDock = (store = createStore()) => {
     roomIds: string[],
     activeRoomIds = roomIds,
     roomOverride?: Room,
-    agentFilter?: ComponentProps<typeof Composer>['agentFilter']
+    ranking?: Pick<ComponentProps<typeof Composer>, 'agentFilter' | 'roomLatestActivityTs'>
   ) => {
     const rooms = roomIds.map((roomId): ThreadRoomItem => ({
       room: roomOverride?.roomId === roomId ? roomOverride : ({ roomId } as Room),
@@ -105,7 +107,7 @@ const makeDock = (store = createStore()) => {
               scope={ALL_THREADS_SCOPE}
               roomsById={new Map(rooms.map((item) => [item.room.roomId, item]))}
               activeRoomIds={activeRoomIds}
-              agentFilter={agentFilter}
+              {...ranking}
               fileDropContainerRef={{ current: null }}
               onThreadCreated={onThreadCreated}
             />
@@ -236,14 +238,17 @@ it('remembers where a message was sent across reload, without overriding Agents 
   const reopened = makeDock();
   const reload = render(reopened.dock(audienceRooms));
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
-  reload.rerender(reopened.dock(audienceRooms, audienceRooms, agentRoom, 'include'));
+  reload.rerender(
+    reopened.dock(audienceRooms, audienceRooms, agentRoom, { agentFilter: 'include' })
+  );
   expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
 });
 
 it('resets an unsent manual choice on audience changes only when the composer is empty', () => {
   const { dock } = makeDock();
   const view = render(dock(audienceRooms));
-  const agentsOnly = () => dock(audienceRooms, audienceRooms, agentRoom, 'include');
+  const agentsOnly = () =>
+    dock(audienceRooms, audienceRooms, agentRoom, { agentFilter: 'include' });
   fireEvent.click(screen.getByRole('button', { name: '!beta' }));
   view.rerender(agentsOnly());
   expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
@@ -255,4 +260,60 @@ it('resets an unsent manual choice on audience changes only when the composer is
   view.rerender(agentsOnly());
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
   expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Draft' }).value).toBe(text);
+});
+
+it('keeps the selected human room pinned in Agents only when a send leaves a staged upload', () => {
+  const store = createStore();
+  const { dock, onThreadCreated } = makeDock(store);
+  render(dock(audienceRooms, audienceRooms, agentRoom, { agentFilter: 'include' }));
+  expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+
+  const file = new File(['sample'], 'notes.txt');
+  const uploads = roomIdToUploadItemsAtomFamily(draftKey);
+  act(() =>
+    store.set(uploads, {
+      type: 'PUT',
+      item: { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
+    })
+  );
+  const draft = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Draft' });
+  fireEvent.change(draft, { target: { value: 'A note for Beta' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send to !beta' }));
+
+  expect(onThreadCreated).toHaveBeenCalledExactlyOnceWith('!beta', '$sent:example.org');
+  expect(draft.value).toBe('');
+  expect(store.get(uploads)).toHaveLength(1);
+  expect(store.get(spaceThreadsDestinationAtomFamily(draftKey))).toBe('!beta');
+  expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
+});
+
+it('holds the destination during live capture unless it is changed manually or becomes unavailable', () => {
+  const store = createStore();
+  const { dock } = makeDock(store);
+  const view = render(
+    dock(audienceRooms, audienceRooms, agentRoom, {
+      roomLatestActivityTs: new Map([['!beta', 10]]),
+    })
+  );
+  expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
+  // Simulate a live capture without starting a microphone.
+  act(() => store.set(liveCaptureAtom, { kind: 'voice', session: createVoiceCaptureSession() }));
+
+  const roomLatestActivityTs = new Map([
+    ['!alpha', 20],
+    ['!beta', 10],
+  ]);
+  view.rerender(dock(audienceRooms, audienceRooms, agentRoom, { roomLatestActivityTs }));
+  expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
+  const agentsOnly = { agentFilter: 'include' as const, roomLatestActivityTs };
+  view.rerender(dock(audienceRooms, audienceRooms, agentRoom, agentsOnly));
+  expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: '!alpha' }));
+  expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
+  view.rerender(dock(audienceRooms, ['!beta'], agentRoom, agentsOnly));
+  expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
+  view.rerender(dock(audienceRooms, audienceRooms, agentRoom, agentsOnly));
+  expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
 });
