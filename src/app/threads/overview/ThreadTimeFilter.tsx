@@ -155,15 +155,19 @@ export function ThreadTimeFilter({
       className={css.Popover}
       trigger={
         <>
-          <span className={TightTriggerLabel}>
+          <span className={value ? undefined : TightTriggerLabel}>
             <Text as="span" size="T200">
               {labels.short(value)}
             </Text>
-            <IconChevronDown style={iconSizeStyle(14)} aria-hidden="true" />
           </span>
-          <span className={TightTriggerIcon} aria-hidden="true">
-            <IconClock style={iconSizeStyle(14)} />
+          <span className={TightTriggerLabel} aria-hidden="true">
+            <IconChevronDown style={iconSizeStyle(14)} />
           </span>
+          {!value && (
+            <span className={TightTriggerIcon} aria-hidden="true">
+              <IconClock style={iconSizeStyle(14)} />
+            </span>
+          )}
         </>
       }
     >

@@ -18,6 +18,7 @@ import { filterThreadRecordRootIds } from '../../event-store/threads/threadRecor
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
 import { listedThreadFilterState } from '../../event-store/timeline/roomTimelineViewState';
+import { TriggerActive } from './ThreadFilterDropdown.css';
 import { UnifiedFiltersPopover } from './UnifiedFiltersPopover';
 import { useSavedViewsFacet } from './useSavedViewsFacet';
 import type { ThreadFilterView } from './threadFilterFacets';
@@ -369,6 +370,27 @@ it('counts presets even during an OR search and clears them with the split actio
   expect(screen.getByTestId('query').textContent).toBe(
     serializeThreadFilterQuery({ ...initial, waiting: undefined, dm: undefined, agent: undefined })
   );
+});
+
+it('highlights OR-only filters without a split clear, but clears tags added to them', () => {
+  const initial = applyThreadSearchQuery(
+    createDefaultRoomThreadFilterState('threads'),
+    'is:unread OR is:streaming',
+    true
+  );
+  const { container } = render(<TestFilters view="threads" initial={initial} />);
+  const trigger = screen.getByRole('button', { name: 'Filters 2' });
+  const splitClear = () => container.querySelector('[data-filters-clear]');
+  expect(trigger.classList.contains(TriggerActive)).toBe(true);
+  expect(splitClear()).toBeNull();
+
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'sample' }));
+  expect(screen.getByRole('button', { name: 'Filters 3' })).toBe(trigger);
+  fireEvent.click(splitClear()!);
+  expect(screen.getByRole('button', { name: 'Filters 2' })).toBe(trigger);
+  expect(splitClear()).toBeNull();
+  expect(screen.getByTestId('query').textContent).toBe(serializeThreadFilterQuery(initial));
 });
 
 it('clears facets without changing an OR search, and clears the OR search separately', () => {

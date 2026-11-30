@@ -392,7 +392,8 @@ test('time filters seeded events and named views persist across devices and relo
 
     await expect(filtersButton(page)).toHaveAccessibleName(`Filters ${SAVED_VIEW}`);
     const clear = overview(page).locator('[data-filters-clear]');
-    await expect(clear).toHaveAccessibleName('Clear');
+    await expect(views.getByRole('button', { name: 'Clear facet filters' })).toHaveCount(0);
+    await expect(clear).toHaveAccessibleName(`Remove filter: ${SAVED_VIEW}`);
     await clear.press('Enter');
     await expect(views).toHaveCount(0);
     await expect(filtersButton(page)).toBeFocused();

@@ -178,9 +178,7 @@ export function RoomThreadOverview({
   useEffect(() => {
     setSearchDraft((draft) => {
       if (!draft || draft.baseKey === searchStateKey) return draft;
-      return draft.expectedKey === searchStateKey
-        ? { ...draft, baseKey: searchStateKey }
-        : undefined;
+      return draft.expectedKey === searchStateKey ? { ...draft, baseKey: searchStateKey } : undefined;
     });
   }, [searchStateKey]);
 

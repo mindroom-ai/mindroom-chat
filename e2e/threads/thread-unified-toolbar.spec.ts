@@ -431,10 +431,14 @@ test.describe('375 px', () => {
     await expectInsideViewport(toolbar.locator('[data-info-popover]'));
     await page.keyboard.press('Escape');
     await expect(toolbar.locator('[data-info-popover]')).toHaveCount(0);
-    await toolbar.locator('[data-time-filter-button]').click();
-    await expectInsideViewport(toolbar.locator('[data-time-filter-popover]'));
-    await page.keyboard.press('Escape');
-    await expect(toolbar.locator('[data-time-filter-popover]')).toHaveCount(0);
+    const time = toolbar.locator('[data-time-filter-button]');
+    const timePanel = toolbar.locator('[data-time-filter-popover]');
+    await time.tap();
+    await expectInsideViewport(timePanel);
+    await timePanel.getByRole('button', { name: 'Last 7 days', exact: true }).tap();
+    await expect(timePanel).toHaveCount(0);
+    await expect(time.getByText('7d', { exact: true })).toBeVisible();
+    await expectSingleRow();
     const filters = await openFilterFacet(toolbar, 'Visibility');
     await expectInsideViewport(filters);
     await expect(filters.getByRole('tablist')).toHaveAttribute('aria-orientation', 'horizontal');
@@ -462,6 +466,35 @@ test.describe('375 px', () => {
     const strip = filters.getByRole('group', { name: 'Active thread filters', exact: true });
     await expect(strip.getByRole('button', { name: 'Remove filter: Tags (2)' })).toBeVisible();
     await expect(strip.getByRole('button', { name: 'Remove filter: People (2)' })).toBeVisible();
+    const buttonSizes = await strip
+      .getByRole('button')
+      .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height));
+    expect(Math.min(...buttonSizes)).toBeGreaterThanOrEqual(44);
+    const removeWidths = await strip
+      .getByRole('button', { name: /^Remove filter:/ })
+      .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().width));
+    expect(Math.min(...removeWidths)).toBeGreaterThanOrEqual(44);
+
+    await test.step('the chip header stays pinned while the facet body scrolls', async () => {
+      const viewport = page.viewportSize()!;
+      await page.setViewportSize({ ...viewport, height: 440 });
+      await openFilterFacet(toolbar, 'Visibility');
+      await expectInsideViewport(filters);
+      const headerY = (await strip.boundingBox())!.y;
+      const body = filters.getByRole('tablist').locator('..');
+      await expect
+        .poll(() =>
+          body.evaluate((el) => {
+            el.scrollTop = el.scrollHeight;
+            return el.scrollTop;
+          })
+        )
+        .toBeGreaterThan(0);
+      await expect(strip).toBeVisible();
+      expect((await strip.boundingBox())!.y).toBe(headerY);
+      await page.setViewportSize(viewport);
+    });
+
     await strip.getByRole('button', { name: 'Tags (2)', exact: true }).tap();
     await expect(
       tags.getByRole('tab', { name: 'Tags 2', exact: true, selected: true })
@@ -490,6 +523,7 @@ test.describe('375 px', () => {
     await expect(clear).toHaveCount(0);
     await expect(trigger).toHaveAccessibleName('Filters');
     await expect(trigger).toBeFocused();
+    await expect(time.getByText('7d', { exact: true })).toBeVisible();
     await expectSingleRow();
 
     await openFilterFacet(toolbar, 'Tags');

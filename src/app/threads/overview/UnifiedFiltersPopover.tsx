@@ -236,6 +236,7 @@ export function UnifiedFiltersPopover({
       name="filters"
       label={name(label, count)}
       buttonLabel={null}
+      active={count > 0 || Boolean(matchedSavedView)}
       className={css.Popover}
       open={open}
       onOpenChange={(next) => {
@@ -244,15 +245,17 @@ export function UnifiedFiltersPopover({
       }}
       focusSeq={focusSave ? selection.saveRequest : undefined}
       trailingAction={
-        count > 0 || matchedSavedView
+        canClear || Boolean(matchedSavedView)
           ? (close) => (
               <button
                 type="button"
                 className={css.SplitClear}
                 data-filters-clear="true"
-                aria-label={t(
-                  matchedSavedView ? 'thread.filters.clear' : 'threadFilter.clearFacets'
-                )}
+                aria-label={
+                  savedName
+                    ? t('threadFilter.removeChip', { value: savedName })
+                    : t('threadFilter.clearFacets')
+                }
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   close();
@@ -381,8 +384,8 @@ export function UnifiedFiltersPopover({
               </div>
             ))}
           </div>
-          {canClear && (!onClear || matchedSavedView) && (
-            <div className={shared.Footer} onMouseDown={(event) => event.preventDefault()}>
+          {canClear && !onClear && (
+            <div className={css.Footer} onMouseDown={(event) => event.preventDefault()}>
               <button
                 type="button"
                 className={shared.Clear}

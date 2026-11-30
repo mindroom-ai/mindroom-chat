@@ -2,7 +2,7 @@ import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import * as segmented from '../../ui/styles/Segmented.css';
 import { NARROW_BAR, SplitFilterButton } from './RoomThreadOverview.css';
-import { Clear, Search } from './ThreadFilterDropdown.css';
+import { Clear, Footer as BaseFooter, Search } from './ThreadFilterDropdown.css';
 
 const visuallyHidden = {
   position: 'absolute',
@@ -20,7 +20,7 @@ export const SavedViewTriggerLabel = style({
 export const SplitClear = style([
   SplitFilterButton,
   {
-    inlineSize: toRem(30),
+    inlineSize: toRem(32),
     flexShrink: 0,
     justifyContent: 'center',
     selectors: { '&&': { paddingInline: 0 } },
@@ -39,17 +39,30 @@ const touchControl = style([
   { '@media': { '(pointer: coarse)': { minInlineSize: '44px' } } },
 ]);
 
-export const Popover = style({ inlineSize: toRem(424), display: 'grid', gap: config.space.S100 });
+export const Popover = style({
+  inlineSize: toRem(424),
+  display: 'flex',
+  flexDirection: 'column',
+  gap: config.space.S100,
+  selectors: { '&&': { overflowY: 'hidden' } },
+});
 export const ChipsHeader = style({
+  flexShrink: 0,
+  maxBlockSize: toRem(120),
+  overflowY: 'auto',
   borderBlockEnd: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
   paddingBlockEnd: config.space.S100,
 });
 export const Body = style({
   display: 'grid',
+  flex: '1 1 auto',
+  minBlockSize: 0,
+  overflowY: 'auto',
   gap: config.space.S100,
   gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 3fr)',
   '@container': { '(max-width: 27rem)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
 });
+export const Footer = style([BaseFooter, { flexShrink: 0 }]);
 export const Tabs = style({
   display: 'flex',
   flexWrap: 'wrap',
