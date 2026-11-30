@@ -1,5 +1,6 @@
 /* eslint-disable react/prop-types */
 import React from 'react';
+import type { Atom } from 'jotai';
 import {
   applyParsedThreadFilterQuery,
   parseThreadFilterQuery,
@@ -345,8 +346,10 @@ vi.mock('jotai', async (importOriginal) => {
   const writeAtom = vi.fn();
   return {
     ...actual,
-    useAtomValue: (value: unknown) =>
-      value === roomEntriesStub.atom ? roomEntriesStub.entries : empty,
+    useAtomValue: (value: unknown, options?: Parameters<typeof actual.useAtomValue>[1]) => {
+      if (options?.store) return actual.useAtomValue(value as Atom<unknown>, options);
+      return value === roomEntriesStub.atom ? roomEntriesStub.entries : empty;
+    },
     useSetAtom: () => writeAtom,
   };
 });

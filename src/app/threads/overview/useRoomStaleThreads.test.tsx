@@ -19,6 +19,7 @@ import {
   crossRoomThreadIndexAtom,
 } from '../cross-room/crossRoomThreadIndex';
 import { roomEntriesAtom } from '../cross-room/roomThreadEntries';
+import { readThreadSignals } from '../cross-room/threadSignals';
 import { useRoomStaleThreads } from './useRoomStaleThreads';
 
 const now = Date.UTC(2026, 10, 29, 12);
@@ -98,10 +99,12 @@ it('protects a Matrix-highlighted thread missing from the cross-room index', () 
   ]);
 });
 
-it.each(['unindexed', 'indexed', 'bundled'])(
-  'protects a 31-day-old read question for someone else (%s)',
+it.each(['unindexed', 'indexed', 'bundled', 'bundled ordinary reply'])(
+  'classifies a 31-day-old read thread with a question or ordinary reply (%s)',
   async (source) => {
-    const old = record('$old-question', 31);
+    const ordinaryReply = source === 'bundled ordinary reply';
+    const bundled = source === 'bundled' || ordinaryReply;
+    const old = record(ordinaryReply ? '$old-reply' : '$old-question', 31);
     const asker = '@someone:example.org';
     old.presentation.participantIds = [asker];
     const { room, store, useHook } = setup(old);
@@ -115,30 +118,33 @@ it.each(['unindexed', 'indexed', 'bundled'])(
       origin_server_ts: ts - 1,
       content: { msgtype: 'm.text', body: 'Please polish the deck' },
     });
-    const question = new MatrixEvent({
-      event_id: '$question',
+    const replyId = ordinaryReply ? '$reply' : '$question';
+    const reply = new MatrixEvent({
+      event_id: replyId,
       room_id: roomId,
       type: 'm.room.message',
       sender: '@mindroom_helper:example.org',
       origin_server_ts: ts,
       content: {
         msgtype: 'm.text',
-        body: 'Which deck?',
-        'io.mindroom.interactive': {
-          question_text: 'Which deck?',
-          options: { '✅': 'Latest' },
-          source_event_id: threadRootId,
-        },
+        body: ordinaryReply ? 'The deck is ready.' : 'Which deck?',
+        ...(!ordinaryReply && {
+          'io.mindroom.interactive': {
+            question_text: 'Which deck?',
+            options: { '✅': 'Latest' },
+            source_event_id: threadRootId,
+          },
+        }),
         'm.relates_to': { rel_type: RelationType.Thread, event_id: threadRootId },
       },
     });
     vi.spyOn(room.client, 'supportsThreads').mockReturnValue(true);
     room.client.store.storeRoom(room);
     room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
-    if (source === 'bundled') {
+    if (bundled) {
       room.client.threadSupportPending = Promise.resolve();
       const title = {
-        ...question.event,
+        ...reply.event,
         event_id: '$title',
         origin_server_ts: ts + 1,
         content: {
@@ -153,30 +159,25 @@ it.each(['unindexed', 'indexed', 'bundled'])(
           'm.thread': {
             count: 2,
             latest_event: title,
-            'io.mindroom.latest_reply': question.event,
+            'io.mindroom.latest_reply': reply.event,
           },
         },
       });
     }
-    const thread = room.createThread(
-      threadRootId,
-      root,
-      source === 'bundled' ? [] : [question],
-      false
-    );
-    if (source === 'bundled') {
+    const thread = room.createThread(threadRootId, root, bundled ? [] : [reply], false);
+    if (bundled) {
       expect(thread.initialEventsFetched).toBe(false);
       expect(thread.events).toHaveLength(0);
       expect(thread.replyToEvent?.getId()).toBe('$title');
     } else {
-      await vi.waitFor(() => expect(thread.events.at(-1)?.getId()).toBe(question.getId()));
+      await vi.waitFor(() => expect(thread.events.at(-1)?.getId()).toBe(replyId));
     }
     room.addReceipt(
       new MatrixEvent({
         type: 'm.receipt',
         room_id: roomId,
         content: {
-          $question: { [ReceiptType.Read]: { [userId]: { thread_id: threadRootId, ts } } },
+          [replyId]: { [ReceiptType.Read]: { [userId]: { thread_id: threadRootId, ts } } },
         },
       })
     );
@@ -191,15 +192,23 @@ it.each(['unindexed', 'indexed', 'bundled'])(
     }
 
     const { result } = useHook();
+    if (ordinaryReply) {
+      const signals = readThreadSignals(room, threadRootId, userId, now);
+      expect(signals.lastReply?.eventId).toBe(replyId);
+      expect(signals.newCount).toBe(0);
+      expect(result.current.eligibleIds).toEqual(new Set([threadRootId]));
+      expect(thread.events).toHaveLength(0);
+      return;
+    }
     expect(result.current.eligibleIds?.size).toBe(0);
     expect(result.current.classifyForDays(30).skipped).toMatchObject([
       { record: { threadRootId }, reason: 'waiting' },
     ]);
 
-    if (source === 'bundled') {
+    if (bundled) {
       const loaded = new MatrixEvent({
-        ...question.event,
-        content: { ...question.getContent(), 'io.mindroom.interactive': undefined },
+        ...reply.event,
+        content: { ...reply.getContent(), 'io.mindroom.interactive': undefined },
       });
       thread.getUnfilteredTimelineSet().addLiveEvent(loaded, { addToState: false });
       expect(room.findEventById('$question')).toBe(loaded);

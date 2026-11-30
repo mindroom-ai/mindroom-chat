@@ -1,5 +1,4 @@
-import { atom, type PrimitiveAtom } from 'jotai';
-import { useCallback, useSyncExternalStore } from 'react';
+import { atom, useAtomValue, type PrimitiveAtom } from 'jotai';
 import {
   ClientEvent,
   Direction,
@@ -57,13 +56,8 @@ export const threadListGapReadyAtom = (room: Room) => {
   return ready;
 };
 
-export const useThreadListGapReady = (room: Room): boolean => {
-  const ready = threadListGapReadyAtom(room);
-  return useSyncExternalStore(
-    useCallback((listener) => appJotaiStore.sub(ready, listener), [ready]),
-    useCallback(() => appJotaiStore.get(ready), [ready])
-  );
-};
+export const useThreadListGapReady = (room: Room): boolean =>
+  useAtomValue(threadListGapReadyAtom(room), { store: appJotaiStore });
 
 /**
  * A loaded thread whose newest events came in a gap loads its latest page again, as the SDK loads
