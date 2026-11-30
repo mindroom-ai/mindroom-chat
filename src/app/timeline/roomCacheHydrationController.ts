@@ -42,6 +42,7 @@ export const useRoomCacheHydrationController = ({
   eventId,
   focusItemRef,
   mx,
+  opensAtLatestRef,
   paused = false,
   recalibrateFilterOptsRef,
   room,
@@ -62,6 +63,7 @@ export const useRoomCacheHydrationController = ({
   /** The jump to an event the timeline last made, if any. */
   focusItemRef: MutableRefObject<RoomTimelineFocusItem | undefined>;
   mx: MatrixClient;
+  opensAtLatestRef?: RefObject<boolean>;
   paused?: boolean;
   recalibrateFilterOptsRef: RefObject<RecalibrateFilterOpts | undefined>;
   room: Room;
@@ -208,12 +210,12 @@ export const useRoomCacheHydrationController = ({
         return;
       setTimeline(buildInitialTimeline());
       // A jump made while the cache was read (Jump to Unread right after the room opened) owns the
-      // position: it goes to its row again in the rebuilt rows. Otherwise the room still opens at
-      // its newest row.
+      // position: it goes to its row again in the rebuilt rows. Otherwise pin only if the room
+      // opened at its newest row, not at an unread marker or a thread return place.
       const jump = focusItemRef.current;
       if (jump?.eventId && jump.eventId !== jumpAtOpen) {
         setFocusItem({ ...jump, scrollTo: true });
-      } else {
+      } else if (opensAtLatestRef?.current !== false) {
         setAtBottom(true);
         scrollToBottomRef.current.count++;
         scrollToBottomRef.current.smooth = false;
@@ -250,6 +252,7 @@ export const useRoomCacheHydrationController = ({
     eventId,
     focusItemRef,
     mx,
+    opensAtLatestRef,
     paused,
     recalibrateFilterOptsRef,
     room,

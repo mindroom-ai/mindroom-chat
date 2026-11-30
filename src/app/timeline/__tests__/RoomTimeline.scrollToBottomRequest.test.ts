@@ -9,6 +9,8 @@ import {
   getRenderedEventIds,
   isScrollNearBottomMock,
   isTimelineAtLiveEndMock,
+  loadLatestCachedRoomEventsMock,
+  makeCachedRoomEvent,
   makeEvent,
   makeRoom,
   makeTimeline,
@@ -20,7 +22,10 @@ import {
   virtualPaginatorState,
   type ViewModeControl,
 } from '../test-utils/RoomTimeline.test.shared';
-import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  createDefaultRoomThreadFilterState,
+  createDefaultThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import type { RoomRowsPlace } from '../roomTimelineScroll';
 
@@ -53,7 +58,8 @@ const makeScroll = () => {
 const setup = async (
   initialViewMode: 'classic' | 'threaded',
   extra: Record<string, unknown>,
-  fixture?: ReturnType<typeof makeRoom>
+  fixture?: ReturnType<typeof makeRoom>,
+  strictMode = false
 ) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
@@ -72,18 +78,16 @@ const setup = async (
   let renderer: ReturnType<typeof create> | undefined;
   isTimelineAtLiveEndMock.mockReturnValue(false);
   await act(async () => {
+    const timeline = React.createElement(ControlledRoomTimeline, {
+      room,
+      initialViewMode,
+      viewModeControl,
+      ...extra,
+    });
     renderer = create(
-      React.createElement(ControlledRoomTimeline, {
-        room,
-        initialViewMode,
-        viewModeControl,
-        ...extra,
-      }),
+      strictMode ? React.createElement(React.StrictMode, null, timeline) : timeline,
       {
-        createNodeMock: (element) => {
-          if (element.type === scrollType) return scroll.el;
-          return null;
-        },
+        createNodeMock: (element) => (element.type === scrollType ? scroll.el : null),
       }
     );
     await flushAsyncWork();
@@ -204,6 +208,49 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     }
   );
 
+  it('pins newest-first after sorting immediately after Back without replaying the return jump', async () => {
+    const root = makeEvent('$root', { isThreadRoot: true, ts: 2 });
+    const reply = makeEvent('$reply', { threadRootId: '$root', ts: 3 });
+    const room = makeRoom({
+      liveEvents: [makeEvent('$earlier', { ts: 1 }), root, reply],
+      threads: [{ id: '$root', rootEvent: root, events: [root, reply] }] as never,
+    });
+    vi.useFakeTimers();
+    try {
+      const { renderer, scroll } = await setup(
+        'threaded',
+        {
+          initialThreadFilterState: createDefaultRoomThreadFilterState('threads'),
+          extraProps: {
+            threadReturnPlaceRef: {
+              current: { roomId: room.roomId, eventId: '$root', offset: 80 },
+            },
+          },
+        },
+        room
+      );
+      const { scrollToIndexMock } = roomTimelineVirtualizerState;
+      const returnJump = expect.objectContaining({ align: 'start' });
+      expect(getRenderedEventIds(renderer)).toEqual(['$earlier', '$root']);
+      expect(scrollToIndexMock).toHaveBeenCalledWith(expect.any(Number), returnJump);
+      scrollToIndexMock.mockClear();
+      scroll.el.scrollTo.mockClear();
+
+      // Change the row's index without letting the return focus expire.
+      await act(async () => {
+        renderer.root.findByType(roomThreadOverviewType).props.onSortDirectionChange();
+        await flushAsyncWork();
+      });
+
+      expect(getRenderedEventIds(renderer)).toEqual(['$root', '$earlier']);
+      expect(scroll.el.scrollTo).toHaveBeenCalledWith({ top: 0 });
+      expect(scrollToIndexMock).not.toHaveBeenCalledWith(expect.any(Number), returnJump);
+      act(() => renderer.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('rebuilds a detached timeline on a same-room switch after leaving a permalink', async () => {
     const older = makeEvent('$older', { ts: 1 });
     const live = makeEvent('$live', { ts: 2 });
@@ -229,6 +276,48 @@ describe('RoomTimeline scroll-to-bottom request', () => {
       expect.any(Number),
       { align: 'end' }
     );
+    act(() => renderer.unmount());
+  });
+
+  it('keeps a direct unread open at its marker after cache hydration prepends history', async () => {
+    const room = makeRoom({
+      liveEvents: [
+        makeEvent('$read', { ts: 2 }),
+        makeEvent('$unread', { ts: 3, sender: '@other:example.org' }),
+      ],
+    });
+    room.getEventReadUpTo = () => '$read';
+    room.addEventsToTimeline.mockImplementation((events: ReturnType<typeof makeEvent>[]) => {
+      room
+        .getLiveTimeline()
+        .getEvents()
+        .unshift(...events);
+    });
+    type CachePage = Awaited<ReturnType<typeof loadLatestCachedRoomEventsMock>>;
+    let resolvePage!: (page: CachePage) => void;
+    loadLatestCachedRoomEventsMock.mockReturnValue(
+      new Promise<CachePage>((resolve) => {
+        resolvePage = resolve;
+      })
+    );
+    const { renderer } = await setup('threaded', {}, room);
+    const { scrollToIndexMock } = roomTimelineVirtualizerState;
+    const unreadPin = expect.objectContaining({ align: 'start' });
+    expect(scrollToIndexMock).toHaveBeenCalledWith(expect.any(Number), unreadPin);
+    scrollToIndexMock.mockClear();
+
+    await act(async () => {
+      resolvePage({
+        events: [makeCachedRoomEvent('$older', 1), makeCachedRoomEvent('$read', 2)],
+        hasMoreBefore: false,
+        beforeToken: null,
+      });
+      await flushAsyncWork();
+    });
+
+    expect(getRenderedEventIds(renderer)).toEqual(['$older', '$read', '$unread']);
+    expect(scrollToIndexMock).toHaveBeenCalledWith(expect.any(Number), unreadPin);
+    expect(scrollToIndexMock).not.toHaveBeenCalledWith(expect.any(Number), { align: 'end' });
     act(() => renderer.unmount());
   });
 
@@ -618,6 +707,37 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     } finally {
       act(() => renderer?.unmount());
     }
+  });
+
+  it('restores a pending thread return place when its row arrives after a StrictMode mount', async () => {
+    const { renderer, room } = await setup(
+      'threaded',
+      {
+        extraProps: {
+          threadReturnPlaceRef: {
+            current: { roomId: '!room:example.org', eventId: '$older', offset: 80 },
+          },
+        },
+      },
+      undefined,
+      true
+    );
+    const { scrollToIndexMock } = roomTimelineVirtualizerState;
+    const returnJump = expect.objectContaining({ align: 'start' });
+    expect(scrollToIndexMock).not.toHaveBeenCalledWith(expect.any(Number), returnJump);
+
+    await act(async () => {
+      room
+        .getLiveTimeline()
+        .getEvents()
+        .unshift(makeEvent('$older', { ts: 0 }));
+      room.__listeners.get('Room.TimelineRefresh')?.(room);
+      await flushAsyncWork();
+    });
+
+    expect(getRenderedEventIds(renderer)).toContain('$older');
+    expect(scrollToIndexMock).toHaveBeenCalledWith(expect.any(Number), returnJump);
+    act(() => renderer.unmount());
   });
 
   it.each(['expired', 'unresolved'] as const)(

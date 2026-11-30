@@ -94,6 +94,7 @@ export const useRoomEventOpenController = (opts: {
   cancelThreadBottomSettle?: () => void;
   effectiveViewMode: RoomViewMode;
   focusEventInRoom?: boolean;
+  hasMindroomAgents?: boolean;
   hideMembershipEvents: boolean;
   hideNickAvatarEvents: boolean;
   ignoredUsersSet: Set<string>;
@@ -153,13 +154,15 @@ export const useRoomEventOpenController = (opts: {
   const redirectRoomEventDeepLink = useCallback(
     (targetEventId: string, linkedTimelines?: EventTimeline[]): boolean => {
       const o = optsRef.current;
-      if (o.effectiveViewMode === 'classic') return false;
       const threadTarget = resolveRoomEventThreadRedirect({
         eventId: targetEventId,
         room: o.room,
         linkedTimelines,
         roomThreads: o.roomThreadListThreads ?? EMPTY_LIST,
-        roomOverviewOrderActive: o.roomOverviewOrderActive ?? false,
+        classicView: o.effectiveViewMode === 'classic',
+        redirectThreadRoots:
+          (o.roomOverviewOrderActive ?? false) ||
+          (o.effectiveViewMode === 'threaded' && o.hasMindroomAgents === true),
         threadId: o.threadId,
         focusEventInRoom: o.focusEventInRoom,
       });
@@ -408,11 +411,10 @@ export const useRoomEventOpenController = (opts: {
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
       if (
-        o.effectiveViewMode !== 'classic' &&
         isRoomEventThreadRedirectActive({
+          classicView: o.effectiveViewMode === 'classic',
           focusEventInRoom: o.focusEventInRoom,
           threadId: o.threadId,
-          roomOverviewOrderActive: o.roomOverviewOrderActive ?? false,
         }) &&
         (!loaded || loaded.getRelation()?.rel_type === RelationType.Replace)
       ) {
@@ -436,6 +438,7 @@ export const useRoomEventRouteOpenController = ({
   entryReturned = false,
   eventId,
   focusEventInRoom,
+  hasMindroomAgents = false,
   openRoomEventRoute,
   roomId,
   roomOverviewOrderActive,
@@ -446,6 +449,7 @@ export const useRoomEventRouteOpenController = ({
   entryReturned?: boolean;
   eventId?: string;
   focusEventInRoom?: boolean;
+  hasMindroomAgents?: boolean;
   openRoomEventRoute: OpenRoomEventRoute;
   roomId: string;
   roomOverviewOrderActive: boolean;
@@ -469,6 +473,7 @@ export const useRoomEventRouteOpenController = ({
       entryReturned ? '1' : '0',
       effectiveViewMode,
       roomOverviewOrderActive ? '1' : '0',
+      hasMindroomAgents ? '1' : '0',
     ].join('|');
     if (handledRoomEventRouteRef.current?.key === routeKey) return;
     const routeOpen = { key: routeKey };
@@ -483,6 +488,7 @@ export const useRoomEventRouteOpenController = ({
     entryReturned,
     eventId,
     focusEventInRoom,
+    hasMindroomAgents,
     openRoomEventRouteRef,
     roomId,
     roomOverviewOrderActive,

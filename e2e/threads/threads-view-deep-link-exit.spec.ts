@@ -108,10 +108,7 @@ const rootShownAfterExit = async (page: Page, label: string) => {
   await expectRoomCompact(page, false);
   await expect.poll(() => rowShown(page, topic(TOPICS)), { timeout: 30_000 }).toBe(true);
 
-  // In Natural, a room-message permalink stays in the room. Open an explicit thread link.
-  await page.goto(
-    `/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(linkedRootId)}`
-  );
+  await page.goto(`/home/${encodeURIComponent(roomId)}/${encodeURIComponent(linkedRootId)}`);
   const banner = page.locator('[data-thread-context-banner]');
   await expect(banner).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(`Noted topic ${LINKED};`).first()).toBeVisible({ timeout: 30_000 });

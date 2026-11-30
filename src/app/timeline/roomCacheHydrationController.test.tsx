@@ -42,6 +42,7 @@ describe('room cache hydration with a restored SDK tail', () => {
   const roomView = () => ({
     focusItemRef: { current: undefined as RoomTimelineFocusItem | undefined },
     focusItems: [] as (RoomTimelineFocusItem | undefined)[],
+    setAtBottom: vi.fn(),
     scrollToBottomRef: { current: { count: 0, smooth: false } },
   });
 
@@ -49,7 +50,8 @@ describe('room cache hydration with a restored SDK tail', () => {
     room: Room,
     mx: MatrixClient,
     afterRead?: () => void,
-    view = roomView()
+    view = roomView(),
+    opensAtLatestRef?: { current: boolean }
   ) => {
     const published: string[][] = [];
     let hydrated = false;
@@ -68,13 +70,14 @@ describe('room cache hydration with a restored SDK tail', () => {
       buildInitialTimeline: () => getInitialTimeline(room, 200),
       focusItemRef: view.focusItemRef,
       mx,
+      opensAtLatestRef,
       recalibrateFilterOptsRef: { current: undefined },
       room,
       roomDebugTraceId: 'cached-room-open',
       roomIdRef: { current: room.roomId },
       scrollToBottomRef: view.scrollToBottomRef,
       sessionId: SESSION_ID,
-      setAtBottom: () => undefined,
+      setAtBottom: view.setAtBottom,
       setFocusItem: (item) => {
         view.focusItems.push(item as RoomTimelineFocusItem | undefined);
       },
@@ -152,12 +155,37 @@ describe('room cache hydration with a restored SDK tail', () => {
       const jump = { eventId: '$older', index: 0, scrollTo: false, highlight: false };
 
       // Jump to Unread while the cache is read.
-      await openRoom(room, mx, jumped ? () => (view.focusItemRef.current = jump) : undefined, view);
+      await openRoom(
+        room,
+        mx,
+        jumped ? () => (view.focusItemRef.current = jump) : undefined,
+        view,
+        jumped ? { current: false } : undefined
+      );
 
       expect(view.scrollToBottomRef.current.count).toBe(jumped ? 0 : 1);
       expect(view.focusItems).toEqual(jumped ? [{ ...jump, scrollTo: true }] : []);
     }
   );
+
+  it('rebuilds the timeline without pinning when the room did not open at latest', async () => {
+    const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: USER_ID });
+    const room = new Room(ROOM_ID, mx, USER_ID, { timelineSupport: true });
+    await saveRoomEventsToCache(
+      SESSION_ID,
+      ROOM_ID,
+      [message('$older', 100), message('$latest', 300)],
+      null
+    );
+    await room.addLiveEvents([new MatrixEvent(message('$latest', 300))], { addToState: false });
+
+    const view = roomView();
+    const published = await openRoom(room, mx, undefined, view, { current: false });
+
+    expect(published).toEqual([['$older', '$latest']]);
+    expect(view.scrollToBottomRef.current.count).toBe(0);
+    expect(view.setAtBottom).not.toHaveBeenCalled();
+  });
 
   it('does not join an older cache page across an unknown sync gap', async () => {
     const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: USER_ID });
