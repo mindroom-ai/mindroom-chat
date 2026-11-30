@@ -157,7 +157,7 @@ const getTitleField = (
       // A typed ID's title is a sentence about the ID.
       return item.typedId ? undefined : { text: item.displayName, ranges: marks.displayName };
     case 'thread':
-      return { text: item.summaryText, ranges: marks.summaryText };
+      return { text: item.searchSummaryText ?? item.summaryText, ranges: marks.summaryText };
     default:
       return undefined;
   }

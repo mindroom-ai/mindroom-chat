@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
@@ -525,9 +526,17 @@ describe('crossRoomThreadIndex', () => {
 
     expect(getCompactThreadRootBodyPreviewText(root, { room, eventId: '$root' })).toBe(preview);
     expect(getThreadPrimarySummaryText(entry.threadRecord.presentation)).toBe(preview);
-    expect(threadTitleText(entry)).toBe(preview);
+    expect(threadTitleText(entry, i18next.t)).toBe(preview);
     expect(entry.rootPreviewText).toBe(preview);
     expect(entry.searchableText).toContain(url);
+  });
+
+  it('gives a formatting-only root a nonblank title', () => {
+    const root = makeEvent({ id: '$root', body: '![](mxc://example.org/diagram)' });
+    const room = makeRoom({ root });
+    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root' })!;
+
+    expect(threadTitleText(entry, i18next.t)).toBe('Thread started');
   });
 
   it('builds entries from root preview and summary text only', () => {

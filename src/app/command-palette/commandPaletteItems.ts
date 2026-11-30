@@ -32,6 +32,7 @@ import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
 } from '../threads/cross-room/crossRoomThreadIndex';
+import { threadTitleText } from '../threads/cross-room/threadText';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
 import { getRecentRoomsAtom } from '../navigation/recentRooms';
 import { useMarkRoomsRead } from '../notifications/useMarkRoomsRead';
@@ -241,7 +242,6 @@ export const useCommandPaletteSource = ({
     t,
   ]);
 
-  const threadStarted = t('mindroomUi.threads.compactThreadCardViewModel.threadStarted');
   const threads = useMemo<Executable<CommandPaletteThreadItem>[]>(() => {
     const threadItemId = (roomId: string, threadId: string) =>
       `thread:${getCrossRoomThreadIndexKey(roomId, threadId)}`;
@@ -255,7 +255,8 @@ export const useCommandPaletteSource = ({
           kind: 'thread',
           roomId: entry.roomId,
           threadId: entry.threadRootId,
-          summaryText: entry.summaryText || entry.rootPreviewText || threadStarted,
+          summaryText: threadTitleText(entry, t),
+          searchSummaryText: entry.summaryText || entry.rootPreviewText || undefined,
           rawText: entry.threadRecord.presentation.summaryText ? undefined : [entry.searchableText],
           isFallbackSummary: !entry.summaryText,
           roomName: entry.roomName,
@@ -277,8 +278,8 @@ export const useCommandPaletteSource = ({
     recentThreads,
     selectedRoomId,
     selectedThreadId,
+    t,
     threadIndex.entries,
-    threadStarted,
   ]);
 
   const currentThreadId = currentRoom ? selectedThreadId : undefined;

@@ -136,7 +136,7 @@ export const commandPaletteSearchConfig = {
   threads: {
     fields: [
       // A thread's title is a sentence: its words are found, not its initials.
-      { key: 'summaryText', get: (item) => item.summaryText, weight: 1 },
+      { key: 'summaryText', get: (item) => item.searchSummaryText ?? item.summaryText, weight: 1 },
       { key: 'tags', get: (item) => item.tags, weight: 0.7 },
       { key: 'rawText', get: (item) => item.rawText, weight: 0.7 },
       { key: 'roomName', get: (item) => item.roomName, weight: 0.5 },
