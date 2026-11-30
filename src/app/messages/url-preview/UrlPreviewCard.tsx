@@ -183,10 +183,16 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(scroll);
-    if (scroll.firstElementChild) observer.observe(scroll.firstElementChild);
+    // A late card can mount without changing the row or viewport size.
+    const mutationObserver = new MutationObserver(measure);
+    if (scroll.firstElementChild) {
+      observer.observe(scroll.firstElementChild);
+      mutationObserver.observe(scroll.firstElementChild, { childList: true });
+    }
     scroll.addEventListener('scroll', measure, { passive: true });
     return () => {
       observer.disconnect();
+      mutationObserver.disconnect();
       scroll.removeEventListener('scroll', measure);
     };
   }, [measure]);
@@ -227,7 +233,7 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
         visibility="Hover"
         hideTrack
       >
-        <Box className={css.UrlPreviewHolderRow} shrink="No" alignItems="Center" gap="200">
+        <Box shrink="No" alignItems="Center" gap="200">
           {children}
         </Box>
       </Scroll>

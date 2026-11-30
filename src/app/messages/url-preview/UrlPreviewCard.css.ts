@@ -1,16 +1,11 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config } from 'folds';
-import { UrlPreview } from './UrlPreview.css';
 
 const FADE_Z_INDEX = 1;
 
 // Override the page-wide scrollbar-width; folds' size="0" handles older WebKit.
-export const UrlPreviewHolderScroll = style({ scrollbarWidth: 'none', containerType: 'inline-size' });
-
-// Let the observed row grow as cards arrive, while each card still fits the viewport.
-export const UrlPreviewHolderRow = style({ inlineSize: 'max-content' });
-globalStyle(`${UrlPreviewHolderRow} > ${UrlPreview}`, { maxWidth: '100cqi' });
+export const UrlPreviewHolderScroll = style({ scrollbarWidth: 'none' });
 
 /** Fades the cards into the background at an edge that has more cards beyond it. */
 export const UrlPreviewHolderGradient = recipe({

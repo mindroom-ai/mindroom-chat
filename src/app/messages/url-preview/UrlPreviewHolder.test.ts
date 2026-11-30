@@ -53,7 +53,6 @@ vi.mock('./UrlPreview', () => {
 });
 vi.mock('./UrlPreviewCard.css', () => ({
   UrlPreviewHolderScroll: 'holder-scroll',
-  UrlPreviewHolderRow: 'holder-row',
   UrlPreviewHolderGradient: () => 'gradient',
   UrlPreviewHolderBtn: () => 'arrow',
 }));
@@ -250,6 +249,25 @@ describe('UrlPreviewHolder', () => {
     await flushPreviews();
     expect(container.querySelectorAll('[data-preview]')).toHaveLength(1);
     expect(container.firstElementChild?.getAttribute('style')).toContain('margin-top: 8px');
+  });
+
+  it('shows Next when a late card mounts without a resize', async () => {
+    let resolveSecond!: (preview: { 'og:title': string }) => void;
+    mx.getUrlPreview
+      .mockResolvedValueOnce({ 'og:title': 'First' })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          })
+      );
+    renderCards(['https://one.example', 'https://two.example']);
+    await flushPreviews();
+    expect(buttons()).toEqual([]);
+    await act(async () => {
+      resolveSecond({ 'og:title': 'Second' });
+    });
+    expect(buttons()).toEqual(['ArrowRight']);
   });
 
   it('keeps a successful card while another loads and after it fails, without controls', async () => {
