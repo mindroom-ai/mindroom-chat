@@ -113,7 +113,7 @@ const threadRow = (
       threadRootId: `$${key}-root`,
       summaryText,
       rootPreviewText: '',
-      threadRecord: { presentation: { summaryText }, status: {} },
+      threadRecord: { presentation: { rootPreviewText: summaryText }, status: {} },
     } as unknown as CrossRoomThreadIndexEntry,
     signals: { ...quiet, ...signals },
     unread: extra.unread ?? true,
