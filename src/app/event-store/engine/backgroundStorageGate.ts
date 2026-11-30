@@ -25,29 +25,43 @@ export const createBackgroundStorageGate = ({
     | { totalBytes: number; stopBytes: number; budget: number; at: number; addedBytes: number }
     | undefined;
 
+  const readBudget = async () => {
+    const time = now();
+    if (!quotaCache || quotaCache.expiresAt <= time) {
+      quotaCache = {
+        expiresAt: time + QUOTA_CACHE_TTL_MS,
+        quota: Promise.resolve()
+          .then(estimateQuota)
+          .catch(() => undefined),
+      };
+    }
+    const quota = await quotaCache.quota;
+    const configuredBudget = getBudget();
+    const effectiveBudget =
+      typeof quota === 'number' && Number.isFinite(quota) && quota > 0
+        ? Math.min(configuredBudget, Math.floor(quota * STORAGE_QUOTA_BUDGET_RATIO))
+        : configuredBudget;
+    return { configuredBudget, effectiveBudget, quotaCapped: effectiveBudget < configuredBudget };
+  };
+
   return {
+    async readStatus() {
+      return { ...(await readBudget()), paused };
+    },
     async canContinue(): Promise<boolean> {
       try {
         const time = now();
-        if (!quotaCache || quotaCache.expiresAt <= time) {
-          quotaCache = {
-            expiresAt: time + QUOTA_CACHE_TTL_MS,
-            quota: Promise.resolve()
-              .then(estimateQuota)
-              .catch(() => undefined),
-          };
-        }
-        const [totalBytes, quota] = await Promise.all([readTotalBytes(), quotaCache.quota]);
-        const budget = getBudget();
-        const effectiveBudget =
-          typeof quota === 'number' && Number.isFinite(quota) && quota > 0
-            ? Math.min(budget, Math.floor(quota * STORAGE_QUOTA_BUDGET_RATIO))
-            : budget;
+        const [totalBytes, { configuredBudget, effectiveBudget }] = await Promise.all([
+          readTotalBytes(),
+          readBudget(),
+        ]);
         const stopBytes = effectiveBudget * BACKGROUND_PREFETCH_STOP_RATIO;
         paused = paused
           ? totalBytes > effectiveBudget * BACKGROUND_PREFETCH_RESUME_RATIO
           : totalBytes >= stopBytes;
-        if (!paused) cached = { totalBytes, stopBytes, budget, at: time, addedBytes: 0 };
+        cached = paused
+          ? undefined
+          : { totalBytes, stopBytes, budget: configuredBudget, at: time, addedBytes: 0 };
         return !paused;
       } catch {
         cached = undefined;

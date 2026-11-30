@@ -26,6 +26,8 @@ import {
 import type { OfflineConnection } from './offlineConnection';
 import type { PrefetchScope } from './prefetchPolicy';
 
+export type BackgroundPrefetchPhase = 'idle' | 'recent' | 'history' | 'attachments';
+
 type Progress = { exhausted?: boolean; nextToken?: string | null; savedEvents?: number };
 type Admit = () => Promise<boolean>;
 type AttachmentBatchResult = 'done' | 'paused' | 'text-cap';
@@ -87,6 +89,7 @@ export const createBackgroundPrefetchSweep = ({
   let pendingBodies: { room: Room; events: MatrixEvent[] } | undefined;
   let active: AbortController | undefined;
   let requested = false;
+  let phase: BackgroundPrefetchPhase = 'idle';
 
   const roomAllowed = (room: Room, includeFocused: boolean, directIds = readDirectRoomIds(mx)) =>
     !isExcluded(room.roomId) &&
@@ -211,7 +214,8 @@ export const createBackgroundPrefetchSweep = ({
     const savePage = async (room: Room, first: boolean) => {
       const current = () => canWork(signal) && roomAllowed(room, false);
       const admit = admitWhile(current);
-      if (!(await admit())) return;
+      if (!(await admit()) || signal.aborted) return;
+      phase = first ? 'recent' : 'history';
       const recent = first ? await warmTimeline(room) : [];
       const events = await fetchPage(room, current, admit);
       if (events) {
@@ -225,7 +229,9 @@ export const createBackgroundPrefetchSweep = ({
     const scanMissing = async (rooms: Room[], tier: BackgroundAttachmentTier) => {
       const attempts = attempted[tier];
       for (const room of rooms) {
+        if (signal.aborted) return false;
         if (checked[tier].has(room.roomId)) continue;
+        phase = 'attachments';
         const advanced = await attempt(room, async () => {
           const attemptedIds = attempts.get(room.roomId) ?? new Set<string>();
           attempts.set(room.roomId, attemptedIds);
@@ -257,11 +263,13 @@ export const createBackgroundPrefetchSweep = ({
         if (isBackgroundInteractionBusy()) continue;
         return;
       }
+      if (signal.aborted) return;
       if (pendingBodies) {
         const { room, events } = pendingBodies;
         if (!roomAllowed(room, false)) {
           pendingBodies = undefined;
         } else {
+          phase = 'attachments';
           await attempt(room, async () => {
             const ok = () => !signal.aborted && roomAllowed(room, false);
             const result = await saveAttachments(room, events, 'essential', admitWhile(ok), ok);
@@ -334,15 +342,18 @@ export const createBackgroundPrefetchSweep = ({
       .then(() => run(controller.signal))
       .catch(() => undefined)
       .finally(() => {
+        phase = 'idle';
         active = undefined;
         if (requested) kick();
       });
   };
   return {
+    getPhase: () => phase,
     kick,
     stop: () => {
       requested = false;
       active?.abort();
+      phase = 'idle';
       pendingBodies = undefined;
       visitedThisRound.clear();
     },
