@@ -22,6 +22,7 @@ import {
   getThreadPrimarySummaryText,
   resolveThreadPrimaryPresentation,
 } from '../../event-store/threads/threadPresentation';
+import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
 import { truncateRecentThreadSummaryText } from '../../event-store/threads/recentThreadSummaryUtils';
 import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
 import {
@@ -132,7 +133,9 @@ const getUndoTitle = (mx: MatrixClient, room: Room, threadRootId: string): strin
     }),
     i18n.t
   );
-  return title ? truncateRecentThreadSummaryText(title) : undefined;
+  return title
+    ? truncateRecentThreadSummaryText(replaceMatrixUserIdsWithDisplayNames(room, title))
+    : undefined;
 };
 
 /** Clears any `snoozed` tag on `threadRootId` in `room`. */

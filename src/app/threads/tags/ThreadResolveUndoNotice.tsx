@@ -59,15 +59,15 @@ export function ThreadResolveUndoNotice() {
     });
     return true;
   };
-  useShortcut('undoResolve', undo, !!liveStack);
+  // Block the shortcut in dialogs even if the overlay dispatcher misses them.
+  const shortcut = slot?.hasAttribute('data-dialog-notice-slot') ? undefined : 'undoResolve';
+  useShortcut('undoResolve', undo, !!liveStack && shortcut !== undefined);
 
   const countdown = useNoticeCountdown(liveStack, slot, dismiss, ':focus-visible');
 
   if (!entry || !slot) return null;
   const title = entry.title ? revealDirectionControls(entry.title) : undefined;
   const earlier = display.stack.length - 1;
-  // Dialogs block global shortcuts; the phone drawer and members sheet do not.
-  const shortcut = slot.hasAttribute('data-dialog-notice-slot') ? undefined : 'undoResolve';
   return createPortal(
     <Surface
       className={css.Card}

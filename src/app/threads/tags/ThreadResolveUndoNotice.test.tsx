@@ -71,7 +71,7 @@ afterEach(() => {
 
 describe('ThreadResolveUndoNotice', () => {
   it('moves between composer, dialog, drawer, and main without restarting the clock', () => {
-    const { place, show } = setup();
+    const { place, show, store } = setup();
     show(first);
     const inRegion = (name: string) => screen.getByRole('region', { name }).contains(pill());
     expect(inRegion('Conversation')).toBe(true);
@@ -84,6 +84,10 @@ describe('ThreadResolveUndoNotice', () => {
     expect(screen.getByRole('dialog', { name: 'Resolve dialog' }).contains(pill())).toBe(true);
     expect(undo().hasAttribute('aria-keyshortcuts')).toBe(false);
     expect(undo().querySelector('kbd')).toBeNull();
+    act(() => {
+      expect(runShortcut('undoResolve', new KeyboardEvent('keydown'))).toBe(false);
+    });
+    expect(store.get(threadResolveUndoStackAtom)).toEqual([first]);
     expect(track()?.style.animationPlayState).toBe('running');
     place(true, 'drawer');
     expect(inRegion('Navigation drawer')).toBe(true);

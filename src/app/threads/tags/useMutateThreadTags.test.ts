@@ -2,7 +2,7 @@ import React from 'react';
 import { createStore, Provider } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EventTimeline, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { EventTimeline, KnownMembership, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -82,9 +82,9 @@ const makeThreadRootEvent = (eventId: string) => {
   return event;
 };
 
-const makeStandaloneMessageEvent = (eventId: string) =>
+const makeStandaloneMessageEvent = (eventId: string, body = 'Standalone message') =>
   new MatrixEvent({
-    content: { body: 'Standalone message', msgtype: 'm.text' },
+    content: { body, msgtype: 'm.text' },
     event_id: eventId,
     origin_server_ts: 1,
     room_id: '!room:example.org',
@@ -216,6 +216,32 @@ describe('useMutateThreadTags', () => {
       await setThreadResolved(mx, room, rootId, true, store);
 
       expect(store.get(threadResolveUndoStackAtom).at(-1)?.title).toBe('Launch checklist');
+    });
+
+    it('replaces a member Matrix ID in the root title before truncating it', async () => {
+      const rootId = '$unopened';
+      const memberId = `@${'b'.repeat(110)}:example.org`;
+      const root = makeStandaloneMessageEvent(rootId, `Ask ${memberId} about the release`);
+      const userId = '@alice:example.org';
+      const roomId = '!room:example.org';
+      const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
+      vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$resolved' });
+      const room = new Room(roomId, mx, userId, { timelineSupport: true });
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          type: 'm.room.member',
+          room_id: roomId,
+          sender: memberId,
+          state_key: memberId,
+          content: { membership: KnownMembership.Join, displayname: 'Bob' },
+        }),
+      ]);
+      room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+      const store = createStore();
+
+      await setThreadResolved(mx, room, rootId, true, store);
+
+      expect(store.get(threadResolveUndoStackAtom).at(-1)?.title).toBe('Ask Bob about the release');
     });
 
     const pop = (mx: MatrixClient, store: ReturnType<typeof createStore>) => {
