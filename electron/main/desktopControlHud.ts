@@ -1,0 +1,314 @@
+import { BrowserWindow, globalShortcut, screen } from 'electron';
+import type { DesktopAccessSnapshot } from '../../src/app/lib/desktopBridge';
+
+export const HUD_STOP_URL = 'https://stop.mindroom-hud.invalid/';
+export const HUD_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'none'";
+
+const PRIMARY_SCREEN = 'primary-screen';
+const STOP_HINT = 'Esc to stop';
+const HIDDEN_STATE = { visible: false, label: '', stopHint: '' } as const;
+const HUD_LAYOUT = { height: 52, minWidth: 280, maxWidth: 640, topOffset: 10, maxAppLen: 40 };
+
+export type DesktopControlHudState = { visible: boolean; label: string; stopHint: string };
+export type DesktopControlHudBounds = Electron.Rectangle;
+
+export type DesktopControlHudWindow = {
+  readonly webContents: {
+    readonly id: number;
+    setWindowOpenHandler(handler: (details: { url: string }) => { action: 'deny' }): void;
+    on(
+      event: 'will-navigate',
+      listener: (event: { preventDefault(): void; url?: string }, url: string) => void
+    ): unknown;
+  };
+  isDestroyed(): boolean;
+  isVisible(): boolean;
+  showInactive(): void;
+  hide(): void;
+  destroy(): void;
+  setBounds(bounds: DesktopControlHudBounds): void;
+  setAlwaysOnTop(flag: boolean, level?: 'floating'): void;
+  setVisibleOnAllWorkspaces(
+    visible: boolean,
+    options?: Electron.VisibleOnAllWorkspacesOptions
+  ): void;
+  loadURL(url: string): Promise<void> | void;
+  on(event: 'closed', listener: () => void): unknown;
+};
+
+export type DesktopControlHudOptions = {
+  onStop: () => void;
+  platform?: NodeJS.Platform;
+  enabled?: boolean;
+  appNamesById?: Readonly<Record<string, string>>;
+  createWindow?: (options: Electron.BrowserWindowConstructorOptions) => DesktopControlHudWindow;
+  registerEscape?: (callback: () => void) => boolean;
+  unregisterEscape?: () => void;
+  getPrimaryDisplayWorkArea?: () => DesktopControlHudBounds;
+};
+
+export type DesktopControlHudHandle = {
+  update(snapshot: DesktopAccessSnapshot): void;
+  dispose(): void;
+  isVisible(): boolean;
+};
+
+const HTML_ESCAPE: Readonly<Record<string, string>> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+const escapeHtml = (value: string): string =>
+  value.replace(/[&<>"']/g, (ch) => HTML_ESCAPE[ch] ?? ch);
+
+const clampName = (name: string): string =>
+  name.length > HUD_LAYOUT.maxAppLen
+    ? `${name.slice(0, HUD_LAYOUT.maxAppLen - 3).trimEnd()}...`
+    : name;
+
+const formatAppTargetName = (
+  appId: string,
+  appNamesById?: Readonly<Record<string, string>>
+): string | undefined => {
+  const trimmed = appId.trim();
+  if (!trimmed || trimmed === PRIMARY_SCREEN) return undefined;
+  const known = appNamesById?.[trimmed]?.trim();
+  if (known) return clampName(known);
+  const withoutExt = (trimmed.split(/[/\\]/).pop() ?? trimmed).replace(/\.app$/i, '');
+  const segment = withoutExt.includes('.')
+    ? withoutExt.split('.').filter(Boolean).pop()
+    : withoutExt;
+  const cleaned = segment?.trim() ?? '';
+  if (!cleaned) return undefined;
+  const display = /^[a-z][a-z0-9-]*$/.test(cleaned)
+    ? `${cleaned.charAt(0).toUpperCase()}${cleaned.slice(1)}`
+    : cleaned;
+  return clampName(display);
+};
+
+export const deriveDesktopControlHudState = (
+  snapshot: DesktopAccessSnapshot,
+  options?: { platform?: NodeJS.Platform; appNamesById?: Readonly<Record<string, string>> }
+): DesktopControlHudState => {
+  const status = snapshot.status;
+  if (
+    snapshot.availability !== 'available' ||
+    !snapshot.helperRunning ||
+    !status?.config.enabled ||
+    status.bridge.state !== 'control'
+  ) {
+    return { ...HIDDEN_STATE };
+  }
+  const activeControllers = Object.values(status.authority.controllers).filter(
+    (entry) => entry.control_available
+  );
+  if (!status.authority.control_available && activeControllers.length === 0) {
+    return { ...HIDDEN_STATE };
+  }
+  const platform = options?.platform ?? process.platform;
+  const isComputerScope =
+    activeControllers.length > 0
+      ? activeControllers.some((entry) => entry.control_scope === 'computer')
+      : status.authority.control_scope === 'computer';
+  const allowedApps = [
+    ...new Set(status.config.allowed_app_ids.map((id) => id.trim()).filter(Boolean)),
+  ];
+  const singleAppId =
+    !isComputerScope && allowedApps.length === 1 && allowedApps[0] !== PRIMARY_SCREEN
+      ? allowedApps[0]
+      : undefined;
+  const target =
+    (singleAppId ? formatAppTargetName(singleAppId, options?.appNamesById) : undefined) ??
+    (platform === 'darwin' ? 'your Mac' : 'this computer');
+  return { visible: true, label: `MindRoom is controlling ${target}`, stopHint: STOP_HINT };
+};
+
+const HUD_STYLES = `*{box-sizing:border-box;-webkit-app-region:no-drag}html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif}.pill{display:inline-flex;align-items:center;gap:8px;max-width:calc(100% - 16px);padding-block:5px;padding-inline:12px 6px;border-radius:999px;background:rgba(22,24,29,.84);color:rgba(248,250,252,.96);border:1px solid rgba(255,255,255,.15);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);box-shadow:0 8px 24px rgba(0,0,0,.32),0 1px 2px rgba(0,0,0,.22)}.dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.26);animation:pulse 1.8s ease-in-out infinite}.label{font-size:12.5px;font-weight:550;line-height:16px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sep,.hint{font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;flex-shrink:0;color:rgba(203,213,225,.78)}.stop{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-inline-start:2px;padding-block:4px;padding-inline:11px;border-radius:999px;background:#dc2626;color:#fff;font-size:12px;font-weight:600;line-height:16px;text-decoration:none;cursor:pointer;transition:background-color .12s ease}.stop:hover{background:#ef4444}.stop:active{background:#b91c1c}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.55}}@media (prefers-color-scheme:light){.pill{background:rgba(255,255,255,.88);color:rgba(15,23,42,.94);border-color:rgba(15,23,42,.12);box-shadow:0 8px 24px rgba(15,23,42,.14),0 1px 2px rgba(15,23,42,.08)}.sep,.hint{color:rgba(51,65,85,.78)}}@media (prefers-reduced-motion:reduce){.dot{animation:none}}`;
+
+export const buildDesktopControlHudHtml = (label: string, stopHint: string): string => {
+  const hint = stopHint
+    ? `<span class="sep" aria-hidden="true">&#183;</span><span class="hint">${escapeHtml(stopHint)}</span>`
+    : '';
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="${HUD_CSP}"><style>${HUD_STYLES}</style></head><body><div class="pill" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span class="label">${escapeHtml(label)}</span>${hint}<a class="stop" href="${HUD_STOP_URL}" role="button" draggable="false">Stop</a></div></body></html>`;
+};
+
+const computeHudBounds = (
+  workArea: DesktopControlHudBounds,
+  label: string,
+  stopHint: string
+): DesktopControlHudBounds => {
+  const chars = label.length + (stopHint ? stopHint.length + 3 : 0);
+  const maxWidth = Math.max(200, Math.min(HUD_LAYOUT.maxWidth, workArea.width - 24));
+  const width = Math.min(maxWidth, Math.max(HUD_LAYOUT.minWidth, Math.round(132 + chars * 7.2)));
+  return {
+    x: Math.round(workArea.x + Math.max(0, (workArea.width - width) / 2)),
+    y: Math.round(workArea.y + HUD_LAYOUT.topOffset),
+    width,
+    height: HUD_LAYOUT.height,
+  };
+};
+
+const boundsKeyOf = (b: DesktopControlHudBounds): string => `${b.x},${b.y},${b.width},${b.height}`;
+
+export const createDesktopControlHud = ({
+  onStop,
+  platform = process.platform,
+  enabled = true,
+  appNamesById,
+  createWindow = (opts) => new BrowserWindow(opts),
+  registerEscape = (cb) => globalShortcut.register('Escape', cb),
+  unregisterEscape = () => globalShortcut.unregister('Escape'),
+  getPrimaryDisplayWorkArea = () => screen.getPrimaryDisplay().workArea,
+}: DesktopControlHudOptions): DesktopControlHudHandle => {
+  let win: DesktopControlHudWindow | undefined;
+  let visible = false;
+  let escapeRegistered = false;
+  let disposed = false;
+  let lastRenderKey = '';
+  let lastBoundsKey = '';
+
+  const getWindow = () => (win && !win.isDestroyed() ? win : undefined);
+  const resetWindowState = (): void => {
+    win = undefined;
+    lastRenderKey = '';
+    lastBoundsKey = '';
+  };
+
+  const releaseEscape = (): void => {
+    if (!escapeRegistered) return;
+    escapeRegistered = false;
+    try {
+      unregisterEscape();
+    } catch {
+      // Ignore shortcut teardown errors during quit or headless cleanup.
+    }
+  };
+
+  const hideAndRelease = (): void => {
+    visible = false;
+    releaseEscape();
+    const panel = getWindow();
+    if (panel?.isVisible()) panel.hide();
+  };
+
+  const handleStopTrigger = (): void => {
+    if (disposed || !visible) return;
+    hideAndRelease();
+    onStop();
+  };
+
+  const ensureWindow = (bounds: DesktopControlHudBounds): DesktopControlHudWindow => {
+    const existing = getWindow();
+    if (existing) return existing;
+    const panel = createWindow({
+      ...bounds,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      focusable: false,
+      skipTaskbar: true,
+      hasShadow: true,
+      alwaysOnTop: true,
+      acceptFirstMouse: true,
+      show: false,
+      ...(platform === 'darwin' ? { type: 'panel' as const } : {}),
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webviewTag: false,
+      },
+    });
+    win = panel;
+    lastRenderKey = '';
+    lastBoundsKey = boundsKeyOf(bounds);
+
+    if (platform === 'darwin') panel.setAlwaysOnTop(true, 'floating');
+    else panel.setAlwaysOnTop(true);
+    panel.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
+
+    const hudWebContentsId = panel.webContents.id;
+    const triggerIfBoundStop = (url: string): void => {
+      if (!panel.isDestroyed() && panel.webContents.id === hudWebContentsId && url === HUD_STOP_URL)
+        handleStopTrigger();
+    };
+    panel.webContents.setWindowOpenHandler(({ url }) => {
+      triggerIfBoundStop(url);
+      return { action: 'deny' };
+    });
+    panel.webContents.on('will-navigate', (event, url) => {
+      event.preventDefault();
+      triggerIfBoundStop(typeof url === 'string' ? url : (event.url ?? ''));
+    });
+    panel.on('closed', () => {
+      if (win !== panel) return;
+      resetWindowState();
+      if (visible) hideAndRelease();
+    });
+    return panel;
+  };
+
+  const update = (snapshot: DesktopAccessSnapshot): void => {
+    if (!enabled || disposed) return;
+    const next = deriveDesktopControlHudState(snapshot, { platform, appNamesById });
+    if (!next.visible) {
+      hideAndRelease();
+      return;
+    }
+    if (!visible) {
+      try {
+        escapeRegistered = registerEscape(handleStopTrigger);
+      } catch {
+        escapeRegistered = false;
+      }
+      visible = true;
+    }
+    const stopHint = escapeRegistered ? next.stopHint : '';
+    let panel: DesktopControlHudWindow;
+    let bounds: DesktopControlHudBounds;
+    try {
+      bounds = computeHudBounds(getPrimaryDisplayWorkArea(), next.label, stopHint);
+      panel = ensureWindow(bounds);
+    } catch (error) {
+      hideAndRelease();
+      throw error;
+    }
+    const nextBoundsKey = boundsKeyOf(bounds);
+    if (nextBoundsKey !== lastBoundsKey) {
+      panel.setBounds(bounds);
+      lastBoundsKey = nextBoundsKey;
+    }
+    const nextRenderKey = `${next.label}\0${stopHint}`;
+    if (nextRenderKey !== lastRenderKey) {
+      lastRenderKey = nextRenderKey;
+      const html = buildDesktopControlHudHtml(next.label, stopHint);
+      const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+      void Promise.resolve(panel.loadURL(dataUrl)).catch(() => undefined);
+    }
+    if (!panel.isVisible()) panel.showInactive();
+  };
+
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    visible = false;
+    try {
+      getWindow()?.destroy();
+    } finally {
+      resetWindowState();
+      releaseEscape();
+    }
+  };
+
+  return { update, dispose, isVisible: () => visible };
+};

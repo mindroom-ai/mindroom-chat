@@ -58,6 +58,7 @@ import {
 import { loadConsent, setControllerFullAccess } from './desktopAccessConsent';
 import { parseBrowserConfigRequest } from './desktopAccessIpc';
 import { DesktopHelperError } from './desktopBridgeProcess';
+import { createDesktopControlHud, type DesktopControlHudWindow } from './desktopControlHud';
 import { isShellApprovalUrl } from './security';
 
 const tempDirs: string[] = [];
@@ -2863,5 +2864,176 @@ describe('desktop browser config IPC and policy', () => {
         },
       },
     ]);
+  });
+
+  it('drives the active control HUD from snapshots, revokes control on HUD stop, and disposes on stop()', async () => {
+    const userDataDir = makeTempDir();
+    const storagePath = makeTempDir();
+    setControllerFullAccess(userDataDir, 'ctrl-hud', { agentName: 'General' });
+
+    const initial = makeBaseStatus({
+      config: {
+        state: 'ready',
+        revision: 2,
+        enabled: true,
+        controllers: [
+          {
+            controller_key: 'ctrl-hud',
+            user_id: '@mindroom_general:mindroom.chat',
+            device_id: 'DEV1',
+            ed25519: 'key1',
+            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_agent_names: ['general'],
+          },
+        ],
+        allowed_app_ids: ['com.tinyspeck.slackmacgap'],
+        file_roots: [],
+        shell_enabled: true,
+      },
+      bridge: { state: 'observe_only', active_action: null, last_error: null },
+      authority: {
+        control_available: false,
+        lease_remaining_seconds: 0,
+        control_scope: 'saved_apps',
+        controllers: {},
+      },
+    });
+    const fake = createFakeBridgeClient(initial);
+    electronMocks.Tray.mockImplementation(function () {
+      return makeFakeTrayInstance();
+    });
+
+    let hudVisible = false;
+    let hudDestroyed = false;
+    const hudEmitter = new EventEmitter();
+    const hudWcEmitter = new EventEmitter();
+    const hudWindow: DesktopControlHudWindow & {
+      showInactive: ReturnType<typeof vi.fn>;
+      hide: ReturnType<typeof vi.fn>;
+      destroy: ReturnType<typeof vi.fn>;
+      loadURL: ReturnType<typeof vi.fn>;
+    } = {
+      webContents: {
+        id: 501,
+        setWindowOpenHandler: vi.fn(),
+        on: (event, listener) => hudWcEmitter.on(event, listener),
+      },
+      isDestroyed: () => hudDestroyed,
+      isVisible: () => hudVisible,
+      showInactive: vi.fn(() => {
+        hudVisible = true;
+      }),
+      hide: vi.fn(() => {
+        hudVisible = false;
+      }),
+      destroy: vi.fn(() => {
+        hudDestroyed = true;
+        hudVisible = false;
+        hudEmitter.emit('closed');
+      }),
+      setBounds: vi.fn(),
+      setAlwaysOnTop: vi.fn(),
+      setVisibleOnAllWorkspaces: vi.fn(),
+      loadURL: vi.fn(() => Promise.resolve()),
+      on: (event, listener) => hudEmitter.on(event, listener),
+    };
+
+    let escapeHandler: (() => void) | undefined;
+    const registerEscape = vi.fn((cb: () => void) => {
+      escapeHandler = cb;
+      return true;
+    });
+    const unregisterEscape = vi.fn();
+
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      storagePath,
+      preload: '/app/preload.cjs',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      readInstalledApps: async () => [
+        {
+          bundleId: 'com.tinyspeck.slackmacgap',
+          name: 'Slack',
+          path: '/Applications/Slack.app',
+        },
+      ],
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      createControlHud: ({ onStop, platform, appNamesById }) =>
+        createDesktopControlHud({
+          onStop,
+          platform,
+          appNamesById,
+          createWindow: () => hudWindow,
+          registerEscape,
+          unregisterEscape,
+          getPrimaryDisplayWorkArea: () => ({ x: 0, y: 25, width: 1440, height: 875 }),
+        }),
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    await access.listInstalledApps();
+    await fake.client.start();
+
+    // Observe-only bridge state keeps HUD hidden and leaves global Escape untouched.
+    expect(hudWindow.showInactive).not.toHaveBeenCalled();
+    expect(registerEscape).not.toHaveBeenCalled();
+
+    // Active single-app control lease shows HUD with cached app display name and registers Escape.
+    fake.pushStatus({
+      bridge: { state: 'control', active_action: null, last_error: null },
+      authority: {
+        control_available: true,
+        lease_remaining_seconds: 900,
+        control_scope: 'saved_apps',
+        controllers: {
+          'ctrl-hud': {
+            control_available: true,
+            lease_remaining_seconds: 900,
+            control_scope: 'saved_apps',
+          },
+        },
+      },
+    });
+    expect(registerEscape).toHaveBeenCalledTimes(1);
+    expect(hudWindow.showInactive).toHaveBeenCalledTimes(1);
+    const loadedUrl = hudWindow.loadURL.mock.calls[0]?.[0] as string;
+    expect(decodeURIComponent(loadedUrl)).toContain('MindRoom is controlling Slack');
+
+    // Triggering Escape from HUD revokes control and paired controllers without a renderer gesture.
+    escapeHandler?.();
+    await vi.waitFor(() => {
+      expect(fake.currentStatus().bridge.state).toBe('stopped');
+      expect(fake.currentStatus().config.controllers).toEqual([]);
+    });
+    expect(unregisterEscape).toHaveBeenCalledTimes(1);
+    expect(hudWindow.hide).toHaveBeenCalledTimes(1);
+    expect(loadConsent(userDataDir).controllers).toEqual({});
+    expect(fake.calls.map((c) => c.action)).toEqual(
+      expect.arrayContaining(['revoke_control', 'revoke_shell', 'stop', 'remove_controller'])
+    );
+
+    // Re-activating control then calling access.stop() disposes the HUD and unregisters Escape.
+    fake.pushStatus({
+      bridge: { state: 'control', active_action: null, last_error: null },
+      authority: {
+        control_available: true,
+        lease_remaining_seconds: 300,
+        control_scope: 'computer',
+        controllers: {},
+      },
+    });
+    expect(registerEscape).toHaveBeenCalledTimes(2);
+
+    await access.stop();
+    expect(hudWindow.destroy).toHaveBeenCalledTimes(1);
+    expect(unregisterEscape).toHaveBeenCalledTimes(2);
   });
 });

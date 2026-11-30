@@ -41,6 +41,7 @@ import {
   type PolicyContext,
 } from './desktopAccessPolicy';
 import { createDesktopAccessTray } from './desktopAccessTray';
+import { createDesktopControlHud, type DesktopControlHudHandle } from './desktopControlHud';
 import {
   DesktopBridgeProcess,
   DesktopHelperError,
@@ -94,6 +95,12 @@ export type DesktopAccessOptions = {
       unexpected: boolean;
     }) => void;
   }) => DesktopBridgeClient;
+  createControlHud?: (options: {
+    onStop: () => void;
+    platform: NodeJS.Platform;
+    appNamesById: Readonly<Record<string, string>>;
+  }) => DesktopControlHudHandle;
+  enableControlHud?: boolean;
   onStatusChange: () => void;
   onOpenMainWindow: () => void;
   onOpenSettings: () => void;
@@ -166,14 +173,29 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     isQuitting: options.isQuitting,
     onGesture: noteShellApprovalGesture,
   });
+  const appNamesById: Record<string, string> = {};
+  const onRevokeAll = (): void => {
+    void revokeAllInternal().catch(() => undefined);
+  };
   const tray = createDesktopAccessTray(
     {
-      onRevokeAll: () => void revokeAllInternal().catch(() => undefined),
+      onRevokeAll,
       onOpenMainWindow: options.onOpenMainWindow,
       onOpenSettings: options.onOpenSettings,
     },
     { enabled: platform === 'darwin' }
   );
+  const hasDisplay =
+    platform === 'darwin' ||
+    (platform === 'linux' && Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY));
+  const controlHud =
+    options.createControlHud?.({ onStop: onRevokeAll, platform, appNamesById }) ??
+    createDesktopControlHud({
+      onStop: onRevokeAll,
+      platform,
+      appNamesById,
+      enabled: options.enableControlHud ?? (Boolean(process.versions.electron) && hasDisplay),
+    });
 
   const readPermissions = (raw: DesktopAccessHelperStatus | null) => {
     const useDarwinLive = platform === 'darwin' && !isTestHelper;
@@ -233,6 +255,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const syncUi = (): DesktopAccessSnapshot => {
     const snapshot = buildSnapshot();
     tray.sync(snapshot);
+    controlHud.update(snapshot);
     shellWindow.syncPending(snapshot.status?.shell.pending ?? null);
     options.onStatusChange();
     return snapshot;
@@ -563,7 +586,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async start(): Promise<void> {
       if (!bridge || !hasSavedState()) {
-        tray.sync(buildSnapshot());
+        const snapshot = buildSnapshot();
+        tray.sync(snapshot);
+        controlHud.update(snapshot);
         return;
       }
       try {
@@ -591,6 +616,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       setupAuth = undefined;
       autoScreenRecordingUntil = -Infinity;
       tray.destroy();
+      controlHud.dispose();
       shellWindow.destroy();
       await bridge?.stop().catch(() => undefined);
     },
@@ -821,7 +847,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async listInstalledApps(): Promise<DesktopResult<InstalledMacApp[]>> {
       try {
-        return { ok: true, value: normalizeInstalledApps(await readApps()) };
+        const apps = normalizeInstalledApps(await readApps());
+        for (const item of apps) {
+          appNamesById[item.bundleId] = item.name;
+        }
+        return { ok: true, value: apps };
       } catch (error) {
         return toError(error);
       }
