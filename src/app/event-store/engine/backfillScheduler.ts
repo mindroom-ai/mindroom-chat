@@ -79,6 +79,7 @@ export type BackfillJobKind =
 export type BackfillJobPriority = 0 | 1 | 2 | 3 | 4;
 
 export const MAX_CONCURRENT_BACKFILL_JOBS = 2;
+export const MAX_CONCURRENT_BACKGROUND_JOBS = 1;
 
 /**
  * Executor callback the caller supplies at enqueue time. Receives the
@@ -181,6 +182,7 @@ export type CreateBackfillSchedulerOptions = {
    * `MAX_CONCURRENT_BACKFILL_JOBS`.
    */
   maxConcurrent?: number;
+  maxBackgroundConcurrent?: number;
 };
 
 const resolveRoomActivityTs = (mx: MatrixClient | undefined, roomId: string): number => {
@@ -195,6 +197,10 @@ export const createBackfillScheduler = (
   options: CreateBackfillSchedulerOptions = {}
 ): BackfillScheduler => {
   const maxConcurrent = options.maxConcurrent ?? MAX_CONCURRENT_BACKFILL_JOBS;
+  const maxBackgroundConcurrent = Math.min(
+    options.maxBackgroundConcurrent ?? MAX_CONCURRENT_BACKGROUND_JOBS,
+    maxConcurrent
+  );
   const mx = options.mx;
 
   // Active jobs normally remain in byKey for queued/running dedup. An
@@ -207,6 +213,10 @@ export const createBackfillScheduler = (
 
   const pickNextIndex = (): number => {
     if (queue.length === 0) return -1;
+    let runningBackground = 0;
+    for (const entry of running.values()) {
+      if (entry.priority === 4) runningBackground += 1;
+    }
     let bestIndex = -1;
     let bestPriority: BackfillJobPriority | undefined;
     let bestActivity = 0;
@@ -214,6 +224,7 @@ export const createBackfillScheduler = (
       // A replacement for an aborting/running request must not overlap the
       // SDK request it supersedes. It becomes eligible in finally.
       if (running.has(entry.key)) continue;
+      if (entry.priority === 4 && runningBackground >= maxBackgroundConcurrent) continue;
       if (bestPriority === undefined) {
         bestIndex = i;
         bestPriority = entry.priority;
@@ -328,6 +339,7 @@ export const createBackfillScheduler = (
       // future refactor could silently break.
       if (args.priority < existing.priority && !running.has(key)) {
         existing.priority = args.priority;
+        void Promise.resolve().then(drain);
       }
       return existing.promise as Promise<T>;
     }
