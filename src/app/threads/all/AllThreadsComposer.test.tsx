@@ -18,7 +18,7 @@ import {
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AllThreadsComposer } from './AllThreadsComposer';
-import { clearAllThreadsLastDestinationStore } from './composerDestinationOrder';
+import { clearAllThreadsLastDestinationStore } from './allThreadsLastDestination';
 import { ALL_THREADS_SCOPE, ALL_THREADS_SCOPE_KEY, type ThreadRoomItem } from './roomCatalog';
 import { makeFakeRoom } from './test-utils/fakeRoom';
 

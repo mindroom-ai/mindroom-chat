@@ -47,7 +47,7 @@ import {
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import { useHistoryStackRecorder } from '../../routes/historyStack';
 import { AllThreadsPassiveContext } from '../../threads/all/allThreadsPassiveContext';
-import { clearAllThreadsLastDestinationStore } from '../../threads/all/composerDestinationOrder';
+import { clearAllThreadsLastDestinationStore } from '../../threads/all/allThreadsLastDestination';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,

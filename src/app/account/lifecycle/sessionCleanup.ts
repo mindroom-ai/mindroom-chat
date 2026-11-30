@@ -7,7 +7,7 @@ import { clearCaptureJournal } from '../../composer/capture/captureJournal';
 import { clearIOSPushState } from '../../notifications/push/iosPush';
 import { clearRecentThreadsStore } from '../../event-store/threads/recentThreads';
 import { clearRecentRoomsStore } from '../../navigation/recentRooms';
-import { clearAllThreadsLastDestinationStore } from '../../threads/all/composerDestinationOrder';
+import { clearAllThreadsLastDestinationStore } from '../../threads/all/allThreadsLastDestination';
 import { clearRecentlyOpenedPanelHeightStore } from '../../preferences/recentlyOpenedPanelHeight';
 import { clearCallWindowStore } from '../../calls/window/callWindowState';
 import { clearThreadSidebarPreferencesStore } from '../../threads/cross-room/threadSidebarPreferences';

@@ -7,11 +7,12 @@ import {
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../../matrix/protocol/routerBinding';
 import {
+  ALL_THREADS_SCOPE_KEY,
   clearAllThreadsLastDestinationStore,
   getAllThreadsLastDestinationAtom,
-  rankComposerDestinations,
-} from './composerDestinationOrder';
-import { ALL_THREADS_SCOPE_KEY, type ThreadRoomItem } from './roomCatalog';
+} from './allThreadsLastDestination';
+import { getComposerResponderRoomIds, rankComposerDestinations } from './composerDestinationOrder';
+import type { ThreadRoomItem } from './roomCatalog';
 
 const VIEWER = '@alpha:example.org';
 const ROUTER = '@mindroom_router:example.org';
@@ -41,27 +42,32 @@ const item = (roomId: string, options: RoomFixture = {}): ThreadRoomItem => {
     accentColor: '#123456',
   };
 };
-const stateEvent = (type: string, state_key: string, content: Record<string, unknown>) =>
-  new MatrixEvent({ type, state_key, sender: ROUTER, content });
-const roster = (...accounts: string[]) => [
-  stateEvent('m.room.power_levels', '', { users: { [ROUTER]: 100 } }),
-  stateEvent(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: ROUTER }),
-  stateEvent(MINDROOM_ACCOUNTS_STATE_EVENT, ROUTER, { accounts }),
-];
-const rank = (options: Omit<Parameters<typeof rankComposerDestinations>[0], 'viewerUserId'>) =>
-  rankComposerDestinations({ ...options, viewerUserId: VIEWER }).map(({ room }) => room.roomId);
+const roster = (router: string, ...accounts: string[]) => {
+  const stateEvent = (type: string, state_key: string, content: Record<string, unknown>) =>
+    new MatrixEvent({ type, state_key, sender: router, content });
+  return [
+    stateEvent('m.room.power_levels', '', { users: { [router]: 100 } }),
+    stateEvent(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: router }),
+    stateEvent(MINDROOM_ACCOUNTS_STATE_EVENT, router, { accounts }),
+  ];
+};
+const rank = (options: Omit<Parameters<typeof rankComposerDestinations>[0], 'responderRoomIds'>) =>
+  rankComposerDestinations({
+    ...options,
+    responderRoomIds: getComposerResponderRoomIds(options.rooms, VIEWER),
+  }).map(({ room }) => room.roomId);
 
 afterEach(() => clearAllThreadsLastDestinationStore(VIEWER));
 
 it('puts agent DMs, responders and rooms with matching threads before other rooms', () => {
   const ranked = rank({
     rooms: [
-      item('!router', { state: roster(), members: [{ userId: ROUTER, membership: 'join' }] }),
+      item('!router', { state: roster(ROUTER), members: [{ userId: ROUTER, membership: 'join' }] }),
       item('!foreign', {
         members: [{ userId: '@mindroom_devbot:example.net', membership: 'join' }],
       }),
       item('!bridged', { kind: 'dm' }),
-      item('!roster', { state: roster('@devbot:example.org') }),
+      item('!roster', { state: roster(ROUTER, '@devbot:example.org') }),
       item('!matched'),
       item('!dm', { kind: 'agent-dm' }),
       item('!member', { members: [{ userId: BOT, membership: 'invite' }] }),
@@ -80,6 +86,17 @@ it('puts agent DMs, responders and rooms with matching threads before other room
     '!foreign',
     '!router',
   ]);
+});
+
+it('excludes a bound namespaced router without excluding agents with similar names', () => {
+  const router = '@mindroom_router_ns:example.org';
+  const members = [{ userId: router, membership: 'join' }];
+  const ranked = rank({
+    rooms: [item('!router', { state: roster(router), members }), item('!agent', { members })],
+    agentFilter: 'include',
+    lastPostedRoomId: '!router',
+  });
+  expect(ranked).toEqual(['!agent', '!router']);
 });
 
 it('puts humans or matching threads before shared rooms with agents, then agent DMs', () => {

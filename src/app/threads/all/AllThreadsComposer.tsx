@@ -20,6 +20,7 @@ import {
 } from '../../composer/roomInputDrafts';
 import { useEditor } from '../../editor/Editor';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
 import {
   isConfirmedMatrixEventId,
   isLocalEchoEventId,
@@ -38,10 +39,8 @@ import * as overviewCss from '../../threads/overview/RoomThreadOverview.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { RoomDot } from './RoomDot';
 import { getAllThreadsScopeKey, type AllThreadsScope, type ThreadRoomItem } from './roomCatalog';
-import {
-  getAllThreadsLastDestinationAtom,
-  rankComposerDestinations,
-} from './composerDestinationOrder';
+import { getAllThreadsLastDestinationAtom } from './allThreadsLastDestination';
+import { getComposerResponderRoomIds, rankComposerDestinations } from './composerDestinationOrder';
 import { normalizeThreadSearchText } from '../cross-room/crossRoomThreadIndex';
 import * as css from './SpaceThreads.css';
 
@@ -165,34 +164,42 @@ export function AllThreadsComposer({
     )
   );
 
-  const eligibleRooms = useMemo(() => {
+  const sendableRooms = useMemo(() => {
     void permissionsVersion;
     void metaVersion;
-    const rooms = activeRoomIds.flatMap((id) => {
+    return activeRoomIds.flatMap((id) => {
       const item = roomsById.get(id);
       return item && canSendMessageInRoom(item.room, myUserId) ? [item] : [];
     });
-    return rankComposerDestinations({
-      rooms,
+  }, [activeRoomIds, metaVersion, myUserId, permissionsVersion, roomsById]);
+  const responderRoomIds = useMemo(
+    () =>
+      isRestrictedTriState(agentFilter)
+        ? getComposerResponderRoomIds(sendableRooms, myUserId)
+        : undefined,
+    [agentFilter, myUserId, sendableRooms]
+  );
+  const eligibleRooms = useMemo(
+    () =>
+      rankComposerDestinations({
+        rooms: sendableRooms,
+        agentFilter,
+        responderRoomIds,
+        matchedRoomIds,
+        roomLatestActivityTs,
+        lastPostedRoomId,
+        recentRooms,
+      }),
+    [
       agentFilter,
-      viewerUserId: myUserId,
-      matchedRoomIds,
-      roomLatestActivityTs,
       lastPostedRoomId,
+      matchedRoomIds,
       recentRooms,
-    });
-  }, [
-    activeRoomIds,
-    agentFilter,
-    lastPostedRoomId,
-    matchedRoomIds,
-    metaVersion,
-    myUserId,
-    permissionsVersion,
-    recentRooms,
-    roomLatestActivityTs,
-    roomsById,
-  ]);
+      responderRoomIds,
+      roomLatestActivityTs,
+      sendableRooms,
+    ]
+  );
   // A persisted draft for an unavailable destination stays parked until moved or cleared.
   const chosenTarget = eligibleRooms.find(({ room }) => room.roomId === chosenTargetRoomId);
   const targetRoom =
