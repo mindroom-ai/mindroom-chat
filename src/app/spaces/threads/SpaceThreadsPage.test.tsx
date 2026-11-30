@@ -542,7 +542,7 @@ describe('SpaceThreadsPage', () => {
     });
   });
 
-  it('saves the search draft from the chip row and replaces a later draft when applying it', () => {
+  it('saves the search draft from the Filters footer and replaces a later draft when applying it', () => {
     vi.useFakeTimers();
     const store = createStore();
     store.set(savedThreadViewsAccountAtom, { userId: ME, views: {}, legacyViews: {} });
@@ -567,10 +567,9 @@ describe('SpaceThreadsPage', () => {
     fireEvent.change(search, { target: { value: 'Garden plans' } });
 
     openRoomsDropdown(container);
-    const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
-    fireEvent.click(chips.getByRole('button', { name: 'Save filter' }));
     const drawer = () => screen.getByRole('dialog', { name: /^Filters/ });
     const originalDrawer = drawer();
+    fireEvent.click(within(originalDrawer).getByRole('button', { name: 'Save filter' }));
     const name = within(originalDrawer).getByRole('textbox', { name: 'View name' });
     expect(document.activeElement).toBe(name);
     fireEvent.change(name, { target: { value: 'Weekly Triage' } });
@@ -722,8 +721,8 @@ describe('SpaceThreadsPage', () => {
     toggleRoomOption(container, ROOM_DES);
     expect(screen.queryByTestId('mock-room-input')).toBeNull();
     expect(screen.getByText(/Draft for Engineering is outside the current scope/)).toBeTruthy();
-    const chips = within(screen.getByRole('group', { name: 'Active thread filters' }));
-    fireEvent.click(chips.getByRole('button', { name: 'Clear' }));
+    const popover = within(screen.getByRole('dialog', { name: /^Filters/ }));
+    fireEvent.click(popover.getByRole('button', { name: 'Clear' }));
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
     expect(store.get(roomIdToMsgDraftAtomFamily(spaceDraftKey))).toHaveLength(1);
 

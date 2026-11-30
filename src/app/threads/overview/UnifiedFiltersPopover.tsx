@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconFilter, IconStarFilled, IconX } from '@tabler/icons-react';
+import { IconFilter, IconPlus, IconStarFilled, IconX } from '@tabler/icons-react';
 import { Text } from 'folds';
 import {
   createDefaultRoomThreadFilterState,
@@ -13,7 +13,7 @@ import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomF
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { localDigits } from '../../lib/localDigits';
 import { iconSizeStyle } from '../../ui/iconSize';
-import { ActiveFilterChips } from './ActiveFilterChips';
+import { ActiveFilterChips, useActiveFilterChips } from './ActiveFilterChips';
 import { SavedViewsPanel } from './SavedViewsPanel';
 import { ToolbarPopover } from './ToolbarPopover';
 import { PeoplePanel, type ThreadPeopleFilterProps } from './ThreadPeopleFilter';
@@ -184,6 +184,14 @@ export function UnifiedFiltersPopover({
   const active = facets.find((facet) => facet.id === selection.tab) ?? facets[0]!;
   const focusSave = selection.saveRequest > 0 && active.id === 'saved' && savedViewsFacet?.canSave;
   const { matchedSavedView } = savedViewsFacet ?? {};
+  const chips = useActiveFilterChips({
+    state,
+    view,
+    grouped,
+    roomsFacet,
+    personLabels,
+    matchedSavedView,
+  });
   const savedName = matchedSavedView && revealDirectionControls(matchedSavedView.name);
   const presetCount = [state.waiting, state.dm, state.agent].filter(isRestrictedTriState).length;
   const count = facets.reduce((sum, facet) => sum + facet.count, 0) + presetCount;
@@ -302,22 +310,8 @@ export function UnifiedFiltersPopover({
         <>
           <ActiveFilterChips
             className={css.ChipsHeader}
-            state={state}
-            view={view}
-            grouped={grouped}
-            roomsFacet={roomsFacet}
-            personLabels={personLabels}
-            matchedSavedView={matchedSavedView}
+            chips={chips}
             onOpenFacet={selectTab}
-            onSaveFilter={
-              savedViewsFacet?.canSave
-                ? () =>
-                    setSelection(({ saveRequest }) => ({
-                      tab: 'saved',
-                      saveRequest: saveRequest + 1,
-                    }))
-                : undefined
-            }
             canOpenRoomsFacet={!!roomsFacet}
             canOpenPeopleFacet={!!peopleFacet}
             onUpdate={onUpdate}
@@ -382,6 +376,38 @@ export function UnifiedFiltersPopover({
               </div>
             ))}
           </div>
+          {chips.length > 0 && !matchedSavedView && (
+            <div className={css.Footer}>
+              {savedViewsFacet?.canSave && (
+                <button
+                  type="button"
+                  className={css.FooterButton}
+                  data-save-filter-button=""
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() =>
+                    setSelection(({ saveRequest }) => ({
+                      tab: 'saved',
+                      saveRequest: saveRequest + 1,
+                    }))
+                  }
+                >
+                  <IconPlus style={iconSizeStyle(13)} aria-hidden="true" />
+                  {t('threadFilter.saveFilter')}
+                </button>
+              )}
+              <button
+                type="button"
+                className={css.FooterClear}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  focusTab(active.id);
+                  onClear();
+                }}
+              >
+                {t('thread.filters.clear')}
+              </button>
+            </div>
+          )}
         </>
       )}
     </ToolbarPopover>

@@ -42,8 +42,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const overview = (page: Page) => page.getByRole('main').locator('[data-room-thread-overview]');
 const list = (page: Page) => page.getByRole('main').locator('[data-space-threads-list]');
-const chips = (page: Page) =>
-  overview(page).locator('[data-filters-popover] [data-active-filter-chips]');
+const filtersPopover = (page: Page) => overview(page).locator('[data-filters-popover]');
+const chips = (page: Page) => filtersPopover(page).locator('[data-active-filter-chips]');
 const filtersButton = (page: Page) => overview(page).locator('[data-filters-button]');
 const removeChip = (page: Page, label: string) =>
   chips(page).getByRole('button', { name: `Remove filter: ${label}`, exact: true });
@@ -322,7 +322,7 @@ test('cross-room search works with Space, DM, and waiting tokens', async ({ page
   await search.fill('is:waiting');
   await expectThreads(page, [AGENT_DM]);
   await openFilters(overview(page));
-  await chips(page).getByRole('button', { name: 'Clear', exact: true }).click();
+  await filtersPopover(page).getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(search).toHaveValue('');
   await expectThreads(page, TITLES);
 });

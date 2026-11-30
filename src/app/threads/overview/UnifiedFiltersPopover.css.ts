@@ -1,6 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import * as segmented from '../../ui/styles/Segmented.css';
+import { touchTarget } from '../../ui/styles/touchTarget';
 import { NARROW_BAR, SplitFilterButton } from './RoomThreadOverview.css';
 import { Clear, Search } from './ThreadFilterDropdown.css';
 
@@ -20,7 +21,7 @@ export const SavedViewTriggerLabel = style({
 export const SplitClear = style([
   SplitFilterButton,
   {
-    inlineSize: toRem(32),
+    inlineSize: toRem(28),
     flexShrink: 0,
     justifyContent: 'center',
     selectors: { '&&': { paddingInline: 0 } },
@@ -32,7 +33,7 @@ export const SplitClear = style([
   },
 ]);
 
-// The panel's controls sit close together. Size the boxes rather than expanding their hit layers.
+// Keep the tightly packed Saved view form controls touchable without overlapping hit layers.
 const touchBlockSize = style({ '@media': { '(pointer: coarse)': { minBlockSize: '44px' } } });
 const touchControl = style([
   touchBlockSize,
@@ -43,15 +44,15 @@ export const Popover = style({
   inlineSize: toRem(424),
   display: 'flex',
   flexDirection: 'column',
-  gap: config.space.S100,
-  selectors: { '&&': { overflowY: 'hidden' } },
+  gap: config.space.S200,
+  selectors: { '&&': { overflowY: 'hidden', padding: config.space.S200 } },
 });
 export const ChipsHeader = style({
   flexShrink: 0,
   maxBlockSize: toRem(120),
   overflowY: 'auto',
   borderBlockEnd: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  paddingBlockEnd: config.space.S100,
+  selectors: { '&&': { paddingBlockEnd: config.space.S200 } },
 });
 export const Body = style({
   display: 'grid',
@@ -60,7 +61,9 @@ export const Body = style({
   overflowY: 'auto',
   gap: config.space.S100,
   gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 3fr)',
-  '@container': { '(max-width: 27rem)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
+  '@container': {
+    '(max-width: 27rem)': { gridTemplateColumns: 'minmax(0, 1fr)', gap: config.space.S200 },
+  },
 });
 export const Tabs = style({
   display: 'flex',
@@ -68,16 +71,26 @@ export const Tabs = style({
   gap: config.space.S100,
   flexDirection: 'column',
   alignContent: 'stretch',
-  '@container': { '(max-width: 27rem)': { flexDirection: 'row', alignContent: 'start' } },
+  '@container': {
+    '(max-width: 27rem)': {
+      flexDirection: 'row',
+      alignContent: 'start',
+      paddingBlockEnd: config.space.S200,
+      borderBlockEnd: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+    },
+  },
+  // Two stacked tabs each reach 6 px beyond their visual bounds.
+  '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
 });
 export const Tab = style([
   Clear,
-  touchControl,
+  touchTarget('0px', '', { blockReach: toRem(6) }),
   {
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: config.space.S100,
+    minBlockSize: toRem(32),
     color: color.SurfaceVariant.OnContainer,
     textAlign: 'start',
     overflowWrap: 'anywhere',
@@ -107,7 +120,7 @@ export const Badge = style({
   },
 });
 export const Panel = style({ minInlineSize: 0 });
-export const Visibility = style({ display: 'grid', gap: config.space.S100 });
+export const Visibility = style({ display: 'grid', gap: toRem(6) });
 export const OrNotice = style({ display: 'grid', justifyItems: 'start', gap: config.space.S100 });
 export const VisibilityRow = style({
   display: 'flex',
@@ -125,6 +138,22 @@ export const Segment = style([
     selectors: { '&:disabled': { opacity: 0.6, cursor: 'default' } },
   },
 ]);
+
+export const Footer = style({
+  flexShrink: 0,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: config.space.S200,
+  borderBlockStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+  paddingBlockStart: config.space.S200,
+});
+export const FooterButton = style([
+  Clear,
+  touchTarget('4px', '', { blockReach: toRem(6) }),
+  { blockSize: toRem(30), display: 'inline-flex', alignItems: 'center', gap: config.space.S100 },
+]);
+export const FooterClear = style([FooterButton, { marginInlineStart: 'auto' }]);
 
 export const SavedViewInput = style([Search, touchBlockSize, { flex: 1, minInlineSize: 0 }]);
 export const SavedViewAction = style([touchControl, { flexShrink: 0 }]);

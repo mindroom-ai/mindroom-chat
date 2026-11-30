@@ -386,7 +386,8 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await expect(filters).toHaveAccessibleName('Filters 2');
     await expect(chip('Tag: supplies')).toHaveCount(0);
     await expectCardOrder(compact, older, done, today);
-    await chips.getByRole('button', { name: 'Clear', exact: true }).click();
+    await filtersPanel.getByRole('button', { name: 'Clear', exact: true }).click();
+    await expect(filtersPanel.getByRole('tab', { selected: true })).toBeFocused();
     await expect(filters).toHaveAccessibleName('Filters');
     await expect(chips).toHaveCount(0);
     await expectCardOrder(compact, today, read, older);
@@ -555,20 +556,20 @@ test.describe('375 px', () => {
     await expect(overview.locator('[data-active-filter-chips]')).toHaveCount(0);
     await expectSingleRow();
     await openFilters(toolbar);
+    await expectInsideViewport(filters);
+    expect((await filters.boundingBox())!.y).toBeGreaterThanOrEqual(
+      (await overview.boundingBox())!.y + barHeight
+    );
 
     const strip = filters.getByRole('group', { name: 'Active thread filters', exact: true });
     await expect(strip.getByRole('button', { name: 'Remove filter: Tags (2)' })).toBeVisible();
     await expect(strip.getByRole('button', { name: 'Remove filter: People (2)' })).toBeVisible();
-    const buttonSizes = await strip.getByRole('button').evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const { width, height } = button.getBoundingClientRect();
-        return { width, height };
-      })
-    );
-    for (const { width, height } of buttonSizes) {
-      expect(width).toBeGreaterThanOrEqual(44);
-      expect(height).toBeGreaterThanOrEqual(44);
-    }
+    const chipBoxes = await strip
+      .locator('[data-active-filter-chip]')
+      .evaluateAll((chips) => chips.map((chip) => chip.getBoundingClientRect().height));
+    for (const height of chipBoxes) expect(height).toBeLessThanOrEqual(32);
+    await openFilterFacet(toolbar, 'Visibility');
+    await shot(page, 'phone-filters-popover', true);
 
     await test.step('the chip header stays pinned while the facet body scrolls', async () => {
       const viewport = page.viewportSize()!;
@@ -603,7 +604,11 @@ test.describe('375 px', () => {
       .evaluateAll((chips) => new Set(chips.map((chip) => chip.getBoundingClientRect().top)).size);
     expect(chipRows).toBeGreaterThan(1);
 
-    await strip.getByRole('button', { name: 'Save filter', exact: true }).tap();
+    await strip.getByRole('button', { name: 'Remove filter: People (2)', exact: true }).tap();
+    await expect(strip.getByRole('button', { name: 'People (2)', exact: true })).toHaveCount(0);
+    await expect(trigger).toHaveAccessibleName('Filters 4');
+
+    await filters.getByRole('button', { name: 'Save filter', exact: true }).tap();
     await expectInsideViewport(filters);
     await expect(filters.getByRole('tab', { name: 'Saved', exact: true })).toHaveAttribute(
       'aria-selected',
@@ -611,6 +616,16 @@ test.describe('375 px', () => {
     );
     const name = filters.getByRole('textbox', { name: 'View name', exact: true });
     await expect(name).toBeFocused();
+    await filters.getByRole('button', { name: 'Clear', exact: true }).tap();
+    await expect(strip).toHaveCount(0);
+    await expect(filters.getByRole('tab', { name: 'Saved', selected: true })).toBeFocused();
+    await expect(time).toHaveAccessibleName('Time');
+    await closeFilterPopover(toolbar);
+
+    await time.tap();
+    await timePanel.getByRole('button', { name: 'Last 7 days', exact: true }).tap();
+    await openFilterFacet(toolbar, 'Tags');
+    await filters.locator('[data-tag-option="supplies"]').tap();
     const clear = toolbar.locator('[data-filters-clear]');
     await expect(clear).toHaveAccessibleName('Clear facet filters');
     const { x, y, width } = (await clear.boundingBox())!;

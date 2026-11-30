@@ -72,6 +72,7 @@ export const CompactCountValue = style({
 });
 
 const TOGGLE_SIZE = toRem(32);
+const TIGHT_CONTROL_WIDTH = toRem(28);
 // The hit layer starts at the padding box: allow half the gap plus the button's border.
 const TOOLBAR_INLINE_REACH = `calc(${fallbackVar(toolbarGap, config.space.S200)} / 2 + ${config.borderWidth.B300})`;
 const TOOLBAR_BLOCK_REACH = `calc(${toRem(6)} + ${config.borderWidth.B300})`;
@@ -96,6 +97,8 @@ export const ToggleButton = style([
     cursor: 'pointer',
     font: 'inherit',
     transition: transition(['background-color', 'border-color', 'opacity'], motion.duration.Normal),
+
+    '@container': { [TIGHT_BAR]: { width: TIGHT_CONTROL_WIDTH, minWidth: TIGHT_CONTROL_WIDTH } },
 
     // Only a pointer that can hover tints the button: a touch screen keeps :hover on the
     // button tapped last, so a toggle tapped off still looked on.
@@ -132,7 +135,13 @@ export const SortButton = style([
     whiteSpace: 'nowrap',
     transition: transition(['background-color', 'border-color'], motion.duration.Normal),
 
-    '@container': { [TIGHT_BAR]: { paddingInline: config.space.S100 } },
+    '@container': {
+      [TIGHT_BAR]: {
+        paddingInline: config.space.S100,
+        minWidth: TIGHT_CONTROL_WIDTH,
+        justifyContent: 'center',
+      },
+    },
     '@media': {
       '(hover: hover)': {
         selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
@@ -202,6 +211,7 @@ export const FilterButtonBase = style({
         '&:is([data-thread-count], [data-time-filter-button], [data-layout-option])': {
           paddingInline: config.space.S100,
         },
+        '&[data-time-filter-button]': { minWidth: TIGHT_CONTROL_WIDTH, justifyContent: 'center' },
       },
     },
   },
@@ -264,7 +274,7 @@ export const SplitFilterButton = style([
 
 export const FilterDropdown = style({
   position: 'absolute',
-  top: `calc(${TOGGLE_SIZE} + ${config.space.S100})`,
+  top: `calc(100% + ${config.space.S300})`,
   insetInlineStart: 0,
   zIndex: 200,
   minWidth: toRem(180),
@@ -301,6 +311,8 @@ export const InfoButton = style([
     transition: transition(['background-color'], motion.duration.Normal),
     '@container': {
       [TIGHT_BAR]: {
+        width: TIGHT_CONTROL_WIDTH,
+        minWidth: TIGHT_CONTROL_WIDTH,
         // A growing saved-view pill can push Search flush with the toolbar edge.
         selectors: { '&&[aria-expanded="false"]::after': { insetInline: 0 } },
       },

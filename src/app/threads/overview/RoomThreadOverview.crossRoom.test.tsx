@@ -131,7 +131,8 @@ it('saves draft searches, reapplies views, and restores focus on chip removal', 
   type('Weekly Triage');
   openFilters('Filters');
   expect(chips().queryByRole('button', { name: 'Design System' })).toBeNull();
-  fireEvent.click(chips().getByRole('button', { name: 'Save filter' }));
+  const popover = within(screen.getByRole('dialog', { name: 'Filters' }));
+  fireEvent.click(popover.getByRole('button', { name: 'Save filter' }));
   const name = screen.getByRole('textbox', { name: 'View name' });
   expect(document.activeElement).toBe(name);
   fireEvent.change(name, { target: { value: 'Weekly Triage' } });

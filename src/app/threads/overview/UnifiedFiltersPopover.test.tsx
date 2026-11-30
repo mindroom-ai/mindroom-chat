@@ -510,7 +510,8 @@ it('switches controlled facets from chips without closing and focuses Save only 
   expect(document.activeElement).toBe(
     screen.getByRole('tab', { name: 'Visibility 1', selected: true })
   );
-  const save = screen.getByRole('button', { name: 'Save filter' });
+  const save = within(dialog).getByRole('button', { name: 'Save filter' });
+  expect(fireEvent.mouseDown(save)).toBe(false);
   fireEvent.click(save);
   const saved = screen.getByRole('tab', { name: 'Saved', selected: true });
   expect(screen.getAllByRole('tab').at(-1)).toBe(saved);
