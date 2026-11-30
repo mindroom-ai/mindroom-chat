@@ -1082,17 +1082,15 @@ const runRoomDeleteBatchTxn = (
     const eventStore = transaction.objectStore(EVENTS_STORE);
     const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
     const ledger = createLedgerTracker(roomId);
-    const deletedKeys = new Set<string>();
     const scopesByEventId = new Map<string, Set<string>>();
     const deleteScopedKeys = () => {
-      const remainingKeys = [...scopedKeys].filter((key) => !deletedKeys.has(key));
-      let pendingReads = remainingKeys.length;
+      let pendingReads = scopedKeys.size;
       if (!pendingReads) {
         ledger.finalize(ledgerStore);
         return;
       }
-      countCacheProbe('eventDeletes', remainingKeys.length);
-      remainingKeys.forEach((key) => {
+      countCacheProbe('eventDeletes', scopedKeys.size);
+      scopedKeys.forEach((key) => {
         const request = eventStore.get(key);
         request.onsuccess = () => {
           const previous = request.result as CachedEventRecord | undefined;
@@ -1123,12 +1121,10 @@ const runRoomDeleteBatchTxn = (
           const record = cursor.value as CachedEventRecord;
           if (record.scope !== ROOM_SCOPE) {
             scopes.add(record.scope);
-            if (!deletedKeys.has(record.cacheKey)) {
-              deletedKeys.add(record.cacheKey);
-              countCacheProbe('eventDeletes');
-              ledger.noteDelete(record);
-              cursor.delete();
-            }
+            scopedKeys.delete(record.cacheKey);
+            countCacheProbe('eventDeletes');
+            ledger.noteDelete(record);
+            cursor.delete();
           }
           cursor.continue();
         };

@@ -198,6 +198,7 @@ export const keepRedactionsInSavedSync = (
   let saving = false;
   // The gap of a save requested while another one was still writing.
   let gapAfterThisOne: number | undefined;
+  let redactionAfterThisOne = false;
   let lastSaveEndedAt = Number.NEGATIVE_INFINITY;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let waitingUntil = Number.POSITIVE_INFINITY;
@@ -211,18 +212,18 @@ export const keepRedactionsInSavedSync = (
     waitingForRedaction = false;
   };
 
-  const requestSave = (gap: number) => {
+  const requestSave = (gap: number, redaction = false) => {
     if (stopped) return;
     if (saving) {
       // The store changed while this save read it; save once more afterwards.
       gapAfterThisOne = Math.min(gapAfterThisOne ?? gap, gap);
+      redactionAfterThisOne ||= redaction;
       return;
     }
     const now = Date.now();
     const hidden =
       typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden');
-    // Keep the redaction priority when a timer retries with a zero gap.
-    const isRedaction = waitingForRedaction || gap === REDACTION_SAVE_GAP_MS;
+    const isRedaction = waitingForRedaction || redaction;
     const isActive = isRedaction
       ? isNavigationMotionActive
       : (isInteractionActive ?? isNavigationMotionActive);
@@ -236,7 +237,7 @@ export const keepRedactionsInSavedSync = (
         waiting = setTimeout(() => {
           waiting = undefined;
           waitingUntil = Number.POSITIVE_INFINITY;
-          requestSave(0);
+          requestSave(0, waitingForRedaction);
         }, wait);
       }
       waitingForRedaction = isRedaction;
@@ -256,8 +257,10 @@ export const keepRedactionsInSavedSync = (
         lastSaveEndedAt = Date.now();
         if (gapAfterThisOne === undefined) return;
         const gap = gapAfterThisOne;
+        const redaction = redactionAfterThisOne;
         gapAfterThisOne = undefined;
-        requestSave(gap);
+        redactionAfterThisOne = false;
+        requestSave(gap, redaction);
       });
   };
 
@@ -297,10 +300,10 @@ export const keepRedactionsInSavedSync = (
       dropWaitingSave();
       // The SDK skips its save while one of these still writes, and then waits five minutes more,
       // so that batch is saved once this save is done.
-      if (saving) gapAfterThisOne = REDACTION_SAVE_GAP_MS;
+      if (saving) requestSave(REDACTION_SAVE_GAP_MS, true);
       return;
     }
-    if (redactionSinceSave) requestSave(REDACTION_SAVE_GAP_MS);
+    if (redactionSinceSave) requestSave(REDACTION_SAVE_GAP_MS, true);
     else if (changeSinceSave) requestSave(CHANGE_SAVE_GAP_MS);
     redactionSinceSave = false;
     changeSinceSave = false;

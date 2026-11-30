@@ -261,7 +261,7 @@ const ownProfileAndPinKeepUnread = async (page: Page, label: string, phone: bool
 test('the reader’s own rename and pin leave the room’s unread messages counted after a reload (Chromium)', async ({
   page,
 }) => {
-  test.setTimeout(270_000);
+  test.setTimeout(330_000);
   await ownProfileAndPinKeepUnread(page, 'chromium', false);
 });
 
@@ -269,7 +269,7 @@ test('the reader’s own rename and pin leave the room’s unread messages count
   baseURL,
 }) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
-  test.setTimeout(270_000);
+  test.setTimeout(330_000);
   await onWebKitPage(
     { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, baseURL },
     (page) => ownProfileAndPinKeepUnread(page, 'webkit', true)

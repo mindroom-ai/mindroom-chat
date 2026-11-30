@@ -244,11 +244,32 @@ export const readJoinedRoomFromSavedSync = async (
   const { activeSessionId } = await readSessionStore(page);
   if (!activeSessionId) return undefined;
   const [dbName] = getExpectedSessionDbNames({ sessionId: activeSessionId });
-  if (!dbName || !(await readIndexedDbNames(page)).includes(dbName)) return undefined;
-  const records = await readStoreRecords(page, [dbName], 'sync');
-  return records
-    .map(({ roomsData }) => (roomsData as ISyncResponse['rooms'])?.join?.[roomId])
-    .find((room) => room !== undefined);
+  if (!dbName) return undefined;
+  return page.evaluate(
+    async ({ name, id }) => {
+      if (!(await indexedDB.databases()).some((db) => db.name === name)) return undefined;
+      return new Promise<IJoinedRoom | undefined>((resolve, reject) => {
+        const open = indexedDB.open(name);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          try {
+            if (!db.objectStoreNames.contains('sync')) return resolve(undefined);
+            // The SDK overwrites its single sync record under this key.
+            const read = db.transaction('sync').objectStore('sync').get('-');
+            read.onsuccess = () => {
+              const sync = read.result as { roomsData?: ISyncResponse['rooms'] } | undefined;
+              resolve(sync?.roomsData?.join?.[id]);
+            };
+            read.onerror = () => reject(read.error);
+          } finally {
+            db.close();
+          }
+        };
+      });
+    },
+    { name: dbName, id: roomId }
+  );
 };
 
 // ISSUE-207 P2.1 (D8): the two legacy per-domain DBs (`mindroom-room-event-cache`,
