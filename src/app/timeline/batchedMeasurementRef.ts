@@ -52,13 +52,37 @@ export const measureMountedRows = <T extends Element>(
   virtualizer: Pick<Virtualizer<Element, T>, 'elementsCache' | 'indexFromElement' | 'resizeItem'>,
   beforeRow: () => void
 ): void => {
-  const guard = virtualizer as SmoothScrollGuard;
+  const internal = virtualizer as SmoothScrollGuard & BatchedResizeVirtualizer;
+  const measurements: [number, number][] = [];
   virtualizer.elementsCache.forEach((row) => {
     const index = virtualizer.indexFromElement(row);
-    if (!row.isConnected || guard.shouldMeasureDuringScroll?.(index) === false) return;
-    beforeRow();
-    virtualizer.resizeItem(index, Math.round(row.getBoundingClientRect().height));
+    if (!row.isConnected || internal.shouldMeasureDuringScroll?.(index) === false) return;
+    measurements.push([index, Math.round(row.getBoundingClientRect().height)]);
   });
+  if (measurements.length === 0) return;
+  measurements.sort(([left], [right]) => left - right);
+  const resize = () =>
+    measurements.forEach(([index, size]) => {
+      beforeRow();
+      virtualizer.resizeItem(index, size);
+    });
+  if (typeof internal.notify !== 'function' || internal._resizeBatch) {
+    resize();
+    return;
+  }
+  const batch: ResizeBatch = { sync: false };
+  internal._resizeBatch = batch;
+  try {
+    resize();
+  } finally {
+    internal._resizeBatch = null;
+    if (batch.notify) {
+      internal.notify(batch.sync);
+      internal._noteClampMax?.();
+      internal._flushHoldIfReady?.(true);
+      internal._retryClampedAdjustment?.();
+    }
+  }
 };
 
 /**

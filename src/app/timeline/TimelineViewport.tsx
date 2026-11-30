@@ -78,6 +78,7 @@ import type { ThreadBackPaginationController } from './threadBackPaginationContr
 import {
   clearVirtualizerHoldOffset,
   useTimelineScrollLedgerController,
+  type WidthReflowControl,
 } from './timelineScrollLedgerController';
 import { useHeldRowsLayout } from './timelineLiveEnd';
 import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
@@ -253,7 +254,21 @@ export const useTimelineScrollSetup = ({
     if (latestAtTopRef.current) return;
     scrollToBottomRef.current = { count: scrollToBottomRef.current.count + 1, smooth: false };
   }, [latestAtTopRef, scrollToBottomRef]);
-  useFooterBottomPin(scroll.scrollElement, footerProbeRef, followLatestRows);
+  const widthReflowRef = useRef<WidthReflowControl>({});
+  const widthReflow = useMemo(
+    () => ({
+      isActive: () => !!widthReflowRef.current.session,
+      hasClickAnchor: () => {
+        const { session, pendingClick } = widthReflowRef.current;
+        return !!(session?.kind === 'row' ? session.element : pendingClick?.element)?.isConnected;
+      },
+      setOnSettled: (handler: WidthReflowControl['onSettled']) => {
+        widthReflowRef.current.onSettled = handler;
+      },
+    }),
+    []
+  );
+  useFooterBottomPin(scroll.scrollElement, footerProbeRef, followLatestRows, widthReflow);
   return {
     ...scroll,
     footerProbeRef,
@@ -261,6 +276,7 @@ export const useTimelineScrollSetup = ({
     atBottomAnchorRef,
     scrollToBottomRef,
     latestAtTopRef,
+    widthReflowRef,
   };
 };
 
@@ -276,7 +292,10 @@ export const useTimelineListLedger = (
     backController,
     onThreadTakeover,
     ...ledgerOptions
-  }: Omit<Parameters<typeof useTimelineScrollLedgerController>[0], 'getScrollElement'> & {
+  }: Omit<
+    Parameters<typeof useTimelineScrollLedgerController>[0],
+    'getScrollElement' | 'widthReflowRef'
+  > & {
     startAligned: boolean;
     forceRender: () => void;
     readerScrolledRef: MutableRefObject<ViewScopedFlag>;
@@ -287,6 +306,7 @@ export const useTimelineListLedger = (
   const ledger = useTimelineScrollLedgerController({
     ...ledgerOptions,
     getScrollElement: scroll.getScrollElement,
+    widthReflowRef: scroll.widthReflowRef,
   });
   const virtualizerRef = useLatestRef(ledger.virtualizer);
   const heldLayout = useHeldRowsLayout({
@@ -542,6 +562,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   style={{
                     ...overlay.overviewInsetStop,
                     position: 'relative',
+                    overflowAnchor: 'none',
                     height: list.heldLayout.listHeight,
                     visibility: p.hideRows ? 'hidden' : undefined,
                   }}
