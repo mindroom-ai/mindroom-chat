@@ -334,6 +334,7 @@ export type PrefetchEventAttachmentsOptions = {
   tier?: BackgroundAttachmentTier;
   skipEvictionCheck?: boolean;
   canDownload?: () => Promise<boolean>;
+  onDownloaded?: (byteLength: number) => void;
   signal?: AbortSignal;
   writeLease?: CacheStoreWriteLease;
 };
@@ -372,13 +373,11 @@ export const prefetchEventAttachments = async (
       const maxBytes = getAttachmentDownloadMaxBytes(attachment, options);
       if (maxBytes === false) continue;
       const cached = await getCachedAttachmentMetadata(sessionId, attachment.mxcUri);
-      if (
-        !hasCachedReference(cached, message) &&
-        (!options.canDownload || (await options.canDownload()))
-      ) {
+      if (!hasCachedReference(cached, message)) {
+        if (options.canDownload && !(await options.canDownload())) return;
         try {
           // eslint-disable-next-line no-await-in-loop
-          await downloadCachedAttachment(mx, attachment, {
+          const blob = await downloadCachedAttachment(mx, attachment, {
             roomId: message.roomId,
             eventId: message.eventId,
             revisionTs: message.revisionTs,
@@ -389,6 +388,7 @@ export const prefetchEventAttachments = async (
             maxBytes,
             skipEvictionCheck: options.skipEvictionCheck,
           });
+          options.onDownloaded?.(blob.size);
         } catch (error) {
           if (options.signal?.aborted) throw error;
           // Missing/failed bytes remain registered for retry and storage reporting.
