@@ -227,24 +227,30 @@ export async function resolveThreadsBatch(
 ): Promise<{ resolvedIds: string[]; failedIds: string[] }> {
   const sameAccount = threadResolveUndoAccountGuard(store);
   const ids = [...new Set(threadRootIds)];
-  const resolved = new Map<string, ThreadResolveUndoItem>();
-  const results = await settleThreadWrites(ids, async (threadRootId) => {
-    if (isThreadResolved(getEffectiveThreadTags(room, threadRootId))) return;
-    await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, true);
-    const { clearing, snooze } = clearResolveSnooze(mx, room, threadRootId);
-    resolved.set(threadRootId, { threadRootId, snooze });
-    if (clearing) {
-      await clearing.catch((error: unknown) => {
+  const results = await settleThreadWrites(
+    ids,
+    async (threadRootId): Promise<ThreadResolveUndoItem | undefined> => {
+      if (isThreadResolved(getEffectiveThreadTags(room, threadRootId))) return undefined;
+      await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, true);
+      let snooze: ThreadResolveUndoItem['snooze'];
+      try {
+        const cleared = clearResolveSnooze(mx, room, threadRootId);
+        snooze = cleared.snooze;
+        await cleared.clearing;
+      } catch (error) {
         // eslint-disable-next-line no-console
         console.error(
           '[resolveThreadsBatch] Resolved thread but failed to clear its snooze:',
           threadRootId,
           error
         );
-      });
+      }
+      return { threadRootId, snooze };
     }
-  });
-  const items = ids.flatMap((id) => resolved.get(id) ?? []);
+  );
+  const items = results.flatMap((result) =>
+    result.status === 'fulfilled' ? (result.value ?? []) : []
+  );
   const resolvedIds = items.map(({ threadRootId }) => threadRootId);
   const { roomId } = room;
   const entry = makeThreadResolveUndoEntry(roomId, items);

@@ -57,7 +57,9 @@ function setup(...rows: ThreadRecord[]) {
     room,
     useHook: () =>
       renderHook(
-        ({ index }) => useRoomStaleThreads({ room, records: index, enabled: true, snoozeNow: now }),
+        function useStale({ index }) {
+          return useRoomStaleThreads({ room, records: index, enabled: true, snoozeNow: now });
+        },
         {
           initialProps: { index: records },
           wrapper: ({ children }: PropsWithChildren) => (

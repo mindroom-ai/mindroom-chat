@@ -589,7 +589,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     element: Element;
     surface: HTMLElement | null;
     overview: HTMLElement | null;
-  }>();
+  }>(undefined);
   const { eligibleIds, cutoffTs, classifyForDays, now } = useRoomStaleThreads({
     room,
     records: overviewRecords,

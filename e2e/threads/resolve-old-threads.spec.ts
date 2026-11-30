@@ -249,6 +249,7 @@ test('Compact cleanup reviews, resolves, and restores inactive threads', async (
     await expect(checkbox(medium.title)).toBeChecked();
     await checkbox(tagged.title).uncheck();
     await expect(selected).toHaveText('3 of 4 selected');
+    await expect(button(dialog, 'Resolve 3 threads')).toBeEnabled();
     await button(dialog, '30 days').click();
     await expect(selected).toHaveText('2 of 3 selected');
     await expect(checkbox(tagged.title)).not.toBeChecked();
