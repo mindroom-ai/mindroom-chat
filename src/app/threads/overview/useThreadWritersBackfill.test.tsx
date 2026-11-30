@@ -190,8 +190,10 @@ it.each(['resume', 'abort'])('yields during writer extraction before %s', async 
   });
   read.mockImplementation(async (_session, _room, ids) => new Map(ids.map((id) => [id, page(id)])));
   const view = renderHook(() => useThreadWritersBackfill(options));
-  act(() => vi.advanceTimersToNextFrame());
-  await act(async () => vi.advanceTimersByTimeAsync(1));
+  await act(async () => {
+    vi.advanceTimersToNextFrame();
+    await vi.advanceTimersByTimeAsync(1);
+  });
   expect([...processed]).toEqual([rootId]);
   if (action === 'abort') view.unmount();
   await act(async () => vi.runAllTimersAsync());
