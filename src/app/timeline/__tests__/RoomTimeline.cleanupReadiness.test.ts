@@ -42,7 +42,7 @@ vi.doMock('../../threads/tags/useRoomThreadTags', () => ({
 }));
 vi.doMock('../../triggers/useRoomTriggers', () => {
   const triggers: never[] = [];
-  return { useRoomTriggers: () => ({ triggers, triggersReady }) };
+  return { useRoomTriggers: () => ({ triggers, triggersReady, triggersFetching: false }) };
 });
 // Staleness classification has its own tests. Here check whether the room offers it at all.
 vi.mock('../../threads/overview/useRoomStaleThreads', () => ({

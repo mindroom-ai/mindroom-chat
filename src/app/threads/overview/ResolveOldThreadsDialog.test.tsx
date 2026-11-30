@@ -184,11 +184,18 @@ it('submits only the checked threads still eligible at click time', async () => 
 
 async function renderReview(records: ReadonlyMap<string, ThreadRecord>) {
   const { useStaleCleanupDialog } = await import('./useStaleCleanupDialog');
-  function Review({ enabled }: { enabled: boolean }) {
+  function Review({
+    enabled,
+    triggersFetching = false,
+  }: {
+    enabled: boolean;
+    triggersFetching?: boolean;
+  }) {
     const { staleCleanup, staleDialog } = useStaleCleanupDialog({
       room,
       records,
       enabled,
+      triggersFetching,
       snoozeNow: now,
     });
     return (
@@ -203,10 +210,11 @@ async function renderReview(records: ReadonlyMap<string, ThreadRecord>) {
     );
   }
   const { rerender } = render(<Review enabled />);
-  return (enabled: boolean) => rerender(<Review enabled={enabled} />);
+  return (enabled: boolean, triggersFetching = false) =>
+    rerender(<Review enabled={enabled} triggersFetching={triggersFetching} />);
 }
 
-it('keeps the review and its partial result during reconnect, without accepting new writes', async () => {
+it('keeps the review through trigger refresh and reconnect, without accepting new writes', async () => {
   const records = new Map(
     [
       record('$first', 'Kitchen updates', 52),
@@ -219,6 +227,16 @@ it('keeps the review and its partial result during reconnect, without accepting 
   const unchecked = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Travel plans' });
   fireEvent.click(unchecked);
   unchecked.focus();
+
+  setEnabled(true, true);
+  expect(button('Review')).toBeDefined();
+  expect(checkbox('Travel plans').checked).toBe(false);
+  expect(button('Resolve 2 threads').disabled).toBe(true);
+  fireEvent.click(button('Resolve 2 threads'));
+  expect(resolveThreadsBatch).not.toHaveBeenCalled();
+  setEnabled(true);
+  expect(button('Resolve 2 threads').disabled).toBe(false);
+
   setEnabled(false);
   expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
   expect(document.activeElement).toBe(unchecked);

@@ -36,8 +36,12 @@ const ResolveOldThreadsDialog = lazyPart(
 
 type OpenDialog = { roomId: string; opener: HTMLElement; scopeIds?: ReadonlySet<string> };
 
-export function useStaleCleanupDialog(options: Parameters<typeof useRoomStaleThreads>[0]) {
+export function useStaleCleanupDialog({
+  triggersFetching,
+  ...options
+}: Parameters<typeof useRoomStaleThreads>[0] & { triggersFetching: boolean }) {
   const { room, enabled } = options;
+  const canSubmit = enabled && !triggersFetching;
   const [dialog, setDialog] = useState<OpenDialog>();
   const open = dialog?.roomId === room.roomId ? dialog : undefined;
   if (dialog && !open) setDialog(undefined);
@@ -87,7 +91,7 @@ export function useStaleCleanupDialog(options: Parameters<typeof useRoomStaleThr
           now={now}
           refreshNow={refreshNow}
           opener={open.opener}
-          canSubmit={enabled}
+          canSubmit={canSubmit}
           onClose={() => setDialog((current) => (current === open ? undefined : current))}
         />
       </Suspense>

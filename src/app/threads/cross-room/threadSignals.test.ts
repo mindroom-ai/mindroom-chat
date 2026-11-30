@@ -322,9 +322,9 @@ describe('readThreadSignals', () => {
       readThreadSignals(room, ROOT, ME, 2000 + QUESTION_WAITS_MS - 1).pendingQuestion
     ).toMatchObject({ eventId: '$q' });
     // It lapses at waitsUntil itself, when a view's timer reads it again, as an approval does.
-    expect(
-      readThreadSignals(room, ROOT, ME, 2000 + QUESTION_WAITS_MS).pendingQuestion
-    ).toBeUndefined();
+    const lapsed = readThreadSignals(room, ROOT, ME, 2000 + QUESTION_WAITS_MS);
+    expect(lapsed.pendingQuestion).toBeUndefined();
+    expect(lapsed.hasUnansweredQuestion).toBe(true);
   });
 
   it('leaves a question the agent put to someone else', async () => {
@@ -340,7 +340,9 @@ describe('readThreadSignals', () => {
         },
       });
     const { room: bobs } = await setup(ME, [event({ id: '$bob', ts: 1500 }), asks('$q', '$bob')]);
-    expect(readThreadSignals(bobs, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+    const bobsSignals = readThreadSignals(bobs, ROOT, ME, NOW);
+    expect(bobsSignals.pendingQuestion).toBeUndefined();
+    expect(bobsSignals.hasUnansweredQuestion).toBe(true);
 
     // The first turn of Bob's thread answers its root, which the thread's events need not hold.
     const { room: bobsRoot } = await setup(BOB, [asks('$q', ROOT)]);
@@ -402,7 +404,9 @@ describe('readThreadSignals', () => {
       question('$q', 2000),
       event({ id: '$bob', ts: 2600, sender: BOB }),
     ]);
-    expect(readThreadSignals(room, ROOT, ME, NOW).pendingQuestion).toBeUndefined();
+    const signals = readThreadSignals(room, ROOT, ME, NOW);
+    expect(signals.pendingQuestion).toBeUndefined();
+    expect(signals.hasUnansweredQuestion).toBeUndefined();
   });
 
   it('keeps an agent question pending after notices and a router relay', async () => {

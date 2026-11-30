@@ -15,7 +15,7 @@ export type StaleThreadCutoffDays = (typeof STALE_THREAD_CUTOFF_OPTIONS)[number]
 export type StaleThreadSkipReason =
   'pinned' | 'snoozed' | 'trigger' | 'scheduled' | 'active' | 'waiting' | 'unread';
 
-type Signals = ThreadQuietInput['signals'];
+type Signals = (ThreadQuietInput['signals'] & { hasUnansweredQuestion?: boolean }) | undefined;
 type StaleThread = { record: ThreadRecord; lastActivityTs: number };
 type SkippedThread = StaleThread & { reason: StaleThreadSkipReason };
 
@@ -39,6 +39,7 @@ function protection(
   if (
     status.hasBackgroundApproval ||
     status.hasWaitingSignal ||
+    signals?.hasUnansweredQuestion ||
     hasForegroundWaitingSignal(signals)
   )
     return 'waiting';

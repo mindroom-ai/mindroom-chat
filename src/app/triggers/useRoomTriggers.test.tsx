@@ -138,21 +138,20 @@ describe('useRoomTriggers', () => {
     expect(result.current.loadFailed).toBe(false);
     expect(queryClient.getQueryState(otherRoomKey)?.isInvalidated).toBe(true);
 
-    // PATCH 200 leaves cached rows visible but not ready during or after a failed refresh.
+    // PATCH 200 leaves cached rows ready during the fetch, but loses readiness if it fails.
     let failRefresh!: (error: Error) => void;
-    mocks.send
-      .mockResolvedValueOnce(new Response(null, { status: 200 }))
-      .mockReturnValueOnce(
-        new Promise<Response>((_, reject) => {
-          failRefresh = reject;
-        })
-      );
+    mocks.send.mockResolvedValueOnce(new Response(null, { status: 200 })).mockReturnValueOnce(
+      new Promise<Response>((_, reject) => {
+        failRefresh = reject;
+      })
+    );
     let toggle!: Promise<void>;
     act(() => {
       toggle = result.current.toggleTrigger('tr_a', true);
     });
-    await waitFor(() => expect(result.current.loading).toBe(true));
-    expect(result.current.triggersReady).toBe(false);
+    await waitFor(() => expect(result.current.triggersFetching).toBe(true));
+    expect(result.current.loading).toBe(true);
+    expect(result.current.triggersReady).toBe(true);
     expect(result.current.triggers[0]?.enabled).toBe(false);
     await act(async () => {
       failRefresh(new Error('refresh failed'));
@@ -160,6 +159,7 @@ describe('useRoomTriggers', () => {
     });
     await waitFor(() => expect(result.current.loadFailed).toBe(true));
     expect(result.current.triggersReady).toBe(false);
+    expect(result.current.triggersFetching).toBe(false);
     expect(result.current.triggers[0]?.enabled).toBe(false);
 
     // Delete sends DELETE and invalidates; a rejected refetch after cached [] still marks loadFailed.
@@ -172,6 +172,7 @@ describe('useRoomTriggers', () => {
     await waitFor(() => expect(result.current.triggers).toEqual([]));
     expect(result.current.loadFailed).toBe(false);
     expect(result.current.triggersReady).toBe(true);
+    expect(result.current.triggersFetching).toBe(false);
 
     mocks.send.mockRejectedValueOnce(new Error('empty refetch failed'));
     await act(async () => {

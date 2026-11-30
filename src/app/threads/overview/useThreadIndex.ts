@@ -116,6 +116,7 @@ type WarmThreadIndexEntry = {
     | 'threadListLoading'
     | 'threadListReady'
     | 'threadListSettled'
+    | 'triggersFetching'
     | 'refreshRoomThreadList'
     | 'applyThreadOverviewRelationEvents'
   >;
@@ -180,6 +181,8 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   threadBackgroundStates: ReadonlyMap<string, ThreadBackgroundState>;
   /** Whether room triggers have loaded, or the room is unjoined or has no MindRoom server. */
   triggersReady: boolean;
+  /** Whether the applicable trigger query is in flight, even if cached rows can still be shown. */
+  triggersFetching: boolean;
 };
 
 export type ResolveThreadIndexSnapshotOptions = {
@@ -676,7 +679,7 @@ export const useThreadIndex = ({
     [compactRoomSurfaceEntries, compactThreadRootData.indexMap]
   );
   const { jobs } = useRoomBackgroundJobs(room);
-  const { triggers: roomTriggers, triggersReady } = useRoomTriggers(room);
+  const { triggers: roomTriggers, triggersReady, triggersFetching } = useRoomTriggers(room);
   const jobStates = useMemo(
     () => (warmPeek ? warmPeek.threadBackgroundStates : indexThreadBackgroundJobs(jobs)),
     [warmPeek, jobs]
@@ -902,6 +905,7 @@ export const useThreadIndex = ({
     threadListReady:
       !listEnabled || (roomThreadListLoadedSuccessfully && roomThreadListFullyLoaded),
     threadListSettled: threadListLoadedSuccessfully && !roomThreadListLoading,
+    triggersFetching,
     refreshRoomThreadList,
     applyThreadOverviewRelationEvents,
   };

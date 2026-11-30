@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ClientEvent,
+  ConnectionError,
   MatrixError,
   RoomEvent,
   SyncState,
@@ -126,11 +127,11 @@ describe('relistThreadsAfterGaps', () => {
   });
 
   it('keeps cleanup off through a delayed failure and repairs from the earliest failed gap', async () => {
+    vi.useFakeTimers();
     const first = deferred<Page>();
-    const chained = deferred<Page>();
     const retry = deferred<Page>();
     const { room, requests, gap, listedIds, ready, stop } = setup(
-      [first.promise, chained.promise, retry.promise, { chunk: [listedRoot('$missed', 700)] }],
+      [first.promise, retry.promise, { chunk: [listedRoot('$missed', 700)] }],
       600
     );
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -144,29 +145,30 @@ describe('relistThreadsAfterGaps', () => {
       expect(appJotaiStore.get(ready)).toBe(false);
       expect(requests).toEqual([null]);
 
-      first.reject(new Error('first gap failed'));
-      await settle();
+      first.reject(new ConnectionError('first gap failed'));
+      await vi.advanceTimersByTimeAsync(999);
+      expect(requests).toEqual([null]);
+      await vi.advanceTimersByTimeAsync(1);
       expect(requests).toEqual([null, null]);
-      chained.reject(new Error('chained gap failed'));
-      await settle();
-      expect(requests).toEqual([null, null, null]);
-      retry.reject(new Error('bounded retry failed'));
-      await settle();
-      expect(requests).toEqual([null, null, null]);
+      retry.reject(new ConnectionError('bounded retry failed'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(requests).toEqual([null, null]);
       expect(appJotaiStore.get(ready)).toBe(false);
 
       gap();
-      await settle();
+      await vi.advanceTimersByTimeAsync(0);
       expect(listedIds()).toEqual(['$missed']);
       expect(transitions).toEqual([false, true]);
     } finally {
       unsubscribe();
       stop();
       warn.mockRestore();
+      vi.useRealTimers();
     }
   });
 
   it('recovers after two outage failures on the next live sync, without another gap', async () => {
+    vi.useFakeTimers();
     const failed = deferred<Page>();
     const { requests, gap, listedIds, ready, sync, stop } = setup(
       [failed.promise, failed.promise, { chunk: [listedRoot('$missed', 900)] }],
@@ -175,22 +177,46 @@ describe('relistThreadsAfterGaps', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       gap();
-      failed.reject(new Error('offline'));
-      await settle();
+      failed.reject(new ConnectionError('offline'));
+      await vi.advanceTimersByTimeAsync(0);
+      sync();
+      expect(requests).toEqual([null]);
+      await vi.advanceTimersByTimeAsync(1000);
       expect(requests).toEqual([null, null]);
       expect(appJotaiStore.get(ready)).toBe(false);
 
       sync({ fromCache: true });
       sync({ catchingUp: true });
-      await settle();
+      await vi.advanceTimersByTimeAsync(0);
       expect(requests).toEqual([null, null]);
       sync();
-      await settle();
+      await vi.advanceTimersByTimeAsync(0);
       expect(listedIds()).toEqual(['$missed']);
       expect(appJotaiStore.get(ready)).toBe(true);
     } finally {
       stop();
       warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not retry a permanent 403 on a timer or on live sync', async () => {
+    vi.useFakeTimers();
+    const denied = deferred<Page>();
+    const { requests, gap, ready, sync, stop } = setup([denied.promise], 600);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      gap();
+      denied.reject(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+      await vi.advanceTimersByTimeAsync(20_000);
+      sync();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(requests).toEqual([null]);
+      expect(appJotaiStore.get(ready)).toBe(false);
+    } finally {
+      stop();
+      warn.mockRestore();
+      vi.useRealTimers();
     }
   });
 
@@ -218,37 +244,42 @@ describe('relistThreadsAfterGaps', () => {
     }
   });
 
-  it('retries a loaded thread whose gap marker was consumed before pagination failed', async () => {
-    const latest = { chunk: [listedRoot('$loaded', 900)] };
-    const { room, gap, ready, stop, paginate } = setup([latest, latest], 600);
-    const thread = {
-      initialEventsFetched: true,
-      pendingTimelineReset: true,
-      resetLiveTimeline: vi.fn(async () => {
-        thread.pendingTimelineReset = false;
-      }),
-      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => ({}) }),
-      emit: vi.fn(),
-    };
-    room.getThread.mockReturnValue(thread);
-    const page = deferred<boolean>();
-    paginate
-      .mockRejectedValueOnce(new Error('latest replies failed'))
-      .mockReturnValueOnce(page.promise);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      gap();
-      await settle();
-      expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
-      expect(paginate).toHaveBeenCalledTimes(2);
-      expect(appJotaiStore.get(ready)).toBe(false);
+  it.each([new ConnectionError('latest replies failed'), new MatrixError({}, 500)])(
+    'retries a loaded thread after %s even though its gap marker was consumed',
+    async (failure) => {
+      vi.useFakeTimers();
+      const latest = { chunk: [listedRoot('$loaded', 900)] };
+      const { room, gap, ready, stop, paginate } = setup([latest, latest], 600);
+      const thread = {
+        initialEventsFetched: true,
+        pendingTimelineReset: true,
+        resetLiveTimeline: vi.fn(async () => {
+          thread.pendingTimelineReset = false;
+        }),
+        getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => ({}) }),
+        emit: vi.fn(),
+      };
+      room.getThread.mockReturnValue(thread);
+      const page = deferred<boolean>();
+      paginate.mockRejectedValueOnce(failure).mockReturnValueOnce(page.promise);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        gap();
+        await vi.advanceTimersByTimeAsync(999);
+        expect(paginate).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
+        expect(paginate).toHaveBeenCalledTimes(2);
+        expect(appJotaiStore.get(ready)).toBe(false);
 
-      page.resolve(false);
-      await settle();
-      expect(appJotaiStore.get(ready)).toBe(true);
-    } finally {
-      stop();
-      warn.mockRestore();
+        page.resolve(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(appJotaiStore.get(ready)).toBe(true);
+      } finally {
+        stop();
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
     }
-  });
+  );
 });

@@ -33,7 +33,11 @@ vi.mock('../cross-room/threadSignalsReader', () => ({
   subscribeRoomSignals: live.subscribe,
 }));
 vi.mock('../../triggers/useRoomTriggers', () => ({
-  useRoomTriggers: () => ({ triggers: live.triggers, triggersReady: live.triggersReady }),
+  useRoomTriggers: () => ({
+    triggers: live.triggers,
+    triggersReady: live.triggersReady,
+    triggersFetching: false,
+  }),
 }));
 afterEach(() => {
   live.triggersReady = true;

@@ -586,6 +586,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       threadListGapReady &&
       threadIndex.threadListReady &&
       threadIndex.triggersReady,
+    triggersFetching: threadIndex.triggersFetching,
     snoozeNow: threadIndex.snoozeNow,
   });
   const filterBarView = compactCards ? 'compact' : 'threads';

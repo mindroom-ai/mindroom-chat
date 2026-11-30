@@ -1,11 +1,23 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { createClient, NotificationCountType, Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  NotificationCountType,
+  ReceiptType,
+  RelationType,
+  Room,
+} from 'matrix-js-sdk';
 import type { PropsWithChildren } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import {
+  buildCrossRoomThreadIndexEntry,
+  crossRoomThreadIndexAtom,
+} from '../cross-room/crossRoomThreadIndex';
 import { roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { useRoomStaleThreads } from './useRoomStaleThreads';
 
@@ -55,6 +67,7 @@ function setup(...rows: ThreadRecord[]) {
   expect(store.get(roomEntriesAtom(roomId)).size).toBe(0);
   return {
     room,
+    store,
     useHook: () =>
       renderHook(
         function useStale({ index }) {
@@ -84,6 +97,89 @@ it('protects a Matrix-highlighted thread missing from the cross-room index', () 
     { record: { threadRootId: '$missed-index' }, reason: 'unread' },
   ]);
 });
+
+it.each([false, true])(
+  'protects a 31-day-old read question for someone else until answered (indexed: %s)',
+  async (indexed) => {
+    const old = record('$old-question', 31);
+    const asker = '@someone:example.org';
+    old.presentation.participantIds = [asker];
+    const { room, store, useHook } = setup(old);
+    const { threadRootId } = old;
+    const ts = now - 31 * DAY_MS;
+    const root = new MatrixEvent({
+      event_id: threadRootId,
+      room_id: roomId,
+      type: 'm.room.message',
+      sender: asker,
+      origin_server_ts: ts - 1,
+      content: { msgtype: 'm.text', body: 'Please polish the deck' },
+    });
+    const question = new MatrixEvent({
+      event_id: '$question',
+      room_id: roomId,
+      type: 'm.room.message',
+      sender: '@mindroom_helper:example.org',
+      origin_server_ts: ts,
+      content: {
+        msgtype: 'm.text',
+        body: 'Which deck?',
+        'io.mindroom.interactive': {
+          question_text: 'Which deck?',
+          options: { '✅': 'Latest' },
+          source_event_id: threadRootId,
+        },
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: threadRootId },
+      },
+    });
+    vi.spyOn(room.client, 'supportsThreads').mockReturnValue(true);
+    room.client.store.storeRoom(room);
+    room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+    const thread = room.createThread(threadRootId, root, [question], false);
+    await vi.waitFor(() => expect(thread.events.at(-1)?.getId()).toBe(question.getId()));
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: roomId,
+        content: {
+          $question: { [ReceiptType.Read]: { [userId]: { thread_id: threadRootId, ts } } },
+        },
+      })
+    );
+    if (indexed) {
+      const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId, currentUserId: userId });
+      if (!entry) throw new Error('Expected a cross-room index entry');
+      expect(entry.isInvolved).toBe(false);
+      store.set(crossRoomThreadIndexAtom, (snapshot) => ({
+        ...snapshot,
+        entries: new Map([[entry.key, entry]]),
+      }));
+    }
+
+    const { result } = useHook();
+    expect(result.current.eligibleIds?.size).toBe(0);
+    expect(result.current.classifyForDays(30).skipped).toMatchObject([
+      { record: { threadRootId }, reason: 'waiting' },
+    ]);
+
+    const answer = new MatrixEvent({
+      event_id: '$answer',
+      room_id: roomId,
+      type: 'm.reaction',
+      sender: asker,
+      origin_server_ts: now,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Annotation, event_id: '$question', key: '✅' },
+      },
+    });
+    await act(async () => {
+      room.getUnfilteredTimelineSet().relations.aggregateChildEvent(answer);
+      room.client.emit(ClientEvent.Event, answer);
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    expect(result.current.eligibleIds).toEqual(new Set([threadRootId]));
+  }
+);
 
 it('follows total-only unread counts even when the room total is unchanged', () => {
   const { room, useHook } = setup(record('$unloaded', 42), record('$newly-unread', 45));

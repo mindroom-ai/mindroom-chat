@@ -40,7 +40,11 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('../../triggers/useRoomTriggers', () => ({
-  useRoomTriggers: () => ({ triggers: state.roomTriggers, triggersReady: true }),
+  useRoomTriggers: () => ({
+    triggers: state.roomTriggers,
+    triggersReady: true,
+    triggersFetching: false,
+  }),
 }));
 vi.mock('../../event-store/threads/roomThreadList', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/threads/roomThreadList')>()),

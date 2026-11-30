@@ -65,6 +65,8 @@ export type ThreadOutcome = {
 export type ThreadSignals = {
   pendingApproval?: ThreadApprovalRecord;
   pendingQuestion?: ThreadQuestion;
+  /** For stale cleanup even if Activity no longer shows the question or it asks someone else. */
+  hasUnansweredQuestion?: boolean;
   mentionedMe: boolean;
   /** Who sent the newest unread reply that names the person. */
   mentionedBy?: string;
@@ -350,30 +352,29 @@ export const readThreadSignals = (
     .at(-1);
 
   const newestAgentReply = otherCounted.findLast(({ event }) => isAgent(event.getSender()));
-  let pendingQuestion =
-    resolvedTs === undefined && newestAgentReply ? readQuestion(newestAgentReply) : undefined;
+  const question = newestAgentReply && readQuestion(newestAgentReply);
   // A streamed reply asks once its last edit adds the question.
   const askedAt = newestAgentReply
     ? (newestAgentReply.editTs ?? newestAgentReply.event.getTs())
     : 0;
-  if (pendingQuestion && newestAgentReply) {
+  const unansweredQuestion =
+    newestAgentReply &&
+    question &&
     // Clock skew can timestamp an edit before its original, so skip the question itself.
-    const hasNewerMessage = counted.some(
-      ({ event }) => event !== newestAgentReply.event && event.getTs() > askedAt
-    );
+    !counted.some(({ event }) => event !== newestAgentReply.event && event.getTs() > askedAt) &&
+    // One answer per question: anyone's answer closes it, as the question card shows.
+    !readRoomQuestionAnswer(room, question.eventId, question, userId)
+      ? question
+      : undefined;
+  let pendingQuestion = resolvedTs === undefined ? unansweredQuestion : undefined;
+  if (pendingQuestion && newestAgentReply) {
     // The message it answers, or the router's relay of it, names whom the agent asks.
     // The first turn of a thread answers its root, which the thread's events need not hold.
     const sourceId = questionSourceId(newestAgentReply);
     const source = [...all, ...(root ? [root] : [])].find((event) => event.getId() === sourceId);
     const asker = source?.getContent()[ORIGINAL_SENDER_KEY] ?? source?.getSender();
     const askedSomeoneElse = typeof asker === 'string' && asker !== userId && !isAgent(asker);
-    if (
-      hasNewerMessage ||
-      askedSomeoneElse ||
-      now - askedAt >= QUESTION_WAITS_MS ||
-      // One answer per question: anyone's answer closes it, as the question card shows.
-      readRoomQuestionAnswer(room, pendingQuestion.eventId, pendingQuestion, userId)
-    ) {
+    if (askedSomeoneElse || now - askedAt >= QUESTION_WAITS_MS) {
       pendingQuestion = undefined;
     }
   }
@@ -433,6 +434,7 @@ export const readThreadSignals = (
     ...(personNewsTs > 0 ? { personNewsTs } : {}),
     ...(pendingApproval ? { pendingApproval } : {}),
     ...(pendingQuestion ? { pendingQuestion } : {}),
+    ...(unansweredQuestion ? { hasUnansweredQuestion: true } : {}),
     mentionedMe,
     ...(mentionedBy ? { mentionedBy } : {}),
     newCount: unread.length,

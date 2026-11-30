@@ -20,6 +20,7 @@ import {
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { watchRoomThreads } from '../watchRoomThreads';
+import { threadListRetryDelay } from './threadListRetryDelay';
 
 // A /sync answer carries at most the filter's events per room. Past that it is `limited`: the SDK
 // starts the room's timeline again after the gap, and the events in the gap never arrive. The SDK
@@ -128,7 +129,7 @@ const relistSince = async (
       if (isRateLimited(reason)) throw reason;
     }
     const failure = failures[0];
-    if (failure) throw new Error('Refreshing a loaded thread failed', { cause: failure.reason });
+    if (failure) throw failure.reason;
     if (news.length < roots.length || !page.end || page.end === from) return;
     from = page.end;
   }
@@ -149,13 +150,12 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
       let reading = false;
       let stopped = false;
       let retryTimer: ReturnType<typeof setTimeout> | undefined;
-      const read = async () => {
+      const read = async (retryTransient = true) => {
         if (stopped || reading || retryTimer !== undefined || pendingTs === undefined) return;
         mx.removeListener(ClientEvent.Sync, onSync);
         reading = true;
         const ready = threadListGapReadyAtom(room);
         appJotaiStore.set(ready, false);
-        let retry = true; // One extra attempt per drain, even if no further gap arrives.
         while (!stopped && pendingTs !== undefined) {
           const since = pendingTs;
           pendingTs = undefined;
@@ -166,22 +166,26 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
             if (stopped) break;
             // eslint-disable-next-line no-console
             console.warn('[threadList] reading the thread list after a sync gap failed:', error);
-            const queued = pendingTs !== undefined;
             pendingTs = Math.min(pendingTs ?? since, since);
-            if (isRateLimited(error)) {
-              const delay = safeGetRetryAfterMs(error, DEFAULT_RETRY_AFTER_MS);
-              retryTimer = setTimeout(() => {
-                retryTimer = undefined;
-                void read();
-              }, Math.min(delay > 0 ? delay : DEFAULT_RETRY_AFTER_MS, MAX_TIMER_DELAY_MS));
-              break;
-            }
-            if (queued) continue;
-            if (!retry) {
+            const rateLimited = isRateLimited(error);
+            const delay = rateLimited
+              ? safeGetRetryAfterMs(error, DEFAULT_RETRY_AFTER_MS)
+              : threadListRetryDelay(error, 0);
+            if (delay === undefined || delay < 0) break;
+            // One timed retry per drain unless the server is rate limiting. After that, let a
+            // live sync try again. Permanent errors keep cleanup off until a new gap is repaired.
+            if (retryTransient || rateLimited) {
+              retryTimer = setTimeout(
+                () => {
+                  retryTimer = undefined;
+                  void read(rateLimited && retryTransient);
+                },
+                Math.min(delay || DEFAULT_RETRY_AFTER_MS, MAX_TIMER_DELAY_MS)
+              );
+            } else {
               mx.on(ClientEvent.Sync, onSync);
-              break;
             }
-            retry = false;
+            break;
           }
         }
         reading = false;
