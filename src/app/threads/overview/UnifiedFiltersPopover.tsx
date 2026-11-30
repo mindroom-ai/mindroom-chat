@@ -61,7 +61,6 @@ export function UnifiedFiltersPopover({
 }) {
   const { t, i18n } = useTranslation();
   const id = useId();
-  const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<{ tab?: FilterFacetId; saveRequest: number }>({
     saveRequest: 0,
   });
@@ -238,11 +237,10 @@ export function UnifiedFiltersPopover({
       buttonLabel={null}
       active={count > 0 || Boolean(matchedSavedView)}
       className={css.Popover}
-      open={open}
-      onOpenChange={(next) => {
-        setSelection((prev) => (prev.saveRequest ? { ...prev, saveRequest: 0 } : prev));
-        setOpen(next);
-      }}
+      onOpenChange={() =>
+        setSelection((prev) => (prev.saveRequest ? { ...prev, saveRequest: 0 } : prev))
+      }
+      shrinkSplit={Boolean(savedName)}
       focusSeq={focusSave ? selection.saveRequest : undefined}
       trailingAction={
         canClear || Boolean(matchedSavedView)

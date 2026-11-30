@@ -12,10 +12,10 @@ export function ToolbarPopover({
   buttonLabel,
   trigger,
   trailingAction,
+  shrinkSplit,
   buttonData,
   active,
   className,
-  open: controlledOpen,
   onOpenChange,
   focusSeq,
   children,
@@ -27,18 +27,17 @@ export function ToolbarPopover({
   trigger: ReactNode;
   /** The split action can close the panel and restore focus before it unmounts. */
   trailingAction?: ((close: () => void) => ReactNode) | undefined;
+  shrinkSplit?: boolean;
   buttonData?: Record<`data-${string}`, string>;
   active?: boolean;
   className?: string;
-  open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
   focusSeq?: number | undefined;
   children: (close: () => void) => ReactNode;
 }) {
-  const [internalOpen, setInternalOpen] = useState(false);
-  const open = controlledOpen ?? internalOpen;
+  const [open, setLocalOpen] = useState(false);
   const setOpen = (next: boolean) => {
-    if (controlledOpen === undefined) setInternalOpen(next);
+    setLocalOpen(next);
     onOpenChange?.(next);
   };
   const button = useRef<HTMLButtonElement>(null);
@@ -58,7 +57,11 @@ export function ToolbarPopover({
 
   return (
     <div
-      className={classNames(css.FilterContainer, trailingAction && css.SplitFilterContainer)}
+      className={classNames(
+        css.FilterContainer,
+        trailingAction && css.SplitFilterContainer,
+        trailingAction && shrinkSplit && css.SplitFilterShrink
+      )}
       onBlur={(event) => {
         if (open && !event.currentTarget.contains(event.relatedTarget)) {
           // Preserve normal Tab/click-out navigation; Safari may drop focus to nothing.

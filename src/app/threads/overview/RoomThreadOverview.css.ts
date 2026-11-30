@@ -228,7 +228,11 @@ export const SplitFilterContainer = style({
   border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
   backgroundColor: color.Primary.Container,
   color: color.Primary.OnContainer,
-  // Reserve a short width when forming the row; let the view name use spare space.
+  flex: '0 1 auto',
+});
+
+export const SplitFilterShrink = style({
+  // Only the saved-view name can truncate; reserve room for the whole counted pill.
   flex: `1 1 ${toRem(68)}`,
   minInlineSize: 0,
   maxInlineSize: 'max-content',
@@ -245,8 +249,11 @@ export const SplitFilterButton = style([
     backgroundColor: 'transparent',
     color: 'inherit',
     minInlineSize: 0,
+    overflow: 'hidden',
     '@container': { [TIGHT_BAR]: { paddingInline: config.space.S100 } },
     '@media': {
+      // Clip horizontally without losing the extended vertical touch target.
+      '(pointer: coarse)': { overflowX: 'clip', overflowY: 'visible' },
       '(hover: hover)': {
         selectors: { '&&:hover': { backgroundColor: color.Primary.ContainerHover } },
       },

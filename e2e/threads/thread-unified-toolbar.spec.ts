@@ -429,6 +429,31 @@ test('Compact List keeps collapsed Search on one row with counted and saved filt
   await expect(trigger).toHaveAccessibleName('Filters 1');
   await expectSearchOnRow(480, 550);
 
+  await test.step('the count badge opens Filters without hitting Clear on a tight toolbar', async () => {
+    await page.setViewportSize({ width: 687, height: 800 });
+    // A long duration makes this row more crowded while keeping a single facet active.
+    const time = toolbar.locator('[data-time-filter-button]');
+    const timePanel = toolbar.locator('[data-time-filter-popover]');
+    await time.click();
+    await timePanel.getByRole('spinbutton', { name: 'Custom days' }).fill('3650');
+    await timePanel.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(time).toHaveText('3650d');
+    const barWidth = (await toolbar.boundingBox())!.width;
+    expect(barWidth).toBeGreaterThan(640);
+    expect(barWidth).toBeLessThanOrEqual(650);
+
+    const badge = trigger.getByText('1', { exact: true });
+    const clear = toolbar.locator('[data-filters-clear]');
+    const box = (await badge.boundingBox())!;
+    expect(box.x + box.width).toBeLessThan((await clear.boundingBox())!.x);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(tags).toBeVisible();
+    await expect(trigger).toHaveAccessibleName('Filters 1');
+    await closeFilterPopover(toolbar);
+    await time.click();
+    await timePanel.getByRole('button', { name: 'Any time', exact: true }).click();
+  });
+
   await page.setViewportSize({ width: 580, height: 800 });
   const view = 'Sample view with a long name';
   await saveCurrentThreadFilter(overview, view);
@@ -588,7 +613,9 @@ test.describe('375 px', () => {
     await expect(name).toBeFocused();
     const clear = toolbar.locator('[data-filters-clear]');
     await expect(clear).toHaveAccessibleName('Clear facet filters');
-    await clear.tap();
+    const { x, y, width } = (await clear.boundingBox())!;
+    // The split controls extend their hit area above the painted button on touch.
+    await page.touchscreen.tap(x + width / 2, y - 3);
     await expect(filters).toHaveCount(0);
     await expect(clear).toHaveCount(0);
     await expect(trigger).toHaveAccessibleName('Filters');

@@ -46,6 +46,7 @@ vi.mock('./RoomThreadOverview.css', () => ({
   FilterButton: 'FilterButton',
   FilterButtonBase: 'FilterButtonBase',
   SplitFilterContainer: 'SplitFilterContainer',
+  SplitFilterShrink: 'SplitFilterShrink',
   SplitFilterButton: 'SplitFilterButton',
   FilterDropdown: 'FilterDropdown',
   BoundedPopover: 'BoundedPopover',

@@ -90,6 +90,7 @@ export const Tab = style([
   },
 ]);
 export const Badge = style({
+  flexShrink: 0,
   paddingInline: config.space.S100,
   borderRadius: config.radii.Pill,
   fontVariantNumeric: 'tabular-nums',
