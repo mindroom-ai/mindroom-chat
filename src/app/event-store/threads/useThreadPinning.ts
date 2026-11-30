@@ -26,19 +26,14 @@ import { matchesEnum } from '../../lib/matchesEnum';
 
 const EMPTY_PINNED_BY_ROOM: ReadonlyMap<string, string[]> = new Map();
 
-const NO_PINS: string[] = [];
-const noPinSubscription = () => () => undefined;
-const noPinVersion = () => 0;
-
 const readRoomPinnedEventIds = (room: Room): string[] =>
   getPendingPinnedEventIds(room) ??
   getPinnedEventIds(getStateEvent(room, StateEvent.RoomPinnedEvents)?.getContent());
 
-export const usePinnedEventIds = (room: Room, enabled = true): string[] => {
+export const usePinnedEventIds = (room: Room): string[] => {
   const [stateVersion, refresh] = useForceUpdate();
   const suspendedRef = useRef(false);
   useEffect(() => {
-    if (!enabled) return undefined;
     if (suspendedRef.current) {
       suspendedRef.current = false;
       refresh();
@@ -54,17 +49,17 @@ export const usePinnedEventIds = (room: Room, enabled = true): string[] => {
       room.removeListener(RoomStateEvent.Events, handleState);
       room.removeListener(RoomEvent.CurrentStateUpdated, refresh);
     };
-  }, [enabled, room, refresh]);
+  }, [room, refresh]);
   const version = useSyncExternalStore(
-    enabled ? subscribePendingPins : noPinSubscription,
-    enabled ? getPendingPinsVersion : noPinVersion,
-    enabled ? getPendingPinsVersion : noPinVersion
+    subscribePendingPins,
+    getPendingPinsVersion,
+    getPendingPinsVersion
   );
   return useMemo(() => {
     void version;
     void stateVersion;
-    return enabled ? readRoomPinnedEventIds(room) : NO_PINS;
-  }, [enabled, room, version, stateVersion]);
+    return readRoomPinnedEventIds(room);
+  }, [room, version, stateVersion]);
 };
 
 export const usePinnedEventIdsByRoom = (

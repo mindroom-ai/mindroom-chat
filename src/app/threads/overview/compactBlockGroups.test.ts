@@ -12,8 +12,9 @@ const timestamps = new Map([
   ['old', cutoffTs - 1],
 ]);
 const getTs = (id: string) => timestamps.get(id);
-const stale = { eligibleIds: new Set(['old', 'offscreen']), cutoffTs, days: 30 as const };
-const staleDivider = { eligibleCount: 1, days: 30 };
+const onOpen = () => undefined;
+const staleDivider = { count: 2, days: 30, onOpen };
+const stale = { ...staleDivider, eligibleIds: new Set(['old', 'offscreen']), cutoffTs };
 
 it('replaces Older when its first row is at the cutoff, even if that row is ineligible', () => {
   const ids = ['today', 'this-week', 'at-cutoff', 'old'];
@@ -35,14 +36,15 @@ it('splits Older at the cutoff without moving cards', () => {
 
 it('adds a single stale group when all ordinary rows are old, excluding pins', () => {
   const ids = ['at-cutoff', 'pinned', 'old'];
+  const action = { count: 1, days: 14, onOpen };
   const groups = compactListBlockGroups(ids, new Set(['pinned']), getTs, now, {
-    days: 14,
+    ...action,
     cutoffTs: now - 14 * DAY_MS,
     eligibleIds: new Set(['pinned', 'old']),
   });
   expect(groups).toMatchObject([
     { key: 'pinned', rootIds: ['pinned'], pinned: true },
-    { key: 'stale', rootIds: ['at-cutoff', 'old'], staleDivider: { eligibleCount: 1, days: 14 } },
+    { key: 'stale', rootIds: ['at-cutoff', 'old'], staleDivider: action },
   ]);
 });
 

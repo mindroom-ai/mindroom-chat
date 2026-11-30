@@ -1,3 +1,4 @@
+import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import {
   partitionListedTimeBands,
@@ -11,15 +12,12 @@ export type CompactBlockGroup = {
   pinned?: boolean;
   section?: CompactThreadSection;
   band?: CompactTimeBandId;
-  staleDivider?: { eligibleCount: number; days: number };
+  staleDivider?: StaleCleanupAction;
 };
 
-export type CompactStaleBoundary = {
+export type CompactStaleBoundary = StaleCleanupAction & {
   eligibleIds: ReadonlySet<string>;
   cutoffTs: number;
-  days: number;
-  /** Number the review dialog will offer, if its scope includes other cards. */
-  reviewCount?: number;
 };
 
 /** Decorate the existing display order, never moving cards to make the dividers fit. */
@@ -41,9 +39,7 @@ export const listedTimeBandBlockGroups = (
   const boundary = rootIds.findIndex(isOld);
   if (boundary < 0) return groups;
   const tail = rootIds.slice(boundary);
-  if (!tail.every(isOld)) return groups;
-  const eligibleCount = tail.filter((id) => stale.eligibleIds.has(id)).length;
-  if (!eligibleCount) return groups;
+  if (!tail.every(isOld) || !tail.some((id) => stale.eligibleIds.has(id))) return groups;
 
   return groups.flatMap((group) => {
     const split = group.rootIds.indexOf(rootIds[boundary]!);
@@ -51,7 +47,7 @@ export const listedTimeBandBlockGroups = (
     const divider = {
       key: 'stale',
       rootIds: group.rootIds.slice(split),
-      staleDivider: { eligibleCount: stale.reviewCount ?? eligibleCount, days: stale.days },
+      staleDivider: { count: stale.count, days: stale.days, onOpen: stale.onOpen },
     };
     return split === 0
       ? [divider]

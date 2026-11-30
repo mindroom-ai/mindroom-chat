@@ -7,7 +7,6 @@ import {
   type StaleThreadCutoffDays,
 } from '../../event-store/threads/staleThreads';
 import type { ThreadRecord } from '../../event-store/threads/types';
-import { usePinnedEventIds } from '../../event-store/threads/useThreadPinning';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { readThreadSignals } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
@@ -17,16 +16,17 @@ import { useQuietClock, useQuietClockDeadline } from './useQuietClock';
 export function useRoomStaleThreads({
   room,
   records,
+  pinnedEventIds,
   enabled,
   snoozeNow,
 }: {
   room: Room;
   records: ReadonlyMap<string, ThreadRecord>;
+  pinnedEventIds: readonly string[];
   enabled: boolean;
   snoozeNow: number;
 }) {
-  const pinList = usePinnedEventIds(room, enabled);
-  const pinnedIds = useMemo(() => new Set(pinList), [pinList]);
+  const pinnedIds = useMemo(() => new Set(pinnedEventIds), [pinnedEventIds]);
   const entriesAtom = enabled ? roomEntriesAtom(room.roomId) : noEntriesAtom;
   const entries = useAtomValue(entriesAtom);
   const roomIds = useMemo(() => [room.roomId], [room.roomId]);
@@ -66,12 +66,10 @@ export function useRoomStaleThreads({
         signalsOf: (id) => {
           if (!myUserId) return undefined;
           const entry = liveEntries.get(id);
-          if (entry) return reader.read(room, entry, myUserId, now);
           // Bootstrap and bounded index eviction do not make an old thread safe to resolve.
-          const signals = readThreadSignals(room, id, myUserId, now);
-          if (records.get(id)?.presentation.participantIds.includes(myUserId)) return signals;
-          const { pendingQuestion: _theirs, ...others } = signals;
-          return others;
+          return entry
+            ? reader.read(room, entry, myUserId, now)
+            : readThreadSignals(room, id, myUserId, now);
         },
       });
     },

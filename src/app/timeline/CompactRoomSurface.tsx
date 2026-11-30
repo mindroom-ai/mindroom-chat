@@ -63,12 +63,7 @@ export function CompactRoomSurface({
     takeCompactFocusRequest(compactRoomScrollStateRef.current, room.roomId, focusRequest);
   }
   return (
-    <Box
-      ref={compactHostRef}
-      grow="Yes"
-      direction="Column"
-      style={state.roomStyle}
-    >
+    <Box ref={compactHostRef} grow="Yes" direction="Column" style={state.roomStyle}>
       {state.filterBar}
       <CompactRoomView
         room={room}
@@ -87,9 +82,7 @@ export function CompactRoomSurface({
         listTimeBandsEnabled={sortBy === 'lastReply' && sortDirection === 'desc'}
         filterBarShown={state.filterBarShown}
         staleCleanup={state.staleCleanup}
-        scopeStaleCleanup={
-          !!state.staleCleanup && hasChosenThreadFilters(threadFilterState, COMPACT_FILTER_DEFAULTS)
-        }
+        scopeStaleCleanup={hasChosenThreadFilters(threadFilterState, COMPACT_FILTER_DEFAULTS)}
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}
         columnsMode={state.threadColumnsShown}
         expandDone={resolved === 'include' && statusMode !== 'or'}

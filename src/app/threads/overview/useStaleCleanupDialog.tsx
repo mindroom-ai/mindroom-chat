@@ -1,33 +1,21 @@
 import { Suspense, useCallback, useMemo, useState } from 'react';
-import { Box, Text } from 'folds';
-import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_STALE_THREAD_DAYS,
   type StaleThreadCutoffDays,
 } from '../../event-store/threads/staleThreads';
 import { lazyPart } from '../../lib/lazyPart';
 import { setOverlayOpenerFallback, tabbablesOf } from '../../lib/overlayFocus';
-import { DialogCloseButton } from '../../ui/DialogChrome';
-import { SheetTitleBar } from '../../ui/DialogChrome.css';
-import { Header } from '../../ui/glass/GlassPrimitives';
 import { Modal500 } from '../../ui/Modal500';
 import { PartUnavailable } from '../../ui/PartUnavailable';
+import { StaleDialogHeader } from './StaleDialogHeader';
 import { useRoomStaleThreads } from './useRoomStaleThreads';
 
 const ResolveOldThreadsDialog = lazyPart(
   () => import('./ResolveOldThreadsDialog'),
   function Unavailable({ opener, onClose, retryLoad }) {
-    const { t } = useTranslation();
     return (
       <Modal500 narrow fitContent opener={opener} requestClose={onClose}>
-        <Header size="500" className={SheetTitleBar}>
-          <Box grow="Yes" alignItems="Center">
-            <Text as="h2" size="H4" data-dialog-title>
-              {t('staleThreads.title')}
-            </Text>
-          </Box>
-          <DialogCloseButton label={t('accountSwitcher.close')} onClick={onClose} />
-        </Header>
+        <StaleDialogHeader onClick={onClose} />
         <PartUnavailable retryLoad={retryLoad} />
       </Modal500>
     );

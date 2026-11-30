@@ -6,7 +6,6 @@ import {
 } from './compactBlockGroups';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
 import { buildTimeBandBeforeIdMap, useTimeBandNow } from './compactTimeBands';
-import type { StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
 
 export function useCompactListLayout(options: {
@@ -20,7 +19,7 @@ export function useCompactListLayout(options: {
   pins: ReadonlySet<string>;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   timeBands: boolean;
-  staleCleanup?: CompactStaleBoundary & Pick<StaleCleanupAction, 'onOpen'>;
+  staleCleanup?: CompactStaleBoundary;
   flatGroups: (now: number | undefined, stale?: CompactStaleBoundary) => CompactBlockGroup[];
 }) {
   const {
@@ -71,9 +70,7 @@ export function useCompactListLayout(options: {
   const quietStaleAction = useMemo(() => {
     if (!staleCleanup) return undefined;
     const quiet = layoutSections?.find(({ id }) => id === 'quiet');
-    if (!quiet?.rootIds.some((id) => staleCleanup.eligibleIds.has(id))) return undefined;
-    const count = staleCleanup.reviewCount ?? staleCleanup.eligibleIds.size;
-    return { count, days: staleCleanup.days, onOpen: staleCleanup.onOpen };
+    return quiet?.rootIds.some((id) => staleCleanup.eligibleIds.has(id)) ? staleCleanup : undefined;
   }, [layoutSections, staleCleanup]);
   return { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId, quietStaleAction };
 }

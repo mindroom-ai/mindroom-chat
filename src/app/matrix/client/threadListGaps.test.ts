@@ -126,6 +126,40 @@ describe('relistThreadsAfterGaps', () => {
     stop();
   });
 
+  it.each(['list request', 'timeline reset', 'timeline pagination'])(
+    'stops in-flight repair after the %s',
+    async (phase) => {
+      const latest = { chunk: [listedRoot('$loaded', 900)], end: 'p2' };
+      const list = deferred<Page>();
+      const reset = deferred<void>();
+      const page = deferred<boolean>();
+      const { room, gap, stop, paginate, listedIds, requests } = setup(
+        [phase === 'list request' ? list.promise : latest],
+        600
+      );
+      const thread = {
+        initialEventsFetched: true,
+        pendingTimelineReset: true,
+        resetLiveTimeline: () => (phase === 'timeline reset' ? reset.promise : Promise.resolve()),
+        getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => ({}) }),
+        emit: vi.fn(),
+      };
+      room.getThread.mockReturnValue(thread);
+      paginate.mockReturnValue(page.promise);
+      gap();
+      await settle();
+      stop();
+      list.resolve(latest);
+      reset.resolve();
+      page.resolve(false);
+      await settle();
+      expect(listedIds()).toEqual(phase === 'list request' ? [] : ['$loaded']);
+      expect(paginate).toHaveBeenCalledTimes(phase === 'timeline pagination' ? 1 : 0);
+      expect(thread.emit).not.toHaveBeenCalled();
+      expect(requests).toEqual([null]);
+    }
+  );
+
   it('keeps cleanup off through a delayed failure and repairs from the earliest failed gap', async () => {
     vi.useFakeTimers();
     const first = deferred<Page>();

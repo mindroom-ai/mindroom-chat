@@ -302,7 +302,6 @@ export async function undoThreadResolve(
   const results = await settleThreadWrites(batch, (item) => undoResolveItem(mx, room, item));
   const firstFailure = results.find((result) => result.status === 'rejected');
   if (!firstFailure) return;
-  if (batch.length === 1) throw firstFailure.reason;
   const failedItems = batch.filter((_item, index) => results[index]?.status === 'rejected');
   throw new BatchUndoError(firstFailure.reason, roomId, failedItems);
 }

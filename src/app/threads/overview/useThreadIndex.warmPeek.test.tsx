@@ -13,6 +13,7 @@ import * as threadRecord from '../../event-store/threads/threadRecord';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { StateEvent } from '../../matrix/types/room';
 import {
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
@@ -168,7 +169,7 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   const expectFrozen = (warm: UseThreadIndexResult) => {
     expect(cards()).toBe(warm.compactOverviewOrdering.displayOrderedIds);
     expect(snapshot().compactThreadRecordMap).toBe(warm.compactThreadRecordMap);
-    expect(snapshot().triggersReady).toBe(warm.triggersReady);
+    expect(snapshot().triggersReady).toBe(triggersState.triggersReady);
     expect(build).not.toHaveBeenCalled();
     expect(buildUnreads).not.toHaveBeenCalled();
     expect(sort).not.toHaveBeenCalled();
@@ -193,6 +194,19 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   waitingCommits = 0;
   view.rerender(page(true));
   expect(waitingCommits).toBe(0);
+  expectFrozen(frozen);
+  act(() => {
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: StateEvent.RoomPinnedEvents,
+        event_id: '$live-pins',
+        state_key: '',
+        room_id: roomId,
+        content: { pinned: ['$outside-index'] },
+      }),
+    ]);
+  });
+  expect(snapshot().pinnedEventIds).toEqual(['$outside-index']);
   expectFrozen(frozen);
 
   // Isolate each focus flag with the same cache key, then return to the frozen snapshot.

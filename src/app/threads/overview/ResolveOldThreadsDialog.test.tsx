@@ -194,6 +194,7 @@ async function renderReview(records: ReadonlyMap<string, ThreadRecord>) {
     const { staleCleanup, staleDialog } = useStaleCleanupDialog({
       room,
       records,
+      pinnedEventIds: [],
       enabled,
       triggersFetching,
       snoozeNow: now,

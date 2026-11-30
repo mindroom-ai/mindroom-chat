@@ -68,16 +68,19 @@ export const useThreadListGapReady = (room: Room): boolean =>
 const catchUpLoadedThread = async (
   mx: MatrixClient,
   thread: Thread,
-  unfinishedPages: WeakSet<Thread>
+  unfinishedPages: WeakSet<Thread>,
+  isStopped: () => boolean
 ): Promise<void> => {
   const reset = (thread as unknown as ThreadGap).pendingTimelineReset;
   if (!reset && !unfinishedPages.has(thread)) return;
   // The reset consumes the SDK's gap marker even if pagination fails afterward.
   unfinishedPages.add(thread);
   if (reset) await thread.resetLiveTimeline();
+  if (isStopped()) return;
   await mx.paginateEventTimeline(thread.getUnfilteredTimelineSet().getLiveTimeline(), {
     backwards: true,
   });
+  if (isStopped()) return;
   unfinishedPages.delete(thread);
   thread.emit(ThreadEvent.Update, thread);
 };
@@ -90,11 +93,12 @@ const relistSince = async (
   mx: MatrixClient,
   room: Room,
   knownTs: number,
-  unfinishedPages: WeakSet<Thread>
+  unfinishedPages: WeakSet<Thread>,
+  isStopped: () => boolean
 ): Promise<void> => {
   const mapper = mx.getEventMapper();
   let from: string | null = null;
-  for (;;) {
+  while (!isStopped()) {
     // eslint-disable-next-line no-await-in-loop
     const page = await mx.createThreadListMessagesRequest(
       room.roomId,
@@ -103,6 +107,7 @@ const relistSince = async (
       Direction.Backward,
       ThreadFilterType.All
     );
+    if (isStopped()) return;
     const roots = page.chunk.map((event) => mapper({ ...event, room_id: room.roomId }));
     const news = roots.filter((root) => listedActivityTs(root) > knownTs);
     const loaded = news
@@ -112,14 +117,11 @@ const relistSince = async (
     // Let every page finish before a chained relist can start.
     // eslint-disable-next-line no-await-in-loop
     const results = await Promise.allSettled(
-      loaded.map((thread) => catchUpLoadedThread(mx, thread, unfinishedPages))
+      loaded.map((thread) => catchUpLoadedThread(mx, thread, unfinishedPages, isStopped))
     );
     const failures = results.filter((result) => result.status === 'rejected');
     // A loaded thread's 429 must hold off the relist even if another thread also failed.
-    for (const { reason } of failures) {
-      if (isRateLimited(reason)) throw reason;
-    }
-    const failure = failures[0];
+    const failure = failures.find(({ reason }) => isRateLimited(reason)) ?? failures[0];
     if (failure) throw failure.reason;
     if (news.length < roots.length || !page.end || page.end === from) return;
     from = page.end;
@@ -152,7 +154,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           pendingTs = undefined;
           try {
             // eslint-disable-next-line no-await-in-loop
-            await relistSince(mx, room, since, unfinishedPages);
+            await relistSince(mx, room, since, unfinishedPages, () => stopped);
           } catch (error) {
             if (stopped) break;
             // eslint-disable-next-line no-console

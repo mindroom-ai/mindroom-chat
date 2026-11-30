@@ -116,6 +116,8 @@ type WarmThreadIndexEntry = {
     | 'threadListLoading'
     | 'threadListReady'
     | 'threadListSettled'
+    | 'pinnedEventIds'
+    | 'triggersReady'
     | 'triggersFetching'
     | 'refreshRoomThreadList'
     | 'applyThreadOverviewRelationEvents'
@@ -179,6 +181,7 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   snoozeNow: number;
   /** Each thread's live background jobs and approvals, as the jobs bar lists them. */
   threadBackgroundStates: ReadonlyMap<string, ThreadBackgroundState>;
+  pinnedEventIds: readonly string[];
   /** Whether room triggers have loaded, or the room is unjoined or has no MindRoom server. */
   triggersReady: boolean;
   /** Whether the applicable trigger query is in flight, even if cached rows can still be shown. */
@@ -856,7 +859,6 @@ export const useThreadIndex = ({
     roomThreadListThreads,
     snoozeNow,
     threadBackgroundStates: jobStates,
-    triggersReady,
   };
 
   useThreadOverviewCacheHydration({
@@ -905,6 +907,8 @@ export const useThreadIndex = ({
     threadListReady:
       !listEnabled || (roomThreadListLoadedSuccessfully && roomThreadListFullyLoaded),
     threadListSettled: threadListLoadedSuccessfully && !roomThreadListLoading,
+    pinnedEventIds,
+    triggersReady,
     triggersFetching,
     refreshRoomThreadList,
     applyThreadOverviewRelationEvents,

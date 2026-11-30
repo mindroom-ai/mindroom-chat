@@ -13,15 +13,15 @@ import {
 import { markOverlayDismissed } from '../../lib/overlayFocus';
 import { formatRelativeTime } from '../../lib/time';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
-import { SheetFooter, SheetRow, SheetTitleBar } from '../../ui/DialogChrome.css';
-import { Header } from '../../ui/glass/GlassPrimitives';
+import { SheetScrollArea } from '../../ui/DialogChrome';
+import { SheetFooter, SheetRow } from '../../ui/DialogChrome.css';
 import { Modal500 } from '../../ui/Modal500';
 import { Segment, Segments } from '../../ui/styles/Segmented.css';
 import { resolveThreadsBatch } from '../tags/useMutateThreadTags';
 import { getCompactThreadTitleText } from './compactThreadCardUtils';
 import { getCompactThreadMessageCountLabel } from './compactThreadCardViewModel';
 import * as css from './ResolveOldThreadsDialog.css';
+import { StaleDialogHeader } from './StaleDialogHeader';
 
 type Props = {
   room: Room;
@@ -102,19 +102,7 @@ export default function ResolveOldThreadsDialog({
       requestClose={requestClose}
       closeDisabled={submitting}
     >
-      <Header size="500" className={SheetTitleBar}>
-        <Box grow="Yes" alignItems="Center">
-          <Text as="h2" size="H4" data-dialog-title>
-            {t('staleThreads.title')}
-          </Text>
-        </Box>
-        <DialogCloseButton
-          ref={closeRef}
-          label={t('accountSwitcher.close')}
-          onClick={requestClose}
-          disabled={submitting}
-        />
-      </Header>
+      <StaleDialogHeader ref={closeRef} onClick={requestClose} disabled={submitting} />
       <SheetScrollArea tabIndex={0}>
         <div className={css.Content}>
           <div role="group" aria-label={t('staleThreads.cutoffLabel')} className={Segments}>

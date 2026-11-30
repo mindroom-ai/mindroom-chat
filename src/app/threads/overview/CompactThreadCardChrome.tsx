@@ -152,7 +152,6 @@ export const renderCompactBlockRow = (
 
 export const renderCompactSections = (p: {
   groupDescriptors: readonly CompactBlockGroup[];
-  onOpenStaleCleanup?: StaleCleanupAction['onOpen'];
   quietStaleAction?: StaleCleanupAction;
   rows: readonly (readonly CompactBlockRow[])[];
   folded: readonly CompactThreadSectionId[];
@@ -184,14 +183,8 @@ export const renderCompactSections = (p: {
     return [
       ...(header ? [header] : []),
       ...(group?.band ? [<CompactTimeBandDivider key={group.key} band={group.band} />] : []),
-      ...(group?.staleDivider && p.onOpenStaleCleanup
-        ? [
-            <CompactStaleThreadsDivider
-              key={group.key}
-              {...group.staleDivider}
-              onOpen={p.onOpenStaleCleanup}
-            />,
-          ]
+      ...(group?.staleDivider
+        ? [<CompactStaleThreadsDivider key={group.key} {...group.staleDivider} />]
         : []),
       ...cards,
     ];

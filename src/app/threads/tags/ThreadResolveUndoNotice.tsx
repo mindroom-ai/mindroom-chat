@@ -101,7 +101,7 @@ export function ThreadResolveUndoNotice() {
           <>
             {t('thread.resolved')}: <bdi>{title}</bdi>
           </>
-        ) : entry.batch && entry.batch.length > 1 ? (
+        ) : entry.batch ? (
           t('threadActions.resolveBatchUndoNotice', { count: entry.batch.length })
         ) : (
           t('threadActions.resolveUndoNotice')

@@ -31,20 +31,12 @@ export function CompactStaleCleanupButton({
   );
 }
 
-export function CompactStaleThreadsDivider({
-  eligibleCount,
-  days,
-  onOpen,
-}: {
-  eligibleCount: number;
-  days: number;
-  onOpen: StaleCleanupAction['onOpen'];
-}) {
+export function CompactStaleThreadsDivider({ count, days, onOpen }: StaleCleanupAction) {
   const { t } = useTranslation();
   return (
     <div className={css.StaleBandDivider} data-stale-threads-divider="true">
       <Text size="T200" priority="300" className={css.StaleBandLabel}>
-        {t('staleThreads.dividerLabel', { count: eligibleCount, days })}
+        {t('staleThreads.dividerLabel', { count, days })}
       </Text>
       <span className={css.StaleBandRule} aria-hidden="true" />
       <Button

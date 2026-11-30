@@ -577,6 +577,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const { staleCleanup, staleDialog } = useStaleCleanupDialog({
     room,
     records: overviewRecords,
+    pinnedEventIds: threadIndex.pinnedEventIds,
     enabled:
       canToggle &&
       !paused &&

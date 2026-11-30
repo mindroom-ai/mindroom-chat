@@ -45,7 +45,6 @@ export type CompactListBodyProps = {
 
 export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   passive: boolean;
-  onOpenStaleCleanup?: StaleCleanupAction['onOpen'];
   groupDescriptors: readonly CompactBlockGroup[];
   shownRows: readonly string[];
   pinnedIds: readonly string[];
@@ -68,7 +67,6 @@ export function CompactRoomVerticalBody({
   scopeKey,
   cards,
   passive,
-  onOpenStaleCleanup,
   quietStaleAction,
   groupDescriptors,
   folded,
@@ -203,7 +201,6 @@ export function CompactRoomVerticalBody({
         {emptyContent ??
           renderCompactSections({
             groupDescriptors,
-            onOpenStaleCleanup,
             quietStaleAction,
             bucketMotion,
             rows: blocks.rows,

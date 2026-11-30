@@ -68,14 +68,21 @@ function setup(...rows: ThreadRecord[]) {
   expect(store.get(roomEntriesAtom(roomId)).size).toBe(0);
   return {
     room,
+    records,
     store,
     useHook: () =>
       renderHook(
-        function useStale({ index }) {
-          return useRoomStaleThreads({ room, records: index, enabled: true, snoozeNow: now });
+        function useStale({ index, pinnedEventIds }) {
+          return useRoomStaleThreads({
+            room,
+            records: index,
+            pinnedEventIds,
+            enabled: true,
+            snoozeNow: now,
+          });
         },
         {
-          initialProps: { index: records },
+          initialProps: { index: records, pinnedEventIds: [] as string[] },
           wrapper: ({ children }: PropsWithChildren) => (
             <Provider store={store}>{children}</Provider>
           ),
@@ -97,6 +104,15 @@ it('protects a Matrix-highlighted thread missing from the cross-room index', () 
   expect(result.current.classifyForDays(30).skipped).toMatchObject([
     { record: { threadRootId: '$missed-index' }, reason: 'unread' },
   ]);
+});
+
+it('reclassifies when the thread index supplies new pins', () => {
+  const { records, useHook } = setup(record('$old', 45));
+  const { result, rerender } = useHook();
+  expect(result.current.eligibleIds).toEqual(new Set(['$old']));
+  rerender({ index: records, pinnedEventIds: ['$old'] });
+  expect(result.current.eligibleIds?.size).toBe(0);
+  expect(result.current.classifyForDays(14).skipped).toMatchObject([{ reason: 'pinned' }]);
 });
 
 it.each(['unindexed', 'indexed', 'bundled', 'bundled ordinary reply'])(
@@ -304,6 +320,9 @@ it('keeps a filtered review within its advertised scope at every cutoff', () => 
   expect(result.current.classifyForDays(60, scope).eligibleIds.size).toBe(0);
   expect(result.current.classifyForDays(14).eligibleIds.size).toBe(3);
 
-  rerender({ index: new Map(rows.map((row) => [row.threadRootId, { ...row }])) });
+  rerender({
+    index: new Map(rows.map((row) => [row.threadRootId, { ...row }])),
+    pinnedEventIds: [],
+  });
   expect(result.current.eligibleIds).toBe(roomWide);
 });

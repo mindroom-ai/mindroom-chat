@@ -203,15 +203,11 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const roomStaleCleanup = props.staleCleanup;
   const staleScopeIds = props.scopeStaleCleanup ? itemIds : undefined;
   const staleCleanup = useMemo(() => {
-    if (!roomStaleCleanup) return undefined;
-    const reviewCount = staleScopeIds
-      ? staleScopeIds.filter((id) => roomStaleCleanup.eligibleIds.has(id)).length
-      : roomStaleCleanup.eligibleIds.size;
+    if (!roomStaleCleanup || !staleScopeIds) return roomStaleCleanup;
     return {
       ...roomStaleCleanup,
-      reviewCount,
-      onOpen: (opener: HTMLElement) =>
-        roomStaleCleanup.onOpen(opener, staleScopeIds ? new Set(staleScopeIds) : undefined),
+      count: staleScopeIds.filter((id) => roomStaleCleanup.eligibleIds.has(id)).length,
+      onOpen: (opener: HTMLElement) => roomStaleCleanup.onOpen(opener, new Set(staleScopeIds)),
     };
   }, [roomStaleCleanup, staleScopeIds]);
   const { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId, quietStaleAction } =
@@ -296,7 +292,6 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           focusScope={props.focusScope}
           pinError={props.pinError}
           passive={passive}
-          onOpenStaleCleanup={staleCleanup?.onOpen}
           indexPending={props.indexPending}
           unreachable={props.unreachable}
           groupDescriptors={groupDescriptors}
