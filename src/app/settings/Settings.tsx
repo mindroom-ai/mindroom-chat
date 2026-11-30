@@ -60,6 +60,8 @@ type SettingsProps = {
   initialPage?: SettingsPage;
   /** A setting to scroll to, highlight and focus on the page that opens, as a search result is. */
   initialSetting?: string;
+  recoveredPage?: SettingsPageId;
+  onActivePageChange?: (page: SettingsPageId | undefined) => void;
   requestClose: () => void;
 };
 
@@ -235,7 +237,13 @@ function LogoutButton() {
  * beside the selected page, whose title bar reads "Settings / <page>"; on phones the menu and a
  * page take turns, and the menu carries the dialog's title.
  */
-export function Settings({ initialPage, initialSetting, requestClose }: SettingsProps) {
+export function Settings({
+  initialPage,
+  initialSetting,
+  recoveredPage,
+  onActivePageChange,
+  requestClose,
+}: SettingsProps) {
   const { t } = useTranslation();
   const viewport = useScreenSizeContext();
   const context = useSettingsContext();
@@ -249,7 +257,8 @@ export function Settings({ initialPage, initialSetting, requestClose }: Settings
       context.serverAdmin,
       context.nativeIOS,
       context.hasPlugins,
-      context.desktopAccess
+      context.desktopAccess,
+      recoveredPage
     )
   );
   const [query, setQuery] = useState('');
@@ -280,6 +289,9 @@ export function Settings({ initialPage, initialSetting, requestClose }: Settings
     setTarget((previous) => ({ id: result.setting.id, seq: (previous?.seq ?? 0) + 1 }));
   }, []);
 
+  useEffect(() => {
+    onActivePageChange?.(activePage);
+  }, [activePage, onActivePageChange]);
   useEffect(() => (target ? revealSetting(pageRef.current, target.id) : undefined), [target]);
 
   const menuItems = useMemo(
