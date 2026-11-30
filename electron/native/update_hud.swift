@@ -114,7 +114,7 @@ final class UpdateHUD: NSObject {
     }
 
     private func showPanel() {
-        let size = NSRect(x: 0, y: 0, width: 310, height: 104)
+        let size = NSRect(x: 0, y: 0, width: 348, height: 104)
         let hud = NSPanel(contentRect: size, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         hud.isOpaque = false
         hud.backgroundColor = .clear
@@ -147,18 +147,19 @@ final class UpdateHUD: NSObject {
         spinner.controlSize = .small
         spinner.startAnimation(nil)
         view.addSubview(spinner)
+        let textWidth = size.width - textX - 24
         let title = NSTextField(labelWithString: "Updating MindRoom Chat…")
         title.font = .boldSystemFont(ofSize: 13)
-        title.frame = NSRect(x: textX + 22, y: 54, width: 190, height: 18)
+        title.frame = NSRect(x: textX + 22, y: 54, width: textWidth - 22, height: 18)
         view.addSubview(title)
         let subtitle = NSTextField(labelWithString: "MindRoom Chat will reopen automatically.")
         subtitle.font = .systemFont(ofSize: 11.5)
         subtitle.textColor = .secondaryLabelColor
-        subtitle.frame = NSRect(x: textX, y: 34, width: size.width - textX - 10, height: 16)
+        subtitle.frame = NSRect(x: textX, y: 34, width: textWidth, height: 16)
         view.addSubview(subtitle)
         if let image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Dismiss update status") {
             let close = NSButton(image: image, target: self, action: #selector(dismiss))
-            close.frame = NSRect(x: 283, y: 77, width: 20, height: 20)
+            close.frame = NSRect(x: size.width - 27, y: 77, width: 20, height: 20)
             close.isBordered = false
             close.contentTintColor = .secondaryLabelColor
             view.addSubview(close)

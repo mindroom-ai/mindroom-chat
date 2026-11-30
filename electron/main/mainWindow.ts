@@ -41,8 +41,8 @@ export const configureMainWindow = (options: {
   onWindowFocus = options.onWindowFocus;
 };
 
-export const markQuitting = (): void => {
-  quitting = true;
+export const setQuitting = (value: boolean): void => {
+  quitting = value;
 };
 
 export const isQuitting = (): boolean => quitting;

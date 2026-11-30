@@ -96,8 +96,8 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   return false;
 }
 
-type Preparing = { kind: 'preparing'; version: string };
-type State = { kind: 'idle' } | Preparing | { kind: 'ready' | 'installing'; version: string };
+type DownloadAttempt = { kind: 'preparing' | 'staging'; version: string };
+type State = { kind: 'idle' } | DownloadAttempt | { kind: 'ready' | 'installing'; version: string };
 
 export function startUpdater(
   autoUpdater: AutoUpdaterLike,
@@ -105,6 +105,7 @@ export function startUpdater(
   options?: {
     nativeUpdater?: NativeAutoUpdaterLike;
     onBeforeInstall?: () => void;
+    onInstallFailed?: () => void;
     logError?: (error: unknown) => void;
     intervalMs?: number;
     now?: () => number;
@@ -143,7 +144,7 @@ export function startUpdater(
   };
 
   const logged = new WeakSet<object>();
-  const onError = (error: unknown): void => {
+  const reportError = (error: unknown): void => {
     if (stopped) return;
     // electron-updater emits the same error object it rejects with (including forwarded errors).
     if (typeof error === 'object' && error !== null) {
@@ -152,15 +153,24 @@ export function startUpdater(
     }
     logError(error);
   };
+  const onError = (error: Error): void => {
+    if (stopped) return;
+    reportError(error);
+    if (state.kind !== 'installing') return;
+    transition({ kind: 'idle' });
+    lastCheckAt = undefined;
+    options?.onInstallFailed?.();
+    onChange();
+  };
   const onStagingFailed = (): void => {
-    if (stagingTimer !== undefined) transition({ kind: 'idle' });
+    if (!stopped && state.kind === 'staging') transition({ kind: 'idle' });
   };
   const onNativeError = (error: Error): void => {
     onError(error);
     onStagingFailed();
   };
   const onNativeDownloaded = (): void => {
-    if (stagingTimer !== undefined && state.kind === 'preparing') {
+    if (!stopped && state.kind === 'staging') {
       transition({ kind: 'ready', version: state.version });
     }
   };
@@ -169,7 +179,9 @@ export function startUpdater(
     if (stopped || state.kind !== 'preparing' || state.version !== version) return;
     if (!nativeUpdater) {
       transition({ kind: 'ready', version: state.version });
-    } else if (stagingTimer === undefined) {
+    } else {
+      // Keep the attempt identity so a ZIP handoff rejection can still reset this attempt.
+      state.kind = 'staging';
       stagingTimer = setTimeout(onStagingFailed, SQUIRREL_STAGING_TIMEOUT_MS);
       stagingTimer.unref?.();
     }
@@ -180,18 +192,18 @@ export function startUpdater(
   nativeUpdater?.on('error', onNativeError);
   nativeUpdater?.on('update-not-available', onStagingFailed);
 
-  const download = async (attempt: Preparing): Promise<void> => {
+  const download = async (attempt: DownloadAttempt): Promise<void> => {
     try {
       await autoUpdater.downloadUpdate();
     } catch (error) {
       if (stopped || state !== attempt) return;
-      onError(error);
+      reportError(error);
       transition({ kind: 'idle' });
     }
   };
   const check: UpdaterHandle['check'] = (request) => {
     if (stopped) return Promise.resolve('none');
-    if (state.kind === 'preparing' || state.kind === 'installing') return Promise.resolve('found');
+    if (state.kind !== 'idle' && state.kind !== 'ready') return Promise.resolve('found');
     if (inFlightCheck) return inFlightCheck;
     const checkedAt = now();
     if (!request?.force && lastCheckAt !== undefined && checkedAt - lastCheckAt < cooldown) {
@@ -204,7 +216,7 @@ export function startUpdater(
       try {
         res = await autoUpdater.checkForUpdates();
       } catch (error) {
-        onError(error);
+        reportError(error);
         return 'error';
       }
       if (state.kind === 'installing') return 'found';
@@ -216,7 +228,7 @@ export function startUpdater(
       if (ready && !isNewerVersion(candidate, ready)) return 'found';
 
       // A new macOS feed prunes the old Squirrel update; AppImage can clear pending/ on failure.
-      const attempt: Preparing = { kind: 'preparing', version: candidate };
+      const attempt: DownloadAttempt = { kind: 'preparing', version: candidate };
       transition(attempt);
       void download(attempt);
       return 'found';

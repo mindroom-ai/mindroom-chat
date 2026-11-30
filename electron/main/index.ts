@@ -28,7 +28,7 @@ import {
   flushMainWindowState,
   getMainWindow,
   isQuitting,
-  markQuitting,
+  setQuitting,
   showMainWindow,
 } from './mainWindow';
 import { installMediaAuth } from './mediaAuth';
@@ -157,9 +157,14 @@ let resumeCheckTimer: ReturnType<typeof setTimeout> | undefined;
 let quickCapture: QuickCaptureHandle | undefined;
 let desktopAccess: DesktopAccessHandle | undefined;
 
+const cancelUpdateHud = (): void => {
+  activeUpdateHud?.cancel();
+  activeUpdateHud = undefined;
+};
+
 const prepareForQuit = (): void => {
   if (isQuitting()) return;
-  markQuitting();
+  setQuitting(true);
   flushMainWindowState();
   quickCapture?.flushState();
   void desktopAccess?.stop();
@@ -263,8 +268,7 @@ const initializeApp = (): void => {
     updater: updaterSupported,
     desktopAccess: activeDesktopAccess.isAvailable(),
     onQuitCancelled: () => {
-      activeUpdateHud?.cancel();
-      activeUpdateHud = undefined;
+      cancelUpdateHud();
       updater?.cancelInstallAttempt();
     },
     onWindowFocus: () => void updater?.check(),
@@ -394,6 +398,10 @@ const initializeApp = (): void => {
             resourcesPath: process.resourcesPath,
             displayId: win ? screen.getDisplayMatching(win.getBounds()).id : undefined,
           });
+        },
+        onInstallFailed: () => {
+          setQuitting(false);
+          cancelUpdateHud();
         },
       }
     );

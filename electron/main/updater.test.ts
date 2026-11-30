@@ -183,6 +183,55 @@ describe('startUpdater', () => {
     updater.stop();
   });
 
+  it.each(['AppImage', 'Squirrel'] as const)(
+    'recovers from an install error without dropping a ready update on unrelated errors (%s)',
+    async (platform) => {
+      const fake = new FakeAutoUpdater();
+      const native = platform === 'Squirrel' ? new EventEmitter() : undefined;
+      native?.on('error', (error: Error) => fake.emit('error', error));
+      const events = native ?? fake;
+      const logError = vi.fn();
+      const onChange = vi.fn();
+      const onInstallFailed = vi.fn();
+      const finishDownload = (): void => {
+        fake.emit('update-downloaded', { version: A });
+        native?.emit('update-downloaded');
+      };
+      fake.checkForUpdates.mockResolvedValue(offered(A));
+      const updater = startUpdater(fake, onChange, {
+        nativeUpdater: native,
+        logError,
+        onInstallFailed,
+      });
+      await updater.check();
+      finishDownload();
+
+      const unrelatedError = new Error('metadata request failed');
+      events.emit('error', unrelatedError);
+      expect(updater.readyVersion()).toBe(A);
+      expect(onChange).toHaveBeenCalledOnce();
+      expect(onInstallFailed).not.toHaveBeenCalled();
+
+      const installError = new Error('installer could not write to the app directory');
+      fake.quitAndInstall.mockImplementationOnce(() => {
+        events.emit('error', installError);
+      });
+      updater.install();
+      expect(updater.readyVersion()).toBeUndefined();
+      expect(fake.autoInstallOnAppQuit).toBe(Boolean(native));
+      expect(onInstallFailed).toHaveBeenCalledOnce();
+      expect(onChange).toHaveBeenCalledTimes(3);
+      expect(logError.mock.calls).toEqual([[unrelatedError], [installError]]);
+
+      await expect(updater.check()).resolves.toBe('found');
+      expect(fake.checkForUpdates).toHaveBeenCalledTimes(2);
+      expect(fake.downloadUpdate).toHaveBeenCalledTimes(2);
+      finishDownload();
+      expect(updater.readyVersion()).toBe(A);
+      updater.stop();
+    }
+  );
+
   it('does not install a withdrawn AppImage while replacing it or after a failed download', async () => {
     const fake = new FakeAutoUpdater();
     const logError = vi.fn();
