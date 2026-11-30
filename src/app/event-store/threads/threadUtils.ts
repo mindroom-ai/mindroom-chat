@@ -105,13 +105,8 @@ export const isVisibleThreadReplyEvent = (event: VisibleThreadEventLike): boolea
 export const getEventPreviewContent = (
   event: MatrixEvent | undefined
 ): Record<string, unknown> | null | undefined => {
-  if (!event) return undefined;
-  const replacingEvent =
-    typeof event.replacingEvent === 'function' ? (event.replacingEvent() ?? undefined) : undefined;
-  if (replacingEvent) {
-    return getLatestMessageContent(event, replacingEvent);
-  }
-  return typeof event.getContent === 'function' ? event.getContent() : undefined;
+  if (!event || typeof event.getContent !== 'function') return undefined;
+  return getLatestMessageContent(event, event.replacingEvent?.() ?? undefined);
 };
 
 export const getVisibleThreadEventBodyPreviewText = (

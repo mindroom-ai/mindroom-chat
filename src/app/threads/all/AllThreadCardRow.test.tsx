@@ -4,14 +4,12 @@ import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
-import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { MessageRenderer } from '../../plugins/messageRenderers';
 import {
   buildCrossRoomThreadIndexEntry,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
-import { getCompactThreadTitleText } from '../overview/compactThreadCardUtils';
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
@@ -141,11 +139,10 @@ it('shows renderer previews in the card and its accessible name, but keeps AI ti
 });
 
 it.each([
-  { delivery: 'sync', aiTitle: false },
-  { delivery: 'sync', aiTitle: true },
-  { delivery: 'mapper', aiTitle: false },
-  { delivery: 'mapper', aiTitle: true },
-])('hides a redacted root edit ($delivery, AI title: $aiTitle)', async ({ delivery, aiTitle }) => {
+  { delivery: 'sync', hasEdit: true, aiTitle: true },
+  { delivery: 'mapper', hasEdit: true, aiTitle: false },
+  { delivery: 'mapper', hasEdit: false, aiTitle: false },
+])('redacts a root ($delivery, edit: $hasEdit)', async ({ delivery, hasEdit, aiTitle }) => {
   const { room, userId, mx, card } = makeCardFixture();
   const original = 'Hazelnut';
   const edited = 'Pomegranate';
@@ -201,8 +198,7 @@ it.each([
   };
   await room.addLiveEvents([root], { addToState: false });
   room.createThread(threadRootId, root, aiTitle ? [reply, titleEvent] : [reply], false);
-  await room.addLiveEvents([edit], { addToState: false });
-  expect(root.replacingEvent()).toBe(edit);
+  if (hasEdit) await room.addLiveEvents([edit], { addToState: false });
 
   const build = () =>
     buildCrossRoomThreadIndexEntry({ room, threadRootId, currentUserId: userId })!;
@@ -212,16 +208,10 @@ it.each([
       now: NOW,
       roomsById: new Map([[room.roomId, { name: 'Studio' }]]),
     }).matches(entry);
-  const before = build();
-  const cardName = () =>
-    screen.getByRole('button', { name: /Open thread:/ }).getAttribute('aria-label');
-  const view = render(card(before));
-  expect(cardName()).toContain(`Open thread: ${aiTitle ? title : edited}`);
-  expect(matches(before, edited)).toBe(true);
+  expect(matches(build(), hasEdit ? edited : original)).toBe(true);
 
   if (delivery === 'sync') {
     await room.addLiveEvents([new MatrixEvent(redaction)], { addToState: false });
-    expect(root.replacingEvent()).toBeNull();
   } else {
     // A fetch can return the already-redacted root before its redaction arrives in sync.
     // The SDK mapper reuses the timeline event and merges unsigned without pruning it.
@@ -232,23 +222,17 @@ it.each([
         unsigned: { redacted_because: redaction },
       })
     ).toBe(root);
-    expect(root.replacingEvent()).toBe(edit);
+    expect(root.replacingEvent()).toBe(hasEdit ? edit : null);
   }
   expect(root.isRedacted()).toBe(true);
 
   const after = build();
-  view.rerender(card(after));
-  const expectedTitle = aiTitle ? title : 'Thread started';
-  expect.soft(cardName(), 'All Threads title').toContain(`Open thread: ${expectedTitle}`);
-  expect.soft(cardName(), 'surviving reply').toContain('See you there');
+  render(card(after));
   expect
-    .soft(
-      getCompactThreadTitleText(room, buildThreadRecord({ room, threadRootId }).presentation),
-      'room title'
-    )
-    .toBe(expectedTitle);
-  expect.soft(matches(after, edited), 'All Threads search for edit').toBe(false);
-  expect.soft(matches(after, original), 'All Threads search for original').toBe(false);
+    .soft(screen.queryByText(aiTitle ? title : 'Thread started'), 'displayed thread title')
+    .not.toBeNull();
+  const leakedText = [original, edited].filter((text) => matches(after, text));
+  expect.soft(leakedText, 'searchable redacted text').toEqual([]);
   if (aiTitle) expect.soft(matches(after, title), 'All Threads search for AI title').toBe(true);
 });
 

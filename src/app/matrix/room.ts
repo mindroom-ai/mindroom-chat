@@ -646,7 +646,7 @@ export const getPendingEdits = (
  * applied, and nothing when that edit has none, as one that could not be decrypted.
  */
 const getOwnContent = (event: MatrixEvent): IContent =>
-  event.replacingEvent() ? event.getOriginalContent() : event.getContent();
+  event.replacingEvent?.() ? event.getOriginalContent() : event.getContent();
 
 /**
  * The content to render: the edit's `m.new_content` with the MindRoom metadata the edit carries
