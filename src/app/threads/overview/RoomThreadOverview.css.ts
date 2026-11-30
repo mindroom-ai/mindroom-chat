@@ -228,14 +228,10 @@ export const SplitFilterContainer = style({
   border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
   backgroundColor: color.Primary.Container,
   color: color.Primary.OnContainer,
-  flex: '0 1 auto',
+  // Reserve a short width when forming the row; let the view name use spare space.
+  flex: `1 1 ${toRem(68)}`,
   minInlineSize: 0,
   maxInlineSize: 'max-content',
-  '@container': {
-    // Reserve a short width when forming the row; let the view name use spare space.
-    [NARROW_BAR]: { flex: `1 1 ${toRem(80)}` },
-    [TIGHT_BAR]: { flexBasis: toRem(68) },
-  },
 });
 
 export const SplitFilterButton = style([

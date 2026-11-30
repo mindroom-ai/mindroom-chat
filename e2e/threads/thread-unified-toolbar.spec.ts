@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
+import { seedSettings } from '../helpers/designChoices';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -392,41 +393,71 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
   });
 });
 
-test('Compact List keeps collapsed Search on one row at intermediate widths', async ({ page }) => {
+test('Compact List keeps collapsed Search on one row with counted and saved filters', async ({
+  page,
+}) => {
+  await seedSettings(page, { isPeopleDrawer: false });
   await page.setViewportSize({ width: 550, height: 800 });
   const { overview, toolbar } = await openRoom(page);
   const trigger = toolbar.locator('[data-filters-button]');
   const search = toolbar.locator('[data-search-toggle]');
-  const expectSearchOnRow = async () => {
+  const expectSearchOnRow = async (minWidth: number, maxWidth: number) => {
     await expect(search).toBeVisible();
     await expect(search).toHaveAttribute('aria-expanded', 'false');
-    const { width } = (await toolbar.boundingBox())!;
-    expect(width).toBeGreaterThanOrEqual(480);
-    expect(width).toBeLessThanOrEqual(550);
     await expect
       .poll(() =>
-        toolbar.evaluate((bar) => {
-          const bounds = bar.getBoundingClientRect();
-          const searchBox = bar.querySelector('[data-search-toggle]')?.getBoundingClientRect();
-          return { height: bounds.height, searchOffset: (searchBox?.y ?? 0) - bounds.y };
-        })
+        toolbar.evaluate(
+          (bar, [min, max]) => {
+            const { width, height, y } = bar.getBoundingClientRect();
+            const searchBox = bar.querySelector('[data-search-toggle]')?.getBoundingClientRect();
+            return {
+              height,
+              searchOffset: (searchBox?.y ?? 0) - y,
+              inWidthRange: width >= min && width <= max,
+            };
+          },
+          [minWidth, maxWidth] as const
+        )
       )
-      .toEqual({ height: 32, searchOffset: 0 });
+      .toEqual({ height: 32, searchOffset: 0, inWidthRange: true });
   };
-  await expectSearchOnRow();
+  await expectSearchOnRow(480, 550);
 
   const tags = await openFilterFacet(toolbar, 'Tags');
   await tags.locator('[data-tag-option="supplies"]').click();
   await closeFilterPopover(toolbar);
   await expect(trigger).toHaveAccessibleName('Filters 1');
-  await expectSearchOnRow();
+  await expectSearchOnRow(480, 550);
 
   await page.setViewportSize({ width: 580, height: 800 });
   const view = 'Sample view with a long name';
   await saveCurrentThreadFilter(overview, view);
   await closeFilterPopover(toolbar);
   await expect(trigger).toHaveAccessibleName(`Filters ${view}`);
-  await expectSearchOnRow();
+  await expectSearchOnRow(480, 550);
+
+  // With room navigation visible, this viewport leaves about 726 px for the toolbar.
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await expectSearchOnRow(716, 736);
+  const constrainedWidth = (await trigger.locator('..').boundingBox())!.width;
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expectSearchOnRow(850, 1280);
+  const { width, controlsWidth } = await trigger.evaluate((button) => {
+    const pill = button.parentElement!;
+    const clear = pill.querySelector('[data-filters-clear]')!;
+    const { borderInlineStartWidth, borderInlineEndWidth } = getComputedStyle(pill);
+    return {
+      width: pill.getBoundingClientRect().width,
+      controlsWidth:
+        button.getBoundingClientRect().width +
+        clear.getBoundingClientRect().width +
+        parseFloat(borderInlineStartWidth) +
+        parseFloat(borderInlineEndWidth),
+    };
+  });
+  expect(width).toBeGreaterThan(constrainedWidth);
+  expect(width).toBeCloseTo(controlsWidth, 1);
 });
 
 const expectInsideViewport = async (panel: Locator) => {
