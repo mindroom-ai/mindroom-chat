@@ -88,15 +88,18 @@ it('puts agent DMs, responders and rooms with matching threads before other room
   ]);
 });
 
-it('excludes a bound namespaced router without excluding agents with similar names', () => {
-  const router = '@mindroom_router_ns:example.org';
-  const members = [{ userId: router, membership: 'join' }];
-  const ranked = rank({
-    rooms: [item('!router', { state: roster(router), members }), item('!agent', { members })],
-    agentFilter: 'include',
-    lastPostedRoomId: '!router',
+it('ranks a room whose only responder is the bound steward in Agents only', () => {
+  const agent = '@mindroom_dev:example.org';
+  const stewardRoom = item('!agent', {
+    state: roster(agent, agent),
+    members: [{ userId: agent, membership: 'join' }],
   });
-  expect(ranked).toEqual(['!agent', '!router']);
+  const ranked = rank({
+    rooms: [item('!human'), stewardRoom],
+    agentFilter: 'include',
+    lastPostedRoomId: '!human',
+  });
+  expect(ranked).toEqual(['!agent', '!human']);
 });
 
 it('puts humans or matching threads before shared rooms with agents, then agent DMs', () => {
