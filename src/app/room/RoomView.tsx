@@ -246,7 +246,7 @@ export function RoomView({
             const restore = !committed || columnFillsRef.current;
             const clear = () => setLiveLayer((prev) => (prev?.kind === 'back-peek' ? null : prev));
             // Commit collapse synchronously before removing layer markers and before restoring
-            // scroll refs so unmounting preview cleanups cannot clobber the saved room position.
+            // scroll refs so preview effect cleanups cannot clobber the saved room position.
             if (restore) {
               if (isLiveSlideSyncExit()) flushSync(clear);
               else clear();
@@ -353,8 +353,8 @@ export function RoomView({
   useLayoutEffect(() => {
     const previous = previousOverviewThread.current;
     if (previous.room === room && previous.openThreadId !== openThreadId) {
-      // The overview builds as it comes out from under a filling thread. Only a still-open
-      // column or a beside close needs an extra mark for the previously open root.
+      // The room's retained listener records reads and replies even while the overview is
+      // hidden. On return the overview catches up from that count without another close mark.
       const returnedToOverview = previous.columnFills && !columnFills && !openThreadId;
       if (previous.openThreadId && !returnedToOverview) {
         roomOverviewReuse?.markThreadChanged(previous.openThreadId);

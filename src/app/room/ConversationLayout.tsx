@@ -1,4 +1,5 @@
 import {
+  Activity,
   type CSSProperties,
   type ReactNode,
   type RefObject,
@@ -170,7 +171,7 @@ export type ConversationLayoutProps = {
   bottomNotice?: boolean;
   notice?: ReactNode;
   composer?: ReactNode;
-  /** Takes no room in its row and shows only `children` (the room under a filling thread). */
+  /** Takes no room in its row and hides the conversation (the room under a filling thread). */
   collapsed?: boolean;
   /** The element a plugin's cover hides: timeline, dock and footer. */
   conversationRef?: RefObject<HTMLDivElement | null>;
@@ -275,6 +276,11 @@ export function ConversationLayout({
   const paneCollapsed = collapsed || parentCollapsed;
   const panePassive = passive || parentPassive;
   const shownHeader = !collapsed && header;
+  // Keep a room the reader has seen warm, but do not build one behind a direct thread link.
+  const [warmRoom, setWarmRoom] = useState<Room | null>(collapsed ? null : room);
+  if (!collapsed && warmRoom !== room) setWarmRoom(room);
+  else if (collapsed && warmRoom !== null && warmRoom !== room) setWarmRoom(null);
+  const keepTimelineMounted = !collapsed || warmRoom === room;
   useOverlayInsets(
     areaRef,
     headerRef,
@@ -308,8 +314,8 @@ export function ConversationLayout({
           )}
           {/* The element stays as the conversation goes: a plugin's cover keeps holding it. */}
           <div ref={conversationRef} style={CONVERSATION_STYLE}>
-            {!collapsed && (
-              <>
+            {keepTimelineMounted && (
+              <Activity mode={collapsed ? 'hidden' : 'visible'}>
                 <ThreadApprovalProvider
                   room={room}
                   // A message not yet on the server has no approvals, and no relations to ask for.
@@ -320,22 +326,28 @@ export function ConversationLayout({
                   <Box grow="Yes" direction="Column" style={TIMELINE_STYLE}>
                     {timeline}
                   </Box>
-                  <div ref={dockRef} style={DOCK_STYLE}>
-                    <div className={overlay.DockRow}>
-                      <ConversationDockBars
-                        room={room}
-                        threadId={threadId}
-                        threadOverview={threadOverview}
-                        areaRef={areaRef}
-                        canCancelJobs={canCancelJobs && !readOnly}
-                        readOnly={readOnly}
-                        focusConversation={focusConversation}
-                      />
-                      <RoomViewFollowing room={room} threadId={threadId} />
+                  {!collapsed && (
+                    <div ref={dockRef} style={DOCK_STYLE}>
+                      <div className={overlay.DockRow}>
+                        <ConversationDockBars
+                          room={room}
+                          threadId={threadId}
+                          threadOverview={threadOverview}
+                          areaRef={areaRef}
+                          canCancelJobs={canCancelJobs && !readOnly}
+                          readOnly={readOnly}
+                          focusConversation={focusConversation}
+                        />
+                        <RoomViewFollowing room={room} threadId={threadId} />
+                      </div>
+                      {threadId && !readOnly && <ThreadApprovalQueue />}
                     </div>
-                    {threadId && !readOnly && <ThreadApprovalQueue />}
-                  </div>
+                  )}
                 </ThreadApprovalProvider>
+              </Activity>
+            )}
+            {!collapsed && (
+              <>
                 {bottomNotice && !paneCollapsed && !panePassive && (
                   <NoticeSlot
                     place="composer"
