@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ClientEvent, createClient, MatrixEvent, Room, SyncState } from 'matrix-js-sdk';
 import React, { Activity } from 'react';
+import { jsx } from 'react/jsx-runtime';
 import { act, create } from 'react-test-renderer';
 import { StateEvent } from '../../matrix/types/room';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { canPinRoomEvents, isThreadPinned, setRoomEventPinned } from './threadPinning';
-import { usePinnedEventIds, usePinnedEventIdsByRoom } from './useThreadPinning';
+import { usePinnedEventIds, usePinnedEventIdsByRoom, useThreadPinning } from './useThreadPinning';
 
 const admin = '@admin:example.org';
 const syncPins = (room: Room, id: string, pinned: string[]) =>
@@ -160,6 +162,45 @@ describe('room thread pins', () => {
     } finally {
       act(() => renderer.unmount());
     }
+  });
+
+  it('finishes a pin write even while the Compact overview is hidden', async () => {
+    const { mx, room } = makeRoom();
+    let finish!: (response: { event_id: string }) => void;
+    vi.spyOn(mx, 'sendStateEvent').mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    let pins!: ReturnType<typeof useThreadPinning>;
+    function Probe() {
+      pins = useThreadPinning(room);
+      return null;
+    }
+    const tree = (mode: 'visible' | 'hidden') =>
+      React.createElement(
+        MatrixClientProvider,
+        { value: mx },
+        jsx(Activity, { mode, children: React.createElement(Probe) })
+      );
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(tree('visible'));
+    });
+    let write!: Promise<boolean>;
+    act(() => {
+      write = pins.setPinned('$new-pin', true);
+    });
+    expect(pins.updating).toBe(true);
+    act(() => renderer.update(tree('hidden')));
+    await act(async () => {
+      finish({ event_id: '$saved' });
+      expect(await write).toBe(true);
+    });
+    act(() => renderer.update(tree('visible')));
+    expect(pins.updating).toBe(false);
+    expect(pins.pinnedEventIds).toContain('$new-pin');
+    act(() => renderer.unmount());
   });
 
   it('guards queued pin intents even when an earlier save fails', async () => {

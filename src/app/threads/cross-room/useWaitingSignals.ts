@@ -18,6 +18,7 @@ export function useRoomSignalsVersion(
   { enabled, coalesceMs = COALESCE_MS }: { enabled: boolean; coalesceMs?: number }
 ) {
   const [version, refresh] = useForceUpdate();
+  const reconnecting = useRef(false);
   useEffect(() => {
     if (!enabled) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -31,7 +32,9 @@ export function useRoomSignalsVersion(
             }, coalesceMs);
           };
     const unsubscribe = roomIds.map((roomId) => subscribeRoomSignals(mx, roomId, changed));
+    if (reconnecting.current) refresh();
     return () => {
+      reconnecting.current = true;
       clearTimeout(timer);
       unsubscribe.forEach((stop) => stop());
     };

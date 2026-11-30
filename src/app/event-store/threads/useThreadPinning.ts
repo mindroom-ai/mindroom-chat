@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   RoomEvent,
   RoomStateEvent,
@@ -8,7 +8,7 @@ import {
   type RoomState,
 } from 'matrix-js-sdk';
 import { StateEvent } from '../../matrix/types/room';
-import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
+import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
@@ -120,26 +120,25 @@ export const useThreadPinning = (room: Room) => {
   const powers = usePowerLevels(room);
   const creators = useRoomCreators(room);
   const pinnedEventIds = usePinnedEventIds(room);
-  const [state, updatePin] = useAsyncCallback(
-    useCallback(
-      (eventId: string, pinned: boolean) => setRoomEventPinned(mx, room, eventId, pinned),
-      [mx, room]
-    )
-  );
+  const [inFlight, run] = useInFlightKeys();
+  const [error, setError] = useState<unknown>();
   const setPinned = useCallback(
-    (eventId: string, pinned: boolean) => {
-      return updatePin(eventId, pinned).then(
-        () => true,
-        () => false
-      );
-    },
-    [updatePin]
+    (eventId: string, pinned: boolean) =>
+      run(
+        eventId,
+        async () => {
+          setError(undefined);
+          await setRoomEventPinned(mx, room, eventId, pinned);
+        },
+        (cause) => setError(() => cause)
+      ),
+    [mx, room, run]
   );
   return {
     pinnedEventIds,
     canPin: canPinRoomEvents(creators, powers, mx.getSafeUserId()),
     setPinned,
-    updating: state.status === AsyncStatus.Loading,
-    error: state.status === AsyncStatus.Error ? state.error : undefined,
+    updating: inFlight.size > 0,
+    error,
   };
 };

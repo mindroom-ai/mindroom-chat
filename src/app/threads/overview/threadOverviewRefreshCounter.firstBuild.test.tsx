@@ -30,6 +30,8 @@ import {
   type RoomOverviewReuse,
 } from './roomOverviewReuse';
 
+import { useRoomThreadList } from './useRoomThreadList';
+
 // The Compact list as the room page mounts it when a thread that filled the page closes: with
 // the room's own thread list (`useRoomThreadList`) and the index of its records, neither a
 // stand-in. The list waits for its listeners, then builds once, before the paint.
@@ -531,6 +533,41 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
   expect(probe.records?.get('$c')?.status.activeTriggerCount).toBeUndefined();
   view.unmount();
   expect(listeners()).toEqual(before);
+});
+
+it('reads newly listed roots on Activity reveal without a warm list cache', async () => {
+  let shown: string[] = [];
+  function Listed() {
+    const changes = useMemo(createThreadRecordChanges, []);
+    const { threads } = useRoomThreadList(room, true, changes, 0, false, false);
+    useLayoutEffect(() => {
+      shown = threads.map(({ id }) => id);
+    }, [threads]);
+    return null;
+  }
+  const tree = (mode: 'visible' | 'hidden') => (
+    <Activity mode={mode}>
+      <Listed />
+    </Activity>
+  );
+  const engine = createSyncEngine({ mx });
+  const view = render(tree('visible'), {
+    wrapper: ({ children }) => (
+      <MatrixClientProvider value={mx}>
+        <SyncEngineProvider engine={engine}>{children}</SyncEngineProvider>
+      </MatrixClientProvider>
+    ),
+  });
+  await settle();
+  expect(shown).not.toContain('$hidden');
+  view.rerender(tree('hidden'));
+  act(() => {
+    addThread('$hidden', 3000);
+  });
+  await settle();
+  expect(shown).not.toContain('$hidden');
+  view.rerender(tree('visible'));
+  expect(shown).toContain('$hidden');
 });
 
 describe('a list that does not wait for its listeners', () => {
