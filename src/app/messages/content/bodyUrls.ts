@@ -1,9 +1,10 @@
 import { find as findLinks } from 'linkifyjs';
 import { isRoomAlias, isRoomId, isUserId } from '../../lib/matrixIds';
 
-// Keep surrounding punctuation and URL paths out of the ID spans passed to the validators.
+// Require a server and stop at phrase separators so neighboring links stay outside the span.
+// Matrix IDs are at most 255 bytes; cap the localpart scan to avoid rescanning runs of sigils.
 const MATRIX_ID_IN_BODY =
-  /(?<![\p{L}\p{M}\p{N}_])[@#!][\p{L}\p{M}\p{N}._/=+-]+(?::(?:[a-z\d.-]+|\[[\da-f:.]+\])(?::\d+)?)?/giu;
+  /(?<![\p{L}\p{M}\p{N}])[@#!][^:\s,;?!()<>{}"'`]{1,255}:(?:[\p{L}\p{M}\p{N}.-]+|\[[\da-f:.]+\])(?::\d+)?/giu;
 
 // Finding links tokenizes the whole body, which costs far more than rendering a short message.
 // A message renders again on every update of its row and mounts again each time it scrolls back

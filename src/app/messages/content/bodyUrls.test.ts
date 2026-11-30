@@ -22,11 +22,13 @@ describe('getBodyUrls', () => {
     ]);
   });
 
-  it('skips Matrix IDs, including a partial server match and a serverless room ID', () => {
+  it('skips Matrix IDs with punctuated localparts and partial server matches', () => {
     expect(
       getBodyUrls(
-        '(@field.notes_2/alt=seed+bird-tag:grove.example.org), #café:relay.example.net:8448; ' +
-          '!r7:archive.example.com and !room-id.example.com. Also @swift:workbench.localhost.'
+        '(@field.notes_2/alt=seed+bird-tag:grove.example.org), @swift:workbench.localhost. ' +
+          '!room%41:archive.example.com #team%2Feu:relay.example.net:8448 ' +
+          '#team~oncall:relay.example.net #🤖:मंडप.example.org #work[notes]:relay.example.net ' +
+          '_@rook:grove.example.org_'
       )
     ).toEqual([]);
   });
@@ -34,13 +36,15 @@ describe('getBodyUrls', () => {
   it('keeps real links next to IDs and preserves ID-shaped paths and fragments', () => {
     expect(
       getBodyUrls(
-        '(@wren:grove.example.org),grove.example.org https://grove.example.org/#/@wren:grove.example.org ' +
-          'https://notes.example.org/room/!r7:archive.example.com'
+        '#_relay_#lobby:grove.example.org,grove.example.org ' +
+          'https://grove.example.org/#/@wren:grove.example.org ' +
+          'https://notes.example.org/room/!r7:archive.example.com !trails.example.org/docs'
       )
     ).toEqual([
       'http://grove.example.org',
       'https://grove.example.org/#/@wren:grove.example.org',
       'https://notes.example.org/room/!r7:archive.example.com',
+      'http://trails.example.org/docs',
     ]);
   });
 
