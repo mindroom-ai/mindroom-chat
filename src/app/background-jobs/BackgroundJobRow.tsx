@@ -15,6 +15,7 @@ import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { subscribeRelativeTimeClock, useRelativeTime } from '../i18n/useRelativeTime';
 import { formatWorkDuration } from '../lib/time';
 import { getAiRunCompactModelLabel, getAiRunModelLabel } from '../matrix/protocol/aiRunModelLabel';
+import { isLiveWorkflowRunStatus } from '../matrix/protocol/workflowFrame';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { settingsAtom } from '../preferences/settings';
 import { useSettingValue } from '../preferences/useSettingValue';
@@ -317,7 +318,9 @@ export function BackgroundJobRow({
   // A sub-agent names the tool it calls; a tool job's headline is its tool already.
   const tool = item.subagent ? item.activity?.tool : undefined;
   const workflowCounts =
-    isWorkflow && workflowMeta ? workflowRunCountsLine(workflowMeta.counts, t) : undefined;
+    isWorkflow && workflowMeta
+      ? workflowRunCountsLine(workflowMeta.counts, t, isLiveWorkflowRunStatus(workflowMeta.status))
+      : undefined;
   const doing = workflowCounts ?? item.activity?.preview;
   const waitingLabel = !item.stopping
     ? item.waiting

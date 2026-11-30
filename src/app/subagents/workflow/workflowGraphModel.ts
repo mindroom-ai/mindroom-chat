@@ -1,3 +1,4 @@
+import { formatWorkDuration } from '../../lib/time';
 import type { AiRunModelInfo } from '../../matrix/protocol/aiRun';
 import { getAiRunCompactModelLabel } from '../../matrix/protocol/aiRunModelLabel';
 import type {
@@ -41,7 +42,7 @@ export type WorkflowGraphLayout = {
 };
 export type ShortNodeError = { kind: 'timeout' } | { kind: 'text'; text: string };
 
-const PLUMBING_KINDS: ReadonlySet<string> = new Set(['value', 'state', 'send', 'inbox', 'tool']);
+const PLUMBING_KINDS: ReadonlySet<string> = new Set(['value', 'state', 'send', 'inbox']);
 const STATUS_RANK = {
   waiting: 0,
   failed: 1,
@@ -82,6 +83,26 @@ export const groupFlowItems = (items: readonly WorkflowGraphItem[]): WorkflowFlo
   }
   flush();
   return out;
+};
+
+export const stripGroupPrefix = (label: string, groupLabel: string | undefined): string => {
+  if (!groupLabel || !label.startsWith(groupLabel)) return label;
+  const suffix = label.slice(groupLabel.length);
+  const delimiter = [' — ', ' – ', ' - ', ': ', ' / ', ' · ', ' | ', ' '].find((d) =>
+    suffix.startsWith(d)
+  );
+  return delimiter ? suffix.slice(delimiter.length).trim() || label : label;
+};
+
+export const summarizePlumbingNodes = (
+  nodes: readonly WorkflowRunNode[]
+): { label: string; count: number }[] => {
+  const counts = new Map<string, number>();
+  for (const node of nodes) {
+    const label = node.kind === 'value' ? node.label : node.kind;
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts].map(([label, count]) => ({ label, count }));
 };
 
 export const sessionBadgeLabel = (session: WorkflowSessionInfo | undefined): string | undefined =>
@@ -143,6 +164,10 @@ export const getWorkflowNodeMetrics = (
   const isLive = isLiveWorkflowNodeStatus(node.status);
   const usage = isLive ? (subagentRun?.meta.usage ?? node.usage) : node.usage;
   const tokensCount = usage ? usage.inputTokens + usage.outputTokens : 0;
+  const elapsedMs =
+    node.startedAt !== null && node.endedAt !== null
+      ? Math.max(0, (node.endedAt - node.startedAt) * 1000)
+      : Infinity;
   return {
     model: formatWorkflowModelLabel(node.model, subagentRun?.meta.model),
     tokens: tokensCount > 0 ? formatTokens(tokensCount, language) : undefined,
@@ -151,6 +176,10 @@ export const getWorkflowNodeMetrics = (
         ? formatCostUsd(usage.costUsd, language)
         : undefined,
     elapsed: formatWorkflowElapsed(node.startedAt, node.endedAt, isLive ? now : null, language),
+    workerWait:
+      node.workerWaitMs !== undefined && node.workerWaitMs >= 1000
+        ? formatWorkDuration(Math.min(node.workerWaitMs, elapsedMs), language)
+        : undefined,
   };
 };
 
@@ -159,8 +188,35 @@ const idNum = (id: string): number => {
   return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
 };
 const compareIds = (a: string, b: string): number => idNum(a) - idNum(b) || a.localeCompare(b);
-const itemId = (item: WorkflowGraphItem): string =>
-  item.type === 'group' ? item.group.id : item.node.id;
+type Ordered = { id: string; order?: readonly [number, number] };
+const compareOrder = (a: Ordered, b: Ordered): number => {
+  if (a.order && b.order) {
+    return a.order[0] - b.order[0] || a.order[1] - b.order[1] || compareIds(a.id, b.id);
+  }
+  if (a.order || b.order) return a.order ? -1 : 1;
+  return compareIds(a.id, b.id);
+};
+const itemEntry = (item: WorkflowGraphItem) => (item.type === 'group' ? item.group : item.node);
+const compareItems = (a: WorkflowGraphItem, b: WorkflowGraphItem) =>
+  compareOrder(itemEntry(a), itemEntry(b));
+
+/** Keep a branch together even when folding prioritizes some steps over their lane-mates. */
+export const groupBranchColumns = (items: readonly WorkflowGraphItem[]): WorkflowGraphItem[][] => {
+  const columns: WorkflowGraphItem[][] = [];
+  const lanes = new Map<number, WorkflowGraphItem[]>();
+  for (const item of items) {
+    const lane = itemEntry(item).order?.[0];
+    const column = lane === undefined ? undefined : lanes.get(lane);
+    if (column) column.push(item);
+    else {
+      const next = [item];
+      columns.push(next);
+      if (lane !== undefined) lanes.set(lane, next);
+    }
+  }
+  for (const column of columns) if (column.length > 1) column.sort(compareItems);
+  return columns;
+};
 
 const deepestCommonGroup = (
   fromStacks: readonly (readonly string[])[],
@@ -187,8 +243,7 @@ export const layoutWorkflowRunGraph = (
   graph: WorkflowRunGraph,
   scriptLabel = 'script'
 ): WorkflowGraphLayout => {
-  type Entry = {
-    id: string;
+  type Entry = Ordered & {
     phase: number | null;
     parents: (string | null)[];
     node?: WorkflowRunNode;
@@ -217,11 +272,11 @@ export const layoutWorkflowRunGraph = (
   const byId = new Map<string, Entry>([
     ...graph.nodes.map((node): [string, Entry] => [
       node.id,
-      { id: node.id, phase: node.phase, parents: [node.group], node },
+      { id: node.id, phase: node.phase, parents: [node.group], order: node.order, node },
     ]),
     ...graph.groups.map((group): [string, Entry] => [
       group.id,
-      { id: group.id, phase: group.phase, parents: [group.parent], group },
+      { id: group.id, phase: group.phase, parents: [group.parent], order: group.order, group },
     ]),
   ]);
   const childrenOf = new Map<string, Entry[]>();
@@ -261,7 +316,7 @@ export const layoutWorkflowRunGraph = (
       }
     }
     const kids: WorkflowGraphItem[] = [];
-    for (const c of (childrenOf.get(e.id) ?? []).sort((a, b) => compareIds(a.id, b.id))) {
+    for (const c of (childrenOf.get(e.id) ?? []).sort(compareOrder)) {
       if (visited.has(c.id)) continue;
       if (isRedundantSession(c)) visited.add(c.id);
       else kids.push(build(c, nextGroups));
@@ -284,10 +339,10 @@ export const layoutWorkflowRunGraph = (
     else unphased.push(item);
   };
 
-  roots.sort((a, b) => compareIds(a.id, b.id)).forEach(place);
+  roots.sort(compareOrder).forEach(place);
   [...byId.values()]
     .filter((e) => !visited.has(e.id))
-    .sort((a, b) => compareIds(a.id, b.id))
+    .sort(compareOrder)
     .forEach((e) => {
       if (!visited.has(e.id)) place(e);
     });
@@ -388,7 +443,7 @@ const foldPriority = (item: WorkflowGraphItem): [number, number] => {
 };
 
 /** Folds a large group to `limit`: unfinished items first, then newest completed ones.
- *  When `preserveOrder` is true (sequential groups), re-sorts kept items in execution order. */
+ *  When `preserveOrder` is true (sequential groups), re-sorts kept items in declared order. */
 export const foldGroupItems = (
   items: readonly WorkflowGraphItem[],
   limit = 24,
@@ -398,10 +453,10 @@ export const foldGroupItems = (
   const ordered = [...items].sort((a, b) => {
     const [ab, ar] = foldPriority(a);
     const [bb, br] = foldPriority(b);
-    return ab - bb || ar - br || compareIds(itemId(a), itemId(b));
+    return ab - bb || ar - br || compareItems(a, b);
   });
   const kept = ordered.slice(0, limit);
-  if (preserveOrder) kept.sort((a, b) => compareIds(itemId(a), itemId(b)));
+  if (preserveOrder) kept.sort(compareItems);
   return { shown: kept, more: ordered.length - limit };
 };
 

@@ -208,6 +208,268 @@ describe('WorkflowPanel', () => {
     vi.restoreAllMocks();
   });
 
+  const renderPanel = (mx: MatrixClient, room: Room) =>
+    render(
+      <JotaiProvider store={createStore()}>
+        <MatrixClientProvider value={mx}>
+          <WorkflowPanel room={room} run={RUN} threadId={null} onClose={() => undefined} />
+        </MatrixClientProvider>
+      </JotaiProvider>
+    );
+
+  it('shows a single saved agent step and attributes it to the card owner, not the sender', () => {
+    const { mx, room } = makeClient();
+    const now = Date.now();
+    const summary = makeMeta({ status: 'completed', endedAt: 1795389800 });
+    const node = makeNode('n1', {
+      label: 'Pick a paint color',
+      agent: 'cedar',
+      model: 'Sample model',
+      phase: null,
+      status: 'completed',
+      run: 'sample-run',
+      preview: 'Picked coral.',
+      endedAt: 1795389800,
+    });
+    getWorkflowRunStore(mx).showCard(
+      ROOM_ID,
+      AGENT,
+      {
+        ...summary,
+        agent: 'cedar',
+        run: RUN,
+        jobId: null,
+        requester: null,
+        error: null,
+        phases: [],
+        counts: { ...summary.counts, completed: 1, running: 0 },
+        graph: {
+          phases: [],
+          groups: [],
+          nodes: [node],
+          edges: [],
+          messages: [],
+          log: [],
+          omitted: emptyOmitted,
+        },
+      },
+      now
+    );
+    const { container } = renderPanel(mx, room);
+    const header = within(container.querySelector('header')!);
+    expect(header.getByText('1 step done')).toBeTruthy();
+    expect(screen.getAllByText('cedar')).toEqual([header.getByText('cedar')]);
+    expect(screen.getByRole('tab', { name: 'Steps 1' })).toBeTruthy();
+    const card = screen.getByRole('button', { name: /Pick a paint color/ });
+    expect(within(card).queryByText('cedar')).toBeNull();
+    fireEvent.click(card);
+    const details = within(screen.getByRole('complementary', { name: 'Pick a paint color' }));
+    expect(details.getByText('cedar · Sample model')).toBeTruthy();
+    expect(
+      details.getByText(
+        'Showing the saved step summary. Full transcripts are available during the live session.'
+      )
+    ).toBeTruthy();
+  });
+
+  it('shows the 35-step model comparison in declared order with named groups and visible shell cards', () => {
+    const { mx, room } = makeClient();
+    const group = (
+      id: string,
+      label: string,
+      kind: string,
+      parent: string | null,
+      order: [number, number],
+      total: number,
+      branches: number
+    ) => ({ id, label, kind, phase: null, parent, order, total, done: total, failed: 0, branches });
+    const groups = [
+      group('n34', 'Judges', 'parallel', null, [1, 0], 4, 4),
+      group('n35', 'Tests', 'parallel', null, [0, 0], 24, 2),
+      group('fern', 'Cloud Fern', 'parallel', 'n35', [1, 0], 6, 6),
+      group('orchid', 'Moon Orchid', 'parallel', 'n35', [0, 0], 18, 1),
+      group('examples', 'Examples', 'foreach', 'orchid', [0, 0], 18, 6),
+    ];
+    const node = (
+      id: string,
+      label: string,
+      lane: number,
+      step: number,
+      overrides: Partial<WorkflowRunNode> = {}
+    ) =>
+      makeNode(id, {
+        label,
+        phase: null,
+        status: 'completed',
+        model: undefined,
+        order: [lane, step],
+        endedAt: 1795389803,
+        ...overrides,
+      });
+    const examples = Array.from({ length: 6 }, (_, i) => [
+      node(`check-${i}`, `Examples — Shell check ${i + 1}`, i, 0, {
+        group: 'examples',
+        kind: 'tool',
+        agent: undefined,
+        sandbox: true,
+        workerWaitMs: i === 0 ? 62000 : 65000,
+      }),
+      node(`draft-${i}`, `Examples — Draft ${i + 1}`, i, 1, { group: 'examples' }),
+      node(`review-${i}`, `Examples — Review ${i + 1}`, i, 2, { group: 'examples' }),
+    ]).flat();
+    const nodes = [
+      ...Array.from({ length: 6 }, (_, i) =>
+        node(`random-${i}`, 'random', i, 0, { group: 'n0', kind: 'value', agent: undefined })
+      ),
+      node('ground-truth', 'Ground truth shell', 6, 0, {
+        group: 'n0',
+        kind: 'tool',
+        agent: undefined,
+        workerWaitMs: 999,
+      }),
+      ...examples,
+      ...Array.from({ length: 6 }, (_, i) =>
+        node(`fern-${i}`, `Cloud Fern: Sample ${i + 1}`, i, 0, { group: 'fern' })
+      ),
+      ...Array.from({ length: 4 }, (_, i) =>
+        node(`judge-${i}`, `Judge ${i + 1}`, i, 0, { group: 'n34' })
+      ),
+    ];
+    const workflowStore = getWorkflowRunStore(mx);
+    const setup = group('n0', 'Prepare', 'run', null, [0, 0], 7, 1);
+    workflowStore.ingest(
+      ROOM_ID,
+      AGENT,
+      makeSnapshotFrame(
+        { phases: [], groups: [setup, ...groups], nodes },
+        {
+          status: 'completed',
+          endedAt: 1795389803,
+          counts: { ...makeMeta().counts, completed: 35, running: 0 },
+        }
+      ),
+      Date.now()
+    );
+
+    const { container } = renderPanel(mx, room);
+    const groupIds = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-workflow-group-id]'),
+      (el) => el.dataset.workflowGroupId
+    );
+    expect(groupIds).toEqual(['n0', 'n35', 'orchid', 'examples', 'fern', 'n34']);
+    expect(screen.getByText('Moon Orchid')).toBeTruthy();
+    expect(screen.getByText('Cloud Fern')).toBeTruthy();
+    expect(
+      within(container.querySelector('[data-workflow-group-id="fern"]')!).getByText('Parallel')
+    ).toBeTruthy();
+    expect(screen.getByText('For each')).toBeTruthy();
+    expect(screen.getByText('6 items · 18/18 steps')).toBeTruthy();
+    expect(screen.getByText('2 branches · 24/24 steps')).toBeTruthy();
+    expect(screen.getByText('1 branch · 18/18 steps')).toBeTruthy();
+    expect(screen.getByText('4/4 steps')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Steps 35' })).toBeTruthy();
+    expect(screen.getAllByText('panels')).toEqual([
+      within(container.querySelector('header')!).getByText('panels'),
+    ]);
+
+    const pill = screen.getByRole('button', { name: '6× random' });
+    expect(pill.getAttribute('aria-expanded')).toBe('false');
+    const groundTruth = screen.getByRole('button', { name: /Ground truth shell/ });
+    expect(within(groundTruth).queryByText(/worker wait/i)).toBeNull();
+    const first = screen.getByRole('button', { name: /Examples — Shell check 1/ });
+    expect(within(first).getByTitle('Examples — Shell check 1').textContent).toBe('Shell check 1');
+    expect(within(first).getByText('1m 3s · 1m 2s sandbox startup')).toBeTruthy();
+    expect(screen.getAllByText('Sandbox')).toHaveLength(6);
+    fireEvent.click(screen.getByRole('button', { name: /Examples — Shell check 2/ }));
+    const details = within(screen.getByRole('complementary', { name: 'Examples — Shell check 2' }));
+    expect(details.getByText('Duration')).toBeTruthy();
+    expect(details.getByText('Sandbox startup')).toBeTruthy();
+    expect(details.getAllByText('1m 3s')).toHaveLength(2); // Startup rounds past the saved elapsed time.
+    expect(details.getByText('Sandbox')).toBeTruthy();
+    expect(details.queryByText('Tokens')).toBeNull();
+    expect(details.queryByText('Cost')).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Steps 35' }));
+    expect(screen.getByText('6 items · 18/18 steps')).toBeTruthy();
+  });
+
+  it('uses a shown/total badge for truncated snapshots and retains distinct agent identities', () => {
+    const { mx, room } = makeClient();
+    const nodes = Array.from({ length: 20 }, (_, i) =>
+      makeNode(`n${i}`, {
+        status: 'completed',
+        agent: i === 0 ? 'cedar' : 'panels',
+        model: undefined,
+      })
+    );
+    getWorkflowRunStore(mx).ingest(
+      ROOM_ID,
+      AGENT,
+      makeSnapshotFrame({
+        nodes,
+        omitted: { ...emptyOmitted, completed: 15 },
+      }),
+      Date.now()
+    );
+    renderPanel(mx, room);
+    expect(screen.getByRole('tab', { name: 'Steps 20/35' })).toBeTruthy();
+    expect(
+      within(screen.getByRole('button', { name: /Audit n0/ })).getByText('cedar')
+    ).toBeTruthy();
+    expect(
+      within(screen.getByText('Audit n1').closest('button')!).getByText('panels')
+    ).toBeTruthy();
+  });
+
+  it('stacks a multi-step branch inside three nested levels and limits nested grids to two columns', () => {
+    const { mx, room } = makeClient();
+    const groups = [
+      { id: 'outer', kind: 'foreach', parent: null, order: [0, 0] as [number, number] },
+      { id: 'middle', kind: 'parallel', parent: 'outer', order: [0, 0] as [number, number] },
+      { id: 'inner', kind: 'foreach', parent: 'middle', order: [1, 0] as [number, number] },
+    ].map((g) => ({ ...g, phase: null, done: 0, total: 3, failed: 0 }));
+    const nodes = [
+      makeNode('n3', { group: 'middle', order: [0, 0] }),
+      makeNode('n2', { group: 'middle', order: [0, 1] }),
+      makeNode('n4', { group: 'middle', order: [2, 0] }),
+      makeNode('n5', {
+        group: 'inner',
+        order: [0, 0],
+        kind: 'tool',
+        agent: undefined,
+        status: 'completed',
+        endedAt: 1795389743,
+        workerWaitMs: 2000,
+      }),
+    ];
+    getWorkflowRunStore(mx).ingest(
+      ROOM_ID,
+      AGENT,
+      makeSnapshotFrame({ groups, nodes }),
+      Date.now()
+    );
+    const { container } = renderPanel(mx, room);
+    const outer = container.querySelector('[data-workflow-group-id="outer"]')!;
+    const middle = outer.querySelector('[data-workflow-group-id="middle"]')!;
+    const inner = middle.querySelector<HTMLElement>('[data-workflow-group-id="inner"]')!;
+    const grid = inner.parentElement!;
+    expect(grid.children).toHaveLength(3);
+    expect(
+      Array.from(
+        grid.children[0]!.querySelectorAll<HTMLElement>('[data-workflow-chip-id]'),
+        (el) => el.dataset.workflowChipId
+      )
+    ).toEqual(['n3', 'n2']);
+    expect(grid.children[0]!.querySelector('svg')).toBeTruthy();
+    expect(middle.querySelectorAll(':scope > svg:first-of-type > g')).toHaveLength(2);
+    const tool = within(inner).getByRole('button', { name: /Audit n5/ });
+    expect(within(tool).getByText(/2s worker wait/)).toBeTruthy();
+    fireEvent.click(tool);
+    expect(
+      within(screen.getByRole('complementary', { name: 'Audit n5' })).getByText('Worker wait')
+    ).toBeTruthy();
+  });
+
   it('shows bands, a group with its progress, and chips joined with sub-agent model', () => {
     const { mx, room } = makeClient();
     const store = createStore();
@@ -279,7 +541,7 @@ describe('WorkflowPanel', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Audit' })).toBeTruthy();
-    expect(screen.getByText('28 of 40')).toBeTruthy();
+    expect(screen.getByText('28/40 steps')).toBeTruthy();
     const chip = screen.getByRole('button', { name: /Audit auth\/session\.py/ });
     expect(within(chip).getByText('Fable 5.2')).toBeTruthy();
   });
@@ -633,6 +895,10 @@ describe('WorkflowPanel', () => {
 
     expect(screen.getByRole('heading', { name: 'Verify' })).toBeTruthy();
     expect(screen.getByText('Check auth')).toBeTruthy();
+    expect(screen.getByText('1 failed')).toBeTruthy();
+    expect(
+      within(screen.getByTestId('workflow-panel').querySelector('header')!).getByText('panels')
+    ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Run again' })).toBeTruthy();
   });
 
@@ -840,7 +1106,11 @@ describe('WorkflowPanel', () => {
     expect(within(details).getByText('May have run')).toBeTruthy();
     expect(within(details).queryByText('indeterminate')).toBeNull();
     expect(within(details).queryByRole('button', { name: 'Open' })).toBeNull();
-    expect(within(details).getByText('Details are no longer available after reload.')).toBeTruthy();
+    expect(
+      within(details).getByText(
+        'Metrics and status are saved. Full transcripts are available during the live session.'
+      )
+    ).toBeTruthy();
   });
 
   it('preserves explicit null threadId for room-timeline runs when clicking Run again beside another thread', async () => {
@@ -1054,7 +1324,7 @@ describe('WorkflowPanel', () => {
     );
 
     // Flow tab collapses n1 + n2 into one setup-steps pill while keeping failed plumbing visible.
-    const setupToggle = screen.getByRole('button', { name: '2 setup steps' });
+    const setupToggle = screen.getByRole('button', { name: '1× Load config · 1× state' });
     expect(document.querySelector('[data-workflow-chip-id="n1"]')).toBeNull();
     expect(document.querySelector('[data-workflow-chip-id="n4"]')).toBeTruthy();
 
@@ -1707,7 +1977,9 @@ describe('WorkflowPanel', () => {
     expect(details.querySelector('pre')?.textContent).toBe('Persisted redacted summary.');
     expect(within(details).queryByRole('button', { name: 'Open' })).toBeNull();
     expect(
-      within(details).getByText('Full transcript is no longer available after reload.')
+      within(details).getByText(
+        'Showing the saved step summary. Full transcripts are available during the live session.'
+      )
     ).toBeTruthy();
     expect(within(details).getByText('Messages from script: 1')).toBeTruthy();
 

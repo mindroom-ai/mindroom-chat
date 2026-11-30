@@ -160,6 +160,11 @@ export type WorkflowRunSummaryFields = NonNullable<ReturnType<typeof parseRunSum
 const readRows = <T>(raw: unknown, parse: (item: unknown) => T | null): T[] =>
   Array.isArray(raw) ? raw.map(parse).filter((item): item is T => item !== null) : [];
 
+const parseOrder = (v: unknown): [number, number] | undefined =>
+  Array.isArray(v) && v.length === 2 && isNonNegInt(v[0]) && isNonNegInt(v[1])
+    ? [v[0], v[1]]
+    : undefined;
+
 const parseNode = (v: unknown) => {
   if (!isRecord(v)) return null;
   const id = optStr(v.id);
@@ -171,6 +176,8 @@ const parseNode = (v: unknown) => {
     !NODE_STATUS_SET.has(status)
   )
     return null;
+  const kind = optStr(v.kind) ?? 'agent';
+  const order = parseOrder(v.order);
   const [agent, model, run, job, preview, usage] = [
     optStr(v.agent),
     optStr(v.model),
@@ -181,7 +188,7 @@ const parseNode = (v: unknown) => {
   ];
   return {
     id,
-    kind: optStr(v.kind) ?? 'agent',
+    kind,
     label,
     name: nullStr(v.name),
     phase: isNonNegInt(v.phase) ? v.phase : null,
@@ -197,7 +204,12 @@ const parseNode = (v: unknown) => {
     ...(job ? { job } : {}),
     ...(preview ? { preview } : {}),
     session: optStr(v.session) ?? null,
-    turns: nonNegInt(v.turns, 1),
+    turns: nonNegInt(v.turns, kind === 'agent' || kind === 'turn' ? 1 : 0),
+    ...(order ? { order } : {}),
+    ...(v.sandbox === true ? { sandbox: true as const } : {}),
+    ...(isNonNegInt(v.worker_wait_ms) && v.worker_wait_ms > 0
+      ? { workerWaitMs: v.worker_wait_ms }
+      : {}),
     startedAt: nullNum(v.started_at),
     endedAt: nullNum(v.ended_at),
     cached: v.cached === true,
@@ -211,9 +223,14 @@ const parseGroup = (v: unknown) => {
   if (!isRecord(v)) return null;
   const [id, kind] = [optStr(v.id), optStr(v.kind)];
   if (!id || !kind) return null;
+  const label = optStr(v.label);
+  const order = parseOrder(v.order);
   return {
     id,
     kind,
+    ...(label ? { label } : {}),
+    ...(isNonNegInt(v.branches) && v.branches > 0 ? { branches: v.branches } : {}),
+    ...(order ? { order } : {}),
     phase: isNonNegInt(v.phase) ? v.phase : null,
     parent: optStr(v.parent) ?? null,
     total: nonNegInt(v.total),

@@ -285,11 +285,13 @@ export function WorkflowRunMetrics({
   isLive,
   now,
   showFailed = false,
+  leading,
 }: {
   view: Pick<WorkflowRunView, 'counts' | 'usage' | 'startedAt' | 'endedAt'>;
   isLive: boolean;
   now?: number;
   showFailed?: boolean;
+  leading?: ReactNode;
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
@@ -304,8 +306,9 @@ export function WorkflowRunMetrics({
   );
   return (
     <div className={css.Row}>
+      {leading}
       <Text as="span" size="T200" priority="300">
-        {workflowRunCountsLine(view.counts, t)}
+        {workflowRunCountsLine(view.counts, t, isLive)}
       </Text>
       {view.counts.cached > 0 && (
         <Text as="span" size="T200" priority="300">

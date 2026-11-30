@@ -73,12 +73,31 @@ export function WorkflowNodeInspector({
   const jotaiStore = useStore();
   const agentProfile = useAgentProfile(room, node.agent ?? '');
 
-  const { model, tokens, cost, elapsed } = getWorkflowNodeMetrics(node, subagentRun, now, language);
+  const { model, tokens, cost, elapsed, workerWait } = getWorkflowNodeMetrics(
+    node,
+    subagentRun,
+    now,
+    language
+  );
   const kpis: [string, string | undefined][] = [
     [t('mindroomUi.workflowRun.node.duration'), elapsed],
     [t('mindroomUi.workflowRun.node.tokens'), tokens],
     [t('mindroomUi.workflowRun.node.cost'), cost],
   ];
+  if (workerWait) {
+    kpis.push([
+      t(
+        node.sandbox
+          ? 'mindroomUi.workflowRun.node.sandboxStartup'
+          : 'mindroomUi.workflowRun.node.workerWait'
+      ),
+      workerWait,
+    ]);
+  }
+  const shownKpis =
+    node.kind === 'agent' || node.kind === 'turn' || node.kind === 'session'
+      ? kpis
+      : kpis.filter(([, value]) => value !== undefined);
   const preview = nodeResultPreview(subagentRun) ?? (node.preview?.trim() || undefined);
   const sessionName = sessionBadgeLabel(session);
   const direct = collectNodeMessagesAndEdges(messages, edges, node.id);
@@ -109,6 +128,9 @@ export function WorkflowNodeInspector({
           <Text as="h3" id={headingId} size="T300" className={css.StrongText} {...ownDirectionLine}>
             {node.label}
           </Text>
+          {node.sandbox && (
+            <span className={css.MetaBadge}>{t('mindroomUi.workflowRun.node.sandbox')}</span>
+          )}
           {sessionName && (
             <span className={css.SessionBadge} {...ownDirectionLine}>
               @{sessionName}
@@ -130,9 +152,9 @@ export function WorkflowNodeInspector({
         </div>
       )}
 
-      {kpis.some(([, value]) => Boolean(value)) && (
+      {shownKpis.some(([, value]) => Boolean(value)) && (
         <div className={css.KpiGrid}>
-          {kpis.map(([label, value]) => (
+          {shownKpis.map(([label, value]) => (
             <div key={label} className={css.KpiCell}>
               <Text as="span" size="T200" priority="300">
                 {label}

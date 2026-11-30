@@ -17,10 +17,13 @@ import {
   bandPrecedesBand,
   foldGroupItems,
   getWorkflowNodeMetrics,
+  groupBranchColumns,
   groupFlowItems,
   isCollapsiblePlumbingItem,
   isLiveWorkflowNodeStatus,
   itemPrecedesItem,
+  stripGroupPrefix,
+  summarizePlumbingNodes,
   type WorkflowGraphBand,
   type WorkflowGraphItem,
   type WorkflowPeerBridge,
@@ -44,6 +47,7 @@ export type WorkflowGraphViewProps = {
   subagentsByRun: ReadonlyMap<string, SubagentRun>;
   sessionsById: ReadonlyMap<string, WorkflowSessionInfo>;
   peerBridgesByGroup: ReadonlyMap<string, readonly WorkflowPeerBridge[]>;
+  showCardAgent: boolean;
   selectedId: string | null;
   selectedSessionId: string | null;
   now: number;
@@ -70,7 +74,15 @@ function FlowArrowSvg() {
 }
 
 /** Responsive fork/join curves synced via CSS @container queries to BranchGrid's 1/2/3 columns. */
-function ForkJoinSvg({ direction, count }: { direction: 'fork' | 'join'; count: number }) {
+function ForkJoinSvg({
+  direction,
+  count,
+  nested,
+}: {
+  direction: 'fork' | 'join';
+  count: number;
+  nested?: boolean;
+}) {
   const two = direction === 'fork' ? FORK_TWO : JOIN_TWO;
   const twoMid = direction === 'join' && count > 2 && count % 2 === 1 ? JOIN_TWO_ODD : two;
   const three = direction === 'fork' ? FORK_THREE : JOIN_THREE;
@@ -87,10 +99,10 @@ function ForkJoinSvg({ direction, count }: { direction: 'fork' | 'join'; count: 
     >
       {count <= 1 ? (
         draw(FORK_ONE)
-      ) : count === 2 ? (
+      ) : nested || count === 2 ? (
         <>
-          <g className={css.ForkVis.two}>{draw(two)}</g>
-          <g className={css.ForkVis.one}>{draw(FORK_ONE)}</g>
+          <g className={nested ? css.ForkVis.nestedTwo : css.ForkVis.two}>{draw(twoMid)}</g>
+          <g className={nested ? css.ForkVis.nestedOne : css.ForkVis.one}>{draw(FORK_ONE)}</g>
         </>
       ) : (
         <>
@@ -140,6 +152,8 @@ const WorkflowNodeCard = memo(function WorkflowNodeCard({
   node,
   subagentRun,
   sessionLabel,
+  parentGroupLabel,
+  showCardAgent,
   room,
   selected,
   sessionHighlighted,
@@ -151,6 +165,8 @@ const WorkflowNodeCard = memo(function WorkflowNodeCard({
   node: WorkflowRunNode;
   subagentRun?: SubagentRun;
   sessionLabel?: string;
+  parentGroupLabel?: string;
+  showCardAgent: boolean;
   room: Room;
   selected: boolean;
   sessionHighlighted: boolean;
@@ -159,8 +175,24 @@ const WorkflowNodeCard = memo(function WorkflowNodeCard({
   language: string;
   onSelect: (id: string) => void;
 }) {
-  const agentProfile = useAgentProfile(room, node.agent ?? '');
-  const { model, tokens, cost, elapsed } = getWorkflowNodeMetrics(node, subagentRun, now, language);
+  const agent = showCardAgent ? node.agent : undefined;
+  const agentProfile = useAgentProfile(room, agent ?? '');
+  const { model, tokens, cost, elapsed, workerWait } = getWorkflowNodeMetrics(
+    node,
+    subagentRun,
+    now,
+    language
+  );
+  const label = stripGroupPrefix(node.label, parentGroupLabel);
+  const wait =
+    workerWait &&
+    t(
+      node.sandbox
+        ? 'mindroomUi.workflowRun.node.sandboxStartupTime'
+        : 'mindroomUi.workflowRun.node.workerWaitTime',
+      { time: workerWait }
+    );
+  const timing = elapsed && wait ? `${elapsed} · ${wait}` : elapsed || wait;
   const errorBadge = node.status === 'failed' ? formatNodeErrorBadge(node.error, t) : undefined;
   const note = node.cached
     ? t('mindroomUi.workflowRun.node.reused')
@@ -172,14 +204,13 @@ const WorkflowNodeCard = memo(function WorkflowNodeCard({
           ? workflowNodeWaitLabel(node.waitingOn, t)
           : undefined;
   const meta = [
-    node.agent ? agentProfile.name : undefined,
+    agent ? agentProfile.name : undefined,
     model,
     node.kind === 'session' && node.turns > 0
       ? t('mindroomUi.workflowRun.node.sessionTurns', { count: node.turns })
       : undefined,
     tokens,
     cost,
-    elapsed,
   ].filter(Boolean);
 
   return (
@@ -192,25 +223,34 @@ const WorkflowNodeCard = memo(function WorkflowNodeCard({
       data-session-highlighted={sessionHighlighted || undefined}
       onClick={() => onSelect(node.id)}
     >
-      <span className={css.ChipTop}>
-        <span className={css.NodeDot[node.status]} aria-hidden />
-        {node.agent && <AgentAvatar agent={agentProfile} size="200" />}
-        <span className={css.ChipLabel} {...ownDirectionLine}>
-          {node.label}
+      <span className={css.CardTop}>
+        <span className={`${css.NodeDot[node.status]} ${css.CardDot}`} aria-hidden />
+        {agent && <AgentAvatar agent={agentProfile} size="200" />}
+        <span
+          className={css.CardLabel}
+          title={node.label}
+          aria-label={label === node.label ? undefined : node.label}
+          {...ownDirectionLine}
+        >
+          {label}
         </span>
       </span>
-      {(sessionLabel || meta.length > 0) && (
+      {(sessionLabel || node.sandbox || timing || meta.length > 0) && (
         <span className={css.ChipMeta}>
           {sessionLabel && (
             <span className={css.SessionBadge} {...ownDirectionLine}>
               @{sessionLabel}
             </span>
           )}
+          {node.sandbox && (
+            <span className={css.MetaBadge}>{t('mindroomUi.workflowRun.node.sandbox')}</span>
+          )}
           {meta.map((part, i) => (
             // Metadata fragments are static positional badges per card.
             // eslint-disable-next-line react/no-array-index-key
             <span key={i}>{part}</span>
           ))}
+          {timing && <span className={css.TimingMeta}>{timing}</span>}
         </span>
       )}
       {errorBadge && (
@@ -264,7 +304,14 @@ function PlumbingGroupPill({ nodes, ctx }: { nodes: readonly WorkflowRunNode[]; 
         onClick={() => setExpanded((cur) => !cur)}
       >
         <span className={css.NodeDot.completed} aria-hidden />
-        <span>{ctx.t('mindroomUi.workflowRun.panel.setupSteps', { count: nodes.length })}</span>
+        <span>
+          {summarizePlumbingNodes(nodes).map(({ label, count }, index) => (
+            <Fragment key={label}>
+              {index > 0 ? ' · ' : ''}
+              {localDigits(String(count), ctx.language)}× <bdi>{label}</bdi>
+            </Fragment>
+          ))}
+        </span>
       </button>
       {expanded &&
         nodes.map((node) => (
@@ -280,7 +327,10 @@ function PlumbingGroupPill({ nodes, ctx }: { nodes: readonly WorkflowRunNode[]; 
   );
 }
 
-function renderFlowNode(item: Extract<WorkflowGraphItem, { type: 'node' }>, ctx: RenderCtx) {
+function renderFlowItem(item: WorkflowGraphItem, ctx: RenderCtx, parentGroupLabel?: string) {
+  if (item.type === 'group') {
+    return <WorkflowGroupBox group={item.group} items={item.items} ctx={ctx} />;
+  }
   const selected = ctx.selectedId === item.node.id;
   if (isCollapsiblePlumbingItem(item)) {
     return (
@@ -300,6 +350,8 @@ function renderFlowNode(item: Extract<WorkflowGraphItem, { type: 'node' }>, ctx:
         node={item.node}
         subagentRun={item.node.run ? ctx.subagentsByRun.get(item.node.run) : undefined}
         sessionLabel={resolveSessionLabel(item.node, ctx.sessionsById)}
+        parentGroupLabel={parentGroupLabel}
+        showCardAgent={ctx.showCardAgent}
         room={ctx.room}
         selected={selected}
         sessionHighlighted={isSessionHighlighted(item.node, selected, ctx.selectedSessionId)}
@@ -310,7 +362,7 @@ function renderFlowNode(item: Extract<WorkflowGraphItem, { type: 'node' }>, ctx:
       />
       {item.children && item.children.length > 0 && (
         <div className={css.IndentRail}>
-          <WorkflowFlowList items={item.children} ctx={ctx} />
+          <WorkflowFlowList items={item.children} ctx={ctx} parentGroupLabel={parentGroupLabel} />
         </div>
       )}
     </div>
@@ -336,40 +388,56 @@ function WorkflowGroupBox({
   const pct = Math.min(100, Math.round((done / total) * 100));
   const tone =
     group.failed > 0 ? 'failed' : group.total > 0 && done >= group.total ? 'done' : 'live';
-  const branchVariant = shown.length <= 1 ? 'one' : shown.length === 2 ? 'two' : 'many';
+  const columns = parallel ? groupBranchColumns(shown) : [];
+  const hasNestedGroups = columns.some((column) => column.some((item) => item.type === 'group'));
+  const branchCount = columns.length;
+  const branchVariant =
+    branchCount <= 1 ? 'one' : hasNestedGroups ? 'nested' : branchCount === 2 ? 'two' : 'many';
   const bridges = ctx.peerBridgesByGroup.get(group.id) ?? [];
 
   return (
     <div className={css.GroupBox} data-workflow-group-id={group.id}>
-      <GroupHeaderRow group={group} t={ctx.t} />
+      <GroupHeaderRow
+        group={group}
+        hasNestedGroups={items.some((item) => item.type === 'group')}
+        t={ctx.t}
+        language={ctx.language}
+      />
       <div className={css.ProgressTrack} aria-hidden="true">
         <div className={css.ProgressFill[tone]} style={{ inlineSize: `${pct}%` }} />
       </div>
       {parallel ? (
         <>
-          {shown.length > 0 && <ForkJoinSvg direction="fork" count={shown.length} />}
-          {shown.length > 0 && (
+          {branchCount > 0 && (
+            <ForkJoinSvg direction="fork" count={branchCount} nested={hasNestedGroups} />
+          )}
+          {branchCount > 0 && (
             <div className={css.BranchGrid[branchVariant]}>
-              {shown.map((item) =>
-                item.type === 'group' ? (
-                  <WorkflowGroupBox
-                    key={item.group.id}
-                    group={item.group}
-                    items={item.items}
-                    ctx={ctx}
-                  />
+              {columns.map((column) => {
+                const first = column[0]!;
+                const key = first.type === 'group' ? first.group.id : first.node.id;
+                return column.length === 1 ? (
+                  <Fragment key={key}>{renderFlowItem(first, ctx, group.label)}</Fragment>
                 ) : (
-                  <Fragment key={item.node.id}>{renderFlowNode(item, ctx)}</Fragment>
-                )
-              )}
+                  <WorkflowFlowList
+                    key={key}
+                    items={column}
+                    ctx={ctx}
+                    parentGroupLabel={group.label}
+                    orderedLane
+                  />
+                );
+              })}
             </div>
           )}
           <PeerBridges bridges={bridges} t={ctx.t} language={ctx.language} />
-          {shown.length > 0 && <ForkJoinSvg direction="join" count={shown.length} />}
+          {branchCount > 0 && (
+            <ForkJoinSvg direction="join" count={branchCount} nested={hasNestedGroups} />
+          )}
         </>
       ) : (
         <>
-          <WorkflowFlowList items={shown} ctx={ctx} />
+          <WorkflowFlowList items={shown} ctx={ctx} parentGroupLabel={group.label} />
           <PeerBridges bridges={bridges} t={ctx.t} language={ctx.language} />
         </>
       )}
@@ -378,7 +446,17 @@ function WorkflowGroupBox({
   );
 }
 
-function WorkflowFlowList({ items, ctx }: { items: readonly WorkflowGraphItem[]; ctx: RenderCtx }) {
+function WorkflowFlowList({
+  items,
+  ctx,
+  parentGroupLabel,
+  orderedLane = false,
+}: {
+  items: readonly WorkflowGraphItem[];
+  ctx: RenderCtx;
+  parentGroupLabel?: string;
+  orderedLane?: boolean;
+}) {
   const flowItems = groupFlowItems(items);
   return (
     <div className={css.GraphCanvas}>
@@ -393,17 +471,15 @@ function WorkflowFlowList({ items, ctx }: { items: readonly WorkflowGraphItem[];
           }
         >
           {idx > 0 &&
-            (itemPrecedesItem(flowItems[idx - 1]!, item) ? (
+            (orderedLane || itemPrecedesItem(flowItems[idx - 1]!, item) ? (
               <FlowArrowSvg />
             ) : (
               <div className={css.ItemGap} aria-hidden="true" />
             ))}
-          {item.type === 'group' ? (
-            <WorkflowGroupBox group={item.group} items={item.items} ctx={ctx} />
-          ) : item.type === 'plumb_group' ? (
+          {item.type === 'plumb_group' ? (
             <PlumbingGroupPill nodes={item.nodes} ctx={ctx} />
           ) : (
-            renderFlowNode(item, ctx)
+            renderFlowItem(item, ctx, parentGroupLabel)
           )}
         </Fragment>
       ))}

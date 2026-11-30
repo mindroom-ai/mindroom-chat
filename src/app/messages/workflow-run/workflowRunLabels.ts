@@ -49,12 +49,18 @@ export const workflowRunHeading = (
   t: TFunction
 ): string => meta.title || meta.name || t('mindroomUi.workflowRun.title');
 
-export const workflowRunCountsLine = (counts: WorkflowRunCounts, t: TFunction): string =>
-  t('mindroomUi.workflowRun.counts', {
-    done: counts.completed,
-    running: counts.running,
-    waiting: counts.waiting,
-  });
+export const workflowRunCountsLine = (
+  counts: WorkflowRunCounts,
+  t: TFunction,
+  isLive: boolean
+): string =>
+  isLive
+    ? t('mindroomUi.workflowRun.counts', {
+        count: counts.completed,
+        running: counts.running,
+        waiting: counts.waiting,
+      })
+    : t('mindroomUi.workflowRun.stepsDone', { count: counts.completed });
 
 export const workflowRunCostLine = (
   usage: WorkflowRunUsage,

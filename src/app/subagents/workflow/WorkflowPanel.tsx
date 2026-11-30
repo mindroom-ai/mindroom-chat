@@ -37,7 +37,7 @@ import { useEdgeSwipeBack } from '../../navigation/useEdgeSwipeBack';
 import { documentIsRightToLeft, ownDirectionLine } from '../../ui/directional';
 import { PanelHeaderControls } from '../../ui/panels/PanelFrame';
 import { Header as SidePanelHeader } from '../../ui/panels/SidePanel.css';
-import { useAgentProfile } from '../AgentAvatar';
+import { AgentAvatar, useAgentProfile } from '../AgentAvatar';
 import { Failure } from '../subagentsPanel.css';
 import { WorkflowGraphView } from './WorkflowGraph';
 import { isLiveWorkflowNodeStatus, layoutWorkflowRunGraph } from './workflowGraphModel';
@@ -144,6 +144,15 @@ export function WorkflowPanel({
   );
   const staleRelative = useRelativeTime(entry?.stale ? entry.lastFrameAt : undefined);
   const agentProfile = useAgentProfile(room, entry?.agent ?? '');
+  const distinctAgents = useMemo(
+    () => new Set(graph?.nodes.flatMap((node) => (node.agent ? [node.agent] : []))),
+    [graph?.nodes]
+  );
+  const showCardAgent =
+    !entry?.agent ||
+    distinctAgents.size > 1 ||
+    (distinctAgents.size === 1 && !distinctAgents.has(entry.agent));
+  const showOwner = !showCardAgent && distinctAgents.size === 1;
   const runJob = jobs.find((job) => job.kind === 'workflow' && job.workflow === run);
   const effectiveThreadId = entry ? entry.threadId : threadId;
 
@@ -233,11 +242,16 @@ export function WorkflowPanel({
     tabRefs.current[target]?.focus();
   };
 
+  const shownSteps = layout?.stepCount ?? 0;
+  const shownStepsText = localDigits(String(shownSteps), language);
   const tabMeta: Record<WorkflowTab, { label: string; countText?: string }> = {
     flow: { label: t('mindroomUi.workflowRun.panel.flow') },
     steps: {
       label: t('mindroomUi.workflowRun.panel.steps'),
-      countText: tabCountText(layout?.stepCount ?? 0, omittedSteps),
+      countText:
+        omittedSteps > 0
+          ? `${shownStepsText}/${localDigits(String(shownSteps + omittedSteps), language)}`
+          : shownStepsText,
     },
     messages: {
       label: t('mindroomUi.workflowRun.node.messages'),
@@ -280,7 +294,24 @@ export function WorkflowPanel({
           <div className={cardCss.Row} style={{ gap: '4px' }}>
             <WorkflowRunTitleBadges heading={heading} view={entry} asHeading />
           </div>
-          {entry && <WorkflowRunMetrics view={entry} isLive={isLive} now={now} />}
+          {entry && (
+            <WorkflowRunMetrics
+              view={entry}
+              isLive={isLive}
+              now={now}
+              showFailed
+              leading={
+                showOwner && (
+                  <span className={css.ChipTop}>
+                    <AgentAvatar agent={agentProfile} size="200" />
+                    <Text as="span" size="T200" priority="300" {...ownDirectionLine}>
+                      {agentProfile.name}
+                    </Text>
+                  </span>
+                )
+              }
+            />
+          )}
         </Box>
         <PanelHeaderControls onClose={onClose} closeLabel={t('mindroomUi.workflowRun.panel.close')}>
           <WorkflowRunControls
@@ -365,6 +396,7 @@ export function WorkflowPanel({
                       sessionsById={layout.sessionsById}
                       peerBridgesByGroup={layout.peerBridgesByGroup}
                       room={room}
+                      showCardAgent={showCardAgent}
                       subagentsByRun={subagentsByRun}
                       selectedId={selectedId}
                       selectedSessionId={selectedSessionId}

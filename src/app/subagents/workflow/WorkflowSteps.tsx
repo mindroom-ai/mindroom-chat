@@ -1,6 +1,7 @@
 import { memo, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { Button, Text } from 'folds';
+import { localDigits } from '../../lib/localDigits';
 import type { WorkflowRunGroup, WorkflowRunNode } from '../../matrix/protocol/workflowFrame';
 import {
   formatWorkflowElapsed,
@@ -54,20 +55,45 @@ export const resolveSessionLabel = (
 
 export function GroupHeaderRow({
   group,
+  hasNestedGroups,
   t,
+  language,
   compact = false,
 }: {
   group: WorkflowRunGroup;
+  hasNestedGroups?: boolean;
   t: TFunction;
+  language: string;
   compact?: boolean;
 }) {
+  const kind = groupKindLabel(group.kind, t);
+  const steps = t('mindroomUi.workflowRun.group.steps', {
+    count: group.total,
+    progress: localDigits(`${group.done}/${group.total}`, language),
+  });
+  const showBranches = group.branches && (hasNestedGroups || group.branches !== group.total);
+  const branches =
+    showBranches && (group.kind === 'parallel' || group.kind === 'foreach')
+      ? t(
+          group.kind === 'parallel'
+            ? 'mindroomUi.workflowRun.group.branches'
+            : 'mindroomUi.workflowRun.group.items',
+          { count: group.branches }
+        )
+      : undefined;
   return (
     <div className={css.GroupHeader}>
-      <Text as="span" size={compact ? 'T200' : 'T300'} className={css.StrongText}>
-        {groupKindLabel(group.kind, t)}
+      <Text
+        as="span"
+        size={compact ? 'T200' : 'T300'}
+        className={css.StrongText}
+        {...ownDirectionLine}
+      >
+        {group.label ?? kind}
       </Text>
+      {group.label && <span className={css.MetaBadge}>{kind}</span>}
       <Text as="span" size="T200" priority="300" className={`${css.MutedNum} ${css.EndAlign}`}>
-        {t('mindroomUi.workflowRun.group.progress', { done: group.done, total: group.total })}
+        {branches ? `${branches} · ${steps}` : steps}
       </Text>
       {group.failed > 0 && (
         <Text as="span" size="T200" className={cardCss.CriticalText}>
@@ -196,7 +222,13 @@ function StepsGroup({
     : foldGroupItems(items, 24, !parallel);
   return (
     <div className={css.Stack} data-workflow-group-id={group.id}>
-      <GroupHeaderRow group={group} t={ctx.t} compact />
+      <GroupHeaderRow
+        group={group}
+        hasNestedGroups={items.some((item) => item.type === 'group')}
+        t={ctx.t}
+        language={ctx.language}
+        compact
+      />
       <div className={css.IndentRail}>
         <WorkflowStepsItems items={shown} ctx={ctx} />
         {more > 0 && <ShowMoreButton count={more} t={ctx.t} onExpand={() => setExpanded(true)} />}
