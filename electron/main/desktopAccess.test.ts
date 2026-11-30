@@ -37,6 +37,7 @@ const electronMocks = vi.hoisted(() => {
     },
     shell: {
       openExternal: vi.fn(async () => undefined),
+      openPath: vi.fn(async () => ''),
     },
     systemPreferences: {
       isTrustedAccessibilityClient: vi.fn(() => false),
@@ -135,6 +136,8 @@ const makeBaseStatus = (
     extension: 'disabled',
     reconnect_token_configured: false,
     last_error: null,
+    stable_targeting: false,
+    extensionPeer: null,
     ...overrides?.browser,
   },
 });
@@ -237,6 +240,8 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           extension: 'disabled' as const,
           reconnect_token_configured: false,
           last_error: null,
+          stable_targeting: false,
+          extensionPeer: null,
         };
         status.browser = {
           ...prev,
@@ -2587,6 +2592,8 @@ describe('desktop browser config IPC and policy', () => {
         extension: 'disabled',
         reconnect_token_configured: false,
         last_error: null,
+        stable_targeting: false,
+        extensionPeer: null,
       },
     });
     const fake = createFakeBridgeClient(initial);
@@ -2715,6 +2722,8 @@ describe('desktop browser config IPC and policy', () => {
         extension: 'disabled',
         reconnect_token_configured: false,
         last_error: null,
+        stable_targeting: false,
+        extensionPeer: null,
       },
     });
     const fake = createFakeBridgeClient(initial);
@@ -2828,6 +2837,8 @@ describe('desktop browser config IPC and policy', () => {
         extension: 'disabled',
         reconnect_token_configured: false,
         last_error: null,
+        stable_targeting: false,
+        extensionPeer: null,
       },
     });
     const fake = createFakeBridgeClient(initial);
@@ -2863,5 +2874,165 @@ describe('desktop browser config IPC and policy', () => {
         },
       },
     ]);
+  });
+
+  it('syncs browserExtension metadata once per helper path and enforces sender/gesture guards on desktop:access-open-extension-dir', async () => {
+    const root = makeTempDir();
+    const userDataDir = path.join(root, 'userData');
+    const homeDir = path.join(root, 'home');
+    const applicationsDir = path.join(root, 'Applications');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(path.join(applicationsDir, 'Brave Browser.app'), { recursive: true });
+
+    const helperContents = path.join(root, 'MindRoom Desktop Helper.app', 'Contents');
+    const helperPath = path.join(helperContents, 'MacOS', 'MindRoom Desktop Helper');
+    const bundledExtDir = path.join(helperContents, 'Resources', 'browser-extension');
+    fs.mkdirSync(path.dirname(helperPath), { recursive: true });
+    fs.writeFileSync(helperPath, '#!/bin/sh\n', { mode: 0o755 });
+    fs.mkdirSync(bundledExtDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(bundledExtDir, 'manifest.json'),
+      '{"manifest_version":3,"name":"MindRoom"}\n',
+      'utf8'
+    );
+
+    const openPath = vi.fn(async () => '');
+    const fake = createFakeBridgeClient(makeBaseStatus());
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      homeDir,
+      applicationsDir,
+      openPath,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: helperPath },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    const mainFrame = { url: `${APP_ORIGIN}/`, origin: APP_ORIGIN };
+    const mainWc = { mainFrame, isDestroyed: () => false } as unknown as Electron.WebContents;
+    const mainEvent = { sender: mainWc, senderFrame: mainFrame };
+    const rogueWc = {
+      mainFrame: { url: 'https://evil.example/', origin: 'https://evil.example' },
+      isDestroyed: () => false,
+    } as unknown as Electron.WebContents;
+    registerDesktopAccessHandlers(
+      () => [mainWc],
+      () => [],
+      access
+    );
+
+    const openHandler = electronMocks.ipcHandlers.get('desktop:access-open-extension-dir');
+    expect(openHandler).toBeDefined();
+
+    // First status syncs extension files and populates snapshot.browserExtension.
+    const status1 = await access.getStatus();
+    expect(status1.ok).toBe(true);
+    if (!status1.ok) throw new Error('expected ok');
+    const extDir = status1.value.browserExtension?.extensionDir ?? '';
+    expect(status1.value.browserExtension).toEqual({
+      extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
+      extensionDir: path.join(
+        homeDir,
+        'Library',
+        'Application Support',
+        'MindRoom',
+        'browser-extension'
+      ),
+      installed: true,
+      installedManifestBrowsers: ['Brave'],
+      syncError: null,
+    });
+    expect(fs.existsSync(path.join(extDir, 'manifest.json'))).toBe(true);
+
+    // Subsequent status tick reuses cached sync instead of re-writing deleted files.
+    fs.rmSync(extDir, { recursive: true, force: true });
+    const status2 = await access.getStatus();
+    expect(status2.ok && status2.value.browserExtension?.installed).toBe(true);
+    expect(fs.existsSync(extDir)).toBe(false);
+
+    // IPC rejects unauthorized sender, unexpected args, and missing user gesture.
+    expect(await openHandler?.({ sender: rogueWc, senderFrame: rogueWc.mainFrame })).toEqual({
+      ok: false,
+      code: 'FORBIDDEN',
+    });
+    expect(await openHandler?.(mainEvent, 'extra-arg')).toEqual({
+      ok: false,
+      code: 'BAD_ARGUMENTS',
+    });
+    expect(await openHandler?.(mainEvent)).toEqual({
+      ok: false,
+      code: 'NO_USER_GESTURE',
+    });
+
+    // Authorized click re-syncs extension files (recreating deleted folder) and opens via openPath.
+    access.noteGesture();
+    const opened = await openHandler?.(mainEvent);
+    expect(opened).toEqual({
+      ok: true,
+      value: { ok: true, extensionDir: extDir },
+    });
+    expect(fs.existsSync(path.join(extDir, 'manifest.json'))).toBe(true);
+    expect(openPath).toHaveBeenCalledWith(extDir);
+
+    // Non-empty shell.openPath error string surfaces cleanly as ok: false.
+    openPath.mockResolvedValueOnce('Finder could not open folder');
+    access.noteGesture();
+    expect(await openHandler?.(mainEvent)).toEqual({
+      ok: true,
+      value: { ok: false, extensionDir: extDir, error: 'Finder could not open folder' },
+    });
+  });
+
+  it('returns not-installed browserExtension and refuses to open folder when helper lacks bundled extension', async () => {
+    const root = makeTempDir();
+    const userDataDir = path.join(root, 'userData');
+    const homeDir = path.join(root, 'home');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    const openPath = vi.fn(async () => '');
+    const fake = createFakeBridgeClient(makeBaseStatus());
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      homeDir,
+      applicationsDir: path.join(root, 'Applications'),
+      openPath,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: path.join(root, 'old-helper') },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    const status = await access.getStatus();
+    expect(status.ok).toBe(true);
+    if (status.ok) {
+      expect(status.value.browserExtension?.installed).toBe(false);
+      expect(status.value.browserExtension?.installedManifestBrowsers).toEqual([]);
+      expect(status.value.browserExtension?.syncError).toBeNull();
+    }
+
+    access.noteGesture();
+    const res = await access.openBrowserExtensionDir();
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.ok).toBe(false);
+      expect(res.value.error).toMatch(/Bundled browser extension is not available/i);
+    }
+    expect(openPath).not.toHaveBeenCalled();
   });
 });

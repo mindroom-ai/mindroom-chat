@@ -1,6 +1,7 @@
 import type {
   DesktopAccessBrowserStatus,
   DesktopAccessControllerAuthority,
+  DesktopAccessExtensionPeer,
   DesktopAccessControllerConfig,
   DesktopAccessHelperStatus,
   DesktopAccessPermissionState,
@@ -44,6 +45,24 @@ const parseBrowserMode = (value: unknown): DesktopBrowserMode | null =>
 const parseBrowserRuntime = (value: unknown): DesktopBrowserRuntimeState =>
   value === 'available' || value === 'missing' ? value : 'unknown';
 
+const asNonEmptyNullableString = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const parseExtensionPeer = (value: unknown): DesktopAccessExtensionPeer | null => {
+  if (!isRecord(value)) return null;
+  const state = value.state === 'connected' || value.state === 'waiting' ? value.state : null;
+  if (!state) return null;
+  const attachedRaw = value.attached_tab_count ?? value.attachedTabCount;
+  return {
+    state,
+    browserName: asNonEmptyNullableString(value.browser_name ?? value.browserName),
+    extensionVersion: asNonEmptyNullableString(value.extension_version ?? value.extensionVersion),
+    paused: Boolean(value.paused),
+    attachedTabCount: Math.max(0, Math.trunc(asNumber(attachedRaw, 0))),
+    connectedBrowsers: asStringArray(value.connected_browsers ?? value.connectedBrowsers),
+  };
+};
+
 const parseBrowserStatus = (raw: Record<string, unknown>): DesktopAccessBrowserStatus => {
   const configured = typeof raw.enabled === 'boolean' ? raw.enabled : Boolean(raw.configured);
   const rawConn = raw.extension ?? raw.state;
@@ -65,6 +84,8 @@ const parseBrowserStatus = (raw: Record<string, unknown>): DesktopAccessBrowserS
     extension,
     reconnect_token_configured: Boolean(raw.reconnect_token_configured),
     last_error: parseBridgeError(raw.last_error),
+    stable_targeting: Boolean(raw.stable_targeting),
+    extensionPeer: parseExtensionPeer(raw.extension_peer ?? raw.extensionPeer),
   };
 };
 

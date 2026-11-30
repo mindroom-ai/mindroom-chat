@@ -135,6 +135,8 @@ const makeSnapshot = (overrides?: Partial<DesktopAccessSnapshot>): DesktopAccess
       extension: 'disabled',
       reconnect_token_configured: false,
       last_error: null,
+      stable_targeting: false,
+      extensionPeer: null,
     },
   },
   consent: {
@@ -146,6 +148,7 @@ const makeSnapshot = (overrides?: Partial<DesktopAccessSnapshot>): DesktopAccess
     gui_permissions_ready: false,
   },
   relaunchRequired: false,
+  browserExtension: null,
   ...overrides,
 });
 
@@ -199,6 +202,8 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
         extension: 'disabled' as const,
         reconnect_token_configured: false,
         last_error: null,
+        stable_targeting: false,
+        extensionPeer: null,
       };
       const nextMode = req.mode !== undefined ? req.mode : prevBrowser.mode;
       snapshot = {
@@ -245,6 +250,15 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
       };
       return { ok: true as const, value: snapshot };
     }),
+    openBrowserExtensionDir: vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        ok: true,
+        extensionDir:
+          snapshot.browserExtension?.extensionDir ??
+          '/Users/alice/Library/Application Support/MindRoom/browser-extension',
+      },
+    })),
   };
   mocks.bridge = {
     onShellEvent: (listener) => {
@@ -525,6 +539,8 @@ describe('ThisMacSettingsPage', () => {
             extension: 'disabled',
             reconnect_token_configured: false,
             last_error: null,
+            stable_targeting: false,
+            extensionPeer: null,
           },
         },
       })
@@ -565,6 +581,8 @@ describe('ThisMacSettingsPage', () => {
             extension: 'disconnected',
             reconnect_token_configured: false,
             last_error: 'npx executable not found',
+            stable_targeting: false,
+            extensionPeer: null,
           },
         },
       })
