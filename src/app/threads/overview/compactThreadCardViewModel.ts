@@ -63,7 +63,6 @@ const getMemberVersion = (state: RoomState | undefined) => {
   const bump = () => memberVersions.set(state, memberVersions.get(state)! + 1);
   memberVersions.set(state, 0);
   state.on(RoomStateEvent.Members, bump);
-  state.on(RoomStateEvent.Update, bump); // Includes out-of-band members.
   return 0;
 };
 

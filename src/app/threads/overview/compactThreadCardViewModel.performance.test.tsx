@@ -111,7 +111,7 @@ afterEach(() => {
 });
 
 describe('compact card formatting work', () => {
-  it('skips formatting unchanged values even when records and cache coverage are rebuilt', () => {
+  it('skips formatting unchanged cards after a sync with no member updates', () => {
     // `format` is a getter on the prototype, which lib.es5 types as a method.
     const format = vi.spyOn(Intl.NumberFormat.prototype as { format: unknown }, 'format', 'get');
     const harness = mount(room, [record('$a'), record('$b')]);
@@ -122,6 +122,7 @@ describe('compact card formatting work', () => {
     const rebuilt = [record('$a'), record('$b')];
     rebuilt[0]!.absoluteIndex = 10;
     rebuilt[0]!.cache.eventCount = 500;
+    room.currentState.setStateEvents([]);
     harness.update(rebuilt);
     expect(harness.models[0]).toBe(original[0]);
     expect(harness.models[1]).toBe(original[1]);
@@ -155,19 +156,19 @@ describe('compact card formatting work', () => {
   });
 
   it('invalidates on out-of-band member loading and subscribes only once per RoomState', () => {
-    const events = [RoomStateEvent.Members, RoomStateEvent.Update] as const;
-    const listeners = () => events.map((event) => room.currentState.listenerCount(event));
+    const listeners = () => room.currentState.listenerCount(RoomStateEvent.Members);
     const initial = listeners();
-    const first = mount(room, [record('$a')]);
-    const other = mount(room, [record('$a')]);
-    expect(listeners()).toEqual(initial.map((count) => count + 1));
+    const records = [record('$a')];
+    const first = mount(room, records);
+    const other = mount(room, records);
+    expect(listeners()).toBe(initial + 1);
     expect(first.models[0]!.previewText).toContain('@bob:server');
     expect(other.models[0]!.previewText).toContain('@bob:server');
 
     room.currentState.markOutOfBandMembersStarted();
     room.currentState.setOutOfBandMembers([memberEvent(room, '@bob:server', 'Bob')]);
-    first.update([record('$a')]);
-    other.update([record('$a')]);
+    first.update(records);
+    other.update(records);
     expect(first.models[0]!.previewText).toContain('Bob');
     expect(other.models[0]!.previewText).toContain('Bob');
     first.unmount();

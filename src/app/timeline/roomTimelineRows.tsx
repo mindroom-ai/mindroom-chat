@@ -426,7 +426,8 @@ type TimelineRowContentProps = {
   tileKey: VirtualItem['key'];
   roomRowIndex: number | undefined;
   row: TimelineMessageRow | undefined;
-  dividerDay: string | undefined;
+  localDay: string;
+  dayDivider: boolean | undefined;
   unreadDivider: boolean | undefined;
   unreadMarkerRef: Ref<HTMLDivElement>;
   messageData: TimelineMessageData;
@@ -480,7 +481,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
       <>
         {p.forkDividerNode}
         {p.unreadDivider && <UnreadDivider separatorRef={p.unreadMarkerRef} />}
-        {p.dividerDay !== undefined && <DayDivider ts={message.event.getTs()} />}
+        {p.dayDivider && <DayDivider ts={message.event.getTs()} />}
         {p.forkDraftPrefixClassName ? (
           <div className={p.forkDraftPrefixClassName} data-fork-draft-prefix="true">
             {rendered}
@@ -713,7 +714,8 @@ export const renderTimelineTiles = (p: {
           liveExpansionCandidate={row && p.isLiveExpansionCandidate?.(id)}
           unreadMarkerRef={unreadMarkerRef}
           unreadDivider={context?.unreadDivider}
-          dividerDay={row && context?.dayDivider ? localDayKey : undefined}
+          localDay={localDayKey}
+          dayDivider={context?.dayDivider}
           turnBreakFold={turnBreak?.fold}
           turnBreakOpen={turnBreak?.open}
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}

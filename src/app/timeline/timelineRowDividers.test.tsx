@@ -6,6 +6,7 @@ import { renderTimelineTiles } from './roomTimelineRows';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
+import { Time } from '../messages/Time';
 
 // A row whose render gives nothing (an event of a type the timeline draws no row for, kept in the
 // list by the developer setting `showHiddenEvents`, or one that decrypted to such a type) takes no
@@ -219,17 +220,19 @@ it('moves a quiet-marker tile without rebuilding its content until data changes'
   act(() => renderer.unmount());
 });
 
-it('refreshes a mounted date divider after midnight on a placement-only render', () => {
+it('refreshes mounted date dividers and message headers after midnight on a placement-only render', () => {
   vi.stubEnv('TZ', 'America/Los_Angeles');
   vi.useFakeTimers();
   const today = new Date(2026, 10, 3, 12).getTime();
   vi.setSystemTime(today);
-  const draw = vi.fn(renderEvent);
+  const draw = vi.fn(({ event: rowEvent, collapse }: TimelineMessageRow) =>
+    collapse ? null : <Time ts={rowEvent.getTs()} hour24Clock />
+  );
   const args = {
     roomWindowRows: [
       event('$previous', 'm.room.message', today - DAY),
       event('$today', 'm.room.message', today),
-      event('$same-day', 'm.room.message', today + 1),
+      event('$same-day', 'm.room.message', today + 5 * 60_000),
     ],
     ignoredUsersSet: new Set<string>(),
     showHiddenEvents: false,
@@ -256,7 +259,10 @@ it('refreshes a mounted date divider after midnight on a placement-only render',
     renderer = create(frame(0));
   });
   const dividerText = () => text(renderer.root.findByProps({ role: 'separator' }));
+  const nonDividerHeader = () =>
+    text(renderer.root.findByProps({ 'data-index': 2 }).findByType('time'));
   expect(dividerText()).toBe('Today');
+  expect(nonDividerHeader()).toBe('12:05');
   draw.mockClear();
   vi.setSystemTime(new Date(2026, 10, 3, 18)); // UTC day changed, but the local day did not.
   act(() => renderer.update(frame(100)));
@@ -265,7 +271,7 @@ it('refreshes a mounted date divider after midnight on a placement-only render',
   vi.setSystemTime(new Date(2026, 10, 4));
   act(() => renderer.update(frame(200)));
   expect(dividerText()).toBe('Yesterday');
-  expect(draw.mock.calls.map(([row]) => row.eventId)).toEqual(['$today']);
+  expect(nonDividerHeader()).toBe('Yesterday 12:05');
   act(() => renderer.unmount());
 });
 
