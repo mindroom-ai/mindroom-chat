@@ -13,7 +13,7 @@ it('reads current keyed state and permissions when an Activity reconnects', () =
   const mx = createClient({ baseUrl: 'https://matrix.example.org', userId });
   const room = new Room('!room:example.org', mx, userId);
   function Probe() {
-    const title = useStateEvent(room, StateEvent.RoomName)?.getContent().name;
+    const title: unknown = useStateEvent(room, StateEvent.RoomName)?.getContent().name;
     const name = typeof title === 'string' ? title : 'unnamed';
     const power = usePowerLevels(room).state_default;
     const creator = useRoomCreators(room).has(userId);
