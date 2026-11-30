@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
+import { isInteractionActive, observeUserInteraction } from '../../navigation/motionState';
 import {
   CHANGE_SAVE_GAP_MS,
   dropRedactedContent,
@@ -131,7 +132,7 @@ describe('keepRedactionsInSavedSync', () => {
 
   it.each([
     ['a redaction', REDACTION_SAVE_GAP_MS, () => synced('m.room.redaction', '$next')],
-    ['a state change', CHANGE_SAVE_GAP_MS, () => stateEvent('$next')],
+    ['a state change', 60_000, () => stateEvent('$next')],
   ] as const)(
     'honors the save gap for %s after the SDK saves at startup',
     async (_kind, gap, next) => {
@@ -355,12 +356,14 @@ describe('keepRedactionsInSavedSync', () => {
     expect(store.save).toHaveBeenCalledTimes(2);
   });
 
-  it('flushes a waiting save immediately on hide even during navigation motion', async () => {
+  it('flushes a waiting save immediately on hide even during pointer interaction', () => {
     const page = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' });
     vi.stubGlobal('document', page);
+    const unobserve = observeUserInteraction(page);
+    const { mx, emitter, store } = makeClient();
+    const stop = keepRedactionsInSavedSync(mx, isInteractionActive);
     try {
-      const { mx, emitter, store } = makeClient();
-      const stop = keepRedactionsInSavedSync(mx, () => true);
+      page.dispatchEvent(new Event('pointerdown'));
       batch(emitter, [synced('m.room.redaction', '$remove')]);
       expect(store.save).not.toHaveBeenCalled();
 
@@ -368,8 +371,9 @@ describe('keepRedactionsInSavedSync', () => {
       page.visibilityState = 'hidden';
       page.dispatchEvent(new Event('visibilitychange'));
       expect(store.save).toHaveBeenCalledOnce();
-      stop();
     } finally {
+      stop();
+      unobserve();
       vi.unstubAllGlobals();
     }
   });

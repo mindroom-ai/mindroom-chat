@@ -27,9 +27,9 @@ import { dropSettledScheduledTasks } from './savedSyncScheduledTasks';
 // agent withdrawing its draft) is saved at once, and redactions that come in a burst (a moderator
 // removing several messages) then share one more save, REDACTION_SAVE_GAP_MS after the last one
 // ended. Other changes wait CHANGE_SAVE_GAP_MS after the last save, so busy rooms do not save
-// with every batch. Navigation motion defers these saves, but hiding the page flushes a waiting
-// save at once. A batch the SDK
-// saves itself holds everything before it, so a save still waiting is dropped then.
+// with every batch. Active interaction defers these saves, but hiding the page flushes a waiting
+// save at once. A batch the SDK saves itself holds everything before it, so a save still waiting
+// is dropped then.
 //
 // The saved sync keeps each event as the server sent it, so a deleted message kept its text there,
 // with its edits, for as long as the saved timeline held it. Before each save, the text of every
@@ -40,7 +40,7 @@ import { dropSettledScheduledTasks } from './savedSyncScheduledTasks';
 /** The least time between the end of one save and the start of the next, for a redaction. */
 export const REDACTION_SAVE_GAP_MS = 2_000;
 /** The same for other changes: state events, account data and the account's read receipts. */
-export const CHANGE_SAVE_GAP_MS = 10_000;
+export const CHANGE_SAVE_GAP_MS = 60_000;
 const NAVIGATION_SAVE_RETRY_MS = 500;
 
 // The read marker moves with every room read and is kept by the server; it alone saves nothing.
