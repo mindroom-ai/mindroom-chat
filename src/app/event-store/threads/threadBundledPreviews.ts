@@ -27,7 +27,8 @@ const bundledEventCache = new WeakMap<object, CachedBundledEvent>();
 /** Detached presentation events: reading a bundle must not load a thread or advance receipts. */
 export const getBundledThreadPreviews = (
   room: Room,
-  root: MatrixEvent | undefined
+  root: MatrixEvent | undefined,
+  scope: 'all' | 'title' = 'all'
 ): {
   title?: MatrixEvent;
   reply?: MatrixEvent;
@@ -135,6 +136,9 @@ export const getBundledThreadPreviews = (
     if (!title && isFoldedSecretRequestEvent(event, room.myUserId || undefined)) return undefined;
     return event;
   };
+  const title = read('io.mindroom.title', true);
+  if (scope === 'title') return { title };
+
   const latest = bundle.latest_event;
   const editTs = object(latest) ? getSameSenderBundledEdit(latest)?.origin_server_ts : undefined;
   const latestTs =
@@ -142,7 +146,7 @@ export const getBundledThreadPreviews = (
       ? Math.max(latest.origin_server_ts, typeof editTs === 'number' ? editTs : -Infinity)
       : undefined;
   return {
-    title: read('io.mindroom.title', true),
+    title,
     reply: read('io.mindroom.latest_reply', false),
     ...(object(latest) && typeof latest.event_id === 'string' && latestTs !== undefined
       ? { latest: { id: latest.event_id, ts: latestTs } }

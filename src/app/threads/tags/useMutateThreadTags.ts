@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { useStore } from 'jotai';
+import i18n from 'i18next';
 import { EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -15,8 +16,10 @@ import {
 import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { isSnoozedAt, parseThreadSnooze } from '../../event-store/threads/threadSnooze';
-import { resolveThreadSummaryInfo } from '../../event-store/threads/threadPresentation';
-import { getVisibleThreadEventBodyPreviewText } from '../../event-store/threads/threadUtils';
+import {
+  getThreadPrimarySummaryText,
+  resolveThreadPrimaryPresentation,
+} from '../../event-store/threads/threadPresentation';
 import { truncateRecentThreadSummaryText } from '../../event-store/threads/recentThreadSummaryUtils';
 import {
   clearPendingThreadTag,
@@ -115,9 +118,15 @@ const getEffectiveSnoozeTag = (room: Room, threadRootId: string) => {
 };
 
 const getUndoTitle = (room: Room, threadRootId: string): string | undefined => {
-  const title =
-    resolveThreadSummaryInfo({ thread: room.getThread(threadRootId) })?.summaryText ??
-    getVisibleThreadEventBodyPreviewText(getResolvableThreadRootEvent(room, threadRootId));
+  const title = getThreadPrimarySummaryText(
+    resolveThreadPrimaryPresentation({
+      room,
+      threadRootId,
+      thread: room.getThread(threadRootId),
+      rootEvent: getResolvableThreadRootEvent(room, threadRootId),
+    }),
+    i18n.t
+  );
   return title ? truncateRecentThreadSummaryText(title) : undefined;
 };
 

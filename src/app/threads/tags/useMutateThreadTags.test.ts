@@ -2,9 +2,7 @@ import React from 'react';
 import { createStore, Provider } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import type { Room } from 'matrix-js-sdk/lib/models/room';
-import { EventTimeline, type MatrixClient } from 'matrix-js-sdk';
+import { EventTimeline, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   getPendingThreadTagRootIds,
@@ -18,6 +16,7 @@ import {
   MINDROOM_THREAD_TAGS_EVENT,
 } from '../../event-store/threads/threadTags';
 import { getValidThreadRootEvent } from '../../event-store/threads/threadUtils';
+import bundledThreadRoot from '../../event-store/threads/fixtures/thread-summary-continued.json';
 import { clearThreadResolveUndo, threadResolveUndoStackAtom } from './threadResolveUndo';
 import { setThreadResolved, undoThreadResolve, useMutateThreadTags } from './useMutateThreadTags';
 
@@ -119,6 +118,7 @@ const makeRoom = (
     getThread: (threadId: string) =>
       threadId === '$root' ? ({ rootEvent: makeThreadRootEvent('$root') } as never) : undefined,
     findEventById: (eventId: string) => eventsById[eventId],
+    getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
     getLiveTimeline: () => ({
       getState: () => ({
         getStateEvents: (eventType: string, stateKey?: string) =>
@@ -169,6 +169,24 @@ describe('useMutateThreadTags', () => {
   });
 
   describe('resolve Undo', () => {
+    it('names an unopened thread by its bundled title instead of its root body', async () => {
+      const { room_id: roomId, event_id: rootId, sender: userId } = bundledThreadRoot;
+      const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
+      vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$resolved' });
+      const room = new Room(roomId, mx, userId, { timelineSupport: true });
+      room.getUnfilteredTimelineSet().addLiveEvent(new MatrixEvent(bundledThreadRoot), {
+        addToState: false,
+      });
+      const store = createStore();
+
+      await setThreadResolved(mx, room, rootId, true, store);
+
+      expect(store.get(threadResolveUndoStackAtom).at(-1)?.title).toBe(
+        'Release checklist and launch dates'
+      );
+      expect(room.getThread(rootId)).toBeNull();
+    });
+
     const pop = (mx: MatrixClient, store: ReturnType<typeof createStore>) => {
       const stack = store.get(threadResolveUndoStackAtom);
       const entry = stack.at(-1)!;
