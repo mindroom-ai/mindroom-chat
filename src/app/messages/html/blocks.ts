@@ -2,11 +2,7 @@ import { Element } from 'html-react-parser';
 import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import { isText, type ChildNode } from 'domhandler';
 import { parseInlineMD } from '../../rich-text/markdown/inline/parser';
-import {
-  findBlocksMD,
-  parseBlockMD,
-  parseBlockMDWithRules,
-} from '../../rich-text/markdown/block/parser';
+import { parseBlockMD, parseBlockMDWithRules } from '../../rich-text/markdown/block/parser';
 import {
   escapeMarkdownInlineSequences,
   unescapeMarkdownInlineSequences,
@@ -16,7 +12,6 @@ import {
   BLOCK_MD_RULES,
   CodeBlockRule,
   SENT_BLOCK_MD_RULES,
-  TableRule,
 } from '../../rich-text/markdown/block/rules';
 import { sanitizeText } from '../../rich-text/sanitize';
 import {
@@ -143,22 +138,13 @@ const mapMarkdownOutsideParserBlocks = (
   return output;
 };
 
-const normalizeMarkdownDashLists = (markdown: string, allowTables: boolean): string =>
+const normalizeMarkdownDashLists = (markdown: string): string =>
   mapMarkdownOutsideParserBlocks(markdown, (text) =>
     text
       .split('\n')
-      .map((line, index, lines) => {
+      .map((line) => {
         const listItem = line.match(MARKDOWN_LIST_ITEM_REG);
         if (!listItem || listItem[2] !== '-') return line;
-
-        // A single-dash table delimiter can also look like a dash list item.
-        const header = lines[index - 1];
-        if (
-          allowTables &&
-          header?.includes('|') &&
-          findBlocksMD(`${header}\n${line}`, SENT_BLOCK_MD_RULES)[0]?.rule === TableRule
-        )
-          return line;
 
         return `${listItem[1]}*${listItem[3]}${listItem[4]}`;
       })
@@ -329,7 +315,7 @@ const formatMarkdownPreviewSegment = (
     markdownLines = [];
     if (!markdown.trim()) return;
 
-    const normalizedMarkdown = normalizeMarkdownDashLists(markdown, allowTables);
+    const normalizedMarkdown = normalizeMarkdownDashLists(markdown);
     const literalMarkerMarkdown = preserveListContainedToolMarkers(normalizedMarkdown);
     const parsedHtml = parseBlockMDWithRules(
       sanitizeMarkdownText(literalMarkerMarkdown),

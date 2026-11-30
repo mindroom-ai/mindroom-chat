@@ -114,6 +114,7 @@ describe('formatMarkdownTextBodyAsHtml tables', () => {
   it.each([
     ['outer pipes', table],
     ['no outer pipes', 'Fruit | Crates\n--- | ---\nPear | 2'],
+    ['piped single-dash delimiter', '| Fruit | Crates |\n| - | - |\n| Pear | 2 |'],
     [
       'alignments and uneven rows',
       '| Fruit | Crates |\n| :---: | ---: |\n| Pear |\n| Plum | 2 | Extra |',
@@ -129,13 +130,18 @@ describe('formatMarkdownTextBodyAsHtml tables', () => {
     expect(tableStructure(formatMarkdownTextBodyAsHtml(markdown))).toBe(tableStructure(expected));
   });
 
-  it('keeps an unpiped single-dash delimiter from becoming a list item', () => {
+  it('treats an unpiped single-dash delimiter as a list item, not a table', () => {
     expect(formatMarkdownTextBodyAsHtml('Fruit | Crates\n- | -\nPear | 2')).toBe(
-      formatMarkdownTextBodyAsHtml(table)
+      'Fruit | Crates<br/><ul data-md="*"><li>| -</li></ul>Pear | 2'
     );
-    expect(formatMarkdownTextBodyAsHtml('- Fruit | Crates\n- | -')).toBe(
-      '<ul data-md="*"><li>Fruit | Crates</li><li>| -</li></ul>'
-    );
+  });
+
+  it('preserves the entire list item with code pipes immediately after a table', () => {
+    const markdown = `${table}\n- Count: \`sort records | uniq | wc -l\``;
+    const expected = markdownIt.render(markdown);
+
+    expect(expected).toContain('<li>Count: <code>sort records | uniq | wc -l</code></li>');
+    expect(tableStructure(formatMarkdownTextBodyAsHtml(markdown))).toBe(tableStructure(expected));
   });
 
   it('escapes inline math in table cells once', () => {
