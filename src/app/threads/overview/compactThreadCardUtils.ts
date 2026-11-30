@@ -58,26 +58,37 @@ const formatRelativeDelay = (deltaMs: number, t?: TFunction): string => {
   );
 };
 
+let scheduledFormatters:
+  | {
+      locale: string | undefined;
+      time: Intl.DateTimeFormat;
+      dateTime: Intl.DateTimeFormat;
+    }
+  | undefined;
+
 export const formatScheduledTime = (ts: number, t?: TFunction, locale?: string): string => {
   const now = Date.now();
   const deltaMs = ts - now;
 
   if (deltaMs < SIX_HOURS_MS) return formatRelativeDelay(deltaMs, t);
 
+  if (!scheduledFormatters || scheduledFormatters.locale !== locale) {
+    scheduledFormatters = {
+      locale,
+      time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }),
+      dateTime: new Intl.DateTimeFormat(locale, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      }),
+    };
+  }
   if (isSameCalendarDay(now, ts)) {
-    const time = new Intl.DateTimeFormat(locale, {
-      hour: 'numeric',
-      minute: '2-digit',
-    }).format(ts);
+    const time = scheduledFormatters.time.format(ts);
     return t?.('mindroomUi.threads.compactThreadCardUtils.atTime', { time }) ?? `at ${time}`;
   }
-
-  return new Intl.DateTimeFormat(locale, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(ts);
+  return scheduledFormatters.dateTime.format(ts);
 };
 
 export const getThreadScheduledDisplayText = (

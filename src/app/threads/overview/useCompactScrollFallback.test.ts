@@ -63,6 +63,47 @@ describe('useCompactScrollFallback', () => {
   afterEach(() => {
     document.body.replaceChildren();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('records in-card scroll without DOM scans and still restores the reader’s place', () => {
+    const ids = ['$a', '$b', '$c', '$d'];
+    const { view, show, scrollBy } = list(ids, 150);
+    const query = vi.spyOn(view, 'querySelectorAll');
+    const { rerender } = renderHook(
+      ({ live }) => useCompactScrollFallback(live, { current: view }),
+      { initialProps: { live: ids } }
+    );
+    expect(query).toHaveBeenCalledTimes(1);
+    query.mockClear();
+    const style = vi.spyOn(window, 'getComputedStyle');
+    const rects = [view, ...Array.from(view.children, (row) => row as HTMLElement)].map((row) =>
+      vi.spyOn(row, 'getBoundingClientRect')
+    );
+    scrollBy(20);
+    view.dispatchEvent(new Event('scroll'));
+    expect(query).not.toHaveBeenCalled();
+    expect(style).not.toHaveBeenCalled();
+    expect(rects.flatMap((rect) => rect.mock.calls)).toEqual([]);
+
+    // Cross a boundary using the committed rows and styles; record the new anchor immediately.
+    scrollBy(40);
+    view.dispatchEvent(new Event('scroll'));
+    expect(query).not.toHaveBeenCalled();
+    expect(style).not.toHaveBeenCalled();
+    expect(rects[0]).not.toHaveBeenCalled();
+    const live = ['$a', '$b', '$new', '$c', '$d'];
+    show(live);
+    rerender({ live });
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(view.scrollTop).toBe(310);
+
+    query.mockClear();
+    style.mockClear();
+    scrollBy(-310);
+    view.dispatchEvent(new Event('scroll'));
+    expect(query).not.toHaveBeenCalled();
+    expect(style).not.toHaveBeenCalled();
   });
 
   it("does not undo the reader's scroll that a render sees before its scroll event", () => {
