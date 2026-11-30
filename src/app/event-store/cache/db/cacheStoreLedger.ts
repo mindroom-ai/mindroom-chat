@@ -6,6 +6,7 @@ import {
   type CachedEventRecord,
   type CachedRoomLedgerRecord,
 } from './cacheStoreSchema';
+import { openCacheStore } from './cacheStoreDb';
 import { noteEvictionBytesFreed } from './cacheEviction';
 
 // ISSUE-207 P2.2 commit 1: room byte/activity ledger.
@@ -223,5 +224,19 @@ export const readLedgerSnapshot = async (db: IDBDatabase): Promise<CachedRoomLed
     transaction.oncomplete = () => resolve(rows);
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);
+  });
+};
+
+export const readRoomLedgerBytes = async (sessionId: string, roomId: string): Promise<number> => {
+  const db = await openCacheStore(sessionId);
+  if (!db) return 0;
+  return new Promise((resolve, reject) => {
+    const request = db
+      .transaction(ROOM_LEDGER_STORE, 'readonly')
+      .objectStore(ROOM_LEDGER_STORE)
+      .get(roomId);
+    request.onsuccess = () =>
+      resolve((request.result as CachedRoomLedgerRecord | undefined)?.approxBytes ?? 0);
+    request.onerror = () => reject(request.error);
   });
 };

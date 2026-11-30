@@ -24,6 +24,7 @@ export const enqueueRoomDeepHistoryJob = ({
   writeLease,
   canRun,
   reservePage,
+  skipEvictionCheck,
 }: {
   mx: MatrixClient;
   sessionId: string;
@@ -32,6 +33,7 @@ export const enqueueRoomDeepHistoryJob = ({
   writeLease: CacheStoreWriteLease;
   canRun: () => boolean;
   reservePage: ReserveHistoryPage;
+  skipEvictionCheck?: boolean;
 }): Promise<HistoryPage | undefined> =>
   scheduler.enqueue({
     roomId,
@@ -89,6 +91,7 @@ export const enqueueRoomDeepHistoryJob = ({
           beforeTokenForEarliest: response.end ?? null,
           roomTailLoaded: !gap,
           offlineProgressPatch,
+          skipEvictionCheck,
         });
         committedCount = chunk.length;
         return current() ? { events: saved?.events ?? [], exhausted: !next } : undefined;

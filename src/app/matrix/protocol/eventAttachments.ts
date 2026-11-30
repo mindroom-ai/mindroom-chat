@@ -6,7 +6,11 @@ import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from './inlineMedia';
 
 export const ESSENTIAL_BODY_MAX_BYTES = 32 * 1024 * 1024;
 export const AUTO_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
+export const BACKGROUND_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+export type AttachmentTier = 'essential' | 'images' | 'files';
 export type EventAttachment = {
+  tier: AttachmentTier;
+  size?: number;
   mxcUri: string;
   encryptedFile?: IEncryptedFile;
   mimeType?: string;
@@ -118,11 +122,17 @@ export const collectEventAttachments = (
         mxcUri: longText.mxcUri,
         encryptedFile: longText.encryptedFile,
         isV2ContentJson: longText.isV2ContentJson,
+        tier: 'essential',
         essential: true,
         autoDownload: true,
         maxBytes: ESSENTIAL_BODY_MAX_BYTES,
       });
-    const add = (url: unknown, file: unknown, info: Record<string, unknown>) => {
+    const add = (
+      tier: AttachmentTier,
+      url: unknown,
+      file: unknown,
+      info: Record<string, unknown>
+    ) => {
       const encryptedFile = record(file);
       const mxcUri = typeof encryptedFile.url === 'string' ? encryptedFile.url : url;
       if (
@@ -131,17 +141,19 @@ export const collectEventAttachments = (
         attachments.some((item) => item.mxcUri === mxcUri)
       )
         return;
-      const size = info.size;
+      const rawSize = info.size;
+      const size =
+        typeof rawSize === 'number' && Number.isFinite(rawSize) && rawSize >= 0
+          ? rawSize
+          : undefined;
       attachments.push({
         mxcUri,
+        tier,
+        size,
         encryptedFile: typeof encryptedFile.url === 'string' ? (file as IEncryptedFile) : undefined,
         mimeType: typeof info.mimetype === 'string' ? info.mimetype : undefined,
         essential: false,
-        autoDownload:
-          typeof size === 'number' &&
-          Number.isFinite(size) &&
-          size >= 0 &&
-          size <= AUTO_MEDIA_MAX_BYTES,
+        autoDownload: size !== undefined && size <= AUTO_MEDIA_MAX_BYTES,
       });
     };
     if (
@@ -149,11 +161,25 @@ export const collectEventAttachments = (
       (typeof content.msgtype === 'string' &&
         ['m.image', 'm.audio', 'm.video', 'm.file'].includes(content.msgtype))
     )
-      add(content.url, content.file, record(content.info));
+      add(
+        event.getType() === 'm.sticker' || content.msgtype === 'm.image' ? 'images' : 'files',
+        content.url,
+        content.file,
+        record(content.info)
+      );
     const info = record(content.info);
-    add(info.thumbnail_url, info.thumbnail_file, record(info.thumbnail_info));
+    add('images', info.thumbnail_url, info.thumbnail_file, record(info.thumbnail_info));
     readInlineMedia(content[INLINE_MEDIA_CONTENT_KEY])?.forEach((entry) => {
-      if (entry) add(entry.file.url, entry.file, { mimetype: entry.mimeType, size: entry.size });
+      if (!entry) return;
+      add(
+        !entry.mimeType || entry.mimeType.startsWith('image/') ? 'images' : 'files',
+        entry.file.url,
+        entry.file,
+        {
+          mimetype: entry.mimeType,
+          size: entry.size,
+        }
+      );
     });
     messages.set(key, { ...owner, attachments });
   });

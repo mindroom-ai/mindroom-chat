@@ -1294,6 +1294,7 @@ export const persistRoomChunkWithPreferLive = async ({
   threadId,
   mappedEvents,
   offlineProgressPatch,
+  skipEvictionCheck,
   writeLease = captureCacheStoreWriteLease(sessionId, room.roomId),
 }: {
   mx: MatrixClient;
@@ -1305,6 +1306,7 @@ export const persistRoomChunkWithPreferLive = async ({
   threadId?: string;
   writeLease?: CacheStoreWriteLease;
   mappedEvents?: MatrixEvent[];
+  skipEvictionCheck?: boolean;
   offlineProgressPatch?: RoomOfflineProgressPatch;
 }): Promise<(RoomEventCacheSnapshotWrite & { events: MatrixEvent[] }) | undefined> => {
   if (chunk.length === 0) return undefined;
@@ -1493,6 +1495,7 @@ export const persistRoomChunkWithPreferLive = async ({
     writeLease,
     roomSave,
     threadSaves,
+    skipEvictionCheck,
     offlineProgressPatch: (current) => {
       const patch =
         typeof offlineProgressPatch === 'function'

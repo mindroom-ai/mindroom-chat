@@ -25,6 +25,9 @@ import {
 import {
   collectEventAttachments,
   AUTO_MEDIA_MAX_BYTES,
+  BACKGROUND_IMAGE_MAX_BYTES,
+  type AttachmentTier,
+  type EventAttachment,
   ESSENTIAL_BODY_MAX_BYTES,
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
@@ -45,6 +48,7 @@ export type CachedAttachmentDownloadOptions = {
   eventId?: string;
   revisionTs?: number;
   revisionId?: string;
+  skipEvictionCheck?: boolean;
   writeLease?: CacheStoreWriteLease;
 };
 
@@ -273,7 +277,7 @@ export const downloadCachedAttachment = async (
         options.signal
       );
       if (options.signal?.aborted) throw abortError();
-      maybeScheduleEvictionCheck(sessionId);
+      if (!options.skipEvictionCheck) maybeScheduleEvictionCheck(sessionId);
     }
     return consumerBlob;
   } finally {
@@ -326,11 +330,38 @@ export const clearAttachmentRepositoryMemory = (): void => {
 
 export type PrefetchEventAttachmentsOptions = {
   includeAllMedia?: boolean;
+  tiers?: readonly AttachmentTier[];
+  maxImageBytes?: number;
+  skipEvictionCheck?: boolean;
   /** Only message bodies (long text): media and files wait until someone opens them. */
   essentialOnly?: boolean;
   canDownload?: () => Promise<boolean>;
   signal?: AbortSignal;
   writeLease?: CacheStoreWriteLease;
+};
+
+/** `false` skips the attachment; `undefined` means an unrestricted explicit download. */
+const prefetchByteLimit = (
+  attachment: EventAttachment,
+  {
+    tiers,
+    maxImageBytes = BACKGROUND_IMAGE_MAX_BYTES,
+    includeAllMedia,
+    essentialOnly,
+  }: PrefetchEventAttachmentsOptions
+): number | undefined | false => {
+  if (tiers) {
+    if (!tiers.includes(attachment.tier)) return false;
+    if (attachment.tier === 'essential') return ESSENTIAL_BODY_MAX_BYTES;
+    if (attachment.tier === 'images')
+      return attachment.size !== undefined && attachment.size <= maxImageBytes
+        ? maxImageBytes
+        : false;
+    return includeAllMedia ? undefined : false;
+  }
+  if (attachment.essential) return ESSENTIAL_BODY_MAX_BYTES;
+  if (essentialOnly || !(attachment.autoDownload || includeAllMedia)) return false;
+  return includeAllMedia ? undefined : AUTO_MEDIA_MAX_BYTES;
 };
 
 /** One bounded batch consuming ownership already admitted by canonical event persistence. */
@@ -352,12 +383,11 @@ export const prefetchEventAttachments = async (
       if (options.signal?.aborted) throw abortError();
       const writeLease = leases.get(message.roomId)!;
       if (!isCacheStoreWriteLeaseCurrent(writeLease)) continue;
+      const maxBytes = prefetchByteLimit(attachment, options);
+      if (maxBytes === false) continue;
       const cached = await getCachedAttachmentMetadata(sessionId, attachment.mxcUri);
-      const satisfied = hasCachedReference(cached, message);
       if (
-        !satisfied &&
-        (attachment.essential ||
-          (!options.essentialOnly && (attachment.autoDownload || options.includeAllMedia))) &&
+        !hasCachedReference(cached, message) &&
         (!options.canDownload || (await options.canDownload()))
       ) {
         try {
@@ -370,11 +400,8 @@ export const prefetchEventAttachments = async (
             essential: attachment.essential,
             signal: options.signal,
             writeLease,
-            maxBytes: attachment.essential
-              ? ESSENTIAL_BODY_MAX_BYTES
-              : options.includeAllMedia
-                ? undefined
-                : AUTO_MEDIA_MAX_BYTES,
+            maxBytes,
+            skipEvictionCheck: options.skipEvictionCheck,
           });
         } catch (error) {
           if (options.signal?.aborted) throw error;
