@@ -255,11 +255,10 @@ export const readJoinedRoomFromSavedSync = async (
           const db = open.result;
           try {
             if (!db.objectStoreNames.contains('sync')) return resolve(undefined);
-            // The SDK overwrites its single sync record under this key.
-            const read = db.transaction('sync').objectStore('sync').get('-');
+            const read = db.transaction('sync').objectStore('sync').getAll();
             read.onsuccess = () => {
-              const sync = read.result as { roomsData?: ISyncResponse['rooms'] } | undefined;
-              resolve(sync?.roomsData?.join?.[id]);
+              const records = read.result as { roomsData?: ISyncResponse['rooms'] }[];
+              resolve(records.map(({ roomsData }) => roomsData?.join?.[id]).find(Boolean));
             };
             read.onerror = () => reject(read.error);
           } finally {
