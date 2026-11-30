@@ -950,6 +950,17 @@ const collectSnapshotAttachmentOwners = (
     );
 };
 
+const isCachedSummaryRevision = (
+  raw: Partial<IEvent> | undefined,
+  { replacingEventId }: ThreadSummaryInfo
+): boolean => {
+  if (!raw || raw.unsigned?.redacted_because) return false;
+  if (!replacingEventId) return true;
+  const replacement = raw.unsigned?.['m.relations']?.[RelationType.Replace] as
+    Partial<IEvent> | undefined;
+  return replacement?.event_id === replacingEventId && !replacement.unsigned?.redacted_because;
+};
+
 /**
  * Publish a thread write's summary notices once it commits, so a thread keeps
  * its title when the notice is older than the cached tail the overview reads.
@@ -970,10 +981,7 @@ const publishCachedThreadSummaries = async (
       info.eventId ? loadCachedThreadEvent(sessionId, roomId, threadId, info.eventId) : undefined
     )
   );
-  const kept = summaries.filter((_info, index) => {
-    const event = cached[index];
-    return !!event && !event.unsigned?.redacted_because;
-  });
+  const kept = summaries.filter((info, index) => isCachedSummaryRevision(cached[index], info));
   if (kept.length > 0 && isCacheStoreWriteLeaseCurrent(lease))
     storeThreadSummaryInState(sessionId, roomId, threadId, ...kept);
 };
@@ -1585,16 +1593,9 @@ const publishRoomChunkSummaries = async (
   if (!isCacheStoreWriteLeaseCurrent(lease)) return;
   runThreadSummaryBatch(sessionId, roomId, () => {
     for (const [threadId, summaries] of summariesByThread) {
-      const kept = summaries.filter(({ eventId, replacingEventId }) => {
-        const raw = eventId ? cached.get(eventId) : undefined;
-        if (!raw || raw.unsigned?.redacted_because) return false;
-        if (!replacingEventId) return true;
-        const replacement = raw.unsigned?.['m.relations']?.[RelationType.Replace] as
-          Partial<IEvent> | undefined;
-        return (
-          replacement?.event_id === replacingEventId && !replacement.unsigned?.redacted_because
-        );
-      });
+      const kept = summaries.filter((info) =>
+        isCachedSummaryRevision(info.eventId ? cached.get(info.eventId) : undefined, info)
+      );
       if (kept.length) storeThreadSummaryInState(sessionId, roomId, threadId, ...kept);
     }
   });
