@@ -15,7 +15,7 @@ import {
 } from '../cache/db';
 import { persistRoomChunkWithPreferLive } from '../cache/eventRepository';
 import type { ReserveHistoryPage } from './deepHistoryJob';
-import type { BackfillScheduler } from './backfillScheduler';
+import type { BackfillJobPriority, BackfillScheduler } from './backfillScheduler';
 import {
   collectOverlapEventIds,
   GAP_FILL_OVERLAP_TAIL_LIMIT,
@@ -31,6 +31,8 @@ export type GapFillExecutorOptions = {
   /** The offline controller owns eligibility as well as bandwidth: 0 defers the room. */
   readonly pageAllowance: (roomId: string) => number;
   readonly reservePage: ReserveHistoryPage;
+  readonly priorityForRoom?: (roomId: string) => BackfillJobPriority;
+  readonly shouldSkipEviction?: (roomId: string) => boolean;
   readonly canSavePage: (roomId: string) => Promise<boolean>;
   readonly mx: MatrixClient;
   readonly sessionId: string;
@@ -73,6 +75,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     job: GapFillJob,
     signal: AbortSignal,
     writeLease: CacheStoreWriteLease,
+    priority: BackfillJobPriority,
     onCommitted: () => void,
     visited: Set<string>
   ): Promise<GapFillTurn> => {
@@ -129,6 +132,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
     const overlapEventIdSet = new Set(overlapEventIds);
     if (signal.aborted || !isCacheStoreWriteLeaseCurrent(writeLease)) return 'policy-deferred';
     if (!(await options.canSavePage(job.roomId))) return 'policy-deferred';
+    if (signal.aborted || !isCacheStoreWriteLeaseCurrent(writeLease)) return 'policy-deferred';
     const cursorKey = JSON.stringify([generation, fromToken]);
     if (visited.has(cursorKey)) return 'continuation-deferred';
     visited.add(cursorKey);
@@ -176,6 +180,7 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
             beforeTokenForEarliest: response.end ?? null,
             writeLease,
             roomTailLoaded: true,
+            skipEvictionCheck: priority === 4 || options.shouldSkipEviction?.(job.roomId),
           });
         } catch {
           return 'continuation-deferred';
@@ -228,17 +233,19 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
           let recovered = false;
           let result: GapFillTurn;
           const writeLease = captureCacheStoreWriteLease(sessionId, roomId);
+          const priority = options.priorityForRoom?.(roomId) ?? 1;
           // eslint-disable-next-line no-await-in-loop
           await scheduler
             .enqueue({
               roomId: job.roomId,
               kind: 'gap-fill',
-              priority: 1,
+              priority,
               execute: async (signal) => {
                 result = await runOnce(
                   job,
                   signal,
                   writeLease,
+                  priority,
                   () => {
                     recovered = true;
                   },

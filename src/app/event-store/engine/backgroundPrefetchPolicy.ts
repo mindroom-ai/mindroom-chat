@@ -55,13 +55,18 @@ export const isRoomEligibleForBackgroundPrefetch = (
 ): boolean => {
   if (room?.getMyMembership?.() !== KnownMembership.Join || room.isSpaceRoom?.()) return false;
   if (scope === 'current-room-only') return false;
-  if (scope === 'all-rooms' || directRoomIds.has(room.roomId)) return true;
+  if (scope === 'all-rooms') return true;
   const joinRule = room.getJoinRule?.();
   const memberCount = room.getJoinedMemberCount?.();
-  if (typeof memberCount !== 'number' || !Number.isFinite(memberCount) || memberCount < 0)
+  if (
+    joinRule === JoinRule.Public ||
+    (typeof memberCount === 'number' &&
+      (!Number.isFinite(memberCount) || memberCount < 0 || memberCount > PRIVATE_ROOM_MAX_MEMBERS))
+  )
     return false;
-  if (joinRule === JoinRule.Invite || joinRule === JoinRule.Private)
-    return memberCount <= PRIVATE_ROOM_MAX_MEMBERS;
+  if (directRoomIds.has(room.roomId)) return true;
+  if (typeof memberCount !== 'number') return false;
+  if (joinRule === JoinRule.Invite || joinRule === JoinRule.Private) return true;
   if (joinRule === JoinRule.Restricted || joinRule === JoinRule.KnockRestricted)
     return memberCount <= RESTRICTED_ROOM_MAX_MEMBERS;
   return false;

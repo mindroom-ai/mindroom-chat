@@ -1,6 +1,6 @@
 import type { IEvent, MatrixEvent, Room } from 'matrix-js-sdk';
 import { collectEventAttachments } from '../../matrix/protocol/eventAttachments';
-import type { BackfillScheduler } from './backfillScheduler';
+import type { BackfillJobPriority, BackfillScheduler } from './backfillScheduler';
 import type { HistoryPage } from './deepHistoryJob';
 import type { OfflineRoomStatus, RoomIntent } from './roomOfflineState';
 
@@ -32,6 +32,7 @@ export const saveOfflineAttachmentBatch = async ({
   scheduler,
   intent,
   live,
+  priority,
   current,
   canSave,
   prefetch,
@@ -41,6 +42,7 @@ export const saveOfflineAttachmentBatch = async ({
   scheduler: BackfillScheduler;
   intent: RoomIntent;
   live: boolean;
+  priority: BackfillJobPriority;
   current: () => boolean;
   canSave: () => Promise<boolean>;
   prefetch: (
@@ -62,7 +64,7 @@ export const saveOfflineAttachmentBatch = async ({
         roomId,
         threadId: live ? event.getId() : undefined,
         kind: 'room-attachments',
-        priority: 4,
+        priority,
         execute: async (signal) => {
           if (!current()) return;
           await prefetch(event, signal, async () => {

@@ -82,21 +82,24 @@ export const createRoomOfflineController = ({
       sessionId,
       [...rooms].filter(([, intent]) => intent.explicit).map(([roomId]) => roomId)
     );
+  const isForegroundRoom = (roomId: string) =>
+    focused === roomId || rooms.get(roomId)?.explicit === true;
   const eligible = (roomId: string) => {
-    const intent = rooms.get(roomId);
-    if (intent?.canceled) return false;
-    if (intent?.explicit || focused === roomId) return true;
+    if (rooms.get(roomId)?.canceled) return false;
+    if (isForegroundRoom(roomId)) return true;
     const scope = getPrefetchConfig().scope;
     return (
       scope === 'all-rooms' ||
       (scope === 'private-and-agent-rooms' &&
+        connection.getSnapshot().unmetered &&
         isRoomEligibleForBackgroundPrefetch(mx.getRoom(roomId), scope, readDirectRoomIds(mx)))
     );
   };
   const pauseReason = (roomId: string, checkAllowance = true): OfflineRoomStatus | undefined => {
     const intent = rooms.get(roomId);
     if (!started || !eligible(roomId)) return 'idle';
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return 'hidden';
+    if (globalThis.document?.hidden || globalThis.document?.visibilityState === 'hidden')
+      return 'hidden';
     if (!connection.getSnapshot().connected) return 'offline';
     if (!isCacheWritable()) return 'read-only';
     if (checkAllowance && !intent?.explicit && (intent?.used ?? 0) >= historyBudget())
@@ -149,13 +152,15 @@ export const createRoomOfflineController = ({
   ) => {
     const intent = state(roomId);
     const current = () => !pauseReason(roomId, false) && isCacheStoreWriteLeaseCurrent(lease);
-    const canSave = () => canSavePage(roomId, lease);
+    const backgroundWork = !isForegroundRoom(roomId);
+    const canSave = () => admitRoomWrite(roomId, lease);
     return saveOfflineAttachmentBatch({
       roomId,
       events,
       scheduler,
       intent,
       live,
+      priority: live && !backgroundWork ? 1 : 4,
       current,
       canSave,
       prefetch: (event, signal, canDownload) =>
@@ -164,6 +169,7 @@ export const createRoomOfflineController = ({
           writeLease: lease,
           includeAllMedia: intent.includeAllMedia,
           essentialOnly: !intent.explicit,
+          skipEvictionCheck: backgroundWork || !isForegroundRoom(roomId),
           canDownload,
         }),
     });
@@ -200,6 +206,15 @@ export const createRoomOfflineController = ({
     readTotalBytes: () => readSessionTotalCachedBytes(sessionId),
     getBudget: getCacheStoreByteBudget,
   });
+  const admitRoomWrite = async (roomId: string, lease?: CacheStoreWriteLease) => {
+    if (pauseReason(roomId, false)) return false;
+    if (isForegroundRoom(roomId)) return canSavePage(roomId, lease);
+    const admitted = await storageGate.canContinue();
+    if (!admitted && isObserved(roomId)) publish(roomId, { status: 'space' });
+    return admitted && !pauseReason(roomId, false);
+  };
+  const gapFillAllowance = (roomId: string) =>
+    isForegroundRoom(roomId) || connection.getSnapshot().unmetered ? allowance(roomId) : 0;
   const background = createBackgroundPrefetchSweep({
     mx,
     connection,
@@ -413,6 +428,7 @@ export const createRoomOfflineController = ({
         status: isCacheWritable() ? 'idle' : 'read-only',
       });
       onChanged(roomId);
+      onPolicyChange?.();
       background.kick();
     },
   };
@@ -420,6 +436,9 @@ export const createRoomOfflineController = ({
     controller,
     allowance,
     canSavePage,
+    gapFillAllowance,
+    canSaveForGapFill: async (id: string) => gapFillAllowance(id) > 0 && admitRoomWrite(id),
+    isForegroundRoom,
     reservePage,
     recheck,
     setActiveSpace: (spaceId: string | undefined) => {

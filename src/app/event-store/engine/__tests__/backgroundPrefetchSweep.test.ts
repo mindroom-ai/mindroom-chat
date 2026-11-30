@@ -7,12 +7,15 @@ import { registerNavigationMotion } from '../../../navigation/motionState';
 import { INLINE_MEDIA_CONTENT_KEY } from '../../../matrix/protocol/inlineMedia';
 import { BACKGROUND_IMAGE_MAX_BYTES } from '../../../matrix/protocol/eventAttachments';
 import { createLegacyMediaClient } from '../../cache/__tests__/attachmentFixtures';
+import * as cacheDb from '../../cache/db';
 import { resetCacheHealthForTesting } from '../../cache/cacheHealth';
 import {
   __resetEvictionForTests,
   __setCacheStoreByteBudgetForTests,
   loadCachedAttachment,
   loadCachedRoomEvent,
+  loadRoomTailDiscontinuity,
+  markRoomTailDiscontinuity,
   openCacheStore,
   resetCacheStoreForTesting,
   ROOM_LEDGER_STORE,
@@ -35,6 +38,7 @@ afterEach(() => {
     .forEach((fn) => fn());
   __setCacheStoreByteBudgetForTests(undefined);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const text = (roomId: string, suffix: string, content: Record<string, unknown> = {}) => ({
@@ -67,7 +71,7 @@ const fixture = (initialScope: PrefetchScope = 'private-and-agent-rooms') => {
     rooms.set(room.roomId, room);
     return room;
   };
-  vi.spyOn(mx, 'getRoom').mockImplementation((id) => rooms.get(id) ?? null);
+  vi.spyOn(mx, 'getRoom').mockImplementation((id) => (id ? (rooms.get(id) ?? null) : null));
   vi.spyOn(mx, 'getRooms').mockImplementation(() => [...rooms.values()]);
   const sync = vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
   const request = vi
@@ -180,7 +184,7 @@ it('warms live timelines and essential bodies breadth-first, with active Space >
 
 it('honors scope and membership changes, and isolates failed rooms until recheck', async () => {
   const f = fixture('current-room-only');
-  const dm = f.add('dm', JoinRule.Public);
+  const dm = f.add('dm', JoinRule.Knock, 2);
   f.mx.store.storeAccountDataEvents([
     new MatrixEvent({ type: 'm.direct', content: { '@agent:test': [dm.roomId] } }),
   ]);
@@ -382,3 +386,44 @@ it('waits for Prepared, visible unmetered connectivity, and idle navigation', as
   moving = false;
   await vi.waitFor(() => expect(f.request).toHaveBeenCalledOnce());
 });
+
+it.each(['metered', 'above watermark'] as const)(
+  'defers a private background gap %s without evicting',
+  async (condition) => {
+    const f = fixture();
+    const room = f.add('private');
+    const { sessionId } = f.engine;
+    await updateRoomOfflineProgress(sessionId, room.roomId, { exhausted: true });
+    const marker = { markedAt: 1, prevBatch: 'gap', overlapEventIds: [] };
+    await markRoomTailDiscontinuity(sessionId, room.roomId, marker);
+    __setCacheStoreByteBudgetForTests(1_000_000);
+    const metered = condition === 'metered';
+    if (metered) f.setNetwork(true, false);
+    else await seedLedger(sessionId, '!other', 800_000);
+    const eviction = vi.spyOn(cacheDb, 'runCacheEvictionIfOverBudget');
+    const enqueue = vi.spyOn(f.engine.scheduler, 'enqueue');
+    f.engine.start();
+    f.mx.emit(ClientEvent.Sync, SyncState.Prepared, null);
+    if (metered) expect(f.engine.backgroundPageAllowance(room.roomId)).toBe(0);
+    await vi.waitFor(() =>
+      expect(enqueue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'gap-fill',
+          roomId: room.roomId,
+          priority: 4,
+        })
+      )
+    );
+    await vi.waitFor(() => expect(f.engine.scheduler.pendingJobs()).toHaveLength(0));
+    expect(f.request).not.toHaveBeenCalled();
+    expect(eviction).not.toHaveBeenCalled();
+    expect(await loadRoomTailDiscontinuity(sessionId, room.roomId)).toMatchObject(marker);
+
+    if (metered) f.setNetwork(true, true);
+    else await f.engine.offline.clear('!other');
+    await vi.waitFor(() =>
+      expect(f.request).toHaveBeenCalledExactlyOnceWith(room.roomId, 'gap', 200, 'b')
+    );
+    expect(eviction).not.toHaveBeenCalled();
+  }
+);

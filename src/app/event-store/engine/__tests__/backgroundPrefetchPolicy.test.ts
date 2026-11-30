@@ -22,7 +22,11 @@ const direct = new Set(['!dm']);
 
 describe('background prefetch policy', () => {
   it.each([
-    ['!dm', 'public', undefined, true],
+    ['!dm', undefined, undefined, true],
+    ['!dm', 'invite', 100, true],
+    ['!dm', 'public', 2, false],
+    ['!dm', 'invite', 101, false],
+    ['!dm', 'invite', NaN, false],
     ['!small', 'invite', 100, true],
     ['!small', 'private', 100, true],
     ['!large', 'invite', 101, false],
