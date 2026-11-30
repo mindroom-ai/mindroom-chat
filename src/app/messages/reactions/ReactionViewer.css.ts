@@ -20,7 +20,7 @@ export const Pill = style([
     flexShrink: 0,
     alignItems: 'center',
     gap: config.space.S100,
-    minBlockSize: toRem(32),
+    minBlockSize: toRem(36),
     paddingInline: config.space.S200,
     font: 'inherit',
     border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
@@ -30,11 +30,25 @@ export const Pill = style([
     cursor: 'pointer',
     selectors: {
       '&[aria-selected=true]': {
-        borderColor: color.Primary.ContainerLine,
+        borderColor: color.Primary.Main,
         backgroundColor: color.Primary.Container,
         color: color.Primary.OnContainer,
+        fontWeight: config.fontWeight.W600,
+        boxShadow: `inset 0 -2px 0 ${color.Primary.Main}`,
       },
-      '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: 1 },
+      '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: 2 },
+    },
+    '@media': {
+      '(forced-colors: active)': {
+        selectors: {
+          '&[aria-selected=true]': {
+            borderColor: 'Highlight',
+            borderBlockEndWidth: config.borderWidth.B500,
+            boxShadow: 'none',
+          },
+          '&:focus-visible': { outlineColor: 'Highlight' },
+        },
+      },
     },
   },
 ]);

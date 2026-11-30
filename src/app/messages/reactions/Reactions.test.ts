@@ -183,11 +183,16 @@ describe('Reactions', () => {
 
   const renderChip = (props: Partial<React.ComponentProps<typeof Reactions>> = {}) => {
     const onReactionToggle = vi.fn();
-    const parentGesture = vi.fn();
+    const parentGesture = vi.fn<(event: React.SyntheticEvent) => void>();
     renderDom(
       React.createElement(
         'div',
-        { onTouchStart: parentGesture, onTouchEnd: parentGesture, onContextMenu: parentGesture },
+        {
+          onTouchStart: parentGesture,
+          onTouchMove: parentGesture,
+          onTouchEnd: parentGesture,
+          onContextMenu: parentGesture,
+        },
         React.createElement(Reactions, {
           ...stopProps(new MockRelations(), streamingReply(), onReactionToggle),
           ...props,
@@ -197,10 +202,13 @@ describe('Reactions', () => {
     return { chip: screen.getByRole('button'), onReactionToggle, parentGesture };
   };
 
-  it('views a held reaction without toggling it on lift or passing the gesture to the message', () => {
+  it('inspects a held reaction without toggling on lift or swallowing touch events', () => {
     vi.useFakeTimers();
     const { chip, onReactionToggle, parentGesture } = renderChip();
-    fireEvent.touchStart(chip, { touches: [{ clientX: 8, clientY: 8 }] });
+    expect(chip.hasAttribute('data-reaction-chip')).toBe(true);
+    const touches = [{ clientX: 8, clientY: 8 }];
+    fireEvent.touchStart(chip, { touches });
+    fireEvent.touchMove(chip, { touches });
     actDom(() => {
       vi.advanceTimersByTime(LONG_PRESS_MS);
     });
@@ -208,7 +216,11 @@ describe('Reactions', () => {
     fireEvent.click(chip);
     expect(screen.getByRole('dialog').textContent).toBe('🔄');
     expect(onReactionToggle).not.toHaveBeenCalled();
-    expect(parentGesture).not.toHaveBeenCalled();
+    expect(parentGesture.mock.calls.map(([event]) => event.type)).toEqual([
+      'touchstart',
+      'touchmove',
+      'touchend',
+    ]);
   });
 
   it('views a read-only reaction on right click without passing it to the message', () => {

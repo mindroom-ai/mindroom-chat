@@ -7,6 +7,7 @@ import { RelationsEvent, type Relations } from 'matrix-js-sdk/lib/models/relatio
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useLongPress } from '../../lib/hooks/useLongPress';
+import { reactionShortcode } from '../../matrix/protocol/reactionAnnotations';
 import { Reaction, ReactionTooltipMsg } from './Reaction';
 import { ReactionsDialog } from './ReactionViewer';
 import { byFirstUse } from './reactionOrder';
@@ -33,12 +34,6 @@ type ReactionsProps = {
     /** Stop sends a fresh stop, taking back one an earlier run left. */
     resend?: boolean
   ) => void | Promise<boolean>;
-};
-
-const reactionShortcode = (events: MatrixEvent[]): string | undefined => {
-  const content = events[0]?.getContent?.<Record<string, unknown>>();
-  const shortcode = content?.shortcode ?? content?.['com.beeper.reaction.shortcode'];
-  return typeof shortcode === 'string' ? shortcode : undefined;
 };
 
 /** Follows reactions added, removed, or redacted on a message. */
@@ -75,24 +70,16 @@ function ReactionChip({ onInspect, onClick, ...props }: ReactionChipProps) {
       // Read-only chips can't toggle, but their reactors are still inspectable.
       disabled={false}
       aria-disabled={!onClick || undefined}
+      {...longPress}
+      data-reaction-chip=""
       onTouchStart={(evt) => {
-        evt.stopPropagation();
         suppressClick.current = false;
         longPress.onTouchStart(evt);
       }}
-      onTouchMove={(evt) => {
-        evt.stopPropagation();
-        longPress.onTouchMove(evt);
-      }}
       onTouchEnd={(evt) => {
-        evt.stopPropagation();
         // Android can dispatch contextmenu before the timer fires.
         if (suppressClick.current && evt.cancelable) evt.preventDefault();
         longPress.onTouchEnd(evt);
-      }}
-      onTouchCancel={(evt) => {
-        evt.stopPropagation();
-        longPress.onTouchCancel();
       }}
       onPointerDown={() => {
         suppressClick.current = false;

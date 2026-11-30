@@ -16,7 +16,10 @@ import { getMemberAvatarMxc, getMemberDisplayName } from '../../matrix/room';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRelations } from '../../matrix/hooks/useRelations';
-import { getActiveAnnotationsByKey } from '../../matrix/protocol/reactionAnnotations';
+import {
+  getActiveAnnotationsByKey,
+  reactionShortcode,
+} from '../../matrix/protocol/reactionAnnotations';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { AuthenticatedImage } from '../../avatars/AuthenticatedImage';
 import { UserAvatar } from '../../avatars/UserAvatar';
@@ -125,10 +128,16 @@ function ReactionViewer({ room, relations, initialKey }: ReactionViewerProps) {
       >
         {groups.map(([key, events], index) => {
           const active = index === selectedIndex;
-          const src = key.startsWith('mxc://')
-            ? mxcUrlToHttp(client, key, authenticatedMedia)
-            : undefined;
-          const label = revealDirectionControls(key);
+          const custom = key.startsWith('mxc://');
+          const src = custom ? mxcUrlToHttp(client, key, authenticatedMedia) : undefined;
+          const label = revealDirectionControls(
+            (custom ? reactionShortcode(events) : undefined) ?? key
+          );
+          const fallback = (
+            <Text as="span" size="Inherit" className={ReactionText}>
+              {label}
+            </Text>
+          );
           return (
             <button
               key={key}
@@ -148,14 +157,14 @@ function ReactionViewer({ room, relations, initialKey }: ReactionViewerProps) {
                   client={client}
                   src={src}
                   alt={label}
+                  fallback={fallback}
+                  showFallbackWhileLoading
                   style={{ width: '1.25em', height: '1.25em', objectFit: 'contain' }}
                 />
               ) : (
-                <Text as="span" size="Inherit" className={ReactionText}>
-                  {label}
-                </Text>
+                fallback
               )}
-              <Text as="span" size="T300">
+              <Text as="span" size="T300" style={{ fontWeight: 'inherit' }}>
                 {events.size}
               </Text>
             </button>

@@ -55,6 +55,9 @@ const saveShot = async (page: Page, layout: string) => {
   if (!SHOTS) return;
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/${layout}-reactions.png`, animations: 'disabled' });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  await page.screenshot({ path: `${SHOTS}/${layout}-reactions-dark.png`, animations: 'disabled' });
 };
 
 test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
