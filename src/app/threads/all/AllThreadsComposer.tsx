@@ -4,7 +4,6 @@ import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import classNames from 'classnames';
-import { liveCaptureAtom } from '../../composer/capture/liveCapture';
 import {
   ComposerMenuButton,
   ComposerRadioMenuEntry,
@@ -140,8 +139,6 @@ export function AllThreadsComposer({
   const [chosenTargetRoomId, setChosenTargetRoomId] = useAtom(
     spaceThreadsDestinationAtomFamily(draftKey)
   );
-  const hasLiveCapture = Boolean(useAtomValue(liveCaptureAtom));
-  const [captureTargetRoomId, setCaptureTargetRoomId] = useState<string | undefined>();
   const recentRooms = useAtomValue(getRecentRoomsAtom(myUserId));
   const [lastDestinations, setLastDestination] = useAtom(
     getAllThreadsLastDestinationAtom(myUserId)
@@ -196,46 +193,26 @@ export function AllThreadsComposer({
     roomLatestActivityTs,
     roomsById,
   ]);
-  const chosenTarget = eligibleRooms.find(({ room }) => room.roomId === chosenTargetRoomId);
-  const activeCaptureTargetId = hasLiveCapture ? captureTargetRoomId : undefined;
-  const captureTarget =
-    !chosenTarget && activeCaptureTargetId
-      ? eligibleRooms.find(({ room }) => room.roomId === activeCaptureTargetId)
-      : undefined;
   // A persisted draft for an unavailable destination stays parked until moved or cleared.
+  const chosenTarget = eligibleRooms.find(({ room }) => room.roomId === chosenTargetRoomId);
   const targetRoom =
-    chosenTarget ??
-    (hasDraft && chosenTargetRoomId ? undefined : (captureTarget ?? eligibleRooms[0]));
+    chosenTarget ?? (hasDraft && chosenTargetRoomId ? undefined : eligibleRooms[0]);
   const targetRoomId = targetRoom?.room.roomId;
-  useEffect(() => {
-    if (!hasLiveCapture) {
-      if (captureTargetRoomId !== undefined) setCaptureTargetRoomId(undefined);
-    } else if (!chosenTargetRoomId && targetRoomId && captureTargetRoomId === undefined) {
-      setCaptureTargetRoomId(targetRoomId);
-    }
-  }, [captureTargetRoomId, chosenTargetRoomId, hasLiveCapture, targetRoomId]);
-
   const previousAgentFilter = useRef(agentFilter);
   useEffect(() => {
     const audienceChanged = previousAgentFilter.current !== agentFilter;
     previousAgentFilter.current = agentFilter;
-    if (hasDraft && targetRoomId && chosenTargetRoomId === undefined) {
-      setChosenTargetRoomId(targetRoomId);
+    if (hasDraft) {
+      if (targetRoomId && chosenTargetRoomId === undefined) {
+        setChosenTargetRoomId(targetRoomId);
+      }
     } else if (
-      !hasDraft &&
       chosenTargetRoomId !== undefined &&
-      (targetRoomId !== chosenTargetRoomId || (!hasLiveCapture && audienceChanged))
+      (targetRoomId !== chosenTargetRoomId || audienceChanged)
     ) {
       setChosenTargetRoomId(undefined);
     }
-  }, [
-    agentFilter,
-    chosenTargetRoomId,
-    hasDraft,
-    hasLiveCapture,
-    setChosenTargetRoomId,
-    targetRoomId,
-  ]);
+  }, [agentFilter, chosenTargetRoomId, hasDraft, setChosenTargetRoomId, targetRoomId]);
 
   const roomThreadMode = useRoomThreadMode(targetRoomId ?? '', Boolean(targetRoom));
   const onRoomMessageSent = useCallback(
