@@ -114,6 +114,7 @@ type WarmThreadIndexEntry = {
   result: Omit<
     UseThreadIndexResult,
     | 'threadListLoading'
+    | 'threadListReady'
     | 'threadListSettled'
     | 'refreshRoomThreadList'
     | 'applyThreadOverviewRelationEvents'
@@ -161,6 +162,8 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   scheduledStatusMap: Map<string, ThreadScheduledStatus>;
   availableRoomTags: string[];
   roomThreadListThreads: Thread[];
+  /** Cleanup's list prerequisite: no server list is used, or every page loaded successfully. */
+  threadListReady: boolean;
   /**
    * The room's thread list is on, loaded, and not loading again, so its counts change by new
    * events from here on, not page by page. False while the list is off (Threads view, natural
@@ -495,6 +498,7 @@ export const useThreadIndex = ({
   // replies and edits brought in a few at a time.
   const threadsViewListed =
     !compactViewRequested && isRoomThreadOverviewActive(threadId, requestedThreadFilterState);
+  const listEnabled = compactViewRequested || threadsViewListed;
   const {
     threads: roomThreadListThreads,
     loading: roomThreadListLoading,
@@ -503,13 +507,14 @@ export const useThreadIndex = ({
     retry: refreshRoomThreadList,
   } = useRoomThreadList(
     room,
-    compactViewRequested || threadsViewListed,
+    listEnabled,
     overviewChanges,
     overviewRefreshCounter,
     paused,
     Boolean(warmPeek),
     threadId ? undefined : roomOverviewReuse?.reuseCacheRef
   );
+  const threadListLoadedSuccessfully = listEnabled && roomThreadListLoadedSuccessfully;
   const roomSurfaceEventEntries = useMemo(() => {
     if (warmPeek) return [] as TimelineEventEntry[];
     // Mutable SDK/event metadata can change without changing the timeline array identity.
@@ -894,10 +899,9 @@ export const useThreadIndex = ({
     ...data,
     // A frozen index does not prove the server list finished paging.
     threadListLoading: roomThreadListLoading,
-    threadListSettled:
-      (compactViewRequested || threadsViewListed) &&
-      roomThreadListLoadedSuccessfully &&
-      !roomThreadListLoading,
+    threadListReady:
+      !listEnabled || (roomThreadListLoadedSuccessfully && roomThreadListFullyLoaded),
+    threadListSettled: threadListLoadedSuccessfully && !roomThreadListLoading,
     refreshRoomThreadList,
     applyThreadOverviewRelationEvents,
   };

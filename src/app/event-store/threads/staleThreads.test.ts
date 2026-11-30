@@ -55,20 +55,25 @@ it.each<[14 | 30 | 60 | undefined]>([[undefined], [14], [30], [60]])(
     expect(result.eligible).toEqual([{ record: edge, lastActivityTs: edgeTs }]);
     expect(result.eligibleIds).toEqual(new Set(['$edge']));
     expect(result.skipped).toEqual([]);
+    expect(result.nextWakeTs).toBe(now + 1);
   }
 );
 
-it('omits resolved, ignored, unconfirmed, and undated records', () => {
-  const records = [
-    makeRecord('$resolved', { isResolved: true }),
-    makeRecord('$ignored', { isIgnored: true }),
-    makeRecord('~pending'),
-    makeRecord('$undated', { lastActivityTs: undefined }),
-  ];
-  const result = classifyStaleThreads({ records, pinnedIds, now });
-  expect(result.eligible).toEqual([]);
-  expect(result.skipped).toEqual([]);
-});
+it.each([cutoffTs, cutoffTs + 1])(
+  'omits resolved, ignored, unconfirmed, and undated records (activity time %s)',
+  (lastActivityTs) => {
+    const records = [
+      makeRecord('$resolved', { isResolved: true, lastActivityTs }),
+      makeRecord('$ignored', { isIgnored: true, lastActivityTs }),
+      makeRecord('~pending', { lastActivityTs }),
+      makeRecord('$undated', { lastActivityTs: undefined }),
+    ];
+    const result = classifyStaleThreads({ records, pinnedIds, now });
+    expect(result.eligible).toEqual([]);
+    expect(result.skipped).toEqual([]);
+    expect(result.nextWakeTs).toBeUndefined();
+  }
+);
 
 it('only reads signals for threads with a known base time at or before the cutoff', () => {
   const signalsOf = vi.fn(() => undefined);
@@ -110,6 +115,7 @@ it('uses cache fallback and the latest wake, outcome, or news, then sorts by age
     { record: woke, lastActivityTs: cutoffTs },
   ]);
   expect(result.skipped).toEqual([]);
+  expect(result.nextWakeTs).toBe(now + 1);
 });
 
 it('keeps streaming news from resetting age while still using the outcome', () => {

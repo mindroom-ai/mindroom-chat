@@ -1,7 +1,14 @@
 import { EventEmitter } from 'events';
 import { describe, expect, it, vi } from 'vitest';
-import { RoomEvent, type IEvent, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
-import { relistThreadsAfterGaps } from './threadListGaps';
+import {
+  RoomEvent,
+  type IEvent,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
+import { appJotaiStore } from '../../lib/state/jotaiStore';
+import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps';
 
 const ROOM = '!room:example.org';
 
@@ -32,20 +39,23 @@ const mapped = (raw: Partial<IEvent>) => {
   } as unknown as MatrixEvent;
 };
 
-const setup = (pages: { chunk: Partial<IEvent>[]; end?: string }[], knownTs: number) => {
+type Page = { chunk: Partial<IEvent>[]; end?: string };
+
+const setup = (pages: (Page | Promise<Page>)[], knownTs: number) => {
   const unfiltered = {};
   const room = Object.assign(new EventEmitter(), {
     roomId: ROOM,
     threadsTimelineSets: [{}, {}],
     getUnfilteredTimelineSet: () => unfiltered,
-    getThreads: () => [{ replyToEvent: { getTs: () => knownTs } }],
-    getThread: () => undefined,
+    getThreads: vi.fn(() => [{ replyToEvent: { getTs: () => knownTs } }]),
+    getThread: vi.fn<(id: string) => unknown>(),
     processListedThreadRoots: vi.fn<(events: MatrixEvent[], toStart: boolean) => void>(),
   });
   const requests: (string | null)[] = [];
   const mx = Object.assign(new EventEmitter(), {
     getRooms: () => [room],
     getEventMapper: () => mapped,
+    paginateEventTimeline: vi.fn<() => Promise<boolean>>(),
     createThreadListMessagesRequest: vi.fn(async (_roomId: string, from: string | null) => {
       requests.push(from);
       return pages[requests.length - 1] ?? { chunk: [] };
@@ -56,7 +66,18 @@ const setup = (pages: { chunk: Partial<IEvent>[]; end?: string }[], knownTs: num
     room.emit(RoomEvent.TimelineReset, room, timelineSet, false);
   const listedIds = () =>
     room.processListedThreadRoots.mock.calls.flatMap(([events]) => events.map((e) => e.getId()));
-  return { room, requests, gap, listedIds, stop };
+  const ready = threadListGapReadyAtom(room as unknown as Room);
+  return { room, requests, gap, listedIds, ready, stop, paginate: mx.paginateEventTimeline };
+};
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 };
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -97,5 +118,80 @@ describe('relistThreadsAfterGaps', () => {
     await settle();
     expect(requests).toEqual([null, null]);
     stop();
+  });
+
+  it('keeps cleanup off through a delayed failure and repairs from the earliest failed gap', async () => {
+    const first = deferred<Page>();
+    const chained = deferred<Page>();
+    const retry = deferred<Page>();
+    const { room, requests, gap, listedIds, ready, stop } = setup(
+      [first.promise, chained.promise, retry.promise, { chunk: [listedRoot('$missed', 700)] }],
+      600
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const transitions: boolean[] = [];
+    const unsubscribe = appJotaiStore.sub(ready, () => transitions.push(appJotaiStore.get(ready)));
+    try {
+      expect(appJotaiStore.get(ready)).toBe(true);
+      gap();
+      room.getThreads.mockReturnValue([{ replyToEvent: { getTs: () => 850 } }]);
+      gap();
+      expect(appJotaiStore.get(ready)).toBe(false);
+      expect(requests).toEqual([null]);
+
+      first.reject(new Error('first gap failed'));
+      await settle();
+      expect(requests).toEqual([null, null]);
+      chained.reject(new Error('chained gap failed'));
+      await settle();
+      expect(requests).toEqual([null, null, null]);
+      retry.reject(new Error('bounded retry failed'));
+      await settle();
+      expect(requests).toEqual([null, null, null]);
+      expect(appJotaiStore.get(ready)).toBe(false);
+
+      gap();
+      await settle();
+      expect(listedIds()).toEqual(['$missed']);
+      expect(transitions).toEqual([false, true]);
+    } finally {
+      unsubscribe();
+      stop();
+      warn.mockRestore();
+    }
+  });
+
+  it('retries a loaded thread whose gap marker was consumed before pagination failed', async () => {
+    const latest = { chunk: [listedRoot('$loaded', 900)] };
+    const { room, gap, ready, stop, paginate } = setup([latest, latest], 600);
+    const thread = {
+      initialEventsFetched: true,
+      pendingTimelineReset: true,
+      resetLiveTimeline: vi.fn(async () => {
+        thread.pendingTimelineReset = false;
+      }),
+      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => ({}) }),
+      emit: vi.fn(),
+    };
+    room.getThread.mockReturnValue(thread);
+    const page = deferred<boolean>();
+    paginate
+      .mockRejectedValueOnce(new Error('latest replies failed'))
+      .mockReturnValueOnce(page.promise);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      gap();
+      await settle();
+      expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
+      expect(paginate).toHaveBeenCalledTimes(2);
+      expect(appJotaiStore.get(ready)).toBe(false);
+
+      page.resolve(false);
+      await settle();
+      expect(appJotaiStore.get(ready)).toBe(true);
+    } finally {
+      stop();
+      warn.mockRestore();
+    }
   });
 });

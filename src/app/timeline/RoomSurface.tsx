@@ -1,5 +1,4 @@
 import {
-  Suspense,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -12,14 +11,10 @@ import {
 import { Direction } from 'matrix-js-sdk';
 import { Box, Spinner } from 'folds';
 import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
-import {
-  DEFAULT_STALE_THREAD_DAYS,
-  type StaleThreadCutoffDays,
-} from '../event-store/threads/staleThreads';
-import { lazyPart } from '../lib/lazyPart';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
-import { useInitialClientCatchup } from '../matrix/hooks/useInitialClientCatchup';
+import { useThreadListGapReady } from '../matrix/client/threadListGaps';
+import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
 import type { ThreadSortFreezeState } from '../event-store/threads/roomThreadOverviewModel';
 import { RoomThreadOverview } from '../threads/overview/RoomThreadOverview';
 import { useThreadSortFreezeController } from '../threads/overview/threadSortFreezeController';
@@ -58,7 +53,7 @@ import {
 import { useTimelineDebugTraceIds } from './timelineDebugController';
 import { useThreadIndex } from '../threads/overview/useThreadIndex';
 import { useReusedRoomOverview } from '../threads/overview/roomOverviewReuse';
-import { useRoomStaleThreads } from '../threads/overview/useRoomStaleThreads';
+import { useStaleCleanupDialog } from '../threads/overview/useStaleCleanupDialog';
 import {
   useCanToggleThreadTags,
   useRoomThreadResolutionMap,
@@ -93,10 +88,6 @@ import { CompactRoomSurface } from './CompactRoomSurface';
 import { RoomRowsTimeline } from './RoomRowsTimeline';
 import type { RoomTimelineProps } from './RoomTimeline';
 
-const ResolveOldThreadsDialog = lazyPart(
-  () => import('../threads/overview/ResolveOldThreadsDialog')
-);
-
 const NOOP = () => undefined;
 const EMPTY_THREAD_RECORD_MAP: ReadonlyMap<string, never> = new Map<string, never>();
 const NOOP_THREAD_ID_REF: MutableRefObject<string | undefined> = { current: undefined };
@@ -116,7 +107,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const env = useTimelineEnvironment();
   const { mx, alive, engine, sessionId, settings, filters } = env;
   const compactViewRequested = viewMode === 'compact';
-  const clientCatchingUp = useInitialClientCatchup(compactViewRequested ? mx : undefined);
   const plainConversation = viewMode === 'threaded' && !hasMindroomAgents;
   const listedFilterState = useMemo(
     () => listedThreadFilterState(threadFilterState, props.threadSections === true),
@@ -129,6 +119,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadId: undefined,
     viewMode,
   });
+  const clientSyncReadiness = useClientSyncReadiness(
+    compactViewRequested || viewState.showRoomThreadOverviewControls ? mx : undefined
+  );
+  const clientCatchingUp = !compactViewRequested || clientSyncReadiness === 'catching-up';
   const showThreadRepliesInRoom = viewMode === 'classic';
   const roomIdRef = useLatestRef(room.roomId);
   const prefetchDepthRef = useLatestRef(settings.prefetchDepth);
@@ -579,18 +573,8 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     ? threadIndex.compactThreadRecordMap
     : threadIndex.normalThreadRecordMap;
   const canToggle = useCanToggleThreadTags(room);
-  const [staleDialogState, setStaleDialogState] = useState<{
-    roomId: string;
-    scopeIds?: ReadonlySet<string>;
-    openedAt: number;
-  }>();
-  const openerRef = useRef<{
-    roomId: string;
-    element: Element;
-    surface: HTMLElement | null;
-    overview: HTMLElement | null;
-  }>(undefined);
-  const { eligibleIds, cutoffTs, classifyForDays, now } = useRoomStaleThreads({
+  const threadListGapReady = useThreadListGapReady(room);
+  const { staleCleanup, staleDialog } = useStaleCleanupDialog({
     room,
     records: overviewRecords,
     enabled:
@@ -598,76 +582,12 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       !paused &&
       !plainConversation &&
       viewState.showRoomThreadOverviewControls &&
+      clientSyncReadiness === 'live' &&
+      threadListGapReady &&
+      threadIndex.threadListReady &&
       threadIndex.triggersReady,
     snoozeNow: threadIndex.snoozeNow,
   });
-  const dialogOpen = Boolean(eligibleIds && staleDialogState?.roomId === room.roomId);
-  if (staleDialogState && !dialogOpen) setStaleDialogState(undefined);
-  const openStaleDialog = useCallback(
-    (scopeIds?: ReadonlySet<string>) => {
-      const element = document.activeElement;
-      if (element)
-        openerRef.current = {
-          roomId: room.roomId,
-          element,
-          surface: element.closest<HTMLElement>('[data-compact-room-surface]'),
-          overview: element.closest<HTMLElement>('[data-room-thread-overview]'),
-        };
-      setStaleDialogState({ roomId: room.roomId, scopeIds, openedAt: Date.now() });
-    },
-    [room.roomId]
-  );
-  const closeStaleDialog = useCallback(() => {
-    setStaleDialogState((current) => (current?.roomId === room.roomId ? undefined : current));
-  }, [room.roomId]);
-  useLayoutEffect(() => {
-    if (dialogOpen) return undefined;
-    const opener = openerRef.current;
-    openerRef.current = undefined;
-    if (!opener || opener.roomId !== room.roomId) return undefined;
-    const frame = requestAnimationFrame(() => {
-      if (
-        opener.element.isConnected ||
-        (document.activeElement && document.activeElement !== document.body)
-      )
-        return;
-      const target =
-        opener.surface?.querySelector<HTMLElement>('[data-compact-room-view]') ??
-        opener.overview?.querySelector<HTMLElement>('button:not([disabled])');
-      target?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [dialogOpen, room.roomId]);
-  const staleCleanup = useMemo(
-    () =>
-      eligibleIds && cutoffTs !== undefined
-        ? {
-            count: eligibleIds.size,
-            eligibleIds,
-            cutoffTs,
-            days: DEFAULT_STALE_THREAD_DAYS,
-            onOpen: openStaleDialog,
-          }
-        : undefined,
-    [cutoffTs, eligibleIds, openStaleDialog]
-  );
-  const dialogNow = Math.max(now, staleDialogState?.openedAt ?? 0);
-  const scopeIds = staleDialogState?.scopeIds;
-  const classifyDialog = useCallback(
-    (days: StaleThreadCutoffDays) => classifyForDays(days, scopeIds, dialogNow),
-    [classifyForDays, dialogNow, scopeIds]
-  );
-  const staleDialog = dialogOpen && (
-    <Suspense fallback={null}>
-      <ResolveOldThreadsDialog
-        key={room.roomId}
-        room={room}
-        classifyForDays={classifyDialog}
-        now={dialogNow}
-        onClose={closeStaleDialog}
-      />
-    </Suspense>
-  );
   const filterBarView = compactCards ? 'compact' : 'threads';
   const reuseCacheRef = props.roomOverviewReuse?.reuseCacheRef;
   const [measurement, setMeasurement] = useState<{

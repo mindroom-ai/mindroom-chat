@@ -1,3 +1,5 @@
+import { atom, type PrimitiveAtom } from 'jotai';
+import { useCallback, useSyncExternalStore } from 'react';
 import {
   Direction,
   RoomEvent,
@@ -11,6 +13,7 @@ import {
   type Room,
   type Thread,
 } from 'matrix-js-sdk';
+import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { watchRoomThreads } from '../watchRoomThreads';
 
 // A /sync answer carries at most the filter's events per room. Past that it is `limited`: the SDK
@@ -37,18 +40,43 @@ const listedActivityTs = (root: MatrixEvent): number =>
 /** The SDK patch keeps a loaded thread's gap here until an event or an open view moves past it. */
 type ThreadGap = { pendingTimelineReset?: unknown };
 
+const readiness = new WeakMap<Room, PrimitiveAtom<boolean>>();
+
+/** Cleanup needs the post-gap activity; ordinary cards can keep showing what they know. */
+export const threadListGapReadyAtom = (room: Room) => {
+  const ready = readiness.get(room) ?? atom(true);
+  readiness.set(room, ready);
+  return ready;
+};
+
+export const useThreadListGapReady = (room: Room): boolean => {
+  const ready = threadListGapReadyAtom(room);
+  return useSyncExternalStore(
+    useCallback((listener) => appJotaiStore.sub(ready, listener), [ready]),
+    useCallback(() => appJotaiStore.get(ready), [ready])
+  );
+};
+
 /**
  * A loaded thread whose newest events came in a gap loads its latest page again, as the SDK loads
  * a thread's first page: in a new segment after the gap, the replies before the gap would stay in
  * the old one, which cards do not read. An open thread's view moves past a gap at once and
  * recovers it itself, so a thread no longer holding its gap is left alone.
  */
-const catchUpLoadedThread = async (mx: MatrixClient, thread: Thread): Promise<void> => {
-  if (!(thread as unknown as ThreadGap).pendingTimelineReset) return;
-  await thread.resetLiveTimeline();
+const catchUpLoadedThread = async (
+  mx: MatrixClient,
+  thread: Thread,
+  unfinishedPages: WeakSet<Thread>
+): Promise<void> => {
+  const reset = (thread as unknown as ThreadGap).pendingTimelineReset;
+  if (!reset && !unfinishedPages.has(thread)) return;
+  // The reset consumes the SDK's gap marker even if pagination fails afterward.
+  unfinishedPages.add(thread);
+  if (reset) await thread.resetLiveTimeline();
   await mx.paginateEventTimeline(thread.getUnfilteredTimelineSet().getLiveTimeline(), {
     backwards: true,
   });
+  unfinishedPages.delete(thread);
   thread.emit(ThreadEvent.Update, thread);
 };
 
@@ -56,7 +84,12 @@ const catchUpLoadedThread = async (mx: MatrixClient, thread: Thread): Promise<vo
  * Reads the room's thread list from its newest activity until a root is no newer than `knownTs`
  * (the list is in order of latest activity) or the list ends, and hands each page to the SDK.
  */
-const relistSince = async (mx: MatrixClient, room: Room, knownTs: number): Promise<void> => {
+const relistSince = async (
+  mx: MatrixClient,
+  room: Room,
+  knownTs: number,
+  unfinishedPages: WeakSet<Thread>
+): Promise<void> => {
   const mapper = mx.getEventMapper();
   let from: string | null = null;
   for (;;) {
@@ -74,8 +107,13 @@ const relistSince = async (mx: MatrixClient, room: Room, knownTs: number): Promi
       .map((root) => room.getThread(root.getId() ?? ''))
       .filter((thread): thread is Thread => !!thread?.initialEventsFetched);
     room.processListedThreadRoots(news, false);
+    // Let every page finish before a chained relist can start.
     // eslint-disable-next-line no-await-in-loop
-    await Promise.all(loaded.map((thread) => catchUpLoadedThread(mx, thread)));
+    const results = await Promise.allSettled(
+      loaded.map((thread) => catchUpLoadedThread(mx, thread, unfinishedPages))
+    );
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw new Error('Refreshing a loaded thread failed', { cause: failure.reason });
     if (news.length < roots.length || !page.end || page.end === from) return;
     from = page.end;
   }
@@ -86,32 +124,41 @@ const relistSince = async (mx: MatrixClient, room: Room, knownTs: number): Promi
  * rooms whose list the app read (a room's thread list view creates its thread list timelines);
  * call it before the client starts. Returns a function that stops it.
  */
-export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) => {
-  // One read per room at a time; a gap during a read starts one more read from that gap.
-  const reading = new Map<Room, { again?: number }>();
-
-  const read = (room: Room, knownTs: number) => {
-    const current = reading.get(room);
-    if (current) {
-      current.again = Math.min(current.again ?? knownTs, knownTs);
-      return;
-    }
-    const state: { again?: number } = {};
-    reading.set(room, state);
-    relistSince(mx, room, knownTs)
-      .catch((error: unknown) => {
-        // eslint-disable-next-line no-console
-        console.warn('[threadList] reading the thread list after a sync gap failed:', error);
-      })
-      .finally(() => {
-        reading.delete(room);
-        if (state.again !== undefined) read(room, state.again);
-      });
-  };
-
-  return watchRoomThreads(mx, {
+export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
+  watchRoomThreads(mx, {
     onThread: () => undefined,
     onRoom: (room) => {
+      const unfinishedPages = new WeakSet<Thread>();
+      // Preserve any queued or failed portion of the gap until a read covers it.
+      let pendingTs: number | undefined;
+      let reading = false;
+      let stopped = false;
+      const read = async (knownTs: number) => {
+        pendingTs = Math.min(pendingTs ?? knownTs, knownTs);
+        if (reading) return;
+        reading = true;
+        const ready = threadListGapReadyAtom(room);
+        appJotaiStore.set(ready, false);
+        let retry = true; // One extra attempt per drain, even if no further gap arrives.
+        while (!stopped && pendingTs !== undefined) {
+          const since = pendingTs;
+          pendingTs = undefined;
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            await relistSince(mx, room, since, unfinishedPages);
+          } catch (error) {
+            // eslint-disable-next-line no-console
+            console.warn('[threadList] reading the thread list after a sync gap failed:', error);
+            const queued = pendingTs !== undefined;
+            pendingTs = Math.min(pendingTs ?? since, since);
+            if (queued) continue;
+            if (!retry) break;
+            retry = false;
+          }
+        }
+        reading = false;
+        if (!stopped && pendingTs === undefined) appJotaiStore.set(ready, true);
+      };
       const onReset = (_room: Room | undefined, timelineSet: EventTimelineSet | undefined) => {
         // Only the room's own timeline resets at a gap; a thread's timeline resets for other reasons.
         if (timelineSet !== room.getUnfilteredTimelineSet()) return;
@@ -119,12 +166,12 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) => {
         // The reset comes before the events after the gap, so the threads still show what the
         // room knew before it.
         const knownTs = Math.max(0, ...room.getThreads().map(threadActivityTs));
-        read(room, knownTs);
+        void read(knownTs);
       };
       room.on(RoomEvent.TimelineReset, onReset);
       return () => {
+        stopped = true;
         room.removeListener(RoomEvent.TimelineReset, onReset);
       };
     },
   });
-};

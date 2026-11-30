@@ -68,7 +68,6 @@ export function CompactRoomSurface({
       grow="Yes"
       direction="Column"
       style={state.roomStyle}
-      data-compact-room-surface="true"
     >
       {state.filterBar}
       <CompactRoomView

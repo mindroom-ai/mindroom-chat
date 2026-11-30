@@ -11,10 +11,29 @@ import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { resolveThreadsBatch } from '../tags/useMutateThreadTags';
 import ResolveOldThreadsDialog from './ResolveOldThreadsDialog';
+import { useStaleCleanupDialog } from './useStaleCleanupDialog';
 
 const { mx } = vi.hoisted(() => ({ mx: {} }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../tags/useMutateThreadTags', () => ({ resolveThreadsBatch: vi.fn() }));
+vi.mock('./useRoomStaleThreads', () => ({
+  useRoomStaleThreads: ({
+    enabled,
+    records,
+  }: {
+    enabled: boolean;
+    records: ReadonlyMap<string, ThreadRecord>;
+  }) => {
+    const classifyForDays = (cutoffDays?: StaleThreadCutoffDays) =>
+      classifyStaleThreads({
+        records: enabled ? records.values() : [],
+        pinnedIds: new Set(),
+        now,
+        cutoffDays,
+      });
+    return { ...(enabled && classifyForDays()), classifyForDays, now, refreshNow: () => undefined };
+  },
+}));
 vi.mock('../../ui/Modal500', () => ({
   Modal500: function TestModal({
     children,
@@ -93,6 +112,9 @@ function setup() {
       room={room}
       classifyForDays={classifyForDays}
       now={now}
+      refreshNow={vi.fn()}
+      opener={document.createElement('button')}
+      canSubmit
       onClose={onClose}
     />
   );
@@ -141,6 +163,13 @@ it('keeps manual unchecks across cutoffs and explains automatically skipped thre
   expect(checkbox('Kitchen updates').checked).toBe(false);
   expect(checkbox('Travel plans').checked).toBe(true);
   expect(screen.getByRole('status').textContent).toBe('2 of 3 selected');
+
+  fireEvent.click(checkbox('Travel plans'));
+  fireEvent.click(button('30 days'));
+  fireEvent.click(button('Select all'));
+  fireEvent.click(button('14 days'));
+  expect(checkbox('Kitchen updates').checked).toBe(true);
+  expect(checkbox('Travel plans').checked).toBe(false);
 });
 
 it('submits only the checked threads still eligible at click time', async () => {
@@ -154,8 +183,46 @@ it('submits only the checked threads still eligible at click time', async () => 
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 });
 
-it('keeps the sheet open and locked during submission, then reports partial failure', async () => {
-  const { onClose } = setup();
+it('keeps the review and its partial result during reconnect, without accepting new writes', async () => {
+  const records = new Map(
+    [
+      record('$first', 'Kitchen updates', 52),
+      record('$second', 'Budget draft', 41),
+      record('$third', 'Travel plans', 38),
+    ].map((row) => [row.threadRootId, row])
+  );
+  function Review({ enabled }: { enabled: boolean }) {
+    const { staleCleanup, staleDialog } = useStaleCleanupDialog({
+      room,
+      records,
+      enabled,
+      snoozeNow: now,
+    });
+    return (
+      <>
+        {staleCleanup && (
+          <button type="button" onClick={(event) => staleCleanup.onOpen(event.currentTarget)}>
+            Review
+          </button>
+        )}
+        {staleDialog}
+      </>
+    );
+  }
+  const { rerender } = render(<Review enabled />);
+  fireEvent.click(button('Review'));
+  const unchecked = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Travel plans' });
+  fireEvent.click(unchecked);
+  unchecked.focus();
+  rerender(<Review enabled={false} />);
+  expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+  expect(document.activeElement).toBe(unchecked);
+  expect(checkbox('Travel plans').checked).toBe(false);
+  expect(button('Resolve 2 threads').disabled).toBe(true);
+  fireEvent.click(button('Resolve 2 threads'));
+  expect(resolveThreadsBatch).not.toHaveBeenCalled();
+
+  rerender(<Review enabled />);
   type Result = Awaited<ReturnType<typeof resolveThreadsBatch>>;
   let finish!: (result: Result) => void;
   vi.mocked(resolveThreadsBatch).mockReturnValue(
@@ -170,11 +237,14 @@ it('keeps the sheet open and locked during submission, then reports partial fail
   }
   expect(checkbox('Budget draft').disabled).toBe(true);
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog')).toBeDefined();
+  rerender(<Review enabled={false} />);
   finish({ resolvedIds: ['$first'], failedIds: ['$second'] });
   expect((await screen.findByRole('alert')).textContent).toBe(
     'Could not finish resolving 1 thread.'
   );
-  expect(onClose).not.toHaveBeenCalled();
-  expect(button('Cancel').disabled).toBe(false);
+  expect(checkbox('Travel plans').checked).toBe(false);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: /^Resolve \d/ }).disabled).toBe(true);
+  fireEvent.click(button('Cancel'));
+  expect(screen.queryByRole('dialog')).toBeNull();
 });

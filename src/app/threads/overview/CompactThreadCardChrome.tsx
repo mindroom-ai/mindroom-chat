@@ -152,7 +152,7 @@ export const renderCompactBlockRow = (
 
 export const renderCompactSections = (p: {
   groupDescriptors: readonly CompactBlockGroup[];
-  onOpenStaleCleanup?: () => void;
+  onOpenStaleCleanup?: StaleCleanupAction['onOpen'];
   quietStaleAction?: StaleCleanupAction;
   rows: readonly (readonly CompactBlockRow[])[];
   folded: readonly CompactThreadSectionId[];

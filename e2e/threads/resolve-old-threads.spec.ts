@@ -213,12 +213,21 @@ test('Compact cleanup reviews, resolves, and restores inactive threads', async (
     ]);
     if (SHOTS) await expect(page.getByTestId('client-sync-status')).toBeHidden();
     await shot(page, 'flat-list');
-    await cleanup.click();
-    await expect(dialog).toBeVisible();
-    await button(dialog, 'Cancel').click();
+    await cleanup.press('Enter');
+    await expect(button(dialog, 'Close')).toBeFocused();
+    await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+    await expect(cleanup).toBeFocused();
+
+    // Model Safari's pointer activation: the click opens the dialog without focusing its button.
+    await review.evaluate((element) => {
+      const active = element.ownerDocument.activeElement;
+      if (active instanceof HTMLElement) active.blur();
+      element.addEventListener('mousedown', (event) => event.preventDefault(), { once: true });
+    });
+    await expect(page.locator('body')).toBeFocused();
     await review.click();
-    await expect(dialog).toBeVisible();
+    await expect(button(dialog, 'Close')).toBeFocused();
   });
 
   await test.step('Review exclusions and preserve a manual choice across cutoffs', async () => {
@@ -272,8 +281,8 @@ test('Compact cleanup reviews, resolves, and restores inactive threads', async (
     await expect(exactText(undo, 'Resolved 3 threads')).toBeVisible();
     // Still exercise Undo before expiry if focus restoration regresses.
     await expect
-      .soft(page.locator('body'), 'focus should survive closing the dialog')
-      .not.toBeFocused({ timeout: 1_000 });
+      .soft(compact, 'focus returns to the list when its opener is removed')
+      .toBeFocused({ timeout: 1_000 });
     await shot(page, 'undo-pill');
     await undo.locator('[data-thread-resolve-undo-button]').click();
     await Promise.all(stale.map(({ id }) => expect(card(id)).toBeVisible()));
@@ -316,8 +325,27 @@ test('Compact cleanup reviews, resolves, and restores inactive threads', async (
       'false'
     );
     const quietCleanup = quiet.locator('[data-stale-cleanup-trigger="quiet-header"]');
-    await expect(quietCleanup).toBeVisible();
+    await quietCleanup.scrollIntoViewIfNeeded();
+    await expect(quietCleanup).toBeInViewport({ ratio: 1 });
     await expect(quietCleanup).toHaveAccessibleName(cleanupLabel);
     await shot(page, 'group-quiet');
+  });
+
+  await test.step('Resolving the last Columns match focuses the replacement list', async () => {
+    await selectThreadLayout(toolbar, 'columns');
+    await button(toolbar, 'Search threads').click();
+    await toolbar.locator('[data-search-input]').fill(`tag:${TAG} -is:idle`);
+    const board = compact.locator('[data-compact-columns-board]');
+    await board.locator('[data-compact-column-rail="quiet"]').click();
+    await expect(card(tagged.id)).toBeVisible();
+    const quietCleanup = board.locator('[data-stale-cleanup-trigger="quiet-column"]');
+    await expect(quietCleanup).toHaveAccessibleName('Clean up · 1');
+    await quietCleanup.click();
+    await expect(checkbox(tagged.title)).toBeChecked();
+    await button(dialog, 'Resolve 1 thread').click();
+    await expect(dialog).toBeHidden();
+    await expect(board).toHaveCount(0);
+    await expectCompactCardCount(compact, 0);
+    await expect(compact).toBeFocused();
   });
 });

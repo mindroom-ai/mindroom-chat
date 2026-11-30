@@ -57,7 +57,9 @@ type CompactThreadListShellProps = {
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   timeBands: boolean;
-  staleCleanup?: CompactStaleBoundary & { onOpen: (scopeIds?: ReadonlySet<string>) => void };
+  staleCleanup?: CompactStaleBoundary & {
+    onOpen: (opener: HTMLElement, scopeIds?: ReadonlySet<string>) => void;
+  };
   scopeStaleCleanup?: boolean;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   passive?: boolean;
@@ -208,7 +210,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     return {
       ...roomStaleCleanup,
       reviewCount,
-      onOpen: () => roomStaleCleanup.onOpen(staleScopeIds ? new Set(staleScopeIds) : undefined),
+      onOpen: (opener: HTMLElement) =>
+        roomStaleCleanup.onOpen(opener, staleScopeIds ? new Set(staleScopeIds) : undefined),
     };
   }, [roomStaleCleanup, staleScopeIds]);
   const { sectionCounts, bucketMotion, groupDescriptors, bandBeforeId, quietStaleAction } =
@@ -254,7 +257,11 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       }),
   };
   return (
-    <Box ref={resolvedHostRef} className={props.hostClassName ?? css.Host}>
+    <Box
+      ref={resolvedHostRef}
+      className={props.hostClassName ?? css.Host}
+      data-compact-room-list={variant === 'room' ? '' : undefined}
+    >
       {columnsShown && heldSections ? (
         <CompactRoomColumnsBody
           variant={variant}

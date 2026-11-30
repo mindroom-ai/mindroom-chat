@@ -2,7 +2,7 @@ import { Button, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import * as css from './CompactRoomView.css';
 
-export type StaleCleanupAction = { count: number; days: number; onOpen: () => void };
+export type StaleCleanupAction = { count: number; days: number; onOpen: (opener: HTMLElement) => void };
 
 export function CompactStaleCleanupButton({
   action,
@@ -22,7 +22,7 @@ export function CompactStaleCleanupButton({
       variant="Secondary"
       className={css.StaleCleanupAction}
       data-stale-cleanup-trigger={trigger}
-      onClick={onOpen}
+      onClick={(event) => onOpen(event.currentTarget)}
     >
       <Text size="T200">
         {t('staleThreads.cleanUp')} · {new Intl.NumberFormat(i18n.language).format(count)}
@@ -38,7 +38,7 @@ export function CompactStaleThreadsDivider({
 }: {
   eligibleCount: number;
   days: number;
-  onOpen: () => void;
+  onOpen: StaleCleanupAction['onOpen'];
 }) {
   const { t } = useTranslation();
   return (
@@ -55,7 +55,7 @@ export function CompactStaleThreadsDivider({
         variant="Secondary"
         className={css.StaleBandButton}
         data-stale-cleanup-trigger="divider"
-        onClick={onOpen}
+        onClick={(event) => onOpen(event.currentTarget)}
       >
         <Text size="T200">{t('staleThreads.reviewAndResolve')}</Text>
       </Button>

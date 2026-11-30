@@ -53,16 +53,20 @@ export function classifyStaleThreads({
   records,
   pinnedIds,
   signalsOf,
+  hasUnreadNotifications,
   now,
   cutoffDays = DEFAULT_STALE_THREAD_DAYS,
 }: {
   records: Iterable<ThreadRecord>;
   pinnedIds: ReadonlySet<string>;
   signalsOf?: (threadRootId: string) => Signals;
+  hasUnreadNotifications?: (threadRootId: string) => boolean;
   now: number;
   cutoffDays?: StaleThreadCutoffDays;
 }) {
-  const cutoffTs = now - cutoffDays * DAY_MS;
+  const cutoffMs = cutoffDays * DAY_MS;
+  const cutoffTs = now - cutoffMs;
+  let nextWakeTs: number | undefined;
   const eligible: StaleThread[] = [];
   const eligibleIds = new Set<string>();
   const skipped: SkippedThread[] = [];
@@ -83,16 +87,24 @@ export function classifyStaleThreads({
       snoozedUntilTs: status.snoozedUntilTs,
       now,
     });
-    // Signals only move a known activity time forward.
-    if (!(baseActivityTs > 0 && baseActivityTs <= cutoffTs)) continue;
-    const signals = signalsOf?.(threadRootId);
-    const lastActivityTs = Math.max(
-      baseActivityTs,
-      signals?.outcome?.ts ?? 0,
-      status.isStreaming ? 0 : (signals?.newsTs ?? 0)
-    );
-    if (!(lastActivityTs <= cutoffTs)) continue;
-    const reason = protection(status, pinnedIds.has(threadRootId), signals, now);
+    // Signals can only move a known activity time forward, so defer reading them until due.
+    if (!(baseActivityTs > 0)) continue;
+    const signals = baseActivityTs <= cutoffTs ? signalsOf?.(threadRootId) : undefined;
+    const lastActivityTs = signals
+      ? Math.max(
+          baseActivityTs,
+          signals.outcome?.ts ?? 0,
+          status.isStreaming ? 0 : (signals.newsTs ?? 0)
+        )
+      : baseActivityTs;
+    if (!(lastActivityTs <= cutoffTs)) {
+      if (lastActivityTs > cutoffTs)
+        nextWakeTs = Math.min(nextWakeTs ?? Infinity, lastActivityTs + cutoffMs);
+      continue;
+    }
+    const reason =
+      protection(status, pinnedIds.has(threadRootId), signals, now) ??
+      (hasUnreadNotifications?.(threadRootId) ? 'unread' : undefined);
     if (reason) {
       skipped.push({ record, lastActivityTs, reason });
       skippedCounts[reason] += 1;
@@ -103,6 +115,7 @@ export function classifyStaleThreads({
   }
   return {
     cutoffTs,
+    nextWakeTs,
     eligible: eligible.sort(oldestFirst),
     eligibleIds,
     skipped: skipped.sort(oldestFirst),

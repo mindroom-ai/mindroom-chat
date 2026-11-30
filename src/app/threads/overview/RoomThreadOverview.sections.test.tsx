@@ -86,5 +86,5 @@ it('offers cleanup before search only when there are eligible threads', () => {
     button.compareDocumentPosition(screen.getByRole('button', { name: 'Search threads' }))
   ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   fireEvent.click(button);
-  expect(onOpen).toHaveBeenCalledOnce();
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(button);
 });

@@ -1,7 +1,6 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
-import { atom, useAtomValue, useStore } from 'jotai';
-import { selectAtom } from 'jotai/utils';
-import type { Room } from 'matrix-js-sdk';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useAtomValue, useStore } from 'jotai';
+import { NotificationCountType, RoomEvent, type Room } from 'matrix-js-sdk';
 import {
   classifyStaleThreads,
   DEFAULT_STALE_THREAD_DAYS,
@@ -9,18 +8,11 @@ import {
 } from '../../event-store/threads/staleThreads';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { usePinnedEventIds } from '../../event-store/threads/useThreadPinning';
-import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
-import type { Unread } from '../../matrix/types/room';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { readThreadSignals } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
-import { useTimeBandNow } from './compactTimeBands';
-
-const noUnreadAtom = atom<Unread | undefined>(() => undefined);
-const sameUnread = (left: Unread | undefined, right: Unread | undefined) =>
-  left === right ||
-  (!!left && !!right && left.total === right.total && left.highlight === right.highlight);
+import { useQuietClock, useQuietClockDeadline } from './useQuietClock';
 
 export function useRoomStaleThreads({
   room,
@@ -35,31 +27,29 @@ export function useRoomStaleThreads({
 }) {
   const pinList = usePinnedEventIds(room, enabled);
   const pinnedIds = useMemo(() => new Set(pinList), [pinList]);
-  const entriesAtom = useMemo(
-    () => (enabled ? roomEntriesAtom(room.roomId) : noEntriesAtom),
-    [enabled, room.roomId]
-  );
+  const entriesAtom = enabled ? roomEntriesAtom(room.roomId) : noEntriesAtom;
   const entries = useAtomValue(entriesAtom);
-  const unread = useAtomValue(
-    useMemo(
-      () =>
-        enabled
-          ? selectAtom(roomToUnreadAtom, (unreads) => unreads.get(room.roomId), sameUnread)
-          : noUnreadAtom,
-      [enabled, room.roomId]
-    )
-  );
   const roomIds = useMemo(() => [room.roomId], [room.roomId]);
-  const { version } = useRoomSignalsVersion(room.client, roomIds, { enabled });
+  const { version, refresh } = useRoomSignalsVersion(room.client, roomIds, { enabled });
+  useEffect(() => {
+    if (!enabled) return undefined;
+    // Changes in different threads can cancel out in the room's aggregate count.
+    room.on(RoomEvent.UnreadNotifications, refresh);
+    return () => {
+      room.removeListener(RoomEvent.UnreadNotifications, refresh);
+    };
+  }, [enabled, room, refresh]);
   const store = useStore();
-  const now = Math.max(snoozeNow, useTimeBandNow(enabled));
+  const clock = useQuietClock(enabled);
+  const now = Math.max(snoozeNow, clock.now);
+  const { setClock } = clock;
+  const refreshNow = useCallback(() => setClock({ enabled, now: Date.now() }), [enabled, setClock]);
   const classifyForDays = useCallback(
-    (cutoffDays: StaleThreadCutoffDays, scopeIds?: ReadonlySet<string>, at = now) => {
+    (cutoffDays: StaleThreadCutoffDays, scopeIds?: ReadonlySet<string>) => {
       // Rebuild on signal and unread changes even when the record and entry maps did not change.
       void entries;
       void version;
-      void unread;
-      if (!enabled) return classifyStaleThreads({ records: [], pinnedIds, now: at, cutoffDays });
+      if (!enabled) return classifyStaleThreads({ records: [], pinnedIds, now, cutoffDays });
       const { myUserId } = room;
       const reader = getThreadSignalsReader(room.client);
       const liveEntries = store.get(entriesAtom);
@@ -69,26 +59,29 @@ export function useRoomStaleThreads({
       return classifyStaleThreads({
         records: scopedRecords,
         pinnedIds,
-        now: at,
+        now,
         cutoffDays,
+        hasUnreadNotifications: (id) =>
+          (room.getThreadUnreadNotificationCount?.(id, NotificationCountType.Total) ?? 0) > 0,
         signalsOf: (id) => {
           if (!myUserId) return undefined;
           const entry = liveEntries.get(id);
-          if (entry) return reader.read(room, entry, myUserId, at);
+          if (entry) return reader.read(room, entry, myUserId, now);
           // Bootstrap and bounded index eviction do not make an old thread safe to resolve.
-          const signals = readThreadSignals(room, id, myUserId, at);
+          const signals = readThreadSignals(room, id, myUserId, now);
           if (records.get(id)?.presentation.participantIds.includes(myUserId)) return signals;
           const { pendingQuestion: _theirs, ...others } = signals;
           return others;
         },
       });
     },
-    [enabled, entries, entriesAtom, now, pinnedIds, records, room, store, unread, version]
+    [enabled, entries, entriesAtom, now, pinnedIds, records, room, store, version]
   );
   const classification = useMemo(
     () => (enabled ? classifyForDays(DEFAULT_STALE_THREAD_DAYS) : undefined),
     [classifyForDays, enabled]
   );
+  useQuietClockDeadline(clock, classification?.nextWakeTs);
   const nextIds = classification?.eligibleIds;
   const previous = useRef<ReadonlySet<string>>(undefined);
   const lastIds = previous.current;
@@ -99,5 +92,5 @@ export function useRoomStaleThreads({
   useLayoutEffect(() => {
     previous.current = eligibleIds;
   }, [eligibleIds]);
-  return { eligibleIds, cutoffTs: classification?.cutoffTs, classifyForDays, now };
+  return { eligibleIds, cutoffTs: classification?.cutoffTs, classifyForDays, now, refreshNow };
 }

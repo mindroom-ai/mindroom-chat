@@ -10,6 +10,7 @@ import {
   type StaleThreadCutoffDays,
   type StaleThreadSkipReason,
 } from '../../event-store/threads/staleThreads';
+import { markOverlayDismissed } from '../../lib/overlayFocus';
 import { formatRelativeTime } from '../../lib/time';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
@@ -26,10 +27,21 @@ type Props = {
   room: Room;
   classifyForDays: (days: StaleThreadCutoffDays) => ReturnType<typeof classifyStaleThreads>;
   now: number;
+  refreshNow: () => void;
+  opener: HTMLElement;
+  canSubmit: boolean;
   onClose: () => void;
 };
 
-export default function ResolveOldThreadsDialog({ room, classifyForDays, now, onClose }: Props) {
+export default function ResolveOldThreadsDialog({
+  room,
+  classifyForDays,
+  now,
+  refreshNow,
+  opener,
+  canSubmit,
+  onClose,
+}: Props) {
   const { t, i18n } = useTranslation();
   const language = i18n.language;
   const mx = useMatrixClient();
@@ -39,6 +51,7 @@ export default function ResolveOldThreadsDialog({ room, classifyForDays, now, on
   const [submitting, setSubmitting] = useState(false);
   const [failureCount, setFailureCount] = useState(0);
   const inFlight = useRef(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const rowPrefix = useId();
   const { eligible, eligibleIds, skipped, skippedCounts } = useMemo(
     () => classifyForDays(days),
@@ -46,7 +59,9 @@ export default function ResolveOldThreadsDialog({ room, classifyForDays, now, on
   );
   const selectedIds = [...eligibleIds].filter((id) => !uncheckedIds.has(id));
   const requestClose = () => {
-    if (!inFlight.current) onClose();
+    if (inFlight.current) return;
+    markOverlayDismissed(closeRef.current);
+    onClose();
   };
   const reasonLabel = (reason: StaleThreadSkipReason) => t(`staleThreads.reasons.${reason}`);
   const number = new Intl.NumberFormat(language);
@@ -56,7 +71,7 @@ export default function ResolveOldThreadsDialog({ room, classifyForDays, now, on
     .join(' · ');
 
   const submit = async () => {
-    if (inFlight.current) return;
+    if (!canSubmit || inFlight.current) return;
     // Signal updates are coalesced for the list. Read the SDK again before writing.
     const live = classifyForDays(days);
     const targetIds = selectedIds.filter((id) => live.eligibleIds.has(id));
@@ -75,7 +90,7 @@ export default function ResolveOldThreadsDialog({ room, classifyForDays, now, on
       setSubmitting(false);
       setFailureCount(failedCount);
     }
-    if (failedCount === 0) onClose();
+    if (failedCount === 0) requestClose();
   };
 
   return (
@@ -83,6 +98,7 @@ export default function ResolveOldThreadsDialog({ room, classifyForDays, now, on
       narrow
       fitContent
       fillPhoneScreen
+      opener={opener}
       requestClose={requestClose}
       closeDisabled={submitting}
     >
@@ -93,6 +109,7 @@ export default function ResolveOldThreadsDialog({ room, classifyForDays, now, on
           </Text>
         </Box>
         <DialogCloseButton
+          ref={closeRef}
           label={t('accountSwitcher.close')}
           onClick={requestClose}
           disabled={submitting}
@@ -108,7 +125,11 @@ export default function ResolveOldThreadsDialog({ room, classifyForDays, now, on
                 className={Segment}
                 aria-pressed={days === count}
                 disabled={submitting}
-                onClick={() => setDays(count)}
+                onClick={() => {
+                  if (count === days) return;
+                  refreshNow();
+                  setDays(count);
+                }}
               >
                 {t('staleThreads.cutoffDays', { count })}
               </button>
@@ -135,7 +156,9 @@ export default function ResolveOldThreadsDialog({ room, classifyForDays, now, on
               fill="None"
               type="button"
               disabled={submitting || !eligible.length}
-              onClick={() => setUncheckedIds(new Set())}
+              onClick={() =>
+                setUncheckedIds((current) => new Set([...current].filter((id) => !eligibleIds.has(id))))
+              }
             >
               {t('staleThreads.selectAll')}
             </Button>
@@ -228,7 +251,7 @@ export default function ResolveOldThreadsDialog({ room, classifyForDays, now, on
           size="400"
           type="button"
           variant="Primary"
-          disabled={selectedIds.length === 0 || submitting}
+          disabled={!canSubmit || selectedIds.length === 0 || submitting}
           onClick={() => {
             void submit();
           }}

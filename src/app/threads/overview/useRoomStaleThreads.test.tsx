@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import { createClient, NotificationCountType, Room } from 'matrix-js-sdk';
 import type { PropsWithChildren } from 'react';
@@ -83,6 +83,63 @@ it('protects a Matrix-highlighted thread missing from the cross-room index', () 
   expect(result.current.classifyForDays(30).skipped).toMatchObject([
     { record: { threadRootId: '$missed-index' }, reason: 'unread' },
   ]);
+});
+
+it('follows total-only unread counts even when the room total is unchanged', () => {
+  const { room, useHook } = setup(record('$unloaded', 42), record('$newly-unread', 45));
+  room.setThreadUnreadNotificationCount('$unloaded', NotificationCountType.Total, 1);
+  room.setThreadUnreadNotificationCount('$unloaded', NotificationCountType.Highlight, 0);
+  const { result } = useHook();
+  const { classifyForDays, eligibleIds } = result.current;
+  expect(eligibleIds).toEqual(new Set(['$newly-unread']));
+  expect(classifyForDays(30).skipped).toMatchObject([
+    { record: { threadRootId: '$unloaded' }, reason: 'unread' },
+  ]);
+
+  act(() => {
+    room.setThreadUnreadNotificationCount('$unloaded', NotificationCountType.Total, 0);
+    room.setThreadUnreadNotificationCount('$newly-unread', NotificationCountType.Total, 1);
+  });
+  expect(room.getUnreadNotificationCount(NotificationCountType.Total)).toBe(1);
+  expect(result.current.eligibleIds).toEqual(new Set(['$unloaded']));
+
+  // The prior list's callback still reads live counts when submit rechecks its selection.
+  const rechecked = classifyForDays(30, eligibleIds);
+  expect(rechecked.eligibleIds.size).toBe(0);
+  expect(rechecked.skipped).toMatchObject([
+    { record: { threadRootId: '$newly-unread' }, reason: 'unread' },
+  ]);
+});
+
+it('adds a thread to the eligible IDs exactly when it reaches the cutoff', () => {
+  const aging = record('$aging', 30);
+  aging.status.lastActivityTs = now - 30 * DAY_MS + 1_000;
+  const { useHook } = setup(aging);
+  const { result } = useHook();
+
+  act(() => {
+    vi.advanceTimersByTime(999);
+  });
+  expect(result.current.eligibleIds).toEqual(new Set());
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(result.current.eligibleIds).toEqual(new Set(['$aging']));
+  expect(result.current.classifyForDays(30).eligibleIds).toEqual(result.current.eligibleIds);
+});
+
+it('refreshes alternate cutoffs when no default cutoff wake is pending', () => {
+  const { useHook } = setup(record('$almost-old', 59));
+  const { result } = useHook();
+  expect(result.current.classifyForDays(60).eligibleIds.size).toBe(0);
+
+  act(() => {
+    vi.advanceTimersByTime(DAY_MS);
+  });
+  expect(result.current.now).toBe(now);
+  act(() => result.current.refreshNow());
+  expect(result.current.now).toBe(now + DAY_MS);
+  expect(result.current.classifyForDays(60).eligibleIds).toEqual(new Set(['$almost-old']));
 });
 
 it('keeps a filtered review within its advertised scope at every cutoff', () => {

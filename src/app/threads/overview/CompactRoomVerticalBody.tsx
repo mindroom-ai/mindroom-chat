@@ -45,7 +45,7 @@ export type CompactListBodyProps = {
 
 export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   passive: boolean;
-  onOpenStaleCleanup?: () => void;
+  onOpenStaleCleanup?: StaleCleanupAction['onOpen'];
   groupDescriptors: readonly CompactBlockGroup[];
   shownRows: readonly string[];
   pinnedIds: readonly string[];
