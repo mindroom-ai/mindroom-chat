@@ -149,8 +149,13 @@ const readRoomRowsPlace = (
 };
 
 /**
- * Save the room's visible row before it is hidden or unmounted. Take that place when the room
- * next appears, unless an explicit event owns the position. A thread leaves the place alone.
+ * The place of the room's rows while a thread opened over them is open, so the way back shows
+ * them where the reader left them, as Compact's cards do, rather than at the newest row. Opening
+ * or leaving a thread mounts the timeline anew (the approvals provider around it is keyed by the
+ * thread), so the place lives in the room view's `memoryRef`: the rows save it as they unmount,
+ * unless the reader was at their latest end, which they keep following. A thread of the same room
+ * leaves it there; the rows of the same room, shown without a route to an event (which places them
+ * itself), take it and come back there. Any other view forgets it.
  */
 export const useThreadReturnPlace = ({
   memoryRef,
@@ -160,7 +165,6 @@ export const useThreadReturnPlace = ({
   roomRowsShown,
   latestAtTop,
   scrollRef,
-  scrollToBottomRef,
 }: {
   memoryRef: MutableRefObject<RoomRowsPlace | undefined>;
   roomId: string;
@@ -170,45 +174,27 @@ export const useThreadReturnPlace = ({
   roomRowsShown: boolean;
   latestAtTop: boolean;
   scrollRef: MutableRefObject<HTMLElement | null>;
-  scrollToBottomRef?: MutableRefObject<ScrollToBottomState>;
 }): RoomRowsPlace | undefined => {
-  const readPlace = () => {
+  const [place] = useState(() => {
     const saved = memoryRef.current;
     return saved?.roomId === roomId && !threadId && roomRowsShown && !eventId ? saved : undefined;
-  };
-  const [place, setPlace] = useState(readPlace);
-  const connectedOnce = useRef(false);
-  const shownRef = useLatestRef({
-    roomId,
-    threadId,
-    roomRowsShown,
-    latestAtTop,
-    scrollRef,
-    readPlace,
   });
+  // A thread renders before the rows it replaces save their place, in its own commit.
+  const forThreadRef = useRef(!!threadId);
+  const shownRef = useRef({ roomId, roomRowsShown, latestAtTop, scrollRef });
+  shownRef.current = { roomId, roomRowsShown, latestAtTop, scrollRef };
   useLayoutEffect(() => {
-    const shown = shownRef.current;
-    // A cancelled peek can roll back to the same anchor; each reveal needs its own jump.
-    if (connectedOnce.current) {
-      const saved = shown.readPlace();
-      setPlace(saved && { ...saved });
-    }
-    connectedOnce.current = true;
-    if (!shown.threadId) memoryRef.current = undefined;
+    if (!forThreadRef.current) memoryRef.current = undefined;
     return () => {
-      // Save the rows shown at teardown, not the ones the effect first connected to.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
+      // Unmounting, while the rows are still on screen.
       const shown = shownRef.current;
       const scrollElement = shown.scrollRef.current;
-      if (!shown.roomRowsShown || !scrollElement?.clientHeight) return;
-      const atLatest = isNearLatestEnd(scrollElement, shown.latestAtTop);
-      memoryRef.current = atLatest ? undefined : readRoomRowsPlace(scrollElement, shown.roomId);
-      // WebKit can reset scrollTop on hide. Re-arm the live-end pin if no row needed saving.
-      if (atLatest && !shown.latestAtTop && scrollToBottomRef) {
-        scrollToBottomRef.current = { count: scrollToBottomRef.current.count + 1, smooth: false };
-      }
+      if (!shown.roomRowsShown || !scrollElement) return;
+      memoryRef.current = isNearLatestEnd(scrollElement, shown.latestAtTop)
+        ? undefined
+        : readRoomRowsPlace(scrollElement, shown.roomId);
     };
-  }, [memoryRef, scrollToBottomRef, shownRef]);
+  }, [memoryRef]);
   return place?.roomId === roomId ? place : undefined;
 };
 

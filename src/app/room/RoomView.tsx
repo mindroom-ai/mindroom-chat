@@ -690,6 +690,7 @@ export function RoomView({
         passive={peekingOnly}
         bottomNotice={!hidden}
         collapsed={columnFills && liveLayer === null}
+        keepAliveOnCollapse={viewMode === 'compact'}
         conversationRef={conversationRef}
       >
         <ConversationCover key={roomId} room={room} conversationRef={conversationRef} />

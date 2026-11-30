@@ -208,28 +208,32 @@ it("acts on none of a fork draft's thread: no approvals to answer, no jobs to ca
   expect(screen.getByTestId('jobs').dataset.hasFocus).toBe('true');
 });
 
-it('does not build a cold room timeline while collapsed', () => {
-  const areaRef = createRef<HTMLDivElement>();
-  const conversationRef = createRef<HTMLDivElement>();
-  render(
-    layout({
-      areaRef,
-      conversationRef,
-      collapsed: true,
-      header: () => <div data-testid="header" />,
-      children: <div data-testid="cover" />,
-    })
-  );
+it.each([false, true])(
+  'does not build a cold room timeline while collapsed (keep-alive %s)',
+  (keepAliveOnCollapse) => {
+    const areaRef = createRef<HTMLDivElement>();
+    const conversationRef = createRef<HTMLDivElement>();
+    render(
+      layout({
+        areaRef,
+        conversationRef,
+        collapsed: true,
+        keepAliveOnCollapse,
+        header: () => <div data-testid="header" />,
+        children: <div data-testid="cover" />,
+      })
+    );
 
-  expect(screen.getByTestId('cover')).toBeTruthy();
-  expect(screen.queryByTestId('header')).toBeNull();
-  expect(conversationRef.current?.childElementCount).toBe(0);
-  expect(seen.approvals).toEqual([]);
-  expect(document.querySelector('[data-room-header="true"]')).toBeNull();
-  expect(document.querySelector('[data-room-footer="true"]')).toBeNull();
-  expect(areaRef.current?.style.flex).toBe('0 0 0px');
-  expect(areaRef.current?.style.getPropertyValue('content-visibility')).toBe('hidden');
-});
+    expect(screen.getByTestId('cover')).toBeTruthy();
+    expect(screen.queryByTestId('header')).toBeNull();
+    expect(conversationRef.current?.childElementCount).toBe(0);
+    expect(seen.approvals).toEqual([]);
+    expect(document.querySelector('[data-room-header="true"]')).toBeNull();
+    expect(document.querySelector('[data-room-footer="true"]')).toBeNull();
+    expect(areaRef.current?.style.flex).toBe('0 0 0px');
+    expect(areaRef.current?.style.getPropertyValue('content-visibility')).toBe('hidden');
+  }
+);
 
 it("marks its header for the short screen's place, and for the banner's inside a thread", () => {
   const header = () => screen.getByTestId('header').parentElement as HTMLElement;
@@ -301,6 +305,7 @@ it('keeps the timeline DOM and state warm, but disconnects effects and removes c
   }
   const props = {
     threadId: '$thread',
+    keepAliveOnCollapse: true,
     header: () => <div data-testid="header" />,
     timeline: <Probe />,
   };
@@ -333,17 +338,36 @@ it('keeps the timeline DOM and state warm, but disconnects effects and removes c
 it('drops the warmed timeline when switching rooms while collapsed', () => {
   const conversationRef = createRef<HTMLDivElement>();
   const other = new Room('!other:example.org', mx, '@alice:example.org');
-  const { rerender } = render(layout({ conversationRef }));
+  const props = { conversationRef, keepAliveOnCollapse: true };
+  const { rerender } = render(layout(props));
   const previous = screen.getByTestId('timeline');
-  rerender(layout({ conversationRef, collapsed: true }));
+  rerender(layout({ ...props, collapsed: true }));
   expect(screen.getByTestId('timeline')).toBe(previous);
 
-  rerender(layout({ conversationRef, collapsed: true, room: other }));
+  rerender(layout({ ...props, collapsed: true, room: other }));
   expect(previous.isConnected).toBe(false);
   expect(conversationRef.current?.childElementCount).toBe(0);
-  rerender(layout({ conversationRef, collapsed: true }));
+  rerender(layout({ ...props, collapsed: true }));
   expect(conversationRef.current?.childElementCount).toBe(0);
 
-  rerender(layout({ conversationRef, room: other }));
+  rerender(layout({ ...props, room: other }));
   expect(screen.getByTestId('timeline')).not.toBe(previous);
+});
+
+it('unmounts the default timeline on collapse and drops a warmed timeline when disabled', () => {
+  const { rerender } = render(layout());
+  const rowTimeline = screen.getByTestId('timeline');
+  rerender(layout({ collapsed: true }));
+  expect(screen.queryByTestId('timeline')).toBeNull();
+  rerender(layout());
+  expect(screen.getByTestId('timeline')).not.toBe(rowTimeline);
+
+  rerender(layout({ keepAliveOnCollapse: true }));
+  const overview = screen.getByTestId('timeline');
+  rerender(layout({ keepAliveOnCollapse: true, collapsed: true }));
+  expect(screen.getByTestId('timeline')).toBe(overview);
+  rerender(layout({ collapsed: true }));
+  expect(overview.isConnected).toBe(false);
+  rerender(layout({ keepAliveOnCollapse: true, collapsed: true }));
+  expect(screen.queryByTestId('timeline')).toBeNull();
 });

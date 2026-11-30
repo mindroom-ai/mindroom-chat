@@ -173,6 +173,8 @@ export type ConversationLayoutProps = {
   composer?: ReactNode;
   /** Takes no room in its row and hides the conversation (the room under a filling thread). */
   collapsed?: boolean;
+  /** Keep an already shown Compact overview mounted behind a filling thread. */
+  keepAliveOnCollapse?: boolean;
   /** The element a plugin's cover hides: timeline, dock and footer. */
   conversationRef?: RefObject<HTMLDivElement | null>;
   /** Layers over the conversation, under the header: the plugin cover. */
@@ -264,6 +266,7 @@ export function ConversationLayout({
   notice,
   composer,
   collapsed = false,
+  keepAliveOnCollapse = false,
   conversationRef,
   children,
 }: ConversationLayoutProps) {
@@ -277,16 +280,52 @@ export function ConversationLayout({
   const panePassive = passive || parentPassive;
   const shownHeader = !collapsed && header;
   // Keep a room the reader has seen warm, but do not build one behind a direct thread link.
-  const [warmRoom, setWarmRoom] = useState<Room | null>(collapsed ? null : room);
-  if (!collapsed && warmRoom !== room) setWarmRoom(room);
-  else if (collapsed && warmRoom !== null && warmRoom !== room) setWarmRoom(null);
-  const keepTimelineMounted = !collapsed || warmRoom === room;
+  const [warmRoom, setWarmRoom] = useState<Room | null>(
+    keepAliveOnCollapse && !collapsed ? room : null
+  );
+  if (keepAliveOnCollapse && !collapsed) {
+    if (warmRoom !== room) setWarmRoom(room);
+  } else if (warmRoom !== null && (!keepAliveOnCollapse || warmRoom !== room)) {
+    setWarmRoom(null);
+  }
+  const keepTimelineMounted = !collapsed || (keepAliveOnCollapse && warmRoom === room);
   useOverlayInsets(
     areaRef,
     headerRef,
     footerRef,
     dockRef,
     `${threadId ?? ''}|${collapsed}|${!!shownHeader}`
+  );
+
+  const timelineWithDock = (
+    <ThreadApprovalProvider
+      room={room}
+      // A message not yet on the server has no approvals, and no relations to ask for.
+      threadId={!readOnly && isConfirmedMatrixEventId(threadId) ? threadId : undefined}
+      focusConversation={focusConversation}
+      passive={passive}
+    >
+      <Box grow="Yes" direction="Column" style={TIMELINE_STYLE}>
+        {timeline}
+      </Box>
+      {!collapsed && (
+        <div ref={dockRef} style={DOCK_STYLE}>
+          <div className={overlay.DockRow}>
+            <ConversationDockBars
+              room={room}
+              threadId={threadId}
+              threadOverview={threadOverview}
+              areaRef={areaRef}
+              canCancelJobs={canCancelJobs && !readOnly}
+              readOnly={readOnly}
+              focusConversation={focusConversation}
+            />
+            <RoomViewFollowing room={room} threadId={threadId} />
+          </div>
+          {threadId && !readOnly && <ThreadApprovalQueue />}
+        </div>
+      )}
+    </ThreadApprovalProvider>
   );
 
   return (
@@ -314,38 +353,11 @@ export function ConversationLayout({
           )}
           {/* The element stays as the conversation goes: a plugin's cover keeps holding it. */}
           <div ref={conversationRef} style={CONVERSATION_STYLE}>
-            {keepTimelineMounted && (
-              <Activity mode={collapsed ? 'hidden' : 'visible'}>
-                <ThreadApprovalProvider
-                  room={room}
-                  // A message not yet on the server has no approvals, and no relations to ask for.
-                  threadId={!readOnly && isConfirmedMatrixEventId(threadId) ? threadId : undefined}
-                  focusConversation={focusConversation}
-                  passive={passive}
-                >
-                  <Box grow="Yes" direction="Column" style={TIMELINE_STYLE}>
-                    {timeline}
-                  </Box>
-                  {!collapsed && (
-                    <div ref={dockRef} style={DOCK_STYLE}>
-                      <div className={overlay.DockRow}>
-                        <ConversationDockBars
-                          room={room}
-                          threadId={threadId}
-                          threadOverview={threadOverview}
-                          areaRef={areaRef}
-                          canCancelJobs={canCancelJobs && !readOnly}
-                          readOnly={readOnly}
-                          focusConversation={focusConversation}
-                        />
-                        <RoomViewFollowing room={room} threadId={threadId} />
-                      </div>
-                      {threadId && !readOnly && <ThreadApprovalQueue />}
-                    </div>
-                  )}
-                </ThreadApprovalProvider>
-              </Activity>
-            )}
+            {keepAliveOnCollapse
+              ? keepTimelineMounted && (
+                  <Activity mode={collapsed ? 'hidden' : 'visible'}>{timelineWithDock}</Activity>
+                )
+              : !collapsed && timelineWithDock}
             {!collapsed && (
               <>
                 {bottomNotice && !paneCollapsed && !panePassive && (

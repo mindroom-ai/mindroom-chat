@@ -50,6 +50,7 @@ import type { LiveRoomPeekFocus } from './useRoomViewThreadState';
 const mx = createClient({ baseUrl: 'https://matrix.example.org', userId: '@alice:example.org' });
 const room = new Room('!room:example.org', mx, '@alice:example.org');
 const LAYOUT_KEY = 'mindroom.threadColumn.layout';
+type ViewMode = RoomTimelineProps['viewMode'];
 
 const state = vi.hoisted(() => ({
   thread: undefined as string | undefined,
@@ -85,6 +86,7 @@ const state = vi.hoisted(() => ({
   onTimelineDisconnect: undefined as (() => void) | undefined,
   onThreadViewUnmount: undefined as (() => void) | undefined,
   timelineMounts: 0,
+  viewMode: 'compact' as ViewMode,
   headerProps: [] as Array<{ passive?: boolean; openThreadId?: string; threadId?: string }>,
 }));
 
@@ -117,7 +119,7 @@ vi.mock('./useRoomViewThreadState', () => ({
     state.enterLiveRoomPeek = opts.enterLiveRoomPeek;
     state.enterLiveForwardPeek = opts.enterLiveForwardPeek;
     return {
-      viewMode: 'compact',
+      viewMode: state.viewMode,
       handleToggleForMe: toggleForMe,
       effectiveThreadId: state.thread,
       handleExitThread: () => undefined,
@@ -373,6 +375,7 @@ beforeEach(() => {
   state.onTimelineDisconnect = undefined;
   state.onThreadViewUnmount = undefined;
   state.timelineMounts = 0;
+  state.viewMode = 'compact';
   state.headerProps = [];
   localStorage.clear();
   vi.stubGlobal('PointerEvent', TestPointerEvent);
@@ -1113,6 +1116,24 @@ it('live room peek uncollapses inert ConversationLayout with passive header, sin
   expect(state.main!.threadReturnPlaceRef!.current).toEqual(returnPlace);
   expect(state.main!.compactRoomScrollStateRef!.current.get(room.roomId)).toEqual(compactScroll);
 });
+
+it.each(['classic', 'threaded'] as const)(
+  'unmounts the %s room timeline behind a filling thread',
+  (mode) => {
+    state.thread = undefined;
+    state.viewMode = mode;
+    const { rerender } = renderView();
+    const messages = screen.getByTestId('messages');
+    state.thread = '$thread';
+    rerenderView(rerender);
+    expect(screen.queryByTestId('messages')).toBeNull();
+
+    state.thread = undefined;
+    rerenderView(rerender);
+    expect(state.timelineMounts).toBe(2);
+    expect(screen.getByTestId('messages')).not.toBe(messages);
+  }
+);
 
 it('keeps the room timeline through a phone push, a cancelled peek and a committed back swipe', () => {
   const phoneTree = () => <div {...{ [PHONE_STAGE]: '' }}>{tree({}, ScreenSize.Mobile)}</div>;

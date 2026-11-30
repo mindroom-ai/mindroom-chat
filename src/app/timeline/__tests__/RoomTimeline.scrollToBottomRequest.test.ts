@@ -1,5 +1,4 @@
 import React from 'react';
-import { jsx } from 'react/jsx-runtime';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -20,7 +19,6 @@ import {
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import type { RoomRowsPlace } from '../roomTimelineScroll';
-import { PaneCollapsedContext } from '../../lib/hooks/usePaneCollapsed';
 
 const makeScroll = () => {
   const listeners = new Map<string, Set<EventListener>>();
@@ -120,40 +118,6 @@ it('keeps the room key getter through scroll renders but refreshes it for estima
     await flushAsyncWork();
   });
   expect(options().getItemKey).not.toBe(rewrapped.getItemKey);
-});
-
-it('includes Classic rows that arrived while Activity disconnected the live listeners', async () => {
-  const { RoomTimeline } = await import('../RoomTimeline');
-  const Timeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-  const liveEvents = [makeEvent('$before', { ts: 1 })];
-  const room = makeRoom({ liveEvents });
-  const scroll = makeScroll();
-  const tree = (collapsed: boolean) =>
-    React.createElement(
-      PaneCollapsedContext,
-      { value: collapsed },
-      jsx(React.Activity, {
-        mode: collapsed ? 'hidden' : 'visible',
-        children: React.createElement(Timeline, { room, initialViewMode: 'classic' }),
-      })
-    );
-  let renderer: ReturnType<typeof create>;
-  await act(async () => {
-    renderer = create(tree(false), {
-      createNodeMock: (element) => (element.type === scrollType ? scroll.el : null),
-    });
-    await flushAsyncWork();
-  });
-  const count = () => roomTimelineVirtualizerState.lastOptions!.count;
-  const before = count();
-  await act(async () => renderer.update(tree(true)));
-  liveEvents.push(makeEvent('$arrived', { ts: 2 }));
-  await act(async () => {
-    renderer.update(tree(false));
-    await flushAsyncWork();
-  });
-  expect(count()).toBe(before + 1);
-  await act(async () => renderer.unmount());
 });
 
 describe('RoomTimeline scroll-to-bottom request', () => {
