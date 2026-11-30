@@ -288,12 +288,14 @@ const splitTableRow = (line: string): string[] => {
 const TABLE_DELIMITER_CELL = /^:?-+:?$/;
 const INDENTED_CODE_LINE = /^(?: {4}|\t)/;
 const TABLE_BODY_BLOCK_START = /^ {0,3}(?:#{1,6}[ \t]+\S|>|&gt;|`{3,}|~{3,})|^\$\$/;
+// Stop at CommonMark list markers, including ones ListRule leaves literal.
+const TABLE_LIST_START_REG = /^ {0,3}(?:[*+-]|\d{1,9}[.)])[ \t]/;
 
 const isTableBodyLine = (line: string): boolean =>
   line.includes('|') &&
   !INDENTED_CODE_LINE.test(line) &&
   !TABLE_BODY_BLOCK_START.test(line) &&
-  !LIST_START_REG.test(line);
+  !TABLE_LIST_START_REG.test(line);
 
 /** A pipe header and a row of dash cells, unless the delimiter itself starts a list. */
 const tableColumns = (header: string, delimiter: string | undefined): number => {
@@ -302,7 +304,7 @@ const tableColumns = (header: string, delimiter: string | undefined): number => 
     !header.includes('|') ||
     INDENTED_CODE_LINE.test(header) ||
     INDENTED_CODE_LINE.test(delimiter) ||
-    LIST_START_REG.test(delimiter)
+    TABLE_LIST_START_REG.test(delimiter)
   )
     return 0;
   const columns = splitTableRow(header).length;
@@ -363,7 +365,8 @@ export const LITERAL_BLOCK_MD_RULES: ReadonlySet<BlockMDRule> = new Set([
 ]);
 
 /**
- * The block rules of a message being sent: every rule above, and tables. Messages are read with
- * the rules above only, so a table someone sent as Markdown text is not redrawn.
+ * Composer output and MindRoom agent plain-text fallbacks use these rules, including tables.
+ * Other incoming text uses `BLOCK_MD_RULES` when parsed as Markdown, so human plain-text
+ * tables stay literal.
  */
 export const SENT_BLOCK_MD_RULES: BlockMDRule[] = [...BLOCK_MD_RULES, TableRule];

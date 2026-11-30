@@ -90,6 +90,7 @@ describe('tables', () => {
   it.each([
     ['numbered list', '1. Pear | Plum | Fig'],
     ['heading', '## Pear | Plum | Fig'],
+    ['tab-separated heading', '##\tPear | Plum | Fig'],
     ['blockquote', '> Pear | Plum | Fig'],
     ['escaped blockquote', '&gt; Pear | Plum | Fig'],
     ['fenced code', '```text Fruit | Crates\nPear | Plum | Fig\n```'],
@@ -103,14 +104,22 @@ describe('tables', () => {
     expect(render(`${table}\n${next}`)).toBe(`${tableHtml}${parseBlockMD(next)}`);
   });
 
+  it.each(['1) ', '+ ', '1)\t', '-\t'])(
+    'keeps the full command after an adjacent %j list marker',
+    (marker) => {
+      const next = `${marker}Count: \`sort records | uniq | wc -l\``;
+      expect(render(`${table}\n${next}`)).toBe(`${render(table)}${next}`);
+    }
+  );
+
   it.each(['    ', '\t'])('does not parse a table with indentation %j', (indent) => {
     const indentedTable = `${indent}${header}\n${indent}${delimiter}\n${indent}${row}`;
     expect(render(indentedTable)).toBe(indentedTable.replaceAll('\n', '<br/>'));
     expect(render(`${header}\n${indent}${delimiter}`)).toBe(`${header}<br/>${indent}${delimiter}`);
   });
 
-  it('does not use a list item as the delimiter row', () => {
-    const markdown = 'Fruit | Crates\n- | -\nPear | 2';
+  it.each(['- ', '-\t'])('does not use a %j list item as the delimiter row', (marker) => {
+    const markdown = `Fruit | Crates\n${marker}| -\nPear | 2`;
     expect(render(markdown)).toBe(parseBlockMD(markdown));
   });
 });
