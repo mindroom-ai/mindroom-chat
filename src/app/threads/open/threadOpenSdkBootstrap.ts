@@ -1,3 +1,4 @@
+import { findRoomStandaloneRootEvent } from '../../event-store/threads/roomStandaloneRoots';
 import {
   Direction,
   type EventTimeline,
@@ -92,7 +93,8 @@ export const runThreadOpenSdkBootstrap = async ({
   }
 
   let threadModel = room.getThread(threadId);
-  const zeroReplyStandaloneRootEvent = threadModel ? undefined : room.findEventById(threadId);
+  const zeroReplyStandaloneRootEvent = threadModel ? undefined :
+    (room.findEventById(threadId) ?? findRoomStandaloneRootEvent(room, threadId));
   if (
     !threadModel &&
     zeroReplyStandaloneRootEvent &&

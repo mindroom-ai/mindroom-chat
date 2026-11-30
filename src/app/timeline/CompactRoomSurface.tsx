@@ -1,5 +1,4 @@
 import { useCallback, useRef } from 'react';
-import { Direction } from 'matrix-js-sdk';
 import { Box } from 'folds';
 import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
@@ -37,10 +36,9 @@ export function CompactRoomSurface({
     enabled: !paused && !eventId,
     roomId: room.roomId,
     hostRef: compactHostRef,
-    canPaginateBack:
-      typeof state.firstRoomTimeline?.getPaginationToken(Direction.Backward) === 'string',
-    hasMoreCachedBack: state.roomHasMoreCachedBack,
-    paginateBack: state.paginateRoom,
+    canPaginateBack: threadIndex.hasMoreStandaloneRoots,
+    hasMoreCachedBack: false,
+    paginateBack: threadIndex.loadMoreStandaloneRoots,
   });
   // RoomView omits the history entry key for the Back slide's explicit preview target.
   const preview = props.uncommittedBackPeek && props.entryKey === undefined;
@@ -68,12 +66,12 @@ export function CompactRoomSurface({
         compactRoomScrollStateRef={compactRoomScrollStateRef}
         focusRequest={focusRequest}
         indexPending={
-          (eventId ? state.clientCatchingUp : state.hydrating) || threadIndex.threadListLoading
+          (eventId ? state.clientCatchingUp : state.hydrating) || threadIndex.threadListLoading || threadIndex.standaloneRootsLoading
         }
         focusScope={threadIndex.threadSortControlSignature}
         filterScopeKey={threadIndex.threadSortControlSignature}
         ignoredFilter={threadIndex.effectiveThreadFilterState.ignored}
-        countsSettled={threadIndex.threadListSettled}
+        countsSettled={threadIndex.threadListSettled && threadIndex.standaloneRootsSettled}
         listTimeBandsEnabled={sortBy === 'lastReply' && sortDirection === 'desc'}
         filterBarShown={state.filterBarShown}
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}

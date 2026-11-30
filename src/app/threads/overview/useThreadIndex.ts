@@ -65,6 +65,7 @@ import { usePinnedEventIds } from '../../event-store/threads/useThreadPinning';
 import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
 import { mergeThreadWriterIds, useThreadWriters } from '../../event-store/threads/threadWriters';
 import { useRoomThreadList } from './useRoomThreadList';
+import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import type { RoomOverviewReuse } from './roomOverviewReuse';
 import {
   buildRoomThreadSchedules,
@@ -113,6 +114,10 @@ type WarmThreadIndexEntry = {
   roomIgnored: Readonly<Record<string, IgnoredThreadEntry>>;
   result: Omit<
     UseThreadIndexResult,
+    | 'standaloneRootsLoading'
+    | 'standaloneRootsSettled'
+    | 'hasMoreStandaloneRoots'
+    | 'loadMoreStandaloneRoots'
     | 'threadListLoading'
     | 'threadListSettled'
     | 'refreshRoomThreadList'
@@ -154,7 +159,10 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   roomSurfaceEventEntries: TimelineEventEntry[];
   visibleThreadRootData: VisibleThreadRootData;
   compactThreadRootData: VisibleThreadRootData;
-  hasZeroReplyRootCoverage: boolean;
+  standaloneRootsLoading: boolean;
+  standaloneRootsSettled: boolean;
+  hasMoreStandaloneRoots: boolean;
+  loadMoreStandaloneRoots: () => Promise<void>;
   threadReplyCountMap: Map<string, number>;
   threadParticipantMap: Map<string, string[]>;
   threadSummaryInfoMap: Map<string, ThreadSummaryInfo>;
@@ -497,7 +505,6 @@ export const useThreadIndex = ({
     threads: roomThreadListThreads,
     loading: roomThreadListLoading,
     loadedSuccessfully: roomThreadListLoadedSuccessfully,
-    fullyLoaded: roomThreadListFullyLoaded,
     retry: refreshRoomThreadList,
   } = useRoomThreadList(
     room,
@@ -582,18 +589,24 @@ export const useThreadIndex = ({
     compactViewRequested && !threadId && !paused,
     overviewRefreshCounter
   );
+  const standalone = useRoomStandaloneRoots(room, compactViewRequested && !threadId && !paused);
   const compactRoomSurfaceEntries = useMemo(() => {
     if (warmPeek) return [] as TimelineEventEntry[];
-    const entries = pinnedThreadEvents.map((event, index) => ({
-      event: room.findEventById(event.getId()!) ?? event,
-      absoluteIndex: -(index + 1),
-    }));
-    return [...entries, ...roomSurfaceEventEntries];
-  }, [warmPeek, pinnedThreadEvents, room, roomSurfaceEventEntries]);
-  const { compactThreadRootData, zeroReplyRootCount } = useMemo(() => {
-    if (skipBuild || !compactViewRequested) {
-      return { compactThreadRootData: visibleThreadRootData, zeroReplyRootCount: 0 };
-    }
+    const seen = new Set(roomSurfaceEventEntries.map(({ event }) => event.getId()));
+    const detached: TimelineEventEntry[] = [];
+    [...pinnedThreadEvents, ...standalone.standaloneRoots].forEach((root, rank) => {
+      const id = root.getId();
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      const event = room.findEventById(id) ?? root;
+      if (!ignoredUsersSet.has(event.getSender() ?? '')) {
+        detached.push({ event, absoluteIndex: -(rank + 1) });
+      }
+    });
+    return [...detached, ...roomSurfaceEventEntries];
+  }, [warmPeek, pinnedThreadEvents, standalone.standaloneRoots, room, roomSurfaceEventEntries, ignoredUsersSet]);
+  const compactThreadRootData = useMemo(() => {
+    if (skipBuild || !compactViewRequested) return visibleThreadRootData;
 
     const baseCompactThreadRootData = buildCompactThreadRootData({
       room,
@@ -619,13 +632,7 @@ export const useThreadIndex = ({
       knownThreadRootIds: knownRealThreadRootIds,
     });
 
-    return {
-      compactThreadRootData: mergeCompactThreadRootData(
-        baseCompactThreadRootData,
-        compactZeroReplyRootData
-      ),
-      zeroReplyRootCount: compactZeroReplyRootData.ids.length,
-    };
+    return mergeCompactThreadRootData(baseCompactThreadRootData, compactZeroReplyRootData);
   }, [
     skipBuild,
     compactViewRequested,
@@ -635,13 +642,6 @@ export const useThreadIndex = ({
     roomThreadListThreads,
     threadReplyCountMap,
   ]);
-  // Apart from the roots: the thread list's loading state alone rebuilds no thread record.
-  const hasZeroReplyRootCoverage =
-    roomThreadListLoadedSuccessfully &&
-    !!room.threadsTimelineSets[0]?.getLiveTimeline() &&
-    roomThreadListFullyLoaded &&
-    !roomThreadListLoading &&
-    zeroReplyRootCount > 0;
   const cachedMetadata = useThreadOverviewCachedMetadata(room);
 
   const compactThreadRootBodyMap = useMemo(() => {
@@ -837,7 +837,6 @@ export const useThreadIndex = ({
     roomSurfaceEventEntries,
     visibleThreadRootData,
     compactThreadRootData,
-    hasZeroReplyRootCoverage,
     threadReplyCountMap,
     threadParticipantMap,
     threadSummaryInfoMap,
@@ -897,5 +896,9 @@ export const useThreadIndex = ({
       !roomThreadListLoading,
     refreshRoomThreadList,
     applyThreadOverviewRelationEvents,
+    standaloneRootsLoading: standalone.loading,
+    standaloneRootsSettled: standalone.settled,
+    hasMoreStandaloneRoots: standalone.hasMore,
+    loadMoreStandaloneRoots: standalone.loadMore,
   };
 };

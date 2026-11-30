@@ -1,4 +1,6 @@
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { getRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
 import type { Room } from 'matrix-js-sdk';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import {
@@ -18,9 +20,15 @@ export const scanStandaloneThreadEntries = (room: Room, userId: string): Standal
   const entries = new Map<string, CrossRoomThreadIndexEntry>();
   let schedules: ReturnType<typeof getRoomThreadSchedules> | undefined;
   let snapshot: ReturnType<typeof createCrossRoomThreadEntrySnapshot> | undefined;
-  (room.getLiveTimeline?.()?.getEvents?.() ?? []).forEach((event) => {
+  const ignored = new Set(room.client?.getIgnoredUsers?.());
+  const seen = new Set<string>();
+  const live = room.getLiveTimeline?.()?.getEvents?.() ?? [];
+  [...live, ...getRoomStandaloneRoots(room)].forEach((event) => {
     const eventId = event.getId?.();
-    if (!eventId || !isZeroReplyStandaloneThreadRootEvent(event)) return;
+    if (!eventId || seen.has(eventId)) return;
+    seen.add(eventId);
+    if (ignored.has(event.getSender() ?? '') || isKnownRedactedEventId(room, eventId) ||
+      !isZeroReplyStandaloneThreadRootEvent(event)) return;
     const key = getCrossRoomThreadIndexKey(room.roomId, eventId);
     if (entries.has(key)) return;
     schedules ??= getRoomThreadSchedules(room);

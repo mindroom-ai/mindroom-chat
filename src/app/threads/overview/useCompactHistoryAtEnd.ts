@@ -11,12 +11,7 @@ export const isNearCardsEnd = ({
 }: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>): boolean =>
   scrollHeight - scrollTop - clientHeight <= clientHeight;
 
-/**
- * Compact cards of roots without replies come from the room's loaded history, which the
- * coverage backfill fills only so far. When the reader moves toward the end of the cards, older
- * history loads a page at a time, up to a few pages until the reader moves again, so older roots
- * get their cards without paging a long room's whole history unasked.
- */
+/** Continue the bounded standalone-root scan when the reader approaches the cards' end. */
 export const useCompactHistoryAtEnd = ({
   enabled,
   roomId,

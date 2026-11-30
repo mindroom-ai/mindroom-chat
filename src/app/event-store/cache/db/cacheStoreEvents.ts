@@ -2010,3 +2010,89 @@ export const deleteThreadEventFromCacheByEventId = (
   eventId: string
 ): Promise<string[]> =>
   new Promise((settle) => enqueueRoomDelete(sessionId, roomId, { eventId, settle }));
+
+/** Shared by the room-scope cursor and the filtered history reader, before SDK mapping. */
+export const isRawStandaloneRootCandidate = (raw: Partial<IEvent>, roomId: string): raw is IEvent => {
+  const relation = raw.content?.['m.relates_to']?.rel_type;
+  return (
+    (raw.type === 'm.room.message' || raw.type === 'm.room.encrypted') &&
+    !raw.unsigned?.redacted_because &&
+    !raw.unsigned?.['m.relations']?.['m.thread'] &&
+    relation !== 'm.thread' && relation !== 'm.replace' &&
+    typeof raw.event_id === 'string' && raw.event_id.length > 0 &&
+    !isRawLocalEchoEventId(raw.event_id) && !isOtherRoomEvent(raw, roomId)
+  );
+};
+
+export const loadCachedStandaloneRootsForRoom = async ({
+  sessionId, roomId, maxRoots = 2_000, before,
+}: {
+  sessionId: string;
+  roomId: string;
+  maxRoots?: number;
+  before?: CursorAnchor | undefined;
+}) => {
+  const db = await openCacheStore(sessionId);
+  const lower = [roomId, ROOM_SCOPE, 0, ''];
+  const upper = before ? [roomId, ROOM_SCOPE, before.ts, before.eventId]
+    : [roomId, ROOM_SCOPE, MAX_EVENT_TS, MAX_EVENT_ID];
+  let edge: IDBValidKey = upper;
+  let open = !!before;
+  let meta: CachedMetaRecord | undefined;
+  let offline: CachedMetaRecord | undefined;
+  let oldest: CachedEventRecord | undefined;
+  const events: IEvent[] = [];
+  let nextBefore: CursorAnchor | undefined;
+  if (db) {
+    do {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
+        const index = tx.objectStore(EVENTS_STORE).index(EVENTS_BY_SCOPE_TS_INDEX);
+        const range = IDBKeyRange.bound(lower, edge, false, open);
+        let rows = 0;
+        const page = index.openCursor(range, 'prev');
+        let next: IDBValidKey | undefined;
+        if (!nextBefore) {
+          const roomMeta = tx.objectStore(META_STORE).get(buildMetaKey(roomId, ROOM_SCOPE));
+          const progress = tx.objectStore(META_STORE).get(buildMetaKey(roomId, OFFLINE_SCOPE));
+          const first = index.openCursor(IDBKeyRange.bound(lower, upper));
+          roomMeta.onsuccess = () => { meta = roomMeta.result as CachedMetaRecord | undefined; };
+          progress.onsuccess = () => { offline = progress.result as CachedMetaRecord | undefined; };
+          first.onsuccess = () => { oldest = first.result?.value as CachedEventRecord | undefined; };
+        }
+        nextBefore = undefined;
+        page.onsuccess = () => {
+          const cursor = page.result;
+          if (!cursor) return;
+          const row = cursor.value as CachedEventRecord;
+          if (isRawStandaloneRootCandidate(row.rawEvent, roomId)) events.push(row.rawEvent);
+          if (++rows < 128 && events.length < maxRoots) cursor.continue();
+          else {
+            next = cursor.key;
+            nextBefore = { ts: row.ts, eventId: row.eventId };
+          }
+        };
+        tx.oncomplete = () => {
+          if (next) { edge = next; open = true; }
+          resolve();
+        };
+        tx.onabort = () => reject(tx.error);
+      });
+      if (!nextBefore || events.length >= maxRoots) break;
+      // eslint-disable-next-line no-await-in-loop
+      await yieldMacrotask();
+    } while (true);
+  }
+  if (nextBefore?.eventId === oldest?.eventId) nextBefore = undefined;
+  const hasGap = !!meta?.tailDiscontinuity || hasUnsavedRoomCacheGap(sessionId, roomId);
+  const oldestBeforeToken = getCachedPaginationToken(meta?.beforeTokens, oldest?.eventId);
+  return {
+    events, hasGap, offlineExhausted: !!(offline?.offline ?? meta?.offline)?.exhausted,
+    oldestBeforeToken,
+    reachedRoomStart: !hasGap && (oldest?.rawEvent.type === 'm.room.create' || oldestBeforeToken === null),
+    truncated: !!nextBefore,
+    nextBefore,
+    overlapEventIds: meta?.tailDiscontinuity?.overlapEventIds,
+  };
+};

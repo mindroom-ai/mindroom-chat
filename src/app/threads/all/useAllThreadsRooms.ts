@@ -1,3 +1,10 @@
+import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
+import {
+  hydrateCachedStandaloneRootsForRoom,
+  reconcileRoomStandaloneRootEvent,
+  subscribeRoomStandaloneRoots,
+} from '../../event-store/threads/roomStandaloneRoots';
+import { isBackgroundInteractionBusy, waitForInteractionIdle } from '../../navigation/interactionIdle';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -70,6 +77,7 @@ const shouldRescanTimeline = (
 /** A single client subscription tracks only the rooms in this overview. */
 export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
   const mx = useMatrixClient();
+  const engine = useOptionalSyncEngine();
   const store = useStore();
   const { t } = useTranslation();
   const { rooms: conversationRooms, directIds, parents, visibleIds } = useConversationRooms(scope);
@@ -208,6 +216,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       if (
         target &&
         (removed ||
+          reconcileRoomStandaloneRootEvent(target, event) ||
           shouldRescanTimeline(event, target, store.get(crossRoomThreadIndexAtom).entries))
       ) {
         dirtyRoom(id);
@@ -223,8 +232,12 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       if (latest.current.roomById.has(id) && receiptThreadIds(event, myUserId) === undefined)
         dirtyRoom(id);
     };
-    const onRedaction = (event: MatrixEvent, room: Room) =>
-      dirtyRoom(room?.roomId ?? event.getRoomId?.());
+    const onRedaction = (event: MatrixEvent, room: Room) => {
+      const id = room?.roomId ?? event.getRoomId?.();
+      const target = id && latest.current.roomById.get(id);
+      if (target) reconcileRoomStandaloneRootEvent(target, event);
+      dirtyRoom(id);
+    };
     const onName = (room: Room) => {
       if (!room || !latest.current.visibleIdSet.has(room.roomId)) return;
       catalogDirty = true;
@@ -292,6 +305,43 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
     };
   }, [latest, mx, passive, refreshStandalone, store]);
+
+  useEffect(() => {
+    if (passive || !engine) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const queued = new Map(conversationRooms.map((room) => [room, false]));
+    const dirty = new Set<string>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = 0;
+    const pump = () => {
+      while (!signal.aborted && active < 2 && queued.size) {
+        const [room, refresh] = queued.entries().next().value!;
+        queued.delete(room);
+        active += 1;
+        void waitForInteractionIdle(signal, isBackgroundInteractionBusy)
+          .then(() => signal.aborted ? undefined : hydrateCachedStandaloneRootsForRoom({
+            room, mx, sessionId: engine.sessionId, signal,
+            captureLease: () => engine.persist.forRoom(room).isCurrent,
+          }, refresh))
+          .catch(() => undefined)
+          .finally(() => { active -= 1; pump(); });
+      }
+    };
+    const stops = conversationRooms.flatMap((room) => [
+      subscribeRoomStandaloneRoots(room, () => {
+        dirty.add(room.roomId);
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          refreshStandalone(roomById, dirty, mx.getSafeUserId());
+          dirty.clear();
+        }, DEBOUNCE_MS);
+      }),
+      engine.subscribeRoomRecovery(room.roomId, () => { queued.set(room, true); pump(); }),
+    ]);
+    pump();
+    return () => { controller.abort(); clearTimeout(timer); stops.forEach((stop) => stop()); };
+  }, [conversationRooms, engine, mx, passive, refreshStandalone, roomById]);
 
   // The SDK emits Summary on the room, not on the client.
   useEffect(() => {
