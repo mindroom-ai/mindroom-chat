@@ -579,8 +579,7 @@ const inlineStatus = `${Status}:has(> ${InlineTyping})`;
 globalStyle(`${inlineStatus} ${Title}`, {
   '@container': { [compactJumpArea]: visuallyHidden },
 });
-// Keep the compact Stop icon at the same edge with or without typing.
-globalStyle(`${inlineStatus} ${Stack}, ${StopAll} > span`, {
+globalStyle(`${inlineStatus} ${Stack}, ${Bar}:has(${InlineTyping}) ${StopAll} > span`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
 });
 // Let the warning's words give way, but reserve the icon alongside the job and typing counts.

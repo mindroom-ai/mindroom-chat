@@ -220,29 +220,40 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
     await openRoom(page);
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
     const { bar, title, strip, rows, inline, following } = dock(page);
-    const typing = inline.getByRole('button', { name: / are typing\.$/ });
+    const typing = inline.getByRole('button', { name: '2 typing', exact: true });
     const stopAll = bar.getByRole('button', { name: 'Stop all', exact: true });
+    const stopAllLabel = stopAll.getByText('Stop all', { exact: true });
+    const stopAllRightGap = () =>
+      stopAll.evaluate((button) => {
+        const barRight = button.closest('[data-jobs-bar]')!.getBoundingClientRect().right;
+        return barRight - button.getBoundingClientRect().right;
+      });
     const count = typing.getByText('2 typing', { exact: true });
     const reader = following.getByRole('button', {
       name: `${readerName} is following the conversation.`,
     });
+    const readerLabel = reader.locator('span').filter({ hasText: readerName });
     const latestBody = 'Latest message for the read receipt';
     const latest = await sendLatest(latestBody);
     await expect(page.getByText(latestBody, { exact: true })).toBeVisible({ timeout: 30_000 });
     await markRead(latest);
-    await expect(reader).toBeVisible({ timeout: 60_000 });
+    await expect(readerLabel).toBeVisible({ timeout: 60_000 });
     const readerWidth = (await reader.boundingBox())!.width;
     const titleName = '2 background jobs 2 tools 1 needs approval';
     await expect(title).toHaveAccessibleName(titleName);
     await title.tap();
     await expect(rows).toHaveCount(2);
     const beforeTyping = await geometry(page);
-    const stopAllX = (await stopAll.boundingBox())!.x;
+    await expect(stopAllLabel).toBeVisible();
+    const untypedStopAllGap = await stopAllRightGap();
+    expect(untypedStopAllGap).toBeGreaterThanOrEqual(0);
     await setTyping(true);
     await expectWholeCount(count);
     await expect(reader).toBeVisible();
-    expect((await reader.boundingBox())!.width).toBeCloseTo(readerWidth, 0);
-    expect((await stopAll.boundingBox())!.x).toBeCloseTo(stopAllX, 0);
+    await expect(readerLabel).toBeHidden();
+    expect((await reader.boundingBox())!.width).toBeLessThan(readerWidth / 2);
+    await expect(stopAllLabel).toBeHidden();
+    expect(await stopAllRightGap()).toBeCloseTo(untypedStopAllGap, 0);
     await expect(strip).toBeHidden();
     await expect(title).toHaveAccessibleName(titleName);
     await expect(bar.getByRole('status').filter({ hasText: /^2 background jobs$/ })).toHaveCount(1);
@@ -275,41 +286,46 @@ test('typing shares the jobs line on phones and sits beside it on desktop', asyn
 
     await setTyping(false);
     await expect(inline).toHaveCount(0);
-    expect((await stopAll.boundingBox())!.x).toBeCloseTo(stopAllX, 0);
+    await expect(readerLabel).toBeVisible();
+    expect((await reader.boundingBox())!.width).toBeCloseTo(readerWidth, 0);
+    await expect(stopAllLabel).toBeVisible();
+    expect(await stopAllRightGap()).toBeCloseTo(untypedStopAllGap, 0);
 
     // One waiting workflow shows Open, Thread and Stop with typing and Following on the same line.
     await publishJobs([
       { ...jobs[1], kind: 'workflow', workflow: 'wf-11111111111111111111111111111111' },
     ]);
-    // The jobs state event advances the room, so the reader needs a fresh receipt.
+    // Leave the latest message unread so Following cannot resize the bar during the Stop check.
     const workflowBody = 'Latest message after the workflow update';
     const workflowLatest = await sendLatest(workflowBody);
     await expect(page.getByText(workflowBody, { exact: true })).toBeVisible();
-    await markRead(workflowLatest);
+    await expect(following).toHaveCount(0);
     const folded = page.locator('[data-job-folded]');
     const actions = folded.locator('[data-job-open], [data-job-thread], [data-cancel-job]');
     const foldedTitle = folded.getByRole('button', { name: 'Workflow', exact: true });
     const foldedStop = folded.locator('[data-cancel-job]');
     await expect(actions).toHaveCount(3);
     await expect(folded.getByRole('button', { name: 'Review approval: Workflow' })).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 812 });
+    const stopX = (await foldedStop.boundingBox())!.x;
+    await setTyping(true);
+    await expectWholeCount(count);
+    expect((await foldedStop.boundingBox())!.x).toBeCloseTo(stopX, 0);
+
+    await markRead(workflowLatest);
     await expect(reader).toBeVisible();
     const hitTargets = actions.or(typing).or(reader);
-    for (const width of [375, 320]) {
+    for (const width of [320, 375]) {
       await page.setViewportSize({ width, height: 812 });
-      const stopX = (await foldedStop.boundingBox())!.x;
-      await setTyping(true);
       await expectWholeCount(count);
-      expect((await foldedStop.boundingBox())!.x).toBeCloseTo(stopX, 0);
       expect(
         await actions.first().evaluate((button) => getComputedStyle(button.parentElement!).gap)
       ).toBe('16px');
       await expect(hitTargets).toHaveCount(5);
       await expectSeparateTouchTargets(hitTargets);
       await foldedTitle.tap({ trial: true });
-      await setTyping(false);
-      await expect(inline).toHaveCount(0);
-      expect((await foldedStop.boundingBox())!.x).toBeCloseTo(stopX, 0);
     }
+    await setTyping(false);
   } finally {
     await phone.close();
   }

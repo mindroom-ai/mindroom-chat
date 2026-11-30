@@ -319,7 +319,7 @@ it('opens inline typing details without listing the job or putting the live stat
   const folded = container.querySelector('[data-job-folded]')!;
   const inline = folded.querySelector<HTMLElement>('[data-inline-typing]')!;
   const message = tr('featureUi.room.typing.statusSingle', { names: '\u2068Avery\u2069' });
-  const trigger = within(inline).getByRole('button', { name: message });
+  const trigger = within(inline).getByRole('button', { name: 'Avery' });
   expect(trigger.querySelector('b[dir="auto"]')?.textContent).toBe('Avery');
   expect(inline.closest('button')).toBeNull();
   expect(folded.firstElementChild).toBe(inline);
@@ -353,11 +353,12 @@ it('keeps the full jobs heading and one jobs status when a compact typing count 
     names: '\u2068Avery\u2069 and \u2068ميكا\u2069',
   });
   const stopAll = screen.getByRole('button', { name: 'mindroomUi.backgroundJobs.stopAll' });
-  const trigger = within(inline).getByRole('button', { name: message });
+  const count = tr('featureUi.room.typing.inlineCount', { count: 2 });
+  const trigger = within(inline).getByRole('button', { name: count });
   expect(inline.nextElementSibling).toBe(jobsToggle);
   expect(jobsToggle.compareDocumentPosition(stopAll)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(inline.dataset.typingCount).toBe('2');
-  expect(trigger.textContent).toBe(tr('featureUi.room.typing.inlineCount', { count: 2 }));
+  expect(trigger.textContent).toBe(count);
   expect(within(inline).getByRole('status').textContent).toBe(message);
   expect(screen.getByRole('button', { name: fullName })).toBe(jobsToggle);
   expect(within(jobsToggle).getByRole('status').textContent).toBe(heading);
