@@ -200,14 +200,18 @@ export function RoomRowsTimeline({
   // Separate from rows mounted: the 0-thread compact fallback stays start-aligned with no fill.
   const roomSurfaceShown = !compactViewRequested;
   const { threadReturnPlace, returnedRef, setFocusItem } = state;
-  const sameRoomSwitchRef = useRef(
+  const pendingSameRoomSwitch =
     state.liveEndViewStateRef.current.roomId === room.roomId &&
-      state.liveEndViewStateRef.current.view !== state.committedView
-      ? room.roomId
-      : undefined
-  );
-  if (sameRoomSwitchRef.current !== room.roomId) sameRoomSwitchRef.current = undefined;
-  const isSameRoomViewSwitch = sameRoomSwitchRef.current === room.roomId;
+    state.liveEndViewStateRef.current.view !== state.committedView;
+  const sameRoomSwitchViewRef = useRef(pendingSameRoomSwitch ? state.committedView : undefined);
+  useLayoutEffect(() => {
+    if (pendingSameRoomSwitch) sameRoomSwitchViewRef.current = state.committedView;
+    else if (sameRoomSwitchViewRef.current !== state.committedView) {
+      sameRoomSwitchViewRef.current = undefined;
+    }
+  }, [pendingSameRoomSwitch, state.committedView]);
+  const isSameRoomViewSwitch =
+    pendingSameRoomSwitch || sameRoomSwitchViewRef.current === state.committedView;
   const membershipRevealedRef = useRef(new Set<string>());
   const returnEventId = threadReturnPlace?.eventId;
   const membershipPinnedIds = useMemo(() => {
@@ -471,17 +475,16 @@ export function RoomRowsTimeline({
   state.roomRowsRef.current = roomRows;
   state.foldedRowsRef.current = roomProjection.foldedRows;
   const focusItemRef = useLatestRef(state.focusItem);
+  const threadReturnPlaceRef = useLatestRef(threadReturnPlace);
   state.viewportApiRef.current = { scrollToItem, scrollToElement, followOwnSend };
   useLayoutEffect(
     () => () => {
       state.viewportApiRef.current = null;
       const focus = focusItemRef.current;
-      if (focus?.scrollTo || focus?.highlight)
-        setFocusItem((cur) =>
-          cur === focus ? { ...focus, scrollTo: false, highlight: false } : cur
-        );
+      if (focus) setFocusItem((cur) => (cur === focus ? undefined : cur));
+      if (threadReturnPlaceRef.current) returnedRef.current = true;
     },
-    [focusItemRef, setFocusItem, state.viewportApiRef]
+    [focusItemRef, returnedRef, setFocusItem, state.viewportApiRef, threadReturnPlaceRef]
   );
 
   const returnRowIndex = threadReturnPlace
@@ -516,7 +519,13 @@ export function RoomRowsTimeline({
     opensAtLatest:
       !eventId &&
       !threadReturnPlace &&
-      (latestAtTop || !(state.unreadInfo?.scrollTo && state.unreadInfo.inLiveTimeline)),
+      (latestAtTop ||
+        !(
+          state.unreadInfo?.scrollTo &&
+          state.unreadInfo.inLiveTimeline &&
+          windowState.unreadScrollAnchorIndex !== undefined
+        )),
+    sameRoomOpensAtLatest: !eventId,
     latestAtTop,
     committedView: state.committedView,
     viewStateRef: state.liveEndViewStateRef,

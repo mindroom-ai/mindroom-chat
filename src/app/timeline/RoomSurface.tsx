@@ -298,16 +298,33 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     scrollRef,
   });
   const returnedRef = useRef(false);
-  const committedView = `${room.roomId}||${viewMode}`;
+  const requestedSort = viewState.requestedThreadFilterState;
+  const committedView = `${room.roomId}||${viewMode}||${requestedSort.sortBy}:${requestedSort.sortDirection}`;
   const liveEndViewStateRef = useRef<TimelineLiveEndViewState>({
     view: committedView,
     roomId: room.roomId,
   });
+  // Compare before the rows' layout effects commit the new view. Keep an already-live window
+  // intact, including any expanded folds that extend its range.
+  const rebuildAtLiveEnd =
+    rowsTimelineMounted &&
+    liveEndViewStateRef.current.roomId === room.roomId &&
+    liveEndViewStateRef.current.view !== committedView &&
+    !eventId &&
+    (!liveTimelineLinked || stateRange.end < loadedRoomRows.length);
   useLayoutEffect(() => {
+    if (rebuildAtLiveEnd) setTimeline(buildInitialTimeline());
     if (!rowsTimelineMounted) {
       liveEndViewStateRef.current = { view: committedView, roomId: room.roomId };
     }
-  }, [committedView, room.roomId, rowsTimelineMounted]);
+  }, [
+    buildInitialTimeline,
+    committedView,
+    rebuildAtLiveEnd,
+    room.roomId,
+    rowsTimelineMounted,
+    setTimeline,
+  ]);
   const expansionState = useTimelineExpansionState();
   const membershipOpenState = useState<ReadonlySet<string>>(() => new Set());
   const isViewportAtLatestNow = useViewportAtBottomNow(scrollRef, atBottomRef, latestAtTopRef);
