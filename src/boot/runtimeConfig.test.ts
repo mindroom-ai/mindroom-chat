@@ -1,5 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { execFileSync } from 'node:child_process';
+import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { buildAuthenticationRecoveryAssets } from '../../scripts/authentication-recovery-assets.mjs';
 
@@ -81,7 +82,9 @@ describe('runtime configuration bootstrap', () => {
   it('unregisters legacy Android workers and reloads only once while still controlled', async () => {
     const unregister = vi.fn().mockResolvedValue(true);
     const refused = vi.fn().mockResolvedValue(false);
-    const getRegistrations = vi.fn().mockResolvedValueOnce([{ unregister }, { unregister: refused }]);
+    const getRegistrations = vi
+      .fn()
+      .mockResolvedValueOnce([{ unregister }, { unregister: refused }]);
     getRegistrations.mockResolvedValue([]);
     const reload = vi.fn();
     const keys = vi.fn().mockResolvedValue([]);
@@ -103,9 +106,10 @@ describe('runtime configuration bootstrap', () => {
     expect(keys).not.toHaveBeenCalled();
 
     load(settings);
-    await vi.waitFor(() => expect(keys).toHaveBeenCalledOnce());
+    await setImmediate();
     expect(getRegistrations).toHaveBeenCalledTimes(2);
     expect(reload).toHaveBeenCalledOnce();
+    expect(keys).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -113,7 +117,7 @@ describe('runtime configuration bootstrap', () => {
     'unregister rejects',
     'storage read fails',
     'storage write fails',
-  ])('clears caches without reloading if %s', async (failure) => {
+  ])('keeps the controlled page and its caches if %s', async (failure) => {
     const unavailable = () => {
       throw new Error(failure);
     };
@@ -133,8 +137,10 @@ describe('runtime configuration bootstrap', () => {
       location: { reload },
       caches: { keys },
     });
-    await vi.waitFor(() => expect(keys).toHaveBeenCalledOnce());
+    await setImmediate();
+    expect(unregister).toHaveBeenCalledOnce();
     expect(reload).not.toHaveBeenCalled();
+    expect(keys).not.toHaveBeenCalled();
   });
 
   it('unregisters an idle worker and clears only worker caches without reloading', async () => {
@@ -147,15 +153,19 @@ describe('runtime configuration bootstrap', () => {
       'mindroom-languages',
       'mindroom-development-offline',
     ];
+    const keys = vi.fn().mockResolvedValue([...names, 'mindroom-avatars-v1', 'unrelated']);
     const deleteCache = vi.fn().mockResolvedValue(true);
     load({
       ...native,
-      navigator: { serviceWorker: { controller: null, getRegistrations: async () => [{ unregister }] } },
+      navigator: {
+        serviceWorker: { controller: null, getRegistrations: async () => [{ unregister }] },
+      },
       sessionStorage: { removeItem },
       location: { reload },
-      caches: { keys: async () => [...names, 'mindroom-avatars-v1', 'unrelated'], delete: deleteCache },
+      caches: { keys, delete: deleteCache },
     });
     await vi.waitFor(() => expect(deleteCache.mock.calls).toEqual(names.map((name) => [name])));
+    expect(keys).toHaveBeenCalledOnce();
     expect(unregister).toHaveBeenCalledOnce();
     expect(removeItem).toHaveBeenCalledExactlyOnceWith(marker);
     expect(reload).not.toHaveBeenCalled();

@@ -60,6 +60,8 @@ async function retireServiceWorkers(): Promise<void> {
     } catch {
       // Storage may be blocked.
     }
+    // A page still controlled by the old worker may need its cached files.
+    await clearSwCaches();
   } else if (released) {
     try {
       const { sessionStorage, location } = runtime;
@@ -67,13 +69,11 @@ async function retireServiceWorkers(): Promise<void> {
         sessionStorage.setItem(RETIRED_MARKER, '1');
         // The fresh, uncontrolled page can clear the caches without delaying this reload.
         location.reload();
-        return;
       }
     } catch {
       // Without a working one-shot guard, never reload.
     }
   }
-  await clearSwCaches();
 }
 
 // Docker and custom deployments can prepend settings to this same bootstrap.
