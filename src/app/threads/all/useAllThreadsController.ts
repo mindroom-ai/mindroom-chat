@@ -278,7 +278,7 @@ export function useAllThreadsController(scope: AllThreadsScope) {
   const { entryByKey } = result;
   const agentFilter = result.effectiveFilterState.agent;
   const matchedRoomIds = useMemo(() => {
-    if (agentFilter === 'any') return undefined;
+    if (!isRestrictedTriState(agentFilter)) return undefined;
     const ids = new Set<string>();
     for (const key of displayKeys) {
       const entry = entryByKey.get(key);

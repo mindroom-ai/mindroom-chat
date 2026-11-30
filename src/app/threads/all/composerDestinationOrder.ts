@@ -1,6 +1,7 @@
 import { atom } from 'jotai';
 import { KnownMembership, type Room } from 'matrix-js-sdk';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
 import { isRecord } from '../../lib/isRecord';
 import { isRoomId } from '../../lib/matrixIds';
 import {
@@ -60,7 +61,7 @@ const hasRoomResponder = (room: Room, viewerUserId: string): boolean => {
 
 type RankOptions = {
   rooms: readonly ThreadRoomItem[];
-  agentFilter: ThreadFilterState['agent'];
+  agentFilter?: ThreadFilterState['agent'];
   viewerUserId: string;
   matchedRoomIds?: ReadonlySet<string>;
   roomLatestActivityTs?: ReadonlyMap<string, number>;
@@ -82,7 +83,7 @@ export const rankComposerDestinations = ({
 }: RankOptions): ThreadRoomItem[] => {
   const recentOrder = new Map(recentRooms.map(({ roomId }, index) => [roomId, index]));
   const tierFor = ({ room, kind }: ThreadRoomItem) => {
-    if (agentFilter === 'any' || matchedRoomIds?.has(room.roomId)) return 0;
+    if (!isRestrictedTriState(agentFilter) || matchedRoomIds?.has(room.roomId)) return 0;
     if (agentFilter === 'include') {
       return kind === 'agent-dm' || hasRoomResponder(room, viewerUserId) ? 0 : 1;
     }

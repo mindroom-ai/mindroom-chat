@@ -98,7 +98,7 @@ it('puts humans or matching threads before shared rooms with agents, then agent 
   expect(ranked).toEqual(['!human', '!matched', '!agent', '!dm']);
 });
 
-it('orders Everything by last post, visits, activity, label and ID, regardless of thread matches', () => {
+it.each(['any', undefined] as const)('ranks Everything (%s) without tiers', (agentFilter) => {
   const ranked = rank({
     rooms: [
       item('!beta', { label: 'Alpha', ts: Infinity }),
@@ -108,9 +108,9 @@ it('orders Everything by last post, visits, activity, label and ID, regardless o
       item('!thread', { ts: 1 }),
       item('!r2'),
       item('!r1'),
-      item('!last'),
+      item('!last', { kind: 'agent-dm' }),
     ],
-    agentFilter: 'any',
+    agentFilter,
     matchedRoomIds: new Set(['!general']),
     lastPostedRoomId: '!last',
     recentRooms: [

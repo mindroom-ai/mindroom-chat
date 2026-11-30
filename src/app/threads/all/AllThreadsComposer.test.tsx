@@ -316,4 +316,7 @@ it('holds the destination during live capture unless it is changed manually or b
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
   view.rerender(dock(audienceRooms, audienceRooms, agentRoom, agentsOnly));
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
+
+  act(() => store.set(liveCaptureAtom, undefined));
+  expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
 });
