@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "Alle kamers",
-      "currentRoomOnly": "Alleen huidige kamer"
+      "currentRoomOnly": "Alleen huidige kamer",
+      "privateAndAgentRooms": "Privékamers en agentkamers"
     }
   },
   "settings": {
@@ -1918,7 +1919,7 @@
         "accessibleLabel_other": "{{baseLabel}}, {{count}} openstaande deelnameverzoeken"
       },
       "reactionViewer": {
-        "reactedWith": "Reageerde met :{{shortcode}}:"
+        "title": "Reacties"
       }
     },
     "settings": {

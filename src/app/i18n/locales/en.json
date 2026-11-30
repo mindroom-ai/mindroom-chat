@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "All rooms",
-      "currentRoomOnly": "Current room only"
+      "currentRoomOnly": "Current room only",
+      "privateAndAgentRooms": "Private & agent rooms"
     }
   },
   "settings": {
@@ -1918,7 +1919,7 @@
         "accessibleLabel_other": "{{baseLabel}}, {{count}} pending join requests"
       },
       "reactionViewer": {
-        "reactedWith": "Reacted with :{{shortcode}}:"
+        "title": "Reactions"
       }
     },
     "settings": {

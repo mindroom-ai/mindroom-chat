@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "كل الغرف",
-      "currentRoomOnly": "الغرفة الحالية فقط"
+      "currentRoomOnly": "الغرفة الحالية فقط",
+      "privateAndAgentRooms": "الغرف الخاصة وغرف الوكلاء"
     }
   },
   "settings": {
@@ -2022,7 +2023,7 @@
         "accessibleLabel_zero": "⁨{{baseLabel}}⁩، ⁨{{count}}⁩ طلب انضمام معلق"
       },
       "reactionViewer": {
-        "reactedWith": "تفاعل بالرمز :⁨{{shortcode}}⁩:"
+        "title": "التفاعلات"
       }
     },
     "settings": {

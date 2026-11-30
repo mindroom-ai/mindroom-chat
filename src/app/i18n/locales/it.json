@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "Tutte le stanze",
-      "currentRoomOnly": "Solo la stanza attuale"
+      "currentRoomOnly": "Solo la stanza attuale",
+      "privateAndAgentRooms": "Stanze private e degli agenti"
     }
   },
   "settings": {
@@ -1944,7 +1945,7 @@
         "accessibleLabel_many": "{{baseLabel}}, {{count}} richieste di accesso in sospeso"
       },
       "reactionViewer": {
-        "reactedWith": "Ha reagito con :{{shortcode}}:"
+        "title": "Reazioni"
       }
     },
     "settings": {

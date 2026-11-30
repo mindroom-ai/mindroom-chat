@@ -78,7 +78,8 @@
     },
     "prefetchScope": {
       "allRooms": "所有房间",
-      "currentRoomOnly": "仅限当前房间"
+      "currentRoomOnly": "仅限当前房间",
+      "privateAndAgentRooms": "私密房间和智能体房间"
     }
   },
   "settings": {
@@ -1918,7 +1919,7 @@
         "accessibleLabel_other": "{{baseLabel}}，{{count}} 个待处理的加入请求"
       },
       "reactionViewer": {
-        "reactedWith": "反应：{{shortcode}}："
+        "title": "表情回应"
       }
     },
     "settings": {
