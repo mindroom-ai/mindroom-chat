@@ -213,7 +213,9 @@ describe('cached thread roots', () => {
       if (mode === 'readonly' && reads.push(tx) === 1) {
         tx.addEventListener('complete', () => {
           written = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() =>
-            putLegacyRows(SESSION_ID, ROOM_ID, { roots: [{ scope: last.scope, rootEvent: updated }] })
+            putLegacyRows(SESSION_ID, ROOM_ID, {
+              roots: [{ scope: last.scope, rootEvent: updated }],
+            })
           );
         });
       }
@@ -224,7 +226,10 @@ describe('cached thread roots', () => {
       await written;
       expect(
         reads.map(
-          (tx) => cursors.mock.contexts.filter((index) => (index as IDBIndex).objectStore.transaction === tx).length
+          (tx) =>
+            cursors.mock.contexts.filter(
+              (index) => (index as IDBIndex).objectStore.transaction === tx
+            ).length
         )
       ).toEqual([8, 1]);
       expect(requested.at(-1)?.rootEvent).toEqual(updated);

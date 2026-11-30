@@ -115,9 +115,11 @@ describe('loadLatestCachedThreadEventsBatch', () => {
     );
 
     expect(
-      transactionSpy.mock.results.map(({ value: tx }) =>
-        cursors.mock.contexts.filter((index) => (index as IDBIndex).objectStore.transaction === tx)
-          .length
+      transactionSpy.mock.results.map(
+        ({ value: tx }) =>
+          cursors.mock.contexts.filter(
+            (index) => (index as IDBIndex).objectStore.transaction === tx
+          ).length
       )
     ).toEqual(chunks);
     expect(pages.get('$thread-a')?.events.map((event) => event.event_id)).toEqual(['$a1', '$a2']);

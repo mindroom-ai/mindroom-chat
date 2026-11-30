@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { abortableDelay } from '../../lib/waitForScheduledWork';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import {
   getThreadSummaryInfosFromEventSources,
@@ -38,6 +39,7 @@ type ThreadLikeRoot = {
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
 const OVERVIEW_CACHE_EVENT_LIMIT = 32;
+const OVERVIEW_CACHE_WORK_BUDGET_MS = 12;
 
 type UseThreadOverviewCacheHydrationOptions = {
   paused?: boolean;
@@ -478,6 +480,10 @@ export const useThreadOverviewCacheHydration = ({
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
       const attemptedRootIds: string[] = [];
+      const threadListRootEvents = new Map<string, MatrixEvent | undefined>();
+      for (const { id, rootEvent } of roomThreadListThreads) {
+        if (!threadListRootEvents.has(id)) threadListRootEvents.set(id, rootEvent);
+      }
       for (
         let offset = 0;
         offset < threadRootIdsToLoad.length;
@@ -541,10 +547,18 @@ export const useThreadOverviewCacheHydration = ({
           pages.flatMap((page) => page ?? [])
         );
         if (signal.aborted) return;
-        attemptedRootIds.push(...batchIds);
-        batchIds.forEach((rootId, index) => {
+        let deadline = performance.now() + OVERVIEW_CACHE_WORK_BUDGET_MS;
+        for (const [index, rootId] of batchIds.entries()) {
+          if (index > 0 && performance.now() >= deadline) {
+            await abortableDelay(0, signal);
+            if (signal.aborted) return;
+            await waitForInteractionIdle(signal);
+            if (signal.aborted) return;
+            deadline = performance.now() + OVERVIEW_CACHE_WORK_BUDGET_MS;
+          }
+          attemptedRootIds.push(rootId);
           const cachedPage = pages[index];
-          if (!cachedPage) return;
+          if (!cachedPage) continue;
           try {
             const currentRecord = (
               showCompactRoomView ? compactThreadRecordMap : threadRecordMap
@@ -553,7 +567,7 @@ export const useThreadOverviewCacheHydration = ({
               room.getThread(rootId)?.rootEvent ??
               room.getUnfilteredTimelineSet?.().findEventById(rootId) ??
               room.findEventById(rootId) ??
-              roomThreadListThreads.find((thread) => thread.id === rootId)?.rootEvent;
+              threadListRootEvents.get(rootId);
 
             const update = resolveCachedOverviewUpdate({
               rootId,
@@ -566,12 +580,14 @@ export const useThreadOverviewCacheHydration = ({
               compactCachedThreadRootBodyMap,
               compactThreadRootBodyMap,
             });
-            if (update) nextUpdates.push(update);
+            if (update) {
+              nextUpdates.push(update);
+              hasBufferedUpdates = true;
+            }
           } catch {
             // A single unreadable cached page must not block the others.
           }
-        });
-        hasBufferedUpdates = nextUpdates.length > 0;
+        }
         // Publish the first useful batch promptly, then amortize full-room
         // derivation while keeping progress visible during slower cache reads.
         if (

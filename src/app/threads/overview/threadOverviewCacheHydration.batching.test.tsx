@@ -134,7 +134,7 @@ describe('overview cache publication', () => {
     ]);
   });
 
-  it('yields during derivation and retries unfinished roots after a pause', async () => {
+  it.each(['resume', 'abort'])('yields during derivation before %s', async (action) => {
     vi.useFakeTimers();
     let now = 0;
     let moving = false;
@@ -155,12 +155,14 @@ describe('overview cache publication', () => {
       expect([...visited]).toEqual(['$root-0']);
       await act(async () => vi.advanceTimersByTimeAsync(1));
       expect([...visited]).toEqual(['$root-0']);
-      await refresh(undefined, { paused: true });
+      if (action === 'abort') await refresh(undefined, { paused: true });
       moving = false;
       await act(async () => vi.runAllTimersAsync());
-      expect([...visited]).toEqual(['$root-0']);
-      expect(publishedSizes).toEqual([0]);
-      await refresh();
+      if (action === 'abort') {
+        expect([...visited]).toEqual(['$root-0']);
+        expect(publishedSizes).toEqual([0]);
+        await refresh();
+      }
       expect(publishedSizes).toEqual([0, 2, 8]);
     } finally {
       unregister();
