@@ -479,7 +479,40 @@ describe('normalizeHelperStatus', () => {
           extension_version: '0.2.0',
           paused: false,
           attached_tab_count: 3,
-          connected_browsers: ['Brave', 'Chrome'],
+          connected_browsers: [
+            {
+              peer_id: 'peer-1',
+              browser_name: 'Brave',
+              extension_version: '0.2.0',
+              paused: false,
+              attached_tab_count: 2,
+              active: true,
+            },
+            {
+              peer_id: 'peer-2',
+              browser_name: 'Chrome',
+              extension_version: '0.2.0',
+              paused: false,
+              attached_tab_count: 1,
+              active: false,
+            },
+            {
+              peer_id: 'peer-3',
+              browser_name: 'Brave',
+              extension_version: '0.2.0',
+              paused: true,
+              attached_tab_count: 0,
+              active: false,
+            },
+            {
+              peer_id: 'peer-4',
+              browser_name: '   ',
+              extension_version: '0.2.0',
+              paused: false,
+              attached_tab_count: 0,
+              active: false,
+            },
+          ],
         },
       },
     });
@@ -516,7 +549,7 @@ describe('normalizeHelperStatus', () => {
           extension_version: null,
           paused: true,
           attached_tab_count: -1,
-          connected_browsers: ['Brave', 42],
+          connected_browsers: ['Brave', 'Brave', { browser_name: 'Edge' }, 42],
         },
       },
     });
@@ -537,7 +570,7 @@ describe('normalizeHelperStatus', () => {
         extensionVersion: null,
         paused: true,
         attachedTabCount: 0,
-        connectedBrowsers: ['Brave'],
+        connectedBrowsers: ['Brave', 'Edge'],
       },
     });
 

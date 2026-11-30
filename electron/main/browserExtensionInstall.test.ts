@@ -8,6 +8,7 @@ import {
   NATIVE_MESSAGING_HOST_NAME,
   deriveExtensionIdFromManifestKey,
   ensureBrowserExtensionInstalled,
+  inspectBrowserExtensionAvailability,
   resolveBundledExtensionDir,
   resolveExtensionInstallDir,
   syncBrowserExtensionFiles,
@@ -454,5 +455,39 @@ describe('browserExtensionInstall', () => {
     expect(status.syncError).toMatch(/^Chrome:/);
     expect(fs.existsSync(path.join(status.extensionDir, 'manifest.json'))).toBe(true);
     expect(fs.existsSync(path.join(status.extensionDir, 'icons', 'icon.png'))).toBe(true);
+  });
+
+  it('inspectBrowserExtensionAvailability reports verified bundle availability without writing files or manifests', () => {
+    const root = makeTempDir();
+    const homeDir = path.join(root, 'home');
+    const applicationsDir = path.join(root, 'Applications');
+    fs.mkdirSync(path.join(applicationsDir, 'Brave Browser.app'), { recursive: true });
+
+    const helper = createFakeHelperApp(root, 'Resources');
+    const status = inspectBrowserExtensionAvailability(helper.helperPath, {
+      platform: 'darwin',
+      homeDir,
+      applicationsDir,
+      expectedExtensionId: TEST_EXTENSION_ID,
+    });
+
+    expect(status).toEqual({
+      extensionId: TEST_EXTENSION_ID,
+      extensionDir: resolveExtensionInstallDir('darwin', homeDir),
+      installed: true,
+      installedManifestBrowsers: [],
+      syncError: null,
+    });
+    expect(fs.existsSync(status.extensionDir)).toBe(false);
+    const braveManifestPath = path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'BraveSoftware',
+      'Brave-Browser',
+      'NativeMessagingHosts',
+      `${NATIVE_MESSAGING_HOST_NAME}.json`
+    );
+    expect(fs.existsSync(braveManifestPath)).toBe(false);
   });
 });

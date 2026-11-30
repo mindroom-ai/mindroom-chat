@@ -48,6 +48,25 @@ const parseBrowserRuntime = (value: unknown): DesktopBrowserRuntimeState =>
 const asNonEmptyNullableString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
+const parseConnectedBrowsers = (value: unknown): string[] => {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const browsers: string[] = [];
+  for (const item of value) {
+    let name: string | null = null;
+    if (typeof item === 'string') {
+      name = asNonEmptyNullableString(item);
+    } else if (isRecord(item)) {
+      name = asNonEmptyNullableString(item.browser_name ?? item.browserName);
+    }
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      browsers.push(name);
+    }
+  }
+  return browsers;
+};
+
 const parseExtensionPeer = (value: unknown): DesktopAccessExtensionPeer | null => {
   if (!isRecord(value)) return null;
   const state = value.state === 'connected' || value.state === 'waiting' ? value.state : null;
@@ -59,7 +78,7 @@ const parseExtensionPeer = (value: unknown): DesktopAccessExtensionPeer | null =
     extensionVersion: asNonEmptyNullableString(value.extension_version ?? value.extensionVersion),
     paused: Boolean(value.paused),
     attachedTabCount: Math.max(0, Math.trunc(asNumber(attachedRaw, 0))),
-    connectedBrowsers: asStringArray(value.connected_browsers ?? value.connectedBrowsers),
+    connectedBrowsers: parseConnectedBrowsers(value.connected_browsers ?? value.connectedBrowsers),
   };
 };
 
