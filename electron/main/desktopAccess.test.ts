@@ -58,7 +58,7 @@ import {
 import { loadConsent, setControllerFullAccess } from './desktopAccessConsent';
 import { parseBrowserConfigRequest } from './desktopAccessIpc';
 import { DesktopHelperError } from './desktopBridgeProcess';
-import { createDesktopControlHud, type DesktopControlHudWindow } from './desktopControlHud';
+import { HUD_STOP_URL, createDesktopControlHud } from './desktopControlHud';
 import { isShellApprovalUrl } from './security';
 
 const tempDirs: string[] = [];
@@ -295,8 +295,17 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         return { status: structuredClone(status) };
       }
       if (action === 'revoke_control') {
-        status.authority.control_available = false;
-        if (status.bridge.state === 'control') status.bridge.state = 'observe_only';
+        if (typeof parameters.controller_key === 'string') {
+          delete status.authority.controllers[parameters.controller_key];
+        } else {
+          status.authority.controllers = {};
+        }
+        status.authority.control_available = Object.values(status.authority.controllers).some(
+          (entry) => entry.control_available
+        );
+        if (!status.authority.control_available && status.bridge.state === 'control') {
+          status.bridge.state = 'observe_only';
+        }
         emitStatus();
         return { status: structuredClone(status) };
       }
@@ -354,16 +363,17 @@ const makeFakeTrayInstance = () => ({
 
 const makeFakeBrowserWindow = () => {
   let visible = false;
+  let destroyed = false;
   const emitter = new EventEmitter();
   const webContents = Object.assign(new EventEmitter(), {
     mainFrame: { url: `${APP_ORIGIN}/shell-approval/`, origin: APP_ORIGIN },
-    isDestroyed: vi.fn(() => false),
+    isDestroyed: vi.fn(() => destroyed),
     setWindowOpenHandler: vi.fn(),
     send: vi.fn(),
   });
   return Object.assign(emitter, {
     webContents,
-    isDestroyed: vi.fn(() => false),
+    isDestroyed: vi.fn(() => destroyed),
     isVisible: vi.fn(() => visible),
     show: vi.fn(() => {
       visible = true;
@@ -375,10 +385,15 @@ const makeFakeBrowserWindow = () => {
     hide: vi.fn(() => {
       visible = false;
     }),
-    destroy: vi.fn(),
+    destroy: vi.fn(() => {
+      destroyed = true;
+      visible = false;
+      emitter.emit('closed');
+    }),
+    setBounds: vi.fn(),
     setAlwaysOnTop: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
-    loadURL: vi.fn(() => Promise.resolve()),
+    loadURL: vi.fn((_url?: string) => Promise.resolve()),
   });
 };
 
@@ -2865,8 +2880,10 @@ describe('desktop browser config IPC and policy', () => {
       },
     ]);
   });
+});
 
-  it('drives the active control HUD from snapshots, revokes control on HUD stop, and disposes on stop()', async () => {
+describe('desktop control HUD integration', () => {
+  it('drives the active control HUD from snapshots, stops active control without wiping controllers or consent, and disposes on stop()', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
     setControllerFullAccess(userDataDir, 'ctrl-hud', { agentName: 'General' });
@@ -2903,47 +2920,13 @@ describe('desktop browser config IPC and policy', () => {
       return makeFakeTrayInstance();
     });
 
-    let hudVisible = false;
-    let hudDestroyed = false;
-    const hudEmitter = new EventEmitter();
-    const hudWcEmitter = new EventEmitter();
-    const hudWindow: DesktopControlHudWindow & {
-      showInactive: ReturnType<typeof vi.fn>;
-      hide: ReturnType<typeof vi.fn>;
-      destroy: ReturnType<typeof vi.fn>;
-      loadURL: ReturnType<typeof vi.fn>;
-    } = {
-      webContents: {
-        id: 501,
-        setWindowOpenHandler: vi.fn(),
-        on: (event, listener) => hudWcEmitter.on(event, listener),
-      },
-      isDestroyed: () => hudDestroyed,
-      isVisible: () => hudVisible,
-      showInactive: vi.fn(() => {
-        hudVisible = true;
-      }),
-      hide: vi.fn(() => {
-        hudVisible = false;
-      }),
-      destroy: vi.fn(() => {
-        hudDestroyed = true;
-        hudVisible = false;
-        hudEmitter.emit('closed');
-      }),
-      setBounds: vi.fn(),
-      setAlwaysOnTop: vi.fn(),
-      setVisibleOnAllWorkspaces: vi.fn(),
-      loadURL: vi.fn(() => Promise.resolve()),
-      on: (event, listener) => hudEmitter.on(event, listener),
-    };
-
-    let escapeHandler: (() => void) | undefined;
-    const registerEscape = vi.fn((cb: () => void) => {
-      escapeHandler = cb;
+    const hudWindow = makeFakeBrowserWindow();
+    let stopShortcutHandler: (() => void) | undefined;
+    const registerStopShortcut = vi.fn((cb: () => void) => {
+      stopShortcutHandler = cb;
       return true;
     });
-    const unregisterEscape = vi.fn();
+    const unregisterStopShortcut = vi.fn();
 
     const access = createDesktopAccess({
       platform: 'darwin',
@@ -2970,8 +2953,8 @@ describe('desktop browser config IPC and policy', () => {
           platform,
           appNamesById,
           createWindow: () => hudWindow,
-          registerEscape,
-          unregisterEscape,
+          registerStopShortcut,
+          unregisterStopShortcut,
           getPrimaryDisplayWorkArea: () => ({ x: 0, y: 25, width: 1440, height: 875 }),
         }),
       onStatusChange: vi.fn(),
@@ -2982,58 +2965,112 @@ describe('desktop browser config IPC and policy', () => {
     await access.listInstalledApps();
     await fake.client.start();
 
-    // Observe-only bridge state keeps HUD hidden and leaves global Escape untouched.
+    // Observe-only bridge state keeps HUD hidden and leaves the stop shortcut unregistered.
     expect(hudWindow.showInactive).not.toHaveBeenCalled();
-    expect(registerEscape).not.toHaveBeenCalled();
+    expect(registerStopShortcut).not.toHaveBeenCalled();
 
-    // Active single-app control lease shows HUD with cached app display name and registers Escape.
-    fake.pushStatus({
-      bridge: { state: 'control', active_action: null, last_error: null },
-      authority: {
-        control_available: true,
-        lease_remaining_seconds: 900,
-        control_scope: 'saved_apps',
-        controllers: {
-          'ctrl-hud': {
-            control_available: true,
-            lease_remaining_seconds: 900,
-            control_scope: 'saved_apps',
+    // Active single-app control lease shows HUD with cached app display name and registers shortcut.
+    const activateControl = (): void => {
+      fake.pushStatus({
+        bridge: { state: 'control', active_action: null, last_error: null },
+        authority: {
+          control_available: true,
+          lease_remaining_seconds: 900,
+          control_scope: 'saved_apps',
+          controllers: {
+            'ctrl-hud': {
+              control_available: true,
+              lease_remaining_seconds: 900,
+              control_scope: 'saved_apps',
+            },
           },
         },
-      },
-    });
-    expect(registerEscape).toHaveBeenCalledTimes(1);
+      });
+    };
+    activateControl();
+    expect(registerStopShortcut).toHaveBeenCalledTimes(1);
     expect(hudWindow.showInactive).toHaveBeenCalledTimes(1);
     const loadedUrl = hudWindow.loadURL.mock.calls[0]?.[0] as string;
     expect(decodeURIComponent(loadedUrl)).toContain('MindRoom is controlling Slack');
+    expect(decodeURIComponent(loadedUrl)).toContain('⌘⇧Esc to stop');
 
-    // Triggering Escape from HUD revokes control and paired controllers without a renderer gesture.
-    escapeHandler?.();
+    // Triggering the HUD stop shortcut revokes active control and shell while preserving pairing and consent.
+    stopShortcutHandler?.();
     await vi.waitFor(() => {
-      expect(fake.currentStatus().bridge.state).toBe('stopped');
-      expect(fake.currentStatus().config.controllers).toEqual([]);
+      expect(fake.calls.map((c) => c.action)).toEqual(['revoke_control', 'revoke_shell']);
     });
-    expect(unregisterEscape).toHaveBeenCalledTimes(1);
+    expect(fake.currentStatus().bridge.state).toBe('observe_only');
+    expect(fake.currentStatus().authority.control_available).toBe(false);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
     expect(hudWindow.hide).toHaveBeenCalledTimes(1);
-    expect(loadConsent(userDataDir).controllers).toEqual({});
-    expect(fake.calls.map((c) => c.action)).toEqual(
-      expect.arrayContaining(['revoke_control', 'revoke_shell', 'stop', 'remove_controller'])
-    );
-
-    // Re-activating control then calling access.stop() disposes the HUD and unregisters Escape.
-    fake.pushStatus({
-      bridge: { state: 'control', active_action: null, last_error: null },
-      authority: {
-        control_available: true,
-        lease_remaining_seconds: 300,
-        control_scope: 'computer',
-        controllers: {},
-      },
+    expect(fake.currentStatus().config.controllers).toHaveLength(1);
+    expect(fake.currentStatus().config.controllers[0]?.controller_key).toBe('ctrl-hud');
+    expect(loadConsent(userDataDir).controllers['ctrl-hud']).toMatchObject({
+      mode: 'full',
+      agentName: 'General',
     });
-    expect(registerEscape).toHaveBeenCalledTimes(2);
+
+    // Clicking the HUD Stop button also stops active control while keeping pairing and consent intact.
+    activateControl();
+    expect(registerStopShortcut).toHaveBeenCalledTimes(2);
+    const stopNav = { preventDefault: vi.fn() };
+    hudWindow.webContents.emit('will-navigate', stopNav, HUD_STOP_URL);
+    expect(stopNav.preventDefault).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(fake.calls.map((c) => c.action)).toEqual([
+        'revoke_control',
+        'revoke_shell',
+        'revoke_control',
+        'revoke_shell',
+      ]);
+    });
+    expect(fake.currentStatus().bridge.state).toBe('observe_only');
+    expect(fake.currentStatus().authority.control_available).toBe(false);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(2);
+    expect(fake.currentStatus().config.controllers).toHaveLength(1);
+    expect(loadConsent(userDataDir).controllers['ctrl-hud']?.mode).toBe('full');
+
+    // Re-activating control then calling access.stop() disposes the HUD and unregisters the shortcut.
+    activateControl();
+    expect(registerStopShortcut).toHaveBeenCalledTimes(3);
 
     await access.stop();
     expect(hudWindow.destroy).toHaveBeenCalledTimes(1);
-    expect(unregisterEscape).toHaveBeenCalledTimes(2);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(3);
+  });
+
+  it('swallows HUD update failures so syncUi and onStatus remain resilient', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const userDataDir = makeTempDir();
+    const fake = createFakeBridgeClient(makeBaseStatus());
+    const onStatusChange = vi.fn();
+
+    createDesktopAccess({
+      platform: 'linux',
+      arch: 'x64',
+      userDataDir,
+      preload: '/app/preload.cjs',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      createControlHud: () => ({
+        update: () => {
+          throw new Error('hud crashed');
+        },
+        dispose: vi.fn(),
+        isVisible: () => false,
+      }),
+      onStatusChange,
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    await expect(fake.client.start()).resolves.toBeUndefined();
+    expect(onStatusChange).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('[desktop control HUD] Could not update:', expect.any(Error));
+    warn.mockRestore();
   });
 });

@@ -20,6 +20,7 @@ vi.mock('electron', () => electronMocks);
 
 import {
   HUD_CSP,
+  HUD_STOP_ACCELERATOR,
   HUD_STOP_URL,
   buildDesktopControlHudHtml,
   createDesktopControlHud,
@@ -111,7 +112,6 @@ const makeSnapshot = (options?: {
 type FakeHudWindow = DesktopControlHudWindow & {
   emitter: EventEmitter;
   webContentsEmitter: EventEmitter;
-  setWindowOpenHandlerSpy: ReturnType<typeof vi.fn>;
   windowOpenHandler: ((details: { url: string }) => { action: 'deny' }) | undefined;
   showInactive: ReturnType<typeof vi.fn<DesktopControlHudWindow['showInactive']>>;
   hide: ReturnType<typeof vi.fn<DesktopControlHudWindow['hide']>>;
@@ -122,37 +122,25 @@ type FakeHudWindow = DesktopControlHudWindow & {
     typeof vi.fn<DesktopControlHudWindow['setVisibleOnAllWorkspaces']>
   >;
   loadURL: ReturnType<typeof vi.fn<DesktopControlHudWindow['loadURL']>>;
-  setWebContentsId: (id: number) => void;
 };
 
-const makeFakeHudWindow = (initialId = 42): FakeHudWindow => {
+const makeFakeHudWindow = (): FakeHudWindow => {
   let visible = false;
   let destroyed = false;
-  let wcId = initialId;
   let windowOpenHandler: ((details: { url: string }) => { action: 'deny' }) | undefined;
   const emitter = new EventEmitter();
   const webContentsEmitter = new EventEmitter();
-  const setWindowOpenHandlerSpy = vi.fn(
-    (handler: (details: { url: string }) => { action: 'deny' }) => {
-      windowOpenHandler = handler;
-    }
-  );
 
   return {
     emitter,
     webContentsEmitter,
-    setWindowOpenHandlerSpy,
     get windowOpenHandler() {
       return windowOpenHandler;
     },
-    setWebContentsId: (id: number) => {
-      wcId = id;
-    },
     webContents: {
-      get id() {
-        return wcId;
-      },
-      setWindowOpenHandler: setWindowOpenHandlerSpy,
+      setWindowOpenHandler: vi.fn((handler: (details: { url: string }) => { action: 'deny' }) => {
+        windowOpenHandler = handler;
+      }),
       on: (event, listener) => webContentsEmitter.on(event, listener),
     },
     isDestroyed: () => destroyed,
@@ -221,7 +209,7 @@ describe('deriveDesktopControlHudState', () => {
     }
   });
 
-  it('returns computer-scope labels for macOS and Linux when a control lease is active', () => {
+  it('returns computer-scope labels and platform shortcut hints for macOS and Linux when control is active', () => {
     const active = makeSnapshot({
       status: {
         bridge: { state: 'control' },
@@ -236,12 +224,12 @@ describe('deriveDesktopControlHudState', () => {
     expect(deriveDesktopControlHudState(active, { platform: 'darwin' })).toEqual({
       visible: true,
       label: 'MindRoom is controlling your Mac',
-      stopHint: 'Esc to stop',
+      stopHint: '⌘⇧Esc to stop',
     });
     expect(deriveDesktopControlHudState(active, { platform: 'linux' })).toEqual({
       visible: true,
       label: 'MindRoom is controlling this computer',
-      stopHint: 'Esc to stop',
+      stopHint: 'Ctrl+Shift+Esc to stop',
     });
   });
 
@@ -255,7 +243,7 @@ describe('deriveDesktopControlHudState', () => {
     expect(deriveDesktopControlHudState(safariSnapshot, { platform: 'darwin' })).toEqual({
       visible: true,
       label: 'MindRoom is controlling Safari',
-      stopHint: 'Esc to stop',
+      stopHint: '⌘⇧Esc to stop',
     });
 
     const firefoxSnapshot = makeSnapshot({
@@ -267,7 +255,7 @@ describe('deriveDesktopControlHudState', () => {
     expect(deriveDesktopControlHudState(firefoxSnapshot, { platform: 'linux' })).toEqual({
       visible: true,
       label: 'MindRoom is controlling Firefox',
-      stopHint: 'Esc to stop',
+      stopHint: 'Ctrl+Shift+Esc to stop',
     });
 
     const mappedAppSnapshot = makeSnapshot({
@@ -294,7 +282,7 @@ describe('deriveDesktopControlHudState', () => {
     ).toEqual({
       visible: true,
       label: 'MindRoom is controlling Slack',
-      stopHint: 'Esc to stop',
+      stopHint: '⌘⇧Esc to stop',
     });
 
     const multiAppSnapshot = makeSnapshot({
@@ -323,18 +311,18 @@ describe('buildDesktopControlHudHtml', () => {
   it('enforces strict CSP, escapes label text, omits hint when empty, and links Stop to HUD_STOP_URL', () => {
     const htmlWithHint = buildDesktopControlHudHtml(
       'MindRoom is controlling <App & "Test">',
-      'Esc to stop'
+      '⌘⇧Esc to stop'
     );
     expect(htmlWithHint).toContain(
       `<meta http-equiv="Content-Security-Policy" content="${HUD_CSP}">`
     );
     expect(htmlWithHint).not.toContain('<script');
     expect(htmlWithHint).toContain('MindRoom is controlling &lt;App &amp; &quot;Test&quot;&gt;');
-    expect(htmlWithHint).toContain('Esc to stop');
+    expect(htmlWithHint).toContain('⌘⇧Esc to stop');
     expect(htmlWithHint).toContain(`href="${HUD_STOP_URL}"`);
 
     const htmlWithoutHint = buildDesktopControlHudHtml('MindRoom is controlling Safari', '');
-    expect(htmlWithoutHint).not.toContain('Esc to stop');
+    expect(htmlWithoutHint).not.toContain('to stop');
     expect(htmlWithoutHint).not.toContain('class="hint"');
     expect(htmlWithoutHint).toContain(`href="${HUD_STOP_URL}"`);
   });
@@ -343,27 +331,27 @@ describe('buildDesktopControlHudHtml', () => {
 describe('createDesktopControlHud', () => {
   const workArea: DesktopControlHudBounds = { x: 0, y: 25, width: 1440, height: 875 };
 
-  it('creates a hardened floating window and registers Escape only when control becomes active, then hides and unregisters on revoke', () => {
+  it('creates a hardened floating window and registers the stop shortcut only while control is active, then hides and unregisters on revoke', () => {
     let capturedOptions: Electron.BrowserWindowConstructorOptions | undefined;
-    const fakeWin = makeFakeHudWindow(77);
+    const fakeWin = makeFakeHudWindow();
     const createWindow = vi.fn((opts: Electron.BrowserWindowConstructorOptions) => {
       capturedOptions = opts;
       return fakeWin;
     });
-    const registerEscape = vi.fn(() => true);
-    const unregisterEscape = vi.fn();
+    const registerStopShortcut = vi.fn(() => true);
+    const unregisterStopShortcut = vi.fn();
     const onStop = vi.fn();
 
     const hud = createDesktopControlHud({
       onStop,
       platform: 'darwin',
       createWindow,
-      registerEscape,
-      unregisterEscape,
+      registerStopShortcut,
+      unregisterStopShortcut,
       getPrimaryDisplayWorkArea: () => workArea,
     });
 
-    // Observe-only and stopped states do not create a window or claim global Escape.
+    // Observe-only and stopped states do not create a window or claim the global stop shortcut.
     hud.update(makeSnapshot({ status: { bridge: { state: 'stopped' } } }));
     hud.update(
       makeSnapshot({
@@ -371,10 +359,10 @@ describe('createDesktopControlHud', () => {
       })
     );
     expect(createWindow).not.toHaveBeenCalled();
-    expect(registerEscape).not.toHaveBeenCalled();
+    expect(registerStopShortcut).not.toHaveBeenCalled();
     expect(hud.isVisible()).toBe(false);
 
-    // Transition to active control creates hardened top-center pill and registers Escape once.
+    // Transition to active control creates hardened top-center pill and registers shortcut once.
     const active = makeSnapshot({
       status: {
         config: { allowed_app_ids: ['com.apple.Safari'] },
@@ -385,8 +373,8 @@ describe('createDesktopControlHud', () => {
     hud.update(active);
 
     expect(createWindow).toHaveBeenCalledTimes(1);
-    expect(registerEscape).toHaveBeenCalledTimes(1);
-    expect(unregisterEscape).not.toHaveBeenCalled();
+    expect(registerStopShortcut).toHaveBeenCalledTimes(1);
+    expect(unregisterStopShortcut).not.toHaveBeenCalled();
     expect(fakeWin.showInactive).toHaveBeenCalledTimes(1);
     expect(fakeWin.loadURL).toHaveBeenCalledTimes(1);
     expect(hud.isVisible()).toBe(true);
@@ -423,17 +411,17 @@ describe('createDesktopControlHud', () => {
 
     const loadedHtml = decodeDataUrlHtml(fakeWin.loadURL.mock.calls[0]?.[0] as string);
     expect(loadedHtml).toContain('MindRoom is controlling Safari');
-    expect(loadedHtml).toContain('Esc to stop');
+    expect(loadedHtml).toContain('⌘⇧Esc to stop');
 
-    // Updating the active target refreshes label and bounds without re-registering Escape.
+    // Updating the active target refreshes label and bounds without re-registering the shortcut.
     hud.update(makeSnapshot());
-    expect(registerEscape).toHaveBeenCalledTimes(1);
+    expect(registerStopShortcut).toHaveBeenCalledTimes(1);
     expect(fakeWin.setBounds).toHaveBeenCalledTimes(1);
     expect(fakeWin.loadURL).toHaveBeenCalledTimes(2);
     const updatedHtml = decodeDataUrlHtml(fakeWin.loadURL.mock.calls[1]?.[0] as string);
     expect(updatedHtml).toContain('MindRoom is controlling your Mac');
 
-    // Revoking control hides the window and unregisters Escape immediately.
+    // Revoking control hides the window and unregisters the shortcut immediately.
     hud.update(
       makeSnapshot({
         status: { bridge: { state: 'observe_only' }, authority: { control_available: false } },
@@ -441,43 +429,46 @@ describe('createDesktopControlHud', () => {
     );
     expect(hud.isVisible()).toBe(false);
     expect(fakeWin.hide).toHaveBeenCalledTimes(1);
-    expect(unregisterEscape).toHaveBeenCalledTimes(1);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
   });
 
-  it('invokes onStop and immediately unregisters Escape when Escape is pressed or Stop is clicked', () => {
-    const fakeWin = makeFakeHudWindow(88);
-    let registeredEscCb: (() => void) | undefined;
-    const registerEscape = vi.fn((cb: () => void) => {
-      registeredEscCb = cb;
+  it('invokes onStop and immediately unregisters the stop shortcut when triggered or Stop is clicked', () => {
+    const fakeWin = makeFakeHudWindow();
+    let registeredCb: (() => void) | undefined;
+    const registerStopShortcut = vi.fn((cb: () => void) => {
+      registeredCb = cb;
       return true;
     });
-    const unregisterEscape = vi.fn();
+    const unregisterStopShortcut = vi.fn();
     const onStop = vi.fn();
 
     const hud = createDesktopControlHud({
       onStop,
       platform: 'linux',
       createWindow: () => fakeWin,
-      registerEscape,
-      unregisterEscape,
+      registerStopShortcut,
+      unregisterStopShortcut,
       getPrimaryDisplayWorkArea: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
     });
 
     const active = makeSnapshot();
     hud.update(active);
     expect(fakeWin.setAlwaysOnTop).toHaveBeenCalledWith(true);
+    const linuxHtml = decodeDataUrlHtml(fakeWin.loadURL.mock.calls[0]?.[0] as string);
+    expect(linuxHtml).toContain('MindRoom is controlling this computer');
+    expect(linuxHtml).toContain('Ctrl+Shift+Esc to stop');
 
-    // Pressing Escape stops immediately and releases the global shortcut.
-    registeredEscCb?.();
-    registeredEscCb?.();
+    // Pressing the stop shortcut stops immediately and releases the global shortcut.
+    registeredCb?.();
+    registeredCb?.();
     expect(onStop).toHaveBeenCalledTimes(1);
-    expect(unregisterEscape).toHaveBeenCalledTimes(1);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
     expect(fakeWin.hide).toHaveBeenCalledTimes(1);
     expect(hud.isVisible()).toBe(false);
 
-    // A later control lease re-shows the HUD and re-registers Escape.
+    // A later control lease re-shows the HUD and re-registers the stop shortcut.
     hud.update(active);
-    expect(registerEscape).toHaveBeenCalledTimes(2);
+    expect(registerStopShortcut).toHaveBeenCalledTimes(2);
     expect(hud.isVisible()).toBe(true);
 
     // Non-stop navigations are blocked without calling onStop.
@@ -492,84 +483,100 @@ describe('createDesktopControlHud', () => {
     });
     expect(onStop).toHaveBeenCalledTimes(1);
 
-    // Mismatched webContents.id is ignored even for HUD_STOP_URL.
-    fakeWin.setWebContentsId(999);
-    const spoofedNav = { preventDefault: vi.fn() };
-    fakeWin.webContentsEmitter.emit('will-navigate', spoofedNav, HUD_STOP_URL);
-    expect(spoofedNav.preventDefault).toHaveBeenCalledTimes(1);
-    expect(onStop).toHaveBeenCalledTimes(1);
-    fakeWin.setWebContentsId(88);
-
-    // Clicking the Stop button triggers onStop and unregisters Escape immediately.
+    // Clicking the Stop button triggers onStop and unregisters the shortcut immediately.
     const stopNav = { preventDefault: vi.fn() };
     fakeWin.webContentsEmitter.emit('will-navigate', stopNav, HUD_STOP_URL);
     expect(stopNav.preventDefault).toHaveBeenCalledTimes(1);
     expect(onStop).toHaveBeenCalledTimes(2);
-    expect(unregisterEscape).toHaveBeenCalledTimes(2);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(2);
     expect(hud.isVisible()).toBe(false);
   });
 
-  it('degrades cleanly when registerEscape returns false, omitting Esc hint while keeping Stop working', () => {
-    const fakeWin = makeFakeHudWindow(55);
-    const registerEscape = vi.fn(() => false);
-    const unregisterEscape = vi.fn();
+  it('degrades cleanly when registerStopShortcut returns false, omitting shortcut hint while keeping Stop working', () => {
+    const fakeWin = makeFakeHudWindow();
+    const registerStopShortcut = vi.fn(() => false);
+    const unregisterStopShortcut = vi.fn();
     const onStop = vi.fn();
 
     const hud = createDesktopControlHud({
       onStop,
       platform: 'darwin',
       createWindow: () => fakeWin,
-      registerEscape,
-      unregisterEscape,
+      registerStopShortcut,
+      unregisterStopShortcut,
       getPrimaryDisplayWorkArea: () => workArea,
     });
 
     hud.update(makeSnapshot());
-    expect(registerEscape).toHaveBeenCalledTimes(1);
+    expect(registerStopShortcut).toHaveBeenCalledTimes(1);
     expect(fakeWin.showInactive).toHaveBeenCalledTimes(1);
 
     const html = decodeDataUrlHtml(fakeWin.loadURL.mock.calls[0]?.[0] as string);
     expect(html).toContain('MindRoom is controlling your Mac');
-    expect(html).not.toContain('Esc to stop');
+    expect(html).not.toContain('⌘⇧Esc to stop');
     expect(html).toContain(`href="${HUD_STOP_URL}"`);
 
     const stopNav = { preventDefault: vi.fn() };
     fakeWin.webContentsEmitter.emit('will-navigate', stopNav, HUD_STOP_URL);
     expect(stopNav.preventDefault).toHaveBeenCalledTimes(1);
     expect(onStop).toHaveBeenCalledTimes(1);
-    expect(unregisterEscape).not.toHaveBeenCalled();
+    expect(unregisterStopShortcut).not.toHaveBeenCalled();
   });
 
-  it('destroys the window and guarantees unregisterEscape on dispose even if destroy throws', () => {
-    const fakeWin = makeFakeHudWindow(66);
+  it('logs and swallows window creation failures while releasing the stop shortcut', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const unregisterStopShortcut = vi.fn();
+    const hud = createDesktopControlHud({
+      onStop: vi.fn(),
+      platform: 'linux',
+      createWindow: () => {
+        throw new Error('display unavailable');
+      },
+      registerStopShortcut: () => true,
+      unregisterStopShortcut,
+      getPrimaryDisplayWorkArea: () => workArea,
+    });
+
+    expect(() => hud.update(makeSnapshot())).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(
+      '[desktop control HUD] Could not display:',
+      expect.any(Error)
+    );
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
+    expect(hud.isVisible()).toBe(false);
+    warn.mockRestore();
+  });
+
+  it('destroys the window and guarantees unregisterStopShortcut on dispose even if destroy throws', () => {
+    const fakeWin = makeFakeHudWindow();
     fakeWin.destroy.mockImplementation(() => {
       throw new Error('window already gone');
     });
-    const unregisterEscape = vi.fn();
+    const unregisterStopShortcut = vi.fn();
 
     const hud = createDesktopControlHud({
       onStop: vi.fn(),
       platform: 'darwin',
       createWindow: () => fakeWin,
-      registerEscape: () => true,
-      unregisterEscape,
+      registerStopShortcut: () => true,
+      unregisterStopShortcut,
       getPrimaryDisplayWorkArea: () => workArea,
     });
 
     hud.update(makeSnapshot());
     expect(() => hud.dispose()).toThrow('window already gone');
     expect(fakeWin.destroy).toHaveBeenCalledTimes(1);
-    expect(unregisterEscape).toHaveBeenCalledTimes(1);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
     expect(hud.isVisible()).toBe(false);
 
     // Further updates or dispose calls after disposal are safe no-ops.
     hud.update(makeSnapshot());
     hud.dispose();
-    expect(unregisterEscape).toHaveBeenCalledTimes(1);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
   });
 
-  it('wires default Electron BrowserWindow, screen, and globalShortcut APIs when overrides are omitted', () => {
-    const fakeWin = makeFakeHudWindow(91);
+  it('registers and unregisters CommandOrControl+Shift+Escape via Electron globalShortcut by default', () => {
+    const fakeWin = makeFakeHudWindow();
     electronMocks.BrowserWindow.mockImplementation(function () {
       return fakeWin;
     });
@@ -581,12 +588,13 @@ describe('createDesktopControlHud', () => {
     expect(electronMocks.BrowserWindow).toHaveBeenCalledTimes(1);
     expect(electronMocks.screen.getPrimaryDisplay).toHaveBeenCalledTimes(1);
     expect(electronMocks.globalShortcut.register).toHaveBeenCalledWith(
-      'Escape',
+      HUD_STOP_ACCELERATOR,
       expect.any(Function)
     );
+    expect(HUD_STOP_ACCELERATOR).toBe('CommandOrControl+Shift+Escape');
 
     hud.dispose();
     expect(fakeWin.destroy).toHaveBeenCalledTimes(1);
-    expect(electronMocks.globalShortcut.unregister).toHaveBeenCalledWith('Escape');
+    expect(electronMocks.globalShortcut.unregister).toHaveBeenCalledWith(HUD_STOP_ACCELERATOR);
   });
 });

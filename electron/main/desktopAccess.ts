@@ -112,6 +112,7 @@ export type DesktopAccessHandle = DesktopAccessOperations & {
   noteShellApprovalGesture(): void;
   start(): Promise<void>;
   stop(): Promise<void>;
+  stopActiveControl(): Promise<DesktopAccessSnapshot>;
   shellApprovalContents(): Electron.WebContents | undefined;
 };
 
@@ -174,12 +175,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     onGesture: noteShellApprovalGesture,
   });
   const appNamesById: Record<string, string> = {};
-  const onRevokeAll = (): void => {
-    void revokeAllInternal().catch(() => undefined);
-  };
   const tray = createDesktopAccessTray(
     {
-      onRevokeAll,
+      onRevokeAll: () => void revokeAllInternal().catch(() => undefined),
       onOpenMainWindow: options.onOpenMainWindow,
       onOpenSettings: options.onOpenSettings,
     },
@@ -188,14 +186,24 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const hasDisplay =
     platform === 'darwin' ||
     (platform === 'linux' && Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY));
+  const onStopActiveControl = (): void => {
+    void stopActiveControl().catch(() => undefined);
+  };
   const controlHud =
-    options.createControlHud?.({ onStop: onRevokeAll, platform, appNamesById }) ??
+    options.createControlHud?.({ onStop: onStopActiveControl, platform, appNamesById }) ??
     createDesktopControlHud({
-      onStop: onRevokeAll,
+      onStop: onStopActiveControl,
       platform,
       appNamesById,
       enabled: options.enableControlHud ?? (Boolean(process.versions.electron) && hasDisplay),
     });
+  const syncControlHud = (snapshot: DesktopAccessSnapshot): void => {
+    try {
+      controlHud.update(snapshot);
+    } catch (error) {
+      console.warn('[desktop control HUD] Could not update:', error);
+    }
+  };
 
   const readPermissions = (raw: DesktopAccessHelperStatus | null) => {
     const useDarwinLive = platform === 'darwin' && !isTestHelper;
@@ -255,7 +263,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const syncUi = (): DesktopAccessSnapshot => {
     const snapshot = buildSnapshot();
     tray.sync(snapshot);
-    controlHud.update(snapshot);
+    syncControlHud(snapshot);
     shellWindow.syncPending(snapshot.status?.shell.pending ?? null);
     options.onStatusChange();
     return snapshot;
@@ -506,6 +514,22 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     fs.existsSync(path.join(storagePath, 'desktop_bridge', 'native_config.json')) ||
     fs.existsSync(path.join(storagePath, 'desktop_bridge', 'matrix_session.json'));
 
+  const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
+    if (bridge?.isRunning()) {
+      const controlRes = await bridge
+        .request<{ status?: DesktopAccessHelperStatus }>('revoke_control', {})
+        .catch(() => undefined);
+      if (controlRes?.status) latestStatus = controlRes.status;
+      if (latestStatus?.shell.enabled) {
+        const shellRes = await bridge
+          .request<{ status?: DesktopAccessHelperStatus }>('revoke_shell', {})
+          .catch(() => undefined);
+        if (shellRes?.status) latestStatus = shellRes.status;
+      }
+    }
+    return syncUi();
+  };
+
   const revokeAllInternal = async (): Promise<DesktopResult<DesktopAccessSnapshot>> => {
     setupAuth = undefined;
     autoScreenRecordingUntil = -Infinity;
@@ -588,7 +612,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       if (!bridge || !hasSavedState()) {
         const snapshot = buildSnapshot();
         tray.sync(snapshot);
-        controlHud.update(snapshot);
+        syncControlHud(snapshot);
         return;
       }
       try {
@@ -620,6 +644,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       shellWindow.destroy();
       await bridge?.stop().catch(() => undefined);
     },
+
+    stopActiveControl,
 
     async getStatus(): Promise<DesktopResult<DesktopAccessSnapshot>> {
       if (bridge && !bridge.isRunning() && hasSavedState()) {
