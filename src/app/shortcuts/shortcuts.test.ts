@@ -276,6 +276,10 @@ describe('findShortcut', () => {
     ).toBeUndefined();
     expect(findShortcut({ ...undo, target: composer('') }, pending)).toBe('undoResolve');
     expect(findShortcut({ ...undo, target: composer('<p>draft</p>') }, pending)).toBeUndefined();
+    for (const tag of ['input', 'textarea']) {
+      const target = document.createElement(tag);
+      expect(findShortcut({ ...undo, target }, pending)).toBeUndefined();
+    }
   });
 
   it('lets only the help toggle through while help is open, and nothing over other overlays', () => {

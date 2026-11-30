@@ -5,7 +5,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { runShortcut } from '../../shortcuts/useShortcut';
-import { NOTICE_LEAVE_MS, NoticeSlot } from '../../ui/noticeSlots';
+import { DialogFrame, NOTICE_LEAVE_MS, NoticeSlot } from '../../ui/noticeSlots';
 import { PageMain } from '../../ui/page/Page';
 import { ThreadResolveUndoNotice } from './ThreadResolveUndoNotice';
 import { threadResolveUndoStackAtom, type ThreadResolveUndoEntry } from './threadResolveUndo';
@@ -27,7 +27,7 @@ const advance = (ms: number) =>
 
 function setup() {
   const store = createStore();
-  const tree = (composer = true, covered = false) => (
+  const tree = (composer = true, cover?: 'dialog' | 'sheet') => (
     <Provider store={store}>
       <section aria-label="Shell top">
         <NoticeSlot place="page" />
@@ -39,11 +39,12 @@ function setup() {
           </section>
         )}
       </PageMain>
-      {covered && (
+      {cover === 'sheet' && (
         <section aria-label="Members sheet">
           <NoticeSlot place="sheet" />
         </section>
       )}
+      {cover === 'dialog' && <DialogFrame aria-label="Resolve dialog" />}
       <MatrixClientProvider value={mx}>
         <ThreadResolveUndoNotice />
       </MatrixClientProvider>
@@ -52,7 +53,7 @@ function setup() {
   const { rerender } = render(tree());
   return {
     store,
-    place: (composer: boolean, covered: boolean) => rerender(tree(composer, covered)),
+    place: (composer: boolean, cover?: 'dialog' | 'sheet') => rerender(tree(composer, cover)),
     show: (...entries: ThreadResolveUndoEntry[]) =>
       act(() => store.set(threadResolveUndoStackAtom, entries)),
   };
@@ -76,10 +77,16 @@ describe('ThreadResolveUndoNotice', () => {
     expect(inRegion('Conversation')).toBe(true);
     advance(3_000);
 
-    place(true, true);
+    place(true, 'dialog');
+    expect(screen.getByRole('dialog', { name: 'Resolve dialog' }).contains(pill())).toBe(true);
+    expect(undo().hasAttribute('aria-keyshortcuts')).toBe(false);
+    expect(undo().querySelector('kbd')).toBeNull();
+    place(true, 'sheet');
     expect(inRegion('Members sheet')).toBe(true);
+    expect(undo().hasAttribute('aria-keyshortcuts')).toBe(true);
+    expect(undo().querySelector('kbd')).not.toBeNull();
     expect(track()?.style.animationDelay).toBe('-3000ms');
-    place(false, false);
+    place(false);
     expect(pill()?.parentElement?.parentElement).toBe(screen.getByRole('main'));
     expect(inRegion('Shell top')).toBe(false);
     advance(2_999);
@@ -103,9 +110,19 @@ describe('ThreadResolveUndoNotice', () => {
       expect(store.get(threadResolveUndoStackAtom)).toEqual([first]);
       return Promise.resolve();
     });
-    fireEvent.click(undo());
+    const button = undo();
+    // jsdom cannot distinguish pointer focus from keyboard focus.
+    const matches = button.matches.bind(button);
+    vi.spyOn(button, 'matches').mockImplementation(
+      (selector) => selector !== ':focus-visible' && matches(selector)
+    );
+    fireEvent.pointerOver(button);
+    act(() => button.focus());
+    fireEvent.click(button);
+    fireEvent.pointerOut(button);
     expect(undoThreadResolve).toHaveBeenNthCalledWith(1, mx, second);
     expect(screen.queryByText('+1')).toBeNull();
+    expect(track()?.style.animationPlayState).toBe('running');
     advance(5_999);
 
     act(() => {
@@ -121,7 +138,7 @@ describe('ThreadResolveUndoNotice', () => {
     expect(pill()).toBeNull();
   });
 
-  it('pauses both countdowns on non-touch hover and focus and resumes the remaining time', () => {
+  it('pauses both countdowns on non-touch hover and keyboard focus and resumes the remaining time', () => {
     const { show, store } = setup();
     show(first);
     const card = pill()!;

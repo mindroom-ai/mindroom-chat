@@ -19,6 +19,15 @@ export const Card = style({
 export const Check = style({ flexShrink: 0, color: color.Success.Main });
 export const Message = style({ minInlineSize: 0 });
 export const Control = style({ flexShrink: 0 });
+export const CountBadge = style([
+  Control,
+  {
+    paddingInline: config.space.S100,
+    borderRadius: config.radii.Pill,
+    backgroundColor: `color-mix(in srgb, ${color.Surface.OnContainer} 8%, transparent)`,
+    fontVariantNumeric: 'tabular-nums',
+  },
+]);
 export const Undo = style({ flexShrink: 0, gap: config.space.S100 });
 
 // A hybrid device with a trackpad or mouse still benefits from the hint.

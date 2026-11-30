@@ -210,7 +210,7 @@ describe('useMutateThreadTags', () => {
       const store = createStore();
       const mx = makeClient(room);
       const snooze = {
-        set_by: mx.getSafeUserId(),
+        set_by: '@bob:example.org',
         set_at: ISO_1,
         note: 'Check back later',
         data: { until: ISO_2, extra: { label: 'lunch' } },
@@ -224,12 +224,13 @@ describe('useMutateThreadTags', () => {
         '["$root","snoozed"]'
       );
 
-      if (expired) vi.setSystemTime(new Date(ISO_2));
+      vi.setSystemTime(Date.parse(snooze.data.until) - (expired ? 0 : 1));
       sendStateEvent.mockClear();
       await pop(mx, store);
+      const restored = { ...snooze, set_by: mx.getSafeUserId() };
       expect(sendStateEvent.mock.calls.map((call) => [call[3], call[2]])).toEqual([
         ['["$root","resolved"]', {}],
-        ...(expired ? [] : [['["$root","snoozed"]', snooze]]),
+        ...(expired ? [] : [['["$root","snoozed"]', restored]]),
       ]);
     });
 

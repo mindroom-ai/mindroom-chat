@@ -90,6 +90,8 @@ export function ThreadResolveUndoNotice() {
   if (!entry || !slot) return null;
   const title = entry.title ? revealDirectionControls(entry.title) : undefined;
   const earlier = display.stack.length - 1;
+  // Dialogs block global shortcuts; the phone drawer and members sheet do not.
+  const shortcut = slot.hasAttribute('data-dialog-notice-slot') ? undefined : 'undoResolve';
   return createPortal(
     <Surface
       className={css.Card}
@@ -101,7 +103,10 @@ export function ThreadResolveUndoNotice() {
         if (event.pointerType !== 'touch') setInteraction((state) => ({ ...state, hovered: true }));
       }}
       onPointerLeave={() => setInteraction((state) => ({ ...state, hovered: false }))}
-      onFocus={() => setInteraction((state) => ({ ...state, focused: true }))}
+      onFocus={({ target }) => {
+        const focused = target.matches(':focus-visible');
+        setInteraction((state) => ({ ...state, focused }));
+      }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
           setInteraction((state) => ({ ...state, focused: false }));
@@ -136,7 +141,7 @@ export function ThreadResolveUndoNotice() {
           size="L400"
           priority="300"
           dir="ltr"
-          className={css.Control}
+          className={css.CountBadge}
           title={t('threadNav.moreThreads', { count: earlier })}
         >
           +{earlier}
@@ -149,14 +154,14 @@ export function ThreadResolveUndoNotice() {
         fill="Soft"
         variant="Primary"
         className={css.Undo}
-        {...shortcutAttributes('undoResolve')}
+        {...shortcutAttributes(shortcut)}
         data-thread-resolve-undo-button="true"
         onClick={undo}
       >
         <Text as="span" size="B300">
           {t('sharedUi.imageTile.undo')}
         </Text>
-        <ShortcutKeys id="undoResolve" />
+        {shortcut && <ShortcutKeys id={shortcut} />}
       </Button>
       <IconButton
         type="button"

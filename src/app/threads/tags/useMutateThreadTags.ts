@@ -54,6 +54,7 @@ export type UseMutateThreadTagsResult = {
 export type ThreadTagWriteExtra = {
   note?: string;
   data?: Record<string, unknown>;
+  set_at?: string;
 };
 
 /**
@@ -84,7 +85,7 @@ export async function writeThreadTag(
     throw new Error('Pinned threads cannot be snoozed.');
   }
   const content = present
-    ? buildPerTagEventContent(userId, extra.note, extra.data, new Date().toISOString())
+    ? buildPerTagEventContent(userId, extra.note, extra.data, extra.set_at)
     : undefined;
   const pending: [rootId: string, tag: string] = [validThreadRootId, normalizeTagName(tagName)];
   // The pending tag is the content being sent: its author, time, note and data.
@@ -174,6 +175,7 @@ export async function undoThreadResolve(
   // The resolve reports any clear failure. Wait so a slow clear cannot overwrite the restore.
   await clearing.catch(() => undefined);
   if (isSnoozedAt(parseThreadSnooze(metadata)?.untilTs, Date.now())) {
+    // Activity compares human replies to the original snooze timestamp.
     await writeThreadTag(mx, room, entry.threadRootId, SNOOZED_TAG, true, metadata);
   }
 }
