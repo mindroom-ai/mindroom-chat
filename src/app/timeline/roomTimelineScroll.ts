@@ -196,6 +196,8 @@ export const useThreadReturnPlace = ({
     connectedOnce.current = true;
     if (!shown.threadId) memoryRef.current = undefined;
     return () => {
+      // Save the rows shown at teardown, not the ones the effect first connected to.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       const shown = shownRef.current;
       const scrollElement = shown.scrollRef.current;
       if (!shown.roomRowsShown || !scrollElement?.clientHeight) return;

@@ -1,4 +1,5 @@
 import React from 'react';
+import { jsx } from 'react/jsx-runtime';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -131,7 +132,7 @@ it('includes Classic rows that arrived while Activity disconnected the live list
     React.createElement(
       PaneCollapsedContext,
       { value: collapsed },
-      React.createElement(React.Activity, {
+      jsx(React.Activity, {
         mode: collapsed ? 'hidden' : 'visible',
         children: React.createElement(Timeline, { room, initialViewMode: 'classic' }),
       })
