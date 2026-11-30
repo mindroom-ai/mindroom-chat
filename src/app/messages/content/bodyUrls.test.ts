@@ -33,15 +33,21 @@ describe('getBodyUrls', () => {
     ).toEqual([]);
   });
 
+  it('skips an ID directly after non-ASCII prose', () => {
+    expect(getBodyUrls('请联系@rook:grove.example.org，参见 https://docs.example.org')).toEqual([
+      'https://docs.example.org',
+    ]);
+  });
+
   it('keeps real links next to IDs and preserves ID-shaped paths and fragments', () => {
     expect(
       getBodyUrls(
-        '#_relay_#lobby:grove.example.org,grove.example.org ' +
+        '#_relay_#lobby:grove.example.org,grove.example.org/docs ' +
           'https://grove.example.org/#/@wren:grove.example.org ' +
           'https://notes.example.org/room/!r7:archive.example.com !trails.example.org/docs'
       )
     ).toEqual([
-      'http://grove.example.org',
+      'http://grove.example.org/docs',
       'https://grove.example.org/#/@wren:grove.example.org',
       'https://notes.example.org/room/!r7:archive.example.com',
       'http://trails.example.org/docs',
