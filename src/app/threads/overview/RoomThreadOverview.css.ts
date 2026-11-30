@@ -318,8 +318,12 @@ export const InfoButton = style([
       [TIGHT_BAR]: {
         width: TIGHT_CONTROL_WIDTH,
         minWidth: TIGHT_CONTROL_WIDTH,
-        // A growing saved-view pill can push Search flush with the toolbar edge.
-        selectors: { '&&[aria-expanded="false"]::after': { insetInline: 0 } },
+        // A growing saved-view pill can push Search to the edge. Reach only half the toolbar gap.
+        selectors: {
+          '&&[aria-expanded="false"]::after': {
+            insetInline: `calc(-1 * ${fallbackVar(toolbarGap, config.space.S200)} / 2)`,
+          },
+        },
       },
     },
     '@media': {
