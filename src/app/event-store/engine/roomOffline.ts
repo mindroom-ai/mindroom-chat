@@ -195,6 +195,7 @@ export const createRoomOfflineController = ({
       admitRoomWrite(roomId, lease);
     const ordered = selectEligibleAttachmentEvents(events, intent);
     if (!ordered.length) return;
+    let downloaded = false;
     for (const event of ordered) {
       if (!current()) return;
       let admitted = true;
@@ -213,7 +214,10 @@ export const createRoomOfflineController = ({
               signal,
               writeLease: lease,
               skipEvictionCheck: !isForegroundRoom(roomId),
-              onDownloaded: (bytes) => storageGate.noteWrittenBytes(bytes),
+              onDownloaded: (bytes) => {
+                downloaded = true;
+                storageGate.noteWrittenBytes(bytes);
+              },
               canDownload: async () => {
                 admitted = await canSave();
                 return admitted && current();
@@ -226,6 +230,8 @@ export const createRoomOfflineController = ({
         });
       if (!admitted) return false;
     }
+    // The final write has no next admission to check pressure before releasing protection.
+    if (downloaded && isForegroundRoom(roomId)) return canSavePage(roomId, lease);
     return true;
   };
   const canSavePage = async (

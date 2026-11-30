@@ -681,6 +681,22 @@ it('does not fetch a durable missing body in an exhausted room at the text cap',
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
 });
 
+it('does not scan room text bytes for a history page with no uncached essential attachments', async () => {
+  const f = fixture();
+  const { roomId } = f.add('text-only');
+  f.request.mockResolvedValueOnce({ chunk: [text(roomId, 'message')] });
+  const enqueue = vi.spyOn(f.engine.scheduler, 'enqueue');
+  const textBytes = vi.spyOn(cacheDb, 'readRoomTextBytes');
+  f.engine.start();
+  await vi.waitFor(() =>
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ roomId, kind: 'room-attachments' })
+    )
+  );
+  await vi.waitFor(() => expect(f.engine.scheduler.pendingJobs()).toHaveLength(0));
+  expect(textBytes).not.toHaveBeenCalled();
+});
+
 it('rechecks the text cap between essential downloads from a history page', async () => {
   const f = fixture();
   const { roomId } = f.add('near-cap');

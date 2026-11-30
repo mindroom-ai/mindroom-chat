@@ -207,7 +207,7 @@ final class MindRoomDiagnosticsRecorder {
         )
     }
 
-    private func recordNavigation(_ name: MindRoomDiagnosticEventName, notification: Notification) {
+    func recordNavigation(_ name: MindRoomDiagnosticEventName, notification: Notification) {
         onMain { [self] in
             let webView = notification.object as? WKWebView
             var data = webViewState(webView)
@@ -219,6 +219,9 @@ final class MindRoomDiagnosticsRecorder {
             store.record(name: name, data: data)
             guard let webView else { return }
             switch name {
+            case .navigationFailed, .navigationProvisionalFailed:
+                guard !webView.isLoading else { return }
+                fallthrough
             case .navigationFinished:
                 if isForegroundActive(webView) { armWatchdog(for: webView) }
             case .navigationStarted:

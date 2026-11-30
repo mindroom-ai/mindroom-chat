@@ -1,4 +1,3 @@
-import { coalesceOnNextFrame } from '../lib/nextPaint';
 import React, {
   ReactNode,
   useContext,
@@ -10,6 +9,7 @@ import React, {
   useId,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { countCacheProbe } from '../event-store/cache/cacheProbe';
 import {
   ExpandAllInitContext,

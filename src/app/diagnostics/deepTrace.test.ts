@@ -576,7 +576,7 @@ describe('opt-in deep diagnostic trace', () => {
     const conversation = document.createElement('div');
     conversation.dataset.conversationBehindPanel = 'true';
     conversation.setAttribute('inert', '');
-    const hit = panel.appendChild(document.createElement('span'));
+    const hit = panel.appendChild(document.createElement('figcaption'));
     hit.textContent = 'invented private message';
     const release = holdModalSheet();
     document.body.append(wrapper, conversation);
@@ -592,7 +592,7 @@ describe('opt-in deep diagnostic trace', () => {
       const { events } = await readDeepTraceSnapshot();
       const surfaces = events.filter(({ name }) => name === 'interaction.pointer.surface.app');
       expect(surfaces[0]?.data).toMatchObject({
-        hit_tag: 'span',
+        hit_tag: 'figcaption',
         hit_test_id: 'resizable-plugin-panel',
         plugin_panel_inert: false,
         conversation_inert: true,

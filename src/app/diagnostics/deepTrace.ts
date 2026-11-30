@@ -16,7 +16,7 @@ import {
   classifyFlightRecorderAction,
   classifyFlightRecorderRoute,
   CONTROL_HIT_ROLES,
-  CONTROL_HIT_TAGS,
+  DIAGNOSTIC_HIT_TAGS,
   setFlightRecorderLastAction,
 } from './flightRecorder';
 
@@ -174,7 +174,6 @@ type Runtime = {
   activationSequence: number;
   starting: boolean;
   loopTimer?: number;
-  rafGeneration: number;
   rafProbe?: { handle: number; startedAt: number; pendingReported: boolean };
   loafObserver?: PerformanceObserver;
   lastLoopTick: number;
@@ -316,8 +315,6 @@ const STATIC_EVENT_NAMES = new Set([
 ]);
 
 // Exact values only: DOM attributes, including test IDs, can come from message or plugin HTML.
-const SURFACE_HIT_TAG =
-  /^(a|article|aside|body|button|canvas|caption|code|div|em|footer|g|header|html|i|iframe|img|input|label|li|main|nav|ol|p|path|pre|section|small|span|strong|svg|table|tbody|td|th|thead|tr|ul|video)$/;
 const SURFACE_HIT_TEST_IDS = new Set([
   ...['plugin', 'call', 'computer', 'transcript', 'subagents', 'canvas', 'members'].map(
     (panel) => `resizable-${panel}-panel`
@@ -383,7 +380,7 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
       ) {
         return (
           typeof item === 'string' &&
-          (key === 'hit_tag' ? CONTROL_HIT_TAGS : CONTROL_HIT_ROLES).has(item)
+          (key === 'hit_tag' ? DIAGNOSTIC_HIT_TAGS : CONTROL_HIT_ROLES).has(item)
         );
       }
       if (typeof item === 'string') {
@@ -395,7 +392,7 @@ const safeData = (name: string, value: DeepTraceData | undefined): DeepTraceData
         }
         if (name.startsWith('interaction.pointer.surface.')) {
           return (
-            (key === 'hit_tag' && SURFACE_HIT_TAG.test(item)) ||
+            (key === 'hit_tag' && DIAGNOSTIC_HIT_TAGS.has(item)) ||
             (key === 'hit_test_id' && SURFACE_HIT_TEST_IDS.has(item))
           );
         }
@@ -749,6 +746,8 @@ const getRequestMethod = (input: RequestInfo | URL, init?: RequestInit): string 
     : 'other';
 };
 
+const RESIZE_OBSERVER_LOOP_ERROR_CODE = 14;
+
 const getErrorCode = (value: unknown): number => {
   // A DOMException is an Error in browsers, though not in every runtime.
   const isError =
@@ -832,7 +831,6 @@ const getStackLocation = (stack: string | undefined, skipFrames = 0): DeepTraceD
 };
 
 const cancelRafProbe = (target: Runtime): void => {
-  target.rafGeneration += 1;
   if (target.rafProbe) window.cancelAnimationFrame(target.rafProbe.handle);
   target.rafProbe = undefined;
 };
@@ -880,7 +878,7 @@ const startGlobalCapture = (target: Runtime): void => {
       {
         error_code:
           typeof event.message === 'string' && /^ResizeObserver loop\b/i.test(event.message)
-            ? 14
+            ? RESIZE_OBSERVER_LOOP_ERROR_CODE
             : getErrorCode(event.error),
         source_code: getSourceCode(event.filename),
         line: event.lineno || 0,
@@ -1091,9 +1089,8 @@ const sampleAnimationFrame = (target: Runtime, tick: number): void => {
     return;
   }
   if (typeof window.requestAnimationFrame !== 'function') return;
-  const generation = target.rafGeneration;
   const handle = window.requestAnimationFrame(() => {
-    if (generation !== target.rafGeneration) return;
+    if (target.rafProbe?.handle !== handle) return;
     target.rafProbe = undefined;
     const delay = nowMonotonic() - tick;
     if (document.visibilityState === 'visible' && delay >= LOOP_STALL_THRESHOLD_MS) {
@@ -1332,7 +1329,6 @@ export const initializeDeepTraceRecorder = (
     droppedMemoryEvents: 0,
     activationSequence: 0,
     lastLoopTick: 0,
-    rafGeneration: 0,
     lastFailure: readPersistedFailure(storage),
     removeListeners: () => undefined,
   };

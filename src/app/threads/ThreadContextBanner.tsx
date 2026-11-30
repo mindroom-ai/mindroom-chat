@@ -1,4 +1,3 @@
-import { coalesceOnNextFrame } from '../lib/nextPaint';
 import React, {
   lazy,
   Suspense,
@@ -62,6 +61,7 @@ import { useShortcut } from '../shortcuts/useShortcut';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import { ThreadBannerActions, ThreadBannerBackButton } from './ThreadBannerChrome';
 import { useShortViewport } from '../ui/page/floatingCards';
+import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { ownDirectionBlock, ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { getThreadRootTitle, ThreadRootTitle } from './ThreadRootTitle';

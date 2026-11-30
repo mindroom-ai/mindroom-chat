@@ -141,8 +141,7 @@ export const createBackgroundPrefetchSweep = ({
       execute: async (signal) => {
         if (!(await admit()) || signal.aborted) return 'paused';
         const essential = tier === 'essential';
-        let estimatedRoomTextBytes = essential ? await readTextBytes(room.roomId) : 0;
-        if (estimatedRoomTextBytes >= ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES) return 'text-cap';
+        let estimatedRoomTextBytes: number | undefined;
         let result: AttachmentBatchResult = 'done';
         const canDownloadNow = () => isIdle(signal) && isRoomAllowed();
         await prefetch(events, {
@@ -150,7 +149,7 @@ export const createBackgroundPrefetchSweep = ({
           skipEvictionCheck: true,
           signal,
           onDownloaded: (bytes) => {
-            if (essential) estimatedRoomTextBytes += bytes;
+            if (estimatedRoomTextBytes !== undefined) estimatedRoomTextBytes += bytes;
             storageGate.noteWrittenBytes?.(bytes);
           },
           canDownload: async () => {
@@ -159,8 +158,12 @@ export const createBackgroundPrefetchSweep = ({
               result = 'paused';
               return false;
             }
-            if (essential && estimatedRoomTextBytes >= ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES) {
-              // A shared blob may already count toward this room's exact total.
+            if (
+              essential &&
+              (estimatedRoomTextBytes === undefined ||
+                estimatedRoomTextBytes >= ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES)
+            ) {
+              // Seed once on demand, then recheck only if a shared blob may have tipped the estimate.
               estimatedRoomTextBytes = await readTextBytes(room.roomId);
               if (!canDownloadNow()) result = 'paused';
               else if (estimatedRoomTextBytes >= ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES)

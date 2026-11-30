@@ -674,6 +674,41 @@ it("keeps a cold room's cache while its explicit download runs under pressure", 
   });
 });
 
+it('keeps an explicit download protected when its final attachment crosses the budget', async () => {
+  const body = {
+    ...raw('$last-body'),
+    content: {
+      msgtype: 'm.text',
+      body: 'preview',
+      url: 'mxc://test/last-body',
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    },
+  };
+  const f = fixture(vi.fn().mockResolvedValueOnce({ chunk: [body] }));
+  __setCacheStoreByteBudgetForTests(2_000);
+  const fetch = vi.fn(
+    async () => new Response(JSON.stringify({ msgtype: 'm.text', body: 'x'.repeat(3_000) }))
+  );
+  vi.stubGlobal('fetch', fetch);
+  const engine = f.make();
+  engine.offline.download(roomId);
+
+  await vi.waitFor(() =>
+    expect(engine.offline.getSnapshot(roomId)).toMatchObject({
+      historyExhausted: true,
+      saved: 1,
+      status: 'space',
+      downloading: true,
+    })
+  );
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(f.request).toHaveBeenCalledOnce();
+  expect(await runCacheEvictionIfOverBudget(engine.sessionId)).toMatchObject({
+    evictedRoomIds: [],
+    underPressure: true,
+  });
+});
+
 it('stops protecting a room once its download finishes or the engine stops', async () => {
   const f = fixture();
   const engine = f.make();

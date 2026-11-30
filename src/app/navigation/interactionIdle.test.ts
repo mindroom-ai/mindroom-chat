@@ -40,3 +40,19 @@ it('recovers from a missing touchend after a visibility change or stale touch', 
   now.mockReturnValue(11_000);
   expect(isUserScrollOrTouchActive()).toBe(false);
 });
+
+it('clears an active touch on window blur but not on element blur', () => {
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const input = document.body.appendChild(document.createElement('input'));
+  try {
+    expect(isUserScrollOrTouchActive()).toBe(false);
+    input.dispatchEvent(new Event('touchstart', { bubbles: true }));
+    now.mockReturnValue(1000);
+    input.dispatchEvent(new FocusEvent('blur'));
+    expect(isUserScrollOrTouchActive()).toBe(true);
+    window.dispatchEvent(new FocusEvent('blur'));
+    expect(isUserScrollOrTouchActive()).toBe(false);
+  } finally {
+    input.remove();
+  }
+});

@@ -45,15 +45,14 @@ const listenForUserScrollOrTouch = () => {
       options
     );
   }
-  for (const type of ['visibilitychange', 'pagehide', 'blur']) {
-    target.addEventListener(
-      type,
-      () => {
-        activeTouches = 0;
-      },
-      options
-    );
+  const resetTouches = () => {
+    activeTouches = 0;
+  };
+  for (const type of ['visibilitychange', 'pagehide']) {
+    target.addEventListener(type, resetTouches, options);
   }
+  // Only window blur matters, not focus changes on elements during a touch.
+  target.addEventListener('blur', resetTouches, { passive: true });
 };
 
 export const isUserScrollOrTouchActive = (): boolean => {

@@ -333,6 +333,7 @@ export type PrefetchEventAttachmentsOptions = {
   includeAllMedia?: boolean;
   tier?: BackgroundAttachmentTier;
   skipEvictionCheck?: boolean;
+  /** Returning false ends the batch without checking the remaining attachments. */
   canDownload?: () => Promise<boolean>;
   onDownloaded?: (byteLength: number) => void;
   signal?: AbortSignal;

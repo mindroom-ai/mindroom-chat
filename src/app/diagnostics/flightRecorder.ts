@@ -34,7 +34,7 @@ const actionKinds = [
 const actionSurfaces = ['app', 'dialog', 'document', 'form', 'navigation', 'timeline'] as const;
 const storedActionSurfaces = [...actionSurfaces, 'settings'] as const;
 // Never persist arbitrary tag names or roles from plugins or message HTML.
-export const CONTROL_HIT_TAGS: ReadonlySet<string> = new Set(
+export const DIAGNOSTIC_HIT_TAGS: ReadonlySet<string> = new Set(
   (
     'a article aside audio blockquote body button canvas caption code dd details div dl dt em ' +
     'figcaption figure footer g h1 h2 h3 h4 h5 h6 header html i iframe img input label li main ' +
@@ -134,7 +134,7 @@ const lastActionIsValid = (value: unknown): value is FlightRecorderLastAction =>
     storedActionSurfaces.includes(surface as (typeof storedActionSurfaces)[number]) &&
     Object.keys(action).length ===
       3 + Number(hitTag !== undefined) + Number(hitRole !== undefined) &&
-    (hitTag === undefined || (kind === 'control' && CONTROL_HIT_TAGS.has(hitTag))) &&
+    (hitTag === undefined || (kind === 'control' && DIAGNOSTIC_HIT_TAGS.has(hitTag))) &&
     (hitRole === undefined || (kind === 'control' && CONTROL_HIT_ROLES.has(hitRole)))
   );
 };
@@ -318,7 +318,7 @@ export const classifyFlightRecorderAction = (target: EventTarget | null): Flight
     ? {
         kind,
         surface,
-        hitTag: normalizedHit(target.localName, CONTROL_HIT_TAGS),
+        hitTag: normalizedHit(target.localName, DIAGNOSTIC_HIT_TAGS),
         hitRole: normalizedHit(role, CONTROL_HIT_ROLES),
       }
     : { kind, surface };
@@ -541,7 +541,7 @@ export const setFlightRecorderLastAction = (
   const { kind, surface, hitTag, hitRole } = action;
   const lastAction: FlightRecorderLastAction = { at, kind, surface };
   if (kind === 'control') {
-    if (hitTag !== undefined && CONTROL_HIT_TAGS.has(hitTag)) lastAction.hitTag = hitTag;
+    if (hitTag !== undefined && DIAGNOSTIC_HIT_TAGS.has(hitTag)) lastAction.hitTag = hitTag;
     if (hitRole !== undefined && CONTROL_HIT_ROLES.has(hitRole)) lastAction.hitRole = hitRole;
   }
   runtime.session.lastAction = lastAction;

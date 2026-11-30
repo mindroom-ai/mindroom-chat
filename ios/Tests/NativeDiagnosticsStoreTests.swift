@@ -433,6 +433,13 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         XCTAssertEqual(events.map { $0.data?.unresponsiveMs }, [nil, 3_000, 5_500, 1_000])
         XCTAssertEqual(events.first { $0.name == .webViewUnresponsive }?.data?.msSinceMemoryWarning, 4_000)
         XCTAssertNotNil(events.first { $0.name == .webViewUnresponsive }?.data?.availableMemoryBytes)
+
+        recorder.recordNavigation(
+            .navigationProvisionalFailed,
+            notification: Notification(name: .capacitorWebViewNavigationProvisionalFailed, object: view)
+        )
+        recorder.watchdogTick()
+        XCTAssertEqual(completions.count, 1, "A failed provisional load re-arms the foreground page's watchdog")
     }
 
     func testTerminationReasonStateRoundTripsAndCountsAsNonEmpty() throws {
