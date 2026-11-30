@@ -22,7 +22,7 @@ import {
 } from '../helpers/disposableAccounts';
 
 // On a phone (390 by 844, touch), sign-in fields, invite search, and compact thread search keep
-// their desktop design sizes below 16 px. The server field also scales with Page Zoom.
+// their desktop design sizes below 16 px. The server and command palette fields scale with Page Zoom.
 // Checked in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's
 // WebKit, in WebKit. Set TEXT_FIELD_SHOTS=<directory> to save the screens.
 const PASSWORD = 'touch-text-field-size-spec-password';
@@ -128,8 +128,13 @@ const sizes = async (
   }
 };
 
-/** Check the server field on a phone whose Page Zoom is 75 %. */
-const checkZoomedSize = async (browser: Browser, baseURL: string | undefined, expected: number) => {
+/** Check the server and command palette fields on a phone whose Page Zoom is 75 %. */
+const checkZoomedSize = async (
+  browser: Browser,
+  baseURL: string | undefined,
+  username: string,
+  expectedServerSize: number
+) => {
   const { context, page } = await newPage(browser, { ...PHONE, baseURL });
   try {
     await page.addInitScript(() => {
@@ -141,7 +146,18 @@ const checkZoomedSize = async (browser: Browser, baseURL: string | undefined, ex
     await expect(input).toBeVisible({ timeout: 30_000 });
     await expect
       .poll(() => fontSize(input), { message: 'Server field follows Page Zoom' })
-      .toBe(expected);
+      .toBe(expectedServerSize);
+
+    await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
+    await page.getByRole('button', { name: 'Find anything', exact: true }).tap();
+    const combobox = page
+      .getByRole('dialog', { name: 'Command palette', exact: true })
+      .getByRole('combobox');
+    await expect(combobox, 'Command palette font size follows Page Zoom').toHaveCSS(
+      'font-size',
+      '12px'
+    );
+    await expect(combobox).toHaveCSS('line-height', '18px');
   } finally {
     await context.close();
   }
@@ -157,7 +173,7 @@ const run = async (browser: Browser, baseURL: string | undefined, engine: string
       .soft(desktop[field], `${engine}: ${field} keeps its design size below 16 px`)
       .toBeLessThan(16);
   }
-  await checkZoomedSize(browser, baseURL, desktop.serverInput! * 0.75);
+  await checkZoomedSize(browser, baseURL, data.username, desktop.serverInput! * 0.75);
 };
 
 test('text fields keep their design sizes on touch screens (Chromium)', async ({
