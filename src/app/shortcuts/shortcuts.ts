@@ -192,6 +192,12 @@ const DEFINITIONS = {
     group: 'rooms',
     field: 'empty',
   },
+  undoResolve: {
+    keys: 'mod+z',
+    labelKey: 'shortcuts.actions.undoResolve',
+    group: 'rooms',
+    field: 'empty',
+  },
   send: {
     keys: 'enter',
     labelKey: 'composer.sendMessage',
