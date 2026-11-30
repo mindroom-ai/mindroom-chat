@@ -79,7 +79,7 @@
     "prefetchScope": {
       "allRooms": "Alle kamers",
       "currentRoomOnly": "Alleen huidige kamer",
-      "privateAndAgentRooms": "Privéruimtes en agentruimtes"
+      "privateAndAgentRooms": "Privékamers en agentkamers"
     }
   },
   "settings": {
