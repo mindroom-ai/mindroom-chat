@@ -51,7 +51,7 @@ describe('room cache hydration with a restored SDK tail', () => {
     mx: MatrixClient,
     afterRead?: () => void,
     view = roomView(),
-    opensAtLatestRef?: { current: boolean }
+    options: { opensAtLatestRef?: { current: boolean }; isViewportAtLatestNow?: () => boolean } = {}
   ) => {
     const published: string[][] = [];
     let hydrated = false;
@@ -70,7 +70,7 @@ describe('room cache hydration with a restored SDK tail', () => {
       buildInitialTimeline: () => getInitialTimeline(room, 200),
       focusItemRef: view.focusItemRef,
       mx,
-      opensAtLatestRef,
+      ...options,
       recalibrateFilterOptsRef: { current: undefined },
       room,
       roomDebugTraceId: 'cached-room-open',
@@ -160,7 +160,7 @@ describe('room cache hydration with a restored SDK tail', () => {
         mx,
         jumped ? () => (view.focusItemRef.current = jump) : undefined,
         view,
-        jumped ? { current: false } : undefined
+        jumped ? { opensAtLatestRef: { current: false } } : undefined
       );
 
       expect(view.scrollToBottomRef.current.count).toBe(jumped ? 0 : 1);
@@ -180,12 +180,53 @@ describe('room cache hydration with a restored SDK tail', () => {
     await room.addLiveEvents([new MatrixEvent(message('$latest', 300))], { addToState: false });
 
     const view = roomView();
-    const published = await openRoom(room, mx, undefined, view, { current: false });
+    const published = await openRoom(room, mx, undefined, view, {
+      opensAtLatestRef: { current: false },
+      isViewportAtLatestNow: () => true,
+    });
 
     expect(published).toEqual([['$older', '$latest']]);
     expect(view.scrollToBottomRef.current.count).toBe(0);
     expect(view.setAtBottom).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'pins a cached tail append only at the current live edge (at latest: %s)',
+    async (atLatest) => {
+      const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: USER_ID });
+      const room = new Room(ROOM_ID, mx, USER_ID, { timelineSupport: true });
+      const marker = message('$read-marker', 100);
+      const tail = message('$sdk-tail', 200);
+      await saveRoomEventsToCache(
+        SESSION_ID,
+        ROOM_ID,
+        [marker, tail, message('$cached-tail', 300)],
+        null
+      );
+      await room.addLiveEvents([new MatrixEvent(marker), new MatrixEvent(tail)], {
+        fromCache: true,
+        addToState: false,
+      });
+
+      const view = roomView();
+      view.focusItemRef.current = {
+        eventId: '$read-marker',
+        index: 0,
+        scrollTo: false,
+        highlight: false,
+      };
+      let viewportAtLatest = false;
+      const published = await openRoom(room, mx, () => (viewportAtLatest = atLatest), view, {
+        opensAtLatestRef: { current: false },
+        isViewportAtLatestNow: () => viewportAtLatest,
+      });
+
+      expect(published).toEqual([['$read-marker', '$sdk-tail', '$cached-tail']]);
+      expect(view.scrollToBottomRef.current.count).toBe(atLatest ? 1 : 0);
+      expect(view.setAtBottom.mock.calls).toEqual(atLatest ? [[true]] : []);
+      expect(view.focusItems).toEqual([]);
+    }
+  );
 
   it('does not join an older cache page across an unknown sync gap', async () => {
     const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: USER_ID });

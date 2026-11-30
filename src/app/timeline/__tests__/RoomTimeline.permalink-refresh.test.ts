@@ -405,9 +405,15 @@ describe('RoomTimeline', () => {
         }
       );
 
-      it.each(['Jump to Unread', 'permalink', 'Back'] as const)(
-        'opens an unloaded Natural Threads root in the right timeline via %s',
-        async (open) => {
+      it.each([
+        ['Jump to Unread', 'any'],
+        ['permalink', 'any'],
+        ['Back', 'any'],
+        ['Jump to Unread', 'exclude'],
+        ['permalink', 'exclude'],
+      ] as const)(
+        'opens an unloaded Natural Threads root in the right timeline via %s (resolved: %s)',
+        async (open, resolved) => {
           const { RoomTimeline } = await import('../RoomTimeline');
           const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
           const older = makeEvent('$older', { ts: 1 });
@@ -422,6 +428,9 @@ describe('RoomTimeline', () => {
           });
           room.getEventReadUpTo = () => root.getId();
           roomUnreadState.value = true;
+          if (resolved === 'exclude') {
+            threadResolutionMapMock.set(root.getId(), { isResolved: true, tags: null });
+          }
           matrixClientMock.getEventTimeline.mockResolvedValue(targetTimeline);
 
           let renderer: ReturnType<typeof create> | undefined;
@@ -430,7 +439,10 @@ describe('RoomTimeline', () => {
               React.createElement(ControlledRoomTimeline, {
                 room,
                 eventId: open === 'Jump to Unread' ? undefined : root.getId(),
-                initialThreadFilterState: createDefaultRoomThreadFilterState('threads'),
+                initialThreadFilterState: {
+                  ...createDefaultRoomThreadFilterState('threads'),
+                  resolved,
+                },
                 extraProps: { hasMindroomAgents: true, entryReturned: open === 'Back' },
               })
             );
@@ -457,6 +469,7 @@ describe('RoomTimeline', () => {
             );
           } else {
             expect(navigateRoomThreadMock).not.toHaveBeenCalled();
+            if (resolved === 'exclude') return;
             expect(getRenderedEventIds(renderer!)).toEqual([
               older.getId(),
               root.getId(),

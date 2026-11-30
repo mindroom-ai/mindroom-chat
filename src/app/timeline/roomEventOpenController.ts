@@ -154,6 +154,7 @@ export const useRoomEventOpenController = (opts: {
   const redirectRoomEventDeepLink = useCallback(
     (targetEventId: string, linkedTimelines?: EventTimeline[], fromRoute = false): boolean => {
       const o = optsRef.current;
+      const isUnreadJump = !fromRoute && targetEventId === o.readUptoEventIdRef?.current;
       const threadTarget = resolveRoomEventThreadRedirect({
         eventId: targetEventId,
         room: o.room,
@@ -161,8 +162,9 @@ export const useRoomEventOpenController = (opts: {
         roomThreads: o.roomThreadListThreads ?? EMPTY_LIST,
         classicView: o.effectiveViewMode === 'classic',
         redirectThreadRoots:
-          (o.roomOverviewOrderActive ?? false) ||
-          (fromRoute && o.effectiveViewMode === 'threaded' && o.hasMindroomAgents === true),
+          !isUnreadJump &&
+          ((o.roomOverviewOrderActive ?? false) ||
+            (fromRoute && o.effectiveViewMode === 'threaded' && o.hasMindroomAgents === true)),
         threadId: o.threadId,
         focusEventInRoom: o.focusEventInRoom,
       });

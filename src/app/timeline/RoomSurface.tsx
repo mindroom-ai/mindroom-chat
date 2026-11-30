@@ -414,6 +414,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     buildInitialTimeline,
     eventId,
     focusItemRef,
+    isViewportAtLatestNow,
     mx,
     opensAtLatestRef,
     paused,
