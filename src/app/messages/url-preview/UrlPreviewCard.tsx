@@ -5,6 +5,7 @@ import { Box, Icon, IconButton, Icons, Scroll, Text, as, color, config } from 'f
 import { UrlPreview, UrlPreviewContent, UrlPreviewDescription, UrlPreviewImg } from './UrlPreview';
 import * as css from './UrlPreviewCard.css';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { coalesceOnNextFrame } from '../../lib/nextPaint';
 import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
@@ -181,7 +182,8 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
     const scroll = scrollRef.current;
     if (!scroll) return undefined;
     measure();
-    const observer = new ResizeObserver(measure);
+    const { schedule, cancel } = coalesceOnNextFrame(measure);
+    const observer = new ResizeObserver(schedule);
     observer.observe(scroll);
     // A late card can mount without changing the row or viewport size.
     const mutationObserver = new MutationObserver(measure);
@@ -193,6 +195,7 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
     return () => {
       observer.disconnect();
       mutationObserver.disconnect();
+      cancel();
       scroll.removeEventListener('scroll', measure);
     };
   }, [measure]);
