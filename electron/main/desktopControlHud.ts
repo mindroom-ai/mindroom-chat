@@ -1,9 +1,13 @@
 import { BrowserWindow, globalShortcut, screen } from 'electron';
-import type { DesktopAccessSnapshot } from '../../src/app/lib/desktopBridge';
+import type {
+  DesktopAccessActiveAction,
+  DesktopAccessSnapshot,
+} from '../../src/app/lib/desktopBridge';
 
 export const HUD_STOP_URL = 'https://stop.mindroom-hud.invalid/';
 export const HUD_STOP_ACCELERATOR = 'CommandOrControl+Shift+Escape';
 export const HUD_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'none'";
+export const HUD_DEFAULT_LINGER_MS = 1500;
 
 const PRIMARY_SCREEN = 'primary-screen';
 const HIDDEN_STATE = { visible: false, label: '', stopHint: '' } as const;
@@ -11,6 +15,7 @@ const HUD_LAYOUT = { height: 52, minWidth: 280, maxWidth: 640, topOffset: 10, ma
 
 export type DesktopControlHudState = { visible: boolean; label: string; stopHint: string };
 export type DesktopControlHudBounds = Electron.Rectangle;
+export type DesktopControlHudTimer = ReturnType<typeof globalThis.setTimeout> | number;
 
 export type DesktopControlHudWindow = {
   readonly webContents: {
@@ -39,11 +44,14 @@ export type DesktopControlHudOptions = {
   onStop: () => void;
   platform?: NodeJS.Platform;
   enabled?: boolean;
+  lingerMs?: number;
   appNamesById?: Readonly<Record<string, string>>;
   createWindow?: (options: Electron.BrowserWindowConstructorOptions) => DesktopControlHudWindow;
   registerStopShortcut?: (callback: () => void) => boolean;
   unregisterStopShortcut?: () => void;
   getPrimaryDisplayWorkArea?: () => DesktopControlHudBounds;
+  setTimeout?: (callback: () => void, ms: number) => DesktopControlHudTimer;
+  clearTimeout?: (handle: DesktopControlHudTimer) => void;
 };
 
 export type DesktopControlHudHandle = {
@@ -91,10 +99,7 @@ const formatAppTargetName = (
 const stopHintForPlatform = (platform: NodeJS.Platform): string =>
   platform === 'darwin' ? '⌘⇧Esc to stop' : 'Ctrl+Shift+Esc to stop';
 
-export const deriveDesktopControlHudState = (
-  snapshot: DesktopAccessSnapshot,
-  options?: { platform?: NodeJS.Platform; appNamesById?: Readonly<Record<string, string>> }
-): DesktopControlHudState => {
+const hasActiveControlAuthority = (snapshot: DesktopAccessSnapshot): boolean => {
   const status = snapshot.status;
   if (
     snapshot.availability !== 'available' ||
@@ -102,15 +107,47 @@ export const deriveDesktopControlHudState = (
     !status?.config.enabled ||
     status.bridge.state !== 'control'
   ) {
+    return false;
+  }
+  if (status.authority.control_available) return true;
+  return Object.values(status.authority.controllers).some((entry) => entry.control_available);
+};
+
+const hasActiveAction = (
+  activeAction: DesktopAccessActiveAction | null | undefined
+): activeAction is DesktopAccessActiveAction => {
+  if (activeAction === null || activeAction === undefined) return false;
+  if (typeof activeAction === 'string') return activeAction.trim().length > 0;
+  return typeof activeAction === 'object' && !Array.isArray(activeAction);
+};
+
+const extractActiveActionTarget = (
+  activeAction: DesktopAccessActiveAction,
+  appNamesById?: Readonly<Record<string, string>>
+): string | undefined => {
+  if (typeof activeAction !== 'object') return undefined;
+  const label = typeof activeAction.label === 'string' ? activeAction.label.trim() : '';
+  if (label && label !== PRIMARY_SCREEN) return clampName(label);
+  const appId = typeof activeAction.app_id === 'string' ? activeAction.app_id : '';
+  return appId ? formatAppTargetName(appId, appNamesById) : undefined;
+};
+
+export const deriveDesktopControlHudState = (
+  snapshot: DesktopAccessSnapshot,
+  options?: { platform?: NodeJS.Platform; appNamesById?: Readonly<Record<string, string>> }
+): DesktopControlHudState => {
+  const status = snapshot.status;
+  if (!status || !hasActiveControlAuthority(snapshot)) {
     return { ...HIDDEN_STATE };
   }
-  const activeControllers = Object.values(status.authority.controllers).filter(
-    (entry) => entry.control_available
-  );
-  if (!status.authority.control_available && activeControllers.length === 0) {
+  const activeAction = status.bridge.active_action;
+  if (!hasActiveAction(activeAction)) {
     return { ...HIDDEN_STATE };
   }
   const platform = options?.platform ?? process.platform;
+  const activeControllers = Object.values(status.authority.controllers).filter(
+    (entry) => entry.control_available
+  );
   const isComputerScope =
     activeControllers.length > 0
       ? activeControllers.some((entry) => entry.control_scope === 'computer')
@@ -123,6 +160,7 @@ export const deriveDesktopControlHudState = (
       ? allowedApps[0]
       : undefined;
   const target =
+    extractActiveActionTarget(activeAction, options?.appNamesById) ??
     (singleAppId ? formatAppTargetName(singleAppId, options?.appNamesById) : undefined) ??
     (platform === 'darwin' ? 'your Mac' : 'this computer');
   return {
@@ -163,24 +201,40 @@ export const createDesktopControlHud = ({
   onStop,
   platform = process.platform,
   enabled = true,
+  lingerMs = HUD_DEFAULT_LINGER_MS,
   appNamesById,
   createWindow = (opts) => new BrowserWindow(opts),
   registerStopShortcut = (cb) => globalShortcut.register(HUD_STOP_ACCELERATOR, cb),
   unregisterStopShortcut = () => globalShortcut.unregister(HUD_STOP_ACCELERATOR),
   getPrimaryDisplayWorkArea = () => screen.getPrimaryDisplay().workArea,
+  setTimeout: scheduleTimeout = (cb, ms) => globalThis.setTimeout(cb, ms),
+  clearTimeout: cancelTimeout = (handle) => globalThis.clearTimeout(handle),
 }: DesktopControlHudOptions): DesktopControlHudHandle => {
+  const effectiveLingerMs = Number.isFinite(lingerMs) && lingerMs > 0 ? lingerMs : 0;
   let win: DesktopControlHudWindow | undefined;
   let visible = false;
   let shortcutRegistered = false;
   let disposed = false;
   let lastRenderKey = '';
   let lastBoundsKey = '';
+  let lingerTimer: DesktopControlHudTimer | undefined;
 
   const getWindow = () => (win && !win.isDestroyed() ? win : undefined);
   const resetWindowState = (): void => {
     win = undefined;
     lastRenderKey = '';
     lastBoundsKey = '';
+  };
+
+  const clearLingerTimer = (): void => {
+    if (lingerTimer === undefined) return;
+    const handle = lingerTimer;
+    lingerTimer = undefined;
+    try {
+      cancelTimeout(handle);
+    } catch {
+      // Ignore timer teardown errors during cleanup.
+    }
   };
 
   const releaseStopShortcut = (): void => {
@@ -194,10 +248,36 @@ export const createDesktopControlHud = ({
   };
 
   const hideAndRelease = (): void => {
+    clearLingerTimer();
     visible = false;
     releaseStopShortcut();
     const panel = getWindow();
     if (panel?.isVisible()) panel.hide();
+  };
+
+  const scheduleLingerHide = (): void => {
+    if (lingerTimer !== undefined) return;
+    if (effectiveLingerMs <= 0) {
+      hideAndRelease();
+      return;
+    }
+    let firedSynchronously = false;
+    let scheduled = false;
+    const timerHandle = scheduleTimeout(() => {
+      if (!scheduled) {
+        firedSynchronously = true;
+      } else if (lingerTimer !== timerHandle) {
+        return;
+      }
+      lingerTimer = undefined;
+      if (!disposed && visible) {
+        hideAndRelease();
+      }
+    }, effectiveLingerMs);
+    scheduled = true;
+    if (!firedSynchronously) {
+      lingerTimer = timerHandle;
+    }
   };
 
   const handleStopTrigger = (): void => {
@@ -257,7 +337,7 @@ export const createDesktopControlHud = ({
     panel.on('closed', () => {
       if (win !== panel) return;
       resetWindowState();
-      if (visible) hideAndRelease();
+      if (visible || lingerTimer !== undefined) hideAndRelease();
     });
     return panel;
   };
@@ -266,9 +346,14 @@ export const createDesktopControlHud = ({
     if (!enabled || disposed) return;
     const next = deriveDesktopControlHudState(snapshot, { platform, appNamesById });
     if (!next.visible) {
-      hideAndRelease();
+      if (visible && hasActiveControlAuthority(snapshot)) {
+        scheduleLingerHide();
+      } else {
+        hideAndRelease();
+      }
       return;
     }
+    clearLingerTimer();
     if (!visible) {
       try {
         shortcutRegistered = registerStopShortcut(handleStopTrigger);
@@ -303,6 +388,7 @@ export const createDesktopControlHud = ({
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    clearLingerTimer();
     visible = false;
     try {
       getWindow()?.destroy();

@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DesktopAccessHelperStatus } from '../../src/app/lib/desktopBridge';
+import type {
+  DesktopAccessActiveAction,
+  DesktopAccessHelperStatus,
+} from '../../src/app/lib/desktopBridge';
 
 const electronMocks = vi.hoisted(() => {
   const ipcHandlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
@@ -58,7 +61,12 @@ import {
 import { loadConsent, setControllerFullAccess } from './desktopAccessConsent';
 import { parseBrowserConfigRequest } from './desktopAccessIpc';
 import { DesktopHelperError } from './desktopBridgeProcess';
-import { HUD_STOP_URL, createDesktopControlHud } from './desktopControlHud';
+import {
+  HUD_DEFAULT_LINGER_MS,
+  HUD_STOP_URL,
+  createDesktopControlHud,
+  type DesktopControlHudTimer,
+} from './desktopControlHud';
 import { isShellApprovalUrl } from './security';
 
 const tempDirs: string[] = [];
@@ -305,6 +313,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         );
         if (!status.authority.control_available && status.bridge.state === 'control') {
           status.bridge.state = 'observe_only';
+          status.bridge.active_action = null;
         }
         emitStatus();
         return { status: structuredClone(status) };
@@ -2883,7 +2892,7 @@ describe('desktop browser config IPC and policy', () => {
 });
 
 describe('desktop control HUD integration', () => {
-  it('drives the active control HUD from snapshots, stops active control without wiping controllers or consent, and disposes on stop()', async () => {
+  it('stays hidden when Full Access is idle, lingers across rapid actions, stops active control cleanly, and cancels linger on stop()', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
     setControllerFullAccess(userDataDir, 'ctrl-hud', { agentName: 'General' });
@@ -2928,6 +2937,34 @@ describe('desktop control HUD integration', () => {
     });
     const unregisterStopShortcut = vi.fn();
 
+    let fakeNow = 0;
+    let nextTimerId = 1;
+    const pendingTimers = new Map<number, { due: number; callback: () => void }>();
+    const scheduleTimeout = vi.fn((callback: () => void, ms: number): DesktopControlHudTimer => {
+      const id = nextTimerId++;
+      pendingTimers.set(id, { due: fakeNow + ms, callback });
+      return id;
+    });
+    const cancelTimeout = vi.fn((handle: DesktopControlHudTimer) => {
+      pendingTimers.delete(handle as number);
+    });
+    const pickDueTimer = (): [number, { due: number; callback: () => void }] | undefined => {
+      let earliest: [number, { due: number; callback: () => void }] | undefined;
+      for (const entry of pendingTimers.entries()) {
+        if (entry[1].due <= fakeNow && (!earliest || entry[1].due < earliest[1].due)) {
+          earliest = entry;
+        }
+      }
+      return earliest;
+    };
+    const advanceTimers = (ms: number): void => {
+      fakeNow += ms;
+      for (let nextEntry = pickDueTimer(); nextEntry; nextEntry = pickDueTimer()) {
+        pendingTimers.delete(nextEntry[0]);
+        nextEntry[1].callback();
+      }
+    };
+
     const access = createDesktopAccess({
       platform: 'darwin',
       arch: 'arm64',
@@ -2956,6 +2993,8 @@ describe('desktop control HUD integration', () => {
           registerStopShortcut,
           unregisterStopShortcut,
           getPrimaryDisplayWorkArea: () => ({ x: 0, y: 25, width: 1440, height: 875 }),
+          setTimeout: scheduleTimeout,
+          clearTimeout: cancelTimeout,
         }),
       onStatusChange: vi.fn(),
       onOpenMainWindow: vi.fn(),
@@ -2969,40 +3008,74 @@ describe('desktop control HUD integration', () => {
     expect(hudWindow.showInactive).not.toHaveBeenCalled();
     expect(registerStopShortcut).not.toHaveBeenCalled();
 
-    // Active single-app control lease shows HUD with cached app display name and registers shortcut.
-    const activateControl = (): void => {
+    const pushControl = (activeAction: DesktopAccessActiveAction | null): void => {
       fake.pushStatus({
-        bridge: { state: 'control', active_action: null, last_error: null },
+        bridge: { state: 'control', active_action: activeAction, last_error: null },
         authority: {
           control_available: true,
-          lease_remaining_seconds: 900,
-          control_scope: 'saved_apps',
+          lease_remaining_seconds: 0,
+          control_scope: 'computer',
           controllers: {
             'ctrl-hud': {
               control_available: true,
-              lease_remaining_seconds: 900,
-              control_scope: 'saved_apps',
+              lease_remaining_seconds: 0,
+              control_scope: 'computer',
             },
           },
         },
       });
     };
-    activateControl();
+
+    // Full Access with active_action: null keeps HUD hidden and shortcut unregistered.
+    pushControl(null);
+    expect(hudWindow.showInactive).not.toHaveBeenCalled();
+    expect(registerStopShortcut).not.toHaveBeenCalled();
+    expect(scheduleTimeout).not.toHaveBeenCalled();
+
+    // Active action shows HUD with target app display name and registers shortcut once.
+    pushControl({ action: 'click', app_id: 'com.tinyspeck.slackmacgap' });
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
     expect(hudWindow.showInactive).toHaveBeenCalledTimes(1);
     const loadedUrl = hudWindow.loadURL.mock.calls[0]?.[0] as string;
     expect(decodeURIComponent(loadedUrl)).toContain('MindRoom is controlling Slack');
     expect(decodeURIComponent(loadedUrl)).toContain('⌘⇧Esc to stop');
 
-    // Triggering the HUD stop shortcut revokes active control and shell while preserving pairing and consent.
+    // Clearing active_action lingers smoothly across rapid back-to-back actions, then hides after lingerMs.
+    pushControl(null);
+    expect(hudWindow.hide).not.toHaveBeenCalled();
+    expect(unregisterStopShortcut).not.toHaveBeenCalled();
+    expect(pendingTimers.size).toBe(1);
+
+    advanceTimers(500);
+    pushControl({ action: 'type', app_id: 'com.apple.Safari' });
+    expect(pendingTimers.size).toBe(0);
+    expect(hudWindow.hide).not.toHaveBeenCalled();
+    expect(registerStopShortcut).toHaveBeenCalledTimes(1);
+    const safariUrl = hudWindow.loadURL.mock.calls[1]?.[0] as string;
+    expect(decodeURIComponent(safariUrl)).toContain('MindRoom is controlling Safari');
+
+    pushControl(null);
+    advanceTimers(HUD_DEFAULT_LINGER_MS - 1);
+    expect(hudWindow.hide).not.toHaveBeenCalled();
+    expect(unregisterStopShortcut).not.toHaveBeenCalled();
+    advanceTimers(1);
+    expect(hudWindow.hide).toHaveBeenCalledTimes(1);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
+
+    // Pressing the stop shortcut during linger cancels the timer immediately and revokes control/shell without wiping pairing or consent.
+    pushControl({ action: 'click', app_id: 'com.tinyspeck.slackmacgap' });
+    expect(registerStopShortcut).toHaveBeenCalledTimes(2);
+    pushControl(null);
+    expect(pendingTimers.size).toBe(1);
     stopShortcutHandler?.();
+    expect(pendingTimers.size).toBe(0);
     await vi.waitFor(() => {
       expect(fake.calls.map((c) => c.action)).toEqual(['revoke_control', 'revoke_shell']);
     });
     expect(fake.currentStatus().bridge.state).toBe('observe_only');
     expect(fake.currentStatus().authority.control_available).toBe(false);
-    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
-    expect(hudWindow.hide).toHaveBeenCalledTimes(1);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(2);
+    expect(hudWindow.hide).toHaveBeenCalledTimes(2);
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
     expect(fake.currentStatus().config.controllers[0]?.controller_key).toBe('ctrl-hud');
     expect(loadConsent(userDataDir).controllers['ctrl-hud']).toMatchObject({
@@ -3010,12 +3083,15 @@ describe('desktop control HUD integration', () => {
       agentName: 'General',
     });
 
-    // Clicking the HUD Stop button also stops active control while keeping pairing and consent intact.
-    activateControl();
-    expect(registerStopShortcut).toHaveBeenCalledTimes(2);
+    // Clicking the HUD Stop button during linger also cancels the timer immediately and preserves pairing and consent.
+    pushControl({ action: 'click', app_id: 'com.tinyspeck.slackmacgap' });
+    expect(registerStopShortcut).toHaveBeenCalledTimes(3);
+    pushControl(null);
+    expect(pendingTimers.size).toBe(1);
     const stopNav = { preventDefault: vi.fn() };
     hudWindow.webContents.emit('will-navigate', stopNav, HUD_STOP_URL);
     expect(stopNav.preventDefault).toHaveBeenCalledTimes(1);
+    expect(pendingTimers.size).toBe(0);
     await vi.waitFor(() => {
       expect(fake.calls.map((c) => c.action)).toEqual([
         'revoke_control',
@@ -3026,17 +3102,20 @@ describe('desktop control HUD integration', () => {
     });
     expect(fake.currentStatus().bridge.state).toBe('observe_only');
     expect(fake.currentStatus().authority.control_available).toBe(false);
-    expect(unregisterStopShortcut).toHaveBeenCalledTimes(2);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(3);
     expect(fake.currentStatus().config.controllers).toHaveLength(1);
     expect(loadConsent(userDataDir).controllers['ctrl-hud']?.mode).toBe('full');
 
-    // Re-activating control then calling access.stop() disposes the HUD and unregisters the shortcut.
-    activateControl();
-    expect(registerStopShortcut).toHaveBeenCalledTimes(3);
+    // Calling access.stop() while lingering cancels the timer, destroys the HUD, and unregisters the shortcut.
+    pushControl({ action: 'click', app_id: 'com.tinyspeck.slackmacgap' });
+    expect(registerStopShortcut).toHaveBeenCalledTimes(4);
+    pushControl(null);
+    expect(pendingTimers.size).toBe(1);
 
     await access.stop();
+    expect(pendingTimers.size).toBe(0);
     expect(hudWindow.destroy).toHaveBeenCalledTimes(1);
-    expect(unregisterStopShortcut).toHaveBeenCalledTimes(3);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(4);
   });
 
   it('swallows HUD update failures so syncUi and onStatus remain resilient', async () => {

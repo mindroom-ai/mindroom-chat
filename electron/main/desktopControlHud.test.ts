@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
+  DesktopAccessActiveAction,
   DesktopAccessHelperStatus,
   DesktopAccessSnapshot,
 } from '../../src/app/lib/desktopBridge';
@@ -20,12 +21,14 @@ vi.mock('electron', () => electronMocks);
 
 import {
   HUD_CSP,
+  HUD_DEFAULT_LINGER_MS,
   HUD_STOP_ACCELERATOR,
   HUD_STOP_URL,
   buildDesktopControlHudHtml,
   createDesktopControlHud,
   deriveDesktopControlHudState,
   type DesktopControlHudBounds,
+  type DesktopControlHudTimer,
   type DesktopControlHudWindow,
 } from './desktopControlHud';
 
@@ -109,6 +112,55 @@ const makeSnapshot = (options?: {
   };
 };
 
+const makeActiveSnapshot = (
+  activeAction: DesktopAccessActiveAction = 'click',
+  options?: Parameters<typeof makeSnapshot>[0]
+): DesktopAccessSnapshot =>
+  makeSnapshot({
+    ...options,
+    status:
+      options?.status === null
+        ? null
+        : {
+            ...options?.status,
+            bridge: {
+              active_action: activeAction,
+              ...options?.status?.bridge,
+            },
+          },
+  });
+
+const makeFakeTimers = () => {
+  let now = 0;
+  let nextId = 1;
+  const tasks = new Map<number, { due: number; callback: () => void }>();
+  const setTimeout = vi.fn((callback: () => void, ms: number): DesktopControlHudTimer => {
+    const id = nextId++;
+    tasks.set(id, { due: now + ms, callback });
+    return id;
+  });
+  const clearTimeout = vi.fn((handle: DesktopControlHudTimer) => {
+    tasks.delete(handle as number);
+  });
+  const pickDue = (): [number, { due: number; callback: () => void }] | undefined => {
+    let earliest: [number, { due: number; callback: () => void }] | undefined;
+    for (const entry of tasks.entries()) {
+      if (entry[1].due <= now && (!earliest || entry[1].due < earliest[1].due)) {
+        earliest = entry;
+      }
+    }
+    return earliest;
+  };
+  const advanceBy = (ms: number): void => {
+    now += ms;
+    for (let nextEntry = pickDue(); nextEntry; nextEntry = pickDue()) {
+      tasks.delete(nextEntry[0]);
+      nextEntry[1].callback();
+    }
+  };
+  return { setTimeout, clearTimeout, advanceBy, pendingCount: () => tasks.size };
+};
+
 type FakeHudWindow = DesktopControlHudWindow & {
   emitter: EventEmitter;
   webContentsEmitter: EventEmitter;
@@ -175,24 +227,37 @@ afterEach(() => {
 });
 
 describe('deriveDesktopControlHudState', () => {
-  it('stays hidden when desktop access is unavailable, disconnected, disabled, idle, or observe_only', () => {
+  it('stays hidden when idle under Full Access or when unavailable, disconnected, disabled, observe_only, or lacking control authority', () => {
     const hiddenCases: DesktopAccessSnapshot[] = [
-      makeSnapshot({ availability: 'helper_missing' }),
-      makeSnapshot({ availability: 'unsupported_platform' }),
-      makeSnapshot({ helperRunning: false }),
-      makeSnapshot({ status: null }),
-      makeSnapshot({ status: { config: { enabled: false } } }),
-      makeSnapshot({ status: { bridge: { state: 'stopped' } } }),
+      // Full Access with active_action: null must remain hidden while no agent is acting.
       makeSnapshot({
+        status: {
+          bridge: { state: 'control', active_action: null },
+          authority: {
+            control_available: true,
+            lease_remaining_seconds: 0,
+            control_scope: 'computer',
+          },
+        },
+        consent: { ctrl1: { mode: 'full', grantedAt: 1 } },
+      }),
+      makeSnapshot({ status: { bridge: { state: 'control', active_action: '   ' } } }),
+      makeActiveSnapshot('click', { availability: 'helper_missing' }),
+      makeActiveSnapshot('click', { availability: 'unsupported_platform' }),
+      makeActiveSnapshot('click', { helperRunning: false }),
+      makeSnapshot({ status: null }),
+      makeActiveSnapshot('click', { status: { config: { enabled: false } } }),
+      makeActiveSnapshot('click', { status: { bridge: { state: 'stopped' } } }),
+      makeActiveSnapshot('click', {
         status: { bridge: { state: 'observe_only' }, authority: { control_available: false } },
       }),
-      makeSnapshot({
+      makeActiveSnapshot('click', {
         status: { bridge: { state: 'observe_only' }, authority: { control_available: true } },
         consent: { ctrl1: { mode: 'full', grantedAt: 1 } },
       }),
-      makeSnapshot({ status: { bridge: { state: 'stopping' } } }),
-      makeSnapshot({ status: { bridge: { state: 'faulted' } } }),
-      makeSnapshot({
+      makeActiveSnapshot('click', { status: { bridge: { state: 'stopping' } } }),
+      makeActiveSnapshot('click', { status: { bridge: { state: 'faulted' } } }),
+      makeActiveSnapshot('click', {
         status: {
           bridge: { state: 'control' },
           authority: { control_available: false, lease_remaining_seconds: 0, controllers: {} },
@@ -209,8 +274,8 @@ describe('deriveDesktopControlHudState', () => {
     }
   });
 
-  it('returns computer-scope labels and platform shortcut hints for macOS and Linux when control is active', () => {
-    const active = makeSnapshot({
+  it('returns computer-scope labels and platform shortcut hints for macOS and Linux while acting', () => {
+    const active = makeActiveSnapshot('click', {
       status: {
         bridge: { state: 'control' },
         authority: {
@@ -233,20 +298,65 @@ describe('deriveDesktopControlHudState', () => {
     });
   });
 
-  it('uses single-app label for saved_apps scope with one allowlisted app and falls back for multi-app or computer scope', () => {
-    const safariSnapshot = makeSnapshot({
-      status: {
-        config: { allowed_app_ids: ['com.apple.Safari'] },
-        authority: { control_available: true, control_scope: 'saved_apps' },
-      },
+  it('prefers the active action target app and falls back to single allowlisted app or computer scope', () => {
+    const activeAppUnderFullAccess = makeActiveSnapshot(
+      { action: 'click', app_id: 'com.apple.Safari' },
+      {
+        status: {
+          config: { allowed_app_ids: ['primary-screen'] },
+          authority: { control_available: true, control_scope: 'computer' },
+        },
+      }
+    );
+    expect(deriveDesktopControlHudState(activeAppUnderFullAccess, { platform: 'darwin' })).toEqual({
+      visible: true,
+      label: 'MindRoom is controlling Safari',
+      stopHint: '⌘⇧Esc to stop',
     });
+
+    const activeLabelSnapshot = makeActiveSnapshot(
+      { action: 'type', app_id: 'com.tinyspeck.slackmacgap', label: 'Slack' },
+      {
+        status: {
+          authority: { control_available: true, control_scope: 'computer' },
+        },
+      }
+    );
+    expect(deriveDesktopControlHudState(activeLabelSnapshot, { platform: 'darwin' }).label).toBe(
+      'MindRoom is controlling Slack'
+    );
+
+    const activeMappedAppId = makeActiveSnapshot(
+      { action: 'click', app_id: 'com.tinyspeck.slackmacgap' },
+      {
+        status: {
+          authority: { control_available: true, control_scope: 'computer' },
+        },
+      }
+    );
+    expect(
+      deriveDesktopControlHudState(activeMappedAppId, {
+        platform: 'darwin',
+        appNamesById: { 'com.tinyspeck.slackmacgap': 'Slack' },
+      }).label
+    ).toBe('MindRoom is controlling Slack');
+
+    const safariSnapshot = makeActiveSnapshot(
+      { action: 'click', app_id: 'primary-screen' },
+      {
+        status: {
+          config: { allowed_app_ids: ['com.apple.Safari'] },
+          authority: { control_available: true, control_scope: 'saved_apps' },
+        },
+      }
+    );
     expect(deriveDesktopControlHudState(safariSnapshot, { platform: 'darwin' })).toEqual({
       visible: true,
       label: 'MindRoom is controlling Safari',
       stopHint: '⌘⇧Esc to stop',
     });
 
-    const firefoxSnapshot = makeSnapshot({
+    const firefoxSnapshot = makeActiveSnapshot('type_text', {
       status: {
         config: { allowed_app_ids: ['org.mozilla.firefox'] },
         authority: { control_available: true, control_scope: 'saved_apps' },
@@ -258,7 +368,7 @@ describe('deriveDesktopControlHudState', () => {
       stopHint: 'Ctrl+Shift+Esc to stop',
     });
 
-    const mappedAppSnapshot = makeSnapshot({
+    const mappedAppSnapshot = makeActiveSnapshot('click', {
       status: {
         config: { allowed_app_ids: ['com.tinyspeck.slackmacgap'] },
         authority: {
@@ -285,7 +395,7 @@ describe('deriveDesktopControlHudState', () => {
       stopHint: '⌘⇧Esc to stop',
     });
 
-    const multiAppSnapshot = makeSnapshot({
+    const multiAppSnapshot = makeActiveSnapshot('click', {
       status: {
         config: { allowed_app_ids: ['com.apple.Safari', 'com.apple.Notes'] },
         authority: { control_available: true, control_scope: 'saved_apps' },
@@ -295,7 +405,7 @@ describe('deriveDesktopControlHudState', () => {
       'MindRoom is controlling your Mac'
     );
 
-    const computerWithSingleApp = makeSnapshot({
+    const computerWithSingleApp = makeActiveSnapshot('click', {
       status: {
         config: { allowed_app_ids: ['com.apple.Safari'] },
         authority: { control_available: true, control_scope: 'computer' },
@@ -331,9 +441,10 @@ describe('buildDesktopControlHudHtml', () => {
 describe('createDesktopControlHud', () => {
   const workArea: DesktopControlHudBounds = { x: 0, y: 25, width: 1440, height: 875 };
 
-  it('creates a hardened floating window and registers the stop shortcut only while control is active, then hides and unregisters on revoke', () => {
+  it('stays hidden under Full Access with active_action: null, creates hardened pill when acting, and hides immediately on revoke', () => {
     let capturedOptions: Electron.BrowserWindowConstructorOptions | undefined;
     const fakeWin = makeFakeHudWindow();
+    const timers = makeFakeTimers();
     const createWindow = vi.fn((opts: Electron.BrowserWindowConstructorOptions) => {
       capturedOptions = opts;
       return fakeWin;
@@ -349,26 +460,45 @@ describe('createDesktopControlHud', () => {
       registerStopShortcut,
       unregisterStopShortcut,
       getPrimaryDisplayWorkArea: () => workArea,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
     });
 
-    // Observe-only and stopped states do not create a window or claim the global stop shortcut.
+    // Stopped, observe-only, and idle Full Access (active_action: null) stay hidden with no shortcut.
     hud.update(makeSnapshot({ status: { bridge: { state: 'stopped' } } }));
     hud.update(
       makeSnapshot({
         status: { bridge: { state: 'observe_only' }, authority: { control_available: false } },
       })
     );
+    hud.update(
+      makeSnapshot({
+        status: {
+          bridge: { state: 'control', active_action: null },
+          authority: {
+            control_available: true,
+            lease_remaining_seconds: 0,
+            control_scope: 'computer',
+          },
+        },
+        consent: { ctrl1: { mode: 'full', grantedAt: 1 } },
+      })
+    );
     expect(createWindow).not.toHaveBeenCalled();
     expect(registerStopShortcut).not.toHaveBeenCalled();
+    expect(timers.setTimeout).not.toHaveBeenCalled();
     expect(hud.isVisible()).toBe(false);
 
-    // Transition to active control creates hardened top-center pill and registers shortcut once.
-    const active = makeSnapshot({
-      status: {
-        config: { allowed_app_ids: ['com.apple.Safari'] },
-        authority: { control_available: true, control_scope: 'saved_apps' },
-      },
-    });
+    // Transition to an active action creates hardened top-center pill and registers shortcut once.
+    const active = makeActiveSnapshot(
+      { action: 'click', app_id: 'com.apple.Safari' },
+      {
+        status: {
+          config: { allowed_app_ids: ['com.apple.Safari'] },
+          authority: { control_available: true, control_scope: 'saved_apps' },
+        },
+      }
+    );
     hud.update(active);
     hud.update(active);
 
@@ -414,14 +544,14 @@ describe('createDesktopControlHud', () => {
     expect(loadedHtml).toContain('⌘⇧Esc to stop');
 
     // Updating the active target refreshes label and bounds without re-registering the shortcut.
-    hud.update(makeSnapshot());
+    hud.update(makeActiveSnapshot('screenshot'));
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
     expect(fakeWin.setBounds).toHaveBeenCalledTimes(1);
     expect(fakeWin.loadURL).toHaveBeenCalledTimes(2);
     const updatedHtml = decodeDataUrlHtml(fakeWin.loadURL.mock.calls[1]?.[0] as string);
     expect(updatedHtml).toContain('MindRoom is controlling your Mac');
 
-    // Revoking control hides the window and unregisters the shortcut immediately.
+    // Revoking control hides the window and unregisters the shortcut immediately (0ms).
     hud.update(
       makeSnapshot({
         status: { bridge: { state: 'observe_only' }, authority: { control_available: false } },
@@ -430,10 +560,87 @@ describe('createDesktopControlHud', () => {
     expect(hud.isVisible()).toBe(false);
     expect(fakeWin.hide).toHaveBeenCalledTimes(1);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
+    expect(timers.pendingCount()).toBe(0);
   });
 
-  it('invokes onStop and immediately unregisters the stop shortcut when triggered or Stop is clicked', () => {
+  it('lingers smoothly across rapid back-to-back actions and hides + unregisters after lingerMs', () => {
     const fakeWin = makeFakeHudWindow();
+    const timers = makeFakeTimers();
+    const registerStopShortcut = vi.fn(() => true);
+    const unregisterStopShortcut = vi.fn();
+
+    const hud = createDesktopControlHud({
+      onStop: vi.fn(),
+      platform: 'darwin',
+      createWindow: () => fakeWin,
+      registerStopShortcut,
+      unregisterStopShortcut,
+      getPrimaryDisplayWorkArea: () => workArea,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+    });
+
+    const idleControl = makeSnapshot({
+      status: {
+        bridge: { state: 'control', active_action: null },
+        authority: { control_available: true, control_scope: 'computer' },
+      },
+      consent: { ctrl1: { mode: 'full', grantedAt: 1 } },
+    });
+
+    // Action 1 shows pill and registers shortcut.
+    hud.update(makeActiveSnapshot({ action: 'click', app_id: 'com.apple.Safari' }));
+    expect(hud.isVisible()).toBe(true);
+    expect(registerStopShortcut).toHaveBeenCalledTimes(1);
+
+    // Clearing active_action starts the default 1500ms linger while keeping the pill visible.
+    hud.update(idleControl);
+    expect(timers.setTimeout).toHaveBeenCalledTimes(1);
+    expect(timers.setTimeout).toHaveBeenLastCalledWith(expect.any(Function), HUD_DEFAULT_LINGER_MS);
+    expect(hud.isVisible()).toBe(true);
+    expect(fakeWin.hide).not.toHaveBeenCalled();
+    expect(unregisterStopShortcut).not.toHaveBeenCalled();
+
+    // Another idle status tick during linger must not reset or extend the linger deadline.
+    timers.advanceBy(600);
+    hud.update(idleControl);
+    expect(timers.setTimeout).toHaveBeenCalledTimes(1);
+    expect(hud.isVisible()).toBe(true);
+
+    // Back-to-back action 2 arrives before linger expires: cancels timer and updates in place with no flicker.
+    hud.update(makeActiveSnapshot({ action: 'type', app_id: 'com.apple.Notes' }));
+    expect(timers.clearTimeout).toHaveBeenCalledTimes(1);
+    expect(timers.pendingCount()).toBe(0);
+    expect(hud.isVisible()).toBe(true);
+    expect(fakeWin.hide).not.toHaveBeenCalled();
+    expect(registerStopShortcut).toHaveBeenCalledTimes(1);
+    const notesHtml = decodeDataUrlHtml(fakeWin.loadURL.mock.calls[1]?.[0] as string);
+    expect(notesHtml).toContain('MindRoom is controlling Notes');
+
+    // Action 2 completes -> fresh linger starts; stays visible until full lingerMs elapses.
+    hud.update(idleControl);
+    expect(timers.setTimeout).toHaveBeenCalledTimes(2);
+    timers.advanceBy(HUD_DEFAULT_LINGER_MS - 1);
+    expect(hud.isVisible()).toBe(true);
+    expect(fakeWin.hide).not.toHaveBeenCalled();
+    expect(unregisterStopShortcut).not.toHaveBeenCalled();
+
+    timers.advanceBy(1);
+    expect(hud.isVisible()).toBe(false);
+    expect(fakeWin.hide).toHaveBeenCalledTimes(1);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
+    expect(timers.pendingCount()).toBe(0);
+
+    // A later action after idle re-shows the pill and re-registers the shortcut.
+    hud.update(makeActiveSnapshot('click'));
+    expect(hud.isVisible()).toBe(true);
+    expect(registerStopShortcut).toHaveBeenCalledTimes(2);
+    expect(fakeWin.showInactive).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels linger timer and hides/unregisters immediately on Stop click, shortcut, revoke, helper exit, or dispose', () => {
+    const fakeWin = makeFakeHudWindow();
+    const timers = makeFakeTimers();
     let registeredCb: (() => void) | undefined;
     const registerStopShortcut = vi.fn((cb: () => void) => {
       registeredCb = cb;
@@ -445,51 +652,120 @@ describe('createDesktopControlHud', () => {
     const hud = createDesktopControlHud({
       onStop,
       platform: 'linux',
+      lingerMs: 1200,
       createWindow: () => fakeWin,
       registerStopShortcut,
       unregisterStopShortcut,
       getPrimaryDisplayWorkArea: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
     });
 
-    const active = makeSnapshot();
+    const active = makeActiveSnapshot('click');
+    const idleControl = makeSnapshot();
+
     hud.update(active);
     expect(fakeWin.setAlwaysOnTop).toHaveBeenCalledWith(true);
     const linuxHtml = decodeDataUrlHtml(fakeWin.loadURL.mock.calls[0]?.[0] as string);
     expect(linuxHtml).toContain('MindRoom is controlling this computer');
     expect(linuxHtml).toContain('Ctrl+Shift+Esc to stop');
 
-    // Pressing the stop shortcut stops immediately and releases the global shortcut.
+    // Enter linger, then press the stop shortcut -> cancels linger immediately and stops once.
+    hud.update(idleControl);
+    expect(timers.pendingCount()).toBe(1);
     registeredCb?.();
     registeredCb?.();
     expect(onStop).toHaveBeenCalledTimes(1);
+    expect(timers.clearTimeout).toHaveBeenCalledTimes(1);
+    expect(timers.pendingCount()).toBe(0);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
     expect(fakeWin.hide).toHaveBeenCalledTimes(1);
     expect(hud.isVisible()).toBe(false);
 
-    // A later control lease re-shows the HUD and re-registers the stop shortcut.
+    // Re-show, enter linger, block unrelated navigation/popups, then click Stop -> cancels linger immediately.
     hud.update(active);
     expect(registerStopShortcut).toHaveBeenCalledTimes(2);
-    expect(hud.isVisible()).toBe(true);
+    hud.update(idleControl);
+    expect(timers.pendingCount()).toBe(1);
 
-    // Non-stop navigations are blocked without calling onStop.
     const otherNav = { preventDefault: vi.fn() };
     fakeWin.webContentsEmitter.emit('will-navigate', otherNav, 'https://example.com/');
     expect(otherNav.preventDefault).toHaveBeenCalledTimes(1);
     expect(onStop).toHaveBeenCalledTimes(1);
 
-    // Popup attempts are denied without invoking onStop.
     expect(fakeWin.windowOpenHandler?.({ url: 'https://example.com/' })).toEqual({
       action: 'deny',
     });
     expect(onStop).toHaveBeenCalledTimes(1);
 
-    // Clicking the Stop button triggers onStop and unregisters the shortcut immediately.
     const stopNav = { preventDefault: vi.fn() };
     fakeWin.webContentsEmitter.emit('will-navigate', stopNav, HUD_STOP_URL);
     expect(stopNav.preventDefault).toHaveBeenCalledTimes(1);
     expect(onStop).toHaveBeenCalledTimes(2);
+    expect(timers.clearTimeout).toHaveBeenCalledTimes(2);
+    expect(timers.pendingCount()).toBe(0);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(2);
     expect(hud.isVisible()).toBe(false);
+
+    // Control revoked during linger cancels linger immediately (0ms).
+    hud.update(active);
+    hud.update(idleControl);
+    expect(timers.pendingCount()).toBe(1);
+    hud.update(
+      makeSnapshot({
+        status: { bridge: { state: 'observe_only' }, authority: { control_available: false } },
+      })
+    );
+    expect(timers.clearTimeout).toHaveBeenCalledTimes(3);
+    expect(timers.pendingCount()).toBe(0);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(3);
+    expect(hud.isVisible()).toBe(false);
+
+    // Helper exit during linger cancels linger immediately (0ms).
+    hud.update(active);
+    hud.update(idleControl);
+    expect(timers.pendingCount()).toBe(1);
+    hud.update(makeSnapshot({ helperRunning: false }));
+    expect(timers.clearTimeout).toHaveBeenCalledTimes(4);
+    expect(timers.pendingCount()).toBe(0);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(4);
+    expect(hud.isVisible()).toBe(false);
+
+    // Dispose during linger cancels linger timer and destroys window immediately.
+    hud.update(active);
+    hud.update(idleControl);
+    expect(timers.pendingCount()).toBe(1);
+    hud.dispose();
+    expect(timers.clearTimeout).toHaveBeenCalledTimes(5);
+    expect(timers.pendingCount()).toBe(0);
+    expect(fakeWin.destroy).toHaveBeenCalledTimes(1);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(5);
+    expect(hud.isVisible()).toBe(false);
+  });
+
+  it('hides immediately without scheduling a timer when lingerMs is 0', () => {
+    const fakeWin = makeFakeHudWindow();
+    const timers = makeFakeTimers();
+    const unregisterStopShortcut = vi.fn();
+
+    const hud = createDesktopControlHud({
+      onStop: vi.fn(),
+      platform: 'darwin',
+      lingerMs: 0,
+      createWindow: () => fakeWin,
+      registerStopShortcut: () => true,
+      unregisterStopShortcut,
+      getPrimaryDisplayWorkArea: () => workArea,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+    });
+
+    hud.update(makeActiveSnapshot('click'));
+    expect(hud.isVisible()).toBe(true);
+    hud.update(makeSnapshot());
+    expect(hud.isVisible()).toBe(false);
+    expect(timers.setTimeout).not.toHaveBeenCalled();
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
   });
 
   it('degrades cleanly when registerStopShortcut returns false, omitting shortcut hint while keeping Stop working', () => {
@@ -507,7 +783,7 @@ describe('createDesktopControlHud', () => {
       getPrimaryDisplayWorkArea: () => workArea,
     });
 
-    hud.update(makeSnapshot());
+    hud.update(makeActiveSnapshot('click'));
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
     expect(fakeWin.showInactive).toHaveBeenCalledTimes(1);
 
@@ -537,7 +813,7 @@ describe('createDesktopControlHud', () => {
       getPrimaryDisplayWorkArea: () => workArea,
     });
 
-    expect(() => hud.update(makeSnapshot())).not.toThrow();
+    expect(() => hud.update(makeActiveSnapshot('click'))).not.toThrow();
     expect(warn).toHaveBeenCalledWith(
       '[desktop control HUD] Could not display:',
       expect.any(Error)
@@ -563,14 +839,14 @@ describe('createDesktopControlHud', () => {
       getPrimaryDisplayWorkArea: () => workArea,
     });
 
-    hud.update(makeSnapshot());
+    hud.update(makeActiveSnapshot('click'));
     expect(() => hud.dispose()).toThrow('window already gone');
     expect(fakeWin.destroy).toHaveBeenCalledTimes(1);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
     expect(hud.isVisible()).toBe(false);
 
     // Further updates or dispose calls after disposal are safe no-ops.
-    hud.update(makeSnapshot());
+    hud.update(makeActiveSnapshot('click'));
     hud.dispose();
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
   });
@@ -583,7 +859,7 @@ describe('createDesktopControlHud', () => {
     const onStop = vi.fn();
 
     const hud = createDesktopControlHud({ onStop, platform: 'darwin' });
-    hud.update(makeSnapshot());
+    hud.update(makeActiveSnapshot('click'));
 
     expect(electronMocks.BrowserWindow).toHaveBeenCalledTimes(1);
     expect(electronMocks.screen.getPrimaryDisplay).toHaveBeenCalledTimes(1);
