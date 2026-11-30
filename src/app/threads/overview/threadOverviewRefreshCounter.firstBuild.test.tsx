@@ -538,7 +538,7 @@ it('keeps one overview listener across collapse and rebuilds only opened or chan
 it('reads newly listed roots on Activity reveal without a warm list cache', async () => {
   let shown: string[] = [];
   function Listed() {
-    const changes = useMemo(createThreadRecordChanges, []);
+    const changes = useMemo(() => createThreadRecordChanges(), []);
     const { threads } = useRoomThreadList(room, true, changes, 0, false, false);
     useLayoutEffect(() => {
       shown = threads.map(({ id }) => id);

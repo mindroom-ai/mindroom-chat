@@ -50,7 +50,6 @@ import type { LiveRoomPeekFocus } from './useRoomViewThreadState';
 const mx = createClient({ baseUrl: 'https://matrix.example.org', userId: '@alice:example.org' });
 const room = new Room('!room:example.org', mx, '@alice:example.org');
 const LAYOUT_KEY = 'mindroom.threadColumn.layout';
-type ViewMode = RoomTimelineProps['viewMode'];
 
 const state = vi.hoisted(() => ({
   thread: undefined as string | undefined,
@@ -86,7 +85,7 @@ const state = vi.hoisted(() => ({
   onTimelineDisconnect: undefined as (() => void) | undefined,
   onThreadViewUnmount: undefined as (() => void) | undefined,
   timelineMounts: 0,
-  viewMode: 'compact' as ViewMode,
+  viewMode: 'compact',
   headerProps: [] as Array<{ passive?: boolean; openThreadId?: string; threadId?: string }>,
 }));
 
