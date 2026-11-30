@@ -1,5 +1,13 @@
+import { useMemo } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { MatrixClient, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  type MatrixClient,
+} from 'matrix-js-sdk';
+import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   loadLatestCachedThreadEventsBatch,
@@ -7,6 +15,7 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useThreadOverviewCacheHydration } from './threadOverviewCacheHydration';
+import { useThreadOverviewRefreshCounter } from './threadOverviewRefreshCounter';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { INTERACTION_IDLE_POLL_MS } from '../../navigation/interactionIdle';
 import { registerNavigationMotion } from '../../navigation/motionState';
@@ -51,9 +60,10 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const mount = async () => {
-  const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@self:example.org' });
+const mount = async (configureEncryptedOverview?: (mx: MatrixClient, room: Room) => void) => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@self:example.org' });
   const room = new Room('!room:example.org', mx, '@self:example.org');
+  configureEncryptedOverview?.(mx, room);
   const roots = Array.from({ length: 8 }, (_, index) => `$root-${index}`);
   const bodies = new Map(roots.map((id) => [id, 'Complete live preview']));
   const noThreads: [] = [];
@@ -72,6 +82,14 @@ const mount = async () => {
     activeRoom?: Room;
     sessionId?: string;
   }) {
+    const { overviewRefreshCounter } = useThreadOverviewRefreshCounter(
+      activeRoom,
+      configureEncryptedOverview ? undefined : '$open-thread'
+    );
+    const liveRecords = useMemo(
+      () => (overviewRefreshCounter ? new Map(records) : records),
+      [overviewRefreshCounter, records]
+    );
     const cachedMetadata = useThreadOverviewCachedMetadata(activeRoom);
     replyPreviews = cachedMetadata.latestReplyPreviewMap;
     const size = cachedMetadata.coverageMap.size;
@@ -86,8 +104,8 @@ const mount = async () => {
       mx,
       showCompactRoomView: true,
       compactThreadRootBodyMap: bodies,
-      compactThreadRecordMap: records,
-      threadRecordMap: records,
+      compactThreadRecordMap: liveRecords,
+      threadRecordMap: liveRecords,
       cachedMetadata,
       onStoreThreadSummary: storeSummary,
     });
@@ -97,6 +115,7 @@ const mount = async () => {
     renderer = create(<Harness />);
   });
   return {
+    mx,
     publishedSizes,
     roots,
     storeSummary,
@@ -171,6 +190,64 @@ describe('overview cache publication', () => {
     } finally {
       unregister();
     }
+  });
+
+  it('publishes decrypted cache-only previews without restarting its sliced pass', async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const reply = {
+      event_id: '$encrypted-reply',
+      room_id: '!room:example.org',
+      origin_server_ts: 1000,
+      sender: '@agent:example.org',
+      type: 'm.room.encrypted',
+      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'cached reply' },
+    };
+    loadBatch.mockImplementation(async (_session, _room, ids) => {
+      const result = pages(ids);
+      result.get('$root-1')?.events.push(reply);
+      return result;
+    });
+    const crypto = {
+      decryptEvent: async () => ({
+        clearEvent: {
+          type: 'm.room.message',
+          content: {
+            msgtype: 'm.text',
+            body: 'Decrypted cached reply',
+            'm.relates_to': { rel_type: 'm.thread', event_id: '$root-1' },
+          },
+        },
+      }),
+    } as CryptoBackend;
+    const { getReplyPreviews, mx } = await mount((client, room) => {
+      client.store.storeRoom(room);
+      vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      vi.spyOn(room, 'getThread').mockImplementation(() => {
+        now += 13;
+        return null;
+      });
+      vi.spyOn(client, 'decryptEventIfNeeded').mockImplementation((event) =>
+        event.shouldAttemptDecryption()
+          ? event.attemptDecryption(crypto)
+          : (event.getDecryptionPromise() ?? Promise.resolve())
+      );
+    });
+    expect(getReplyPreviews().size).toBe(0);
+    // Commit any refresh from the SDK before resuming derivation in the next task.
+    await act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(getReplyPreviews().get('$root-1')).toBe('Decrypted cached reply');
+
+    const liveDecrypted = vi.fn();
+    mx.on(MatrixEventEvent.Decrypted, liveDecrypted);
+    const live = mx.getEventMapper({ decrypt: false })({ ...reply, event_id: '$live-reply' });
+    await act(async () => {
+      await live.attemptDecryption(crypto);
+    });
+    expect(liveDecrypted).toHaveBeenCalledWith(live, undefined, expect.any(MatrixEvent));
   });
 
   it('publishes progress during slower cache reads', async () => {
