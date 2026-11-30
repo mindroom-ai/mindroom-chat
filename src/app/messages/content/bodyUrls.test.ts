@@ -14,44 +14,31 @@ afterEach(() => find.mockClear());
 describe('getBodyUrls', () => {
   it('lists each http(s) URL once, in order, and skips other links', () => {
     expect(
-      getBodyUrls('See https://a.example/x and mail me@example.org, then https://a.example/x again')
-    ).toEqual(['https://a.example/x']);
-    expect(getBodyUrls('http://b.example then example.org')).toEqual([
-      'http://b.example',
-      'http://example.org',
-    ]);
-  });
-
-  it('skips Matrix IDs with punctuated localparts and partial server matches', () => {
-    expect(
       getBodyUrls(
-        '(@field.notes_2/alt=seed+bird-tag:grove.example.org), @swift:workbench.localhost. ' +
-          '!room%41:archive.example.com #team%2Feu:relay.example.net:8448 ' +
-          '#team~oncall:relay.example.net #🤖:मंडप.example.org #work[notes]:relay.example.net ' +
-          '_@rook:grove.example.org_'
+        'See https://a.example/x and http://b.example, mailto:me@example.org, then https://a.example/x again'
       )
-    ).toEqual([]);
+    ).toEqual(['https://a.example/x', 'http://b.example']);
   });
 
-  it('skips an ID directly after non-ASCII prose', () => {
-    expect(getBodyUrls('请联系@rook:grove.example.org，参见 https://docs.example.org')).toEqual([
-      'https://docs.example.org',
+  it('skips bare domains but keeps www links', () => {
+    expect(getBodyUrls('http://b.example then example.org')).toEqual(['http://b.example']);
+    expect(getBodyUrls('www.example.org')).toEqual(['http://www.example.org']);
+  });
+
+  it('skips Matrix identifier server names while keeping explicit links', () => {
+    expect(getBodyUrls('@alice:example.org #lobby:example.net !room:example.com')).toEqual([]);
+    expect(getBodyUrls('ping @a:example.org and https://example.org/page')).toEqual([
+      'https://example.org/page',
     ]);
   });
 
-  it('keeps real links next to IDs and preserves ID-shaped paths and fragments', () => {
-    expect(
-      getBodyUrls(
-        '#_relay_#lobby:grove.example.org,grove.example.org/docs ' +
-          'https://grove.example.org/#/@wren:grove.example.org ' +
-          'https://notes.example.org/room/!r7:archive.example.com !trails.example.org/docs'
-      )
-    ).toEqual([
-      'http://grove.example.org/docs',
-      'https://grove.example.org/#/@wren:grove.example.org',
-      'https://notes.example.org/room/!r7:archive.example.com',
-      'http://trails.example.org/docs',
-    ]);
+  it('does not mistake filenames for links', () => {
+    expect(getBodyUrls('see README.md and main.rs, run deploy.sh, edit config.py')).toEqual([]);
+  });
+
+  it('applies the same rule in CJK prose without guessing at mentions', () => {
+    expect(getBodyUrls('@alice，先看「example.org」，10:30聊。')).toEqual([]);
+    expect(getBodyUrls('@alice，先看 https://example.org ，10:30聊。')).toEqual(['https://example.org']);
   });
 
   it('tokenizes a body once, however often its message renders', () => {

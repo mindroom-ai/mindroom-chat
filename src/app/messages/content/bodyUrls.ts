@@ -1,10 +1,5 @@
 import { find as findLinks } from 'linkifyjs';
-import { isRoomAlias, isRoomId, isUserId } from '../../lib/matrixIds';
-
-// Require a server and stop at phrase separators so neighboring links stay outside the span.
-// Matrix IDs are at most 255 bytes; cap the localpart scan to avoid rescanning runs of sigils.
-const MATRIX_ID_IN_BODY =
-  /(?<![A-Za-z\d])[@#!][^:\s,;?!()<>{}"'`]{1,255}:(?:[\p{L}\p{M}\p{N}.-]+|\[[A-Fa-f\d:.]+\])(?::\d+)?/gu;
+import { isExplicitWebUrl } from '../../lib/regex';
 
 // Finding links tokenizes the whole body, which costs far more than rendering a short message.
 // A message renders again on every update of its row and mounts again each time it scrolls back
@@ -16,19 +11,10 @@ const cache = new Map<string, string[]>();
 export const getBodyUrls = (body: string): string[] => {
   const cached = cache.get(body);
   if (cached) return cached;
-  const ids = body.matchAll(MATRIX_ID_IN_BODY);
-  let id = ids.next().value;
   const urls = Array.from(
     new Set(
       findLinks(body)
-        .filter((link) => {
-          if (!link.isLink || link.type !== 'url' || !/^https?:/i.test(link.href)) return false;
-          // Both scans are ordered. Linkify may match only part of the ID's server name.
-          while (id && id.index + id[0].length <= link.start) id = ids.next().value;
-          if (!id || id.index > link.start || id.index + id[0].length < link.end) return true;
-          const [value] = id;
-          return !isUserId(value) && !isRoomAlias(value) && !isRoomId(value);
-        })
+        .filter((link) => link.isLink && link.type === 'url' && isExplicitWebUrl(link.value))
         .map((link) => link.href)
     )
   );
