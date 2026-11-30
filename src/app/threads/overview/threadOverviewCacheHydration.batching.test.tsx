@@ -202,25 +202,24 @@ describe('overview cache publication', () => {
       origin_server_ts: 1000,
       sender: '@agent:example.org',
       type: 'm.room.encrypted',
-      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'cached reply' },
+      content: {
+        algorithm: 'm.megolm.v1.aes-sha2',
+        ciphertext: 'cached reply',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root-1' },
+      },
     };
     loadBatch.mockImplementation(async (_session, _room, ids) => {
       const result = pages(ids);
       result.get('$root-1')?.events.push(reply);
       return result;
     });
-    const crypto = {
-      decryptEvent: async () => ({
-        clearEvent: {
-          type: 'm.room.message',
-          content: {
-            msgtype: 'm.text',
-            body: 'Decrypted cached reply',
-            'm.relates_to': { rel_type: 'm.thread', event_id: '$root-1' },
-          },
-        },
-      }),
-    } as CryptoBackend;
+    const decryptEvent: CryptoBackend['decryptEvent'] = async () => ({
+      clearEvent: {
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'Decrypted cached reply' },
+      },
+    });
+    const crypto = { decryptEvent } as CryptoBackend;
     const { getReplyPreviews, mx } = await mount((client, room) => {
       client.store.storeRoom(room);
       vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
