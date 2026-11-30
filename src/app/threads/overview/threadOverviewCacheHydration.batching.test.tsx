@@ -65,8 +65,10 @@ const mount = async () => {
     records = noRecords,
     activeRoom = room,
     sessionId = 'batching',
+    paused = false,
   }: {
     records?: Map<string, ThreadRecord>;
+    paused?: boolean;
     activeRoom?: Room;
     sessionId?: string;
   }) {
@@ -75,6 +77,7 @@ const mount = async () => {
     const size = cachedMetadata.coverageMap.size;
     if (publishedSizes.at(-1) !== size) publishedSizes.push(size);
     useThreadOverviewCacheHydration({
+      paused,
       overviewThreadRootIds: roots,
       overviewThreadMetadataCacheLimit: 2,
       room: activeRoom,
@@ -100,12 +103,17 @@ const mount = async () => {
     getReplyPreviews: () => replyPreviews,
     refresh: async (
       records = new Map<string, ThreadRecord>(),
-      scope: { sessionId?: string; roomId?: string } = {}
+      scope: { sessionId?: string; roomId?: string; paused?: boolean } = {}
     ) => {
       const activeRoom = scope.roomId ? new Room(scope.roomId, mx, '@self:example.org') : room;
       await act(async () =>
         renderer?.update(
-          <Harness records={records} activeRoom={activeRoom} sessionId={scope.sessionId} />
+          <Harness
+            records={records}
+            activeRoom={activeRoom}
+            sessionId={scope.sessionId}
+            paused={scope.paused}
+          />
         )
       );
     },
@@ -124,6 +132,39 @@ describe('overview cache publication', () => {
       roots.slice(4, 6),
       roots.slice(6, 8),
     ]);
+  });
+
+  it('yields during derivation and retries unfinished roots after a pause', async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    let moving = false;
+    const visited = new Set<string>();
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.spyOn(Room.prototype, 'getThread').mockImplementation((id) => {
+      if (visited.size === 0) {
+        now = 13;
+        moving = true;
+      }
+      visited.add(id);
+      return null;
+    });
+    const unregister = registerNavigationMotion(() => moving);
+    loadBatch.mockImplementation(async (_session, _room, ids) => pages(ids));
+    try {
+      const { publishedSizes, refresh } = await mount();
+      expect([...visited]).toEqual(['$root-0']);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect([...visited]).toEqual(['$root-0']);
+      await refresh(undefined, { paused: true });
+      moving = false;
+      await act(async () => vi.runAllTimersAsync());
+      expect([...visited]).toEqual(['$root-0']);
+      expect(publishedSizes).toEqual([0]);
+      await refresh();
+      expect(publishedSizes).toEqual([0, 2, 8]);
+    } finally {
+      unregister();
+    }
   });
 
   it('publishes progress during slower cache reads', async () => {

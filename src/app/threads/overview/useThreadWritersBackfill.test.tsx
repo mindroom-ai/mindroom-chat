@@ -90,6 +90,8 @@ const expectWriters = async (room: Room) => {
 
 afterEach(async () => {
   read.mockReset();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   await deleteCacheStoreDb(sessionId);
 });
 
@@ -165,6 +167,41 @@ it.each([
     )
   );
   expect(read).toHaveBeenCalledOnce();
+});
+
+it('yields during writer extraction and reads only unfinished threads on remount', async () => {
+  vi.useFakeTimers();
+  const unprocessed = '$later';
+  const options = optionsFor([rootId, unprocessed]);
+  const processed = new Set<string>();
+  vi.spyOn(performance, 'now').mockImplementation(() => processed.size * 13);
+  read.mockImplementation(async (_session, _room, ids) => new Map(ids.map((id) => [id, {
+    get events() {
+      processed.add(id);
+      const event_id = `${id}-reply`;
+      return [{
+        ...message(event_id, middleId, 2),
+        event_id,
+        origin_server_ts: 2,
+        content: { 'm.relates_to': { rel_type: 'm.thread', event_id: id } },
+      }];
+    },
+    hasMoreBefore: false,
+    relationSnapshotComplete: true,
+  }])));
+  const view = renderHook(() => useThreadWritersBackfill(options));
+  act(() => vi.advanceTimersToNextFrame());
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect([...processed]).toEqual([rootId]);
+  view.unmount();
+  await act(async () => vi.runAllTimersAsync());
+  expect([...getThreadWriters(options.room).keys()]).toEqual([rootId]);
+  expect([...processed]).toEqual([rootId]);
+
+  renderHook(() => useThreadWritersBackfill(options));
+  await act(async () => vi.runAllTimersAsync());
+  expect(read.mock.calls.map(([, , ids]) => ids)).toEqual([[rootId, unprocessed], [unprocessed]]);
+  expect([...getThreadWriters(options.room).keys()]).toEqual([rootId, unprocessed]);
 });
 
 it('waits for navigation on room open and between 16-thread batches in StrictMode', async () => {
