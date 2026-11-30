@@ -2,13 +2,19 @@ import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
-import { glassFloating, glassOverFadingBackdrop, glassSurface } from '../../ui/styles/Glass.css';
+import {
+  glassFloating,
+  glassOverFadingBackdrop,
+  glassScrollPanel,
+  glassSurface,
+} from '../../ui/styles/Glass.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
 export const Overview = style([
   glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
   glassFloating,
   glassOverFadingBackdrop,
+  glassScrollPanel,
   {
     margin: `${config.space.S200} ${config.space.S300}`,
     position: 'relative',
@@ -278,7 +284,6 @@ export const FilterDropdown = style({
   insetInlineStart: 0,
   zIndex: 200,
   minWidth: toRem(180),
-  selectors: { '&&&': { backgroundColor: color.SurfaceVariant.Container } }, // the bar's blur ends at its edge
   padding: config.space.S100, // the options keep clear of the rounded edge
   borderRadius: config.radii.R400,
 });

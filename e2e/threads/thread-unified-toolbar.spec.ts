@@ -4,6 +4,7 @@ import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
 import { seedSettings } from '../helpers/designChoices';
+import { pixelDifference, sampleScreenshot, type Rgba } from '../helpers/glassVisual';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -233,11 +234,54 @@ const shot = async (page: Page, name: string, panelOpen = false) => {
   await page.screenshot({ path: `${SHOTS}/after-${name}.png`, animations: 'disabled' });
 };
 
+// Compare the real resolved card's blurred transition with its edge through tint alone.
+const expectFrostedCard = async (page: Page, panel: Locator, card: Locator) => {
+  const panelBox = (await panel.boundingBox())!;
+  const cardBox = (await card.boundingBox())!;
+  const x = panelBox.x + panelBox.width / 2;
+  const bottom = Math.floor(cardBox.y + cardBox.height);
+  const points = [
+    { x, y: cardBox.y + cardBox.height / 2 },
+    { x, y: panelBox.y + panelBox.height - 24 },
+    ...Array.from({ length: 17 }, (_, i) => ({ x, y: bottom - 8 + i })),
+  ];
+  // Keep the focused control in the focus tree so the popover stays open.
+  const style = await page.addStyleTag({
+    content: '[data-filters-popover] > * { opacity: 0 !important; }',
+  });
+  try {
+    await expect(panel).not.toHaveCSS('backdrop-filter', 'none');
+    const [overCard, overPage, ...frostedEdge] = await sampleScreenshot(page, points);
+    const green = ([r, g, b]: Rgba) => g - (r + b) / 2;
+    expect(green(overCard!), 'the card contributes green to the glass').toBeGreaterThan(
+      green(overPage!)
+    );
+    await style.evaluate((element) => {
+      element.textContent += '[data-filters-popover] { backdrop-filter: none !important; }';
+    });
+    await expect(panel).toHaveCSS('backdrop-filter', 'none');
+    const strongestEdge = (edge: Rgba[]) =>
+      Math.max(...edge.slice(1).map((pixel, i) => pixelDifference(edge[i]!, pixel)));
+    await expect
+      .poll(async () => strongestEdge((await sampleScreenshot(page, points)).slice(2)), {
+        message: 'glass softens the card edge',
+      })
+      .toBeGreaterThan(strongestEdge(frostedEdge));
+  } finally {
+    await style.evaluate((element) => element.parentNode?.removeChild(element));
+  }
+};
+
 test.use({ locale: 'en-US', timezoneId: 'UTC', serviceWorkers: 'block', reducedMotion: 'reduce' });
 test.describe.configure({ timeout: 180_000 });
 
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No disposable homeserver at ${HOMESERVER}`);
+});
+
+test.afterEach(async ({ page }) => {
+  // A long-poll sync can still be in flight when Playwright disposes its response.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('unified Compact toolbar controls the list, workflow layouts and filter chips', async ({
@@ -376,6 +420,7 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await expect(chip('Tag: supplies')).toBeVisible();
     await expect(chip('Include Done')).toBeVisible();
     await expect(chip('Unread only')).toBeVisible();
+    await expectFrostedCard(page, filtersPanel, doneCard);
     if (SHOTS) {
       await shot(page, 'visibility-popover', true);
       await openFilterFacet(toolbar, 'Tags');
@@ -392,6 +437,19 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await expect(chips).toHaveCount(0);
     await expectCardOrder(compact, today, read, older);
   });
+});
+
+test('Filters keeps its glass material in dark mode', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await seedSettings(page, { useSystemTheme: false, themeId: 'dark-theme' });
+  const { toolbar, compact, done } = await openRoom(page);
+  await expect(page.locator('body')).toHaveClass(/\bdark-theme\b/);
+  const filters = await openFilterFacet(toolbar, 'Visibility');
+  await filters.locator('[data-visibility-option="resolved:any"]').click();
+  await filters.locator('[data-visibility-option="unread:include"]').click();
+  await expect(compact.locator(`[data-thread-root-id="${done}"]`)).toBeVisible();
+  await expect(filters).not.toHaveCSS('backdrop-filter', 'none');
+  await shot(page, 'dark-visibility-popover', true);
 });
 
 test('Compact List keeps collapsed Search on one row with counted and saved filters', async ({

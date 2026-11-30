@@ -115,6 +115,7 @@ export function ToolbarPopover({
           role="dialog"
           aria-label={label}
           data-owns-focus=""
+          data-toolbar-popover=""
           {...{ [`data-${name}-popover`]: 'true' }}
         >
           {children(close)}
