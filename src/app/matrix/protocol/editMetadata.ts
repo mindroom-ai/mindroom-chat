@@ -4,8 +4,8 @@ import { INLINE_MEDIA_CONTENT_KEY, isMessageMetadataKey } from './metadata';
 const LONG_TEXT_KEY = 'io.mindroom.long_text';
 
 /**
- * Client-only, never sent: when the edit that carries a borrowed stream status was sent. Written
- * beside the status it goes with (`getEditedEvent`), so it is never inherited on its own.
+ * Client-only, never sent: when the edit that carries a borrowed stream status was sent. Kept
+ * beside the status in resolved content, so it is never inherited on its own.
  */
 export const STREAM_STATUS_TS_KEY = 'io.mindroom.stream_status_ts';
 
