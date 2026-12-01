@@ -78,7 +78,11 @@ import {
 // catch. Callers still import from here and see the same return shape.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
-export { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
+export {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+  subscribeCacheStoreRevocation,
+} from './db/cacheStoreDb';
 export {
   isOtherRoomEvent,
   isRawLocalEchoEventPublic as isRawLocalEchoEvent,
@@ -131,14 +135,11 @@ export {
 export const createPreferLiveEventMapper =
   (
     room: Room,
-    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent,
-    detached?: MatrixEvent
+    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent
   ): ((rawEvent: Partial<IEvent>) => MatrixEvent) =>
   (rawEvent) => {
     const eventId = typeof rawEvent.event_id === 'string' ? rawEvent.event_id : undefined;
-    const liveEvent = eventId
-      ? (room.findEventById(eventId) ?? (detached?.getId() === eventId ? detached : undefined))
-      : undefined;
+    const liveEvent = eventId ? room.findEventById(eventId) : undefined;
     if (!liveEvent) {
       const mappedEvent = mapEvent(rawEvent);
       const redactedBecause = rawEvent.unsigned?.redacted_because;

@@ -193,7 +193,7 @@ export const applyCachedReplaceRelations = (
     const targetEvent = eventById.get(targetEventId);
     if (!targetEvent) return;
 
-    let replacingEvent = targetEvent.replacingEvent();
+    let replacingEvent = getAppliedEdit(targetEvent);
     if (replacingEvent && isKnownRedacted(replacingEvent)) {
       targetEvent.makeReplaced();
       replacingEvent = null;
@@ -228,10 +228,8 @@ export const applySerializedCachedReplaceRelations = (
     const serializedReplacement = isSameSenderEditEvent(targetEvent, serializedReplacementCandidate)
       ? serializedReplacementCandidate
       : undefined;
-    let existingReplacement = targetEvent.replacingEvent() ?? undefined;
-    // Also an edit the app hides while it cannot decrypt it, which would show once it decrypts.
-    const appliedEdit = getAppliedEdit(targetEvent);
-    if (appliedEdit && isKnownRedacted(appliedEdit)) {
+    let existingReplacement = getAppliedEdit(targetEvent) ?? undefined;
+    if (existingReplacement && isKnownRedacted(existingReplacement)) {
       targetEvent.makeReplaced();
       existingReplacement = undefined;
     }

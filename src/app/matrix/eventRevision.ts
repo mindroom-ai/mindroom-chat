@@ -1,3 +1,4 @@
+import { getAppliedEdit } from './protocol/untrustedContent';
 import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from './editEvent';
 import { getLatestEdit } from './room';
@@ -676,7 +677,7 @@ export const mergeSameIdEventRevision = ({
   // stale bundled edit can never transiently downgrade a newer streamed edit.
   const incomingEvent = new MatrixEvent(rawEvent);
   const incomingReplacement = getSerializedReplacementEvent(incomingEvent);
-  const currentReplacement = liveEvent.replacingEvent() ?? undefined;
+  const currentReplacement = getAppliedEdit(liveEvent) ?? undefined;
   const serializedLiveReplacement = getSerializedReplacementEvent(liveEvent);
   const isKnownRedactedEvent = createIsKnownRedacted(room, new Set<string>());
   const isKnownRedacted = (replacement: MatrixEvent | undefined): boolean =>

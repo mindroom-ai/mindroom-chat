@@ -37,6 +37,7 @@ import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
 import { isVisibleThreadTextMessageEventType } from './threadUtils';
 import { registerStandaloneRootSyncHooks } from './standaloneRootSyncHooks';
 import { createThreadListRetry } from './threadListRetry';
+import { getRoomPinnedEventIds } from './threadPinning';
 
 const PAGE_SIZE = 200;
 const MAX_REMOTE_PAGES = 50; // At most 10,000 wire events, even with sparse pages.
@@ -244,10 +245,15 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       const { events, ...cache } = result;
       await add(events, true);
       if (!current()) return;
-      if (!before && !cache.nextBefore) {
+      if (!before) {
+        const pins = new Set(getRoomPinnedEventIds(room));
         const ids = new Set(events.map((event) => event.event_id));
         catalog.cachedIds.forEach((id) => {
-          if (!ids.has(id) && !room.findEventById(id)?.isRedacted()) forget(room, catalog, id);
+          if (ids.has(id) || room.findEventById(id)?.isRedacted()) return;
+          if (pins.has(id)) catalog.rootIds.delete(id);
+          else if (cache.nextBefore)
+            ids.add(id); // A truncated read does not disprove earlier coverage.
+          else forget(room, catalog, id);
         });
         catalog.cachedIds = ids;
         delete catalog.snapshot;

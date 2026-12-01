@@ -1,19 +1,16 @@
 import type { IEvent, MatrixEvent, Room } from 'matrix-js-sdk';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { createPreferLiveEventMapper, decryptWithoutCacheWriteThrough } from './eventRepository';
 
 /** Map and decrypt a room observation without triggering a separate cache write. */
-export const createPreferLiveHydrator = (room: Room, detached?: MatrixEvent) => {
+export const createPreferLiveHydrator = (room: Room, onMapped?: (event: MatrixEvent) => void) => {
   const { client } = room;
-  // A query-held pin can already know an edit even if Room has no copy yet.
-  const map = createPreferLiveEventMapper(
-    room,
-    client.getEventMapper({ decrypt: false }),
-    detached
-  );
+  const map = createPreferLiveEventMapper(room, client.getEventMapper({ decrypt: false }));
   return async (raw: Partial<IEvent>) => {
     const event = map({ ...raw, room_id: room.roomId });
+    onMapped?.(event);
     await decryptWithoutCacheWriteThrough(client, event);
-    const edit = event.replacingEvent();
+    const edit = getAppliedEdit(event);
     if (edit) {
       edit.event.room_id ??= room.roomId;
       await decryptWithoutCacheWriteThrough(client, edit);
