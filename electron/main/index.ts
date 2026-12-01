@@ -27,7 +27,6 @@ import {
   configureMainWindow,
   flushMainWindowState,
   getMainWindow,
-  isClosingToQuit,
   isQuitting,
   setQuitting,
   showMainWindow,
@@ -534,16 +533,16 @@ const initializeApp = (): void => {
     }
   );
   const forgetMedia = installMediaAuth(session.defaultSession, appWindows, {
-    sentinelPath: path.join(app.getPath('userData'), 'media-cache-clear-pending'),
+    ownerPath: path.join(app.getPath('userData'), 'media-cache-owner'),
   });
   app.on('web-contents-created', (_e, wc) => {
     const clearMainBadge = () => {
       if (wc === getMainWindow()?.webContents) setAppBadge(0);
     };
-    wc.once('destroyed', () => forgetMedia(wc.id, { clearCache: !isClosingToQuit() }));
+    wc.once('destroyed', () => forgetMedia(wc.id));
     wc.on('did-navigate', clearMainBadge);
     wc.on('render-process-gone', () => {
-      forgetMedia(wc.id, { clearCache: !isClosingToQuit() });
+      forgetMedia(wc.id);
       clearMainBadge();
     });
     // Sensitive desktop actions start only after a click or key press in an authorized window.

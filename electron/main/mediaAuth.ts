@@ -15,6 +15,25 @@ export type MediaRequest = {
 };
 
 export type MediaSessionReply = { result: Result<void>; clearBlinkCache: boolean };
+type CacheOwner = string | null | 'dirty';
+
+const ownerKey = (s: Pick<MediaSession, 'baseUrl' | 'userId'>): string =>
+  JSON.stringify([s.baseUrl, s.userId]);
+
+const readOwner = (ownerPath?: string): CacheOwner => {
+  if (!ownerPath) return null;
+  try {
+    const value: unknown = JSON.parse(fs.readFileSync(ownerPath, 'utf8'));
+    if (Array.isArray(value) && value.length === 2) {
+      const [baseUrl, userId]: unknown[] = value;
+      if (typeof baseUrl === 'string' && baseUrl && typeof userId === 'string' && userId)
+        return ownerKey({ baseUrl, userId });
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+  }
+  return 'dirty';
+};
 
 const HTTP_URLS = { urls: ['http://*/*', 'https://*/*'] };
 // Only a download may end in a file name.
@@ -35,11 +54,14 @@ const isStrictMediaUrl = (url: string, baseUrl: string): boolean => {
 export const createMediaAuth = () => {
   const sessions = new Map<number, MediaSession>();
   const redirectedIds = new Set<number>();
-  const owned = new Map<number, { header: string; epoch: number }>();
+  const owned = new Map<number, { header?: string; epoch: number }>();
   let epoch = 0;
   return {
     get epoch(): number {
       return epoch;
+    },
+    bumpEpoch(): void {
+      epoch += 1;
     },
     /** Replaces the window's session and reports whether an account left. */
     set(windowId: number, session?: MediaSession): boolean {
@@ -52,18 +74,17 @@ export const createMediaAuth = () => {
       if (left) epoch += 1;
       return left;
     },
-    /** Drops a shutting-down window's token without advancing the account epoch. */
-    forget(windowId: number): void {
-      sessions.delete(windowId);
+    forget(windowId: number): boolean {
+      return sessions.delete(windowId);
     },
-    hasConflictingSessions(url: string): boolean {
-      let matchingUser: string | undefined;
-      for (const { baseUrl, userId } of sessions.values()) {
-        if (!isStrictMediaUrl(url, baseUrl)) continue;
-        if (matchingUser !== undefined && matchingUser !== userId) return true;
-        matchingUser = userId;
+    uniqueOwner(): string | null | 'conflict' {
+      let owner: string | null = null;
+      for (const session of sessions.values()) {
+        const key = ownerKey(session);
+        if (owner !== null && owner !== key) return 'conflict';
+        owner = key;
       }
-      return false;
+      return owner;
     },
     hasRequestsBefore(cutoff: number): boolean {
       for (const req of owned.values()) if (req.epoch < cutoff) return true;
@@ -77,6 +98,10 @@ export const createMediaAuth = () => {
       const header = `Bearer ${s.accessToken}`;
       owned.set(req.id, { header, epoch });
       return header;
+    },
+    trackRead(id: number): void {
+      // Caller-authorized reads can repopulate the cache too, e.g. a URL preview.
+      if (!owned.has(id)) owned.set(id, { epoch });
     },
     redirected(id: number): void {
       redirectedIds.add(id);
@@ -122,12 +147,30 @@ const bypassCache = (headers: Record<string, string>): Record<string, string> =>
 export const installMediaAuth = (
   ses: Electron.Session,
   owners: () => readonly Electron.WebContents[],
-  { sentinelPath }: { sentinelPath?: string } = {}
-): ((windowId: number, options?: { clearCache?: boolean }) => void) => {
+  { ownerPath }: { ownerPath?: string } = {}
+): ((windowId: number) => void) => {
   const auth = createMediaAuth();
-  let clearOwed = false;
+  let cacheOwner = readOwner(ownerPath);
+  let clearOwed = cacheOwner === 'dirty';
   let clearRunning = false;
   let clearGeneration = 0;
+  const writeOwner = (value: string): boolean => {
+    if (!ownerPath) return true;
+    try {
+      fs.writeFileSync(ownerPath, value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const unlinkOwner = (): void => {
+    if (!ownerPath) return;
+    try {
+      fs.unlinkSync(ownerPath);
+    } catch {
+      // A marker left on disk forces another clear on startup.
+    }
+  };
   const runClear = async (): Promise<void> => {
     try {
       for (;;) {
@@ -137,12 +180,17 @@ export const installMediaAuth = (
         // An old response can still populate the cache; done() will queue a trailing clear.
         if (auth.hasRequestsBefore(startedEpoch)) return;
         if (clearGeneration !== startedGen) continue;
+        const active = auth.uniqueOwner();
+        // Conflict bypass prevents cache reads, not writes. Only a single account can own it.
+        if (active === 'conflict') return;
+        if (active === null) unlinkOwner();
+        else if (!writeOwner(active)) return;
+        cacheOwner = active;
         clearOwed = false;
-        if (sentinelPath) fs.unlinkSync(sentinelPath);
         return;
       }
     } catch {
-      // A failed clear keeps bypass on. A failed unlink only leaves a startup clear owed.
+      // A failed clear keeps bypass on.
     } finally {
       clearRunning = false;
     }
@@ -153,23 +201,13 @@ export const installMediaAuth = (
     clearRunning = true;
     queueMicrotask(() => void runClear());
   };
-  const accountLeft = (): void => {
+  const markDirtyAndClear = (): void => {
     clearOwed = true;
-    try {
-      if (sentinelPath) fs.writeFileSync(sentinelPath, '');
-    } catch {
-      // Keep bypassing in this process even if the marker could not be persisted.
-    }
+    cacheOwner = 'dirty';
+    writeOwner('dirty');
     scheduleClear();
   };
-  if (sentinelPath) {
-    try {
-      clearOwed = fs.statSync(sentinelPath, { throwIfNoEntry: false }) !== undefined;
-    } catch {
-      clearOwed = true;
-    }
-    if (clearOwed) scheduleClear();
-  }
+  if (clearOwed) scheduleClear();
   // The one synchronous channel (all others go through `handle()`): main must hold the token
   // before the page can send any request after its session store changed.
   ipcMain.on('desktop:set-media-session', (event, ...args) => {
@@ -182,13 +220,27 @@ export const installMediaAuth = (
       if (owner) {
         const next = parseSession(args);
         const left = auth.set(owner.id, next ?? undefined);
-        reply.clearBlinkCache = left || clearOwed;
+        const active = auth.uniqueOwner();
+        const ownerMismatch =
+          next !== undefined &&
+          cacheOwner !== null &&
+          cacheOwner !== 'dirty' &&
+          active !== cacheOwner;
+        const needsClear = left || active === 'conflict' || ownerMismatch;
+        if (needsClear) {
+          if (!left) auth.bumpEpoch();
+          markDirtyAndClear();
+        } else if (active !== null && cacheOwner === null && !clearOwed) {
+          if (writeOwner(active)) cacheOwner = active;
+          else markDirtyAndClear();
+        } else if (clearOwed && !clearRunning) {
+          scheduleClear();
+        }
+        reply.clearBlinkCache = needsClear || clearOwed;
         reply.result =
           next === undefined
             ? { ok: false, code: 'BAD_ARGUMENTS' }
             : { ok: true, value: undefined };
-        if (left) accountLeft();
-        else if (clearOwed && !clearRunning) scheduleClear();
       }
     } catch {
       // Answer what was decided so far; the page must never stay blocked.
@@ -228,12 +280,15 @@ export const installMediaAuth = (
           // The originating frame can be gone; treat it as anonymous, still bypassing media cache.
         }
       }
-      if (
-        (d.method === 'GET' || d.method === 'HEAD') &&
-        looksLikeMediaRequest(d.url) &&
-        (clearOwed || authorization === undefined || auth.hasConflictingSessions(d.url))
-      ) {
-        headers = bypassCache(headers);
+      if (d.method === 'GET' || d.method === 'HEAD') {
+        if (authorization !== undefined) auth.trackRead(d.id);
+        if (
+          clearOwed ||
+          auth.uniqueOwner() !== cacheOwner ||
+          (looksLikeMediaRequest(d.url) && authorization === undefined)
+        ) {
+          headers = bypassCache(headers);
+        }
       }
       if (headers !== h) res = { requestHeaders: headers };
     } catch {
@@ -248,8 +303,10 @@ export const installMediaAuth = (
   ses.webRequest.onBeforeRedirect(HTTP_URLS, (d) => auth.redirected(d.id));
   ses.webRequest.onCompleted(HTTP_URLS, done);
   ses.webRequest.onErrorOccurred(HTTP_URLS, done);
-  return (windowId, { clearCache = true } = {}) => {
-    if (!clearCache) auth.forget(windowId);
-    else if (auth.set(windowId, undefined)) accountLeft();
+  return (windowId) => {
+    if (auth.forget(windowId) && clearOwed) {
+      auth.bumpEpoch();
+      scheduleClear();
+    }
   };
 };

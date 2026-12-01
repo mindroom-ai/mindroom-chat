@@ -102,7 +102,7 @@ const startMediaServer = async (
       return;
     }
 
-    if (/\/cacheable\.(txt|svg)$/.test(pathname)) {
+    if (/\/cacheable\.(txt|svg)$/.test(pathname) || pathname.endsWith('/preview_url')) {
       const image = pathname.endsWith('.svg');
       const account =
         record.authorization === 'Bearer tok-a'
@@ -429,8 +429,43 @@ test('authorizes main-frame media requests, preserves caller Authorization, and 
   }
 });
 
-const fetchText = (page: Page, url: string): Promise<string> =>
-  page.evaluate(async (u) => (await fetch(u)).text(), url);
+const fetchText = (page: Page, url: string, token?: string): Promise<string> =>
+  page.evaluate(
+    async ({ url, token }) =>
+      (
+        await fetch(url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined)
+      ).text(),
+    { url, token }
+  );
+
+// A relaunch must restore A from storage before its initial session push, not sign in after
+// the app has already (correctly) reported a signed-out startup to main.
+const persistAccountA = (page: Page, baseUrl: string): Promise<void> =>
+  page.evaluate(
+    ({ baseUrl, key }) => {
+      const userId = '@a:hs';
+      const sessionId = `${encodeURIComponent(baseUrl)}::${encodeURIComponent(userId)}`;
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({
+          version: 1,
+          activeSessionId: sessionId,
+          sessions: [
+            {
+              sessionId,
+              baseUrl,
+              userId,
+              deviceId: 'DEV1',
+              accessToken: 'tok-a',
+              lastUsedAt: Date.now(),
+            },
+          ],
+        })
+      );
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    },
+    { baseUrl, key: SESSION_STORE_KEY }
+  );
 
 const setAccount = (page: Page, baseUrl: string, account: 'a' | 'b' | null) =>
   page.evaluate(
@@ -476,12 +511,32 @@ const cacheableUrl = (server: MediaServer, kind: 'txt' | 'svg' = 'txt') =>
 const cachedRequests = (server: MediaServer, kind: 'txt' | 'svg' = 'txt') =>
   server.requests.filter((r) => r.url.endsWith(`/cacheable.${kind}`));
 
+// Keep the disk entries in place while testing bypass. A watchdog lets a synchronous-IPC
+// regression return too, so the assertion fails without hanging teardown.
+const holdDiskClear = (app: DesktopSession['app']): Promise<void> =>
+  app.evaluate(({ session }) => {
+    const cache = { calls: 0, released: false };
+    Object.assign(globalThis, { __mediaCacheClear: cache });
+    session.defaultSession.clearCache = () =>
+      new Promise<void>((resolve) => {
+        cache.calls += 1;
+        const timer = setTimeout(() => {
+          cache.released = true;
+          resolve();
+        }, 15_000);
+        timer.unref();
+      });
+  });
+
 test('hits the cache while signed in but not on account switch or sign-out, even before the clear finishes', async () => {
   const server = await startMediaServer();
   const desktop = await launchDesktop();
   const { app, page } = desktop;
   const url = cacheableUrl(server);
   const imageUrl = cacheableUrl(server, 'svg');
+  const previewUrl = `${server.url}/_matrix/client/v1/media/preview_url?url=https%3A%2F%2Fexample.org`;
+  const previews = () =>
+    server.requests.filter((r) => r.method === 'GET' && r.url.includes('/preview_url'));
   try {
     expect(await setAccount(page, server.url, 'a')).toEqual({ ok: true, value: undefined });
     expect(await fetchText(page, url)).toBe('body-a');
@@ -490,24 +545,20 @@ test('hits the cache while signed in but not on account switch or sign-out, even
     expect(await loadImage(page, imageUrl)).toBe(1);
     expect(await loadImage(page, imageUrl)).toBe(1);
     expect(cachedRequests(server, 'svg')).toHaveLength(1);
+    expect(await fetchText(page, previewUrl, 'tok-a')).toBe('body-a');
+    expect(await fetchText(page, previewUrl, 'tok-a')).toBe('body-a');
+    expect(previews().map((r) => r.authorization)).toEqual(['Bearer tok-a']);
 
-    // Hold the disk clear open while exercising both browser cache layers. The watchdog also
-    // lets a regression that waits on the clear return, so the assertion fails, not the teardown.
-    await app.evaluate(({ session }) => {
-      const cache = { calls: 0, released: false };
-      Object.assign(globalThis, { __mediaCacheClear: cache });
-      session.defaultSession.clearCache = () =>
-        new Promise<void>((resolve) => {
-          cache.calls += 1;
-          const timer = setTimeout(() => {
-            cache.released = true;
-            resolve();
-          }, 15_000);
-          timer.unref();
-        });
-    });
+    await holdDiskClear(app);
     expect(await setAccount(page, server.url, 'b')).toEqual({ ok: true, value: undefined });
     expect(await fetchText(page, url)).toBe('body-b');
+    expect(await fetchText(page, previewUrl, 'tok-b')).toBe('body-b');
+    expect(
+      previews().map(({ authorization, cacheControl }) => [authorization, cacheControl])
+    ).toEqual([
+      ['Bearer tok-a', undefined],
+      ['Bearer tok-b', 'no-cache, no-store'],
+    ]);
     // A new element in the same document must decode the new body, not reuse A's live resource.
     expect(await loadImage(page, imageUrl)).toBe(2);
     expect(cachedRequests(server, 'svg').map((r) => r.authorization)).toEqual([
@@ -536,35 +587,38 @@ test('hits the cache while signed in but not on account switch or sign-out, even
   }
 });
 
-test('keeps the same account’s HTTP media cache across a clean quit and relaunch', async () => {
+const exitDesktop = async (app: DesktopSession['app'], method: 'exit' | 'close-window') => {
+  await Promise.all([
+    app.waitForEvent('close', { timeout: 15_000 }),
+    app.evaluate(({ app, BrowserWindow }, method) => {
+      setImmediate(() => {
+        if (method === 'exit') app.exit(0);
+        else BrowserWindow.getAllWindows()[0]?.close();
+      });
+    }, method),
+  ]);
+};
+
+test('keeps the same account’s HTTP media cache across normal quit and app.exit relaunches', async () => {
   const server = await startMediaServer();
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'mindroom-media-relaunch-'));
-  const sentinelPath = path.join(userData, 'media-cache-clear-pending');
+  const ownerPath = path.join(userData, 'media-cache-owner');
   try {
-    for (const relaunch of [false, true]) {
-      await test.step(relaunch ? 'relaunch with the same profile' : 'first launch', async () => {
+    for (const phase of ['quit', 'exit', 'relaunch'] as const) {
+      await test.step(phase, async () => {
         const desktop = await launchDesktop({ userData });
         try {
-          expect(await setAccount(desktop.page, server.url, 'a')).toEqual({
-            ok: true,
-            value: undefined,
-          });
+          if (phase === 'quit') await persistAccountA(desktop.page, server.url);
           expect(await fetchText(desktop.page, cacheableUrl(server))).toBe('body-a');
           expect(cachedRequests(server).map((r) => r.authorization)).toEqual(['Bearer tok-a']);
-          if (!relaunch && process.platform !== 'darwin') {
-            // Closing the window must let its 'closed' handler quit, not Playwright's cleanup.
-            await Promise.all([
-              desktop.app.waitForEvent('close', { timeout: 15_000 }),
-              desktop.app.evaluate(({ BrowserWindow }) => {
-                setImmediate(() => BrowserWindow.getAllWindows()[0]?.close());
-              }),
-            ]);
+          if (phase === 'exit') await exitDesktop(desktop.app, 'exit');
+          else if (phase === 'quit' && process.platform !== 'darwin') {
+            await exitDesktop(desktop.app, 'close-window');
           }
         } finally {
-          // Playwright's Electron close calls app.quit() and waits for the process to exit.
           await desktop.close();
         }
-        expect(fs.existsSync(sentinelPath)).toBe(false);
+        expect(fs.readFileSync(ownerPath, 'utf8')).toBe(JSON.stringify([server.url, '@a:hs']));
       });
     }
   } finally {
@@ -573,26 +627,52 @@ test('keeps the same account’s HTTP media cache across a clean quit and relaun
   }
 });
 
-test('two accounts on the same homeserver do not reuse each other’s cached media', async () => {
+test('two accounts do not reuse each other’s cached media, even after relaunch', async () => {
   const server = await startMediaServer();
-  const desktop = await launchDesktop();
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'mindroom-media-conflict-'));
+  const ownerPath = path.join(userData, 'media-cache-owner');
+  const url = cacheableUrl(server);
+  const authHeaders = () => cachedRequests(server).map((r) => r.authorization);
   try {
-    const { page } = desktop;
-    const url = cacheableUrl(server);
-    expect(await setAccount(page, server.url, 'a')).toEqual({ ok: true, value: undefined });
-    expect(await fetchText(page, url)).toBe('body-a');
-    const page2 = await openSecondWindow(desktop);
-    expect(await setAccount(page2, server.url, 'b')).toEqual({ ok: true, value: undefined });
-    expect(await fetchText(page2, url)).toBe('body-b');
-    expect(await fetchText(page, url)).toBe('body-a');
-    expect(cachedRequests(server).map((r) => r.authorization)).toEqual([
-      'Bearer tok-a',
-      'Bearer tok-b',
-      'Bearer tok-a',
-    ]);
+    const desktop = await launchDesktop({ userData });
+    try {
+      const { app, page } = desktop;
+      await persistAccountA(page, server.url);
+      expect(await fetchText(page, url)).toBe('body-a');
+      // Leave B's last response on disk so only the persisted dirty owner protects the relaunch.
+      await holdDiskClear(app);
+      const page2 = await openSecondWindow(desktop);
+      expect(await setAccount(page2, server.url, 'b')).toEqual({ ok: true, value: undefined });
+      expect(await fetchText(page2, url)).toBe('body-b');
+      expect(await fetchText(page, url)).toBe('body-a');
+      expect(await fetchText(page2, url)).toBe('body-b');
+      expect(authHeaders()).toEqual([
+        'Bearer tok-a',
+        'Bearer tok-b',
+        'Bearer tok-a',
+        'Bearer tok-b',
+      ]);
+    } finally {
+      await desktop.close();
+    }
+    expect(fs.readFileSync(ownerPath, 'utf8')).toBe('dirty');
+
+    const resumed = await launchDesktop({ userData });
+    try {
+      expect(await fetchText(resumed.page, url)).toBe('body-a');
+      expect(authHeaders()).toEqual([
+        'Bearer tok-a',
+        'Bearer tok-b',
+        'Bearer tok-a',
+        'Bearer tok-b',
+        'Bearer tok-a',
+      ]);
+    } finally {
+      await resumed.close();
+    }
   } finally {
-    await desktop.close();
     await server.close();
+    fs.rmSync(userData, { recursive: true, force: true });
   }
 });
 

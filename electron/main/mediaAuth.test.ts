@@ -333,6 +333,22 @@ describe('installMediaAuth', () => {
   const alice = { baseUrl: 'https://hs.example', userId: '@alice:hs', accessToken: 'tok-a' };
   const bob = { baseUrl: `${alice.baseUrl}/`, userId: '@bob:hs', accessToken: 'tok-b' };
   const owner2 = { ...owner, id: 43 } as unknown as Electron.WebContents;
+  const from2 = { sender: owner2, senderFrame: mainFrame };
+  const aliceKey = JSON.stringify([alice.baseUrl, alice.userId]);
+  const bobKey = JSON.stringify([alice.baseUrl, bob.userId]);
+  const preview = {
+    url: `${alice.baseUrl}/_matrix/client/v1/media/preview_url`,
+    requestHeaders: { Authorization: 'Bearer tok-a' },
+  };
+
+  const withOwnerFile = async (test: (ownerPath: string) => Promise<void>): Promise<void> => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-cache-'));
+    try {
+      await test(path.join(dir, 'media-cache-owner'));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
 
   const deferredClear = () => {
     let resolve!: () => void;
@@ -342,7 +358,7 @@ describe('installMediaAuth', () => {
     return { promise, resolve };
   };
 
-  const setup = (sentinelPath?: string) => {
+  const setup = (ownerPath?: string) => {
     const clearCache = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
     const hooks = {
       onBeforeSendHeaders:
@@ -363,7 +379,7 @@ describe('installMediaAuth', () => {
     const forget = installMediaAuth(
       { clearCache, webRequest: hooks } as unknown as Electron.Session,
       owners,
-      { sentinelPath }
+      { ownerPath }
     );
     const push = pushChannel();
     let nextId = 100;
@@ -464,7 +480,7 @@ describe('installMediaAuth', () => {
       const { clearCache, push, send, finish } = setup();
       expect(push(validEvent, alice)).toEqual(ok);
       send({ id: 1 });
-      send({ id: 2 });
+      send({ id: 2, ...preview });
       expect(push(validEvent, bob)).toEqual(evict);
       await Promise.resolve();
       await Promise.resolve();
@@ -507,83 +523,115 @@ describe('installMediaAuth', () => {
     });
   });
 
-  it('bypasses the cache for distinct users on the same homeserver and clears after forgetting a window', async () => {
-    const { clearCache, forget, push, send } = setup();
-    expect(push(validEvent, alice)).toEqual(ok);
-    const from2 = { sender: owner2, senderFrame: mainFrame };
-    expect(push(from2, { ...alice, baseUrl: bob.baseUrl })).toEqual(ok);
-    expect(send()).toEqual({ Authorization: 'Bearer tok-a' });
-    expect(push(from2, bob)).toEqual(evict);
-    expect(send()).toEqual({ Authorization: 'Bearer tok-a', ...cacheBypass });
-    expect(send({ webContentsId: owner2.id })).toEqual({
-      Authorization: 'Bearer tok-b',
-      ...cacheBypass,
-    });
-    forget(owner2.id);
-    expect(send({ webContentsId: owner2.id })).toEqual(cacheBypass);
-    await Promise.resolve();
-    expect(clearCache).toHaveBeenCalledOnce();
-  });
-
-  it.each([false, true])(
-    'forgets a quitting window without changing a clear owed: %s',
-    async (owed) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-cache-'));
-      const sentinelPath = path.join(dir, 'pending');
-      try {
-        const { clearCache, forget, push, send } = setup(sentinelPath);
-        expect(push(validEvent, alice)).toEqual(ok);
-        expect(push({ sender: owner2, senderFrame: mainFrame }, alice)).toEqual(ok);
-        if (owed) {
-          clearCache.mockRejectedValueOnce(new Error('cache failure'));
-          expect(push(validEvent, bob)).toEqual(evict);
-          await Promise.resolve();
-          await Promise.resolve();
-          expect(fs.existsSync(sentinelPath)).toBe(true);
-        }
-
-        forget(owner.id, { clearCache: false });
-        expect(send()).toEqual(cacheBypass);
-        // The other window is still signed in; its bypass depends only on the prior clear.
-        expect(send({ webContentsId: owner2.id })).toEqual({
-          Authorization: 'Bearer tok-a',
-          ...(owed ? cacheBypass : {}),
-        });
+  it.each([
+    { next: bob, persisted: bobKey },
+    { next: null, persisted: null },
+  ])(
+    'reuses its owner across window destruction and clears for a different startup session: $persisted',
+    async ({ next, persisted }) => {
+      await withOwnerFile(async (ownerPath) => {
+        const first = setup(ownerPath);
+        expect(first.push(validEvent, alice)).toEqual(ok);
+        expect(first.push(from2, { ...alice, baseUrl: bob.baseUrl })).toEqual(ok);
+        expect(first.send()).toEqual({ Authorization: 'Bearer tok-a' });
+        first.forget(owner.id);
+        first.forget(owner2.id);
+        expect(first.send()).toEqual(cacheBypass);
         await Promise.resolve();
-        expect(clearCache).toHaveBeenCalledTimes(owed ? 1 : 0);
-        expect(fs.existsSync(sentinelPath)).toBe(owed);
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
+        expect(first.clearCache).not.toHaveBeenCalled();
+        expect(fs.readFileSync(ownerPath, 'utf8')).toBe(aliceKey);
+
+        const resumed = setup(ownerPath);
+        expect(resumed.send(preview)).toEqual({ ...preview.requestHeaders, ...cacheBypass });
+        expect(resumed.push(validEvent, alice)).toEqual(ok);
+        expect(resumed.send(preview)).toBeUndefined();
+        await Promise.resolve();
+        expect(resumed.clearCache).not.toHaveBeenCalled();
+
+        const changed = setup(ownerPath);
+        expect(changed.push(validEvent, next)).toEqual(evict);
+        expect(fs.readFileSync(ownerPath, 'utf8')).toBe('dirty');
+        expect(changed.send(preview)).toEqual({ ...preview.requestHeaders, ...cacheBypass });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(changed.clearCache).toHaveBeenCalledOnce();
+        if (persisted === null) expect(fs.existsSync(ownerPath)).toBe(false);
+        else expect(fs.readFileSync(ownerPath, 'utf8')).toBe(persisted);
+      });
     }
   );
 
-  it('persists a pending clear across startup and removes the sentinel only after success', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-cache-'));
-    const sentinelPath = path.join(dir, 'pending');
-    try {
-      const first = setup(sentinelPath);
-      first.clearCache.mockRejectedValueOnce(new Error('cache failure'));
-      expect(first.push(validEvent, alice)).toEqual(ok);
-      expect(first.push(validEvent, bob)).toEqual(evict);
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(fs.existsSync(sentinelPath)).toBe(true);
-
-      const next = setup(sentinelPath);
-      const clear = deferredClear();
-      next.clearCache.mockReturnValueOnce(clear.promise);
-      await Promise.resolve();
-      expect(next.clearCache).toHaveBeenCalledOnce();
-      expect(next.push(validEvent, bob)).toEqual(evict);
-      expect(next.send()).toEqual({ Authorization: 'Bearer tok-b', ...cacheBypass });
-      clear.resolve();
-      await Promise.resolve();
-      expect(next.send()).toEqual({ Authorization: 'Bearer tok-b' });
-      expect(fs.existsSync(sentinelPath)).toBe(false);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+  it.each(['dirty', '["truncated'])(
+    'starts a clear for a dirty or malformed owner file (%s) and bypasses all reads',
+    async (value) => {
+      await withOwnerFile(async (ownerPath) => {
+        fs.writeFileSync(ownerPath, value);
+        const { clearCache, push, send } = setup(ownerPath);
+        const clear = deferredClear();
+        clearCache.mockReturnValueOnce(clear.promise);
+        expect(send(preview)).toEqual({ ...preview.requestHeaders, ...cacheBypass });
+        expect(send({ method: 'HEAD', url: 'https://other.example/public' })).toEqual(cacheBypass);
+        expect(send({ ...preview, method: 'POST' })).toBeUndefined();
+        await Promise.resolve();
+        expect(clearCache).toHaveBeenCalledOnce();
+        expect(push(validEvent, alice)).toEqual(evict);
+        clear.resolve();
+        await Promise.resolve();
+        expect(clearCache).toHaveBeenCalledOnce();
+        expect(push(validEvent, alice)).toEqual(ok);
+        expect(send(preview)).toBeUndefined();
+        expect(fs.readFileSync(ownerPath, 'utf8')).toBe(aliceKey);
+      });
     }
+  );
+
+  it.each([false, true])(
+    'keeps conflicting owners dirty until a trailing clear (both windows gone: %s)',
+    async (bothGone) => {
+      await withOwnerFile(async (ownerPath) => {
+        const { clearCache, forget, push, send } = setup(ownerPath);
+        const trailing = deferredClear();
+        clearCache.mockResolvedValueOnce(undefined).mockReturnValueOnce(trailing.promise);
+        expect(push(validEvent, alice)).toEqual(ok);
+        expect(push(from2, bob)).toEqual(evict);
+        expect(fs.readFileSync(ownerPath, 'utf8')).toBe('dirty');
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(clearCache).toHaveBeenCalledOnce();
+        expect(fs.readFileSync(ownerPath, 'utf8')).toBe('dirty');
+        expect(send()).toEqual({ Authorization: 'Bearer tok-a', ...cacheBypass });
+        expect(send({ webContentsId: owner2.id })).toEqual({
+          Authorization: 'Bearer tok-b',
+          ...cacheBypass,
+        });
+
+        forget(owner2.id);
+        if (bothGone) forget(owner.id);
+        await Promise.resolve();
+        expect(clearCache).toHaveBeenCalledTimes(2);
+        expect(fs.readFileSync(ownerPath, 'utf8')).toBe('dirty');
+        expect(send({ webContentsId: owner2.id })).toEqual(cacheBypass);
+        trailing.resolve();
+        await Promise.resolve();
+        if (bothGone) expect(fs.existsSync(ownerPath)).toBe(false);
+        else {
+          expect(fs.readFileSync(ownerPath, 'utf8')).toBe(aliceKey);
+          expect(send()).toEqual({ Authorization: 'Bearer tok-a' });
+        }
+      });
+    }
+  );
+
+  it('keeps bypass on when it cannot persist the first owner', async () => {
+    await withOwnerFile(async (ownerPath) => {
+      const { clearCache, push, send } = setup(path.join(ownerPath, 'missing-parent'));
+      expect(push(validEvent, alice)).toEqual(evict);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(clearCache).toHaveBeenCalledOnce();
+      expect(send()).toEqual({ Authorization: 'Bearer tok-a', ...cacheBypass });
+      expect(send(preview)).toEqual({ ...preview.requestHeaders, ...cacheBypass });
+    });
   });
 
   it('rejects invalid sessions and unauthorized IPC, without stripping caller-owned headers', () => {
