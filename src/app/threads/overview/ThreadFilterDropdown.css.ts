@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { menuItemRadius } from '../../ui/glass/Surface.css';
 
 // Doubled so it wins over the shared dropdown trigger style it is combined with.
 export const TriggerActive = style({
@@ -36,7 +37,7 @@ export const Search = style({
   paddingInline: config.space.S200,
   boxSizing: 'border-box',
   border: `${config.borderWidth.B300} solid ${searchField.line}`,
-  borderRadius: config.radii.R400,
+  borderRadius: config.radii.R300,
   backgroundColor: searchField.surface,
   color: searchField.text,
   font: 'inherit',
@@ -61,7 +62,7 @@ export const Option = style({
   columnGap: config.space.S200,
   paddingBlock: config.space.S100,
   paddingInline: config.space.S200,
-  borderRadius: config.radii.R300,
+  borderRadius: menuItemRadius,
   cursor: 'pointer',
   selectors: {
     '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover },
@@ -84,7 +85,7 @@ export const ExcludeButton = style({
   width: toRem(26),
   height: toRem(26),
   border: `${config.borderWidth.B300} solid transparent`,
-  borderRadius: config.radii.R400,
+  borderRadius: config.radii.R300,
   background: 'transparent',
   color: color.SurfaceVariant.OnContainer,
   cursor: 'pointer',
@@ -151,7 +152,7 @@ globalStyle(`${CheckboxIndeterminate} > input[type="checkbox"]`, {
 export const Marker = style({
   flexShrink: 0,
   paddingInline: config.space.S100,
-  borderRadius: config.radii.R400,
+  borderRadius: config.radii.R300,
   backgroundColor: markerTone.surface,
   color: markerTone.text,
 });
@@ -185,7 +186,7 @@ export const Clear = style({
   paddingBlock: config.space.S100,
   paddingInline: config.space.S200,
   border: 'none',
-  borderRadius: config.radii.R400,
+  borderRadius: config.radii.R300,
   background: 'none',
   color: color.SurfaceVariant.OnContainer,
   font: 'inherit',

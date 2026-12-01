@@ -1,5 +1,6 @@
 import { type StyleRule, createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { menuItemRadius } from '../ui/glass/Surface.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 
 const blend = {
@@ -152,7 +153,7 @@ export const EffortBack = style([
     placeItems: 'center',
     width: toRem(44),
     height: toRem(44),
-    borderRadius: config.radii.R400,
+    borderRadius: config.radii.R300,
     outline: 'none',
     selectors: {
       '&:hover, &:focus-visible': { backgroundColor: color.Surface.ContainerHover },
@@ -193,7 +194,7 @@ export const EffortRow = style([
     width: '100%',
     height: toRem(32),
     paddingInline: config.space.S200,
-    borderRadius: config.radii.R300,
+    borderRadius: menuItemRadius,
     fontSize: config.fontSize.T300,
     textAlign: 'start',
     outline: 'none',
@@ -236,7 +237,7 @@ export const EffortEntry = style([
   {
     height: toRem(48),
     paddingInline: `${config.space.S300} ${config.space.S200}`,
-    borderRadius: config.radii.R300,
+    borderRadius: menuItemRadius,
     fontSize: config.fontSize.T300,
     textAlign: 'start',
     outline: 'none',
@@ -273,7 +274,7 @@ export const SearchRow = style([
   {
     height: toRem(32),
     paddingInline: config.space.S200,
-    borderRadius: config.radii.R400,
+    borderRadius: config.radii.R300,
     selectors: {
       '&:focus-within': { borderColor: color.Primary.Main },
     },
@@ -311,7 +312,7 @@ export const RuntimeSelect = style([
     font: 'inherit',
     paddingBlock: config.space.S100,
     paddingInline: config.space.S200,
-    borderRadius: config.radii.R400,
+    borderRadius: config.radii.R300,
   },
 ]);
 
@@ -350,7 +351,7 @@ export const TextButton = style([
   {
     paddingBlock: config.space.S100,
     paddingInline: config.space.S200,
-    borderRadius: config.radii.R400,
+    borderRadius: config.radii.R300,
     fontWeight: config.fontWeight.W500,
     selectors: hoverAndFocus(color.Critical.ContainerHover, color.Critical.Main),
   },
@@ -397,7 +398,7 @@ export const Option = style({
   paddingBlock: toRem(6),
   paddingInlineStart: config.space.S300,
   paddingInlineEnd: config.space.S200,
-  borderRadius: config.radii.R300,
+  borderRadius: menuItemRadius,
   cursor: 'pointer',
   selectors: {
     '&[data-active="true"]': { backgroundColor: color.Surface.ContainerHover },
@@ -417,8 +418,7 @@ export const OptionIcon = style({
 export const IconImage = style({
   display: 'block',
   objectFit: 'contain',
-  // A 10px menu-row radius would crop a 20px icon into a circle.
-  borderRadius: config.radii.R400,
+  borderRadius: config.radii.R300,
 });
 
 export const OptionText = style([
@@ -480,7 +480,7 @@ export const UsageLink = style([
     marginInlineStart: 'auto',
     paddingBlock: config.space.S100,
     paddingInline: config.space.S200,
-    borderRadius: config.radii.R400,
+    borderRadius: config.radii.R300,
     color: color.Primary.Main,
     fontSize: config.fontSize.T200,
     fontWeight: config.fontWeight.W500,

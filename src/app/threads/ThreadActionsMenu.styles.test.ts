@@ -1,7 +1,13 @@
-import type { StyleRule } from '@vanilla-extract/css';
+import { fallbackVar, type StyleRule } from '@vanilla-extract/css';
 import { config } from 'folds';
 import { expect, it, vi } from 'vitest';
-import { menuItemRadius, menuRadius, menuSurface } from '../ui/glass/Surface.css';
+import {
+  floatingCardSurface,
+  menuItemRadius,
+  menuItemSurface,
+  menuRadius,
+  menuSurface,
+} from '../ui/glass/Surface.css';
 import {
   ThreadMenu,
   ThreadMenuDetails,
@@ -9,6 +15,8 @@ import {
   ThreadMenuTags,
 } from './ThreadActionsMenu.css';
 import { FilterDropdown } from './overview/RoomThreadOverview.css';
+import { Option } from './overview/ThreadFilterDropdown.css';
+import { Preset } from './overview/ThreadTimeFilter.css';
 
 vi.unmock('../ui/glass/Surface.css');
 
@@ -28,15 +36,34 @@ it('shares concentric rem corners across menus and toolbar popovers', () => {
   expect(menuRadius).toBe('0.875rem');
   expect(menuItemRadius).toBe('0.625rem');
   expect(parseFloat(menuRadius) - parseFloat(menuItemRadius)).toBe(0.25); // S100, 4px
-  expect(rules.get(menuSurface)).toMatchObject({
+  const rule = rules.get(menuSurface) as StyleRule;
+  const surface = rule.selectors?.['&&'];
+  expect(surface?.borderRadius).toBe(menuRadius);
+  const vars = Object.entries(surface?.vars ?? {});
+  expect(vars).toHaveLength(1);
+  const [rowRadius, value] = vars[0]!;
+  expect(rowRadius).not.toBe(config.radii.R300);
+  expect(value).toBe(menuItemRadius);
+  expect(rules.get(menuItemSurface)).toMatchObject({
     selectors: {
-      '&&': { borderRadius: menuRadius, vars: { [config.radii.R300]: menuItemRadius } },
+      '&&': { borderRadius: fallbackVar(rowRadius, config.radii.R300) },
+    },
+  });
+  expect(rules.get(floatingCardSurface)).toMatchObject({
+    selectors: {
+      '&&&': { borderRadius: config.radii.R400, vars: { [rowRadius]: config.radii.R300 } },
     },
   });
   expect(rules.get(FilterDropdown)).toEqual([
     menuSurface,
     expect.objectContaining({ padding: config.space.S100 }),
   ]);
+  expect(rules.get(Option)).toMatchObject({ borderRadius: menuItemRadius });
+  expect(rules.get(Preset)).toContainEqual(
+    expect.objectContaining({
+      selectors: expect.objectContaining({ '&&': { borderRadius: menuItemRadius } }),
+    })
+  );
   expect(rules.get(ThreadMenuTags)).toMatchObject({
     borderStartStartRadius: menuRadius,
     borderStartEndRadius: menuRadius,

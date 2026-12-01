@@ -146,6 +146,7 @@ vi.mock('../app/messages/reply/ReplyDetails.css', () => {
 vi.mock('../app/ui/glass/Surface.css', () => ({
   inheritSurface: 'surface-inherit',
   menuSurface: 'menu-surface',
+  menuItemSurface: 'menu-item-surface',
   menuRadius: '0.875rem',
   menuItemRadius: '0.625rem',
   floatingCardSurface: 'floating-card-surface',

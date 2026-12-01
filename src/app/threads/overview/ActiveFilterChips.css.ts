@@ -22,7 +22,7 @@ export const Chip = style({
   display: 'inline-flex',
   flexShrink: 0,
   alignItems: 'center',
-  borderRadius: config.radii.R400,
+  borderRadius: config.radii.R300,
   border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
   backgroundColor: color.Primary.Container,
   color: color.Primary.OnContainer,
@@ -49,16 +49,16 @@ const Action = style([
   },
 ]);
 const startCorners = {
-  borderStartStartRadius: config.radii.R400,
-  borderEndStartRadius: config.radii.R400,
+  borderStartStartRadius: config.radii.R300,
+  borderEndStartRadius: config.radii.R300,
 };
 export const Open = style([Action, startCorners]);
 export const Remove = style([
   Action,
   {
     paddingInline: toRem(6),
-    borderStartEndRadius: config.radii.R400,
-    borderEndEndRadius: config.radii.R400,
+    borderStartEndRadius: config.radii.R300,
+    borderEndEndRadius: config.radii.R300,
     '@media': {
       '(pointer: coarse)': { minInlineSize: PART_BLOCK_SIZE, justifyContent: 'center' },
     },
