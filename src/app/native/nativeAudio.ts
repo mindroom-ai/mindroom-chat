@@ -49,6 +49,10 @@ let audioPlugin: AudioPlugin | undefined;
 const plugin = () => (audioPlugin ??= registerPlugin<AudioPlugin>(NAME));
 const captureOptions = (): CaptureOptions => ({ priority: getSettings().iosMicrophonePriority });
 
+// Include requests in flight so calls can also park a capture awaiting permission.
+const nativeCaptures = new Set<CaptureEvents>();
+export const hasActiveNativeIOSCapture = (): boolean => nativeCaptures.size > 0;
+
 export const isNativeIOSAudioAvailable = (): boolean =>
   isNativeIOS() && Capacitor.isPluginAvailable(NAME);
 export const shouldUseNativeIOSMicrophone = (priority?: CaptureOptions['priority']): boolean =>
@@ -137,6 +141,14 @@ class CaptureEvents {
   private id: string | undefined;
   private closed = false;
 
+  constructor() {
+    nativeCaptures.add(this);
+  }
+
+  releaseCapture() {
+    nativeCaptures.delete(this);
+  }
+
   async listen<K extends keyof AudioEvents>(name: K, callback: (event: AudioEvents[K]) => void) {
     const handle = await plugin().addListener(name, (event) => {
       if (this.closed) return;
@@ -164,6 +176,7 @@ class CaptureEvents {
   }
 
   close() {
+    this.releaseCapture();
     this.closed = true;
     this.buffered = undefined;
     for (const handle of this.handles.splice(0)) discard(handle.remove());
@@ -232,6 +245,7 @@ export const startNativeIOSDictationCapture = async ({
   const stop = async () => {
     if (!capture) return;
     const active = capture;
+    events.releaseCapture();
     try {
       const result = await plugin().stopDictationCapture(active);
       events.open(active.id);
@@ -304,12 +318,13 @@ export class NativeIOSVoiceRecorder extends EventTarget {
   resume() {
     if (this.status !== 'paused') return;
     this.status = 'recording';
-    this.control(plugin().resumeVoiceRecording(this.capture));
+    this.control(plugin().resumeVoiceRecording(this.capture), false);
   }
 
   stop() {
     if (this.status === 'inactive') return;
     this.status = 'inactive';
+    this.events.releaseCapture();
     this.control(
       plugin()
         .stopVoiceRecording(this.capture)
@@ -323,10 +338,11 @@ export class NativeIOSVoiceRecorder extends EventTarget {
     this.finish();
   }
 
-  private control(request: Promise<void>) {
-    void request.catch(() => {
-      if (this.finished) return;
-      discard(plugin().cancelVoiceRecording(this.capture));
+  private control(request: Promise<void>, cancelOnError = true) {
+    void request.catch((error: unknown) => {
+      // A control racing native finalization can reject before its final chunk and interruption.
+      if (this.finished || nativeError(error).code === 'CANCELLED') return;
+      if (cancelOnError) discard(plugin().cancelVoiceRecording(this.capture));
       this.finish('error');
     });
   }

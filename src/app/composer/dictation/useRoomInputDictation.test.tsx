@@ -8,7 +8,7 @@ import { HistoryEditor, withHistory } from 'slate-history';
 import { ReactEditor, withReact } from 'slate-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activeCallAtom, callStartingAtom } from '../../calls/callStore';
-import type { RoomCall } from '../../calls/RoomCall';
+import { fakeActiveCall } from '../../../test/utils/fakeActiveCall';
 import type { ClientSessions } from '../../computer/clientSessions';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
@@ -550,14 +550,16 @@ describe('useRoomInputDictation', () => {
     act(() => store.set(callStartingAtom, { roomId }));
     expect(microphone.disabled).toBe(true);
     expect(getFeature().start()).toBe(false);
+    const { active, setPhase } = fakeActiveCall();
     act(() => {
+      store.set(activeCallAtom, active);
       store.set(callStartingAtom, undefined);
-      store.set(activeCallAtom, { kind: 'room', call: {} as RoomCall });
     });
     expect(microphone.disabled).toBe(true);
     expect(getFeature().start()).toBe(false);
     expect(prepareNativeIOSSpeech).not.toHaveBeenCalled();
-    act(() => store.set(activeCallAtom, undefined));
+    act(() => setPhase('failed'));
+    expect(store.get(activeCallAtom)).toBe(active);
     expect(microphone.disabled).toBe(false);
     act(() => {
       expect(getFeature().start()).toBe(true);
@@ -571,7 +573,7 @@ describe('useRoomInputDictation', () => {
     );
   });
 
-  it('disables Resume for a paused native capture while a call is connecting', () => {
+  it('blocks native dictation Resume during a call but allows it once the call fails', () => {
     vi.mocked(shouldUseNativeIOSMicrophone).mockReturnValue(true);
     const store = createStore();
     const { session } = createMockSession({ initial: { phase: 'paused' } });
@@ -585,7 +587,13 @@ describe('useRoomInputDictation', () => {
     expect(resume.disabled).toBe(true);
     fireEvent.click(resume);
     expect(session.resume).not.toHaveBeenCalled();
-    act(() => store.set(callStartingAtom, undefined));
+    const { active, setPhase } = fakeActiveCall();
+    act(() => {
+      store.set(activeCallAtom, active);
+      store.set(callStartingAtom, undefined);
+    });
+    expect(resume.disabled).toBe(true);
+    act(() => setPhase('failed'));
     expect(resume.disabled).toBe(false);
     fireEvent.click(resume);
     expect(session.resume).toHaveBeenCalledOnce();

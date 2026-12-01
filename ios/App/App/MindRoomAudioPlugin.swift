@@ -186,9 +186,9 @@ public final class MindRoomAudioPlugin: CAPPlugin, CAPBridgedPlugin, AVAssetWrit
                 capture.paused = false
                 call.resolve()
             } catch {
-                try? capture.removeTap(drain: false)
-                self.audioSession.releaseAudioSession()
-                Self.rejectCapture(call, error)
+                // The paused writer can still hold audio that has not reached the bridge.
+                self.interruptCapture(drain: false)
+                call.resolve()
             }
         }
     }

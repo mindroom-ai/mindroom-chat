@@ -20,7 +20,7 @@ import {
   type RangeRef,
 } from 'slate';
 import { ReactEditor } from 'slate-react';
-import { activeCallAtom, callStartingAtom } from '../../calls/callStore';
+import { callStartingAtom, isCallLive, useInCall } from '../../calls/callStore';
 import { resolveComputerApiUrl } from '../../computer/api';
 import { computerOwnsKeyboardEvent, computerOwnsKeyboardFocus } from '../../computer/computerFocus';
 import { restoreEditorContent } from '../../editor/utils';
@@ -181,8 +181,7 @@ const matchesOriginApiUrl = (
 };
 
 const nativeMicrophoneBusy = (store: ReturnType<typeof createStore>): boolean =>
-  shouldUseNativeIOSMicrophone() &&
-  Boolean(store.get(activeCallAtom) || store.get(callStartingAtom));
+  shouldUseNativeIOSMicrophone() && isCallLive(store);
 
 const onDictationShortcutCapture = (event: KeyboardEvent): void => {
   if (event.defaultPrevented || event.repeat || isComposingKey(event)) return;
@@ -269,11 +268,11 @@ export const useRoomInputDictation = ({
 }: UseRoomInputDictationOptions): RoomInputDictationFeature => {
   const { t } = useTranslation();
   const store = useStore();
-  const activeCall = useAtomValue(activeCallAtom);
+  const inCall = useInCall();
   const callStarting = useAtomValue(callStartingAtom);
   const microphonePriority = useSettingValue(settingsAtom, 'iosMicrophonePriority');
   const nativeCallBusy =
-    shouldUseNativeIOSMicrophone(microphonePriority) && Boolean(activeCall || callStarting);
+    shouldUseNativeIOSMicrophone(microphonePriority) && (inCall || !!callStarting);
   const mx = useOptionalMatrixClient();
   const userId = mx?.getUserId() ?? undefined;
   const sessionId = getDictationSessionId(mx);

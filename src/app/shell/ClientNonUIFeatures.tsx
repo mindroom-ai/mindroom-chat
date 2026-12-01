@@ -21,8 +21,8 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../matrix/session/sessions';
 import { hasDictationJournalRecord } from '../composer/capture/captureJournal';
 import { captureAccountGuard, parkLiveCapture } from '../composer/capture/liveCapture';
-import { activeCallAtom, callStartingAtom } from '../calls/callStore';
-import { shouldUseNativeIOSMicrophone } from '../native/nativeAudio';
+import { activeCallAtom, callStartingAtom, isCallLive, useInCall } from '../calls/callStore';
+import { hasActiveNativeIOSCapture } from '../native/nativeAudio';
 import { keepEncryptedRoomTextOffDisk } from '../matrix/client/encryptedRoomTextOffDisk';
 import { forgetEncryptedRecentThreadText } from '../event-store/threads/recentThreads';
 import { forgetEncryptedReplyText } from '../composer/roomInputDrafts';
@@ -131,12 +131,10 @@ export function DictationRecoveryFeature() {
 /** A call takes the microphone from native iOS capture, keeping the captured audio. */
 export function NativeIOSCaptureCallFeature() {
   const store = useStore();
+  const inCall = useInCall();
   useEffect(() => {
     const parkForCall = () => {
-      if (
-        (store.get(callStartingAtom) || store.get(activeCallAtom)) &&
-        shouldUseNativeIOSMicrophone()
-      ) {
+      if (hasActiveNativeIOSCapture() && isCallLive(store)) {
         parkLiveCapture(store);
       }
     };
@@ -144,12 +142,13 @@ export function NativeIOSCaptureCallFeature() {
     // for React to commit a render.
     const unsubStarting = store.sub(callStartingAtom, parkForCall);
     const unsubActive = store.sub(activeCallAtom, parkForCall);
+    // Also recheck when useInCall sees a phase change on the same active call.
     parkForCall();
     return () => {
       unsubStarting();
       unsubActive();
     };
-  }, [store]);
+  }, [inCall, store]);
   return null;
 }
 

@@ -53,9 +53,6 @@ describe('MindRoomAudio iOS contract', () => {
     expect(resume).toMatch(
       /acquireBuiltIn\(\)\s*try capture\.startTap\(\)\s*capture\.paused = false/
     );
-    expect(resume).toMatch(
-      /catch \{[\s\S]*?releaseAudioSession\(\)\s*Self\.rejectCapture\(call, error\)/
-    );
     expect(plugin).toMatch(
       /observe\(\.AVAudioEngineConfigurationChange\)[\s\S]*?!capture\.paused[\s\S]*?else \{ return \}[\s\S]*?try capture\.startTap\(\)/
     );
@@ -63,6 +60,19 @@ describe('MindRoomAudio iOS contract', () => {
     expect(capture).not.toContain('outputFormat(forBus: 0)');
     expect(capture).toMatch(
       /input\.inputFormat\(forBus: 0\)\s*guard format\.sampleRate > 0, format\.channelCount > 0[\s\S]*?AVAudioConverter\(from: format, to: target\)[\s\S]*?installTap\([^\n]*format: format[\s\S]*?try engine\.start\(\)/
+    );
+  });
+
+  it('finishes buffered audio on resume failure and emits an interruption rather than rejecting', () => {
+    const resume = section(plugin, /func resumeVoiceRecording([\s\S]*?)func stopVoiceRecording/);
+    expect(resume).toMatch(
+      /catch \{[^}]*?self\.interruptCapture\(drain: false\)\s*call\.resolve\(\)/
+    );
+    expect(resume).not.toMatch(/rejectCapture|cancel/);
+    expect(plugin).toContain('if capture.voice != nil { finishVoice(capture, drain: drain) }');
+    expect(plugin).toMatch(/voice\.finish[\s\S]*?else \{ self\.emit\("voiceInterrupted"/);
+    expect(capture).toMatch(
+      /guard samplesWritten > 0[\s\S]*?input\.markAsFinished\(\)\s*writer\.finishWriting/
     );
   });
 

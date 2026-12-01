@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getNativeIOSSpeechAvailability,
+  hasActiveNativeIOSCapture,
   isNativeIOSAudioAvailable,
   prepareNativeIOSSpeech,
   shouldUseNativeIOSMicrophone,
@@ -103,6 +104,7 @@ describe('dictation capture', () => {
     });
     native.stopDictationCapture.mockResolvedValueOnce({ tailPcm16: pcm(-16_384) });
     const capture = await startNativeIOSDictationCapture(handlers);
+    expect(hasActiveNativeIOSCapture()).toBe(true);
     expect(native.startDictationCapture).toHaveBeenCalledWith({ priority: 'builtIn' });
     expect(handlers.onFrame).not.toHaveBeenCalled();
     await vi.runAllTimersAsync();
@@ -117,6 +119,7 @@ describe('dictation capture', () => {
       Float32Array.from({ length: 1_536 }, (_, i) => (i === 0 ? -0.5 : 0))
     );
     expect(native.stopDictationCapture).toHaveBeenCalledExactlyOnceWith({ id: 'current' });
+    expect(hasActiveNativeIOSCapture()).toBe(false);
     expect(listenerCount()).toBe(0);
   });
 
@@ -137,8 +140,10 @@ describe('dictation capture', () => {
     await vi.runAllTimersAsync();
     emit('captureInterrupted', 'old');
     expect(handlers.onInterrupted).not.toHaveBeenCalled();
+    expect(hasActiveNativeIOSCapture()).toBe(true);
     frame('d', pcm(5));
     emit('captureInterrupted', 'd');
+    expect(hasActiveNativeIOSCapture()).toBe(false);
     expect(handlers.onFrame).toHaveBeenCalledBefore(handlers.onInterrupted);
     await handle.stopAndFlush();
     expect(native.stopDictationCapture).not.toHaveBeenCalled();
@@ -170,6 +175,7 @@ describe('dictation capture', () => {
     await started.promise;
     controller.abort();
     await expect(capture).rejects.toMatchObject({ name: 'AbortError' });
+    expect(hasActiveNativeIOSCapture()).toBe(false);
     expect(listenerCount()).toBe(0);
     result.resolve({ id: 'late' });
     await result.promise;
@@ -198,6 +204,9 @@ describe('voice recorder', () => {
     expect(recorder.level()).toBe(512);
     recorder.pause();
     expect(recorder.state).toBe('paused');
+    settings.mockReturnValueOnce({ iosMicrophonePriority: 'system' });
+    expect(shouldUseNativeIOSMicrophone()).toBe(false);
+    expect(hasActiveNativeIOSCapture()).toBe(true);
     expect(recorder.level()).toBe(0);
     emit('voiceLevel', 'voice', { rms: 1 });
     recorder.resume();
@@ -210,6 +219,7 @@ describe('voice recorder', () => {
     const stopping = deferred<void>();
     native.stopVoiceRecording.mockReturnValueOnce(stopping.promise);
     recorder.stop();
+    expect(hasActiveNativeIOSCapture()).toBe(false);
     expect(recorder.state).toBe('inactive');
     expect(onStop).not.toHaveBeenCalled();
     emit('voiceChunk', 'voice', { data: btoa('final') });
@@ -240,8 +250,34 @@ describe('voice recorder', () => {
     expect(native.stopVoiceRecording).not.toHaveBeenCalled();
     expect(listenerCount()).toBe(0);
   });
+  it('receives buffered pre-pause audio when resume starts a native interruption', async () => {
+    native.startVoiceRecording.mockResolvedValueOnce({ id: 'voice' });
+    const recorder = await startNativeIOSVoiceRecorder();
+    const onData = vi.fn<(event: Event) => void>();
+    const onError = vi.fn();
+    recorder.addEventListener('dataavailable', onData);
+    recorder.addEventListener('error', onError);
+    await vi.runAllTimersAsync();
+    recorder.pause();
+    recorder.resume();
+    await vi.runAllTimersAsync();
+    // A stop during finalization can reject before the interruption reaches JavaScript.
+    native.stopVoiceRecording.mockRejectedValueOnce({ code: 'CANCELLED' });
+    recorder.stop();
+    await vi.runAllTimersAsync();
+    expect(onError).not.toHaveBeenCalled();
+    emit('voiceChunk', 'voice', { data: btoa('init+buffered') });
+    emit('voiceInterrupted', 'voice');
+    expect(onData).toHaveBeenCalledBefore(onError);
+    expect(onError).toHaveBeenCalledOnce();
+    expect(await (onData.mock.calls[0]![0] as BlobEvent).data.text()).toBe('init+buffered');
+    expect(native.cancelVoiceRecording).not.toHaveBeenCalled();
+    expect(hasActiveNativeIOSCapture()).toBe(false);
+    expect(listenerCount()).toBe(0);
+  });
+
   it.each(['stop', 'resume'] as const)(
-    'cancels a rejected native %s and reports only an error',
+    'reports a rejected %s as an error without cancelling on resume',
     async (action) => {
       native.startVoiceRecording.mockResolvedValueOnce({ id: 'voice' });
       const recorder = await startNativeIOSVoiceRecorder();
@@ -255,7 +291,7 @@ describe('voice recorder', () => {
       } else native.stopVoiceRecording.mockRejectedValueOnce(new Error('writer failed'));
       recorder[action]();
       await vi.runAllTimersAsync();
-      expect(native.cancelVoiceRecording).toHaveBeenCalledExactlyOnceWith({ id: 'voice' });
+      expect(native.cancelVoiceRecording).toHaveBeenCalledTimes(action === 'stop' ? 1 : 0);
       expect(stopped).not.toHaveBeenCalled();
       expect(failed).toHaveBeenCalledOnce();
       expect(recorder.state).toBe('inactive');
@@ -277,6 +313,7 @@ describe('voice recorder', () => {
       }
       recorder.cancel();
       recorder.cancel();
+      expect(hasActiveNativeIOSCapture()).toBe(false);
       done.resolve();
       emit('voiceChunk', 'voice', { data: btoa('late') });
       await vi.runAllTimersAsync();

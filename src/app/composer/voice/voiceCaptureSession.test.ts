@@ -220,6 +220,30 @@ describe('voice capture session', () => {
     });
   });
 
+  it('parks the only native MP4 chunk when a failed resume interrupts the recorder', async () => {
+    const recorder = nativeRecorder();
+    const append = vi.fn().mockResolvedValue(undefined);
+    const disk = { id: 'paused', append, remove: vi.fn(), release: vi.fn() };
+    const park = vi.fn<(recording: { file: File }) => boolean>(() => true);
+    const session = createVoiceCaptureSession(() => disk, park);
+    sessions.push(session);
+    await session.start();
+    vi.advanceTimersByTime(300);
+    expect(session.pause()).toBe(true);
+    expect(append).not.toHaveBeenCalled();
+    expect(session.resume()).toBe(true);
+    const tail = new Blob(['buffered before pause'], { type: 'audio/mp4' });
+    recorder.emitData(tail);
+    recorder.listeners.get('error')?.forEach((listener) => listener(new Event('error')));
+    expect(append).toHaveBeenCalledExactlyOnceWith(0, tail, 300);
+    expect(park).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ recordingId: 'paused', duration: 300 })
+    );
+    expect(await park.mock.calls[0]![0].file.text()).toBe('buffered before pause');
+    expect(session.getSnapshot().phase).toBe('idle');
+    expect(recorder.cancel).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['error', true],
     ['timeout', true],
@@ -252,29 +276,14 @@ describe('voice capture session', () => {
     }
   );
 
-  it.each(['reset', 'discard'] as const)(
-    'cancels the native capture on %s without asking for final chunks',
-    async (action) => {
-      const recorder = nativeRecorder();
-      const journal = {
-        id: 'native',
-        append: vi.fn(async () => undefined),
-        release: vi.fn(),
-        remove: vi.fn(async () => undefined),
-      };
-      const session = createVoiceCaptureSession(() => journal);
-      sessions.push(session);
-      await session.start();
-      recorder.emitData(new Blob(['init+first']));
-      await session[action]();
-      expect(recorder.cancel).toHaveBeenCalledOnce();
-      expect(recorder.stop).not.toHaveBeenCalled();
-      expect(journal.release).toHaveBeenCalledTimes(action === 'reset' ? 1 : 0);
-      expect(journal.remove).toHaveBeenCalledTimes(action === 'discard' ? 1 : 0);
-      recorder.emitData(new Blob(['late']));
-      expect(journal.append).toHaveBeenCalledOnce();
-    }
-  );
+  it('cancels native capture on reset when there is no journal to flush', async () => {
+    const recorder = nativeRecorder();
+    const session = capture();
+    await session.start();
+    session.reset();
+    expect(recorder.cancel).toHaveBeenCalledOnce();
+    expect(recorder.stop).not.toHaveBeenCalled();
+  });
 
   it('constructs without browser effects and publishes stable immutable snapshots', async () => {
     const session = capture();
@@ -726,7 +735,7 @@ describe('voice capture session', () => {
     expect(result.recording.file.type).toBe(latest().mimeType);
   });
 
-  it('lets the last audio of a recorder that reset stops reach its disk copy', async () => {
+  it.each([false, true])('flushes the journal on reset (native: %s)', async (native) => {
     const disk = {
       id: 'recording',
       append: vi.fn().mockResolvedValue(undefined),
@@ -736,37 +745,48 @@ describe('voice capture session', () => {
     const session = createVoiceCaptureSession(() => disk);
     sessions.push(session);
     const settled = () => [disk.release.mock.calls.length, disk.remove.mock.calls.length];
+    const start = async () => {
+      const recorder = native ? nativeRecorder() : undefined;
+      expect(await session.start()).toBe(true);
+      return recorder;
+    };
 
     // Before the first timeslice: the microphone goes now, the copy waits for the recorder.
-    await session.start();
+    const recorder = await start();
     vi.advanceTimersByTime(700);
     session.reset();
-    expect(stream.track.stop).toHaveBeenCalledOnce();
+    expect(stream.track.stop).toHaveBeenCalledTimes(native ? 0 : 1);
+    expect(latest().stop).toHaveBeenCalledOnce();
+    if (recorder) expect(recorder.cancel).not.toHaveBeenCalled();
     expect(session.getSnapshot().phase).toBe('idle');
     expect(settled()).toEqual([0, 0]);
-    latest().emitData(new Blob(['last']));
+    const tail = new Blob(['last'], { type: latest().mimeType });
+    latest().emitData(tail);
     latest().emitStop();
-    expect(disk.append).toHaveBeenCalledExactlyOnceWith(0, expect.any(Blob), 700);
+    expect(disk.append).toHaveBeenCalledExactlyOnceWith(0, tail, 700);
+    expect(disk.append).toHaveBeenCalledBefore(disk.release);
     expect(settled()).toEqual([1, 0]);
 
     // A recorder that had no audio at all: the empty copy goes.
-    await session.start();
+    await start();
     session.reset();
     latest().emitStop();
     expect(settled()).toEqual([1, 1]);
 
     // A recorder that never says it stopped is not waited for longer than a Send waits.
-    await session.start();
+    const hung = await start();
     latest().emitData(new Blob(['first']));
     session.reset();
     expect(settled()).toEqual([1, 1]);
     vi.advanceTimersByTime(VOICE_RECORDER_STOP_TIMEOUT_MS);
+    if (hung) expect(hung.cancel).toHaveBeenCalledOnce();
     expect(settled()).toEqual([2, 1]);
 
     // A Discard waits for nothing: the copy goes at once, and what the recorder says is dropped.
-    await session.start();
+    const discarded = await start();
     disk.append.mockClear();
     void session.discard();
+    if (discarded) expect(discarded.cancel).toHaveBeenCalledOnce();
     expect(settled()).toEqual([2, 2]);
     latest().emitData(new Blob(['discarded']));
     latest().emitStop();

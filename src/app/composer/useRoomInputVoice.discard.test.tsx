@@ -3,8 +3,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import { activeCallAtom, callStartingAtom, type ActiveCall } from '../calls/callStore';
-import { shouldUseNativeIOSMicrophone } from '../native/nativeAudio';
+import { fakeActiveCall } from '../../test/utils/fakeActiveCall';
+import { activeCallAtom, callStartingAtom } from '../calls/callStore';
+import { hasActiveNativeIOSCapture, shouldUseNativeIOSMicrophone } from '../native/nativeAudio';
+import * as liveVoice from './voice/startLiveVoiceRecording';
 import { composersHoldUnsavedWork } from './roomInputDrafts';
 import { useRoomInputVoice } from './useRoomInputVoice';
 import { liveCaptureAtom } from './capture/liveCapture';
@@ -21,10 +23,11 @@ vi.mock('../matrix/hooks/useMediaConfig', () => ({ useMediaConfig: () => ({}) })
 vi.mock('../native/nativeAudio', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../native/nativeAudio')>()),
   shouldUseNativeIOSMicrophone: vi.fn(() => false),
+  hasActiveNativeIOSCapture: vi.fn(() => false),
 }));
 
 const ROOM_ID = '!example:example.org';
-const room = { roomId: ROOM_ID, name: 'Example room' } as unknown as Room;
+const room = { roomId: ROOM_ID, name: 'Example room', getMembers: () => [] } as unknown as Room;
 const HOMESERVER = 'https://example.org';
 const mx = {
   getUserId: () => '@me:example.org',
@@ -67,6 +70,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.mocked(shouldUseNativeIOSMicrophone).mockReset().mockReturnValue(false);
+  vi.mocked(hasActiveNativeIOSCapture).mockReset().mockReturnValue(false);
 });
 
 it('keeps its Discard question up, busy, until the disk copy is gone', async () => {
@@ -165,18 +169,23 @@ it.each([true, false])(
     expect(microphone.disabled).toBe(false);
     act(() => store.set(callStartingAtom, { roomId: ROOM_ID }));
     expect(microphone.disabled).toBe(native);
+    const { active, setPhase } = fakeActiveCall();
     act(() => {
-      store.set(activeCallAtom, { kind: 'room' } as ActiveCall);
+      store.set(activeCallAtom, active);
       store.set(callStartingAtom, undefined);
     });
     expect(microphone.disabled).toBe(native);
-    act(() => store.set(activeCallAtom, undefined));
+    act(() => setPhase('failed'));
     expect(microphone.disabled).toBe(false);
+    const start = vi.spyOn(liveVoice, 'startLiveVoiceRecording').mockResolvedValue(true);
+    fireEvent.click(microphone);
+    expect(start).toHaveBeenCalledOnce();
+    expect(store.get(activeCallAtom)).toBe(active);
   }
 );
 
-it('disables voice Resume while a native iOS call starts', () => {
-  vi.mocked(shouldUseNativeIOSMicrophone).mockReturnValue(true);
+it('blocks native voice Resume during a call but allows it once the call fails', () => {
+  vi.mocked(hasActiveNativeIOSCapture).mockReturnValue(true);
   const store = createStore();
   const snapshot: VoiceCaptureSnapshot = {
     phase: 'paused',
@@ -206,7 +215,14 @@ it('disables voice Resume while a native iOS call starts', () => {
   expect(button.disabled).toBe(true);
   fireEvent.click(button);
   expect(resume).not.toHaveBeenCalled();
-  act(() => store.set(callStartingAtom, undefined));
+  const { active, setPhase } = fakeActiveCall();
+  act(() => {
+    store.set(activeCallAtom, active);
+    store.set(callStartingAtom, undefined);
+  });
+  expect(button.disabled).toBe(true);
+  act(() => setPhase('failed'));
+  expect(button.disabled).toBe(false);
   fireEvent.click(button);
   expect(resume).toHaveBeenCalledOnce();
 });

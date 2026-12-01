@@ -218,33 +218,36 @@ export const createVoiceCaptureSession = (
     generation.detach?.();
     generation.detach = undefined;
     const { recorder, journal } = generation;
-    if (journal && recorder && !forget) {
-      // Keep the journal without finalizing native capture. A browser stop can still
-      // deliver its last audio before the lock goes. Remove copies with no audio.
+    const flush = journal && recorder && !forget;
+    if (flush) {
+      // Only the old journal receives the tail. Reset cannot park it in the new account.
       let count = generation.chunks.length;
+      const elapsedMs = elapsed(generation);
+      const onData = (event: Event) => {
+        const { data } = event as BlobEvent;
+        if (data.size === 0) return;
+        void journal.append(count, data, elapsedMs).catch(() => undefined);
+        count += 1;
+      };
       const keep = () => {
+        clearTimeout(giveUp);
+        recorder.removeEventListener('dataavailable', onData);
+        recorder.removeEventListener('stop', keep);
+        if (recorder.cancel) recorder.removeEventListener('error', keep);
         if (count) journal.release();
         else void journal.remove();
       };
-      if (recorder.cancel) keep();
-      else {
-        const elapsedMs = elapsed(generation);
-        const giveUp = setTimeout(keep, VOICE_RECORDER_STOP_TIMEOUT_MS);
-        recorder.addEventListener('dataavailable', (event) => {
-          const { data } = event as BlobEvent;
-          if (data.size === 0) return;
-          void journal.append(count, data, elapsedMs).catch(() => undefined);
-          count += 1;
-        });
-        recorder.addEventListener('stop', () => {
-          clearTimeout(giveUp);
-          keep();
-        });
-      }
+      const giveUp = setTimeout(() => {
+        keep();
+        recorder.cancel?.();
+      }, VOICE_RECORDER_STOP_TIMEOUT_MS);
+      recorder.addEventListener('dataavailable', onData);
+      recorder.addEventListener('stop', keep);
+      if (recorder.cancel) recorder.addEventListener('error', keep);
     } else generation.removed = journal?.remove();
     if (recorder) {
       try {
-        if (recorder.cancel) recorder.cancel();
+        if (recorder.cancel && !flush) recorder.cancel();
         else if (recorder.state !== 'inactive') recorder.stop();
       } catch {
         /* Tracks still release below. */

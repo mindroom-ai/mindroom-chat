@@ -18,16 +18,12 @@ import { playChime } from '../notifications/playChime';
 import { CanvasIndexFeature } from '../canvas/CanvasIndexFeature';
 import { InviteNotifications } from '../notifications/InviteNotifications';
 
-import { activeCallAtom, callStartingAtom, type ActiveCall } from '../calls/callStore';
+import { activeCallAtom, callStartingAtom } from '../calls/callStore';
+import { fakeActiveCall } from '../../test/utils/fakeActiveCall';
 import { liveCaptureAtom } from '../composer/capture/liveCapture';
 import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
-import { shouldUseNativeIOSMicrophone } from '../native/nativeAudio';
+import * as nativeAudio from '../native/nativeAudio';
 import { NativeIOSCaptureCallFeature } from './ClientNonUIFeatures';
-
-vi.mock('../native/nativeAudio', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../native/nativeAudio')>()),
-  shouldUseNativeIOSMicrophone: vi.fn(),
-}));
 
 type Store = ReturnType<typeof createStore>;
 
@@ -435,23 +431,21 @@ describe('CanvasIndexFeature', () => {
 });
 
 describe('NativeIOSCaptureCallFeature', () => {
-  it.each(['start', 'active'] as const)(
-    'parks native audio synchronously on call %s, not WebKit audio',
+  it.each(['start', 'active', 'phase'] as const)(
+    'parks actual native audio on call %s, not WebKit audio or a retained failed call',
     async (stage) => {
       const store = createStore();
-      const park = vi.fn();
+      const { active, setPhase } = fakeActiveCall('failed');
+      const ownsNative = vi.spyOn(nativeAudio, 'hasActiveNativeIOSCapture').mockReturnValue(false);
+      const preference = vi
+        .spyOn(nativeAudio, 'shouldUseNativeIOSMicrophone')
+        .mockReturnValue(false);
+      const park = vi.fn(() => ownsNative.mockReturnValue(false));
       const session = {
         park,
         getSnapshot: () => ({ phase: 'recording' }),
       } as unknown as VoiceCaptureSession;
       store.set(liveCaptureAtom, { kind: 'voice', session });
-      const update = (busy: boolean) => {
-        if (stage === 'start')
-          store.set(callStartingAtom, busy ? { roomId: '!room:server' } : undefined);
-        else store.set(activeCallAtom, busy ? ({ kind: 'room' } as ActiveCall) : undefined);
-      };
-      const useNative = vi.mocked(shouldUseNativeIOSMicrophone);
-      useNative.mockReturnValue(false);
       let renderer: ReactTestRenderer | undefined;
       await act(async () => {
         renderer = create(
@@ -459,15 +453,31 @@ describe('NativeIOSCaptureCallFeature', () => {
         );
       });
       try {
-        update(true);
+        await act(async () => store.set(callStartingAtom, { roomId: '!room:server' }));
         expect(park).not.toHaveBeenCalled();
-        update(false);
-        useNative.mockReturnValue(true);
-        update(true);
+        await act(async () => store.set(callStartingAtom, undefined));
+        ownsNative.mockReturnValue(true);
+        // The preference has changed to System default since the native recorder started.
+        await act(async () => store.set(activeCallAtom, active));
+        expect(park).not.toHaveBeenCalled();
+        if (stage === 'start') {
+          await act(async () => {
+            store.set(callStartingAtom, { roomId: '!room:server' });
+            expect(park).toHaveBeenCalledOnce();
+          });
+        } else if (stage === 'active') {
+          await act(async () => {
+            store.set(activeCallAtom, fakeActiveCall().active);
+            expect(park).toHaveBeenCalledOnce();
+          });
+        } else {
+          await act(async () => setPhase('connecting'));
+        }
         expect(park).toHaveBeenCalledOnce();
       } finally {
         await act(async () => renderer?.unmount());
-        useNative.mockReset();
+        ownsNative.mockRestore();
+        preference.mockRestore();
       }
     }
   );
