@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import 'fake-indexeddb/auto';
 import { useEffect } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
@@ -9,13 +10,16 @@ import {
   KnownMembership,
   RelationType,
   Room,
+  type Thread,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { deleteCacheStoreDb } from '../event-store/cache/db';
+import { saveThreadEventsToCache } from '../event-store/cache/eventRepository';
 import { createBackfillScheduler } from '../event-store/engine';
 import { threadForkContent } from '../event-store/threads/threadFork';
 import { useFullThreadConversationCost } from './useFullThreadConversationCost';
 
-const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
+const fixture = (fork = false, childUsd = fork ? 3 : 2, sessionId?: string) => {
   const viewerId = '@me:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId: viewerId });
   const room = new Room('!room:example.org', mx, viewerId);
@@ -54,6 +58,7 @@ const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
     threadId: '$child',
     viewerId,
     scheduler: createBackfillScheduler(),
+    sessionId,
     ownEvents,
     ignoredUserIds: new Set<string>(),
     enabled: true,
@@ -65,6 +70,7 @@ const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
     prefixUnavailable: boolean;
     watching: boolean;
     canPaginateBack?: boolean;
+    renderedEvents?: MatrixEvent[];
   } = {
     prefixEvents: fork ? [parentRoot, new MatrixEvent(forkPoint)] : [],
     prefixComplete: !fork,
@@ -72,12 +78,19 @@ const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
     watching: false,
   };
   const view = renderHook(
-    ({ prefixEvents, prefixComplete, prefixUnavailable, watching, canPaginateBack }) => {
+    ({
+      prefixEvents,
+      prefixComplete,
+      prefixUnavailable,
+      watching,
+      canPaginateBack,
+      renderedEvents,
+    }) => {
       const cost = useFullThreadConversationCost({
         ...base,
         prefixEvents,
         prefixUnavailable,
-        events: [...prefixEvents, ...ownEvents],
+        ownEvents: renderedEvents ?? ownEvents,
         history: {
           sdkLoaded: true,
           canPaginateBack: canPaginateBack ?? true,
@@ -101,7 +114,8 @@ const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
       hasUnknownCost,
     });
   };
-  const load = async () => act(async () => view.result.current.loadFullCost?.());
+  const load = async (force = false) =>
+    act(async () => view.result.current.loadFullCost?.({ force }));
   return {
     ...view,
     mx,
@@ -116,6 +130,62 @@ const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
     load,
   };
 };
+
+it('counts only its own replies before and after loading a complete cache with nested threads', async () => {
+  const sessionId = 'warm-nested-cost';
+  const view = fixture(false, 2, sessionId);
+  const root = view.room.findEventById('$child')!;
+  const rows = [
+    view.raw('$other-root', 3, { 'm.relates_to': { 'm.in_reply_to': { event_id: '$child' } } }),
+    view.reply('$earlier', 4, 1),
+    view.reply('$other-reply', 4, 4, '$other-root'),
+    view.childReply,
+  ];
+  const renderedEvents = [root, ...rows.map((row) => new MatrixEvent(row))];
+  const timelineSet = view.room.getUnfilteredTimelineSet();
+  vi.spyOn(view.room, 'getThread').mockReturnValue({
+    rootEvent: root,
+    events: renderedEvents,
+    timelineSet,
+    getUnfilteredTimelineSet: () => timelineSet,
+  } as unknown as Thread);
+  try {
+    await saveThreadEventsToCache(
+      sessionId,
+      view.room.roomId,
+      '$child',
+      rows,
+      root.event,
+      null,
+      true,
+      true,
+      2,
+      true
+    );
+    const props = {
+      renderedEvents,
+      prefixEvents: [],
+      prefixComplete: true,
+      prefixUnavailable: false,
+      watching: false,
+    };
+    const expectOwnTotal = () => {
+      view.expectTotal(3);
+      expect(view.result.current.cost?.byEventId.get('$reply')?.replyCount).toBe(2);
+      expect(view.result.current.cost?.byEventId.has('$other-reply')).toBe(false);
+    };
+    view.rerender({ ...props, canPaginateBack: false });
+    expectOwnTotal();
+    await view.load(true);
+    // Only the loaded history can keep the total exact once the visible window is incomplete.
+    view.rerender({ ...props, canPaginateBack: true });
+    expectOwnTotal();
+    expect(view.relations).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    await deleteCacheStoreDb(sessionId);
+  }
+});
 
 it('invalidates a detached reply redacted while Details is watching, then rereads it', async () => {
   const view = fixture();

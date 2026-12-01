@@ -12,6 +12,7 @@ import {
   type ThreadSummaryHistory,
 } from '../event-store/threads/threadSummaryTimeline';
 import { useThreadConversationCostSummary } from '../event-store/threads/useThreadConversationCost';
+import { eventBelongsToThread } from '../event-store/threads/threadUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getSerializedReplacementEventId } from '../matrix/editEvent';
@@ -45,7 +46,6 @@ export const useFullThreadConversationCost = ({
   viewerId,
   ignoredUserIds,
   history,
-  events,
   ownEvents,
   prefixEvents,
   prefixEdits,
@@ -62,7 +62,6 @@ export const useFullThreadConversationCost = ({
   viewerId?: string;
   ignoredUserIds: ReadonlySet<string>;
   history: ThreadSummaryHistory;
-  events: MatrixEvent[];
   ownEvents: MatrixEvent[];
   prefixEvents: MatrixEvent[];
   prefixEdits?: MatrixEvent[];
@@ -142,12 +141,17 @@ export const useFullThreadConversationCost = ({
     const accessible = (event: MatrixEvent) => ids.has(event.getRoomId() ?? room.roomId);
     return [prefixEvents.filter(accessible), prefixEdits?.filter(accessible)] as const;
   }, [accessibleRooms, prefixBlocked, prefixEdits, prefixEvents, room.roomId]);
+  const ownThreadOnly = useMemo(
+    () => ownEvents.filter((event) => eventBelongsToThread(event, threadId)),
+    [ownEvents, threadId]
+  );
+  const sdkEvents = thread?.events;
   const costEvents = useMemo(() => {
-    if (prefixBlocked) return [...accessiblePrefix, ...ownEvents];
-    if (!full) return events;
+    if (!full) return [...accessiblePrefix, ...ownThreadOnly];
     const prefix = history.prefixComplete ? accessiblePrefix : (full.prefix?.events ?? []);
-    return [...prefix, ...mergeThreadHistoryEvents(full.own, ownEvents, thread?.events ?? [])];
-  }, [accessiblePrefix, events, full, history.prefixComplete, ownEvents, prefixBlocked, thread]);
+    const sdkThreadOnly = sdkEvents?.filter((event) => eventBelongsToThread(event, threadId)) ?? [];
+    return [...prefix, ...mergeThreadHistoryEvents(full.own, ownThreadOnly, sdkThreadOnly)];
+  }, [accessiblePrefix, full, history.prefixComplete, ownThreadOnly, sdkEvents, threadId]);
   const getTimelineSet = useMemo(
     () =>
       createCostTimelineSetReader(
@@ -166,7 +170,7 @@ export const useFullThreadConversationCost = ({
     getTimelineSet,
   });
   const view = useLatestRef({
-    sources: { mx, sessionId, scheduler, liveEvents: ownEvents },
+    sources: { mx, sessionId, scheduler, liveEvents: ownThreadOnly },
     enabled,
     inWindow,
     prefixBlocked,

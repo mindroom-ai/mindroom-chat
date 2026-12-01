@@ -8,6 +8,8 @@ import {
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
 import { flushThreadSyncGap } from './activeThreadSyncGaps';
+import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
+import { getThreadCursorAnchor } from '../../event-store/cache/eventRepository';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { isPendingLocalEchoThreadRoot } from '../../event-store/threads/threadRouteUtils';
 import {
@@ -265,24 +267,39 @@ export const runThreadOpenSdkBootstrap = async ({
 export const reconcileCachedThreadBackwardToken = ({
   cachedPage,
   firstThreadTimeline,
+  sdkHasReplyCoverage,
   threadEvents,
   threadId,
 }: {
   cachedPage?: HydratedThreadCachePage;
   firstThreadTimeline?: EventTimeline;
+  sdkHasReplyCoverage: boolean;
   threadEvents: MatrixEvent[];
   threadId: string;
 }): void => {
+  if (!firstThreadTimeline || cachedPage?.beforeToken === undefined) return;
+  const cursor = cachedPage.beforeToken;
   const start = findEarliestLoadedThreadReplyByCacheOrder(threadEvents, threadId);
   if (
-    firstThreadTimeline &&
-    cachedPage?.beforeToken !== undefined &&
-    (cachedPage.beforeToken !== null || cachedPage.snapshotComplete) &&
-    ((typeof cachedPage.beforeToken === 'string' &&
-      firstThreadTimeline.getPaginationToken(Direction.Backward) === null) ||
-      !start ||
-      cachedPage.events.some((event) => event.event_id === start.getId()))
+    typeof cursor === 'string' &&
+    firstThreadTimeline.getPaginationToken(Direction.Backward) === null
   ) {
-    firstThreadTimeline.setPaginationToken(cachedPage.beforeToken, Direction.Backward);
-  }
+    if (sdkHasReplyCoverage) return;
+    const cachedStart = findEarliestLoadedThreadReplyByCacheOrder(
+      cachedPage.hydratedEvents ?? [],
+      threadId
+    );
+    const cachedAnchor = getThreadCursorAnchor(cachedStart?.event);
+    const sdkAnchor = getThreadCursorAnchor(start?.event);
+    if (
+      sdkAnchor &&
+      (!cachedAnchor || compareCachedPaginationAnchors(cachedAnchor, sdkAnchor) >= 0)
+    )
+      return;
+  } else if (
+    (cursor === null && !cachedPage.snapshotComplete) ||
+    (start && !cachedPage.events.some((event) => event.event_id === start.getId()))
+  )
+    return;
+  firstThreadTimeline.setPaginationToken(cursor, Direction.Backward);
 };

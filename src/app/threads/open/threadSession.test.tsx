@@ -19,6 +19,7 @@ import {
 } from '../../event-store/cache/eventRepository';
 import * as timelineDebug from '../../diagnostics/timelineDebug';
 import { createBackfillScheduler } from '../../event-store/engine';
+import { isThreadHistoryComplete } from '../../event-store/threads/threadSummaryTimeline';
 import {
   readThreadConversationHistory,
   summarizeConversationHistory,
@@ -446,6 +447,53 @@ describe('thread session opening', () => {
       view.unmount();
     }
   });
+
+  it.each([
+    { count: 3, olderCache: false },
+    { count: 3, olderCache: true },
+    { count: 4, olderCache: false },
+  ])(
+    'preserves a null SDK cursor when it covers the root or the cache adds no older replies (%j)',
+    async ({ count, olderCache }) => {
+      const fixture = openFixture();
+      const { room } = fixture.runtime;
+      const reply = (n: number) =>
+        new MatrixEvent({ ...fixture.reply.event, event_id: `$r${n}`, origin_server_ts: n + 1 });
+      const replies = [reply(2), reply(3), reply(4)];
+      fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count } } });
+      fixture.getThread.mockReturnValue({
+        ...room.getThread('$a'),
+        events: [fixture.root, ...replies],
+      } as Thread);
+      fixture.timeline.setPaginationToken(null, Direction.Backward);
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
+        fixture.cache(false, [olderCache ? reply(1) : replies[2]!], {
+          beforeToken: 'before-cached',
+        })
+      );
+      const view = renderOpen(fixture.runtime, {
+        roomId: room.roomId,
+        threadId: '$a',
+        eventId: '$r4',
+      });
+      try {
+        await act(async () => undefined);
+        const { open, history } = view.session.snapshot;
+        const cursor = fixture.timeline.getPaginationToken(Direction.Backward);
+        expect(cursor).toBeNull();
+        if (count === 3) expect(history.hasMoreCachedBack).toBe(false);
+        expect(
+          isThreadHistoryComplete({
+            sdkLoaded: open.sdkReady && !history.hasIncompleteSlice,
+            canPaginateBack: typeof cursor === 'string',
+            hasMoreCachedBack: history.hasMoreCachedBack,
+          })
+        ).toBe(count === 3);
+      } finally {
+        view.unmount();
+      }
+    }
+  );
 
   it.each(['cached-older', undefined])(
     'keeps older history available on a disjoint targeted open with no SDK cursor (%s)',

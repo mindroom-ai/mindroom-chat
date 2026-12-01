@@ -411,11 +411,13 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
             const completeCache = cacheResult?.shouldContinue === false;
+            const sdkHasReplyCoverage = hasReplyCoverage(room, threadId, threadEvents);
             reconcileCachedThreadBackwardToken({
               // Count-proven pages can reach the start without recording a cursor.
               cachedPage:
                 completeCache && cachedPage ? { ...cachedPage, beforeToken: null } : cachedPage,
               firstThreadTimeline: firstTimeline,
+              sdkHasReplyCoverage,
               threadEvents,
               threadId,
             });
@@ -443,8 +445,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 ?.getUnfilteredTimelineSet()
                 .getLiveTimeline()
                 .getPaginationToken(Direction.Forward);
-              const hasIncompleteSlice =
-                startsAtRoot && !hasReplyCoverage(room, threadId, threadEvents);
+              const hasIncompleteSlice = startsAtRoot && !sdkHasReplyCoverage;
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },

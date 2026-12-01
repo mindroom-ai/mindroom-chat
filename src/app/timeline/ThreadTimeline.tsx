@@ -345,7 +345,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     sessionId,
     scheduler: engine.scheduler,
     history: threadHistory,
-    events: threadEvents,
     ownEvents: ownThreadEvents,
     prefixEvents: forkPrefix.events,
     prefixEdits: forkPrefix.edits,

@@ -203,6 +203,18 @@ describe('summarizeLoadedThreadCost', () => {
     expect(cost?.complete).toBe(false);
   });
 
+  it('does not count replies from a different thread in the SDK window', async () => {
+    const thread = await setup([message('$r1', AGENT, '2')], { fetched: true });
+    thread.events.push(
+      message('$nested', AGENT, '4', {
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$other-root' },
+      })
+    );
+    const cost = summarizeLoadedThreadCost(thread, PERSON);
+    expect(cost?.complete).toBe(true);
+    expect(cost?.replies).toEqual([{ eventId: '$r1', usd: 2 }]);
+  });
+
   it('is complete once the thread is fetched with no older page', async () => {
     const thread = await setup([message('$r1', AGENT, '0.25')], { fetched: true });
 
