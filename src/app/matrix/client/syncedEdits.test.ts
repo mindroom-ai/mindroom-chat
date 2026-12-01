@@ -1,4 +1,4 @@
-import { ClientEvent, MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, MatrixEventEvent, type MatrixClient } from 'matrix-js-sdk';
 import { EventEmitter } from 'events';
 import { describe, expect, it } from 'vitest';
 import {
@@ -10,6 +10,7 @@ import {
   onSyncedEditForgotten,
 } from './syncedEdits';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
+import { isAgentStopButton, isStaleStopReactionKey } from '../protocol/stopReaction';
 
 // Regression (P2-e2ee-F002): a device without the room's keys showed a stopped reply as streaming
 // for good. The SDK never puts an edit it cannot decrypt on its reply, but MindRoom keeps each
@@ -41,6 +42,13 @@ const edit = (eventId: string, ts: number, status: string, sender = AGENT) =>
     },
   });
 
+const decrypt = async (event: MatrixEvent, content = { msgtype: 'm.text', body: 'done' }) => {
+  await event.attemptDecryption({
+    decryptEvent: async () => ({ clearEvent: { type: 'm.room.message', content } }),
+  } as never);
+  return event;
+};
+
 describe('the edit that finished a reply', () => {
   it('is known from its status in the clear, without the room keys', () => {
     const mx = Object.assign(new EventEmitter(), {
@@ -64,15 +72,6 @@ describe('the edit that finished a reply', () => {
 });
 
 describe('the copy of a finishing edit the client counts by', () => {
-  const decrypted = async (event: MatrixEvent) => {
-    await event.attemptDecryption({
-      decryptEvent: async () => ({
-        clearEvent: { type: 'm.room.message', content: { msgtype: 'm.text', body: 'done' } },
-      }),
-    } as never);
-    return event;
-  };
-
   it('is the newest edit, and of two copies of one edit the one the client can read', async () => {
     const mx = Object.assign(new EventEmitter(), {
       getRoom: () => null,
@@ -83,7 +82,7 @@ describe('the copy of a finishing edit the client counts by', () => {
     withBundle.makeReplaced(edit('$done', 5, 'completed'));
     const synced = edit('$done', 5, 'completed');
     mx.emit(ClientEvent.Event, synced);
-    await decrypted(synced);
+    await decrypt(synced);
     expect(getFinishingEdit(withBundle)).toBe(synced);
 
     // A newer finishing edit wins, readable or not.
@@ -137,6 +136,57 @@ describe('a redacted edit the client kept', () => {
     room = { redactedBundledEdits: new Set<string>() };
 
     expect(getSyncedEdit('$reply')).toBeUndefined();
+  });
+});
+
+describe('an encrypted retry the client cannot decrypt', () => {
+  it.each([
+    ['a late finish', 100, false],
+    ['a redacted finish', 200, true],
+  ] as const)('streams again after %s', async (_, finishTs, redact) => {
+    const mx = Object.assign(new EventEmitter(), {
+      getRoom: () => null,
+    }) as unknown as MatrixClient;
+    keepSyncedEdits(mx);
+    const finish = edit('$a-finish', finishTs, 'completed');
+    const retry = edit('$z-retry', 200, 'streaming');
+    const reaction = new MatrixEvent({ type: 'm.reaction', sender: AGENT });
+    const timelineSet = {
+      relations: { getChildEventsForEvent: () => undefined },
+    } as unknown as Parameters<typeof isEventStreaming>[2];
+
+    mx.emit(ClientEvent.Event, finish);
+    if (redact) {
+      finish.makeRedacted(
+        new MatrixEvent({ type: 'm.room.redaction', sender: AGENT, redacts: '$a-finish' }),
+        {} as Parameters<MatrixEvent['makeRedacted']>[1]
+      );
+    }
+    expect(hasStreamEnded(reply)).toBe(true);
+    expect(isStreamingByServer(reply)).toBe(false);
+    expect(isEventStreaming(reply, undefined, timelineSet)).toBe(false);
+    expect(isStaleStopReactionKey('🛑', reply)).toBe(true);
+
+    mx.emit(ClientEvent.Event, retry);
+    await retry.attemptDecryption({
+      decryptEvent: () => Promise.reject(new Error('missing key')),
+    } as never);
+    expect(retry.isDecryptionFailure()).toBe(true);
+    if (!redact) {
+      await decrypt(finish);
+      mx.emit(MatrixEventEvent.Decrypted, finish);
+    }
+    expect(isStreamingByServer(reply)).toBe(true);
+    expect(hasStreamEnded(reply)).toBe(false);
+    expect(isEventStreaming(reply, undefined, timelineSet)).toBe(true);
+    expect(isStaleStopReactionKey('🛑', reply)).toBe(false);
+    expect(isAgentStopButton('🛑', [reaction], reply)).toBe(true);
+
+    // Opening the original reply, even with the old finish applied, still allows stopping the retry.
+    const readable = await decrypt(new MatrixEvent({ ...reply.event }));
+    if (!redact) readable.makeReplaced(finish);
+    expect(isStaleStopReactionKey('🛑', readable)).toBe(false);
+    expect(isAgentStopButton('🛑', [reaction], readable)).toBe(true);
   });
 });
 

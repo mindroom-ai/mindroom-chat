@@ -19,12 +19,21 @@ import { getMxIdLocalPart } from './matrix';
 import {
   getSerializedReplacementEventId,
   getShallowSerializedReplacementEvent,
+  isEventOrderedAfter,
   isSameSenderEditEvent,
 } from './editEvent';
-import { copyResolvedEditMetadata, STREAM_STATUS_TS_KEY } from './protocol/editMetadata';
+import {
+  BORROWED_AI_RUN_KEY,
+  copyResolvedEditMetadata,
+  STREAM_STATUS_TS_KEY,
+} from './protocol/editMetadata';
 import { getAppliedEdit, isUsableEdit } from './protocol/untrustedContent';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from './protocol/toolApproval';
-import { hasTerminalStreamMetadata, STREAM_STATUS_KEY } from './protocol/aiRun';
+import {
+  AI_RUN_METADATA_KEY,
+  hasTerminalStreamMetadata,
+  STREAM_STATUS_KEY,
+} from './protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
 import { isRecord } from '../lib/isRecord';
 import { mxcUrlToHttp } from './mediaUrl';
@@ -388,13 +397,7 @@ export const isMembershipChanged = (mEvent: MatrixEvent): boolean => {
   return content.membership !== previous.membership || content.reason !== previous.reason;
 };
 
-/** Whether `a` comes after `b`: a later server timestamp, or the greater event ID on a tie. */
-export const isEventOrderedAfter = (a: MatrixEvent, b: MatrixEvent): boolean => {
-  const aTs = a.getTs();
-  const bTs = b.getTs();
-  if (aTs !== bTs) return aTs > bTs;
-  return (a.getId() ?? '') > (b.getId() ?? '');
-};
+export { isEventOrderedAfter } from './editEvent';
 
 /**
  * The newest of the candidate replacements by the target's sender, by timestamp and then event
@@ -461,6 +464,7 @@ const fillMetadataFromOlderEdits = (latest: MatrixEvent, older: MatrixEvent[]): 
   Object.entries(borrowed).forEach(([key, value]) => {
     if (newContent[key] !== undefined || wrapper[key] !== undefined) return;
     newContent[key] = value;
+    if (key === AI_RUN_METADATA_KEY) newContent[BORROWED_AI_RUN_KEY] = true;
     const source = key === STREAM_STATUS_KEY ? older.find(carriesStreamStatus) : undefined;
     if (source) newContent[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
   });

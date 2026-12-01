@@ -7,9 +7,61 @@ import {
   isFinishedAgentReply,
   readLiveReplyStatus,
   readOwnStreamStatus,
+  readReplyPhase,
   withoutAiRunCost,
 } from './aiRun';
 import { STREAM_STATUS_TS_KEY } from './editMetadata';
+
+describe('reply lifecycle metadata', () => {
+  // Each row crosses a stream status with a running, terminal, status-less and absent run.
+  const runs = [
+    { version: 1, status: 'running' },
+    { version: 1, status: 'cached' },
+    { version: 1 },
+    undefined,
+  ];
+
+  it.each([
+    ['own active', 'streaming', false, ['live', 'ended', 'live', 'live']],
+    ['own terminal', 'completed', false, ['ended', 'ended', 'ended', 'ended']],
+    ['own pause', 'approval_pending', false, ['paused', 'ended', 'paused', 'paused']],
+    ['borrowed active', 'streaming', true, ['live', 'ended', 'live', 'live']],
+    ['borrowed terminal', 'completed', true, ['live', 'ended', 'ended', 'ended']],
+    ['borrowed pause', 'approval_pending', true, ['live', 'ended', 'paused', 'paused']],
+    ['record active', { state: 'streaming' }, false, ['live', 'ended', 'live', 'live']],
+    ['record terminal', { status: 'cancelled' }, false, ['ended', 'ended', 'ended', 'ended']],
+    [
+      'record pause',
+      { status: 'approval_pending' },
+      false,
+      ['paused', 'ended', 'paused', 'paused'],
+    ],
+    ['no stream status', undefined, false, ['live', 'ended', undefined, undefined]],
+    ['unknown stream status', 'future', false, ['live', 'ended', undefined, undefined]],
+  ] as const)('reads the phase with %s', (_, status, borrowed, expected) => {
+    const contents = runs.map((run) => ({
+      'io.mindroom.ai_run': run,
+      'io.mindroom.stream_status': status,
+      ...(borrowed ? { [STREAM_STATUS_TS_KEY]: 2000 } : {}),
+    }));
+    expect(contents.map(readReplyPhase)).toEqual(expected);
+  });
+
+  it('uses a status-less run alone for the reply spinner, not for the live overlay', () => {
+    const content = { 'io.mindroom.ai_run': { version: 1 } };
+    expect(isAiRunStreaming(content)).toBe(true);
+    expect(readLiveReplyStatus(content)).toBeUndefined();
+  });
+
+  it('ends the live overlay without treating a conflicting stream status as success', () => {
+    const content = {
+      'io.mindroom.ai_run': { version: 1, status: 'completed' },
+      'io.mindroom.stream_status': 'streaming',
+    };
+    expect(readLiveReplyStatus(content)).toBe('completed');
+    expect(isFinishedAgentReply(content)).toBe(false);
+  });
+});
 
 describe('getAiRunInfo', () => {
   it.each(['steer', 'queued', 1])(

@@ -919,10 +919,14 @@ describe('useLiveReplyContent', () => {
     expect(shown()['io.mindroom.reasoning']).toEqual(finalReasoning);
   });
 
-  it('preserves a fresh matching live snapshot before stream_status arrives so subsequent deltas apply', () => {
+  it.each([
+    ['without run metadata', {}],
+    ['with status-less run metadata', { 'io.mindroom.ai_run': { version: 1 } }],
+  ])('keeps early snapshots when stream status is missing %s', (_, metadata) => {
     const plainContent: IContent = {
       msgtype: 'm.text',
       body: 'Thinking...',
+      ...metadata,
     };
     ingest(snapshot(0, 'Hello'));
     render(plainContent);

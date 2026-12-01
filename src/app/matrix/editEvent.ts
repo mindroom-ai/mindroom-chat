@@ -1,6 +1,14 @@
 import { IEvent, MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { isRecord } from '../lib/isRecord';
 
+/** Whether `a` comes after `b`: a later server timestamp, or the greater event ID on a tie. */
+export const isEventOrderedAfter = (a: MatrixEvent, b: MatrixEvent): boolean => {
+  const aTs = a.getTs();
+  const bTs = b.getTs();
+  if (aTs !== bTs) return aTs > bTs;
+  return (a.getId() ?? '') > (b.getId() ?? '');
+};
+
 type StructuredCloneGlobal = typeof globalThis & {
   structuredClone?: <T>(value: T) => T;
 };

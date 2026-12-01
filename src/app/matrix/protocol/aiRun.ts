@@ -1,4 +1,4 @@
-import { STREAM_STATUS_TS_KEY } from './editMetadata';
+import { BORROWED_AI_RUN_KEY, STREAM_STATUS_TS_KEY } from './editMetadata';
 
 const AI_RUN_METADATA_KEY = 'io.mindroom.ai_run';
 
@@ -375,30 +375,64 @@ export const readStreamStatus = (content: Record<string, unknown>): string | und
  * edit (`getEditedEvent`, which marks it with `STREAM_STATUS_TS_KEY`): that one says how an earlier
  * run ended or paused, so it does not outweigh a run status that says the edit's own run goes on.
  */
-export const readOwnStreamStatus = (content: Record<string, unknown>): string | undefined => {
-  const newContent = isRecord(content['m.new_content']) ? content['m.new_content'] : undefined;
-  const borrowed =
-    newContent?.[STREAM_STATUS_TS_KEY] !== undefined || content[STREAM_STATUS_TS_KEY] !== undefined;
-  return borrowed ? undefined : readStreamStatus(content);
-};
+export const readOwnStreamStatus = (content: Record<string, unknown>): string | undefined =>
+  hasEditMarker(content, STREAM_STATUS_TS_KEY) ? undefined : readStreamStatus(content);
+
+const hasEditMarker = (content: Record<string, unknown>, key: string): boolean =>
+  content[key] !== undefined ||
+  (isRecord(content['m.new_content']) && content['m.new_content'][key] !== undefined);
 
 const readAiRunStatus = (content: Record<string, unknown>): string | undefined =>
   asString(getAiRunMetadata(content)?.status)?.toLowerCase();
 
-/** The revision's own stream status, with its run status as a fallback on retry edits. */
-export const readLiveReplyStatus = (content: Record<string, unknown>): string | undefined => {
-  const ownStreamStatus = readOwnStreamStatus(content);
-  if (ownStreamStatus !== undefined) return ownStreamStatus;
+export type ReplyPhase = 'live' | 'paused' | 'ended';
 
-  const aiRunStatus = readAiRunStatus(content);
-  if (aiRunStatus === undefined) return readStreamStatus(content);
-  return TERMINAL_AI_RUN_STATUSES.has(aiRunStatus) ? aiRunStatus : 'streaming';
+const streamPhase = (status: string | undefined): ReplyPhase | undefined => {
+  if (!status) return undefined;
+  if (status === 'approval_pending') return 'paused';
+  if (TERMINAL_STREAM_STATUSES.has(status)) return 'ended';
+  if (ACTIVE_STREAM_STATUSES.has(status)) return 'live';
+  return undefined;
+};
+
+const readReplyState = (content: Record<string, unknown>, includeBorrowed = true) => {
+  const run = readAiRunStatus(content);
+  const runBorrowed = run !== undefined && hasEditMarker(content, BORROWED_AI_RUN_KEY);
+  const runEnded = run !== undefined && TERMINAL_AI_RUN_STATUSES.has(run);
+  if (runEnded && !runBorrowed) return { status: run, phase: 'ended' as const };
+  const streamBorrowed = hasEditMarker(content, STREAM_STATUS_TS_KEY);
+  const status = includeBorrowed || !streamBorrowed ? readStreamStatus(content) : undefined;
+  const phase = streamPhase(status);
+  if (phase && !streamBorrowed) return { status, phase };
+  if (run && (includeBorrowed || !runBorrowed)) {
+    return runEnded
+      ? { status: run, phase: 'ended' as const }
+      : { status: 'streaming', phase: 'live' as const };
+  }
+  return { status, phase };
 };
 
 /**
- * True only when the content itself proves the stream reached a terminal
- * state. Absent or unrecognized metadata returns false — callers must not
- * treat "not terminal" as "still streaming".
+ * Explicit lifecycle evidence, in order: own terminal run status, recognized own stream status
+ * (approval pauses), run status, then borrowed stream status. An inherited run can only supply
+ * a fallback; it cannot veto a retry with an explicit stream status. Unknown or absent statuses
+ * give no phase. A status-less run alone still drives the legacy reply spinner
+ * (`isAiRunStreaming`), but cannot attach live frames.
+ */
+export const readReplyPhase = (content: Record<string, unknown>): ReplyPhase | undefined =>
+  readReplyState(content).phase;
+
+/** The revision's phase without a stream status inherited from an older edit. */
+export const readOwnReplyPhase = (content: Record<string, unknown>): ReplyPhase | undefined =>
+  readReplyState(content, false).phase;
+
+/** The effective status behind the reply phase, for callers that need the status string. */
+export const readLiveReplyStatus = (content: Record<string, unknown>): string | undefined =>
+  readReplyState(content).status;
+
+/**
+ * Evidence used to identify a durable finish for receipts and edit retention. Record-form
+ * stream statuses can end presentation, but must not mark an edit as the durable finish.
  */
 export const hasTerminalStreamMetadata = (content: Record<string, unknown>): boolean => {
   const aiRunStatus = readAiRunStatus(content);
@@ -408,22 +442,9 @@ export const hasTerminalStreamMetadata = (content: Record<string, unknown>): boo
   return !!streamStatus && TERMINAL_STREAM_STATUSES.has(streamStatus);
 };
 
-const endsOrPausesStream = (streamStatus: string | undefined): boolean =>
-  streamStatus === 'approval_pending' ||
-  (!!streamStatus && TERMINAL_STREAM_STATUSES.has(streamStatus));
-
 export const isAiRunStreaming = (content: Record<string, unknown>): boolean => {
-  const aiRunStatus = readAiRunStatus(content);
-  if (aiRunStatus && TERMINAL_AI_RUN_STATUSES.has(aiRunStatus)) return false;
-  // A status the content carries itself ends or pauses the run whatever its run status says; a
-  // borrowed one only when the content has no run status of its own.
-  if (endsOrPausesStream(readOwnStreamStatus(content))) return false;
-  if (aiRunStatus) return true;
-
-  const streamStatus = readStreamStatus(content);
-  if (endsOrPausesStream(streamStatus)) return false;
-  if (streamStatus) return ACTIVE_STREAM_STATUSES.has(streamStatus);
-  return !!getAiRunMetadata(content);
+  const { phase, status } = readReplyState(content);
+  return phase === 'live' || (status === undefined && !!getAiRunMetadata(content));
 };
 
 /** The stream status says it succeeded, or the reply carries no stream status. */

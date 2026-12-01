@@ -1,10 +1,10 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
-import { hasTerminalStreamMetadata, isAiRunStreaming } from './aiRun';
+import { isAiRunStreaming, readReplyPhase, type ReplyPhase } from './aiRun';
 import { type AnnotationEntry, getActiveAnnotationsByKey } from './reactionAnnotations';
 import { getReadableContent } from '../room';
 import { isUnreadableYet } from '../decryptionWaits';
-import { isStreamingByServer } from '../client/syncedEdits';
+import { getCurrentReplyPhase, isStreamingByServer } from '../client/syncedEdits';
 
 /**
  * Stop-button reaction keys the MindRoom backend attaches to streaming
@@ -12,6 +12,17 @@ import { isStreamingByServer } from '../client/syncedEdits';
  * cleanup recognizes both families).
  */
 export const STOP_REACTION_KEYS: ReadonlySet<string> = new Set(['🛑', '⏹️', '⏹']);
+
+// Even a readable encrypted reply may have a newer edit whose key has not arrived.
+const readStopReplyPhase = (event: MatrixEvent): ReplyPhase | undefined =>
+  (event.isEncrypted?.() ? getCurrentReplyPhase(event) : undefined) ??
+  readReplyPhase(getReadableContent(event) ?? {});
+
+const isStopReplyStreaming = (event: MatrixEvent): boolean => {
+  if (isUnreadableYet(event)) return isStreamingByServer(event) === true;
+  const phase = readStopReplyPhase(event);
+  return phase === undefined ? isAiRunStreaming(getReadableContent(event) ?? {}) : phase === 'live';
+};
 
 /**
  * The stop button is ephemeral streaming UI carried as a durable reaction.
@@ -32,7 +43,7 @@ export const isStaleStopReactionKey = (
   // A reply this device cannot read (yet) is stale unless the server says it streams.
   (isUnreadableYet(targetEvent)
     ? isStreamingByServer(targetEvent) !== true
-    : hasTerminalStreamMetadata(getReadableContent(targetEvent) ?? {}));
+    : readStopReplyPhase(targetEvent) === 'ended');
 
 export const getRenderableAnnotationsByKey = (
   relations: Relations | undefined,
@@ -52,7 +63,5 @@ export const isAgentStopButton = (
 ): boolean =>
   key === '🛑' &&
   !!targetEvent &&
-  (isUnreadableYet(targetEvent)
-    ? isStreamingByServer(targetEvent) === true
-    : isAiRunStreaming(getReadableContent(targetEvent) ?? {})) &&
+  isStopReplyStreaming(targetEvent) &&
   events.some((event) => event.getSender() === targetEvent.getSender());
