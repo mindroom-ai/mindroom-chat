@@ -658,6 +658,7 @@
         "usage": "token, maliyet, fiyat, model, araç çağrıları, alt ajanlar, arka plan işleri",
         "plugins": "eklentiler, plugin, uzantılar, entegrasyonlar",
         "appUpdates": "güncelleme, güncellemeler, sürüm, yükseltme, yeniden başlat",
+        "iosMicrophonePriority": "mikrofon, AirPods, Bluetooth, ses, dikte, sesli mesaj",
         "mediaCompression": "ekran görüntüleri, ekran kayıtları, görseller, videolar, sıkıştırma, yükleme boyutu",
         "autoZipLargeFiles": "zip, arşiv, sıkıştır, json, csv, günlük, log, büyük dosyalar, yükleme boyutu"
       },
@@ -681,6 +682,10 @@
         "updateReady": "{{version}} sürümü yüklenmeye hazır.",
         "restartToUpdate": "Güncellemek için yeniden başlat",
         "updateInstallFailed": "Güncellemeyi yüklemek için yeniden başlatılamadı. Tekrar deneyin."
+      },
+      "iosMicrophonePriority": {
+        "title": "Yerleşik mikrofonu tercih et",
+        "description": "Bluetooth kulaklığınızın yüksek kaliteli ses modunda kalması için dikte ve sesli mesaj kayıtlarını bu cihazla yapın."
       },
       "mediaCompression": {
         "title": "Medya sıkıştırma",
@@ -1769,6 +1774,15 @@
       "tools_other": "{{count}} araç",
       "needApproval_one": "{{count}} onay bekliyor",
       "needApproval_other": "{{count}} onay bekliyor",
+      "waitingSecret": "Gizli bilgi bekleniyor",
+      "waitingDesktop": "Bilgisayarda onay bekleniyor",
+      "waitingDesktopHint": "Onay istemi için eşleştirilmiş bilgisayarınızı kontrol edin.",
+      "awaitingSecret": "Gizli bilgi bekleniyor: {{tool}}",
+      "awaitingDesktop": "Bilgisayarda onay bekleniyor: {{tool}}",
+      "openSecretFor": "Gizli bilgiyi girmek için konu dizisini aç: {{tool}}",
+      "noPendingApprovalFound": "Bu görev için bekleyen bir araç onayı bulunamadı.",
+      "waitingCount_one": "{{count}} bekliyor",
+      "waitingCount_other": "{{count}} bekliyor",
       "tokens_one": "{{tokens}} token",
       "tokens_other": "{{tokens}} token",
       "started": "Başladı: {{time}}",
@@ -2757,6 +2771,8 @@
       "jobs_other": "{{count}} iş",
       "jobsWaiting_one": "{{jobs}}, {{count}} onay bekliyor",
       "jobsWaiting_other": "{{jobs}}, {{count}} onay bekliyor",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} bekliyor",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} bekliyor",
       "waitingForAnswer": "Yanıt bekliyor"
     }
   },

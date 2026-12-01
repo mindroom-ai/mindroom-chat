@@ -38,7 +38,10 @@ import { StateEvent } from '../matrix/types/room';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
-import { isMindroomResponderForViewer } from '../matrix/protocol/agentIdentity';
+import {
+  isMindroomAgentUserIdForViewer,
+  isMindroomResponderForViewer,
+} from '../matrix/protocol/agentIdentity';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
@@ -78,6 +81,7 @@ import type { ThreadBackPaginationController } from './threadBackPaginationContr
 import {
   clearVirtualizerHoldOffset,
   useTimelineScrollLedgerController,
+  type WidthReflowControl,
 } from './timelineScrollLedgerController';
 import { useHeldRowsLayout } from './timelineLiveEnd';
 import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
@@ -178,15 +182,18 @@ export const useTrustedRoomAccounts = (room: Room, ignoredUsersSet: ReadonlySet<
       if (
         member.roomId === room.roomId &&
         (member.membership === 'join') !== (previous === 'join') &&
-        (member.userId === boundUserId || rosterAccountIds.has(member.userId))
+        (member.userId === boundUserId ||
+          rosterAccountIds.has(member.userId) ||
+          member.userId === viewerId ||
+          isMindroomAgentUserIdForViewer(member.userId, viewerId))
       ) {
         refreshMembership();
       }
     };
     mx.on(RoomMemberEvent.Membership, onMembership);
     return () => void mx.removeListener(RoomMemberEvent.Membership, onMembership);
-  }, [mx, room.roomId, boundUserId, rosterAccountIds, refreshMembership]);
-  return { trustedAccountIds, viewerId, canCompose };
+  }, [mx, room.roomId, boundUserId, rosterAccountIds, refreshMembership, viewerId]);
+  return { trustedAccountIds, viewerId, canCompose, membershipRevision };
 };
 
 export const roomExpectsVoiceAnswer = (
@@ -253,7 +260,8 @@ export const useTimelineScrollSetup = ({
     if (latestAtTopRef.current) return;
     scrollToBottomRef.current = { count: scrollToBottomRef.current.count + 1, smooth: false };
   }, [latestAtTopRef, scrollToBottomRef]);
-  useFooterBottomPin(scroll.scrollElement, footerProbeRef, followLatestRows);
+  const widthReflowRef = useRef<WidthReflowControl>({});
+  useFooterBottomPin(scroll.scrollElement, footerProbeRef, followLatestRows, widthReflowRef);
   return {
     ...scroll,
     footerProbeRef,
@@ -261,6 +269,7 @@ export const useTimelineScrollSetup = ({
     atBottomAnchorRef,
     scrollToBottomRef,
     latestAtTopRef,
+    widthReflowRef,
   };
 };
 
@@ -276,7 +285,10 @@ export const useTimelineListLedger = (
     backController,
     onThreadTakeover,
     ...ledgerOptions
-  }: Omit<Parameters<typeof useTimelineScrollLedgerController>[0], 'getScrollElement'> & {
+  }: Omit<
+    Parameters<typeof useTimelineScrollLedgerController>[0],
+    'getScrollElement' | 'widthReflowRef'
+  > & {
     startAligned: boolean;
     forceRender: () => void;
     readerScrolledRef: MutableRefObject<ViewScopedFlag>;
@@ -287,6 +299,7 @@ export const useTimelineListLedger = (
   const ledger = useTimelineScrollLedgerController({
     ...ledgerOptions,
     getScrollElement: scroll.getScrollElement,
+    widthReflowRef: scroll.widthReflowRef,
   });
   const virtualizerRef = useLatestRef(ledger.virtualizer);
   const heldLayout = useHeldRowsLayout({
@@ -542,6 +555,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   style={{
                     ...overlay.overviewInsetStop,
                     position: 'relative',
+                    overflowAnchor: 'none',
                     height: list.heldLayout.listHeight,
                     visibility: p.hideRows ? 'hidden' : undefined,
                   }}

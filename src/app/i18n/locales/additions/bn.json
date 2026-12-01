@@ -658,6 +658,7 @@
         "usage": "টোকেন, খরচ, দাম, মডেল, টুল কল, সাব-এজেন্ট, ব্যাকগ্রাউন্ড কাজ",
         "plugins": "প্লাগইন, এক্সটেনশন, অ্যাড-অন, ইন্টিগ্রেশন",
         "appUpdates": "আপডেট, সংস্করণ, আপগ্রেড, রিস্টার্ট, পুনরায় চালু",
+        "iosMicrophonePriority": "মাইক্রোফোন, মাইক, এয়ারপডস, AirPods, ব্লুটুথ, Bluetooth, অডিও, মুখে বলে লেখা, ভয়েস, কণ্ঠস্বর",
         "mediaCompression": "স্ক্রিনশট, স্ক্রিন রেকর্ডিং, ছবি, ভিডিও, কম্প্রেশন, আপলোডের আকার",
         "autoZipLargeFiles": "zip, আর্কাইভ, কম্প্রেস, json, csv, লগ, বড় ফাইল, আপলোডের আকার"
       },
@@ -681,6 +682,10 @@
         "updateReady": "সংস্করণ {{version}} ইনস্টল করার জন্য প্রস্তুত।",
         "restartToUpdate": "আপডেট করতে পুনরায় চালু করুন",
         "updateInstallFailed": "আপডেট ইনস্টল করতে পুনরায় চালু করা যায়নি। আবার চেষ্টা করুন।"
+      },
+      "iosMicrophonePriority": {
+        "title": "বিল্ট-ইন মাইক্রোফোনকে অগ্রাধিকার দিন",
+        "description": "এই ডিভাইসেই মুখে বলে লিখুন ও ভয়েস মেসেজ রেকর্ড করুন, যাতে ব্লুটুথ হেডফোন উচ্চমানের অডিও মোডেই থাকে।"
       },
       "mediaCompression": {
         "title": "মিডিয়া কম্প্রেশন",
@@ -1769,6 +1774,15 @@
       "tools_other": "{{count}}টি টুল",
       "needApproval_one": "{{count}}টির অনুমোদন দরকার",
       "needApproval_other": "{{count}}টির অনুমোদন দরকার",
+      "waitingSecret": "গোপন তথ্যের অপেক্ষায়",
+      "waitingDesktop": "কম্পিউটারে অনুমোদনের অপেক্ষায়",
+      "waitingDesktopHint": "অনুমোদনের অনুরোধ এসেছে কি না, আপনার পেয়ার করা কম্পিউটারে দেখুন।",
+      "awaitingSecret": "গোপন তথ্যের অপেক্ষায়: {{tool}}",
+      "awaitingDesktop": "কম্পিউটারে অনুমোদনের অপেক্ষায়: {{tool}}",
+      "openSecretFor": "গোপন তথ্য দিতে থ্রেড খুলুন: {{tool}}",
+      "noPendingApprovalFound": "এই কাজের জন্য টুলের অনুমোদনের কোনো মুলতুবি অনুরোধ পাওয়া যায়নি।",
+      "waitingCount_one": "{{count}}টি অপেক্ষায়",
+      "waitingCount_other": "{{count}}টি অপেক্ষায়",
       "tokens_one": "{{tokens}} টোকেন",
       "tokens_other": "{{tokens}} টোকেন",
       "started": "শুরু হয়েছে {{time}}",
@@ -2757,6 +2771,8 @@
       "jobs_other": "{{count}}টি কাজ",
       "jobsWaiting_one": "{{jobs}}, {{count}}টি অনুমোদনের অপেক্ষায়",
       "jobsWaiting_other": "{{jobs}}, {{count}}টি অনুমোদনের অপেক্ষায়",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}}টি অপেক্ষায়",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}}টি অপেক্ষায়",
       "waitingForAnswer": "উত্তরের অপেক্ষায়"
     }
   },
