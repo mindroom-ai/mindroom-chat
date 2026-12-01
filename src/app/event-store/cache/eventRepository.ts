@@ -83,6 +83,12 @@ export {
   isRawStandaloneRootCandidate,
 } from './db/cacheStoreEvents';
 
+/** A read-side catalog must be discarded when its room cache is cleared. */
+export const captureRoomCacheLease = (sessionId: string, roomId: string): (() => boolean) => {
+  const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  return () => isCacheStoreWriteLeaseCurrent(lease);
+};
+
 export {
   deleteRoomEventsFromCache,
   getRoomCursorAnchor,

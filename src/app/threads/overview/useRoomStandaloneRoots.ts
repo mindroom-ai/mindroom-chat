@@ -46,7 +46,7 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       offline: engine?.offline,
       sessionId: engine?.sessionId ?? createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()),
       recoveryVersion: () => engine?.getRoomRecoveryVersion?.(room.roomId) ?? 0,
-      captureLease: () => engine?.persist.forRoom(room).isCurrent ?? (() => true),
+      captureLease: () => engine?.persist.forRoom(room).isCurrent,
     };
     run.current = options;
     const load = () => {

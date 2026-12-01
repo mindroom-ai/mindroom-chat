@@ -2,10 +2,22 @@
 import 'fake-indexeddb/auto';
 import { createStore, Provider } from 'jotai';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import { createClient, Direction, MatrixEvent, Room, RoomEvent, type IEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  Direction,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  RoomEvent,
+  type IEvent,
+} from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { deleteCacheStoreDb, saveRoomEventsToCache } from '../../event-store/cache/db';
+import {
+  clearRoomCachedContent,
+  deleteCacheStoreDb,
+  saveRoomEventsToCache,
+} from '../../event-store/cache/db';
 import { markRoomTailDiscontinuity } from '../../event-store/cache/db/cacheStoreDiscontinuity';
 import {
   loadCachedThreadRootsForRoom,
@@ -300,6 +312,49 @@ it('decrypts only wire candidates and keeps plaintext out of the room cache', as
   expect(JSON.stringify(await loadLatestCachedRoomEvents(sessionId, roomId, 10))).not.toContain(
     'Clear sample'
   );
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('removes a detached encrypted candidate that later decrypts as a reply to an unknown root', async () => {
+  const { mx, room, request, wrapper } = setup();
+  const encrypted = {
+    ...text('$late', 100),
+    type: 'm.room.encrypted',
+    content: { ciphertext: 'sample' },
+  };
+  await saveRoomEventsToCache(sessionId, roomId, [encrypted], null);
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+  const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
+  await waitFor(() => expect(result.current.standaloneRoots).toHaveLength(1));
+  const candidate = result.current.standaloneRoots[0]!;
+  act(() => {
+    candidate['setClearData']({
+      clearEvent: {
+        type: 'm.room.message',
+        content: {
+          msgtype: 'm.text',
+          body: 'Sample reply',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$unknown' },
+        },
+      },
+    });
+    mx.emit(MatrixEventEvent.Decrypted, candidate);
+  });
+  await waitFor(() => expect(result.current.standaloneRoots).toEqual([]));
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('discards cache-backed roots after the room lease rotates, even without an engine', async () => {
+  const { room, mx, request } = setup();
+  const options = { room, mx, sessionId, signal: new AbortController().signal };
+  await saveRoomEventsToCache(sessionId, roomId, [text('$past', 100)], null);
+  await loadRoomStandaloneRoots(options);
+  expect(findRoomStandaloneRootEvent(room, '$past')).toBeDefined();
+  await clearRoomCachedContent(sessionId, roomId);
+  expect(findRoomStandaloneRootEvent(room, '$past')).toBeUndefined();
+  await saveRoomEventsToCache(sessionId, roomId, [text('$new', 200)], null);
+  await loadRoomStandaloneRoots(options);
+  expect(getRoomStandaloneRoots(room).map((event) => event.getId())).toEqual(['$new']);
   expect(request).not.toHaveBeenCalled();
 });
 

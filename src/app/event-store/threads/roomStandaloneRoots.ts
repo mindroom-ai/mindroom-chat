@@ -16,6 +16,7 @@ import {
 } from '../../navigation/interactionIdle';
 import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
 import {
+  captureRoomCacheLease,
   createPreferLiveEventMapper,
   decryptWithoutCacheWriteThrough,
   isRawStandaloneRootCandidate,
@@ -34,7 +35,7 @@ type Options = {
   room: Room;
   mx: MatrixClient;
   sessionId: string;
-  captureLease: () => () => boolean;
+  captureLease?: () => (() => boolean) | undefined;
   offline?: Pick<OfflineRoomController, 'getSnapshot' | 'isHistoryDownloadActive'> | undefined;
   recoveryVersion?: () => number;
   signal: AbortSignal;
@@ -68,7 +69,7 @@ const currentCatalog = (room: Room) => {
 const catalogFor = ({ room, sessionId, captureLease }: Options) => {
   const existing = currentCatalog(room);
   if (existing?.sessionId === sessionId) return existing;
-  const isCurrent = captureLease();
+  const isCurrent = captureLease?.() ?? captureRoomCacheLease(sessionId, room.roomId);
   const catalog: RoomStandaloneRootCatalog = {
     sessionId,
     isCurrent: () => isCurrent() && catalogs.get(room) === catalog,
@@ -154,9 +155,9 @@ export const reconcileRoomStandaloneRootEvent = (room: Room, event: MatrixEvent)
           (candidate) => candidate.replacingEvent()?.getId() === target
         )
       : undefined);
-  if (!root) return false;
+  if (!root && (!id || !catalog.roots.has(id))) return false;
   const relation = event.getRelation()?.rel_type;
-  if (event.isRedaction() || relation === RelationType.Replace) {
+  if (root && (event.isRedaction() || relation === RelationType.Replace)) {
     const edit = root.replacingEvent();
     hydrateCachedEvents({ room, events: [root, ...(edit ? [edit] : []), event] });
   }
