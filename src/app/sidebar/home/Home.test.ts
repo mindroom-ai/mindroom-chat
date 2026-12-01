@@ -624,7 +624,7 @@ const expectCreateSpaceStaysInHome = (
     button.props.onClick();
   });
   expect(store.get(createSpaceModalAtom)).toEqual({ navigateOnCreate: false });
-  store.set(createSpaceModalAtom, undefined);
+  act(() => store.set(createSpaceModalAtom, undefined));
 };
 
 const expectEmptyRoomActionsWork = (renderer: ReactTestRenderer) => {
@@ -1122,22 +1122,21 @@ describe('Home', () => {
       expect(homeActions(renderer, 'create-space')).toHaveLength(0);
     }
     act(() => renderer.unmount());
+  });
 
-    const { renderer: spacedOnly } = renderHome(['!work:example.org', '!planning:example.org'], {
+  it('uses only Add rooms as the Rooms drop target inside the group on all-spaced Home', () => {
+    const { renderer } = renderHome(['!work:example.org', '!planning:example.org'], {
       '!planning:example.org': ['!work:example.org'],
     });
-    const [spacedAdd] = homeActions(spacedOnly, 'add');
-    const [spacedNew] = homeActions(spacedOnly, 'new-space');
-    expect(
-      spacedOnly.root
-        .findAllByType(NavCategory)
-        .some(
-          (category) =>
-            category.findAll((node) => node === spacedAdd || node === spacedNew).length === 2
-        )
-    ).toBe(true);
-    expectPopulatedAddRoomsMenuWorks(spacedOnly);
-    act(() => spacedOnly.unmount());
+    const group = renderer.root.findByProps({ 'data-sortable-group': 'true' });
+    const dropZone = group.find(
+      (node) => node.type === 'div' && node.props['data-section-drop'] === 'home'
+    );
+    const [addRooms] = homeActions(renderer, 'add');
+    const [newSpace] = homeActions(renderer, 'new-space');
+    expect(dropZone.findAll((node) => node === addRooms || node === newSpace)).toEqual([addRooms]);
+    expectPopulatedAddRoomsMenuWorks(renderer);
+    act(() => renderer.unmount());
   });
 
   it('hides Home space creation when the deployment does not offer it', () => {
@@ -1293,6 +1292,17 @@ describe('Home', () => {
         (n) => typeof n.type === 'string' && n.props['data-testid'] === 'home-direct-section'
       )
     ).toHaveLength(1);
+    expect(dmOnly.root.findAllByProps({ 'data-sortable-group': 'true' })).toHaveLength(0);
+    const [dmAddRooms] = homeActions(dmOnly, 'add');
+    const [dmNewSpace] = homeActions(dmOnly, 'new-space');
+    expect(
+      dmOnly.root
+        .findAllByType(NavCategory)
+        .some(
+          (category) =>
+            category.findAll((node) => node === dmAddRooms || node === dmNewSpace).length === 2
+        )
+    ).toBe(true);
     expectPopulatedAddRoomsMenuWorks(dmOnly);
     act(() => dmOnly.unmount());
 

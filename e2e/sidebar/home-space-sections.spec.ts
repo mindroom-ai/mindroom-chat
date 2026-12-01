@@ -290,8 +290,6 @@ test('creates a space without leaving Home and drags rooms across editable secti
   const account = await registerDisposableUser(`hss_drag_${RUN}`, PASSWORD);
   const owner = await registerDisposableUser(`hss_readonly_${RUN}`, PASSWORD);
   const notes = await createRoom(HOMESERVER, account.accessToken, { name: 'Personal Notes' });
-  // Keep Rooms available as a drop target after Personal Notes moves into a space.
-  await createRoom(HOMESERVER, account.accessToken, { name: 'Spare Room' });
   const work = await createRoom(HOMESERVER, account.accessToken, { name: 'Work', space: true });
   const design = await createRoom(HOMESERVER, account.accessToken, { name: 'Design', space: true });
   await addRoomToSpace(HOMESERVER, account.accessToken, work, design);
@@ -344,7 +342,7 @@ test('creates a space without leaving Home and drags rooms across editable secti
   };
 
   await drag('Rooms', 'New Studio');
-  await expect(section('Rooms').locator(notesRow)).toHaveCount(0);
+  await expect(header('Rooms')).toHaveCount(0);
   await page.reload();
   await expect(header('New Studio')).toHaveAttribute('aria-expanded', 'false');
   await header('New Studio').click();
@@ -363,8 +361,35 @@ test('creates a space without leaving Home and drags rooms across editable secti
     .poll(() => listedRooms(HOMESERVER, account.accessToken, readOnly))
     .toEqual([bulletin]);
 
-  await drag('Design', 'Rooms');
+  await drag('Design', 'New Space', false);
+  await drag('Design', 'Add rooms');
+  await expect(header('Rooms')).toBeVisible();
   await expect(section('Rooms').locator(notesRow)).toBeVisible();
   await expect(section('Design').locator(notesRow)).toHaveCount(0);
   await expect(page).toHaveURL(homeUrl);
+});
+
+test('moves keyboard focus to the first Space when the empty Home opener disappears', async ({
+  page,
+}) => {
+  const account = await registerDisposableUser(`hss_first_${RUN}`, PASSWORD);
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
+
+  const home = homeNav(page);
+  const createSpace = home.getByRole('button', { name: 'Create Space', exact: true });
+  await createSpace.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Create Space' });
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('First Studio');
+  await dialog.getByRole('button', { name: 'Create', exact: true }).press('Enter');
+
+  await expect(dialog).toBeHidden();
+  await expect(createSpace).toHaveCount(0);
+  await expect(home.getByRole('button', { name: 'First Studio', exact: true })).toBeFocused();
+  await expect(page).toHaveURL(/\/home\/?$/);
+
+  // Cancelling on populated Home still gives focus back to the surviving opener.
+  const newSpace = home.getByRole('button', { name: 'New Space', exact: true });
+  await newSpace.press('Enter');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).press('Escape');
+  await expect(newSpace).toBeFocused();
 });

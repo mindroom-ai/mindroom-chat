@@ -335,7 +335,7 @@ const checkKeyboard = async (browser: Browser, engine: string) => {
 };
 
 const checkDragMove = async (browser: Browser, engine: string) => {
-  const { context, page, seeded } = await signIn(browser, `${engine}_drag`, DESKTOP);
+  const { context, page, seeded } = await signIn(browser, engine, DESKTOP);
   const rootId = `${seeded.parent}|room`;
   const designId = `${seeded.parent}|subspace|${seeded.design}`;
   const organizerId = `${seeded.parent}|subspace|${seeded.organizer}`;

@@ -1,7 +1,4 @@
 import {
-  type ComponentProps,
-  type MouseEventHandler,
-  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
@@ -26,21 +23,11 @@ import {
 } from 'matrix-js-sdk';
 import { PageNav, PageNavContent } from '../../ui/page/Page';
 import { NavCategory, NavEmptyLayout, NavItem, NavLink } from '../../ui/nav/NavItem';
-import { VirtualTile } from '../../ui/VirtualTile';
 import { JoinAddressPrompt } from '../../rooms/join/JoinAddressPrompt';
 import { getJoinedHomeRoomPath } from '../../rooms/join/joinAddress';
-import { HOME_ROOM_LIST, type RoomOrder } from '../room-nav/roomOrder';
-import { getRoomActivityTimestamp } from '../room-nav/roomActivity';
-import {
-  SortableRoomGroup,
-  SortableRoomList,
-  SortableRoomRow,
-  useRoomSectionDrop,
-} from '../room-nav/SortableRoomList';
+import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { useMDirectContent } from '../../matrix/state/mDirectList';
 import { mergeSearchRoomSources } from '../../matrix/state/useSpaceSearchRooms';
-import { RoomNavItem } from '../room-nav/RoomNavItem';
-import { SubRoomRows, type SubRoomTree } from '../room-nav/SubRoomRows';
 import { useDirectRooms } from '../direct/useDirectRooms';
 import { useRoomListShortcuts } from '../useRoomListShortcuts';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
@@ -51,15 +38,15 @@ import {
 } from '../../matrix/hooks/useStateEventCallback';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
 import { StateEvent } from '../../matrix/types/room';
-import { useOpenCreateSpaceModal } from '../../navigation/useCreateSpaceModal';
+import {
+  useCreateSpaceModalState,
+  useOpenCreateSpaceModal,
+} from '../../navigation/useCreateSpaceModal';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { useHomeCreateSelected } from '../../routes/useHomeSelected';
 import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
 import { makeNavScrollMemoryKey, useNavVirtualizer } from '../../ui/nav/navScrollMemory';
-import {
-  getRoomNotificationMode,
-  useRoomsNotificationPreferencesContext,
-} from '../../matrix/hooks/useRoomsNotificationPreferences';
+import { useRoomsNotificationPreferencesContext } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { ThreadNavCategory } from '../threads/ThreadNavCategory';
 import { RecentlyOpenedNavCategory } from '../threads/RecentlyOpenedNavCategory';
@@ -84,115 +71,20 @@ import {
   splitHomeDirectSections,
 } from './homeDirectSections';
 import {
-  type HomeAddRoomsMenu,
   HomeActionRowContent,
   HomeAddRoomsRow,
   HomeEmptyRoomAction,
   HomeNewSpaceRow,
-  HomeSectionHeader,
   useHomeAddRoomsMenu,
 } from './HomeSectionChrome';
 import * as homeSectionsCss from './HomeSections.css';
 import { HomeHeader } from './HomeHeader';
 import { useHomeRoomSections } from './useHomeRoomSections';
+import { HomeEmptyRoomsDropZone, HomeUnspacedRoomsSection } from './HomeUnspacedRoomsSection';
 
 const ROOM_ROW_HEIGHT = 36;
 const homePinMode = (section: RenderedSpaceRoomSection): 'toggle' | undefined =>
   section.ancestorSpaceIds.length > 0 ? 'toggle' : undefined;
-
-type HomeUnspacedRoomsSectionProps = {
-  roomsCategoryId: string;
-  roomsClosed: boolean;
-  listedRoomIds: string[];
-  shownRoomIds: string[];
-  selectedRoomId: string | undefined;
-  tree: SubRoomTree;
-  roomOrder: Pick<RoomOrder, 'mode' | 'save'>;
-  virtualizer: ReturnType<typeof useNavVirtualizer<HTMLDivElement, Element>>;
-  addRoomsMenu: HomeAddRoomsMenu;
-  onCategoryClick: MouseEventHandler<HTMLElement>;
-  rowProps: (room: Room) => ComponentProps<typeof SortableRoomRow>;
-  renderSubRoom: (room: Room) => ReactNode;
-};
-
-/** Home's unspaced Rooms section, registered as a droppable boundary inside Home's SortableRoomGroup. */
-function HomeUnspacedRoomsSection({
-  roomsCategoryId,
-  roomsClosed,
-  listedRoomIds,
-  shownRoomIds,
-  selectedRoomId,
-  tree,
-  roomOrder,
-  virtualizer,
-  addRoomsMenu,
-  onCategoryClick,
-  rowProps,
-  renderSubRoom,
-}: HomeUnspacedRoomsSectionProps) {
-  const client = useMatrixClient();
-  const { t } = useTranslation();
-  const { className: sectionDropClassName, ...sectionDropProps } =
-    useRoomSectionDrop(HOME_ROOM_LIST);
-
-  return (
-    <NavCategory
-      data-testid="room-nav-category"
-      {...sectionDropProps}
-      className={classNames(sectionDropClassName, spaceSectionCss.SpaceSectionNode)}
-      data-depth="0"
-      data-expanded={!roomsClosed || listedRoomIds.length > 0 ? 'true' : undefined}
-    >
-      <HomeSectionHeader
-        label={t('nav.rooms')}
-        categoryId={roomsCategoryId}
-        closed={roomsClosed}
-        roomIds={shownRoomIds}
-        selectedRoomId={selectedRoomId}
-        onCategoryClick={onCategoryClick}
-        addAction={{
-          label: t('featureUi.homeNav.addRooms'),
-          hasMenu: true,
-          menuOpen: addRoomsMenu.source === 'header',
-          onClick: addRoomsMenu.openFromHeader,
-        }}
-      />
-      <SortableRoomList
-        listId={HOME_ROOM_LIST}
-        roomIds={listedRoomIds}
-        onReorder={roomOrder.save}
-        reorderDisabled={roomOrder.mode === 'recent'}
-      >
-        <div style={{ position: 'relative', height: virtualizer.getTotalSize() }}>
-          {virtualizer.getVirtualItems().map((item) => {
-            const roomId = listedRoomIds[item.index];
-            const room = client.getRoom(roomId);
-            if (!room) return null;
-            return (
-              <VirtualTile
-                // By room, so a row's open prompt stays with its room when the list shifts.
-                key={roomId}
-                virtualItem={item}
-                ref={virtualizer.measureElement}
-              >
-                <SortableRoomRow {...rowProps(room)} />
-                {!roomsClosed && (
-                  <SubRoomRows
-                    parent={room}
-                    tree={tree}
-                    renderRoom={renderSubRoom}
-                    previewPath={getHomeRoomPath}
-                  />
-                )}
-              </VirtualTile>
-            );
-          })}
-        </div>
-      </SortableRoomList>
-      {!roomsClosed && <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />}
-    </NavCategory>
-  );
-}
 
 /** Tracks mutable DM membership, summary, timeline ordering, and router-roster updates for Direct vs Agents. */
 const useDirectSectionMetaVersion = (
@@ -318,11 +210,35 @@ export function Home() {
   const directClosed = closedCategories.has(HOME_DIRECT_CATEGORY_ID);
   const agentsClosed = closedCategories.has(HOME_AGENTS_CATEGORY_ID);
   const showDirectSection = directRooms.length > 0 || !directTabShown;
-  const isEmptyHome =
-    unspaced.length === 0 &&
-    sectionTree.length === 0 &&
-    humanDms.length === 0 &&
-    agents.length === 0;
+  const hasUnspacedRooms = unspaced.length > 0;
+  const hasRoomSections = hasUnspacedRooms || sectionTree.length > 0;
+  const isEmptyHome = !hasRoomSections && humanDms.length === 0 && agents.length === 0;
+  const wasEmptyHomeRef = useRef(isEmptyHome);
+  const createSpaceModalOpen = useCreateSpaceModalState() !== undefined;
+  useEffect(() => {
+    if (isEmptyHome) wasEmptyHomeRef.current = true;
+    const scroll = listScrollRef.current;
+    if (isEmptyHome || createSpaceModalOpen || !wasEmptyHomeRef.current || !scroll) return;
+    // Sync can replace the empty-state opener before or after the dialog closes. Let the
+    // overlay's MutationObserver queue its own focus restoration first, in case the opener survives.
+    let cancelled = false;
+    queueMicrotask(() => {
+      window.setTimeout(() => {
+        if (cancelled) return;
+        wasEmptyHomeRef.current = false;
+        const { activeElement, body } = scroll.ownerDocument;
+        if (activeElement && activeElement !== body && activeElement.isConnected) return;
+        scroll
+          .querySelector<HTMLElement>(
+            'button[data-category-id^="home|space|"], [data-home-room-action="new-space"]'
+          )
+          ?.focus({ preventScroll: true });
+      }, 0);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isEmptyHome, createSpaceModalOpen]);
 
   const visibleDirectRooms = useMemo(
     () => selectRenderedDirectRooms(humanDms, selectedRoomId, directClosed, showAllDms),
@@ -361,19 +277,6 @@ export function Home() {
     onCreateSpace: canCreateSpace ? handleCreateSpace : undefined,
   });
 
-  // A room's row, the same at top level and under the room it sits under, except that there it
-  // frames its hash.
-  const rowProps = (room: Room) => ({
-    room,
-    linkPath: homeRoomPath(room.roomId),
-    selected: room.roomId === selectedRoomId,
-    notificationMode: getRoomNotificationMode(notificationPreferences, room.roomId),
-    activityTimestamp: roomOrder.showTimes
-      ? getRoomActivityTimestamp(room) || undefined
-      : undefined,
-  });
-  const renderSubRoom = (room: Room) => <RoomNavItem {...rowProps(room)} subRoom />;
-
   // The list reopens where it was left: after a space, or a room or thread that took a phone's
   // whole screen.
   const virtualizer = useNavVirtualizer(makeNavScrollMemoryKey(userId, 'home'), {
@@ -389,6 +292,18 @@ export function Home() {
     setJoinPrompt(null);
     void navigate(getJoinedHomeRoomPath(roomIdOrAlias, viaServers, eventId));
   };
+
+  const roomActions = (!hasUnspacedRooms || canCreateSpace) && (
+    <NavCategory>
+      {!hasUnspacedRooms &&
+        (hasRoomSections ? (
+          <HomeEmptyRoomsDropZone addRoomsMenu={addRoomsMenu} />
+        ) : (
+          <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />
+        ))}
+      {canCreateSpace && <HomeNewSpaceRow onCreateSpace={handleCreateSpace} />}
+    </NavCategory>
+  );
 
   const emptyRoomActions = (
     <NavCategory>
@@ -432,7 +347,7 @@ export function Home() {
         header={
           <HomeHeader
             roomIds={allMarkReadRoomIds}
-            sort={unspaced.length > 0 ? roomOrder : undefined}
+            sort={hasUnspacedRooms ? roomOrder : undefined}
           />
         }
       >
@@ -465,10 +380,10 @@ export function Home() {
                 </NavLink>
               </NavItem>
             </NavCategory>
-            {(unspaced.length > 0 || sectionTree.length > 0) && (
+            {hasRoomSections ? (
               <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
                 <div className={spaceSectionCss.SpaceSectionStack}>
-                  {unspaced.length > 0 && (
+                  {hasUnspacedRooms && (
                     <HomeUnspacedRoomsSection
                       roomsCategoryId={roomsCategoryId}
                       roomsClosed={roomsClosed}
@@ -480,8 +395,7 @@ export function Home() {
                       virtualizer={virtualizer}
                       addRoomsMenu={addRoomsMenu}
                       onCategoryClick={onCategoryClick}
-                      rowProps={rowProps}
-                      renderSubRoom={renderSubRoom}
+                      roomPath={homeRoomPath}
                     />
                   )}
                   {sectionTree.map((node) => (
@@ -502,13 +416,10 @@ export function Home() {
                     />
                   ))}
                 </div>
+                {roomActions}
               </SortableRoomGroup>
-            )}
-            {(unspaced.length === 0 || canCreateSpace) && (
-              <NavCategory>
-                {unspaced.length === 0 && <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />}
-                {canCreateSpace && <HomeNewSpaceRow onCreateSpace={handleCreateSpace} />}
-              </NavCategory>
+            ) : (
+              roomActions
             )}
             <div
               className={classNames(
