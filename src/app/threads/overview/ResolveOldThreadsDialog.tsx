@@ -146,7 +146,7 @@ export default function ResolveOldThreadsDialog({
             </div>
           )}
           <div className={css.Selection}>
-            <Text size="T200" priority="300" role="status" className={css.SelectedCount}>
+            <Text size="T200" priority="400" role="status" className={css.SelectedCount}>
               {t('staleThreads.selectedCount', {
                 selected: selectedIds.length,
                 total: eligible.length,
@@ -259,13 +259,13 @@ export default function ResolveOldThreadsDialog({
                 <Text as="span" size="T200" className={css.SummaryTitle}>
                   {t('staleThreads.skippedSummary', { count: skipped.length })}
                 </Text>
-                <Text as="span" size="T200" priority="300" className={css.Breakdown}>
+                <Text as="span" size="T200" priority="400" className={css.Breakdown}>
                   {breakdown}
                 </Text>
               </summary>
               {skipped.map(({ record, reason }) => (
                 <div key={record.threadRootId} className={css.SkippedRow}>
-                  <Text size="T200" priority="300" className={css.SkippedTitle}>
+                  <Text size="T200" priority="400" className={css.SkippedTitle}>
                     <bdi>{getCompactThreadTitleText(room, record.presentation, t)}</bdi>
                   </Text>
                   <span className={css.Badge}>

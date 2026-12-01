@@ -120,6 +120,7 @@ export const SelectionButton = style({
       height: toRem(26),
       paddingInline: config.space.S200,
       fontWeight: config.fontWeight.W500,
+      color: color.Primary.OnContainer,
     },
   },
   '@media': { '(pointer: coarse)': { selectors: { '&&': { height: toRem(36) } } } },
@@ -158,8 +159,11 @@ export const Row = style({
 export const RowDisabled = style({ cursor: 'default' });
 globalStyle(`${Row} input[type=checkbox]`, {
   '@media': {
-    '(forced-colors: active)': { border: '1px solid ButtonText', forcedColorAdjust: 'auto' },
+    '(forced-colors: active)': { appearance: 'auto', border: 'revert', forcedColorAdjust: 'auto' },
   },
+});
+globalStyle(`${Row} input[type=checkbox] + svg`, {
+  '@media': { '(forced-colors: active)': { display: 'none' } },
 });
 
 export const Thread = style({
