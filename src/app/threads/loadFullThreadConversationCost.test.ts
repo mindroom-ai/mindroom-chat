@@ -9,6 +9,7 @@ import {
   type IEvent,
   type Thread,
 } from 'matrix-js-sdk';
+import { UNSIGNED_THREAD_ID_FIELD } from 'matrix-js-sdk/lib/@types/event';
 import { expect, it, vi } from 'vitest';
 import {
   saveThreadEventsToCache,
@@ -222,9 +223,10 @@ it('does not resurrect a cached $1 reply missing from the exhausted $2 server sn
 
 it('excludes recursively fetched replies and edits belonging to a different thread', async () => {
   const { args, raw, edit, relations } = fixture('nested-other-thread');
-  const roomReply = raw('$other-thread', 2);
+  const roomReply = raw('$other-thread', 2, 4);
   const otherRoot = {
     ...roomReply,
+    unsigned: { [UNSIGNED_THREAD_ID_FIELD.name]: args.threadId },
     content: {
       ...roomReply.content,
       'm.relates_to': { 'm.in_reply_to': { event_id: args.threadId } },

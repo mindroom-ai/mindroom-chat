@@ -22,7 +22,7 @@ import {
   type BackfillScheduler,
 } from '../../event-store/engine';
 import { mergeThreadRenderEvents } from '../../event-store/threads/threadRenderUtils';
-import { eventBelongsToThread } from '../../event-store/threads/threadUtils';
+import { isThreadHistoryEvent } from '../../event-store/threads/threadFork';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { reactionOrEditEvent } from '../../matrix/room';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
@@ -300,11 +300,7 @@ export const loadThreadHistory = async (
     hydrateCachedEvents({ room, events });
   }
   if (!isCurrent()) return { events: [], complete: false };
-  const threadEvents = events.filter(
-    (event) =>
-      eventBelongsToThread(event, threadId) &&
-      event.getRelation()?.rel_type !== RelationType.Replace
-  );
+  const threadEvents = events.filter((event) => isThreadHistoryEvent(event, threadId));
   const threadEventIds = new Set(threadEvents.map((event) => event.getId()));
   // An exhausted server cursor outranks the root's possibly pre-redaction count.
   return {

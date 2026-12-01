@@ -215,10 +215,23 @@ describe('a fork draft', () => {
   it('shows the thread up to its fork point, read-only, with the Forking divider under that row', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const { Message } = await import('../../messages/Message');
+    const { TimelineViewport } = await import('../TimelineViewport');
     const root = makeEvent('$parent', { isThreadRoot: true, ts: 1_000 });
-    const a = makeEvent('$a', { threadRootId: '$parent', ts: 2_000 });
-    const b = makeEvent('$b', { threadRootId: '$parent', ts: 3_000 });
-    const later = makeEvent('$later', { threadRootId: '$parent', ts: 4_000 });
+    const priced = (id: string, ts: number) =>
+      makeEvent(id, {
+        threadRootId: '$parent',
+        sender: '@mindroom_code:example.org',
+        relation: { rel_type: 'm.thread', event_id: '$parent' },
+        ts,
+        content: {
+          body: id,
+          msgtype: 'm.text',
+          'io.mindroom.ai_run': { version: 1, cost: { usd: 1 } },
+        },
+      });
+    const a = priced('$a', 2_000);
+    const b = priced('$b', 3_000);
+    const later = priced('$later', 4_000);
     forkPrefix.value = { events: [], parent: undefined };
     const rows = [root, a, b];
     const timeline = makeTimeline([root, a, b, later], { backwardToken: null });
@@ -254,6 +267,12 @@ describe('a fork draft', () => {
         );
         await flushAsyncWork();
       });
+
+      const { threadConversationCost } = renderer!.root.findByType(TimelineViewport).props;
+      expect(threadConversationCost?.cost?.replies).toEqual([
+        { eventId: '$a', usd: 1 },
+        { eventId: '$b', usd: 1 },
+      ]);
 
       const dividers = renderer!.root
         .findAll((node) => node.type === 'div' && node.props['data-virtual-index'] !== undefined)

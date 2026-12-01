@@ -131,7 +131,7 @@ const fixture = (fork = false, childUsd = fork ? 3 : 2, sessionId?: string) => {
   };
 };
 
-it('counts only its own replies before and after loading a complete cache with nested threads', async () => {
+it('excludes nested and ordinary room replies before and after loading a complete cache', async () => {
   const sessionId = 'warm-nested-cost';
   const view = fixture(false, 2, sessionId);
   const root = view.room.findEventById('$child')!;
@@ -141,7 +141,14 @@ it('counts only its own replies before and after loading a complete cache with n
     view.reply('$other-reply', 4, 4, '$other-root'),
     view.childReply,
   ];
-  const renderedEvents = [root, ...rows.map((row) => new MatrixEvent(row))];
+  const roomReply = new MatrixEvent(
+    view.raw('$room-reply', 4, {
+      'm.relates_to': { 'm.in_reply_to': { event_id: '$child' } },
+      'io.mindroom.ai_run': { version: 1, cost: { usd: 4 } },
+    })
+  );
+  roomReply.setThreadId('$child'); // Reconciliation may attach a room reply to the SDK thread.
+  const renderedEvents = [root, roomReply, ...rows.map((row) => new MatrixEvent(row))];
   const timelineSet = view.room.getUnfilteredTimelineSet();
   vi.spyOn(view.room, 'getThread').mockReturnValue({
     rootEvent: root,
@@ -154,7 +161,7 @@ it('counts only its own replies before and after loading a complete cache with n
       sessionId,
       view.room.roomId,
       '$child',
-      rows,
+      [roomReply.event, ...rows],
       root.event,
       null,
       true,
@@ -173,6 +180,7 @@ it('counts only its own replies before and after loading a complete cache with n
       view.expectTotal(3);
       expect(view.result.current.cost?.byEventId.get('$reply')?.replyCount).toBe(2);
       expect(view.result.current.cost?.byEventId.has('$other-reply')).toBe(false);
+      expect(view.result.current.cost?.byEventId.has('$room-reply')).toBe(false);
     };
     view.rerender({ ...props, canPaginateBack: false });
     expectOwnTotal();

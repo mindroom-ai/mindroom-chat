@@ -203,13 +203,18 @@ describe('summarizeLoadedThreadCost', () => {
     expect(cost?.complete).toBe(false);
   });
 
-  it('does not count replies from a different thread in the SDK window', async () => {
+  it('does not count nested or ordinary room replies attached to the SDK window', async () => {
     const thread = await setup([message('$r1', AGENT, '2')], { fetched: true });
     thread.events.push(
       message('$nested', AGENT, '4', {
         'm.relates_to': { rel_type: RelationType.Thread, event_id: '$other-root' },
       })
     );
+    const roomReply = message('$room-reply', AGENT, '4', {
+      'm.relates_to': { 'm.in_reply_to': { event_id: thread.id } },
+    });
+    roomReply.setThreadId(thread.id);
+    thread.events.push(roomReply);
     const cost = summarizeLoadedThreadCost(thread, PERSON);
     expect(cost?.complete).toBe(true);
     expect(cost?.replies).toEqual([{ eventId: '$r1', usd: 2 }]);

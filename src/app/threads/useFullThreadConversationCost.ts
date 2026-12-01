@@ -12,7 +12,7 @@ import {
   type ThreadSummaryHistory,
 } from '../event-store/threads/threadSummaryTimeline';
 import { useThreadConversationCostSummary } from '../event-store/threads/useThreadConversationCost';
-import { eventBelongsToThread } from '../event-store/threads/threadUtils';
+import { isThreadHistoryEvent } from '../event-store/threads/threadFork';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getSerializedReplacementEventId } from '../matrix/editEvent';
@@ -142,14 +142,14 @@ export const useFullThreadConversationCost = ({
     return [prefixEvents.filter(accessible), prefixEdits?.filter(accessible)] as const;
   }, [accessibleRooms, prefixBlocked, prefixEdits, prefixEvents, room.roomId]);
   const ownThreadOnly = useMemo(
-    () => ownEvents.filter((event) => eventBelongsToThread(event, threadId)),
+    () => ownEvents.filter((event) => isThreadHistoryEvent(event, threadId)),
     [ownEvents, threadId]
   );
   const sdkEvents = thread?.events;
   const costEvents = useMemo(() => {
     if (!full) return [...accessiblePrefix, ...ownThreadOnly];
     const prefix = history.prefixComplete ? accessiblePrefix : (full.prefix?.events ?? []);
-    const sdkThreadOnly = sdkEvents?.filter((event) => eventBelongsToThread(event, threadId)) ?? [];
+    const sdkThreadOnly = sdkEvents?.filter((event) => isThreadHistoryEvent(event, threadId)) ?? [];
     return [...prefix, ...mergeThreadHistoryEvents(full.own, ownThreadOnly, sdkThreadOnly)];
   }, [accessiblePrefix, full, history.prefixComplete, ownThreadOnly, sdkEvents, threadId]);
   const getTimelineSet = useMemo(

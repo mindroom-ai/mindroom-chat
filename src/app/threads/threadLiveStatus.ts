@@ -4,11 +4,8 @@ import {
   summarizeThreadConversationCost,
   type ThreadConversationCost,
 } from '../event-store/threads/threadConversationCost';
-import { parseThreadForkRef } from '../event-store/threads/threadFork';
-import {
-  eventBelongsToThread,
-  hasLoadedEveryThreadReply,
-} from '../event-store/threads/threadUtils';
+import { isThreadHistoryEvent, parseThreadForkRef } from '../event-store/threads/threadFork';
+import { hasLoadedEveryThreadReply } from '../event-store/threads/threadUtils';
 import {
   getLinkedTimelines,
   getThreadTimelineEvents,
@@ -121,7 +118,7 @@ export const summarizeLoadedThreadCost = (
 ): ThreadConversationCost | undefined => {
   const timelines = getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline());
   const events = getThreadTimelineEvents(thread).filter((event) =>
-    eventBelongsToThread(event, thread.id)
+    isThreadHistoryEvent(event, thread.id)
   );
   return summarizeThreadConversationCost(events, {
     historyComplete:

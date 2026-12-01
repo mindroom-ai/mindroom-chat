@@ -1,3 +1,4 @@
+import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { isEventId, isRoomId } from '../../lib/matrixIds';
@@ -59,6 +60,13 @@ export const threadForkDraftId = (ref: ThreadForkRef): string =>
 /** The thread an event belongs to: its thread root, or its own ID when it is one. */
 export const ownThreadId = (event: MatrixEvent): string | undefined =>
   event.threadRootId ?? (event.isThreadRoot ? event.getId() : undefined);
+
+/** History membership comes from the wire relation, not an SDK timeline attachment. */
+export const isThreadHistoryEvent = (event: MatrixEvent, threadId: string): boolean => {
+  if (event.getId() === threadId) return true;
+  const relation = event.getRelation(); // Reads the wire relation even for encrypted replies.
+  return relation?.rel_type === RelationType.Thread && relation.event_id === threadId;
+};
 
 /** The thread's own events in thread order up to and including `eventId`; undefined when it is not among them. */
 export const cutThreadAtForkPoint = (

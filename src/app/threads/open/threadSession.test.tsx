@@ -495,19 +495,54 @@ describe('thread session opening', () => {
     }
   );
 
-  it.each(['cached-older', undefined])(
-    'keeps older history available on a disjoint targeted open with no SDK cursor (%s)',
-    async (beforeToken) => {
+  it('uses a cache cursor at the same earliest reply of an incomplete SDK window', async () => {
+    const fixture = openFixture();
+    const { room } = fixture.runtime;
+    const later = new MatrixEvent({
+      ...fixture.reply.event,
+      event_id: '$later',
+      origin_server_ts: 3,
+    });
+    const replies = [fixture.reply, later];
+    fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 3 } } });
+    fixture.getThread.mockReturnValue({ ...room.getThread('$a'), events: replies } as Thread);
+    fixture.timeline.setPaginationToken(null, Direction.Backward);
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
+      fixture.cache(false, replies, { beforeToken: 'before-r2' })
+    );
+    const view = renderOpen(fixture.runtime, {
+      roomId: room.roomId,
+      threadId: '$a',
+      eventId: '$later',
+    });
+    try {
+      await act(async () => undefined);
+      expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('before-r2');
+      expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it.each([
+    { beforeToken: 'cached-older', count: 3, cachedCount: 1 },
+    { beforeToken: undefined, count: 3, cachedCount: 1 },
+    { beforeToken: 'before-older', count: undefined, cachedCount: 5 },
+    { beforeToken: 'before-without-count', count: undefined, cachedCount: undefined },
+  ])(
+    'keeps older history available on a disjoint targeted open with no SDK cursor (%j)',
+    async ({ beforeToken, count, cachedCount }) => {
       const fixture = openFixture();
       const older = new MatrixEvent({
         ...fixture.reply.event,
         event_id: '$older',
         origin_server_ts: 1,
       });
-      fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 3 } } });
+      if (count !== undefined)
+        fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count } } });
       fixture.timeline.setPaginationToken(null, Direction.Backward);
       vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
-        fixture.cache(false, [older], { beforeToken })
+        fixture.cache(false, [older], { beforeToken, expectedReplyCount: cachedCount })
       );
       const view = renderOpen(fixture.runtime, {
         roomId: fixture.runtime.room.roomId,

@@ -9,7 +9,11 @@ import {
   getLinkedTimelines,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
-import { isCompleteFetchedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
+import {
+  getAuthoritativeCachedThreadReplyCount,
+  isCompleteFetchedThreadSnapshot,
+} from '../../event-store/cache/threadCacheSnapshot';
+import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 import { hasThreadCacheBackwardGap } from '../../event-store/cache/threadCacheCoverage';
 import { createThreadOpenSeedSession } from './threadOpenSeedController';
 import { runThreadOpenCacheFirst } from './threadOpenCacheFirst';
@@ -44,14 +48,22 @@ const initialState = {
   targetRevision: 0,
 };
 
-const hasReplyCoverage = (room: Room, threadId: string, events: MatrixEvent[]) =>
-  isCompleteFetchedThreadSnapshot(
-    room,
-    threadId,
-    room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
-    events,
-    null
-  );
+const hasReplyCoverage = (
+  room: Room,
+  threadId: string,
+  events: MatrixEvent[],
+  cachedPage?: HydratedThreadCachePage
+) => {
+  const rootEvent = room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId);
+  const expectedReplyCount = getAuthoritativeCachedThreadReplyCount({
+    rootEvent,
+    cachedRootEvent: cachedPage?.hydratedRootEvent,
+    expectedReplyCount: cachedPage?.expectedReplyCount,
+  });
+  return expectedReplyCount === undefined
+    ? events.some((event) => event.getId() === threadId)
+    : isCompleteFetchedThreadSnapshot(room, threadId, rootEvent, events, null, expectedReplyCount);
+};
 
 /** State initializes before indexes and viewport consumers; opening installs separately. */
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
@@ -411,7 +423,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
             const completeCache = cacheResult?.shouldContinue === false;
-            const sdkHasReplyCoverage = hasReplyCoverage(room, threadId, threadEvents);
+            const sdkHasReplyCoverage = hasReplyCoverage(room, threadId, threadEvents, cachedPage);
             reconcileCachedThreadBackwardToken({
               // Count-proven pages can reach the start without recording a cursor.
               cachedPage:

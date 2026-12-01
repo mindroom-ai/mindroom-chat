@@ -291,10 +291,7 @@ export const reconcileCachedThreadBackwardToken = ({
     );
     const cachedAnchor = getThreadCursorAnchor(cachedStart?.event);
     const sdkAnchor = getThreadCursorAnchor(start?.event);
-    if (
-      sdkAnchor &&
-      (!cachedAnchor || compareCachedPaginationAnchors(cachedAnchor, sdkAnchor) >= 0)
-    )
+    if (sdkAnchor && (!cachedAnchor || compareCachedPaginationAnchors(cachedAnchor, sdkAnchor) > 0))
       return;
   } else if (
     (cursor === null && !cachedPage.snapshotComplete) ||
