@@ -1,10 +1,8 @@
 import { createClient, Direction, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  summarizeLoadedThreadCost,
-  summarizeThreadConversationCost,
-} from './threadConversationCost';
+import { summarizeThreadConversationCost } from './threadConversationCost';
+import { summarizeLoadedThreadCost } from '../../threads/threadLiveStatus';
 
 const AGENT = '@mindroom_code:example.org';
 const PERSON = '@alice:example.org';
@@ -76,6 +74,38 @@ describe('summarizeThreadConversationCost', () => {
 
     expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0.5, replyCount: 1, hasUnknownCost: false });
     expect(cost?.byEventId.has('$e1')).toBe(false);
+  });
+
+  it('treats the ciphertext bundle of an already readable latest edit as known spend', async () => {
+    const mx = createClient({ baseUrl: 'https://example.org' });
+    const room = new Room('!room:example.org', mx, PERSON);
+    const timelineSet = room.getUnfilteredTimelineSet();
+    const encrypted = (clear: MatrixEvent, ts: number) => {
+      const ciphertext = new MatrixEvent({
+        ...clear.event,
+        type: 'm.room.encrypted',
+        origin_server_ts: ts,
+        content: { 'm.relates_to': clear.getRelation() ?? undefined, ciphertext: 'opaque' },
+      });
+      ciphertext['setClearData']({
+        clearEvent: { type: clear.getType(), content: clear.getContent() },
+      });
+      return ciphertext;
+    };
+    const target = encrypted(message('$r1', AGENT), 1);
+    const progress = encrypted(edit('$progress', '$r1', '1'), 2);
+    const finish = encrypted(edit('$finish', '$r1', '2'), 3);
+    target.setUnsigned({ 'm.relations': { 'm.replace': finish.event } });
+    await timelineSet.relations.aggregateChildEvent(progress, timelineSet, target);
+    await timelineSet.relations.aggregateChildEvent(finish, timelineSet, target);
+
+    const cost = summarizeThreadConversationCost([target], {
+      history: loaded,
+      isTrustedSender,
+      getTimelineSet: () => timelineSet,
+    });
+    expect(cost?.complete).toBe(true);
+    expect(cost?.byEventId.get('$r1')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: false });
   });
 
   it('ignores costs from non-agent senders', () => {

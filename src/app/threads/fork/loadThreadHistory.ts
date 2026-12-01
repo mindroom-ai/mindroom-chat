@@ -3,29 +3,33 @@ import {
   RelationType,
   type IEvent,
   type MatrixClient,
-  type MatrixEvent,
+  MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
-  createPreferLiveEventMapper,
+  loadCachedRoomEvent,
   decryptWithoutCacheWriteThrough,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
-import { isCompleteCachedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
-import { fetchRoomEventFor } from '../../event-store/cache/useRoomEvent';
+import {
+  getAuthoritativeCachedThreadReplyCount,
+  isCompleteCachedThreadSnapshot,
+} from '../../event-store/cache/threadCacheSnapshot';
 import {
   enqueueThreadBackfillJob,
   MAX_THREAD_FETCH_ITERATIONS,
   type BackfillScheduler,
 } from '../../event-store/engine';
-import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
+import { buildThreadReplyCountMap } from '../../event-store/threads/threadUtils';
 import { mergeThreadRenderEvents } from '../../event-store/threads/threadRenderUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { getPendingEdits, reactionOrEditEvent } from '../../matrix/room';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
+import { cloneRawEvent } from '../../matrix/editEvent';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { ErrorCode } from '../../matrix/cs-errorcode';
 import { createEditRelationsView } from './editRelationsView';
 
@@ -79,6 +83,25 @@ export const mergeThreadHistoryEvents = (
   ]);
 };
 
+const copyEvent = (source: MatrixEvent): MatrixEvent => {
+  const copy = new MatrixEvent(cloneRawEvent(source.event));
+  const clear = source.getClearContent();
+  if (clear && !source.isDecryptionFailure()) {
+    // The SDK snapshot shares decrypted content and emitters. Copy only the clear payload instead.
+    copy['setClearData']({ clearEvent: cloneRawEvent({ type: source.getType(), content: clear }) });
+  }
+  copy.status = source.status;
+  return copy;
+};
+
+/** Keep the wire event, plaintext and applied edit, but no SDK listeners or thread attachment. */
+export const copyThreadHistoryEvent = (source: MatrixEvent): MatrixEvent => {
+  const copy = copyEvent(source);
+  const applied = getAppliedEdit(source);
+  if (applied) copy.makeReplaced(copyEvent(applied));
+  return copy;
+};
+
 /** Read history beside the SDK timeline, never by extending its scroll window. No scheduler means cache only. */
 export const loadThreadHistory = async (
   { mx, room, sessionId, scheduler, isCurrent, drainToStart, revalidate }: ThreadHistorySources,
@@ -87,13 +110,13 @@ export const loadThreadHistory = async (
 ): Promise<ThreadHistory> => {
   const thread = room.getThread(threadId);
   const liveRoot = thread?.rootEvent ?? room.findEventById(threadId);
-  let root = liveRoot;
-  const readEvent = readOnlyEventMapper(
-    room,
-    createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false, preventReEmit: true }))
-  );
-  const mapEvent = (raw: Partial<IEvent>) =>
-    raw.event_id === threadId && liveRoot ? liveRoot : readEvent(raw as IEvent);
+  // The SDK mapper reuses known events even with preventReEmit; history must own its copies.
+  const mapEvent = (raw: Partial<IEvent>) => {
+    const copy = new MatrixEvent(cloneRawEvent({ room_id: room.roomId, ...raw }));
+    const redaction = copy.getUnsigned().redacted_because;
+    if (redaction) copy.makeRedacted(new MatrixEvent(redaction), room);
+    return copy;
+  };
   const snapshot =
     sessionId && !revalidate
       ? await loadThreadCachedSnapshot({
@@ -108,13 +131,25 @@ export const loadThreadHistory = async (
           shouldContinue: isCurrent,
         }).catch(() => undefined)
       : undefined;
-  const cachedRoot = snapshot?.events.find((event) => event.getId() === threadId);
+  const cached = snapshot?.events ?? [];
+  const cachedRoot = cached.find((event) => event.getId() === threadId);
+  let root = liveRoot ? copyThreadHistoryEvent(liveRoot) : cachedRoot;
+  const expected = getAuthoritativeCachedThreadReplyCount({
+    rootEvent: liveRoot,
+    cachedRootEvent: cachedRoot,
+    expectedReplyCount: snapshot?.expectedReplyCount,
+  });
+  const disputed =
+    typeof expected === 'number' &&
+    (buildThreadReplyCountMap(cached).get(threadId) ?? 0) > expected;
+
   const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
-  const live = mergeThreadRenderEvents(sdkEvents, liveEvents);
-  const cachedIds = new Set(snapshot?.events.map((event) => event.getId()));
+  const live = mergeThreadRenderEvents(sdkEvents, disputed ? [] : liveEvents);
+  const cachedIds = new Set(cached.map((event) => event.getId()));
   const complete =
     !!snapshot &&
-    !!(root ?? cachedRoot) &&
+    !disputed &&
+    !!root &&
     (!forkPointId || cachedIds.has(forkPointId)) &&
     live.every(
       (event) =>
@@ -128,7 +163,7 @@ export const loadThreadHistory = async (
       ...snapshot,
       room,
       threadId,
-      rootEvent: root,
+      rootEvent: liveRoot,
       cachedRootEvent: cachedRoot,
       cachedEvents: snapshot.events,
       beforeToken: snapshot.beforeToken,
@@ -144,19 +179,22 @@ export const loadThreadHistory = async (
             room,
             threadId,
             drainToStart,
-            mapEvent: drainToStart ? mapEvent : undefined,
+            mapEvent,
             shouldContinue: drainToStart ? isCurrent : undefined,
           })
         )
       : [];
-  root ??= cachedRoot;
   let unavailable = isUnavailable(relationsError);
   if (!root && scheduler && isCurrent() && !unavailable) {
-    const [error, fetchedRoot] = await to(
-      fetchRoomEventFor(mx, sessionId, room.roomId, threadId, threadId)
-    );
+    const raw =
+      sessionId && !revalidate
+        ? await loadCachedRoomEvent(sessionId, room.roomId, threadId).catch(() => undefined)
+        : undefined;
+    const [error, fetchedRoot] = raw
+      ? [undefined, raw]
+      : await to(mx.fetchRoomEvent(room.roomId, threadId));
     unavailable = isUnavailable(error);
-    root = fetchedRoot;
+    if (fetchedRoot) root = mapEvent(fetchedRoot);
   }
   if (!isCurrent()) return { events: [], complete: false };
   const fetched = page?.events ?? [];
@@ -167,18 +205,21 @@ export const loadThreadHistory = async (
           knownSdkIds: new Set(sdkEvents.map((event) => event.getId())),
         }
       : undefined;
-  const sourceEvents = serverHead ? fetched : [...(snapshot?.events ?? []), ...fetched];
+  const sourceEvents = serverHead || disputed ? fetched : [...cached, ...fetched];
+  // The replies endpoint does not return the root. Keep any cached evidence of its redaction.
+  if (cachedRoot?.isRedacted()) root = cachedRoot;
+  const rootRedactions = cached.filter(
+    (event) => event.isRedaction() && event.getAssociatedId() === threadId
+  );
   const edits = sourceEvents.filter(
     (event) => event.getRelation()?.rel_type === RelationType.Replace
   );
   const events = mergeThreadHistoryEvents(
-    { events: [...(root ? [root] : []), ...sourceEvents], complete, serverHead },
-    live,
-    room.getThread(threadId)?.events ?? []
+    { events: [...(root ? [root] : []), ...sourceEvents, ...rootRedactions], complete, serverHead },
+    live.map(copyThreadHistoryEvent),
+    (room.getThread(threadId)?.events ?? []).map(copyThreadHistoryEvent)
   );
-  // Hydrate rendering copies without applying a cached root revision to the SDK's root.
-  const hydrate = () =>
-    hydrateCachedEvents({ room, events: events.filter((event) => event !== liveRoot) });
+  const hydrate = () => hydrateCachedEvents({ room, events });
   hydrate();
   if (scheduler) {
     const decrypt = (event: MatrixEvent) => decryptWithoutCacheWriteThrough(mx, event);

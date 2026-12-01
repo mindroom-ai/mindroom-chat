@@ -105,7 +105,7 @@ describe('refreshLatestThreadSlice', () => {
     expect(result?.hasMoreCachedBack).toBe(false);
   });
 
-  it('retries a transient error and records the exhausted relations cursor', async () => {
+  it('leaves the cursor intact and does not retry a failed pagination', async () => {
     const { mx, room, rootEvent, paginateEventTimeline } = setup('token-last-page', 1);
     rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 1 } } });
     paginateEventTimeline.mockRejectedValueOnce(new Error('transient'));
@@ -121,7 +121,7 @@ describe('refreshLatestThreadSlice', () => {
       THREAD_ID
     );
 
-    expect(paginateEventTimeline).toHaveBeenCalledTimes(2);
+    expect(paginateEventTimeline).toHaveBeenCalledTimes(1);
     expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
     const [
       ,
@@ -133,12 +133,13 @@ describe('refreshLatestThreadSlice', () => {
       expectedReplyCount,
       relationSnapshotComplete,
     ] = persistThreadEventCache.mock.calls[0]!;
-    expect(beforeToken).toBeNull();
+    expect(beforeToken).toBe('token-last-page');
     expect(tailLoaded).toBe(true);
-    expect(snapshotComplete).toBe(true);
+    expect(snapshotComplete).toBe(false);
     expect(expectedReplyCount).toBe(1);
-    expect(relationSnapshotComplete).toBe(true);
-    expect(result?.hasMoreCachedBack).toBe(false);
+    expect(relationSnapshotComplete).toBeUndefined();
+    expect(result?.hasMoreCachedBack).toBe(true);
+    expect(result?.snapshotComplete).toBe(false);
   });
 
   it('does not mark relations complete on an exhausted cursor with missing replies', async () => {
@@ -157,7 +158,7 @@ describe('refreshLatestThreadSlice', () => {
       true,
       false,
       100,
-      false
+      undefined
     );
   });
 

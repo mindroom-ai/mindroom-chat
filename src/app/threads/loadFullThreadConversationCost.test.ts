@@ -12,10 +12,15 @@ import {
   saveThreadEventsToCache,
   loadThreadCachedSnapshot,
 } from '../event-store/cache/eventRepository';
+import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtils';
+import { threadForkContent } from '../event-store/threads/threadFork';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { mergeThreadHistoryEvents } from './fork/loadThreadHistory';
 import { createBackfillScheduler, enqueueThreadBackfillJob } from '../event-store/engine';
-import { loadFullThreadConversationCost } from './loadFullThreadConversationCost';
+import {
+  loadFullThreadConversationCost,
+  summarizeConversationHistory,
+} from './loadFullThreadConversationCost';
 
 it.each([false, true])(
   'reads a disconnected thread without changing its SDK cursor (cycle=%s)',
@@ -242,3 +247,171 @@ it.each([false, true])(
     expect(result.cost?.tokensByEventId.get('$current')?.counts).toEqual({ input: 10 });
   }
 );
+
+it('revalidates a cached superset and uses only SDK replies when no server read is available', async () => {
+  const { args, raw, root, relations } = fixture('superset-cost');
+  const current = raw('$current', 3, 2);
+  const old = raw('$old', 2, 1);
+  const liveRoot = new MatrixEvent({
+    ...root,
+    unsigned: { 'm.relations': { 'm.thread': { count: 1 } } },
+  });
+  const timelineSet = args.room.getUnfilteredTimelineSet();
+  vi.spyOn(args.room, 'getThread').mockReturnValue({
+    rootEvent: liveRoot,
+    events: [new MatrixEvent(current)],
+    timelineSet,
+    getUnfilteredTimelineSet: () => timelineSet,
+  } as unknown as Thread);
+  await saveThreadEventsToCache(
+    args.sessionId,
+    args.room.roomId,
+    args.threadId,
+    [old, current],
+    root,
+    null,
+    true,
+    true,
+    2,
+    true
+  );
+
+  const hover = await loadFullThreadConversationCost({ ...args, scheduler: undefined });
+  expect(hover.history.own.complete).toBe(false);
+  expect(hover.cost?.byEventId.get('$current')?.usd).toBe(2);
+  expect(hover.cost?.byEventId.has('$old')).toBe(false);
+  expect(relations).not.toHaveBeenCalled();
+
+  const verified = await loadFullThreadConversationCost(args);
+  expect(relations).toHaveBeenCalledOnce();
+  expect(verified.cost?.complete).toBe(true);
+  expect(verified.cost?.byEventId.get('$current')?.usd).toBe(2);
+});
+
+it.each(['bundled', 'standalone'] as const)(
+  'honors a %s cached redaction of a fork parent root without redacting the room copy',
+  async (kind) => {
+    const { args, raw, root } = fixture(`redacted-parent-${kind}`);
+    const parent = new MatrixEvent({
+      ...root,
+      content: { ...root.content, body: 'Removed parent' },
+    });
+    const child = new MatrixEvent({
+      ...raw('$child', 4),
+      content: threadForkContent({ threadId: '$root', eventId: '$current' }),
+    });
+    const redaction = {
+      ...raw('$redaction', 5),
+      type: 'm.room.redaction',
+      redacts: '$root',
+      content: { redacts: '$root' },
+    };
+    vi.mocked(args.room.findEventById).mockImplementation((id) =>
+      id === '$root' ? parent : id === '$child' ? child : undefined
+    );
+    await saveThreadEventsToCache(
+      args.sessionId,
+      args.room.roomId,
+      '$root',
+      [raw('$current', 3, 2), ...(kind === 'standalone' ? [redaction] : [])],
+      kind === 'bundled'
+        ? { ...parent.event, unsigned: { redacted_because: redaction } }
+        : parent.event,
+      null,
+      true,
+      true,
+      1,
+      true
+    );
+    const result = await loadFullThreadConversationCost({
+      ...args,
+      threadId: '$child',
+      scheduler: undefined,
+    });
+    const shownRoot = result.history.prefix?.events.find((event) => event.getId() === '$root');
+    expect(shownRoot).not.toBe(parent);
+    expect(shownRoot?.isRedacted()).toBe(true);
+    expect(shownRoot?.getContent().body).toBeUndefined();
+    expect(parent.isRedacted()).toBe(false);
+    expect(parent.getContent().body).toBe('Removed parent');
+  }
+);
+
+it('borrows detached finish metadata without changing a live correction or later reads', async () => {
+  const { args, raw, relations } = fixture('readonly-edit');
+  const relation = { rel_type: RelationType.Replace, event_id: '$current' };
+  const original = raw('$current', 3);
+  const message = new MatrixEvent({
+    ...original,
+    content: {
+      ...original.content,
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: args.threadId },
+    },
+  });
+  const liveCorrection = new MatrixEvent({
+    ...raw('$correction', 5),
+    content: {
+      'm.relates_to': relation,
+      'm.new_content': { msgtype: 'm.text', body: 'Corrected' },
+    },
+  });
+  const finish = {
+    ...raw('$finish', 4),
+    content: {
+      'm.relates_to': relation,
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Finished',
+        'io.mindroom.ai_run': { version: 1, cost: { usd: 2 } },
+      },
+    },
+  };
+  message.makeReplaced(liveCorrection);
+  const timelineSet = args.room.getUnfilteredTimelineSet();
+  await timelineSet.relations.aggregateChildEvent(liveCorrection, timelineSet, message);
+  vi.spyOn(args.room, 'getThread').mockReturnValue({
+    events: [message],
+    timelineSet,
+    getUnfilteredTimelineSet: () => timelineSet,
+  } as unknown as Thread);
+  vi.mocked(args.room.findEventById).mockImplementation((id) =>
+    id === '$current'
+      ? message
+      : id === '$correction'
+        ? liveCorrection
+        : id === '$root'
+          ? new MatrixEvent(raw('$root', 1))
+          : undefined
+  );
+  relations.mockResolvedValue({ chunk: [finish, message.event as ReturnType<typeof raw>] });
+
+  const loaded = await loadFullThreadConversationCost(args);
+  expect(loaded.cost?.byEventId.get('$current')?.usd).toBe(2);
+  // A correction arriving after the read makes the actual SDK reply win the render merge.
+  const newCorrection = new MatrixEvent({
+    ...liveCorrection.event,
+    event_id: '$new-correction',
+    origin_server_ts: 6,
+  });
+  message.makeReplaced(newCorrection);
+  expect(mergeThreadHistoryEvents(loaded.history.own, [], [message]).at(-1)).toBe(message);
+  expect(
+    summarizeConversationHistory(args, loaded.history, [message])?.byEventId.get('$current')?.usd
+  ).toBe(2);
+  expect(liveCorrection.getContent()['m.new_content']).toEqual({
+    msgtype: 'm.text',
+    body: 'Corrected',
+  });
+  expect(newCorrection.getContent()['m.new_content']).toEqual({
+    msgtype: 'm.text',
+    body: 'Corrected',
+  });
+  expect(JSON.stringify(serializeEventsForCache(args.room, [message]))).not.toContain(
+    'io.mindroom.ai_run'
+  );
+
+  relations.mockResolvedValue({ chunk: [message.event as ReturnType<typeof raw>] });
+  expect((await loadFullThreadConversationCost(args)).cost?.byEventId.has('$current')).not.toBe(
+    true
+  );
+});

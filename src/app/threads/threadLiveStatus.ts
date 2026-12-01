@@ -1,5 +1,17 @@
 import type { TFunction } from 'i18next';
-import type { ThreadConversationCost } from '../event-store/threads/threadConversationCost';
+import { Direction, type Thread } from 'matrix-js-sdk';
+import {
+  summarizeThreadConversationCost,
+  type ThreadConversationCost,
+} from '../event-store/threads/threadConversationCost';
+import { parseThreadForkRef } from '../event-store/threads/threadFork';
+import { hasLoadedEveryThreadReply } from '../event-store/threads/threadUtils';
+import {
+  getLinkedTimelines,
+  getThreadTimelineEvents,
+} from '../event-store/timeline/linkedTimelines';
+import { isUnreadableYet } from '../matrix/decryptionWaits';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import { formatCostUsd, formatLowerBoundCostUsd } from '../messages/agent-run/aiRunDisplay';
 
@@ -98,4 +110,35 @@ export const threadLiveStatusRows = (
     });
   }
   return rows;
+};
+
+/**
+ * What the replies a thread holds cost, for a surface that shows the thread without opening it.
+ * It sums every linked segment the SDK holds. Without the open thread's session, the sum is
+ * complete only when the oldest segment shows the SDK paged back to the start: it begins at the
+ * root, which the SDK puts there only then, and holds no older page. Only agents' cost counts.
+ */
+export const summarizeLoadedThreadCost = (
+  thread: Thread,
+  viewerId: string | undefined,
+  ignoredUserIds?: ReadonlySet<string>
+): ThreadConversationCost | undefined => {
+  const timelines = getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline());
+  const events = getThreadTimelineEvents(thread);
+  return summarizeThreadConversationCost(events, {
+    history: {
+      sdkLoaded:
+        hasLoadedEveryThreadReply(thread, events) &&
+        !timelines.at(-1)?.getPaginationToken(Direction.Forward),
+      canPaginateBack: typeof timelines[0]?.getPaginationToken(Direction.Backward) === 'string',
+      hasMoreCachedBack: false,
+      prefixComplete:
+        !!thread.rootEvent &&
+        !isUnreadableYet(thread.rootEvent) &&
+        !parseThreadForkRef(thread.rootEvent.getOriginalContent()),
+    },
+    isTrustedSender: (userId) => isMindroomAgentUserIdForViewer(userId, viewerId),
+    ignoredUserIds,
+    getTimelineSet: () => thread.timelineSet,
+  });
 };

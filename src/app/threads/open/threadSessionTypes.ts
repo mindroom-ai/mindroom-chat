@@ -74,7 +74,12 @@ export type ThreadOpenRuntime = {
   onThreadLoadError?: (threadId: string) => void;
 };
 export type ThreadPageCommit =
-  | { kind: 'back-cache'; events: MatrixEvent[]; hasMoreCachedBack: boolean }
+  | {
+      kind: 'back-cache';
+      events: MatrixEvent[];
+      hasMoreCachedBack: boolean;
+      startsAtRoot?: boolean;
+    }
   | { kind: 'back-network'; hasMoreCachedBack: boolean }
   | { kind: 'front-network'; tailLoaded: boolean };
 export type ThreadSessionCommands = {

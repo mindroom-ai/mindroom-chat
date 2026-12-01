@@ -1,13 +1,15 @@
-import { Direction, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
-import type { Thread } from 'matrix-js-sdk/lib/models/thread';
+import { EventType, MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
 import {
   getEditedEvent,
   getLatestMessageContent,
   getPendingEdits,
   reactionOrEditEvent,
 } from '../../matrix/room';
+import { isRecord } from '../../lib/isRecord';
+import { matchesEnum } from '../../lib/matchesEnum';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
+import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
-import { parseThreadForkRef } from './threadFork';
 import {
   AI_RUN_TOKEN_KINDS,
   getAiRunInfo,
@@ -15,9 +17,6 @@ import {
   type AiRunTokenCounts,
   getStreamStatusFromContent,
 } from '../../matrix/protocol/aiRun';
-import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
-import { hasLoadedEveryThreadReply } from './threadUtils';
-import { getLinkedTimelines, getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { isThreadHistoryComplete, type ThreadSummaryHistory } from './threadSummaryTimeline';
 
 type ConversationCostTotal = {
@@ -59,6 +58,39 @@ type SummarizeOptions = {
   getTimelineSet?: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
 };
 
+type EditRelations = Pick<EventTimelineSet, 'relations'>;
+
+const copyReadableEdit = (edit: MatrixEvent): MatrixEvent => {
+  if (isUnreadableYet(edit)) return edit;
+  const content = edit.getContent();
+  const revised = content['m.new_content'];
+  return isRecord(revised)
+    ? new MatrixEvent({
+        ...edit.event,
+        type: edit.getType(),
+        content: { ...content, 'm.new_content': { ...revised } },
+      })
+    : edit;
+};
+
+/** The row resolver borrows into its chosen edit. Give it copies, not the SDK's edits. */
+const readCostContent = (id: string, event: MatrixEvent, base: EditRelations | undefined) => {
+  const applied = getAppliedEdit(event);
+  const target = applied ? new MatrixEvent(event.event) : event;
+  if (applied) target.makeReplaced(copyReadableEdit(applied));
+  const synced = getSyncedEdit(id);
+  const getChildEventsForEvent = (eventId: string, relation: string, type: string) => ({
+    getRelations: () =>
+      [
+        ...(base?.relations?.getChildEventsForEvent(eventId, relation, type)?.getRelations() ?? []),
+        // Relations precede the sync candidate. On a tie the resolver picks the copy.
+        ...(synced && matchesEnum(type, EventType.RoomMessage) ? [synced] : []),
+      ].map(copyReadableEdit),
+  });
+  const relations = { relations: { getChildEventsForEvent } } as EditRelations;
+  return getLatestMessageContent(event, getEditedEvent(id, target, relations));
+};
+
 // The backend rounds each cost to micro-dollars, so integer sums are exact.
 const MICROS_PER_USD = 1_000_000;
 // Replies that ended so, by their run's status or, on a terminal note without run metadata, their
@@ -68,17 +100,7 @@ const UNKNOWN_COST_ENDINGS = new Set(['cancelled', 'error', 'interrupted']);
 
 export const summarizeThreadConversationCost = (
   events: readonly MatrixEvent[],
-  {
-    history,
-    isTrustedSender,
-    getTimelineSet,
-    getContent = (event) =>
-      getLatestMessageContent(
-        event,
-        getEditedEvent(event.getId() ?? '', event, getTimelineSet?.(event))
-      ),
-    ignoredUserIds,
-  }: SummarizeOptions
+  { history, isTrustedSender, getTimelineSet, getContent, ignoredUserIds }: SummarizeOptions
 ): ThreadConversationCost | undefined => {
   const byEventId = new Map<string, ConversationCostTotal>();
   const replies: { eventId: string; usd: number }[] = [];
@@ -95,10 +117,11 @@ export const summarizeThreadConversationCost = (
     // Edits and reactions carry no cost of their own; a reply's latest edit is read through it.
     if (!eventId || reactionOrEditEvent(event) || event.isRedacted()) return;
     if (!isTrustedSender(sender) || ignoredUserIds?.has(sender)) return;
-    const content = getContent(event);
+    const timelineSet = getTimelineSet?.(event);
+    const content = getContent ? getContent(event) : readCostContent(eventId, event, timelineSet);
     const run = getAiRunInfo(content);
     const unreadable =
-      isUnreadableYet(event) || getPendingEdits(eventId, event, getTimelineSet?.(event)).length > 0;
+      isUnreadableYet(event) || getPendingEdits(eventId, event, timelineSet).length > 0;
     const endedEarly = [run?.status, getStreamStatusFromContent(content)].some(
       (ending) => ending && UNKNOWN_COST_ENDINGS.has(ending)
     );
@@ -144,35 +167,4 @@ export const summarizeThreadConversationCost = (
     replies,
     tokensByEventId,
   };
-};
-
-/**
- * What the replies a thread holds cost, for a surface that shows the thread without opening it.
- * It sums every linked segment the SDK holds. Without the open thread's session, the sum is
- * complete only when the oldest segment shows the SDK paged back to the start: it begins at the
- * root, which the SDK puts there only then, and holds no older page. Only agents' cost counts.
- */
-export const summarizeLoadedThreadCost = (
-  thread: Thread,
-  viewerId: string | undefined,
-  ignoredUserIds?: ReadonlySet<string>
-): ThreadConversationCost | undefined => {
-  const timelines = getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline());
-  const events = getThreadTimelineEvents(thread);
-  return summarizeThreadConversationCost(events, {
-    history: {
-      sdkLoaded:
-        hasLoadedEveryThreadReply(thread, events) &&
-        !timelines.at(-1)?.getPaginationToken(Direction.Forward),
-      canPaginateBack: typeof timelines[0]?.getPaginationToken(Direction.Backward) === 'string',
-      hasMoreCachedBack: false,
-      prefixComplete:
-        !!thread.rootEvent &&
-        !isUnreadableYet(thread.rootEvent) &&
-        !parseThreadForkRef(thread.rootEvent.getOriginalContent()),
-    },
-    isTrustedSender: (userId) => isMindroomAgentUserIdForViewer(userId, viewerId),
-    ignoredUserIds,
-    getTimelineSet: () => thread.timelineSet,
-  });
 };

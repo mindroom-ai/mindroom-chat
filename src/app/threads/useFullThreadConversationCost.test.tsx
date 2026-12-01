@@ -120,6 +120,18 @@ it('invalidates a detached reply redacted while Details is watching, then reread
     watching: true,
   });
   await waitFor(() => view.expectTotal(3));
+  await act(async () => {
+    view.mx.emit(
+      ClientEvent.Event,
+      new MatrixEvent({
+        ...view.raw('$unrelated-redaction', 6, {}),
+        type: 'm.room.redaction',
+        redacts: '$other-thread',
+      })
+    );
+  });
+  view.expectTotal(3);
+  expect(view.relations).toHaveBeenCalledOnce();
   view.relations.mockResolvedValue({ chunk: [view.childReply] });
   const redaction = new MatrixEvent({
     ...view.raw('$redaction', 6, {}),

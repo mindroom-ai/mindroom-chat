@@ -14,6 +14,8 @@ import {
 import { useThreadConversationCostSummary } from '../event-store/threads/useThreadConversationCost';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { getSerializedReplacementEventId } from '../matrix/editEvent';
+import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
 import { mergeThreadHistoryEvents, resolveHopRoom } from './fork/loadThreadHistory';
 import {
   createCostTimelineSetReader,
@@ -92,9 +94,15 @@ export const useFullThreadConversationCost = ({
   }, [prefixBlocked]);
   useEffect(() => {
     if (!full) return undefined;
-    const rooms = new Set([
-      room.roomId,
-      ...(full.prefix?.events ?? []).map((event) => event.getRoomId()),
+    const prefix = full.prefix?.events ?? [];
+    const rooms = new Set([room.roomId, ...prefix.map((event) => event.getRoomId())]);
+    const ids = new Set([
+      ...[...full.own.events, ...prefix].flatMap((event) => [
+        event.getId(),
+        getAppliedEdit(event)?.getId(),
+        getSerializedReplacementEventId(event),
+      ]),
+      ...[...(full.own.edits ?? []), ...(full.prefix?.edits ?? [])].map((edit) => edit.getId()),
     ]);
     const onRedaction = (event: MatrixEvent) => {
       const held = request.current;
@@ -105,6 +113,8 @@ export const useFullThreadConversationCost = ({
         !rooms.has(event.getRoomId())
       )
         return;
+      const target = event.getAssociatedId();
+      if (target && !ids.has(target)) return;
       request.current = { ...held, status: 'invalidated', redactions: held.redactions + 1 };
       changed();
     };
@@ -180,7 +190,7 @@ export const useFullThreadConversationCost = ({
       if (!isCurrent()) return;
       request.current =
         result?.own.complete && result.prefix?.complete
-          ? { ...pending, status: 'loaded', history: result }
+          ? { ...pending, status: 'loaded', history: result, redactions: 0 }
           : {
               ...pending,
               status:
@@ -190,11 +200,17 @@ export const useFullThreadConversationCost = ({
     },
     [changed, commands, liveTimeline, redactions, room, sessionId, sources, threadId, view]
   );
-  return {
-    cost,
-    loading: !prefixBlocked && current?.status === 'loading',
-    failed: !prefixBlocked && current?.status === 'failed',
-    unavailable: prefixBlocked || current?.status === 'unavailable',
-    loadFullCost: enabled ? loadFullCost : undefined,
-  };
+  const loading = !prefixBlocked && current?.status === 'loading';
+  const failed = !prefixBlocked && current?.status === 'failed';
+  const unavailable = prefixBlocked || current?.status === 'unavailable';
+  return useMemo(
+    () => ({
+      cost,
+      loading,
+      failed,
+      unavailable,
+      loadFullCost: enabled ? loadFullCost : undefined,
+    }),
+    [cost, enabled, failed, loadFullCost, loading, unavailable]
+  );
 };

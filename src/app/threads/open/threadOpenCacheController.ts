@@ -195,10 +195,9 @@ export const refreshLatestThreadSlice = async (
     if (!firstTimeline || !token || visitedTokens.has(token)) break;
     visitedTokens.add(token);
 
-    const paginate = () =>
-      to(mx.paginateEventTimeline(firstTimeline, { backwards: true, limit: THREAD_BATCH_SIZE }));
-    let [err, didPaginate] = await paginate();
-    if (err && !shouldAbortRefresh()) [err, didPaginate] = await paginate();
+    const [err, didPaginate] = await to(
+      mx.paginateEventTimeline(firstTimeline, { backwards: true, limit: THREAD_BATCH_SIZE })
+    );
     if (err || didPaginate === false) break;
   }
 
@@ -226,7 +225,7 @@ export const refreshLatestThreadSlice = async (
       true,
       snapshotComplete,
       rootEvent ? getKnownThreadReplyCount(rootEvent) : undefined,
-      backwardToken === null && snapshotComplete
+      backwardToken === null && snapshotComplete ? true : undefined
     );
   }
 

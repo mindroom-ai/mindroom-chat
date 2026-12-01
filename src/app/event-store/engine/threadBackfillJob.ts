@@ -72,8 +72,12 @@ export const enqueueThreadBackfillJob = (
   return scheduler.enqueue<ThreadBackfillResult>({
     roomId: room.roomId,
     threadId,
-    // A bounded prewarm cannot satisfy an exact-cost read. Concurrent drains still coalesce.
-    kind: drainToStart ? 'thread-backfill-drain' : 'thread-backfill',
+    // Read-only history must not share mapped SDK instances with a cache-writing prewarm.
+    kind: drainToStart
+      ? 'thread-backfill-drain'
+      : mapEvent
+        ? 'thread-backfill-read'
+        : 'thread-backfill',
     priority,
     execute: async (signal) => {
       if (signal.aborted) return null;

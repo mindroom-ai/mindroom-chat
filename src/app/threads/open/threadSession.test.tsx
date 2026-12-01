@@ -471,27 +471,40 @@ describe('thread session opening', () => {
     }
   );
 
-  it('keeps a targeted slice with an overlapping but unproven null cursor incomplete', async () => {
-    const fixture = openFixture();
-    fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 3 } } });
-    fixture.timeline.setPaginationToken(null, Direction.Backward);
-    const cache = fixture.cache(false);
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
-      ...cache,
-      cachedPage: { ...cache.cachedPage, beforeToken: null, hasMoreBefore: false },
-    });
-    const view = renderOpen(fixture.runtime, {
-      roomId: fixture.runtime.room.roomId,
-      threadId: '$a',
-      eventId: '$reply',
-    });
-    try {
-      await act(async () => undefined);
-      expect(view.session.snapshot.history.hasIncompleteSlice).toBe(true);
-    } finally {
-      view.unmount();
+  it.each([1, 3])(
+    'compares the targeted SDK slice at the start with the known reply count (%s)',
+    async (count) => {
+      const fixture = openFixture();
+      fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count } } });
+      fixture.timeline.setPaginationToken(null, Direction.Backward);
+      const cache = fixture.cache(false);
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
+        ...cache,
+        cachedPage: { ...cache.cachedPage, beforeToken: null, hasMoreBefore: false },
+      });
+      const view = renderOpen(fixture.runtime, {
+        roomId: fixture.runtime.room.roomId,
+        threadId: '$a',
+        eventId: '$reply',
+      });
+      try {
+        await act(async () => undefined);
+        expect(view.session.snapshot.history.hasIncompleteSlice).toBe(
+          count === 3 ? true : undefined
+        );
+        act(() => {
+          const lease = view.session.commands.captureLease()!;
+          view.session.commands.commitPage(lease, {
+            kind: 'back-network',
+            hasMoreCachedBack: false,
+          });
+        });
+        expect(view.session.snapshot.history.hasIncompleteSlice).toBeUndefined();
+      } finally {
+        view.unmount();
+      }
     }
-  });
+  );
 
   it.each([null, 'cached-older'])(
     'refreshes the SDK tail through its own cursor when a disjoint cache has cursor %s',
@@ -541,7 +554,7 @@ describe('thread session opening', () => {
           true,
           false,
           3,
-          false
+          undefined
         );
       } finally {
         view.unmount();

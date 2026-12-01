@@ -639,7 +639,17 @@ export const getPendingEdits = (
   eventId: string,
   mEvent: MatrixEvent,
   timelineSet: Pick<EventTimelineSet, 'relations'> | undefined
-): MatrixEvent[] => getEditCandidates(eventId, mEvent, timelineSet).filter(isUnreadableYet);
+): MatrixEvent[] => {
+  const candidates = getEditCandidates(eventId, mEvent, timelineSet);
+  const pending = candidates.filter(isUnreadableYet);
+  return pending.filter(
+    (edit) =>
+      !edit.getId() ||
+      !candidates.some(
+        (candidate) => candidate.getId() === edit.getId() && !isUnreadableYet(candidate)
+      )
+  );
+};
 
 /**
  * The event's own content. The SDK's `getContent` gives the `m.new_content` of the edit it

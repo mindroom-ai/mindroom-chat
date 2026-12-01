@@ -9,6 +9,7 @@ import {
   getLinkedTimelines,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
+import { isCompleteFetchedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
 import { hasThreadCacheBackwardGap } from '../../event-store/cache/threadCacheCoverage';
 import { createThreadOpenSeedSession } from './threadOpenSeedController';
 import { runThreadOpenCacheFirst } from './threadOpenCacheFirst';
@@ -180,7 +181,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           history:
             page.kind === 'front-network'
               ? { ...current.history, tailLoaded: page.tailLoaded }
-              : { ...current.history, hasMoreCachedBack: page.hasMoreCachedBack },
+              : {
+                  ...current.history,
+                  hasMoreCachedBack: page.hasMoreCachedBack,
+                  hasIncompleteSlice: (
+                    page.kind === 'back-cache' ? page.startsAtRoot : !page.hasMoreCachedBack
+                  )
+                    ? undefined
+                    : current.history.hasIncompleteSlice,
+                },
         }));
         return true;
       },
@@ -417,6 +426,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 ?.getUnfilteredTimelineSet()
                 .getLiveTimeline()
                 .getPaginationToken(Direction.Forward);
+              const hasIncompleteSlice =
+                startsAtRoot &&
+                !isCompleteFetchedThreadSnapshot(
+                  room,
+                  threadId,
+                  thread?.rootEvent ?? room.findEventById(threadId),
+                  threadEvents,
+                  null
+                );
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },
@@ -424,9 +442,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   ...current.history,
                   tailLoaded: current.history.tailLoaded || !hasForwardGap,
                   hasMoreCachedBack: !startsAtRoot && current.history.hasMoreCachedBack,
-                  ...(startsAtRoot &&
-                    cachedPage?.beforeToken === null &&
-                    !cachedPage.snapshotComplete && { hasIncompleteSlice: true }),
+                  ...(hasIncompleteSlice && { hasIncompleteSlice: true }),
                 },
                 timelineRevision: current.timelineRevision + 1,
               }));

@@ -17,7 +17,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { loadThreadForkPrefix, type ThreadForkPrefix } from './loadThreadForkPrefix';
-import { loadThreadHistory, resolveHopRoom } from './loadThreadHistory';
+import { copyThreadHistoryEvent, loadThreadHistory, resolveHopRoom } from './loadThreadHistory';
 
 const holds = (events: MatrixEvent[], eventId: string): boolean =>
   events.some((event) => event.getId() === eventId);
@@ -145,7 +145,10 @@ export const useThreadForkPrefix = (
         reload();
         return;
       }
-      hydrateCachedEvents({ room: editRoom, events: [...roomPrefixEvents, ...edits, event] });
+      hydrateCachedEvents({
+        room: editRoom,
+        events: [...roomPrefixEvents, ...edits, copyThreadHistoryEvent(event)],
+      });
       refresh();
     };
     const onMembershipChange = (changedRoom: Room) => {
