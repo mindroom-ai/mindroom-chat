@@ -156,15 +156,20 @@ export const stripMediaRedirectAuth = (ses: Electron.Session): void => {
   ses.webRequest.onBeforeRedirect(filter, ({ id, url }) => {
     if (looksLikeMediaRequest(url)) redirectedMediaIds.add(id);
   });
+  // Strip Authorization on every hop after a Matrix media redirect.
   ses.webRequest.onBeforeSendHeaders(filter, ({ id, requestHeaders }, callback) => {
+    let removed = false;
     try {
       if (redirectedMediaIds.has(id)) {
         for (const name of Object.keys(requestHeaders)) {
-          if (name.toLowerCase() === 'authorization') delete requestHeaders[name];
+          if (name.toLowerCase() === 'authorization') {
+            delete requestHeaders[name];
+            removed = true;
+          }
         }
       }
     } finally {
-      callback({ requestHeaders });
+      callback(removed ? { requestHeaders } : {});
     }
   });
   const forget = ({ id }: { id: number }) => {

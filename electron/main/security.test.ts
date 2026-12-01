@@ -459,23 +459,27 @@ it('strips only auth from redirected media requests and forgets completed or fai
     id: number;
     url: string;
   }) => void;
-  const sendHeaders = (id: number) => {
+  const sendHeaders = (
+    id: number,
+    requestHeaders: Record<string, string> = { aUtHoRiZaTiOn: 'Bearer test', Range: 'bytes=0-' }
+  ) => {
     const listener = webRequest.onBeforeSendHeaders.mock.calls[0]![1] as (
       details: { id: number; requestHeaders: Record<string, string> },
       callback: (reply: unknown) => void
     ) => void;
     const callback = vi.fn<(reply: unknown) => void>();
-    listener({ id, requestHeaders: { aUtHoRiZaTiOn: 'Bearer test', Range: 'bytes=0-' } }, callback);
+    listener({ id, requestHeaders }, callback);
     expect(callback).toHaveBeenCalledOnce();
     return callback.mock.calls[0]![0];
   };
-  const unchanged = { requestHeaders: { aUtHoRiZaTiOn: 'Bearer test', Range: 'bytes=0-' } };
+  const unchanged = {};
   expect(sendHeaders(1)).toEqual(unchanged);
   redirect({ id: 2, url: `${hs}/_matrix/client/v3/sync` });
   expect(sendHeaders(2)).toEqual(unchanged);
   for (const event of [webRequest.onCompleted, webRequest.onErrorOccurred]) {
     redirect({ id: 1, url: `${hs}/sub/_matrix/client/v1/media/download/hs.example/abc` });
     expect(sendHeaders(1)).toEqual({ requestHeaders: { Range: 'bytes=0-' } });
+    expect(sendHeaders(1, { Range: 'bytes=0-' })).toEqual(unchanged);
     const done = event.mock.calls[0]![1] as (details: { id: number }) => void;
     done({ id: 1 });
     expect(sendHeaders(1)).toEqual(unchanged);

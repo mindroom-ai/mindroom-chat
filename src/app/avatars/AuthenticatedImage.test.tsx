@@ -10,7 +10,7 @@ import { SpecVersionsProvider } from '../matrix/hooks/useSpecVersions';
 import { ModelIcon } from '../models/ModelIcon';
 import { PackAvatar } from '../emoji/packs/PackMetaEditor';
 import { AuthenticatedImage } from './AuthenticatedImage';
-import { clearFetchedAvatars } from './avatarMedia';
+import { clearFetchedAvatars, fetchAvatar } from './avatarMedia';
 
 const HS = 'https://hs.test';
 const mx = createClient({
@@ -18,6 +18,34 @@ const mx = createClient({
   userId: '@me:hs.test',
   accessToken: 'cap-token',
 });
+
+const mediaUrl = (id: string) => `${HS}/_matrix/client/v1/media/download/hs.test/${id}`;
+
+const mockViewport = () => {
+  const observers: Observer[] = [];
+  class Observer {
+    observe = vi.fn();
+    disconnect = vi.fn();
+
+    constructor(
+      private readonly report: IntersectionObserverCallback,
+      readonly options: IntersectionObserverInit
+    ) {
+      observers.push(this);
+    }
+
+    intersect(isIntersecting: boolean) {
+      act(() =>
+        this.report(
+          [{ isIntersecting } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver
+        )
+      );
+    }
+  }
+  vi.stubGlobal('IntersectionObserver', Observer);
+  return observers;
+};
 
 describe('authenticated image rendering on Capacitor', () => {
   let container: HTMLDivElement;
@@ -80,6 +108,78 @@ describe('authenticated image rendering on Capacitor', () => {
     });
     expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:cap-1');
     expect(container.querySelector('img')?.getAttribute('alt')).toBe('sticker');
+  });
+
+  it('fetches only the lazy pack rows that approach the viewport', async () => {
+    const observers = mockViewport();
+    const rows = Array.from({ length: 301 }, (_, i) => (
+      <AuthenticatedImage
+        key={i}
+        loading="lazy"
+        src={mediaUrl(`row-${i}`)}
+        className="pack-image"
+        style={{ width: 32, height: 32 }}
+        fallback="Sticker"
+        showFallbackWhileLoading
+      />
+    ));
+    renderWithProviders(<>{rows}</>);
+    expect(observers).toHaveLength(rows.length);
+    const placeholder = container.querySelector<HTMLElement>('span.pack-image');
+    expect(placeholder?.style.width).toBe('32px');
+    expect(placeholder?.textContent).toBe('Sticker');
+    expect(placeholder?.hasAttribute('aria-hidden')).toBe(false);
+    const first = observers[0]!;
+    expect(first.options.rootMargin).toBe('200px');
+    expect(first.observe).toHaveBeenCalledWith(placeholder);
+    first.intersect(false);
+    await settle();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.querySelector('img')).toBeNull();
+
+    first.intersect(true);
+    await settle();
+    expect(first.disconnect).toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(mediaUrl('row-0'), {
+      headers: { Authorization: 'Bearer cap-token' },
+      cache: 'no-store',
+    });
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:cap-1');
+  });
+
+  it('reacquires an evicted lazy image once if decoding fails', async () => {
+    const observers = mockViewport();
+    const src = mediaUrl('visible');
+    renderWithProviders(<AuthenticatedImage src={src} loading="lazy" fallback="Missing" />);
+    expect(container.querySelector('span')?.getAttribute('aria-hidden')).toBe('true');
+    observers[0]!.intersect(true);
+    await settle();
+
+    const imageSource = () => container.querySelector('img')?.getAttribute('src');
+    const failToDecode = () =>
+      act(() => {
+        container.querySelector('img')!.dispatchEvent(new Event('error'));
+      });
+    const evict = (prefix: string) =>
+      Promise.all(
+        Array.from({ length: 300 }, (_, i) => fetchAvatar(mx, mediaUrl(`${prefix}-${i}`)))
+      );
+    expect(imageSource()).toBe('blob:cap-1');
+    await evict('first');
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:cap-1');
+    failToDecode();
+    await settle();
+    const replacement = imageSource();
+    expect(replacement).toMatch(/^blob:/);
+    expect(replacement).not.toBe('blob:cap-1');
+
+    await evict('second');
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(replacement);
+    failToDecode();
+    await settle();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toBe('Missing');
+    expect(fetchMock.mock.calls.filter(([url]) => url === src)).toHaveLength(2);
   });
 
   it('drops the old account’s object URL when the client changes but the source does not', async () => {

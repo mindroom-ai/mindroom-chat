@@ -26,6 +26,7 @@ type ImageState = {
   ownerKey: string;
   source: Source;
   objectUrl?: string;
+  retriedEvicted?: boolean;
   failedAt?: number;
 };
 
@@ -151,8 +152,8 @@ export function useAvatarImage(
       setState((prev) => {
         if (prev.src !== src || prev.ownerKey !== ownerKey) return prev;
         return objectUrl
-          ? { src, ownerKey, source: 'fetched', objectUrl }
-          : { src, ownerKey, source: 'none', failedAt: reconnectRef.current };
+          ? { ...prev, source: 'fetched', objectUrl }
+          : { ...prev, source: 'none', failedAt: reconnectRef.current };
       });
     });
     return () => {
@@ -163,11 +164,22 @@ export function useAvatarImage(
   const onImageError = () =>
     setState((prev) => {
       if (prev.src !== src || prev.ownerKey !== ownerKey) return prev;
-      // The direct load failed; homeserver media gets one more try with the token.
-      const retry = prev.source === 'direct' && !!src && !!mx && canFetchAvatar(mx, src);
-      return retry
-        ? { src, ownerKey, source: 'fetching' }
-        : { src, ownerKey, source: 'none', failedAt: reconnectRef.current };
+      if (prev.source !== 'direct' && prev.source !== 'fetched') return prev;
+      if (src && mx) {
+        // The direct load failed; homeserver media gets one more try with the token.
+        if (prev.source === 'direct' && canFetchAvatar(mx, src)) {
+          return { src, ownerKey, source: 'fetching' };
+        }
+        // A lazy image may not have decoded yet when the object URL is evicted.
+        if (
+          prev.source === 'fetched' &&
+          !prev.retriedEvicted &&
+          peekFetchedAvatar(mx, src) !== prev.objectUrl
+        ) {
+          return { src, ownerKey, source: 'fetching', retriedEvicted: true };
+        }
+      }
+      return { src, ownerKey, source: 'none', failedAt: reconnectRef.current };
     });
 
   let imageSrc: string | undefined;
