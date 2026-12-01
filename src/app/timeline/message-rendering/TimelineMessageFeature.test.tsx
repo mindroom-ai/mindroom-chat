@@ -327,37 +327,53 @@ describe('timeline message feature', () => {
     expect(renderedContent(renderer).map((node) => node.props.eventId)).toContain('$reply');
   });
 
-  it('puts one steered seam after the reply’s attached cards', async () => {
-    const reminder = {
-      taskId: 'task-1',
-      status: 'pending',
-      threadId: '$thread',
-      newThread: false,
-      executeAt: '2026-11-20T09:30:00Z',
-      description: 'Check CI',
-    };
-    const event = makeEvent('$reply', {
-      sender: '@mindroom_helper:example.org',
-      threadRootId: '$thread',
-      content: {
-        msgtype: 'm.text',
-        body: 'I scheduled it.',
-        'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
-      },
-    }) as unknown as MatrixEvent;
-    const { renderer } = await mountFeature([rowFor(event)], '$thread', undefined, {
-      replyCards: { hiddenEventIds: new Set(), byReply: new Map([['$reply', [{ reminder }]]]) },
-    });
-    expect(renderedContent(renderer)[0]?.props.deferSteeredSeam).toBe(true);
-    const tail = renderer.root.findAll(
-      (node) =>
-        typeof node.type === 'string' &&
-        (node.props['data-steered-seam'] !== undefined || node.children.includes('Check CI'))
-    );
-    expect(
-      tail.map((node) => (node.props['data-steered-seam'] === undefined ? 'reminder' : 'seam'))
-    ).toEqual(['reminder', 'seam']);
-  });
+  it.each([
+    { name: 'completed', streamStatus: 'completed', showSeam: true },
+    { name: 'read-only', streamStatus: 'completed', readOnly: true, showSeam: true },
+    { name: 'retrying', streamStatus: 'streaming', showSeam: false },
+  ])(
+    'puts the seam after the attached cards of a $name reply when finished',
+    async ({ streamStatus, readOnly, showSeam }) => {
+      const reminder = {
+        taskId: 'task-1',
+        status: 'pending',
+        threadId: '$thread',
+        newThread: false,
+        executeAt: null,
+        description: 'Check CI',
+      };
+      const event = makeEvent('$reply', {
+        sender: '@mindroom_helper:example.org',
+        threadRootId: '$thread',
+        content: {
+          msgtype: 'm.text',
+          body: 'I scheduled it.',
+          'io.mindroom.stream_status': streamStatus,
+          'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
+        },
+      }) as unknown as MatrixEvent;
+      const { renderer } = await mountFeature(
+        [rowFor(event)],
+        '$thread',
+        readOnly ? new Set(['$reply']) : undefined,
+        {
+          replyCards: { hiddenEventIds: new Set(), byReply: new Map([['$reply', [{ reminder }]]]) },
+        }
+      );
+      expect(renderedContent(renderer)[0]?.props).toMatchObject({
+        deferSteeredSeam: true,
+        readOnly: !!readOnly,
+      });
+      const tail = renderer.root.findAll(
+        (node) =>
+          typeof node.type === 'string' &&
+          (node.props['data-steered-seam'] !== undefined || node.children.includes('Check CI'))
+      );
+      expect(
+        tail.map((node) => (node.props['data-steered-seam'] === undefined ? 'reminder' : 'seam'))
+      ).toEqual(showSeam ? ['reminder', 'seam'] : ['reminder']);
+    }
+  );
 
   it('captures each predecessor before adjacent reply elements render', async () => {
     const events = ['$first', '$second', '$fallback'].map(
