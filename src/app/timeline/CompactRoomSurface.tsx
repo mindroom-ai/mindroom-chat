@@ -37,7 +37,6 @@ export function CompactRoomSurface({
     roomId: room.roomId,
     hostRef: compactHostRef,
     canPaginateBack: threadIndex.hasMoreStandaloneRoots,
-    hasMoreCachedBack: false,
     paginateBack: threadIndex.loadMoreStandaloneRoots,
   });
   // RoomView omits the history entry key for the Back slide's explicit preview target.

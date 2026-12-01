@@ -37,6 +37,11 @@ import { createLiveWriteQueue } from './liveWriteQueue';
 import { createRoomOfflineController } from './roomOffline';
 import { registerEncryptedRoomCheck } from '../cache/db/cacheStoreEncryptedRooms';
 import type { OfflineConnection } from './offlineConnection';
+import {
+  notifyStandaloneRootRecovery,
+  reconcileRoomStandaloneRootEvent,
+  reopenStandaloneRootScan,
+} from '../threads/roomStandaloneRoots';
 
 const LIVE_SYNC_STATES: ReadonlySet<string> = new Set(['PREPARED', 'SYNCING', 'CATCHUP']);
 
@@ -120,9 +125,9 @@ export const createSyncEngine = ({
   const effectiveScheduler = scheduler ?? createBackfillScheduler({ mx });
   const effectivePersist = persist ?? createEnginePersistFacade({ sessionId });
   const recoveryListeners = new Map<string, Set<RoomRecoveryListener>>();
-  const recoveryVersions = new Map<string, number>();
   const notifyRoomRecovery = (roomId: string, events?: readonly MatrixEvent[]) => {
-    recoveryVersions.set(roomId, (recoveryVersions.get(roomId) ?? 0) + 1);
+    const room = mx.getRoom(roomId);
+    if (room) notifyStandaloneRootRecovery(room, events);
     Array.from(recoveryListeners.get(roomId) ?? []).forEach((notify) => {
       try {
         if (events) notify(events);
@@ -277,13 +282,19 @@ export const createSyncEngine = ({
   // SDK does not hold is on no timeline either: a thread reply the server deleted, which /relations
   // leaves out, stayed in the cache. The sync announces every event once the room has taken it; an
   // edit or a redaction then on no timeline is persisted from here.
-  const handleUnplacedEvent = (event: MatrixEvent) => {
-    if (!liveMode || event.status) return;
-    if (!event.isRedaction() && event.getRelation()?.rel_type !== RelationType.Replace) return;
+  const handleClientEvent = (event: MatrixEvent) => {
+    if (event.status) return;
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
+    if (!room) return;
+    reconcileRoomStandaloneRootEvent(room, event);
+    if (
+      !liveMode ||
+      (!event.isRedaction() && event.getRelation()?.rel_type !== RelationType.Replace)
+    )
+      return;
     const eventId = event.getId();
-    if (!room || !eventId || room.findEventById(eventId)) return;
+    if (!eventId || room.findEventById(eventId)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     effectiveWriteThrough.handleLiveEvent(event, room, {
       kind: 'timeline',
@@ -296,7 +307,9 @@ export const createSyncEngine = ({
   const handleDecrypted = (event: MatrixEvent) => {
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
-    if (!room || !started || !canPersistDecryptedEvent(event, sessionId)) return;
+    if (!room || !started) return;
+    reconcileRoomStandaloneRootEvent(room, event);
+    if (!canPersistDecryptedEvent(event, sessionId)) return;
     effectiveWriteThrough.handleLiveEvent(event, room, {
       kind: 'timeline',
       roomId: room.roomId,
@@ -360,6 +373,7 @@ export const createSyncEngine = ({
     resetAllTimelines
   ) => {
     effectiveGapTracker.handleTimelineReset(room, timelineSet, resetAllTimelines);
+    if (room && timelineSet === room.getUnfilteredTimelineSet()) reopenStandaloneRootScan(room);
   };
 
   const start = () => {
@@ -386,7 +400,7 @@ export const createSyncEngine = ({
     mx.on(ClientEvent.Sync, handleSync);
     mx.on(RoomEvent.Timeline, handleTimeline);
     mx.on(RoomEvent.MyMembership, handleMembership);
-    mx.on(ClientEvent.Event, handleUnplacedEvent);
+    mx.on(ClientEvent.Event, handleClientEvent);
     mx.on(RoomEvent.Redaction, handleRedaction);
     mx.on(RoomEvent.TimelineReset, handleTimelineReset);
     mx.on(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
@@ -423,7 +437,7 @@ export const createSyncEngine = ({
       mx.removeListener(ClientEvent.Sync, handleSync);
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
       mx.removeListener(RoomEvent.MyMembership, handleMembership);
-      mx.removeListener(ClientEvent.Event, handleUnplacedEvent);
+      mx.removeListener(ClientEvent.Event, handleClientEvent);
       mx.removeListener(RoomEvent.Redaction, handleRedaction);
       mx.removeListener(RoomEvent.TimelineReset, handleTimelineReset);
       mx.removeListener(RoomEvent.LocalEchoUpdated, handleLocalEchoUpdated);
@@ -483,7 +497,6 @@ export const createSyncEngine = ({
     persist: effectivePersist,
     scheduler: effectiveScheduler,
     subscribeRoomRecovery,
-    getRoomRecoveryVersion: (roomId) => recoveryVersions.get(roomId) ?? 0,
     noteRoomFocused,
     setActiveSpace: offline.setActiveSpace,
     offline: offline.controller,

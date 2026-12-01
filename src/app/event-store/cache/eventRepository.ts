@@ -80,6 +80,7 @@ export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
 export {
   loadCachedStandaloneRootsForRoom,
+  MAX_STANDALONE_ROOTS,
   isRawStandaloneRootCandidate,
 } from './db/cacheStoreEvents';
 

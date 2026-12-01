@@ -21,23 +21,27 @@ import {
   decryptWithoutCacheWriteThrough,
   isRawStandaloneRootCandidate,
   loadCachedStandaloneRootsForRoom,
+  MAX_STANDALONE_ROOTS,
 } from '../cache/eventRepository';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
-import type { OfflineRoomController } from '../engine/roomOffline';
+import type { OfflineRoomController } from '../engine/roomOfflineState';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
 
 const PAGE_SIZE = 200;
 const MAX_REMOTE_PAGES = 50; // At most 10,000 wire events, even with sparse pages.
-const MAX_STANDALONE_ROOTS = 2_000;
-type CacheRead = Omit<Awaited<ReturnType<typeof loadCachedStandaloneRootsForRoom>>, 'events'>;
+type CacheRead = Omit<
+  NonNullable<Awaited<ReturnType<typeof loadCachedStandaloneRootsForRoom>>>,
+  'events'
+>;
+type CatalogStatus = 'loading' | 'partial' | 'complete';
+type CatalogListener = (invalidated?: true) => void;
 type Options = {
   room: Room;
   mx: MatrixClient;
   sessionId: string;
   captureLease?: () => (() => boolean) | undefined;
-  offline?: Pick<OfflineRoomController, 'getSnapshot' | 'isHistoryDownloadActive'> | undefined;
-  recoveryVersion?: () => number;
+  offline?: Pick<OfflineRoomController, 'isHistoryDownloadActive'> | undefined;
   signal: AbortSignal;
 };
 
@@ -48,19 +52,16 @@ type RoomStandaloneRootCatalog = {
   snapshot?: MatrixEvent[] | undefined;
   cache?: CacheRead;
   cacheWork?: Promise<void> | undefined;
-  dirty: boolean;
-  recoveredIds?: Set<string> | undefined;
-  recoveryVersion?: number | undefined;
+  // null requests a full cache read; a set limits it to newly committed IDs.
+  pendingRecovery?: ReadonlySet<string> | null;
   remoteWork?: Promise<void> | undefined;
-  remoteNextToken?: string | null;
-  bridging?: boolean | undefined;
-  settled: boolean;
-  exhausted: boolean;
+  remoteNextToken?: string;
+  status: CatalogStatus;
   timer?: ReturnType<typeof setTimeout> | undefined;
 };
 
 const catalogs = new WeakMap<Room, RoomStandaloneRootCatalog>();
-const listeners = new WeakMap<Room, Set<() => void>>();
+const listeners = new WeakMap<Room, Set<CatalogListener>>();
 const emptyRoots: readonly MatrixEvent[] = [];
 const currentCatalog = (room: Room) => {
   const catalog = catalogs.get(room);
@@ -74,28 +75,31 @@ const catalogFor = ({ room, sessionId, captureLease }: Options) => {
     sessionId,
     isCurrent: () => isCurrent() && catalogs.get(room) === catalog,
     roots: new Map(),
-    dirty: false,
-    settled: false,
-    exhausted: false,
+    status: 'loading',
   };
   catalogs.set(room, catalog);
   return catalog;
 };
 
-const publish = (room: Room, catalog: RoomStandaloneRootCatalog, defer = false) => {
+const publish = (
+  room: Room,
+  catalog: RoomStandaloneRootCatalog,
+  change?: 'roots' | 'invalidated'
+) => {
   if (!catalog.isCurrent()) return;
   const flush = () => {
     clearTimeout(catalog.timer);
     catalog.timer = undefined;
-    if (catalog.isCurrent()) listeners.get(room)?.forEach((notify) => notify());
+    if (catalog.isCurrent())
+      listeners.get(room)?.forEach((notify) => notify(change === 'invalidated' ? true : undefined));
   };
-  if (defer) {
+  if (change === 'roots') {
     catalog.snapshot = undefined;
     catalog.timer ??= setTimeout(flush, 150);
   } else flush();
 };
 
-export const subscribeRoomStandaloneRoots = (room: Room, notify: () => void) => {
+export const subscribeRoomStandaloneRoots = (room: Room, notify: CatalogListener) => {
   const subscriptions = listeners.get(room) ?? new Set();
   listeners.set(room, subscriptions);
   subscriptions.add(notify);
@@ -119,7 +123,6 @@ export const getRoomStandaloneRoots = (room: Room): readonly MatrixEvent[] => {
   const catalog = currentCatalog(room);
   if (!catalog?.roots.size) return emptyRoots;
   return (catalog.snapshot ??= [...catalog.roots]
-    .filter(([, root]) => !root.isRedacted())
     .map(([id, root]) => [id, room.findEventById(id) ?? root] as const)
     .filter(([id, event]) => standalone(room, event, id))
     .map(([, event]) => event)
@@ -129,22 +132,19 @@ export const findRoomStandaloneRootEvent = (room: Room, eventId: string) => {
   const found = currentCatalog(room)?.roots.get(eventId);
   return found && standalone(room, found, eventId) ? found : undefined;
 };
-export const roomStandaloneRootsIsSettled = (room: Room) => currentCatalog(room)?.settled === true;
-export const roomStandaloneRootsHasMore = (room: Room) => {
-  const catalog = currentCatalog(room);
-  return !!catalog?.settled && !catalog.exhausted;
-};
+export const getRoomStandaloneRootsStatus = (room: Room): CatalogStatus =>
+  currentCatalog(room)?.status ?? 'loading';
 
-export const reconcileStandaloneThreadPromotion = (room: Room, id: string | undefined) => {
+/** Keep detached copies in step with SDK edits, redactions, and thread promotions. */
+export const reconcileRoomStandaloneRootEvent = (room: Room, event: MatrixEvent | string) => {
   const catalog = currentCatalog(room);
-  if (id && catalog?.roots.has(id)) publish(room, catalog, true);
-};
-
-/** Keep detached copies in step with SDK edits, redactions, and first replies. */
-export const reconcileRoomStandaloneRootEvent = (room: Room, event: MatrixEvent) => {
-  const catalog = currentCatalog(room);
-  if (!catalog?.roots.size || (event.getRoomId() && event.getRoomId() !== room.roomId))
-    return false;
+  if (!catalog?.roots.size) return false;
+  if (typeof event === 'string') {
+    if (!catalog.roots.has(event)) return false;
+    publish(room, catalog, 'roots');
+    return true;
+  }
+  if (event.getRoomId() && event.getRoomId() !== room.roomId) return false;
   const id = event.getId();
   const target = event.getAssociatedId();
   const direct = catalog.roots.get(target ?? id ?? '');
@@ -161,8 +161,32 @@ export const reconcileRoomStandaloneRootEvent = (room: Room, event: MatrixEvent)
     const edit = root.replacingEvent();
     hydrateCachedEvents({ room, events: [root, ...(edit ? [edit] : []), event] });
   }
-  publish(room, catalog, true);
+  publish(room, catalog, 'roots');
   return true;
+};
+
+/** Cache progress changed independently of the filtered scan. Read its committed cursor again. */
+export const notifyStandaloneRootRecovery = (room: Room, events?: readonly MatrixEvent[]) => {
+  const catalog = currentCatalog(room);
+  if (!catalog) return;
+  if (!events) catalog.pendingRecovery = null;
+  else {
+    const ids = new Set(catalog.pendingRecovery);
+    for (const event of events) {
+      reconcileRoomStandaloneRootEvent(room, event);
+      if (isRawStandaloneRootCandidate(event.event, room.roomId)) ids.add(event.event.event_id);
+    }
+    if (catalog.pendingRecovery !== null) catalog.pendingRecovery = ids;
+  }
+  delete catalog.remoteNextToken;
+  publish(room, catalog, 'invalidated');
+};
+
+export const reopenStandaloneRootScan = (room: Room) => {
+  const catalog = currentCatalog(room);
+  if (!catalog) return;
+  catalog.status = 'loading';
+  notifyStandaloneRootRecovery(room, []);
 };
 
 /* eslint-disable no-await-in-loop -- Keep mapping, decryption, and page requests paced. */
@@ -172,11 +196,11 @@ const addEvents = async (
   events: (Partial<IEvent> & Pick<IEvent, 'event_id'>)[],
   updateKnown = false
 ) => {
-  const { room, mx } = options;
+  const { room, mx, signal } = options;
   const mapEvent = mx.getEventMapper({ decrypt: false });
   const mapper = createPreferLiveEventMapper(room, mapEvent);
   let i = 0;
-  while (i < events.length && catalog.isCurrent()) {
+  while (i < events.length && !signal.aborted && catalog.isCurrent()) {
     const deadline = performance.now() + 8;
     const batch: MatrixEvent[] = [];
     do {
@@ -207,7 +231,7 @@ const addEvents = async (
         }
       })
     );
-    if (!catalog.isCurrent()) return;
+    if (signal.aborted || !catalog.isCurrent()) return;
     hydrateCachedEvents({ room, events: batch });
     batch.forEach((event) => {
       const id = event.getId();
@@ -220,80 +244,46 @@ const addEvents = async (
         edit?.forEach((replacement) => reconcileRoomStandaloneRootEvent(room, replacement));
       }
     });
-    if (batch.length) publish(room, catalog, true);
+    if (batch.length) publish(room, catalog, 'roots');
     if (i < events.length) await abortableDelay(0, options.signal);
   }
 };
 
-const downloading = ({ offline, room }: Options) =>
-  offline?.isHistoryDownloadActive?.(room.roomId) ??
-  offline?.getSnapshot(room.roomId).status === 'saving';
-
 export const hydrateCachedStandaloneRootsForRoom = (
   options: Options,
-  recovery: boolean | readonly MatrixEvent[] = false,
   more = false
 ): Promise<void> => {
-  const { room, sessionId } = options;
+  const { room, sessionId, signal } = options;
   const catalog = catalogFor(options);
-  if (
-    recovery === true ||
-    (recovery === false && catalog.recoveryVersion !== options.recoveryVersion?.())
-  ) {
-    catalog.dirty = true;
-  } else if (typeof recovery !== 'boolean') {
-    const recoveredIds = (catalog.recoveredIds ??= new Set());
-    recovery.forEach((event) => {
-      reconcileRoomStandaloneRootEvent(room, event);
-      const id = event.getId();
-      if (id && isRawStandaloneRootCandidate(event.event, room.roomId)) recoveredIds.add(id);
-    });
-  }
   if (catalog.cacheWork) return catalog.cacheWork;
-  if (catalog.cache && !catalog.dirty && !catalog.recoveredIds && !more) return Promise.resolve();
+  if (catalog.cache && catalog.pendingRecovery === undefined && !more) return Promise.resolve();
   const read = async () => {
     do {
-      const before = more ? catalog.cache?.nextBefore : undefined;
-      const recoveredIds = catalog.recoveredIds;
+      const recovery = catalog.pendingRecovery;
+      const before = more && recovery === undefined ? catalog.cache?.nextBefore : undefined;
       const eventIds =
-        catalog.cache &&
-        !catalog.dirty &&
-        !before &&
-        recoveredIds &&
-        catalog.roots.size + recoveredIds.size <= MAX_STANDALONE_ROOTS
-          ? [...recoveredIds]
+        catalog.cache && recovery && catalog.roots.size + recovery.size <= MAX_STANDALONE_ROOTS
+          ? [...recovery]
           : undefined;
-      const version = options.recoveryVersion?.();
-      catalog.dirty = false;
-      catalog.recoveredIds = undefined;
       const result = await loadCachedStandaloneRootsForRoom({
         sessionId,
         roomId: room.roomId,
         before,
         eventIds,
+        signal,
         maxRoots: before ? PAGE_SIZE : MAX_STANDALONE_ROOTS,
       }).catch(() => undefined);
-      if (!catalog.isCurrent() || !result) return;
+      if (!catalog.isCurrent() || signal.aborted || !result) return;
       const { events, ...cache } = result;
       await addEvents(options, catalog, events, !!eventIds);
-      if (cache.hasGap && !catalog.cache?.hasGap) {
-        catalog.exhausted = false;
-        catalog.settled = false;
-        delete catalog.remoteNextToken;
-      }
+      if (!catalog.isCurrent() || signal.aborted) return;
       const nextBefore = eventIds ? catalog.cache?.nextBefore : cache.nextBefore;
-      catalog.cache = { ...cache, nextBefore, truncated: !!nextBefore };
-      catalog.recoveryVersion = version;
-      if (!nextBefore && (cache.reachedRoomStart || (cache.offlineExhausted && !cache.hasGap))) {
-        catalog.exhausted = true;
-        catalog.settled = true;
-      }
-      more = false;
-    } while (
-      (catalog.dirty || catalog.recoveredIds) &&
-      catalog.isCurrent() &&
-      !options.signal.aborted
-    );
+      catalog.cache = { ...cache, nextBefore };
+      if (catalog.pendingRecovery !== recovery) continue;
+      delete catalog.pendingRecovery;
+      if (!nextBefore && !cache.hasGap && cache.offline?.exhausted) catalog.status = 'complete';
+      if (recovery === undefined || !nextBefore) return;
+    } while (more || catalog.pendingRecovery !== undefined);
   };
   catalog.cacheWork = read().finally(() => {
     catalog.cacheWork = undefined;
@@ -303,40 +293,41 @@ export const hydrateCachedStandaloneRootsForRoom = (
 };
 
 const scan = async (options: Options, catalog: RoomStandaloneRootCatalog, more: boolean) => {
-  const { room, mx, signal } = options;
-  await hydrateCachedStandaloneRootsForRoom(options, false, more && !!catalog.cache?.truncated);
+  const { room, mx, offline, signal } = options;
+  const current = () => !signal.aborted && catalog.isCurrent();
+  const downloading = () => offline?.isHistoryDownloadActive(room.roomId);
+  await hydrateCachedStandaloneRootsForRoom(options, more && !!catalog.cache?.nextBefore);
   const cache = catalog.cache;
-  if (!catalog.isCurrent() || signal.aborted || catalog.exhausted) return;
-  if (cache?.truncated) {
-    catalog.settled = true;
+  if (!current() || catalog.status === 'complete' || downloading()) return;
+  if (cache?.nextBefore && (!cache.hasGap || more)) {
+    catalog.status = 'partial';
     return;
   }
-  if (downloading(options)) return;
   if (catalog.remoteNextToken === undefined) {
-    const live = room.getLiveTimeline();
-    catalog.remoteNextToken =
-      !cache?.hasGap && typeof cache?.oldestBeforeToken === 'string'
-        ? cache.oldestBeforeToken
-        : (getFirstLinkedTimeline(live, Direction.Backward).getPaginationToken(
-            Direction.Backward
-          ) ?? null);
-    catalog.bridging = cache?.hasGap;
+    const first = getFirstLinkedTimeline(room.getLiveTimeline(), Direction.Backward);
+    const from = !cache?.hasGap
+      ? (cache?.offline?.nextToken ?? first.getPaginationToken(Direction.Backward))
+      : first.getPaginationToken(Direction.Backward);
+    if (from === null) {
+      // The SDK also gives an empty pre-sync timeline a null token. Wait for its live edge.
+      if (!cache?.hasGap && first.getEvents().length > 0) catalog.status = 'complete';
+      return;
+    }
+    catalog.remoteNextToken = from;
   }
-  // Only the pre-gap boundary proves we are back on the older cached segment.
-  const overlap = new Set(cache?.overlapEventIds);
   const filter = Filter.fromJson(mx.getUserId() ?? '', '', {
     room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
   });
-  const visited = new Set<string | null>();
+  const visited = new Set<string>();
   for (let page = 0; page < (more ? 1 : MAX_REMOTE_PAGES); page += 1) {
     if (page > 0) {
       await waitForScheduledWork(signal, afterNextPaint);
       await waitForInteractionIdle(signal, isBackgroundInteractionBusy);
     }
-    if (signal.aborted || !catalog.isCurrent() || catalog.exhausted || downloading(options)) return;
-    const from = catalog.remoteNextToken;
+    const from: string | undefined = catalog.remoteNextToken;
+    if (!current() || from === undefined || downloading()) return;
     visited.add(from);
-    // The filtered cursor skips state and must never be persisted or attached to a room timeline.
+    // The filtered cursor skips state. Never persist it or attach it to a room timeline.
     const response = await mx.createMessagesRequest(
       room.roomId,
       from,
@@ -344,48 +335,43 @@ const scan = async (options: Options, catalog: RoomStandaloneRootCatalog, more: 
       Direction.Backward,
       filter
     );
-    if (!catalog.isCurrent()) return;
+    if (!current() || catalog.remoteNextToken !== from) return;
     const chunk: Partial<IEvent>[] = response.chunk ?? [];
     await addEvents(
       options,
       catalog,
-      chunk
-        .filter((raw) => isRawStandaloneRootCandidate(raw, room.roomId))
-        .filter((raw) => !room.getThread(raw.event_id))
+      chunk.filter((raw) => isRawStandaloneRootCandidate(raw, room.roomId))
     );
-    let next = response.end;
-    if (catalog.bridging && chunk.some((raw) => raw.event_id && overlap.has(raw.event_id))) {
-      catalog.bridging = false;
-      if (cache?.oldestBeforeToken !== undefined) next = cache.oldestBeforeToken ?? undefined;
+    if (!current() || catalog.remoteNextToken !== from) return;
+    const next = response.end;
+    if (!next) {
+      delete catalog.remoteNextToken;
+      catalog.status = 'complete';
+      return;
     }
-    catalog.remoteNextToken = next ?? null;
-    if (!next || visited.has(next)) {
-      catalog.exhausted = !next;
-      break;
-    }
-    if (!more && catalog.roots.size >= MAX_STANDALONE_ROOTS) break;
+    catalog.remoteNextToken = next;
+    if (visited.has(next) || (!more && catalog.roots.size >= MAX_STANDALONE_ROOTS)) break;
   }
-  catalog.settled = true;
+  catalog.status = 'partial';
 };
 /* eslint-enable no-await-in-loop */
 
 const load = (options: Options, more: boolean) => {
   const catalog = catalogFor(options);
   if (catalog.remoteWork) return catalog.remoteWork;
-  if (!more && catalog.settled) return hydrateCachedStandaloneRootsForRoom(options);
-  if (catalog.exhausted) return Promise.resolve();
-  const wasSettled = catalog.settled;
-  catalog.settled = false;
+  if ((!more && catalog.status !== 'loading') || catalog.status === 'complete') {
+    return hydrateCachedStandaloneRootsForRoom(options);
+  }
   catalog.remoteWork = scan(options, catalog, more)
     .catch(() => {
       // A transient request failure is not proof of exhaustion. The reader can retry at the end.
-      catalog.settled = true;
+      if (!options.signal.aborted && catalog.remoteNextToken !== undefined)
+        catalog.status = 'partial';
     })
     .finally(() => {
       catalog.remoteWork = undefined;
       publish(options.room, catalog);
     });
-  if (wasSettled) publish(options.room, catalog);
   return catalog.remoteWork;
 };
 

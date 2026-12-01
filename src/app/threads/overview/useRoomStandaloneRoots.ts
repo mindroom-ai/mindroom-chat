@@ -5,13 +5,10 @@ import { listenRoomThreadListChanges } from '../../event-store/threads/roomThrea
 import { createSessionId } from '../../matrix/session/sessions';
 import {
   getRoomStandaloneRoots,
-  reconcileStandaloneThreadPromotion,
-  hydrateCachedStandaloneRootsForRoom,
+  getRoomStandaloneRootsStatus,
   loadMoreRoomStandaloneRoots,
   loadRoomStandaloneRoots,
   reconcileRoomStandaloneRootEvent,
-  roomStandaloneRootsHasMore,
-  roomStandaloneRootsIsSettled,
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
 
@@ -24,15 +21,7 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
     [enabled, room]
   );
   const readRoots = useCallback(() => getRoomStandaloneRoots(room), [room]);
-  const readStatus = useCallback(
-    () =>
-      roomStandaloneRootsIsSettled(room)
-        ? roomStandaloneRootsHasMore(room)
-          ? 'partial'
-          : 'complete'
-        : 'loading',
-    [room]
-  );
+  const readStatus = useCallback(() => getRoomStandaloneRootsStatus(room), [room]);
   const standaloneRoots = useSyncExternalStore(subscribe, readRoots, readRoots);
   const status = useSyncExternalStore(subscribe, readStatus, readStatus);
   const run = useRef<Parameters<typeof loadRoomStandaloneRoots>[0]>(undefined);
@@ -45,7 +34,6 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       signal: controller.signal,
       offline: engine?.offline,
       sessionId: engine?.sessionId ?? createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()),
-      recoveryVersion: () => engine?.getRoomRecoveryVersion?.(room.roomId) ?? 0,
       captureLease: () => engine?.persist.forRoom(room).isCurrent,
     };
     run.current = options;
@@ -57,36 +45,38 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
         .then(load)
         .catch(() => undefined);
     };
-    const onRecovery = (events?: readonly MatrixEvent[]) => {
-      void hydrateCachedStandaloneRootsForRoom(options, events ?? true)
-        .then(load)
-        .catch(() => undefined);
-    };
     const reconcile = (event: MatrixEvent) => {
       reconcileRoomStandaloneRootEvent(room, event);
     };
+    const onTimeline = (event: MatrixEvent) => {
+      reconcile(event);
+      if (getRoomStandaloneRootsStatus(room) === 'loading') wake();
+    };
     const cleanup = [
-      listenRoomThreadListChanges(room, (id) => reconcileStandaloneThreadPromotion(room, id)),
-      engine?.subscribeRoomRecovery?.(room.roomId, onRecovery),
+      listenRoomThreadListChanges(room, (id) => {
+        if (id) reconcileRoomStandaloneRootEvent(room, id);
+      }),
+      subscribeRoomStandaloneRoots(room, (invalidated) => {
+        if (invalidated) wake();
+      }),
       engine?.offline?.subscribe?.(room.roomId, wake),
     ];
-    room.on(RoomEvent.Timeline, reconcile);
+    room.on(RoomEvent.Timeline, onTimeline);
     room.on(RoomEvent.Redaction, reconcile);
     mx.on(MatrixEventEvent.Decrypted, reconcile);
-    room.getLiveTimeline().getEvents().forEach(reconcile);
     // The second call can resume a page handed off by the preceding mount's cancelled scan.
     wake();
     return () => {
       run.current = undefined;
       controller.abort();
       cleanup.forEach((stop) => stop?.());
-      room.removeListener(RoomEvent.Timeline, reconcile);
+      room.removeListener(RoomEvent.Timeline, onTimeline);
       room.removeListener(RoomEvent.Redaction, reconcile);
       mx.removeListener(MatrixEventEvent.Decrypted, reconcile);
     };
   }, [enabled, engine, room, mx]);
   const loadMore = useCallback(async () => {
-    if (run.current && roomStandaloneRootsHasMore(room))
+    if (run.current && getRoomStandaloneRootsStatus(room) === 'partial')
       await loadMoreRoomStandaloneRoots(run.current);
   }, [room]);
   return {

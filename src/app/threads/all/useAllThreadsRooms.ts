@@ -321,32 +321,26 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     if (passive || !engine) return undefined;
     const controller = new AbortController();
     const { signal } = controller;
-    const queued = new Map<Room, boolean | readonly MatrixEvent[]>(
-      conversationRooms.map((room) => [room, false])
-    );
+    const queued = new Set(conversationRooms);
     const dirty = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active = 0;
     const pump = () => {
       while (!signal.aborted && active < 2 && queued.size) {
-        const [room, refresh] = queued.entries().next().value!;
+        const room = queued.values().next().value!;
         queued.delete(room);
         active += 1;
         void waitForInteractionIdle(signal, isBackgroundInteractionBusy)
           .then(() =>
             signal.aborted
               ? undefined
-              : hydrateCachedStandaloneRootsForRoom(
-                  {
-                    room,
-                    mx,
-                    sessionId: engine.sessionId,
-                    signal,
-                    captureLease: () => engine.persist.forRoom(room).isCurrent,
-                    recoveryVersion: () => engine.getRoomRecoveryVersion?.(room.roomId) ?? 0,
-                  },
-                  refresh
-                )
+              : hydrateCachedStandaloneRootsForRoom({
+                  room,
+                  mx,
+                  sessionId: engine.sessionId,
+                  signal,
+                  captureLease: () => engine.persist.forRoom(room).isCurrent,
+                })
           )
           .catch(() => undefined)
           .finally(() => {
@@ -355,21 +349,20 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
           });
       }
     };
-    const stops = conversationRooms.flatMap((room) => [
-      subscribeRoomStandaloneRoots(room, () => {
+    const stops = conversationRooms.map((room) =>
+      subscribeRoomStandaloneRoots(room, (invalidated) => {
+        if (invalidated) {
+          queued.add(room);
+          pump();
+        }
         dirty.add(room.roomId);
         timer ??= setTimeout(() => {
           timer = undefined;
           refreshStandalone(roomById, dirty, mx.getSafeUserId());
           dirty.clear();
         }, DEBOUNCE_MS);
-      }),
-      engine.subscribeRoomRecovery(room.roomId, (events) => {
-        const prior = queued.get(room);
-        queued.set(room, !events || prior === true ? true : [...(prior || []), ...events]);
-        pump();
-      }),
-    ]);
+      })
+    );
     pump();
     return () => {
       controller.abort();

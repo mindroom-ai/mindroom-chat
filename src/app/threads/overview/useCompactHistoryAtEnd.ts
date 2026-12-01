@@ -17,7 +17,6 @@ export const useCompactHistoryAtEnd = ({
   roomId,
   hostRef,
   canPaginateBack,
-  hasMoreCachedBack,
   paginateBack,
 }: {
   enabled: boolean;
@@ -29,11 +28,10 @@ export const useCompactHistoryAtEnd = ({
    */
   hostRef: RefObject<HTMLElement | null>;
   canPaginateBack: boolean;
-  hasMoreCachedBack: boolean;
-  paginateBack: (backwards: boolean) => Promise<void>;
+  paginateBack: () => Promise<void>;
 }): void => {
-  const stateRef = useRef({ canPaginateBack, hasMoreCachedBack, paginateBack });
-  stateRef.current = { canPaginateBack, hasMoreCachedBack, paginateBack };
+  const stateRef = useRef({ canPaginateBack, paginateBack });
+  stateRef.current = { canPaginateBack, paginateBack };
   // A last, empty page ends the history without new events; the caller renders again to see it.
   const [, setPagesSettled] = useState(0);
 
@@ -88,7 +86,7 @@ export const useCompactHistoryAtEnd = ({
     const loadIfAtEnd = () => {
       const state = stateRef.current;
       if (!alive || inFlight || pages <= 0) return;
-      if (!state.canPaginateBack && !state.hasMoreCachedBack) return;
+      if (!state.canPaginateBack) return;
       const view = currentView();
       const scroller = activeScroller;
       if (!view || !scroller || scroller.isConnected === false) return;
@@ -102,7 +100,7 @@ export const useCompactHistoryAtEnd = ({
       inFlight = true;
       pages -= 1;
       state
-        .paginateBack(true)
+        .paginateBack()
         .catch(() => undefined)
         .finally(() => {
           inFlight = false;

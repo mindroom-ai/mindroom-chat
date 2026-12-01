@@ -418,6 +418,19 @@ it('distinguishes unread, unopened, and unavailable storage from known zero coun
   unsubscribe();
 });
 
+it('clears the saving status when a pending history page loses its room lease', async () => {
+  const pending = Promise.withResolvers<{ chunk: object[] }>();
+  const f = fixture(vi.fn().mockReturnValue(pending.promise));
+  const engine = f.make();
+  engine.noteRoomFocused(roomId);
+  await vi.waitFor(() => expect(f.request).toHaveBeenCalledOnce());
+  expect(engine.offline.getSnapshot(roomId).status).toBe('saving');
+  await clearRoomCachedContent(engine.sessionId, roomId);
+  pending.resolve({ chunk: [raw('$stale')] });
+  await vi.waitFor(() => expect(engine.offline.getSnapshot(roomId).status).toBe('idle'));
+  expect(await loadCachedRoomEvent(engine.sessionId, roomId, '$stale')).toBeUndefined();
+});
+
 it('shares the 200-event allowance with a concurrent limited-sync gap', async () => {
   let resolve!: (response: object) => void;
   const f = fixture(

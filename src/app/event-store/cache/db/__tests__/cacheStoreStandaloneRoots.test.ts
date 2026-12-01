@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import type { IEvent } from 'matrix-js-sdk';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveRoomEventsToCache, saveThreadEventsToCache } from '..';
 import { loadCachedStandaloneRootsForRoom } from '../cacheStoreEvents';
 import { clearRoomTailDiscontinuity, markRoomTailDiscontinuity } from '../cacheStoreDiscontinuity';
@@ -22,7 +22,7 @@ afterEach(async () => {
   await deleteCacheStoreDb(sessionId);
 });
 
-it('scans bounded room-scope chunks, reporting the oldest raw row and durable progress', async () => {
+it('scans bounded room-scope chunks, with durable progress independent of room pagination', async () => {
   const options = { sessionId, roomId };
   const states = Array.from({ length: 260 }, (_, index) => ({
     ...message(`$state${index}`, 10 + index),
@@ -57,17 +57,15 @@ it('scans bounded room-scope chunks, reporting the oldest raw row and durable pr
   await markRoomTailDiscontinuity(sessionId, roomId, { markedAt: 10, overlapEventIds: ['$new'] });
   await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
   const first = await loadCachedStandaloneRootsForRoom({ ...options, maxRoots: 1 });
-  expect(first.events.map((event) => event.event_id)).toEqual(['$new']);
+  expect(first!.events.map((event) => event.event_id)).toEqual(['$new']);
   expect(first).toMatchObject({
     hasGap: true,
-    offlineExhausted: true,
-    oldestBeforeToken: 'cached-edge',
-    reachedRoomStart: false,
-    truncated: true,
+    offline: { exhausted: true },
+    nextBefore: { eventId: '$new' },
   });
-  const rest = await loadCachedStandaloneRootsForRoom({ ...options, before: first.nextBefore });
-  expect(rest.events.map((event) => event.event_id)).toEqual(['$old']);
-  expect(rest.truncated).toBe(false);
+  const rest = await loadCachedStandaloneRootsForRoom({ ...options, before: first!.nextBefore });
+  expect(rest!.events.map((event) => event.event_id)).toEqual(['$old']);
+  expect(rest?.nextBefore).toBeUndefined();
   await clearRoomTailDiscontinuity(sessionId, roomId);
   await saveRoomEventsToCache(
     sessionId,
@@ -77,9 +75,33 @@ it('scans bounded room-scope chunks, reporting the oldest raw row and durable pr
   );
   expect(await loadCachedStandaloneRootsForRoom(options)).toMatchObject({
     hasGap: false,
-    offlineExhausted: true,
-    oldestBeforeToken: null,
-    reachedRoomStart: true,
-    truncated: false,
+    offline: { exhausted: true },
+    nextBefore: undefined,
   });
+});
+
+it('stops between cache transactions on abort without returning a partial cursor', async () => {
+  const rows = Array.from({ length: 129 }, (_, i) => message(`$root${i}`, i + 1));
+  await saveRoomEventsToCache(sessionId, roomId, rows);
+  const controller = new AbortController();
+  const original = IDBDatabase.prototype.transaction;
+  const transactions = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (
+    this: IDBDatabase,
+    ...args
+  ) {
+    const tx = original.apply(this, args);
+    tx.addEventListener('complete', () => controller.abort());
+    return tx;
+  });
+  try {
+    expect(
+      await loadCachedStandaloneRootsForRoom({ sessionId, roomId, signal: controller.signal })
+    ).toBeUndefined();
+    expect(transactions).toHaveBeenCalledTimes(1);
+  } finally {
+    transactions.mockRestore();
+  }
+  const result = await loadCachedStandaloneRootsForRoom({ sessionId, roomId });
+  expect(result?.events).toHaveLength(rows.length);
+  expect(result?.nextBefore).toBeUndefined();
 });
