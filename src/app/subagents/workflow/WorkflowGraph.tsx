@@ -273,6 +273,7 @@ function WorkflowGroupBox({
                     ctx={ctx}
                     parentGroupLabel={group.label}
                     orderedLane
+                    collapsePlumbing={false}
                   />
                 );
               })}
@@ -299,13 +300,15 @@ function WorkflowFlowList({
   ctx,
   parentGroupLabel,
   orderedLane = false,
+  collapsePlumbing = true,
 }: {
   items: readonly WorkflowGraphItem[];
   ctx: RenderCtx;
   parentGroupLabel?: string;
   orderedLane?: boolean;
+  collapsePlumbing?: boolean;
 }) {
-  const flowItems = groupFlowItems(items);
+  const flowItems = collapsePlumbing ? groupFlowItems(items) : items;
   return (
     <div className={css.GraphCanvas}>
       {flowItems.map((item, idx) => (

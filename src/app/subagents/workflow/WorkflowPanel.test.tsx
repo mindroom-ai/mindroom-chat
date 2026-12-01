@@ -482,6 +482,44 @@ describe('WorkflowPanel', () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it('keeps focus on a parallel send step when its inbox step completes', () => {
+    const { mx, room } = makeClient();
+    const wfStore = getWorkflowRunStore(mx);
+    const send = makeNode('n2', {
+      group: 'n1',
+      kind: 'send',
+      label: 'Send sample',
+      order: [0, 0],
+      status: 'completed',
+    });
+    const inbox = makeNode('n3', {
+      group: 'n1',
+      kind: 'inbox',
+      label: 'Receive sample',
+      order: [0, 1],
+      status: 'waiting',
+    });
+    const frame = makeSnapshotFrame({
+      groups: [
+        { id: 'n1', kind: 'parallel', phase: 0, parent: null, total: 2, done: 1, failed: 0 },
+      ],
+      nodes: [send, inbox],
+    });
+    wfStore.ingest(ROOM_ID, AGENT, frame, Date.now());
+    renderPanel(mx, room);
+    const button = screen.getByRole('button', { name: 'Send sample' });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+
+    act(() => {
+      const { run, sid, meta } = frame;
+      const delta = { nodes: [{ ...inbox, status: 'completed' as const }] };
+      wfStore.ingest(ROOM_ID, AGENT, { run, sid, seq: 2, meta, delta }, Date.now());
+    });
+    expect(document.activeElement).toBe(button);
+    expect(screen.getByRole('button', { name: 'Receive sample' })).toBeTruthy();
+  });
+
   it('translates known plumbing tokens and shows only the first three kinds in a pill', async () => {
     const { mx, room } = makeClient();
     const nodes = ['random', 'sample', 'now', 'state', 'send'].map((label, index) =>

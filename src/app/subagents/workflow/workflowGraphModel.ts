@@ -24,7 +24,6 @@ export {
   groupBranchColumns,
   groupFlowItems,
   isCollapsiblePlumbingItem,
-  isPlumbingKind,
   itemPrecedesItem,
   stripGroupPrefix,
   summarizePlumbingNodes,

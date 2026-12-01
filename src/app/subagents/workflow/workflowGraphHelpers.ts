@@ -18,8 +18,6 @@ const STATUS_RANK = {
   completed: 4,
 } as const;
 
-export const isPlumbingKind = (kind: string): boolean => PLUMBING_KINDS.has(kind);
-
 /** Completed leaf plumbing nodes render as compact pills and collapse in sequential Flow view. */
 export const isCollapsiblePlumbingItem = (item: WorkflowGraphItem): boolean =>
   item.type === 'node' &&
