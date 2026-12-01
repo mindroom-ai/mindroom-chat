@@ -34,7 +34,14 @@ function fixture(t, separate = false) {
   const bin = path.join(dir, 'bin');
   const common = path.join(dir, 'dev/.git/modules/chat');
   if (separate) fs.mkdirSync(path.dirname(common), { recursive: true });
-  git(dir, 'init', '-q', '--template=', ...(separate ? [`--separate-git-dir=${common}`] : []), main);
+  git(
+    dir,
+    'init',
+    '-q',
+    '--template=',
+    ...(separate ? [`--separate-git-dir=${common}`] : []),
+    main
+  );
   if (separate) git(main, 'config', 'core.worktree', path.relative(common, main));
   git(main, 'config', 'core.hooksPath', '/dev/null');
   git(main, 'config', 'user.name', 'Push Gate Test');
@@ -51,14 +58,19 @@ function fixture(t, separate = false) {
   }
   // Run real Git and the gate, but no Nix bootstrap or expensive Node tools.
   mock('nix', 'exit 99');
-  mock('node', `case "$1" in
+  mock(
+    'node',
+    `case "$1" in
     -e) [ "$NO_NODE" != 1 ] ;;
     */bundle-report.mjs) [ -d "$2" ] && echo 'ok  initial JS: fixture' ;;
     --test) [ "$2" = scripts/license-check.test.mjs ] ;;
     scripts/license-check.mjs) [ -d "$2/fixture" ] && echo 'license scan ran' ;;
     *) exit 99 ;;
-  esac`);
-  mock('npx', `[ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || exit 99
+  esac`
+  );
+  mock(
+    'npx',
+    `[ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || exit 99
     case "$1" in
       vite)
         mkdir -p node_modules/.vite-temp && touch node_modules/.vite-temp/config.mjs || exit 99
@@ -68,7 +80,8 @@ function fixture(t, separate = false) {
       tsc) [ "$4" != config/tsconfig.strict.json ] || [ "$NODE_OPTIONS" = --max-old-space-size=10240 ] ;;
       eslint) [ "$NODE_OPTIONS" = --max-old-space-size=10240 ] ;;
       *) exit 99 ;;
-    esac`);
+    esac`
+  );
   /** @param {string} checkout @param {string[]} args @param {Record<string, string>} [overrides] */
   const gate = (checkout, args, overrides = {}) =>
     spawnSync('bash', [script, checkout, ...args], {
@@ -136,6 +149,32 @@ test('fast gate skips only nonempty design-only changes, before Node or dependen
   mustCheck(movedOut);
 });
 
+test('fast gate checks checkout dependency inputs against --rev', (t) => {
+  const { main, commit, gate } = fixture(t);
+  const lock = path.join(main, 'package-lock.json');
+  const patch = path.join(main, 'patches/example.patch');
+  write(lock, '{}\n');
+  write(patch, 'patch\n');
+  const base = commit();
+  write(lock, '{"changed": true}\n');
+  const lockRev = commit();
+  write(lock, '{}\n');
+  write(patch, 'changed\n');
+  const patchRev = commit();
+  git(main, 'switch', '--detach', base);
+  installModules(main);
+
+  const run = (/** @type {string} */ rev) => gate(main, ['--fast', '--base', base, '--rev', rev]);
+  for (const rev of [lockRev, patchRev]) {
+    const result = run(rev);
+    assert.equal(result.status, 2, `${rev}\n${result.stdout}\n${result.stderr}`);
+    assert.match(result.stderr, /checkout lockfile or patches do not match .*; run npm ci in /);
+  }
+  const matched = run(base);
+  assert.equal(matched.status, 0, `${matched.stdout}\n${matched.stderr}`);
+  assert.doesNotMatch(matched.stderr, /reusing node_modules/);
+});
+
 test('fast gate reuses only matching dependency files without writing caller Git metadata', (t) => {
   const { dir, main, commit, gate } = fixture(t);
   const lock = path.join(main, 'package-lock.json');
@@ -151,14 +190,22 @@ test('fast gate reuses only matching dependency files without writing caller Git
   const args = ['--fast', '--base', base];
   const gateRoot = path.join(dir, 'gate');
   assert.match(gate(linked, ['--slot', '7', '--base', base]).stderr, /has no node_modules/);
-  assert.equal(fs.existsSync(gateRoot), false, 'full mode extracted an archive without node_modules');
+  assert.equal(
+    fs.existsSync(gateRoot),
+    false,
+    'full mode extracted an archive without node_modules'
+  );
   const rejects = () => {
     const result = gate(linked, args);
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /npm ci/);
     if (fs.existsSync(gateRoot)) {
       for (const run of fs.readdirSync(gateRoot)) {
-        assert.equal(fs.existsSync(path.join(gateRoot, run, 'tree')), false, 'failed gate leaked its tree');
+        assert.equal(
+          fs.existsSync(path.join(gateRoot, run, 'tree')),
+          false,
+          'failed gate leaked its tree'
+        );
       }
     }
   };
@@ -192,7 +239,11 @@ test('fast gate reuses only matching dependency files without writing caller Git
 
   fs.chmodSync(patch, 0o755); // Only the patch contents matter.
   const unchanged = gate(linked, args);
-  assert.equal(fs.existsSync(path.join(modules, '.vite-temp')), false, 'Vite cache leaked to the install');
+  assert.equal(
+    fs.existsSync(path.join(modules, '.vite-temp')),
+    false,
+    'Vite cache leaked to the install'
+  );
   assert.equal(unchanged.status, 0, `${unchanged.stdout}\n${unchanged.stderr}`);
   assert.match(unchanged.stdout, /license\s+SKIP\s+0\s+package lockfile unchanged/);
   fs.chmodSync(patch, 0o644);

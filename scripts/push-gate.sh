@@ -13,8 +13,9 @@
 #
 # Code checks run in a commit archive with the commit's index; smoke specs use e2e-slot snapshots.
 # Full mode links the checkout's node_modules. Fast mode links individual package entries and .bin
-# so Vite's caches stay in the archive. If the checkout has no install, fast mode uses the primary
-# worktree's node_modules only when its lockfile and patches match the archive.
+# so Vite's caches stay in the archive. Fast mode uses the checkout's node_modules, or the primary
+# worktree's if there is no local install, only when the corresponding lockfile and patches match
+# the archive.
 #   build     plain `vite build` in fast mode, or `e2e-slot.sh <slot> --preview --snapshot=<rev>`
 #             in full mode (kept per commit), plus the commit's bundle budget check
 #             (scripts/perf/bundle-report.mjs)
@@ -130,7 +131,11 @@ main() {
   trap 'rm -rf "$tree"' EXIT
   git -C "$checkout" archive "$sha" | tar -x -C "$tree"
   if [ "$fast" = 1 ]; then
-    if [ -z "$modules" ]; then modules="$(fallback_modules)"; fi
+    if [ -n "$modules" ]; then
+      check_dependency_inputs checkout "$checkout"
+    else
+      modules="$(fallback_modules)"
+    fi
     # Vite (including nested config loads) writes caches under the nearest node_modules.
     # Share the packages and .bin, not the directory that gets those writes or its dot caches.
     local entry links=()
@@ -228,23 +233,28 @@ fallback_modules() {
       die "cannot resolve the primary worktree; $install"
   fi
   [ -d "$main_wt/node_modules" ] || die "$checkout has no node_modules and no primary install; $install"
-  local mismatch="primary worktree lockfile or patches do not match ${sha:0:12}; $install"
-  local primary_lock="$main_wt/package-lock.json" archive_lock="$tree/package-lock.json"
-  local primary_patches="$main_wt/patches" archive_patches="$tree/patches"
-  [ -f "$primary_lock" ] && [ ! -L "$primary_lock" ] &&
-    [ -f "$archive_lock" ] && [ ! -L "$archive_lock" ] &&
-    cmp -s "$primary_lock" "$archive_lock" || die "$mismatch"
-  [ ! -L "$primary_patches" ] && [ ! -L "$archive_patches" ] || die "$mismatch"
-  if [ -e "$primary_patches" ] || [ -e "$archive_patches" ]; then
-    [ -d "$primary_patches" ] && [ -d "$archive_patches" ] || die "$mismatch"
-    # Reject links and special files without relying on GNU diff's --no-dereference.
-    local special
-    special="$(find "$primary_patches" "$archive_patches" ! -type d ! -type f -print)" && [ -z "$special" ] &&
-      diff -rq "$primary_patches" "$archive_patches" >/dev/null || die "$mismatch"
-  fi
+  check_dependency_inputs 'primary worktree' "$main_wt"
   modules="$(readlink -f "$main_wt/node_modules")" || die "cannot resolve primary node_modules; $install"
   echo "push-gate: reusing node_modules from $main_wt" >&2
   echo "$modules"
+}
+
+check_dependency_inputs() {
+  local owner="$1" dir="$2"
+  local mismatch="$owner lockfile or patches do not match ${sha:0:12}; run npm ci in $checkout"
+  local owner_lock="$dir/package-lock.json" archive_lock="$tree/package-lock.json"
+  local owner_patches="$dir/patches" archive_patches="$tree/patches"
+  [ -f "$owner_lock" ] && [ ! -L "$owner_lock" ] &&
+    [ -f "$archive_lock" ] && [ ! -L "$archive_lock" ] &&
+    cmp -s "$owner_lock" "$archive_lock" || die "$mismatch"
+  [ ! -L "$owner_patches" ] && [ ! -L "$archive_patches" ] || die "$mismatch"
+  if [ -e "$owner_patches" ] || [ -e "$archive_patches" ]; then
+    [ -d "$owner_patches" ] && [ -d "$archive_patches" ] || die "$mismatch"
+    # Reject links and special files without relying on GNU diff's --no-dereference.
+    local special
+    special="$(find "$owner_patches" "$archive_patches" ! -type d ! -type f -print)" && [ -z "$special" ] &&
+      diff -rq "$owner_patches" "$archive_patches" >/dev/null || die "$mismatch"
+  fi
 }
 
 die() {

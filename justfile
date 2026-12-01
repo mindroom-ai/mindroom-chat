@@ -96,8 +96,9 @@ e2e-suite *args:
     bash scripts/e2e-suite.sh {{args}}
 
 # Run the push gate's build, static checks, and conditional license check on a commit (default HEAD).
+[positional-arguments]
 ci-fast *args:
-    bash scripts/push-gate.sh . --fast {{args}}
+    bash scripts/push-gate.sh . --fast "$@"
 
 # Tests of the push gate, e2e tooling, notices, bundled plugins, iOS fixtures, and performance scripts.
 script-tests:
