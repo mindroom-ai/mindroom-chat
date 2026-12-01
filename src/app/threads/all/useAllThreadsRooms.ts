@@ -4,7 +4,10 @@ import {
   reconcileRoomStandaloneRootEvent,
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
-import { isBackgroundInteractionBusy, waitForInteractionIdle } from '../../navigation/interactionIdle';
+import {
+  isBackgroundInteractionBusy,
+  waitForInteractionIdle,
+} from '../../navigation/interactionIdle';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -310,7 +313,9 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
     if (passive || !engine) return undefined;
     const controller = new AbortController();
     const { signal } = controller;
-    const queued = new Map(conversationRooms.map((room) => [room, false]));
+    const queued = new Map<Room, boolean | readonly MatrixEvent[]>(
+      conversationRooms.map((room) => [room, false])
+    );
     const dirty = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active = 0;
@@ -320,12 +325,26 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
         queued.delete(room);
         active += 1;
         void waitForInteractionIdle(signal, isBackgroundInteractionBusy)
-          .then(() => signal.aborted ? undefined : hydrateCachedStandaloneRootsForRoom({
-            room, mx, sessionId: engine.sessionId, signal,
-            captureLease: () => engine.persist.forRoom(room).isCurrent,
-          }, refresh))
+          .then(() =>
+            signal.aborted
+              ? undefined
+              : hydrateCachedStandaloneRootsForRoom(
+                  {
+                    room,
+                    mx,
+                    sessionId: engine.sessionId,
+                    signal,
+                    captureLease: () => engine.persist.forRoom(room).isCurrent,
+                    recoveryVersion: () => engine.getRoomRecoveryVersion?.(room.roomId) ?? 0,
+                  },
+                  refresh
+                )
+          )
           .catch(() => undefined)
-          .finally(() => { active -= 1; pump(); });
+          .finally(() => {
+            active -= 1;
+            pump();
+          });
       }
     };
     const stops = conversationRooms.flatMap((room) => [
@@ -337,10 +356,18 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
           dirty.clear();
         }, DEBOUNCE_MS);
       }),
-      engine.subscribeRoomRecovery(room.roomId, () => { queued.set(room, true); pump(); }),
+      engine.subscribeRoomRecovery(room.roomId, (events) => {
+        const prior = queued.get(room);
+        queued.set(room, !events || prior === true ? true : [...(prior || []), ...events]);
+        pump();
+      }),
     ]);
     pump();
-    return () => { controller.abort(); clearTimeout(timer); stops.forEach((stop) => stop()); };
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      stops.forEach((stop) => stop());
+    };
   }, [conversationRooms, engine, mx, passive, refreshStandalone, roomById]);
 
   // The SDK emits Summary on the room, not on the client.

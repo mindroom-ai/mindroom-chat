@@ -66,7 +66,9 @@ export function CompactRoomSurface({
         compactRoomScrollStateRef={compactRoomScrollStateRef}
         focusRequest={focusRequest}
         indexPending={
-          (eventId ? state.clientCatchingUp : state.hydrating) || threadIndex.threadListLoading || threadIndex.standaloneRootsLoading
+          (eventId ? state.clientCatchingUp : state.hydrating) ||
+          threadIndex.threadListLoading ||
+          threadIndex.standaloneRootsLoading
         }
         focusScope={threadIndex.threadSortControlSignature}
         filterScopeKey={threadIndex.threadSortControlSignature}

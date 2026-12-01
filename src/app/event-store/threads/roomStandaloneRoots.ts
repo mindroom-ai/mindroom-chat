@@ -1,10 +1,27 @@
-import { Direction, Filter, RelationType, type IEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  Direction,
+  Filter,
+  RelationType,
+  type IEvent,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { abortableDelay, waitForScheduledWork } from '../../lib/waitForScheduledWork';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { isBackgroundInteractionBusy, waitForInteractionIdle } from '../../navigation/interactionIdle';
+import { isKnownRedactedEventId, mergeSameIdEventRevision } from '../../matrix/eventRevision';
+import {
+  isBackgroundInteractionBusy,
+  waitForInteractionIdle,
+} from '../../navigation/interactionIdle';
 import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
-import { createPreferLiveEventMapper, decryptWithoutCacheWriteThrough, isRawStandaloneRootCandidate, loadCachedStandaloneRootsForRoom } from '../cache/eventRepository';
+import {
+  createPreferLiveEventMapper,
+  decryptWithoutCacheWriteThrough,
+  isRawStandaloneRootCandidate,
+  loadCachedStandaloneRootsForRoom,
+} from '../cache/eventRepository';
+import { getSerializedReplacementEvent } from '../../matrix/editEvent';
 import type { OfflineRoomController } from '../engine/roomOffline';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
@@ -18,7 +35,8 @@ type Options = {
   mx: MatrixClient;
   sessionId: string;
   captureLease: () => () => boolean;
-  offline?: Pick<OfflineRoomController, 'getSnapshot'> | undefined;
+  offline?: Pick<OfflineRoomController, 'getSnapshot' | 'isHistoryDownloadActive'> | undefined;
+  recoveryVersion?: () => number;
   signal: AbortSignal;
 };
 
@@ -30,6 +48,8 @@ type RoomStandaloneRootCatalog = {
   cache?: CacheRead;
   cacheWork?: Promise<void> | undefined;
   dirty: boolean;
+  recoveredIds: Set<string>;
+  recoveryVersion?: number | undefined;
   remoteWork?: Promise<void> | undefined;
   remoteNextToken?: string | null;
   bridging?: boolean | undefined;
@@ -50,8 +70,13 @@ const catalogFor = ({ room, sessionId, captureLease }: Options) => {
   if (existing?.sessionId === sessionId) return existing;
   const isCurrent = captureLease();
   const catalog: RoomStandaloneRootCatalog = {
-    sessionId, isCurrent: () => isCurrent() && catalogs.get(room) === catalog,
-    roots: new Map(), dirty: false, settled: false, exhausted: false,
+    sessionId,
+    isCurrent: () => isCurrent() && catalogs.get(room) === catalog,
+    roots: new Map(),
+    recoveredIds: new Set(),
+    dirty: false,
+    settled: false,
+    exhausted: false,
   };
   catalogs.set(room, catalog);
   return catalog;
@@ -73,21 +98,26 @@ export const subscribeRoomStandaloneRoots = (room: Room, notify: () => void) => 
   const subscriptions = listeners.get(room) ?? new Set();
   listeners.set(room, subscriptions);
   subscriptions.add(notify);
-  return () => { subscriptions.delete(notify); };
+  return () => {
+    subscriptions.delete(notify);
+  };
 };
 
 const standalone = (room: Room, event: MatrixEvent, id: string) =>
-  !isKnownRedactedEventId(room, id) && isZeroReplyStandaloneThreadRootEvent(event) &&
+  !isKnownRedactedEventId(room, id) &&
+  isZeroReplyStandaloneThreadRootEvent(event) &&
+  !(room.getThread(id)?.length || room.getThread(id)?.replyToEvent) &&
   !event.getUnsigned()['m.relations']?.['m.thread'];
 
 export const getRoomStandaloneRoots = (room: Room): readonly MatrixEvent[] => {
   const catalog = currentCatalog(room);
   if (!catalog) return emptyRoots;
-  return catalog.snapshot ??= [...catalog.roots]
+  return (catalog.snapshot ??= [...catalog.roots]
+    .filter(([, root]) => !root.isRedacted())
     .map(([id, root]) => [id, room.findEventById(id) ?? root] as const)
     .filter(([id, event]) => standalone(room, event, id))
     .map(([, event]) => event)
-    .sort((a, b) => b.getTs() - a.getTs());
+    .sort((a, b) => b.getTs() - a.getTs()));
 };
 export const findRoomStandaloneRootEvent = (room: Room, eventId: string) => {
   const found = currentCatalog(room)?.roots.get(eventId);
@@ -99,16 +129,26 @@ export const roomStandaloneRootsHasMore = (room: Room) => {
   return !!catalog?.settled && !catalog.exhausted;
 };
 
+export const reconcileStandaloneThreadPromotion = (room: Room, id: string | undefined) => {
+  const catalog = currentCatalog(room);
+  if (id && catalog?.roots.has(id)) publish(room, catalog, true);
+};
+
 /** Keep detached copies in step with SDK edits, redactions, and first replies. */
 export const reconcileRoomStandaloneRootEvent = (room: Room, event: MatrixEvent) => {
   const catalog = currentCatalog(room);
-  if (!catalog?.roots.size) return false;
+  if (!catalog?.roots.size || (event.getRoomId() && event.getRoomId() !== room.roomId))
+    return false;
   const id = event.getId();
   const target = event.getAssociatedId();
   const direct = catalog.roots.get(target ?? id ?? '');
-  const root = direct ?? (event.isRedaction() && target
-    ? [...catalog.roots.values()].find((candidate) => candidate.replacingEvent()?.getId() === target)
-    : undefined);
+  const root =
+    direct ??
+    (event.isRedaction() && target
+      ? [...catalog.roots.values()].find(
+          (candidate) => candidate.replacingEvent()?.getId() === target
+        )
+      : undefined);
   if (!root) return false;
   const relation = event.getRelation()?.rel_type;
   if (event.isRedaction() || relation === RelationType.Replace) {
@@ -120,60 +160,129 @@ export const reconcileRoomStandaloneRootEvent = (room: Room, event: MatrixEvent)
 };
 
 /* eslint-disable no-await-in-loop -- Keep mapping, decryption, and page requests paced. */
-const addEvents = async (options: Options, catalog: RoomStandaloneRootCatalog, events: IEvent[]) => {
+const addEvents = async (
+  options: Options,
+  catalog: RoomStandaloneRootCatalog,
+  events: IEvent[],
+  updateKnown = false
+) => {
   const { room, mx } = options;
-  const mapper = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
+  const mapEvent = mx.getEventMapper({ decrypt: false });
+  const mapper = createPreferLiveEventMapper(room, mapEvent);
   let i = 0;
   while (i < events.length && catalog.isCurrent()) {
     const deadline = performance.now() + 8;
     const batch: MatrixEvent[] = [];
     do {
       const raw = events[i++]!;
-      if (!catalog.roots.has(raw.event_id) && !isKnownRedactedEventId(room, raw.event_id)) {
-        batch.push(mapper(raw.room_id ? raw : { ...raw, room_id: room.roomId }));
+      const held = catalog.roots.get(raw.event_id);
+      if ((!held || updateKnown) && !isKnownRedactedEventId(room, raw.event_id)) {
+        const rawEvent = raw.room_id ? raw : { ...raw, room_id: room.roomId };
+        batch.push(
+          held && !room.findEventById(raw.event_id)
+            ? mergeSameIdEventRevision({ room, mapEvent, liveEvent: held, rawEvent })
+            : mapper(rawEvent)
+        );
       }
     } while (i < events.length && performance.now() < deadline);
-    await Promise.all(batch.map(async (event) => {
-      await decryptWithoutCacheWriteThrough(mx, event);
-      const edit = event.replacingEvent();
-      if (edit) await decryptWithoutCacheWriteThrough(mx, edit);
-    }));
+    await Promise.all(
+      batch.map(async (event) => {
+        await decryptWithoutCacheWriteThrough(mx, event);
+        const edit = event.replacingEvent() ?? getSerializedReplacementEvent(event);
+        if (edit) {
+          await decryptWithoutCacheWriteThrough(mx, edit);
+          if (edit.getClearContent() && !edit.isDecryptionFailure()) event.makeReplaced(edit);
+        }
+      })
+    );
     if (!catalog.isCurrent()) return;
     hydrateCachedEvents({ room, events: batch });
     batch.forEach((event) => {
       const id = event.getId();
-      if (id && standalone(room, event, id)) catalog.roots.set(id, event);
+      if (id && standalone(room, event, id)) {
+        catalog.roots.set(id, event);
+        const edit = room
+          .getUnfilteredTimelineSet()
+          .relations?.getChildEventsForEvent(id, RelationType.Replace, event.getType())
+          ?.getRelations();
+        edit?.forEach((replacement) => reconcileRoomStandaloneRootEvent(room, replacement));
+      }
     });
     if (batch.length) publish(room, catalog, true);
     if (i < events.length) await abortableDelay(0, options.signal);
   }
 };
 
-const downloading = ({ offline, room }: Options) => offline?.getSnapshot(room.roomId).status === 'saving';
+const downloading = ({ offline, room }: Options) =>
+  offline?.isHistoryDownloadActive?.(room.roomId) ??
+  offline?.getSnapshot(room.roomId).status === 'saving';
 
-export const hydrateCachedStandaloneRootsForRoom = (options: Options, refresh = false, more = false): Promise<void> => {
+export const hydrateCachedStandaloneRootsForRoom = (
+  options: Options,
+  recovery: boolean | readonly MatrixEvent[] = false,
+  more = false
+): Promise<void> => {
   const { room, sessionId } = options;
   const catalog = catalogFor(options);
-  if (refresh) catalog.dirty = true;
+  if (
+    recovery === true ||
+    (recovery === false && catalog.recoveryVersion !== options.recoveryVersion?.())
+  ) {
+    catalog.dirty = true;
+  } else if (typeof recovery !== 'boolean') {
+    recovery.forEach((event) => {
+      reconcileRoomStandaloneRootEvent(room, event);
+      const id = event.getId();
+      if (id && isRawStandaloneRootCandidate(event.event, room.roomId))
+        catalog.recoveredIds.add(id);
+    });
+    // Even an empty last page can commit new exhaustion metadata.
+    if (!catalog.recoveredIds.size) catalog.recoveredIds.add('');
+  }
   if (catalog.cacheWork) return catalog.cacheWork;
-  if (catalog.cache && !catalog.dirty && !more) return Promise.resolve();
-  const before = more ? catalog.cache?.nextBefore : undefined;
+  if (catalog.cache && !catalog.dirty && !catalog.recoveredIds.size && !more)
+    return Promise.resolve();
   const read = async () => {
     do {
+      const before = more ? catalog.cache?.nextBefore : undefined;
+      const eventIds =
+        catalog.cache &&
+        !catalog.dirty &&
+        !before &&
+        catalog.roots.size + catalog.recoveredIds.size <= MAX_STANDALONE_ROOTS
+          ? [...catalog.recoveredIds].filter(Boolean)
+          : undefined;
+      const version = options.recoveryVersion?.();
       catalog.dirty = false;
-      const { events, ...cache } = await loadCachedStandaloneRootsForRoom({
-        sessionId, roomId: room.roomId, before, maxRoots: before ? PAGE_SIZE : MAX_STANDALONE_ROOTS,
-      }).catch(() => ({ events: [], hasGap: false, offlineExhausted: false,
-        reachedRoomStart: false, oldestBeforeToken: undefined, truncated: false,
-        nextBefore: undefined, overlapEventIds: undefined }));
-      if (!catalog.isCurrent()) return;
-      await addEvents(options, catalog, events);
-      catalog.cache = cache;
-      if (!cache.truncated && (cache.reachedRoomStart || (cache.offlineExhausted && !cache.hasGap))) {
+      catalog.recoveredIds.clear();
+      const result = await loadCachedStandaloneRootsForRoom({
+        sessionId,
+        roomId: room.roomId,
+        before,
+        eventIds,
+        maxRoots: before ? PAGE_SIZE : MAX_STANDALONE_ROOTS,
+      }).catch(() => undefined);
+      if (!catalog.isCurrent() || !result) return;
+      const { events, ...cache } = result;
+      await addEvents(options, catalog, events, !!eventIds);
+      if (cache.hasGap && !catalog.cache?.hasGap) {
+        catalog.exhausted = false;
+        catalog.settled = false;
+        delete catalog.remoteNextToken;
+      }
+      const nextBefore = eventIds ? catalog.cache?.nextBefore : cache.nextBefore;
+      catalog.cache = { ...cache, nextBefore, truncated: !!nextBefore };
+      catalog.recoveryVersion = version;
+      if (!nextBefore && (cache.reachedRoomStart || (cache.offlineExhausted && !cache.hasGap))) {
         catalog.exhausted = true;
         catalog.settled = true;
       }
-    } while (catalog.dirty && catalog.isCurrent() && !options.signal.aborted);
+      more = false;
+    } while (
+      (catalog.dirty || catalog.recoveredIds.size) &&
+      catalog.isCurrent() &&
+      !options.signal.aborted
+    );
   };
   catalog.cacheWork = read().finally(() => {
     catalog.cacheWork = undefined;
@@ -186,18 +295,23 @@ const scan = async (options: Options, catalog: RoomStandaloneRootCatalog, more: 
   const { room, mx, signal } = options;
   await hydrateCachedStandaloneRootsForRoom(options, false, more && !!catalog.cache?.truncated);
   const cache = catalog.cache;
-  if (!catalog.isCurrent() || signal.aborted || catalog.exhausted || downloading(options)) return;
+  if (!catalog.isCurrent() || signal.aborted || catalog.exhausted) return;
   if (cache?.truncated) {
     catalog.settled = true;
     return;
   }
+  if (downloading(options)) return;
   if (catalog.remoteNextToken === undefined) {
     const live = room.getLiveTimeline();
-    catalog.remoteNextToken = !cache?.hasGap && typeof cache?.oldestBeforeToken === 'string'
-      ? cache.oldestBeforeToken
-      : getFirstLinkedTimeline(live, Direction.Backward).getPaginationToken(Direction.Backward) ?? null;
+    catalog.remoteNextToken =
+      !cache?.hasGap && typeof cache?.oldestBeforeToken === 'string'
+        ? cache.oldestBeforeToken
+        : (getFirstLinkedTimeline(live, Direction.Backward).getPaginationToken(
+            Direction.Backward
+          ) ?? null);
     catalog.bridging = cache?.hasGap;
   }
+  // Only the pre-gap boundary proves we are back on the older cached segment.
   const overlap = new Set(cache?.overlapEventIds);
   const filter = Filter.fromJson(mx.getUserId() ?? '', '', {
     room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
@@ -212,12 +326,22 @@ const scan = async (options: Options, catalog: RoomStandaloneRootCatalog, more: 
     const from = catalog.remoteNextToken;
     visited.add(from);
     // The filtered cursor skips state and must never be persisted or attached to a room timeline.
-    const response = await mx.createMessagesRequest(room.roomId, from, PAGE_SIZE, Direction.Backward, filter);
+    const response = await mx.createMessagesRequest(
+      room.roomId,
+      from,
+      PAGE_SIZE,
+      Direction.Backward,
+      filter
+    );
     if (!catalog.isCurrent()) return;
     const chunk = response.chunk ?? [];
-    await addEvents(options, catalog, chunk.filter((raw) =>
-      isRawStandaloneRootCandidate(raw, room.roomId) && !room.getThread(raw.event_id)
-    ));
+    await addEvents(
+      options,
+      catalog,
+      chunk.filter(
+        (raw) => isRawStandaloneRootCandidate(raw, room.roomId) && !room.getThread(raw.event_id)
+      )
+    );
     let next = response.end;
     if (catalog.bridging && chunk.some((raw) => overlap.has(raw.event_id))) {
       catalog.bridging = false;
@@ -237,15 +361,18 @@ const scan = async (options: Options, catalog: RoomStandaloneRootCatalog, more: 
 const load = (options: Options, more: boolean) => {
   const catalog = catalogFor(options);
   if (catalog.remoteWork) return catalog.remoteWork;
-  if (catalog.exhausted || (catalog.settled && !more)) return Promise.resolve();
+  if (!more && catalog.settled) return hydrateCachedStandaloneRootsForRoom(options);
+  if (catalog.exhausted) return Promise.resolve();
   catalog.settled = false;
-  catalog.remoteWork = scan(options, catalog, more).catch(() => {
-    // A transient request failure is not proof of exhaustion. The reader can retry at the end.
-    catalog.settled = true;
-  }).finally(() => {
-    catalog.remoteWork = undefined;
-    publish(options.room, catalog);
-  });
+  catalog.remoteWork = scan(options, catalog, more)
+    .catch(() => {
+      // A transient request failure is not proof of exhaustion. The reader can retry at the end.
+      catalog.settled = true;
+    })
+    .finally(() => {
+      catalog.remoteWork = undefined;
+      publish(options.room, catalog);
+    });
   publish(options.room, catalog);
   return catalog.remoteWork;
 };

@@ -225,6 +225,28 @@ export const withListedThreadRoots = (
   ];
 };
 
+/** New pages add older roots without renumbering the roots already shown. */
+export const withStandaloneThreadRoots = (
+  entries: TimelineEventEntry[],
+  room: Room,
+  pins: readonly MatrixEvent[],
+  roots: readonly MatrixEvent[],
+  ignoredUsersSet: ReadonlySet<string>
+): TimelineEventEntry[] => {
+  const seen = new Set(entries.map(({ event }) => event.getId()));
+  const detached: TimelineEventEntry[] = [];
+  [...pins, ...roots].forEach((root, rank) => {
+    const id = root.getId();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const event = room.findEventById(id) ?? root;
+    if (!ignoredUsersSet.has(event.getSender() ?? '')) {
+      detached.push({ event, absoluteIndex: -(rank + 1) });
+    }
+  });
+  return [...detached, ...entries];
+};
+
 export const buildThreadRootEventMap = (
   roomSurfaceEventEntries: TimelineEventEntry[],
   indexMap: ReadonlyMap<string, number>
@@ -590,21 +612,26 @@ export const useThreadIndex = ({
     overviewRefreshCounter
   );
   const standalone = useRoomStandaloneRoots(room, compactViewRequested && !threadId && !paused);
-  const compactRoomSurfaceEntries = useMemo(() => {
-    if (warmPeek) return [] as TimelineEventEntry[];
-    const seen = new Set(roomSurfaceEventEntries.map(({ event }) => event.getId()));
-    const detached: TimelineEventEntry[] = [];
-    [...pinnedThreadEvents, ...standalone.standaloneRoots].forEach((root, rank) => {
-      const id = root.getId();
-      if (!id || seen.has(id)) return;
-      seen.add(id);
-      const event = room.findEventById(id) ?? root;
-      if (!ignoredUsersSet.has(event.getSender() ?? '')) {
-        detached.push({ event, absoluteIndex: -(rank + 1) });
-      }
-    });
-    return [...detached, ...roomSurfaceEventEntries];
-  }, [warmPeek, pinnedThreadEvents, standalone.standaloneRoots, room, roomSurfaceEventEntries, ignoredUsersSet]);
+  const compactRoomSurfaceEntries = useMemo(
+    () =>
+      warmPeek
+        ? []
+        : withStandaloneThreadRoots(
+            roomSurfaceEventEntries,
+            room,
+            pinnedThreadEvents,
+            standalone.standaloneRoots,
+            ignoredUsersSet
+          ),
+    [
+      warmPeek,
+      pinnedThreadEvents,
+      standalone.standaloneRoots,
+      room,
+      roomSurfaceEventEntries,
+      ignoredUsersSet,
+    ]
+  );
   const compactThreadRootData = useMemo(() => {
     if (skipBuild || !compactViewRequested) return visibleThreadRootData;
 

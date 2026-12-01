@@ -27,8 +27,12 @@ export const scanStandaloneThreadEntries = (room: Room, userId: string): Standal
     const eventId = event.getId?.();
     if (!eventId || seen.has(eventId)) return;
     seen.add(eventId);
-    if (ignored.has(event.getSender() ?? '') || isKnownRedactedEventId(room, eventId) ||
-      !isZeroReplyStandaloneThreadRootEvent(event)) return;
+    if (
+      ignored.has(event.getSender() ?? '') ||
+      isKnownRedactedEventId(room, eventId) ||
+      !isZeroReplyStandaloneThreadRootEvent(event)
+    )
+      return;
     const key = getCrossRoomThreadIndexKey(room.roomId, eventId);
     if (entries.has(key)) return;
     schedules ??= getRoomThreadSchedules(room);

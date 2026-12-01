@@ -78,7 +78,10 @@ import {
 // catch. Callers still import from here and see the same return shape.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
-export { loadCachedStandaloneRootsForRoom, isRawStandaloneRootCandidate } from './db/cacheStoreEvents';
+export {
+  loadCachedStandaloneRootsForRoom,
+  isRawStandaloneRootCandidate,
+} from './db/cacheStoreEvents';
 
 export {
   deleteRoomEventsFromCache,

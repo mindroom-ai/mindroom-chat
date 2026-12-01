@@ -95,7 +95,7 @@ export const createRoomOfflineController = ({
   connection?: OfflineConnection;
   getPrefetchConfig: () => PrefetchConfig;
   isLive?: () => boolean;
-  onChanged: (roomId: string) => void;
+  onChanged: (roomId: string, events?: readonly MatrixEvent[]) => void;
   onPolicyChange?: () => void;
 }) => {
   const { rooms, state, publish, subscribe, isObserved } = createOfflineRoomRegistry();
@@ -304,7 +304,7 @@ export const createRoomOfflineController = ({
       });
       if (page) {
         if (isObserved(roomId)) await refresh(roomId, lease);
-        onChanged(roomId);
+        onChanged(roomId, page.events);
       }
       return page?.events;
     },
@@ -438,7 +438,7 @@ export const createRoomOfflineController = ({
         }
         const bodiesAdmitted = await bodyBatch(roomId, page.events, lease);
         await refresh(roomId, lease);
-        onChanged(roomId);
+        onChanged(roomId, page.events);
         if (bodiesAdmitted === false || intent.fullScanPending) return;
         if (page.exhausted) {
           if (!(await canSavePage(roomId, lease)) || !current() || intent.fullScanPending) return;
@@ -457,6 +457,7 @@ export const createRoomOfflineController = ({
     } finally {
       intent.running = false;
       if (intent.dirty && current() && !pause()) void run(roomId);
+      else if (intent.snapshot.status === 'saving') publishStatus(pause() ?? 'idle');
       background.kick();
     }
   };
@@ -524,6 +525,8 @@ export const createRoomOfflineController = ({
         eligibleRooms,
       };
     },
+    isHistoryDownloadActive: (roomId) =>
+      rooms.get(roomId)?.running === true && isForegroundRoom(roomId) && !pauseReason(roomId),
     getSnapshot: (roomId) => state(roomId).snapshot,
     subscribe: (roomId, listener) => {
       const unsubscribeRoom = subscribe(roomId, listener);

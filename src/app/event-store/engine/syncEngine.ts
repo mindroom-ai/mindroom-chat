@@ -30,7 +30,7 @@ import { createEnginePersistFacade, type EnginePersistFacade } from './enginePer
 import { createBackfillScheduler, type BackfillScheduler } from './backfillScheduler';
 import { createGapFillExecutor } from './gapFillExecutor';
 import { DEFAULT_PREFETCH_SCOPE, type PrefetchConfig } from './prefetchPolicy';
-import type { EngineLiveEventMeta, SyncEngine } from './types';
+import type { EngineLiveEventMeta, RoomRecoveryListener, SyncEngine } from './types';
 import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
 import { rememberEventCacheWriteLease, canPersistDecryptedEvent } from '../cache/eventRepository';
 import { createLiveWriteQueue } from './liveWriteQueue';
@@ -119,8 +119,19 @@ export const createSyncEngine = ({
 
   const effectiveScheduler = scheduler ?? createBackfillScheduler({ mx });
   const effectivePersist = persist ?? createEnginePersistFacade({ sessionId });
-  const recoveryListeners = new Map<string, Set<() => void>>();
-  const subscribeRoomRecovery = (roomId: string, listener: () => void): (() => void) => {
+  const recoveryListeners = new Map<string, Set<RoomRecoveryListener>>();
+  const recoveryVersions = new Map<string, number>();
+  const notifyRoomRecovery = (roomId: string, events?: readonly MatrixEvent[]) => {
+    recoveryVersions.set(roomId, (recoveryVersions.get(roomId) ?? 0) + 1);
+    Array.from(recoveryListeners.get(roomId) ?? []).forEach((notify) => {
+      try {
+        notify(events);
+      } catch {
+        // A reader cannot undo a successful cache commit or interrupt the other readers.
+      }
+    });
+  };
+  const subscribeRoomRecovery = (roomId: string, listener: RoomRecoveryListener): (() => void) => {
     const listeners = recoveryListeners.get(roomId) ?? new Set();
     listeners.add(listener);
     recoveryListeners.set(roomId, listeners);
@@ -138,7 +149,7 @@ export const createSyncEngine = ({
     connection,
     getPrefetchConfig: effectiveGetPrefetchConfig,
     isLive: () => liveMode,
-    onChanged: (roomId) => recoveryListeners.get(roomId)?.forEach((notify) => notify()),
+    onChanged: notifyRoomRecovery,
     onPolicyChange: () => gapFillExecutor.recheckDeferred(),
   });
 
@@ -155,14 +166,7 @@ export const createSyncEngine = ({
     isForegroundRoom: offline.isForegroundRoom,
     onRoomRecovered: (roomId) => {
       offline.recheck();
-      Array.from(recoveryListeners.get(roomId) ?? []).forEach((notify) => {
-        try {
-          notify();
-        } catch {
-          // A reader must not prevent another reader's refresh or undo
-          // the executor's successful cache commit and cursor advance.
-        }
-      });
+      notifyRoomRecovery(roomId);
     },
   });
   const liveWriteQueue = createLiveWriteQueue({
@@ -478,6 +482,7 @@ export const createSyncEngine = ({
     persist: effectivePersist,
     scheduler: effectiveScheduler,
     subscribeRoomRecovery,
+    getRoomRecoveryVersion: (roomId) => recoveryVersions.get(roomId) ?? 0,
     noteRoomFocused,
     setActiveSpace: offline.setActiveSpace,
     offline: offline.controller,

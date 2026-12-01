@@ -93,8 +93,9 @@ export const runThreadOpenSdkBootstrap = async ({
   }
 
   let threadModel = room.getThread(threadId);
-  const zeroReplyStandaloneRootEvent = threadModel ? undefined :
-    (room.findEventById(threadId) ?? findRoomStandaloneRootEvent(room, threadId));
+  const zeroReplyStandaloneRootEvent = threadModel
+    ? undefined
+    : (room.findEventById(threadId) ?? findRoomStandaloneRootEvent(room, threadId));
   if (
     !threadModel &&
     zeroReplyStandaloneRootEvent &&
@@ -222,7 +223,7 @@ export const runThreadOpenSdkBootstrap = async ({
       return false;
     }
     if (relErr) {
-      onBootstrap({ kind: 'load-error' });
+      if (!zeroReplyStandaloneRootEvent) onBootstrap({ kind: 'load-error' });
       return false;
     }
     if (relData?.chunk) {

@@ -184,7 +184,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   });
   const compactCards = compactViewRequested && !threadIndex.focusedRoomOverviewBypass;
   const hydrating = roomInitialCacheHydratedKey !== room.roomId || clientCatchingUp;
-  const rowsTimelineMounted = !(compactCards && (hydrating || threadIndex.showCompactRoomView));
+  const rowsTimelineMounted = !(
+    compactCards &&
+    (hydrating || threadIndex.standaloneRootsLoading || threadIndex.showCompactRoomView)
+  );
   const { sortBy, sortDirection } = threadIndex.effectiveThreadFilterState;
   const sortedNewestFirst = sortBy === 'lastReply' && sortDirection === 'desc';
   const latestAtTop =
@@ -724,7 +727,11 @@ function RoomSurfaceContent(
   props: RoomTimelineProps & { listenedOverview?: ThreadOverviewRefresh }
 ) {
   const state = useRoomSurfaceState(props, props.listenedOverview);
-  if (state.compactCards && !state.threadIndex.showCompactRoomView && state.hydrating) {
+  if (
+    state.compactCards &&
+    !state.threadIndex.showCompactRoomView &&
+    (state.hydrating || state.threadIndex.standaloneRootsLoading)
+  ) {
     return (
       <Box grow="Yes" alignItems="Center" justifyContent="Center">
         <Spinner size="400" variant="Secondary" />
