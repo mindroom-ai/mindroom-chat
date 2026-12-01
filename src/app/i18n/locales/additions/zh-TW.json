@@ -669,7 +669,7 @@
       },
       "iosMicrophonePriority": {
         "title": "優先使用內建麥克風",
-        "description": "透過此裝置進行語音輸入及錄製語音訊息，讓藍牙耳機維持在高音質模式。"
+        "description": "語音輸入或錄製語音訊息時，使用此裝置的麥克風，而非耳機的麥克風（不適用於通話）。"
       },
       "mediaCompression": {
         "title": "媒體壓縮",
@@ -2644,6 +2644,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "沒有需要你處理的討論串",
+    "emptyNeedsYouFiltered": "沒有符合條件的討論串",
     "moreThreads_other": "另有 {{count}} 個討論串",
     "forMe": "與我相關",
     "forMeHint": "只顯示你參與過、代理程式代你發過訊息或你已釘選的討論串",

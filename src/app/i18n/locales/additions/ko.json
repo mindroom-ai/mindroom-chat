@@ -669,7 +669,7 @@
       },
       "iosMicrophonePriority": {
         "title": "내장 마이크 우선 사용",
-        "description": "받아쓰기와 음성 메시지 녹음에 이 기기를 사용하면 블루투스 헤드폰을 고음질 모드로 유지할 수 있습니다."
+        "description": "받아쓰기와 음성 메시지 녹음에 헤드폰 마이크 대신 이 기기의 마이크를 사용합니다(통화 제외)."
       },
       "mediaCompression": {
         "title": "미디어 압축",
@@ -2644,6 +2644,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "확인이 필요한 스레드가 없어요",
+    "emptyNeedsYouFiltered": "조건에 맞는 스레드가 없어요",
     "moreThreads_other": "스레드 {{count}}개 더 있음",
     "forMe": "나를 위한 스레드",
     "forMeHint": "내가 참여했거나, 에이전트가 나를 대신해 글을 올렸거나, 내가 고정한 스레드만 표시",
