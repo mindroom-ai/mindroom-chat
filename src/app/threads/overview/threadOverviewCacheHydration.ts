@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  MatrixEvent,
+  MatrixEventEvent,
+  type IEvent,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import { abortableDelay } from '../../lib/waitForScheduledWork';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import {
@@ -227,6 +233,22 @@ const hasCachedOverviewCoverage = (cachedPage: CachedThreadEventPage): boolean =
   cachedPage.relationSnapshotComplete !== undefined ||
   cachedPage.tailLoaded !== undefined;
 
+const readCachedOverviewEvent = (room: Room, mapper: (rawEvent: IEvent) => MatrixEvent) => {
+  const read = readOnlyEventMapper(
+    room,
+    createPreferLiveEventMapper(room, (rawEvent) => mapper(rawEvent as IEvent))
+  );
+  return (rawEvent: IEvent): MatrixEvent => {
+    const event = read(rawEvent);
+    const replacement = event.replacingEvent();
+    // The edit is now part of a live event. Its decryption must refresh that event's readers.
+    if (replacement?.isEncrypted() && room.findEventById(rawEvent.event_id) === event) {
+      room.client.reEmitter.reEmit(replacement, [MatrixEventEvent.Decrypted]);
+    }
+    return event;
+  };
+};
+
 export const resolveCachedOverviewUpdate = ({
   rootId,
   room,
@@ -241,10 +263,7 @@ export const resolveCachedOverviewUpdate = ({
   // The cached events are only read here; attached to their threads they would stay for good.
   // An event the room holds keeps its newer revision and thread summary: the SDK mapper alone
   // overwrote them with the cached copy's.
-  const mapper = readOnlyEventMapper(
-    room,
-    createPreferLiveEventMapper(room, (rawEvent) => sdkMapper(rawEvent as IEvent))
-  );
+  const mapper = readCachedOverviewEvent(room, sdkMapper);
   // The root's cached preview is weighed against its live one below, so it reads the cached copy
   // as it is, without touching the room's own.
   const cachedCopyMapper = readOnlyEventMapper(room, (rawEvent) =>
@@ -377,7 +396,7 @@ export const mapCachedPagesForOverview = async (
     return event;
   };
   // The same wrappers the pass reads through, so the copies stay off the room's threads.
-  const readCopy = readOnlyEventMapper(room, createPreferLiveEventMapper(room, mapper));
+  const readCopy = readCachedOverviewEvent(room, mapper);
   const copies = pages.flatMap((page) =>
     page.events.map((rawEvent) => readCopy(rawEvent as IEvent))
   );
@@ -481,11 +500,17 @@ export const useThreadOverviewCacheHydration = ({
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
       const attemptedRootIds: string[] = [];
+      // Publish the first useful updates promptly, then amortize later publications.
+      const shouldPublish = () =>
+        nextUpdates.length > 0 &&
+        (preferImmediatePublicationRef.current ||
+          cachedThreadCoverageMap.size === 0 ||
+          performance.now() - startedAt >= OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS);
       const threadListRootEvents = new Map<string, MatrixEvent | undefined>();
       for (const { id, rootEvent } of roomThreadListThreads) {
         if (!threadListRootEvents.has(id)) threadListRootEvents.set(id, rootEvent);
       }
-      for (
+      batches: for (
         let offset = 0;
         offset < threadRootIdsToLoad.length;
         offset += overviewThreadMetadataCacheLimit
@@ -551,6 +576,8 @@ export const useThreadOverviewCacheHydration = ({
         let deadline = performance.now() + OVERVIEW_CACHE_WORK_BUDGET_MS;
         for (const [index, rootId] of batchIds.entries()) {
           if (index > 0 && performance.now() >= deadline) {
+            // A cache revision can abort the pass during the yield. Publish eligible work first.
+            if (shouldPublish()) break batches;
             await abortableDelay(0, signal);
             if (signal.aborted) return;
             await waitForInteractionIdle(signal);
@@ -589,15 +616,7 @@ export const useThreadOverviewCacheHydration = ({
             // A single unreadable cached page must not block the others.
           }
         }
-        // Publish the first useful batch promptly, then amortize full-room
-        // derivation while keeping progress visible during slower cache reads.
-        if (
-          nextUpdates.length > 0 &&
-          (preferImmediatePublicationRef.current ||
-            cachedThreadCoverageMap.size === 0 ||
-            performance.now() - startedAt >= OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS)
-        )
-          break;
+        if (shouldPublish()) break;
       }
       if (signal.aborted) return;
 

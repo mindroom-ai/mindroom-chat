@@ -169,7 +169,7 @@ describe('overview cache publication', () => {
     const visited = new Set<string>();
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     vi.spyOn(Room.prototype, 'getThread').mockImplementation((id) => {
-      if (visited.size === 0) {
+      if (id === '$root-2' && !visited.has(id)) {
         now = 13;
         moving = true;
       }
@@ -180,22 +180,22 @@ describe('overview cache publication', () => {
     loadBatch.mockImplementation(async (_session, _room, ids) => pages(ids));
     try {
       const { publishedSizes, refresh } = await mount();
-      expect([...visited]).toEqual(['$root-0']);
+      expect([...visited]).toEqual(['$root-0', '$root-1', '$root-2']);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
-      expect([...visited]).toEqual(['$root-0']);
+      expect([...visited]).toEqual(['$root-0', '$root-1', '$root-2']);
       if (action === 'abort') await refresh(undefined, { paused: true });
       moving = false;
       await act(async () => {
         await vi.runAllTimersAsync();
       });
       if (action === 'abort') {
-        expect([...visited]).toEqual(['$root-0']);
-        expect(publishedSizes).toEqual([0]);
+        expect([...visited]).toEqual(['$root-0', '$root-1', '$root-2']);
+        expect(publishedSizes).toEqual([0, 2]);
         await refresh();
       }
-      expect(publishedSizes).toEqual([0, 2, 8]);
+      expect(publishedSizes).toEqual(action === 'abort' ? [0, 2, 4, 8] : [0, 2, 8]);
     } finally {
       unregister();
     }
@@ -214,12 +214,12 @@ describe('overview cache publication', () => {
       content: {
         algorithm: 'm.megolm.v1.aes-sha2',
         ciphertext: 'cached reply',
-        'm.relates_to': { rel_type: 'm.thread', event_id: '$root-1' },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root-3' },
       },
     };
     loadBatch.mockImplementation(async (_session, _room, ids) => {
       const result = pages(ids);
-      result.get('$root-1')?.events.push(reply);
+      result.get('$root-3')?.events.push(reply);
       return result;
     });
     const decryptEvent: CryptoBackend['decryptEvent'] = async () => ({
@@ -232,8 +232,8 @@ describe('overview cache publication', () => {
     const { getReplyPreviews, mx } = await mount((client, room) => {
       client.store.storeRoom(room);
       vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
-      vi.spyOn(room, 'getThread').mockImplementation(() => {
-        now += 13;
+      vi.spyOn(room, 'getThread').mockImplementation((id) => {
+        if (id === '$root-2') now += 13;
         return null;
       });
       vi.spyOn(client, 'decryptEventIfNeeded').mockImplementation((event) =>
@@ -247,8 +247,8 @@ describe('overview cache publication', () => {
     await act(() => {
       vi.advanceTimersByTime(0);
     });
-    expect(getReplyPreviews().get('$root-1')).toBe('Decrypted cached reply');
-    expect(loadBatch.mock.calls.filter(([, , ids]) => ids.includes('$root-1'))).toHaveLength(1);
+    expect(getReplyPreviews().get('$root-3')).toBe('Decrypted cached reply');
+    expect(loadBatch.mock.calls.filter(([, , ids]) => ids.includes('$root-3'))).toHaveLength(1);
 
     const liveDecrypted = vi.fn();
     mx.on(MatrixEventEvent.Decrypted, liveDecrypted);
