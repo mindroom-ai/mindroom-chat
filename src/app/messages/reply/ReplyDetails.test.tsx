@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act } from 'react';
+import { MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasRenderableAiRunDetails } from '../agent-run/aiRunDisplay';
 import { ReplyDetails } from './ReplyDetails';
@@ -10,7 +11,10 @@ import {
   ThreadConversationCostProvider,
   type ReadConversationCost,
 } from '../../event-store/threads/useThreadConversationCost';
-import type { ThreadConversationCost } from '../../event-store/threads/threadConversationCost';
+import {
+  summarizeThreadConversationCost,
+  type ThreadConversationCost,
+} from '../../event-store/threads/threadConversationCost';
 import {
   AI_RUN_TOKEN_KINDS,
   type AiRunInfo,
@@ -225,6 +229,37 @@ describe('ReplyDetails', () => {
     render(reply, '$r2', thread([0.00001, 0.00003], false));
 
     expect(costCard()?.textContent).toContain('≥ $0.00004');
+  });
+
+  it('does not fall back to the selected reply’s supersedable cost when history is incomplete', () => {
+    const sender = '@mindroom_agent:example.org';
+    const priced = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: '$reply',
+      sender,
+      origin_server_ts: 1,
+      content: {
+        msgtype: 'm.text',
+        body: 'Reply',
+        'io.mindroom.ai_run': { version: 1, cost: { usd: 1 } },
+      },
+    });
+    const pending = new MatrixEvent({
+      type: 'm.room.encrypted',
+      event_id: '$pending',
+      sender,
+      origin_server_ts: 2,
+      content: { 'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' } },
+    });
+    const cost = summarizeThreadConversationCost([priced], {
+      historyComplete: false,
+      isTrustedSender: (id) => id === sender,
+      getEdits: () => [pending],
+    });
+    render({ ...reply, costUsd: 1 }, '$reply', cost, { status: 'failed' });
+    expect(costCard()?.textContent).toContain('This reply$1.00');
+    expect(costCard()?.textContent).toContain('Conversation so far≥ $0.00');
+    expect(costCard()?.textContent).not.toContain('≥ $1.00');
   });
 
   it('shows only the reply cost outside a thread', () => {

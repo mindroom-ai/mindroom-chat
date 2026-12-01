@@ -14,7 +14,7 @@ import {
   trustAgentsOfViewer,
 } from '../../matrix/protocol/untrustedContent';
 import { AI_RUN_METADATA_KEY, STREAM_STATUS_KEY, getAiRunInfo } from '../../matrix/protocol/aiRun';
-import { getEditStreamFinishTs } from '../../matrix/room';
+import { getEditedEvent, getEditStreamFinishTs } from '../../matrix/room';
 import { createPreferLiveEventMapper } from './eventRepository';
 import { insertCachedRoomTimeline } from '../sdk/roomTimelineSdk';
 import {
@@ -717,6 +717,27 @@ describe('serializeEventsForCache, a finished stream with a text-only correction
     });
     expect(JSON.stringify(repaired)).not.toContain('$finish');
     expect(JSON.stringify(repaired)).not.toContain(AI_RUN_METADATA_KEY);
+  });
+
+  it('preserves donor IDs when a live correction borrows metadata before serialization', async () => {
+    const { target, finish, correction } = makeStream();
+    const client = createClient({ baseUrl: 'https://example.org', userId: AGENT });
+    const liveRoom = new Room('!room:example.org', client, AGENT);
+    const timeline = liveRoom.getUnfilteredTimelineSet();
+    await timeline.relations.aggregateChildEvent(finish, timeline, target);
+    await timeline.relations.aggregateChildEvent(correction, timeline, target);
+    expect(getEditedEvent('$target', target, timeline)).toBe(correction);
+    expect(
+      getAiRunInfo(correction.getContent()['m.new_content'] as IEvent['content'])?.costUsd
+    ).toBe(0.02);
+    const [saved] = serializeEventsForCache(liveRoom, [target, correction]);
+    expect(correction.getUnsigned()).toEqual({});
+
+    const reloadedRoom = new Room(liveRoom.roomId, client, AGENT);
+    reloadedRoom.redactedBundledEdits.add('$finish');
+    const restored = new MatrixEvent(saved);
+    hydrateCachedEvents({ room: reloadedRoom, events: [restored] });
+    expect(restored.getContent()).toEqual({ msgtype: 'm.text', body: 'Corrected' });
   });
 
   it('does not copy agent metadata from a non-agent edit', () => {

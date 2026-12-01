@@ -222,7 +222,7 @@ function CostCard({
   const language = useAppLanguageCode();
   const throughReply =
     (eventId ? threadCost?.byEventId.get(eventId) : undefined) ??
-    (historyFailed
+    (historyFailed && !threadCost
       ? {
           usd:
             [costUsd, subagentsCostUsd].reduce<number>(

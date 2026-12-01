@@ -67,6 +67,7 @@ it.each([false, true])(
             },
     });
     const root = new MatrixEvent(event(0));
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(event(0));
     const latest = new MatrixEvent(event(55));
     const timelineSet = room.getUnfilteredTimelineSet();
     const live = timelineSet.getLiveTimeline();
@@ -155,6 +156,10 @@ const fixture = (sessionId = 'stale-cost') => {
     id === threadId ? new MatrixEvent(root) : undefined
   );
   const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [current] });
+  vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async (roomId, id) => {
+    const owner = roomId === room.roomId ? room : mx.getRoom(roomId);
+    return owner?.findEventById(id)?.event ?? root;
+  });
   const args = {
     mx,
     room,
@@ -238,7 +243,7 @@ it.each(['tombstone', 'standalone'] as const)(
       ...args,
       scheduler: kind === 'tombstone' ? undefined : args.scheduler,
     });
-    expect(history.own.complete).toBe(true);
+    expect(history.own.complete).toBe(kind !== 'tombstone');
     expect(history.own.events.map((event) => event.getId())).toEqual(['$root', '$current']);
     expect(relations).toHaveBeenCalledTimes(kind === 'tombstone' ? 0 : 1);
     expect(live.getEvents()).toEqual([]);
@@ -686,7 +691,7 @@ it('prefers decrypted SDK replies and edits to equal cached ciphertext on a cach
   expect(shown?.getType()).toBe('m.room.message');
   expect(shown?.replacingEvent()).not.toBe(applied);
   expect(shown?.replacingEvent()?.getClearContent()).toEqual(finish.content);
-  expect(result.cost?.complete).toBe(true);
+  expect(result.cost?.complete).toBe(false);
   expect(result.cost?.byEventId.get('$current')).toMatchObject({ usd: 3, hasUnknownCost: false });
   expect(relations).not.toHaveBeenCalled();
 });
@@ -718,7 +723,7 @@ it('reads a fork’s parent through the decrypted SDK root on a cache-only read'
     '$root',
     '$earlier',
   ]);
-  expect(result.cost?.complete).toBe(true);
+  expect(result.cost?.complete).toBe(false);
   expect(result.cost?.byEventId.get('$current')?.usd).toBe(3);
   expect(relations).not.toHaveBeenCalled();
 });
@@ -773,6 +778,48 @@ it('uses actual arrivals even with older timestamps, then invalidates on a redac
     controller.abort();
   }
 });
+
+it.each([false, true])(
+  'checks a redaction after the initial drain before restarting (relevant=%s)',
+  async (relevant) => {
+    const { args, raw, relations } = fixture(`initial-redaction-${relevant}`);
+    const older = raw('$older', 2, 1);
+    const current = raw('$current', 3, 2);
+    let finish!: (page: { chunk: IEvent[] }) => void;
+    relations
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      )
+      .mockResolvedValue({ chunk: [current] });
+    const controller = new AbortController();
+    const publish = vi.fn<(read: CostRead) => void>();
+    watchConversationCost(args, controller.signal, publish);
+    try {
+      await vi.waitFor(() => expect(relations).toHaveBeenCalledOnce());
+      args.mx.emit(
+        ClientEvent.Event,
+        new MatrixEvent({
+          ...raw('$redaction', 4),
+          type: 'm.room.redaction',
+          redacts: relevant ? '$older' : '$reaction',
+        })
+      );
+      await Promise.resolve();
+      expect(relations).toHaveBeenCalledOnce();
+      finish({ chunk: [older, current] });
+      await vi.waitFor(() =>
+        expect(publish.mock.lastCall?.[0].cost?.byEventId.get('$current')?.usd).toBe(
+          relevant ? 2 : 3
+        )
+      );
+      expect(relations).toHaveBeenCalledTimes(relevant ? 2 : 1);
+    } finally {
+      controller.abort();
+    }
+  }
+);
 
 it('drops a fork parent from an open cost read when its room is left', async () => {
   const { args, root, raw, relations } = fixture('leave-parent');
@@ -878,7 +925,7 @@ it('does not let a late key restore an edit absent from an open authoritative re
   }
 });
 
-it('updates open fork draft cost as a displayed reply and its pending edit decrypt, without draining', async () => {
+it('updates an exact fork draft cost as a displayed reply and its pending edit decrypt, without draining', async () => {
   const { args, raw, edit, relations } = fixture('draft-late-decryption');
   const early = raw('$early', 2, 1);
   const encrypted = new MatrixEvent(encrypt(early));
@@ -889,14 +936,16 @@ it('updates open fork draft cost as a displayed reply and its pending edit decry
   const controller = new AbortController();
   const publish = vi.fn<(read: CostRead) => void>();
   const redactionListeners = args.mx.listenerCount(RoomEvent.Redaction);
-  watchForkDraftCost(args, [encrypted, latest], undefined, controller.signal, publish);
+  watchForkDraftCost(args, [encrypted, latest], undefined, true, controller.signal, publish);
   const total = () => publish.mock.lastCall?.[0].cost?.byEventId.get('$current')?.usd;
   try {
     expect(total()).toBe(2);
+    expect(publish.mock.lastCall?.[0].cost?.complete).toBe(false);
     expect(encrypted.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
     clearData(encrypted, early);
     encrypted.emit(MatrixEventEvent.Decrypted, encrypted);
     await vi.waitFor(() => expect(total()).toBe(3));
+    expect(publish.mock.lastCall?.[0].cost?.complete).toBe(true);
     args.mx.emit(ClientEvent.Event, later);
     encrypted.makeReplaced(pending);
     await vi.waitFor(() => expect(total()).toBe(2));

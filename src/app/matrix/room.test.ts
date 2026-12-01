@@ -551,6 +551,7 @@ describe('resolveMessageEdits', () => {
       target.makeReplaced(edit);
       expect(resolveMessageEdits(target, [])).toEqual({
         shown: undefined,
+        aiRunSource: undefined,
         content: target.getOriginalContent(),
         pending: [],
       });

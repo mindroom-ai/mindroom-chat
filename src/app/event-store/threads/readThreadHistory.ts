@@ -21,13 +21,18 @@ import {
   createIsKnownRedacted,
   mergeRawEventRevisions,
   mergeSameIdEventRevision,
+  stripRedactedBorrowedEditMetadata,
   stripRedactedRelationsFromRawEvent,
   withoutRawReplacement,
 } from '../../matrix/eventRevision';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
-import { collectMessageEdits, resolveMessageEdits } from '../../matrix/room';
+import {
+  collectMessageEdits,
+  resolveMessageEdits,
+  withLiveBorrowedEditDonors,
+} from '../../matrix/room';
 import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
 import {
   decryptWithoutCacheWriteThrough,
@@ -41,7 +46,12 @@ import {
   MAX_THREAD_FETCH_ITERATIONS,
 } from '../engine/threadRelationsFetcher';
 import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
-import { cutThreadAtForkPoint, isThreadHistoryEvent, resolveHopRoom } from './threadFork';
+import {
+  cutThreadAtForkPoint,
+  isThreadHistoryEvent,
+  parseThreadForkRef,
+  resolveHopRoom,
+} from './threadFork';
 import { compareThreadRenderOrder } from './threadRenderUtils';
 
 export type ThreadHistory = {
@@ -152,9 +162,24 @@ export const readThreadHistory = async (
       snapshotComplete: snapshot.snapshotComplete === true,
       tailLoaded: snapshot.tailLoaded === true,
     });
-  const [error, page] =
+  let root = cachedRoot?.isRedacted() ? cachedRoot : (liveRoot ?? cachedRoot);
+  // The root is outside /relations. A stale SDK root must not hide a newer cached bundle.
+  if (forkPointId && !drainToStart && liveRoot && cachedRoot?.getRoomId() === room.roomId) {
+    root = mapEvent(mergeRawEventRevisions(cachedRoot.event, liveRoot.event));
+  }
+  // A locally held root may still show spend or ancestry that the server has redacted.
+  const verifyRoot =
+    scheduler &&
+    (!root ||
+      (drainToStart &&
+        !root.isRedacted() &&
+        (root.isEncrypted() ||
+          isMindroomAgentUserId(root.getSender()) ||
+          getAiRunInfo(root.getOriginalContent()) ||
+          parseThreadForkRef(root.getOriginalContent()))));
+  const [[error, page], [rootError, rawRoot]] = await Promise.all([
     scheduler && (drainToStart || !completeCache)
-      ? await to(
+      ? to(
           enqueueThreadBackfillJob({
             mx,
             scheduler,
@@ -165,20 +190,16 @@ export const readThreadHistory = async (
             signal,
           })
         )
-      : [];
+      : [],
+    verifyRoot && typeof mx.fetchRoomEvent === 'function'
+      ? to(mx.fetchRoomEvent(room.roomId, threadId))
+      : [],
+  ]);
   if (!isCurrent()) return emptyHistory();
-  if (isThreadHistoryUnavailable(error)) return unavailableHistory();
-  let root = cachedRoot?.isRedacted() ? cachedRoot : (liveRoot ?? cachedRoot);
-  // The root is outside /relations. A stale SDK root must not hide a newer cached bundle.
-  if (forkPointId && !drainToStart && liveRoot && cachedRoot?.getRoomId() === room.roomId) {
-    root = mapEvent(mergeRawEventRevisions(cachedRoot.event, liveRoot.event));
-  }
-  if (!root && scheduler) {
-    const [rootError, raw] = await to(mx.fetchRoomEvent(room.roomId, threadId));
-    if (isThreadHistoryUnavailable(rootError)) return unavailableHistory();
-    if (raw) root = mapEvent(raw);
-  }
-  if (!isCurrent()) return emptyHistory();
+  if (isThreadHistoryUnavailable(error) || isThreadHistoryUnavailable(rootError))
+    return unavailableHistory();
+  if (rawRoot) root = mapEvent(rawRoot);
+  const rootVerified = !verifyRoot || !!rawRoot;
 
   const inRoom = (event: MatrixEvent) => event.getRoomId() === room.roomId;
   const remote = page?.events ?? [];
@@ -210,13 +231,18 @@ export const readThreadHistory = async (
     batch.map(({ event }) => event)
   );
   const isKnownRedacted = createIsKnownRedacted(room, redactedIds);
-  const rootBundle = editsAuthoritative && root && getSerializedReplacementEventId(root);
+  const rootBundle =
+    editsAuthoritative && !rawRoot && root && getSerializedReplacementEventId(root);
   const staleRootBundle =
     rootBundle && !replies.has(rootBundle) ? new Set([rootBundle]) : undefined;
   const detached = (event: MatrixEvent) => {
     const id = event.getId();
     const known = id ? (room.findEventById(id) ?? live.get(id)) : undefined;
-    let raw = stripRedactedRelationsFromRawEvent(withRoom(event.event), redactedIds);
+    let raw = stripRedactedRelationsFromRawEvent(
+      withRoom(withLiveBorrowedEditDonors(event)),
+      redactedIds
+    );
+    raw = stripRedactedBorrowedEditMetadata(raw, redactedIds);
     // A root from live state or cache is outside the replies response. Its stale bundle cannot
     // override an authoritative nested-relations read.
     if (id === threadId && staleRootBundle)
@@ -247,6 +273,12 @@ export const readThreadHistory = async (
         knownEdits.set(editId, edit);
       }
     }
+  }
+  for (const id of collectKnownRedactedEventIds(
+    room,
+    [...knownEdits.values()].map(withLiveBorrowedEditDonors)
+  )) {
+    redactedIds.add(id);
   }
   const events = [
     ...[...replies].map(([id, event]) => {
@@ -297,6 +329,7 @@ export const readThreadHistory = async (
     if (id && (getSerializedReplacementEventId(event) || getAppliedEdit(event))) editHints.add(id);
   }
   const editsProved =
+    !drainToStart ||
     editsAuthoritative ||
     rows.every((row) => {
       const id = row.getId();
@@ -306,7 +339,9 @@ export const readThreadHistory = async (
       const { shown, content } = resolveMessageEdits(row, candidates);
       return !!shown && !!getAiRunInfo(content);
     });
-  const complete = (completeCache || (exhausted && !!root)) && editsProved;
+  const complete = drainToStart
+    ? exhausted && !!root && rootVerified && editsProved
+    : completeCache || (exhausted && !!root);
   const cut =
     reuseLiveRows && !drainToStart && forkPointId
       ? cutThreadAtForkPoint(threadId, rows, forkPointId)
@@ -332,6 +367,11 @@ export const readThreadHistory = async (
     const pruned = stripRedactedRelationsFromRawEvent(sdk.event, redactedIds);
     if (pruned !== sdk.event) sdk.setUnsigned(pruned.unsigned ?? {});
     if (applied && isKnownRedacted(applied)) sdk.makeReplaced();
+    else if (applied && replacement && applied.getId() === replacement.getId()) {
+      const raw = withLiveBorrowedEditDonors(applied);
+      const prunedEdit = stripRedactedBorrowedEditMetadata(raw, redactedIds);
+      if (prunedEdit !== raw) sdk.makeReplaced(new MatrixEvent(prunedEdit));
+    }
 
     // Include the validated applied edit (which may have arrived as a standalone relation).
     // Revision merging keeps a newer live edit, and uses the already-decrypted edit when mapped.

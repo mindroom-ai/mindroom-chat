@@ -392,6 +392,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     );
   }, [forkAt, forkPrefix.events, threadEvents, threadId]);
   const draftEdits = forkAt ? forkPrefix.edits : undefined;
+  const draftComplete =
+    !!forkAt &&
+    shownForkPoint === forkAt &&
+    threadHistory.sdkLoaded &&
+    !threadHistory.canPaginateBack &&
+    !threadHistory.hasMoreCachedBack &&
+    forkPrefix.complete;
   const threadConversationCost = useMemo(() => {
     const read: ReadConversationCost = (signal, publish) => {
       publish({ status: 'loading' });
@@ -407,7 +414,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             viewerId,
             ignoredUserIds: ignoredUsersSet,
           };
-          if (draftRows) watchForkDraftCost(args, draftRows, draftEdits, signal, publish);
+          if (draftRows)
+            watchForkDraftCost(args, draftRows, draftEdits, draftComplete, signal, publish);
           else watchConversationCost({ ...args, liveEvents: costRows.current }, signal, publish);
         })
         .catch(() => {
@@ -417,6 +425,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     return { read };
   }, [
     costRows,
+    draftComplete,
     draftEdits,
     draftRows,
     engine.scheduler,

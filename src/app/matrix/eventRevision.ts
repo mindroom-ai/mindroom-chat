@@ -221,9 +221,8 @@ export const collectEmbeddedRelationEventIds = (
     const replacement = getRawReplacement(rawEvent);
     const replacementId = replacement?.event_id;
     if (typeof replacementId === 'string') eventIds.add(replacementId);
-    const donors = getCachedEditMetadataDonors(replacement?.unsigned);
-    if (donors) {
-      for (const donor of Object.values(donors)) {
+    for (const unsigned of [rawEvent.unsigned, replacement?.unsigned]) {
+      for (const donor of Object.values(getCachedEditMetadataDonors(unsigned) ?? {})) {
         if (typeof donor === 'string') eventIds.add(donor);
       }
     }

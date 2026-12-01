@@ -71,18 +71,26 @@ export const summarizeThreadConversationCost = (
     // Edits and reactions carry no cost of their own; a reply's latest edit is read through it.
     if (!eventId || reactionOrEditEvent(event) || event.isRedacted()) return;
     if (!isTrustedSender(sender) || ignoredUserIds?.has(sender)) return;
-    const { shown, content, pending } = resolveMessageEdits(event, getEdits?.(event) ?? []);
+    const { shown, content, pending, aiRunSource } = resolveMessageEdits(
+      event,
+      getEdits?.(event) ?? []
+    );
+    const run = getAiRunInfo(content);
+    const runSource = run ? (aiRunSource ?? event) : shown;
     const originalUnreadable = isUnreadableYet(event);
     if (
       (!shown && originalUnreadable) ||
-      pending.some((edit) => !shown || isEventOrderedAfter(edit, shown))
+      pending.some(
+        (edit) =>
+          !shown ||
+          isEventOrderedAfter(edit, shown) ||
+          (runSource && isEventOrderedAfter(edit, runSource))
+      )
     ) {
       // A superseded revision's spend and usage need not be part of the final reply.
       hasUnknownCost = true;
       hasUnknownUsage = true;
-      if (replyCount > 0) {
-        byEventId.set(eventId, { usd: micros / MICROS_PER_USD, replyCount, hasUnknownCost });
-      }
+      byEventId.set(eventId, { usd: micros / MICROS_PER_USD, replyCount, hasUnknownCost });
       if (tokenReplyCount > 0) {
         tokensByEventId.set(eventId, {
           counts: tokens,
@@ -92,7 +100,6 @@ export const summarizeThreadConversationCost = (
       }
       return;
     }
-    const run = getAiRunInfo(content);
     const replyTokens = run ? getAiRunTokenCounts(run) : {};
     const hasTokens = Object.keys(replyTokens).length > 0;
     const olderUnreadable = originalUnreadable || pending.length > 0;
@@ -134,7 +141,7 @@ export const summarizeThreadConversationCost = (
     replies.push({ eventId, usd: replyMicros / MICROS_PER_USD });
     byEventId.set(eventId, { usd: micros / MICROS_PER_USD, replyCount, hasUnknownCost });
   });
-  if (replyCount === 0 && tokenReplyCount === 0) return undefined;
+  if (byEventId.size === 0 && tokenReplyCount === 0) return undefined;
   return {
     historyComplete,
     complete: historyComplete && !hasUnknownCost,

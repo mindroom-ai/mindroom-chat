@@ -5,7 +5,12 @@ import {
   getSerializedRelationEvent,
   isSameSenderEditEvent,
 } from '../../matrix/editEvent';
-import { getLatestEdit, isEventOrderedAfter, resolveBorrowedMetadata } from '../../matrix/room';
+import {
+  getLatestEdit,
+  isEventOrderedAfter,
+  resolveBorrowedMetadata,
+  withLiveBorrowedEditDonors,
+} from '../../matrix/room';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import {
   CACHED_EDIT_METADATA_DONORS_KEY,
@@ -465,7 +470,8 @@ export const serializeEventsForCache = (
       return;
     }
 
-    serializedEvents.set(eventId, clone ? cloneRawEvent(rawEvent) : rawEvent);
+    const tagged = withLiveBorrowedEditDonors(mEvent);
+    serializedEvents.set(eventId, clone ? cloneRawEvent(tagged) : tagged);
   });
 
   eventById.forEach((mEvent, eventId) => {
@@ -473,8 +479,8 @@ export const serializeEventsForCache = (
     if (!replacingEvent || replacingEvent.getSender() !== mEvent.getSender()) return;
 
     const targetRawEvent = serializedEvents.get(eventId);
-    let replacementRawEvent = replacingEvent.event as Partial<IEvent> | undefined;
-    if (!targetRawEvent || !replacementRawEvent) return;
+    if (!targetRawEvent) return;
+    let replacementRawEvent = withLiveBorrowedEditDonors(replacingEvent);
 
     const dropped = droppedEditsByTarget.get(eventId);
     const content = replacementRawEvent.content;

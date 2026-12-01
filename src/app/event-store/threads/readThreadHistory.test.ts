@@ -11,6 +11,7 @@ import {
   type IEvent,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { CACHED_EDIT_METADATA_DONORS_KEY } from '../../matrix/protocol/editMetadata';
 import { loadThreadForkPrefix } from '../../threads/fork/loadThreadForkPrefix';
 import { loadThreadCachedSnapshot, saveThreadEventsToCache } from '../cache/eventRepository';
 import { createBackfillScheduler } from '../engine/backfillScheduler';
@@ -51,6 +52,7 @@ const fixture = (sessionId: string) => {
     id === THREAD_ID ? new MatrixEvent(root) : undefined
   );
   const fetch = vi.spyOn(mx, 'fetchRelations');
+  const fetchRoot = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root);
   const sources = {
     mx,
     room,
@@ -58,7 +60,11 @@ const fixture = (sessionId: string) => {
     isCurrent: () => true,
     scheduler: createBackfillScheduler(),
   };
-  const save = (events: IEvent[], beforeToken: string | null) =>
+  const save = (
+    events: IEvent[],
+    beforeToken: string | null,
+    relationSnapshotComplete = beforeToken === null
+  ) =>
     saveThreadEventsToCache(
       sessionId,
       room.roomId,
@@ -69,9 +75,9 @@ const fixture = (sessionId: string) => {
       true,
       beforeToken === null,
       events.length,
-      beforeToken === null
+      relationSnapshotComplete
     );
-  return { sources, fetch, save };
+  return { sources, fetch, fetchRoot, root, save };
 };
 
 const cost = (history: ThreadHistory) =>
@@ -80,6 +86,61 @@ const cost = (history: ThreadHistory) =>
     isTrustedSender: (sender) => sender === AGENT,
     getEdits: (row) => history.edits.filter((edit) => edit.getRelation()?.event_id === row.getId()),
   });
+
+it.each([true, false])(
+  'keeps an unverified cache a lower bound even without edit hints (relation snapshot complete=%s)',
+  async (relationSnapshotComplete) => {
+    const { sources, fetch, save } = fixture(`unverified-${relationSnapshotComplete}`);
+    const two = reply('$two', 3, 2);
+    await save(
+      [reply('$one', 2, relationSnapshotComplete ? 1 : undefined), two],
+      null,
+      relationSnapshotComplete
+    );
+    expect((await readThreadHistory(sources, THREAD_ID)).complete).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+
+    fetch.mockRejectedValueOnce(
+      relationSnapshotComplete ? new HTTPError('upstream', 503) : new Error('offline')
+    );
+    const exact = { ...sources, drainToStart: true };
+    for (const scheduler of [sources.scheduler, undefined]) {
+      const result = await readThreadHistory({ ...exact, scheduler }, THREAD_ID);
+      expect(result.complete).toBe(false);
+      expect(cost(result)).toMatchObject({ complete: false, historyComplete: false });
+      expect(cost(result)?.byEventId.get('$two')?.usd).toBe(relationSnapshotComplete ? 3 : 2);
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+  }
+);
+
+it('uses the server root tombstone and requires successful root verification for exact cost', async () => {
+  const { sources, fetch, fetchRoot, root } = fixture('stale-priced-root');
+  const pricedRoot = new MatrixEvent({ ...root, content: { ...root.content, ...run(1) } });
+  vi.mocked(sources.room.findEventById).mockReturnValue(pricedRoot);
+  fetch.mockResolvedValue({ chunk: [reply('$two', 3, 2)] });
+  const redaction = { ...raw('$redaction', 4), type: 'm.room.redaction', redacts: THREAD_ID };
+  fetchRoot.mockResolvedValueOnce({
+    ...root,
+    content: {},
+    unsigned: { redacted_because: redaction },
+  });
+
+  const exact = { ...sources, drainToStart: true };
+  const result = await readThreadHistory(exact, THREAD_ID);
+  expect(fetchRoot).toHaveBeenCalledExactlyOnceWith(sources.room.roomId, THREAD_ID);
+  expect(result.events[0]?.isRedacted()).toBe(true);
+  expect(pricedRoot.isRedacted()).toBe(false);
+  expect(cost(result)).toMatchObject({ complete: true, replies: [{ eventId: '$two', usd: 2 }] });
+
+  fetchRoot.mockRejectedValueOnce(new HTTPError('upstream', 503));
+  expect((await readThreadHistory(exact, THREAD_ID)).complete).toBe(false);
+  fetchRoot.mockRejectedValueOnce(new HTTPError('not found', 404));
+  expect(await readThreadHistory(exact, THREAD_ID)).toMatchObject({
+    unavailable: true,
+    events: [],
+  });
+});
 
 it('verifies a reply-complete legacy cache and reports a lower bound without nested edits', async () => {
   const { sources, fetch, save } = fixture('compacted-history');
@@ -134,6 +195,38 @@ it('does not borrow cost from a stale standalone finish redacted only by ID', as
   const result = await readThreadHistory({ ...sources, drainToStart: true }, THREAD_ID);
   expect(result.edits.map((event) => event.getId())).toEqual(['$correction']);
   expect(cost(result)).toMatchObject({ complete: true, replies: [{ eventId: '$two', usd: 2 }] });
+});
+
+it('scrubs redacted donor metadata from a standalone correction for both cost and a reused fork row', async () => {
+  const { sources, fetch, root, save } = fixture('standalone-correction-donor');
+  const reasoning = 'io.mindroom.reasoning';
+  const correction = edit('$correction', 4);
+  Object.assign(correction.content['m.new_content'] as object, run(5), { [reasoning]: 'stale' });
+  correction.unsigned[CACHED_EDIT_METADATA_DONORS_KEY] = {
+    'io.mindroom.ai_run': '$finish',
+    [reasoning]: '$finish',
+  };
+  const one = { ...reply('$one', 2), unsigned: { 'm.relations': { 'm.replace': correction } } };
+  const two = reply('$two', 5, 2);
+  await save([one, two], null);
+  const live = new MatrixEvent(one);
+  live.makeReplaced(new MatrixEvent(correction));
+  vi.mocked(sources.room.findEventById).mockImplementation((id) =>
+    id === '$one' ? live : id === THREAD_ID ? new MatrixEvent(root) : undefined
+  );
+  sources.room.redactedBundledEdits.add('$finish');
+  fetch.mockRejectedValueOnce(new Error('offline'));
+
+  const result = await readThreadHistory({ ...sources, drainToStart: true }, THREAD_ID);
+  expect(cost(result)?.replies).toEqual([{ eventId: '$two', usd: 2 }]);
+  expect(result.events[1]?.getContent()).toEqual({ body: '$correction', msgtype: 'm.text' });
+  const fork = await readThreadHistory(sources, THREAD_ID, {
+    forkPointId: '$two',
+    reuseLiveRows: true,
+  });
+  expect(fork.complete).toBe(true);
+  expect(fork.events[1]).toBe(live);
+  expect(live.getContent()).toEqual({ body: '$correction', msgtype: 'm.text' });
 });
 
 it.each([

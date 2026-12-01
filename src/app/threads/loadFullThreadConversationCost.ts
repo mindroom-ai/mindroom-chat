@@ -16,7 +16,7 @@ import {
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import type { CostRead } from '../event-store/threads/useThreadConversationCost';
 import { isUnreadableYet } from '../matrix/decryptionWaits';
-import { isKnownRedactedEventId } from '../matrix/eventRevision';
+import { collectEmbeddedRelationEventIds, isKnownRedactedEventId } from '../matrix/eventRevision';
 import { collectMessageEdits } from '../matrix/room';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
@@ -205,22 +205,32 @@ export const watchConversationCost = (
     read = new AbortController();
     const signal = read.signal;
     publish({ status: 'loading' });
+    const checkedRedactions = new Map(redactions);
     const result = await readThreadConversationHistory({
       ...args,
       revalidate,
       signal,
       isCurrent: () => !signal.aborted,
-      redactions: [...redactions.values()],
+      redactions: [...checkedRedactions.values()],
       onRoom: (id) => rooms.add(id),
     }).catch(() => undefined);
     if (signal.aborted) return;
     if (!result) return publish({ status: 'failed' });
-    history = result;
     const parts = result.prefix ? [result.own, result.prefix] : [result.own];
     const events = parts.flatMap(({ events, edits }) => [...events, ...(edits ?? [])]);
     held = new Map(
       events.map((event) => [event.getId(), !event.getRelation() && isUnreadableYet(event)])
     );
+    for (const id of collectEmbeddedRelationEventIds(events.map((event) => event.event))) {
+      if (!held.has(id)) held.set(id, false);
+    }
+    if (
+      [...redactions].some(([id, event]) => held.has(id) && checkedRedactions.get(id) !== event)
+    ) {
+      invalidate();
+      return;
+    }
+    history = result;
     const copies = new Set(events.filter(isUnreadableYet));
     copies.forEach((event) => event.on(Decrypted, onChange));
     onAbort(signal, () => copies.forEach((event) => event.off(Decrypted, onChange)));
@@ -246,7 +256,7 @@ export const watchConversationCost = (
       if (history && !tracks(target)) return refresh();
       redactions.set(target, event);
       arrivals.delete(target);
-      invalidate();
+      if (history) invalidate();
       return;
     }
     const target = editTarget(event);
@@ -282,6 +292,7 @@ export const watchForkDraftCost = (
   args: CostArgs,
   rows: readonly MatrixEvent[],
   edits: readonly MatrixEvent[] | undefined,
+  historyComplete: boolean,
   signal: AbortSignal,
   publish: (read: CostRead) => void
 ) => {
@@ -303,7 +314,7 @@ export const watchForkDraftCost = (
   const emit = () => {
     stop();
     watched = new Set(rows);
-    const cost = summarizeRows(args, rows, false, getEdits, removed);
+    const cost = summarizeRows(args, rows, historyComplete, getEdits, removed);
     updates.forEach((name) => watched.forEach((event) => event.on?.(name, refresh)));
     publish({ cost });
   };

@@ -134,7 +134,8 @@ describe('summarizeThreadConversationCost', () => {
         getEdits: () => [opaque, finish],
       });
       if (newer) {
-        expect(cost).toBeUndefined();
+        expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0, replyCount: 0, hasUnknownCost: true });
+        expect(cost?.replies).toEqual([]);
         return;
       }
       expect(cost?.complete).toBe(true);
@@ -196,6 +197,54 @@ describe('summarizeThreadConversationCost', () => {
     expect(exact?.tokensByEventId.get('$r2')).toEqual({
       counts: { output: 55 },
       replyCount: 2,
+      hasUnknownUsage: false,
+    });
+  });
+
+  it('excludes borrowed spend and usage while an intervening edit is unreadable', () => {
+    const priced = (id: string, usd: number, input: number) =>
+      message(id, AGENT, undefined, {
+        'io.mindroom.ai_run': { version: 1, cost: { usd }, usage: { input_tokens: input } },
+      }).getContent();
+    const revision = (id: string, ts: number, newContent: Record<string, unknown>) =>
+      new MatrixEvent({
+        ...edit(id, '$r1', '0').event,
+        origin_server_ts: ts,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$r1' },
+          'm.new_content': newContent,
+        },
+      });
+    const donor = revision('$e1', 1, priced('$r1', 5, 500));
+    const clear = revision('$e2', 2, priced('$r1', 1, 100));
+    const pending = new MatrixEvent({
+      ...clear.event,
+      type: 'm.room.encrypted',
+      content: { 'm.relates_to': clear.getRelation() ?? undefined },
+    });
+    const correction = revision('$e3', 3, { msgtype: 'm.text', body: 'Corrected' });
+    const original = message('$r1', AGENT);
+    const later = message('$r2', AGENT, undefined, priced('$r2', 2, 200));
+    const summarize = () =>
+      summarizeThreadConversationCost([original, later], {
+        historyComplete: true,
+        isTrustedSender,
+        getEdits: (event) => (event === original ? [donor, pending, correction] : []),
+      });
+    const floor = summarize();
+    expect(floor?.complete).toBe(false);
+    expect(floor?.byEventId.get('$r2')).toMatchObject({ usd: 2, hasUnknownCost: true });
+    expect(floor?.tokensByEventId.get('$r2')).toMatchObject({
+      counts: { input: 200 },
+      hasUnknownUsage: true,
+    });
+
+    pending['setClearData']({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
+    const exact = summarize();
+    expect(exact?.complete).toBe(true);
+    expect(exact?.byEventId.get('$r2')).toMatchObject({ usd: 3, hasUnknownCost: false });
+    expect(exact?.tokensByEventId.get('$r2')).toMatchObject({
+      counts: { input: 300 },
       hasUnknownUsage: false,
     });
   });
