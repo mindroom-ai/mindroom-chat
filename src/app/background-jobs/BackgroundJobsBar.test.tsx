@@ -77,6 +77,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   Preview: 'Preview',
   Pill: { waiting: 'Pill', stopping: 'Pill', done: 'Pill' },
   PillButton: 'PillButton',
+  PillHint: 'PillHint',
   PillText: 'PillText',
   PillIcon: 'PillIcon',
   WithThreads: 'WithThreads',
@@ -1523,7 +1524,7 @@ it.each([
 it('shows a passive desktop pill with a tooltip and a screen-reader hint, plus the thread button', () => {
   state.jobs = [job('a', { status: 'awaiting_approval', waitingOn: 'desktop' })];
   render(null);
-  const pill = container.querySelector('span.Pill');
+  const pill = container.querySelector('span.Pill.PillHint');
   const hint = 'mindroomUi.backgroundJobs.waitingDesktopHint';
   expect(pill?.querySelector('.PillText')?.textContent).toBe(
     'mindroomUi.backgroundJobs.waitingDesktop'

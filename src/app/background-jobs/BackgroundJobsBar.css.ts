@@ -317,6 +317,9 @@ export const Headline = style({
   ...line,
   fontSize: config.fontSize.T300,
   lineHeight: config.lineHeight.T300,
+  '@container': {
+    [phone]: { selectors: { [`${Job} &`]: { flexWrap: 'wrap', rowGap: config.space.S100 } } },
+  },
 });
 
 export const Detail = style(line);
@@ -329,7 +332,13 @@ const truncate = {
 } as const;
 
 // The task (or the tool's name) is the row's one bold text; it gives way after nothing else.
-export const Task = style({ ...truncate, flex: '1 1 0', fontWeight: config.fontWeight.W600 });
+export const Task = style({
+  ...truncate,
+  flex: '1 1 0',
+  fontWeight: config.fontWeight.W600,
+  // Listed on a phone, the name gets a full line before the pill.
+  '@container': { [phone]: { selectors: { [`${Job} &`]: { flex: '1 0 100%' } } } },
+});
 
 // A sub-agent job's title opens its run, and reaches over its whole row: a press anywhere on the
 // row but its buttons is one on the title. It lies over the row's muted text, whose opacity
@@ -383,6 +392,20 @@ const pill = {
   fontSize: config.fontSize.T200,
   lineHeight: config.lineHeight.T200,
   fontWeight: config.fontWeight.W400,
+  '@container': {
+    [phone]: {
+      selectors: {
+        [`${Job} &`]: {
+          marginInlineStart: 0,
+          maxInlineSize: '100%',
+          blockSize: 'auto',
+          minBlockSize: config.lineHeight.T200,
+          whiteSpace: 'normal',
+          overflowWrap: 'anywhere',
+        },
+      },
+    },
+  },
 } as const;
 
 export const Pill = styleVariants({
@@ -428,6 +451,9 @@ export const PillButton = style({
     '&:focus-visible': keyboardRing,
   },
 });
+
+// The desktop hint needs the pointer, even above a title button that covers the row.
+export const PillHint = style({ position: 'relative', zIndex: 2 });
 
 export const PillText = style({});
 
@@ -633,19 +659,6 @@ globalStyle(`${Folded} ${PillText}`, {
   },
 });
 globalStyle(`${Folded} ${PillIcon}`, { '@container': { [phone]: { display: 'grid' } } });
-
-// In listed rows, let long wait labels wrap rather than clip against the time and actions.
-globalStyle(`${Job} ${Pill.waiting}`, {
-  '@container': {
-    [phone]: {
-      maxInlineSize: '100%',
-      blockSize: 'auto',
-      minBlockSize: config.lineHeight.T200,
-      whiteSpace: 'normal',
-      overflowWrap: 'anywhere',
-    },
-  },
-});
 
 // Without the usage details (`showUsageDetails`) the rows have no calls, tokens or cost, so their
 // grid has no columns for them, as on a phone: the time and the buttons keep their places.

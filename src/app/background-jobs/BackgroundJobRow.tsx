@@ -421,7 +421,10 @@ export function BackgroundJobRow({
                 <span className={css.PillText}>{waitingLabel}</span>
               </button>
             ) : (
-              <span className={css.Pill.waiting} title={desktopHint ?? waitingLabel}>
+              <span
+                className={classNames(css.Pill.waiting, desktopHint && css.PillHint)}
+                title={desktopHint ?? waitingLabel}
+              >
                 <span className={css.PillIcon}>
                   <IconAlertCircle size={14} stroke={1.8} aria-hidden />
                 </span>

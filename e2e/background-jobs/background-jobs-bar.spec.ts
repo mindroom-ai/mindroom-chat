@@ -537,7 +537,7 @@ test('reviewing and approving a waiting background job works from Room Overview 
   });
 });
 
-test('secret and desktop waits route correctly and expanded phone rows show every wait label', async ({
+test('secret and desktop waits route correctly and phone rows keep names and wait labels visible', async ({
   page,
   context,
 }) => {
@@ -600,22 +600,30 @@ test('secret and desktop waits route correctly and expanded phone rows show ever
   const secretLink = bar.getByRole('button', { name: /^Open thread for secret:/ });
   await expect(secretLink).toHaveText('Waiting for secret');
   await secretLink.click();
+  await page.mouse.move(0, 0);
   await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === rootId);
   await expect(page.locator(`[data-secret-request-card="${cardId}"]`)).toBeVisible();
   const secretWait = bar.getByText('Waiting for secret', { exact: true });
   await expect(secretWait).toBeVisible();
   await expect(bar.locator('[data-job-open-secret], [data-job-review-approval]')).toHaveCount(0);
-  await secretWait.click();
   const review = page.getByRole('dialog', { name: 'Review tool calls' });
   await expect(review).toHaveCount(0);
 
   await publishWaits(['desktop', 'run_desktop_shell']);
+  const desktopPill = bar.locator(
+    '[data-job-folded] span[title="Check your paired computer for an approval prompt."]'
+  );
   const desktopWait = bar.getByText('Waiting on desktop', { exact: true });
   await expect(desktopWait).toBeVisible();
+  await expect(desktopPill).toContainText('Waiting on desktop');
   await expect(
-    bar.locator('span[title="Check your paired computer for an approval prompt."]')
-  ).toContainText('Waiting on desktop');
-  await desktopWait.click();
+    desktopPill.evaluate((pill) => {
+      const { x, y, width, height } = pill.getBoundingClientRect();
+      return pill.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })
+  ).resolves.toBe(true);
+  await desktopPill.click();
+  await expect(bar.getByRole('listitem')).toHaveCount(0);
   await expect(review).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -625,12 +633,31 @@ test('secret and desktop waits route correctly and expanded phone rows show ever
     ['secret', 'request_temporary_secret'],
     ['desktop', 'run_desktop_shell']
   );
+  // From Room Overview each listed job also needs to fit its Thread and Stop controls.
+  await page.goto(`/home/${encodeURIComponent(roomId)}`);
   const phoneBar = page.getByRole('region', { name: '3 background jobs' });
   await phoneBar.locator('button[aria-expanded="false"]').click();
-  const rows = phoneBar.getByRole('listitem');
-  for (const label of ['Waiting for approval', 'Waiting for secret', 'Waiting on desktop']) {
-    const text = rows.getByText(label, { exact: true });
-    await expect(text).toBeVisible();
-    await expect(text).toHaveCSS('clip-path', 'none');
+  for (const width of [390, 350]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [name, label] of [
+      ['Run a command', 'Waiting for approval'],
+      ['Use request temporary secret', 'Waiting for secret'],
+      ['Use run desktop shell', 'Waiting on desktop'],
+    ] as const) {
+      const row = phoneBar.getByRole('listitem').filter({ hasText: label });
+      await expect(row.locator('[data-job-thread]')).toBeVisible();
+      await expect(row.locator('[data-cancel-job]')).toBeVisible();
+      const headline = row.getByText(name, { exact: true });
+      const text = row.getByText(label, { exact: true });
+      await expect(headline).toBeVisible();
+      await expect(text).toBeVisible();
+      await expect(text).toHaveCSS('clip-path', 'none');
+      const nameBox = (await headline.boundingBox())!;
+      const labelBox = (await text.boundingBox())!;
+      expect(nameBox.width, `${name} at ${width}px`).toBeGreaterThan(20);
+      expect(labelBox.width, `${label} at ${width}px`).toBeGreaterThan(20);
+      expect(labelBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height);
+      expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(nameBox.x + nameBox.width);
+    }
   }
 });
