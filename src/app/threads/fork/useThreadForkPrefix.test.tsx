@@ -336,15 +336,15 @@ describe('useThreadForkPrefix', () => {
 });
 
 describe('useThreadForkPrefix and a redaction of a prefix message', () => {
-  const redaction = () =>
+  const redaction = (target = '$a') =>
     new MatrixEvent({
       event_id: '$redaction',
       room_id: roomId,
       sender: bob,
       type: 'm.room.redaction',
-      redacts: '$a',
+      redacts: target,
       origin_server_ts: 30,
-      content: { redacts: '$a' },
+      content: { redacts: target },
     });
   /** A room the client knows, whose main timeline shows whether anything was put there. */
   const realRoom = (mx: MatrixClient, thread?: Thread) => {
@@ -359,6 +359,45 @@ describe('useThreadForkPrefix and a redaction of a prefix message', () => {
       .getLiveTimeline()
       .getEvents()
       .map((e) => e.getId());
+
+  it('reloads a detached prefix only when a live replacement reports a paginated edit redaction', async () => {
+    const mx = newClient();
+    const room = realRoom(mx);
+    const edit = raw('$edit', 4, undefined, {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$p' },
+      'm.new_content': { msgtype: 'm.text', body: 'Updated parent' },
+    });
+    const parent = { ...raw('$p', 1), unsigned: { 'm.relations': { 'm.replace': edit } } };
+    const liveParent = mx.getEventMapper()(structuredClone(parent));
+    await room.addLiveEvents([liveParent], { addToState: false });
+    cacheParent([new MatrixEvent(parent), message('$a', 2, '$p'), message('$b', 3, '$p')]);
+    cache.load.mockClear();
+    const synced = vi.fn();
+    mx.on(ClientEvent.Event, synced);
+    const view = await renderPrefix(room, mx, {} as BackfillScheduler, forkRoot());
+    const shownParent = () => view.results.at(-1)?.events[0];
+    try {
+      expect(shownParent()).not.toBe(liveParent);
+      expect(shownParent()?.getContent().body).toBe('Updated parent');
+      expect(cache.load).toHaveBeenCalledOnce();
+
+      await act(async () => {
+        liveParent.makeReplaced(new MatrixEvent(edit));
+      });
+      expect(cache.load).toHaveBeenCalledOnce();
+
+      await act(async () => {
+        room.processThreadedEvents([redaction('$edit')], true);
+      });
+      expect(liveParent.getContent().body).toBe('$p');
+      expect(synced).not.toHaveBeenCalled();
+      expect(cache.load).toHaveBeenCalledTimes(2);
+      expect(shownParent()?.getContent().body).toBe('$p');
+    } finally {
+      mx.off(ClientEvent.Event, synced);
+      await view.unmount();
+    }
+  });
 
   it('loads a cached prefix again, and leaves the main timeline of the room alone', async () => {
     session.value = { sessionId: 'session' };

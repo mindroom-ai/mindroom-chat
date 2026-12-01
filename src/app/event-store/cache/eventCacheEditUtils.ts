@@ -7,11 +7,16 @@ import {
 } from '../../matrix/editEvent';
 import { getLatestEdit, isEventOrderedAfter, resolveBorrowedMetadata } from '../../matrix/room';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
+import {
+  CACHED_EDIT_METADATA_DONORS_KEY,
+  getCachedEditMetadataDonors,
+} from '../../matrix/protocol/editMetadata';
 import { isRecord } from '../../lib/isRecord';
 import { countCacheProbe } from './cacheProbe';
 import {
   collectKnownRedactedEventIds,
   createIsKnownRedacted,
+  stripRedactedBorrowedEditMetadata,
   stripRedactedRelationsFromRawEvent,
 } from '../../matrix/eventRevision';
 
@@ -372,6 +377,12 @@ const hydrateCacheBatch = ({
     const rawEvent = event.event;
     const prunedRawEvent = stripRedactedRelationsFromRawEvent(rawEvent, redactedEventIds);
     if (prunedRawEvent !== rawEvent) event.setUnsigned(prunedRawEvent.unsigned ?? {});
+    if (redactedEventIds.size === 0) return;
+    // An already applied copy with the same ID would otherwise win over the pruned bundle.
+    const applied = getAppliedEdit(event);
+    if (!applied) return;
+    const prunedEdit = stripRedactedBorrowedEditMetadata(applied.event, redactedEventIds);
+    if (prunedEdit !== applied.event) event.makeReplaced(new MatrixEvent(prunedEdit));
   });
   const isKnownRedacted = createIsKnownRedacted(room, redactedEventIds);
   applyCachedReplaceRelations(events, isKnownRedacted);
@@ -470,11 +481,18 @@ export const serializeEventsForCache = (
     const newContent: unknown = content?.['m.new_content'];
     // Fold metadata into a copy of the wire content, never into a live edit or ciphertext.
     if (dropped && !replacingEvent.isEncrypted() && isRecord(newContent)) {
-      const borrowed = resolveBorrowedMetadata(replacingEvent, [replacingEvent, ...dropped]);
+      const borrowed = resolveBorrowedMetadata(replacingEvent, [replacingEvent, ...dropped], true);
       if (borrowed) {
         replacementRawEvent = {
           ...replacementRawEvent,
-          content: { ...content, 'm.new_content': { ...newContent, ...borrowed } },
+          content: { ...content, 'm.new_content': { ...newContent, ...borrowed.fields } },
+          unsigned: {
+            ...replacementRawEvent.unsigned,
+            [CACHED_EDIT_METADATA_DONORS_KEY]: {
+              ...getCachedEditMetadataDonors(replacementRawEvent.unsigned),
+              ...borrowed.donors,
+            },
+          },
         };
       }
     }

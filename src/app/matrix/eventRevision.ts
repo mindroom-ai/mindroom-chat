@@ -1,8 +1,15 @@
-import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
+import { EventType, MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from './editEvent';
 import { getLatestEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
+import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
+import {
+  CACHED_EDIT_METADATA_DONORS_KEY,
+  getCachedEditMetadataDonors,
+  isCopyableEditMetadataKey,
+  STREAM_STATUS_TS_KEY,
+} from './protocol/editMetadata';
 
 export type ReplacementRevision = {
   readonly eventId: string;
@@ -72,15 +79,61 @@ const withRawReplacement = (
   return { ...base, unsigned };
 };
 
-const withoutMatchingRawReplacement = (
+/** Remove only the fields a cached replacement borrowed from a redacted edit. */
+export const stripRedactedBorrowedEditMetadata = (
+  rawEdit: Partial<IEvent>,
+  redactedEventIds: ReadonlySet<string>
+): Partial<IEvent> => {
+  if (redactedEventIds.size === 0 || matchesEnum(rawEdit.type, EventType.RoomMessageEncrypted)) {
+    return rawEdit;
+  }
+  const donors = getCachedEditMetadataDonors(rawEdit.unsigned);
+  const newContent: unknown = rawEdit.content?.['m.new_content'];
+  if (!donors || !isRecord(newContent)) return rawEdit;
+  const keys = Object.keys(donors).filter((key) => {
+    const donor = donors[key];
+    return (
+      (key === STREAM_STATUS_TS_KEY || isCopyableEditMetadataKey(key)) &&
+      key !== COMPACTIONS_CONTENT_KEY &&
+      typeof donor === 'string' &&
+      redactedEventIds.has(donor)
+    );
+  });
+  if (keys.length === 0) return rawEdit;
+
+  const content = { ...newContent };
+  const retainedDonors = { ...donors };
+  keys.forEach((key) => {
+    delete content[key];
+    delete retainedDonors[key];
+  });
+  const unsigned = { ...rawEdit.unsigned };
+  if (Object.keys(retainedDonors).length > 0) {
+    unsigned[CACHED_EDIT_METADATA_DONORS_KEY] = retainedDonors;
+  } else {
+    delete unsigned[CACHED_EDIT_METADATA_DONORS_KEY];
+  }
+  return { ...rawEdit, content: { ...rawEdit.content, 'm.new_content': content }, unsigned };
+};
+
+const stripRedactedRawReplacement = (
   rawEvent: Partial<IEvent>,
   redactedEventIds: ReadonlySet<string>
 ): Partial<IEvent> => {
   const replacement = getRawReplacement(rawEvent);
-  const replacementId = replacement?.event_id;
-  return typeof replacementId === 'string' && redactedEventIds.has(replacementId)
-    ? withoutRawReplacement(rawEvent)
-    : rawEvent;
+  if (!replacement) return rawEvent;
+  if (typeof replacement.event_id === 'string' && redactedEventIds.has(replacement.event_id)) {
+    return withoutRawReplacement(rawEvent);
+  }
+  const pruned = stripRedactedBorrowedEditMetadata(replacement, redactedEventIds);
+  if (pruned === replacement) return rawEvent;
+  return {
+    ...rawEvent,
+    unsigned: {
+      ...rawEvent.unsigned,
+      'm.relations': { ...rawEvent.unsigned?.['m.relations'], [RelationType.Replace]: pruned },
+    },
+  };
 };
 
 /** Remove cached relation bundles that still reference redacted events. */
@@ -91,7 +144,7 @@ export const stripRedactedRelationsFromRawEvent = (
   if (redactedEventIds.size === 0) return rawEvent;
 
   let nextEvent = withoutRedactedThreadPreviews(
-    withoutMatchingRawReplacement(rawEvent, redactedEventIds),
+    stripRedactedRawReplacement(rawEvent, redactedEventIds),
     redactedEventIds,
     stripRedactedRelationsFromRawEvent
   );
@@ -165,8 +218,15 @@ export const collectEmbeddedRelationEventIds = (
 ): Set<string> => {
   const eventIds = new Set<string>();
   const collect = (rawEvent: Partial<IEvent>): void => {
-    const replacementId = getRawReplacement(rawEvent)?.event_id;
+    const replacement = getRawReplacement(rawEvent);
+    const replacementId = replacement?.event_id;
     if (typeof replacementId === 'string') eventIds.add(replacementId);
+    const donors = getCachedEditMetadataDonors(replacement?.unsigned);
+    if (donors) {
+      for (const donor of Object.values(donors)) {
+        if (typeof donor === 'string') eventIds.add(donor);
+      }
+    }
 
     const relations = rawEvent.unsigned?.['m.relations'];
     if (!isRecord(relations)) return;

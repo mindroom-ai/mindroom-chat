@@ -629,6 +629,35 @@ describe('serializeEventsForCache, a finished stream with a text-only correction
     }
   );
 
+  it('scrubs only fields borrowed from a redacted donor after cache reload', () => {
+    const { target, finish, correction } = makeStream();
+    const earlier = makeEditEvent('$earlier', 1500, '$target', AGENT);
+    earlier.event.content!['io.mindroom.reasoning'] = 'Earlier details';
+    (correction.event.content!['m.new_content'] as Record<string, unknown>)[
+      'com.mindroom.skip_mentions'
+    ] = true;
+    const [saved] = serializeEventsForCache(room, [target, earlier, finish, correction]);
+    const restored = new MatrixEvent(JSON.parse(JSON.stringify(saved)) as Partial<IEvent>);
+
+    const client = createClient({ baseUrl: 'https://example.org', userId: AGENT });
+    const reloadedRoom = new Room('!room:example.org', client, AGENT);
+    hydrateCachedEvents({ room: reloadedRoom, events: [restored] });
+    expect(getAiRunInfo(restored.getContent())?.costUsd).toBe(0.02);
+
+    // The donor has no standalone row after compaction. Only its redacted ID is known.
+    reloadedRoom.redactedBundledEdits.add('$finish');
+    const [repaired] = serializeEventsForCache(reloadedRoom, [restored]);
+    expect(restored.replacingEvent()?.getId()).toBe('$correction');
+    expect(restored.getContent()).toEqual({
+      body: 'Corrected',
+      msgtype: 'm.text',
+      'io.mindroom.reasoning': 'Earlier details',
+      'com.mindroom.skip_mentions': true,
+    });
+    expect(JSON.stringify(repaired)).not.toContain('$finish');
+    expect(JSON.stringify(repaired)).not.toContain(AI_RUN_METADATA_KEY);
+  });
+
   it('does not copy agent metadata from a non-agent edit', () => {
     const { target, finish, correction } = makeStream('@alice:example.org');
     const saved = JSON.stringify(serializeEventsForCache(room, [target, finish, correction]));
@@ -639,15 +668,15 @@ describe('serializeEventsForCache, a finished stream with a text-only correction
   it.each(['finish', 'correction'] as const)(
     'does not copy metadata to or from an encrypted %s',
     async (side) => {
-      const stream = makeStream();
-      const clear = stream[side];
+      const { target, finish, correction } = makeStream();
+      const clear = side === 'finish' ? finish : correction;
       const encrypted = new MatrixEvent({
         ...clear.event,
         type: 'm.room.encrypted',
         content: {
           algorithm: 'm.megolm.v1.aes-sha2',
           ciphertext: 'ciphertext',
-          'm.relates_to': clear.getRelation(),
+          'm.relates_to': clear.getRelation() ?? undefined,
         },
       });
       await encrypted.attemptDecryption({
@@ -656,9 +685,11 @@ describe('serializeEventsForCache, a finished stream with a text-only correction
         }),
       } as never);
       expect(encrypted.getClearContent()).toEqual(clear.getContent());
-      const { target, finish, correction } = { ...stream, [side]: encrypted };
-
-      const saved = serializeEventsForCache(room, [target, finish, correction]);
+      const saved = serializeEventsForCache(room, [
+        target,
+        side === 'finish' ? encrypted : finish,
+        side === 'correction' ? encrypted : correction,
+      ]);
       expect(saved[0]?.unsigned?.['m.relations']?.['m.replace']).toMatchObject({
         event_id: '$correction',
       });

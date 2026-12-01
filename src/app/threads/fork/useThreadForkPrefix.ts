@@ -13,6 +13,8 @@ import { parseThreadForkRef, resolveHopRoom } from '../../event-store/threads/th
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import { getSerializedReplacementEventId } from '../../matrix/editEvent';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
@@ -157,6 +159,25 @@ export const useThreadForkPrefix = (
         })
         .catch(() => reload());
     };
+    const onReplaced = (event: MatrixEvent) => {
+      const id = event.getId();
+      const roomId = event.getRoomId();
+      if (!id || !roomId || !prefixRoomIds.has(roomId) || held.has(event)) return onChange(event);
+      const copy = prefixEvents.find(
+        (row) => row.getId() === id && (row.getRoomId() ?? room.roomId) === roomId
+      );
+      const owner = copy && resolveHopRoom(mx, room, roomId);
+      // Pagination can clear a bundle on the live row without a synced redaction.
+      if (
+        copy &&
+        owner &&
+        [getAppliedEdit(copy)?.getId(), getSerializedReplacementEventId(copy)].some(
+          (editId) => editId && isKnownRedactedEventId(owner, editId)
+        )
+      )
+        return reload();
+      onChange(event);
+    };
     const onMembershipChange = (changedRoom: Room) => {
       if (membershipRoomIds.has(changedRoom.roomId)) reload();
     };
@@ -168,7 +189,7 @@ export const useThreadForkPrefix = (
     unreadable.forEach((event) => event.on(MatrixEventEvent.Decrypted, refresh));
     mx.on(ClientEvent.Event, onChange);
     mx.on(MatrixEventEvent.Decrypted, onChange);
-    mx.on(MatrixEventEvent.Replaced, onChange);
+    mx.on(MatrixEventEvent.Replaced, onReplaced);
     if (membershipRoomIds.size > 0) {
       mx.on(RoomEvent.MyMembership, onMembershipChange);
       mx.on(ClientEvent.Room, onMembershipChange);
@@ -178,7 +199,7 @@ export const useThreadForkPrefix = (
       unreadable.forEach((event) => event.off(MatrixEventEvent.Decrypted, refresh));
       mx.removeListener(ClientEvent.Event, onChange);
       mx.removeListener(MatrixEventEvent.Decrypted, onChange);
-      mx.removeListener(MatrixEventEvent.Replaced, onChange);
+      mx.removeListener(MatrixEventEvent.Replaced, onReplaced);
       if (membershipRoomIds.size > 0) {
         mx.removeListener(RoomEvent.MyMembership, onMembershipChange);
         mx.removeListener(ClientEvent.Room, onMembershipChange);

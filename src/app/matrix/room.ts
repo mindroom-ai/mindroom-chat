@@ -21,7 +21,11 @@ import {
   getShallowSerializedReplacementEvent,
   isSameSenderEditEvent,
 } from './editEvent';
-import { copyResolvedEditMetadata, STREAM_STATUS_TS_KEY } from './protocol/editMetadata';
+import {
+  copyResolvedEditMetadata,
+  getCachedEditMetadataDonors,
+  STREAM_STATUS_TS_KEY,
+} from './protocol/editMetadata';
 import { getAppliedEdit, isUsableEdit } from './protocol/untrustedContent';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from './protocol/toolApproval';
 import { hasTerminalStreamMetadata, STREAM_STATUS_KEY } from './protocol/aiRun';
@@ -424,10 +428,6 @@ export const getEditStreamFinishTs = (edit: {
   return typeof borrowedTs === 'number' ? borrowedTs : edit.getTs();
 };
 
-const carriesStreamStatus = (edit: MatrixEvent): boolean =>
-  getNewContent(edit)?.[STREAM_STATUS_KEY] !== undefined ||
-  edit.getContent()[STREAM_STATUS_KEY] !== undefined;
-
 /**
  * The MindRoom metadata a newer edit may borrow from `contents`, the first one's first. Never a
  * reply's compactions: every write of a reply, its stop or error write too, carries its whole
@@ -452,8 +452,9 @@ const getBorrowableMetadata = (
  */
 export const resolveBorrowedMetadata = (
   latest: MatrixEvent,
-  candidates: readonly MatrixEvent[]
-): Record<string, unknown> | undefined => {
+  candidates: readonly MatrixEvent[],
+  trackDonors = false
+): { fields: Record<string, unknown>; donors?: Record<string, string> } | undefined => {
   if (candidates.length < 2) return undefined;
   const newContent = getNewContent(latest);
   if (!newContent) return undefined;
@@ -461,17 +462,31 @@ export const resolveBorrowedMetadata = (
     .filter((candidate) => candidate !== latest && candidate.getId() !== latest.getId())
     .sort((a, b) => (isEventOrderedAfter(a, b) ? -1 : 1));
   if (older.length === 0) return undefined;
-  const borrowed = getBorrowableMetadata(older.map((edit) => edit.getContent()));
+  const contents = older.map((edit) => edit.getContent());
+  const fields = getBorrowableMetadata(contents);
+  const donors: Record<string, string> | undefined = trackDonors ? {} : undefined;
   const wrapper = latest.getContent();
-  for (const key of Object.keys(borrowed)) {
+  for (const key of Object.keys(fields)) {
     if (newContent[key] !== undefined || wrapper[key] !== undefined) {
-      delete borrowed[key];
-    } else if (key === STREAM_STATUS_KEY) {
-      const source = older.find(carriesStreamStatus);
-      if (source) borrowed[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
+      delete fields[key];
+      continue;
+    }
+    if (!donors && key !== STREAM_STATUS_KEY) continue;
+    const source = older[contents.findIndex((content) => {
+      const nested: unknown = content['m.new_content'];
+      return (isRecord(nested) && nested[key] !== undefined) || content[key] !== undefined;
+    })];
+    if (!source) continue;
+    if (key === STREAM_STATUS_KEY) fields[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
+    if (donors) {
+      const originalId = getCachedEditMetadataDonors(source.getUnsigned())?.[key];
+      const donorId = typeof originalId === 'string' ? originalId : source.getId();
+      if (!donorId) continue;
+      donors[key] = donorId;
+      if (key === STREAM_STATUS_KEY) donors[STREAM_STATUS_TS_KEY] = donorId;
     }
   }
-  return Object.keys(borrowed).length > 0 ? borrowed : undefined;
+  return Object.keys(fields).length > 0 ? { fields, donors } : undefined;
 };
 
 const getRelationEdits = (
@@ -573,7 +588,7 @@ export const getEditedEvent = (
   if (latest) {
     const borrowed = resolveBorrowedMetadata(latest, candidates);
     // Live callers inspect the returned SDK event's content directly.
-    if (borrowed) Object.assign(getNewContent(latest)!, borrowed);
+    if (borrowed) Object.assign(getNewContent(latest)!, borrowed.fields);
   }
   return latest;
 };
@@ -704,7 +719,11 @@ export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly Ma
   const shown = getLatestEdit(target, readable);
   return {
     shown,
-    content: readMessageContent(target, shown, shown && resolveBorrowedMetadata(shown, readable)),
+    content: readMessageContent(
+      target,
+      shown,
+      shown && resolveBorrowedMetadata(shown, readable)?.fields
+    ),
     pending: pendingEdits(eligible),
   };
 };
