@@ -302,14 +302,33 @@ it('retries an aborted cache read under the new mount', async () => {
   expect(request).not.toHaveBeenCalled();
 });
 
-it('settles a transient history failure and automatically resumes the cursor on reopen', async () => {
+it('automatically retries a transient history failure at the same cursor while mounted', async () => {
   const { room, wrapper, request } = setup();
   room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
   request
     .mockResolvedValueOnce({ start: 'edge', end: 'resume', chunk: [text('$first', 100)] })
-    .mockRejectedValueOnce(new Error('temporary history failure'));
+    .mockRejectedValueOnce(Object.assign(new Error('503'), { httpStatus: 503 }))
+    .mockResolvedValueOnce({ start: 'resume', chunk: [text('$last', 90)] });
+  const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
+  await waitFor(() =>
+    expect(result.current.standaloneRoots.map((event) => event.getId())).toEqual([
+      '$first',
+      '$last',
+    ])
+  );
+  expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'resume', 'resume']);
+  expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+});
+
+it('settles a non-transient history failure and resumes the cursor on reopen', async () => {
+  const { room, wrapper, request } = setup();
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  request
+    .mockResolvedValueOnce({ start: 'edge', end: 'resume', chunk: [text('$first', 100)] })
+    .mockRejectedValueOnce(new Error('history request failed'));
   const first = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
   await waitFor(() => expect(first.result.current.settled).toBe(true));
+  expect(getRoomStandaloneRootsStatus(room)).toBe('error');
   expect(first.result.current.hasMore).toBe(true);
   expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'resume']);
   first.unmount();
@@ -330,7 +349,7 @@ it('retries load more after a failure and completes when the current token repea
   room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
   request
     .mockResolvedValueOnce({ start: 'edge', end: 'resume', chunk: [text('$first', 100)] })
-    .mockRejectedValueOnce(new Error('temporary history failure'))
+    .mockRejectedValueOnce(new Error('history request failed'))
     .mockResolvedValueOnce({ start: 'resume', end: 'resume', chunk: [text('$last', 90)] });
   const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
   await waitFor(() => expect(result.current.hasMore).toBe(true));

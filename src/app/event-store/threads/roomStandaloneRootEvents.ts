@@ -9,6 +9,7 @@ import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
 import { decryptWithoutCacheWriteThrough, hasBundledThreadReplies } from '../cache/eventRepository';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
+import { isVisibleThreadTextMessageEventType } from './threadUtils';
 
 export const isStandaloneRoot = (room: Room, event: MatrixEvent, id: string) => {
   const thread = room.getThread(id);
@@ -63,7 +64,13 @@ export const reconcileStandaloneRoot = (
         (candidate) =>
           getAppliedEdit(candidate)?.getId() === redactedId ||
           getSerializedReplacementEventId(candidate) === redactedId
-      ));
+      )) ??
+    (id &&
+    event.isRedacted() &&
+    event.getStateKey() === undefined &&
+    isVisibleThreadTextMessageEventType(event.getType())
+      ? event
+      : undefined);
   if (!root) return;
   const edit = [getAppliedEdit(root), getSerializedReplacementEvent(root)].find(
     (candidate) => candidate && (!redactedId || candidate.getId() === redactedId)

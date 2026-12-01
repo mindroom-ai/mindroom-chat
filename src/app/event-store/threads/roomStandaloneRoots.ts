@@ -23,6 +23,7 @@ import {
   stripStaleThreadBundle,
   type RawRoot,
 } from './roomStandaloneRootEvents';
+import { createThreadListRetry } from './threadListRetry';
 
 const PAGE_SIZE = 200;
 const MAX_REMOTE_PAGES = 50; // At most 10,000 wire events, even with sparse pages.
@@ -120,8 +121,7 @@ export const reconcileRoomStandaloneRootEvent = (
   live = false
 ) => {
   const catalog = currentCatalog(room);
-  if (catalog?.roots.size && reconcileStandaloneRoot(room, catalog.roots, event, live))
-    changed(room, catalog);
+  if (catalog && reconcileStandaloneRoot(room, catalog.roots, event, live)) changed(room, catalog);
 };
 
 const adoptDeletedThreadStandaloneRoot = (
@@ -156,10 +156,14 @@ export const notifyStandaloneRootRecovery = (room: Room, events?: readonly Matri
   invalidate(room, false, events);
 export const reopenStandaloneRootScan = (room: Room) => invalidate(room, true);
 
+const atActiveRootLimit = (roots: Catalog['roots']) =>
+  [...roots.values()].filter((root) => !root.isRedacted()).length >= MAX_STANDALONE_ROOTS;
+
 /* eslint-disable no-await-in-loop -- Keep mapping, decryption, and page requests paced. */
 const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, more: boolean) => {
   const { room, sessionId, offline } = options;
   const { client: mx, roomId } = room;
+  const direction = Direction.Backward;
   const current = () => !signal.aborted && catalog.isCurrent();
   const downloading = () => Boolean(catalog.cache && offline?.isHistoryDownloadActive(room.roomId));
   const add = async (events: RawRoot[], cached = false) => {
@@ -203,11 +207,11 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     return;
   }
   if (settled(catalog, more) || downloading()) return;
-  const first = getFirstLinkedTimeline(room.getLiveTimeline(), Direction.Backward);
+  const first = getFirstLinkedTimeline(room.getLiveTimeline(), direction);
   const from =
     catalog.nextToken ??
     (cache && !cache.hasGap ? cache.offline.nextToken : undefined) ??
-    first.getPaginationToken(Direction.Backward);
+    first.getPaginationToken(direction);
   if (from === null) {
     // An empty pre-sync timeline has a null token too. Wait for its live edge.
     if (cache?.nextBefore) catalog.status = 'partial';
@@ -219,6 +223,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
   });
   const visited = new Set<string>();
+  const retry = createThreadListRetry(room, current);
   for (let page = 0; page < (more ? 1 : MAX_REMOTE_PAGES); page += 1) {
     if (page > 0) {
       await waitForScheduledWork(signal, afterNextPaint);
@@ -228,13 +233,17 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     const token: string = catalog.nextToken;
     visited.add(token);
     // Filtered cursors skip state and must never be persisted or added to a timeline.
-    const response = await mx.createMessagesRequest(
-      roomId,
-      token,
-      PAGE_SIZE,
-      Direction.Backward,
-      filter
-    );
+    let response;
+    try {
+      response = await mx.createMessagesRequest(roomId, token, PAGE_SIZE, direction, filter);
+    } catch (error) {
+      const wait = retry.after(error, token);
+      if (!wait) throw error;
+      signal.addEventListener('abort', retry.wake, { once: true });
+      if (!(await wait.finally(() => signal.removeEventListener('abort', retry.wake)))) throw error;
+      page -= 1;
+      continue;
+    }
     if (!current()) return;
     await add(
       (response.chunk ?? []).filter(
@@ -251,7 +260,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       return;
     }
     catalog.nextToken = response.end;
-    if (visited.has(response.end) || (!more && catalog.roots.size >= MAX_STANDALONE_ROOTS)) break;
+    if (visited.has(response.end) || (!more && atActiveRootLimit(catalog.roots))) break;
   }
   catalog.status = 'partial';
 };

@@ -17,22 +17,32 @@ import {
 } from '../../event-store/cache/db';
 import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db/cacheStoreDb';
 import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStoreMeta';
+import { MAX_STANDALONE_ROOTS } from '../../event-store/cache/eventRepository';
 import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
 import { createGapFillExecutor } from '../../event-store/engine/gapFillExecutor';
+import { buildCompactZeroReplyRootData } from '../../event-store/threads/compactThreadRootData';
 import {
   findRoomStandaloneRootEvent,
   getRoomStandaloneRoots,
   getRoomStandaloneRootsStatus,
+  isRoomStandaloneRootRedacted,
   loadRoomStandaloneRoots,
   notifyStandaloneRootRecovery,
+  reconcileRoomStandaloneRootEvent,
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
-import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import {
+  buildThreadRecord,
+  createThreadRecordChanges,
+} from '../../event-store/threads/threadRecord';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
+import { buildThreadIndexRecordMaps } from './threadIndexRecords';
+import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
-import { withStandaloneThreadRoots } from './useThreadIndex';
+import { buildThreadRootEventMap, withStandaloneThreadRoots } from './useThreadIndex';
 import {
+  messages,
   roomId,
   sessionId,
   setup,
@@ -321,6 +331,85 @@ it.each(['edit', 'redaction'])(
   }
 );
 
+it('does not rediscover a stale cached root after its pinned refresh returned a tombstone', async () => {
+  const { mx, room, wrapper, request } = setup();
+  const root = text('$old-pin', 10);
+  const older = text('$even-older', 5);
+  await saveRoomEventsToCache(
+    sessionId,
+    roomId,
+    [...messages(MAX_STANDALONE_ROOTS), root, older],
+    null
+  );
+  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  const catalog = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
+  await waitFor(() => expect(catalog.result.current.hasMore).toBe(true));
+  expect(catalog.result.current.standaloneRoots).toHaveLength(MAX_STANDALONE_ROOTS);
+  expect(findRoomStandaloneRootEvent(room, root.event_id)).toBeUndefined();
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...text('$pin-state', 120),
+      type: 'm.room.pinned_events',
+      state_key: '',
+      content: { pinned: [root.event_id] },
+    }),
+  ]);
+  vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
+    ...root,
+    content: {},
+    unsigned: { redacted_because: redaction(root.event_id) },
+  });
+  const client = new QueryClient();
+  const queryKey = [roomId, root.event_id, undefined];
+  client.setQueryData(queryKey, new MatrixEvent(structuredClone(root)));
+  const pins = renderHook(() => usePinnedThreadEvents(room, true), {
+    wrapper: ({ children }) => (
+      <MatrixClientProvider value={mx}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </MatrixClientProvider>
+    ),
+  });
+  try {
+    await waitFor(() =>
+      expect(client.getQueryData<MatrixEvent>(queryKey)?.isRedacted()).toBe(true)
+    );
+    await act(async () => catalog.result.current.loadMore());
+    expect(catalog.result.current.hasMore).toBe(false);
+    expect(catalog.result.current.standaloneRoots).toHaveLength(MAX_STANDALONE_ROOTS + 1);
+    expect(catalog.result.current.standaloneRoots.at(-1)?.getId()).toBe(older.event_id);
+    expect(findRoomStandaloneRootEvent(room, root.event_id)).toBeUndefined();
+    expect(pins.result.current).toEqual([]);
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    pins.unmount();
+    client.clear();
+  }
+});
+
+it('keeps a tombstone received by an empty catalog without spending the active root budget', async () => {
+  const { room, options, request } = setup();
+  const root = text('$deleted', 10);
+  await saveRoomEventsToCache(sessionId, roomId, messages(MAX_STANDALONE_ROOTS - 1), 'edge');
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  request
+    .mockResolvedValueOnce({ start: 'edge', end: 'last', chunk: [] })
+    .mockResolvedValueOnce({ start: 'last', chunk: [root, text('$undiscovered', 5)] });
+  const loading = loadRoomStandaloneRoots(options);
+  reconcileRoomStandaloneRootEvent(
+    room,
+    new MatrixEvent({
+      ...root,
+      content: {},
+      unsigned: { redacted_because: redaction(root.event_id) },
+    })
+  );
+  await loading;
+  expect(isRoomStandaloneRootRedacted(room, root.event_id)).toBe(true);
+  expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+  expect(getRoomStandaloneRoots(room)).toHaveLength(MAX_STANDALONE_ROOTS);
+  expect(getRoomStandaloneRoots(room).at(-1)?.getId()).toBe('$undiscovered');
+});
+
 it.each(['mounted', 'unmounted'])(
   'adopts a thread after last-reply redaction with Compact %s, including after a cache reread',
   async (compact) => {
@@ -362,13 +451,30 @@ it.each(['mounted', 'unmounted'])(
     expect(room.findEventById('$last-reply')?.threadRootId).toBe(rootId);
     const onDelete = vi.fn();
     room.on(ThreadEvent.Delete, onDelete);
-    const mountCompact = () => renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
+    const mountCompact = () =>
+      renderHook(
+        () => ({
+          ...useRoomStandaloneRoots(room, true),
+          cachedMetadata: useThreadOverviewCachedMetadata(room),
+        }),
+        { wrapper }
+      );
     const first = mountCompact();
     await waitFor(() => expect(first.result.current.settled).toBe(true));
     expect(first.result.current.standaloneRoots).toEqual([]);
     expect(room.getUnfilteredTimelineSet().findEventById(rootId)).toBeUndefined();
     const before = thread.rootEvent?.getUnsigned()['m.relations'];
     expect(before?.['m.thread']).toBeDefined();
+    act(() =>
+      first.result.current.cachedMetadata.applyUpdate({
+        rootId,
+        nextReplyPreviewText: 'Sample reply',
+        nextReplyTs: lastReply.getTs(),
+        nextActivityTs: lastReply.getTs(),
+        nextLastSenderId: userId,
+        nextMessageCount: 1,
+      })
+    );
     if (compact === 'unmounted') first.unmount();
 
     await act(async () => {
@@ -388,13 +494,42 @@ it.each(['mounted', 'unmounted'])(
         () => true
       );
       expect(entries.map(({ event }) => event)).toEqual([thread.rootEvent]);
-      const record = buildThreadRecord({
+      const data = buildCompactZeroReplyRootData({
         room,
-        threadRootId: rootId,
-        threadRootEvent: entries[0]!.event,
+        roomSurfaceEntries: entries,
+        knownThreadRootIds: [],
       });
-      expect(record.presentation.messageCount).toBe(0);
-      expect(record.presentation.latestReplyPreviewText ?? '').not.toContain('Sample reply');
+      const cachedMetadata = result.current.cachedMetadata;
+      expect(cachedMetadata.latestReplyPreviewMap.get(rootId)).toBe('Sample reply');
+      const { compactThreadRecordMap } = buildThreadIndexRecordMaps({
+        threadId: undefined,
+        compactViewRequested: true,
+        room,
+        visibleThreadRootData: { ids: [], indexMap: new Map(), bodyMap: new Map() },
+        compactThreadRootData: data,
+        visibleThreadRootEventMap: new Map(),
+        compactThreadRootEventMap: buildThreadRootEventMap(entries, data.indexMap),
+        compactThreadRootBodyMap: data.bodyMap,
+        summaryMap: new Map(),
+        fallbackSummaryMap: new Map(),
+        fallbackReplyCountMap: new Map([[rootId, 1]]),
+        cachedMetadata,
+        fallbackParticipantMap: new Map(),
+        threadResolutionMap: new Map(),
+        currentUserId: undefined,
+        scheduledStatusMap: new Map(),
+        changes: createThreadRecordChanges(),
+      });
+      const record = compactThreadRecordMap.get(rootId);
+      expect(record?.status).toMatchObject({
+        isKnownThreadRoot: true,
+        replyCount: 0,
+        lastActivityTs: root.origin_server_ts,
+      });
+      expect(record?.presentation.messageCount).toBe(0);
+      expect(record?.presentation.latestReplyPreviewText).toBeUndefined();
+      expect(record?.presentation.latestReplyTs).toBeUndefined();
+      expect(record?.presentation.lastSenderId).toBeUndefined();
     };
     await waitFor(checkRecord);
 

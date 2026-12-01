@@ -10,6 +10,7 @@ import { withRoomActiveRunsSnapshot } from '../../matrix/protocol/activeRunsCont
 import type { getBundledThreadPreviews } from './threadBundledPreviews';
 import { getKnownThreadReplyCount } from './threadReplyCount';
 import { getThreadLastActivityTs } from './useThreadLastActivityTs';
+import { findRoomStandaloneRootEvent } from './roomStandaloneRoots';
 import { resolveRecentThreadSummaryText } from './recentThreadSummaryUtils';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
 import { getThreadUnread, roomThreadListIsListed } from './roomThreadList';
@@ -418,11 +419,17 @@ export const buildThreadRecord = ({
   absoluteIndex,
 }: BuildThreadRecordOptions): ThreadRecord => {
   const thread = room.getThread(threadRootId);
+  const standaloneRoot = thread ? undefined : findRoomStandaloneRootEvent(room, threadRootId);
+  if (standaloneRoot) {
+    fallbackReplyCount = fallbackMessageCount = undefined;
+    fallbackLatestReplyPreviewText = fallbackLatestReplyTs = undefined;
+    fallbackLastSenderId = fallbackLastActivityTs = undefined;
+  }
   // Share this snapshot only within this synchronous build; SDK events can
   // change in place between updates through edits, decryption and redaction.
   const visibleReplyEvents = getPreferredVisibleThreadReplyEvents(thread);
   const resolvedThreadRootEvent =
-    threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId);
+    threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId) ?? standaloneRoot;
   const zeroReplyThreadRoot = resolvedThreadRootEvent
     ? shouldRenderZeroReplyThreadBadge(room, resolvedThreadRootEvent)
     : false;
