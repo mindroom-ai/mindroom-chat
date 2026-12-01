@@ -471,10 +471,8 @@ it('opens every thread in the column, filling the page with the layout full', ()
   renderView();
   expect(column()?.dataset).toMatchObject({ thread: '$thread', autofocus: 'false' });
   expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
-  // Only the thread timeline and composer are visible. A stored Beside choice can briefly
-  // warm the room timeline before the layout atom loads the default.
-  const messages = screen.queryByTestId('messages');
-  expect(messages?.parentElement?.style.display ?? 'none').toBe('none');
+  // On desktop, the full column unmounts the room timeline and composer.
+  expect(screen.queryByTestId('messages')).toBeNull();
   expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
   expect(screen.getByLabelText('Reply')).toBeDefined();
   // From there it can move beside them.
@@ -546,7 +544,7 @@ it('stores each choice and opens the next thread the way chosen last', () => {
   expect(screen.queryByRole('button', { name: 'Full' })).toBeNull();
   expect(getDefaultStore().get(conversationHiddenAtom)).toBe(true);
   // The room's messages go from under it, and come back beside it.
-  expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
+  expect(screen.queryByTestId('messages')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
   expect(screen.getByTestId('messages').closest('[aria-hidden="true"]')).toBeNull();
   expect(within(screen.getByTestId('thread-column')).queryByTestId('room-header')).toBeNull();
@@ -762,12 +760,14 @@ it("keeps the thread's view, and so its composer, as the column changes width", 
   const store = getDefaultStore();
   renderView();
   fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
+  const messages = screen.getByTestId('messages');
   fireEvent.click(screen.getByRole('button', { name: 'Full' }));
+  expect(screen.queryByTestId('messages')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
   expect(state.viewMounts).toBe(1);
-  // The room's timeline and plugin cover both stay mounted.
-  expect(state.timelineMounts).toBe(1);
-  expect(screen.getByTestId('messages')).toBeDefined();
+  // Desktop remounts Compact, but the plugin cover stays mounted.
+  expect(state.timelineMounts).toBe(2);
+  expect(screen.getByTestId('messages')).not.toBe(messages);
   expect(state.coverMounts).toBe(1);
   expect(store.get(conversationHiddenAtom)).toBe(false);
 });
@@ -809,7 +809,7 @@ it('shows the messages beside the thread while a second thread shows, without st
   // The second thread closed, the stored layout holds again.
   rerenderView(rerender);
   expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
-  expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
+  expect(screen.queryByTestId('messages')).toBeNull();
   expect(storedLayout()).toBeNull();
   expect(state.viewMounts).toBe(1);
 });
@@ -822,7 +822,7 @@ it('holds no layout for a voice message being recorded as the second thread clos
   act(() => store.set(liveCaptureAtom, { kind: 'voice', session: {} as VoiceCaptureSession }));
   rerenderView(rerender);
   expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
-  expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
+  expect(screen.queryByTestId('messages')).toBeNull();
   expect(storedLayout()).toBeNull();
   act(() => store.set(liveCaptureAtom, undefined));
 });
@@ -1116,13 +1116,13 @@ it('live room peek uncollapses inert ConversationLayout with passive header, sin
   expect(state.main!.compactRoomScrollStateRef!.current.get(room.roomId)).toEqual(compactScroll);
 });
 
-it('keeps the room timeline mounted as the visible view changes', () => {
+it('keeps the phone room timeline mounted as the visible view changes', () => {
   state.thread = undefined;
-  const { rerender } = renderView();
+  const { rerender } = renderView({}, ScreenSize.Mobile);
   const messages = screen.getByTestId('messages');
   for (const mode of ['classic', 'threaded', 'compact']) {
     state.viewMode = mode;
-    rerenderView(rerender);
+    rerender(tree({}, ScreenSize.Mobile));
     expect(state.main?.viewMode).toBe(mode);
     expect(screen.getByTestId('messages')).toBe(messages);
   }
@@ -1130,18 +1130,18 @@ it('keeps the room timeline mounted as the visible view changes', () => {
 });
 
 it.each(['classic', 'threaded'] as const)(
-  'unmounts the %s room timeline behind a filling thread',
+  'unmounts the phone %s room timeline behind a filling thread',
   (mode) => {
     state.thread = undefined;
     state.viewMode = mode;
-    const { rerender } = renderView();
+    const { rerender } = renderView({}, ScreenSize.Mobile);
     const messages = screen.getByTestId('messages');
     state.thread = '$thread';
-    rerenderView(rerender);
+    rerender(tree({}, ScreenSize.Mobile));
     expect(screen.queryByTestId('messages')).toBeNull();
 
     state.thread = undefined;
-    rerenderView(rerender);
+    rerender(tree({}, ScreenSize.Mobile));
     expect(state.timelineMounts).toBe(2);
     expect(screen.getByTestId('messages')).not.toBe(messages);
   }
@@ -1238,7 +1238,7 @@ it('keeps a thread read in the overview after closing its full-page view without
   state.thread = id;
   rerender(tree());
   expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
-  expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
+  expect(screen.queryByTestId('messages')).toBeNull();
   // Reading a root locally does not send a receipt; the overview listens to this store.
   const beforeRead = overview.getCounter();
   act(() => rememberSeenThreadRoot(room.myUserId, room.roomId, root, -Infinity));

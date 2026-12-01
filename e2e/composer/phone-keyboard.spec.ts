@@ -255,7 +255,9 @@ const checkCompactSendKeepsFocus = async (page: Page, world: World, engine: stri
   await page.keyboard.type(text);
   await page.getByRole('button', { name: 'Send message' }).tap();
   await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByTestId('thread-column').getByText(text, { exact: true }).first()
+  ).toBeVisible({ timeout: 30_000 });
   // Until the server confirms the root, the thread has its local ID; then the address takes the
   // confirmed one.
   await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toMatch(/^\$/);
@@ -302,7 +304,9 @@ const checkSpaceRoomOnHomeKeepsView = async (page: Page, world: World, engine: s
   await page.keyboard.type(text);
   await page.getByRole('button', { name: 'Send message' }).tap();
   await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByTestId('thread-column').getByText(text, { exact: true }).first()
+  ).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toMatch(/^\$/);
   await expect(textBox(page)).not.toContainText(text);
   await expect(
