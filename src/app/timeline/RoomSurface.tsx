@@ -607,6 +607,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       clientSyncReadiness === 'live' &&
       threadListGapReady &&
       threadIndex.threadListReady &&
+      (!compactCards || threadIndex.standaloneRootsSettled) &&
       threadIndex.triggersReady,
     triggersFetching: threadIndex.triggersFetching,
     snoozeNow: threadIndex.snoozeNow,

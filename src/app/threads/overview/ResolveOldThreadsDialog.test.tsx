@@ -104,20 +104,27 @@ function setup() {
     record('$protected', 'Reference notes', 45),
   ];
   const pinnedIds = new Set(['$protected']);
-  const classifyForDays = (cutoffDays: StaleThreadCutoffDays) =>
-    classifyStaleThreads({ records, cutoffDays, pinnedIds, now });
-  render(
+  const opener = document.createElement('button');
+  const refreshNow = vi.fn();
+  const review = (reviewRecords: ThreadRecord[]) => (
     <ResolveOldThreadsDialog
       room={room}
-      classifyForDays={classifyForDays}
+      classifyForDays={(cutoffDays) =>
+        classifyStaleThreads({ records: reviewRecords, cutoffDays, pinnedIds, now })
+      }
       now={now}
-      refreshNow={vi.fn()}
-      opener={document.createElement('button')}
+      refreshNow={refreshNow}
+      opener={opener}
       canSubmit
       onClose={onClose}
     />
   );
-  return { onClose, pinnedIds };
+  const { rerender } = render(review(records));
+  return {
+    onClose,
+    pinnedIds,
+    rerenderWithRecord: (row: ThreadRecord) => rerender(review([...records, row])),
+  };
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
@@ -145,7 +152,7 @@ it('reviews old threads with every row selected and lets the reader change the s
   expect(button('Resolve 2 threads').disabled).toBe(false);
 });
 
-it('keeps manual unchecks across cutoffs and explains automatically skipped threads', () => {
+it('resets selection on cutoff changes and explains automatically skipped threads', () => {
   setup();
   fireEvent.click(checkbox('Kitchen updates'));
   const summary = screen.getByText('Skipped automatically (1)').closest('summary')!;
@@ -159,16 +166,33 @@ it('keeps manual unchecks across cutoffs and explains automatically skipped thre
   expect(screen.getByText('No threads are eligible at this cutoff.')).toBeDefined();
   expect(screen.queryByText('Skipped automatically (1)')).toBeNull();
   fireEvent.click(button('14 days'));
-  expect(checkbox('Kitchen updates').checked).toBe(false);
+  expect(checkbox('Kitchen updates').checked).toBe(true);
   expect(checkbox('Travel plans').checked).toBe(true);
-  expect(screen.getByRole('status').textContent).toBe('2 of 3 selected');
+  expect(screen.getByRole('status').textContent).toBe('3 of 3 selected');
 
   fireEvent.click(checkbox('Travel plans'));
   fireEvent.click(button('30 days'));
-  fireEvent.click(button('Select all'));
   fireEvent.click(button('14 days'));
-  expect(checkbox('Kitchen updates').checked).toBe(true);
-  expect(checkbox('Travel plans').checked).toBe(false);
+  expect(checkbox('Travel plans').checked).toBe(true);
+});
+
+it('leaves newly arrived eligible threads unchecked in an open review', async () => {
+  const { onClose, rerenderWithRecord } = setup();
+  vi.mocked(resolveThreadsBatch).mockResolvedValue({ resolvedIds: ['$first'], failedIds: [] });
+  fireEvent.click(button('None'));
+  fireEvent.click(checkbox('Kitchen updates'));
+
+  rerenderWithRecord(record('$late-root', 'Tool inventory', 35));
+  expect(checkbox('Tool inventory').checked).toBe(false);
+  expect(screen.getByRole('status').textContent).toBe('1 of 3 selected');
+  fireEvent.click(button('Resolve 1 thread'));
+  expect(resolveThreadsBatch).toHaveBeenCalledExactlyOnceWith(
+    mx,
+    room,
+    ['$first'],
+    expect.anything()
+  );
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
 });
 
 it('submits only the checked threads still eligible at click time', async () => {
