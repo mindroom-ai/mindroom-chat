@@ -14,6 +14,8 @@ type WorkerClient = {
   send: (command: SileroVadCommand) => Promise<VadResult>;
 };
 
+class WorkerStartupError extends Error {}
+
 let sharedWorker: WorkerClient | undefined;
 
 const getAbsoluteDirectory = (directory: string) => {
@@ -65,15 +67,19 @@ const getWorker = (directory: string): WorkerClient | undefined => {
     pending.clear();
   };
 
+  let responded = false;
   worker.onmessage = ({ data }: MessageEvent<SileroVadResponse>) => {
+    responded = true;
     const request = pending.get(data.id);
     if (!request) return;
     pending.delete(data.id);
     if (data.ok) request.resolve(data);
     else request.reject(new Error(data.error));
   };
-  worker.onerror = ({ message }) => fail(new Error(message || 'Silero VAD worker failed.'));
-  worker.onmessageerror = () => fail(new Error('Could not read a Silero VAD worker message.'));
+  const failWorker = (message: string) =>
+    fail(responded ? new Error(message) : new WorkerStartupError(message));
+  worker.onerror = ({ message }) => failWorker(message || 'Silero VAD worker failed.');
+  worker.onmessageerror = () => failWorker('Could not read a Silero VAD worker message.');
 
   const ready = send({ type: 'init', directory: getAbsoluteDirectory(directory) }).catch(
     (error: unknown) => {
@@ -90,11 +96,16 @@ const abortError = () => new DOMException('Aborted', 'AbortError');
 
 const loadInstance = async (signal?: AbortSignal): Promise<SileroVadInstance> => {
   const directory = getSpeechModelDirectory();
-  const worker = getWorker(directory);
+  let worker = getWorker(directory);
+  try {
+    if (worker) await worker.ready;
+  } catch (error) {
+    if (!(error instanceof WorkerStartupError)) throw error;
+    worker = undefined;
+  }
+  if (signal?.aborted) throw abortError();
   let session: SileroVadSession;
   if (worker) {
-    await worker.ready;
-    if (signal?.aborted) throw abortError();
     const { send } = worker;
     const created = await send({ type: 'create' });
     if (created.type !== 'create') throw new Error('Missing Silero VAD session ID.');

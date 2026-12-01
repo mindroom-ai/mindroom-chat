@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadSpeechRuntime } from '../../lib/speechModelAssets';
 import type { SileroVadRequest, SileroVadResponse } from './sileroVadWorker';
 
 const ort = vi.hoisted(() => {
@@ -21,7 +22,7 @@ const ort = vi.hoisted(() => {
 vi.mock('onnxruntime-web/wasm', () => ort);
 vi.mock('../../lib/speechModelAssets', async (original) => ({
   ...(await original<typeof import('../../lib/speechModelAssets')>()),
-  loadSpeechRuntime: async () => ({ moduleUrl: '/runtime.js', wasm: new ArrayBuffer(0) }),
+  loadSpeechRuntime: vi.fn(async () => ({ moduleUrl: '/runtime.js', wasm: new ArrayBuffer(0) })),
 }));
 
 class MockWorker {
@@ -139,6 +140,7 @@ describe('loadSileroVad', () => {
       }
       await Promise.all([first, second]);
       expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(loadSpeechRuntime).not.toHaveBeenCalled();
 
       const retried = loadSileroVad();
       expect(MockWorker.instances).toHaveLength(2);
@@ -148,6 +150,44 @@ describe('loadSileroVad', () => {
       await expect(retried).resolves.toHaveProperty('score');
     }
   );
+
+  it.each(['error', 'messageerror'] as const)(
+    'loads Silero on the page when the worker emits %s before answering init',
+    async (event) => {
+      vi.stubGlobal('Worker', MockWorker);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(new ArrayBuffer(0)))
+      );
+      const { loadSileroVad } = await import('./sileroVad');
+      const loading = loadSileroVad();
+      const worker = MockWorker.instances[0]!;
+      if (event === 'error') worker.onerror?.({ message: 'Module worker blocked' });
+      else worker.onmessageerror?.();
+
+      const vad = await loading;
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(worker.requests.map(({ type }) => type)).toEqual(['init']);
+      expect(loadSpeechRuntime).toHaveBeenCalledOnce();
+      expect(ort.InferenceSession.create).toHaveBeenCalledOnce();
+      await vad.release();
+    }
+  );
+
+  it('does not start the on-page runtime after aborting during worker startup', async () => {
+    vi.stubGlobal('Worker', MockWorker);
+    const { loadSileroVad } = await import('./sileroVad');
+    const abort = new AbortController();
+    const loading = loadSileroVad(abort.signal);
+    abort.abort();
+    MockWorker.instances[0]!.onerror?.({ message: 'Module worker blocked' });
+    await expect(loading).rejects.toMatchObject({ name: 'AbortError' });
+    // Let the rejected worker readiness propagate separately from the abort rejection.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(loadSpeechRuntime).not.toHaveBeenCalled();
+  });
 
   it.each(['unavailable', 'blocked'] as const)(
     'falls back to the serialized ONNX runtime with Worker %s',
