@@ -139,7 +139,8 @@ export {
 export const createPreferLiveEventMapper =
   (
     room: Room,
-    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent
+    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent,
+    replacementSnapshot?: RelationSnapshotMode
   ): ((rawEvent: Partial<IEvent>) => MatrixEvent) =>
   (rawEvent) => {
     const eventId = typeof rawEvent.event_id === 'string' ? rawEvent.event_id : undefined;
@@ -148,15 +149,13 @@ export const createPreferLiveEventMapper =
       const mappedEvent = mapEvent(rawEvent);
       const redactedBecause = rawEvent.unsigned?.redacted_because;
       if (redactedBecause) {
-        // The redaction event itself may be live in the room; mapping it
-        // through the SDK mapper would trip the reuse branch and poison the
-        // mapper's preventReEmit flag for the rest of the pass.
-        mappedEvent.makeRedacted(mapEventDetached(room, mapEvent, redactedBecause), room);
+        // Mapping a historical observation must not give a reply or redaction a timeline position.
+        mappedEvent.makeRedacted(mapEventDetached(room, mapEvent, redactedBecause), room, false);
       }
       return mappedEvent;
     }
 
-    return mergeSameIdEventRevision({ liveEvent, rawEvent, mapEvent, room });
+    return mergeSameIdEventRevision({ liveEvent, rawEvent, mapEvent, room, replacementSnapshot });
   };
 
 type ThreadCursorAnchor = ReturnType<typeof getCachedThreadCursorAnchor>;

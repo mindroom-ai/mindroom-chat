@@ -25,6 +25,8 @@ import {
 } from '../../cache/db';
 import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
 import { getRoomStandaloneRoots, loadRoomStandaloneRoots } from '../../threads/roomStandaloneRoots';
+import { installEventContentGuard } from '../../../matrix/protocol/untrustedContent';
+import { getQuotedContent } from '../../../matrix/quotedContent';
 import { receiptEventsVersion, receiptReadTs } from '../../../matrix/receiptReadTs';
 import { createSyncEngine } from '../syncEngine';
 
@@ -207,11 +209,34 @@ it('persists revisions at the live edge without inserting an uncached standalone
   }
 });
 
-it('prunes a held root when a room page promotes its server tombstone to the timeline and cache', async () => {
+it('prunes guarded agent content and bundled edits before a server tombstone reaches the cache', async () => {
   const { mx, room } = makeRoom();
   const sessionId = 'promoted-tombstone';
-  const raw = text('$root', 'deleted sample', 100);
-  const root = room.addKnownEvent(new MatrixEvent(raw));
+  installEventContentGuard();
+  const sender = '@mindroom_helper:example.org';
+  const raw = {
+    ...text('$root', 'deleted sample', 100),
+    sender,
+    content: {
+      msgtype: 'm.text',
+      body: 'deleted sample',
+      'io.mindroom.tool_trace': { v: 3, entries: [] },
+    },
+  };
+  const edit = {
+    ...text('$edit', '* deleted edit', 101),
+    sender,
+    content: {
+      'm.new_content': { msgtype: 'm.text', body: 'deleted edit' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+    },
+  };
+  const unsigned = { 'm.relations': { 'm.replace': edit } };
+  const map = mx.getEventMapper({ decrypt: false });
+  const root = room.addKnownEvent(map({ ...raw, unsigned }));
+  expect(root.getOriginalContent().body).toBe('deleted sample');
+  expect(root.getOriginalContent()).not.toBe(root.event.content);
+  expect(getQuotedContent(room, '$root', root).body).toBe('deleted edit');
   const tombstone = {
     ...raw,
     content: {},
@@ -226,11 +251,17 @@ it('prunes a held root when a room page promotes its server tombstone to the tim
     },
   };
   try {
-    const mapped = mx.getEventMapper({ decrypt: false })(tombstone);
+    const mapped = map(tombstone);
     expect(mapped).toBe(root);
     expect(mapped.isRedacted()).toBe(true);
     expect(mapped.getContent().body).toBeUndefined();
     expect(mapped.event.content?.body).toBeUndefined();
+    expect(getQuotedContent(room, '$root', mapped).body).toBeUndefined();
+    expect(mapped.getUnsigned()['m.relations']?.['m.replace']).toBeUndefined();
+    expect(unsigned['m.relations']['m.replace']).toBe(edit);
+    // A stale copy mapped later cannot put the old bundle back either.
+    expect(map({ ...raw, unsigned })).toBe(mapped);
+    expect(mapped.getUnsigned()['m.relations']?.['m.replace']).toBeUndefined();
     expect(room.getTimelineForEvent('$root')).toBeNull();
     room.addEventsToTimeline([mapped], true, false, room.getLiveTimeline());
     expect(room.getTimelineForEvent('$root')).toBe(room.getLiveTimeline());
@@ -245,6 +276,7 @@ it('prunes a held root when a room page promotes its server tombstone to the tim
     const saved = await loadCachedRoomEvent(sessionId, roomId, '$root');
     expect(saved?.unsigned?.redacted_because?.event_id).toBe('$redaction');
     expect(saved?.content).toEqual({});
+    expect(saved?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
   } finally {
     await deleteCacheStoreDb(sessionId);
   }

@@ -1,8 +1,7 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Text } from 'folds';
-import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { subscribeRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
+import { MatrixEventEvent, RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
@@ -50,17 +49,19 @@ export const useThreadTitle = (
   const knownRoot = thread?.rootEvent ?? room.findEventById(threadId) ?? root;
   const [, refresh] = useForceUpdate();
   useEffect(() => {
-    if (!knownRoot) {
-      if (room.findEventById(threadId)) refresh();
-      return subscribeRoomStandaloneRoots(room, refresh);
-    }
-    knownRoot.on(MatrixEventEvent.Replaced, refresh);
-    knownRoot.on(MatrixEventEvent.Decrypted, refresh);
-    knownRoot.on(MatrixEventEvent.BeforeRedaction, refresh);
+    const onKnownEventsChanged = (_room: Room, ids: readonly string[]) => {
+      if (ids.includes(threadId)) refresh();
+    };
+    room.on(RoomEvent.KnownEventsChanged, onKnownEventsChanged);
+    if (!knownRoot && room.findEventById(threadId)) refresh();
+    knownRoot?.on(MatrixEventEvent.Replaced, refresh);
+    knownRoot?.on(MatrixEventEvent.Decrypted, refresh);
+    knownRoot?.on(MatrixEventEvent.BeforeRedaction, refresh);
     return () => {
-      knownRoot.removeListener(MatrixEventEvent.Replaced, refresh);
-      knownRoot.removeListener(MatrixEventEvent.Decrypted, refresh);
-      knownRoot.removeListener(MatrixEventEvent.BeforeRedaction, refresh);
+      room.removeListener(RoomEvent.KnownEventsChanged, onKnownEventsChanged);
+      knownRoot?.removeListener(MatrixEventEvent.Replaced, refresh);
+      knownRoot?.removeListener(MatrixEventEvent.Decrypted, refresh);
+      knownRoot?.removeListener(MatrixEventEvent.BeforeRedaction, refresh);
     };
   }, [knownRoot, room, threadId, refresh]);
   const cachedRoot = useCachedThreadRoot(room, threadId, knownRoot);

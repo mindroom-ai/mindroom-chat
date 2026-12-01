@@ -305,6 +305,22 @@ describe('useThreadForks', () => {
   });
 });
 
+it('names a known parent even when Compact has never discovered it', async () => {
+  const userId = '@maya:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  const room = new Room(ROOM, mx, userId);
+  const title = renderHook(() => useThreadTitle(room, '$parent', undefined, undefined));
+  expect(title.result.current).toBe('Thread started');
+  act(() => {
+    room.addKnownEvent(root('$parent', 5, undefined, { body: 'Known parent title' }));
+  });
+  await waitFor(() => expect(title.result.current).toBe('Known parent title'));
+  act(() => {
+    room.forgetKnownEvent('$parent');
+  });
+  await waitFor(() => expect(title.result.current).toBe('Thread started'));
+});
+
 it('names a detached parent, updates its title on edit, and finds its detached forks', async () => {
   const userId = '@maya:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId });

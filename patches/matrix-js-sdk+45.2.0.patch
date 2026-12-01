@@ -264,7 +264,7 @@ index 2088eca..d3527f2 100644
       * Called by the /sync loop after each /sync response is processed.
       *
 diff --git a/node_modules/matrix-js-sdk/lib/event-mapper.js b/node_modules/matrix-js-sdk/lib/event-mapper.js
-index da7013e..30839ad 100644
+index da7013e..cbd8301 100644
 --- a/node_modules/matrix-js-sdk/lib/event-mapper.js
 +++ b/node_modules/matrix-js-sdk/lib/event-mapper.js
 @@ -18,9 +18,11 @@ limitations under the License.
@@ -299,17 +299,18 @@ index da7013e..30839ad 100644
        // prevent doubling up re-emitters
        preventReEmit = true;
      }
-@@ -41,7 +53,14 @@ export function eventMapperFor(client, options) {
+@@ -41,7 +53,15 @@ export function eventMapperFor(client, options) {
      // (prior to MSC3925, events were automatically replaced on the server-side. MSC3925 proposes that that doesn't
      // happen automatically but the server does provide us with the whole content of the edit event.)
      const bundledEdit = event.getServerAggregatedRelation(RelationType.Replace);
 -    if (bundledEdit?.content) {
-+    if (bundledEdit?.event_id && room?.redactedBundledEdits.has(bundledEdit.event_id)) {
-+      const unsigned = event.getUnsigned();
-+      const relations = _objectSpread({}, unsigned["m.relations"]);
-+      delete relations[RelationType.Replace];
++    const unsigned = event.getUnsigned();
++    const relations = unsigned["m.relations"];
++    if (event.isRedacted() && relations?.[RelationType.Replace] !== undefined || bundledEdit?.event_id && room?.redactedBundledEdits.has(bundledEdit.event_id)) {
++      const keptRelations = _objectSpread({}, relations);
++      delete keptRelations[RelationType.Replace];
 +      event.setUnsigned(_objectSpread(_objectSpread({}, unsigned), {}, {
-+        "m.relations": relations
++        "m.relations": keptRelations
 +      }));
 +    } else if (bundledEdit?.content) {
        const replacement = mapper(bundledEdit);
@@ -939,7 +940,7 @@ index 9097753..5170c3e 100644
      private moveToMainTimeline;
      /**
 diff --git a/node_modules/matrix-js-sdk/lib/models/event.js b/node_modules/matrix-js-sdk/lib/models/event.js
-index e22e2ee..1a3cd77 100644
+index e22e2ee..30b856a 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event.js
 +++ b/node_modules/matrix-js-sdk/lib/models/event.js
 @@ -24,8 +24,7 @@ import { ExtensibleEvents } from "matrix-events-sdk";
@@ -979,7 +980,41 @@ index e22e2ee..1a3cd77 100644
      // quick sanity-check
      if (!redactionEvent.event) {
        throw new Error("invalid redactionEvent in makeRedacted");
-@@ -1056,7 +1054,7 @@ export class MatrixEvent extends TypedEventEmitter {
+@@ -1032,10 +1030,14 @@ export class MatrixEvent extends TypedEventEmitter {
+     // The server removes (most of) the content of the event, and adds a
+     // "redacted_because" key to the unsigned section containing the
+     // redacted event.
+-    if (!this.event.unsigned) {
+-      this.event.unsigned = {};
++    const unsigned = { ...this.event.unsigned, redacted_because: redactionEvent.event };
++    const relations = unsigned["m.relations"];
++    if (relations && typeof relations === "object" && RelationType.Replace in relations) {
++      const keptRelations = { ...relations };
++      delete keptRelations[RelationType.Replace];
++      unsigned["m.relations"] = keptRelations;
+     }
+-    this.event.unsigned.redacted_because = redactionEvent.event;
++    this.event.unsigned = unsigned;
+     for (const key in this.event) {
+       if (this.event.hasOwnProperty(key) && !REDACT_KEEP_KEYS.has(key)) {
+         delete this.event[key];
+@@ -1047,16 +1049,19 @@ export class MatrixEvent extends TypedEventEmitter {
+       this.clearEvent = undefined;
+     }
+     const keeps = this.getType() in REDACT_KEEP_CONTENT_MAP ? REDACT_KEEP_CONTENT_MAP[this.getType()] : {};
+-    const content = this.getContent();
+-    for (const key in content) {
+-      if (content.hasOwnProperty(key) && !keeps[key]) {
+-        delete content[key];
++    // MindRoom: replace wire content so sanitized views are invalidated as well.
++    const content = this.event.content;
++    if (content) {
++      const keptContent = {};
++      for (const key of Object.keys(keeps)) {
++        if (Object.prototype.hasOwnProperty.call(content, key)) keptContent[key] = content[key];
+       }
++      this.event.content = keptContent;
+     }
  
      // If the redacted event was in a thread (but not thread root), move it
      // to the main timeline. This will change if MSC3389 is merged.
@@ -988,7 +1023,7 @@ index e22e2ee..1a3cd77 100644
        this.moveAllRelatedToMainTimeline(room);
        redactionEvent.moveToMainTimeline(room);
      }
-@@ -1300,6 +1298,11 @@ export class MatrixEvent extends TypedEventEmitter {
+@@ -1300,6 +1305,11 @@ export class MatrixEvent extends TypedEventEmitter {
      if (this.isState()) {
        return;
      }
@@ -1000,7 +1035,7 @@ index e22e2ee..1a3cd77 100644
      if (this._replacingEvent !== newEvent) {
        this._replacingEvent = newEvent ?? null;
        this.emit(MatrixEventEvent.Replaced, this);
-@@ -1321,7 +1324,13 @@ export class MatrixEvent extends TypedEventEmitter {
+@@ -1321,7 +1331,13 @@ export class MatrixEvent extends TypedEventEmitter {
      return this.status;
    }
    getServerAggregatedRelation(relType) {
@@ -1015,7 +1050,7 @@ index e22e2ee..1a3cd77 100644
    }
  
    /**
-@@ -1372,13 +1381,13 @@ export class MatrixEvent extends TypedEventEmitter {
+@@ -1372,13 +1388,13 @@ export class MatrixEvent extends TypedEventEmitter {
     * For relations and redactions, returns the event_id this event is referring to.
     */
    getAssociatedId() {
@@ -1031,7 +1066,7 @@ index e22e2ee..1a3cd77 100644
      }
    }
  
-@@ -1509,14 +1518,11 @@ export class MatrixEvent extends TypedEventEmitter {
+@@ -1509,14 +1525,11 @@ export class MatrixEvent extends TypedEventEmitter {
      if (this.isState()) {
        return;
      }
@@ -4528,7 +4563,7 @@ index 1d6eaff..b41617a 100644
      /**
       * Called by the /sync loop after each /sync response is processed.
 diff --git a/node_modules/matrix-js-sdk/src/event-mapper.ts b/node_modules/matrix-js-sdk/src/event-mapper.ts
-index 49c5a4d..3859c9a 100644
+index 49c5a4d..9e32744 100644
 --- a/node_modules/matrix-js-sdk/src/event-mapper.ts
 +++ b/node_modules/matrix-js-sdk/src/event-mapper.ts
 @@ -28,10 +28,12 @@ export interface MapperOpts {
@@ -4564,16 +4599,20 @@ index 49c5a4d..3859c9a 100644
              // prevent doubling up re-emitters
              preventReEmit = true;
          }
-@@ -54,7 +66,12 @@ export function eventMapperFor(client: MatrixClient, options: MapperOpts): Event
+@@ -54,7 +66,16 @@ export function eventMapperFor(client: MatrixClient, options: MapperOpts): Event
          // (prior to MSC3925, events were automatically replaced on the server-side. MSC3925 proposes that that doesn't
          // happen automatically but the server does provide us with the whole content of the edit event.)
          const bundledEdit = event.getServerAggregatedRelation<Partial<IEvent>>(RelationType.Replace);
 -        if (bundledEdit?.content) {
-+        if (bundledEdit?.event_id && room?.redactedBundledEdits.has(bundledEdit.event_id)) {
-+            const unsigned = event.getUnsigned();
-+            const relations = { ...unsigned["m.relations"] };
-+            delete relations[RelationType.Replace];
-+            event.setUnsigned({ ...unsigned, "m.relations": relations });
++        const unsigned = event.getUnsigned();
++        const relations = unsigned["m.relations"];
++        if (
++            (event.isRedacted() && relations?.[RelationType.Replace] !== undefined) ||
++            (bundledEdit?.event_id && room?.redactedBundledEdits.has(bundledEdit.event_id))
++        ) {
++            const keptRelations = { ...relations };
++            delete keptRelations[RelationType.Replace];
++            event.setUnsigned({ ...unsigned, "m.relations": keptRelations });
 +        } else if (bundledEdit?.content) {
              const replacement = mapper(bundledEdit);
              // XXX: it's worth noting that the spec says we should only respect encrypted edits if, once decrypted, the
@@ -5116,7 +5155,7 @@ index 20b7016..4af2a1b 100644
  
      /**
 diff --git a/node_modules/matrix-js-sdk/src/models/event.ts b/node_modules/matrix-js-sdk/src/models/event.ts
-index 850308a..d924b38 100644
+index 850308a..db405d7 100644
 --- a/node_modules/matrix-js-sdk/src/models/event.ts
 +++ b/node_modules/matrix-js-sdk/src/models/event.ts
 @@ -35,7 +35,6 @@ import { deepSortedObjectEntries, internaliseString } from "../utils.ts";
@@ -5155,7 +5194,41 @@ index 850308a..d924b38 100644
          // quick sanity-check
          if (!redactionEvent.event) {
              throw new Error("invalid redactionEvent in makeRedacted");
-@@ -1288,7 +1285,7 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
+@@ -1262,10 +1259,14 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
+         // The server removes (most of) the content of the event, and adds a
+         // "redacted_because" key to the unsigned section containing the
+         // redacted event.
+-        if (!this.event.unsigned) {
+-            this.event.unsigned = {};
++        const unsigned = { ...this.event.unsigned, redacted_because: redactionEvent.event as IEvent };
++        const relations = unsigned["m.relations"];
++        if (relations && typeof relations === "object" && RelationType.Replace in relations) {
++            const keptRelations = { ...relations };
++            delete keptRelations[RelationType.Replace];
++            unsigned["m.relations"] = keptRelations;
+         }
+-        this.event.unsigned.redacted_because = redactionEvent.event as IEvent;
++        this.event.unsigned = unsigned;
+ 
+         for (const key in this.event) {
+             if (this.event.hasOwnProperty(key) && !REDACT_KEEP_KEYS.has(key)) {
+@@ -1279,16 +1280,19 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
+         }
+ 
+         const keeps = this.getType() in REDACT_KEEP_CONTENT_MAP ? REDACT_KEEP_CONTENT_MAP[this.getType()] : {};
+-        const content = this.getContent();
+-        for (const key in content) {
+-            if (content.hasOwnProperty(key) && !keeps[key]) {
+-                delete content[key];
++        // MindRoom: replace wire content so sanitized views are invalidated as well.
++        const content = this.event.content;
++        if (content) {
++            const keptContent: IContent = {};
++            for (const key of Object.keys(keeps)) {
++                if (Object.prototype.hasOwnProperty.call(content, key)) keptContent[key] = content[key];
+             }
++            this.event.content = keptContent;
+         }
  
          // If the redacted event was in a thread (but not thread root), move it
          // to the main timeline. This will change if MSC3389 is merged.
@@ -5164,7 +5237,7 @@ index 850308a..d924b38 100644
              this.moveAllRelatedToMainTimeline(room);
              redactionEvent.moveToMainTimeline(room);
          }
-@@ -1544,6 +1541,11 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
+@@ -1544,6 +1548,11 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
          if (this.isState()) {
              return;
          }
@@ -5176,7 +5249,7 @@ index 850308a..d924b38 100644
          if (this._replacingEvent !== newEvent) {
              this._replacingEvent = newEvent ?? null;
              this.emit(MatrixEventEvent.Replaced, this);
-@@ -1566,7 +1568,13 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
+@@ -1566,7 +1575,13 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
      }
  
      public getServerAggregatedRelation<T>(relType: RelationType | string): T | undefined {
@@ -5191,7 +5264,7 @@ index 850308a..d924b38 100644
      }
  
      /**
-@@ -1617,13 +1625,13 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
+@@ -1617,13 +1632,13 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
       * For relations and redactions, returns the event_id this event is referring to.
       */
      public getAssociatedId(): string | undefined {
@@ -5207,7 +5280,7 @@ index 850308a..d924b38 100644
          }
      }
  
-@@ -1758,14 +1766,11 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
+@@ -1758,14 +1773,11 @@ export class MatrixEvent extends TypedEventEmitter<MatrixEventEmittedEvents, Mat
          if (this.isState()) {
              return;
          }

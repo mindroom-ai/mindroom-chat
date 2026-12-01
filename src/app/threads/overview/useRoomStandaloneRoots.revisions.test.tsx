@@ -353,6 +353,78 @@ it.each(['edit', 'redaction'])(
   }
 );
 
+it.each(['older edit', 'no edit', 'live edit'] as const)(
+  'refreshes an unchanged detached pin authoritatively but preserves a concurrent %s',
+  async (change) => {
+    const { mx, room } = setup();
+    const raw = text('$pin', 100);
+    const oldEdit = { ...edit(raw.event_id, 'A'), event_id: '$edit-A' };
+    const cachedEdit = { ...edit(raw.event_id, 'B'), event_id: '$edit-B', origin_server_ts: 150 };
+    const bundle = (replacement: typeof oldEdit) => ({
+      'm.relations': { 'm.replace': replacement },
+    });
+    const map = mx.getEventMapper({ decrypt: false });
+    const cached = map({ ...raw, unsigned: bundle(cachedEdit) });
+    const held = room.addKnownEvent(map({ ...raw, unsigned: bundle(cachedEdit) }));
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...text('$pin-state', 120),
+        type: 'm.room.pinned_events',
+        state_key: '',
+        content: { pinned: [raw.event_id] },
+      }),
+    ]);
+    let completeFetch!: (event: IEvent) => void;
+    const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(
+      new Promise((resolve) => {
+        completeFetch = resolve;
+      })
+    );
+    const client = new QueryClient();
+    const key = [roomId, raw.event_id, undefined];
+    client.setQueryData(key, cached);
+    const { result, unmount } = renderHook(() => usePinnedThreadEvents(room, true), {
+      wrapper: ({ children }) => (
+        <MatrixClientProvider value={mx}>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </MatrixClientProvider>
+      ),
+    });
+    try {
+      await waitFor(() => expect(fetch).toHaveBeenCalledWith(roomId, raw.event_id));
+      expect(result.current[0]?.getContent().body).toBe('B');
+      if (change === 'live edit') {
+        // The preferred Room instance changes, but the React Query instance is untouched.
+        await act(async () => {
+          await room.addLiveEvents(
+            [map({ ...edit(raw.event_id, 'C'), event_id: '$edit-C', origin_server_ts: 200 })],
+            { addToState: false }
+          );
+        });
+        expect(held.replacingEvent()?.getId()).toBe('$edit-C');
+      }
+      await act(async () =>
+        completeFetch(change === 'no edit' ? raw : { ...raw, unsigned: bundle(oldEdit) })
+      );
+      const expected =
+        change === 'older edit' ? 'A' : change === 'no edit' ? 'Sample question' : 'C';
+      await waitFor(() => expect(result.current[0]?.getContent().body).toBe(expected));
+      expect(result.current[0]).toBe(held);
+      if (change === 'live edit') {
+        expect(client.getQueryData(key)).toBe(cached);
+        expect(held.replacingEvent()?.getId()).toBe('$edit-C');
+      } else {
+        const appliedId = change === 'older edit' ? '$edit-A' : undefined;
+        expect(held.replacingEvent()?.getId()).toBe(appliedId);
+        expect(held.getUnsigned()['m.relations']?.['m.replace']?.event_id).toBe(appliedId);
+      }
+    } finally {
+      unmount();
+      client.clear();
+    }
+  }
+);
+
 it('does not rediscover a stale cached root after its pinned refresh returned a tombstone', async () => {
   const { mx, room, wrapper, request } = setup();
   const root = text('$old-pin', 10);

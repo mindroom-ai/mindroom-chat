@@ -1,5 +1,6 @@
 import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from './editEvent';
+import { getAppliedEdit } from './protocol/untrustedContent';
 import { getLatestEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -650,17 +651,19 @@ export const mergeSameIdEventRevision = ({
   rawEvent,
   mapEvent,
   room,
+  replacementSnapshot = 'partial',
 }: {
   liveEvent: MatrixEvent;
   rawEvent: Partial<IEvent>;
   mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent;
   room: Room;
+  replacementSnapshot?: RelationSnapshotMode | undefined;
 }): MatrixEvent => {
   const mapDetached = (raw: Partial<IEvent>): MatrixEvent => mapEventDetached(room, mapEvent, raw);
 
   const rawRedactedBecause = rawEvent.unsigned?.redacted_because;
   if (rawRedactedBecause && !liveEvent.isRedacted()) {
-    liveEvent.makeRedacted(mapDetached(rawRedactedBecause), room);
+    liveEvent.makeRedacted(mapDetached(rawRedactedBecause), room, false);
   }
 
   if (liveEvent.isRedacted()) return liveEvent;
@@ -669,12 +672,17 @@ export const mergeSameIdEventRevision = ({
   // stale bundled edit can never transiently downgrade a newer streamed edit.
   const incomingEvent = new MatrixEvent(rawEvent);
   const incomingReplacement = getSerializedReplacementEvent(incomingEvent);
-  const currentReplacement = liveEvent.replacingEvent() ?? undefined;
+  const authoritative = replacementSnapshot === 'authoritative';
+  // The fresh /event bundle also describes removal or rollback of a cached edit.
+  const currentReplacement =
+    (authoritative ? getAppliedEdit(liveEvent) : liveEvent.replacingEvent()) ?? undefined;
   const serializedLiveReplacement = getSerializedReplacementEvent(liveEvent);
   const isKnownRedactedEvent = createIsKnownRedacted(room, new Set<string>());
   const isKnownRedacted = (replacement: MatrixEvent | undefined): boolean =>
     !!replacement && isKnownRedactedEvent(replacement);
-  const candidates = [currentReplacement, serializedLiveReplacement, incomingReplacement];
+  const candidates = authoritative
+    ? [incomingReplacement]
+    : [currentReplacement, serializedLiveReplacement, incomingReplacement];
   const redactedReplacementIds = new Set(
     candidates
       .filter(isKnownRedacted)
@@ -717,7 +725,7 @@ export const mergeSameIdEventRevision = ({
         ? mappedReplacement
         : undefined;
   }
-  if ((liveEvent.replacingEvent() ?? undefined) !== resolvedReplacement) {
+  if (currentReplacement !== resolvedReplacement) {
     liveEvent.makeReplaced(resolvedReplacement);
   }
 

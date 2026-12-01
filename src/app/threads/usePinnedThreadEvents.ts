@@ -15,6 +15,8 @@ import {
   createPreferLiveEventMapper,
   decryptWithoutCacheWriteThrough,
 } from '../event-store/cache/eventRepository';
+import { getSerializedReplacementEventId } from '../matrix/editEvent';
+import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
 import { findPlacedEvent } from '../matrix/room';
 import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
@@ -23,6 +25,19 @@ import { useSyncState } from '../matrix/hooks/useSyncState';
 
 const collectEvents = (results: UseQueryResult<MatrixEvent>[]) =>
   results.map((result) => result.data);
+
+const capturePinRevision = (event: MatrixEvent | undefined) => {
+  const content = event?.getContent();
+  const edit = event && getAppliedEdit(event);
+  const bundledId = event && getSerializedReplacementEventId(event);
+  return (current: MatrixEvent | undefined) =>
+    current === event &&
+    (!current ||
+      (!current.isRedacted() &&
+        current.getContent() === content &&
+        getAppliedEdit(current) === edit &&
+        getSerializedReplacementEventId(current) === bundledId));
+};
 
 /** Pins can outlive the loaded room timeline, including roots with no replies. */
 export const usePinnedThreadEvents = (
@@ -77,7 +92,8 @@ export const usePinnedThreadEvents = (
           staleTime: Infinity,
         });
         if (!canRefresh()) return;
-        const beforeContent = before.getContent();
+        const cachedUnchanged = capturePinRevision(before);
+        const heldUnchanged = capturePinRevision(room.findEventById(eventId));
         const raw = await mx.fetchRoomEvent(room.roomId, eventId);
         if (!canRefresh()) return;
         // A confirmed tombstone wins. Otherwise keep any newer revision observed in flight.
@@ -85,11 +101,15 @@ export const usePinnedThreadEvents = (
         const current = readPin();
         if (
           !tombstone &&
-          !(current === before && !before.isRedacted() && before.getContent() === beforeContent)
+          (!cachedUnchanged(current) || !heldUnchanged(room.findEventById(eventId)))
         )
           return;
 
-        const map = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
+        const map = createPreferLiveEventMapper(
+          room,
+          mx.getEventMapper({ decrypt: false }),
+          'authoritative'
+        );
         const fresh = map({ ...raw, room_id: room.roomId });
         await decryptWithoutCacheWriteThrough(mx, fresh);
         const edit = fresh.replacingEvent();

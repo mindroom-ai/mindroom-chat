@@ -632,16 +632,19 @@ export const useThreadIndex = ({
   const standalone = useRoomStandaloneRoots(room, compactViewRequested && !threadId && !paused);
   const compactRoomSurfaceEntries = useMemo(
     () =>
-      warmPeek
-        ? []
-        : withStandaloneThreadRoots(
-            roomSurfaceEventEntries,
-            room,
-            pinnedThreadEvents,
-            standalone.standaloneRoots,
-            isRenderableRoot
-          ),
+      !compactViewRequested
+        ? roomSurfaceEventEntries
+        : warmPeek
+          ? []
+          : withStandaloneThreadRoots(
+              roomSurfaceEventEntries,
+              room,
+              pinnedThreadEvents,
+              standalone.standaloneRoots,
+              isRenderableRoot
+            ),
     [
+      compactViewRequested,
       warmPeek,
       pinnedThreadEvents,
       standalone.standaloneRoots,
