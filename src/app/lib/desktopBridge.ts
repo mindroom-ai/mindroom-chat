@@ -67,6 +67,8 @@ export type DesktopAccessBrowserStatus = {
   /** Non-null when the running desktop helper advertises browser connection modes. */
   mode: DesktopBrowserMode | null;
   cdp_url: string | null;
+  /** Non-null when the running desktop helper advertises loopback access policy. */
+  allow_loopback?: boolean | null;
   executable_path: string | null;
   user_data_dir: string | null;
   runtime: DesktopBrowserRuntimeState;
@@ -253,6 +255,7 @@ export type DesktopAccessSetBrowserConfigRequest = {
   enabled: boolean;
   mode?: DesktopBrowserMode;
   cdpUrl?: string | null;
+  allowLoopback?: boolean;
 };
 
 export type DesktopShellDecisionRequest = {

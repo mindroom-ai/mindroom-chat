@@ -466,6 +466,7 @@ describe('normalizeHelperStatus', () => {
         configured: true,
         mode: 'cdp',
         cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: true,
         executable_path: null,
         user_data_dir: null,
         runtime: 'available',
@@ -520,6 +521,7 @@ describe('normalizeHelperStatus', () => {
       configured: true,
       mode: 'cdp',
       cdp_url: 'http://127.0.0.1:9222',
+      allow_loopback: true,
       executable_path: null,
       user_data_dir: null,
       runtime: 'available',
@@ -541,6 +543,7 @@ describe('normalizeHelperStatus', () => {
       browser: {
         configured: true,
         mode: 'extension',
+        allow_loopback: false,
         runtime: 'available',
         extension: 'disconnected',
         extension_peer: {
@@ -557,6 +560,7 @@ describe('normalizeHelperStatus', () => {
       configured: true,
       mode: 'extension',
       cdp_url: null,
+      allow_loopback: false,
       executable_path: null,
       user_data_dir: null,
       runtime: 'available',
@@ -577,6 +581,7 @@ describe('normalizeHelperStatus', () => {
     const legacy = normalizeHelperStatus({
       browser: {
         configured: true,
+        allow_loopback: 'true',
         executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
         user_data_dir: '/Users/alice/ChromeProfile',
         runtime: 'missing',
@@ -589,6 +594,7 @@ describe('normalizeHelperStatus', () => {
       configured: true,
       mode: null,
       cdp_url: null,
+      allow_loopback: null,
       executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       user_data_dir: '/Users/alice/ChromeProfile',
       runtime: 'missing',
@@ -604,6 +610,7 @@ describe('normalizeHelperStatus', () => {
       configured: false,
       mode: null,
       cdp_url: null,
+      allow_loopback: null,
       executable_path: null,
       user_data_dir: null,
       runtime: 'unknown',

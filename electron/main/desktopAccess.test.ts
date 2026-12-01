@@ -243,6 +243,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           enabled: boolean;
           mode?: 'profile' | 'cdp' | 'extension';
           cdp_url?: string | null;
+          allow_loopback?: boolean;
           executable_path?: string | null;
           user_data_dir?: string | null;
         };
@@ -265,6 +266,11 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           configured: browser.enabled,
           mode: 'mode' in browser ? (browser.mode ?? prev.mode) : prev.mode,
           cdp_url: 'cdp_url' in browser ? (browser.cdp_url ?? null) : prev.cdp_url,
+          ...('allow_loopback' in browser && typeof browser.allow_loopback === 'boolean'
+            ? { allow_loopback: browser.allow_loopback }
+            : prev.allow_loopback !== undefined
+              ? { allow_loopback: prev.allow_loopback }
+              : {}),
           executable_path: browser.executable_path ?? null,
           user_data_dir: browser.user_data_dir ?? null,
           extension: browser.enabled ? 'disconnected' : 'disabled',
@@ -2554,11 +2560,17 @@ describe('desktop browser config IPC and policy', () => {
         enabled: false,
         mode: 'profile',
         cdpUrl: null,
+        allowLoopback: false,
       })
     ).toEqual({
       enabled: false,
       mode: 'profile',
       cdpUrl: null,
+      allowLoopback: false,
+    });
+    expect(parseBrowserConfigRequest({ enabled: true, allowLoopback: true })).toEqual({
+      enabled: true,
+      allowLoopback: true,
     });
 
     for (const invalid of [
@@ -2566,6 +2578,9 @@ describe('desktop browser config IPC and policy', () => {
       {},
       { enabled: 'yes' },
       { enabled: true, mode: 'unknown' },
+      { enabled: true, allowLoopback: null },
+      { enabled: true, allowLoopback: 'true' },
+      { enabled: true, allowLoopback: 1 },
       { enabled: true, mode: 'cdp', cdpUrl: 'file:///etc/passwd' },
       { enabled: true, mode: 'cdp', cdpUrl: 'http://example.com:9222' },
       { enabled: true, mode: 'cdp', cdpUrl: 'http://0.0.0.0:9222' },
@@ -2904,6 +2919,197 @@ describe('desktop browser config IPC and policy', () => {
             executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
             user_data_dir: '/Users/alice/Profile',
           },
+        },
+      },
+    ]);
+  });
+
+  const setupBrowserAccess = (
+    revision: number,
+    browserOverrides: Partial<NonNullable<DesktopAccessHelperStatus['browser']>>
+  ) => {
+    const initial = makeBaseStatus({
+      config: {
+        state: 'ready',
+        revision,
+        enabled: true,
+        controllers: [],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: false,
+      },
+      browser: { ...makeBaseStatus().browser!, ...browserOverrides },
+    });
+    const fake = createFakeBridgeClient(initial);
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir: makeTempDir(),
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+    return { fake, access };
+  };
+
+  it('sends allow_loopback, preserves it across partial updates, and rejects invalid IPC values', async () => {
+    const { fake, access } = setupBrowserAccess(5, {
+      configured: true,
+      mode: 'cdp',
+      cdp_url: 'http://127.0.0.1:9222',
+      allow_loopback: false,
+      extension: 'disconnected',
+    });
+    const mainFrame = { url: `${APP_ORIGIN}/`, origin: APP_ORIGIN };
+    const mainWc = { mainFrame, isDestroyed: () => false } as unknown as Electron.WebContents;
+    const mainEvent = { sender: mainWc, senderFrame: mainFrame };
+    registerDesktopAccessHandlers(
+      () => [mainWc],
+      () => [],
+      access
+    );
+    const setHandler = electronMocks.ipcHandlers.get('desktop:access-set-browser-config');
+
+    // Invalid non-boolean allowLoopback fails IPC parsing without consuming gesture.
+    access.noteGesture();
+    expect(await setHandler?.(mainEvent, { enabled: true, allowLoopback: 'yes' })).toEqual({
+      ok: false,
+      code: 'BAD_ARGUMENTS',
+    });
+
+    const enabledRes = (await setHandler?.(mainEvent, {
+      enabled: true,
+      allowLoopback: true,
+    })) as { ok: true; value: { status: DesktopAccessHelperStatus } };
+    expect(enabledRes.ok).toBe(true);
+    expect(enabledRes.value.status.browser).toMatchObject({
+      mode: 'cdp',
+      cdp_url: 'http://127.0.0.1:9222',
+      allow_loopback: true,
+    });
+
+    // Partial update preserves allow_loopback: true.
+    access.noteGesture();
+    const switchedRes = (await setHandler?.(mainEvent, {
+      enabled: true,
+      mode: 'extension',
+      cdpUrl: null,
+    })) as { ok: true; value: { status: DesktopAccessHelperStatus } };
+    expect(switchedRes.ok).toBe(true);
+    expect(switchedRes.value.status.browser).toMatchObject({
+      mode: 'extension',
+      cdp_url: null,
+      allow_loopback: true,
+    });
+
+    expect(fake.calls.map((c) => c.parameters)).toEqual([
+      {
+        expected_revision: 5,
+        browser: {
+          enabled: true,
+          executable_path: null,
+          user_data_dir: null,
+          mode: 'cdp',
+          cdp_url: 'http://127.0.0.1:9222',
+          allow_loopback: true,
+        },
+      },
+      {
+        expected_revision: 6,
+        browser: {
+          enabled: true,
+          executable_path: null,
+          user_data_dir: null,
+          mode: 'extension',
+          cdp_url: null,
+          allow_loopback: true,
+        },
+      },
+    ]);
+  });
+
+  it('falls back cleanly when an older helper rejects allow_loopback without losing mode or cdp_url', async () => {
+    const { fake, access } = setupBrowserAccess(3, {
+      configured: true,
+      mode: 'cdp',
+      cdp_url: 'http://127.0.0.1:9222',
+      allow_loopback: false,
+      extension: 'disconnected',
+    });
+    const originalRequest = fake.client.request;
+    fake.client.request = vi.fn(
+      async (action: string, parameters: Record<string, unknown> = {}) => {
+        if (
+          action === 'set_browser_config' &&
+          'allow_loopback' in (parameters.browser as Record<string, unknown>)
+        ) {
+          fake.calls.push({ action, parameters: structuredClone(parameters) });
+          throw new DesktopHelperError('invalid_request', 'Unknown field allow_loopback.');
+        }
+        return originalRequest(action, parameters);
+      }
+    ) as DesktopBridgeClient['request'];
+
+    access.noteGesture();
+    const res = await access.setBrowserConfig({ enabled: true, allowLoopback: true });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.status?.browser).toMatchObject({
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: null,
+      });
+    }
+
+    // Subsequent update omits allow_loopback and continues sending mode + cdp_url.
+    access.noteGesture();
+    const nextRes = await access.setBrowserConfig({ enabled: true, mode: 'profile', cdpUrl: null });
+    expect(nextRes.ok).toBe(true);
+    if (nextRes.ok) {
+      expect(nextRes.value.status?.browser).toMatchObject({
+        mode: 'profile',
+        cdp_url: null,
+        allow_loopback: null,
+      });
+    }
+
+    expect(fake.calls.map((c) => c.parameters)).toEqual([
+      {
+        expected_revision: 3,
+        browser: {
+          enabled: true,
+          executable_path: null,
+          user_data_dir: null,
+          mode: 'cdp',
+          cdp_url: 'http://127.0.0.1:9222',
+          allow_loopback: true,
+        },
+      },
+      {
+        expected_revision: 3,
+        browser: {
+          enabled: true,
+          executable_path: null,
+          user_data_dir: null,
+          mode: 'cdp',
+          cdp_url: 'http://127.0.0.1:9222',
+        },
+      },
+      {
+        expected_revision: 4,
+        browser: {
+          enabled: true,
+          executable_path: null,
+          user_data_dir: null,
+          mode: 'profile',
+          cdp_url: null,
         },
       },
     ]);
