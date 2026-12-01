@@ -36,6 +36,7 @@ const loaderOf = (threads: Record<string, MatrixEvent[]>) =>
   vi.fn((roomId: string, threadId: string) =>
     Promise.resolve({
       events: threads[`${roomId}|${threadId}`] ?? threads[threadId] ?? [],
+      edits: [],
       complete: true,
     })
   );
@@ -127,6 +128,7 @@ describe('loadThreadForkPrefix', () => {
       {
         loadThreadEvents: async () => ({
           events: [root('$p', 1), message('$a', 2, '$p')],
+          edits: [],
           complete: false,
         }),
       },

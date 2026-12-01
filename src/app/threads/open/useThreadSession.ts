@@ -381,28 +381,39 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               ? getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline())[0]
               : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
-            const completeCache = cacheResult?.shouldContinue === false;
-            if (completeCache && cachedPage?.relationSnapshotComplete) {
-              firstTimeline?.setPaginationToken(null, Direction.Backward);
-            } else {
-              reconcileCachedThreadBackwardToken({
-                cachedPage:
-                  completeCache && cachedPage ? { ...cachedPage, beforeToken: null } : cachedPage,
-                firstThreadTimeline: firstTimeline,
-                sdkRoot: thread?.rootEvent,
-                threadEvents,
-                threadId,
-              });
-            }
-            if (completeCache && firstTimeline?.getPaginationToken(Direction.Backward) === null) {
+            if (cacheResult?.shouldContinue === false) {
+              if (cachedPage?.relationSnapshotComplete) {
+                firstTimeline?.setPaginationToken(null, Direction.Backward);
+              } else if (cachedPage) {
+                // A complete page starts at the root. Where it reaches back past the SDK's loaded
+                // replies, the SDK cursor only says older relation events may exist, and Tuwunel
+                // returns one with every non-empty relations page.
+                reconcileCachedThreadBackwardToken({
+                  cachedPage: { ...cachedPage, beforeToken: null },
+                  firstThreadTimeline: firstTimeline,
+                  threadEvents,
+                  threadId,
+                });
+              }
+              const startsAtRoot =
+                cachedPage?.relationSnapshotComplete ||
+                firstTimeline?.getPaginationToken(Direction.Backward) === null;
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },
-                history: { ...current.history, hasMoreCachedBack: false },
+                history: startsAtRoot
+                  ? { ...current.history, hasMoreCachedBack: false }
+                  : current.history,
                 timelineRevision: current.timelineRevision + 1,
               }));
               return;
             }
+            reconcileCachedThreadBackwardToken({
+              cachedPage,
+              firstThreadTimeline: firstTimeline,
+              threadEvents,
+              threadId,
+            });
             if (shouldScrollToLatestOnOpen) {
               publish((current) => ({ ...current, open: { ...current.open, sdkReady: true } }));
               const refreshed = await refreshLatest(threadId, {
@@ -420,12 +431,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },
-                history: {
-                  hasMoreCachedBack: cachedPage
-                    ? cachedPage.hasMoreBefore || typeof cachedPage.beforeToken === 'string'
-                    : current.history.hasMoreCachedBack,
-                  tailLoaded: current.history.tailLoaded || !hasForwardGap,
-                },
+                history: hasForwardGap ? current.history : { ...current.history, tailLoaded: true },
                 timelineRevision: current.timelineRevision + 1,
               }));
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
@@ -437,7 +443,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               shouldScrollToLatestOnOpen,
               threadId,
             });
-            if (shouldScrollToLatestOnOpen && !cacheComplete) pinThreadToBottomOnOpen();
+            if (shouldScrollToLatestOnOpen) pinThreadToBottomOnOpen();
             if (!shouldScrollToLatestOnOpen && eventId && eventId !== threadId) {
               await runThreadOpenTargetEvent({
                 eventId,

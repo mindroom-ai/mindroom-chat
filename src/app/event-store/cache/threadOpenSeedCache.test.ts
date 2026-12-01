@@ -2,7 +2,7 @@ import { createClient, EventStatus, MatrixEvent, Room } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, describe, expect, it } from 'vitest';
-import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import { getEditedEvent } from '../../matrix/room';
 import { aggregateCachedRelationEvents, hydrateCachedEvents } from './eventCacheEditUtils';
 import { mergeThreadBackfillEvents } from './threadCacheSnapshot';
 import {
@@ -197,8 +197,12 @@ const showReply = (events: MatrixEvent[], compact: boolean): Shown => {
   aggregateCachedRelationEvents(seed, [timelineSet], undefined, redactedRelationTargets);
   const reply = seed.find((event) => event.getId() === '$reply');
   if (!reply) throw new Error('the seed lost the reply');
-  const content = getLatestMessageContent(reply, getEditedEvent('$reply', reply, timelineSet));
-  return { body: content.body, toolTrace: content[TOOL_TRACE_KEY] };
+  const content = getEditedEvent('$reply', reply, timelineSet)?.getContent()['m.new_content'] as
+    Record<string, unknown> | undefined;
+  return {
+    body: content ? content.body : reply.getOriginalContent().body,
+    toolTrace: content?.[TOOL_TRACE_KEY],
+  };
 };
 
 /** What the reply shows through the seed, checked against what the same events show without it. */

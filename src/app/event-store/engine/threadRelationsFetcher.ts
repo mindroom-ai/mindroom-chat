@@ -21,7 +21,14 @@
  *     explicitly excluded from that guard (see comment there).
  */
 
-import { Direction, type IEvent, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import {
+  Direction,
+  HTTPError,
+  MatrixError,
+  type IEvent,
+  type MatrixClient,
+  type MatrixEvent,
+} from 'matrix-js-sdk';
 import to from 'await-to-js';
 
 export const MAX_THREAD_FETCH_EVENTS = 5000;
@@ -32,6 +39,11 @@ export type ThreadRelationPageResult = {
   nextBatchToken: string | undefined;
   includesNestedRelations: boolean;
 };
+
+export const isThreadHistoryUnavailable = (error: unknown): boolean =>
+  (error instanceof HTTPError && (error.httpStatus === 403 || error.httpStatus === 404)) ||
+  (error instanceof MatrixError &&
+    (error.errcode === 'M_FORBIDDEN' || error.errcode === 'M_NOT_FOUND'));
 
 /**
  * Order thread seed events by (ts, event id). Deterministic under
@@ -51,9 +63,7 @@ const sortThreadSeedEvents = (events: MatrixEvent[]): MatrixEvent[] =>
  * caps pages and events; exact reads can request up to 2,000 pages.
  * Both stop on exhaustion or a repeated cursor.
  *
- * `isAborted` is cooperative — the fetch is only cancellable between
- * batches, not mid-request (see cooperative-abort v1 in
- * `backfillScheduler.ts`).
+ * `isAborted` polls the prewarm predicate between batches; `signal` can also cancel a request.
  */
 export async function fetchAllThreadRelations(
   mx: MatrixClient,
@@ -63,8 +73,15 @@ export async function fetchAllThreadRelations(
   isAborted: () => boolean,
   {
     drainToStart = false,
+    failOnUnavailable = false,
     mapEvent,
-  }: { drainToStart?: boolean; mapEvent?: (raw: IEvent) => MatrixEvent } = {}
+    signal,
+  }: {
+    drainToStart?: boolean;
+    failOnUnavailable?: boolean;
+    mapEvent?: (raw: IEvent) => MatrixEvent;
+    signal?: AbortSignal;
+  } = {}
 ): Promise<ThreadRelationPageResult | null> {
   const mapper = mapEvent ?? mx.getEventMapper();
   const allBatches: MatrixEvent[][] = [];
@@ -74,7 +91,8 @@ export async function fetchAllThreadRelations(
   let includesNestedRelations = true;
 
   const maxPages = drainToStart ? 2000 : MAX_THREAD_FETCH_ITERATIONS;
-  for (let iteration = 0; iteration < maxPages && !isAborted(); iteration += 1) {
+  const cancelled = () => signal?.aborted || isAborted();
+  for (let iteration = 0; iteration < maxPages && !cancelled(); iteration += 1) {
     if (nextBatchToken) {
       if (visitedTokens.has(nextBatchToken)) break;
       visitedTokens.add(nextBatchToken);
@@ -85,9 +103,15 @@ export async function fetchAllThreadRelations(
         dir: Direction.Backward,
         limit: batchSize,
         recurse: true,
+        abortSignal: signal,
         ...(nextBatchToken ? { from: nextBatchToken } : {}),
       })
     );
+    if (cancelled()) return null;
+    if (err && isThreadHistoryUnavailable(err)) {
+      if (failOnUnavailable) throw err;
+      return null;
+    }
     if (err || !relData) {
       if (iteration === 0) {
         if (err && drainToStart) throw err;
@@ -95,7 +119,6 @@ export async function fetchAllThreadRelations(
       }
       break;
     }
-    if (isAborted()) return null;
 
     const page: typeof relData & {
       recursion_depth?: unknown;
@@ -115,7 +138,7 @@ export async function fetchAllThreadRelations(
     if (!nextBatchToken || (!drainToStart && totalEventCount >= MAX_THREAD_FETCH_EVENTS)) break;
   }
 
-  if (isAborted()) return null;
+  if (cancelled()) return null;
 
   const events = sortThreadSeedEvents(allBatches.flat());
 

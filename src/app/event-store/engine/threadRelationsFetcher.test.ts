@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { HTTPError } from 'matrix-js-sdk';
 import { makeEvent, matrixClientMock } from '../../timeline/test-utils/RoomTimeline.test.shared';
 
 let fetchAllThreadRelations: typeof import('./threadRelationsFetcher').fetchAllThreadRelations;
@@ -41,6 +42,24 @@ describe('fetchAllThreadRelations', () => {
 
     expect(result).toBeNull();
     expect(mx.fetchRelations).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards prewarm pages on later access denial without rejecting', async () => {
+    const mx = makeFetchMx();
+    mx.fetchRelations
+      .mockResolvedValueOnce({ chunk: [makeRawEvent('$e1', 100)], next_batch: 'next' })
+      .mockRejectedValueOnce(new HTTPError('forbidden', 403));
+
+    const result = await fetchAllThreadRelations(
+      mx as never,
+      '!room:x',
+      '$thread',
+      200,
+      () => false
+    );
+
+    expect(result).toBeNull();
+    expect(mx.fetchRelations).toHaveBeenCalledTimes(2);
   });
 
   it('returns partial data when a later page fails', async () => {

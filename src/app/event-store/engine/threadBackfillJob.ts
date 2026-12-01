@@ -1,7 +1,7 @@
 /** Scheduler-owned /relations reads. Exact drains do not share the bounded prewarm job. */
 import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ThreadRelationPageResult } from './threadRelationsFetcher';
-import type { BackfillJobPriority, BackfillScheduler } from './backfillScheduler';
+import type { BackfillJobKind, BackfillJobPriority, BackfillScheduler } from './backfillScheduler';
 
 const THREAD_BACKFILL_BATCH_SIZE = 200;
 
@@ -10,16 +10,21 @@ export type EnqueueThreadBackfillArgs = {
   readonly scheduler: BackfillScheduler;
   readonly room: Room;
   readonly threadId: string;
+  readonly kind: Extract<
+    BackfillJobKind,
+    'thread-backfill' | 'thread-backfill-drain' | 'thread-backfill-read'
+  >;
   /**
    * Priority band. Callers that open a thread the user is looking at
    * pass 0; background resume-style callers pass a higher band (P4.4
    * overview-resume uses band 2).
    */
   readonly priority?: BackfillJobPriority;
-  readonly drainToStart?: boolean;
   readonly mapEvent?: (raw: IEvent) => MatrixEvent;
-  /** Optional cancellation for bounded background prewarm, not shared exact reads. */
+  /** Poll only for shared, bounded background prewarm. */
   readonly shouldContinue?: () => boolean;
+  /** A caller-owned read does not share another read's request or cancellation. */
+  readonly signal?: AbortSignal;
 };
 
 /**
@@ -34,26 +39,13 @@ export type ThreadBackfillResult = ThreadRelationPageResult | null;
 export const enqueueThreadBackfillJob = (
   args: EnqueueThreadBackfillArgs
 ): Promise<ThreadBackfillResult> => {
-  const {
-    mx,
-    scheduler,
-    room,
-    threadId,
-    priority = 0,
-    drainToStart,
-    mapEvent,
-    shouldContinue,
-  } = args;
+  const { mx, scheduler, room, threadId, kind, priority = 0, mapEvent, shouldContinue } = args;
   return scheduler.enqueue<ThreadBackfillResult>({
     roomId: room.roomId,
     threadId,
-    // Read-only history must not share mapped SDK instances with a cache-writing prewarm.
-    kind: drainToStart
-      ? 'thread-backfill-drain'
-      : mapEvent
-        ? 'thread-backfill-read'
-        : 'thread-backfill',
+    kind,
     priority,
+    owner: args.signal,
     execute: async (signal) => {
       if (signal.aborted) return null;
       const { fetchAllThreadRelations } = await import('./threadRelationsFetcher');
@@ -63,9 +55,13 @@ export const enqueueThreadBackfillJob = (
         room.roomId,
         threadId,
         THREAD_BACKFILL_BATCH_SIZE,
-        // A caller may stop using a shared drain, but only the scheduler can cancel it.
-        () => signal.aborted || (!drainToStart && !mapEvent && shouldContinue?.() === false),
-        { drainToStart, mapEvent }
+        () => kind === 'thread-backfill' && shouldContinue?.() === false,
+        {
+          drainToStart: kind === 'thread-backfill-drain',
+          failOnUnavailable: kind !== 'thread-backfill',
+          mapEvent,
+          signal,
+        }
       );
     },
   });

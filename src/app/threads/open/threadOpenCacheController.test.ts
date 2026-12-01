@@ -141,6 +141,5 @@ describe('refreshLatestThreadSlice', () => {
     expect(result?.hasMoreCachedBack).toBe(false);
     expect(paginateEventTimeline).not.toHaveBeenCalled();
     expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
-    expect(persistThreadEventCache.mock.calls[0]?.[5]).toBe(false);
   });
 });

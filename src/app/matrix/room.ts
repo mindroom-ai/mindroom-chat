@@ -415,23 +415,13 @@ const getNewContent = (edit: MatrixEvent): Record<string, unknown> | undefined =
  * borrowed the status from (an agent's later edit by hand carries none). The time is kept in the
  * content the status was written to, so it survives the event cache.
  */
-// Keep the SDK event identity for legacy row readers without writing into its wire or clear content.
-const resolvedMetadata = new WeakMap<object, IContent>();
-
-const ownEditStreamFinishTs = (edit: {
+export const getEditStreamFinishTs = (edit: {
   getTs(): number;
   getContent(): Record<string, unknown>;
 }): number => {
   const newContent = edit.getContent()['m.new_content'];
   const borrowedTs = isRecord(newContent) ? newContent[STREAM_STATUS_TS_KEY] : undefined;
   return typeof borrowedTs === 'number' ? borrowedTs : edit.getTs();
-};
-
-export const getEditStreamFinishTs = (
-  edit: Parameters<typeof ownEditStreamFinishTs>[0]
-): number => {
-  const ts: unknown = resolvedMetadata.get(edit)?.[STREAM_STATUS_TS_KEY];
-  return typeof ts === 'number' ? ts : ownEditStreamFinishTs(edit);
 };
 
 const carriesStreamStatus = (edit: MatrixEvent): boolean =>
@@ -457,17 +447,20 @@ const getBorrowableMetadata = (
  * a sidecar), so the newest edit borrows MindRoom metadata it lacks from the sender's older edits,
  * newest first (`getBorrowableMetadata`). What the newest edit's wrapper carries already stays as
  * it is. A borrowed stream status remembers when the edit that carries it was sent
- * (`getEditStreamFinishTs`).
+ * (`getEditStreamFinishTs`). `candidates` includes `latest` and only readable, non-redacted
+ * replacements for the same message by its sender.
  */
-const resolveBorrowedMetadata = (
+export const resolveBorrowedMetadata = (
   latest: MatrixEvent,
-  candidates: MatrixEvent[]
-): IContent | undefined => {
+  candidates: readonly MatrixEvent[]
+): Record<string, unknown> | undefined => {
+  if (candidates.length < 2) return undefined;
   const newContent = getNewContent(latest);
-  if (!newContent || candidates.length < 2) return undefined;
+  if (!newContent) return undefined;
   const older = candidates
     .filter((candidate) => candidate !== latest && candidate.getId() !== latest.getId())
     .sort((a, b) => (isEventOrderedAfter(a, b) ? -1 : 1));
+  if (older.length === 0) return undefined;
   const borrowed = getBorrowableMetadata(older.map((edit) => edit.getContent()));
   const wrapper = latest.getContent();
   for (const key of Object.keys(borrowed)) {
@@ -475,10 +468,10 @@ const resolveBorrowedMetadata = (
       delete borrowed[key];
     } else if (key === STREAM_STATUS_KEY) {
       const source = older.find(carriesStreamStatus);
-      if (source) borrowed[STREAM_STATUS_TS_KEY] = ownEditStreamFinishTs(source);
+      if (source) borrowed[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
     }
   }
-  return borrowed;
+  return Object.keys(borrowed).length > 0 ? borrowed : undefined;
 };
 
 const getRelationEdits = (
@@ -579,8 +572,8 @@ export const getEditedEvent = (
   const latest = getLatestEdit(mEvent, candidates);
   if (latest) {
     const borrowed = resolveBorrowedMetadata(latest, candidates);
-    if (borrowed) resolvedMetadata.set(latest, borrowed);
-    else resolvedMetadata.delete(latest);
+    // Live callers inspect the returned SDK event's content directly.
+    if (borrowed) Object.assign(getNewContent(latest)!, borrowed);
   }
   return latest;
 };
@@ -700,8 +693,7 @@ const readMessageContent = (
 export const getLatestMessageContent = (
   targetEvent: MatrixEvent,
   editedEvent: MatrixEvent | undefined
-): IContent =>
-  readMessageContent(targetEvent, editedEvent, editedEvent && resolvedMetadata.get(editedEvent));
+): IContent => readMessageContent(targetEvent, editedEvent);
 
 /** Resolve only these replacements, without changing the target or any replacement. */
 export const resolveMessageEdits = (target: MatrixEvent, candidates: readonly MatrixEvent[]) => {

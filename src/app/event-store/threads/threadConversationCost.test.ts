@@ -133,14 +133,72 @@ describe('summarizeThreadConversationCost', () => {
         isTrustedSender,
         getEdits: () => [opaque, finish],
       });
-      expect(cost?.complete).toBe(!newer);
-      expect(cost?.byEventId.get('$r1')).toMatchObject({ usd: 2, hasUnknownCost: newer });
+      if (newer) {
+        expect(cost).toBeUndefined();
+        return;
+      }
+      expect(cost?.complete).toBe(true);
+      expect(cost?.byEventId.get('$r1')).toMatchObject({ usd: 2, hasUnknownCost: false });
       expect(cost?.tokensByEventId.get('$r1')).toMatchObject({
         counts: { input: 100, output: 50 },
-        hasUnknownUsage: newer,
+        hasUnknownUsage: false,
       });
     }
   );
+
+  it('excludes a superseded reply from the floor until its replacement decrypts', () => {
+    const priced = (id: string, usd: number, output: number) =>
+      message(id, AGENT, undefined, {
+        'io.mindroom.ai_run': { version: 1, cost: { usd }, usage: { output_tokens: output } },
+      });
+    const original = priced('$r1', 1, 100);
+    const later = priced('$r2', 2, 50);
+    const clear = edit('$e1', '$r1', '0.10');
+    const replacement = new MatrixEvent({
+      ...clear.event,
+      type: 'm.room.encrypted',
+      content: { 'm.relates_to': clear.getRelation() ?? undefined },
+    });
+    const summarize = (events: MatrixEvent[]) =>
+      summarizeThreadConversationCost(events, {
+        historyComplete: true,
+        isTrustedSender,
+        getEdits: (event) => (event === original ? [replacement] : []),
+      });
+
+    const floor = summarize([original, later]);
+    expect(floor?.complete).toBe(false);
+    expect(floor?.replies).toEqual([{ eventId: '$r2', usd: 2 }]);
+    expect(floor?.byEventId.get('$r2')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: true });
+    expect(floor?.tokensByEventId.get('$r2')).toEqual({
+      counts: { output: 50 },
+      replyCount: 1,
+      hasUnknownUsage: true,
+    });
+
+    const carry = summarize([priced('$prior', 0.5, 20), original, later]);
+    expect(carry?.byEventId.get('$r1')).toEqual({ usd: 0.5, replyCount: 1, hasUnknownCost: true });
+    expect(carry?.tokensByEventId.get('$r1')).toEqual({
+      counts: { output: 20 },
+      replyCount: 1,
+      hasUnknownUsage: true,
+    });
+
+    replacement['setClearData']({
+      clearEvent: {
+        type: clear.getType(),
+        content: { ...clear.getContent(), 'm.new_content': priced('$r1', 0.1, 5).getContent() },
+      },
+    });
+    const exact = summarize([original, later]);
+    expect(exact?.complete).toBe(true);
+    expect(exact?.byEventId.get('$r2')).toEqual({ usd: 2.1, replyCount: 2, hasUnknownCost: false });
+    expect(exact?.tokensByEventId.get('$r2')).toEqual({
+      counts: { output: 55 },
+      replyCount: 2,
+      hasUnknownUsage: false,
+    });
+  });
 
   it('counts a readable final edit exactly even without the original placeholder’s key', () => {
     const reply = new MatrixEvent({

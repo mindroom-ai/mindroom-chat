@@ -95,24 +95,20 @@ const openFixture = () => {
     },
     viewport: { resetForOpen: vi.fn(), resetAfterLeave: vi.fn(), requestLatestPin: vi.fn() },
   };
-  const cache = (
-    complete = true,
-    replies = [reply],
-    page: Partial<ThreadCachedSnapshot['cachedPage']> = {}
-  ) => {
-    const cachedPage = {
-      events: replies.map((event) => event.event),
-      rootEvent: root.event,
-      hasMoreBefore: !complete,
-      beforeToken: complete ? null : 'older',
-      tailLoaded: complete,
-      snapshotComplete: complete,
-      relationSnapshotComplete: complete,
-      expectedReplyCount: 1,
-      ...page,
-    } as ThreadCachedSnapshot['cachedPage'];
-    return { ...cachedPage, events: [root, ...replies], cachedPage };
-  };
+  const cache = (complete = true) =>
+    ({
+      events: [root, reply],
+      cachedPage: {
+        events: [reply.event],
+        rootEvent: root.event,
+        hasMoreBefore: !complete,
+        beforeToken: complete ? null : 'older',
+        tailLoaded: complete,
+        snapshotComplete: complete,
+        relationSnapshotComplete: complete,
+        expectedReplyCount: 1,
+      },
+    }) as unknown as ThreadCachedSnapshot;
   return { runtime, root, reply, timeline, bootstrap, context, rendered, cache, getThread };
 };
 
@@ -366,103 +362,6 @@ describe('thread session opening', () => {
       await act(async () => undefined);
       await act(async () => bootstrap.resolve(false));
       expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('server-older');
-      expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
-    } finally {
-      view.unmount();
-    }
-  });
-
-  it('drains the server cursor when the complete cache starts after the loaded replies', async () => {
-    const fixture = openFixture();
-    const bootstrap = deferred<boolean>();
-    fixture.bootstrap.mockReturnValueOnce(bootstrap.promise).mockImplementationOnce(async () => {
-      fixture.timeline.setPaginationToken(null, Direction.Backward);
-      return false;
-    });
-    fixture.timeline.setPaginationToken('server-older', Direction.Backward);
-    const cache = fixture.cache();
-    const laterReply = { ...fixture.reply.event, event_id: '$later', origin_server_ts: 3 };
-    vi.mocked(loadThreadCachedSnapshot)
-      .mockReset()
-      .mockResolvedValue({
-        ...cache,
-        cachedPage: {
-          ...cache.cachedPage,
-          events: [laterReply],
-          relationSnapshotComplete: false,
-          beforeToken: undefined,
-        },
-      });
-    const view = renderOpen(fixture.runtime, {
-      roomId: fixture.runtime.room.roomId,
-      threadId: '$a',
-    });
-    try {
-      await act(async () => undefined);
-      const pinsAfterCache = vi.mocked(fixture.runtime.viewport.requestLatestPin).mock.calls.length;
-      expect(pinsAfterCache).toBeGreaterThan(0);
-      await act(async () => bootstrap.resolve(false));
-      expect(fixture.runtime.viewport.requestLatestPin).toHaveBeenCalledTimes(pinsAfterCache);
-      expect(fixture.bootstrap).toHaveBeenCalledTimes(2);
-      expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBeNull();
-      expect(view.session.snapshot.history.hasMoreCachedBack).toBe(false);
-    } finally {
-      view.unmount();
-    }
-  });
-
-  it('clears the SDK backward availability on a targeted cache hit', async () => {
-    const fixture = openFixture();
-    const bootstrap = deferred<boolean>();
-    fixture.bootstrap.mockReturnValue(bootstrap.promise);
-    fixture.timeline.setPaginationToken('server-older', Direction.Backward);
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(fixture.cache());
-    const view = renderOpen(fixture.runtime, {
-      roomId: fixture.runtime.room.roomId,
-      threadId: '$a',
-      eventId: '$reply',
-    });
-    try {
-      await act(async () => undefined);
-      await act(async () => bootstrap.resolve(false));
-      expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBeNull();
-      expect(view.session.snapshot.history.hasMoreCachedBack).toBe(false);
-    } finally {
-      view.unmount();
-    }
-  });
-
-  it('uses a matching cache cursor when an attached room reply hides a gap', async () => {
-    const fixture = openFixture();
-    const { room } = fixture.runtime;
-    const ordinary = new MatrixEvent({
-      ...fixture.reply.event,
-      event_id: '$ordinary',
-      origin_server_ts: 3,
-      content: {
-        msgtype: 'm.text',
-        body: 'Quoting the root',
-        'm.relates_to': { 'm.in_reply_to': { event_id: '$a' } },
-      },
-    });
-    ordinary.setThreadId('$a');
-    fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 2 } } });
-    fixture.getThread.mockReturnValue({
-      ...room.getThread('$a'),
-      events: [fixture.reply, ordinary],
-    } as Thread);
-    fixture.timeline.setPaginationToken(null, Direction.Backward);
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
-      fixture.cache(false, [fixture.reply], { beforeToken: 'before-second' })
-    );
-    const view = renderOpen(fixture.runtime, {
-      roomId: room.roomId,
-      threadId: '$a',
-      eventId: '$reply',
-    });
-    try {
-      await act(async () => undefined);
-      expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('before-second');
       expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
     } finally {
       view.unmount();

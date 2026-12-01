@@ -28,13 +28,13 @@ export type ThreadConversationCost = {
   historyComplete: boolean;
   /** Whether history and cost are both complete across the whole thread. */
   complete: boolean;
-  /** The conversation's cost through each priced reply. */
+  /** The conversation's cost through priced replies, or the prior floor at unreadable replies. */
   byEventId: ReadonlyMap<string, ConversationCostTotal>;
   /** Each priced reply's cost, its subagents' included, in thread order. */
   replies: readonly { eventId: string; usd: number }[];
   /**
-   * The conversation's tokens by kind through each reply that reported any. Only a reply's own:
-   * the metadata gives its subagents' cost, not their tokens.
+   * The conversation's tokens by kind through replies that reported any, or the prior floor at
+   * unreadable replies. The metadata gives subagents' cost, not their tokens.
    */
   tokensByEventId: ReadonlyMap<string, ConversationTokenTotal>;
 };
@@ -72,19 +72,34 @@ export const summarizeThreadConversationCost = (
     if (!eventId || reactionOrEditEvent(event) || event.isRedacted()) return;
     if (!isTrustedSender(sender) || ignoredUserIds?.has(sender)) return;
     const { shown, content, pending } = resolveMessageEdits(event, getEdits?.(event) ?? []);
+    const originalUnreadable = isUnreadableYet(event);
+    if (
+      (!shown && originalUnreadable) ||
+      pending.some((edit) => !shown || isEventOrderedAfter(edit, shown))
+    ) {
+      // A superseded revision's spend and usage need not be part of the final reply.
+      hasUnknownCost = true;
+      hasUnknownUsage = true;
+      if (replyCount > 0) {
+        byEventId.set(eventId, { usd: micros / MICROS_PER_USD, replyCount, hasUnknownCost });
+      }
+      if (tokenReplyCount > 0) {
+        tokensByEventId.set(eventId, {
+          counts: tokens,
+          replyCount: tokenReplyCount,
+          hasUnknownUsage,
+        });
+      }
+      return;
+    }
     const run = getAiRunInfo(content);
     const replyTokens = run ? getAiRunTokenCounts(run) : {};
     const hasTokens = Object.keys(replyTokens).length > 0;
-    const originalUnreadable = isUnreadableYet(event);
-    const unreadable =
-      (!shown && originalUnreadable) ||
-      pending.some((edit) => !shown || isEventOrderedAfter(edit, shown));
-    const olderUnreadable = (!!shown && originalUnreadable) || pending.length > 0;
+    const olderUnreadable = originalUnreadable || pending.length > 0;
     const endedEarly = [run?.status, getStreamStatusFromContent(content)].some(
       (ending) => ending && UNKNOWN_COST_ENDINGS.has(ending)
     );
     hasUnknownCost ||=
-      unreadable ||
       (olderUnreadable &&
         run?.costUsd === undefined &&
         run?.subagentsCostUsd === undefined &&
@@ -92,7 +107,6 @@ export const summarizeThreadConversationCost = (
       run?.costUnknown === true ||
       (endedEarly && run?.costUnknown !== false && run?.costUsd === undefined);
     hasUnknownUsage ||=
-      unreadable ||
       (olderUnreadable && !hasTokens) ||
       (endedEarly && run?.inputTokens === undefined && run?.outputTokens === undefined);
     if (hasTokens) {

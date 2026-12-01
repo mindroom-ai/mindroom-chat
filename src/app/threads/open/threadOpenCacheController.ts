@@ -1,7 +1,5 @@
 import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import to from 'await-to-js';
-import { isThreadHistoryEvent } from '../../event-store/threads/threadFork';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import {
@@ -94,7 +92,7 @@ export const hydrateThreadFromCache = async (
     threadId: expectedThreadId,
     rootEvent: liveRootMatrixEvent,
     cachedRootEvent: cachedRootMatrixEvent,
-    cachedEvents: cachedEvents.filter((event) => isThreadHistoryEvent(event, expectedThreadId)),
+    cachedEvents,
     beforeToken: cachedPage.beforeToken,
     hasMoreBefore: cachedPage.hasMoreBefore,
     expectedReplyCount: authoritativeExpectedReplyCount,
@@ -182,9 +180,6 @@ export const refreshLatestThreadSlice = async (
   }
   if (!currentThread) return undefined;
   const threadTimelineSet = currentThread.getUnfilteredTimelineSet();
-  const startedWithCursor = !!getLinkedTimelines(
-    threadTimelineSet.getLiveTimeline()
-  )[0]?.getPaginationToken(Direction.Backward);
   for (let iteration = 0; iteration < MAX_THREAD_FETCH_ITERATIONS; iteration += 1) {
     if (shouldAbortRefresh()) return undefined;
 
@@ -207,17 +202,13 @@ export const refreshLatestThreadSlice = async (
   const rootEvent = currentThread.rootEvent ?? room.findEventById(expectedThreadId);
   const firstThreadTimeline = getLinkedTimelines(threadTimelineSet.getLiveTimeline())[0];
   const backwardToken = firstThreadTimeline?.getPaginationToken(Direction.Backward) ?? null;
-  const snapshotComplete =
-    (startedWithCursor ||
-      allEvents.some((event) => event.getId() === expectedThreadId) ||
-      (rootEvent !== undefined && getKnownThreadReplyCount(rootEvent) !== undefined)) &&
-    isCompleteFetchedThreadSnapshot(
-      room,
-      expectedThreadId,
-      rootEvent,
-      allEvents.filter((event) => isThreadHistoryEvent(event, expectedThreadId)),
-      backwardToken
-    );
+  const snapshotComplete = isCompleteFetchedThreadSnapshot(
+    room,
+    expectedThreadId,
+    rootEvent,
+    rootEvent ? [rootEvent, ...allEvents] : allEvents,
+    backwardToken
+  );
 
   if (allEvents.length > 0) {
     saveThreadOpenSeedSnapshot(room, expectedThreadId, allEvents);

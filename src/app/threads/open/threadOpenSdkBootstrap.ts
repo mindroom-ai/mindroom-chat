@@ -9,8 +9,6 @@ import {
 import to from 'await-to-js';
 import { flushThreadSyncGap } from './activeThreadSyncGaps';
 import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
-import { isThreadHistoryEvent } from '../../event-store/threads/threadFork';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { isPendingLocalEchoThreadRoot } from '../../event-store/threads/threadRouteUtils';
 import {
@@ -269,52 +267,24 @@ export const runThreadOpenSdkBootstrap = async ({
 export const reconcileCachedThreadBackwardToken = ({
   cachedPage,
   firstThreadTimeline,
-  sdkRoot,
   threadEvents,
   threadId,
 }: {
   cachedPage?: HydratedThreadCachePage;
   firstThreadTimeline?: EventTimeline;
-  sdkRoot?: MatrixEvent;
   threadEvents: MatrixEvent[];
   threadId: string;
 }): void => {
-  if (!firstThreadTimeline || cachedPage?.beforeToken === undefined) return;
-  const cursor = cachedPage.beforeToken;
-  const earliest = findEarliestLoadedThreadReplyByCacheOrder(threadEvents, threadId);
-  const cachedEarliest = findEarliestLoadedThreadReplyByCacheOrder(
-    cachedPage.hydratedEvents ?? [],
-    threadId
-  );
-  const sdkAnchor = getThreadCursorAnchor(earliest?.event);
-  const cacheAnchor = getThreadCursorAnchor(cachedEarliest?.event);
-  if (!cacheAnchor || (sdkAnchor && compareCachedPaginationAnchors(cacheAnchor, sdkAnchor) > 0))
-    return;
+  const cachedEarliestAnchor = getThreadCursorAnchor(cachedPage?.events[0]);
+  const earliestThreadReply = findEarliestLoadedThreadReplyByCacheOrder(threadEvents, threadId);
+  const threadTimelineAnchor = getThreadCursorAnchor(earliestThreadReply?.event);
   if (
-    cursor === null &&
-    (!cachedPage.snapshotComplete ||
-      (earliest && !cachedPage.events.some((event) => event.event_id === earliest.getId())))
-  )
-    return;
-  if (
-    typeof cursor === 'string' &&
-    firstThreadTimeline.getPaginationToken(Direction.Backward) === null
+    firstThreadTimeline &&
+    cachedPage?.beforeToken !== undefined &&
+    cachedEarliestAnchor &&
+    (!threadTimelineAnchor ||
+      compareCachedPaginationAnchors(threadTimelineAnchor, cachedEarliestAnchor) >= 0)
   ) {
-    const count = sdkRoot && getKnownThreadReplyCount(sdkRoot);
-    const reachedStart = threadEvents.some((event) => event.getId() === threadId);
-    // A cache token can recover a missing SDK page, but must not reopen an exhausted thread.
-    if (
-      count === undefined
-        ? reachedStart
-        : new Set(
-            threadEvents.flatMap((event) =>
-              event.getId() !== threadId && isThreadHistoryEvent(event, threadId)
-                ? [event.getId()]
-                : []
-            )
-          ).size >= count
-    )
-      return;
+    firstThreadTimeline.setPaginationToken(cachedPage.beforeToken ?? null, Direction.Backward);
   }
-  firstThreadTimeline.setPaginationToken(cursor, Direction.Backward);
 };

@@ -275,12 +275,12 @@ describe('a fork draft', () => {
       const { threadConversationCost } = renderer!.root.findByType(TimelineViewport).props;
       const readDraft: ReadConversationCost | undefined = threadConversationCost?.read;
       expect(readDraft).toBeDefined();
-      const signal = new AbortController().signal;
+      const controller = new AbortController();
       const costs = await new Promise<CostRead>((resolve) => {
-        readDraft!(signal, (value) => {
+        readDraft!(controller.signal, (value) => {
           if (value.status !== 'loading') resolve(value);
         });
-      });
+      }).finally(() => controller.abort());
       expect(costs.cost?.replies).toEqual([
         { eventId: '$a', usd: 1 },
         { eventId: '$b', usd: 1 },

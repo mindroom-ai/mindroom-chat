@@ -38,13 +38,13 @@ const roomId = '!room:example.org';
 const rootId = '$thread';
 const ownId = '@reader:example.org';
 const middleId = '@middle:example.org';
-const optionsFor = (ids: string[], replyCount = 2): UseThreadWritersBackfillOptions => {
+const optionsFor = (ids: string[]): UseThreadWritersBackfillOptions => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ownId });
   return {
     room: new Room(roomId, mx, ownId),
     mx,
     sessionId,
-    records: new Map(ids.map((id) => [id, { status: { replyCount } } as ThreadRecord])),
+    records: new Map(ids.map((id) => [id, { status: { replyCount: 2 } } as ThreadRecord])),
     fetchMissing: false,
     onApplyThreadRelations: vi.fn(),
     onStoreThreadSummary: vi.fn<() => void>(),
@@ -125,83 +125,6 @@ it.each(['empty', 'partial'] as const)(
   }
 );
 
-it('does not claim all writers from the newest page of a complete thread snapshot', async () => {
-  const options = optionsFor([rootId]);
-  const newest = Array.from({ length: 200 }, (_, index) => ({
-    ...replies[1]!,
-    event_id: `$new-${index}`,
-    origin_server_ts: index + 3,
-  }));
-  await saveThreadEventsToCache(
-    sessionId,
-    roomId,
-    rootId,
-    [replies[0]!, ...newest],
-    message(rootId, ownId, 1),
-    null,
-    true,
-    true,
-    201,
-    true
-  );
-  renderHook(() => useThreadWritersBackfill(options));
-  await flushCacheRead();
-  const page = (await read.mock.results[0]?.value)?.get(rootId);
-  expect(page).toMatchObject({ hasMoreBefore: true, relationSnapshotComplete: true });
-  expect(page?.events).toHaveLength(200);
-  await vi.waitFor(() =>
-    expect(getThreadWriters(options.room).get(rootId)).toEqual({
-      senderIds: [ownId],
-      complete: false,
-    })
-  );
-});
-
-it('backfills writers when the fresh reply count exceeds an exhausted cached relations snapshot', async () => {
-  const options = optionsFor([rootId], 55);
-  const root = message(rootId, ownId, 1);
-  const all = Array.from({ length: 55 }, (_, i) => ({
-    ...replies[i < 50 ? 1 : 0]!,
-    event_id: `$reply-${i}`,
-    origin_server_ts: i + 2,
-    unsigned: {},
-  }));
-  await saveThreadEventsToCache(
-    sessionId,
-    roomId,
-    rootId,
-    all.slice(0, 50),
-    root,
-    null,
-    true,
-    true,
-    50,
-    true
-  );
-  vi.spyOn(options.room, 'findEventById').mockReturnValue(new MatrixEvent(root));
-  const relations = vi
-    .spyOn(options.mx, 'fetchRelations')
-    .mockResolvedValue({ chunk: [...all].reverse() });
-  const view = renderHook(useThreadWritersBackfill, { initialProps: options });
-  await flushCacheRead();
-  const page = (await read.mock.results[0]?.value)?.get(rootId);
-  expect(page).toMatchObject({ hasMoreBefore: false, relationSnapshotComplete: true });
-  await vi.waitFor(() =>
-    expect(getThreadWriters(options.room).get(rootId)).toEqual({
-      senderIds: [ownId],
-      complete: false,
-    })
-  );
-  expect(relations).not.toHaveBeenCalled();
-
-  view.rerender({ ...options, fetchMissing: true });
-  await vi.waitFor(() => expect(relations).toHaveBeenCalledOnce());
-  await vi.waitFor(() => {
-    const events = vi.mocked(options.onApplyThreadRelations).mock.calls[0]?.[0].events;
-    expect(events?.some((event) => event.getSender() === middleId)).toBe(true);
-  });
-});
-
 it('retries a rejected cache read on remount', async () => {
   await saveThreadEventsToCache(sessionId, roomId, rootId, replies);
   read.mockRejectedValueOnce(new Error('Transient IndexedDB failure'));
@@ -249,7 +172,7 @@ it.each([
 it.each(['resume', 'abort'])('yields during writer extraction before %s', async (action) => {
   vi.useFakeTimers();
   const unprocessed = '$later';
-  const options = optionsFor([rootId, unprocessed], 1);
+  const options = optionsFor([rootId, unprocessed]);
   const processed = new Set<string>();
   vi.spyOn(performance, 'now').mockImplementation(() => processed.size * 13);
   const page = (id: string) => ({

@@ -5,8 +5,9 @@ import {
   getSerializedRelationEvent,
   isSameSenderEditEvent,
 } from '../../matrix/editEvent';
-import { getLatestEdit, isEventOrderedAfter } from '../../matrix/room';
+import { getLatestEdit, isEventOrderedAfter, resolveBorrowedMetadata } from '../../matrix/room';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
+import { isRecord } from '../../lib/isRecord';
 import { countCacheProbe } from './cacheProbe';
 import {
   collectKnownRedactedEventIds,
@@ -345,17 +346,19 @@ export const reconcileRelationEventsWithAggregation = (
   });
 };
 
-export const hydrateCachedEvents = ({
-  room,
-  events,
-  timelineSets,
-  seenRelationEventIds,
-}: {
+type HydrateCachedEventsArgs = {
   room: Room;
   events: MatrixEvent[];
   timelineSets?: Array<EventTimelineSet | undefined>;
   seenRelationEventIds?: Set<string>;
-}): RedactedRelationTarget[] => {
+};
+
+const hydrateCacheBatch = ({
+  room,
+  events,
+  timelineSets,
+  seenRelationEventIds,
+}: HydrateCachedEventsArgs) => {
   const redactedRelationTargets = applyCachedRedactions(room, events);
   const rawEvents = events.map((event) => event.event);
   // `applyCachedRedactions` has already applied every in-batch redaction, so
@@ -381,8 +384,11 @@ export const hydrateCachedEvents = ({
       redactedRelationTargets
     );
   }
-  return redactedRelationTargets;
+  return { redactedRelationTargets, isKnownRedacted };
 };
+
+export const hydrateCachedEvents = (args: HydrateCachedEventsArgs): RedactedRelationTarget[] =>
+  hydrateCacheBatch(args).redactedRelationTargets;
 
 /**
  * ISSUE-207 P1.4 (finding F5, decision D5): standalone same-sender `m.replace`
@@ -411,7 +417,7 @@ export const serializeEventsForCache = (
   options?: { clone?: boolean }
 ): Partial<IEvent>[] => {
   const clone = options?.clone ?? true;
-  hydrateCachedEvents({ room, events });
+  const { isKnownRedacted } = hydrateCacheBatch({ room, events });
   // SDK pending status is not part of the wire event. Keep the previous durable
   // row until confirmation, rather than replay a local revision as server truth.
   const confirmedEvents = events.filter(
@@ -420,6 +426,7 @@ export const serializeEventsForCache = (
 
   const serializedEvents = new Map<string, Partial<IEvent>>();
   const eventById = new Map<string, MatrixEvent>();
+  const droppedEditsByTarget = new Map<string, MatrixEvent[]>();
 
   confirmedEvents.forEach((mEvent) => {
     const eventId = mEvent.getId();
@@ -433,7 +440,19 @@ export const serializeEventsForCache = (
     const rawEvent = mEvent.event as Partial<IEvent> | undefined;
     if (!eventId || !rawEvent) return;
 
-    if (isStandaloneSameSenderReplace(mEvent, eventById)) return;
+    if (isStandaloneSameSenderReplace(mEvent, eventById)) {
+      if (
+        !mEvent.isEncrypted() &&
+        isRecord(rawEvent.content?.['m.new_content']) &&
+        !isKnownRedacted(mEvent)
+      ) {
+        const targetId = getTargetEventId(mEvent)!;
+        const dropped = droppedEditsByTarget.get(targetId);
+        if (dropped) dropped.push(mEvent);
+        else droppedEditsByTarget.set(targetId, [mEvent]);
+      }
+      return;
+    }
 
     serializedEvents.set(eventId, clone ? cloneRawEvent(rawEvent) : rawEvent);
   });
@@ -443,8 +462,22 @@ export const serializeEventsForCache = (
     if (!replacingEvent || replacingEvent.getSender() !== mEvent.getSender()) return;
 
     const targetRawEvent = serializedEvents.get(eventId);
-    const replacementRawEvent = replacingEvent.event as Partial<IEvent> | undefined;
+    let replacementRawEvent = replacingEvent.event as Partial<IEvent> | undefined;
     if (!targetRawEvent || !replacementRawEvent) return;
+
+    const dropped = droppedEditsByTarget.get(eventId);
+    const content = replacementRawEvent.content;
+    const newContent: unknown = content?.['m.new_content'];
+    // Fold metadata into a copy of the wire content, never into a live edit or ciphertext.
+    if (dropped && !replacingEvent.isEncrypted() && isRecord(newContent)) {
+      const borrowed = resolveBorrowedMetadata(replacingEvent, [replacingEvent, ...dropped]);
+      if (borrowed) {
+        replacementRawEvent = {
+          ...replacementRawEvent,
+          content: { ...content, 'm.new_content': { ...newContent, ...borrowed } },
+        };
+      }
+    }
 
     serializedEvents.set(
       eventId,

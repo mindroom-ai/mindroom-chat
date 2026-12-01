@@ -26,7 +26,7 @@ export const useThreadConversationCost = (enabled: boolean) => {
     return () => controller.abort();
   }, [attempt, read]);
   return {
-    ...(read && result?.read === read ? result.value : source),
+    ...(read ? (result?.read === read ? result.value : { status: 'loading' as const }) : source),
     retry: read ? retry : undefined,
   };
 };

@@ -527,16 +527,17 @@ describe('resolveMessageEdits', () => {
       'io.mindroom.stream_status': 'completed',
     });
     expect(result.pending).toEqual([pending]);
-
-    const rows = relationsOf(...candidates);
-    const shown = getEditedEvent('$target', target, rows);
-    expect(shown).toBe(result.shown);
-    expect(getLatestMessageContent(target, shown)).toEqual(result.content);
-    expect(getPendingEdits('$target', target, rows)).toEqual(result.pending);
     expect(newest.getContent()['m.new_content']).toEqual({ body: '$newest', msgtype: 'm.text' });
     expect(resolveMessageEdits(target, [newest]).content).not.toHaveProperty([
       'io.mindroom.stream_status',
     ]);
+
+    const rows = relationsOf(...candidates);
+    const shown = getEditedEvent('$target', target, rows);
+    expect(shown).toBe(result.shown);
+    expect(newest.getContent()['m.new_content']).toEqual(result.content);
+    expect(getLatestMessageContent(target, shown)).toEqual(result.content);
+    expect(getPendingEdits('$target', target, rows)).toEqual(result.pending);
   });
 
   it('does not inspect the synced or applied edit unless supplied', () => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasRenderableAiRunDetails } from '../agent-run/aiRunDisplay';
@@ -194,6 +195,12 @@ describe('ReplyDetails', () => {
 
   it('requests history and shows the loading, retry, and exact states from its owner', () => {
     const read = vi.fn<ReadConversationCost>();
+    const initial = renderToStaticMarkup(
+      <ThreadConversationCostProvider value={{ read }}>
+        <ReplyDetails info={reply} eventId="$r2" />
+      </ThreadConversationCostProvider>
+    );
+    expect(initial).toContain('role="status">Calculating…');
     const partial = thread([0, 0.046], false);
     render(reply, '$r2', partial, { read });
     expect(read).toHaveBeenCalledTimes(1);

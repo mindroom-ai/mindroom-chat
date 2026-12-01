@@ -391,11 +391,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       (event) => prefix.has(event) || isThreadHistoryEvent(event, threadId)
     );
   }, [forkAt, forkPrefix.events, threadEvents, threadId]);
+  const draftEdits = forkAt ? forkPrefix.edits : undefined;
   const threadConversationCost = useMemo(() => {
     const read: ReadConversationCost = (signal, publish) => {
       publish({ status: 'loading' });
       void import('../threads/loadFullThreadConversationCost')
-        .then(({ summarizeForkDraftCost, watchConversationCost }) => {
+        .then(({ watchForkDraftCost, watchConversationCost }) => {
           if (signal.aborted) return;
           const args = {
             mx,
@@ -405,16 +406,18 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             scheduler: engine.scheduler,
             viewerId,
             ignoredUserIds: ignoredUsersSet,
-            liveEvents: costRows.current,
           };
-          if (draftRows) publish({ cost: summarizeForkDraftCost(args, draftRows) });
-          else watchConversationCost(args, signal, publish);
+          if (draftRows) watchForkDraftCost(args, draftRows, draftEdits, signal, publish);
+          else watchConversationCost({ ...args, liveEvents: costRows.current }, signal, publish);
         })
-        .catch(() => publish({ status: 'failed' }));
+        .catch(() => {
+          if (!signal.aborted) publish({ status: 'failed' });
+        });
     };
     return { read };
   }, [
     costRows,
+    draftEdits,
     draftRows,
     engine.scheduler,
     ignoredUsersSet,
