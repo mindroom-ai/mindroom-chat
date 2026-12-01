@@ -11,7 +11,7 @@ import {
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
+import { isThreadHistoryEvent } from '../../event-store/threads/threadFork';
 import {
   getAuthoritativeCachedThreadReplyCount,
   isCompleteCachedThreadSnapshot,
@@ -150,7 +150,7 @@ export const refreshLatestThreadSlice = async (
     shouldAbortRefresh: () => boolean;
   },
   expectedThreadId: string,
-  opts?: { allowWhenThreadClosed?: boolean }
+  opts?: { allowWhenThreadClosed?: boolean; expectedReplyCount?: number }
 ): Promise<ThreadLatestSlice | undefined> => {
   logTimelineDebug(debugTraceId, 'thread-refresh-latest-start');
   const allowWhenThreadClosed = opts?.allowWhenThreadClosed === true;
@@ -186,13 +186,21 @@ export const refreshLatestThreadSlice = async (
   const rootEvent = currentThread.rootEvent ?? room.findEventById(expectedThreadId);
   const firstThreadTimeline = getLinkedTimelines(threadTimelineSet.getLiveTimeline())[0];
   const backwardToken = firstThreadTimeline?.getPaginationToken(Direction.Backward) ?? null;
-  const snapshotComplete = isCompleteFetchedThreadSnapshot(
-    room,
-    expectedThreadId,
+  const expectedReplyCount = getAuthoritativeCachedThreadReplyCount({
     rootEvent,
-    allEvents,
-    backwardToken
-  );
+    expectedReplyCount: opts?.expectedReplyCount,
+  });
+  const snapshotComplete =
+    (expectedReplyCount !== undefined ||
+      allEvents.some((event) => event.getId() === expectedThreadId)) &&
+    isCompleteFetchedThreadSnapshot(
+      room,
+      expectedThreadId,
+      rootEvent,
+      allEvents.filter((event) => isThreadHistoryEvent(event, expectedThreadId)),
+      backwardToken,
+      expectedReplyCount
+    );
 
   if (allEvents.length > 0) {
     saveThreadOpenSeedSnapshot(room, expectedThreadId, allEvents);
@@ -203,7 +211,7 @@ export const refreshLatestThreadSlice = async (
       backwardToken,
       true,
       snapshotComplete,
-      rootEvent ? getKnownThreadReplyCount(rootEvent) : undefined
+      expectedReplyCount
     );
   }
 

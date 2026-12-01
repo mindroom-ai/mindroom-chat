@@ -524,6 +524,43 @@ describe('thread session opening', () => {
     }
   });
 
+  it('keeps older pages available when an SDK window contains an attached room reply', async () => {
+    const fixture = openFixture();
+    const { room } = fixture.runtime;
+    const ordinary = new MatrixEvent({
+      ...fixture.reply.event,
+      event_id: '$ordinary',
+      origin_server_ts: 3,
+      content: {
+        msgtype: 'm.text',
+        body: 'Quoting the root',
+        'm.relates_to': { 'm.in_reply_to': { event_id: '$a' } },
+      },
+    });
+    ordinary.setThreadId('$a');
+    fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 2 } } });
+    fixture.getThread.mockReturnValue({
+      ...room.getThread('$a'),
+      events: [fixture.reply, ordinary],
+    } as Thread);
+    fixture.timeline.setPaginationToken(null, Direction.Backward);
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
+      fixture.cache(false, [fixture.reply], { beforeToken: 'before-second' })
+    );
+    const view = renderOpen(fixture.runtime, {
+      roomId: room.roomId,
+      threadId: '$a',
+      eventId: '$reply',
+    });
+    try {
+      await act(async () => undefined);
+      expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('before-second');
+      expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it.each([
     { beforeToken: 'cached-older', count: 3, cachedCount: 1 },
     { beforeToken: undefined, count: 3, cachedCount: 1 },
@@ -694,20 +731,25 @@ describe('thread session opening', () => {
     }
   );
 
-  it.each([null, 'cached-older'])(
-    'refreshes the SDK tail through its own cursor when a disjoint cache has cursor %s',
-    async (beforeToken) => {
+  it.each([
+    { beforeToken: null, liveCount: 3 },
+    { beforeToken: 'cached-older', liveCount: 3 },
+    { beforeToken: 'cached-older', liveCount: undefined },
+  ])(
+    'keeps the SDK tail incomplete after refresh and pagination when replies are missing (%j)',
+    async ({ beforeToken, liveCount }) => {
       const fixture = openFixture();
       const bootstrap = deferred<boolean>();
       fixture.timeline.setPaginationToken('sdk-older', Direction.Backward);
-      fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 3 } } });
+      if (liveCount !== undefined)
+        fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: liveCount } } });
       const older = new MatrixEvent({
         ...fixture.reply.event,
         event_id: '$older',
         origin_server_ts: 1,
       });
       vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
-        fixture.cache(false, [older], { beforeToken })
+        fixture.cache(false, [older], { beforeToken, expectedReplyCount: 3 })
       );
       fixture.bootstrap.mockReturnValueOnce(bootstrap.promise).mockImplementationOnce(async () => {
         expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('sdk-older');
@@ -736,6 +778,13 @@ describe('thread session opening', () => {
           false,
           3
         );
+        act(() => {
+          view.session.commands.commitPage(view.session.commands.captureLease()!, {
+            kind: 'back-network',
+            hasMoreCachedBack: false,
+          });
+        });
+        expect(view.session.snapshot.history.hasIncompleteSlice).toBe(true);
       } finally {
         view.unmount();
       }

@@ -4,6 +4,7 @@ import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
+import { isThreadHistoryEvent } from '../../event-store/threads/threadFork';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
 import {
   getLinkedTimelines,
@@ -13,7 +14,6 @@ import {
   getAuthoritativeCachedThreadReplyCount,
   isCompleteFetchedThreadSnapshot,
 } from '../../event-store/cache/threadCacheSnapshot';
-import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 import { hasThreadCacheBackwardGap } from '../../event-store/cache/threadCacheCoverage';
 import { createThreadOpenSeedSession } from './threadOpenSeedController';
 import { runThreadOpenCacheFirst } from './threadOpenCacheFirst';
@@ -52,27 +52,37 @@ const hasReplyCoverage = (
   room: Room,
   threadId: string,
   events: MatrixEvent[],
-  cachedPage?: HydratedThreadCachePage
+  cachedReplyCount?: number
 ) => {
   const rootEvent = room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId);
   const expectedReplyCount = getAuthoritativeCachedThreadReplyCount({
     rootEvent,
-    cachedRootEvent: cachedPage?.hydratedRootEvent,
-    expectedReplyCount: cachedPage?.expectedReplyCount,
+    expectedReplyCount: cachedReplyCount,
   });
-  return expectedReplyCount === undefined
-    ? events.some((event) => event.getId() === threadId)
-    : isCompleteFetchedThreadSnapshot(room, threadId, rootEvent, events, null, expectedReplyCount);
+  if (expectedReplyCount === undefined) return events.some((event) => event.getId() === threadId);
+  const threadEvents = events.filter((event) => isThreadHistoryEvent(event, threadId));
+  return isCompleteFetchedThreadSnapshot(
+    room,
+    threadId,
+    rootEvent,
+    threadEvents,
+    null,
+    expectedReplyCount
+  );
 };
 
 /** State initializes before indexes and viewport consumers; opening installs separately. */
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   const [state, publish] = useState<Omit<ThreadSessionSnapshot, 'route'>>(initialState);
   const routeRef = useRef(route);
-  const lifetime = useRef({ generation: 0, alive: true });
+  const lifetime = useRef<{ generation: number; alive: boolean; expectedReplyCount?: number }>({
+    generation: 0,
+    alive: true,
+  });
   const runtimeRef = useRef<ThreadOpenRuntime>(undefined);
   if (routeRef.current.roomId !== route.roomId || routeRef.current.threadId !== route.threadId) {
     lifetime.current.generation += 1;
+    lifetime.current.expectedReplyCount = undefined;
     runtimeRef.current = undefined;
   }
   routeRef.current = route;
@@ -151,7 +161,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           shouldAbortRefresh,
         },
         threadId,
-        options
+        { ...options, expectedReplyCount: lifetime.current.expectedReplyCount }
       );
       if (!result || shouldAbortRefresh()) return false;
       if (result.events.length > 0) runtime.render.append(threadId, result.events);
@@ -206,7 +216,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const replies = thread ? getThreadTimelineEvents(thread) : [];
         const incomplete =
           exhausted &&
-          !hasReplyCoverage(room, threadId, replies.concat(render.getEvents(threadId), cached));
+          !hasReplyCoverage(
+            room,
+            threadId,
+            replies.concat(render.getEvents(threadId), cached),
+            lifetime.current.expectedReplyCount
+          );
         publish((current) => ({
           ...current,
           timelineRevision: current.timelineRevision + 1,
@@ -334,6 +349,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 expectedThreadId
               );
               if (!page || !isCurrentThreadOpen()) return undefined;
+              lifetime.current.expectedReplyCount =
+                page.expectedReplyCount ?? lifetime.current.expectedReplyCount;
               cachedHasMoreBack = hasThreadCacheBackwardGap(page.cacheCoverage);
               if (page.hydratedEvents?.length) {
                 render.append(expectedThreadId, page.hydratedEvents);
@@ -423,7 +440,13 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
             const completeCache = cacheResult?.shouldContinue === false;
-            const sdkHasReplyCoverage = hasReplyCoverage(room, threadId, threadEvents, cachedPage);
+            const { expectedReplyCount } = lifetime.current;
+            const sdkHasReplyCoverage = hasReplyCoverage(
+              room,
+              threadId,
+              threadEvents,
+              expectedReplyCount
+            );
             reconcileCachedThreadBackwardToken({
               // Count-proven pages can reach the start without recording a cursor.
               cachedPage:

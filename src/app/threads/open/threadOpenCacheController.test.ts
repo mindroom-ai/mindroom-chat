@@ -80,7 +80,8 @@ describe('refreshLatestThreadSlice', () => {
     // downloader when the background prefetch has not covered this thread
     // yet — it MUST finish with the full history cached, not a partial
     // window. Token exhausts after 3 pages; expect exactly 3 paginations.
-    const { mx, room, paginateEventTimeline } = setup('token-deep-history', 3);
+    const { mx, room, thread, rootEvent, paginateEventTimeline } = setup('token-deep-history', 3);
+    thread.events.unshift(rootEvent);
     const persistThreadEventCache = vi.fn();
 
     const result = await refreshLatestThreadSlice(
@@ -143,9 +144,12 @@ describe('refreshLatestThreadSlice', () => {
     expect(result?.snapshotComplete).toBe(false);
   });
 
-  it('does not mark relations complete on an exhausted cursor with missing replies', async () => {
-    const { mx, room, rootEvent, replyEvent } = setup('sdk-older', 1);
-    rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 100 } } });
+  it('does not count an attached room reply when deciding if an exhausted cursor covers the thread', async () => {
+    const { mx, room, thread, rootEvent, replyEvent } = setup('sdk-older', 1);
+    rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 2 } } });
+    const ordinary = makeMessageEvent('$ordinary', 3_000);
+    ordinary.setThreadId(THREAD_ID);
+    thread.events.push(ordinary);
     const persistThreadEventCache = vi.fn();
     await refreshLatestThreadSlice(
       { mx, room, persistThreadEventCache, shouldAbortRefresh: () => false },
@@ -153,12 +157,12 @@ describe('refreshLatestThreadSlice', () => {
     );
     expect(persistThreadEventCache).toHaveBeenCalledWith(
       THREAD_ID,
-      [replyEvent],
+      [replyEvent, ordinary],
       rootEvent,
       null,
       true,
       false,
-      100
+      2
     );
   });
 
@@ -173,7 +177,7 @@ describe('refreshLatestThreadSlice', () => {
     expect(result?.hasMoreCachedBack).toBe(true);
   });
 
-  it('skips pagination entirely when the SDK has no backward token', async () => {
+  it('skips pagination without claiming coverage if the SDK has no token, count, or root row', async () => {
     const { mx, room, paginateEventTimeline } = setup(null);
     const persistThreadEventCache = vi.fn();
 
@@ -188,6 +192,7 @@ describe('refreshLatestThreadSlice', () => {
     );
 
     expect(result?.hasMoreCachedBack).toBe(false);
+    expect(result?.snapshotComplete).toBe(false);
     expect(paginateEventTimeline).not.toHaveBeenCalled();
     expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
   });
