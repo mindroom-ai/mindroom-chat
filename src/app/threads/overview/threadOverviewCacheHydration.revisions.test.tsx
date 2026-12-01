@@ -295,15 +295,12 @@ it.each(modes)('updates a cache-only reply after a write while %s', async (mode)
   let renderer: ReturnType<typeof create> | undefined;
   try {
     // Warm both coverage and the root preview so the usual hydration predicates are false.
-    await saveThreadEventsToCache(sessionId, room.roomId, rootId, [
-      {
-        ...reply,
-        event_id: rootId,
-        origin_server_ts: 500,
-        content: { msgtype: 'm.text', body: 'Draft the release notes.' },
-      },
-      reply,
-    ]);
+    await saveThreadEventsToCache(sessionId, room.roomId, rootId, [reply], {
+      ...reply,
+      event_id: rootId,
+      origin_server_ts: 500,
+      content: { msgtype: 'm.text', body: 'Draft the release notes.' },
+    });
     await act(async () => {
       renderer = create(tree('visible'));
     });
