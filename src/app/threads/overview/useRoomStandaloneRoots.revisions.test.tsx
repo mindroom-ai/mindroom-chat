@@ -15,11 +15,9 @@ import {
   saveRoomEventsToCache,
 } from '../../event-store/cache/db';
 import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db/cacheStoreDb';
+import { MAX_STANDALONE_ROOTS } from '../../event-store/cache/db/cacheStoreStandaloneRoots';
 import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStoreMeta';
-import {
-  MAX_STANDALONE_ROOTS,
-  persistRoomEventCacheSnapshot,
-} from '../../event-store/cache/eventRepository';
+import { persistRoomEventCacheSnapshot } from '../../event-store/cache/eventRepository';
 import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
 import { createGapFillExecutor } from '../../event-store/engine/gapFillExecutor';
 import {

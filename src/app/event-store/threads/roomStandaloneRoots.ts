@@ -20,19 +20,22 @@ import {
   waitForInteractionIdle,
 } from '../../navigation/interactionIdle';
 import {
-  createPreferLiveHydrator,
   hasBundledThreadReplies,
   isRawStandaloneRootCandidate,
   loadCachedStandaloneRootsForRoom,
   MAX_STANDALONE_ROOTS,
+} from '../cache/db/cacheStoreStandaloneRoots';
+import {
   subscribeCacheStoreRevocation,
   isOtherRoomEvent,
   isRawLocalEchoEvent,
 } from '../cache/eventRepository';
+import { createPreferLiveHydrator } from '../cache/preferLiveHydrator';
 import type { OfflineRoomController } from '../engine/roomOfflineState';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
 import { isVisibleThreadTextMessageEventType } from './threadUtils';
+import { registerStandaloneRootSyncHooks } from './standaloneRootSyncHooks';
 import { createThreadListRetry } from './threadListRetry';
 
 const PAGE_SIZE = 200;
@@ -204,6 +207,8 @@ export const reopenStandaloneRootScan = (room: Room) => {
   const catalog = catalogs.get(room);
   if (catalog) invalidate(room, catalog, true);
 };
+
+registerStandaloneRootSyncHooks({ notifyStandaloneRootRecovery, reopenStandaloneRootScan });
 
 const atActiveRootLimit = (room: Room, { rootIds }: Catalog) =>
   rootIds.size >= MAX_STANDALONE_ROOTS &&

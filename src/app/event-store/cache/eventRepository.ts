@@ -78,13 +78,6 @@ import {
 // catch. Callers still import from here and see the same return shape.
 export { resolveHydratedRoomBeforeToken } from './eventCacheTokenUtils';
 export { loadCachedThreadEventsInSpan } from './db/cacheStoreThreadSpan';
-export {
-  hasBundledThreadReplies,
-  loadCachedStandaloneRootsForRoom,
-  MAX_STANDALONE_ROOTS,
-  isRawStandaloneRootCandidate,
-} from './db/cacheStoreEvents';
-
 export { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
 export {
   isOtherRoomEvent,
@@ -1284,27 +1277,6 @@ export const decryptWithoutCacheWriteThrough = async (mx: MatrixClient, event: M
     if (!alreadyTracked) persistingDecryptions.delete(event);
   }
 };
-/** Map and decrypt a room observation without triggering a separate cache write. */
-export const createPreferLiveHydrator = (room: Room, detached?: MatrixEvent) => {
-  const { client } = room;
-  // A query-held pin can already know an edit even if Room has no copy yet.
-  const map = createPreferLiveEventMapper(
-    room,
-    client.getEventMapper({ decrypt: false }),
-    detached
-  );
-  return async (raw: Partial<IEvent>) => {
-    const event = map({ ...raw, room_id: room.roomId });
-    await decryptWithoutCacheWriteThrough(client, event);
-    const edit = event.replacingEvent();
-    if (edit) {
-      edit.event.room_id ??= room.roomId;
-      await decryptWithoutCacheWriteThrough(client, edit);
-    }
-    return event;
-  };
-};
-
 export const rememberEventCacheWriteLease = (
   event: MatrixEvent,
   lease: CacheStoreWriteLease

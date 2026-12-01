@@ -42,7 +42,7 @@ import type { OfflineConnection } from './offlineConnection';
 import {
   notifyStandaloneRootRecovery,
   reopenStandaloneRootScan,
-} from '../threads/roomStandaloneRoots';
+} from '../threads/standaloneRootSyncHooks';
 
 const LIVE_SYNC_STATES: ReadonlySet<string> = new Set(['PREPARED', 'SYNCING', 'CATCHUP']);
 

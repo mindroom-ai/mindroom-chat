@@ -5,11 +5,11 @@ import { expect, it, vi } from 'vitest';
 import * as cacheDb from '../../event-store/cache/db';
 import { saveRoomEventsToCache } from '../../event-store/cache/db';
 import { markRoomTailDiscontinuity } from '../../event-store/cache/db/cacheStoreDiscontinuity';
+import { MAX_STANDALONE_ROOTS } from '../../event-store/cache/db/cacheStoreStandaloneRoots';
 import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStoreMeta';
 import {
   loadCachedThreadRootsForRoom,
   loadLatestCachedRoomEvents,
-  MAX_STANDALONE_ROOTS,
 } from '../../event-store/cache/eventRepository';
 import {
   getRoomStandaloneRoots,

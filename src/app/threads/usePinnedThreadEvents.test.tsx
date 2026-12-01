@@ -5,7 +5,7 @@ import { MatrixEvent, type IEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { loadCachedRoomEvent, saveRoomEventsToCache } from '../event-store/cache/db';
 import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
-import { MAX_STANDALONE_ROOTS } from '../event-store/cache/eventRepository';
+import { MAX_STANDALONE_ROOTS } from '../event-store/cache/db/cacheStoreStandaloneRoots';
 import {
   getRoomStandaloneRoots,
   loadRoomStandaloneRoots,

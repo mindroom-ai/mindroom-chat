@@ -5,7 +5,7 @@ import { deleteCacheStoreDb, saveRoomEventsToCache, saveThreadEventsToCache } fr
 import {
   isRawStandaloneRootCandidate,
   loadCachedStandaloneRootsForRoom,
-} from '../cacheStoreEvents';
+} from '../cacheStoreStandaloneRoots';
 import { clearRoomTailDiscontinuity, markRoomTailDiscontinuity } from '../cacheStoreDiscontinuity';
 import { updateRoomOfflineProgress } from '../cacheStoreMeta';
 
