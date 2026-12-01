@@ -103,7 +103,10 @@ const withToolRefFormattedBodyFallback = (
     : bodyContent;
 };
 
-const getRenderableLongTextSource = (bodyContent: Record<string, unknown>) => {
+const getRenderableLongTextSource = (
+  bodyContent: Record<string, unknown>,
+  fromMindroomAgent: boolean
+) => {
   const source = getLongTextSource(bodyContent);
   if (!source) return undefined;
   const { previewContent } = source;
@@ -114,7 +117,10 @@ const getRenderableLongTextSource = (bodyContent: Record<string, unknown>) => {
   ) {
     return source;
   }
-  const formattedBody = formatMarkdownTextBodyAsHtml(trimReplyFromBody(previewContent.body));
+  const formattedBody = formatMarkdownTextBodyAsHtml(
+    trimReplyFromBody(previewContent.body),
+    fromMindroomAgent
+  );
   return formattedBody
     ? {
         ...source,
@@ -140,6 +146,7 @@ export type RenderAgentMessageContentOptions = {
   ts?: number;
   edited?: boolean;
   content: Record<string, unknown>;
+  pluginFormattedBody?: string;
   pendingSend?: boolean;
   failedSend?: boolean;
   highlightRegex?: RegExp;
@@ -744,7 +751,7 @@ export const renderAgentMessageContent = (
     return undefined;
   }
 
-  const longTextSource = getRenderableLongTextSource(content);
+  const longTextSource = getRenderableLongTextSource(content, fromMindroomAgent);
   if (!longTextSource && isFileMessage) {
     const pasteAttachment = getPasteAttachmentFile(content);
     return pasteAttachment ? (
@@ -756,11 +763,20 @@ export const renderAgentMessageContent = (
   }
 
   const isStreaming = isAiRunStreaming(content);
+  const hasCustomHtml =
+    content.format === 'org.matrix.custom.html' &&
+    typeof content.formatted_body === 'string' &&
+    content.formatted_body.length > 0;
+  const { pluginFormattedBody } = options;
+  const pluginContent =
+    !hasCustomHtml && pluginFormattedBody
+      ? { ...content, format: 'org.matrix.custom.html', formatted_body: pluginFormattedBody }
+      : content;
   const renderableContent = longTextSource
     ? longTextSource.previewContent
     : textKind !== 'emote' && isStreaming && isThinkingPlaceholderBody(content)
       ? content
-      : withToolRefFormattedBodyFallback(content, fromMindroomAgent);
+      : withToolRefFormattedBodyFallback(pluginContent, fromMindroomAgent);
 
   return (
     <AgentTextMessage

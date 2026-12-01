@@ -309,7 +309,7 @@ export function ConversationLayout({
         {timeline}
       </Box>
       {!collapsed && (
-        <div ref={dockRef} style={DOCK_STYLE}>
+        <div ref={dockRef} style={DOCK_STYLE} data-room-dock="true">
           <div className={overlay.DockRow}>
             <ConversationDockBars
               room={room}

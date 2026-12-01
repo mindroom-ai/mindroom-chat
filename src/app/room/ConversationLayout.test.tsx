@@ -134,9 +134,11 @@ it('draws the header, timeline, dock and footer of the room', () => {
       (child) => child.getAttribute('data-testid') ?? child.className
     )
   ).toEqual(['room-dock-bars', 'following']);
+  const footer = document.querySelector('[data-room-footer="true"]');
+  const dock = footer?.parentElement?.querySelector(':scope > [data-room-dock="true"]');
+  expect(dock).toBe(bars?.parentElement?.parentElement);
   // The footer starts with an empty box, where a selection of the conversation ends before the
   // composer.
-  const footer = document.querySelector('[data-room-footer="true"]');
   expect(
     [...(footer?.children ?? [])].map(
       (child) =>
@@ -229,6 +231,7 @@ it.each([false, true])(
     expect(conversationRef.current?.childElementCount).toBe(0);
     expect(seen.approvals).toEqual([]);
     expect(document.querySelector('[data-room-header="true"]')).toBeNull();
+    expect(document.querySelector('[data-room-dock="true"]')).toBeNull();
     expect(document.querySelector('[data-room-footer="true"]')).toBeNull();
     expect(areaRef.current?.style.flex).toBe('0 0 0px');
     expect(areaRef.current?.style.getPropertyValue('content-visibility')).toBe('hidden');
