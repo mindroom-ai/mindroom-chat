@@ -12,7 +12,12 @@ vi.mock('electron', () => ({
 }));
 
 import { APP_ORIGIN } from './bundleProtocol';
-import { createMediaAuth, installMediaAuth, type MediaRequest } from './mediaAuth';
+import {
+  createMediaAuth,
+  installMediaAuth,
+  type MediaRequest,
+  type MediaSessionReply,
+} from './mediaAuth';
 
 const makeReq = (overrides: Partial<MediaRequest> = {}): MediaRequest => ({
   id: 1,
@@ -308,21 +313,23 @@ describe('installMediaAuth', () => {
     isDestroyed: () => false,
   } as unknown as Electron.WebContents;
   const validEvent = { sender: owner, senderFrame: mainFrame };
-  type PushResult = { ok: boolean; code?: string };
 
   const pushChannel = () => {
     const call = ipcMainMock.on.mock.calls.findLast((c) => c[0] === 'desktop:set-media-session');
     expect(call).toBeDefined();
     const listener = call![1] as (event: object, ...args: unknown[]) => void;
     return (source: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => {
-      const event = { ...source, returnValue: undefined as PushResult | undefined };
+      const event = { ...source, returnValue: undefined as MediaSessionReply | undefined };
       listener(event, ...args);
       return event.returnValue;
     };
   };
 
   const cacheBypass = { 'Cache-Control': 'no-cache, no-store' };
-  const ok = { ok: true, value: undefined };
+  const ok = { result: { ok: true, value: undefined }, clearBlinkCache: false };
+  const evict = { ...ok, clearBlinkCache: true };
+  const badArguments = { result: { ok: false, code: 'BAD_ARGUMENTS' }, clearBlinkCache: false };
+  const forbidden = { result: { ok: false, code: 'FORBIDDEN' }, clearBlinkCache: false };
   const alice = { baseUrl: 'https://hs.example', userId: '@alice:hs', accessToken: 'tok-a' };
   const bob = { baseUrl: `${alice.baseUrl}/`, userId: '@bob:hs', accessToken: 'tok-b' };
   const owner2 = { ...owner, id: 43 } as unknown as Electron.WebContents;
@@ -352,9 +359,10 @@ describe('installMediaAuth', () => {
       onCompleted: vi.fn<(filter: object, fn: (d: { id: number }) => void) => void>(),
       onErrorOccurred: vi.fn<(filter: object, fn: (d: { id: number }) => void) => void>(),
     };
+    const owners = vi.fn(() => [owner, owner2]);
     const forget = installMediaAuth(
       { clearCache, webRequest: hooks } as unknown as Electron.Session,
-      () => [owner, owner2],
+      owners,
       { sentinelPath }
     );
     const push = pushChannel();
@@ -381,6 +389,7 @@ describe('installMediaAuth', () => {
     return {
       clearCache,
       forget,
+      owners,
       send,
       push,
       finish: (event: 'onCompleted' | 'onErrorOccurred', id: number) =>
@@ -401,19 +410,20 @@ describe('installMediaAuth', () => {
     expect(send()).toEqual({ Authorization: 'Bearer refresh' });
     expect(clearCache).not.toHaveBeenCalled();
 
-    expect(push(validEvent, bob)).toEqual(ok);
+    expect(push(validEvent, bob)).toEqual(evict);
     expect(send()).toEqual({ Authorization: 'Bearer tok-b', ...cacheBypass });
     await Promise.resolve();
     expect(clearCache).toHaveBeenCalledOnce();
-    expect(push(validEvent, null)).toEqual(ok);
+    expect(push({ sender: {}, senderFrame: mainFrame }, null)).toEqual(forbidden);
+    expect(push(validEvent, null)).toEqual(evict);
     expect(send()).toEqual(cacheBypass);
-    expect(push(validEvent, alice)).toEqual(ok);
+    expect(push(validEvent, alice)).toEqual(evict);
     expect(push(validEvent, { ...alice, accessToken: '' })).toEqual({
-      ok: false,
-      code: 'BAD_ARGUMENTS',
+      ...badArguments,
+      clearBlinkCache: true,
     });
     expect(send()).toEqual(cacheBypass);
-    expect(push(validEvent, bob)).toEqual(ok);
+    expect(push(validEvent, bob)).toEqual(evict);
     await Promise.resolve();
     expect(clearCache).toHaveBeenCalledOnce();
     first.resolve();
@@ -422,6 +432,7 @@ describe('installMediaAuth', () => {
     expect(send()).toEqual({ Authorization: 'Bearer tok-b', ...cacheBypass });
     trailing.resolve();
     await Promise.resolve();
+    expect(push(validEvent, bob)).toEqual(ok);
     expect(send()).toEqual({ Authorization: 'Bearer tok-b' });
   });
 
@@ -434,12 +445,12 @@ describe('installMediaAuth', () => {
         return Promise.reject(new Error('cache failure'));
       });
       expect(push(validEvent, alice)).toEqual(ok);
-      expect(push(validEvent, bob)).toEqual(ok);
+      expect(push(validEvent, bob)).toEqual(evict);
       await Promise.resolve();
       await Promise.resolve();
       expect(send()).toEqual({ Authorization: 'Bearer tok-b', ...cacheBypass });
       expect(clearCache).toHaveBeenCalledOnce();
-      expect(push(validEvent, bob)).toEqual(ok);
+      expect(push(validEvent, bob)).toEqual(evict);
       await Promise.resolve();
       await Promise.resolve();
       expect(send()).toEqual({ Authorization: 'Bearer tok-b' });
@@ -454,7 +465,7 @@ describe('installMediaAuth', () => {
       expect(push(validEvent, alice)).toEqual(ok);
       send({ id: 1 });
       send({ id: 2 });
-      expect(push(validEvent, bob)).toEqual(ok);
+      expect(push(validEvent, bob)).toEqual(evict);
       await Promise.resolve();
       await Promise.resolve();
       expect(send()).toEqual({ Authorization: 'Bearer tok-b', ...cacheBypass });
@@ -502,7 +513,7 @@ describe('installMediaAuth', () => {
     const from2 = { sender: owner2, senderFrame: mainFrame };
     expect(push(from2, { ...alice, baseUrl: bob.baseUrl })).toEqual(ok);
     expect(send()).toEqual({ Authorization: 'Bearer tok-a' });
-    expect(push(from2, bob)).toEqual(ok);
+    expect(push(from2, bob)).toEqual(evict);
     expect(send()).toEqual({ Authorization: 'Bearer tok-a', ...cacheBypass });
     expect(send({ webContentsId: owner2.id })).toEqual({
       Authorization: 'Bearer tok-b',
@@ -514,6 +525,39 @@ describe('installMediaAuth', () => {
     expect(clearCache).toHaveBeenCalledOnce();
   });
 
+  it.each([false, true])(
+    'forgets a quitting window without changing a clear owed: %s',
+    async (owed) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-cache-'));
+      const sentinelPath = path.join(dir, 'pending');
+      try {
+        const { clearCache, forget, push, send } = setup(sentinelPath);
+        expect(push(validEvent, alice)).toEqual(ok);
+        expect(push({ sender: owner2, senderFrame: mainFrame }, alice)).toEqual(ok);
+        if (owed) {
+          clearCache.mockRejectedValueOnce(new Error('cache failure'));
+          expect(push(validEvent, bob)).toEqual(evict);
+          await Promise.resolve();
+          await Promise.resolve();
+          expect(fs.existsSync(sentinelPath)).toBe(true);
+        }
+
+        forget(owner.id, { clearCache: false });
+        expect(send()).toEqual(cacheBypass);
+        // The other window is still signed in; its bypass depends only on the prior clear.
+        expect(send({ webContentsId: owner2.id })).toEqual({
+          Authorization: 'Bearer tok-a',
+          ...(owed ? cacheBypass : {}),
+        });
+        await Promise.resolve();
+        expect(clearCache).toHaveBeenCalledTimes(owed ? 1 : 0);
+        expect(fs.existsSync(sentinelPath)).toBe(owed);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
   it('persists a pending clear across startup and removes the sentinel only after success', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-cache-'));
     const sentinelPath = path.join(dir, 'pending');
@@ -521,7 +565,7 @@ describe('installMediaAuth', () => {
       const first = setup(sentinelPath);
       first.clearCache.mockRejectedValueOnce(new Error('cache failure'));
       expect(first.push(validEvent, alice)).toEqual(ok);
-      expect(first.push(validEvent, bob)).toEqual(ok);
+      expect(first.push(validEvent, bob)).toEqual(evict);
       await Promise.resolve();
       await Promise.resolve();
       expect(fs.existsSync(sentinelPath)).toBe(true);
@@ -531,7 +575,7 @@ describe('installMediaAuth', () => {
       next.clearCache.mockReturnValueOnce(clear.promise);
       await Promise.resolve();
       expect(next.clearCache).toHaveBeenCalledOnce();
-      expect(next.push(validEvent, bob)).toEqual(ok);
+      expect(next.push(validEvent, bob)).toEqual(evict);
       expect(next.send()).toEqual({ Authorization: 'Bearer tok-b', ...cacheBypass });
       clear.resolve();
       await Promise.resolve();
@@ -543,7 +587,7 @@ describe('installMediaAuth', () => {
   });
 
   it('rejects invalid sessions and unauthorized IPC, without stripping caller-owned headers', () => {
-    const { push, send, redirect, finish } = setup();
+    const { owners, push, send, redirect, finish } = setup();
     for (const invalid of [
       { ...alice, baseUrl: 'http://remote.example' },
       { ...alice, baseUrl: 'https://user:pass@hs.example' },
@@ -553,17 +597,18 @@ describe('installMediaAuth', () => {
       { baseUrl: alice.baseUrl, accessToken: alice.accessToken },
       'bad',
     ]) {
-      expect(push(validEvent, invalid)).toEqual({ ok: false, code: 'BAD_ARGUMENTS' });
+      expect(push(validEvent, invalid)).toEqual(badArguments);
     }
-    expect(push(validEvent, null, 'extra')).toEqual({ ok: false, code: 'BAD_ARGUMENTS' });
+    expect(push(validEvent, null, 'extra')).toEqual(badArguments);
 
     const baseUrl = 'http://127.0.0.1:8008';
     const url = `${baseUrl}/_matrix/client/v1/media/download/hs/abc`;
     expect(push(validEvent, { ...alice, baseUrl })).toEqual(ok);
-    expect(push({ sender: {}, senderFrame: mainFrame }, null)).toEqual({
-      ok: false,
-      code: 'FORBIDDEN',
+    expect(push({ sender: {}, senderFrame: mainFrame }, null)).toEqual(forbidden);
+    owners.mockImplementationOnce(() => {
+      throw new Error('window lookup failed');
     });
+    expect(push(validEvent, null)).toEqual(forbidden);
     expect(send({ id: 1, url })).toEqual({ Authorization: 'Bearer tok-a' });
     redirect(1);
 
@@ -590,5 +635,16 @@ describe('installMediaAuth', () => {
       send(Object.assign(redirectHop, { requestHeaders: { Authorization: 'Bearer caller-tok' } }))
     ).toBeUndefined();
     finish('onCompleted', 1);
+  });
+
+  it('always answers the request when reading its headers throws', () => {
+    const { send } = setup();
+    expect(
+      send({
+        get requestHeaders(): never {
+          throw new Error('headers unavailable');
+        },
+      })
+    ).toBeUndefined();
   });
 });

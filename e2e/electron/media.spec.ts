@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -531,6 +533,34 @@ test('hits the cache while signed in but not on account switch or sign-out, even
   } finally {
     await desktop.close();
     await server.close();
+  }
+});
+
+test('keeps the same account’s HTTP media cache across a clean quit and relaunch', async () => {
+  const server = await startMediaServer();
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'mindroom-media-relaunch-'));
+  const sentinelPath = path.join(userData, 'media-cache-clear-pending');
+  try {
+    for (const phase of ['first launch', 'relaunch with the same profile']) {
+      await test.step(phase, async () => {
+        const desktop = await launchDesktop({ userData });
+        try {
+          expect(await setAccount(desktop.page, server.url, 'a')).toEqual({
+            ok: true,
+            value: undefined,
+          });
+          expect(await fetchText(desktop.page, cacheableUrl(server))).toBe('body-a');
+          expect(cachedRequests(server).map((r) => r.authorization)).toEqual(['Bearer tok-a']);
+        } finally {
+          // Playwright's Electron close calls app.quit() and waits for the process to exit.
+          await desktop.close();
+        }
+        expect(fs.existsSync(sentinelPath)).toBe(false);
+      });
+    }
+  } finally {
+    await server.close();
+    fs.rmSync(userData, { recursive: true, force: true });
   }
 });
 

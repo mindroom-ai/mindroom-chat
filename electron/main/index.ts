@@ -536,14 +536,13 @@ const initializeApp = (): void => {
     sentinelPath: path.join(app.getPath('userData'), 'media-cache-clear-pending'),
   });
   app.on('web-contents-created', (_e, wc) => {
-    const forget = () => forgetMedia(wc.id);
     const clearMainBadge = () => {
       if (wc === getMainWindow()?.webContents) setAppBadge(0);
     };
-    wc.once('destroyed', forget);
+    wc.once('destroyed', () => forgetMedia(wc.id, { clearCache: !isQuitting() }));
     wc.on('did-navigate', clearMainBadge);
     wc.on('render-process-gone', () => {
-      forget();
+      forgetMedia(wc.id, { clearCache: !isQuitting() });
       clearMainBadge();
     });
     // Sensitive desktop actions start only after a click or key press in an authorized window.

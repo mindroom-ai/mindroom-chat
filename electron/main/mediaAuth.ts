@@ -14,6 +14,8 @@ export type MediaRequest = {
   fromMainFrameOf: number | undefined;
 };
 
+export type MediaSessionReply = { result: Result<void>; clearBlinkCache: boolean };
+
 const HTTP_URLS = { urls: ['http://*/*', 'https://*/*'] };
 // Only a download may end in a file name.
 const MEDIA_ROUTE =
@@ -49,6 +51,10 @@ export const createMediaAuth = () => {
         (previous.baseUrl !== session?.baseUrl || previous.userId !== session?.userId);
       if (left) epoch += 1;
       return left;
+    },
+    /** Drops a shutting-down window's token without advancing the account epoch. */
+    forget(windowId: number): void {
+      sessions.delete(windowId);
     },
     hasConflictingSessions(url: string): boolean {
       let matchingUser: string | undefined;
@@ -117,7 +123,7 @@ export const installMediaAuth = (
   ses: Electron.Session,
   owners: () => readonly Electron.WebContents[],
   { sentinelPath }: { sentinelPath?: string } = {}
-): ((windowId: number) => void) => {
+): ((windowId: number, options?: { clearCache?: boolean }) => void) => {
   const auth = createMediaAuth();
   let clearOwed = false;
   let clearRunning = false;
@@ -167,62 +173,74 @@ export const installMediaAuth = (
   // The one synchronous channel (all others go through `handle()`): main must hold the token
   // before the page can send any request after its session store changed.
   ipcMain.on('desktop:set-media-session', (event, ...args) => {
-    let result: Result<void> = { ok: false, code: 'FORBIDDEN' };
+    const reply: MediaSessionReply = {
+      result: { ok: false, code: 'FORBIDDEN' },
+      clearBlinkCache: false,
+    };
     try {
       const owner = owners().find((candidate) => isAuthorized(event, candidate));
       if (owner) {
         const next = parseSession(args);
-        if (auth.set(owner.id, next ?? undefined)) accountLeft();
-        else if (clearOwed && !clearRunning) scheduleClear();
-        result =
+        const left = auth.set(owner.id, next ?? undefined);
+        reply.clearBlinkCache = left || clearOwed;
+        reply.result =
           next === undefined
             ? { ok: false, code: 'BAD_ARGUMENTS' }
             : { ok: true, value: undefined };
+        if (left) accountLeft();
+        else if (clearOwed && !clearRunning) scheduleClear();
       }
     } catch {
       // Answer what was decided so far; the page must never stay blocked.
     }
-    event.returnValue = result;
+    event.returnValue = reply;
   });
   ses.webRequest.onBeforeSendHeaders(HTTP_URLS, (d, cb) => {
-    const h = d.requestHeaders;
-    let headers = h;
-    const authKey = Object.keys(h).find((k) => k.toLowerCase() === 'authorization');
-    let authorization = authKey !== undefined ? h[authKey] : undefined;
-    const req: MediaRequest = {
-      id: d.id,
-      url: d.url,
-      method: d.method,
-      authorization,
-      fromMainFrameOf: undefined,
-    };
-    if (authKey !== undefined && auth.ownedHeaderToRemove(req)) {
-      headers = { ...h };
-      delete headers[authKey];
-      authorization = undefined;
-    } else if (authorization === undefined) {
-      try {
-        const f = d.resourceType === 'subFrame' ? null : d.frame;
-        const owner =
-          f && f.origin === APP_ORIGIN && isAllowedAppPage(f.url)
-            ? owners().find(
-                (w) => !w.isDestroyed() && w.id === d.webContentsId && f === w.mainFrame
-              )
-            : undefined;
-        authorization = auth.authorize({ ...req, fromMainFrameOf: owner?.id });
-        if (authorization) headers = { ...h, Authorization: authorization };
-      } catch {
-        // The originating frame can be gone; treat it as anonymous, still bypassing media cache.
+    let res: Electron.BeforeSendResponse = {};
+    try {
+      const h = d.requestHeaders;
+      let headers = h;
+      const authKey = Object.keys(h).find((k) => k.toLowerCase() === 'authorization');
+      let authorization = authKey !== undefined ? h[authKey] : undefined;
+      const req: MediaRequest = {
+        id: d.id,
+        url: d.url,
+        method: d.method,
+        authorization,
+        fromMainFrameOf: undefined,
+      };
+      if (authKey !== undefined && auth.ownedHeaderToRemove(req)) {
+        headers = { ...h };
+        delete headers[authKey];
+        authorization = undefined;
+      } else if (authorization === undefined) {
+        try {
+          const f = d.resourceType === 'subFrame' ? null : d.frame;
+          const owner =
+            f && f.origin === APP_ORIGIN && isAllowedAppPage(f.url)
+              ? owners().find(
+                  (w) => !w.isDestroyed() && w.id === d.webContentsId && f === w.mainFrame
+                )
+              : undefined;
+          authorization = auth.authorize({ ...req, fromMainFrameOf: owner?.id });
+          if (authorization) headers = { ...h, Authorization: authorization };
+        } catch {
+          // The originating frame can be gone; treat it as anonymous, still bypassing media cache.
+        }
       }
+      if (
+        (d.method === 'GET' || d.method === 'HEAD') &&
+        looksLikeMediaRequest(d.url) &&
+        (clearOwed || authorization === undefined || auth.hasConflictingSessions(d.url))
+      ) {
+        headers = bypassCache(headers);
+      }
+      if (headers !== h) res = { requestHeaders: headers };
+    } catch {
+      res = {};
+    } finally {
+      cb(res);
     }
-    if (
-      (d.method === 'GET' || d.method === 'HEAD') &&
-      looksLikeMediaRequest(d.url) &&
-      (clearOwed || authorization === undefined || auth.hasConflictingSessions(d.url))
-    ) {
-      headers = bypassCache(headers);
-    }
-    cb(headers === h ? {} : { requestHeaders: headers });
   });
   const done = ({ id }: { id: number }): void => {
     if (auth.done(id) && clearOwed && !auth.hasRequestsBefore(auth.epoch)) scheduleClear();
@@ -230,7 +248,8 @@ export const installMediaAuth = (
   ses.webRequest.onBeforeRedirect(HTTP_URLS, (d) => auth.redirected(d.id));
   ses.webRequest.onCompleted(HTTP_URLS, done);
   ses.webRequest.onErrorOccurred(HTTP_URLS, done);
-  return (windowId) => {
-    if (auth.set(windowId, undefined)) accountLeft();
+  return (windowId, { clearCache = true } = {}) => {
+    if (!clearCache) auth.forget(windowId);
+    else if (auth.set(windowId, undefined)) accountLeft();
   };
 };
