@@ -186,13 +186,16 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
   }
 
   const pendingRaw = isRecord(shell.pending) ? shell.pending : null;
-  const pendingCommandId = pendingRaw
-    ? asString(pendingRaw.request_id) || asString(pendingRaw.command_id)
-    : '';
+  const pendingApprovalId = asString(pendingRaw?.approval_id).trim();
+  const pendingRequestId = asString(pendingRaw?.request_id).trim();
+  const legacyCommandId = asString(pendingRaw?.command_id).trim();
+  const pendingCommandId = pendingApprovalId || pendingRequestId || legacyCommandId;
   const pending: DesktopAccessShellPending | null =
-    pendingRaw && pendingCommandId.trim().length > 0
+    pendingRaw && pendingCommandId
       ? {
           command_id: pendingCommandId,
+          ...(pendingApprovalId ? { approval_id: pendingApprovalId } : {}),
+          ...(pendingRequestId ? { request_id: pendingRequestId } : {}),
           command: asString(pendingRaw.command),
           cwd: asString(pendingRaw.cwd),
           ...(typeof pendingRaw.requester_id === 'string'

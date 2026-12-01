@@ -351,7 +351,7 @@ describe('DesktopBridgeProcess', () => {
 });
 
 describe('normalizeHelperStatus', () => {
-  it('normalizes real shell.py wire fields (request_id in pending and command_preview in handles)', () => {
+  it('prefers the helper approval ID and preserves real shell.py pending and handle fields', () => {
     const normalized = normalizeHelperStatus({
       config: {
         state: 'ready',
@@ -386,7 +386,10 @@ describe('normalizeHelperStatus', () => {
         enabled: true,
         ready: true,
         pending: {
-          request_id: 'req-shell-99',
+          approval_id: ' approval-99 ',
+          request_id: ' req-shell-99 ',
+          command_id: 'legacy-99',
+          controller_key: 'controller-1',
           requester_id: '@demo:example.test',
           agent_name: 'calendar',
           command: 'git status --short',
@@ -415,7 +418,10 @@ describe('normalizeHelperStatus', () => {
     });
 
     expect(normalized?.shell.pending).toEqual({
-      command_id: 'req-shell-99',
+      command_id: 'approval-99',
+      approval_id: 'approval-99',
+      request_id: 'req-shell-99',
+      controller_key: 'controller-1',
       command: 'git status --short',
       cwd: '/Users/demo/project',
       requester_id: '@demo:example.test',
@@ -434,28 +440,27 @@ describe('normalizeHelperStatus', () => {
         state: 'exited',
       },
     ]);
+  });
 
-    // request_id takes precedence over legacy command_id, and blank/missing id maps to pending: null.
+  it('falls back to request_id or legacy command_id when no approval ID is available', () => {
+    const pending = { command: 'ls', cwd: '/tmp' };
     const prefersRequestId = normalizeHelperStatus({
       shell: {
-        pending: {
-          request_id: 'req-primary',
-          command_id: 'cmd-legacy',
-          command: 'ls',
-          cwd: '/tmp',
-        },
+        pending: { ...pending, request_id: 'req-primary', command_id: 'cmd-legacy' },
       },
     });
-    expect(prefersRequestId?.shell.pending?.command_id).toBe('req-primary');
-
+    expect(prefersRequestId?.shell.pending).toEqual({
+      ...pending,
+      command_id: 'req-primary',
+      request_id: 'req-primary',
+    });
+    expect(
+      normalizeHelperStatus({
+        shell: { pending: { ...pending, request_id: '   ', command_id: ' cmd-legacy ' } },
+      })?.shell.pending
+    ).toEqual({ ...pending, command_id: 'cmd-legacy' });
     const missingId = normalizeHelperStatus({
-      shell: {
-        pending: {
-          request_id: '   ',
-          command: 'ls',
-          cwd: '/tmp',
-        },
-      },
+      shell: { pending: { ...pending, request_id: '   ' } },
     });
     expect(missingId?.shell.pending).toBeNull();
   });

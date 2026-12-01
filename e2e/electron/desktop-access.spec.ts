@@ -344,13 +344,13 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
 
       await page.locator('input[name="serverInput"]').focus();
 
-      const commandId = 'cmd-demo-escape-1';
+      const requestId = 'cmd-demo-escape-1';
       const rawCommand = "echo hello\nprintf '\u001b[31mDemo Mac\u001b[0m'\t# check";
       const expectedEscapedCommand = "echo hello\\nprintf '\\x1b[31mDemo Mac\\x1b[0m'\\t# check";
 
       const approvalWinPromise = app.waitForEvent('window');
       writeJsonAtomic(path.join(storageDir, 'pending-shell.json'), {
-        request_id: commandId,
+        request_id: requestId,
         requester_id: DEMO_USER_ID,
         agent_name: DEMO_AGENT_NAME,
         command: rawCommand,
@@ -402,7 +402,7 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
         const api = window.mindroomDesktop?.shellApproval;
         if (!api) throw new Error('shellApproval bridge missing');
         return api.decideShell({ commandId: id, approved: true });
-      }, commandId);
+      }, requestId);
       expect(unclickedDecision).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
 
       // After the 1 s arming delay elapses, Approve once becomes enabled.
@@ -435,9 +435,16 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
         .readFileSync(decisionsPath, 'utf8')
         .trim()
         .split('\n')
-        .map((line) => JSON.parse(line) as { command_id: string; approved: boolean });
+        .map(
+          (line) =>
+            JSON.parse(line) as { request_id: string; approval_id: string; approved: boolean }
+        );
       expect(decisions).toContainEqual(
-        expect.objectContaining({ command_id: commandId, approved: true })
+        expect.objectContaining({
+          request_id: requestId,
+          approval_id: expect.stringMatching(/^approval:/),
+          approved: true,
+        })
       );
     } finally {
       await session.close();

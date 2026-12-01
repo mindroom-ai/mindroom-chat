@@ -93,6 +93,8 @@ export type DesktopAccessControllerAuthority = {
 
 export type DesktopAccessShellPending = {
   command_id: string;
+  approval_id?: string;
+  request_id?: string;
   command: string;
   cwd: string;
   requester_id?: string;
@@ -256,6 +258,7 @@ export type DesktopAccessSetBrowserConfigRequest = {
 
 export type DesktopShellDecisionRequest = {
   commandId: string;
+  approvalId?: string;
   approved: boolean;
   autoApproveSeconds?: number;
   autoApproveUntilRevoked?: boolean;

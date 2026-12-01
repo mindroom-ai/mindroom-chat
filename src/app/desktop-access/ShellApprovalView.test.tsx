@@ -258,4 +258,57 @@ describe('ShellApprovalView', () => {
       autoApproveSeconds: 900,
     });
   });
+
+  it.each([
+    {
+      field: 'approval ID',
+      first: { approval_id: 'approval-1' },
+      next: { approval_id: 'approval-2', controller_key: 'controller-2' },
+    },
+    { field: 'legacy command', next: { command: 'git status --short' } },
+    { field: 'legacy cwd', next: { cwd: '/tmp/other' } },
+    { field: 'legacy controller', next: { controller_key: 'controller-2' } },
+  ])('re-arms for a changed $field even when request_id is unchanged', async ({ first, next }) => {
+    // Keep the command_id alias stable to test the arming key independently of normalization.
+    const pending = {
+      command_id: 'request-1',
+      request_id: 'request-1',
+      command: 'git status',
+      cwd: '/tmp',
+      controller_key: 'controller-1',
+    };
+    installBridge({ ...pending, ...first });
+    await act(async () => {
+      render(<ShellApprovalView />);
+    });
+    const approve = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/ });
+    const autoApprove = screen.getByRole<HTMLButtonElement>('button', { name: /Auto-approve/ });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect([approve.disabled, autoApprove.disabled]).toEqual([false, false]);
+
+    mocks.status.mockResolvedValue({ ok: true, value: makeSnapshot({ ...pending, ...next }) });
+    await act(async () => {
+      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
+    });
+    expect([approve.disabled, autoApprove.disabled]).toEqual([true, true]);
+    act(() => {
+      vi.advanceTimersByTime(999);
+    });
+    expect([approve.disabled, autoApprove.disabled]).toEqual([true, true]);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect([approve.disabled, autoApprove.disabled]).toEqual([false, false]);
+
+    await act(async () => {
+      fireEvent.click(approve);
+    });
+    expect(mocks.decideShell).toHaveBeenCalledWith({
+      commandId: 'request-1',
+      ...(next.approval_id ? { approvalId: next.approval_id } : {}),
+      approved: true,
+    });
+  });
 });
