@@ -11,12 +11,13 @@
 # --fast runs the production build and bundle budget, tsc, strict, lint, and the license check
 # (when package inputs change). It skips design-only diffs and never starts the smoke stack.
 #
-# Every check reads the commit, never the working tree: the code checks run in an archive copy of it
-# that links the checkout's node_modules and has the commit's index, and the smoke specs in e2e-slot
-# snapshots of it.
-#   build     the production build (`e2e-slot.sh <slot> --preview --snapshot=<rev>`, kept per commit),
-#             and what a first visit downloads before the app runs, against the commit's
-#             scripts/perf/bundle-budget.json (scripts/perf/bundle-report.mjs)
+# Code checks run in a commit archive with the commit's index; smoke specs use e2e-slot snapshots.
+# Full mode links the checkout's node_modules. Fast mode links individual package entries and .bin
+# so Vite's caches stay in the archive. If the checkout has no install, fast mode uses the primary
+# worktree's node_modules only when its lockfile and patches match the archive.
+#   build     plain `vite build` in fast mode, or `e2e-slot.sh <slot> --preview --snapshot=<rev>`
+#             in full mode (kept per commit), plus the commit's bundle budget check
+#             (scripts/perf/bundle-report.mjs)
 #   tsc       tsc --noEmit -p config/tsconfig.app.json
 #   strict    tsc --noEmit -p config/tsconfig.strict.json (tests and e2e included)
 #   lint      ESLint on the files base...rev changes (on every file when the ESLint config or a file
@@ -29,9 +30,9 @@
 #             an empty homeserver of its own (in one shared run, the rooms earlier specs made pushed
 #             a spec's room out of the room list), with one retry; a test that passes on its retry
 #             counts as flaky
-# The checks run side by side; the smoke specs start once the build and the unit suite are done, so
-# the gate's own load does not slow them. It ends with one summary table and exits 0 only when every
-# check passes. Logs stay in $PUSH_GATE_ROOT (default /tmp/mindroom-client-push-gate)/<commit>-<time>.
+# Checks run side by side, except fast lint waits for the first batch and smoke specs start after
+# the build and unit suite. The gate ends with a summary table and exits 0 only when every check
+# passes or is skipped. Logs stay in $PUSH_GATE_ROOT (default /tmp/mindroom-client-push-gate).
 # The gate needs Node 24: from a shell without it, it starts itself again in the checkout's
 # `nix develop`.
 set -euo pipefail
@@ -95,7 +96,7 @@ main() {
   if [ "$fast" = 0 ]; then require_node "$script" "${args[@]}"; fi
   sha="$(git -C "$checkout" rev-parse --verify --quiet "$rev^{commit}")" || die "$rev is not a commit"
   base_sha="$(git -C "$checkout" rev-parse --verify --quiet "$base^{commit}")" || die "$base is not a commit"
-  local modules package_changes init_args=(-q) object_format
+  local modules='' package_changes init_args=(-q) object_format
   if [ "$fast" = 1 ]; then
     local design_changes
     # Disabling rename detection exposes both paths of moves across the design boundary.
@@ -110,9 +111,7 @@ main() {
     object_format="$(git -C "$checkout" rev-parse --show-object-format)"
     init_args+=(--template= "--object-format=$object_format")
   fi
-  if [ "$fast" = 1 ] && [ ! -d "$checkout/node_modules" ]; then
-    modules="$(fallback_modules "$object_format")"
-  else
+  if [ "$fast" = 0 ] || [ -d "$checkout/node_modules" ]; then
     modules="$(readlink -f "$checkout/node_modules")"
     [ -d "$modules" ] || die "$checkout has no node_modules"
   fi
@@ -128,8 +127,10 @@ main() {
   results="$work/results"
   tree="$work/tree"
   mkdir -p "$logs" "$results" "$tree"
+  trap 'rm -rf "$tree"' EXIT
   git -C "$checkout" archive "$sha" | tar -x -C "$tree"
   if [ "$fast" = 1 ]; then
+    if [ -z "$modules" ]; then modules="$(fallback_modules)"; fi
     # Vite (including nested config loads) writes caches under the nearest node_modules.
     # Share the packages and .bin, not the directory that gets those writes or its dot caches.
     local entry links=()
@@ -150,7 +151,6 @@ main() {
   git -C "$tree" read-tree "$sha"
   git -C "$tree" update-ref HEAD "$sha"
 
-  trap 'rm -rf "$tree"' EXIT
   trap interrupted INT TERM
 
   local started=$SECONDS commits
@@ -215,7 +215,7 @@ require_node() {
 }
 
 fallback_modules() {
-  local main_wt common_dir lock patches actual modules format="$1"
+  local main_wt common_dir modules
   local install="run npm ci in $checkout"
   IFS= read -r -d '' main_wt < <(git -C "$checkout" worktree list --porcelain -z) ||
     die "cannot find the primary worktree; $install"
@@ -229,54 +229,22 @@ fallback_modules() {
   fi
   [ -d "$main_wt/node_modules" ] || die "$checkout has no node_modules and no primary install; $install"
   local mismatch="primary worktree lockfile or patches do not match ${sha:0:12}; $install"
-  lock="$(git -C "$checkout" rev-parse --verify --quiet "$sha:package-lock.json")" || die "$mismatch"
-  [ -f "$main_wt/package-lock.json" ] && [ ! -L "$main_wt/package-lock.json" ] &&
-    [ "$(git -C "$checkout" hash-object --no-filters -- "$main_wt/package-lock.json")" = "$lock" ] || die "$mismatch"
-  patches="$(git -C "$checkout" rev-parse --verify --quiet "$sha:patches" || true)"
-  actual="$(patch_tree_hash "$format" "$main_wt/patches")" && [ "$actual" = "$patches" ] || die "$mismatch"
+  local primary_lock="$main_wt/package-lock.json" archive_lock="$tree/package-lock.json"
+  local primary_patches="$main_wt/patches" archive_patches="$tree/patches"
+  [ -f "$primary_lock" ] && [ ! -L "$primary_lock" ] &&
+    [ -f "$archive_lock" ] && [ ! -L "$archive_lock" ] &&
+    cmp -s "$primary_lock" "$archive_lock" || die "$mismatch"
+  [ ! -L "$primary_patches" ] && [ ! -L "$archive_patches" ] || die "$mismatch"
+  if [ -e "$primary_patches" ] || [ -e "$archive_patches" ]; then
+    [ -d "$primary_patches" ] && [ -d "$archive_patches" ] || die "$mismatch"
+    # Reject links and special files without relying on GNU diff's --no-dereference.
+    local special
+    special="$(find "$primary_patches" "$archive_patches" ! -type d ! -type f -print)" && [ -z "$special" ] &&
+      diff -rq "$primary_patches" "$archive_patches" >/dev/null || die "$mismatch"
+  fi
   modules="$(readlink -f "$main_wt/node_modules")" || die "cannot resolve primary node_modules; $install"
   echo "push-gate: reusing node_modules from $main_wt" >&2
   echo "$modules"
-}
-
-# Hash the actual patch directory using Git's blob/tree encodings, without filters, ignores,
-# or writes to any index or object store. Byte paths and slash-sorted directory names match Git.
-patch_tree_hash() {
-  python3 - "$@" <<'PY'
-import hashlib
-import os
-import stat
-import sys
-
-algorithm, root = sys.argv[1:]
-
-def digest(kind, data):
-    return hashlib.new(algorithm, f"{kind} {len(data)}\0".encode() + data).digest()
-
-def tree(path):
-    entries = []
-    for entry in os.scandir(path):
-        mode = entry.stat(follow_symlinks=False).st_mode
-        name = entry.name
-        if stat.S_ISDIR(mode):
-            name, git_mode, oid = name + b"/", b"40000", tree(entry.path)
-        elif stat.S_ISLNK(mode):
-            git_mode, oid = b"120000", digest("blob", os.readlink(entry.path))
-        elif stat.S_ISREG(mode):
-            git_mode = b"100755" if mode & stat.S_IXUSR else b"100644"
-            with open(entry.path, "rb") as file:
-                oid = digest("blob", file.read())
-        else:
-            sys.exit(1)
-        entries.append((name, git_mode, oid))
-    return digest("tree", b"".join(mode + b" " + name.rstrip(b"/") + b"\0" + oid
-                                  for name, mode, oid in sorted(entries)))
-
-if os.path.lexists(root):
-    if os.path.islink(root) or not os.path.isdir(root):
-        sys.exit(1)
-    print(tree(os.fsencode(root)).hex())
-PY
 }
 
 die() {

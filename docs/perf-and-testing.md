@@ -206,7 +206,7 @@ just agent-stack <slot> status | usage | down
 
 ### Pre-push gate (`scripts/push-gate.sh`)
 
-`just ci-fast [--rev <commit>] [--base <rev>]` checks a commit archive (defaults: `HEAD` against `origin/main`). It runs the production build and bundle budget, typechecks, changed-file lint, and a license check when `package.json` or `package-lock.json` changes. It skips `docs/design/**`-only diffs and never runs Vitest, the secret scan, or e2e. If the checkout has no `node_modules`, it can reuse the primary worktree's install when the lockfile and patches match exactly; otherwise run `npm ci` in the checkout.
+`just ci-fast [--rev <commit>] [--base <rev>]` checks a commit archive (defaults: `HEAD` against `origin/main`). It runs the production build and bundle budget, typechecks, lint, and a license check when `package.json` or `package-lock.json` changes. It skips `docs/design/**`-only diffs and never runs Vitest, the secret scan, or e2e. If the checkout has no `node_modules`, it can reuse the primary worktree's install when the lockfile and patch files match the archive; otherwise run `npm ci` in the checkout. CI always lints the whole repo; fast lint checks changed files (all files when relevant config changes), and the gate assumes the existing install is up to date.
 
 ```bash
 scripts/push-gate.sh <checkout> --slot <n> [--rev <commit>] [--base <rev>]

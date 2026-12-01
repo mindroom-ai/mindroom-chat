@@ -83,7 +83,7 @@ function fixture(t, separate = false) {
         ...overrides,
       },
     });
-  return { dir, main, common, commit, gate };
+  return { dir, main, common, commit, gate, mock };
 }
 
 /** @param {string} main */
@@ -136,7 +136,7 @@ test('fast gate skips only nonempty design-only changes, before Node or dependen
   mustCheck(movedOut);
 });
 
-test('fast gate reuses only an exact dependency match without writing caller Git metadata', (t) => {
+test('fast gate reuses only matching dependency files without writing caller Git metadata', (t) => {
   const { dir, main, commit, gate } = fixture(t);
   const lock = path.join(main, 'package-lock.json');
   const patch = path.join(main, 'patches/nested/a patch.patch');
@@ -149,31 +149,53 @@ test('fast gate reuses only an exact dependency match without writing caller Git
   git(main, 'worktree', 'add', '-q', '--detach', linked);
   const modules = installModules(main);
   const args = ['--fast', '--base', base];
+  const gateRoot = path.join(dir, 'gate');
+  assert.match(gate(linked, ['--slot', '7', '--base', base]).stderr, /has no node_modules/);
+  assert.equal(fs.existsSync(gateRoot), false, 'full mode extracted an archive without node_modules');
   const rejects = () => {
     const result = gate(linked, args);
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /npm ci/);
+    if (fs.existsSync(gateRoot)) {
+      for (const run of fs.readdirSync(gateRoot)) {
+        assert.equal(fs.existsSync(path.join(gateRoot, run, 'tree')), false, 'failed gate leaked its tree');
+      }
+    }
   };
 
   write(lock, '{}\r\n'); // Git clean filters would treat this as unchanged.
   rejects();
   write(lock, '{}\n');
+  const savedLock = path.join(dir, 'lock copy');
+  fs.renameSync(lock, savedLock);
+  fs.symlinkSync(savedLock, lock);
+  rejects();
+  fs.unlinkSync(lock);
+  fs.renameSync(savedLock, lock);
+
   write(patch, 'dirty\n');
   rejects();
+  fs.unlinkSync(patch);
+  rejects();
+  const savedPatch = path.join(dir, 'patch copy');
+  write(savedPatch, 'patch\n');
+  fs.symlinkSync(savedPatch, patch);
+  rejects();
+  fs.unlinkSync(patch);
   write(patch, 'patch\n');
-  fs.chmodSync(patch, 0o755);
-  rejects();
-  fs.chmodSync(patch, 0o644);
-  const extra = path.join(main, 'patches/nested/ignored.extra.patch');
-  write(extra, 'extra\n');
-  rejects();
-  fs.unlinkSync(extra);
+  for (const name of ['untracked.patch', 'ignored.extra.patch']) {
+    const extra = path.join(path.dirname(patch), name);
+    write(extra, 'extra\n');
+    rejects();
+    fs.unlinkSync(extra);
+  }
 
-  assert.match(gate(linked, ['--slot', '7', '--base', base]).stderr, /has no node_modules/);
+  fs.chmodSync(patch, 0o755); // Only the patch contents matter.
   const unchanged = gate(linked, args);
   assert.equal(fs.existsSync(path.join(modules, '.vite-temp')), false, 'Vite cache leaked to the install');
   assert.equal(unchanged.status, 0, `${unchanged.stdout}\n${unchanged.stderr}`);
   assert.match(unchanged.stdout, /license\s+SKIP\s+0\s+package lockfile unchanged/);
+  fs.chmodSync(patch, 0o644);
 
   write(path.join(main, 'package.json'), '{}\n');
   write(path.join(main, 'src/example.js'), 'export {};\n');
@@ -194,7 +216,7 @@ test('fast gate reuses only an exact dependency match without writing caller Git
 });
 
 test('fast gate resolves a submodule-style primary checkout from its common Git dir', (t) => {
-  const { dir, main, common, commit, gate } = fixture(t, true);
+  const { dir, main, common, commit, gate, mock } = fixture(t, true);
   write(path.join(main, 'package-lock.json'), '{}\n');
   const base = commit();
   installModules(main);
@@ -204,7 +226,14 @@ test('fast gate resolves a submodule-style primary checkout from its common Git 
     git(linked, 'worktree', 'list', '--porcelain', '-z').split('\0')[0],
     `worktree ${fs.realpathSync(common)}`
   );
-  const result = gate(linked, ['--fast', '--base', base]);
+  const args = ['--fast', '--base', base];
+  mock('python3', 'exit 99');
+  const result = gate(linked, args);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stderr, /reusing node_modules from .*primary checkout/);
+
+  fs.symlinkSync(path.join(dir, 'missing patches'), path.join(main, 'patches'));
+  const dangling = gate(linked, args);
+  assert.equal(dangling.status, 2, dangling.stderr);
+  assert.match(dangling.stderr, /npm ci/);
 });
