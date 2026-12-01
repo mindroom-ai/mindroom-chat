@@ -22,6 +22,7 @@ import {
   type ThreadWorkflowStatus,
 } from '../../event-store/threads/threadWorkflow';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
+import { findRoomStandaloneRootEvent } from '../../event-store/threads/roomStandaloneRoots';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import {
   localizeThreadPreview,
@@ -183,12 +184,13 @@ const getCompactThreadParticipants = ({
     };
   });
 
-// The root is in the main timeline. `room.findEventById` searches every thread.
+// Prefer the main timeline when available. `room.findEventById` searches every thread.
 const getRootEvent = (room: Room, id: string) =>
   room.getThread(id)?.rootEvent ??
   (typeof room.getUnfilteredTimelineSet === 'function'
     ? room.getUnfilteredTimelineSet().findEventById(id)
-    : room.findEventById(id));
+    : room.findEventById(id)) ??
+  findRoomStandaloneRootEvent(room, id);
 
 /** The thread a fork was made from, read from its root when the room holds it. */
 export const getForkedFrom = (room: Room, threadRootId: string): ThreadForkRef | undefined => {

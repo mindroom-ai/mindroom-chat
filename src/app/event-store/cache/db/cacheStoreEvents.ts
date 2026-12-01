@@ -2046,6 +2046,7 @@ export const loadCachedStandaloneRootsForRoom = async ({
   before?: CursorAnchor | undefined;
   signal?: AbortSignal;
 }) => {
+  if (!(await openCacheStore(sessionId))) return undefined;
   const events: (Partial<IEvent> & Pick<IEvent, 'event_id'>)[] = [];
   let nextBefore = before;
   let hasGap = false;

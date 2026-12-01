@@ -264,6 +264,7 @@ export const createSyncEngine = ({
     const timelineSet = data.timeline?.getTimelineSet();
     if (timelineSet && room.threadsTimelineSets.some((set) => set === timelineSet)) return;
 
+    if (!event.status && event.isRedaction()) reconcileRoomStandaloneRootEvent(room, event, true);
     if (!event.status) confirmedTimelineEvents.add(event);
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     const meta: EngineLiveEventMeta = {
@@ -286,7 +287,7 @@ export const createSyncEngine = ({
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
     if (!room) return;
-    reconcileRoomStandaloneRootEvent(room, event);
+    reconcileRoomStandaloneRootEvent(room, event, liveMode);
     if (
       !liveMode ||
       (!event.isRedaction() && event.getRelation()?.rel_type !== RelationType.Replace)

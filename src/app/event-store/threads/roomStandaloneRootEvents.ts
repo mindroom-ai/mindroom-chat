@@ -37,7 +37,8 @@ const mayRedact = (room: Room, redaction: MatrixEvent, target: MatrixEvent) => {
 export const reconcileStandaloneRoot = (
   room: Room,
   roots: Map<string, MatrixEvent>,
-  event: MatrixEvent | string
+  event: MatrixEvent | string,
+  live: boolean
 ) => {
   if (typeof event === 'string') return roots.has(event);
   if (event.getRoomId() && event.getRoomId() !== room.roomId) return;
@@ -60,7 +61,15 @@ export const reconcileStandaloneRoot = (
   );
   if (event.isRedaction()) {
     const target = root.getId() === targetId ? root : edit;
-    if (!target || !mayRedact(room, event, target)) return;
+    if (!targetId || !target) return;
+    if (!mayRedact(room, event, target)) {
+      // Only judge detached targets the SDK has not already handled.
+      if (live && !room.findEventById(targetId) && !room.redactedBundledEdits?.has(targetId)) {
+        delete event.event.redacts;
+        delete event.event.content?.redacts;
+      }
+      return;
+    }
   }
   if (id && event.isRedacted() && root.getId() === id) roots.set(id, event);
   else if (redactedId || relation?.rel_type === RelationType.Replace)
@@ -89,10 +98,12 @@ export const hydrateStandaloneRoots = async (
   for (let offset = 0; offset < events.length && current(); offset += HYDRATION_BATCH_SIZE) {
     const batch = events.slice(offset, offset + HYDRATION_BATCH_SIZE).flatMap((raw) => {
       const id = raw.event_id;
-      const held = roots.get(id);
-      if ((!cached && held) || isKnownRedactedEventId(room, id)) return [];
+      if (isKnownRedactedEventId(room, id)) {
+        roots.delete(id);
+        return [];
+      }
       const rawEvent = raw.room_id ? raw : { ...raw, room_id: room.roomId };
-      const liveEvent = room.findEventById(id) ?? held;
+      const liveEvent = room.findEventById(id) ?? roots.get(id);
       return [
         liveEvent
           ? mergeSameIdEventRevision({ room, mapEvent, liveEvent, rawEvent })
@@ -119,9 +130,11 @@ export const hydrateStandaloneRoots = async (
       hydrateCachedEvents({ room, events: [...batch, ...edits] });
       batch.forEach((event) => {
         const id = event.getId();
-        if (!id || !isStandaloneRoot(room, event, id)) return;
-        roots.set(id, event);
-        if (cached) cachedIds.add(id);
+        if (!id) return;
+        if (isStandaloneRoot(room, event, id)) {
+          roots.set(id, event);
+          if (cached) cachedIds.add(id);
+        } else roots.delete(id);
       });
     }
     if (offset + HYDRATION_BATCH_SIZE < events.length) await abortableDelay(0, signal);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import {
   ClientEvent,
   createClient,
@@ -13,8 +13,9 @@ import {
   type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as cacheDb from '../../event-store/cache/db';
 import {
   clearRoomCachedContent,
   deleteCacheStoreDb,
@@ -22,6 +23,7 @@ import {
 } from '../../event-store/cache/db';
 import { markRoomTailDiscontinuity } from '../../event-store/cache/db/cacheStoreDiscontinuity';
 import {
+  loadCachedStandaloneRootsForRoom,
   loadCachedThreadRootsForRoom,
   loadLatestCachedRoomEvents,
 } from '../../event-store/cache/eventRepository';
@@ -31,6 +33,7 @@ import { createBackfillScheduler } from '../../event-store/engine/backfillSchedu
 import { createGapFillExecutor } from '../../event-store/engine/gapFillExecutor';
 import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db/cacheStoreDb';
 import { isRenderableEvent } from '../../event-store/timeline/roomTimelineEvents';
+import { createRoomOfflineController } from '../../event-store/engine/roomOffline';
 import { initialSnapshot } from '../../event-store/engine/roomOfflineState';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import type { SyncEngine } from '../../event-store/engine/types';
@@ -48,7 +51,10 @@ import {
   createThreadRecordChanges,
   type ThreadRecordChanges,
 } from '../../event-store/threads/threadRecord';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { runThreadOpenSdkBootstrap } from '../open/threadOpenSdkBootstrap';
+import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
+import { CompactRoomView } from './CompactRoomView';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import { buildThreadRootEventMap, withStandaloneThreadRoots } from './useThreadIndex';
 
@@ -160,8 +166,9 @@ const startSyncEngine = (mx: ReturnType<typeof createClient>, room: Room) => {
 };
 
 it('discovers 614 resolved roots and one older open root from IDB with no network or remount scan', async () => {
-  const { room, request, wrapper } = setup();
-  const roots = messages(615);
+  const { mx, room, request, wrapper } = setup();
+  const now = Date.now();
+  const roots = Array.from({ length: 615 }, (_, i) => text(`$question${i}`, now - i));
   const tags = roots.slice(0, -1).map((root, i): IEvent => ({
     ...text(`$tag${i}`, root.origin_server_ts + 1),
     type: 'com.mindroom.thread.tags',
@@ -183,6 +190,66 @@ it('discovers 614 resolved roots and one older open root from IDB with no networ
   const scans = cursor.mock.calls.length;
   const second = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
   expect(second.result.current.standaloneRoots).toHaveLength(615);
+
+  const memory = { current: new Map() };
+  function Compact() {
+    const { standaloneRoots } = useRoomStandaloneRoots(room, true);
+    const threadResolutionMap = useRoomThreadResolutionMap(room);
+    const { ids, records } = useMemo(() => {
+      const entries = withStandaloneThreadRoots([], room, [], standaloneRoots, () => true);
+      const data = buildCompactZeroReplyRootData({
+        room,
+        roomSurfaceEntries: entries,
+        knownThreadRootIds: [],
+      });
+      const records = buildThreadRecordMap({
+        room,
+        threadRootIds: data.ids,
+        threadRootEventMap: buildThreadRootEventMap(entries, data.indexMap),
+        threadResolutionMap,
+        currentUserId: userId,
+      });
+      return { ids: data.ids, records };
+    }, [standaloneRoots, threadResolutionMap]);
+    return (
+      <CompactRoomView
+        room={room}
+        threadRootIds={ids}
+        threadRecordMap={records}
+        compactRoomScrollStateRef={memory}
+        onThreadClick={vi.fn()}
+        sectionsNow={now}
+        columnsMode
+      />
+    );
+  }
+  const { container } = render(
+    <MatrixClientProvider value={mx}>
+      <Compact />
+    </MatrixClientProvider>,
+    { wrapper }
+  );
+  const count = (id: string) =>
+    container.querySelector(`[data-workflow-count="${id}"]`)?.lastElementChild?.textContent;
+  const openColumn = () => container.querySelector('[data-compact-column="needsYou"]');
+  expect(count('done')).toBe('614');
+  expect(count('needsYou')).toBe('1');
+  expect(openColumn()?.querySelector('[data-thread-root-id="$question614"]')).toBeInstanceOf(
+    HTMLElement
+  );
+
+  const tag = tags[40]!;
+  expect(room.findEventById(tag.state_key!)).toBeUndefined();
+  act(() => {
+    room.currentState.setStateEvents([
+      new MatrixEvent({ ...tag, event_id: '$unresolved', content: { tags: {} } }),
+    ]);
+  });
+  await waitFor(() => expect(count('done')).toBe('613'));
+  expect(count('needsYou')).toBe('2');
+  expect(openColumn()?.querySelector('[data-thread-root-id="$question40"]')).toBeInstanceOf(
+    HTMLElement
+  );
   expect(cursor).toHaveBeenCalledTimes(scans);
   expect(request).not.toHaveBeenCalled();
 });
@@ -254,6 +321,43 @@ it('scans from the live edge even when a disconnected cached page reached the ro
   expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
 });
 
+it('falls back to filtered SDK history when IndexedDB is unavailable', async () => {
+  const { room, options, request } = setup();
+  room.getLiveTimeline().setPaginationToken('live-edge', Direction.Backward);
+  request.mockResolvedValueOnce({ start: 'live-edge', chunk: [text('$older', 50)] });
+  vi.stubGlobal('indexedDB', undefined);
+  try {
+    await expect(loadCachedStandaloneRootsForRoom({ sessionId, roomId })).resolves.toBeUndefined();
+    await loadRoomStandaloneRoots(options);
+    expect(request.mock.calls.map(([, from]) => from)).toEqual(['live-edge']);
+    expect(request.mock.lastCall?.[4]?.getDefinition()).toEqual({
+      room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
+    });
+    expect(getRoomStandaloneRoots(room).map((event) => event.getId())).toEqual(['$older']);
+    expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps held roots and falls back to the live cursor after a cache read throws', async () => {
+  const { room, options, request, commit } = setup();
+  await saveRoomEventsToCache(sessionId, roomId, [text('$cached', 100)], null);
+  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  await loadRoomStandaloneRoots(options);
+  expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+  room.getLiveTimeline().setPaginationToken('live-edge', Direction.Backward);
+  request.mockResolvedValueOnce({ start: 'live-edge', chunk: [text('$older', 50)] });
+  vi.spyOn(IDBIndex.prototype, 'openCursor').mockImplementationOnce(() => {
+    throw new Error('cache read failed');
+  });
+  commit([]);
+  await loadRoomStandaloneRoots(options);
+  expect(request.mock.calls.map(([, from]) => from)).toEqual(['live-edge']);
+  expect(getRoomStandaloneRoots(room).map((event) => event.getId())).toEqual(['$cached', '$older']);
+  expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+});
+
 it('does not request a null live cursor while waiting for sync or at the room start', async () => {
   const { room, options, request } = setup();
   await loadRoomStandaloneRoots(options);
@@ -292,25 +396,76 @@ it('reopens a settled reader on an unfiltered timeline reset without a recovery 
   }
 });
 
-it('defers remote paging during an offline download, adopting committed roots before fallback', async () => {
-  const { room, request, wrapper, commit, status } = setup('saving');
-  const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
-  const page = text('$recovered', 100);
-  await saveRoomEventsToCache(sessionId, roomId, [page], 'recovered-edge');
-  await updateRoomOfflineProgress(sessionId, roomId, { nextToken: 'recovered-edge' });
-  act(() => commit([new MatrixEvent(page)]));
-  await waitFor(() => expect(result.current.standaloneRoots).toHaveLength(1));
-  expect(result.current.loading).toBe(true);
-  expect(request).not.toHaveBeenCalled();
-  request.mockResolvedValueOnce({ start: 'recovered-edge', chunk: [text('$older', 90)] });
-  act(() => status('limited'));
-  await waitFor(() => expect(result.current.settled).toBe(true));
-  expect(result.current.standaloneRoots.map((event) => event.getId())).toEqual([
-    '$recovered',
-    '$older',
-  ]);
-  expect(request).toHaveBeenCalledOnce();
-});
+it.each(['error', 'space'] as const)(
+  'resumes filtered discovery from committed offline history after %s',
+  async (status) => {
+    const { mx, room, request } = setup();
+    const control = createRoomOfflineController({
+      mx,
+      sessionId,
+      scheduler: createBackfillScheduler(),
+      connection: {
+        getSnapshot: () => ({ connected: true, unmetered: true }),
+        subscribe: () => () => undefined,
+      },
+      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+      isLive: () => false,
+      onChanged: (_id, events) => notifyStandaloneRootRecovery(room, events),
+    });
+    const offline = control.controller;
+    const engine = { offline, sessionId, mx } as SyncEngine;
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <SyncEngineProvider engine={engine}>{children}</SyncEngineProvider>
+    );
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const evict = cacheDb.runCacheEvictionIfOverBudget;
+    // Hold the next admission until Compact has read the committed page and deferred.
+    vi.spyOn(cacheDb, 'runCacheEvictionIfOverBudget')
+      .mockImplementationOnce(evict)
+      .mockImplementationOnce(async (id) => {
+        await held;
+        return evict(id);
+      });
+    request.mockResolvedValueOnce({
+      start: 'live-edge',
+      end: 'recovered-edge',
+      chunk: [text('$recovered', 100)],
+    });
+    if (status === 'error') request.mockRejectedValueOnce(new Error('history request failed'));
+    request.mockResolvedValueOnce({ start: 'recovered-edge', chunk: [text('$older', 90)] });
+    control.start();
+    try {
+      offline.download(roomId);
+      const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
+      await waitFor(() => expect(result.current.standaloneRoots).toHaveLength(1));
+      expect(result.current.loading).toBe(true);
+      expect(request).toHaveBeenCalledOnce();
+      if (status === 'space') {
+        await evict(sessionId);
+        cacheDb.__setCacheStoreByteBudgetForTests(1);
+      }
+      release();
+      await waitFor(() => expect(result.current.settled).toBe(true));
+      expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+      expect(offline.getSnapshot(roomId)).toMatchObject({ status, downloading: true });
+      expect(result.current.standaloneRoots.map((event) => event.getId())).toEqual([
+        '$recovered',
+        '$older',
+      ]);
+      expect(request.mock.lastCall?.[1]).toBe('recovered-edge');
+      expect(request.mock.lastCall?.[4]?.getDefinition()).toEqual({
+        room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
+      });
+    } finally {
+      control.stop();
+      release();
+      cacheDb.__setCacheStoreByteBudgetForTests(undefined);
+    }
+  }
+);
 
 it('decrypts only wire candidates and keeps plaintext out of the room cache', async () => {
   const { mx, room, options, request } = setup();
@@ -451,7 +606,7 @@ it('settles a transient history failure and automatically resumes the cursor on 
     .mockRejectedValueOnce(new Error('temporary history failure'));
   const first = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
   await waitFor(() => expect(first.result.current.settled).toBe(true));
-  expect(first.result.current.hasMore).toBe(false);
+  expect(first.result.current.hasMore).toBe(true);
   expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'resume']);
   first.unmount();
   request.mockResolvedValueOnce({ start: 'resume', chunk: [text('$last', 90)] });
@@ -464,6 +619,46 @@ it('settles a transient history failure and automatically resumes the cursor on 
   );
   expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'resume', 'resume']);
   expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+});
+
+it('retries load more after a failure and completes when the current token repeats', async () => {
+  const { room, wrapper, request } = setup();
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  request
+    .mockResolvedValueOnce({ start: 'edge', end: 'resume', chunk: [text('$first', 100)] })
+    .mockRejectedValueOnce(new Error('temporary history failure'))
+    .mockResolvedValueOnce({ start: 'resume', end: 'resume', chunk: [text('$last', 90)] });
+  const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
+  await waitFor(() => expect(result.current.hasMore).toBe(true));
+  expect(getRoomStandaloneRootsStatus(room)).toBe('error');
+  await act(async () => {
+    await result.current.loadMore();
+  });
+  expect(result.current.standaloneRoots.map((event) => event.getId())).toEqual(['$first', '$last']);
+  expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'resume', 'resume']);
+  expect(result.current.hasMore).toBe(false);
+  expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+});
+
+it('keeps the displaced oldest root when a complete cache refresh truncates', async () => {
+  const { room, request, commit, wrapper } = setup();
+  await saveRoomEventsToCache(sessionId, roomId, messages(2_000), null);
+  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
+  await waitFor(() => expect(getRoomStandaloneRootsStatus(room)).toBe('complete'));
+  const oldest = getRoomStandaloneRoots(room).at(-1);
+  expect(oldest?.getId()).toBe('$question1999');
+  await saveRoomEventsToCache(sessionId, roomId, [text('$newest', 31_000)]);
+  act(() => commit([]));
+  await waitFor(() => expect(result.current.hasMore).toBe(true));
+  expect(getRoomStandaloneRoots(room)).toHaveLength(2_001);
+  expect(getRoomStandaloneRoots(room)[0]?.getId()).toBe('$newest');
+  expect(getRoomStandaloneRoots(room).at(-1)).toBe(oldest);
+  expect(getRoomStandaloneRootsStatus(room)).toBe('partial');
+  await act(async () => result.current.loadMore());
+  expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+  expect(getRoomStandaloneRoots(room)).toHaveLength(2_001);
+  expect(request).not.toHaveBeenCalled();
 });
 
 it('caps auto discovery, then preserves newer record identity when the next older page arrives', async () => {
@@ -536,6 +731,35 @@ const redaction = (targetId: string, sender = userId): IEvent => ({
   type: 'm.room.redaction',
   sender,
   redacts: targetId,
+});
+
+it('merges a remote edit and drops held roots on tombstones or thread summaries', async () => {
+  const { room, options, request } = setup();
+  const root = text('$root', 100);
+  const threaded = text('$threaded', 90);
+  let bodyBeforeTombstone: unknown;
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  request
+    .mockResolvedValueOnce({ start: 'edge', end: 'edit', chunk: [root, threaded] })
+    .mockResolvedValueOnce({
+      start: 'edit',
+      end: 'tombstone',
+      chunk: [{ ...root, unsigned: { 'm.relations': { 'm.replace': edit('$root', 'Edited') } } }],
+    })
+    .mockImplementationOnce(async () => {
+      bodyBeforeTombstone = findRoomStandaloneRootEvent(room, '$root')?.getContent().body;
+      return {
+        start: 'tombstone',
+        chunk: [
+          { ...root, content: {}, unsigned: { redacted_because: redaction('$root') } },
+          { ...threaded, unsigned: { 'm.relations': { 'm.thread': { count: 1 } } } },
+        ],
+      };
+    });
+  await loadRoomStandaloneRoots(options);
+  expect(bodyBeforeTombstone).toBe('Edited');
+  expect(getRoomStandaloneRoots(room)).toEqual([]);
+  expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
 });
 
 it('reconciles edits and redactions in committed gap pages for a remote-only root', async () => {
@@ -641,7 +865,7 @@ it('reconciles SDK edits, detached redactions, and thread replies without a moun
     ]);
     const unauthorized = new MatrixEvent(redaction('$deleted', other));
     await deliver(unauthorized);
-    expect(unauthorized.getAssociatedId()).toBe('$deleted');
+    expect(unauthorized.getAssociatedId()).toBeUndefined();
     expect(findRoomStandaloneRootEvent(room, '$deleted')).toBeDefined();
     await deliver(new MatrixEvent(redaction('$deleted')));
     expect(roomRedaction).not.toHaveBeenCalled();

@@ -87,9 +87,13 @@ export const findRoomStandaloneRootEvent = (room: Room, id: string) => {
 export const getRoomStandaloneRootsStatus = (room: Room): Status =>
   currentCatalog(room)?.status ?? 'loading';
 
-export const reconcileRoomStandaloneRootEvent = (room: Room, event: MatrixEvent | string) => {
+export const reconcileRoomStandaloneRootEvent = (
+  room: Room,
+  event: MatrixEvent | string,
+  live = false
+) => {
   const catalog = currentCatalog(room);
-  if (catalog?.roots.size && reconcileStandaloneRoot(room, catalog.roots, event))
+  if (catalog?.roots.size && reconcileStandaloneRoot(room, catalog.roots, event, live))
     changed(room, catalog);
 };
 
@@ -128,37 +132,45 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       before,
       signal,
       maxRoots: before ? PAGE_SIZE : Math.max(MAX_STANDALONE_ROOTS, catalog.cachedIds.size),
-    });
-    if (!current() || !result) return;
-    const { events, ...cache } = result;
-    await add(events, true);
+    }).catch(() => undefined); // Unreadable coverage is not an empty cache.
     if (!current()) return;
-    if (!before) {
-      const ids = new Set(events.map((event) => event.event_id));
-      catalog.cachedIds.forEach((id) => {
-        if (!ids.has(id)) catalog.roots.delete(id);
-      });
-      catalog.cachedIds = ids;
-      delete catalog.snapshot;
-    }
-    catalog.cache = cache;
-    if (!cache.nextBefore && !cache.hasGap && cache.offline.exhausted) catalog.status = 'complete';
+    if (result) {
+      const { events, ...cache } = result;
+      await add(events, true);
+      if (!current()) return;
+      if (!before && !cache.nextBefore) {
+        const ids = new Set(events.map((event) => event.event_id));
+        catalog.cachedIds.forEach((id) => {
+          if (!ids.has(id)) catalog.roots.delete(id);
+        });
+        catalog.cachedIds = ids;
+        delete catalog.snapshot;
+      }
+      catalog.cache = cache;
+      if (!cache.nextBefore && !cache.hasGap && cache.offline.exhausted)
+        catalog.status = 'complete';
+      else if (cache.nextBefore && catalog.status === 'complete') catalog.status = 'partial';
+    } else delete catalog.cache;
   }
   const cache = catalog.cache;
-  if (catalog.status === 'complete' || downloading() || (!more && catalog.status === 'partial'))
+  if (
+    (cache && catalog.status === 'complete') ||
+    downloading() ||
+    (!more && catalog.status === 'partial')
+  )
     return;
-  if (cache.nextBefore && (!cache.hasGap || more)) {
+  if (cache?.nextBefore && (!cache.hasGap || more)) {
     catalog.status = 'partial';
     return;
   }
   const first = getFirstLinkedTimeline(room.getLiveTimeline(), Direction.Backward);
   const from =
     catalog.nextToken ??
-    (!cache.hasGap ? cache.offline.nextToken : undefined) ??
+    (cache && !cache.hasGap ? cache.offline.nextToken : undefined) ??
     first.getPaginationToken(Direction.Backward);
   if (from === null) {
     // An empty pre-sync timeline has a null token too. Wait for its live edge.
-    if (!cache.hasGap && first.getEvents().length > 0) catalog.status = 'complete';
+    if (!cache?.hasGap && first.getEvents().length > 0) catalog.status = 'complete';
     return;
   }
   catalog.nextToken = from;
@@ -183,9 +195,16 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       filter
     );
     if (!current()) return;
-    await add((response.chunk ?? []).filter((raw) => isRawStandaloneRootCandidate(raw, roomId)));
+    await add(
+      (response.chunk ?? []).filter(
+        (raw) =>
+          (catalog.roots.has(raw.event_id) &&
+            (raw.room_id === undefined || raw.room_id === roomId)) ||
+          isRawStandaloneRootCandidate(raw, roomId)
+      )
+    );
     if (!current()) return;
-    if (!response.end) {
+    if (!response.end || response.end === token) {
       delete catalog.nextToken;
       catalog.status = 'complete';
       return;

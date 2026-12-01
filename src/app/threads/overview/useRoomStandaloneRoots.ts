@@ -73,14 +73,15 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
     };
   }, [enabled, engine, room, mx]);
   const loadMore = useCallback(async () => {
-    if (run.current && getRoomStandaloneRootsStatus(room) === 'partial')
+    const currentStatus = getRoomStandaloneRootsStatus(room);
+    if (run.current && (currentStatus === 'partial' || currentStatus === 'error'))
       await loadRoomStandaloneRoots(run.current, true);
   }, [room]);
   return {
     standaloneRoots,
     loading: enabled && status === 'loading',
     settled: status !== 'loading',
-    hasMore: status === 'partial',
+    hasMore: status === 'partial' || status === 'error',
     loadMore,
   };
 };
