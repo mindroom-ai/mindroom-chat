@@ -17,6 +17,7 @@ type CompactionStatus = 'running' | 'success' | 'failed' | 'timeout';
 export type ReplyCompaction = {
   id: string;
   phase: 'pre_turn' | 'mid_turn' | 'manual' | 'notice';
+  mode?: 'idle';
   afterTool: number;
   status: CompactionStatus;
   startedAt?: number;
@@ -32,7 +33,7 @@ export type ReplyCompaction = {
 
 type OptionalFields = Omit<
   ReplyCompaction,
-  'id' | 'phase' | 'afterTool' | 'status' | 'beforeTokens'
+  'id' | 'phase' | 'mode' | 'afterTool' | 'status' | 'beforeTokens'
 >;
 
 const STATUSES: ReadonlySet<unknown> = new Set<CompactionStatus>([
@@ -86,7 +87,15 @@ const readEntry = (entry: unknown): ReplyCompaction | undefined => {
   const { id, phase, after_tool: afterTool, status, before_tokens: beforeTokens } = entry;
   if (!isText(id) || (phase !== 'pre_turn' && phase !== 'mid_turn')) return undefined;
   if (!isCount(afterTool) || !isStatus(status) || !isAmount(beforeTokens)) return undefined;
-  return { id, phase, afterTool, status, ...readOptionalFields(entry), beforeTokens };
+  return {
+    id,
+    phase,
+    ...(entry.mode === 'idle' && { mode: entry.mode }),
+    afterTool,
+    status,
+    ...readOptionalFields(entry),
+    beforeTokens,
+  };
 };
 
 /**

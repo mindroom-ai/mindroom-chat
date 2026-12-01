@@ -1540,6 +1540,7 @@
         "label": {
           "running": "Context wordt gecomprimeerd…",
           "preTurn": "Gecomprimeerd vóór het antwoord",
+          "idle": "Gecomprimeerd tijdens inactiviteit",
           "midTurn": "Context gecomprimeerd",
           "manual": "Op verzoek gecomprimeerd",
           "failed": "Comprimeren mislukt",
@@ -1549,11 +1550,13 @@
         "title": "Context gecomprimeerd",
         "tag": {
           "preTurn": "vóór het antwoord",
+          "idle": "tijdens inactiviteit",
           "midTurn": "midden in de beurt",
           "manual": "handmatig"
         },
         "subtitle": {
           "preTurn": "Vóór de eerste modelaanvraag van dit antwoord.",
+          "idle": "Toen deze thread nog stillag, vóór het antwoord.",
           "midTurn": "Tussen twee modelaanvragen, na toolaanroep {{n, number}}.",
           "midTurnNoTools": "Tussen twee modelaanvragen.",
           "manual": "Aangevraagd met het compact-commando."
