@@ -628,13 +628,15 @@ describe('installMediaAuth', () => {
     }
   );
 
-  it('keeps a signed-out sibling from reading previews after caching resumes for the owner', async () => {
+  it('caches public reads from the owning window without sharing private media', async () => {
     const { push, send } = setup();
     expect(push(validEvent, alice)).toEqual(ok);
     expect(push(from2, bob)).toEqual(evict);
     expect(push(from2, null)).toEqual(evict);
     await Promise.resolve();
     await Promise.resolve();
+    expect(send({ url: 'https://a.example/.well-known/matrix/client' })).toBeUndefined();
+    expect(send({ resourceType: 'subFrame' })).toEqual(cacheBypass);
     expect(send(preview)).toBeUndefined();
     expect(send({ url: preview.url, webContentsId: owner2.id })).toEqual(cacheBypass);
     expect(send({ ...preview, webContentsId: owner2.id })).toEqual({
@@ -702,7 +704,7 @@ describe('installMediaAuth', () => {
           requestHeaders: { authorization: 'Bearer tok-a', Accept: 'image/*' },
         })
       )
-    ).toEqual({ Accept: 'image/*', ...cacheBypass });
+    ).toEqual({ Accept: 'image/*' });
     expect(
       send(Object.assign(redirectHop, { requestHeaders: { Authorization: 'Bearer caller-tok' } }))
     ).toBeUndefined();

@@ -20,6 +20,7 @@ import { loginToMatrix, matrixFetch } from '../helpers/matrix';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PRELOAD_PATH = path.join(ROOT, 'build/electron/preload.cjs');
 const SESSION_STORE_KEY = 'mindroom_multi_account_store';
+const PUBLIC_CACHE_PATH = '/public/link-title.txt';
 const PIXEL_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64'
@@ -99,6 +100,12 @@ const startMediaServer = async (
     if (redirectTo) {
       res.writeHead(302, { ...cors, Location: redirectTo });
       res.end();
+      return;
+    }
+
+    if (pathname === PUBLIC_CACHE_PATH) {
+      res.writeHead(200, { ...cors, 'Cache-Control': 'public, max-age=2592000' });
+      res.end('public');
       return;
     }
 
@@ -644,6 +651,14 @@ test('reuses the cache across same-account relaunches, but not after an upgrade 
           expect(cachedRequests(server).map((r) => r.authorization)).toEqual(
             upgrade ? ['Bearer tok-a', 'Bearer tok-b'] : ['Bearer tok-a']
           );
+          if (!upgrade) {
+            expect(await fetchText(desktop.page, `${server.url}${PUBLIC_CACHE_PATH}`)).toBe(
+              'public'
+            );
+            expect(
+              server.requests.filter((r) => r.url === PUBLIC_CACHE_PATH).map((r) => r.authorization)
+            ).toEqual([undefined]);
+          }
           // Simulate the old app exiting after storing B but before main switched/cleared A.
           if (phase === 'relaunch') await persistAccount(desktop.page, server.url, 'b', false);
           if (phase === 'exit') await exitDesktop(desktop.app, 'exit');

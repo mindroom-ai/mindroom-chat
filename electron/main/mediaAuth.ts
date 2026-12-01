@@ -277,9 +277,8 @@ export const installMediaAuth = (
         const canUseCache =
           cacheOwner !== 'dirty' &&
           auth.uniqueOwner() === cacheOwner &&
-          (cacheOwner === null
-            ? !looksLikeMediaRequest(d.url)
-            : authorization !== undefined && auth.ownerOf(d.webContentsId) === cacheOwner);
+          (cacheOwner === null || auth.ownerOf(d.webContentsId) === cacheOwner) &&
+          !(looksLikeMediaRequest(d.url) && authorization === undefined);
         if (!canUseCache) headers = bypassCache(headers);
       }
       if (headers !== h) res = { requestHeaders: headers };
