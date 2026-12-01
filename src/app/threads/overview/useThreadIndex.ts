@@ -120,7 +120,11 @@ type WarmThreadIndexEntry = {
     | 'hasMoreStandaloneRoots'
     | 'loadMoreStandaloneRoots'
     | 'threadListLoading'
+    | 'threadListReady'
     | 'threadListSettled'
+    | 'pinnedEventIds'
+    | 'triggersReady'
+    | 'triggersFetching'
     | 'refreshRoomThreadList'
     | 'applyThreadOverviewRelationEvents'
   >;
@@ -170,6 +174,8 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   scheduledStatusMap: Map<string, ThreadScheduledStatus>;
   availableRoomTags: string[];
   roomThreadListThreads: Thread[];
+  /** Cleanup's list prerequisite: no server list is used, or every page loaded successfully. */
+  threadListReady: boolean;
   /**
    * The room's thread list is on, loaded, and not loading again, so its counts change by new
    * events from here on, not page by page. False while the list is off (Threads view, natural
@@ -184,6 +190,11 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   snoozeNow: number;
   /** Each thread's live background jobs and approvals, as the jobs bar lists them. */
   threadBackgroundStates: ReadonlyMap<string, ThreadBackgroundState>;
+  pinnedEventIds: readonly string[];
+  /** Whether room triggers have loaded, or the room is unjoined or has no MindRoom server. */
+  triggersReady: boolean;
+  /** Whether the applicable trigger query is in flight, even if cached rows can still be shown. */
+  triggersFetching: boolean;
 };
 
 export type ResolveThreadIndexSnapshotOptions = {
@@ -522,20 +533,23 @@ export const useThreadIndex = ({
   // replies and edits brought in a few at a time.
   const threadsViewListed =
     !compactViewRequested && isRoomThreadOverviewActive(threadId, requestedThreadFilterState);
+  const listEnabled = compactViewRequested || threadsViewListed;
   const {
     threads: roomThreadListThreads,
     loading: roomThreadListLoading,
     loadedSuccessfully: roomThreadListLoadedSuccessfully,
+    fullyLoaded: roomThreadListFullyLoaded,
     retry: refreshRoomThreadList,
   } = useRoomThreadList(
     room,
-    compactViewRequested || threadsViewListed,
+    listEnabled,
     overviewChanges,
     overviewRefreshCounter,
     paused,
     Boolean(warmPeek),
     threadId ? undefined : roomOverviewReuse?.reuseCacheRef
   );
+  const threadListLoadedSuccessfully = listEnabled && roomThreadListLoadedSuccessfully;
   const isRenderableRoot = useCallback(
     (rootEvent: MatrixEvent) =>
       isRenderableEvent(
@@ -699,7 +713,7 @@ export const useThreadIndex = ({
     [compactRoomSurfaceEntries, compactThreadRootData.indexMap]
   );
   const { jobs } = useRoomBackgroundJobs(room);
-  const { triggers: roomTriggers } = useRoomTriggers(room);
+  const { triggers: roomTriggers, triggersReady, triggersFetching } = useRoomTriggers(room);
   const jobStates = useMemo(
     () => (warmPeek ? warmPeek.threadBackgroundStates : indexThreadBackgroundJobs(jobs)),
     [warmPeek, jobs]
@@ -920,10 +934,12 @@ export const useThreadIndex = ({
     ...data,
     // A frozen index does not prove the server list finished paging.
     threadListLoading: roomThreadListLoading,
-    threadListSettled:
-      (compactViewRequested || threadsViewListed) &&
-      roomThreadListLoadedSuccessfully &&
-      !roomThreadListLoading,
+    threadListReady:
+      !listEnabled || (roomThreadListLoadedSuccessfully && roomThreadListFullyLoaded),
+    threadListSettled: threadListLoadedSuccessfully && !roomThreadListLoading,
+    pinnedEventIds,
+    triggersReady,
+    triggersFetching,
     refreshRoomThreadList,
     applyThreadOverviewRelationEvents,
     standaloneRootsLoading: standalone.loading,

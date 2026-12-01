@@ -1,6 +1,10 @@
 import { useCallback, useRef } from 'react';
 import { Box } from 'folds';
-import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
+import {
+  createDefaultRoomThreadFilterState,
+  createDefaultThreadFilterState,
+  hasChosenThreadFilters,
+} from '../event-store/threads/roomThreadOverviewModel';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import { CompactRoomView } from '../threads/overview/CompactRoomView';
@@ -9,6 +13,7 @@ import { useCompactHistoryAtEnd } from '../threads/overview/useCompactHistoryAtE
 import type { RoomTimelineProps } from './RoomTimeline';
 import type { RoomSurfaceState } from './RoomSurface';
 
+const COMPACT_FILTER_DEFAULTS = createDefaultRoomThreadFilterState('compact');
 const NOOP = () => undefined;
 
 export function CompactRoomSurface({
@@ -75,6 +80,8 @@ export function CompactRoomSurface({
         countsSettled={threadIndex.threadListSettled && threadIndex.standaloneRootsSettled}
         listTimeBandsEnabled={sortBy === 'lastReply' && sortDirection === 'desc'}
         filterBarShown={state.filterBarShown}
+        staleCleanup={state.staleCleanup}
+        scopeStaleCleanup={hasChosenThreadFilters(threadFilterState, COMPACT_FILTER_DEFAULTS)}
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}
         columnsMode={state.threadColumnsShown}
         expandDone={resolved === 'include' && statusMode !== 'or'}
