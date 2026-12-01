@@ -7,6 +7,7 @@ type ScrollGeometry = Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHe
 
 // The browser can round a fractional layout position when it reports the top edge.
 export const TOP_EDGE_TOLERANCE_PX = 2;
+export const COLLAPSED_MESSAGE_SELECTOR = '[data-expanded="false"]';
 export const widthChangedFrom = (previous: number, next: number) =>
   previous > 0 && next > 0 && previous !== next;
 export const bottomOffset = ({ scrollHeight, clientHeight }: Omit<ScrollGeometry, 'scrollTop'>) =>
@@ -124,20 +125,13 @@ export function findVisibleBlockInRow(rowEl: Element, scrollEl: HTMLElement, top
   for (const element of rowEl.querySelectorAll(
     'p, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, hr'
   )) {
+    // A block can move under the fold's clip even when the row stays the same height.
+    const clip = element.closest(COLLAPSED_MESSAGE_SELECTOR);
+    if (clip && rowEl.contains(clip)) continue;
     const { top, bottom } = element.getBoundingClientRect();
-    const clip = element.closest('[data-expanded="false"]');
-    const clipRect = clip && rowEl.contains(clip) ? clip.getBoundingClientRect() : undefined;
-    const visibleTop = Math.max(line, clipRect?.top ?? line);
-    const visibleBottom = Math.min(rowBottom, clipRect?.bottom ?? rowBottom);
-    if (
-      bottom <= top ||
-      visibleBottom <= visibleTop ||
-      bottom <= visibleTop + 1 ||
-      top >= visibleBottom
-    )
-      continue;
+    if (bottom <= top || rowBottom <= line || bottom <= line + 1 || top >= rowBottom) continue;
     const block = { element, viewportY: top - viewport.top };
-    if (top >= visibleTop - 1) return block;
+    if (top >= line - 1) return block;
     intersecting ??= block;
   }
   return intersecting;

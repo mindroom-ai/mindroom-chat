@@ -11,6 +11,7 @@ import {
   bottomOffset,
   canWriteScroll,
   captureWidthReflowSession,
+  COLLAPSED_MESSAGE_SELECTOR,
   evictOffscreenItemSizes,
   findVisibleBlockInRow,
   findWidthReflowRow,
@@ -346,13 +347,16 @@ export const useWidthReflowAnchor = ({
     const before = scroll.scrollTop;
     const logicalTop = before + held;
     const pinnedTop = pinsTop(session, latestAtTop);
+    const elementTop =
+      element?.isConnected && inner.contains(element)
+        ? element.getBoundingClientRect().top
+        : undefined;
+    const clip = element?.closest(COLLAPSED_MESSAGE_SELECTOR);
     const target =
       session.kind === 'row'
-        ? element?.isConnected && inner.contains(element)
-          ? Math.max(
-              0,
-              logicalTop + element.getBoundingClientRect().top - (view?.top ?? 0) - session.anchorY
-            )
+        ? elementTop !== undefined &&
+          (!clip || !inner.contains(clip) || elementTop < clip.getBoundingClientRect().bottom)
+          ? Math.max(0, logicalTop + elementTop - (view?.top ?? 0) - session.anchorY)
           : solveWidthReflowOffset(session, v.measurementsCache, committedListTopRef.current)
         : (pinnedTop ? 0 : bottomOffset(scroll)) + held;
     if (target !== undefined) {

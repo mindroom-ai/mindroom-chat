@@ -481,41 +481,55 @@ it.each([
   }
 );
 
-it('keeps the reading offset when a clipped paragraph rewraps inside a fixed-height fold', () => {
-  const timeline = mount({ itemCount: 3, initialHeight: 360 });
-  const { scroll, layout, ledger } = timeline;
-  try {
-    flushSync(() => {
-      ledger.virtualizer.resizeItem(0, 1007);
-      ledger.virtualizer.resizeItem(1, 220);
-      ledger.virtualizer.resizeItem(2, 800);
-    });
-    scroll.style.scrollPaddingTop = '120px';
-    scroll.scrollTop = 1000;
-    flushSync(() => scroll.dispatchEvent(new Event('scroll')));
+it.each([
+  { anchor: 'clipped paragraph', initialTop: 1000, wideTop: 320 },
+  { anchor: 'visible paragraph', initialTop: 920, wideTop: 205 },
+  { anchor: 'clicked link', initialTop: 920, wideTop: 205 },
+])(
+  'keeps the reading offset instead of following a $anchor out of a fold',
+  ({ anchor, initialTop, wideTop }) => {
+    const timeline = mount({ itemCount: 3, initialHeight: 360 });
+    const { scroll, layout, ledger } = timeline;
+    try {
+      flushSync(() => {
+        ledger.virtualizer.resizeItem(0, initialTop + 7);
+        ledger.virtualizer.resizeItem(1, 220);
+        ledger.virtualizer.resizeItem(2, 800);
+      });
+      scroll.style.scrollPaddingTop = '120px';
+      scroll.scrollTop = initialTop;
+      flushSync(() => scroll.dispatchEvent(new Event('scroll')));
 
-    const tile = scroll.querySelector<HTMLElement>('[data-index="1"]')!;
-    const fold = document.createElement('div');
-    fold.dataset.expanded = 'false';
-    const first = document.createElement('p');
-    first.textContent = 'Check the ferry fenders.';
-    const second = document.createElement('p');
-    second.textContent = 'Log the tide at the outer pier.';
-    fold.append(first, second);
-    tile.append(fold);
-    const rect = (topAtRest: number, height: number) =>
-      new DOMRect(0, topAtRest + 1000 - scroll.scrollTop, layout.width, height);
-    tile.getBoundingClientRect = () => rect(32, 220);
-    fold.getBoundingClientRect = () => rect(72, 180);
-    first.getBoundingClientRect = () => rect(100, 140);
-    second.getBoundingClientRect = () => rect(layout.width < 800 ? 430 : 320, 80);
-    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      const tile = scroll.querySelector<HTMLElement>('[data-index="1"]')!;
+      const fold = document.createElement('div');
+      fold.dataset.expanded = 'false';
+      const first = document.createElement('p');
+      first.textContent = 'Check the ferry fenders.';
+      const second = document.createElement('p');
+      const link = document.createElement('a');
+      link.textContent = 'Log the tide at the outer pier.';
+      second.append(link);
+      fold.append(first, second);
+      tile.append(fold);
+      const rect = (topAtRest: number, height: number) =>
+        new DOMRect(0, topAtRest + initialTop - scroll.scrollTop, layout.width, height);
+      tile.getBoundingClientRect = () => rect(32, 220);
+      fold.getBoundingClientRect = () => rect(72, 180);
+      first.getBoundingClientRect = () => rect(100, 90);
+      second.getBoundingClientRect = () => rect(wideTop + (layout.width === 510 ? 100 : 0), 40);
+      link.getBoundingClientRect = second.getBoundingClientRect;
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      if (anchor === 'clicked link') link.click();
 
-    layout.width = 480;
-    timeline.commit();
-    expect(scroll.scrollTop).toBe(1000);
-    expect(first.getBoundingClientRect().top).toBe(100);
-  } finally {
-    timeline.unmount();
+      layout.width = 510;
+      timeline.commit();
+      expect(second.getBoundingClientRect().top).toBeGreaterThan(
+        fold.getBoundingClientRect().bottom
+      );
+      expect(scroll.scrollTop).toBe(initialTop);
+      expect(first.getBoundingClientRect().top).toBe(100);
+    } finally {
+      timeline.unmount();
+    }
   }
-});
+);

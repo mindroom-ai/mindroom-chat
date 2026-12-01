@@ -108,8 +108,8 @@ it('evicts old sizes only for rows not mounted at the new width', () => {
 });
 
 it.each([true, false])(
-  'does not anchor to a clipped paragraph (first paragraph visible: %s)',
-  (firstVisible) => {
+  'skips collapsed blocks, even visible ones (unfolded paragraph present: %s)',
+  (unfolded) => {
     const scroller = document.createElement('div');
     const rowEl = document.createElement('div');
     const fold = document.createElement('div');
@@ -119,18 +119,22 @@ it.each([true, false])(
     const second = document.createElement('p');
     second.textContent = 'Log the tide at the outer pier.';
     const empty = document.createElement('p');
-    fold.append(first, second, empty);
-    rowEl.append(fold);
+    const outside = document.createElement('p');
+    outside.textContent = 'Tie off at the dock.';
+    fold.append(first, second);
+    rowEl.append(fold, empty);
+    if (unfolded) rowEl.append(outside);
     scroller.append(rowEl);
     scroller.getBoundingClientRect = () => new DOMRect(0, 0, 600, 500);
     rowEl.getBoundingClientRect = () => new DOMRect(0, 32, 600, 420);
     fold.getBoundingClientRect = () => new DOMRect(0, 72, 600, 180);
-    first.getBoundingClientRect = () => new DOMRect(0, firstVisible ? 100 : 260, 600, 140);
-    second.getBoundingClientRect = () => new DOMRect(0, 320, 600, 80);
-    empty.getBoundingClientRect = () => new DOMRect(0, 180, 600, 0);
+    first.getBoundingClientRect = () => new DOMRect(0, 100, 600, 90);
+    second.getBoundingClientRect = () => new DOMRect(0, 205, 600, 40);
+    empty.getBoundingClientRect = () => new DOMRect(0, 280, 600, 0);
+    outside.getBoundingClientRect = () => new DOMRect(0, 320, 600, 80);
 
     expect(findVisibleBlockInRow(rowEl, scroller, 120)).toEqual(
-      firstVisible ? { element: first, viewportY: 100 } : undefined
+      unfolded ? { element: outside, viewportY: 320 } : undefined
     );
   }
 );
