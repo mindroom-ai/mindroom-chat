@@ -140,6 +140,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         history: {
           hasMoreCachedBack: result.hasMoreCachedBack ?? current.history.hasMoreCachedBack,
           tailLoaded: true,
+          ...(current.history.cacheSuperset && { cacheSuperset: true }),
           ...(!result.snapshotComplete && { hasIncompleteSlice: true }),
         },
       }));
@@ -284,6 +285,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         let networkLoadError = false;
         let cacheComplete: boolean | undefined;
         let cachedHasMoreBack: boolean | undefined;
+        let cacheSuperset: boolean | undefined;
         let cacheChangedRows = false;
         const startCache = () =>
           runThreadOpenCacheFirst({
@@ -307,6 +309,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               );
               if (!page || !isCurrentThreadOpen()) return undefined;
               cachedHasMoreBack = hasThreadCacheBackwardGap(page.cacheCoverage);
+              cacheSuperset = page.cacheSuperset;
               if (page.hydratedEvents?.length) {
                 render.append(expectedThreadId, page.hydratedEvents);
                 cacheChangedRows = true;
@@ -330,11 +333,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   loadError: networkLoadError && !complete,
                   latestPending: complete ? false : current.open.latestPending,
                 },
-                history: cacheHasTail
-                  ? { hasMoreCachedBack: false, tailLoaded: true }
-                  : hasMoreCachedBack !== undefined
-                    ? { ...current.history, hasMoreCachedBack }
-                    : current.history,
+                history: {
+                  ...current.history,
+                  hasMoreCachedBack: cacheHasTail
+                    ? false
+                    : (hasMoreCachedBack ?? current.history.hasMoreCachedBack),
+                  tailLoaded: cacheHasTail || current.history.tailLoaded,
+                  ...(cacheSuperset && { cacheSuperset: true }),
+                },
               }));
             },
           }).then((result) => {
@@ -441,7 +447,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 history: {
                   ...current.history,
                   tailLoaded: current.history.tailLoaded || !hasForwardGap,
-                  hasMoreCachedBack: !startsAtRoot && current.history.hasMoreCachedBack,
+                  hasMoreCachedBack:
+                    (hasIncompleteSlice && cachedPage?.hasMoreBefore === true) ||
+                    (!startsAtRoot &&
+                      (cachedHasMoreBack === true || current.history.hasMoreCachedBack)),
                   ...(hasIncompleteSlice && { hasIncompleteSlice: true }),
                 },
                 timelineRevision: current.timelineRevision + 1,

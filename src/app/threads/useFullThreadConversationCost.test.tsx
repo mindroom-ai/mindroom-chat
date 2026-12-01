@@ -6,6 +6,7 @@ import {
   createClient,
   MatrixEvent,
   MatrixEventEvent,
+  KnownMembership,
   RelationType,
   Room,
 } from 'matrix-js-sdk';
@@ -165,6 +166,29 @@ it('uses live prefix membership once complete and drops a withdrawn fork prefix'
   view.expectTotal(3, false);
   expect(view.result.current.unavailable).toBe(true);
   expect(view.relations).toHaveBeenCalledTimes(2);
+});
+
+it('includes a joined parent in the lower bound when the grandparent is unavailable', () => {
+  const view = fixture(true, 1);
+  const parent = new Room('!parent:example.org', view.mx, '@me:example.org');
+  const membership = vi.spyOn(parent, 'getMyMembership').mockReturnValue(KnownMembership.Join);
+  vi.spyOn(view.mx, 'getRoom').mockImplementation((id) => (id === parent.roomId ? parent : null));
+  const prefixEvents = [
+    new MatrixEvent({ ...view.reply('$parent-reply', 2, 2, '$parent'), room_id: parent.roomId }),
+    new MatrixEvent({
+      ...view.reply('$grandparent-reply', 1, 8, '$grandparent'),
+      room_id: '!left:example.org',
+    }),
+  ];
+  const props = { prefixEvents, prefixComplete: false, prefixUnavailable: true, watching: true };
+  view.rerender(props);
+  view.expectTotal(3, false);
+  expect(view.result.current.unavailable).toBe(true);
+  expect(view.relations).not.toHaveBeenCalled();
+
+  membership.mockReturnValue(KnownMembership.Leave);
+  view.rerender({ ...props });
+  view.expectTotal(1, false);
 });
 
 it('retries a transient failure when Reply Details reopens', async () => {

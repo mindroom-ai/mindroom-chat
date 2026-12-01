@@ -215,6 +215,70 @@ describe('ThreadLiveStatusRows', () => {
     expect(mx.http.authedRequest).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])(
+    'drops a cached reply redacted while hovered (root count changed: %s)',
+    async (countChanged) => {
+      const live = reply('$live', 2000, { 'io.mindroom.ai_run': { version: 1, cost: { usd: 2 } } });
+      const { mx, room } = await setup([live]);
+      const root = room.getThread(ROOT)!.rootEvent!;
+      const summary = (count: number) => ({ 'm.relations': { 'm.thread': { count } } });
+      root.setUnsigned(summary(2));
+      signals.sessionId = `hover-redaction-${countChanged}`;
+      const older = reply('$cached', 1500, {
+        'io.mindroom.ai_run': { version: 1, cost: { usd: 1 } },
+      });
+      await saveThreadEventsToCache(
+        signals.sessionId,
+        ROOM_ID,
+        ROOT,
+        [older.event, live.event],
+        root.event,
+        null,
+        true,
+        true,
+        2,
+        true
+      );
+      const cacheRead = vi.spyOn(eventRepository, 'loadThreadCachedSnapshot');
+      const rows = render(mx, room, false);
+      await vi.waitFor(async () => {
+        await act(async () => undefined);
+        expect(textOf(rows)).toEqual(['Cost', '$3.00']);
+      });
+
+      const redaction = {
+        event_id: '$redaction',
+        room_id: ROOM_ID,
+        type: 'm.room.redaction',
+        redacts: '$cached',
+        sender: ME,
+        origin_server_ts: 3000,
+        content: {},
+        unsigned: {},
+      };
+      await act(async () => {
+        if (countChanged) root.setUnsigned(summary(1));
+        else {
+          // The sync knows the target was redacted before the root count catches up.
+          const redacted = new MatrixEvent({
+            ...older.event,
+            unsigned: { redacted_because: redaction },
+          });
+          const find = room.findEventById.bind(room);
+          vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+            id === '$cached' ? redacted : find(id)
+          );
+        }
+        mx.emit(ClientEvent.Event, new MatrixEvent(redaction));
+      });
+      await vi.waitFor(async () => {
+        await act(async () => undefined);
+        expect(textOf(rows)).toEqual(['Cost', '≥ $2.00']);
+        expect(cacheRead).toHaveBeenCalledTimes(countChanged ? 2 : 1);
+      });
+    }
+  );
+
   it('shows what a busy thread runs and what it cost', async () => {
     const { mx, room } = await setup([priced, streamingReply]);
     room.currentState.setStateEvents([

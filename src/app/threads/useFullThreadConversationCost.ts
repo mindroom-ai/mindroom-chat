@@ -82,11 +82,11 @@ export const useFullThreadConversationCost = ({
   const current = enabled && inWindow(request.current) ? request.current : undefined;
   const redactions = current?.redactions ?? 0;
   const loaded = current?.status === 'loaded' ? current.history : undefined;
+  const canReadPrefixEvent = (event: MatrixEvent) =>
+    !!resolveHopRoom(mx, room, event.getRoomId() ?? room.roomId);
   const prefixBlocked =
     !!prefixUnavailable ||
-    (loaded?.prefix?.events ?? prefixEvents).some(
-      (event) => !resolveHopRoom(mx, room, event.getRoomId() ?? room.roomId)
-    );
+    (loaded?.prefix?.events ?? prefixEvents).some((event) => !canReadPrefixEvent(event));
   const full = prefixBlocked ? undefined : loaded;
   useEffect(() => {
     if (!prefixBlocked) return;
@@ -124,19 +124,21 @@ export const useFullThreadConversationCost = ({
     };
   }, [changed, full, mx, room.roomId]);
 
+  const accessiblePrefix = prefixBlocked ? prefixEvents.filter(canReadPrefixEvent) : prefixEvents;
+  const accessibleEdits = prefixBlocked ? prefixEdits?.filter(canReadPrefixEvent) : prefixEdits;
   const costEvents = useMemo(() => {
-    if (prefixBlocked) return ownEvents;
+    if (prefixBlocked) return [...accessiblePrefix, ...ownEvents];
     if (!full) return events;
-    const prefix = history.prefixComplete ? prefixEvents : (full.prefix?.events ?? []);
+    const prefix = history.prefixComplete ? accessiblePrefix : (full.prefix?.events ?? []);
     return [...prefix, ...mergeThreadHistoryEvents(full.own, ownEvents, thread?.events ?? [])];
-  }, [events, full, history.prefixComplete, ownEvents, prefixBlocked, prefixEvents, thread]);
+  }, [accessiblePrefix, events, full, history.prefixComplete, ownEvents, prefixBlocked, thread]);
   const getTimelineSet = useMemo(
     () =>
       createCostTimelineSetReader(mx, room, [
         ...(full?.own.edits ?? []),
-        ...(full?.prefix?.edits ?? (prefixBlocked ? [] : prefixEdits) ?? []),
+        ...(full?.prefix?.edits ?? accessibleEdits ?? []),
       ]),
-    [full, mx, prefixBlocked, prefixEdits, room]
+    [accessibleEdits, full, mx, room]
   );
   const cost = useThreadConversationCostSummary(costEvents, {
     history: full

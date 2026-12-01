@@ -278,7 +278,10 @@ export const reconcileCachedThreadBackwardToken = ({
     firstThreadTimeline &&
     cachedPage?.beforeToken !== undefined &&
     (cachedPage.beforeToken !== null || cachedPage.snapshotComplete) &&
-    (!start || cachedPage.events.some((event) => event.event_id === start.getId()))
+    ((typeof cachedPage.beforeToken === 'string' &&
+      firstThreadTimeline.getPaginationToken(Direction.Backward) === null) ||
+      !start ||
+      cachedPage.events.some((event) => event.event_id === start.getId()))
   ) {
     firstThreadTimeline.setPaginationToken(cachedPage.beforeToken, Direction.Backward);
   }

@@ -5,6 +5,7 @@ import {
   MatrixEvent,
   RelationType,
   Room,
+  type IEvent,
   type Thread,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
@@ -414,4 +415,152 @@ it('borrows detached finish metadata without changing a live correction or later
   expect((await loadFullThreadConversationCost(args)).cost?.byEventId.has('$current')).not.toBe(
     true
   );
+});
+
+const encrypt = <T extends Pick<IEvent, 'type' | 'content'>>(clear: T) => ({
+  ...clear,
+  type: 'm.room.encrypted',
+  content: { ciphertext: 'opaque', 'm.relates_to': clear.content['m.relates_to'] },
+});
+
+const clearData = (event: MatrixEvent, clear: Pick<IEvent, 'type' | 'content'>) =>
+  event['setClearData']({ clearEvent: { type: clear.type, content: clear.content } });
+
+it('decrypts a cached bundled edit using the containing reply’s room', async () => {
+  const { args, raw, root, relations } = fixture('bundled-room');
+  const priced = raw('$current', 3, 2);
+  const original = { ...priced, content: { ...priced.content } };
+  delete original.content['io.mindroom.ai_run'];
+  const finish = {
+    ...raw('$finish', 4),
+    content: {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$current' },
+      'm.new_content': priced.content,
+    },
+  };
+  const bundle = { ...encrypt(finish), room_id: undefined };
+  const encryptedReply = {
+    ...encrypt(original),
+    unsigned: { 'm.relations': { 'm.replace': bundle } },
+  };
+  await saveThreadEventsToCache(
+    args.sessionId,
+    args.room.roomId,
+    args.threadId,
+    [encryptedReply],
+    root,
+    null,
+    true,
+    true,
+    1,
+    true
+  );
+  const decrypt = vi.spyOn(args.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (event.getRoomId() !== args.room.roomId) return;
+    clearData(event, event.getId() === '$finish' ? finish : original);
+  });
+  const result = await loadFullThreadConversationCost(args);
+  expect(
+    decrypt.mock.calls.some(
+      ([event]) => event.getId() === '$finish' && event.getRoomId() === args.room.roomId
+    )
+  ).toBe(true);
+  expect(result.cost?.complete).toBe(true);
+  expect(result.cost?.byEventId.get('$current')).toMatchObject({ usd: 2, hasUnknownCost: false });
+  expect(relations).not.toHaveBeenCalled();
+});
+
+it('prefers decrypted SDK replies and edits to equal cached ciphertext on a cache-only read', async () => {
+  const { args, raw, root, relations } = fixture('readable-replies');
+  const current = raw('$current', 3, 2);
+  const finish = {
+    ...raw('$finish', 4),
+    content: {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$current' },
+      'm.new_content': current.content,
+    },
+  };
+  const cached = {
+    ...encrypt(current),
+    unsigned: { 'm.relations': { 'm.replace': encrypt(finish) } },
+  };
+  const live = new MatrixEvent(cached);
+  const applied = new MatrixEvent(encrypt(finish));
+  clearData(live, current);
+  clearData(applied, finish);
+  live.makeReplaced(applied);
+  const earlier = raw('$earlier', 2, 1);
+  const timelineSet = args.room.getUnfilteredTimelineSet();
+  vi.spyOn(args.room, 'getThread').mockReturnValue({
+    events: [new MatrixEvent(earlier), live],
+    timelineSet,
+    getUnfilteredTimelineSet: () => timelineSet,
+  } as unknown as Thread);
+  await saveThreadEventsToCache(
+    args.sessionId,
+    args.room.roomId,
+    args.threadId,
+    [earlier, cached],
+    root,
+    null,
+    true,
+    true,
+    2,
+    true
+  );
+
+  const result = await loadFullThreadConversationCost({ ...args, scheduler: undefined });
+  const shown = result.history.own.events.find((event) => event.getId() === '$current');
+  expect(shown).not.toBe(live);
+  expect(shown?.getType()).toBe('m.room.message');
+  expect(shown?.replacingEvent()).not.toBe(applied);
+  expect(shown?.replacingEvent()?.getClearContent()).toEqual(finish.content);
+  expect(result.cost?.complete).toBe(true);
+  expect(result.cost?.byEventId.get('$current')).toMatchObject({ usd: 3, hasUnknownCost: false });
+  expect(relations).not.toHaveBeenCalled();
+});
+
+it('reads a fork’s parent through the decrypted SDK root on a cache-only read', async () => {
+  const { args, raw, root, relations } = fixture('readable-fork-root');
+  const child = {
+    ...raw('$fork', 3),
+    content: { ...root.content, ...threadForkContent({ threadId: '$root', eventId: '$earlier' }) },
+  };
+  const cachedChild = encrypt(child);
+  const liveChild = new MatrixEvent(cachedChild);
+  clearData(liveChild, child);
+  vi.mocked(args.room.findEventById).mockImplementation((id) =>
+    id === '$fork' ? liveChild : id === '$root' ? new MatrixEvent(root) : undefined
+  );
+  const earlier = raw('$earlier', 2, 1);
+  const current = raw('$current', 4, 2);
+  current.content['m.relates_to'] = { rel_type: RelationType.Thread, event_id: '$fork' };
+  const write = (id: string, reply: Partial<IEvent>, rootEvent: Partial<IEvent>) =>
+    saveThreadEventsToCache(
+      args.sessionId,
+      args.room.roomId,
+      id,
+      [reply],
+      rootEvent,
+      null,
+      true,
+      true,
+      1,
+      true
+    );
+  await write('$root', earlier, root);
+  await write('$fork', current, cachedChild);
+
+  const result = await loadFullThreadConversationCost({
+    ...args,
+    threadId: '$fork',
+    scheduler: undefined,
+  });
+  expect(result.history.prefix?.events.map((event) => event.getId())).toEqual([
+    '$root',
+    '$earlier',
+  ]);
+  expect(result.cost?.complete).toBe(true);
+  expect(result.cost?.byEventId.get('$current')?.usd).toBe(3);
+  expect(relations).not.toHaveBeenCalled();
 });

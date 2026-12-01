@@ -28,7 +28,10 @@ import { mergeThreadRenderEvents } from '../../event-store/threads/threadRenderU
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { getPendingEdits, reactionOrEditEvent } from '../../matrix/room';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
-import { cloneRawEvent } from '../../matrix/editEvent';
+import { withBundledEditRoom } from '../../matrix/client/bundledEditRoom';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import { cloneRawEvent, getSameSenderBundledEdit } from '../../matrix/editEvent';
+import { compareEventRevisions, describeMatrixEventRevision } from '../../matrix/eventRevision';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { ErrorCode } from '../../matrix/cs-errorcode';
 import { createEditRelationsView } from './editRelationsView';
@@ -63,15 +66,47 @@ const isUnavailable = (error: unknown): boolean =>
     error.errcode === ErrorCode.M_FORBIDDEN ||
     error.errcode === ErrorCode.M_NOT_FOUND);
 
+const readability = (event: MatrixEvent) => {
+  const applied = getAppliedEdit(event);
+  const editUnreadable = applied
+    ? isUnreadableYet(applied)
+    : getSameSenderBundledEdit(event.event)?.type === 'm.room.encrypted';
+  return Number(!isUnreadableYet(event)) * 2 + Number(!editUnreadable);
+};
+
+/** Preserve the render merge's membership and edit ordering, breaking revision ties by readability. */
+const mergeHistoryCopies = (existing: MatrixEvent[], incoming: MatrixEvent[]) => {
+  const merged = mergeThreadRenderEvents(existing, incoming);
+  const byId = new Map(merged.map((event, index) => [event.getId(), index]));
+  for (const copy of [...existing, ...incoming]) {
+    const id = copy.getId();
+    const index = id ? byId.get(id) : undefined;
+    if (index === undefined) continue;
+    const winner = merged[index]!;
+    if (
+      copy !== winner &&
+      !copy.isRedacted() &&
+      !winner.isRedacted() &&
+      readability(copy) > readability(winner) &&
+      compareEventRevisions(
+        describeMatrixEventRevision(copy),
+        describeMatrixEventRevision(winner)
+      ) === 0
+    )
+      merged[index] = copy;
+  }
+  return merged;
+};
+
 /** A drain owns membership; rendered rows can only upgrade the IDs it actually returned. */
 export const mergeThreadHistoryEvents = (
   { events, serverHead }: ThreadHistory,
   rows: MatrixEvent[],
   sdkLive: MatrixEvent[]
 ): MatrixEvent[] => {
-  if (!serverHead) return mergeThreadRenderEvents(events, [...rows, ...sdkLive]);
+  if (!serverHead) return mergeHistoryCopies(events, [...rows, ...sdkLive]);
   const ids = new Set(events.map((event) => event.getId()));
-  return mergeThreadRenderEvents(events, [
+  return mergeHistoryCopies(events, [
     ...rows.filter((event) => ids.has(event.getId())),
     // Supplemental rows may be cached. Only the SDK live segment can add a newer arrival.
     ...sdkLive.filter(
@@ -84,7 +119,7 @@ export const mergeThreadHistoryEvents = (
 };
 
 const copyEvent = (source: MatrixEvent): MatrixEvent => {
-  const copy = new MatrixEvent(cloneRawEvent(source.event));
+  const copy = new MatrixEvent(cloneRawEvent(withBundledEditRoom(source.event)));
   const clear = source.getClearContent();
   if (clear && !source.isDecryptionFailure()) {
     // The SDK snapshot shares decrypted content and emitters. Copy only the clear payload instead.
@@ -112,7 +147,9 @@ export const loadThreadHistory = async (
   const liveRoot = thread?.rootEvent ?? room.findEventById(threadId);
   // The SDK mapper reuses known events even with preventReEmit; history must own its copies.
   const mapEvent = (raw: Partial<IEvent>) => {
-    const copy = new MatrixEvent(cloneRawEvent({ room_id: room.roomId, ...raw }));
+    const copy = new MatrixEvent(
+      cloneRawEvent(withBundledEditRoom({ ...raw, room_id: raw.room_id ?? room.roomId }))
+    );
     const redaction = copy.getUnsigned().redacted_because;
     if (redaction) copy.makeRedacted(new MatrixEvent(redaction), room);
     return copy;

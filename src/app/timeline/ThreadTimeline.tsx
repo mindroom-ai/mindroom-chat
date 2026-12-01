@@ -329,6 +329,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const threadHistory = {
     sdkLoaded:
       !session.snapshot.history.hasIncompleteSlice &&
+      !session.snapshot.history.cacheSuperset &&
       (session.snapshot.open.sdkReady || session.snapshot.open.completeCacheHydrated),
     prefixComplete: forkPrefix.complete,
     // Before SDK bootstrap finishes, its temporary cursor cannot disprove a complete cache.

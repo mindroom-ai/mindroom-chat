@@ -399,6 +399,104 @@ describe('thread session opening', () => {
     }
   });
 
+  it('paints a stale superset immediately but requires an exact cost read', async () => {
+    const fixture = openFixture();
+    const { mx, room, sessionId } = fixture.runtime;
+    const priced = (id: string, ts: number, usd: number) => ({
+      ...fixture.reply.event,
+      event_id: id,
+      origin_server_ts: ts,
+      sender: '@mindroom_code:example.org',
+      content: {
+        ...fixture.reply.getContent(),
+        'io.mindroom.ai_run': { version: 1, cost: { usd } },
+      },
+    });
+    const stale = priced('$removed', 2, 1);
+    const remaining = priced('$reply', 3, 2);
+    fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 1 } } });
+    const cachedRoot = {
+      ...fixture.root.event,
+      unsigned: { 'm.relations': { 'm.thread': { count: 2 } } },
+    };
+    fixture.getThread.mockReturnValue({
+      ...room.getThread('$a'),
+      events: [new MatrixEvent(remaining)],
+    } as Thread);
+    const cache = fixture.cache();
+    vi.mocked(loadThreadCachedSnapshot).mockImplementation(async ({ mapEvent }) => ({
+      ...cache,
+      events: [mapEvent(cachedRoot), mapEvent(stale), mapEvent(remaining)],
+      cachedPage: {
+        ...cache.cachedPage,
+        rootEvent: cachedRoot,
+        events: [stale, remaining] as typeof cache.cachedPage.events,
+        expectedReplyCount: 2,
+      },
+    }));
+    vi.mocked(mx.fetchRelations).mockResolvedValue({ chunk: [remaining as IEvent] });
+    const view = renderOpen(fixture.runtime, { roomId: room.roomId, threadId: '$a' });
+    try {
+      await act(async () => undefined);
+      expect(view.session.snapshot.open.completeCacheHydrated).toBe(true);
+      expect(view.session.snapshot.history.cacheSuperset).toBe(true);
+      expect(fixture.rendered.has('$removed')).toBe(true);
+      const result = await loadFullThreadConversationCost({
+        mx,
+        room,
+        sessionId,
+        threadId: '$a',
+        scheduler: createBackfillScheduler(),
+        viewerId: '@user:example.org',
+        ignoredUserIds: new Set(),
+        liveEvents: [...fixture.rendered.values()],
+        isCurrent: () => true,
+      });
+      expect(mx.fetchRelations).toHaveBeenCalledOnce();
+      expect(result.cost?.complete).toBe(true);
+      expect(result.cost?.byEventId.get('$reply')?.usd).toBe(2);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it.each(['cached-older', undefined])(
+    'keeps older history available on a disjoint targeted open with no SDK cursor (%s)',
+    async (beforeToken) => {
+      const fixture = openFixture();
+      const cache = fixture.cache(false);
+      const older = new MatrixEvent({
+        ...fixture.reply.event,
+        event_id: '$older',
+        origin_server_ts: 1,
+      });
+      fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 3 } } });
+      fixture.timeline.setPaginationToken(null, Direction.Backward);
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
+        ...cache,
+        events: [fixture.root, older],
+        cachedPage: {
+          ...cache.cachedPage,
+          beforeToken,
+          events: [older.event] as typeof cache.cachedPage.events,
+        },
+      });
+      const view = renderOpen(fixture.runtime, {
+        roomId: fixture.runtime.room.roomId,
+        threadId: '$a',
+        eventId: '$reply',
+      });
+      try {
+        await act(async () => undefined);
+        expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe(beforeToken ?? null);
+        expect(view.session.snapshot.history.hasMoreCachedBack).toBe(true);
+        if (!beforeToken) expect(view.session.snapshot.history.hasIncompleteSlice).toBe(true);
+      } finally {
+        view.unmount();
+      }
+    }
+  );
+
   it.each([null, 'cached-older'])(
     'keeps a targeted disjoint cache cursor (%s) from replacing the SDK cursor',
     async (beforeToken) => {

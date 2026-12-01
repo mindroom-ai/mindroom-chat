@@ -23,6 +23,7 @@ import {
   summarizeConversationHistory,
   type ConversationHistory,
 } from './loadFullThreadConversationCost';
+import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -111,8 +112,9 @@ export function ThreadLiveStatusRows({ room, entry }: ThreadLiveStatusRowsProps)
     const thread = room.getThread(threadId);
     return thread ? summarizeLoadedThreadCost(thread, userId, ignoredUserIds) : undefined;
   }, [entry, ignoredUserIds, room, roomChanges, threadId, userId]);
-  const key = `${sessionId}|${room.roomId}|${threadId}`;
   const thread = room.getThread(threadId);
+  const rootReplyCount = thread?.rootEvent && getKnownThreadReplyCount(thread.rootEvent);
+  const key = `${sessionId}|${room.roomId}|${threadId}|${rootReplyCount ?? ''}`;
   const liveTimeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
   const currentWindow = useLatestRef(liveTimeline);
   const [cached, setCached] = useState<{
@@ -144,6 +146,14 @@ export function ThreadLiveStatusRows({ room, entry }: ThreadLiveStatusRowsProps)
   const cost = useMemo(() => {
     void roomChanges;
     if (sdkComplete || cached?.key !== key) return sdkCost;
+    const hasRedactedCopy = [
+      ...cached.history.own.events,
+      ...(cached.history.prefix?.events ?? []),
+    ].some((event) => {
+      const id = event.getId();
+      return id && !event.isRedacted() && room.findEventById(id)?.isRedacted();
+    });
+    if (hasRedactedCopy) return sdkCost;
     return (
       summarizeConversationHistory(
         { mx, room, viewerId: userId, ignoredUserIds },

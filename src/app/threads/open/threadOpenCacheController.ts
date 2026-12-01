@@ -12,6 +12,8 @@ import {
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine';
+import { keepHeldThreadSummaries } from '../../event-store/sdk/readOnlyEventMapper';
+import { buildThreadReplyCountMap } from '../../event-store/threads/threadUtils';
 import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import {
   getAuthoritativeCachedThreadReplyCount,
@@ -51,7 +53,7 @@ export const hydrateThreadFromCache = async (
     // first paint on deep threads.
     limit: THREAD_BATCH_SIZE,
     maxPages: MAX_THREAD_FETCH_ITERATIONS,
-    mapEvent: createPreferLiveEventMapper(room, mapper),
+    mapEvent: keepHeldThreadSummaries(room, createPreferLiveEventMapper(room, mapper)),
     shouldContinue: () => isCurrentThread(expectedThreadId),
     onPage: (page, pageIndex, snapshot) => {
       logTimelineDebug(debugTraceId, 'thread-cache-hydrate-page', {
@@ -88,6 +90,10 @@ export const hydrateThreadFromCache = async (
     cachedRootEvent: cachedRootMatrixEvent,
     expectedReplyCount: cachedPage.expectedReplyCount,
   });
+  const cacheSuperset =
+    typeof authoritativeExpectedReplyCount === 'number' &&
+    (buildThreadReplyCountMap(cachedEvents).get(expectedThreadId) ?? 0) >
+      authoritativeExpectedReplyCount;
   const snapshotComplete = isCompleteCachedThreadSnapshot({
     room,
     threadId: expectedThreadId,
@@ -146,6 +152,7 @@ export const hydrateThreadFromCache = async (
     expectedReplyCount: authoritativeExpectedReplyCount,
     hydratedEvents: cachedEvents,
     hydratedRootEvent: cachedRootMatrixEvent,
+    ...(cacheSuperset && { cacheSuperset: true }),
     relationSnapshotComplete: cachedRelationSnapshotComplete,
     snapshotComplete,
     tailLoaded,

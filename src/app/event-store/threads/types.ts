@@ -95,6 +95,8 @@ export type HydratedThreadCachePage = {
    * with an empty SDK thread model).
    */
   hydratedRootEvent?: MatrixEvent;
+  /** Cache rows can paint, but this reply count needs server verification for cost. */
+  cacheSuperset?: boolean;
   expectedReplyCount?: number;
   hasMoreBefore: boolean;
   relationSnapshotComplete: boolean;
