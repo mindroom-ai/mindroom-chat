@@ -28,6 +28,7 @@ import {
 import { parseThreadForkRef } from '../../event-store/threads/threadFork';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
@@ -279,7 +280,7 @@ export const useThreadForkPrefix = (
     // A first reaction has no collection to listen to yet. Once subscribed, removals (including
     // redactions, which lose their target when pruned) are reported by the collection itself.
     const onAnnotation = (event: MatrixEvent) => {
-      if (event.getType() !== EventType.Reaction) return;
+      if (!matchesEnum(event.getType(), EventType.Reaction)) return false;
       const relation = event.getRelation();
       const roomId = event.getRoomId();
       if (
@@ -291,13 +292,11 @@ export const useThreadForkPrefix = (
         )
       )
         refreshReactions();
+      return true;
     };
     watchReactions();
     const onChange = (event: MatrixEvent) => {
-      if (event.getType() === EventType.Reaction) {
-        onAnnotation(event);
-        return;
-      }
+      if (onAnnotation(event)) return;
       // A held message decrypted or took an edit in place.
       if (held.has(event)) {
         refresh();

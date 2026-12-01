@@ -810,7 +810,7 @@ vi.mock('../voice/VoiceRecorderDialog', async () => {
         return () => {
           if (voiceRecorderState.byView.get(view) === entry) voiceRecorderState.byView.delete(view);
         };
-      }, [entry, view]);
+      });
       const store = useStore();
       React.useImperativeHandle(ref, () => ({
         // As the real recorder: the composer whose Send is pressed takes the account's
