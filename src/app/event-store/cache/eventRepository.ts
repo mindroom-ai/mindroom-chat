@@ -1400,7 +1400,8 @@ export const persistRoomChunkWithPreferLive = async ({
     roomScopeEventIds ??
       mapped.flatMap((event) => {
         const id = event.getId();
-        return id ? [id] : [];
+        // A thread compaction can include its root without extending room history.
+        return id && id !== threadId ? [id] : [];
       })
   );
   const canWriteRoomEvent = (id: string) =>
@@ -1433,7 +1434,10 @@ export const persistRoomChunkWithPreferLive = async ({
   await Promise.all(
     mapped.map((event) => {
       const id = event.getId();
-      return decrypt(event, !roomScopeEventIds || (!!id && canKeepDecryptionLease(event, id)));
+      return decrypt(
+        event,
+        (!roomScopeEventIds && id !== threadId) || (!!id && canKeepDecryptionLease(event, id))
+      );
     })
   );
   if (!isCacheStoreWriteLeaseCurrent(writeLease)) throw new Error('cache room write revoked');
@@ -1450,7 +1454,7 @@ export const persistRoomChunkWithPreferLive = async ({
   const lookedUp = new Set<string>();
   const resolve = async (ids: readonly string[]) => {
     const missing = [...new Set(ids)].filter((id) => {
-      if (byId.has(id)) return false;
+      if (byId.has(id) && (id !== threadId || canWriteRoomEvent(id))) return false;
       const replacement = bundled.get(id);
       if (replacement) byId.set(id, room.findEventById(id) ?? replacement);
       if (replacement || lookedUp.has(id)) return false;
@@ -1465,6 +1469,7 @@ export const persistRoomChunkWithPreferLive = async ({
     );
     await Promise.all(
       missing.map(async (id) => {
+        if (byId.has(id)) return; // Only needed ROOM_SCOPE provenance for the mapped thread root.
         const raw = cached.get(id);
         const event = raw
           ? preferLive({ ...raw, room_id: room.roomId })

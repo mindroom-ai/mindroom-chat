@@ -13,6 +13,7 @@ import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../../lib/isRecord';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { findPlacedEvent } from '../../matrix/room';
 import { abortableDelay, waitForScheduledWork } from '../../lib/waitForScheduledWork';
 import {
   isBackgroundInteractionBusy,
@@ -188,18 +189,9 @@ export const notifyStandaloneRootRecovery = (room: Room, events?: readonly Matri
   events?.forEach((event) => {
     const id = event.getId();
     const targetId = event.getAssociatedId();
-    if (event.isRedaction() && targetId) {
+    if (event.isRedaction() && targetId && !findPlacedEvent(room, targetId)) {
       const target = room.getKnownEvent(targetId);
-      const matchesEdit =
-        !target &&
-        [...catalog.rootIds].some((rootId) => {
-          const root = room.getKnownEvent(rootId);
-          return (
-            root &&
-            (root.replacingEventId() === targetId || root.replacingEvent()?.getId() === targetId)
-          );
-        });
-      if ((target && !target.isRedacted()) || matchesEdit) room.tryApplyRedaction(event, [], false);
+      if (!target || !target.isRedacted()) room.tryApplyRedaction(event, [], false);
     } else if (id && isTombstone(event.event)) {
       remember(room, catalog, event, id);
     } else if (targetId && room.getKnownEvent(targetId) && !redactedIds.has(id)) {

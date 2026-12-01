@@ -72,7 +72,7 @@ afterEach(() => {
   resetCacheHealthForTesting();
 });
 const fixture = (request = vi.fn().mockResolvedValue({ chunk: [] })) => {
-  const timelineSet = {};
+  const timelineSet = { findEventById: (id: string) => room.findEventById(id) };
   const room = {
     getUnfilteredTimelineSet: () => timelineSet,
     roomId,

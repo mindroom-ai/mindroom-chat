@@ -244,6 +244,28 @@ it('keeps a refreshed pin’s newer edit when the scanner reaches its older cach
   }
 });
 
+it('applies a recovered edit redaction to a refreshed pin outside the standalone catalog', async () => {
+  const f = setup();
+  await loadRoomStandaloneRoots(f.options);
+  const pins = mount(f);
+  try {
+    await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+    await pins.finish(forward);
+    await waitFor(() => expect(pins.result.current[0]?.getContent().body).toBe('Fresh edit'));
+    const pin = f.room.getKnownEvent(root.event_id)!;
+    expect(getRoomStandaloneRoots(f.room)).not.toContain(pin);
+    expect(pin.getUnsigned()['m.relations']?.['m.replace']?.event_id).toBe('$forward-edit');
+
+    act(() => notifyStandaloneRootRecovery(f.room, [new MatrixEvent(redaction('$forward-edit'))]));
+
+    expect(f.room.redactedBundledEdits.has('$forward-edit')).toBe(true);
+    expect(getAppliedEdit(pin)).toBeNull();
+    expect(pins.result.current[0]?.getContent().body).toBe(root.content.body);
+  } finally {
+    pins.close();
+  }
+});
+
 it('does not rediscover a stale cached root after a pinned refresh returns its tombstone', async () => {
   const f = setup();
   const oldPin = text('$old-pin', 10);

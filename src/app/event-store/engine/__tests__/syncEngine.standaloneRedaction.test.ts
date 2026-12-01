@@ -206,6 +206,57 @@ it('persists revisions at the live edge without inserting an uncached standalone
   }
 });
 
+it('does not rewrite a thread-only root into room history after eviction and a live edit', async () => {
+  const { mx, room } = makeRoom();
+  const engine = makeEngine(mx);
+  const { sessionId } = engine;
+  const remote = text('$thread-only', 'Before edit', 100);
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  vi.spyOn(mx, 'createMessagesRequest').mockResolvedValueOnce({ start: 'edge', chunk: [remote] });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(remote);
+  try {
+    await loadRoomStandaloneRoots({ room, sessionId, signal: new AbortController().signal });
+    const root = room.getKnownEvent(remote.event_id)!;
+    const thread = room.createThread(remote.event_id, root, [], false);
+    thread.timelineSet.addLiveEvent(root, { addToState: false });
+    await saveThreadEventsToCache(sessionId, roomId, remote.event_id, [], root.event);
+    expect(thread.findEventById(remote.event_id)).toBe(root);
+    mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+    engine.start();
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+    revokeCacheStoreWrites(sessionId);
+    expect(room.getKnownEvent(remote.event_id)).toBeUndefined();
+    expect(room.findEventById(remote.event_id)).toBe(root);
+    expect(room.getUnfilteredTimelineSet().findEventById(remote.event_id)).toBeUndefined();
+
+    const next = new MatrixEvent({
+      ...text('$edit', '* Revised', 1001),
+      content: {
+        msgtype: 'm.text',
+        body: '* Revised',
+        'm.new_content': { msgtype: 'm.text', body: 'Revised' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: remote.event_id },
+      },
+    });
+    await room.addLiveEvents([next], { addToState: false });
+    mx.emit(ClientEvent.Event, next);
+    await vi.waitFor(
+      async () => {
+        const snapshot = await loadLatestCachedThreadEvents(sessionId, roomId, remote.event_id, 10);
+        expect(snapshot.rootEvent?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(
+          '$edit'
+        );
+      },
+      { timeout: 5000 }
+    );
+    expect(await loadCachedRoomEvent(sessionId, roomId, remote.event_id)).toBeUndefined();
+  } finally {
+    engine.stop();
+    await deleteCacheStoreDb(sessionId);
+  }
+});
+
 it('keeps a thread-only encrypted root out of room history when its key arrives after opening', async () => {
   const { mx, room } = makeRoom();
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);

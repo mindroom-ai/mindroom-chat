@@ -165,7 +165,10 @@ export const createEngineWriteThrough = (
       const pendingReplace = pendingCompactionReplace.get(key) ?? capturedReplace;
       pendingCompactionReplace.delete(key);
       if (!isCacheStoreWriteLeaseCurrent(lease)) return;
-      const targetEvent = room.findEventById(targetEventId);
+      const roomTimeline = key.startsWith('room|') && room.getUnfilteredTimelineSet?.();
+      const targetEvent = roomTimeline
+        ? roomTimeline.findEventById(targetEventId)
+        : room.findEventById(targetEventId);
       countCacheProbe('editCompactions');
       if (!targetEvent || room.getKnownEvent?.(targetEventId)) {
         countCacheProbe('editCompactionTargetMisses');
