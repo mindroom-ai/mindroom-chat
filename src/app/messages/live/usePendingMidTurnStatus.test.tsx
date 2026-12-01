@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ClientEvent, createClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  RelationType,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import type { LivePendingMidTurnState } from '../../matrix/protocol/liveFrame';
@@ -22,6 +30,7 @@ const setup = (enabled = true) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
   const room = new Room(ROOM, mx, USER);
   mx.store.storeRoom(room);
+  mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
   const stopEdits = keepSyncedEdits(mx);
   const stopFrames = bindLiveReplyFrames(mx);
   const store = getLiveReplyStore(mx);
@@ -59,23 +68,22 @@ const setup = (enabled = true) => {
       new MatrixEvent({ type, content, sender, room_id: ROOM, origin_server_ts: ts })
     );
   };
-  const send = (state: LivePendingMidTurnState, reply = '$reply', seq = 0) =>
-    act(async () => {
-      emit('io.mindroom.live', {
-        v: 1,
-        reply,
-        sid: SID,
-        seq,
-        snapshot: {
-          md: '',
-          reasoning: '',
-          tools: [],
-          status: 'streaming',
-          activity: '',
-          pending_mid_turn: [{ event_id: WAITING, state }],
-        },
-      });
+  const frame = (state: LivePendingMidTurnState, reply = '$reply', seq = 0) =>
+    emit('io.mindroom.live', {
+      v: 1,
+      reply,
+      sid: SID,
+      seq,
+      snapshot: {
+        md: '',
+        reasoning: '',
+        tools: [],
+        status: 'streaming',
+        activity: '',
+        pending_mid_turn: [{ event_id: WAITING, state }],
+      },
     });
+  const send = (...args: Parameters<typeof frame>) => act(async () => frame(...args));
   const finish = (replyId: string, sender = AGENT, ts?: number) =>
     act(() => {
       emit(
@@ -98,6 +106,7 @@ const setup = (enabled = true) => {
     store,
     watch,
     ordinaryRenders,
+    frame,
     send,
     finish,
     region: () => container.querySelector('[aria-live="polite"]'),
@@ -146,29 +155,60 @@ describe('MidTurnLiveChip from live frames', () => {
     const { mx, room, store, send, region } = setup();
     await send('steering', '$a');
     await send('queued', '$b');
+    const onReplaced = vi.fn();
+    mx.on(MatrixEventEvent.Replaced, onReplaced);
     const reply = mx.getEventMapper()({
       event_id: '$a',
       type: 'm.room.message',
       room_id: ROOM,
       sender: AGENT,
       content: { 'io.mindroom.stream_status': 'streaming' },
-    });
-    const bundled = new MatrixEvent({
-      event_id: '$finish',
-      type: 'm.room.message',
-      room_id: ROOM,
-      sender: AGENT,
-      content: {
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$a' },
-        'm.new_content': { 'io.mindroom.stream_status': 'completed' },
+      unsigned: {
+        'm.relations': {
+          'm.replace': {
+            event_id: '$finish',
+            type: 'm.room.message',
+            room_id: ROOM,
+            sender: AGENT,
+            content: {
+              'm.relates_to': { rel_type: RelationType.Replace, event_id: '$a' },
+              'm.new_content': { 'io.mindroom.stream_status': 'completed' },
+            },
+          },
+        },
       },
     });
-    act(() => reply.makeReplaced(bundled));
+    expect(reply.replacingEvent()?.getId()).toBe('$finish');
+    expect(onReplaced).not.toHaveBeenCalled();
+    expect(region()?.getAttribute('data-mid-turn-status')).toBe('steering');
+    act(() => room.getUnfilteredTimelineSet().addLiveEvent(reply, { addToState: false }));
     expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
     expect(store.get(ROOM, '$a')).toBeUndefined();
-    room.getUnfilteredTimelineSet().addLiveEvent(reply, { addToState: false });
     await send('steering', '$a', 1);
     expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
+  });
+
+  it('does not resurrect a redacted off-page reply from a trailing snapshot in the same sync', async () => {
+    const { mx, room, store, frame, send, region } = setup();
+    await send('queued');
+    expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
+    expect(room.findEventById('$reply')).toBeUndefined();
+    await act(async () => {
+      mx.emit(
+        ClientEvent.Event,
+        new MatrixEvent({
+          type: 'm.room.redaction',
+          room_id: ROOM,
+          sender: AGENT,
+          content: { redacts: '$reply' },
+        })
+      );
+      expect(store.get(ROOM, '$reply')).toBeUndefined();
+      // Sync emits the redaction and the trailing ephemeral frame without yielding.
+      frame('queued', '$reply', 1);
+    });
+    expect(store.get(ROOM, '$reply')).toBeUndefined();
+    expect(region()?.hasAttribute('data-mid-turn-status')).toBe(false);
   });
 
   it('does not subscribe to pending status when disabled', async () => {

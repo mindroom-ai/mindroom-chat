@@ -91,8 +91,8 @@ const isFinishingEdit = (edit: MatrixEvent): boolean => {
 
 /** Live status read from the clear envelope, then the decoded revision. */
 export const getSyncedStreamStatus = (event: MatrixEvent): string | undefined =>
-  readLiveReplyStatus(event.getWireContent()) ??
-  (event.isDecryptionFailure() ? undefined : readLiveReplyStatus(event.getContent()));
+  readLiveReplyStatus(event.getWireContent?.() ?? {}) ??
+  (event.isDecryptionFailure?.() ? undefined : readLiveReplyStatus(event.getContent()));
 
 /**
  * The newest edit of the message `eventId` the sync brought, readable or not, unless the room took
