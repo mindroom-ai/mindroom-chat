@@ -10,7 +10,8 @@ export type EnqueueThreadBackfillArgs = {
   readonly scheduler: BackfillScheduler;
   readonly room: Room;
   readonly threadId: string;
-  readonly kind: Extract<
+  /** Fork display uses the default bounded job; detached reads opt into their own kind. */
+  readonly kind?: Extract<
     BackfillJobKind,
     'thread-backfill' | 'thread-backfill-drain' | 'thread-backfill-read'
   >;
@@ -39,7 +40,16 @@ export type ThreadBackfillResult = ThreadRelationPageResult | null;
 export const enqueueThreadBackfillJob = (
   args: EnqueueThreadBackfillArgs
 ): Promise<ThreadBackfillResult> => {
-  const { mx, scheduler, room, threadId, kind, priority = 0, mapEvent, shouldContinue } = args;
+  const {
+    mx,
+    scheduler,
+    room,
+    threadId,
+    kind = 'thread-backfill',
+    priority = 0,
+    mapEvent,
+    shouldContinue,
+  } = args;
   return scheduler.enqueue<ThreadBackfillResult>({
     roomId: room.roomId,
     threadId,

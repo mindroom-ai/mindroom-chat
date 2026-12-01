@@ -55,7 +55,6 @@ import {
   isScrollNearBottom,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
-import { isThreadHistoryEvent } from '../event-store/threads/threadFork';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
@@ -276,19 +275,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     hideActivity: settings.hideActivity,
   });
   const { threadTimelineSet } = threadState;
-  const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
-  const getRowTimelineSet = useMemo(
-    () =>
-      forkPrefixEventIds.size === 0
-        ? undefined
-        : (event: MatrixEvent) => {
-            const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
-            return prefix
-              ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
-              : rowTimelineSet;
-          },
-    [forkPrefixEventIds, mx, room, rowTimelineSet]
-  );
   // The row renderer watches mounted events and edits; plans also depend on offscreen ones.
   useEffect(() => {
     let queued = false;
@@ -328,17 +314,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       if (!content) {
         content = getLatestMessageContent(
           event,
-          getEditedEvent(
-            event.getId() ?? '',
-            event,
-            getRowTimelineSet?.(event) ?? threadTimelineSet
-          )
+          getEditedEvent(event.getId() ?? '', event, threadTimelineSet)
         );
         contentByEvent.set(event, content);
       }
       return content;
     };
-  }, [rowDataRevision, threadEvents, getRowTimelineSet, threadTimelineSet]);
+  }, [rowDataRevision, threadEvents, threadTimelineSet]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
   const newlyRevealed = [eventId, focusEventId].filter(
@@ -365,6 +347,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         : EMPTY_IDS,
     [threadRowHidden, threadEvents, isHiddenByPlugin]
   );
+  const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
   const getImageSlides = useTimelineImageSlides({
     mx,
     room,
@@ -384,58 +367,33 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ignoredUsersSet
   );
   const costRows = useLatestRef(readThreadEvents);
-  const draftRows = useMemo(() => {
-    if (!forkAt) return undefined;
-    const prefix = new Set(forkPrefix.events);
-    return threadEvents.filter(
-      (event) => prefix.has(event) || isThreadHistoryEvent(event, threadId)
-    );
-  }, [forkAt, forkPrefix.events, threadEvents, threadId]);
-  const draftEdits = forkAt ? forkPrefix.edits : undefined;
-  const draftComplete =
-    !!forkAt &&
-    shownForkPoint === forkAt &&
-    threadHistory.sdkLoaded &&
-    !threadHistory.canPaginateBack &&
-    !threadHistory.hasMoreCachedBack &&
-    forkPrefix.complete;
   const threadConversationCost = useMemo(() => {
     const read: ReadConversationCost = (signal, publish) => {
       publish({ status: 'loading' });
       void import('../threads/loadFullThreadConversationCost')
-        .then(({ watchForkDraftCost, watchConversationCost }) => {
+        .then(({ watchConversationCost }) => {
           if (signal.aborted) return;
-          const args = {
-            mx,
-            room,
-            threadId,
-            sessionId,
-            scheduler: engine.scheduler,
-            viewerId,
-            ignoredUserIds: ignoredUsersSet,
-          };
-          if (draftRows)
-            watchForkDraftCost(args, draftRows, draftEdits, draftComplete, signal, publish);
-          else watchConversationCost({ ...args, liveEvents: costRows.current }, signal, publish);
+          watchConversationCost(
+            {
+              mx,
+              room,
+              threadId,
+              cutoffEventId: forkAt,
+              liveEvents: costRows.current,
+              scheduler: engine.scheduler,
+              viewerId,
+              ignoredUserIds: ignoredUsersSet,
+            },
+            signal,
+            publish
+          );
         })
         .catch(() => {
           if (!signal.aborted) publish({ status: 'failed' });
         });
     };
     return { read };
-  }, [
-    costRows,
-    draftComplete,
-    draftEdits,
-    draftRows,
-    engine.scheduler,
-    ignoredUsersSet,
-    mx,
-    room,
-    sessionId,
-    threadId,
-    viewerId,
-  ]);
+  }, [costRows, engine.scheduler, forkAt, ignoredUsersSet, mx, room, threadId, viewerId]);
   const approvalTimeline = useThreadApprovalTimeline(
     ownThreadEvents,
     ignoredUsersSet,
@@ -532,6 +490,18 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       settings.showHiddenEvents,
       isHiddenByPlugin,
     ]
+  );
+  const getRowTimelineSet = useMemo(
+    () =>
+      forkPrefixEventIds.size === 0
+        ? undefined
+        : (event: MatrixEvent) => {
+            const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
+            return prefix
+              ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
+              : rowTimelineSet;
+          },
+    [forkPrefixEventIds, mx, room, rowTimelineSet]
   );
   const forkStartId = forkPrefix.parent ? ownThreadEvents[0]?.getId() : undefined;
   const pinnedRowIds = useMemo(() => {

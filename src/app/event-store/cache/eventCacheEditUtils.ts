@@ -5,23 +5,12 @@ import {
   getSerializedRelationEvent,
   isSameSenderEditEvent,
 } from '../../matrix/editEvent';
-import {
-  getLatestEdit,
-  isEventOrderedAfter,
-  resolveBorrowedMetadata,
-  withLiveBorrowedEditDonors,
-} from '../../matrix/room';
+import { getLatestEdit, isEventOrderedAfter } from '../../matrix/room';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
-import {
-  CACHED_EDIT_METADATA_DONORS_KEY,
-  getCachedEditMetadataDonors,
-} from '../../matrix/protocol/editMetadata';
-import { isRecord } from '../../lib/isRecord';
 import { countCacheProbe } from './cacheProbe';
 import {
   collectKnownRedactedEventIds,
   createIsKnownRedacted,
-  stripRedactedBorrowedEditMetadata,
   stripRedactedRelationsFromRawEvent,
 } from '../../matrix/eventRevision';
 
@@ -356,19 +345,17 @@ export const reconcileRelationEventsWithAggregation = (
   });
 };
 
-type HydrateCachedEventsArgs = {
-  room: Room;
-  events: MatrixEvent[];
-  timelineSets?: Array<EventTimelineSet | undefined>;
-  seenRelationEventIds?: Set<string>;
-};
-
-const hydrateCacheBatch = ({
+export const hydrateCachedEvents = ({
   room,
   events,
   timelineSets,
   seenRelationEventIds,
-}: HydrateCachedEventsArgs) => {
+}: {
+  room: Room;
+  events: MatrixEvent[];
+  timelineSets?: Array<EventTimelineSet | undefined>;
+  seenRelationEventIds?: Set<string>;
+}): RedactedRelationTarget[] => {
   const redactedRelationTargets = applyCachedRedactions(room, events);
   const rawEvents = events.map((event) => event.event);
   // `applyCachedRedactions` has already applied every in-batch redaction, so
@@ -382,12 +369,6 @@ const hydrateCacheBatch = ({
     const rawEvent = event.event;
     const prunedRawEvent = stripRedactedRelationsFromRawEvent(rawEvent, redactedEventIds);
     if (prunedRawEvent !== rawEvent) event.setUnsigned(prunedRawEvent.unsigned ?? {});
-    if (redactedEventIds.size === 0) return;
-    // An already applied copy with the same ID would otherwise win over the pruned bundle.
-    const applied = getAppliedEdit(event);
-    if (!applied) return;
-    const prunedEdit = stripRedactedBorrowedEditMetadata(applied.event, redactedEventIds);
-    if (prunedEdit !== applied.event) event.makeReplaced(new MatrixEvent(prunedEdit));
   });
   const isKnownRedacted = createIsKnownRedacted(room, redactedEventIds);
   applyCachedReplaceRelations(events, isKnownRedacted);
@@ -400,11 +381,8 @@ const hydrateCacheBatch = ({
       redactedRelationTargets
     );
   }
-  return { redactedRelationTargets, isKnownRedacted };
+  return redactedRelationTargets;
 };
-
-export const hydrateCachedEvents = (args: HydrateCachedEventsArgs): RedactedRelationTarget[] =>
-  hydrateCacheBatch(args).redactedRelationTargets;
 
 /**
  * ISSUE-207 P1.4 (finding F5, decision D5): standalone same-sender `m.replace`
@@ -433,7 +411,7 @@ export const serializeEventsForCache = (
   options?: { clone?: boolean }
 ): Partial<IEvent>[] => {
   const clone = options?.clone ?? true;
-  const { isKnownRedacted } = hydrateCacheBatch({ room, events });
+  hydrateCachedEvents({ room, events });
   // SDK pending status is not part of the wire event. Keep the previous durable
   // row until confirmation, rather than replay a local revision as server truth.
   const confirmedEvents = events.filter(
@@ -442,7 +420,6 @@ export const serializeEventsForCache = (
 
   const serializedEvents = new Map<string, Partial<IEvent>>();
   const eventById = new Map<string, MatrixEvent>();
-  const droppedEditsByTarget = new Map<string, MatrixEvent[]>();
 
   confirmedEvents.forEach((mEvent) => {
     const eventId = mEvent.getId();
@@ -456,22 +433,9 @@ export const serializeEventsForCache = (
     const rawEvent = mEvent.event as Partial<IEvent> | undefined;
     if (!eventId || !rawEvent) return;
 
-    if (isStandaloneSameSenderReplace(mEvent, eventById)) {
-      if (
-        !mEvent.isEncrypted() &&
-        isRecord(rawEvent.content?.['m.new_content']) &&
-        !isKnownRedacted(mEvent)
-      ) {
-        const targetId = getTargetEventId(mEvent)!;
-        const dropped = droppedEditsByTarget.get(targetId);
-        if (dropped) dropped.push(mEvent);
-        else droppedEditsByTarget.set(targetId, [mEvent]);
-      }
-      return;
-    }
+    if (isStandaloneSameSenderReplace(mEvent, eventById)) return;
 
-    const tagged = withLiveBorrowedEditDonors(mEvent);
-    serializedEvents.set(eventId, clone ? cloneRawEvent(tagged) : tagged);
+    serializedEvents.set(eventId, clone ? cloneRawEvent(rawEvent) : rawEvent);
   });
 
   eventById.forEach((mEvent, eventId) => {
@@ -479,29 +443,8 @@ export const serializeEventsForCache = (
     if (!replacingEvent || replacingEvent.getSender() !== mEvent.getSender()) return;
 
     const targetRawEvent = serializedEvents.get(eventId);
-    if (!targetRawEvent) return;
-    let replacementRawEvent = withLiveBorrowedEditDonors(replacingEvent);
-
-    const dropped = droppedEditsByTarget.get(eventId);
-    const content = replacementRawEvent.content;
-    const newContent: unknown = content?.['m.new_content'];
-    // Fold metadata into a copy of the wire content, never into a live edit or ciphertext.
-    if (dropped && !replacingEvent.isEncrypted() && isRecord(newContent)) {
-      const borrowed = resolveBorrowedMetadata(replacingEvent, [replacingEvent, ...dropped], true);
-      if (borrowed) {
-        replacementRawEvent = {
-          ...replacementRawEvent,
-          content: { ...content, 'm.new_content': { ...newContent, ...borrowed.fields } },
-          unsigned: {
-            ...replacementRawEvent.unsigned,
-            [CACHED_EDIT_METADATA_DONORS_KEY]: {
-              ...getCachedEditMetadataDonors(replacementRawEvent.unsigned),
-              ...borrowed.donors,
-            },
-          },
-        };
-      }
-    }
+    const replacementRawEvent = replacingEvent.event as Partial<IEvent> | undefined;
+    if (!targetRawEvent || !replacementRawEvent) return;
 
     serializedEvents.set(
       eventId,

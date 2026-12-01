@@ -9,11 +9,7 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
-import {
-  installEventContentGuard,
-  trustAgentsOfViewer,
-} from '../../matrix/protocol/untrustedContent';
-import { AI_RUN_METADATA_KEY, STREAM_STATUS_KEY, getAiRunInfo } from '../../matrix/protocol/aiRun';
+import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { getEditedEvent, getEditStreamFinishTs } from '../../matrix/room';
 import { createPreferLiveEventMapper } from './eventRepository';
 import { insertCachedRoomTimeline } from '../sdk/roomTimelineSdk';
@@ -646,143 +642,39 @@ describe('cached copies of an edit redacted from a bundle', () => {
   });
 });
 
-describe('serializeEventsForCache, a finished stream with a text-only correction', () => {
-  const AGENT = '@mindroom_helper:example.org';
+describe('a cached edit that borrowed a finished stream status', () => {
+  const relationsOf = (...edits: MatrixEvent[]) =>
+    ({
+      relations: { getChildEventsForEvent: () => ({ getRelations: () => edits }) },
+    }) as never;
 
-  beforeAll(() => {
-    installEventContentGuard();
-    trustAgentsOfViewer('@reader:example.org');
-  });
-
-  const makeStream = (sender = AGENT) => {
-    const target = makeMessageEvent('$target', 1000, sender, 'Thinking');
-    const finish = makeEditEvent('$finish', 2000, '$target', sender, 'Done');
-    Object.assign(finish.event.content!['m.new_content'] as Record<string, unknown>, {
-      [AI_RUN_METADATA_KEY]: { version: 1, status: 'completed', cost: { usd: '0.02' } },
-      [STREAM_STATUS_KEY]: 'completed',
-    });
-    const correction = makeEditEvent('$correction', 9000, '$target', sender, 'Corrected');
-    return { target, finish, correction };
-  };
-
-  it.each([true, false])(
-    'roundtrips cost and finish time without a live read (clone: %s)',
-    (clone) => {
-      const { target, finish, correction } = makeStream();
-      const saved = serializeEventsForCache(room, [target, finish, correction], { clone });
-      const raw = JSON.parse(JSON.stringify(saved)) as Partial<IEvent>[];
-      const replayed = raw.map((event) => new MatrixEvent(event));
-      expect(replayed.map((event) => event.getId())).toEqual(['$target']);
-      hydrateCachedEvents({ room, events: replayed });
-
-      const restored = replayed[0]!;
-      expect(restored.replacingEvent()?.getId()).toBe('$correction');
-      expect(restored.getContent()).toMatchObject({
-        body: 'Corrected',
-        [STREAM_STATUS_KEY]: 'completed',
-      });
-      expect(getAiRunInfo(restored.getContent())?.costUsd).toBe(0.02);
-      expect(getEditStreamFinishTs(restored.replacingEvent()!)).toBe(2000);
-      expect(correction.getContent()['m.new_content']).toEqual({
-        body: 'Corrected',
-        msgtype: 'm.text',
-      });
-    }
-  );
-
-  it('scrubs only fields borrowed from a redacted donor after cache reload', () => {
-    const { target, finish, correction } = makeStream();
-    const earlier = makeEditEvent('$earlier', 1500, '$target', AGENT);
-    earlier.event.content!['io.mindroom.reasoning'] = 'Earlier details';
-    (correction.event.content!['m.new_content'] as Record<string, unknown>)[
-      'com.mindroom.skip_mentions'
-    ] = true;
-    const [saved] = serializeEventsForCache(room, [target, earlier, finish, correction]);
-    const restored = new MatrixEvent(JSON.parse(JSON.stringify(saved)) as Partial<IEvent>);
-
-    const client = createClient({ baseUrl: 'https://example.org', userId: AGENT });
-    const reloadedRoom = new Room('!room:example.org', client, AGENT);
-    hydrateCachedEvents({ room: reloadedRoom, events: [restored] });
-    expect(getAiRunInfo(restored.getContent())?.costUsd).toBe(0.02);
-
-    // The donor has no standalone row after compaction. Only its redacted ID is known.
-    reloadedRoom.redactedBundledEdits.add('$finish');
-    const [repaired] = serializeEventsForCache(reloadedRoom, [restored]);
-    expect(restored.replacingEvent()?.getId()).toBe('$correction');
-    expect(restored.getContent()).toEqual({
-      body: 'Corrected',
-      msgtype: 'm.text',
-      'io.mindroom.reasoning': 'Earlier details',
-      'com.mindroom.skip_mentions': true,
-    });
-    expect(JSON.stringify(repaired)).not.toContain('$finish');
-    expect(JSON.stringify(repaired)).not.toContain(AI_RUN_METADATA_KEY);
-  });
-
-  it('preserves donor IDs when a live correction borrows metadata before serialization', async () => {
-    const { target, finish, correction } = makeStream();
-    const client = createClient({ baseUrl: 'https://example.org', userId: AGENT });
-    const liveRoom = new Room('!room:example.org', client, AGENT);
-    const timeline = liveRoom.getUnfilteredTimelineSet();
-    await timeline.relations.aggregateChildEvent(finish, timeline, target);
-    await timeline.relations.aggregateChildEvent(correction, timeline, target);
-    expect(getEditedEvent('$target', target, timeline)).toBe(correction);
+  it('keeps the finish of the edit it borrowed from after a cache replay', () => {
+    const targetEvent = makeMessageEvent('$target', 1000);
+    const finish = makeEditEvent('$finish', 2000, '$target');
+    (finish.getContent()['m.new_content'] as Record<string, unknown>)['io.mindroom.stream_status'] =
+      'completed';
+    const manual = makeEditEvent('$manual', 9000, '$target');
     expect(
-      getAiRunInfo(correction.getContent()['m.new_content'] as IEvent['content'])?.costUsd
-    ).toBe(0.02);
-    const [saved] = serializeEventsForCache(liveRoom, [target, correction]);
-    expect(correction.getUnsigned()).toEqual({});
+      getEditStreamFinishTs(getEditedEvent('$target', targetEvent, relationsOf(finish, manual))!)
+    ).toBe(2000);
 
-    const reloadedRoom = new Room(liveRoom.roomId, client, AGENT);
-    reloadedRoom.redactedBundledEdits.add('$finish');
-    const restored = new MatrixEvent(saved);
-    hydrateCachedEvents({ room: reloadedRoom, events: [restored] });
-    expect(restored.getContent()).toEqual({ msgtype: 'm.text', body: 'Corrected' });
+    const replayed = JSON.parse(
+      JSON.stringify(serializeEventsForCache(room, [finish, manual]))
+    ) as Partial<IEvent>[];
+    const [replayedFinish, replayedManual] = replayed.map((raw) => new MatrixEvent(raw));
+    const editedEvent = getEditedEvent(
+      '$target',
+      makeMessageEvent('$target', 1000),
+      relationsOf(replayedFinish!, replayedManual!)
+    );
+
+    expect(editedEvent?.getId()).toBe('$manual');
+    expect(getEditStreamFinishTs(editedEvent!)).toBe(2000);
   });
-
-  it('does not copy agent metadata from a non-agent edit', () => {
-    const { target, finish, correction } = makeStream('@alice:example.org');
-    const saved = JSON.stringify(serializeEventsForCache(room, [target, finish, correction]));
-    expect(saved).not.toContain(AI_RUN_METADATA_KEY);
-    expect(saved).not.toContain(STREAM_STATUS_KEY);
-  });
-
-  it.each(['finish', 'correction'] as const)(
-    'does not copy metadata to or from an encrypted %s',
-    async (side) => {
-      const { target, finish, correction } = makeStream();
-      const clear = side === 'finish' ? finish : correction;
-      const encrypted = new MatrixEvent({
-        ...clear.event,
-        type: 'm.room.encrypted',
-        content: {
-          algorithm: 'm.megolm.v1.aes-sha2',
-          ciphertext: 'ciphertext',
-          'm.relates_to': clear.getRelation() ?? undefined,
-        },
-      });
-      await encrypted.attemptDecryption({
-        decryptEvent: async () => ({
-          clearEvent: { type: 'm.room.message', content: clear.getContent() },
-        }),
-      } as never);
-      expect(encrypted.getClearContent()).toEqual(clear.getContent());
-      const saved = serializeEventsForCache(room, [
-        target,
-        side === 'finish' ? encrypted : finish,
-        side === 'correction' ? encrypted : correction,
-      ]);
-      expect(saved[0]?.unsigned?.['m.relations']?.['m.replace']).toMatchObject({
-        event_id: '$correction',
-      });
-      expect(JSON.stringify(saved)).not.toContain(AI_RUN_METADATA_KEY);
-      expect(JSON.stringify(saved)).not.toContain(STREAM_STATUS_KEY);
-    }
-  );
 });
 
 // The app hides an edit it could not decrypt yet from replacingEvent(), as in every client it
-// starts. The guard also stays installed after the compaction tests above.
+// starts. Installed for the tests below only: it stays installed for the rest of the file.
 describe('a cached copy whose edit the room took a redaction of while it could not decrypt it', () => {
   beforeAll(() => {
     installEventContentGuard();

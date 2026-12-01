@@ -1,6 +1,4 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { isUnreadableYet } from '../../matrix/decryptionWaits';
-import type { ThreadHistory } from '../../event-store/threads/readThreadHistory';
 import {
   MAX_FORK_DEPTH,
   cutThreadAtForkPoint,
@@ -12,9 +10,6 @@ import {
 export type ThreadForkPrefix = {
   /** Each parent's messages up to its fork point, the oldest parent first. */
   events: MatrixEvent[];
-  edits?: MatrixEvent[];
-  complete: boolean;
-  unavailable?: boolean;
   /** The root's own reference; undefined when the root is no fork. */
   parent?: ThreadForkRef;
 };
@@ -24,7 +19,7 @@ export type LoadThreadEvents = (
   roomId: string,
   threadId: string,
   forkPointId: string
-) => Promise<ThreadHistory>;
+) => Promise<MatrixEvent[]>;
 
 const visitKey = (roomId: string, threadId: string | undefined) => `${roomId}\0${threadId ?? ''}`;
 
@@ -41,16 +36,8 @@ export const loadThreadForkPrefix = async (
   let currentRoomId = roomId ?? root.getRoomId() ?? '';
   const parent = parseThreadForkRef(root.getOriginalContent());
   const segments: MatrixEvent[][] = [];
-  const edits: MatrixEvent[] = [];
   const visited = new Set([visitKey(currentRoomId, root.getId())]);
-  let complete = !isUnreadableYet(root);
-  const prefix = (whole: boolean, unavailable = false): ThreadForkPrefix => ({
-    events: segments.flat(),
-    ...(edits.length ? { edits } : {}),
-    parent,
-    complete: whole,
-    ...(unavailable ? { unavailable } : {}),
-  });
+  const prefix = (): ThreadForkPrefix => ({ events: segments.flat(), parent });
 
   let ref = parent;
   while (ref) {
@@ -64,21 +51,17 @@ export const loadThreadForkPrefix = async (
         threadId,
         depth: segments.length,
       });
-      return prefix(false, true);
+      return prefix();
     }
     visited.add(key);
-    const hop = await loadThreadEvents(hopRoomId, threadId, eventId);
-    const { events } = hop;
-    complete &&= hop.complete;
+    const events = await loadThreadEvents(hopRoomId, threadId, eventId);
     const cut = cutThreadAtForkPoint(threadId, events, eventId);
-    if (!cut || hop.unavailable) return prefix(false, hop.unavailable || hop.complete);
+    if (!cut) return prefix();
     segments.unshift(cut);
-    if (hop.edits) edits.push(...hop.edits);
     const parentRoot = events.find((event) => event.getId() === threadId);
-    if (!parentRoot) return prefix(false, hop.complete);
-    if (isUnreadableYet(parentRoot)) return prefix(false);
+    if (!parentRoot) return prefix();
     currentRoomId = hopRoomId;
     ref = parseThreadForkRef(parentRoot.getOriginalContent());
   }
-  return prefix(complete);
+  return prefix();
 };

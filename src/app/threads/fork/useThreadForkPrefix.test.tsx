@@ -12,7 +12,6 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mergeSameIdEventRevision } from '../../matrix/eventRevision';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import {
   createBackfillScheduler,
@@ -36,17 +35,12 @@ vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   loadThreadCachedSnapshot: cache.load.mockImplementation(
     async ({ roomId: reqRoomId }: { roomId: string }) => {
       const list = cache.byRoom.get(reqRoomId) ?? cache.events;
-      return list
-        ? {
-            events: list,
-            beforeToken: null,
-            hasMoreBefore: false,
-            snapshotComplete: true,
-            tailLoaded: true,
-          }
-        : undefined;
+      return list ? { events: list } : undefined;
     }
   ),
+}));
+vi.mock('../../event-store/cache/threadCacheSnapshot', () => ({
+  isCompleteCachedThreadSnapshot: () => true,
 }));
 
 const roomId = '!room:example.org';
@@ -142,9 +136,6 @@ const renderPrefix = async (
   await act(async () => {
     renderer = create(tree(root));
   });
-  await act(async () => {
-    await vi.dynamicImportSettled();
-  });
   return {
     results,
     mounts: () => mounts,
@@ -160,28 +151,6 @@ const renderPrefix = async (
 };
 
 describe('useThreadForkPrefix', () => {
-  it('aborts the detached parent read when the fork view unmounts', async () => {
-    const mx = newClient();
-    const scheduler = createBackfillScheduler();
-    let request: AbortSignal | undefined;
-    vi.spyOn(mx, 'fetchRelations').mockImplementation(
-      (_room, _root, _relation, _type, options) =>
-        new Promise((_resolve, reject) => {
-          request = options?.abortSignal;
-          request?.addEventListener('abort', () => reject(request?.reason), { once: true });
-        })
-    );
-    const view = await renderPrefix(makeRoom([message('$p', 1)]), mx, scheduler, forkRoot());
-    try {
-      await vi.waitFor(() => expect(request).toBeDefined());
-      expect(scheduler.pendingJobs()).toHaveLength(1);
-    } finally {
-      await view.unmount();
-    }
-    expect(request?.aborted).toBe(true);
-    await vi.waitFor(() => expect(scheduler.pendingJobs()).toEqual([]));
-  });
-
   it('shows an edit a prefix message gets in the parent without remounting', async () => {
     const parentEvents = [
       message('$p', 1),
@@ -207,7 +176,6 @@ describe('useThreadForkPrefix', () => {
     });
     await act(async () => {
       mx.emit(ClientEvent.Event, edit);
-      await vi.dynamicImportSettled();
     });
 
     const edited = view.results.at(-1)!;
@@ -279,31 +247,21 @@ describe('useThreadForkPrefix', () => {
     await view.unmount();
   });
   it("reads the parent from the cache, not the SDK's thread, which can lack older replies", async () => {
-    const afterPoint = message('$c', 4, '$p');
-    const cachedEdit = message('$after-edit', 5, undefined, {
-      'm.new_content': { msgtype: 'm.text', body: 'After the fork' },
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$c' },
-    });
     const parentEvents = cacheParent([
       message('$p', 1),
       message('$a', 2, '$p'),
       message('$b', 3, '$p'),
-      afterPoint,
-      cachedEdit,
+      message('$c', 4, '$p'),
     ]);
     // Opened from the cache: the SDK's thread starts at `$b` and says nothing is before it.
-    const partial = sdkThreadOf([parentEvents[0]!, parentEvents[2]!, afterPoint], parentEvents[0]);
+    const partial = sdkThreadOf([parentEvents[0]!, ...parentEvents.slice(2)], parentEvents[0]);
     const view = await renderPrefix(
-      makeRoom(partial.events, partial),
+      makeRoom(parentEvents, partial),
       newClient(),
       {} as BackfillScheduler,
       forkRoot()
     );
-    const shown = view.results.at(-1)!.events;
-    expect(ids(shown)).toEqual(['$p', '$a', '$b']);
-    expect(shown[1]).not.toBe(parentEvents[1]); // Cache-only row remains detached.
-    expect(shown[2]).toBe(parentEvents[2]); // SDK-owned row keeps its identity.
-    expect(afterPoint.replacingEvent()).toBeNull(); // Revisions past the bound stay detached.
+    expect(ids(view.results.at(-1)!.events)).toEqual(['$p', '$a', '$b']);
     await view.unmount();
   });
 
@@ -363,7 +321,6 @@ describe('useThreadForkPrefix', () => {
     });
     await act(async () => {
       mx.emit(ClientEvent.Event, edit);
-      await vi.dynamicImportSettled();
     });
     const edited = view.results.at(-1)!;
     expect(ids(edited.events)).toEqual(['$p', '$a', '$b']);
@@ -373,15 +330,15 @@ describe('useThreadForkPrefix', () => {
 });
 
 describe('useThreadForkPrefix and a redaction of a prefix message', () => {
-  const redaction = (target = '$a') =>
+  const redaction = () =>
     new MatrixEvent({
       event_id: '$redaction',
       room_id: roomId,
       sender: bob,
       type: 'm.room.redaction',
-      redacts: target,
+      redacts: '$a',
       origin_server_ts: 30,
-      content: { redacts: target },
+      content: { redacts: '$a' },
     });
   /** A room the client knows, whose main timeline shows whether anything was put there. */
   const realRoom = (mx: MatrixClient, thread?: Thread) => {
@@ -397,103 +354,15 @@ describe('useThreadForkPrefix and a redaction of a prefix message', () => {
       .getEvents()
       .map((e) => e.getId());
 
-  it('merges a newer cache root bundle and reflects reconciliation and a v11 tombstone in place', async () => {
-    const mx = newClient();
-    const room = realRoom(mx);
-    room.currentState.setStateEvents([
-      new MatrixEvent({
-        ...raw('$create', 0),
-        type: 'm.room.create',
-        state_key: '',
-        content: { room_version: '11' },
-      }),
-    ]);
-    mx.store.storeRoom(room);
-    const mapEvent = mx.getEventMapper();
-    const withEdit = (id: string, ts: number, body: string): IEvent => ({
-      ...raw('$p', 1),
-      unsigned: {
-        'm.relations': {
-          'm.replace': raw(id, ts, undefined, {
-            'm.relates_to': { rel_type: 'm.replace', event_id: '$p' },
-            'm.new_content': { msgtype: 'm.text', body },
-          }),
-        },
-      },
-    });
-    const liveParent = mapEvent(withEdit('$sdk-edit', 4, 'Stale SDK title'));
-    await room.addLiveEvents([liveParent], { addToState: false });
-    cacheParent([
-      new MatrixEvent(withEdit('$cache-edit', 5, 'Cached title')),
-      message('$a', 2, '$p'),
-      message('$b', 3, '$p'),
-    ]);
-    cache.load.mockClear();
-    const fetchRelations = vi.spyOn(mx, 'fetchRelations');
-    const synced = vi.fn();
-    mx.on(ClientEvent.Event, synced);
-    const view = await renderPrefix(room, mx, {} as BackfillScheduler, forkRoot());
-    const shown = () => view.results.at(-1)!.events;
-    try {
-      const cached = shown();
-      expect(cached[0]).toBe(liveParent);
-      expect(cached[0]?.getContent().body).toBe('Cached title');
-      expect(fetchRelations).not.toHaveBeenCalled();
-
-      // Reconciliation uses the same revision merge on the live event, not a sync edit.
-      await act(async () => {
-        mergeSameIdEventRevision({
-          liveEvent: liveParent,
-          rawEvent: withEdit('$reconciled-edit', 6, 'Reconciled title'),
-          mapEvent,
-          room,
-        });
-      });
-      const reconciled = shown();
-      expect(reconciled).not.toBe(cached);
-      expect(reconciled[0]).toBe(liveParent);
-      expect(reconciled[0]?.getContent().body).toBe('Reconciled title');
-
-      // Paginating an edit redaction drops its bundle from the same live parent.
-      await act(async () => {
-        room.processThreadedEvents([redaction('$reconciled-edit')], true);
-      });
-      const reverted = shown();
-      expect(reverted).not.toBe(reconciled);
-      expect(reverted[0]).toBe(liveParent);
-      expect(reverted[0]?.getContent().body).toBe('$p');
-
-      // Pagination's event mapper sees the root's redacted observation. In v11 the nested
-      // redaction gives its target in content, not in the top-level `redacts` field.
-      const v11Redaction: IEvent = {
-        ...raw('$v11-redaction', 30),
-        type: 'm.room.redaction',
-        content: { redacts: '$p' },
-      };
-      await act(async () => {
-        mapEvent({ ...raw('$p', 1), content: {}, unsigned: { redacted_because: v11Redaction } });
-      });
-      expect(shown()).not.toBe(reverted);
-      expect(shown()[0]).toBe(liveParent);
-      expect(shown()[0]?.isRedacted()).toBe(true);
-      expect(shown()[0]?.getContent().body).toBeUndefined();
-      expect(cache.load).toHaveBeenCalledOnce();
-      expect(synced).not.toHaveBeenCalled();
-      expect(mainTimeline(room)).toEqual(['$p']);
-      expect(view.mounts()).toBe(1);
-    } finally {
-      mx.off(ClientEvent.Event, synced);
-      await view.unmount();
-    }
-  });
-
   it('loads a cached prefix again, and leaves the main timeline of the room alone', async () => {
     session.value = { sessionId: 'session' };
     cache.load.mockClear();
     const mx = newClient();
     // The parent's SDK thread has not loaded its replies, so the prefix comes from the cache.
-    const unloadedThread = Object.assign(new EventEmitter(), sdkThreadOf([], undefined), {
+    const unloadedThread = Object.assign(new EventEmitter(), {
+      id: '$p',
       initialEventsFetched: false,
+      events: [],
       timelineSet: { removeEvent: vi.fn() },
     }) as unknown as Thread;
     const room = realRoom(mx, unloadedThread);
@@ -602,7 +471,6 @@ describe('useThreadForkPrefix for cross-room forks', () => {
     });
     await act(async () => {
       mx.emit(ClientEvent.Event, edit);
-      await vi.dynamicImportSettled();
     });
     expect(view.results.at(-1)!.events[1]!.getContent().body).toBe('updated');
     await view.unmount();
@@ -633,8 +501,6 @@ describe('useThreadForkPrefix for cross-room forks', () => {
     const view = await renderPrefix(targetRoom, mx, {} as BackfillScheduler, crossRoot);
     expect(view.results.at(-1)!).toEqual({
       events: [],
-      complete: false,
-      unavailable: true,
       parent: { roomId: sourceRoomId, threadId: '$p', eventId: '$a' },
     });
     expect(cache.load).not.toHaveBeenCalled();
