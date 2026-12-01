@@ -1,7 +1,5 @@
 import type { MatrixClient } from 'matrix-js-sdk';
-import { encodeBase64 } from 'matrix-js-sdk/lib/base64';
 import { authenticatedMediaRequestInit, supportsAuthenticatedMedia } from '../matrix/mediaUrl';
-import { getThumbnail } from '../lib/dom';
 import { getBlobSafeMimeType, getMimeTypeBase } from '../lib/mimeTypes';
 import { isNativeMediaShell } from '../lib/nativeShell';
 import {
@@ -176,6 +174,10 @@ const MAX_SVG_RASTER_SIDE = 2048;
 
 const rasterizeSvg = async (blob: Blob): Promise<Blob | undefined> => {
   if (typeof Image !== 'function' || typeof document === 'undefined') return undefined;
+  const [{ encodeBase64 }, { getThumbnail }] = await Promise.all([
+    import('matrix-js-sdk/lib/base64'),
+    import('../lib/dom'),
+  ]);
   // SVG in image mode cannot run scripts or load external resources. Keep its URL off the DOM.
   const image = new Image();
   image.src = `data:image/svg+xml;base64,${encodeBase64(new Uint8Array(await blob.arrayBuffer()))}`;
