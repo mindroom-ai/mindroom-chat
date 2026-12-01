@@ -203,8 +203,7 @@ export const refreshLatestThreadSlice = async (
       backwardToken,
       true,
       snapshotComplete,
-      rootEvent ? getKnownThreadReplyCount(rootEvent) : undefined,
-      snapshotComplete || undefined
+      rootEvent ? getKnownThreadReplyCount(rootEvent) : undefined
     );
   }
 

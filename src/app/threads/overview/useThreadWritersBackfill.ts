@@ -164,7 +164,9 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
               ?.status.replyCount;
             complete =
               !page.hasMoreBefore &&
-              (page.relationSnapshotComplete === true || replyCount >= (expected ?? Infinity));
+              (typeof expected === 'number'
+                ? replyCount >= expected
+                : page.relationSnapshotComplete === true);
             recordThreadWriters(room, rootId, writerIds, complete);
           }
           cacheRead.set(rootId, complete);

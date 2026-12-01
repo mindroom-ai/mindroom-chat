@@ -30,6 +30,7 @@ export const MAX_THREAD_FETCH_ITERATIONS = 50;
 export type ThreadRelationPageResult = {
   events: MatrixEvent[];
   nextBatchToken: string | undefined;
+  includesNestedRelations: boolean;
 };
 
 /**
@@ -70,6 +71,7 @@ export async function fetchAllThreadRelations(
   let nextBatchToken: string | undefined;
   const visitedTokens = new Set<string>();
   let totalEventCount = 0;
+  let includesNestedRelations = true;
 
   const maxPages = drainToStart ? 2000 : MAX_THREAD_FETCH_ITERATIONS;
   for (let iteration = 0; iteration < maxPages && !isAborted(); iteration += 1) {
@@ -95,6 +97,10 @@ export async function fetchAllThreadRelations(
     }
     if (isAborted()) return null;
 
+    // Older servers may omit the depth; an explicit zero means direct relations only.
+    if ('recursion_depth' in relData && relData.recursion_depth === 0)
+      includesNestedRelations = false;
+
     const batchEvents = relData.chunk
       .slice()
       .reverse()
@@ -110,5 +116,5 @@ export async function fetchAllThreadRelations(
 
   const events = sortThreadSeedEvents(allBatches.flat());
 
-  return { events, nextBatchToken };
+  return { events, nextBatchToken, includesNestedRelations };
 }

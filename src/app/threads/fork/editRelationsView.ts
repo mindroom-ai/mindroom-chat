@@ -5,7 +5,11 @@ import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import type { CostEditRelations } from '../../event-store/threads/threadConversationCost';
 
 type TimelineRelations = Pick<EventTimelineSet, 'relations'>;
-export type ThreadServerHead = { ts: number; knownSdkIds: ReadonlySet<string | undefined> };
+export type ThreadServerHead = {
+  ts: number;
+  knownSdkIds: ReadonlySet<string | undefined>;
+  editsAuthoritative: boolean;
+};
 export const arrivedAfterThreadHead = (
   head: ThreadServerHead,
   id: string | undefined,
@@ -27,9 +31,10 @@ export const createEditRelationsView = (edits: readonly MatrixEvent[]) => {
     base: TimelineRelations | undefined,
     head?: ThreadServerHead
   ): CostEditRelations | undefined => {
-    if (byTarget.size === 0 && !head) return base;
-    const acceptsLiveEdit =
-      head && ((edit: MatrixEvent) => arrivedAfterThreadHead(head, edit.getId(), edit.getTs()));
+    if (byTarget.size === 0 && !head?.editsAuthoritative) return base;
+    const acceptsLiveEdit = head?.editsAuthoritative
+      ? (edit: MatrixEvent) => arrivedAfterThreadHead(head, edit.getId(), edit.getTs())
+      : undefined;
     const getChildEventsForEvent = (id: string, relationType: string, eventType: string) => {
       const live = base?.relations?.getChildEventsForEvent(id, relationType, eventType);
       const detached = matchesEnum(relationType, RelationType.Replace)

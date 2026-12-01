@@ -87,6 +87,29 @@ describe('fetchAllThreadRelations', () => {
     expect(mx.fetchRelations.mock.calls[1]![4]).toEqual(expect.objectContaining({ from: 'tok1' }));
   });
 
+  it.each([0, 2, undefined])(
+    'tracks whether every relations page includes nested events (first depth: %s)',
+    async (depth) => {
+      const mx = makeFetchMx();
+      mx.fetchRelations
+        .mockResolvedValueOnce({
+          chunk: [makeRawEvent('$e2', 200)],
+          next_batch: 'tok1',
+          recursion_depth: depth,
+        })
+        .mockResolvedValueOnce({ chunk: [makeRawEvent('$e1', 100)], recursion_depth: 2 });
+      const result = await fetchAllThreadRelations(
+        mx as never,
+        '!room:x',
+        '$thread',
+        2,
+        () => false
+      );
+      expect(result?.nextBatchToken).toBeUndefined();
+      expect(result?.includesNestedRelations).toBe(depth !== 0);
+    }
+  );
+
   it('returns events in chronological order across batches', async () => {
     const mx = makeFetchMx();
     mx.fetchRelations

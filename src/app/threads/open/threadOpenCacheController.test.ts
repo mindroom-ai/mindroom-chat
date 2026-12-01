@@ -102,6 +102,7 @@ describe('refreshLatestThreadSlice', () => {
     expect(beforeToken).toBeNull();
     expect(tailLoaded).toBe(true);
     expect(snapshotComplete).toBe(true);
+    expect(persistThreadEventCache.mock.calls[0]).toHaveLength(7);
     expect(result?.hasMoreCachedBack).toBe(false);
   });
 
@@ -157,8 +158,7 @@ describe('refreshLatestThreadSlice', () => {
       null,
       true,
       false,
-      100,
-      undefined
+      100
     );
   });
 

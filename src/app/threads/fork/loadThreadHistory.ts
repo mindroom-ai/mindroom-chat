@@ -31,7 +31,7 @@ import { cloneRawEvent, getSameSenderBundledEdit } from '../../matrix/editEvent'
 import { compareEventRevisions, describeMatrixEventRevision } from '../../matrix/eventRevision';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { ErrorCode } from '../../matrix/cs-errorcode';
-import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { getKnownSyncedEditIds } from '../../matrix/client/syncedEdits';
 import { arrivedAfterThreadHead, type ThreadServerHead } from './editRelationsView';
 
 export type ThreadHistory = {
@@ -113,6 +113,7 @@ export const mergeThreadHistoryEvents = (
   const arrived = (id: string | undefined, ts: number) =>
     arrivedAfterThreadHead(serverHead, id, ts);
   const canUpgrade = (event: MatrixEvent) => {
+    if (!serverHead.editsAuthoritative) return true;
     const edit = replacement(event);
     return !edit || editIds.has(edit.eventId) || arrived(edit.eventId, edit.ts);
   };
@@ -190,19 +191,6 @@ export const loadThreadHistory = async (
   const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
   const live = mergeThreadRenderEvents(sdkEvents, liveEvents);
   const cachedIds = new Set(cached.map((event) => event.getId()));
-  const sdkRelations =
-    thread?.timelineSet?.relations ?? room.getUnfilteredTimelineSet?.()?.relations;
-  const knownSdkIds = new Set(
-    live.flatMap((event) => {
-      const id = event.getId() ?? '';
-      return [
-        id,
-        replacement(event)?.eventId,
-        getSyncedEdit(id)?.getId(),
-        ...(sdkRelations?.getAllChildEventsForEvent?.(id) ?? []).map((child) => child.getId()),
-      ];
-    })
-  );
   const complete =
     !!snapshot &&
     !!root &&
@@ -225,6 +213,19 @@ export const loadThreadHistory = async (
       snapshotComplete: snapshot.snapshotComplete === true,
       tailLoaded: snapshot.tailLoaded === true,
     });
+  const sdkRelations =
+    thread?.timelineSet?.relations ?? room.getUnfilteredTimelineSet?.()?.relations;
+  const knownSdkIds = new Set([
+    ...(!complete && scheduler ? getKnownSyncedEditIds() : []),
+    ...live.flatMap((event) => {
+      const id = event.getId() ?? '';
+      return [
+        id,
+        replacement(event)?.eventId,
+        ...(sdkRelations?.getAllChildEventsForEvent?.(id) ?? []).map((child) => child.getId()),
+      ];
+    }),
+  ]);
   const [relationsError, page] =
     !complete && scheduler && isCurrent()
       ? await to(
@@ -261,6 +262,7 @@ export const loadThreadHistory = async (
       ? {
           ts: fetched.reduce((head, event) => Math.max(head, event.getTs()), root?.getTs() ?? 0),
           knownSdkIds,
+          editsAuthoritative: page.includesNestedRelations,
         }
       : undefined;
   const sourceEvents = serverHead ? fetched : [...cached, ...fetched];

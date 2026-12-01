@@ -651,8 +651,7 @@ describe('thread session opening', () => {
           null,
           true,
           false,
-          3,
-          undefined
+          3
         );
       } finally {
         view.unmount();

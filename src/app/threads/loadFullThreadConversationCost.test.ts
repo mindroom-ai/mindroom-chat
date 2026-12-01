@@ -353,6 +353,59 @@ it('does not reinstate an edit retained by the rendered row, SDK relations, and 
   }
 });
 
+it.each(['rendered replacement', 'SDK relations'])(
+  'keeps a live finish edit from %s when relations are not recursive',
+  async (source) => {
+    const { args, raw, edit, relations } = fixture('shallow-relations');
+    const older = raw('$older', 2, 1);
+    const current = raw('$current', 3, 1);
+    const live = new MatrixEvent(older);
+    const finish = new MatrixEvent(edit('$finish', 4, raw('$older', 2, 2).content, '$older'));
+    const timeline = args.room.getUnfilteredTimelineSet();
+    if (source === 'rendered replacement') live.makeReplaced(finish);
+    else await timeline.relations.aggregateChildEvent(finish, timeline, new MatrixEvent(older));
+    const response = { chunk: [current, older], recursion_depth: 0 };
+    relations.mockResolvedValue(response);
+
+    const absent = new MatrixEvent(raw('$absent', 1, 4));
+    const result = await loadFullThreadConversationCost({
+      ...args,
+      liveEvents: [absent, live],
+      revalidate: true,
+    });
+    expect(result.history.own.serverHead?.editsAuthoritative).toBe(false);
+    expect(result.cost?.complete).toBe(true);
+    expect(result.cost?.byEventId.has('$absent')).toBe(false);
+    expect(result.cost?.byEventId.get('$current')?.usd).toBe(3);
+  }
+);
+
+it('ignores pre-drain synced edits of replies outside the loaded window', async () => {
+  const { args, raw, edit, relations } = fixture('off-window-edit');
+  const current = raw('$current', 3, 2);
+  // Sync still holds the edit, but the server has redacted it. Its later timestamp alone
+  // must not allow it back into the exhausted history.
+  const removed = new MatrixEvent(
+    edit('$removed-off-window', 4, raw('$older', 2, 3).content, '$older')
+  );
+  const stop = keepSyncedEdits(args.mx);
+  try {
+    args.mx.emit(ClientEvent.Event, removed);
+    expect(getSyncedEdit('$older')).toBe(removed);
+    relations.mockResolvedValue({ chunk: [current, raw('$older', 2, 1)] });
+    const result = await loadFullThreadConversationCost({
+      ...args,
+      liveEvents: [new MatrixEvent(current)],
+      revalidate: true,
+    });
+    expect(result.cost?.complete).toBe(true);
+    expect(result.cost?.byEventId.get('$current')?.usd).toBe(3);
+  } finally {
+    stop();
+    keepSyncedEdits(args.mx)();
+  }
+});
+
 it('does not cancel a shared drain when the first reader closes', async () => {
   const { args, raw, relations } = fixture('shared-drain');
   let active = true;
