@@ -12,6 +12,7 @@ import {
   RoomEvent,
   SyncState,
   type IEvent,
+  type MatrixClient,
 } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -134,6 +135,15 @@ const setup = (status: ReturnType<typeof initialSnapshot>['status'] = 'limited')
       captureLease: () => persist.forRoom(room).isCurrent,
     },
   };
+};
+
+const pendingMessages = () => {
+  type Page = Awaited<ReturnType<MatrixClient['createMessagesRequest']>>;
+  let resolve!: (page: Page) => void;
+  const promise = new Promise<Page>((finish) => {
+    resolve = finish;
+  });
+  return { promise, resolve };
 };
 
 const startSyncEngine = (mx: ReturnType<typeof createClient>, room: Room) => {
@@ -309,7 +319,7 @@ it('reopens a settled reader on an unfiltered timeline reset without a recovery 
     const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
     await waitFor(() => expect(result.current.settled).toBe(true));
     const roots = result.current.standaloneRoots;
-    const pending = Promise.withResolvers<Awaited<ReturnType<typeof mx.createMessagesRequest>>>();
+    const pending = pendingMessages();
     request.mockReturnValueOnce(pending.promise);
     act(() => room.resetLiveTimeline('new-live-edge', null));
     expect(result.current.loading).toBe(true);
@@ -468,8 +478,7 @@ it('caps auto discovery, then preserves newer record identity when the next olde
   // The offline writer advanced while no reader was mounted. Do not resume the stale filter cursor.
   await updateRoomOfflineProgress(sessionId, roomId, { nextToken: 'offline-cursor' });
   commit([]);
-  const pending =
-    Promise.withResolvers<Awaited<ReturnType<typeof options.mx.createMessagesRequest>>>();
+  const pending = pendingMessages();
   request.mockReturnValueOnce(pending.promise);
   const loadingMore = loadMoreRoomStandaloneRoots(options);
   await waitFor(() => expect(request.mock.lastCall?.[1]).toBe('offline-cursor'));

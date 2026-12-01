@@ -282,8 +282,8 @@ export const hydrateCachedStandaloneRootsForRoom = (
       if (catalog.pendingRecovery !== recovery) continue;
       delete catalog.pendingRecovery;
       if (!nextBefore && !cache.hasGap && cache.offline?.exhausted) catalog.status = 'complete';
-      if (recovery === undefined || !nextBefore) return;
-    } while (more || catalog.pendingRecovery !== undefined);
+      if (!more || !nextBefore || recovery === undefined) return;
+    } while (!signal.aborted);
   };
   catalog.cacheWork = read().finally(() => {
     catalog.cacheWork = undefined;
@@ -305,9 +305,11 @@ const scan = async (options: Options, catalog: RoomStandaloneRootCatalog, more: 
   }
   if (catalog.remoteNextToken === undefined) {
     const first = getFirstLinkedTimeline(room.getLiveTimeline(), Direction.Backward);
-    const from = !cache?.hasGap
-      ? (cache?.offline?.nextToken ?? first.getPaginationToken(Direction.Backward))
-      : first.getPaginationToken(Direction.Backward);
+    const cursor = cache?.offline?.nextToken;
+    const from =
+      !cache?.hasGap && typeof cursor === 'string'
+        ? cursor
+        : first.getPaginationToken(Direction.Backward);
     if (from === null) {
       // The SDK also gives an empty pre-sync timeline a null token. Wait for its live edge.
       if (!cache?.hasGap && first.getEvents().length > 0) catalog.status = 'complete';
