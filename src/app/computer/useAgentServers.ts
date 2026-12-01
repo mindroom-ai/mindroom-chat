@@ -109,26 +109,29 @@ const joinedRoomServerUrls = (mx: MatrixClient, trusted: Set<string> | undefined
 const sameUrls = (a: string[], b: string[]): boolean =>
   a.length === b.length && a.every((url, index) => url === b[index]);
 
-/**
- * Every trusted server (`trustedServerOrigins`) the agents in the user's rooms publish, newest
- * first, while the homeserver binds tokens.
- */
-export const useAgentServerUrls = (): string[] => {
+const NO_SERVER_URLS: string[] = [];
+
+/** Trusted servers published in joined rooms, and whether a binding check is holding them back. */
+export const useAgentServerDiscovery = (enabled = true) => {
   const mx = useMatrixClient();
-  const bindsTokens = useBindsOpenIdTokens();
+  const bindingState = useOpenIdBindingState(enabled);
+  const checksPublishedServers = enabled && bindingState !== 'unbound';
   const { computers } = useClientConfig().mindroom ?? {};
   const trusted = useMemo(() => trustedServerOrigins(computers), [computers]);
   const [version, refresh] = useForceUpdate();
-  const urls = useMemo(() => {
+  const eligibleUrls = useMemo(() => {
     void version;
-    return bindsTokens ? joinedRoomServerUrls(mx, trusted) : [];
-  }, [mx, bindsTokens, trusted, version]);
-  const renderedUrls = useRef(urls);
-  // Synchronously with the commit, so a check that runs before passive effects compares with what is shown.
+    return enabled && bindingState !== 'unbound'
+      ? joinedRoomServerUrls(mx, trusted)
+      : NO_SERVER_URLS;
+  }, [mx, enabled, bindingState, trusted, version]);
+  const renderedUrls = useRef(eligibleUrls);
+  // Update at commit so a check before passive effects compares with the latest eligible URLs.
   useLayoutEffect(() => {
-    renderedUrls.current = urls;
-  }, [urls]);
+    renderedUrls.current = eligibleUrls;
+  }, [eligibleUrls]);
   useEffect(() => {
+    if (!checksPublishedServers) return undefined;
     const viewer = mx.getUserId() ?? undefined;
     const onState = (event: MatrixEvent) => {
       if (event.getType() === MINDROOM_SERVER_EVENT) refresh();
@@ -143,7 +146,7 @@ export const useAgentServerUrls = (): string[] => {
       if (!sameUrls(joinedRoomServerUrls(mx, trusted), renderedUrls.current)) refresh();
     };
     const onMember = (_event: MatrixEvent, _state: RoomState, member: RoomMember) => {
-      if (!bindsTokens || !isMindroomAgentUserIdForViewer(member.userId, viewer)) return;
+      if (!isMindroomAgentUserIdForViewer(member.userId, viewer)) return;
       check ??= setTimeout(checkServers, 0);
     };
     mx.on(RoomStateEvent.Events, onState);
@@ -155,6 +158,13 @@ export const useAgentServerUrls = (): string[] => {
       mx.removeListener(RoomStateEvent.Members, onMember);
       mx.removeListener(RoomEvent.MyMembership, refresh);
     };
-  }, [mx, bindsTokens, trusted, refresh]);
-  return urls;
+  }, [mx, checksPublishedServers, trusted, refresh]);
+  return {
+    urls: bindingState === 'bound' ? eligibleUrls : NO_SERVER_URLS,
+    pending: bindingState === 'pending' && eligibleUrls.length > 0,
+    unavailable: bindingState === 'unavailable' && eligibleUrls.length > 0,
+  };
 };
+
+/** Published servers, newest first, while the homeserver binds OpenID tokens. */
+export const useAgentServerUrls = (): string[] => useAgentServerDiscovery().urls;

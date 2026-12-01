@@ -339,18 +339,26 @@ describe('useDictationServer', () => {
     );
   });
 
-  it('keeps persisted dictation unavailable without probing native speech until discovery recovers', async () => {
+  it.each([
+    { location: 'an agent room', roomId: '!agent-room:example.org' },
+    { location: 'Home', roomId: undefined },
+    { location: 'a human DM', roomId: '!dm:example.org' },
+  ])('preserves dictation in $location until OpenID discovery recovers', async ({ roomId }) => {
     installNativeIOSAudio();
     state.readOpenIdBinding = () => Promise.resolve(undefined);
-    const roomId = '!agent-room:example.org';
     const apiUrl = 'https://selfhosted.example';
     const key = dictationAvailabilityStorageKey(VIEWER);
-    const persisted = JSON.stringify({ [roomId]: true });
+    const persisted = JSON.stringify({ [roomId ?? '']: true });
     localStorage.setItem(key, persisted);
     const mx = createTestClient();
-    await addRoom(mx, { roomId, members: [VIEWER, AGENT], serverOrigins: [{ apiOrigin: apiUrl }] });
+    await addRoom(mx, {
+      roomId: '!agent-room:example.org',
+      members: [VIEWER, AGENT],
+      serverOrigins: [{ apiOrigin: apiUrl }],
+    });
+    if (roomId === '!dm:example.org') await addRoom(mx, { roomId, members: [VIEWER, HUMAN] });
 
-    const { result } = renderServerHook(mx, { roomId });
+    const { result } = renderServerHook(mx, { roomId, computers: { trustedApiUrls: [apiUrl] } });
     await flushEffects();
     expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
     expect(state.send).not.toHaveBeenCalled();
@@ -363,13 +371,20 @@ describe('useDictationServer', () => {
     expect(localStorage.getItem(key)).toBe(persisted);
 
     state.readOpenIdBinding = () => Promise.resolve(true);
-    state.send.mockResolvedValueOnce(Response.json({ enabled: true }));
     act(() => {
       window.dispatchEvent(new Event('online'));
     });
     await flushEffects();
-    expect(result.current).toMatchObject({ apiUrl, mode: 'server', confirmed: true });
+    expect(result.current).toMatchObject({
+      apiUrl,
+      available: true,
+      confirmed: true,
+      temporarilyUnavailable: false,
+      mode: 'server',
+    });
+    expect(state.send).toHaveBeenCalledTimes(1);
     expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+    expect(localStorage.getItem(key)).toBe(persisted);
   });
 
   it('uses auto-discovered computer server in a human DM and Home when preference is null, and respects explicit disable', async () => {
@@ -456,6 +471,7 @@ describe('useDictationServer', () => {
     unmount();
 
     // When roomId is omitted (Home), useMemberListSettled(null) is true, but we still wait for OpenID binding.
+    installNativeIOSAudio();
     let resolveBinding!: (value: boolean) => void;
     state.readOpenIdBinding = () =>
       new Promise<boolean>((resolve) => {
@@ -476,12 +492,14 @@ describe('useDictationServer', () => {
     await flushEffects();
     expect(homeHook.result.current.apiUrl).toBeUndefined();
     expect(state.send).not.toHaveBeenCalled();
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
 
     resolveBinding(true);
     await flushEffects();
     expect(homeHook.result.current.apiUrl).toBe('https://home-discovered.example');
     expect(homeHook.result.current.available).toBe(true);
     expect(state.send).toHaveBeenCalledTimes(1);
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
   });
 
   it('enforces deployment trustedApiUrls and apiUrl allowlists and supports personal override', async () => {

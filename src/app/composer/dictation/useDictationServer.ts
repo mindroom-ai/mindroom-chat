@@ -103,6 +103,8 @@ const writePersistedDictationAvailability = (
  *   (`useOpenIdBinding() === true`) for discovered servers, respects explicit user disable
  *   (`preference === ''`) for the non-room fallback, and allows automatic server discovery on
  *   multi-tenant deployments that leave both deployment fields unset.
+ * - A failed OpenID binding check for an eligible server preserves the mic without probing native
+ *   speech while discovery retries.
  * - After a transient 503/network status failure, keeps the mic button visible and disabled
  *   (`temporarilyUnavailable: true`) when this room previously had dictation persisted, and
  *   automatically retries with bounded exponential backoff (30 s -> 60 s -> 120 s -> 240 s -> 5 min),
@@ -117,7 +119,10 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const computerUrls = useComputerApiUrls();
   const apiUrl =
     supported && !roomServer.pending ? (roomServer.apiUrl ?? computerUrls.urls[0]) : undefined;
-  const discoveryUnavailable = Boolean(roomServer.unavailable && !apiUrl);
+  const discoveryPending = roomServer.pending || (computerUrls.pending && !apiUrl);
+  const discoveryUnavailable = Boolean(
+    (roomServer.unavailable || computerUrls.unavailable) && !apiUrl
+  );
 
   const sessions = useMemo(() => (apiUrl ? clientSessions(mx, apiUrl) : undefined), [apiUrl, mx]);
   const [retryTick, setRetryTick] = useState(0);
@@ -138,7 +143,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
       if (
         supported &&
         userId &&
-        !roomServer.pending &&
+        !discoveryPending &&
         !discoveryUnavailable &&
         readPersistedDictationAvailability(userId, roomId) === true
       ) {
@@ -257,7 +262,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
     discoveryUnavailable,
     retryTick,
     roomId,
-    roomServer.pending,
+    discoveryPending,
     sessions,
     supported,
     userId,
@@ -270,7 +275,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const settled =
     sessions !== undefined
       ? (cached ?? matchedProbed?.value)
-      : roomServer.pending
+      : discoveryPending
         ? undefined
         : false;
   let persistedTrue: boolean | undefined;
@@ -281,7 +286,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const reason = sessions && (readCachedDictationReason(sessions, roomId) ?? matchedProbed?.reason);
   const canProbeNative =
     supported &&
-    !roomServer.pending &&
+    !discoveryPending &&
     !discoveryUnavailable &&
     (sessions === undefined || (settled === false && reason === 'unconfigured')) &&
     isNativeIOSAudioAvailable();
