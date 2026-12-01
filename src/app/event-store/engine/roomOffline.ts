@@ -454,7 +454,7 @@ export const createRoomOfflineController = ({
             return;
           intent.explicit = intent.explicit && intent.snapshot.hasGap;
           protectDownloads();
-          publish(roomId, { status: 'ready' });
+          terminalStatus = 'ready';
           return;
         }
       }

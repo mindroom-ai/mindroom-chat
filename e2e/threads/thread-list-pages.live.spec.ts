@@ -354,6 +354,7 @@ const checkOlderQuestions = async (page: Page, name: string) => {
   const total = questions.length + threads.length;
   // Standalone questions are discovered without scrolling. Counts remain plain numbers.
   await expect(chip).toHaveText(String(total), { timeout: 60_000 });
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-questions-before-scroll.png` });
   const roots = [...questions, ...threads];
   await expectCompactCardCount(view, total);
   expect((await walkCompactCards(view, roots)).sort()).toEqual(roots.sort());

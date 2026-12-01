@@ -22,6 +22,7 @@ import {
   loadCachedRoomEvent,
   loadRoomTailDiscontinuity,
   loadLatestCachedThreadEvents,
+  markRoomTailDiscontinuity,
   resetCacheStoreForTesting,
 } from '../../cache/db';
 import {
@@ -416,6 +417,24 @@ it('distinguishes unread, unopened, and unavailable storage from known zero coun
     })
   );
   unsubscribe();
+});
+
+it('publishes ready after stopping the history download even with an open gap', async () => {
+  const engine = fixture().make();
+  const controller = engine.offline;
+  await markRoomTailDiscontinuity(engine.sessionId, roomId, { markedAt: Date.now() });
+  const onReady = vi.fn();
+  const unsubscribe = controller.subscribe(roomId, () => {
+    const { status, hasGap } = controller.getSnapshot(roomId);
+    if (status === 'ready') onReady(hasGap, controller.isHistoryDownloadActive(roomId));
+  });
+  try {
+    controller.download(roomId);
+    await vi.waitFor(() => expect(onReady).toHaveBeenCalled());
+    expect(onReady).toHaveBeenNthCalledWith(1, true, false);
+  } finally {
+    unsubscribe();
+  }
 });
 
 it('clears the saving status when a pending history page loses its room lease', async () => {

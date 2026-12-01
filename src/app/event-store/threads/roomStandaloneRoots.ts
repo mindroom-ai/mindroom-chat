@@ -129,8 +129,7 @@ export const reconcileRoomStandaloneRootEvent = (
   const catalog = currentCatalog(room);
   if (!catalog) return;
   const id = typeof event === 'string' ? event : (event.threadRootId ?? event.getId());
-  if (id && catalog.deletedRoots.has(id) && !isDeletedThreadStandaloneRoot(room, id))
-    catalog.deletedRoots.delete(id);
+  if (id && !isDeletedThreadStandaloneRoot(room, id)) catalog.deletedRoots.delete(id);
   if (reconcileStandaloneRoot(room, catalog.roots, event, live)) changed(room, catalog);
 };
 
