@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import {
   ClientEvent,
   createClient,
+  EventStatus,
+  EventType,
   MatrixEvent,
   MatrixEventEvent,
   RelationType,
@@ -68,22 +70,23 @@ const setup = (enabled = true) => {
       new MatrixEvent({ type, content, sender, room_id: ROOM, origin_server_ts: ts })
     );
   };
-  const frame = (state: LivePendingMidTurnState, reply = '$reply', seq = 0) =>
-    emit('io.mindroom.live', {
-      v: 1,
-      reply,
-      sid: SID,
-      seq,
-      snapshot: {
-        md: '',
-        reasoning: '',
-        tools: [],
-        status: 'streaming',
-        activity: '',
-        pending_mid_turn: [{ event_id: WAITING, state }],
-      },
+  const send = (state: LivePendingMidTurnState, reply = '$reply', seq = 0) =>
+    act(async () => {
+      emit('io.mindroom.live', {
+        v: 1,
+        reply,
+        sid: SID,
+        seq,
+        snapshot: {
+          md: '',
+          reasoning: '',
+          tools: [],
+          status: 'streaming',
+          activity: '',
+          pending_mid_turn: [{ event_id: WAITING, state }],
+        },
+      });
     });
-  const send = (...args: Parameters<typeof frame>) => act(async () => frame(...args));
   const finish = (replyId: string, sender = AGENT, ts?: number) =>
     act(() => {
       emit(
@@ -106,7 +109,6 @@ const setup = (enabled = true) => {
     store,
     watch,
     ordinaryRenders,
-    frame,
     send,
     finish,
     region: () => container.querySelector('[aria-live="polite"]'),
@@ -188,24 +190,43 @@ describe('MidTurnLiveChip from live frames', () => {
     expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
   });
 
-  it('does not resurrect a redacted off-page reply from a trailing snapshot in the same sync', async () => {
-    const { mx, room, store, frame, send, region } = setup();
+  it('clears a live chip only for a real, confirmed redaction', async () => {
+    const { mx, store, send, region } = setup();
     await send('queued');
     expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
-    expect(room.findEventById('$reply')).toBeUndefined();
+    const spoof = mx.getEventMapper({ decrypt: false })({
+      type: EventType.RoomMessageEncrypted,
+      event_id: '$spoof',
+      room_id: ROOM,
+      sender: USER,
+      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+    });
     await act(async () => {
-      mx.emit(
-        ClientEvent.Event,
-        new MatrixEvent({
-          type: 'm.room.redaction',
-          room_id: ROOM,
-          sender: AGENT,
-          content: { redacts: '$reply' },
-        })
-      );
-      expect(store.get(ROOM, '$reply')).toBeUndefined();
-      // Sync emits the redaction and the trailing ephemeral frame without yielding.
-      frame('queued', '$reply', 1);
+      await spoof.attemptDecryption({
+        decryptEvent: async () => ({
+          clearEvent: { type: EventType.RoomRedaction, content: { redacts: '$reply' } },
+        }),
+      } as Parameters<MatrixEvent['attemptDecryption']>[0]);
+    });
+    expect(spoof.isRedaction()).toBe(true);
+    expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
+    await send('steering', '$reply', 1);
+    expect(region()?.getAttribute('data-mid-turn-status')).toBe('steering');
+
+    const redaction = new MatrixEvent({
+      type: EventType.RoomRedaction,
+      room_id: ROOM,
+      sender: AGENT,
+      content: { redacts: '$reply' },
+    });
+    redaction.setStatus(EventStatus.SENDING);
+    act(() => {
+      mx.emit(ClientEvent.Event, redaction);
+    });
+    expect(region()?.getAttribute('data-mid-turn-status')).toBe('steering');
+    redaction.setStatus(null);
+    act(() => {
+      mx.emit(ClientEvent.Event, redaction);
     });
     expect(store.get(ROOM, '$reply')).toBeUndefined();
     expect(region()?.hasAttribute('data-mid-turn-status')).toBe(false);

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import {
   ClientEvent,
+  EventType,
   MatrixEvent,
   MatrixEventEvent,
   RelationType,
@@ -23,9 +24,6 @@ import { getLiveReplyStore, type LiveReplyStore } from './liveReplyStore';
 
 /** The patched SDK keeps decryption failures with this id prefix out of its key retries. */
 export const SYNTHETIC_EVENT_ID_PREFIX = '$io.mindroom.live.';
-
-const RECENT_REDACTIONS_LIMIT = 500;
-const redactionKey = (roomId: string, eventId: string) => `${roomId}\0${eventId}`;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -126,21 +124,6 @@ export const bindLiveReplyFrames = (
   mx: MatrixClient,
   store: LiveReplyStore = getLiveReplyStore(mx)
 ): (() => void) => {
-  // A frame already queued for decryption must not bring back a reply the sync just redacted.
-  const redacted = new Set<string>();
-  const rememberRedaction = (roomId: string, eventId: string) => {
-    redacted.add(redactionKey(roomId, eventId));
-    if (redacted.size > RECENT_REDACTIONS_LIMIT) {
-      const oldest = redacted.values().next().value;
-      if (oldest !== undefined) redacted.delete(oldest);
-    }
-  };
-  const forgetRoom = (roomId: string) => {
-    const prefix = redactionKey(roomId, '');
-    redacted.forEach((key) => {
-      if (key.startsWith(prefix)) redacted.delete(key);
-    });
-  };
   const replyEnded = (
     roomId: string,
     replyId: string,
@@ -158,22 +141,20 @@ export const bindLiveReplyFrames = (
     const roomId = reply.getRoomId();
     const replyId = reply.getId();
     if (!roomId || !replyId) return;
-    if (reply.isRedacted()) rememberRedaction(roomId, replyId);
     const sender = store.get(roomId, replyId)?.sender;
     if (sender && replyEnded(roomId, replyId, sender, reply)) store.drop(roomId, replyId);
+  };
+  const onRedaction = (event: MatrixEvent) => {
+    // Only a server redaction can end another sender's reply.
+    if (event.status || event.getWireType() !== EventType.RoomRedaction) return;
+    const roomId = event.getRoomId();
+    const target: unknown = event.event.redacts ?? event.getWireContent().redacts;
+    if (roomId && typeof target === 'string' && store.get(roomId, target))
+      store.drop(roomId, target);
   };
   const onDurableEvent = (event: MatrixEvent) => {
     const roomId = event.getRoomId();
     if (!roomId) return;
-    if (event.isRedaction()) {
-      const replyId: unknown = event.getAssociatedId() ?? event.getContent().redacts;
-      if (typeof replyId === 'string') {
-        // Do not remember a local redaction that may fail or be cancelled.
-        if (!event.status) rememberRedaction(roomId, replyId);
-        store.drop(roomId, replyId);
-      }
-      return;
-    }
     onReplyRevision(event);
     if (event.isRedacted()) return;
     const relation = event.getRelation();
@@ -194,20 +175,23 @@ export const bindLiveReplyFrames = (
     }
     store.drop(roomId, replyId);
   };
-  mx.on(ClientEvent.Event, onDurableEvent);
+  const onEvent = (event: MatrixEvent) => {
+    onRedaction(event);
+    onDurableEvent(event);
+  };
+  mx.on(ClientEvent.Event, onEvent);
   mx.on(MatrixEventEvent.Decrypted, onDurableEvent);
-  mx.on(RoomEvent.Redaction, onDurableEvent);
+  mx.on(RoomEvent.Redaction, onRedaction);
   // The mapper applies a first bundled replacement before it forwards Replaced on that event.
   mx.on(RoomEvent.Timeline, onReplyRevision);
   mx.on(MatrixEventEvent.Replaced, onReplyRevision);
-  mx.on(ClientEvent.DeleteRoom, forgetRoom);
   const unbind = bindLiveFrames(
     mx,
     LIVE_FRAME_EVENT_TYPE,
     SYNTHETIC_EVENT_ID_PREFIX,
     (roomId, sender, content) => {
       const frame = parseLiveFrame(content);
-      if (!frame || redacted.has(redactionKey(roomId, frame.reply))) return;
+      if (!frame) return;
       const room = mx.getRoom(roomId);
       if (!room) return;
       if (replyEnded(roomId, frame.reply, sender, room.findEventById(frame.reply))) {
@@ -219,13 +203,11 @@ export const bindLiveReplyFrames = (
   );
   return () => {
     unbind();
-    mx.removeListener(ClientEvent.Event, onDurableEvent);
+    mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(MatrixEventEvent.Decrypted, onDurableEvent);
-    mx.removeListener(RoomEvent.Redaction, onDurableEvent);
+    mx.removeListener(RoomEvent.Redaction, onRedaction);
     mx.removeListener(RoomEvent.Timeline, onReplyRevision);
     mx.removeListener(MatrixEventEvent.Replaced, onReplyRevision);
-    mx.removeListener(ClientEvent.DeleteRoom, forgetRoom);
-    redacted.clear();
     store.clear();
   };
 };
