@@ -24,6 +24,7 @@ import {
   getThreadSummaryStateSnapshot,
   runThreadSummaryBatch,
   storeThreadSummaryInState,
+  subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
 
 // A device can learn a title from room state or from a loaded title notice, including
@@ -94,7 +95,8 @@ const getNoticeTitle = (room: Room, rootId: string, event: MatrixEvent, checkCan
 
 /** Reads loaded notices and listens directly to detached latest-event wrappers. */
 const createThreadTitleReader = (sessionId: string) => {
-  const scanned = new WeakMap<Thread, { seen: WeakSet<MatrixEvent>; lastLength: number }>();
+  type Scan = { seen: WeakSet<MatrixEvent>; lastEvents?: MatrixEvent[]; lastLength: number };
+  const scanned = new WeakMap<Thread, Scan>();
   const awaiting = new WeakSet<MatrixEvent>();
   const stops = new Set<() => void>();
   const read = (room: Room, thread: Thread, rescan = false) => {
@@ -118,7 +120,8 @@ const createThreadTitleReader = (sessionId: string) => {
       stops.add(stop);
     }
 
-    const state = scanned.get(thread) ?? { seen: new WeakSet<MatrixEvent>(), lastLength: 0 };
+    const state: Scan = scanned.get(thread) ?? { seen: new WeakSet(), lastLength: 0 };
+    const scanAll = rescan || state.lastEvents !== events;
     if (latest && waiting) state.seen.delete(latest);
     const infos: ThreadSummaryInfo[] = [];
     let added = 0;
@@ -131,7 +134,7 @@ const createThreadTitleReader = (sessionId: string) => {
       if (info) infos.push(info);
     };
     let tail = events.length;
-    while (tail > 0 && (rescan || !state.seen.has(events[tail - 1]!))) collect(events[--tail]!);
+    while (tail > 0 && (scanAll || !state.seen.has(events[tail - 1]!))) collect(events[--tail]!);
     const suffix = infos.splice(0).reverse();
     let head = 0;
     while (head < tail && !state.seen.has(events[head]!)) collect(events[head++]!);
@@ -142,8 +145,9 @@ const createThreadTitleReader = (sessionId: string) => {
     let listed: ThreadSummaryInfo | undefined;
     if (latest?.status === null && !waiting && (rescan || !state.seen.has(latest))) {
       state.seen.add(latest);
-      listed = getNoticeTitle(room, thread.id, latest);
+      listed = getNoticeTitle(room, thread.id, latest, true);
     }
+    state.lastEvents = events;
     state.lastLength = events.length;
     scanned.set(thread, state);
     if (listed || infos.length || suffix.length)
@@ -184,15 +188,6 @@ const keepStateTitles = (sessionId: string, room: Room): (() => void) => {
  */
 export const keepThreadTitles = (mx: MatrixClient, sessionId: string): (() => void) => {
   const readers = new WeakMap<Room, ReturnType<typeof createThreadTitleReader>>();
-  const fallback = (room: Room, rootId: string) => {
-    // Wait for write-through to clear the winner and the SDK to prune the edit.
-    queueMicrotask(() => {
-      const reader = readers.get(room); // Cleared on room removal and stop.
-      if (!reader || getThreadSummaryStateSnapshot(sessionId, room.roomId).has(rootId)) return;
-      const thread = room.getThread(rootId);
-      if (thread) reader.read(room, thread, true);
-    });
-  };
   const publish = (room: Room, event: MatrixEvent) => {
     if (event.isDecryptionFailure()) return;
     const notice = event.isRelation(RelationType.Replace)
@@ -212,7 +207,6 @@ export const keepThreadTitles = (mx: MatrixClient, sessionId: string): (() => vo
       ) {
         // The SDK already removed this bundled edit, but emits no Room.Redaction for it.
         forgetRedactedThreadSummaries(sessionId, room.roomId, new Set([editId]));
-        fallback(room, rootId);
         return;
       }
     }
@@ -229,36 +223,36 @@ export const keepThreadTitles = (mx: MatrixClient, sessionId: string): (() => vo
   const stopRooms = watchRoomThreads(mx, {
     onThread: (room, thread) => readers.get(room)?.read(room, thread),
     onRoom: (room) => {
+      const { roomId } = room;
       const reader = createThreadTitleReader(sessionId);
       readers.set(room, reader);
+      let known = getThreadSummaryStateSnapshot(sessionId, roomId);
+      const stopSummary = subscribeToThreadSummaryState(sessionId, roomId, () => {
+        const prev = known;
+        const next = getThreadSummaryStateSnapshot(sessionId, roomId);
+        known = next;
+        for (const rootId of prev.keys()) {
+          if (next.has(rootId)) continue;
+          // Let the SDK finish applying the redaction before reading the surviving notices.
+          queueMicrotask(() => {
+            if (readers.get(room) !== reader || known.has(rootId)) return;
+            // Clearing shared state drops the subscription without a notification.
+            if (known !== getThreadSummaryStateSnapshot(sessionId, roomId)) return;
+            const thread = room.getThread(rootId);
+            if (thread) reader.read(room, thread, true);
+          });
+        }
+      });
       const stopState = keepStateTitles(sessionId, room);
       const onEcho = (event: MatrixEvent) => {
         if (event.status === null) publish(room, event);
       };
-      const onRedaction = (event: MatrixEvent, _room: Room, rootId?: string) => {
-        if (event.status === null && rootId) fallback(room, rootId);
-      };
-      const onBeforeRedaction = (event: MatrixEvent, redaction: MatrixEvent) => {
-        // A room-scoped edit loses its target relation before Room.Redaction can resolve it.
-        if (
-          redaction.status !== null ||
-          event.threadRootId ||
-          !event.isRelation(RelationType.Replace)
-        )
-          return;
-        const target = findAppliedEditTarget(room, event);
-        const rootId = target && getThreadRootId(target);
-        if (rootId) fallback(room, rootId);
-      };
       room.on(RoomEvent.LocalEchoUpdated, onEcho);
-      room.on(RoomEvent.Redaction, onRedaction);
-      room.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
       return () => {
         readers.delete(room);
         reader.stop();
         room.off(RoomEvent.LocalEchoUpdated, onEcho);
-        room.off(RoomEvent.Redaction, onRedaction);
-        room.off(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+        stopSummary();
         stopState();
       };
     },

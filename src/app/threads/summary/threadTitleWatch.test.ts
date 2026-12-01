@@ -5,6 +5,7 @@ import {
   MatrixEvent,
   MatrixEventEvent,
   RoomEvent,
+  RoomStateEvent,
   type IEvent,
   type MatrixClient,
   type Room,
@@ -23,17 +24,19 @@ import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveCachedThreadSummaries } from '../../event-store/cache/db';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
-import {
+import * as threadSummaryState from '../../event-store/threads/threadSummaryState';
+import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
+import { keepThreadTitles } from './threadTitleWatch';
+import { mapCachedPagesForOverview } from '../overview/threadOverviewCacheHydration';
+import { defined } from '../../../test/utils/defined';
+
+const {
   clearThreadSummarySharedState,
   ensureThreadSummaryStateLoaded,
   forgetRedactedThreadSummaries,
   getThreadSummaryStateSnapshot,
   subscribeToThreadSummaryState,
-} from '../../event-store/threads/threadSummaryState';
-import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
-import { keepThreadTitles } from './threadTitleWatch';
-import { mapCachedPagesForOverview } from '../overview/threadOverviewCacheHydration';
-import { defined } from '../../../test/utils/defined';
+} = threadSummaryState;
 
 // The titles' disk copy: empty, and every write succeeds.
 vi.mock('../../event-store/cache/db', async (importOriginal) => ({
@@ -371,6 +374,14 @@ describe('thread titles a device did not see arrive', () => {
     'finds a title in 250 replies (%s) and checks only the append and latest afterward',
     async (placement) => {
       const f = await loadedThread(250);
+      const eventReads = vi.fn();
+      const events = new Proxy(f.thread.events, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) eventReads();
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+      vi.spyOn(f.thread, 'events', 'get').mockReturnValue(events);
       const notice = f.map(titleNotice());
       if (placement === 'initial') f.thread.events.unshift(notice);
       f.watch();
@@ -383,20 +394,30 @@ describe('thread titles a device did not see arrive', () => {
       const appended = f.map(message('~append', 600, inThread));
       appended.setStatus(EventStatus.SENDING);
       f.thread.events.push(appended);
-      const eventReads = vi.fn();
-      const events = new Proxy(f.thread.events, {
-        get(target, key, receiver) {
-          if (typeof key === 'string' && /^\d+$/.test(key)) eventReads();
-          return Reflect.get(target, key, receiver) as unknown;
-        },
-      });
-      vi.spyOn(f.thread, 'events', 'get').mockReturnValue(events);
+      eventReads.mockClear();
       const lookup = vi.spyOn(f.room(), 'findEventById');
       f.update();
       expect(eventReads.mock.calls.length).toBeLessThanOrEqual(4);
       expect(lookup.mock.calls.length).toBeLessThanOrEqual(1);
     }
   );
+
+  it('finds a notice in a same-length replacement timeline between seen replies', async () => {
+    const f = await loadedThread();
+    const a = f.map(reply());
+    const c = f.map(laterQuestion());
+    const { events } = f.thread;
+    events.splice(0, events.length, f.map(message('$old', 50, inThread)), a, c);
+    f.watch();
+    expect(stored()).toBeUndefined();
+
+    f.timelineSet.resetLiveTimeline();
+    f.thread.events.push(a, f.map(titleNotice()), c);
+    expect(f.thread.events).not.toBe(events);
+    expect(f.thread.events).toHaveLength(events.length);
+    f.update();
+    expect(stored()?.summaryText).toBe(TITLE);
+  });
 
   it('does not reread or look up a held latest title when older pages arrive', async () => {
     const f = await loadedThread();
@@ -462,12 +483,20 @@ describe('thread titles a device did not see arrive', () => {
     const f = await loadedThread();
     const event = f.map(encrypted(titleNotice()));
     f.thread.events.unshift(event);
+    const notify = vi.fn<() => void>();
+    vi.spyOn(threadSummaryState, 'subscribeToThreadSummaryState').mockImplementationOnce(
+      (session, room, listener) =>
+        subscribeToThreadSummaryState(session, room, notify.mockImplementation(listener))
+    );
     const count = () => [
       f.mx.listenerCount(MatrixEventEvent.Decrypted),
       f.mx.listenerCount(MatrixEventEvent.Replaced),
+      f.mx.listenerCount(ClientEvent.Room),
+      f.mx.listenerCount(ClientEvent.DeleteRoom),
       f.room().listenerCount(RoomEvent.LocalEchoUpdated),
-      f.room().listenerCount(RoomEvent.Redaction),
-      f.room().listenerCount(MatrixEventEvent.BeforeRedaction),
+      f.room().listenerCount(RoomStateEvent.Events),
+      f.room().listenerCount(ThreadEvent.New),
+      f.room().listenerCount(ThreadEvent.Update),
     ];
     const before = count();
     const stop = f.watch();
@@ -477,8 +506,13 @@ describe('thread titles a device did not see arrive', () => {
     expect(stored()?.summaryText).toBe(TITLE);
     event.makeReplaced(f.map(editedNotice()));
     expect(stored()?.summaryText).toBe('Edited title');
+    expect(notify).toHaveBeenCalled();
     stop();
     expect(count()).toEqual(before);
+    notify.mockClear();
+    forgetRedactedThreadSummaries(sessionId, roomId, new Set(['$edit']));
+    expect(stored()).toBeUndefined();
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it('reads a detached latest that does not re-emit decryption and removes its listener', async () => {
@@ -522,19 +556,46 @@ describe('thread titles a device did not see arrive', () => {
     expect(stored()).toBeUndefined();
   });
 
-  it('does not republish a redacted title discarded by the first-page timeline reset', async () => {
+  it('does not recover a detached latest whose canonical copy was redacted', async () => {
+    const f = await loadedThread();
+    const canonical = f.map(titleNotice());
+    const detached = new MatrixEvent(titleNotice());
+    f.insert(f.map(titleNotice('$older-title', 90, 'Surviving title')));
+    f.insert(canonical);
+    vi.spyOn(f.thread, 'replyToEvent', 'get').mockReturnValue(detached);
+    f.watch();
+    await ensureThreadSummaryStateLoaded(sessionId, roomId);
+    expect(stored()?.summaryText).toBe(TITLE);
+
+    f.redact('$title');
+    expect(canonical.isRedacted()).toBe(true);
+    expect(detached.isRedacted()).toBe(false);
+    await Promise.resolve();
+    expect(stored()?.summaryText).toBe('Surviving title');
+  });
+
+  it('recovers a seen title when the redacted winner was discarded by a timeline reset', async () => {
     const f = await loadedThread();
     const discarded = f.map(titleNotice());
+    const older = f.map(titleNotice('$older-title', 90, 'Surviving title'));
+    f.insert(older);
     f.insert(discarded);
     f.watch();
+    await ensureThreadSummaryStateLoaded(sessionId, roomId);
     expect(stored()?.summaryText).toBe(TITLE);
+
     f.timelineSet.resetLiveTimeline();
-    f.timelineSet.addLiveEvent(f.map(laterQuestion()), { addToState: false });
-    expect(f.room().findEventById('$title')).toBeUndefined();
-    f.redact('$title');
+    f.insert(older);
     f.update();
-    expect(discarded.isRedacted()).toBe(false);
+    expect(f.room().findEventById('$title')).toBeUndefined();
+    const redacted = vi.fn();
+    f.room().on(RoomEvent.Redaction, redacted);
+    discarded.on(MatrixEventEvent.BeforeRedaction, redacted);
+    f.redact('$title');
+    expect(redacted).not.toHaveBeenCalled();
     expect(stored()).toBeUndefined();
+    await Promise.resolve();
+    expect(stored()?.summaryText).toBe('Surviving title');
   });
 
   it.each(['target', 'edit'] as const)(
@@ -620,7 +681,7 @@ describe('thread titles a device did not see arrive', () => {
     expect(stored()).toMatchObject({ summaryText: TITLE, eventId: '$title', eventTs: 110 });
   });
 
-  it.each(['notice', 'edit', 'unstamped edit', 'bundled edit', 'stop'] as const)(
+  it.each(['notice', 'edit', 'unstamped edit', 'bundled edit', 'stop', 'clear'] as const)(
     'recovers an older surviving live notice after redaction (%s)',
     async (kind) => {
       const f = await loadedThread();
@@ -647,15 +708,16 @@ describe('thread titles a device did not see arrive', () => {
       expect(stored()?.summaryText).toBe(editWins ? 'Edited title' : TITLE);
       if (kind === 'bundled edit') {
         await f.deliver([f.redaction('$edit')]);
-        // The SDK announces an unplaced redaction to the cache writer after dropping its bundle.
-        forgetRedactedThreadSummaries(sessionId, roomId, new Set(['$edit']));
       } else {
         f.redact(editWins ? '$edit' : '$title');
         expect(stored()).toBeUndefined();
       }
       if (kind === 'stop') stop();
+      if (kind === 'clear') clearThreadSummarySharedState(sessionId);
       await settle();
-      expect(stored()?.summaryText).toBe(kind === 'stop' ? undefined : 'Surviving title');
+      expect(stored()?.summaryText).toBe(
+        kind === 'stop' || kind === 'clear' ? undefined : 'Surviving title'
+      );
     }
   );
 
