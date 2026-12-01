@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  MatrixEvent,
-  MatrixEventEvent,
-  type IEvent,
-  type MatrixClient,
-  type Room,
-} from 'matrix-js-sdk';
-import { abortableDelay } from '../../lib/waitForScheduledWork';
+import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import {
   getThreadSummaryInfosFromEventSources,
@@ -45,7 +38,8 @@ type ThreadLikeRoot = {
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
 const OVERVIEW_CACHE_EVENT_LIMIT = 32;
-const OVERVIEW_CACHE_WORK_BUDGET_MS = 12;
+// Derive one IndexedDB cursor chunk at a time, yielding naturally on the next read.
+const OVERVIEW_CACHE_READ_CHUNK_SIZE = 4;
 
 type UseThreadOverviewCacheHydrationOptions = {
   paused?: boolean;
@@ -233,22 +227,6 @@ const hasCachedOverviewCoverage = (cachedPage: CachedThreadEventPage): boolean =
   cachedPage.relationSnapshotComplete !== undefined ||
   cachedPage.tailLoaded !== undefined;
 
-const readCachedOverviewEvent = (room: Room, mapper: (rawEvent: IEvent) => MatrixEvent) => {
-  const read = readOnlyEventMapper(
-    room,
-    createPreferLiveEventMapper(room, (rawEvent) => mapper(rawEvent as IEvent))
-  );
-  return (rawEvent: IEvent): MatrixEvent => {
-    const event = read(rawEvent);
-    const replacement = event.replacingEvent();
-    // The edit is now part of a live event. Its decryption must refresh that event's readers.
-    if (replacement?.isEncrypted() && room.findEventById(rawEvent.event_id) === event) {
-      room.client.reEmitter.reEmit(replacement, [MatrixEventEvent.Decrypted]);
-    }
-    return event;
-  };
-};
-
 export const resolveCachedOverviewUpdate = ({
   rootId,
   room,
@@ -263,7 +241,10 @@ export const resolveCachedOverviewUpdate = ({
   // The cached events are only read here; attached to their threads they would stay for good.
   // An event the room holds keeps its newer revision and thread summary: the SDK mapper alone
   // overwrote them with the cached copy's.
-  const mapper = readCachedOverviewEvent(room, sdkMapper);
+  const mapper = readOnlyEventMapper(
+    room,
+    createPreferLiveEventMapper(room, (rawEvent) => sdkMapper(rawEvent as IEvent))
+  );
   // The root's cached preview is weighed against its live one below, so it reads the cached copy
   // as it is, without touching the room's own.
   const cachedCopyMapper = readOnlyEventMapper(room, (rawEvent) =>
@@ -384,8 +365,7 @@ export const mapCachedPagesForOverview = async (
   room: Room,
   pages: CachedThreadEventPage[]
 ): Promise<(rawEvent: IEvent) => MatrixEvent> => {
-  // Detached copies must not announce a live decryption that restarts hydration mid-batch.
-  const sdkMapper = mx.getEventMapper({ preventReEmit: true });
+  const sdkMapper = mx.getEventMapper();
   if (!room.hasEncryptionStateEvent()) return sdkMapper;
   const mapped = new Map<string, MatrixEvent>();
   const mapper = (rawEvent: Partial<IEvent>): MatrixEvent => {
@@ -396,7 +376,7 @@ export const mapCachedPagesForOverview = async (
     return event;
   };
   // The same wrappers the pass reads through, so the copies stay off the room's threads.
-  const readCopy = readCachedOverviewEvent(room, mapper);
+  const readCopy = readOnlyEventMapper(room, createPreferLiveEventMapper(room, mapper));
   const copies = pages.flatMap((page) =>
     page.events.map((rawEvent) => readCopy(rawEvent as IEvent))
   );
@@ -500,25 +480,13 @@ export const useThreadOverviewCacheHydration = ({
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
       const attemptedRootIds: string[] = [];
-      // Publish the first useful updates promptly, then amortize later publications.
-      const shouldPublish = () =>
-        nextUpdates.length > 0 &&
-        (preferImmediatePublicationRef.current ||
-          cachedThreadCoverageMap.size === 0 ||
-          performance.now() - startedAt >= OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS);
       const threadListRootEvents = new Map<string, MatrixEvent | undefined>();
       for (const { id, rootEvent } of roomThreadListThreads) {
         if (!threadListRootEvents.has(id)) threadListRootEvents.set(id, rootEvent);
       }
-      batches: for (
-        let offset = 0;
-        offset < threadRootIdsToLoad.length;
-        offset += overviewThreadMetadataCacheLimit
-      ) {
-        const batchIds = threadRootIdsToLoad.slice(
-          offset,
-          offset + overviewThreadMetadataCacheLimit
-        );
+      const batchLimit = Math.min(overviewThreadMetadataCacheLimit, OVERVIEW_CACHE_READ_CHUNK_SIZE);
+      for (let offset = 0; offset < threadRootIdsToLoad.length; offset += batchLimit) {
+        const batchIds = threadRootIdsToLoad.slice(offset, offset + batchLimit);
         let cachedPages: (CachedThreadEventPage | undefined)[] | undefined;
         try {
           await waitForInteractionIdle(signal);
@@ -573,20 +541,10 @@ export const useThreadOverviewCacheHydration = ({
           pages.flatMap((page) => page ?? [])
         );
         if (signal.aborted) return;
-        let deadline = performance.now() + OVERVIEW_CACHE_WORK_BUDGET_MS;
-        for (const [index, rootId] of batchIds.entries()) {
-          if (index > 0 && performance.now() >= deadline) {
-            // A cache revision can abort the pass during the yield. Publish eligible work first.
-            if (shouldPublish()) break batches;
-            await abortableDelay(0, signal);
-            if (signal.aborted) return;
-            await waitForInteractionIdle(signal);
-            if (signal.aborted) return;
-            deadline = performance.now() + OVERVIEW_CACHE_WORK_BUDGET_MS;
-          }
-          attemptedRootIds.push(rootId);
+        attemptedRootIds.push(...batchIds);
+        batchIds.forEach((rootId, index) => {
           const cachedPage = pages[index];
-          if (!cachedPage) continue;
+          if (!cachedPage) return;
           try {
             const currentRecord = (
               showCompactRoomView ? compactThreadRecordMap : threadRecordMap
@@ -608,15 +566,21 @@ export const useThreadOverviewCacheHydration = ({
               compactCachedThreadRootBodyMap,
               compactThreadRootBodyMap,
             });
-            if (update) {
-              nextUpdates.push(update);
-              hasBufferedUpdates = true;
-            }
+            if (update) nextUpdates.push(update);
           } catch {
             // A single unreadable cached page must not block the others.
           }
-        }
-        if (shouldPublish()) break;
+        });
+        hasBufferedUpdates = nextUpdates.length > 0;
+        // Publish the first useful batch promptly, then amortize full-room
+        // derivation while keeping progress visible during slower cache reads.
+        if (
+          nextUpdates.length > 0 &&
+          (preferImmediatePublicationRef.current ||
+            cachedThreadCoverageMap.size === 0 ||
+            performance.now() - startedAt >= OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS)
+        )
+          break;
       }
       if (signal.aborted) return;
 
