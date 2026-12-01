@@ -195,7 +195,8 @@ export const useTimelineScrollLedgerController = ({
           measurements: v.measurementsCache,
           pendingClickAnchor: reflow.pendingClick,
           latestAtTop: latestAtTopRef.current,
-          scrollTop: scroll.scrollTop + readVirtualizerHoldOffset(v),
+          scrollTop: scroll.scrollTop,
+          holdOffset: readVirtualizerHoldOffset(v),
           scrollHeight: scroll.scrollHeight,
           clientHeight: scroll.clientHeight,
           listTop: committedListTopRef.current,
@@ -445,7 +446,7 @@ export const useTimelineScrollLedgerController = ({
                 session.anchorY
             )
           : solveWidthReflowOffset(session, virtualizer.measurementsCache, listTop);
-    } else if (replanLiveEnd) target = latestAtTop ? 0 : bottomOffset(scrollElement);
+    } else if (replanLiveEnd) target = (latestAtTop ? 0 : bottomOffset(scrollElement)) + held;
     if (target !== undefined) {
       const internal = asInternals(virtualizer);
       if (internal?._canWriteScroll?.() === false) {

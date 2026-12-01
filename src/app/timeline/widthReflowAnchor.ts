@@ -51,6 +51,7 @@ export function captureWidthReflowSession({
   pendingClickAnchor,
   latestAtTop,
   scrollTop,
+  holdOffset = 0,
   scrollHeight,
   clientHeight,
   listTop,
@@ -58,6 +59,7 @@ export function captureWidthReflowSession({
 }: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'> & {
   measurements: readonly RowMeasurement[];
   pendingClickAnchor?: PendingClickAnchor;
+  holdOffset?: number;
   latestAtTop: boolean;
   listTop: number;
   topInset: number;
@@ -68,11 +70,12 @@ export function captureWidthReflowSession({
     anchorY: number,
     element?: Element
   ) => ({ kind: 'row', key, index, fraction, anchorY, element, settled: false }) as const;
+  const logicalTop = scrollTop + holdOffset;
   if (pendingClickAnchor?.element.isConnected) {
     const { element, rowKey, rowIndex, viewportY } = pendingClickAnchor;
     const item = findRow(measurements, rowKey, rowIndex) ?? measurements[rowIndex];
     if (item && viewportY >= 0 && viewportY <= clientHeight) {
-      const within = scrollTop + viewportY - listTop - item.start;
+      const within = logicalTop + viewportY - listTop - item.start;
       return row(item, item.size > 0 ? clampFraction(within / item.size) : 0, viewportY, element);
     }
   }
@@ -81,10 +84,10 @@ export function captureWidthReflowSession({
   ) {
     return { kind: 'live-end', settled: false };
   }
-  const line = scrollTop + topInset - listTop;
+  const line = logicalTop + topInset - listTop;
   const first = findMeasurementAtOffset(measurements, line);
   if (!first) return undefined;
-  const atStart = (item: RowMeasurement) => row(item, 0, listTop + item.start - scrollTop);
+  const atStart = (item: RowMeasurement) => row(item, 0, listTop + item.start - logicalTop);
   // A row starting just above the line is still the boundary the reader is looking at.
   if (first.start >= line - 4 || (first.index === 0 && scrollTop <= 0)) return atStart(first);
   const next = findMeasurementAtOffset(measurements, first.end);

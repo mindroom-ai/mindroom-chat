@@ -40,8 +40,8 @@ export function useFooterBottomPin(
       if (!widthReflow?.isActive()) readerAtBottom = nearBottom(scroll);
     };
     widthReflow?.setOnSettled?.((clickOwned) => {
-      // Fit-to-viewport may leave scrollTop unchanged, with no scroll event to reclassify it.
-      if (clickOwned || scroll.scrollHeight - scroll.clientHeight <= 1)
+      // Return ownership at the actual end, without promoting a reader merely near it.
+      if (clickOwned || scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1)
         readerAtBottom = nearBottom(scroll);
     });
     const observer = new ResizeObserver(() => {

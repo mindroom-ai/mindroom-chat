@@ -58,6 +58,14 @@ it.each([
   expect(capture({ scrollTop })).toMatchObject({ kind: 'row', key, fraction, anchorY });
 });
 
+it('uses the physical scroll gap while a history correction is held', () => {
+  expect(capture({ scrollTop: 780, holdOffset: 190 })).toMatchObject({
+    kind: 'row',
+    key: 'ferry-3',
+    anchorY: 60,
+  });
+});
+
 it('solves for a moved key after prepends and does nothing if it was deleted', () => {
   const session = capture({ scrollTop: 560 });
   if (session?.kind !== 'row') throw new Error('Expected a ferry log anchor');
