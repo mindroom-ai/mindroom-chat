@@ -18,7 +18,6 @@ import type { LivePendingMidTurnState } from '../../matrix/protocol/liveFrame';
 import { MidTurnLiveChip } from '../agent-run/MidTurnLiveChip';
 import { bindLiveReplyFrames } from './bindLiveReplyFrames';
 import { getLiveReplyStore } from './liveReplyStore';
-import { usePendingMidTurnStatus } from './usePendingMidTurnStatus';
 
 const USER = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
@@ -28,7 +27,7 @@ const WAITING = '$waiting';
 let cleanup: (() => void) | undefined;
 afterEach(() => cleanup?.());
 
-const setup = (enabled = true) => {
+const setup = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
   const room = new Room(ROOM, mx, USER);
   mx.store.storeRoom(room);
@@ -36,15 +35,13 @@ const setup = (enabled = true) => {
   const stopEdits = keepSyncedEdits(mx);
   const stopFrames = bindLiveReplyFrames(mx);
   const store = getLiveReplyStore(mx);
-  const watch = vi.spyOn(store, 'subscribePendingMidTurn');
   const container = document.createElement('div');
   const root = createRoot(container);
-  const ordinaryRenders = vi.fn();
+  const rowRendered = vi.fn();
 
   function Row({ eventId }: { eventId: string }) {
-    if (eventId !== WAITING) ordinaryRenders();
-    const state = usePendingMidTurnStatus(mx, room, eventId, enabled);
-    return <MidTurnLiveChip state={state} />;
+    rowRendered(eventId);
+    return <MidTurnLiveChip mx={mx} roomId={ROOM} eventId={eventId} />;
   }
   act(() =>
     root.render(
@@ -107,8 +104,7 @@ const setup = (enabled = true) => {
     mx,
     room,
     store,
-    watch,
-    ordinaryRenders,
+    rowRendered,
     send,
     finish,
     region: () => container.querySelector('[aria-live="polite"]'),
@@ -117,21 +113,22 @@ const setup = (enabled = true) => {
 
 describe('MidTurnLiveChip from live frames', () => {
   it('fills the existing polite region and clears it on completion of an unloaded reply', async () => {
-    const { room, store, ordinaryRenders, send, finish, region } = setup();
+    const { room, store, rowRendered, send, finish, region } = setup();
     const idle = region();
     expect(idle?.hasAttribute('role')).toBe(false);
     expect(idle?.getAttribute('aria-live')).toBe('polite');
     expect(idle?.getAttribute('aria-atomic')).toBe('true');
     expect(idle?.textContent).toBe('');
     expect(idle?.hasAttribute('data-mid-turn-status')).toBe(false);
-    ordinaryRenders.mockClear();
+    rowRendered.mockClear();
 
     await send('queued');
     expect(region()).toBe(idle);
     expect(region()?.textContent).toBe('Queued · waiting for reply');
     await send('steering', '$reply', 1);
+    expect(region()).toBe(idle);
     expect(region()?.textContent).toBe('Steering after current step…');
-    expect(ordinaryRenders).not.toHaveBeenCalled();
+    expect(rowRendered).not.toHaveBeenCalled();
 
     expect(room.findEventById('$reply')).toBeUndefined();
     finish('$reply', USER, 2);
@@ -199,7 +196,7 @@ describe('MidTurnLiveChip from live frames', () => {
       event_id: '$spoof',
       room_id: ROOM,
       sender: USER,
-      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque', redacts: '$reply' },
     });
     type Crypto = Parameters<MatrixEvent['attemptDecryption']>[0];
     const decryptEvent: Crypto['decryptEvent'] = async () => ({
@@ -207,6 +204,10 @@ describe('MidTurnLiveChip from live frames', () => {
     });
     await act(() => spoof.attemptDecryption({ decryptEvent } as Crypto));
     expect(spoof.isRedaction()).toBe(true);
+    // A sync event can be decoded before it reaches the wire-type guard.
+    act(() => {
+      mx.emit(ClientEvent.Event, spoof);
+    });
     expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
     await send('steering', '$reply', 1);
     expect(region()?.getAttribute('data-mid-turn-status')).toBe('steering');
@@ -228,12 +229,5 @@ describe('MidTurnLiveChip from live frames', () => {
     });
     expect(store.get(ROOM, '$reply')).toBeUndefined();
     expect(region()?.hasAttribute('data-mid-turn-status')).toBe(false);
-  });
-
-  it('does not subscribe to pending status when disabled', async () => {
-    const { watch, send, region } = setup(false);
-    await send('queued');
-    expect(watch).not.toHaveBeenCalled();
-    expect(region()?.textContent).toBe('');
   });
 });

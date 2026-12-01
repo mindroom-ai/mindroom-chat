@@ -3,14 +3,6 @@ import { color, config, toRem } from 'folds';
 
 const pulse = keyframes({ '50%': { opacity: 0.7 } });
 
-// The live region stays available to assistive technology without adding a flex gap when idle.
-export const Idle = style({
-  position: 'absolute',
-  inlineSize: 0,
-  blockSize: 0,
-  overflow: 'hidden',
-});
-
 const chip = style({
   display: 'flex',
   alignItems: 'center',

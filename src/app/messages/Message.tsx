@@ -73,7 +73,6 @@ import { useThreadPinning } from '../event-store/threads/useThreadPinning';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { AvatarModelMark, ModelBadge } from './agent-run/ModelBadge';
 import { MidTurnLiveChip } from './agent-run/MidTurnLiveChip';
-import { usePendingMidTurnStatus } from './live/usePendingMidTurnStatus';
 import {
   isKeyboardFocus,
   MessageInlineCanvasContext,
@@ -1015,7 +1014,6 @@ export function Message({
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isMindroomAgentUserIdForViewer(senderId, client.getUserId() ?? undefined);
   const showMidTurn = !toolRows && confirmed && !edit && !onOpenInOriginalThread;
-  const midTurnStatus = usePendingMidTurnStatus(client, room, eventId, showMidTurn);
   // The sender edits their own confirmed text messages, long texts included.
   const canEdit = !!onEditId && confirmed && canEditEvent(client, mEvent);
   const startEdit = () => onEditId?.(eventId);
@@ -1166,7 +1164,7 @@ export function Message({
         ) : (
           children
         )}
-        {showMidTurn && <MidTurnLiveChip state={midTurnStatus} />}
+        {showMidTurn && <MidTurnLiveChip mx={client} roomId={room.roomId} eventId={eventId} />}
         {reactions}
       </>
     );

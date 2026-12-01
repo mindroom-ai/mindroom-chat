@@ -224,12 +224,9 @@ const withoutToolMarkerLines = (text: string): string => {
  * sidecar too: holding the frame would keep a preview with more text from loading its sidecar.
  */
 const isEarlierState = (
-  event: MatrixEvent,
   content: IContent,
   shown: { docs: LiveDocs; order: LiveOrder }
 ): boolean => {
-  const status = readLiveReplyStatus(content);
-  if (event.isRedacted() || !isLiveReplyStatus(status)) return false;
   const { md } = shown.docs;
   const checkpoint = getLiveCheckpoint(content);
   // The reply is at least as new as the frame, whatever its text shows.
@@ -320,9 +317,9 @@ export const useLiveReplyContent = (
   const heldDocs =
     !docs &&
     verdict !== 'wait' &&
-    event &&
+    durableStreaming &&
     shownRef.current &&
-    isEarlierState(event, content, shownRef.current)
+    isEarlierState(content, shownRef.current)
       ? shownRef.current.docs
       : undefined;
   const liveDocs = docs ?? heldDocs;

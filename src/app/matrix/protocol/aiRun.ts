@@ -382,15 +382,12 @@ export const readOwnStreamStatus = (content: Record<string, unknown>): string | 
   return borrowed ? undefined : readStreamStatus(content);
 };
 
+const readAiRunStatus = (content: Record<string, unknown>): string | undefined =>
+  asString(getAiRunMetadata(content)?.status)?.toLowerCase();
+
 /** The revision's own stream status, with its run status as a fallback on retry edits. */
-export const readLiveReplyStatus = (content: Record<string, unknown>): string | undefined => {
-  const status = readOwnStreamStatus(content);
-  if (status !== undefined) return status;
-  const runStatus = getAiRunMetadata(content)?.status;
-  return typeof runStatus === 'string' && runStatus
-    ? runStatus.toLowerCase()
-    : readStreamStatus(content);
-};
+export const readLiveReplyStatus = (content: Record<string, unknown>): string | undefined =>
+  readOwnStreamStatus(content) ?? readAiRunStatus(content) ?? readStreamStatus(content);
 
 /**
  * True only when the content itself proves the stream reached a terminal
@@ -398,9 +395,7 @@ export const readLiveReplyStatus = (content: Record<string, unknown>): string | 
  * treat "not terminal" as "still streaming".
  */
 export const hasTerminalStreamMetadata = (content: Record<string, unknown>): boolean => {
-  const metadata = getAiRunMetadata(content);
-  const aiRunStatus =
-    typeof metadata?.status === 'string' ? metadata.status.toLowerCase() : undefined;
+  const aiRunStatus = readAiRunStatus(content);
   if (aiRunStatus && TERMINAL_AI_RUN_STATUSES.has(aiRunStatus)) return true;
 
   const streamStatus = getStreamStatusFromContent(content);
@@ -412,11 +407,7 @@ const endsOrPausesStream = (streamStatus: string | undefined): boolean =>
   (!!streamStatus && TERMINAL_STREAM_STATUSES.has(streamStatus));
 
 export const isAiRunStreaming = (content: Record<string, unknown>): boolean => {
-  const metadata = getAiRunMetadata(content);
-  const aiRunStatus =
-    typeof metadata?.status === 'string' && metadata.status.length > 0
-      ? metadata.status.toLowerCase()
-      : undefined;
+  const aiRunStatus = readAiRunStatus(content);
   if (aiRunStatus && TERMINAL_AI_RUN_STATUSES.has(aiRunStatus)) return false;
   // A status the content carries itself ends or pauses the run whatever its run status says; a
   // borrowed one only when the content has no run status of its own.
@@ -426,7 +417,13 @@ export const isAiRunStreaming = (content: Record<string, unknown>): boolean => {
   const streamStatus = readStreamStatus(content);
   if (endsOrPausesStream(streamStatus)) return false;
   if (streamStatus) return ACTIVE_STREAM_STATUSES.has(streamStatus);
-  return !!metadata;
+  return !!getAiRunMetadata(content);
+};
+
+/** The stream status says it succeeded, or the reply carries no stream status. */
+export const hasSuccessfulStreamStatus = (content: Record<string, unknown>): boolean => {
+  const status = readStreamStatus(content);
+  return status === undefined || SUCCESSFUL_STREAM_STATUSES.has(status);
 };
 
 /**
@@ -434,10 +431,8 @@ export const isAiRunStreaming = (content: Record<string, unknown>): boolean => {
  * non-successful stream status (e.g. a regenerated reply streaming over a prior completed answer).
  */
 export const isFinishedAgentReply = (content: Record<string, unknown>): boolean => {
-  const status = getAiRunInfo(content)?.status?.toLowerCase();
-  if (!status || !FINISHED_AI_RUN_STATUSES.has(status)) return false;
-  const streamStatus = readStreamStatus(content);
-  return !streamStatus || SUCCESSFUL_STREAM_STATUSES.has(streamStatus);
+  const status = readAiRunStatus(content);
+  return !!status && FINISHED_AI_RUN_STATUSES.has(status) && hasSuccessfulStreamStatus(content);
 };
 
 export { AI_RUN_METADATA_KEY };

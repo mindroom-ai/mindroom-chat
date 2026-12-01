@@ -8,6 +8,7 @@ import {
   RoomEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
+import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
 import {
   getSyncedEdit,
@@ -25,9 +26,6 @@ import { getLiveReplyStore, type LiveReplyStore } from './liveReplyStore';
 
 /** The patched SDK keeps decryption failures with this id prefix out of its key retries. */
 export const SYNTHETIC_EVENT_ID_PREFIX = '$io.mindroom.live.';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Hands the content of each `eventType` frame the client syncs to `receive` until the returned
@@ -150,8 +148,7 @@ export const bindLiveReplyFrames = (
     if (event.status || !matchesEnum(event.getWireType(), EventType.RoomRedaction)) return;
     const roomId = event.getRoomId();
     const target: unknown = event.event.redacts ?? event.getWireContent().redacts;
-    if (roomId && typeof target === 'string' && store.get(roomId, target))
-      store.drop(roomId, target);
+    if (roomId && typeof target === 'string') store.drop(roomId, target);
   };
   const onDurableEvent = (event: MatrixEvent) => {
     const roomId = event.getRoomId();

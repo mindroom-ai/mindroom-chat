@@ -70,7 +70,6 @@ vi.mock('../agent-run/ModelBadge.css', () => ({
 }));
 
 vi.mock('../agent-run/MidTurnLiveChip.css', () => ({
-  Idle: 'IdleChip',
   Chip: { queued: 'Queued', steering: 'Steering' },
   Icon: 'ChipIcon',
   Label: 'ChipLabel',
@@ -545,7 +544,11 @@ it.each([
     expect(divs.filter((node) => node.props.role === 'status')).toHaveLength(0);
     const regions = divs.filter((node) => node.props['aria-live'] === 'polite');
     expect(regions).toHaveLength(enabled ? 1 : 0);
-    if (enabled) expect(regions[0]?.props['aria-atomic']).toBe('true');
+    if (enabled) {
+      expect(regions[0]?.props['aria-atomic']).toBe('true');
+      expect(regions[0]?.props.className).toBe('visually-hidden');
+      expect(regions[0]?.children).toHaveLength(0);
+    }
     act(() => renderer.unmount());
   }
 );

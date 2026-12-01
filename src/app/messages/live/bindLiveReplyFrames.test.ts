@@ -433,7 +433,7 @@ describe('bindLiveReplyFrames', () => {
     );
     await settle();
 
-    expect(store.getPendingMidTurn(ROOM, '$waiting')?.state).toBe('queued');
+    expect(store.getPendingMidTurn(ROOM, '$waiting')).toBe('queued');
     expect(getFinishingEdit(reply)?.getId()).toBe('$done');
   });
 });

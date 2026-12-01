@@ -24,12 +24,6 @@ export type StreamEntry<Doc> = LiveOrder & {
 
 export type LiveReplyEntry = StreamEntry<LiveDocs>;
 
-export type LivePendingMidTurnEntry = {
-  state: LivePendingMidTurnState;
-  replyEventId: string;
-  sender: string;
-};
-
 const entryKey = (roomId: string, replyId: string): string => `${roomId}\0${replyId}`;
 
 type Listeners = Map<string, Set<() => void>>;
@@ -43,6 +37,8 @@ const subscribeKey = (map: Listeners, key: string, listener: () => void): (() =>
     if (!listeners.size && map.get(key) === listeners) map.delete(key);
   };
 };
+
+const emit = (map: Listeners, key: string): void => map.get(key)?.forEach((listener) => listener());
 
 const fitsCap = ({ md, reasoning, activity }: LiveDocs): boolean =>
   md.length <= LIVE_DOCUMENT_CAP &&
@@ -98,7 +94,7 @@ export class LiveReplyStore {
 
   private readonly listeners: Listeners = new Map();
 
-  private readonly pendingMidTurn = new Map<string, LivePendingMidTurnEntry>();
+  private readonly pendingMidTurn = new Map<string, LivePendingMidTurnState>();
 
   private readonly pendingListeners: Listeners = new Map();
 
@@ -146,7 +142,7 @@ export class LiveReplyStore {
     return subscribeKey(this.listeners, entryKey(roomId, replyId), listener);
   }
 
-  public getPendingMidTurn(roomId: string, eventId: string): LivePendingMidTurnEntry | undefined {
+  public getPendingMidTurn(roomId: string, eventId: string): LivePendingMidTurnState | undefined {
     return this.pendingMidTurn.get(entryKey(roomId, eventId));
   }
 
@@ -171,7 +167,7 @@ export class LiveReplyStore {
     this.expiries.clear();
     this.entries.clear();
     this.pendingMidTurn.clear();
-    pendingKeys.forEach((key) => this.pendingListeners.get(key)?.forEach((listener) => listener()));
+    pendingKeys.forEach((key) => emit(this.pendingListeners, key));
     keys.forEach((key) => this.notify(key));
   }
 
@@ -183,17 +179,15 @@ export class LiveReplyStore {
     if (before === after) return;
     const affected = new Set([...(before ?? []), ...(after ?? [])].map(({ event_id }) => event_id));
     if (!affected.size) return;
-    // Recompute only affected messages, not on prose deltas. For ties keep the first reply.
+    // Recompute only affected messages, not on prose deltas.
     const prefix = entryKey(roomId, '');
-    const next = new Map<string, LivePendingMidTurnEntry>();
-    for (const [key, { docs, sender }] of this.entries) {
+    const next = new Map<string, LivePendingMidTurnState>();
+    for (const [key, { docs }] of this.entries) {
       if (!key.startsWith(prefix)) continue;
       for (const { event_id, state } of docs.pending_mid_turn ?? []) {
         if (!affected.has(event_id)) continue;
         const winner = next.get(event_id);
-        if (!winner || (winner.state === 'queued' && state === 'steering')) {
-          next.set(event_id, { state, sender, replyEventId: key.slice(prefix.length) });
-        }
+        if (!winner || (winner === 'queued' && state === 'steering')) next.set(event_id, state);
       }
     }
     const changed: string[] = [];
@@ -201,21 +195,17 @@ export class LiveReplyStore {
       const key = entryKey(roomId, eventId);
       const previous = this.pendingMidTurn.get(key);
       const current = next.get(eventId);
-      // A change of owner matters even at the same state: its durable reply may have ended.
-      if (previous?.state === current?.state && previous?.replyEventId === current?.replyEventId) {
-        continue;
-      }
+      if (previous === current) continue;
       if (current) this.pendingMidTurn.set(key, current);
       else this.pendingMidTurn.delete(key);
       changed.push(key);
     }
-    changed.forEach((key) => this.pendingListeners.get(key)?.forEach((listener) => listener()));
+    changed.forEach((key) => emit(this.pendingListeners, key));
   }
 
   private notify(key: string): void {
-    [key, key.slice(0, key.indexOf('\0') + 1)].forEach((each) =>
-      this.listeners.get(each)?.forEach((listener) => listener())
-    );
+    emit(this.listeners, key);
+    emit(this.listeners, key.slice(0, key.indexOf('\0') + 1));
   }
 }
 

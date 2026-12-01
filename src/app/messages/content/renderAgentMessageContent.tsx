@@ -23,10 +23,9 @@ import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
 import {
   getAiRunInfo,
+  hasSuccessfulStreamStatus,
   isAiRunStreaming,
   isFinishedAgentReply,
-  readStreamStatus,
-  SUCCESSFUL_STREAM_STATUSES,
 } from '../../matrix/protocol/aiRun';
 import { formatMarkdownTextBodyAsHtml, formatMessageTextBodyAsHtml } from '../html/blocks';
 import { getLongTextSource, type LongTextSource } from '../../matrix/protocol/longText';
@@ -167,35 +166,21 @@ export type RenderAgentMessageContentOptions = {
   disableRunErrorUi?: boolean;
 };
 
+const canShowRunFeedback = (options: RenderAgentMessageContentOptions) =>
+  !!options.fromMindroomAgent && !options.disableRunErrorUi && options.highlightRegex === undefined;
+
 /** Renders run feedback outside MessageTextBody so it never inherits P400/P300 opacity dimming. */
 const renderRunFeedback = (
   options: RenderAgentMessageContentOptions,
-  bodyContent: Record<string, unknown>,
-  isStreaming: boolean
+  bodyContent: Record<string, unknown>
 ): ReactNode => {
-  if (
-    !options.fromMindroomAgent ||
-    options.disableRunErrorUi ||
-    options.highlightRegex !== undefined
-  ) {
-    return null;
-  }
-  const bodyRun = getAiRunInfo(bodyContent);
-  const aiRun = bodyRun ?? getAiRunInfo(options.content);
-  let seam: ReactNode = null;
-  if (!isStreaming && aiRun?.endedFor === 'steer') {
-    // Its current stream status can contradict the completed run it borrowed from an older edit.
-    const status = readStreamStatus(options.content);
-    if (
-      (status === undefined || SUCCESSFUL_STREAM_STATUSES.has(status)) &&
-      isFinishedAgentReply(bodyRun ? bodyContent : options.content)
-    ) {
-      seam = <SteeredSeam />;
-    }
-  }
-  if (!aiRun?.error) return seam;
-  return (
-    <>
+  if (!canShowRunFeedback(options)) return null;
+  const { content } = options;
+  const outerRun = getAiRunInfo(content);
+  const bodyRun = bodyContent === content ? outerRun : getAiRunInfo(bodyContent);
+  const aiRun = bodyRun ?? outerRun;
+  if (aiRun?.error) {
+    return (
       <RunErrorCard
         error={aiRun.error}
         aiRun={aiRun}
@@ -205,9 +190,17 @@ const renderRunFeedback = (
         readOnly={options.readOnly}
         linkifyOpts={options.linkifyOpts}
       />
-      {seam}
-    </>
-  );
+    );
+  }
+  // An older sidecar or borrowed run cannot override the current revision.
+  return aiRun?.endedFor === 'steer' &&
+    !isAiRunStreaming(content) &&
+    hasSuccessfulStreamStatus(content) &&
+    !outerRun?.error &&
+    (outerRun?.status === undefined || isFinishedAgentReply(content)) &&
+    isFinishedAgentReply(bodyRun ? bodyContent : content) ? (
+    <SteeredSeam />
+  ) : null;
 };
 
 type AgentRenderBodyProps = {
@@ -344,11 +337,7 @@ function AgentReplyBody({
     !waiting &&
     !thinkingPlaceholder;
 
-  const runErrorEnabled =
-    fromMindroomAgent &&
-    !options.disableRunErrorUi &&
-    options.highlightRegex === undefined &&
-    allowRunError;
+  const runErrorEnabled = allowRunError && canShowRunFeedback(options);
   const runError = useStableJson(
     runErrorEnabled
       ? (getAiRunInfo(renderableContent) ?? getAiRunInfo(outerContent))?.error
@@ -564,7 +553,7 @@ function AgentTextMessage({
             allowFallback={!longTextSource}
           />
         ),
-    renderAfterBody: renderRunFeedback(options, resolved.content, isStreaming),
+    renderAfterBody: renderRunFeedback(options, resolved.content),
     renderUrlsPreview:
       isThinkingPlaceholder || resolved.toolMetadataStatus === 'loading'
         ? undefined
@@ -730,7 +719,6 @@ export const renderAgentMessageContent = (
     if (mEvent && uiAction && (!options.edited || editableUiAction)) {
       const canvasTitle = fromMindroomAgent ? readCanvasNoticeTitle(content) : undefined;
       const uiActionButton = !options.readOnly && <ChatUiActionButton event={mEvent} />;
-      const runFeedback = renderRunFeedback(options, content, isAiRunStreaming(content));
       const noticeElement = (
         <MNotice
           content={content}
@@ -752,14 +740,10 @@ export const renderAgentMessageContent = (
                 )
           }
           renderAfterBody={
-            uiActionButton && runFeedback ? (
-              <>
-                {uiActionButton}
-                {runFeedback}
-              </>
-            ) : (
-              uiActionButton || runFeedback
-            )
+            <>
+              {uiActionButton}
+              {renderRunFeedback(options, content)}
+            </>
           }
         />
       );

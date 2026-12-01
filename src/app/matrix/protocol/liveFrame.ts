@@ -130,11 +130,11 @@ const parseSnapshot = (value: unknown): LiveDocs | null => {
     !isLiveReplyStatus(status) ||
     typeof activity !== 'string' ||
     !segments ||
-    compactions === null
+    compactions === null ||
+    pending === null
   ) {
     return null;
   }
-  if (pending === null) return null;
   return {
     md,
     reasoning,

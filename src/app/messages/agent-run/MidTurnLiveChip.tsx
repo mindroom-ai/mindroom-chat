@@ -1,14 +1,24 @@
 import { Icon, Icons } from 'folds';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
-import type { LivePendingMidTurnState } from '../../matrix/protocol/liveFrame';
+import { usePendingMidTurnStatus } from '../live/usePendingMidTurnStatus';
 import * as css from './MidTurnLiveChip.css';
 
-export function MidTurnLiveChip({ state }: { state: LivePendingMidTurnState | undefined }) {
+export function MidTurnLiveChip({
+  mx,
+  roomId,
+  eventId,
+}: {
+  mx: MatrixClient;
+  roomId: string;
+  eventId: string;
+}) {
   const { t } = useTranslation();
+  const state = usePendingMidTurnStatus(mx, roomId, eventId);
   const steering = state === 'steering';
   return (
     <div
-      className={state ? css.Chip[state] : css.Idle}
+      className={state ? css.Chip[state] : 'visually-hidden'}
       aria-live="polite"
       aria-atomic="true"
       data-mid-turn-status={state}

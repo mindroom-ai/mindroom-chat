@@ -487,6 +487,22 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
     }
   );
 
+  it('shows the run error without a steered seam when both are present', () => {
+    renderMessage({
+      msgtype: MsgType.Text,
+      body: 'Partial answer.',
+      'io.mindroom.stream_status': 'completed',
+      'io.mindroom.ai_run': {
+        version: 1,
+        status: 'completed',
+        ended_for: 'steer',
+        error: STALLED_ERROR,
+      },
+    });
+    expect(container.querySelector('[data-run-error-card]')).not.toBeNull();
+    expect(container.querySelector('[data-steered-seam]')).toBeNull();
+  });
+
   it('deduplicates trailing fallback text and renders RunErrorCard alone when body has only fallback error', () => {
     renderMessage({
       msgtype: MsgType.Text,

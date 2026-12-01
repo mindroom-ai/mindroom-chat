@@ -78,24 +78,27 @@ const isRedactedBundledEdit = (edit: MatrixEvent): boolean => {
   return !!editId && !!client?.getRoom(edit.getRoomId())?.redactedBundledEdits.has(editId);
 };
 
+const readSynced = (
+  event: MatrixEvent,
+  read: (content: Record<string, unknown>) => string | undefined
+): string | undefined =>
+  // Optional calls: thread tests pass edit stand-ins without wire content or decryption state.
+  read(event.getWireContent?.() ?? {}) ??
+  (event.isDecryptionFailure?.() ? undefined : read(event.getContent()));
+
 /** A finishing edit requires the durable wire status or recognized terminal metadata. */
 const isFinishingEdit = (edit: MatrixEvent): boolean => {
-  // Optional calls: thread tests pass edit stand-ins without wire content or decryption state.
-  const readable = !edit.isDecryptionFailure?.();
-  const status =
-    getStreamStatusFromContent(edit.getWireContent?.() ?? {}) ??
-    (readable ? getStreamStatusFromContent(edit.getContent()) : undefined);
+  const status = readSynced(edit, getStreamStatusFromContent);
   const terminal = status
     ? TERMINAL_STREAM_STATUSES.has(status)
-    : readable && hasTerminalStreamMetadata(edit.getContent());
+    : !edit.isDecryptionFailure?.() && hasTerminalStreamMetadata(edit.getContent());
   // A retry can borrow the previous finish, but its own active status wins.
   return terminal && !ACTIVE_STREAM_STATUSES.has(getSyncedStreamStatus(edit) ?? '');
 };
 
 /** Live status read from the clear envelope, then the decoded revision. */
 export const getSyncedStreamStatus = (event: MatrixEvent): string | undefined =>
-  readLiveReplyStatus(event.getWireContent?.() ?? {}) ??
-  (event.isDecryptionFailure?.() ? undefined : readLiveReplyStatus(event.getContent()));
+  readSynced(event, readLiveReplyStatus);
 
 /**
  * The newest edit of the message `eventId` the sync brought, readable or not, unless the room took

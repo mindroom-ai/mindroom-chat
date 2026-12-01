@@ -419,16 +419,28 @@ describe('finished agent work', () => {
     expect(toolCalls()).toEqual(['web_search']);
   });
 
-  it.each(['preview', 'sidecar'])(
-    'shows the seam when steer metadata is in the %s',
-    async (source) => {
+  it.each([
+    { label: 'steer in preview', fromPreview: true, showSeam: true },
+    { label: 'steer in sidecar', showSeam: true },
+    { label: 'outer stream error', outer: { 'io.mindroom.stream_status': 'error' } },
+    {
+      label: 'outer run streaming',
+      outer: { 'io.mindroom.ai_run': { version: 1, status: 'streaming' } },
+    },
+    {
+      label: 'outer run cancelled',
+      outer: { 'io.mindroom.ai_run': { version: 1, status: 'cancelled' } },
+    },
+  ])(
+    'resolves steered seam from current reply and sidecar: $label',
+    async ({ fromPreview, outer, showSeam }) => {
       const url = 'mxc://example.org/steered-reply';
       const metadata = {
         'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
       };
       sidecarHydrations.set(url, {
         ...reply(undefined),
-        ...(source === 'sidecar' ? metadata : {}),
+        ...(!fromPreview && metadata),
       });
       await act(async () => {
         render({
@@ -436,11 +448,12 @@ describe('finished agent work', () => {
           body: 'Response preview',
           url,
           'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-          ...(source === 'preview' ? metadata : {}),
+          ...(fromPreview && metadata),
+          ...outer,
         });
       });
       expect(text()).toContain('The answer.');
-      expect(text()).toContain('Steered · continued below');
+      expect(text().includes('Steered · continued below')).toBe(!!showSeam);
     }
   );
 

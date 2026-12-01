@@ -60,13 +60,13 @@ describe('LiveReplyStore', () => {
     store.subscribePendingMidTurn('!other:example', WAITING, unrelated);
     const status = () => store.getPendingMidTurn(ROOM, WAITING);
     store.ingest(ROOM, AGENT, pending('queued'), 1000);
-    expect(status()).toEqual({ state: 'queued', replyEventId: REPLY, sender: AGENT });
+    expect(status()).toBe('queued');
     store.ingest(ROOM, AGENT, append(1, 'Hello', '!'), 1100);
     store.ingest(ROOM, AGENT, { ...pending('queued'), seq: 2 }, 1200);
     expect(changed).toHaveBeenCalledTimes(1);
 
     store.ingest(ROOM, AGENT, { ...pending('steering'), seq: 3 }, 1300);
-    expect(status()?.state).toBe('steering');
+    expect(status()).toBe('steering');
     expect(changed).toHaveBeenCalledTimes(2);
     store.ingest(
       ROOM,
@@ -81,10 +81,15 @@ describe('LiveReplyStore', () => {
 
   it('prefers steering across replies and falls back to queued after a drop', () => {
     store.ingest(ROOM, AGENT, pending('queued'), 1000);
+    const changed = vi.fn();
+    store.subscribePendingMidTurn(ROOM, WAITING, changed);
+    store.ingest(ROOM, AGENT, pending('queued', '$same-status'), 1050);
+    store.drop(ROOM, REPLY);
+    expect(changed).not.toHaveBeenCalled();
     store.ingest(ROOM, AGENT, pending('steering', '$other-reply'), 1100);
-    expect(store.getPendingMidTurn(ROOM, WAITING)?.replyEventId).toBe('$other-reply');
+    expect(store.getPendingMidTurn(ROOM, WAITING)).toBe('steering');
     store.drop(ROOM, '$other-reply');
-    expect(store.getPendingMidTurn(ROOM, WAITING)?.replyEventId).toBe(REPLY);
+    expect(store.getPendingMidTurn(ROOM, WAITING)).toBe('queued');
   });
 
   it.each(['drop', 'expiry', 'clear'])('removes the waiting status on %s', (cause) => {
