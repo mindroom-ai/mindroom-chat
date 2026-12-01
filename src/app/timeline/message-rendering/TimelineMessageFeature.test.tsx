@@ -33,7 +33,7 @@ import { MessageEvent } from '../../matrix/types/room';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
-import type { TimelineMessageRow } from './types';
+import type { TimelineMessageData, TimelineMessageRow } from './types';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { NO_VOICE_TRANSCRIPTS } from '../../messages/voiceTranscripts';
@@ -195,7 +195,12 @@ const mountFeature = async (
   rows: TimelineMessageRow[],
   threadId?: string,
   forkPrefixEventIds?: ReadonlySet<string>,
-  options?: { room?: Room; forkTargetRoom?: Room; tilePlacement?: { start: number } }
+  options?: {
+    room?: Room;
+    forkTargetRoom?: Room;
+    tilePlacement?: { start: number };
+    replyCards?: TimelineMessageData['replyCards'];
+  }
 ) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
   const { renderTimelineTiles } = await import('../roomTimelineRows');
@@ -217,6 +222,7 @@ const mountFeature = async (
     },
     secretRequestTimeline: { hiddenEventIds: new Set<string>() },
     voiceTranscripts: NO_VOICE_TRANSCRIPTS,
+    replyCards: options?.replyCards,
     modelChanges: NO_MODEL_CHANGES,
     forkPrefixEventIds,
   };
@@ -321,6 +327,38 @@ describe('timeline message feature', () => {
     expect(renderedContent(renderer).map((node) => node.props.eventId)).toContain('$reply');
   });
 
+  it('puts one steered seam after the reply’s attached cards', async () => {
+    const reminder = {
+      taskId: 'task-1',
+      status: 'pending',
+      threadId: '$thread',
+      newThread: false,
+      executeAt: '2026-11-20T09:30:00Z',
+      description: 'Check CI',
+    };
+    const event = makeEvent('$reply', {
+      sender: '@mindroom_helper:example.org',
+      threadRootId: '$thread',
+      content: {
+        msgtype: 'm.text',
+        body: 'I scheduled it.',
+        'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
+      },
+    }) as unknown as MatrixEvent;
+    const { renderer } = await mountFeature([rowFor(event)], '$thread', undefined, {
+      replyCards: { hiddenEventIds: new Set(), byReply: new Map([['$reply', [{ reminder }]]]) },
+    });
+    expect(renderedContent(renderer)[0]?.props.deferSteeredSeam).toBe(true);
+    const tail = renderer.root.findAll(
+      (node) =>
+        typeof node.type === 'string' &&
+        (node.props['data-steered-seam'] !== undefined || node.children.includes('Check CI'))
+    );
+    expect(
+      tail.map((node) => (node.props['data-steered-seam'] === undefined ? 'reminder' : 'seam'))
+    ).toEqual(['reminder', 'seam']);
+  });
+
   it('captures each predecessor before adjacent reply elements render', async () => {
     const events = ['$first', '$second', '$fallback'].map(
       (id) => new MatrixEvent({ event_id: id, type: MessageEvent.RoomMessage, content: {} })
@@ -420,9 +458,14 @@ describe('timeline message feature', () => {
       content: { msgtype: 'm.text', body: 'A line of text\n'.repeat(30) },
     }) as unknown as MatrixEvent;
     const tilePlacement = { start: 0 };
-    const { feature, renderer, update } = await mountFeature([rowFor(event)], undefined, undefined, {
-      tilePlacement,
-    });
+    const { feature, renderer, update } = await mountFeature(
+      [rowFor(event)],
+      undefined,
+      undefined,
+      {
+        tilePlacement,
+      }
+    );
     const fold = () => renderer.root.find((node) => node.props.expansionKey === '$live');
     const expanded = () =>
       renderer.root.find((node) => typeof node.props['data-expanded'] === 'boolean').props[
@@ -583,14 +626,20 @@ describe('timeline message feature', () => {
       attempt.reject(new Error('Missing key'));
       await event.getDecryptionPromise();
     });
-    expect(renderedContent(renderer).map((node) => node.props.msgType)).toEqual(['m.bad.encrypted']);
+    expect(renderedContent(renderer).map((node) => node.props.msgType)).toEqual([
+      'm.bad.encrypted',
+    ]);
 
     const retry = mockCrypto();
     const retrying = event.attemptDecryption(retry.backend, { isRetry: true });
     update();
-    expect(renderedContent(renderer).map((node) => node.props.msgType)).toEqual(['m.bad.encrypted']);
+    expect(renderedContent(renderer).map((node) => node.props.msgType)).toEqual([
+      'm.bad.encrypted',
+    ]);
     await act(async () => {
-      retry.resolve({ clearEvent: { type: MessageEvent.RoomMessage, content: { msgtype: 'm.text' } } });
+      retry.resolve({
+        clearEvent: { type: MessageEvent.RoomMessage, content: { msgtype: 'm.text' } },
+      });
       await retrying;
     });
     expect(renderedContent(renderer).map((node) => node.props.msgType)).toEqual(['m.text']);

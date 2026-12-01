@@ -164,42 +164,66 @@ export type RenderAgentMessageContentOptions = {
   readOnly?: boolean;
   /** Disable run cards, seams, and fallback error stripping (e.g. search previews). */
   disableRunErrorUi?: boolean;
+  /** The timeline draws the seam below its attached reply cards instead. */
+  deferSteeredSeam?: boolean;
 };
 
-const canShowRunFeedback = (options: RenderAgentMessageContentOptions) =>
+type RunFeedbackOptions = Pick<
+  RenderAgentMessageContentOptions,
+  'fromMindroomAgent' | 'content' | 'disableRunErrorUi' | 'highlightRegex'
+>;
+
+const canShowRunFeedback = (options: RunFeedbackOptions) =>
   !!options.fromMindroomAgent && !options.disableRunErrorUi && options.highlightRegex === undefined;
 
-/** Renders run feedback outside MessageTextBody so it never inherits P400/P300 opacity dimming. */
-const renderRunFeedback = (
+export const shouldShowSteeredSeam = (
+  options: RunFeedbackOptions,
+  bodyContent: Record<string, unknown>
+): boolean => {
+  const { content } = options;
+  // An older sidecar or borrowed run cannot override the current revision.
+  if (
+    !canShowRunFeedback(options) ||
+    !hasSuccessfulStreamStatus(content) ||
+    isAiRunStreaming(content)
+  ) {
+    return false;
+  }
+  const outerRun = getAiRunInfo(content);
+  const bodyRun = bodyContent === content ? outerRun : getAiRunInfo(bodyContent);
+  const aiRun = bodyRun ?? outerRun;
+  return (
+    aiRun?.endedFor === 'steer' &&
+    !aiRun.error &&
+    !outerRun?.error &&
+    (outerRun?.status === undefined || isFinishedAgentReply(content)) &&
+    isFinishedAgentReply(bodyRun ? bodyContent : content)
+  );
+};
+
+const renderSteeredSeam = (
+  options: RenderAgentMessageContentOptions,
+  bodyContent: Record<string, unknown>
+) =>
+  !options.deferSteeredSeam && shouldShowSteeredSeam(options, bodyContent) ? <SteeredSeam /> : null;
+
+/** Renders the error card outside MessageTextBody, but before any URL previews. */
+const renderRunErrorCard = (
   options: RenderAgentMessageContentOptions,
   bodyContent: Record<string, unknown>
 ): ReactNode => {
   if (!canShowRunFeedback(options)) return null;
-  const { content } = options;
-  const outerRun = getAiRunInfo(content);
-  const bodyRun = bodyContent === content ? outerRun : getAiRunInfo(bodyContent);
-  const aiRun = bodyRun ?? outerRun;
-  if (aiRun?.error) {
-    return (
-      <RunErrorCard
-        error={aiRun.error}
-        aiRun={aiRun}
-        mEvent={options.mEvent}
-        roomId={options.roomId ?? options.mEvent?.getRoomId()}
-        threadId={options.threadId}
-        readOnly={options.readOnly}
-        linkifyOpts={options.linkifyOpts}
-      />
-    );
-  }
-  // An older sidecar or borrowed run cannot override the current revision.
-  return aiRun?.endedFor === 'steer' &&
-    !isAiRunStreaming(content) &&
-    hasSuccessfulStreamStatus(content) &&
-    !outerRun?.error &&
-    (outerRun?.status === undefined || isFinishedAgentReply(content)) &&
-    isFinishedAgentReply(bodyRun ? bodyContent : content) ? (
-    <SteeredSeam />
+  const aiRun = getAiRunInfo(bodyContent) ?? getAiRunInfo(options.content);
+  return aiRun?.error ? (
+    <RunErrorCard
+      error={aiRun.error}
+      aiRun={aiRun}
+      mEvent={options.mEvent}
+      roomId={options.roomId ?? options.mEvent?.getRoomId()}
+      threadId={options.threadId}
+      readOnly={options.readOnly}
+      linkifyOpts={options.linkifyOpts}
+    />
   ) : null;
 };
 
@@ -553,7 +577,7 @@ function AgentTextMessage({
             allowFallback={!longTextSource}
           />
         ),
-    renderAfterBody: renderRunFeedback(options, resolved.content),
+    renderAfterBody: renderRunErrorCard(options, resolved.content),
     renderUrlsPreview:
       isThinkingPlaceholder || resolved.toolMetadataStatus === 'loading'
         ? undefined
@@ -578,17 +602,22 @@ function AgentTextMessage({
     </>
   );
 
-  return callTranscript ? (
-    <CallTranscriptCard
-      transcript={callTranscript}
-      sender={mEvent?.getSender()}
-      roomId={options.roomId ?? mEvent?.getRoomId()}
-      fallback={textElement}
-      highlightRegex={options.highlightRegex}
-      linkifyOpts={options.linkifyOpts}
-    />
-  ) : (
-    textElement
+  return (
+    <>
+      {callTranscript ? (
+        <CallTranscriptCard
+          transcript={callTranscript}
+          sender={mEvent?.getSender()}
+          roomId={options.roomId ?? mEvent?.getRoomId()}
+          fallback={textElement}
+          highlightRegex={options.highlightRegex}
+          linkifyOpts={options.linkifyOpts}
+        />
+      ) : (
+        textElement
+      )}
+      {renderSteeredSeam(options, resolved.content)}
+    </>
   );
 }
 
@@ -742,15 +771,24 @@ export const renderAgentMessageContent = (
           renderAfterBody={
             <>
               {uiActionButton}
-              {renderRunFeedback(options, content)}
+              {renderRunErrorCard(options, content)}
             </>
           }
         />
       );
-      return canvasTitle ? (
-        <InlineCanvasFrame event={mEvent} readOnly={options.readOnly} fallback={noticeElement} />
-      ) : (
-        noticeElement
+      return (
+        <>
+          {canvasTitle ? (
+            <InlineCanvasFrame
+              event={mEvent}
+              readOnly={options.readOnly}
+              fallback={noticeElement}
+            />
+          ) : (
+            noticeElement
+          )}
+          {renderSteeredSeam(options, content)}
+        </>
       );
     }
     textKind = 'notice';

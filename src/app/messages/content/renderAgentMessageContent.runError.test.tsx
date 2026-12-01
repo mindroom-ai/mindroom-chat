@@ -10,7 +10,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { AiRunErrorInfo } from '../../matrix/protocol/aiRun';
@@ -361,6 +361,7 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.unstubAllGlobals();
   });
 
   const renderMessage = (
@@ -370,12 +371,16 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
       eventId = '$err-1',
       highlightRegex,
       disableRunErrorUi,
+      deferSteeredSeam,
+      urlPreview,
       linkifyOpts = {},
     }: {
       sender?: string;
       eventId?: string;
       highlightRegex?: RegExp;
       disableRunErrorUi?: boolean;
+      deferSteeredSeam?: boolean;
+      urlPreview?: boolean;
       linkifyOpts?: LinkifyOpts;
     } = {}
   ) => {
@@ -400,6 +405,7 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
       getRoom: (id: string) => (id === ROOM_ID ? room : null),
       makeTxnId: () => 'txn-1',
       sendMessage: async () => ({ event_id: '$sent' }),
+      getUrlPreview: async () => ({ 'og:title': 'Referenced page' }),
     } as unknown as MatrixClient;
 
     act(() => {
@@ -415,6 +421,8 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
               ts={1000}
               highlightRegex={highlightRegex}
               disableRunErrorUi={disableRunErrorUi}
+              deferSteeredSeam={deferSteeredSeam}
+              urlPreview={urlPreview}
               getContent={() => content as never}
               htmlReactParserOptions={{}}
               linkifyOpts={linkifyOpts}
@@ -424,6 +432,60 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
       );
     });
   };
+
+  it('puts link previews before the steered seam but after the run error card', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const body = 'Source: https://example.org/article';
+    const run = { version: 1, status: 'completed', ended_for: 'steer' };
+    const preview = () =>
+      container.querySelector('a[target="_blank"][href="https://example.org/article"]');
+    const seam = () => container.querySelector('[data-steered-seam]');
+
+    await act(async () =>
+      renderMessage(
+        { msgtype: MsgType.Text, body, 'io.mindroom.ai_run': run },
+        { urlPreview: true }
+      )
+    );
+    expect(preview()).not.toBeNull();
+    expect(seam()).not.toBeNull();
+    expect(
+      preview()!.compareDocumentPosition(seam()!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    await act(async () =>
+      renderMessage(
+        { msgtype: MsgType.Text, body, 'io.mindroom.ai_run': { ...run, error: STALLED_ERROR } },
+        { urlPreview: true }
+      )
+    );
+    const errorCard = container.querySelector('[data-run-error-card]');
+    expect(errorCard).not.toBeNull();
+    expect(preview()).not.toBeNull();
+    expect(
+      errorCard!.compareDocumentPosition(preview()!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(seam()).toBeNull();
+  });
+
+  it('leaves the seam to the timeline when it has attached reply cards', () => {
+    renderMessage(
+      {
+        msgtype: MsgType.Text,
+        body: 'Partial answer.',
+        'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
+      },
+      { deferSteeredSeam: true }
+    );
+    expect(container.textContent).toContain('Partial answer.');
+    expect(container.querySelector('[data-steered-seam]')).toBeNull();
+  });
 
   it.each(['', 'Partial answer.'])(
     'keeps the steered seam below a folded or tool-only reply (%j)',
