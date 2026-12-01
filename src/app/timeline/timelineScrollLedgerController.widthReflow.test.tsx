@@ -8,7 +8,10 @@ import {
   type WidthReflowControl,
   useTimelineScrollLedgerController,
 } from './timelineScrollLedgerController';
+import { SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiescence';
 import { useFooterBottomPin } from './useFooterBottomPin';
+
+const TWO_FRAMES_MS = 40;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -31,12 +34,13 @@ const mount = ({
   initialTop?: number;
   itemCount?: number;
   initialHeight?: number;
-  tallGrowth?: 'bare' | 'above' | 'below';
+  tallGrowth?: 'bare' | 'above' | 'below' | 'shrink';
 } = {}) => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
   const scroll = document.createElement('div');
   const layout = {
+    itemCount,
     listTop: tallGrowth ? 0 : 25,
     width: 900,
     height: initialHeight,
@@ -99,7 +103,8 @@ const mount = ({
     node.getBoundingClientRect = () => {
       const rowStart = Number(node.closest<HTMLElement>('[data-index]')?.dataset.start);
       const growth = tallGrowth === 'above' && layout.width < 800 ? 600 : 0;
-      return new DOMRect(0, rowStart + 400 + growth - scroll.scrollTop, 80, 22);
+      const offset = tallGrowth === 'shrink' ? (layout.width < 950 ? 4000 : 800) : 400 + growth;
+      return new DOMRect(0, rowStart + offset - scroll.scrollTop, 80, 22);
     };
   };
   function Timeline() {
@@ -109,7 +114,7 @@ const mount = ({
       () => ({
         getItemKey: (index: number) => `ferry-log-${index}`,
         estimateSize: (index = 0) => {
-          if (!tallGrowth) return narrow ? 180 : 100;
+          if (!tallGrowth || tallGrowth === 'shrink') return narrow ? 180 : 100;
           if (index === 1) return narrow ? 1800 : 1200;
           return index === 0 ? 100 : 800;
         },
@@ -119,7 +124,7 @@ const mount = ({
     ledger = useTimelineScrollLedgerController({
       ...sizing,
       getScrollElement,
-      itemCount,
+      itemCount: layout.itemCount,
       roomId: 'ferry-log',
       threadId,
       latestAtTop,
@@ -195,7 +200,7 @@ it.each([
         reportWidth();
         expect(ledger.virtualizer.itemSizeCache.has('ferry-log-0')).toBe(true);
       }
-      await vi.advanceTimersByTimeAsync(40);
+      await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
       assertReadingPlace();
       expect(ledger.virtualizer.itemSizeCache.has('ferry-log-0')).toBe(false);
       if (held) expect(scroll.scrollTop).toBe(beforeResize);
@@ -217,8 +222,11 @@ it.each(['two frames', 'content growth'] as const)(
       const button = timeline.scroll.querySelector('button')!;
       button.getBoundingClientRect = () => new DOMRect(0, 450, 80, 25);
       button.click();
-      if (invalidatedBy === 'two frames') await vi.advanceTimersByTimeAsync(40);
-      else timeline.layout.extraHeight = 40;
+      if (invalidatedBy === 'two frames') await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+      else {
+        timeline.layout.extraHeight = 40;
+        timeline.commit();
+      }
 
       timeline.layout.width = 650;
       // The footer can report first. It must follow as well as capturing the live end.
@@ -263,7 +271,7 @@ it.each([false, true])(
       if (pinFooter) timeline.reportFooter();
       else timeline.reportWidth();
       timeline.commit();
-      await vi.advanceTimersByTimeAsync(40);
+      await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
       expect(timeline.scroll.scrollTop).toBe(3200);
       expect(timeline.followLatestRows).not.toHaveBeenCalled();
     } finally {
@@ -322,7 +330,7 @@ it('follows the live end when a taller viewport clamps the old bottom to zero be
     flushSync(() => scroll.dispatchEvent(new Event('scroll')));
     timeline.reportFooter();
     layout.renderedScrollHeight = 1400;
-    await vi.advanceTimersByTimeAsync(40);
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
     expect(timeline.followLatestRows).toHaveBeenCalledOnce();
     expect(scroll.scrollHeight).toBe(1400);
     expect(scroll.scrollTop).toBe(600);
@@ -342,7 +350,7 @@ it.each(['bare', 'below', 'above'] as const)(
       // A header pointerdown and a paused reader before an OS resize both capture the old block.
       if (tallGrowth === 'above')
         document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-      else await vi.advanceTimersByTimeAsync(151);
+      else await vi.advanceTimersByTimeAsync(SCROLL_QUIESCENCE_IDLE_MS + 1);
       layout.width = 480;
       timeline.commit();
       if (checkbox) expect(checkbox.getBoundingClientRect().top).toBe(0);
@@ -352,3 +360,80 @@ it.each(['bare', 'below', 'above'] as const)(
     }
   }
 );
+
+it('honors a last-row click when the browser grows the tail before measuring it', () => {
+  const timeline = mount({ pinFooter: true, initialTop: 3400 });
+  try {
+    const button = timeline.scroll.querySelector('button')!;
+    button.getBoundingClientRect = () => new DOMRect(0, 450, 80, 25);
+    button.click();
+    timeline.layout.width = 650;
+    timeline.layout.renderedScrollHeight = 4400;
+    timeline.reportFooter();
+    expect(timeline.followLatestRows).not.toHaveBeenCalled();
+  } finally {
+    timeline.unmount();
+  }
+});
+
+it.each(['last reply rewraps', 'new reply arrives', 'next resize after settling'] as const)(
+  'keeps the checklist anchored when the %s',
+  async (scenario) => {
+    const timeline = mount({ tallGrowth: 'above', itemCount: 2, initialTop: 500 });
+    const { scroll, layout } = timeline;
+    try {
+      const line = scroll.querySelector('li')!;
+      expect(line.getBoundingClientRect().top).toBe(0);
+      await vi.advanceTimersByTimeAsync(SCROLL_QUIESCENCE_IDLE_MS + 1);
+      if (scenario === 'new reply arrives') {
+        const oldHeight = scroll.scrollHeight;
+        layout.itemCount += 1;
+        timeline.commit();
+        expect(scroll.scrollHeight).toBeGreaterThan(oldHeight);
+      }
+      layout.width = 480;
+      // The last row can overflow the old sizer as soon as the browser rewraps it.
+      if (scenario === 'last reply rewraps') layout.renderedScrollHeight = 1900;
+      timeline.commit();
+      expect(line.getBoundingClientRect().top).toBe(0);
+      expect(scroll.scrollTop).toBe(1100);
+      if (scenario === 'next resize after settling') {
+        await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+        // A splitter pause ends the session but is shorter than the normal scroll-idle delay.
+        layout.width = 900;
+        timeline.commit();
+        expect(line.getBoundingClientRect().top).toBe(0);
+        expect(scroll.scrollTop).toBe(500);
+      }
+    } finally {
+      timeline.unmount();
+    }
+  }
+);
+
+it('keeps a measured row mounted when it shrinks past the old block offset', () => {
+  const timeline = mount({ tallGrowth: 'shrink' });
+  const { scroll, layout } = timeline;
+  const { virtualizer: v } = timeline.ledger;
+  try {
+    flushSync(() => v.resizeItem(1, 5400));
+    scroll.scrollTop = 4100;
+    flushSync(() => scroll.dispatchEvent(new Event('scroll')));
+    const tile = scroll.querySelector('[data-index="1"]')!;
+    const line = tile.querySelector('li')!;
+    expect(line.getBoundingClientRect().top).toBe(0);
+    tile.getBoundingClientRect = () => new DOMRect(0, 100 - scroll.scrollTop, 100, 1800);
+    v.elementsCache.set('ferry-log-1', tile);
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+
+    layout.width = 1000;
+    timeline.reportWidth();
+    timeline.commit();
+    expect(v.getVirtualItems()).toContainEqual(expect.objectContaining({ index: 1, size: 1800 }));
+    expect(line.isConnected).toBe(true);
+    expect(line.getBoundingClientRect().top).toBe(0);
+    expect(scroll.scrollTop).toBe(900);
+  } finally {
+    timeline.unmount();
+  }
+});

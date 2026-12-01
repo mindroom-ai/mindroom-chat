@@ -35,6 +35,7 @@ const CASES = [
   'tall message',
   'checklist above wrapping paragraphs',
   'checklist below wrapping paragraphs',
+  'checklist in the final reply',
   'latest message',
   'Classic history',
 ] as const;
@@ -89,12 +90,15 @@ const seed = async (scenario: Scenario) => {
     );
   } else if (
     scenario === 'checklist above wrapping paragraphs' ||
-    scenario === 'checklist below wrapping paragraphs'
+    scenario === 'checklist below wrapping paragraphs' ||
+    scenario === 'checklist in the final reply'
   ) {
     const wrapping = guide.map((line) => `${line} ${NOTE}`);
     // Keep the other side of the checklist long enough to fill the view, without rewrapping.
-    const short = Array.from({ length: 20 }, (_, i) => `Sounding ${i + 1} logged.`);
-    const growsAbove = scenario === 'checklist below wrapping paragraphs';
+    // In the final reply the short lines alone must leave enough room to scroll up from latest.
+    const shortCount = scenario === 'checklist in the final reply' ? 36 : 20;
+    const short = Array.from({ length: shortCount }, (_, i) => `Sounding ${i + 1} logged.`);
+    const growsAbove = scenario !== 'checklist above wrapping paragraphs';
     const [before, after] = growsAbove ? [wrapping, short] : [short, wrapping];
     const list = `<ul>${CHECKLIST.map((line) => `<li>${line}</li>`).join('')}</ul>`;
     const id = await send(
@@ -103,6 +107,9 @@ const seed = async (scenario: Scenario) => {
       paragraphHtml(before) + list + paragraphHtml(after)
     );
     block = { id, growth: growsAbove ? 'above' : 'below' };
+    // No tail rows: the wrapped reply can overflow the old virtual sizer before measurement.
+    if (scenario === 'checklist in the final reply')
+      return { ...room, viewer, agent, oldest, target: id, newest: id, linkEvent, block };
   }
   const target = await send('The north marker is blue.', true);
   await fill('Follow-up', 8); // Keep the target well above latest without having to page back.

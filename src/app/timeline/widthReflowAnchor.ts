@@ -38,24 +38,22 @@ export type VisibleBlockAnchor = {
   rowKey: VirtualItemKey;
   viewportY: number;
   scrollTop: number;
-  scrollHeight: number;
 };
 
-export type PendingClickAnchor = VisibleBlockAnchor & { rowIndex: number };
+export type PendingClickAnchor = VisibleBlockAnchor & { rowIndex: number; scrollHeight: number };
 
-const matchesAnchorGeometry = (
+const isVisibleBlockAnchorValid = (
   anchor: VisibleBlockAnchor | undefined,
-  { scrollTop, scrollHeight }: ScrollGeometry
+  preScrollTop: number
 ): anchor is VisibleBlockAnchor =>
-  !!anchor?.element.isConnected &&
-  Math.abs(anchor.scrollTop - scrollTop) <= 1 &&
-  Math.abs(anchor.scrollHeight - scrollHeight) <= 1;
+  !!anchor?.element.isConnected && Math.abs(anchor.scrollTop - preScrollTop) <= 1;
 
 export const isPendingClickAnchorValid = (
   anchor: PendingClickAnchor | undefined,
   geometry: ScrollGeometry
 ): anchor is PendingClickAnchor =>
-  matchesAnchorGeometry(anchor, geometry) &&
+  isVisibleBlockAnchorValid(anchor, geometry.scrollTop) &&
+  Math.abs(anchor.scrollHeight - geometry.scrollHeight) <= 1 &&
   anchor.viewportY >= 0 &&
   anchor.viewportY <= geometry.clientHeight;
 
@@ -134,29 +132,23 @@ export function captureWidthReflowSession({
   pendingClickAnchor,
   visibleBlockAnchor,
   latestAtTop,
-  scrollTop,
-  preScrollTop = scrollTop,
+  scrollTop: preScrollTop,
   holdOffset = 0,
   scrollHeight,
-  clientHeight,
-  preClientHeight = clientHeight,
+  clientHeight: preClientHeight,
   wasNearBottom = isScrollNearBottom({
     scrollTop: preScrollTop,
     scrollHeight,
     clientHeight: preClientHeight,
   }),
-  wasAtStart = preScrollTop <= 0 && scrollHeight > preClientHeight,
   listTop,
   topInset,
 }: ScrollGeometry & {
   measurements: readonly RowMeasurement[];
   pendingClickAnchor?: PendingClickAnchor;
   visibleBlockAnchor?: VisibleBlockAnchor;
-  preScrollTop?: number;
-  preClientHeight?: number;
   holdOffset?: number;
   wasNearBottom?: boolean;
-  wasAtStart?: boolean;
   latestAtTop: boolean;
   listTop: number;
   topInset: number;
@@ -171,13 +163,19 @@ export function captureWidthReflowSession({
     ),
     element: anchor.element,
   });
-  const geometry = { scrollTop, scrollHeight, clientHeight };
-  if (isPendingClickAnchorValid(pendingClickAnchor, geometry)) {
+  if (
+    isPendingClickAnchorValid(pendingClickAnchor, {
+      scrollTop: preScrollTop,
+      scrollHeight,
+      clientHeight: preClientHeight,
+    })
+  ) {
     const { rowKey, rowIndex } = pendingClickAnchor;
     const item = findRow(measurements, rowKey, rowIndex) ?? measurements[rowIndex];
     if (item) return { ...elementRow(item, pendingClickAnchor), clickOwned: true };
   }
   // On a short scrollable list, zero is the start even inside the bottom-follow threshold.
+  const wasAtStart = preScrollTop <= 0 && scrollHeight > preClientHeight;
   const atLiveEnd = latestAtTop ? preScrollTop <= 1 : wasNearBottom && !wasAtStart;
   if (atLiveEnd) return { kind: 'live-end', settled: false };
   if (preScrollTop <= 0) return { kind: 'start', settled: false };
@@ -192,7 +190,7 @@ export function captureWidthReflowSession({
   if (
     offsetInRow > 0 &&
     visibleBlockAnchor?.rowKey === item.key &&
-    matchesAnchorGeometry(visibleBlockAnchor, geometry)
+    isVisibleBlockAnchorValid(visibleBlockAnchor, preScrollTop)
   )
     return elementRow(item, visibleBlockAnchor);
   return row(item, offsetInRow, listTop + item.start + offsetInRow - logicalTop);
@@ -204,7 +202,12 @@ export function solveWidthReflowOffset(
   listTop: number
 ): number | undefined {
   const item = findRow(measurements, session.key, session.index);
-  return item && Math.max(0, listTop + item.start + session.offsetInRow - session.anchorY);
+  if (!item) return undefined;
+  // Keep the element's row mounted so the layout effect can locate it after rewrapping.
+  const offset = session.element
+    ? Math.min(session.offsetInRow, Math.max(0, item.size - 1))
+    : session.offsetInRow;
+  return Math.max(0, listTop + item.start + offset - session.anchorY);
 }
 
 export function evictOffscreenItemSizes(

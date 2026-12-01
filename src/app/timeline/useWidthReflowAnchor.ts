@@ -142,7 +142,7 @@ export const useWidthReflowAnchor = ({
       visibleBlock.current = undefined;
       const previous = committed.current;
       const v = virtualizerRef.current;
-      const { scrollTop, scrollHeight, clientWidth, clientHeight } = scroll;
+      const { scrollTop, clientWidth, clientHeight } = scroll;
       if (
         previous?.scroll !== scroll ||
         !previous.inner.isConnected ||
@@ -168,7 +168,7 @@ export const useWidthReflowAnchor = ({
           : previous.inner.querySelector(`[data-index="${index}"]`);
       if (!row) return;
       const block = findVisibleBlockInRow(row, scroll, topInset);
-      if (block) visibleBlock.current = { ...block, rowKey: key, scrollTop, scrollHeight };
+      if (block) visibleBlock.current = { ...block, rowKey: key, scrollTop };
     },
     [virtualizerRef]
   );
@@ -191,9 +191,11 @@ export const useWidthReflowAnchor = ({
       const clickOwned = session?.kind === 'row' && session.clickOwned === true;
       reset();
       control?.onSettled?.(clickOwned);
-      snapshotAtRest(scroll);
+      if (committed.current?.scroll === scroll)
+        committed.current.viewWidth = scroll.getBoundingClientRect().width;
+      snapshotBlock(scroll);
     },
-    [control, reset, snapshotAtRest]
+    [control, reset, snapshotBlock]
   );
 
   const ensure = useCallback(
@@ -206,28 +208,23 @@ export const useWidthReflowAnchor = ({
         return;
       }
       if (!sessionRef.current) {
-        const { scrollTop, scrollHeight, clientHeight } = scroll;
-        const preScrollTop = previous.scrollTop;
         const block = visibleBlock.current;
         sessionRef.current = captureWidthReflowSession({
           measurements: v.measurementsCache,
           pendingClickAnchor: pendingClick.current,
           visibleBlockAnchor: block && previous.inner.contains(block.element) ? block : undefined,
           latestAtTop: latestAtTopRef.current,
-          scrollTop,
-          preScrollTop,
+          scrollTop: previous.scrollTop,
+          scrollHeight: previous.scrollHeight,
+          clientHeight: previous.clientHeight,
           holdOffset: readVirtualizerHoldOffset(v),
-          scrollHeight,
-          clientHeight,
-          preClientHeight: previous.clientHeight,
           wasNearBottom: control?.readWasNearBottom?.() ?? isScrollNearBottom(previous),
-          wasAtStart: preScrollTop <= 0 && previous.scrollHeight > previous.clientHeight,
           listTop: committedListTopRef.current,
           topInset: readTopInset(scroll),
         });
         clearClick();
         clearBlock();
-        expectedScrollTop.current = scrollTop;
+        expectedScrollTop.current = scroll.scrollTop;
       }
       if (!sessionRef.current) return;
       cancelSettle.current?.();
