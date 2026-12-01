@@ -10,6 +10,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
+import { isRecord } from '../../lib/isRecord';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { abortableDelay, waitForScheduledWork } from '../../lib/waitForScheduledWork';
@@ -25,6 +26,7 @@ import {
   MAX_STANDALONE_ROOTS,
   subscribeCacheStoreRevocation,
   isOtherRoomEvent,
+  isRawLocalEchoEvent,
 } from '../cache/eventRepository';
 import type { OfflineRoomController } from '../engine/roomOfflineState';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
@@ -275,6 +277,8 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
   const filter = Filter.fromJson(mx.getUserId() ?? '', '', {
     room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
   });
+  const pendingEdits = new Map<string, RawRoot[]>(); // At most PAGE_SIZE new edits per page; discarded at scan end.
+  const hydrate = createPreferLiveHydrator(room);
   const visited = new Set<string>();
   const retry = createThreadListRetry(room, current);
   for (let page = 0; page < (more ? 1 : MAX_REMOTE_PAGES); page += 1) {
@@ -302,8 +306,31 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       continue;
     }
     if (!current()) return;
+    const chunk: RawRoot[] = response.chunk ?? [];
+    for (const raw of chunk.slice(0, PAGE_SIZE)) {
+      const relation: unknown = raw.content?.['m.relates_to'];
+      if (
+        !isRecord(relation) ||
+        relation.rel_type !== RelationType.Replace ||
+        typeof relation.event_id !== 'string' ||
+        !relation.event_id ||
+        typeof raw.event_id !== 'string' ||
+        !raw.event_id ||
+        raw.state_key !== undefined ||
+        isRawLocalEchoEvent(raw) ||
+        (raw.room_id !== undefined && typeof raw.room_id !== 'string') ||
+        isOtherRoomEvent(raw, roomId) ||
+        isTombstone(raw) ||
+        isKnownRedactedEventId(room, raw.event_id)
+      )
+        continue;
+      const targetId = relation.event_id;
+      const edits = pendingEdits.get(targetId) ?? [];
+      edits.push(raw);
+      pendingEdits.set(targetId, edits);
+    }
     await add(
-      (response.chunk ?? []).filter(
+      chunk.filter(
         (raw) =>
           ((catalog.rootIds.has(raw.event_id) || isTombstone(raw)) &&
             (raw.room_id === undefined || typeof raw.room_id === 'string') &&
@@ -312,6 +339,27 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       )
     );
     if (!current()) return;
+    const edits = [...pendingEdits].flatMap(([id, raws]) => {
+      if (!catalog.rootIds.has(id) || !room.getKnownEvent(id)) return [];
+      pendingEdits.delete(id);
+      return raws;
+    });
+    if (edits.length) {
+      const mapped = await Promise.all(edits.map(hydrate));
+      if (!current()) return;
+      let aggregated = false;
+      for (const event of mapped) {
+        const relation = event.getRelation();
+        const id = relation?.event_id;
+        if (relation?.rel_type !== RelationType.Replace || !id || !catalog.rootIds.has(id))
+          continue;
+        const root = room.getKnownEvent(id);
+        if (!root || root.isRedacted() || root.getSender() !== event.getSender()) continue;
+        room.relations.aggregateChildEvent(event);
+        aggregated = true;
+      }
+      if (aggregated) changed(room, catalog);
+    }
     if (!response.end || response.end === token) {
       delete catalog.nextToken;
       catalog.status = 'complete';

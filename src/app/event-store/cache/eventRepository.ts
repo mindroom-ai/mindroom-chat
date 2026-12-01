@@ -22,8 +22,6 @@ import {
   saveRoomChunkToCacheCommitted,
   loadCachedEventsAcrossRoomScopes,
   saveThreadEventsToCacheCommitted,
-  refreshExistingCachedEvent,
-  scrubCachedEventRevision,
   type CachedRoomEventPage,
   type CachedThreadEvent,
   type CachedThreadEventPage,
@@ -88,7 +86,10 @@ export {
 } from './db/cacheStoreEvents';
 
 export { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
-export { isOtherRoomEvent } from './db/cacheStoreNormalize';
+export {
+  isOtherRoomEvent,
+  isRawLocalEchoEventPublic as isRawLocalEchoEvent,
+} from './db/cacheStoreNormalize';
 
 export {
   deleteRoomEventsFromCache,
@@ -138,11 +139,13 @@ export const createPreferLiveEventMapper =
   (
     room: Room,
     mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent,
-    replacementSnapshot?: RelationSnapshotMode
+    detached?: MatrixEvent
   ): ((rawEvent: Partial<IEvent>) => MatrixEvent) =>
   (rawEvent) => {
     const eventId = typeof rawEvent.event_id === 'string' ? rawEvent.event_id : undefined;
-    const liveEvent = eventId ? room.findEventById(eventId) : undefined;
+    const liveEvent = eventId
+      ? (room.findEventById(eventId) ?? (detached?.getId() === eventId ? detached : undefined))
+      : undefined;
     if (!liveEvent) {
       const mappedEvent = mapEvent(rawEvent);
       const redactedBecause = rawEvent.unsigned?.redacted_because;
@@ -153,7 +156,7 @@ export const createPreferLiveEventMapper =
       return mappedEvent;
     }
 
-    return mergeSameIdEventRevision({ liveEvent, rawEvent, mapEvent, room, replacementSnapshot });
+    return mergeSameIdEventRevision({ liveEvent, rawEvent, mapEvent, room });
   };
 
 type ThreadCursorAnchor = ReturnType<typeof getCachedThreadCursorAnchor>;
@@ -1282,15 +1285,13 @@ export const decryptWithoutCacheWriteThrough = async (mx: MatrixClient, event: M
   }
 };
 /** Map and decrypt a room observation without triggering a separate cache write. */
-export const createPreferLiveHydrator = (
-  room: Room,
-  replacementSnapshot?: RelationSnapshotMode
-) => {
+export const createPreferLiveHydrator = (room: Room, detached?: MatrixEvent) => {
   const { client } = room;
+  // A query-held pin can already know an edit even if Room has no copy yet.
   const map = createPreferLiveEventMapper(
     room,
     client.getEventMapper({ decrypt: false }),
-    replacementSnapshot
+    detached
   );
   return async (raw: Partial<IEvent>) => {
     const event = map({ ...raw, room_id: room.roomId });
@@ -1301,30 +1302,6 @@ export const createPreferLiveHydrator = (
       await decryptWithoutCacheWriteThrough(client, edit);
     }
     return event;
-  };
-};
-
-/** Fence an /event refresh against cache clear from the start of its request. */
-export const prepareCachedRoomEventRefresh = (sessionId: string, room: Room) => {
-  const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
-  return {
-    isCurrent: () => isCacheStoreWriteLeaseCurrent(lease),
-    scrub: (eventId: string, stillCurrent: () => boolean, tombstone?: MatrixEvent) => {
-      const raw = tombstone && serializeEventsForCache(room, [tombstone])[0];
-      if (tombstone && !raw) return Promise.resolve();
-      return scrubCachedEventRevision(lease, room.roomId, eventId, stillCurrent, raw);
-    },
-    commit: async (event: MatrixEvent, stillCurrent: () => boolean) => {
-      const [raw] = serializeEventsForCache(room, [event]);
-      if (raw)
-        await refreshExistingCachedEvent(
-          lease,
-          room.roomId,
-          raw,
-          collectSnapshotAttachmentOwners(room, [raw], [event]),
-          stillCurrent
-        );
-    },
   };
 };
 

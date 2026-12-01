@@ -123,33 +123,70 @@ it('merges a remote edit and drops held roots on tombstones or thread summaries'
   expect(request).toHaveBeenCalledTimes(3);
 });
 
-it('preserves surviving replies on a redacted root through discovery and room persistence', async () => {
-  const { room, request, options } = setup();
-  const rootId = '$redacted-root';
-  const reply = {
-    ...text('$reply', 130),
-    content: {
-      msgtype: 'm.text',
-      body: 'surviving reply',
-      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
-    },
-  };
-  const bundle = { count: 1, latest_event: reply };
-  const removed = tombstone(text(rootId, 100));
-  const raw = {
-    ...removed,
-    unsigned: { ...removed.unsigned, 'm.relations': { 'm.thread': bundle } },
-  };
-  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
-  request.mockResolvedValueOnce({ start: 'edge', chunk: [raw] });
-  await loadRoomStandaloneRoots(options);
-  const held = room.getKnownEvent(rootId)!;
-  expect(held.isRedacted()).toBe(true);
-  expect(held.getUnsigned()['m.relations']?.['m.thread']).toEqual(bundle);
-  await persistRoomEventCacheSnapshot({ sessionId, room, events: [held] }).write;
-  const saved = await loadCachedRoomEvent(sessionId, roomId, rootId);
-  expect(saved?.unsigned?.['m.relations']?.['m.thread']).toEqual(bundle);
-});
+it.each(['server tombstone', 'held root'] as const)(
+  'preserves surviving replies when discovery maps a %s',
+  async (mode) => {
+    const { room, request, options } = setup();
+    const rootId = '$redacted-root';
+    const reply = {
+      ...text('$reply', 130),
+      content: {
+        msgtype: 'm.text',
+        body: 'surviving reply',
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+      },
+    };
+    const bundle = { count: 1, latest_event: reply };
+    const original = text(rootId, 100);
+    if (mode === 'held root') await saveRoomEventsToCache(sessionId, roomId, [original], 'edge');
+    const removed = tombstone(original);
+    const raw = {
+      ...removed,
+      unsigned: { ...removed.unsigned, 'm.relations': { 'm.thread': bundle } },
+    };
+    room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+    let before: MatrixEvent | undefined;
+    request.mockImplementationOnce(async () => {
+      before = room.getKnownEvent(rootId);
+      if (mode === 'held root') expect(before?.isRedacted()).toBe(false);
+      return { start: 'edge', chunk: [raw] };
+    });
+    await loadRoomStandaloneRoots(options);
+    const held = room.getKnownEvent(rootId)!;
+    if (mode === 'held root') expect(held).toBe(before);
+    expect(held.isRedacted()).toBe(true);
+    expect(held.getUnsigned()['m.relations']?.['m.thread']).toEqual(bundle);
+    await persistRoomEventCacheSnapshot({ sessionId, room, events: [held] }).write;
+    const saved = await loadCachedRoomEvent(sessionId, roomId, rootId);
+    expect(saved?.unsigned?.['m.relations']?.['m.thread']).toEqual(bundle);
+  }
+);
+
+it.each(['same page', 'across pages'] as const)(
+  'applies an unbundled edit found %s without placing or caching it',
+  async (paging) => {
+    const { room, request, options } = setup();
+    const root = { ...text('$question', 100), content: { msgtype: 'm.text', body: 'Monday' } };
+    const replacement = edit(root.event_id, 'Tuesday');
+    room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+    if (paging === 'same page')
+      request.mockResolvedValueOnce({ start: 'edge', chunk: [replacement, root] });
+    else
+      request
+        .mockResolvedValueOnce({ start: 'edge', end: 'older', chunk: [replacement] })
+        .mockResolvedValueOnce({ start: 'older', chunk: [root] });
+    await loadRoomStandaloneRoots(options);
+    const cards = withStandaloneThreadRoots([], room, [], getRoomStandaloneRoots(room), () => true);
+    expect(cards.map(({ event }) => [event.getId(), event.getContent().body])).toEqual([
+      [root.event_id, 'Tuesday'],
+    ]);
+    for (const id of [root.event_id, replacement.event_id]) {
+      expect(room.findTimelineEventById(id)).toBeUndefined();
+      expect(await loadCachedRoomEvent(sessionId, roomId, id)).toBeUndefined();
+    }
+    expect(room.getLiveTimeline().getEvents()).toEqual([]);
+  }
+);
 
 it('reconciles edits and redactions in committed gap pages for a remote-only root', async () => {
   const { room, mx, options, request, commit } = setup();

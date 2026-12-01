@@ -1,6 +1,5 @@
 import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from './editEvent';
-import { getAppliedEdit } from './protocol/untrustedContent';
 import { getLatestEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -628,18 +627,6 @@ export const mergeRawEventRevisions = (
   return withMergedRelations(incoming, current, incoming, replacement, relationSnapshotMode);
 };
 
-/** A pin's unchanged revision was superseded by an older edit or by the original. */
-export const getRetractedEditId = (event: MatrixEvent, authoritative: Partial<IEvent>) => {
-  const previous = getAppliedEdit(event) ?? getSerializedReplacementEvent(event);
-  const before = getReplacementRevision(event.getSender(), previous?.event);
-  const incoming = getReplacementRevision(authoritative.sender, getRawReplacement(authoritative));
-  return before &&
-    before.eventId !== incoming?.eventId &&
-    compareReplacementRevision(incoming, before) < 0
-    ? before.eventId
-    : undefined;
-};
-
 /**
  * Map a raw event without ever triggering the SDK mapper's reuse branch:
  * that branch permanently sets the mapper instance's `preventReEmit` flag,
@@ -665,13 +652,11 @@ export const mergeSameIdEventRevision = ({
   rawEvent,
   mapEvent,
   room,
-  replacementSnapshot = 'partial',
 }: {
   liveEvent: MatrixEvent;
   rawEvent: Partial<IEvent>;
   mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent;
   room: Room;
-  replacementSnapshot?: RelationSnapshotMode | undefined;
 }): MatrixEvent => {
   const mapDetached = (raw: Partial<IEvent>): MatrixEvent => mapEventDetached(room, mapEvent, raw);
 
@@ -680,23 +665,23 @@ export const mergeSameIdEventRevision = ({
     liveEvent.makeRedacted(mapDetached(rawRedactedBecause), room, false);
   }
 
-  if (liveEvent.isRedacted()) return liveEvent;
+  if (liveEvent.isRedacted()) {
+    const held = liveEvent.event;
+    const merged = mergeRedactedRawEvent(held, held, rawEvent, 'partial');
+    liveEvent.setUnsigned(merged.unsigned ?? {});
+    return liveEvent;
+  }
 
   // Snapshot all replacement candidates before mutating the live event, so a
   // stale bundled edit can never transiently downgrade a newer streamed edit.
   const incomingEvent = new MatrixEvent(rawEvent);
   const incomingReplacement = getSerializedReplacementEvent(incomingEvent);
-  const authoritative = replacementSnapshot === 'authoritative';
-  // The fresh /event bundle also describes removal or rollback of a cached edit.
-  const currentReplacement =
-    (authoritative ? getAppliedEdit(liveEvent) : liveEvent.replacingEvent()) ?? undefined;
+  const currentReplacement = liveEvent.replacingEvent() ?? undefined;
   const serializedLiveReplacement = getSerializedReplacementEvent(liveEvent);
   const isKnownRedactedEvent = createIsKnownRedacted(room, new Set<string>());
   const isKnownRedacted = (replacement: MatrixEvent | undefined): boolean =>
     !!replacement && isKnownRedactedEvent(replacement);
-  const candidates = authoritative
-    ? [incomingReplacement]
-    : [currentReplacement, serializedLiveReplacement, incomingReplacement];
+  const candidates = [currentReplacement, serializedLiveReplacement, incomingReplacement];
   const redactedReplacementIds = new Set(
     candidates
       .filter(isKnownRedacted)
