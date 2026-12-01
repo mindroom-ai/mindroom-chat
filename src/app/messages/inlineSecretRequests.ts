@@ -29,14 +29,15 @@ export type InlineSecretRequest = {
 };
 
 /**
- * Mounted lines own their cards. A card stays claimed if the virtualizer evicts its reply,
- * so scrolling does not change row heights and the range that depends on them.
+ * A mounted line claims its card's standalone row. The claim outlives virtualizer eviction
+ * to keep row heights stable. It ends when the reply stops drawing the line, remounts without
+ * it, is folded away, or loses permission to draw it.
  */
 export type DrawnSecretRequests = {
   subscribe: (listener: () => void) => () => void;
-  /** Claimed cards; the snapshot changes only when the claims change. */
+  /** Claimed card IDs, including detached claims; only adding or removing an ID changes this. */
   getIds: () => ReadonlySet<string>;
-  /** Who mounted the card's line. */
+  /** The mounted drawer, if any. A detached claim has no drawer. */
   drawerOf: (cardId: string) => object | undefined;
   /** Whether the card's mounted line shows, not kept hidden with its reply's calls. */
   shows: (cardId: string) => boolean;
@@ -56,18 +57,13 @@ export type DrawnSecretRequests = {
 };
 
 export const createDrawnSecretRequests = (): DrawnSecretRequests => {
-  const drawers = new Map<string, object>();
-  const drawerHidden = new Set<string>();
-  const claimed = new Set<string>();
+  // An absent key is unclaimed; a null value keeps the claim without a mounted drawer.
+  const claims = new Map<string, { drawer: object; hidden: boolean } | null>();
   const listeners = new Set<() => void>();
   let ids: ReadonlySet<string> = EMPTY_IDS;
   const notify = (idsChanged: boolean) => {
-    if (idsChanged) ids = claimed.size === 0 ? EMPTY_IDS : new Set(claimed);
+    if (idsChanged) ids = claims.size === 0 ? EMPTY_IDS : new Set(claims.keys());
     [...listeners].forEach((listener) => listener());
-  };
-  const setDrawerHidden = (cardId: string, hidden: boolean) => {
-    if (hidden) drawerHidden.add(cardId);
-    else drawerHidden.delete(cardId);
   };
   return {
     subscribe: (listener) => {
@@ -75,52 +71,42 @@ export const createDrawnSecretRequests = (): DrawnSecretRequests => {
       return () => listeners.delete(listener);
     },
     getIds: () => ids,
-    drawerOf: (cardId) => drawers.get(cardId),
-    shows: (cardId) => drawers.has(cardId) && !drawerHidden.has(cardId),
+    drawerOf: (cardId) => claims.get(cardId)?.drawer,
+    shows: (cardId) => {
+      const current = claims.get(cardId);
+      return Boolean(current && !current.hidden);
+    },
     take: (cardId, drawer, hidden = false) => {
-      const current = drawers.get(cardId);
-      if (current === drawer) {
-        if (hidden !== drawerHidden.has(cardId)) {
-          setDrawerHidden(cardId, hidden);
-          notify(false);
-        }
-        return true;
-      }
-      if (current && (hidden || !drawerHidden.has(cardId))) return false;
-      drawers.set(cardId, drawer);
-      setDrawerHidden(cardId, hidden);
-      const idsChanged = !claimed.has(cardId);
-      claimed.add(cardId);
-      notify(idsChanged);
+      const current = claims.get(cardId);
+      if (current?.drawer === drawer) {
+        if (current.hidden === hidden) return true;
+      } else if (current && (hidden || !current.hidden)) return false;
+      claims.set(cardId, { drawer, hidden });
+      notify(current === undefined);
       return true;
     },
     release: (cardId, drawer) => {
-      if (drawers.get(cardId) !== drawer) return;
-      drawers.delete(cardId);
-      drawerHidden.delete(cardId);
-      notify(claimed.delete(cardId));
+      if (claims.get(cardId)?.drawer !== drawer) return;
+      claims.delete(cardId);
+      notify(true);
     },
     detach: (cardId, drawer) => {
-      if (drawers.get(cardId) !== drawer) return;
-      drawers.delete(cardId);
-      drawerHidden.delete(cardId);
+      if (claims.get(cardId)?.drawer !== drawer) return;
+      claims.set(cardId, null);
       notify(false);
     },
     reconcile: (cardIds) => {
       let idsChanged = false;
       for (const id of cardIds) {
-        if (!drawers.has(id) && claimed.delete(id)) idsChanged = true;
+        if (claims.get(id) === null && claims.delete(id)) idsChanged = true;
       }
       if (idsChanged) notify(true);
     },
     prune: (allowedCardIds) => {
       let idsChanged = false;
-      // Every drawer also has a claim.
-      for (const id of claimed) {
+      for (const id of claims.keys()) {
         if (allowedCardIds.has(id)) continue;
-        claimed.delete(id);
-        drawers.delete(id);
-        drawerHidden.delete(id);
+        claims.delete(id);
         idsChanged = true;
       }
       if (idsChanged) notify(true);
@@ -280,14 +266,12 @@ export const SecretRequestRowScopeContext = createContext<SecretRequestRowScope 
 );
 
 /**
- * For the place a reply would draw a card's line (`wanted`), kept `hidden` while its reply hides
- * its calls: whether to mount the line, on `lineRef`, and whether the place is not the line's
- * (`taken`), which leaves it an ordinary tool line: another place has the line mounted (and
- * shown, unless this one is hidden too), or this one is in a `<details>` of the page, which
- * would hide the line while closed and the card's row with it. The line is the card's from the
- * commit that mounts it to the one that unmounts it; of two that mount in one commit the first
- * keeps it, and the other, as one in a `<details>`, gives way before the paint. A shown line
- * takes the card from a hidden one, which gives way.
+ * Mount the requested card's line on `lineRef`, even when `hidden` with the reply's calls.
+ * If the place is `taken` by another mounted drawer or is inside a `<details>`, render an
+ * ordinary tool line instead. A shown line can take over from a hidden one.
+ *
+ * The mounted line claims the standalone row. Unmounting normally releases the claim, but
+ * virtualizer eviction detaches only the drawer. A detached claim does not block a new drawer.
  */
 export const useSecretRequestLine = (
   cardId: string,

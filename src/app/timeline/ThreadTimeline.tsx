@@ -507,12 +507,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     const cards = secretRequestCards(threadEvents, (id) =>
       isMindroomAgentUserIdForViewer(id, viewerId)
     );
+    if (cards.length === 0) return EMPTY_IDS;
     const ids = new Set<string>();
     for (const card of cards) {
       const id = card.getId();
       if (id && parseSecretRequestContent(getRowContent(card))) ids.add(id);
     }
-    return ids;
+    return ids.size === 0 ? EMPTY_IDS : ids;
   }, [threadEvents, getRowContent, viewerId]);
   const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
     events: threadEvents,
