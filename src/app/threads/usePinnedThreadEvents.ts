@@ -11,6 +11,7 @@ import {
 import { hydrateLoadedEvent, useFetchRoomEvent } from '../event-store/cache/useRoomEvent';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { isZeroReplyStandaloneThreadRootEvent } from '../event-store/threads/compactThreadRootData';
+import { reconcileRoomStandaloneRootEvent } from '../event-store/threads/roomStandaloneRoots';
 import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -82,6 +83,7 @@ export const usePinnedThreadEvents = (
             !current.isRedacted() &&
             current.getContent() === beforeContent)
         ) {
+          reconcileRoomStandaloneRootEvent(room, fresh);
           queryClient.setQueryData(queryKey, fresh);
         }
       } catch {

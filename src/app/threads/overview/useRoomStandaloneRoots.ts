@@ -1,11 +1,9 @@
 import { MatrixEventEvent, RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { listenRoomThreadListChanges } from '../../event-store/threads/roomThreadList';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
-  adoptDeletedThreadStandaloneRoot,
   getRoomStandaloneRoots,
   getRoomStandaloneRootsStatus,
   loadRoomStandaloneRoots,
@@ -46,7 +44,6 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       if (!engine) reconcile(event);
       if (getRoomStandaloneRootsStatus(room) === 'loading') wake();
     };
-    const adopt = (thread: Thread) => adoptDeletedThreadStandaloneRoot(room, thread.rootEvent);
     const cleanup = [
       listenRoomThreadListChanges(room, (id) => {
         if (id) reconcileRoomStandaloneRootEvent(room, id);
@@ -57,7 +54,6 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       engine?.offline?.subscribe?.(room.roomId, wake),
     ];
     room.on(RoomEvent.Timeline, onTimeline);
-    room.on(ThreadEvent.Delete, adopt);
     if (!engine) {
       room.on(RoomEvent.Redaction, reconcile);
       mx.on(MatrixEventEvent.Decrypted, reconcile);
@@ -69,7 +65,6 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       controller.abort();
       cleanup.forEach((stop) => stop?.());
       room.removeListener(RoomEvent.Timeline, onTimeline);
-      room.removeListener(ThreadEvent.Delete, adopt);
       if (!engine) {
         room.removeListener(RoomEvent.Redaction, reconcile);
         mx.removeListener(MatrixEventEvent.Decrypted, reconcile);

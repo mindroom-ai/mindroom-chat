@@ -7,23 +7,27 @@ import {
 import { isKnownRedactedEventId, mergeSameIdEventRevision } from '../../matrix/eventRevision';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
-import { decryptWithoutCacheWriteThrough } from '../cache/eventRepository';
+import { decryptWithoutCacheWriteThrough, hasBundledThreadReplies } from '../cache/eventRepository';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
 
-export const isStandaloneRoot = (
-  room: Room,
-  event: MatrixEvent,
-  id: string,
-  ignoreBundledThread = false
-) => {
+export const isStandaloneRoot = (room: Room, event: MatrixEvent, id: string) => {
   const thread = room.getThread(id);
   return (
     !thread?.length &&
     !thread?.replyToEvent &&
     !isKnownRedactedEventId(room, id) &&
-    (ignoreBundledThread || !event.getUnsigned()['m.relations']?.['m.thread']) &&
+    !hasBundledThreadReplies(event.getUnsigned()) &&
     isZeroReplyStandaloneThreadRootEvent(event)
   );
+};
+
+export const stripStaleThreadBundle = (event: MatrixEvent) => {
+  const unsigned = event.event.unsigned;
+  const relations = unsigned?.['m.relations'];
+  if (!relations || !(RelationType.Thread in relations)) return;
+  const remaining = { ...relations };
+  delete remaining[RelationType.Thread];
+  event.setUnsigned({ ...unsigned, 'm.relations': remaining });
 };
 const server = (sender: string) => sender.slice(sender.indexOf(':') + 1);
 const mayRedact = (room: Room, redaction: MatrixEvent, target: MatrixEvent) => {
@@ -76,29 +80,32 @@ export const reconcileStandaloneRoot = (
       return;
     }
   }
-  if (id && event.isRedacted() && root.getId() === id) roots.set(id, event);
-  else if (redactedId || relation?.rel_type === RelationType.Replace)
+  if (id && root.getId() === id) {
+    if (event.isRedacted()) roots.set(id, event);
+    else if (event !== root && !root.isRedacted())
+      mergeSameIdEventRevision({
+        room,
+        liveEvent: root,
+        rawEvent: event.event,
+        mapEvent: room.client.getEventMapper({ decrypt: true }),
+      });
+  } else if (redactedId || relation?.rel_type === RelationType.Replace)
     hydrateCachedEvents({ room, events: [root, ...(edit ? [edit] : []), event] });
   return true;
 };
 
 export type RawRoot = Partial<IEvent> & Pick<IEvent, 'event_id'>;
+type RootHydrationState = {
+  roots: Map<string, MatrixEvent>;
+  cachedIds: Set<string>;
+  isCurrent: () => boolean;
+};
 const HYDRATION_BATCH_SIZE = 200;
 /* eslint-disable no-await-in-loop -- Bound synchronous hydration and yield between batches. */
 export const hydrateStandaloneRoots = async (
   room: Room,
   events: RawRoot[],
-  {
-    roots,
-    cachedIds,
-    deletedThreadIds,
-    isCurrent,
-  }: {
-    roots: Map<string, MatrixEvent>;
-    cachedIds: Set<string>;
-    deletedThreadIds: ReadonlySet<string>;
-    isCurrent: () => boolean;
-  },
+  { roots, cachedIds, isCurrent }: RootHydrationState,
   signal: AbortSignal,
   cached: boolean
 ) => {
@@ -144,7 +151,8 @@ export const hydrateStandaloneRoots = async (
       batch.forEach((event) => {
         const id = event.getId();
         if (!id) return;
-        if (isStandaloneRoot(room, event, id, deletedThreadIds.has(id))) {
+        if (isStandaloneRoot(room, event, id)) {
+          stripStaleThreadBundle(event);
           roots.set(id, event);
           if (cached) cachedIds.add(id);
         } else if (event.isRedacted()) roots.set(id, event);

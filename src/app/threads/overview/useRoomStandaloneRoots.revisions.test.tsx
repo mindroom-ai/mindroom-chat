@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   ClientEvent,
   Direction,
@@ -9,7 +10,11 @@ import {
   type IEvent,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { clearRoomCachedContent, saveRoomEventsToCache } from '../../event-store/cache/db';
+import {
+  clearRoomCachedContent,
+  loadCachedRoomEvent,
+  saveRoomEventsToCache,
+} from '../../event-store/cache/db';
 import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db/cacheStoreDb';
 import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStoreMeta';
 import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
@@ -22,7 +27,9 @@ import {
   notifyStandaloneRootRecovery,
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
-import { buildCompactZeroReplyRootData } from '../../event-store/threads/compactThreadRootData';
+import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import { withStandaloneThreadRoots } from './useThreadIndex';
 import {
@@ -37,15 +44,20 @@ import {
 
 it('notifies mounted readers when the room lease is already revoked', async () => {
   const { room, request, wrapper } = setup();
+  const removeListener = vi.spyOn(room, 'removeListener');
+  const on = vi.spyOn(room, 'on');
   await saveRoomEventsToCache(sessionId, roomId, [text('$past', 100)], null);
   const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
   await waitFor(() => expect(result.current.standaloneRoots).toHaveLength(1));
+  const onThreadDelete = on.mock.calls.filter(([name]) => name === ThreadEvent.Delete).at(-1)?.[1];
   const listener = vi.fn();
   const unsubscribe = subscribeRoomStandaloneRoots(room, listener);
   revokeRoomCacheStoreWrites(sessionId, roomId);
   await clearRoomCachedContent(sessionId, roomId);
   expect(findRoomStandaloneRootEvent(room, '$past')).toBeUndefined();
   act(() => notifyStandaloneRootRecovery(room));
+  expect(onThreadDelete).toBeDefined();
+  expect(removeListener).toHaveBeenCalledWith(ThreadEvent.Delete, onThreadDelete);
   expect(listener).toHaveBeenCalledWith(true);
   expect(result.current.standaloneRoots).toEqual([]);
   unsubscribe();
@@ -246,79 +258,195 @@ it('reconciles SDK edits, detached redactions, and thread replies without a moun
   }
 });
 
-it('shows an older thread as standalone after its last reply is redacted, even with a stale summary', async () => {
-  const { mx, room, request, wrapper, options } = setup();
-  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-  const rootId = '$older';
-  const reply = (id: string, ts: number) =>
-    new MatrixEvent({
-      ...text(id, ts),
-      content: {
-        msgtype: 'm.text',
-        body: 'Sample reply',
-        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
-      },
+it.each(['edit', 'redaction'])(
+  'uses a fresh pinned /event %s in the pin and standalone catalog',
+  async (change) => {
+    const { mx, room, options } = setup();
+    const root = text('$pinned', 100);
+    await saveRoomEventsToCache(sessionId, roomId, [root], null);
+    await loadRoomStandaloneRoots(options);
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...text('$pin-state', 120),
+        type: 'm.room.pinned_events',
+        state_key: '',
+        content: { pinned: [root.event_id] },
+      }),
+    ]);
+    const fresh =
+      change === 'redaction'
+        ? { ...root, content: {}, unsigned: { redacted_because: redaction(root.event_id) } }
+        : {
+            ...root,
+            unsigned: {
+              'm.relations': { 'm.replace': edit(root.event_id, 'Fresh edit from the server') },
+            },
+          };
+    let completeFetch!: (event: IEvent) => void;
+    const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(
+      new Promise((resolve) => {
+        completeFetch = resolve;
+      })
+    );
+    const client = new QueryClient();
+    client.setQueryData([roomId, root.event_id, undefined], new MatrixEvent(structuredClone(root)));
+    const { result, unmount } = renderHook(() => usePinnedThreadEvents(room, true), {
+      wrapper: ({ children }) => (
+        <MatrixClientProvider value={mx}>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </MatrixClientProvider>
+      ),
     });
-  const lastReply = reply('$last-reply', 40);
-  const root = {
-    ...text(rootId, 30),
-    unsigned: { 'm.relations': { 'm.thread': { count: 1, latest_event: lastReply.event } } },
-  };
-  await saveRoomEventsToCache(sessionId, roomId, [root], null);
-  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
-  vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root);
-  vi.spyOn(mx, 'getOrCreateFilter').mockResolvedValue('thread-filter');
-  request.mockResolvedValueOnce({ start: '', chunk: [structuredClone(root)] });
-  await room.fetchRoomThreads();
-  request.mockClear();
-  const thread = room.getThread(rootId)!;
-  thread.addEvents([mx.getEventMapper()({ ...lastReply.event })], false);
-  expect(thread.length).toBe(1);
-  expect(room.findEventById('$last-reply')?.threadRootId).toBe(rootId);
-  const onDelete = vi.fn();
-  room.on(ThreadEvent.Delete, onDelete);
-  const { result } = renderHook(
-    () => {
-      const { standaloneRoots, settled } = useRoomStandaloneRoots(room, true);
-      const roomSurfaceEntries = withStandaloneThreadRoots(
+    const rows = () =>
+      withStandaloneThreadRoots([], room, result.current, getRoomStandaloneRoots(room), () => true);
+    try {
+      await waitFor(() => expect(fetch).toHaveBeenCalledWith(roomId, root.event_id));
+      expect(rows()[0]?.event.getContent().body).toBe('Sample question');
+      await act(async () => completeFetch(fresh));
+      const expected = change === 'redaction' ? [] : ['Fresh edit from the server'];
+      const bodies = (events: readonly MatrixEvent[]) =>
+        events.map((event) => event.getContent().body);
+      await waitFor(() => expect(bodies(result.current)).toEqual(expected));
+      expect(bodies(getRoomStandaloneRoots(room))).toEqual(expected);
+      expect(bodies(rows().map(({ event }) => event))).toEqual(expected);
+      if (change === 'edit') expect(rows()[0]?.event).toBe(result.current[0]);
+
+      notifyStandaloneRootRecovery(room);
+      await loadRoomStandaloneRoots(options);
+      expect(bodies(getRoomStandaloneRoots(room))).toEqual(expected);
+    } finally {
+      unmount();
+      client.clear();
+    }
+  }
+);
+
+it.each(['mounted', 'unmounted'])(
+  'adopts a thread after last-reply redaction with Compact %s, including after a cache reread',
+  async (compact) => {
+    const { mx, room, request, wrapper, options } = setup();
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const rootId = '$older';
+    const reply = (id: string, ts: number) =>
+      new MatrixEvent({
+        ...text(id, ts),
+        content: {
+          msgtype: 'm.text',
+          body: 'Sample reply',
+          'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+        },
+      });
+    const lastReply = reply('$last-reply', 40);
+    const root = {
+      ...text(rootId, 30),
+      unsigned: {
+        'm.relations': {
+          'm.thread': {
+            count: 1,
+            latest_event: lastReply.event,
+            'io.mindroom.latest_reply': lastReply.event,
+          },
+        },
+      },
+    };
+    await saveRoomEventsToCache(sessionId, roomId, [root], null);
+    await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root);
+    vi.spyOn(mx, 'getOrCreateFilter').mockResolvedValue('thread-filter');
+    request.mockResolvedValueOnce({ start: '', chunk: [structuredClone(root)] });
+    await room.fetchRoomThreads();
+    request.mockClear();
+    const thread = room.getThread(rootId)!;
+    thread.addEvents([mx.getEventMapper()({ ...lastReply.event })], false);
+    expect(thread.length).toBe(1);
+    expect(room.findEventById('$last-reply')?.threadRootId).toBe(rootId);
+    const onDelete = vi.fn();
+    room.on(ThreadEvent.Delete, onDelete);
+    const mountCompact = () => renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
+    const first = mountCompact();
+    await waitFor(() => expect(first.result.current.settled).toBe(true));
+    expect(first.result.current.standaloneRoots).toEqual([]);
+    expect(room.getUnfilteredTimelineSet().findEventById(rootId)).toBeUndefined();
+    const before = thread.rootEvent?.getUnsigned()['m.relations'];
+    expect(before?.['m.thread']).toBeDefined();
+    if (compact === 'unmounted') first.unmount();
+
+    await act(async () => {
+      await room.addLiveEvents([new MatrixEvent(redaction('$last-reply'))], { addToState: false });
+    });
+    expect(onDelete.mock.calls[0]?.[0]).toBe(thread);
+    expect(room.getThread(rootId)).toBeNull();
+    expect(before?.['m.thread']).toBeDefined();
+    expect(thread.rootEvent?.getUnsigned()['m.relations']?.['m.thread']).toBeUndefined();
+    const { result } = compact === 'unmounted' ? mountCompact() : first;
+    const checkRecord = () => {
+      const entries = withStandaloneThreadRoots(
         [],
         room,
         [],
-        standaloneRoots,
+        result.current.standaloneRoots,
         () => true
       );
-      const { ids } = buildCompactZeroReplyRootData({
+      expect(entries.map(({ event }) => event)).toEqual([thread.rootEvent]);
+      const record = buildThreadRecord({
         room,
-        roomSurfaceEntries,
-        knownThreadRootIds: [],
+        threadRootId: rootId,
+        threadRootEvent: entries[0]!.event,
       });
-      return { ids, settled };
-    },
-    { wrapper }
+      expect(record.presentation.messageCount).toBe(0);
+      expect(record.presentation.latestReplyPreviewText ?? '').not.toContain('Sample reply');
+    };
+    await waitFor(checkRecord);
+
+    await saveRoomEventsToCache(sessionId, roomId, [redaction('$last-reply')]);
+    expect(
+      (await loadCachedRoomEvent(sessionId, roomId, rootId))?.unsigned?.['m.relations']?.[
+        'm.thread'
+      ]?.count
+    ).toBe(0);
+    await act(async () => {
+      notifyStandaloneRootRecovery(room);
+      await loadRoomStandaloneRoots(options);
+    });
+    await waitFor(checkRecord);
+    expect(request).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await room.addLiveEvents([reply('$new-reply', 150)], { addToState: false });
+    });
+    await waitFor(() => expect(room.getThread(rootId)?.length).toBeGreaterThan(0));
+    await waitFor(() => expect(result.current.standaloneRoots).toEqual([]));
+  }
+);
+
+it('discards a stranded preview from a zero-count cached thread bundle on cold load', async () => {
+  const { room, request, options } = setup();
+  const rootId = '$older';
+  const stale = text('$deleted-reply', 40);
+  stale.content = {
+    msgtype: 'm.text',
+    body: 'Deleted preview',
+    'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+  };
+  await saveRoomEventsToCache(
+    sessionId,
+    roomId,
+    [
+      {
+        ...text(rootId, 30),
+        unsigned: {
+          'm.relations': { 'm.thread': { count: 0, 'io.mindroom.latest_reply': stale } },
+        },
+      },
+    ],
+    null
   );
-  await waitFor(() => expect(result.current.settled).toBe(true));
-  expect(result.current.ids).toEqual([]);
-  expect(room.getUnfilteredTimelineSet().findEventById(rootId)).toBeUndefined();
-
-  await act(async () => {
-    await room.addLiveEvents([new MatrixEvent(redaction('$last-reply'))], { addToState: false });
-  });
-  expect(onDelete.mock.calls[0]?.[0]).toBe(thread);
-  expect(room.getThread(rootId)).toBeNull();
-  expect(thread.rootEvent?.getUnsigned()['m.relations']?.['m.thread']).toBeDefined();
-  await waitFor(() => expect(result.current.ids).toEqual([rootId]));
-
-  await act(async () => {
-    notifyStandaloneRootRecovery(room);
-    await loadRoomStandaloneRoots(options);
-  });
-  expect(result.current.ids).toEqual([rootId]);
-  expect(findRoomStandaloneRootEvent(room, rootId)).toBeDefined();
+  await loadRoomStandaloneRoots(options);
+  const root = findRoomStandaloneRootEvent(room, rootId);
+  expect(root?.getId()).toBe(rootId);
+  expect(root?.getUnsigned()['m.relations']?.['m.thread']).toBeUndefined();
+  const record = buildThreadRecord({ room, threadRootId: rootId, threadRootEvent: root! });
+  expect(record.presentation.messageCount).toBe(0);
+  expect(record.presentation.latestReplyPreviewText ?? '').not.toContain('Deleted preview');
   expect(request).not.toHaveBeenCalled();
-
-  await act(async () => {
-    await room.addLiveEvents([reply('$new-reply', 150)], { addToState: false });
-  });
-  await waitFor(() => expect(room.getThread(rootId)?.length).toBeGreaterThan(0));
-  await waitFor(() => expect(result.current.ids).toEqual([]));
 });

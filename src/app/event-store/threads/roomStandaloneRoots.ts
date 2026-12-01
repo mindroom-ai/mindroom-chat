@@ -1,4 +1,5 @@
 import { Direction, Filter, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { waitForScheduledWork } from '../../lib/waitForScheduledWork';
@@ -19,6 +20,7 @@ import {
   hydrateStandaloneRoots,
   reconcileStandaloneRoot,
   isStandaloneRoot,
+  stripStaleThreadBundle,
   type RawRoot,
 } from './roomStandaloneRootEvents';
 
@@ -38,11 +40,11 @@ type CacheRead = Omit<
 >;
 type Catalog = {
   isCurrent: () => boolean;
+  onThreadDelete: (thread: Thread) => void;
   roots: Map<string, MatrixEvent>;
   cachedIds: Set<string>;
   snapshot?: MatrixEvent[];
   cache?: CacheRead | null; // undefined: unchecked; null: unavailable.
-  deletedThreadIds: Set<string>;
   nextToken?: string;
   status: Status;
   work?: { owner: AbortSignal; abort: AbortController; promise: Promise<void> };
@@ -83,18 +85,18 @@ export const getRoomStandaloneRoots = (room: Room): readonly MatrixEvent[] => {
     .flatMap(([id, root]) => {
       if (root.isRedacted()) return [];
       const event = room.findEventById(id) ?? root;
-      return isStandaloneRoot(room, event, id, catalog.deletedThreadIds.has(id)) ? [event] : [];
+      return isStandaloneRoot(room, event, id) ? [event] : [];
     })
     .sort((a, b) => b.getTs() - a.getTs()));
 };
 export const findRoomStandaloneRootEvent = (room: Room, id: string) => {
-  const catalog = currentCatalog(room);
-  const root = catalog?.roots.get(id);
-  if (root && isStandaloneRoot(room, root, id, catalog?.deletedThreadIds.has(id))) return root;
-  return undefined;
+  const root = currentCatalog(room)?.roots.get(id);
+  return root && isStandaloneRoot(room, root, id) ? root : undefined;
 };
 export const isRoomStandaloneRootRedacted = (room: Room, id: string) =>
   currentCatalog(room)?.roots.get(id)?.isRedacted() === true;
+export const isRoomStandaloneRootCached = (room: Room, id: string) =>
+  currentCatalog(room)?.cachedIds.has(id) === true;
 
 export const findKnownThreadRootEvent = (
   room: Pick<Room, 'getThread'> & Partial<Pick<Room, 'getUnfilteredTimelineSet' | 'findEventById'>>,
@@ -118,20 +120,19 @@ export const reconcileRoomStandaloneRootEvent = (
   live = false
 ) => {
   const catalog = currentCatalog(room);
-  if (!catalog?.roots.size && !catalog?.deletedThreadIds.size) return;
-  const id = typeof event === 'string' ? event : (event.threadRootId ?? event.getId());
-  const thread = id && catalog.deletedThreadIds.has(id) ? room.getThread(id) : undefined;
-  const restored =
-    id && (thread?.length || thread?.replyToEvent) && catalog.deletedThreadIds.delete(id);
-  if (reconcileStandaloneRoot(room, catalog.roots, event, live) || restored) changed(room, catalog);
+  if (catalog?.roots.size && reconcileStandaloneRoot(room, catalog.roots, event, live))
+    changed(room, catalog);
 };
 
-export const adoptDeletedThreadStandaloneRoot = (room: Room, root: MatrixEvent | undefined) => {
-  const catalog = currentCatalog(room);
+const adoptDeletedThreadStandaloneRoot = (
+  room: Room,
+  catalog: Catalog,
+  root: MatrixEvent | undefined
+) => {
   const id = root?.getId();
-  if (!catalog || !root || !id || !isZeroReplyStandaloneThreadRootEvent(root)) return;
+  if (!root || !id || !isZeroReplyStandaloneThreadRootEvent(root)) return;
   if (isKnownRedactedEventId(room, id) || catalog.roots.get(id)?.isRedacted()) return;
-  catalog.deletedThreadIds.add(id);
+  stripStaleThreadBundle(root);
   catalog.roots.set(id, root);
   changed(room, catalog);
 };
@@ -140,8 +141,10 @@ const invalidate = (room: Room, reset: boolean, events?: readonly MatrixEvent[])
   const catalog = catalogs.get(room);
   if (!catalog) return;
   catalog.work?.abort.abort();
-  if (!catalog.isCurrent()) catalogs.delete(room);
-  else {
+  if (!catalog.isCurrent()) {
+    room.removeListener(ThreadEvent.Delete, catalog.onThreadDelete);
+    catalogs.delete(room);
+  } else {
     events?.forEach((event) => reconcileRoomStandaloneRootEvent(room, event));
     delete catalog.cache;
     if (reset || catalog.status !== 'error') delete catalog.nextToken;
@@ -180,8 +183,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       if (!before && !cache.nextBefore) {
         const ids = new Set(events.map((event) => event.event_id));
         catalog.cachedIds.forEach((id) => {
-          if (ids.has(id) || catalog.deletedThreadIds.has(id)) return;
-          if (!catalog.roots.get(id)?.isRedacted()) catalog.roots.delete(id);
+          if (!ids.has(id) && !catalog.roots.get(id)?.isRedacted()) catalog.roots.delete(id);
         });
         catalog.cachedIds = ids;
         delete catalog.snapshot;
@@ -260,15 +262,22 @@ export const loadRoomStandaloneRoots = (options: Options, more = false): Promise
   if (owner.aborted) return Promise.resolve();
   let catalog = currentCatalog(room);
   if (!catalog) {
+    const previous = catalogs.get(room);
+    if (previous) room.removeListener(ThreadEvent.Delete, previous.onThreadDelete);
     const leaseIsCurrent = captureRoomCacheLease(sessionId, room.roomId);
+    const onThreadDelete = (thread: Thread) => {
+      if (created.isCurrent()) adoptDeletedThreadStandaloneRoot(room, created, thread.rootEvent);
+      else room.removeListener(ThreadEvent.Delete, onThreadDelete);
+    };
     const created: Catalog = {
       isCurrent: () => leaseIsCurrent() && catalogs.get(room) === created,
+      onThreadDelete,
       roots: new Map(),
       cachedIds: new Set(),
-      deletedThreadIds: new Set(),
       status: 'loading',
     };
     catalogs.set(room, created);
+    room.on(ThreadEvent.Delete, onThreadDelete);
     catalog = created;
   }
   const active = catalog.work;

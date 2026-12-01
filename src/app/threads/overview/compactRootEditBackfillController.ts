@@ -11,7 +11,10 @@ import { afterNextPaint } from '../../lib/nextPaint';
 import type { PersistRoomEventCache } from '../../event-store/engine/enginePersistFacade';
 import { getLatestEdit } from '../../matrix/room';
 import { logEditDebug } from '../../matrix/protocol/editDebug';
-import { findRoomStandaloneRootEvent } from '../../event-store/threads/roomStandaloneRoots';
+import {
+  findRoomStandaloneRootEvent,
+  isRoomStandaloneRootCached,
+} from '../../event-store/threads/roomStandaloneRoots';
 import { markThreadEditBackfillAttempted } from '../../event-store/threads/threadEditBackfill';
 import { getCompactRootEventsNeedingBackfill } from '../open/threadBootstrap';
 
@@ -161,10 +164,15 @@ export const useCompactRootEditBackfillController = ({
       await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
       if (updatedEvents.length > 0 && !cancelled) {
-        // Filtered history is not a room timeline source.
+        // Repair existing room cache rows, but don't persist roots from filtered history alone.
         const cacheableEvents = updatedEvents.filter((event) => {
           const id = event.getId();
-          return !id || room.findEventById(id) || findRoomStandaloneRootEvent(room, id) !== event;
+          return (
+            !id ||
+            room.findEventById(id) ||
+            findRoomStandaloneRootEvent(room, id) !== event ||
+            isRoomStandaloneRootCached(room, id)
+          );
         });
         if (cacheableEvents.length) persistRoomEventCache(cacheableEvents);
         setOverviewRefreshCounter((value) => value + 1);

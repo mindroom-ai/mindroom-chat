@@ -315,15 +315,15 @@ it('names a detached parent and updates its forks when standalone history change
   const options = { room, sessionId: 'detached-fork-test', signal: new AbortController().signal };
   room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
   const request = vi.spyOn(mx, 'createMessagesRequest');
+  const title = renderHook(() => useThreadTitle(room, '$parent', undefined, undefined));
+  expect(title.result.current).toBe('Thread started');
   request.mockResolvedValueOnce({ start: 'edge', chunk: [parent] });
-  await loadRoomStandaloneRoots(options);
-  const { result, unmount } = renderHook(() => ({
-    title: useThreadTitle(room, '$parent', undefined, undefined),
-    forks: useThreadForks(room, '$parent'),
-  }));
+  await act(async () => loadRoomStandaloneRoots(options));
   expect(room.findEventById('$parent')).toBeUndefined();
-  expect(result.current.title).toBe('Sample parent title');
-  expect(result.current.forks.size).toBe(0);
+  await waitFor(() => expect(title.result.current).toBe('Sample parent title'));
+  title.unmount();
+  const { result, unmount } = renderHook(() => useThreadForks(room, '$parent'));
+  expect(result.current.size).toBe(0);
 
   request.mockResolvedValueOnce({ start: 'edge', chunk: [fork] });
   await act(async () => {
@@ -332,7 +332,7 @@ it('names a detached parent and updates its forks when standalone history change
   });
   expect(room.findEventById('$fork')).toBeUndefined();
   await waitFor(
-    () => expect(result.current.forks.get('$point')).toEqual([{ threadId: '$fork', ts: 10 }]),
+    () => expect(result.current.get('$point')).toEqual([{ threadId: '$fork', ts: 10 }]),
     { timeout: 3_000 }
   );
   unmount();

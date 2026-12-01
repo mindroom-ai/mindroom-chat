@@ -2012,6 +2012,12 @@ export const deleteThreadEventFromCacheByEventId = (
 ): Promise<string[]> =>
   new Promise((settle) => enqueueRoomDelete(sessionId, roomId, { eventId, settle }));
 
+export const hasBundledThreadReplies = (unsigned: IEvent['unsigned'] | undefined): boolean => {
+  const thread = unsigned?.['m.relations']?.['m.thread'];
+  if (!thread || typeof thread !== 'object') return false;
+  return typeof thread.count !== 'number' || thread.count > 0 || !!thread.latest_event;
+};
+
 /** Shared by the room-scope cursor and the filtered history reader, before SDK mapping. */
 export const isRawStandaloneRootCandidate = (
   raw: Partial<IEvent>,
@@ -2021,7 +2027,7 @@ export const isRawStandaloneRootCandidate = (
   return (
     (raw.type === 'm.room.message' || raw.type === 'm.room.encrypted') &&
     !raw.unsigned?.redacted_because &&
-    !raw.unsigned?.['m.relations']?.['m.thread'] &&
+    !hasBundledThreadReplies(raw.unsigned) &&
     relation !== 'm.thread' &&
     relation !== 'm.replace' &&
     typeof raw.event_id === 'string' &&
