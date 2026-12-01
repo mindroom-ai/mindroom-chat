@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # The checks a commit passes before the coordinator pushes it to GitHub.
 #
-# Usage: scripts/push-gate.sh <checkout> --slot <n> [--rev <commit>] [--base <rev>]
+# Usage: scripts/push-gate.sh <checkout> (--slot <n> | --fast) [--rev <commit>] [--base <rev>]
 #   scripts/push-gate.sh ~/Work/mindroom-client-new --slot 46
 #
 # <checkout> is the clone the push goes out from. --rev is the commit to push (default its HEAD) and
 # --base what GitHub main already has (default origin/main), so base..rev is what the push adds.
 # --slot is the e2e slot of the smoke specs, or a list such as 46,47 that shares them out
 # (scripts/e2e-suite.sh --slots).
+# --fast runs the production build and bundle budget, tsc, strict, lint, and the license check
+# (when package inputs change). It skips design-only diffs and never starts the smoke stack.
 #
 # Every check reads the commit, never the working tree: the code checks run in an archive copy of it
 # that links the checkout's node_modules and has the commit's index, and the smoke specs in e2e-slot
@@ -65,11 +67,14 @@ main() {
   checkout="$1"
   shift
   slot=''
-  local rev=HEAD base=origin/main
+  local fast=0 slot_given=0 rev=HEAD base=origin/main
   while [ $# -gt 0 ]; do
     case "$1" in
-      --slot) slot="$2"; shift ;;
-      --slot=*) slot="${1#--slot=}" ;;
+      --fast) fast=1 ;;
+      --slot)
+        [ $# -gt 1 ] && [[ "$2" != --* ]] || die '--slot needs a value'
+        slot="$2"; slot_given=1; shift ;;
+      --slot=*) slot="${1#--slot=}"; slot_given=1 ;;
       --rev) rev="$2"; shift ;;
       --rev=*) rev="${1#--rev=}" ;;
       --base) base="$2"; shift ;;
@@ -78,19 +83,39 @@ main() {
     esac
     shift
   done
-  [ -n "$slot" ] || die '--slot <n> is required'
+  if [ "$fast" = 1 ]; then
+    [ "$slot_given" = 0 ] || die '--fast and --slot cannot be combined'
+    # A push hook may inherit a Git directory, index, or object store. Use only explicit paths.
+    unset $(git rev-parse --local-env-vars)
+  else
+    [ -n "$slot" ] || die '--slot <n> or --fast is required'
+  fi
   checkout="$(git -C "$checkout" rev-parse --show-toplevel)" || die "$checkout is not a checkout"
 
-  if ! node -e 'process.exit(+process.versions.node.split(".")[0] >= 24 ? 0 : 1)' 2>/dev/null; then
-    [ -z "${PUSH_GATE_NIX:-}" ] || die 'Node 24 is missing even in nix develop'
-    exec env PUSH_GATE_NIX=1 nix develop "$checkout" --command bash "$script" "${args[@]}"
-  fi
-
+  if [ "$fast" = 0 ]; then require_node "$script" "${args[@]}"; fi
   sha="$(git -C "$checkout" rev-parse --verify --quiet "$rev^{commit}")" || die "$rev is not a commit"
   base_sha="$(git -C "$checkout" rev-parse --verify --quiet "$base^{commit}")" || die "$base is not a commit"
-  local modules
-  modules="$(readlink -f "$checkout/node_modules")"
-  [ -d "$modules" ] || die "$checkout has no node_modules"
+  local modules package_changes init_args=(-q) object_format
+  if [ "$fast" = 1 ]; then
+    local design_changes
+    # Disabling rename detection exposes both paths of moves across the design boundary.
+    design_changes="$(git -C "$checkout" diff --name-only --no-renames "$base_sha...$sha" -- docs/design/)"
+    if [ "$base_sha" != "$sha" ] && [ -n "$design_changes" ] &&
+      git -C "$checkout" diff --quiet --no-renames --ignore-submodules=none "$base_sha...$sha" -- ':(exclude,glob)docs/design/**'; then
+      echo 'push-gate: all checks skipped (only docs/design/** changed)'
+      return 0
+    fi
+    require_node "$script" "${args[@]}"
+    package_changes="$(git -C "$checkout" diff --name-only --no-renames "$base_sha...$sha" -- package.json package-lock.json)"
+    object_format="$(git -C "$checkout" rev-parse --show-object-format)"
+    init_args+=(--template= "--object-format=$object_format")
+  fi
+  if [ "$fast" = 1 ] && [ ! -d "$checkout/node_modules" ]; then
+    modules="$(fallback_modules "$object_format")"
+  else
+    modules="$(readlink -f "$checkout/node_modules")"
+    [ -d "$modules" ] || die "$checkout has no node_modules"
+  fi
 
   local root="${PUSH_GATE_ROOT:-/tmp/mindroom-client-push-gate}"
   . "$(dirname "$script")/private-dir.sh"
@@ -98,15 +123,28 @@ main() {
   # Logs of gates nobody looked at for two days go.
   find "$root" -mindepth 1 -maxdepth 1 -type d -mtime +2 -exec rm -rf {} +
   work="$root/${sha:0:12}-$(date +%Y%m%dT%H%M%S)"
+  if [ "$fast" = 1 ]; then work="$(mktemp -d "$work-XXXXXX")"; fi
   logs="$work/logs"
   results="$work/results"
   tree="$work/tree"
   mkdir -p "$logs" "$results" "$tree"
   git -C "$checkout" archive "$sha" | tar -x -C "$tree"
-  ln -s "$modules" "$tree/node_modules"
+  if [ "$fast" = 1 ]; then
+    # Vite (including nested config loads) writes caches under the nearest node_modules.
+    # Share the packages and .bin, not the directory that gets those writes or its dot caches.
+    local entry links=()
+    mkdir "$tree/node_modules"
+    for entry in "$modules"/* "$modules"/.bin; do
+      if [ -d "$entry" ]; then links+=("$entry"); fi
+    done
+    [ ${#links[@]} -eq 0 ] || ln -s "${links[@]}" "$tree/node_modules/"
+  else
+    ln -s "$modules" "$tree/node_modules"
+  fi
   # A repository whose index and HEAD are the commit's, reading the checkout's objects: unit tests
   # read the index (src/build/executableScripts.test.ts checks the executable bits there).
-  git init -q "$tree"
+  git init "${init_args[@]}" "$tree"
+  if [ "$fast" = 1 ]; then git -C "$tree" config core.hooksPath /dev/null; fi
   echo "$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)/objects" \
     >"$tree/.git/objects/info/alternates"
   git -C "$tree" read-tree "$sha"
@@ -121,33 +159,124 @@ main() {
 
   # Every check runs in the background, the e2e run too: `wait` returns on a signal, so an
   # interrupted gate stops its checks at once.
+  local checks=(build tsc strict lint) vitest_pid
   run_check build check_build &
   local build_pid=$!
-  run_check vitest check_vitest &
-  local vitest_pid=$!
+  if [ "$fast" = 0 ]; then
+    run_check vitest check_vitest &
+    vitest_pid=$!
+  fi
   run_check tsc check_tsc &
   run_check strict check_strict &
-  run_check lint check_lint &
-  run_check keys check_keys &
-  wait "$build_pid" "$vitest_pid"
-  if [ "$(cut -f 1 "$results/build")" = PASS ]; then
-    run_check e2e check_e2e &
+  if [ "$fast" = 1 ]; then
+    checks+=(license)
+    if [ -n "$package_changes" ]; then
+      run_check license check_license &
+    else
+      printf 'SKIP\t0\tpackage lockfile unchanged\n' >"$results/license"
+    fi
+    # Lint and strict each load the full TS program. Keep lint out of the first batch.
+    wait
+    run_check lint check_lint &
   else
-    printf 'FAIL\t0\tnot run: the build failed\n' >"$results/e2e"
+    checks+=(vitest keys e2e)
+    run_check lint check_lint &
+    run_check keys check_keys &
+    wait "$build_pid" "$vitest_pid"
+    if [ "$(cut -f 1 "$results/build")" = PASS ]; then
+      run_check e2e check_e2e &
+    else
+      printf 'FAIL\t0\tnot run: the build failed\n' >"$results/e2e"
+    fi
   fi
   wait
 
   local name verdict seconds detail status=PASS
   printf '\n%-9s %-6s %8s  %s\n' check result seconds detail
-  for name in build tsc strict lint vitest keys e2e; do
+  for name in "${checks[@]}"; do
     verdict=FAIL seconds=- detail='no result'
     if [ -s "$results/$name" ]; then IFS=$'\t' read -r verdict seconds detail <"$results/$name"; fi
     printf '%-9s %-6s %8s  %s\n' "$name" "$verdict" "$seconds" "$detail"
-    [ "$verdict" = PASS ] || status=FAIL
+    [ "$verdict" = PASS ] || [ "$verdict" = SKIP ] || status=FAIL
   done
   printf '\npush-gate: %s for %s in %d s; logs in %s\n' "$status" "${sha:0:12}" \
     "$((SECONDS - started))" "$logs"
   [ "$status" = PASS ]
+}
+
+require_node() {
+  local script="$1"
+  shift
+  if ! node -e 'process.exit(+process.versions.node.split(".")[0] >= 24 ? 0 : 1)' 2>/dev/null; then
+    [ -z "${PUSH_GATE_NIX:-}" ] || die 'Node 24 is missing even in nix develop'
+    export PUSH_GATE_NIX=1
+    exec nix develop "$checkout" --command bash "$script" "$@"
+  fi
+}
+
+fallback_modules() {
+  local main_wt common_dir lock patches actual modules format="$1"
+  local install="run npm ci in $checkout"
+  IFS= read -r -d '' main_wt < <(git -C "$checkout" worktree list --porcelain -z) ||
+    die "cannot find the primary worktree; $install"
+  main_wt="${main_wt#worktree }"
+  # For submodules with an absorbed Git dir, porcelain can report that dir instead of the checkout.
+  common_dir="$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)"
+  if [ "$main_wt" -ef "$common_dir" ] &&
+    git --git-dir="$common_dir" config --local --get core.worktree >/dev/null; then
+    main_wt="$(git -C "$common_dir" --git-dir=. rev-parse --show-toplevel)" ||
+      die "cannot resolve the primary worktree; $install"
+  fi
+  [ -d "$main_wt/node_modules" ] || die "$checkout has no node_modules and no primary install; $install"
+  local mismatch="primary worktree lockfile or patches do not match ${sha:0:12}; $install"
+  lock="$(git -C "$checkout" rev-parse --verify --quiet "$sha:package-lock.json")" || die "$mismatch"
+  [ -f "$main_wt/package-lock.json" ] && [ ! -L "$main_wt/package-lock.json" ] &&
+    [ "$(git -C "$checkout" hash-object --no-filters -- "$main_wt/package-lock.json")" = "$lock" ] || die "$mismatch"
+  patches="$(git -C "$checkout" rev-parse --verify --quiet "$sha:patches" || true)"
+  actual="$(patch_tree_hash "$format" "$main_wt/patches")" && [ "$actual" = "$patches" ] || die "$mismatch"
+  modules="$(readlink -f "$main_wt/node_modules")" || die "cannot resolve primary node_modules; $install"
+  echo "push-gate: reusing node_modules from $main_wt" >&2
+  echo "$modules"
+}
+
+# Hash the actual patch directory using Git's blob/tree encodings, without filters, ignores,
+# or writes to any index or object store. Byte paths and slash-sorted directory names match Git.
+patch_tree_hash() {
+  python3 - "$@" <<'PY'
+import hashlib
+import os
+import stat
+import sys
+
+algorithm, root = sys.argv[1:]
+
+def digest(kind, data):
+    return hashlib.new(algorithm, f"{kind} {len(data)}\0".encode() + data).digest()
+
+def tree(path):
+    entries = []
+    for entry in os.scandir(path):
+        mode = entry.stat(follow_symlinks=False).st_mode
+        name = entry.name
+        if stat.S_ISDIR(mode):
+            name, git_mode, oid = name + b"/", b"40000", tree(entry.path)
+        elif stat.S_ISLNK(mode):
+            git_mode, oid = b"120000", digest("blob", os.readlink(entry.path))
+        elif stat.S_ISREG(mode):
+            git_mode = b"100755" if mode & stat.S_IXUSR else b"100644"
+            with open(entry.path, "rb") as file:
+                oid = digest("blob", file.read())
+        else:
+            sys.exit(1)
+        entries.append((name, git_mode, oid))
+    return digest("tree", b"".join(mode + b" " + name.rstrip(b"/") + b"\0" + oid
+                                  for name, mode, oid in sorted(entries)))
+
+if os.path.lexists(root):
+    if os.path.islink(root) or not os.path.isdir(root):
+        sys.exit(1)
+    print(tree(os.fsencode(root)).hex())
+PY
 }
 
 die() {
@@ -159,6 +288,7 @@ interrupted() {
   local pid part n
   for pid in $(jobs -p); do kill_tree "$pid"; done
   # Every slot of the list (46, 46,47 or 46-48), whose homeserver a spec may have left running.
+  # The list is empty in fast mode.
   for part in ${slot//,/ }; do
     for n in $(seq "${part%-*}" "${part#*-}"); do
       bash "$checkout/scripts/e2e-slot.sh" "$n" down >/dev/null 2>&1 || true
@@ -185,22 +315,26 @@ run_check() {
 }
 
 check_build() {
-  local rc=0
-  # `true` as the command: the run builds the commit (once per commit, for every slot) and starts
-  # nothing else. The first slot of a list does it.
-  bash "$checkout/scripts/e2e-slot.sh" "${slot%%[,-]*}" --preview --snapshot="$sha" true \
-    >"$logs/build.log" 2>&1 || rc=$?
+  local rc=0 build label sizes
+  if [ -z "$slot" ]; then
+    build="$tree/dist" label='vite build'
+    (cd "$tree" && npx vite build) >"$logs/build.log" 2>&1 || rc=$?
+  else
+    build="${E2E_SNAPSHOT_ROOT:-/tmp/mindroom-client-e2e}/builds/$sha" label='vite build and the spec fixture pages'
+    # `true` builds the commit (once per commit, for every slot) and starts nothing else.
+    bash "$checkout/scripts/e2e-slot.sh" "${slot%%[,-]*}" --preview --snapshot="$sha" true \
+      >"$logs/build.log" 2>&1 || rc=$?
+  fi
   if [ "$rc" != 0 ]; then
     echo "exit $rc"
     return "$rc"
   fi
   # What a first visit downloads before the app runs must stay within the commit's own budget.
-  local build="${E2E_SNAPSHOT_ROOT:-/tmp/mindroom-client-e2e}/builds/$sha" sizes
   node "$tree/scripts/perf/bundle-report.mjs" "$build" --budget "$tree/scripts/perf/bundle-budget.json" \
     >"$logs/bundle.log" 2>&1 || rc=$?
   sizes="$(grep -E '^(ok  |FAIL) initial JS' "$logs/bundle.log" | sed -E 's/^(ok  |FAIL) //')"
   if [ "$rc" = 0 ]; then
-    echo "vite build and the spec fixture pages; $sizes"
+    echo "$label; $sizes"
   else
     echo "over the bundle budget (scripts/perf/bundle-budget.json): $sizes; see $logs/bundle.log"
   fi
@@ -216,14 +350,15 @@ check_tsc() {
 
 check_strict() {
   local rc=0
-  (cd "$tree" && npx tsc --noEmit -p config/tsconfig.strict.json) >"$logs/strict.log" 2>&1 || rc=$?
+  (cd "$tree" && NODE_OPTIONS=--max-old-space-size=10240 npx tsc --noEmit -p config/tsconfig.strict.json) \
+    >"$logs/strict.log" 2>&1 || rc=$?
   echo "$(grep -c 'error TS' "$logs/strict.log") errors, exit $rc"
   return "$rc"
 }
 
 check_lint() {
-  local rc=0 files=() scope problems
-  mapfile -t files < <(
+  local rc=0 files=() scope problems file
+  while IFS= read -r file; do files+=("$file"); done < <(
     git -C "$checkout" diff --name-only --diff-filter=ACMR "$base_sha...$sha" -- \
       src e2e scripts vite.config.js vitest.config.ts eslint.config.plugin.mjs electron playwright.electron.config.ts | grep -E '\.(ts|tsx|js|mjs|cjs)$' || true
   )
@@ -231,16 +366,24 @@ check_lint() {
   if [ -n "$(git -C "$checkout" diff --name-only "$base_sha...$sha" -- eslint.config.mjs scripts/eslint-shared.mjs \
     tsconfig.json config/tsconfig.strict.json)" ]; then
     scope='every file (the ESLint config or a file it reads changed)'
-    (cd "$tree" && npm run lint) >"$logs/lint.log" 2>&1 || rc=$?
+    (cd "$tree" && NODE_OPTIONS=--max-old-space-size=10240 npm run lint) >"$logs/lint.log" 2>&1 || rc=$?
   elif [ ${#files[@]} -eq 0 ]; then
     echo 'no changed files to lint'
     return 0
   else
     scope="${#files[@]} changed files"
-    (cd "$tree" && npx eslint -- "${files[@]}") >"$logs/lint.log" 2>&1 || rc=$?
+    (cd "$tree" && NODE_OPTIONS=--max-old-space-size=10240 npx eslint -- "${files[@]}") >"$logs/lint.log" 2>&1 || rc=$?
   fi
   problems="$(grep -oE '[0-9]+ problems? \([0-9]+ errors?' "$logs/lint.log" | tail -n 1 || true)"
   echo "$scope: ${problems:-0 problems (0 errors}), exit $rc"
+  return "$rc"
+}
+
+check_license() {
+  local rc=0
+  (cd "$tree" && node --test scripts/license-check.test.mjs && node scripts/license-check.mjs node_modules) \
+    >"$logs/license.log" 2>&1 || rc=$?
+  tail -n 1 "$logs/license.log"
   return "$rc"
 }
 
