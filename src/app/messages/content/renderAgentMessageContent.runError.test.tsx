@@ -371,7 +371,6 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
       eventId = '$err-1',
       highlightRegex,
       disableRunErrorUi,
-      deferSteeredSeam,
       urlPreview,
       linkifyOpts = {},
     }: {
@@ -379,7 +378,6 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
       eventId?: string;
       highlightRegex?: RegExp;
       disableRunErrorUi?: boolean;
-      deferSteeredSeam?: boolean;
       urlPreview?: boolean;
       linkifyOpts?: LinkifyOpts;
     } = {}
@@ -421,7 +419,6 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
               ts={1000}
               highlightRegex={highlightRegex}
               disableRunErrorUi={disableRunErrorUi}
-              deferSteeredSeam={deferSteeredSeam}
               urlPreview={urlPreview}
               getContent={() => content as never}
               htmlReactParserOptions={{}}
@@ -433,7 +430,7 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
     });
   };
 
-  it('puts link previews before the steered seam but after the run error card', async () => {
+  it('puts link previews after the run error card', async () => {
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -442,127 +439,35 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
       }
     );
     const body = 'Source: https://example.org/article';
-    const run = { version: 1, status: 'completed', ended_for: 'steer' };
-    const preview = () =>
-      container.querySelector('a[target="_blank"][href="https://example.org/article"]');
-    const seam = () => container.querySelector('[data-steered-seam]');
-
     await act(async () =>
       renderMessage(
-        { msgtype: MsgType.Text, body, 'io.mindroom.ai_run': run },
-        { urlPreview: true }
-      )
-    );
-    expect(preview()).not.toBeNull();
-    expect(seam()).not.toBeNull();
-    expect(
-      preview()!.compareDocumentPosition(seam()!) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-
-    await act(async () =>
-      renderMessage(
-        { msgtype: MsgType.Text, body, 'io.mindroom.ai_run': { ...run, error: STALLED_ERROR } },
+        {
+          msgtype: MsgType.Text,
+          body,
+          'io.mindroom.ai_run': { version: 1, status: 'error', error: STALLED_ERROR },
+        },
         { urlPreview: true }
       )
     );
     const errorCard = container.querySelector('[data-run-error-card]');
-    expect(errorCard).not.toBeNull();
-    expect(preview()).not.toBeNull();
-    expect(
-      errorCard!.compareDocumentPosition(preview()!) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-    expect(seam()).toBeNull();
-  });
-
-  it('leaves the seam to the timeline when it has attached reply cards', () => {
-    renderMessage(
-      {
-        msgtype: MsgType.Text,
-        body: 'Partial answer.',
-        'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
-      },
-      { deferSteeredSeam: true }
+    const preview = container.querySelector(
+      'a[target="_blank"][href="https://example.org/article"]'
     );
-    expect(container.textContent).toContain('Partial answer.');
-    expect(container.querySelector('[data-steered-seam]')).toBeNull();
+    expect(errorCard).not.toBeNull();
+    expect(preview).not.toBeNull();
+    expect(
+      errorCard!.compareDocumentPosition(preview!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
-  it.each(['', 'Partial answer.'])(
-    'keeps the steered seam below a folded or tool-only reply (%j)',
-    (prose) => {
-      renderMessage({
-        msgtype: MsgType.Text,
-        body: prose ? `Checking.\n\n🔧 \`search\` [1]\n\n${prose}` : '🔧 `search` [1]',
-        format: 'org.matrix.custom.html',
-        formatted_body:
-          (prose ? '<p>Checking.</p>' : '') +
-          '<p>🔧 <code>search</code> [1]</p>' +
-          (prose ? `<p>${prose}</p>` : ''),
-        'io.mindroom.reasoning': { text: 'Looking for the source.', duration_ms: 6000 },
-        'io.mindroom.tool_trace': {
-          version: 2,
-          events: [{ type: 'tool_call_completed', tool_name: 'search' }],
-        },
-        'io.mindroom.stream_status': 'completed',
-        'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
-      });
-
-      const seam = container.querySelector('[data-steered-seam]');
-      expect(seam?.textContent).toBe('Steered · continued below');
-      expect(seam?.previousElementSibling?.hasAttribute('dir')).toBe(true);
-      if (prose) {
-        expect(container.querySelector('[data-work-fold]')).not.toBeNull();
-        expect(container.textContent).toContain(prose);
-      } else {
-        expect(container.textContent).toContain('Thought for 6 s');
-        const cog = container.querySelector<HTMLButtonElement>(
-          '[data-tool-calls-fold] button[aria-expanded="false"]'
-        );
-        expect(cog).not.toBeNull();
-        act(() => cog?.click());
-        expect(cog?.getAttribute('aria-expanded')).toBe('true');
-        expect(container.querySelector('[data-steered-seam]')).toBe(seam);
-      }
-    }
-  );
-
-  it.each(['streaming', 'search', 'preview', 'human', 'normal'])(
-    'omits the steered seam for %s replies',
-    (variant) => {
-      renderMessage(
-        {
-          msgtype: MsgType.Text,
-          body: 'Partial answer.',
-          'io.mindroom.ai_run': {
-            version: 1,
-            status: variant === 'streaming' ? 'streaming' : 'completed',
-            ended_for: variant === 'normal' ? undefined : 'steer',
-          },
-        },
-        {
-          sender: variant === 'human' ? HUMAN : AGENT,
-          highlightRegex: variant === 'search' ? /answer/gi : undefined,
-          disableRunErrorUi: variant === 'preview',
-        }
-      );
-      expect(container.querySelector('[data-steered-seam]')).toBeNull();
-    }
-  );
-
-  it('shows the run error without a steered seam when both are present', () => {
+  it('shows a run error even when the run status says completed', () => {
     renderMessage({
       msgtype: MsgType.Text,
       body: 'Partial answer.',
       'io.mindroom.stream_status': 'completed',
-      'io.mindroom.ai_run': {
-        version: 1,
-        status: 'completed',
-        ended_for: 'steer',
-        error: STALLED_ERROR,
-      },
+      'io.mindroom.ai_run': { version: 1, status: 'completed', error: STALLED_ERROR },
     });
     expect(container.querySelector('[data-run-error-card]')).not.toBeNull();
-    expect(container.querySelector('[data-steered-seam]')).toBeNull();
   });
 
   it('deduplicates trailing fallback text and renders RunErrorCard alone when body has only fallback error', () => {

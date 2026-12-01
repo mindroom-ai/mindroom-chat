@@ -32,6 +32,7 @@ import {
 } from '../../event-store/engine';
 import type { useThreadAwareTimelineRefresh } from '../useThreadAwareTimelineRefresh';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 
 const {
   passthrough,
@@ -168,7 +169,12 @@ const {
   },
   // What a row draws as its message content, by its event ID; nothing by default.
   messageContentMock: {
-    render: undefined as ((eventId: string) => React.ReactNode) | undefined,
+    render: undefined as
+      | ((
+          eventId: string,
+          props: React.ComponentProps<typeof RenderMessageContent>
+        ) => React.ReactNode)
+      | undefined,
   },
   // The plugins' test of a row they hide (useMessageRowHidden); none by default.
   pluginRowHiddenMock: {
@@ -279,6 +285,7 @@ vi.mock('folds', async (importOriginal) => {
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => matrixClientMock,
+  useOptionalMatrixClient: () => matrixClientMock,
 }));
 
 vi.mock('../../lib/hooks/useAlive', () => ({
@@ -621,7 +628,8 @@ vi.mock('../../lib/hooks/useDocumentFocusChange', () => ({
 vi.mock('../../matrix/hooks/useStateEvents', () => {
   const empty: never[] = [];
   return {
-    useStateEvents: (_room: unknown, eventType: string) => stateEventsByTypeMock.get(eventType) ?? empty,
+    useStateEvents: (_room: unknown, eventType: string) =>
+      stateEventsByTypeMock.get(eventType) ?? empty,
   };
 });
 vi.mock('../../matrix/hooks/useStateEvent', () => ({
@@ -644,7 +652,7 @@ vi.mock('../../lib/hooks/useKeyDown', () => ({
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
   return {
-    useTranslation: () => ({ t: translateFromEn }),
+    useTranslation: () => ({ t: translateFromEn, i18n: { resolvedLanguage: 'en' } }),
     Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey,
   };
 });
@@ -798,11 +806,16 @@ vi.mock('../RoomIntro', () => ({
 vi.mock('../../plugins/messageRenderers', () => ({
   useMessageRowHidden: () => pluginRowHiddenMock.test,
   pickRenderer: () => undefined,
+  useMessageRenderer: () => undefined,
 }));
 
 vi.mock('../../messages/content/RenderMessageContent', () => ({
-  RenderMessageContent: (props: { eventId: string }) =>
-    React.createElement(passthrough, props, messageContentMock.render?.(props.eventId)),
+  RenderMessageContent: (props: React.ComponentProps<typeof RenderMessageContent>) =>
+    React.createElement(
+      passthrough,
+      props,
+      messageContentMock.render?.(props.eventId ?? '', props)
+    ),
 }));
 
 vi.mock('../CollapsibleMessage', async () => {

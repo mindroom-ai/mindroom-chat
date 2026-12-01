@@ -92,7 +92,6 @@ type RenderMessageContentProps = BodyOptions & {
   readOnly?: boolean;
   /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
   disableRunErrorUi?: boolean;
-  deferSteeredSeam?: boolean;
 };
 
 type Content = Record<string, unknown>;
@@ -143,7 +142,6 @@ function CoreMessageContent({
   hydrateLongText,
   readOnly,
   disableRunErrorUi,
-  deferSteeredSeam,
   pluginEvent,
 }: RenderMessageContentProps & { pluginEvent?: PluginEvent }) {
   const client = useMatrixClient();
@@ -210,7 +208,6 @@ function CoreMessageContent({
     hydrateLongText,
     readOnly,
     disableRunErrorUi,
-    deferSteeredSeam,
   });
   // An agent reply's tool rows find the approval cards MindRoom posted for its calls by its ID.
   if (agentContent !== undefined) {

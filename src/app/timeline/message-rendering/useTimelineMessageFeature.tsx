@@ -724,7 +724,6 @@ export const useTimelineMessageFeature = ({
         userId ?? undefined
       );
       const cards = data.replyCards?.byReply.get(eventId);
-      const deferSteeredSeam = Boolean(cards?.length);
       const replyEventId =
         kind !== 'sticker' && shouldShowReply(row) ? event.replyEventId : undefined;
       // The classic view shows thread replies in the room; each quotes its thread's root, and the
@@ -754,7 +753,6 @@ export const useTimelineMessageFeature = ({
         roomId: eventRoom.roomId,
         threadId: prefixThreadId ?? threadId ?? event.threadRootId,
         readOnly,
-        deferSteeredSeam,
         displayName:
           eventRoom.getMember?.(event.getSender() ?? '')?.name ?? event.getSender() ?? '',
         msgType,
@@ -963,11 +961,11 @@ export const useTimelineMessageFeature = ({
                 : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
               {voiceTranscript}
               {cards && <ReplyCards cards={cards} />}
-              {deferSteeredSeam &&
-                isAgentReply &&
-                shouldShowSteeredSeam({ fromMindroomAgent: true, content }, content) && (
-                  <SteeredSeam />
-                )}
+              {isAgentReply &&
+                kind === 'message' &&
+                !editNotDecrypted &&
+                !highlighted &&
+                shouldShowSteeredSeam(content) && <SteeredSeam />}
               {editNotDecrypted && (
                 <div>
                   <MessageEditNotDecryptedContent />

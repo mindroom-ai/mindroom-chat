@@ -30,8 +30,6 @@ import { ThinkingPlaceholder } from '../agent-run/ThinkingPlaceholder';
 import { ReplyReasoning } from '../agent-run/Reasoning';
 import { FinishedWorkFold } from '../agent-run/FinishedWorkFold';
 import { RestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
-import { SteeredSeam } from '../agent-run/SteeredSeam';
-import { canShowRunFeedback, shouldShowSteeredSeam } from '../agent-run/steeredSeamVisibility';
 import { stripTrailingRunErrorText } from '../agent-run/runErrorHtml';
 import { getReplySlot, parseRenderedHtml, prepareAgentReplyDom } from '../agent-run/replyDom';
 import { LIVE_COMPACTIONS_KEY } from '../live/useLiveReplyContent';
@@ -158,17 +156,12 @@ export type RenderAgentMessageContentOptions = {
   hydrateLongText?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
-  /** Disable run cards, seams, and fallback error stripping (e.g. search previews). */
+  /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
   disableRunErrorUi?: boolean;
-  /** The timeline draws the seam below its attached reply cards instead. */
-  deferSteeredSeam?: boolean;
 };
 
-const renderSteeredSeam = (
-  options: RenderAgentMessageContentOptions,
-  bodyContent: Record<string, unknown>
-) =>
-  !options.deferSteeredSeam && shouldShowSteeredSeam(options, bodyContent) ? <SteeredSeam /> : null;
+const canShowRunFeedback = (options: RenderAgentMessageContentOptions) =>
+  !!options.fromMindroomAgent && !options.disableRunErrorUi && options.highlightRegex === undefined;
 
 /** Renders the error card outside MessageTextBody, but before any URL previews. */
 const renderRunErrorCard = (
@@ -565,22 +558,17 @@ function AgentTextMessage({
     </>
   );
 
-  return (
-    <>
-      {callTranscript ? (
-        <CallTranscriptCard
-          transcript={callTranscript}
-          sender={mEvent?.getSender()}
-          roomId={options.roomId ?? mEvent?.getRoomId()}
-          fallback={textElement}
-          highlightRegex={options.highlightRegex}
-          linkifyOpts={options.linkifyOpts}
-        />
-      ) : (
-        textElement
-      )}
-      {renderSteeredSeam(options, resolved.content)}
-    </>
+  return callTranscript ? (
+    <CallTranscriptCard
+      transcript={callTranscript}
+      sender={mEvent?.getSender()}
+      roomId={options.roomId ?? mEvent?.getRoomId()}
+      fallback={textElement}
+      highlightRegex={options.highlightRegex}
+      linkifyOpts={options.linkifyOpts}
+    />
+  ) : (
+    textElement
   );
 }
 
@@ -739,19 +727,10 @@ export const renderAgentMessageContent = (
           }
         />
       );
-      return (
-        <>
-          {canvasTitle ? (
-            <InlineCanvasFrame
-              event={mEvent}
-              readOnly={options.readOnly}
-              fallback={noticeElement}
-            />
-          ) : (
-            noticeElement
-          )}
-          {renderSteeredSeam(options, content)}
-        </>
+      return canvasTitle ? (
+        <InlineCanvasFrame event={mEvent} readOnly={options.readOnly} fallback={noticeElement} />
+      ) : (
+        noticeElement
       );
     }
     textKind = 'notice';

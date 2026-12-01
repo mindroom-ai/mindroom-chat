@@ -98,7 +98,11 @@ describe('live reply frames', () => {
           ? parsed.snapshot
           : applyLiveDelta({ segments: [], ...testCase.before } as LiveDocs, parsed.delta);
 
-      expect(after).toEqual({ segments: [], ...testCase.after });
+      expect(after).toEqual({
+        segments: [],
+        ...('snapshot' in testCase.frame && { compactions: [] }),
+        ...testCase.after,
+      });
     }
   );
 

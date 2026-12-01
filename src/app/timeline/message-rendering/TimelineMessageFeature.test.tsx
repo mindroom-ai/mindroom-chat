@@ -22,6 +22,7 @@ import {
   flushAsyncWork,
   matrixClientMock,
   mentionClickMock,
+  messageContentMock,
   navigateRoomMock,
   navigateRoomThreadMock,
   openUserRoomProfileMock,
@@ -30,6 +31,8 @@ import {
 } from '../test-utils/RoomTimeline.test.shared';
 import { MessageLayout } from '../../preferences/settings';
 import { MessageEvent } from '../../matrix/types/room';
+import * as roomEdits from '../../matrix/room';
+import { ClientConfigProvider } from '../../config/useClientConfig';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
@@ -149,15 +152,16 @@ const compactionNoticeEvent = (id: string, sender: string) =>
       },
     },
   }) as unknown as MatrixEvent;
-const encryptedEvent = (id: string) =>
+const encryptedEvent = (id: string, content = {}, sender = '@alice:example.org') =>
   new MatrixEvent({
     event_id: id,
     type: MessageEvent.RoomMessageEncrypted,
     room_id: '!room:example.org',
-    sender: '@alice:example.org',
+    sender,
     content: {
       algorithm: 'm.megolm.v1.aes-sha2',
       ciphertext: 'opaque',
+      ...content,
     },
   });
 const mockCrypto = () => {
@@ -282,7 +286,185 @@ const mountFeature = async (
 importBeforeTests(async () => {
   // This suite checks the real expand-once and bulk effects together.
   vi.doUnmock('../CollapsibleMessage');
+  // The seam tests opt in to the real reply body and its disclosures.
+  vi.doUnmock('../../messages/content/MsgTypeRenderers');
+  vi.doUnmock('../../messages/content/FallbackContent');
+  vi.doUnmock('../../messages/layout/layout');
   await import('../RoomTimeline');
+});
+
+describe('steered reply seam', () => {
+  const AGENT = '@mindroom_helper:example.org';
+  const STEERED = { version: 1, status: 'completed', ended_for: 'steer' };
+  const WORK = '<p>Checking.</p><p>🔧 <code>search</code> [1]</p>';
+  const thinkingAndTools = {
+    'io.mindroom.reasoning': { text: 'Looking for the source.', duration_ms: 6000 },
+    'io.mindroom.tool_trace': {
+      version: 2,
+      events: [{ type: 'tool_call_completed', tool_name: 'search' }],
+    },
+  };
+  const reply = (content: Record<string, unknown> = {}, sender = AGENT) =>
+    makeEvent('$steered', {
+      sender,
+      threadRootId: '$thread',
+      content: {
+        msgtype: 'm.text',
+        body: 'Partial answer.',
+        format: 'org.matrix.custom.html',
+        formatted_body: '<p>Partial answer.</p>',
+        'io.mindroom.stream_status': 'completed',
+        'io.mindroom.ai_run': STEERED,
+        ...content,
+      },
+    }) as unknown as MatrixEvent;
+  const seams = (renderer: ReturnType<typeof create>) =>
+    renderer.root.findAllByProps({ 'data-steered-seam': '' });
+
+  it.each([
+    { name: 'completed prose' },
+    { name: 'a URL preview', preview: true },
+    { name: 'thinking and hidden tool calls', toolsOnly: true },
+    { name: 'a long reply with collapsed work', long: true },
+  ])('puts one seam outside the body fold after $name', async ({ preview, toolsOnly, long }) => {
+    const { RenderMessageContent: ReplyBody } = await vi.importActual<
+      typeof import('../../messages/content/RenderMessageContent')
+    >('../../messages/content/RenderMessageContent');
+    const { CollapsibleMessage } = await import('../CollapsibleMessage');
+    messageContentMock.render = (_, props) => (
+      <ClientConfigProvider value={{}}>
+        <ReplyBody {...props} />
+      </ClientConfigProvider>
+    );
+    settingsState.urlPreview = !!preview;
+    const url = 'https://example.org/article';
+    const prose = long ? 'Partial answer. '.repeat(100) : 'Partial answer.';
+    const event = reply({
+      ...(long || toolsOnly ? thinkingAndTools : {}),
+      body: toolsOnly ? '🔧 `search` [1]' : preview ? `Source: ${url}` : prose,
+      formatted_body: toolsOnly
+        ? '<p>🔧 <code>search</code> [1]</p>'
+        : `${long ? WORK : ''}<p>${preview ? `Source: ${url}` : prose}</p>`,
+    });
+    const { renderer } = await mountFeature([{ ...rowFor(event), highlighted: false }], '$thread');
+    const fold = renderer.root.findByType(CollapsibleMessage);
+    const [seam] = seams(renderer);
+    expect(seams(renderer)).toHaveLength(1);
+    expect(
+      seam!
+        .findAllByType('span')
+        .some((node) => node.children.includes('Steered · continued below'))
+    ).toBe(true);
+    expect(fold.parent?.children[0]).toBe(fold);
+    expect(fold.parent?.children[1]).toBe(seam!.parent);
+
+    if (preview) expect(fold.findByProps({ url, ts: event.getTs() })).toBeDefined();
+    else if (toolsOnly) {
+      const cog = fold.findByProps({ 'data-tool-calls-fold': '' }).findByType('button');
+      expect(cog.props['aria-expanded']).toBe(false);
+      expect(
+        fold.findAllByType('span').some((node) => node.children.includes('Thought for 6 s'))
+      ).toBe(true);
+    } else {
+      expect(fold.findAllByType('p').some((node) => node.children.includes(prose))).toBe(true);
+      if (long) {
+        // Agent text never height-collapses; only the finished work folds.
+        expect(fold.props.collapseMode).toBe('always-expanded');
+        expect(fold.findByProps({ 'data-work-fold': '' }).props['aria-expanded']).toBe(false);
+      }
+    }
+  });
+
+  it.each([false, true])('puts the seam after attached cards (read-only: %s)', async (readOnly) => {
+    const reminder = {
+      taskId: 'task-1',
+      status: 'pending',
+      threadId: '$thread',
+      newThread: false,
+      executeAt: null,
+      description: 'Check CI',
+    };
+    const row = { ...rowFor(reply()), highlighted: false };
+    const { renderer } = await mountFeature(
+      [row],
+      '$thread',
+      readOnly ? new Set([row.eventId]) : undefined,
+      {
+        replyCards: {
+          hiddenEventIds: new Set(),
+          byReply: new Map([[row.eventId, [{ reminder }]]]),
+        },
+      }
+    );
+    expect(renderedContent(renderer)[0]?.props.readOnly).toBe(readOnly);
+    const tail = renderer.root.findAll(
+      (node) =>
+        typeof node.type === 'string' &&
+        (node.props['data-steered-seam'] !== undefined || node.children.includes('Check CI'))
+    );
+    expect(tail.map((node) => node.props['data-steered-seam'] ?? node.children[0])).toEqual([
+      'Check CI',
+      '',
+    ]);
+  });
+
+  it.each([
+    {
+      name: 'an error',
+      aiRun: { ...STEERED, error: { kind: 'timeout', title: 'Timeout', summary: 'No response.' } },
+    },
+    { name: 'a cancelled run', aiRun: { ...STEERED, status: 'cancelled' } },
+    { name: 'a cancelled stream with completed run metadata', streamStatus: 'cancelled' },
+    { name: 'a retry streaming over completed run metadata', streamStatus: 'streaming' },
+    { name: 'a human sender', sender: '@colleague:example.org' },
+    { name: 'a foreign agent sender', sender: '@mindroom_helper:elsewhere.org' },
+    { name: 'a highlighted timeline row', highlighted: true },
+    { name: 'a normally completed run', aiRun: { version: 1, status: 'completed' } },
+  ])('hides the seam for $name', async ({ aiRun, streamStatus, sender, highlighted }) => {
+    const event = reply(
+      {
+        'io.mindroom.ai_run': aiRun ?? STEERED,
+        'io.mindroom.stream_status': streamStatus ?? 'completed',
+      },
+      sender
+    );
+    const { renderer } = await mountFeature([{ ...rowFor(event), highlighted: !!highlighted }]);
+    expect(seams(renderer)).toHaveLength(0);
+  });
+
+  it('hides the seam when a newer edit could not be decrypted', async () => {
+    const row = { ...rowFor(reply()), highlighted: false };
+    const edit = encryptedEvent(
+      '$edit',
+      { 'm.relates_to': { event_id: row.eventId, rel_type: 'm.replace' } },
+      AGENT
+    );
+    await edit.attemptDecryption({
+      decryptEvent: async () => {
+        throw new Error('missing key');
+      },
+    } as unknown as CryptoBackend);
+    row.timelineSet = {
+      relations: {
+        getChildEventsForEvent: (_id: string, relType: string) =>
+          relType === 'm.replace' ? { getRelations: () => [edit] } : undefined,
+      },
+    } as unknown as EventTimelineSet;
+    const { hasUndecryptedNewerEdit } =
+      await vi.importActual<typeof roomEdits>('../../matrix/room');
+    const editGuard = vi
+      .spyOn(roomEdits, 'hasUndecryptedNewerEdit')
+      .mockImplementation(hasUndecryptedNewerEdit);
+    try {
+      const { renderer } = await mountFeature([row]);
+      expect(
+        renderer.root.findAllByProps({ 'data-edit-not-decrypted': true }).length
+      ).toBeGreaterThan(0);
+      expect(seams(renderer)).toHaveLength(0);
+    } finally {
+      editGuard.mockRestore();
+    }
+  });
 });
 
 describe('timeline message feature', () => {
@@ -326,54 +508,6 @@ describe('timeline message feature', () => {
     const { renderer } = await mountFeature([rowFor(event)]);
     expect(renderedContent(renderer).map((node) => node.props.eventId)).toContain('$reply');
   });
-
-  it.each([
-    { name: 'completed', streamStatus: 'completed', showSeam: true },
-    { name: 'read-only', streamStatus: 'completed', readOnly: true, showSeam: true },
-    { name: 'retrying', streamStatus: 'streaming', showSeam: false },
-  ])(
-    'puts the seam after the attached cards of a $name reply when finished',
-    async ({ streamStatus, readOnly, showSeam }) => {
-      const reminder = {
-        taskId: 'task-1',
-        status: 'pending',
-        threadId: '$thread',
-        newThread: false,
-        executeAt: null,
-        description: 'Check CI',
-      };
-      const event = makeEvent('$reply', {
-        sender: '@mindroom_helper:example.org',
-        threadRootId: '$thread',
-        content: {
-          msgtype: 'm.text',
-          body: 'I scheduled it.',
-          'io.mindroom.stream_status': streamStatus,
-          'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
-        },
-      }) as unknown as MatrixEvent;
-      const { renderer } = await mountFeature(
-        [rowFor(event)],
-        '$thread',
-        readOnly ? new Set(['$reply']) : undefined,
-        {
-          replyCards: { hiddenEventIds: new Set(), byReply: new Map([['$reply', [{ reminder }]]]) },
-        }
-      );
-      expect(renderedContent(renderer)[0]?.props).toMatchObject({
-        deferSteeredSeam: true,
-        readOnly: !!readOnly,
-      });
-      const tail = renderer.root.findAll(
-        (node) =>
-          typeof node.type === 'string' &&
-          (node.props['data-steered-seam'] !== undefined || node.children.includes('Check CI'))
-      );
-      expect(
-        tail.map((node) => (node.props['data-steered-seam'] === undefined ? 'reminder' : 'seam'))
-      ).toEqual(showSeam ? ['reminder', 'seam'] : ['reminder']);
-    }
-  );
 
   it('captures each predecessor before adjacent reply elements render', async () => {
     const events = ['$first', '$second', '$fallback'].map(
