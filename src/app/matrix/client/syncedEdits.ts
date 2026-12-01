@@ -140,7 +140,7 @@ export const getLatestSyncedReplyRevision = (
   return edit &&
     edit.getSender() === sender &&
     edit.getRoomId() === roomId &&
-    (!current || isNewerEditCopy(edit, current))
+    (!current || current === reply || isNewerEditCopy(edit, current))
     ? edit
     : current;
 };
@@ -165,7 +165,9 @@ export const getCurrentReplyPhase = (
   shown?: MatrixEvent
 ): ReplyPhase | undefined => {
   const latest = latestRevision(reply, shown);
-  return hasStreamEnded(reply, latest) ? 'ended' : getSyncedReplyPhase(latest);
+  return canReadAgentWireMetadata(reply.getSender()) && hasStreamEnded(reply, latest)
+    ? 'ended'
+    : getSyncedReplyPhase(latest);
 };
 
 const latestRevision = (reply: MatrixEvent, shown?: MatrixEvent): MatrixEvent =>
