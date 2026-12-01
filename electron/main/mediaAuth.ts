@@ -24,13 +24,14 @@ const readOwner = (ownerPath?: string): CacheOwner => {
   if (!ownerPath) return null;
   try {
     const value: unknown = JSON.parse(fs.readFileSync(ownerPath, 'utf8'));
+    if (value === null) return null;
     if (Array.isArray(value) && value.length === 2) {
       const [baseUrl, userId]: unknown[] = value;
       if (typeof baseUrl === 'string' && baseUrl && typeof userId === 'string' && userId)
         return ownerKey({ baseUrl, userId });
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+  } catch {
+    // A legacy profile without an owner file can still contain another account's cache.
   }
   return 'dirty';
 };
@@ -76,6 +77,10 @@ export const createMediaAuth = () => {
     },
     forget(windowId: number): boolean {
       return sessions.delete(windowId);
+    },
+    ownerOf(windowId: number | undefined): string | null {
+      const session = windowId === undefined ? undefined : sessions.get(windowId);
+      return session ? ownerKey(session) : null;
     },
     uniqueOwner(): string | null | 'conflict' {
       let owner: string | null = null;
@@ -151,7 +156,6 @@ export const installMediaAuth = (
 ): ((windowId: number) => void) => {
   const auth = createMediaAuth();
   let cacheOwner = readOwner(ownerPath);
-  let clearOwed = cacheOwner === 'dirty';
   let clearRunning = false;
   let clearGeneration = 0;
   const writeOwner = (value: string): boolean => {
@@ -161,14 +165,6 @@ export const installMediaAuth = (
       return true;
     } catch {
       return false;
-    }
-  };
-  const unlinkOwner = (): void => {
-    if (!ownerPath) return;
-    try {
-      fs.unlinkSync(ownerPath);
-    } catch {
-      // A marker left on disk forces another clear on startup.
     }
   };
   const runClear = async (): Promise<void> => {
@@ -182,11 +178,8 @@ export const installMediaAuth = (
         if (clearGeneration !== startedGen) continue;
         const active = auth.uniqueOwner();
         // Conflict bypass prevents cache reads, not writes. Only a single account can own it.
-        if (active === 'conflict') return;
-        if (active === null) unlinkOwner();
-        else if (!writeOwner(active)) return;
+        if (active === 'conflict' || !writeOwner(active ?? 'null')) return;
         cacheOwner = active;
-        clearOwed = false;
         return;
       }
     } catch {
@@ -202,12 +195,11 @@ export const installMediaAuth = (
     queueMicrotask(() => void runClear());
   };
   const markDirtyAndClear = (): void => {
-    clearOwed = true;
     cacheOwner = 'dirty';
     writeOwner('dirty');
     scheduleClear();
   };
-  if (clearOwed) scheduleClear();
+  if (cacheOwner === 'dirty') scheduleClear();
   // The one synchronous channel (all others go through `handle()`): main must hold the token
   // before the page can send any request after its session store changed.
   ipcMain.on('desktop:set-media-session', (event, ...args) => {
@@ -230,13 +222,13 @@ export const installMediaAuth = (
         if (needsClear) {
           if (!left) auth.bumpEpoch();
           markDirtyAndClear();
-        } else if (active !== null && cacheOwner === null && !clearOwed) {
+        } else if (active !== null && cacheOwner === null) {
           if (writeOwner(active)) cacheOwner = active;
           else markDirtyAndClear();
-        } else if (clearOwed && !clearRunning) {
+        } else if (cacheOwner === 'dirty' && !clearRunning) {
           scheduleClear();
         }
-        reply.clearBlinkCache = needsClear || clearOwed;
+        reply.clearBlinkCache = needsClear || cacheOwner === 'dirty';
         reply.result =
           next === undefined
             ? { ok: false, code: 'BAD_ARGUMENTS' }
@@ -282,13 +274,13 @@ export const installMediaAuth = (
       }
       if (d.method === 'GET' || d.method === 'HEAD') {
         if (authorization !== undefined) auth.trackRead(d.id);
-        if (
-          clearOwed ||
-          auth.uniqueOwner() !== cacheOwner ||
-          (looksLikeMediaRequest(d.url) && authorization === undefined)
-        ) {
-          headers = bypassCache(headers);
-        }
+        const canUseCache =
+          cacheOwner !== 'dirty' &&
+          auth.uniqueOwner() === cacheOwner &&
+          (cacheOwner === null
+            ? !looksLikeMediaRequest(d.url)
+            : authorization !== undefined && auth.ownerOf(d.webContentsId) === cacheOwner);
+        if (!canUseCache) headers = bypassCache(headers);
       }
       if (headers !== h) res = { requestHeaders: headers };
     } catch {
@@ -298,13 +290,14 @@ export const installMediaAuth = (
     }
   });
   const done = ({ id }: { id: number }): void => {
-    if (auth.done(id) && clearOwed && !auth.hasRequestsBefore(auth.epoch)) scheduleClear();
+    if (auth.done(id) && cacheOwner === 'dirty' && !auth.hasRequestsBefore(auth.epoch))
+      scheduleClear();
   };
   ses.webRequest.onBeforeRedirect(HTTP_URLS, (d) => auth.redirected(d.id));
   ses.webRequest.onCompleted(HTTP_URLS, done);
   ses.webRequest.onErrorOccurred(HTTP_URLS, done);
   return (windowId) => {
-    if (auth.forget(windowId) && clearOwed) {
+    if (auth.forget(windowId) && cacheOwner === 'dirty') {
       auth.bumpEpoch();
       scheduleClear();
     }

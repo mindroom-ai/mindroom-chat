@@ -525,11 +525,12 @@ describe('installMediaAuth', () => {
 
   it.each([
     { next: bob, persisted: bobKey },
-    { next: null, persisted: null },
+    { next: null, persisted: 'null' },
   ])(
     'reuses its owner across window destruction and clears for a different startup session: $persisted',
     async ({ next, persisted }) => {
       await withOwnerFile(async (ownerPath) => {
+        fs.writeFileSync(ownerPath, 'null');
         const first = setup(ownerPath);
         expect(first.push(validEvent, alice)).toEqual(ok);
         expect(first.push(from2, { ...alice, baseUrl: bob.baseUrl })).toEqual(ok);
@@ -555,17 +556,21 @@ describe('installMediaAuth', () => {
         await Promise.resolve();
         await Promise.resolve();
         expect(changed.clearCache).toHaveBeenCalledOnce();
-        if (persisted === null) expect(fs.existsSync(ownerPath)).toBe(false);
-        else expect(fs.readFileSync(ownerPath, 'utf8')).toBe(persisted);
+        expect(fs.readFileSync(ownerPath, 'utf8')).toBe(persisted);
+
+        const restart = setup(ownerPath);
+        expect(restart.push(validEvent, next)).toEqual(ok);
+        await Promise.resolve();
+        expect(restart.clearCache).not.toHaveBeenCalled();
       });
     }
   );
 
-  it.each(['dirty', '["truncated'])(
-    'starts a clear for a dirty or malformed owner file (%s) and bypasses all reads',
+  it.each([undefined, 'dirty', '["truncated'])(
+    'starts a clear for a missing, dirty or malformed owner file (%s) and bypasses all reads',
     async (value) => {
       await withOwnerFile(async (ownerPath) => {
-        fs.writeFileSync(ownerPath, value);
+        if (value !== undefined) fs.writeFileSync(ownerPath, value);
         const { clearCache, push, send } = setup(ownerPath);
         const clear = deferredClear();
         clearCache.mockReturnValueOnce(clear.promise);
@@ -589,6 +594,7 @@ describe('installMediaAuth', () => {
     'keeps conflicting owners dirty until a trailing clear (both windows gone: %s)',
     async (bothGone) => {
       await withOwnerFile(async (ownerPath) => {
+        fs.writeFileSync(ownerPath, 'null');
         const { clearCache, forget, push, send } = setup(ownerPath);
         const trailing = deferredClear();
         clearCache.mockResolvedValueOnce(undefined).mockReturnValueOnce(trailing.promise);
@@ -613,7 +619,7 @@ describe('installMediaAuth', () => {
         expect(send({ webContentsId: owner2.id })).toEqual(cacheBypass);
         trailing.resolve();
         await Promise.resolve();
-        if (bothGone) expect(fs.existsSync(ownerPath)).toBe(false);
+        if (bothGone) expect(fs.readFileSync(ownerPath, 'utf8')).toBe('null');
         else {
           expect(fs.readFileSync(ownerPath, 'utf8')).toBe(aliceKey);
           expect(send()).toEqual({ Authorization: 'Bearer tok-a' });
@@ -622,9 +628,27 @@ describe('installMediaAuth', () => {
     }
   );
 
+  it('keeps a signed-out sibling from reading previews after caching resumes for the owner', async () => {
+    const { push, send } = setup();
+    expect(push(validEvent, alice)).toEqual(ok);
+    expect(push(from2, bob)).toEqual(evict);
+    expect(push(from2, null)).toEqual(evict);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(send(preview)).toBeUndefined();
+    expect(send({ url: preview.url, webContentsId: owner2.id })).toEqual(cacheBypass);
+    expect(send({ ...preview, webContentsId: owner2.id })).toEqual({
+      ...preview.requestHeaders,
+      ...cacheBypass,
+    });
+  });
+
   it('keeps bypass on when it cannot persist the first owner', async () => {
     await withOwnerFile(async (ownerPath) => {
-      const { clearCache, push, send } = setup(path.join(ownerPath, 'missing-parent'));
+      fs.writeFileSync(ownerPath, 'null');
+      const { clearCache, push, send } = setup(ownerPath);
+      fs.unlinkSync(ownerPath);
+      fs.mkdirSync(ownerPath); // The path was readable at startup but is no longer writable.
       expect(push(validEvent, alice)).toEqual(evict);
       await Promise.resolve();
       await Promise.resolve();
@@ -678,7 +702,7 @@ describe('installMediaAuth', () => {
           requestHeaders: { authorization: 'Bearer tok-a', Accept: 'image/*' },
         })
       )
-    ).toEqual({ Accept: 'image/*' });
+    ).toEqual({ Accept: 'image/*', ...cacheBypass });
     expect(
       send(Object.assign(redirectHop, { requestHeaders: { Authorization: 'Bearer caller-tok' } }))
     ).toBeUndefined();
