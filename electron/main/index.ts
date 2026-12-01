@@ -38,6 +38,7 @@ import {
   registerExternalOpenHandler,
   setBlockedUrlRecorder,
   shouldRefuseUnsandboxedAppImage,
+  stripMediaRedirectAuth,
   supportsQuickCaptureScreenshots,
   supportsSystemScreenShare,
   UNSANDBOXED_APPIMAGE_ERROR,
@@ -69,7 +70,12 @@ if (refusedUnsandboxed) {
 
 if (!refusedUnsandboxed) {
   // Keep opaque sandboxed frames out of the main frame's HTTP cache.
-  app.commandLine.appendSwitch('enable-features', 'SplitCacheByNetworkIsolationKey');
+  app.commandLine.appendSwitch(
+    'enable-features',
+    [app.commandLine.getSwitchValue('enable-features'), 'SplitCacheByNetworkIsolationKey']
+      .filter(Boolean)
+      .join(',')
+  );
 
   registerBundleScheme();
 
@@ -428,6 +434,7 @@ const initializeApp = (): void => {
     ? (): readonly Electron.WebContents[] =>
         BrowserWindow.getAllWindows().flatMap((w) => (w.isDestroyed() ? [] : [w.webContents]))
     : (): readonly Electron.WebContents[] => [...mainOwners(), ...quickCaptureOwners()];
+  stripMediaRedirectAuth(session.defaultSession);
   guardSession(
     session.defaultSession,
     (wc) => wc === getMainWindow()?.webContents,

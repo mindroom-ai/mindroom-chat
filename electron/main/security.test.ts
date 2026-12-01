@@ -19,6 +19,7 @@ import {
   openableHref,
   registerExternalOpenHandler,
   shouldRefuseUnsandboxedAppImage,
+  stripMediaRedirectAuth,
   supportsQuickCaptureScreenshots,
   supportsSystemScreenShare,
   UNSANDBOXED_APPIMAGE_ERROR,
@@ -443,6 +444,42 @@ describe('isOpenable', () => {
     expect(openableHref(url)).toBe(href);
     expect(isOpenable(url)).toBe(href !== undefined);
   });
+});
+
+it('strips only auth from redirected media requests and forgets completed or failed requests', () => {
+  const hs = 'https://hs.example';
+  const webRequest = {
+    onBeforeRedirect: vi.fn(),
+    onBeforeSendHeaders: vi.fn(),
+    onCompleted: vi.fn(),
+    onErrorOccurred: vi.fn(),
+  };
+  stripMediaRedirectAuth({ webRequest } as unknown as Electron.Session);
+  const redirect = webRequest.onBeforeRedirect.mock.calls[0]![1] as (details: {
+    id: number;
+    url: string;
+  }) => void;
+  const sendHeaders = (id: number) => {
+    const listener = webRequest.onBeforeSendHeaders.mock.calls[0]![1] as (
+      details: { id: number; requestHeaders: Record<string, string> },
+      callback: (reply: unknown) => void
+    ) => void;
+    const callback = vi.fn<(reply: unknown) => void>();
+    listener({ id, requestHeaders: { aUtHoRiZaTiOn: 'Bearer test', Range: 'bytes=0-' } }, callback);
+    expect(callback).toHaveBeenCalledOnce();
+    return callback.mock.calls[0]![0];
+  };
+  const unchanged = { requestHeaders: { aUtHoRiZaTiOn: 'Bearer test', Range: 'bytes=0-' } };
+  expect(sendHeaders(1)).toEqual(unchanged);
+  redirect({ id: 2, url: `${hs}/_matrix/client/v3/sync` });
+  expect(sendHeaders(2)).toEqual(unchanged);
+  for (const event of [webRequest.onCompleted, webRequest.onErrorOccurred]) {
+    redirect({ id: 1, url: `${hs}/sub/_matrix/client/v1/media/download/hs.example/abc` });
+    expect(sendHeaders(1)).toEqual({ requestHeaders: { Range: 'bytes=0-' } });
+    const done = event.mock.calls[0]![1] as (details: { id: number }) => void;
+    done({ id: 1 });
+    expect(sendHeaders(1)).toEqual(unchanged);
+  }
 });
 
 describe('external open IPC channel', () => {

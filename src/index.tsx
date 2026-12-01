@@ -34,7 +34,7 @@ import {
   readSnapshot,
   subscribeToSessionStore,
 } from './app/matrix/session/sessions';
-import { forgetAvatars, forgetLegacyAvatars } from './sw/avatarCache';
+import { pruneAvatarCaches } from './sw/avatarCache';
 import {
   answerServiceWorkerSessionRequests,
   pushSessionToSW,
@@ -121,12 +121,12 @@ const prepareDocument = (): void => {
     migratePrefetchSettingsStorage();
   });
   runSafely('plugin storage of removed accounts', deletePluginStorageOfRemovedAccounts);
-  void forgetLegacyAvatars();
-  // An avatar that finished loading as the last account signed out could keep the avatar cache.
-  // A registry this build cannot read fully may still hold accounts, so it keeps them.
-  runSafely('kept avatars without an account', () => {
+  // Prune buckets left by interrupted sign-outs, but only if we can read the whole account registry.
+  runSafely('avatar caches of removed accounts', () => {
     const { sorted, unrecognized, writable } = readSnapshot(undefined);
-    if (writable && unrecognized.length === 0 && sorted.length === 0) void forgetAvatars();
+    if (writable && unrecognized.length === 0) {
+      void pruneAvatarCaches(sorted.map(({ userId }) => userId));
+    }
   });
   runSafely('native app links', () => {
     // Capacitor's App plugin reports the SSO and pairing links the native app opens with. The

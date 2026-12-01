@@ -4,7 +4,7 @@
 // the access token to authenticated media requests, which an <img> cannot send itself.
 //
 // Session handshake with the page (src/sw/swSession.ts): the page posts
-// `{ type: 'setSession', accessToken, baseUrl }` (an empty token signs the tab out). When a media
+// `{ type: 'setSession', accessToken, baseUrl, userId }` (an empty token signs the tab out). When a media
 // request arrives from a tab with no session, the worker posts `{ type: 'requestSession' }` to
 // that tab and waits up to three seconds for the answer.
 //
@@ -23,7 +23,7 @@ import {
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { looksLikeMediaRequest, validMediaRequest } from './swMediaAuth';
-import { recallAvatar, rememberAvatar } from './avatarCache';
+import { isAvatarThumbnailUrl, recallAvatar, rememberAvatar } from './avatarCache';
 import { fetchWithDevelopmentCache } from './swDevelopmentCache';
 import { fetchBuildAsset, isBuildAssetRequest, keepOnlyBuildFiles } from './swRuntimeAssets';
 import {
@@ -320,17 +320,15 @@ const fetchMedia = async (clientId: string, request: Request): Promise<Response>
   const session = sessions.get(clientId) ?? (clientId ? await requestSession(clientId) : undefined);
   if (!session || !validMediaRequest(request.url, session.baseUrl)) return fetch(request);
 
-  // Only a known account can keep an avatar or fall back to it when offline.
   const { accessToken, userId } = session;
-  try {
-    const response = await fetch(request, buildAuthenticatedMediaRequestInit(request, accessToken));
-    if (response.ok && userId) void rememberAvatar(request.url, response.clone(), userId);
-    return response;
-  } catch (error) {
-    const kept = userId ? await recallAvatar(request.url, userId) : undefined;
-    if (kept) return kept;
-    throw error;
+  const owner = userId && isAvatarThumbnailUrl(request.url) ? userId : undefined;
+  if (owner) {
+    const cached = await recallAvatar(request.url, owner);
+    if (cached) return cached;
   }
+  const response = await fetch(request, buildAuthenticatedMediaRequestInit(request, accessToken));
+  if (response.ok && owner) void rememberAvatar(request.url, response.clone(), owner);
+  return response;
 };
 
 self.addEventListener('fetch', (event) => {

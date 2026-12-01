@@ -3,7 +3,7 @@ import {
   avatarCacheKey,
   avatarCacheName,
   forgetAvatars,
-  forgetLegacyAvatars,
+  pruneAvatarCaches,
   isAvatarThumbnailUrl,
   LEGACY_AVATAR_CACHE_NAME,
   MAX_CACHED_AVATARS,
@@ -85,15 +85,16 @@ describe('avatar cache', () => {
     expect(await (await recallAvatar(url, BOB))?.text()).toBe('bob');
   });
 
-  it('prunes the legacy bucket alone on upgrade and every avatar bucket on global clear', async () => {
+  it('prunes legacy and signed-out buckets on boot and every avatar bucket on global clear', async () => {
     await fake.open(LEGACY_AVATAR_CACHE_NAME);
     await fake.open(avatarCacheName(ALICE));
     await fake.open(avatarCacheName(BOB));
     await fake.open('app-assets');
-    await forgetLegacyAvatars();
-    expect(await fake.keys()).toEqual([avatarCacheName(ALICE), avatarCacheName(BOB), 'app-assets']);
+    await pruneAvatarCaches([ALICE]);
+    expect(await fake.keys()).toEqual([avatarCacheName(ALICE), 'app-assets']);
 
     await fake.open(LEGACY_AVATAR_CACHE_NAME);
+    await fake.open(avatarCacheName(BOB));
     await forgetAvatars();
     expect(await fake.keys()).toEqual(['app-assets']);
   });

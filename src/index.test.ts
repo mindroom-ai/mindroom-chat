@@ -19,8 +19,7 @@ const mocks = vi.hoisted(() => ({
   getActiveSession: vi.fn(),
   readSnapshot: vi.fn(),
   waitForServiceWorkerControl: vi.fn(),
-  forgetAvatars: vi.fn(),
-  forgetLegacyAvatars: vi.fn(),
+  pruneAvatarCaches: vi.fn(),
   startMemorySampler: vi.fn(),
 }));
 
@@ -112,8 +111,7 @@ vi.mock('./app/diagnostics/sdkDebugLogging', () => ({}));
 vi.mock('./app/plugins/registry', () => ({}));
 
 vi.mock('./sw/avatarCache', () => ({
-  forgetAvatars: mocks.forgetAvatars,
-  forgetLegacyAvatars: mocks.forgetLegacyAvatars,
+  pruneAvatarCaches: mocks.pruneAvatarCaches,
 }));
 
 vi.mock('./app/plugins/pluginStorage', () => ({
@@ -180,15 +178,15 @@ describe('application bootstrap', () => {
   });
 
   it.each([
-    ['deletes the kept avatars when no account is stored', {}, 1],
-    ['keeps them while an account is stored', { sorted: [{ sessionId: 'alice' }] }, 0],
+    ['prunes all buckets when no account is stored', {}, []],
+    ['keeps only stored accounts’ buckets', { sorted: [{ userId: '@alice:hs' }] }, ['@alice:hs']],
     [
       'keeps them when the registry holds an entry this build cannot read',
       { unrecognized: [{}] },
-      0,
+      undefined,
     ],
-    ['keeps them when the registry cannot be parsed', { writable: false }, 0],
-  ])('%s', async (_name, snapshot, deletes) => {
+    ['keeps them when the registry cannot be parsed', { writable: false }, undefined],
+  ])('%s', async (_name, snapshot, keepOwners) => {
     mocks.readSnapshot.mockReturnValue({
       sorted: [],
       unrecognized: [],
@@ -198,8 +196,8 @@ describe('application bootstrap', () => {
 
     await import('./index');
 
-    expect(mocks.forgetLegacyAvatars).toHaveBeenCalledOnce();
-    expect(mocks.forgetAvatars).toHaveBeenCalledTimes(deletes);
+    if (keepOwners) expect(mocks.pruneAvatarCaches).toHaveBeenCalledExactlyOnceWith(keepOwners);
+    else expect(mocks.pruneAvatarCaches).not.toHaveBeenCalled();
   });
 
   it.each([

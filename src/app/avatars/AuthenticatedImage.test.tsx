@@ -2,8 +2,9 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
-import { createClient } from 'matrix-js-sdk';
+import { createClient, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as matrixClientHooks from '../matrix/hooks/useMatrixClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { SpecVersionsProvider } from '../matrix/hooks/useSpecVersions';
 import { ModelIcon } from '../models/ModelIcon';
@@ -96,6 +97,22 @@ describe('authenticated image rendering on Capacitor', () => {
       cache: 'no-store',
     });
     expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:cap-2');
+  });
+
+  it('does not restart the same image when the client hook returns a fresh object', async () => {
+    vi.spyOn(matrixClientHooks, 'useMatrixClient').mockImplementation(
+      () =>
+        ({
+          getHomeserverUrl: () => HS,
+          getAccessToken: () => 'cap-token',
+          getUserId: () => '@me:hs.test',
+        }) as MatrixClient
+    );
+    const src = `${HS}/_matrix/client/v1/media/download/hs.test/sticker`;
+    renderWithProviders(<AuthenticatedImage src={src} alt="sticker" />);
+    await settle();
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:cap-1');
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('shows provider fallback while fetching ModelIcon and swaps to the fetched object URL', async () => {

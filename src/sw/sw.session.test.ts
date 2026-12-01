@@ -25,7 +25,10 @@ const avatarCache = vi.hoisted(() => ({
   rememberAvatar: vi.fn(),
   recallAvatar: vi.fn(),
 }));
-vi.mock('./avatarCache', () => avatarCache);
+vi.mock('./avatarCache', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./avatarCache')>()),
+  ...avatarCache,
+}));
 
 const APP_ORIGIN = 'https://app.example';
 const HOMESERVER = 'https://matrix.example';
@@ -132,7 +135,7 @@ describe('service worker session handshake', () => {
     expect(fetchMock.mock.calls[0]).toHaveLength(1);
   });
 
-  it('uses only the current known account’s offline avatar bucket', async () => {
+  it('reuses only the current known account’s thumbnail without using the HTTP cache', async () => {
     const { dispatchFetch, dispatchMessage } = await loadServiceWorker();
     const avatarUrl = `${HOMESERVER}/_matrix/client/v1/media/thumbnail/example.org/face?width=96&height=96`;
     const setSession = (userId?: string, accessToken = 'token') =>
@@ -146,14 +149,23 @@ describe('service worker session handshake', () => {
       owner === alice ? new Response('alice avatar') : undefined
     );
 
-    const offline = new TypeError('offline');
-    fetchMock.mockRejectedValueOnce(offline);
+    fetchMock.mockClear();
     expect(await (await dispatchFetch(avatarUrl)).text()).toBe('alice avatar');
-    setSession(bob);
-    fetchMock.mockRejectedValueOnce(offline);
-    await expect(dispatchFetch(avatarUrl)).rejects.toThrow('offline');
+    expect(fetchMock).not.toHaveBeenCalled();
+    setSession(bob, 'bob-token');
+    await dispatchFetch(avatarUrl);
     expect(avatarCache.recallAvatar).toHaveBeenLastCalledWith(avatarUrl, bob);
+    const [request, init] = fetchMock.mock.calls[0]!;
+    expect((request as Request).url).toBe(avatarUrl);
+    expect(init?.cache).toBe('no-store');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer bob-token');
+    expect(avatarCache.rememberAvatar).toHaveBeenLastCalledWith(
+      avatarUrl,
+      expect.any(Response),
+      bob
+    );
 
+    const offline = new TypeError('offline');
     avatarCache.recallAvatar.mockClear();
     setSession();
     fetchMock.mockRejectedValueOnce(offline);

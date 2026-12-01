@@ -86,10 +86,20 @@ export const recallAvatar = async (url: string, owner: string): Promise<Response
   }
 };
 
-/** Removes the shared bucket left by older installs. */
-export const forgetLegacyAvatars = async (): Promise<void> => {
+/** Drops the old shared bucket and buckets that are no longer in the account registry. */
+export const pruneAvatarCaches = async (keepOwners: Iterable<string>): Promise<void> => {
+  const storage = availableCaches();
+  if (!storage) return;
   try {
-    await availableCaches()?.delete(LEGACY_AVATAR_CACHE_NAME);
+    await storage.delete(LEGACY_AVATAR_CACHE_NAME);
+    if (typeof storage.keys !== 'function') return;
+    const keep = new Set(Array.from(keepOwners, avatarCacheName));
+    const names = await storage.keys();
+    await Promise.all(
+      names
+        .filter((name) => name.startsWith(AVATAR_CACHE_PREFIX) && !keep.has(name))
+        .map((name) => storage.delete(name))
+    );
   } catch {
     // Nothing kept, or no cache storage here.
   }
@@ -97,19 +107,14 @@ export const forgetLegacyAvatars = async (): Promise<void> => {
 
 /** Removes one account's cached avatars, or all avatar buckets if no owner is given. */
 export const forgetAvatars = async (owner?: string): Promise<void> => {
+  if (owner === undefined) return pruneAvatarCaches([]);
   const storage = availableCaches();
   if (!storage) return;
   try {
-    await forgetLegacyAvatars();
-    if (owner) await storage.delete(avatarCacheName(owner));
-    else if (owner === undefined && typeof storage.keys === 'function') {
-      const names = await storage.keys();
-      await Promise.all(
-        names
-          .filter((name) => name.startsWith(AVATAR_CACHE_PREFIX))
-          .map((name) => storage.delete(name))
-      );
-    }
+    await Promise.all([
+      storage.delete(LEGACY_AVATAR_CACHE_NAME),
+      owner ? storage.delete(avatarCacheName(owner)) : undefined,
+    ]);
   } catch {
     // Nothing kept, or no cache storage here.
   }

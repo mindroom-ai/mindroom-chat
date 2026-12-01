@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { activeAccountButton, chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
+import { activeAccountButton, loginWithPassword, openAccountMenu } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
 import { assertNoUnexpectedViolations, launchDesktop } from '../helpers/electronApp';
@@ -135,6 +135,41 @@ test('exposes no synchronous media IPC and isolates the HTTP cache from opaque f
         )
       ).toEqual({ status: 404, text: '' });
       expect(requests).toBe(2);
+    } finally {
+      await desktop.close();
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test('strips Authorization on a same-origin redirect out of the homeserver path', async () => {
+  const source = '/matrix/_matrix/client/v1/media/download/test/image';
+  const destination = '/cdn/image';
+  const hops: (string | undefined)[] = [];
+  const server = await listen((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204).end();
+      return;
+    }
+    if (req.url === source || req.url === destination) hops.push(req.headers.authorization);
+    if (req.url === source) res.writeHead(302, { Location: destination }).end();
+    else res.end('image');
+  });
+  try {
+    const desktop = await launchDesktop();
+    try {
+      const body = await desktop.page.evaluate(async (url) => {
+        const response = await fetch(url, {
+          headers: { Authorization: 'Bearer test-media' },
+          cache: 'no-store',
+        });
+        return response.text();
+      }, `${server.url}${source}`);
+      expect(body).toBe('image');
+      expect(hops).toEqual(['Bearer test-media', undefined]);
     } finally {
       await desktop.close();
     }
@@ -410,8 +445,11 @@ test('@homeserver renders authenticated image and avatar, plays video, and copie
     ).toBe(true);
     await expect.poll(() => hasCachedThumbnail(relaunched, bob.userId, avatarPath)).toBe(true);
 
+    await openAccountMenu(relaunched);
     const beforeSwitch = performance.now();
-    await chooseFromAccountMenu(relaunched, `Switch to account ${displayName} (${alice.userId})`);
+    await relaunched
+      .getByRole('menuitem', { name: `Switch to account ${displayName} (${alice.userId})` })
+      .click();
     await expect(activeAccountButton(relaunched)).toHaveAccessibleName(
       `Open account menu for ${displayName}`
     );
@@ -419,7 +457,7 @@ test('@homeserver renders authenticated image and avatar, plays video, and copie
     expect(
       performance.now() - beforeSwitch,
       'switch back with the cached avatar, in ms'
-    ).toBeLessThan(17_200);
+    ).toBeLessThan(5_000);
   } finally {
     try {
       await desktop?.close();

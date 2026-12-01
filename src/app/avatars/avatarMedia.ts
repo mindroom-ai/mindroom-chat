@@ -2,7 +2,12 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { authenticatedMediaRequestInit, supportsAuthenticatedMedia } from '../matrix/mediaUrl';
 import { getBlobSafeMimeType } from '../lib/mimeTypes';
 import { isNativeMediaShell } from '../lib/nativeShell';
-import { forgetAvatars, recallAvatar, rememberAvatar } from '../../sw/avatarCache';
+import {
+  forgetAvatars,
+  isAvatarThumbnailUrl,
+  recallAvatar,
+  rememberAvatar,
+} from '../../sw/avatarCache';
 import { registerMemoryGauge } from '../diagnostics/memorySampler';
 
 // Avatar images normally load straight from their media URL: on the web the service worker adds
@@ -169,9 +174,10 @@ const download = async (
   init: RequestInit,
   owner: string
 ): Promise<string | undefined> => {
-  const cached = owner ? await recallAvatar(target, owner) : undefined;
+  const cacheable = !!owner && isAvatarThumbnailUrl(target);
+  const cached = cacheable ? await recallAvatar(target, owner) : undefined;
   const response = cached ?? (await fetch(target, init));
-  if (!cached && response.ok && owner) void rememberAvatar(target, response.clone(), owner);
+  if (!cached && response.ok && cacheable) void rememberAvatar(target, response.clone(), owner);
   if (!response.ok) return undefined;
   const blob = await response.blob();
   if (blob.size === 0) return undefined;

@@ -13,7 +13,7 @@ type AuthenticatedImageProps = ImgHTMLAttributes<HTMLImageElement> & {
 
 /**
  * An `<img>` whose `src` resolves through `useAvatarImage`, so homeserver media fetches with
- * `Authorization: Bearer` when no service worker or Electron desktop interceptor adds the header.
+ * `Authorization: Bearer` in the renderer when no service worker adds the header.
  */
 export function AuthenticatedImage({
   src,

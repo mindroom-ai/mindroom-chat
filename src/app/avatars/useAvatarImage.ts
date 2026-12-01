@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { ClientEvent, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSpecVersions } from '../matrix/hooks/useSpecVersions';
@@ -16,7 +23,7 @@ type Source = 'direct' | 'fetching' | 'fetched' | 'none';
 // `failedAt` is the client's reconnect count when the picture failed to load.
 type ImageState = {
   src: string | undefined;
-  mx: AvatarMediaClient | undefined;
+  ownerKey: string;
   source: Source;
   objectUrl?: string;
   failedAt?: number;
@@ -74,16 +81,26 @@ const useClientIfAny = (): AvatarMediaClient | undefined => {
   }
 };
 
+// The same account may be represented by different client objects across renders.
+const clientOwnerKey = (mx: AvatarMediaClient | undefined): string => {
+  try {
+    return `${mx?.getHomeserverUrl?.() ?? ''}\0${mx?.getUserId?.() ?? ''}`;
+  } catch {
+    return '';
+  }
+};
+
 const startFor = (
   src: string | undefined,
   mx: AvatarMediaClient | undefined,
+  ownerKey: string,
   versions: ReturnType<typeof useSpecVersions>
 ): ImageState => {
-  if (!src) return { src, mx, source: 'none' };
-  if (!mx) return { src, mx, source: 'direct' };
+  if (!src) return { src, ownerKey, source: 'none' };
+  if (!mx) return { src, ownerKey, source: 'direct' };
   const objectUrl = peekFetchedAvatar(mx, src);
-  if (objectUrl) return { src, mx, source: 'fetched', objectUrl };
-  return { src, mx, source: avatarNeedsFetch(mx, src, versions) ? 'fetching' : 'direct' };
+  if (objectUrl) return { src, ownerKey, source: 'fetched', objectUrl };
+  return { src, ownerKey, source: avatarNeedsFetch(mx, src, versions) ? 'fetching' : 'direct' };
 };
 
 export type AvatarImage = {
@@ -98,7 +115,7 @@ export type AvatarImage = {
 /**
  * The picture for an avatar whose image is at `src`. When the page cannot load homeserver media
  * by itself, or the image fails, it is fetched with the account's access token instead. A new
- * account client or `src` starts over: media URLs change once authenticated media is
+ * account or `src` starts over: media URLs change once authenticated media is
  * available, and may change back. A picture that failed is tried again when the client's sync
  * recovers, since the homeserver may only have been out of reach.
  */
@@ -108,8 +125,9 @@ export function useAvatarImage(
 ): AvatarImage {
   const contextClient = useClientIfAny();
   const mx = clientOverride ?? contextClient;
+  const ownerKey = clientOwnerKey(mx);
   const versions = useSpecVersions();
-  const [state, setState] = useState<ImageState>(() => startFor(src, mx, versions));
+  const [state, setState] = useState<ImageState>(() => startFor(src, mx, ownerKey, versions));
   const reconnectCount = useSyncReconnectCount(mx);
   const reconnectRef = useRef(reconnectCount);
   reconnectRef.current = reconnectCount;
@@ -117,37 +135,39 @@ export function useAvatarImage(
   let current = state;
   const failedBeforeReconnect =
     state.source === 'none' && state.failedAt !== undefined && state.failedAt < reconnectCount;
-  if (state.src !== src || state.mx !== mx || failedBeforeReconnect) {
-    current = startFor(src, mx, versions);
+  if (state.src !== src || state.ownerKey !== ownerKey || failedBeforeReconnect) {
+    current = startFor(src, mx, ownerKey, versions);
     setState(current);
   }
 
   const fetching = current.source === 'fetching';
+  const fetchForCurrentClient = useEffectEvent((url: string) => mx && fetchAvatar(mx, url));
   useEffect(() => {
-    if (!fetching || !src || !mx) return undefined;
+    const pending = fetching && src ? fetchForCurrentClient(src) : undefined;
+    if (!pending) return undefined;
     let mounted = true;
-    void fetchAvatar(mx, src).then((objectUrl) => {
+    void pending.then((objectUrl) => {
       if (!mounted) return;
       setState((prev) => {
-        if (prev.src !== src || prev.mx !== mx) return prev;
+        if (prev.src !== src || prev.ownerKey !== ownerKey) return prev;
         return objectUrl
-          ? { src, mx, source: 'fetched', objectUrl }
-          : { src, mx, source: 'none', failedAt: reconnectRef.current };
+          ? { src, ownerKey, source: 'fetched', objectUrl }
+          : { src, ownerKey, source: 'none', failedAt: reconnectRef.current };
       });
     });
     return () => {
       mounted = false;
     };
-  }, [fetching, src, mx]);
+  }, [fetching, src, ownerKey]);
 
   const onImageError = () =>
     setState((prev) => {
-      if (prev.src !== src || prev.mx !== mx) return prev;
+      if (prev.src !== src || prev.ownerKey !== ownerKey) return prev;
       // The direct load failed; homeserver media gets one more try with the token.
       const retry = prev.source === 'direct' && !!src && !!mx && canFetchAvatar(mx, src);
       return retry
-        ? { src, mx, source: 'fetching' }
-        : { src, mx, source: 'none', failedAt: reconnectRef.current };
+        ? { src, ownerKey, source: 'fetching' }
+        : { src, ownerKey, source: 'none', failedAt: reconnectRef.current };
     });
 
   let imageSrc: string | undefined;
