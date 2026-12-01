@@ -164,14 +164,21 @@ describe('room thread pins', () => {
     }
   });
 
-  it('finishes a pin write even while the Compact overview is hidden', async () => {
+  it('queues writes to the same pin and finishes them while Compact is hidden', async () => {
     const { mx, room } = makeRoom();
-    let finish!: (response: { event_id: string }) => void;
-    vi.spyOn(mx, 'sendStateEvent').mockReturnValue(
-      new Promise((resolve) => {
-        finish = resolve;
-      })
-    );
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let serverPins = ['$older', '$reply'];
+    vi.mocked(mx.getStateEvent).mockImplementation(async () => ({ pinned: serverPins }));
+    const send = vi
+      .spyOn(mx, 'sendStateEvent')
+      .mockImplementation(async (_room, _type, content) => {
+        await gate;
+        serverPins = (content as { pinned: string[] }).pinned;
+        return { event_id: `$saved-${serverPins.length}` };
+      });
     let pins!: ReturnType<typeof useThreadPinning>;
     function Probe() {
       pins = useThreadPinning(room);
@@ -187,19 +194,20 @@ describe('room thread pins', () => {
     act(() => {
       renderer = create(tree('visible'));
     });
-    let write!: Promise<boolean>;
+    let writes!: Promise<boolean>[];
     act(() => {
-      write = pins.setPinned('$new-pin', true);
+      writes = [pins.setPinned('$new-pin', true), pins.setPinned('$new-pin', false)];
     });
     expect(pins.updating).toBe(true);
     act(() => renderer.update(tree('hidden')));
     await act(async () => {
-      finish({ event_id: '$saved' });
-      expect(await write).toBe(true);
+      finish();
+      expect(await Promise.all(writes)).toEqual([true, true]);
     });
     act(() => renderer.update(tree('visible')));
     expect(pins.updating).toBe(false);
-    expect(pins.pinnedEventIds).toContain('$new-pin');
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(pins.pinnedEventIds).not.toContain('$new-pin');
     act(() => renderer.unmount());
   });
 

@@ -297,7 +297,7 @@ export function ConversationLayout({
     `${threadId ?? ''}|${collapsed}|${!!shownHeader}`
   );
 
-  const timelineWithDock = keepTimelineMounted && (
+  const timelineWithDock = (
     <ThreadApprovalProvider
       room={room}
       // A message not yet on the server has no approvals, and no relations to ask for.
@@ -353,11 +353,9 @@ export function ConversationLayout({
           )}
           {/* The element stays as the conversation goes: a plugin's cover keeps holding it. */}
           <div ref={conversationRef} style={CONVERSATION_STYLE}>
-            {keepAliveOnCollapse && timelineWithDock ? (
-              <Activity mode={collapsed ? 'hidden' : 'visible'}>{timelineWithDock}</Activity>
-            ) : (
-              timelineWithDock
-            )}
+            <Activity mode={collapsed && keepAliveOnCollapse ? 'hidden' : 'visible'}>
+              {keepTimelineMounted ? timelineWithDock : null}
+            </Activity>
             {!collapsed && (
               <>
                 {bottomNotice && !paneCollapsed && !panePassive && (

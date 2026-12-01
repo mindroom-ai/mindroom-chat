@@ -8,7 +8,6 @@ import {
   type RoomState,
 } from 'matrix-js-sdk';
 import { StateEvent } from '../../matrix/types/room';
-import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { usePowerLevels } from '../../matrix/hooks/usePowerLevels';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
@@ -120,25 +119,30 @@ export const useThreadPinning = (room: Room) => {
   const powers = usePowerLevels(room);
   const creators = useRoomCreators(room);
   const pinnedEventIds = usePinnedEventIds(room);
-  const [inFlight, run] = useInFlightKeys();
+  const [inFlight, setInFlight] = useState(0);
   const [error, setError] = useState<unknown>();
   const setPinned = useCallback(
-    (eventId: string, pinned: boolean) =>
-      run(
-        eventId,
-        async () => {
-          setError(undefined);
-          await setRoomEventPinned(mx, room, eventId, pinned);
-        },
-        (cause) => setError(() => cause)
-      ),
-    [mx, room, run]
+    async (eventId: string, pinned: boolean) => {
+      // The room write helper already queues intents, including repeats for the same event.
+      setInFlight((count) => count + 1);
+      setError(undefined);
+      try {
+        await setRoomEventPinned(mx, room, eventId, pinned);
+        return true;
+      } catch (cause) {
+        setError(() => cause);
+        return false;
+      } finally {
+        setInFlight((count) => count - 1);
+      }
+    },
+    [mx, room]
   );
   return {
     pinnedEventIds,
     canPin: canPinRoomEvents(creators, powers, mx.getSafeUserId()),
     setPinned,
-    updating: inFlight.size > 0,
+    updating: inFlight > 0,
     error,
   };
 };

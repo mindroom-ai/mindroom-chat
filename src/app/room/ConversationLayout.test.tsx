@@ -254,8 +254,9 @@ it("keeps the element a plugin's cover hides across a collapse, so the cover sti
   expect(conversationRef.current).toBe(element);
 });
 
-it('skips rewriting overlay inset CSS properties when heights are unchanged on resize', () => {
+it('keeps observing overlay insets on the same dock when keep-alive changes', () => {
   let notifyResize: (() => void) | undefined;
+  const observed = new Set<Element>();
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -263,14 +264,30 @@ it('skips rewriting overlay inset CSS properties when heights are unchanged on r
         notifyResize = callback;
       }
 
-      observe() {}
+      observe(element: Element) {
+        observed.add(element);
+      }
 
-      disconnect() {}
+      disconnect() {
+        observed.clear();
+      }
     }
   );
   try {
     const areaRef = createRef<HTMLDivElement>();
-    render(layout({ areaRef, header: () => <div data-testid="header" /> }));
+    const props = { areaRef, header: () => <div data-testid="header" /> };
+    const { rerender } = render(layout(props));
+    const timeline = screen.getByTestId('timeline');
+    const getDock = () => screen.getByTestId('following').parentElement!.parentElement!;
+    const dock = getDock();
+    expect(observed.has(dock)).toBe(true);
+    for (const keepAliveOnCollapse of [true, false]) {
+      rerender(layout({ ...props, keepAliveOnCollapse }));
+      expect(screen.getByTestId('timeline')).toBe(timeline);
+      expect(getDock()).toBe(dock);
+      expect(observed.has(dock)).toBe(true);
+    }
+
     const header = screen.getByTestId('header').parentElement as HTMLElement;
     let headerHeight = 56;
     Object.defineProperty(header, 'offsetHeight', { configurable: true, get: () => headerHeight });
@@ -284,6 +301,10 @@ it('skips rewriting overlay inset CSS properties when heights are unchanged on r
     notifyResize?.();
     expect(setProperty).toHaveBeenCalledTimes(1);
     expect(setProperty).toHaveBeenCalledWith('--room-header-height', '72px');
+
+    Object.defineProperty(dock, 'offsetHeight', { value: 20 });
+    notifyResize?.();
+    expect(setProperty).toHaveBeenCalledWith('--room-footer-height', '20px');
   } finally {
     vi.unstubAllGlobals();
   }

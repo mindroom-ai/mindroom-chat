@@ -1116,6 +1116,19 @@ it('live room peek uncollapses inert ConversationLayout with passive header, sin
   expect(state.main!.compactRoomScrollStateRef!.current.get(room.roomId)).toEqual(compactScroll);
 });
 
+it('keeps the room timeline mounted as the visible view changes', () => {
+  state.thread = undefined;
+  const { rerender } = renderView();
+  const messages = screen.getByTestId('messages');
+  for (const mode of ['classic', 'threaded', 'compact']) {
+    state.viewMode = mode;
+    rerenderView(rerender);
+    expect(state.main?.viewMode).toBe(mode);
+    expect(screen.getByTestId('messages')).toBe(messages);
+  }
+  expect(state.timelineMounts).toBe(1);
+});
+
 it.each(['classic', 'threaded'] as const)(
   'unmounts the %s room timeline behind a filling thread',
   (mode) => {

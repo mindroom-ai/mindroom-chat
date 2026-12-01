@@ -46,12 +46,12 @@ it('invalidates the waiting filter on signal-only changes and detaches when inac
 it('invalidates memoized waiting signals on Activity reveal', () => {
   const mx = {} as MatrixClient;
   const roomIds = ['!room:example.org'];
-  function Probe() {
-    return <output>{useRoomSignalsVersion(mx, roomIds, { enabled: true }).version}</output>;
+  function Probe({ ids }: { ids: string[] }) {
+    return <output>{useRoomSignalsVersion(mx, ids, { enabled: true }).version}</output>;
   }
-  const tree = (mode: 'visible' | 'hidden') => (
+  const tree = (mode: 'visible' | 'hidden', ids = roomIds) => (
     <Activity mode={mode}>
-      <Probe />
+      <Probe ids={ids} />
     </Activity>
   );
   const view = render(tree('visible'));
@@ -61,4 +61,6 @@ it('invalidates memoized waiting signals on Activity reveal', () => {
   view.rerender(tree('visible'));
   expect(view.container.textContent).toBe('1');
   expect(listeners.size).toBe(1);
+  view.rerender(tree('visible', [...roomIds]));
+  expect(view.container.textContent).toBe('1');
 });
