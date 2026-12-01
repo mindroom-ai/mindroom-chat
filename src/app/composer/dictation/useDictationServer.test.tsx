@@ -339,6 +339,39 @@ describe('useDictationServer', () => {
     );
   });
 
+  it('keeps persisted dictation unavailable without probing native speech until discovery recovers', async () => {
+    installNativeIOSAudio();
+    state.readOpenIdBinding = () => Promise.resolve(undefined);
+    const roomId = '!agent-room:example.org';
+    const apiUrl = 'https://selfhosted.example';
+    const key = dictationAvailabilityStorageKey(VIEWER);
+    const persisted = JSON.stringify({ [roomId]: true });
+    localStorage.setItem(key, persisted);
+    const mx = createTestClient();
+    await addRoom(mx, { roomId, members: [VIEWER, AGENT], serverOrigins: [{ apiOrigin: apiUrl }] });
+
+    const { result } = renderServerHook(mx, { roomId });
+    await flushEffects();
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+    expect(state.send).not.toHaveBeenCalled();
+    expect(result.current).toMatchObject({
+      available: true,
+      confirmed: false,
+      temporarilyUnavailable: true,
+      mode: undefined,
+    });
+    expect(localStorage.getItem(key)).toBe(persisted);
+
+    state.readOpenIdBinding = () => Promise.resolve(true);
+    state.send.mockResolvedValueOnce(Response.json({ enabled: true }));
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    await flushEffects();
+    expect(result.current).toMatchObject({ apiUrl, mode: 'server', confirmed: true });
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+  });
+
   it('uses auto-discovered computer server in a human DM and Home when preference is null, and respects explicit disable', async () => {
     const mx = createTestClient();
     await addRoom(mx, {

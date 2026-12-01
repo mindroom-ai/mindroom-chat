@@ -34,36 +34,58 @@ const selectRoomServers = (events: MatrixEvent[]): AgentServer[] =>
 export const roomAgentServers = (room: Room): AgentServer[] =>
   selectRoomServers(agentRoomState(room, MINDROOM_SERVER_EVENT));
 
+export type OpenIdBindingState = 'pending' | 'bound' | 'unbound' | 'unavailable';
+
 // One answer per client for what Chat shows, kept once it came so a later mount starts from it; a token
 // for a published origin is only ever requested after a new check. A check that could not reach the
-// homeserver is not kept, so the next mount asks again.
+// homeserver is not kept, so a retry or the next mount asks again.
 const bindingChecks = new WeakMap<
   MatrixClient,
-  { check: Promise<boolean | undefined>; binds?: boolean }
+  { check: Promise<boolean | undefined>; state?: 'bound' | 'unbound' }
 >();
 
-/**
- * The homeserver's answer on whether it binds OpenID tokens, asked once per client: undefined until
- * it answers, and false after a check that could not reach it.
- */
-export const useOpenIdBinding = (enabled = true): boolean | undefined => {
+/** Whether the homeserver binds OpenID tokens, distinguishing a failed check from an answer. */
+export const useOpenIdBindingState = (enabled = true): OpenIdBindingState => {
   const mx = useMatrixClient();
-  const [result, setResult] = useState<{ client: MatrixClient; binds: boolean }>();
+  const [result, setResult] = useState<{ client: MatrixClient; state: OpenIdBindingState }>();
+  const [retryTick, setRetryTick] = useState(0);
   useEffect(() => {
     if (!enabled) return undefined;
     let current = true;
     const binding = bindingChecks.get(mx) ?? { check: readOpenIdBinding(mx) };
     bindingChecks.set(mx, binding);
     void binding.check.then((value) => {
-      if (value === undefined) bindingChecks.delete(mx);
-      else binding.binds = value;
-      if (current) setResult({ client: mx, binds: value === true });
+      const state = value === undefined ? 'unavailable' : value ? 'bound' : 'unbound';
+      if (state !== 'unavailable') binding.state = state;
+      else if (bindingChecks.get(mx) === binding) bindingChecks.delete(mx);
+      if (current) setResult({ client: mx, state });
     });
     return () => {
       current = false;
     };
-  }, [enabled, mx]);
-  return result?.client === mx ? result.binds : bindingChecks.get(mx)?.binds;
+  }, [enabled, mx, retryTick]);
+  const state = result?.client === mx ? result.state : (bindingChecks.get(mx)?.state ?? 'pending');
+  useEffect(() => {
+    if (!enabled || state !== 'unavailable' || typeof window === 'undefined') return undefined;
+    const retry = () => {
+      if (document.visibilityState !== 'hidden') setRetryTick((tick) => tick + 1);
+    };
+    window.addEventListener('online', retry);
+    window.addEventListener('focus', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      window.removeEventListener('focus', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, [enabled, state]);
+  return state;
+};
+
+/** Undefined until the first check settles, false when unbound or unreachable. */
+export const useOpenIdBinding = (enabled = true): boolean | undefined => {
+  const state = useOpenIdBindingState(enabled);
+  return state === 'pending' ? undefined : state === 'bound';
 };
 
 /** Whether the homeserver binds OpenID tokens, asked once per client, so Chat may offer the origins agents publish. */

@@ -49,7 +49,7 @@ Non-goals:
     - `5xx` / network error -> `'transient'`
   - `useDictationServer` exposes `mode: 'server' | 'native-ios' | undefined`.
   - Server STT always wins when confirmed (`mode = 'server'`). Native iOS availability is never probed while a server probe is pending, when server is confirmed, when `reason === 'transient'` (even on first-ever probe), or when `reason === 'forbidden'`.
-  - Only when `!roomServer.pending && (sessions === undefined || reason === 'unconfigured')` does `useDictationServer` check `getNativeIOSSpeechAvailability()`; when `{ available: true }`, it returns `available: true, confirmed: true, mode: 'native-ios'`.
+  - Only when `!roomServer.pending && !discoveryUnavailable && (sessions === undefined || reason === 'unconfigured')` does `useDictationServer` check `getNativeIOSSpeechAvailability()`; when `{ available: true }`, it returns `available: true, confirmed: true, mode: 'native-ios'`. Discovery is unavailable when the OpenID binding check fails and an otherwise eligible published server is the only route. Keep previously available dictation visible but disabled while discovery retries.
 - **Provider isolation in recovery and lazy binding:**
   - Define `NATIVE_IOS_DICTATION_ORIGIN = 'native-ios://speech-analyzer'` and persist it in `originApiUrl`.
   - Because `resolveComputerApiUrl` only accepts `http:`/`https:`, older builds and server recovery paths never upload native-origin recordings to a MindRoom server.
@@ -73,7 +73,7 @@ Non-goals:
 - Add 5 translation keys across all 17 locale files in `src/app/i18n/locales/additions/*.json`.
 
 ### 5. Layering, Architecture Invariants, and Testing
-- `src/app/preferences/iosMicrophonePriority.ts` (L1), `src/app/native/nativeAudio.ts` (L2), `src/app/composer/dictation/nativeIOSDictationTranscriber.ts` (L8), `src/app/settings/pages/Chats.tsx` (L14). Zero reverse layer imports; `liveCapture.ts`, `LiveCaptureIndicator.tsx`, `captureJournal.ts`, `ClientNonUIFeatures.tsx`, and `voiceSendDraftController.ts` remain untouched.
+- `src/app/preferences/iosMicrophonePriority.ts` (L1), `src/app/native/nativeAudio.ts` (L2), `src/app/composer/dictation/nativeIOSDictationTranscriber.ts` (L8), `src/app/settings/pages/Chats.tsx` (L14). Zero reverse layer imports; `liveCapture.ts`, `LiveCaptureIndicator.tsx`, `captureJournal.ts`, and `voiceSendDraftController.ts` remain untouched. `ClientNonUIFeatures.tsx` hosts `NativeIOSCaptureCallFeature`, which imports only `liveCapture.ts`, `callStore.ts`, and `nativeAudio.ts` for capture and call coordination.
 - Tests:
   - `src/app/native/nativeAudio.test.ts` (unit tests for PCM streaming, tail flush, fMP4 voice chunks, interruption/error mapping, speech availability & abort cancellation).
   - `src/app/native/nativeAudioIOSContract.test.ts` (contract tests pinning `AVAudioSession` flags, `@available(iOS 26.0, *)`, no `SFSpeechRecognizer.requestAuthorization`, WebView navigation cleanup, `App` target registration).

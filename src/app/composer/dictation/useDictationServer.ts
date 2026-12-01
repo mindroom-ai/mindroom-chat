@@ -117,6 +117,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const computerUrls = useComputerApiUrls();
   const apiUrl =
     supported && !roomServer.pending ? (roomServer.apiUrl ?? computerUrls.urls[0]) : undefined;
+  const discoveryUnavailable = Boolean(roomServer.unavailable && !apiUrl);
 
   const sessions = useMemo(() => (apiUrl ? clientSessions(mx, apiUrl) : undefined), [apiUrl, mx]);
   const [retryTick, setRetryTick] = useState(0);
@@ -138,6 +139,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
         supported &&
         userId &&
         !roomServer.pending &&
+        !discoveryUnavailable &&
         readPersistedDictationAvailability(userId, roomId) === true
       ) {
         writePersistedDictationAvailability(userId, roomId, false);
@@ -250,7 +252,16 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
       controller.abort();
       cleanup();
     };
-  }, [apiUrl, retryTick, roomId, roomServer.pending, sessions, supported, userId]);
+  }, [
+    apiUrl,
+    discoveryUnavailable,
+    retryTick,
+    roomId,
+    roomServer.pending,
+    sessions,
+    supported,
+    userId,
+  ]);
 
   const matchedProbed =
     probed !== undefined && probed.sessions === sessions && probed.roomId === roomId
@@ -271,6 +282,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const canProbeNative =
     supported &&
     !roomServer.pending &&
+    !discoveryUnavailable &&
     (sessions === undefined || (settled === false && reason === 'unconfigured')) &&
     isNativeIOSAudioAvailable();
   const [nativeSpeech, setNativeSpeech] = useState<NativeIOSSpeechAvailability>();
@@ -303,9 +315,8 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const confirmed = supported && sessions !== undefined && settled === true;
   const temporarilyUnavailable =
     supported &&
-    sessions !== undefined &&
-    settled !== true &&
-    reason === 'transient' &&
+    (discoveryUnavailable ||
+      (sessions !== undefined && settled !== true && reason === 'transient')) &&
     isPersistedTrue();
   const available = temporarilyUnavailable || (supported && (settled ?? isPersistedTrue()));
 
