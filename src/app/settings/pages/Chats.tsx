@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import type { ImagePack } from '../../emoji/custom/ImagePack';
 import { ImagePackView } from '../../emoji/packs/ImagePackView';
 import { isMacOS } from '../../lib/user-agent';
+import { isNativeIOS } from '../../native/nativeSso';
+import { IOS_MICROPHONE_PRIORITIES } from '../../preferences/iosMicrophonePriority';
 import {
   MEDIA_COMPRESSION_PRESETS,
   type MediaCompressionPreset,
@@ -52,6 +54,31 @@ function MediaCompressionTile() {
   );
 }
 
+function IosMicrophonePriorityTile() {
+  const { t } = useTranslation();
+  const [priority, setPriority] = useSetting(settingsAtom, 'iosMicrophonePriority');
+  const label = t('featureUi.settings.iosMicrophonePriority.title');
+
+  return (
+    <SettingTile
+      focusId="iosMicrophonePriority"
+      title={label}
+      description={t('featureUi.settings.iosMicrophonePriority.description')}
+      after={
+        <ChoiceButton
+          label={label}
+          value={priority}
+          choices={IOS_MICROPHONE_PRIORITIES.map((value) => ({
+            value,
+            label: t(`featureUi.settings.iosMicrophonePriority.${value}`),
+          }))}
+          onChoose={setPriority}
+        />
+      }
+    />
+  );
+}
+
 /** The composer's keys, what the timeline shows, and the emoji and sticker packs. */
 export function Chats({ requestClose }: SettingsPageProps) {
   const { t } = useTranslation();
@@ -78,6 +105,7 @@ export function Chats({ requestClose }: SettingsPageProps) {
           title={t('shortcuts.voiceKey.label', { voiceKey: formatShortcut('voiceRecord') })}
           description={t('shortcuts.voiceKey.description')}
         />
+        {isNativeIOS() && <IosMicrophonePriorityTile />}
         <SettingSwitchTile
           focusId="markdown"
           setting="isMarkdown"

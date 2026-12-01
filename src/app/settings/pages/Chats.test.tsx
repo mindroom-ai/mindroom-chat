@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
@@ -117,9 +118,47 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => renderer.unmount());
+  vi.restoreAllMocks();
 });
 
 describe('Chats settings page', () => {
+  it('lets iOS users choose Microphone priority after the voice shortcut without roaming it', () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    const storageKey = pendingRoamingSettingsKey('@alice:example.org', 'ALICEPHONE');
+    store.set(pendingRoamingSettingsAtom, { storageKey, values: {} });
+    renderChats();
+
+    const editorSection = renderer.root.findByProps({ 'data-section-title': 'Editor' });
+    const focusIds = editorSection
+      .findAll((node) => typeof node.props['data-focus-id'] === 'string')
+      .map((node) => node.props['data-focus-id']);
+    expect(focusIds[focusIds.indexOf('voiceHoldShortcut') + 1]).toBe('iosMicrophonePriority');
+
+    const tile = editorSection.findByProps({ 'data-focus-id': 'iosMicrophonePriority' });
+    const picker = tile.findByProps({ 'data-choice-label': 'Microphone priority' });
+    expect(picker.props['data-choice-value']).toBe('system');
+    expect(picker.findAllByType('button').map((button) => button.children.join(''))).toEqual([
+      'System default',
+      'Built-in microphone',
+    ]);
+
+    for (const value of ['builtIn', 'system'] as const) {
+      act(() => {
+        picker.findByProps({ 'data-choice-option': value }).props.onClick();
+      });
+      expect(picker.props['data-choice-value']).toBe(value);
+      expect(getSettings().iosMicrophonePriority).toBe(value);
+      expect(store.get(pendingRoamingSettingsAtom).values).toEqual({});
+    }
+  });
+
+  it('hides Microphone priority on the web', () => {
+    renderChats();
+
+    expect(renderer.root.findAllByProps({ 'data-focus-id': 'iosMicrophonePriority' })).toEqual([]);
+  });
+
   it('places Media compression in the Editor section right after Markdown Formatting with Off, Balanced, and Small presets', () => {
     renderChats();
 
