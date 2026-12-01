@@ -280,17 +280,18 @@ describe('overview cache publication', () => {
     }, 120);
     try {
       const { getReplyPreviews, publishedSizes } = await mount(undefined, 8);
-      for (let cycle = 0; cycle < 2; cycle += 1) {
-        // Let the cache revision commit while hydration is between slices.
+      // Commit successive cache revisions while hydration is between slices.
+      for (const elapsed of [370, 360]) {
         await act(async () => {
-          await vi.advanceTimersByTimeAsync(360);
-        });
-        moving = false;
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS);
+          await vi.advanceTimersByTimeAsync(elapsed);
         });
       }
       expect(getReplyPreviews().get('$root-0')).toBe('Cached reply');
+      expect(publishedSizes).toEqual([0, 1]);
+      moving = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS);
+      });
       expect(publishedSizes).toEqual([0, 1, 8]);
     } finally {
       unregister();
@@ -342,7 +343,11 @@ describe('overview cache publication', () => {
     });
     const live = room.findEventById(reply.event_id)!;
     expect(live.replacingEvent()?.getId()).toBe(edit.event_id);
-    const body = () => getLatestMessageContent(live, getEditedEvent(live, room)).body;
+    const body = () =>
+      getLatestMessageContent(
+        live,
+        getEditedEvent(reply.event_id, live, room.getUnfilteredTimelineSet())
+      ).body;
     expect(body()).toBe('old');
     const initialRefresh = getRefreshCounter();
     const notified = vi.fn();
