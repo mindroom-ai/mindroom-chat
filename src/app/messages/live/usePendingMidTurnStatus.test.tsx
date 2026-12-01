@@ -48,10 +48,15 @@ const setup = (enabled = true) => {
     stopFrames();
     stopEdits();
   };
-  const emit = (type: string, content: Record<string, unknown>, sender = AGENT) => {
+  const emit = (
+    type: string,
+    content: Record<string, unknown>,
+    sender = AGENT,
+    ts = Date.now()
+  ) => {
     mx.emit(
       ClientEvent.Event,
-      new MatrixEvent({ type, content, sender, room_id: ROOM, origin_server_ts: Date.now() })
+      new MatrixEvent({ type, content, sender, room_id: ROOM, origin_server_ts: ts })
     );
   };
   const send = (state: LivePendingMidTurnState, reply = '$reply', seq = 0) =>
@@ -71,7 +76,7 @@ const setup = (enabled = true) => {
         },
       });
     });
-  const finish = (replyId: string, sender = AGENT) =>
+  const finish = (replyId: string, sender = AGENT, ts?: number) =>
     act(() => {
       emit(
         'm.room.message',
@@ -83,7 +88,8 @@ const setup = (enabled = true) => {
             'io.mindroom.stream_status': 'completed',
           },
         },
-        sender
+        sender,
+        ts
       );
     });
   return {
@@ -115,9 +121,9 @@ describe('MidTurnLiveChip from live frames', () => {
     expect(ordinaryRenders).not.toHaveBeenCalled();
 
     expect(room.findEventById('$reply')).toBeUndefined();
-    finish('$reply', USER);
+    finish('$reply', USER, 2);
     expect(region()?.getAttribute('data-mid-turn-status')).toBe('steering');
-    finish('$reply');
+    finish('$reply', AGENT, 1);
     expect(store.getPendingMidTurn(ROOM, WAITING)).toBeUndefined();
     expect(region()).toBe(idle);
     expect(region()?.textContent).toBe('');

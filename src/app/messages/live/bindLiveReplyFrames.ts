@@ -135,12 +135,12 @@ export const bindLiveReplyFrames = (
       if (typeof replyId === 'string') store.drop(roomId, replyId);
       return;
     }
-    const relation = event.getRelation();
     if (event.isRedacted()) {
       const id = event.getId();
       if (id) store.drop(roomId, id);
       return;
     }
+    const relation = event.getRelation();
     if (relation?.rel_type !== RelationType.Replace || typeof relation.event_id !== 'string')
       return;
     const replyId = relation.event_id;

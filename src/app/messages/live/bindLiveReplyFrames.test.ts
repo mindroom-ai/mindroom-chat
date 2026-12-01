@@ -305,4 +305,31 @@ describe('bindLiveReplyFrames', () => {
     await settle();
     expect(ingest).not.toHaveBeenCalled();
   });
+
+  it('accepts new frames for the same reply after a newer durable revision resumes streaming', async () => {
+    const { mx, receive, store } = bind({ encrypted: false });
+    const statusEdit = (status: string, ts: number) =>
+      new MatrixEvent({
+        event_id: `$edit${ts}`,
+        type: 'm.room.message',
+        sender: AGENT,
+        room_id: ROOM,
+        origin_server_ts: ts,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+          'm.new_content': { 'io.mindroom.stream_status': status },
+        },
+      });
+    const done = statusEdit('completed', 1);
+    mx.emit(ClientEvent.Event, done);
+    receive(snapshotFrame);
+    await settle();
+    expect(store.get(ROOM, '$reply')).toBeUndefined();
+    mx.emit(ClientEvent.Event, statusEdit('streaming', 2));
+    receive(snapshotFrame);
+    await settle();
+    expect(store.get(ROOM, '$reply')).toBeDefined();
+    mx.emit(MatrixEventEvent.Decrypted, done);
+    expect(store.get(ROOM, '$reply')).toBeDefined();
+  });
 });
