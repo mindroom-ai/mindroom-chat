@@ -279,7 +279,7 @@ function CostCard({
               <>
                 {conversationCost && <span className={css.CostValue}>{conversationCost}</span>}
                 <span className={css.CostNote}>
-                  {historyComplete && throughReply?.hasUnknownCost
+                  {threadCost && throughReply?.hasUnknownCost
                     ? t('mindroomUi.messages.mindroomReplyDetails.someSpendUnknown', {
                         replies: replyCount,
                       })

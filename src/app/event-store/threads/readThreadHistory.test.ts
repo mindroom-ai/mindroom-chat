@@ -19,7 +19,9 @@ const ROOM = '!room:example.org';
 const PARENT = '!parent:example.org';
 const VIEWER = '@viewer:example.org';
 const AGENT = '@mindroom_agent:example.org';
-const run = (usd: number) => ({ 'io.mindroom.ai_run': { version: 1, cost: { usd } } });
+const run = (usd: number) => ({
+  'io.mindroom.ai_run': { version: 1, cost: { usd }, usage: { input_tokens: usd * 10 } },
+});
 const raw = (id: string, ts: number, content: IEvent['content'] = {}): IEvent => ({
   event_id: id,
   room_id: ROOM,
@@ -56,6 +58,7 @@ const fixture = () => {
 const cost = (history: ThreadHistory) =>
   summarizeThreadConversationCost(history.events, {
     historyComplete: history.complete,
+    supersedableIds: history.supersedableIds,
     isTrustedSender: (sender) => sender === AGENT,
     getEdits: (row) => history.edits.filter((edit) => edit.getRelation()?.event_id === row.getId()),
   });
@@ -136,6 +139,49 @@ it('never certifies a shallow response or an offline fallback', async () => {
     replies: [{ eventId: '$loaded', usd: 1 }],
   });
 });
+
+it.each(['$one', '$two', '$root'])(
+  'keeps the verified spend and token floor when %s has a replacement and history fails',
+  async (target) => {
+    const {
+      sources: { room },
+      fetch,
+      fetchRoot,
+      root,
+      read,
+    } = fixture();
+    const one = new MatrixEvent(reply('$one', 2, target === '$one' ? 5 : 2));
+    const two = new MatrixEvent(reply('$two', 3, target === '$two' ? undefined : 2));
+    const replacement = edit('$rev', 4, target, run(1));
+    if (target === '$root') {
+      vi.spyOn(room, 'findEventById').mockReturnValue(
+        new MatrixEvent({
+          ...root,
+          content: { ...root.content, ...run(5) },
+          unsigned: { 'm.relations': { [RelationType.Replace]: replacement } },
+        })
+      );
+      fetchRoot.mockRejectedValue(new HTTPError('upstream', 503));
+    } else {
+      const replaced = target === '$one' ? one : two;
+      replaced.makeReplaced(new MatrixEvent(replacement));
+    }
+    fetch.mockRejectedValue(new HTTPError('upstream', 503));
+    const subtotal = cost(await read({ liveEvents: [one, two] }));
+    const floor = target === '$root' ? 4 : 2;
+    const replyCount = target === '$root' ? 2 : 1;
+    expect(subtotal?.byEventId.get('$two')).toEqual({
+      usd: floor,
+      replyCount,
+      hasUnknownCost: true,
+    });
+    expect(subtotal?.tokensByEventId.get('$two')).toEqual({
+      counts: { input: floor * 10 },
+      replyCount,
+      hasUnknownUsage: true,
+    });
+  }
+);
 
 it('trusts the fetched tombstone over a held priced root and requires a verified root', async () => {
   const {
@@ -235,21 +281,24 @@ it('uses the same detached drain for a fork draft and cuts rows and edit targets
 
 it.each([
   [ROOM, 403],
+  [PARENT, 403],
   [PARENT, 404],
-] as const)('returns no rows when a later page in %s returns %i', async (deniedRoom, status) => {
+] as const)('excludes rows from %s when a later page returns %i', async (deniedRoom, status) => {
   const { read, fetch, prefix } = fork();
-  const own = reply('$cut', 11, 2);
+  const own = [reply('$one', 11, 1), reply('$two', 12, 2)];
   fetch.mockImplementation(async (roomId, _id, _rel, _type, options) => {
     if (roomId === deniedRoom && options?.from) throw new HTTPError('denied', status);
-    const page = roomId === PARENT ? nested(...prefix) : nested(own);
+    const page = roomId === PARENT ? nested(...prefix) : nested(...own);
     return roomId === deniedRoom ? { ...page, next_batch: 'older' } : page;
   });
-  expect(await read({ liveEvents: [new MatrixEvent(own)] })).toEqual({
-    unavailable: true,
-    events: [],
-    edits: [],
-    complete: false,
-  });
+  const history = await read({ liveEvents: own.map((event) => new MatrixEvent(event)) });
+  if (deniedRoom === ROOM) {
+    expect(history).toEqual({ unavailable: true, events: [], edits: [], complete: false });
+  } else {
+    expect(history).toMatchObject({ parentUnavailable: true, edits: [], complete: false });
+    expect(history.events.map((event) => event.getId())).toEqual(['$root', '$one', '$two']);
+    expect(cost(history)?.byEventId.get('$two')?.usd).toBe(3);
+  }
   expect(
     fetch.mock.calls.some(
       ([roomId, , , , options]) => roomId === deniedRoom && options?.from === 'older'
@@ -257,10 +306,16 @@ it.each([
   ).toBe(true);
 });
 
-it('aborts a pending page without cancelling another Details reader', async () => {
-  const { fetch, read } = fixture();
+it('settles on abort with a pending page and root without cancelling another Details reader', async () => {
+  const { fetch, fetchRoot, root, read } = fixture();
   const scheduler = createBackfillScheduler({ maxConcurrent: 1 });
   const closing = new AbortController();
+  let releaseRoot!: (result: IEvent) => void;
+  fetchRoot.mockReturnValueOnce(
+    new Promise((resolve) => {
+      releaseRoot = resolve;
+    })
+  );
   let request: AbortSignal | undefined;
   fetch
     .mockImplementationOnce(
@@ -274,9 +329,17 @@ it('aborts a pending page without cancelling another Details reader', async () =
   const first = read({ scheduler, signal: closing.signal });
   await vi.waitFor(() => expect(request).toBeDefined());
   const second = read({ scheduler });
-  closing.abort();
-  expect(await first).toEqual({ events: [], edits: [], complete: false });
-  expect(request?.aborted).toBe(true);
-  expect(cost(await second)?.byEventId.get('$two')?.usd).toBe(2);
-  expect(scheduler.pendingJobs()).toEqual([]);
+  const settled = vi.fn();
+  void first.then(settled);
+  try {
+    closing.abort();
+    await vi.waitFor(() =>
+      expect(settled).toHaveBeenCalledWith({ events: [], edits: [], complete: false })
+    );
+    expect(request?.aborted).toBe(true);
+    expect(cost(await second)?.byEventId.get('$two')?.usd).toBe(2);
+    expect(scheduler.pendingJobs()).toEqual([]);
+  } finally {
+    releaseRoot(root);
+  }
 });

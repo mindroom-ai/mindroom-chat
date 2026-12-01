@@ -182,12 +182,21 @@ describe('ReplyDetails', () => {
     expect(text()).not.toMatch(/Calculating|Retry/);
   });
 
-  it('shows a lower bound without Retry when a fork parent is inaccessible', () => {
+  it('keeps the child subtotal, histogram, and tokens without Retry when the parent is inaccessible', () => {
     const read = vi.fn<ReadConversationCost>();
-    render(reply, '$r1', undefined, { read, status: 'unavailable' });
-    expect(costCard()?.textContent).toContain('≥ $0.00511 loaded reply');
+    render({ ...reply, costUsd: 2 }, '$r2', undefined, { read });
+    act(() =>
+      read.mock.calls[0]![1]({
+        status: 'unavailable',
+        cost: thread([1, 2], false, [{ input: 10 }, { input: 20 }]),
+      })
+    );
+    expect(costCard()?.textContent).toContain('≥ $3.002 loaded replies');
+    expect(bars()).toHaveLength(2);
+    const tokens = section('Tokens');
+    act(() => [...(tokens?.querySelectorAll('button') ?? [])][1]!.click());
+    expect(tokens?.textContent).toContain('Conversation so far · 2 loaded replies≥ 30');
     expect(text()).not.toContain('Retry');
-    expect(read).not.toHaveBeenCalled();
   });
 
   it('preserves cents when adding reply and subagent cost for the unavailable fallback', () => {
@@ -195,6 +204,7 @@ describe('ReplyDetails', () => {
       status: 'unavailable',
     });
     expect(costCard()?.textContent).toContain('≥ $0.80');
+    expect(text()).not.toContain('some spend unknown');
   });
 
   it('requests history and shows the loading, retry, and exact states from its owner', () => {
@@ -260,6 +270,30 @@ describe('ReplyDetails', () => {
     expect(costCard()?.textContent).toContain('This reply$1.00');
     expect(costCard()?.textContent).toContain('Conversation so far≥ $0.00');
     expect(costCard()?.textContent).not.toContain('≥ $1.00');
+  });
+
+  it('shows both loaded replies and unknown spend when a loaded reply was cancelled without a price', () => {
+    const sender = '@mindroom_agent:example.org';
+    const events = [undefined, 1, 2].map(
+      (usd, index) =>
+        new MatrixEvent({
+          type: 'm.room.message',
+          event_id: `$r${index}`,
+          sender,
+          content: {
+            'io.mindroom.ai_run': {
+              version: 1,
+              ...(usd === undefined ? { status: 'cancelled' } : { cost: { usd } }),
+            },
+          },
+        })
+    );
+    const cost = summarizeThreadConversationCost(events, {
+      historyComplete: false,
+      isTrustedSender: (id) => id === sender,
+    });
+    render({ ...reply, costUsd: 2 }, '$r2', cost, { status: 'failed' });
+    expect(costCard()?.textContent).toContain('2 loaded replies · some spend unknown');
   });
 
   it('shows only the reply cost outside a thread', () => {

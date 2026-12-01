@@ -9,6 +9,7 @@ import {
 import to from 'await-to-js';
 import { withBundledEditRoom } from '../../matrix/client/bundledEditRoom';
 import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
+import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { cloneRawEvent, getSerializedReplacementEvent } from '../../matrix/editEvent';
 import {
@@ -16,6 +17,7 @@ import {
   createIsKnownRedacted,
   withoutRawReplacement,
 } from '../../matrix/eventRevision';
+import { collectMessageEdits } from '../../matrix/room';
 import { applyCachedRedactions } from '../cache/eventCacheEditUtils';
 import { decryptWithoutCacheWriteThrough } from '../cache/eventRepository';
 import { enqueueThreadBackfillJob, type BackfillScheduler } from '../engine';
@@ -35,6 +37,8 @@ export type ThreadHistory = {
   edits: MatrixEvent[];
   complete: boolean;
   unavailable?: boolean;
+  parentUnavailable?: boolean;
+  supersedableIds?: ReadonlySet<string>;
 };
 export type ThreadHistorySources = {
   mx: MatrixClient;
@@ -59,7 +63,14 @@ const readHop = async (
     new MatrixEvent(
       cloneRawEvent(withBundledEditRoom({ ...raw, room_id: raw.room_id ?? room.roomId }))
     );
-  const [[error, page], [rootError, rawRoot]] = await Promise.all([
+  // /relations doesn't contain the root. Read it in parallel and stop waiting on close, since
+  // fetchRoomEvent has no per-request signal.
+  let stopWaiting!: () => void;
+  const aborted = new Promise<undefined>((resolve) => {
+    stopWaiting = () => resolve(undefined);
+    signal.addEventListener('abort', stopWaiting, { once: true });
+  });
+  const requests = Promise.all([
     to(
       enqueueThreadBackfillJob({
         mx,
@@ -71,11 +82,13 @@ const readHop = async (
         signal,
       })
     ),
-    // /relations does not contain the root. Read it in parallel rather than certifying a
-    // locally held copy whose spend or fork reference could have been redacted.
     to(mx.fetchRoomEvent(room.roomId, threadId)),
   ]);
-  if (signal.aborted) return emptyHistory();
+  const results = await Promise.race([requests, aborted]).finally(() =>
+    signal.removeEventListener('abort', stopWaiting)
+  );
+  if (!results || signal.aborted) return emptyHistory();
+  const [[error, page], [rootError, rawRoot]] = results;
   if (isThreadHistoryUnavailable(error) || isThreadHistoryUnavailable(rootError))
     return unavailableHistory();
 
@@ -85,10 +98,16 @@ const readHop = async (
   const fetchedRoot = rawRoot && mapEvent(rawRoot);
   const rootVerified = !!fetchedRoot && inRoom(fetchedRoot) && fetchedRoot.getId() === threadId;
   const thread = !exhausted || !rootVerified ? room.getThread(threadId) : undefined;
+  const supersedableIds = new Set<string>();
+  const mapFallback = (row: MatrixEvent, id: string) => {
+    const timeline = (id !== threadId && thread?.timelineSet) || room.getUnfilteredTimelineSet();
+    if (collectMessageEdits(id, row, timeline, getSyncedEdit(id)).length) supersedableIds.add(id);
+    return mapEvent(withoutRawReplacement(row.event));
+  };
   const liveRoot = rootVerified ? undefined : (thread?.rootEvent ?? room.findEventById(threadId));
   const root = rootVerified
     ? fetchedRoot
-    : liveRoot && inRoom(liveRoot) && mapEvent(withoutRawReplacement(liveRoot.event));
+    : liveRoot && inRoom(liveRoot) && mapFallback(liveRoot, threadId);
   const rowsById = new Map<string, MatrixEvent>();
   if (!exhausted) {
     // Loaded rows can still give an offline estimate. Never use SDK edit objects or their clear
@@ -102,7 +121,7 @@ const readHop = async (
         inRoom(row) &&
         isThreadHistoryEvent(row, threadId)
       )
-        rowsById.set(id, mapEvent(withoutRawReplacement(row.event)));
+        rowsById.set(id, mapFallback(row, id));
     }
   }
   for (const row of remote) {
@@ -163,7 +182,7 @@ const readHop = async (
   await Promise.all(decryptions);
   if (signal.aborted) return emptyHistory();
   const complete = exhausted && !!root && page.includesNestedRelations && rootVerified;
-  return { events, edits, complete };
+  return { events, edits, complete, supersedableIds };
 };
 
 /** Reply Details only: read the leaf and each fork ancestor the same way, oldest segment first. */
@@ -175,6 +194,7 @@ export const readThreadHistory = async (
   let room = sources.room;
   let cutoffEventId = sources.cutoffEventId;
   let complete = true;
+  let parentUnavailable = false;
   const hops: ThreadHistory[] = [];
   const visited = new Set<string>();
   while (!signal.aborted) {
@@ -191,8 +211,11 @@ export const readThreadHistory = async (
       threadId,
       cutoffEventId
     );
-    if (hop.unavailable || resolveHopRoom(mx, sources.room, room.roomId) !== room)
-      return unavailableHistory();
+    if (hop.unavailable || resolveHopRoom(mx, sources.room, room.roomId) !== room) {
+      if (!hops.length) return unavailableHistory();
+      parentUnavailable = true;
+      break;
+    }
     hops.unshift(hop);
     complete &&= hop.complete;
     const root = hop.events.find((event) => event.getId() === threadId);
@@ -206,7 +229,10 @@ export const readThreadHistory = async (
     const roomId = ref.roomId ?? room.roomId;
     onThread?.(roomId, ref.threadId);
     const parent = resolveHopRoom(mx, sources.room, roomId);
-    if (!parent) return unavailableHistory();
+    if (!parent) {
+      parentUnavailable = true;
+      break;
+    }
     room = parent;
     threadId = ref.threadId;
     cutoffEventId = ref.eventId;
@@ -216,6 +242,8 @@ export const readThreadHistory = async (
     : {
         events: hops.flatMap((hop) => hop.events),
         edits: hops.flatMap((hop) => hop.edits),
-        complete,
+        complete: complete && !parentUnavailable,
+        parentUnavailable,
+        supersedableIds: new Set(hops.flatMap((hop) => [...(hop.supersedableIds ?? [])])),
       };
 };

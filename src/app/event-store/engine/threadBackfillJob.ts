@@ -11,10 +11,7 @@ export type EnqueueThreadBackfillArgs = {
   readonly room: Room;
   readonly threadId: string;
   /** Fork display uses the default bounded job; detached reads opt into their own kind. */
-  readonly kind?: Extract<
-    BackfillJobKind,
-    'thread-backfill' | 'thread-backfill-drain' | 'thread-backfill-read'
-  >;
+  readonly kind?: Extract<BackfillJobKind, 'thread-backfill' | 'thread-backfill-drain'>;
   /**
    * Priority band. Callers that open a thread the user is looking at
    * pass 0; background resume-style callers pass a higher band (P4.4

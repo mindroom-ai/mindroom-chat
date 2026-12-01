@@ -45,6 +45,7 @@ type SummarizeOptions = {
   isTrustedSender: (userId: string) => boolean;
   ignoredUserIds?: ReadonlySet<string>;
   getEdits?: (event: MatrixEvent) => readonly MatrixEvent[];
+  supersedableIds?: ReadonlySet<string>;
 };
 
 // Replies that ended so, by their run's status or, on a terminal note without run metadata, their
@@ -54,7 +55,7 @@ const UNKNOWN_COST_ENDINGS = new Set(['cancelled', 'error', 'interrupted']);
 
 export const summarizeThreadConversationCost = (
   events: readonly MatrixEvent[],
-  { historyComplete, isTrustedSender, getEdits, ignoredUserIds }: SummarizeOptions
+  { historyComplete, isTrustedSender, getEdits, ignoredUserIds, supersedableIds }: SummarizeOptions
 ): ThreadConversationCost | undefined => {
   const byEventId = new Map<string, ConversationCostTotal>();
   const replies: { eventId: string; usd: number }[] = [];
@@ -79,6 +80,7 @@ export const summarizeThreadConversationCost = (
     const runSource = run ? (aiRunSource ?? event) : shown;
     const originalUnreadable = isUnreadableYet(event);
     if (
+      supersedableIds?.has(eventId) ||
       (!shown && originalUnreadable) ||
       pending.some(
         (edit) =>

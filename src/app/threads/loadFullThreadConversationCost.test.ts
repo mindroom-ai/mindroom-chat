@@ -155,6 +155,43 @@ it.each([false, true])(
   }
 );
 
+it('keeps the cost visible through streaming checkpoints and publishes each completed cost read', async () => {
+  const { mx, fetch, controller, publish, start, total } = fixture();
+  const initial = nested(reply('$one', 2), reply('$two', 3, 3));
+  const finish = edit('$finish', 20, 3);
+  const revised = edit('$revised', 21, 4);
+  let finishRead!: (page: typeof initial) => void;
+  fetch
+    .mockResolvedValueOnce(initial)
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRead = resolve;
+      })
+    )
+    .mockResolvedValue(nested(...initial.chunk, finish, revised));
+  try {
+    start();
+    await vi.waitFor(() => expect(total()).toBe(3));
+    for (let i = 0; i < 6; i += 1) {
+      mx.emit(ClientEvent.Event, new MatrixEvent(edit(`$checkpoint-${i}`, 4 + i)));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetch).toHaveBeenCalledOnce();
+    mx.emit(ClientEvent.Event, new MatrixEvent(finish));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(total()).toBe(3);
+    mx.emit(ClientEvent.Event, new MatrixEvent(revised));
+    finishRead(nested(...initial.chunk, finish));
+    await vi.waitFor(() => expect(total()).toBe(7));
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(
+      publish.mock.calls.map(([state]) => state.cost?.byEventId.get('$two')?.usd ?? state.status)
+    ).toEqual(['loading', 3, 6, 7]);
+  } finally {
+    controller.abort();
+  }
+});
+
 it('coalesces sync arrivals and edits into a fresh read and drops revoked fork ancestry', async () => {
   const { mx, fetch, fetchRoot, root, controller, start, result, total } = fixture();
   const parent = new Room('!parent:example.org', mx, VIEWER);
@@ -188,7 +225,13 @@ it('coalesces sync arrivals and edits into a fresh read and drops revoked fork a
     expect(fetch).toHaveBeenCalledTimes(4);
     parent.updateMyMembership(KnownMembership.Leave);
     mx.emit(RoomEvent.MyMembership, parent, KnownMembership.Leave, KnownMembership.Join);
-    await vi.waitFor(() => expect(result()).toEqual({ status: 'unavailable' }));
+    await vi.waitFor(() => expect(result()?.status).toBe('unavailable'));
+    expect(total()).toBe(6);
+    expect(result()?.cost?.replies).toEqual([
+      { eventId: '$one', usd: 4 },
+      { eventId: '$two', usd: 2 },
+    ]);
+    expect(result()?.cost?.tokensByEventId.get('$two')?.counts).toEqual({ input: 60 });
   } finally {
     controller.abort();
   }
@@ -216,5 +259,5 @@ it('aborts obsolete reads on timeline reset and close', async () => {
   }
   expect(reads[1]?.aborted).toBe(true);
   await vi.waitFor(() => expect(scheduler.pendingJobs()).toEqual([]));
-  expect(publish.mock.calls).toEqual([[{ status: 'loading' }], [{ status: 'loading' }]]);
+  expect(publish.mock.calls).toEqual([[{ status: 'loading' }]]);
 });

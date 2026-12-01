@@ -13,8 +13,14 @@ import {
 import { summarizeThreadConversationCost } from '../event-store/threads/threadConversationCost';
 import { isThreadHistoryEvent } from '../event-store/threads/threadFork';
 import type { CostRead } from '../event-store/threads/useThreadConversationCost';
+import { isRecord } from '../lib/isRecord';
 import { isUnreadableYet } from '../matrix/decryptionWaits';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import {
+  AI_RUN_METADATA_KEY,
+  readOwnStreamStatus,
+  TERMINAL_STREAM_STATUSES,
+} from '../matrix/protocol/aiRun';
 
 type CostArgs = Omit<ThreadHistorySources, 'signal' | 'onThread' | 'redactions'> & {
   threadId: string;
@@ -34,6 +40,7 @@ export const watchConversationCost = (
   const touched = new Set<string>();
   let arrival = false;
   let held: Map<string | undefined, MatrixEvent> | undefined;
+  let unreadableEdits: MatrixEvent[] = [];
   let read: AbortController | undefined;
   const onThread = (roomId: string, id: string) => {
     const ids = threads.get(roomId);
@@ -54,7 +61,7 @@ export const watchConversationCost = (
     touched.clear();
     held = undefined;
     threads.clear();
-    publish({ status: 'loading' });
+    const redactionsAtStart = redactions.size;
     const history = await readThreadHistory(
       { ...sources, mx, room, signal: current, onThread, redactions: [...redactions.values()] },
       threadId
@@ -63,10 +70,13 @@ export const watchConversationCost = (
     if (!history) return publish({ status: 'failed' });
     if (history.unavailable) return publish({ status: 'unavailable' });
 
-    const { events, edits, complete } = history;
+    const { events, edits, complete, parentUnavailable, supersedableIds } = history;
     held = new Map([...events, ...edits].map((event) => [event.getId(), event]));
-    if (arrival || [...touched].some((id) => held?.has(id))) return refresh();
+    // Unlike an arriving edit, a known redaction must not be published in an obsolete snapshot.
+    if ([...redactions.keys()].slice(redactionsAtStart).some((id) => held?.has(id)))
+      return refresh();
     const unreadable = [...held.values()].filter(isUnreadableYet);
+    unreadableEdits = edits.filter(isUnreadableYet);
     unreadable.forEach((event) => event.on(MatrixEventEvent.Decrypted, onDecrypted));
     current.addEventListener(
       'abort',
@@ -83,14 +93,16 @@ export const watchConversationCost = (
       else editsByTarget.set(target, [edit]);
     }
     publish({
-      status: complete ? undefined : 'failed',
+      status: parentUnavailable ? 'unavailable' : complete ? undefined : 'failed',
       cost: summarizeThreadConversationCost(events, {
         historyComplete: complete,
+        supersedableIds,
         ignoredUserIds,
         isTrustedSender: (userId) => isMindroomAgentUserIdForViewer(userId, viewerId),
         getEdits: (row) => editsByTarget.get(row.getId()) ?? [],
       }),
     });
+    if (arrival || [...touched].some((id) => held?.has(id))) refresh();
   };
   const touch = (id: string) => {
     if (!held) touched.add(id);
@@ -104,12 +116,22 @@ export const watchConversationCost = (
       const id = event.getAssociatedId();
       if (!id || redactions.has(id) || (held && !held.has(id))) return;
       redactions.set(id, event);
-      touch(id);
+      if (held) refresh();
       return;
     }
     const relation = event.getRelation();
-    if (relation?.rel_type === RelationType.Replace && relation.event_id) touch(relation.event_id);
-    else if ([...ids].some((id) => isThreadHistoryEvent(event, id))) {
+    if (relation?.rel_type === RelationType.Replace && relation.event_id) {
+      const content = event.getOriginalContent();
+      const next = content['m.new_content'];
+      if (
+        event.isEncrypted() ||
+        content[AI_RUN_METADATA_KEY] !== undefined ||
+        (isRecord(next) && next[AI_RUN_METADATA_KEY] !== undefined) ||
+        TERMINAL_STREAM_STATUSES.has(readOwnStreamStatus(content) ?? '') ||
+        unreadableEdits.some((edit) => edit.getRelation()?.event_id === relation.event_id)
+      )
+        touch(relation.event_id);
+    } else if ([...ids].some((id) => isThreadHistoryEvent(event, id))) {
       if (held) refresh();
       else arrival = true;
     }
@@ -144,5 +166,6 @@ export const watchConversationCost = (
     },
     { once: true }
   );
+  publish({ status: 'loading' });
   void load();
 };
