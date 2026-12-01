@@ -1,6 +1,7 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import type {
   DesktopBridge,
+  DesktopMediaSession,
   DesktopResult,
   DesktopShellEvent,
   DesktopUpdateCheckResult,
@@ -51,6 +52,7 @@ const unwrapVoid = async (channel: string): Promise<void> => {
   if (!res.ok) throw new Error(res.code);
 };
 
+let mediaIdentity: Pick<DesktopMediaSession, 'baseUrl' | 'userId'> | undefined;
 let windowFocused = true;
 ipcRenderer.on('desktop:shell-event', (_event, payload: DesktopShellEvent | undefined) => {
   if (payload?.type === 'window-focus' && typeof payload.focused === 'boolean') {
@@ -68,7 +70,32 @@ const bridge = {
       ipcRenderer.removeListener('desktop:shell-event', handle);
     };
   },
-  setMediaSession: (session) => ipcRenderer.sendSync('desktop:set-media-session', session),
+  setMediaSession: (session) => {
+    const previous = mediaIdentity;
+    mediaIdentity = undefined;
+    try {
+      const result = ipcRenderer.sendSync(
+        'desktop:set-media-session',
+        session
+      ) as DesktopResult<void>;
+      if (result.ok && session) {
+        mediaIdentity = { baseUrl: session.baseUrl.replace(/\/+$/, ''), userId: session.userId };
+      }
+      return result;
+    } finally {
+      if (
+        previous &&
+        (previous.baseUrl !== mediaIdentity?.baseUrl || previous.userId !== mediaIdentity?.userId)
+      ) {
+        try {
+          // Disk cache clearing does not evict Blink's decoded images in this document.
+          webFrame.clearCache();
+        } catch {
+          // The frame may be going away; don't mask the IPC result.
+        }
+      }
+    }
+  },
   startSignIn: (request) => ipcRenderer.invoke('desktop:start-sign-in', request),
   openSignIn: (url) => ipcRenderer.invoke('desktop:open-sign-in', url),
   showMainWindow: () => ipcRenderer.invoke('desktop:show-main-window'),

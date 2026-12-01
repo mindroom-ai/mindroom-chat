@@ -1,7 +1,8 @@
+import fs from 'node:fs';
 import { ipcMain } from 'electron';
 import type { DesktopMediaSession as MediaSession } from '../../src/app/lib/desktopBridge';
 import { isAllowedHomeserverBaseUrl } from '../../src/app/matrix/cs-api';
-import { validMediaRequest } from '../../src/sw/swMediaAuth';
+import { looksLikeMediaRequest, validMediaRequest } from '../../src/sw/swMediaAuth';
 import { APP_ORIGIN, isAllowedAppPage } from './bundleProtocol';
 import { isAuthorized, type Result } from './ipc';
 
@@ -32,14 +33,35 @@ const isStrictMediaUrl = (url: string, baseUrl: string): boolean => {
 export const createMediaAuth = () => {
   const sessions = new Map<number, MediaSession>();
   const redirectedIds = new Set<number>();
-  const owned = new Map<number, string>();
+  const owned = new Map<number, { header: string; epoch: number }>();
+  let epoch = 0;
   return {
-    /** Replaces the window's session and returns the one it had. */
-    set(windowId: number, session?: MediaSession): MediaSession | undefined {
+    get epoch(): number {
+      return epoch;
+    },
+    /** Replaces the window's session and reports whether an account left. */
+    set(windowId: number, session?: MediaSession): boolean {
       const previous = sessions.get(windowId);
       if (session) sessions.set(windowId, session);
       else sessions.delete(windowId);
-      return previous;
+      const left =
+        previous !== undefined &&
+        (previous.baseUrl !== session?.baseUrl || previous.userId !== session?.userId);
+      if (left) epoch += 1;
+      return left;
+    },
+    hasConflictingSessions(url: string): boolean {
+      let matchingUser: string | undefined;
+      for (const { baseUrl, userId } of sessions.values()) {
+        if (!isStrictMediaUrl(url, baseUrl)) continue;
+        if (matchingUser !== undefined && matchingUser !== userId) return true;
+        matchingUser = userId;
+      }
+      return false;
+    },
+    hasRequestsBefore(cutoff: number): boolean {
+      for (const req of owned.values()) if (req.epoch < cutoff) return true;
+      return false;
     },
     authorize(req: MediaRequest): string | undefined {
       if (redirectedIds.has(req.id) || req.authorization !== undefined || req.method !== 'GET')
@@ -47,19 +69,21 @@ export const createMediaAuth = () => {
       const s = req.fromMainFrameOf === undefined ? undefined : sessions.get(req.fromMainFrameOf);
       if (!s || !isStrictMediaUrl(req.url, s.baseUrl)) return undefined;
       const header = `Bearer ${s.accessToken}`;
-      owned.set(req.id, header);
+      owned.set(req.id, { header, epoch });
       return header;
     },
     redirected(id: number): void {
       redirectedIds.add(id);
     },
     ownedHeaderToRemove(req: MediaRequest): boolean {
-      const added = redirectedIds.has(req.id) ? owned.get(req.id) : undefined;
+      const added = redirectedIds.has(req.id) ? owned.get(req.id)?.header : undefined;
       return added !== undefined && req.authorization === added;
     },
-    done(id: number): void {
+    done(id: number): boolean {
+      const req = owned.get(id);
       redirectedIds.delete(id);
       owned.delete(id);
+      return req !== undefined && req.epoch < epoch;
     },
   };
 };
@@ -75,87 +99,109 @@ const parseSession = (args: unknown[]): MediaSession | null | undefined => {
   if (!accessToken.trim() || /[\r\n]/.test(accessToken) || !isAllowedHomeserverBaseUrl(baseUrl))
     return undefined;
   const { username, password } = new URL(baseUrl);
-  return username || password ? undefined : { baseUrl, userId, accessToken };
+  return username || password
+    ? undefined
+    : { baseUrl: baseUrl.replace(/\/+$/, ''), userId, accessToken };
+};
+
+const bypassCache = (headers: Record<string, string>): Record<string, string> => {
+  const key =
+    Object.keys(headers).find((k) => k.toLowerCase() === 'cache-control') ?? 'Cache-Control';
+  const existing = headers[key]?.trim();
+  const directives = existing?.toLowerCase().split(/\s*,\s*/) ?? [];
+  const missing = ['no-cache', 'no-store'].filter((directive) => !directives.includes(directive));
+  return { ...headers, [key]: [existing, ...missing].filter(Boolean).join(', ') };
 };
 
 export const installMediaAuth = (
   ses: Electron.Session,
-  owners: () => readonly Electron.WebContents[]
+  owners: () => readonly Electron.WebContents[],
+  { sentinelPath }: { sentinelPath?: string } = {}
 ): ((windowId: number) => void) => {
   const auth = createMediaAuth();
-  // A clear is owed while one failed or is still running; no session is accepted until one succeeds.
-  let clearFailed = false;
-  let clearsRunning = 0;
-  // Each window's latest push; a deferred clear installs its session only if still the latest.
-  const latestPush = new Map<number, object>();
+  let clearOwed = false;
+  let clearRunning = false;
+  let clearGeneration = 0;
+  const runClear = async (): Promise<void> => {
+    try {
+      for (;;) {
+        const startedEpoch = auth.epoch;
+        const startedGen = clearGeneration;
+        await ses.clearCache();
+        // An old response can still populate the cache; done() will queue a trailing clear.
+        if (auth.hasRequestsBefore(startedEpoch)) return;
+        if (clearGeneration !== startedGen) continue;
+        clearOwed = false;
+        if (sentinelPath) fs.unlinkSync(sentinelPath);
+        return;
+      }
+    } catch {
+      // A failed clear keeps bypass on. A failed unlink only leaves a startup clear owed.
+    } finally {
+      clearRunning = false;
+    }
+  };
+  const scheduleClear = (): void => {
+    clearGeneration += 1;
+    if (clearRunning) return;
+    clearRunning = true;
+    queueMicrotask(() => void runClear());
+  };
+  const accountLeft = (): void => {
+    clearOwed = true;
+    try {
+      if (sentinelPath) fs.writeFileSync(sentinelPath, '');
+    } catch {
+      // Keep bypassing in this process even if the marker could not be persisted.
+    }
+    scheduleClear();
+  };
+  if (sentinelPath) {
+    try {
+      clearOwed = fs.statSync(sentinelPath, { throwIfNoEntry: false }) !== undefined;
+    } catch {
+      clearOwed = true;
+    }
+    if (clearOwed) scheduleClear();
+  }
   // The one synchronous channel (all others go through `handle()`): main must hold the token
   // before the page can send any request after its session store changed.
   ipcMain.on('desktop:set-media-session', (event, ...args) => {
     let result: Result<void> = { ok: false, code: 'FORBIDDEN' };
-    const reply = (): void => {
-      event.returnValue = result;
-    };
     try {
       const owner = owners().find((candidate) => isAuthorized(event, candidate));
-      if (!owner) return reply();
-      const next = parseSession(args);
-      const push = {};
-      latestPush.set(owner.id, push);
-      const previous = auth.set(owner.id, next ?? undefined);
-      result =
-        next === undefined ? { ok: false, code: 'BAD_ARGUMENTS' } : { ok: true, value: undefined };
-      // A response cached for the account that left must not be served to a request without its header.
-      // If the cache cannot be cleared, fail closed: no session, the page is told so, and the clear
-      // is owed until a later push gets it done.
-      const left =
-        previous !== undefined &&
-        (previous.baseUrl !== next?.baseUrl || previous.userId !== next?.userId);
-      if (left || clearFailed || clearsRunning > 0) {
-        // The new session is withheld until the clear succeeds.
-        auth.set(owner.id, undefined);
-        clearsRunning += 1;
-        return void Promise.resolve()
-          .then(() => ses.clearCache())
-          .then(
-            () => {
-              clearsRunning -= 1;
-              clearFailed = false;
-              if (latestPush.get(owner.id) === push && !owner.isDestroyed())
-                auth.set(owner.id, next ?? undefined);
-              else result = { ok: false, code: 'SUPERSEDED' };
-              reply();
-            },
-            () => {
-              clearsRunning -= 1;
-              clearFailed = true;
-              result = { ok: false, code: 'CACHE_CLEAR_FAILED' };
-              reply();
-            }
-          );
+      if (owner) {
+        const next = parseSession(args);
+        if (auth.set(owner.id, next ?? undefined)) accountLeft();
+        else if (clearOwed && !clearRunning) scheduleClear();
+        result =
+          next === undefined
+            ? { ok: false, code: 'BAD_ARGUMENTS' }
+            : { ok: true, value: undefined };
       }
     } catch {
       // Answer what was decided so far; the page must never stay blocked.
     }
-    return reply();
+    event.returnValue = result;
   });
   ses.webRequest.onBeforeSendHeaders(HTTP_URLS, (d, cb) => {
-    let res: Electron.BeforeSendResponse = {};
-    try {
-      const h = d.requestHeaders;
-      const authKey = Object.keys(h).find((k) => k.toLowerCase() === 'authorization');
-      const authorization = authKey !== undefined ? h[authKey] : undefined;
-      const baseReq: MediaRequest = {
-        id: d.id,
-        url: d.url,
-        method: d.method,
-        authorization,
-        fromMainFrameOf: undefined,
-      };
-      if (auth.ownedHeaderToRemove(baseReq)) {
-        const next = { ...h };
-        if (authKey !== undefined) delete next[authKey];
-        res = { requestHeaders: next };
-      } else if (authorization === undefined) {
+    const h = d.requestHeaders;
+    let headers = h;
+    const authKey = Object.keys(h).find((k) => k.toLowerCase() === 'authorization');
+    let authorization = authKey !== undefined ? h[authKey] : undefined;
+    const req: MediaRequest = {
+      id: d.id,
+      url: d.url,
+      method: d.method,
+      authorization,
+      fromMainFrameOf: undefined,
+    };
+    if (authKey !== undefined && auth.ownedHeaderToRemove(req)) {
+      headers = { ...h };
+      delete headers[authKey];
+      authorization = undefined;
+    } else if (authorization === undefined) {
+      try {
         const f = d.resourceType === 'subFrame' ? null : d.frame;
         const owner =
           f && f.origin === APP_ORIGIN && isAllowedAppPage(f.url)
@@ -163,19 +209,28 @@ export const installMediaAuth = (
                 (w) => !w.isDestroyed() && w.id === d.webContentsId && f === w.mainFrame
               )
             : undefined;
-        const header = auth.authorize({ ...baseReq, fromMainFrameOf: owner?.id });
-        if (header) res = { requestHeaders: { ...h, Authorization: header } };
+        authorization = auth.authorize({ ...req, fromMainFrameOf: owner?.id });
+        if (authorization) headers = { ...h, Authorization: authorization };
+      } catch {
+        // The originating frame can be gone; treat it as anonymous, still bypassing media cache.
       }
-    } catch {
-      res = {};
     }
-    cb(res);
+    if (
+      (d.method === 'GET' || d.method === 'HEAD') &&
+      looksLikeMediaRequest(d.url) &&
+      (clearOwed || authorization === undefined || auth.hasConflictingSessions(d.url))
+    ) {
+      headers = bypassCache(headers);
+    }
+    cb(headers === h ? {} : { requestHeaders: headers });
   });
+  const done = ({ id }: { id: number }): void => {
+    if (auth.done(id) && clearOwed && !auth.hasRequestsBefore(auth.epoch)) scheduleClear();
+  };
   ses.webRequest.onBeforeRedirect(HTTP_URLS, (d) => auth.redirected(d.id));
-  ses.webRequest.onCompleted(HTTP_URLS, (d) => auth.done(d.id));
-  ses.webRequest.onErrorOccurred(HTTP_URLS, (d) => auth.done(d.id));
+  ses.webRequest.onCompleted(HTTP_URLS, done);
+  ses.webRequest.onErrorOccurred(HTTP_URLS, done);
   return (windowId) => {
-    latestPush.delete(windowId);
-    auth.set(windowId, undefined);
+    if (auth.set(windowId, undefined)) accountLeft();
   };
 };

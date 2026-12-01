@@ -4,11 +4,15 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
-import { assertNoUnexpectedViolations, launchDesktop } from '../helpers/electronApp';
+import {
+  assertNoUnexpectedViolations,
+  launchDesktop,
+  type DesktopSession,
+} from '../helpers/electronApp';
 import { loginToMatrix, matrixFetch } from '../helpers/matrix';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -30,6 +34,7 @@ type RecordedRequest = {
   method: string;
   authorization: string | undefined;
   range: string | undefined;
+  cacheControl?: string;
 };
 
 type MediaServer = {
@@ -83,6 +88,7 @@ const startMediaServer = async (
       authorization:
         typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined,
       range: typeof req.headers.range === 'string' ? req.headers.range : undefined,
+      cacheControl: req.headers['cache-control'],
     };
     requests.push(record);
     notify();
@@ -94,13 +100,26 @@ const startMediaServer = async (
       return;
     }
 
-    if (pathname.endsWith('/cacheable.txt')) {
+    if (/\/cacheable\.(txt|svg)$/.test(pathname)) {
+      const image = pathname.endsWith('.svg');
+      const account =
+        record.authorization === 'Bearer tok-a'
+          ? 'a'
+          : record.authorization === 'Bearer tok-b'
+            ? 'b'
+            : undefined;
       res.writeHead(200, {
         ...cors,
-        'Content-Type': 'text/plain',
+        'Content-Type': image ? 'image/svg+xml' : 'text/plain',
         'Cache-Control': 'private, max-age=31536000, immutable',
       });
-      res.end('cached');
+      res.end(
+        image
+          ? `<svg xmlns="http://www.w3.org/2000/svg" width="${account === 'a' ? 1 : account === 'b' ? 2 : 3}" height="1"/>`
+          : account
+            ? `body-${account}`
+            : 'anon'
+      );
       return;
     }
 
@@ -202,7 +221,7 @@ test.afterEach(() => {
   assertNoUnexpectedViolations();
 });
 
-test('authorizes main-frame media requests, preserves caller Authorization, denies subframes, and clears on sign-out', async () => {
+test('authorizes main-frame media requests, preserves caller Authorization, and denies subframes', async () => {
   const server = await startMediaServer();
   const desktop = await launchDesktop();
   try {
@@ -402,36 +421,136 @@ test('authorizes main-frame media requests, preserves caller Authorization, deni
       'opaque.png'
     );
     expect(opaqueReq.authorization).toBeUndefined();
+  } finally {
+    await desktop.close();
+    await server.close();
+  }
+});
 
-    // 8. a cacheable authorized response is served from the HTTP cache while signed in
-    const cacheableUrl = `${server.url}/_matrix/client/v1/media/download/a/cacheable.txt`;
-    const cacheableRequests = (): RecordedRequest[] =>
-      server.requests.filter((r) => r.url.includes('/cacheable.txt'));
-    const fetchText = (url: string): Promise<string> =>
-      page.evaluate(async (u) => (await fetch(u)).text(), url);
-    expect(await fetchText(cacheableUrl)).toBe('cached');
-    expect(await fetchText(cacheableUrl)).toBe('cached');
-    expect(cacheableRequests().map((r) => r.authorization)).toStrictEqual(['Bearer tok-a']);
+const fetchText = (page: Page, url: string): Promise<string> =>
+  page.evaluate(async (u) => (await fetch(u)).text(), url);
 
-    // 9. after sign-out the next request arrives without Authorization, and the cached response
-    // is gone: the same URL reaches the server again, without Authorization
-    await page.evaluate(
-      async ({ key, url }) => {
-        window.localStorage.setItem(key, JSON.stringify({ version: 1, sessions: [] }));
-        window.dispatchEvent(new StorageEvent('storage', { key }));
-        await fetch(url);
+const setAccount = (page: Page, baseUrl: string, account: 'a' | 'b' | null) =>
+  page.evaluate(
+    ({ base, user }) =>
+      window.mindroomDesktop!.setMediaSession(
+        user ? { baseUrl: base, userId: `@${user}:hs`, accessToken: `tok-${user}` } : null
+      ),
+    { base: baseUrl, user: account }
+  );
+
+const loadImage = (page: Page, url: string): Promise<number> =>
+  page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    document.body.append(image);
+    await image.decode();
+    return image.naturalWidth;
+  }, url);
+
+const openSecondWindow = async ({ app, watchPage }: DesktopSession): Promise<Page> => {
+  const win2Promise = app.waitForEvent('window');
+  await app.evaluate(async ({ BrowserWindow }, preload) => {
+    const win = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        preload,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        webviewTag: false,
       },
-      {
-        key: SESSION_STORE_KEY,
-        url: `${server.url}/_matrix/client/v1/media/download/a/after-signout.txt`,
-      }
-    );
-    const afterSignOut = server.requests.filter((r) => r.url.includes('/after-signout.txt'));
-    expect(afterSignOut).toHaveLength(1);
-    expect(afterSignOut[0]?.authorization).toBeUndefined();
-    expect(await fetchText(cacheableUrl)).toBe('cached');
-    expect(cacheableRequests()).toHaveLength(2);
-    expect(cacheableRequests()[1]?.authorization).toBeUndefined();
+    });
+    await win.loadURL('capacitor://localhost/');
+  }, PRELOAD_PATH);
+  const page2 = await win2Promise;
+  await watchPage(page2);
+  await page2.waitForLoadState('domcontentloaded');
+  return page2;
+};
+
+const cacheableUrl = (server: MediaServer, kind: 'txt' | 'svg' = 'txt') =>
+  `${server.url}/_matrix/client/v1/media/download/a/cacheable.${kind}`;
+const cachedRequests = (server: MediaServer, kind: 'txt' | 'svg' = 'txt') =>
+  server.requests.filter((r) => r.url.endsWith(`/cacheable.${kind}`));
+
+test('hits the cache while signed in but not on account switch or sign-out, even before the clear finishes', async () => {
+  const server = await startMediaServer();
+  const desktop = await launchDesktop();
+  const { app, page } = desktop;
+  const url = cacheableUrl(server);
+  const imageUrl = cacheableUrl(server, 'svg');
+  try {
+    expect(await setAccount(page, server.url, 'a')).toEqual({ ok: true, value: undefined });
+    expect(await fetchText(page, url)).toBe('body-a');
+    expect(await fetchText(page, url)).toBe('body-a');
+    expect(cachedRequests(server).map((r) => r.authorization)).toEqual(['Bearer tok-a']);
+    expect(await loadImage(page, imageUrl)).toBe(1);
+    expect(await loadImage(page, imageUrl)).toBe(1);
+    expect(cachedRequests(server, 'svg')).toHaveLength(1);
+
+    // Hold the disk clear open while exercising both browser cache layers. The watchdog also
+    // lets a regression that waits on the clear return, so the assertion fails, not the teardown.
+    await app.evaluate(({ session }) => {
+      const cache = { calls: 0, released: false };
+      Object.assign(globalThis, { __mediaCacheClear: cache });
+      session.defaultSession.clearCache = () =>
+        new Promise<void>((resolve) => {
+          cache.calls += 1;
+          const timer = setTimeout(() => {
+            cache.released = true;
+            resolve();
+          }, 15_000);
+          timer.unref();
+        });
+    });
+    expect(await setAccount(page, server.url, 'b')).toEqual({ ok: true, value: undefined });
+    expect(await fetchText(page, url)).toBe('body-b');
+    // A new element in the same document must decode the new body, not reuse A's live resource.
+    expect(await loadImage(page, imageUrl)).toBe(2);
+    expect(cachedRequests(server, 'svg').map((r) => r.authorization)).toEqual([
+      'Bearer tok-a',
+      'Bearer tok-b',
+    ]);
+
+    expect(await setAccount(page, server.url, null)).toEqual({ ok: true, value: undefined });
+    expect(await fetchText(page, url)).toBe('anon');
+    expect(
+      cachedRequests(server).map(({ authorization, cacheControl }) => [authorization, cacheControl])
+    ).toEqual([
+      ['Bearer tok-a', undefined],
+      ['Bearer tok-b', 'no-cache, no-store'],
+      [undefined, 'no-cache, no-store'],
+    ]);
+    expect(
+      await app.evaluate(() => (globalThis as { __mediaCacheClear?: unknown }).__mediaCacheClear)
+    ).toEqual({
+      calls: 1,
+      released: false,
+    });
+  } finally {
+    await desktop.close();
+    await server.close();
+  }
+});
+
+test('two accounts on the same homeserver do not reuse each other’s cached media', async () => {
+  const server = await startMediaServer();
+  const desktop = await launchDesktop();
+  try {
+    const { page } = desktop;
+    const url = cacheableUrl(server);
+    expect(await setAccount(page, server.url, 'a')).toEqual({ ok: true, value: undefined });
+    expect(await fetchText(page, url)).toBe('body-a');
+    const page2 = await openSecondWindow(desktop);
+    expect(await setAccount(page2, server.url, 'b')).toEqual({ ok: true, value: undefined });
+    expect(await fetchText(page2, url)).toBe('body-b');
+    expect(await fetchText(page, url)).toBe('body-a');
+    expect(cachedRequests(server).map((r) => r.authorization)).toEqual([
+      'Bearer tok-a',
+      'Bearer tok-b',
+      'Bearer tok-a',
+    ]);
   } finally {
     await desktop.close();
     await server.close();
@@ -454,26 +573,8 @@ test('never attaches a token on redirects across two signed-in windows or same-o
 
   const desktop = await launchDesktop();
   try {
-    const { app, page } = desktop;
-
-    // Open a second app window signed in to server B.
-    const win2Promise = app.waitForEvent('window');
-    await app.evaluate(async ({ BrowserWindow }, preload) => {
-      const win = new BrowserWindow({
-        show: false,
-        webPreferences: {
-          preload,
-          contextIsolation: true,
-          sandbox: true,
-          nodeIntegration: false,
-          webviewTag: false,
-        },
-      });
-      await win.loadURL('capacitor://localhost/');
-    }, PRELOAD_PATH);
-    const page2 = await win2Promise;
-    await desktop.watchPage(page2);
-    await page2.waitForLoadState('domcontentloaded');
+    const { page } = desktop;
+    const page2 = await openSecondWindow(desktop);
 
     const resA = await page.evaluate(
       (baseUrl) =>

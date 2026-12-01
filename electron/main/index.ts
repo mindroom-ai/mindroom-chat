@@ -532,7 +532,9 @@ const initializeApp = (): void => {
       return { ok: true, value: undefined };
     }
   );
-  const forgetMedia = installMediaAuth(session.defaultSession, appWindows);
+  const forgetMedia = installMediaAuth(session.defaultSession, appWindows, {
+    sentinelPath: path.join(app.getPath('userData'), 'media-cache-clear-pending'),
+  });
   app.on('web-contents-created', (_e, wc) => {
     const forget = () => forgetMedia(wc.id);
     const clearMainBadge = () => {
