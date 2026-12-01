@@ -9,7 +9,7 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
-import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
+import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { getEditedEvent, getEditStreamFinishTs } from '../../matrix/room';
 import { createPreferLiveEventMapper } from './eventRepository';
 import { insertCachedRoomTimeline } from '../sdk/roomTimelineSdk';
@@ -720,6 +720,55 @@ describe('a cached copy whose edit the room took a redaction of while it could n
 
     expect(cached.getContent().body).toBe('original');
   });
+});
+
+describe('readable copies of a failed applied edit', () => {
+  it.each(['standalone', 'bundle', 'mapper'] as const)(
+    'displays and serializes the readable %s observation of the same edit',
+    async (source) => {
+      const target = makeMessageEvent('$target', 1000);
+      const clear = makeEditEvent('$edit', 2000, '$target', target.getSender(), 'readable');
+      const failed = new MatrixEvent({
+        ...clear.event,
+        type: 'm.room.encrypted',
+        content: { ciphertext: 'sample', 'm.relates_to': clear.getRelation() ?? undefined },
+      });
+      const client = createClient({ baseUrl: 'https://example.org', userId: target.getSender() });
+      const room = new Room(target.getRoomId()!, client, client.getSafeUserId());
+      room.addKnownEvent(target);
+      room.getUnfilteredTimelineSet().addLiveEvent(failed, { addToState: false });
+      await failed.attemptDecryption({
+        decryptEvent: vi.fn().mockRejectedValue(new Error('No key')),
+      } as never);
+      target.makeReplaced(failed);
+      expect(target.getContent().body).toBe('original');
+
+      const map = createPreferLiveEventMapper(room, client.getEventMapper({ decrypt: false }));
+      map(target.event);
+      expect(getAppliedEdit(target)).toBe(failed); // Keep its late-key observer if there is no better copy.
+      const readable = source === 'standalone' ? new MatrixEvent(failed.event) : clear;
+      if (readable.isEncrypted()) {
+        await readable.attemptDecryption({
+          decryptEvent: async () => ({
+            clearEvent: { type: clear.getType(), content: clear.getContent() },
+          }),
+        } as never);
+      }
+      const bundle = { 'm.relations': { 'm.replace': readable.event } };
+      if (source === 'bundle') target.setUnsigned(bundle);
+      if (source === 'mapper') {
+        map({ ...target.event, unsigned: bundle });
+        expect(target.getContent().body).toBe('readable');
+      }
+      const [saved] = serializeEventsForCache(
+        room,
+        source === 'standalone' ? [target, readable] : [target]
+      );
+
+      expect(target.getContent().body).toBe('readable');
+      expect(saved?.unsigned?.['m.relations']?.['m.replace']).toEqual(readable.event);
+    }
+  );
 });
 
 // A page read from the cache or fetched from the server keeps the decision the room made for a

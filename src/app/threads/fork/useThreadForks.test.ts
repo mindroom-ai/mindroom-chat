@@ -365,3 +365,30 @@ it('names a detached parent, updates its title on edit, and finds its detached f
   );
   unmount();
 });
+
+it('updates a warm fork index when a pinned root becomes known or is forgotten', () => {
+  const userId = '@maya:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  client.emitter = mx;
+  const room = new Room(ROOM, mx, userId);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...rawRoot('$pins', 1),
+      type: 'm.room.pinned_events',
+      state_key: '',
+      content: { pinned: ['$fork'] },
+    }),
+  ]);
+  const { result, unmount } = renderHook(() => useThreadForks(room, '$parent'));
+  try {
+    expect(result.current.size).toBe(0);
+    act(() => {
+      room.addKnownEvent(root('$fork', 10, { thread_id: '$parent', event_id: '$point' }));
+    });
+    expect(result.current.get('$point')).toEqual([{ threadId: '$fork', ts: 10 }]);
+    act(() => room.clearKnownEvents());
+    expect(result.current.size).toBe(0);
+  } finally {
+    unmount();
+  }
+});

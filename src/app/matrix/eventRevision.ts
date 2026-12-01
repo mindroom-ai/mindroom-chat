@@ -720,9 +720,10 @@ export const mergeSameIdEventRevision = ({
   let resolvedReplacement = latestReplacement;
   if (latestReplacement && latestReplacement !== currentReplacement) {
     const mappedReplacement = mapDetached(latestReplacement.event);
+    // Room may only have an unreadable timeline copy of this same edit.
     resolvedReplacement =
       isSameSenderEditEvent(liveEvent, mappedReplacement) && !isKnownRedacted(mappedReplacement)
-        ? mappedReplacement
+        ? getLatestEdit(liveEvent, [mappedReplacement, latestReplacement])
         : undefined;
   }
   if (currentReplacement !== resolvedReplacement) {

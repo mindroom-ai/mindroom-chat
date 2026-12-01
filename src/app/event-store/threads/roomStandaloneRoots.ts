@@ -63,9 +63,8 @@ type Catalog = {
   consumers: Map<AbortSignal, Options>;
   lifetime: AbortController;
   unsubscribeRecovery?: () => void;
-  queuedMore?: boolean;
   status: Status;
-  work?: { more: boolean; abort: AbortController; promise: Promise<void> };
+  work?: { more: boolean; abort: AbortController; promise: Promise<void>; queuedMore?: true };
   timer?: ReturnType<typeof setTimeout>;
 };
 const settled = (catalog: Catalog, more: boolean) =>
@@ -87,9 +86,7 @@ export const subscribeRoomStandaloneRoots = (room: Room, listener: Listener) => 
   const subscriptions = listeners.get(room) ?? new Set<Listener>();
   listeners.set(room, subscriptions);
   subscriptions.add(listener);
-  return () => {
-    subscriptions.delete(listener);
-  };
+  return () => subscriptions.delete(listener);
 };
 export const hasNoKnownReplies = (thread: Thread | null | undefined, event: MatrixEvent): boolean =>
   !thread?.length &&
@@ -132,41 +129,6 @@ const isTombstone = (raw: Partial<IEvent>) =>
   isVisibleThreadTextMessageEventType(raw.type);
 
 type RawRoot = Partial<IEvent> & Pick<IEvent, 'event_id'>;
-const hydrateBatch = async (
-  room: Room,
-  catalog: Catalog,
-  raws: RawRoot[],
-  current: () => boolean,
-  cached: boolean
-) => {
-  const hydrate = createPreferLiveHydrator(room);
-  const events = await Promise.all(
-    raws.filter((raw) => !isKnownRedactedEventId(room, raw.event_id)).map(hydrate)
-  );
-  if (!current()) return;
-  for (const event of events) {
-    const id = event.getId();
-    if (
-      !id ||
-      event.isState() ||
-      event.status ||
-      !(event.isRedacted() || isStandaloneRoot(room, event, id))
-    )
-      continue;
-    const unsigned = event.getUnsigned();
-    const relations = unsigned['m.relations'];
-    if (relations && RelationType.Thread in relations && !hasBundledThreadReplies(unsigned)) {
-      const rest = { ...relations };
-      delete rest[RelationType.Thread];
-      event.setUnsigned({ ...unsigned, 'm.relations': rest });
-    }
-    remember(room, catalog, event, id);
-    if (cached) catalog.cachedIds.add(id);
-  }
-  // Already decrypted child relations settle their replacement choice in a microtask.
-  await Promise.resolve();
-};
-
 const clearScanCursor = (catalog: Catalog) => {
   delete catalog.nextToken;
   catalog.pendingEdits.clear();
@@ -180,11 +142,10 @@ const finishScan = (catalog: Catalog) => {
 const stopScan = (catalog: Catalog) => {
   catalog.work?.abort.abort();
   delete catalog.work;
-  delete catalog.queuedMore;
 };
 
 const invalidate = (room: Room, catalog: Catalog, reset: boolean) => {
-  const more = !reset && (catalog.work?.more || catalog.queuedMore);
+  const more = !reset && (catalog.work?.more || catalog.work?.queuedMore);
   stopScan(catalog);
   delete catalog.cache;
   if (!reset) delete catalog.snapshot;
@@ -202,8 +163,7 @@ const handleRecovery = (room: Room, catalog: Catalog, events?: readonly MatrixEv
     const id = event.getId();
     const targetId = event.getAssociatedId();
     if (event.isRedaction() && targetId && !findPlacedEvent(room, targetId)) {
-      const target = room.getKnownEvent(targetId);
-      if (!target || !target.isRedacted()) room.tryApplyRedaction(event, [], false);
+      if (!room.getKnownEvent(targetId)?.isRedacted()) room.tryApplyRedaction(event, [], false);
     } else if (id && isTombstone(event.event)) {
       remember(room, catalog, event, id);
     } else if (targetId && room.getKnownEvent(targetId) && !redactedIds.has(id)) {
@@ -223,14 +183,33 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
   const direction = Direction.Backward;
   const current = () => !signal.aborted;
   const downloading = () => Boolean(catalog.cache && offline?.isHistoryDownloadActive(room.roomId));
-  const add = async (events: RawRoot[], cached = false) => {
-    for (let offset = 0; offset < events.length && current(); offset += PAGE_SIZE) {
-      await hydrateBatch(room, catalog, events.slice(offset, offset + PAGE_SIZE), current, cached);
-      if (offset + PAGE_SIZE < events.length) await abortableDelay(0, signal);
+  const pageLimit = more ? 1 : MAX_REMOTE_PAGES;
+  const hydrate = createPreferLiveHydrator(room);
+  const add = async (raws: RawRoot[], cached = false) => {
+    for (let offset = 0; offset < raws.length && current(); offset += PAGE_SIZE) {
+      const events = await Promise.all(
+        raws
+          .slice(offset, offset + PAGE_SIZE)
+          .filter((raw) => !isKnownRedactedEventId(room, raw.event_id))
+          .map(hydrate)
+      );
+      if (!current()) return;
+      for (const event of events) {
+        const id = event.getId();
+        if (!id || event.isState() || event.status) continue;
+        if (!event.isRedacted() && !isStandaloneRoot(room, event, id)) continue;
+        const unsigned = event.getUnsigned();
+        const { [RelationType.Thread]: thread, ...rest } = unsigned['m.relations'] ?? {};
+        if (thread && !hasBundledThreadReplies(unsigned))
+          event.setUnsigned({ ...unsigned, 'm.relations': rest });
+        remember(room, catalog, event, id);
+        if (cached) catalog.cachedIds.add(id);
+      }
+      if (offset + PAGE_SIZE < raws.length) await abortableDelay(0, signal);
     }
-    if (current() && events.length) changed(room, catalog);
+    if (current() && raws.length) changed(room, catalog);
   };
-  for (let page = 0; page < (more ? 1 : MAX_REMOTE_PAGES); page += 1) {
+  for (let page = 0; page < pageLimit; page += 1) {
     const before = catalog.cache?.nextBefore;
     if (catalog.cache !== undefined && (!before || (!more && atActiveRootLimit(room, catalog))))
       break;
@@ -292,10 +271,9 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
   });
   const { pendingEdits } = catalog; // Carry unmatched edits forward with the filtered cursor.
-  const hydrate = createPreferLiveHydrator(room);
   const visited = new Set<string>();
   const retry = createThreadListRetry(room, current);
-  for (let page = 0; page < (more ? 1 : MAX_REMOTE_PAGES); page += 1) {
+  for (let page = 0; page < pageLimit; page += 1) {
     if (page > 0) {
       await waitForScheduledWork(signal, afterNextPaint);
       await waitForInteractionIdle(signal, isBackgroundInteractionBusy);
@@ -356,7 +334,6 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       );
       if (!current()) return;
       ready.forEach(([id]) => pendingEdits.delete(id));
-      let aggregated = false;
       for (const event of mapped) {
         const relation = event.getRelation();
         const id = relation?.event_id;
@@ -365,19 +342,16 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
         const root = room.getKnownEvent(id);
         if (!root || root.isRedacted() || root.getSender() !== event.getSender()) continue;
         room.relations.aggregateChildEvent(event);
-        aggregated = true;
       }
-      if (aggregated) changed(room, catalog);
+      changed(room, catalog);
     }
     for (const { event_id: id } of chunk) {
       if (typeof id === 'string' && !catalog.rootIds.has(id)) pendingEdits.delete(id);
     }
-    if (!response.end || response.end === token) {
-      finishScan(catalog);
-      return;
-    }
-    catalog.nextToken = response.end;
-    if (visited.has(response.end) || (!more && atActiveRootLimit(room, catalog))) break;
+    const next = response.end;
+    if (!next || next === token) return finishScan(catalog);
+    catalog.nextToken = next;
+    if (visited.has(next) || (!more && atActiveRootLimit(room, catalog))) break;
   }
   catalog.status = 'partial';
 };
@@ -399,11 +373,9 @@ const createCatalog = ({ room, sessionId }: Options): Catalog => {
     if (timelineSet === room.getUnfilteredTimelineSet()) invalidate(room, catalog, true);
   };
   room.on(RoomEvent.TimelineReset, onTimelineReset);
+  const { rootIds } = catalog;
   const onEvent = (event: MatrixEvent) => {
-    if (
-      catalog.rootIds.has(event.getId() ?? '') ||
-      catalog.rootIds.has(event.getAssociatedId() ?? '')
-    )
+    if (rootIds.has(event.getId() ?? '') || rootIds.has(event.getAssociatedId() ?? ''))
       changed(room, catalog);
   };
   const onThread = (thread: Thread) => {
@@ -412,8 +384,7 @@ const createCatalog = ({ room, sessionId }: Options): Catalog => {
     changed(room, catalog);
   };
   const onThreadDelete = (thread: Thread) => {
-    const root = thread.rootEvent;
-    if (!root || !isZeroReplyStandaloneThreadRootEvent(root)) return;
+    if (!isZeroReplyStandaloneThreadRootEvent(thread.rootEvent)) return;
     catalog.deletedRoots.add(thread.id);
     catalog.rootIds.add(thread.id);
     changed(room, catalog);
@@ -425,44 +396,38 @@ const createCatalog = ({ room, sessionId }: Options): Catalog => {
     RoomEvent.Timeline,
   ] as const;
   const clientChanges = [MatrixEventEvent.Replaced, MatrixEventEvent.Decrypted] as const;
-  room.on(ThreadEvent.New, onThread);
-  room.on(ThreadEvent.Update, onThread);
+  const threadChanges = [ThreadEvent.New, ThreadEvent.Update] as const;
+  threadChanges.forEach((name) => room.on(name, onThread));
   roomChanges.forEach((name) => room.on(name, onEvent));
   clientChanges.forEach((name) => client.on(name, onEvent));
-  const dispose = () => {
-    if (catalogs.get(room) !== catalog) return;
+  const dispose = (id?: string) => {
+    if ((id && id !== room.roomId) || catalogs.get(room) !== catalog) return;
     unsubscribeRevocation();
-    client.removeListener(ClientEvent.DeleteRoom, onDeleteRoom);
+    client.removeListener(ClientEvent.DeleteRoom, dispose);
     catalogs.delete(room);
     catalog.unsubscribeRecovery?.();
     catalog.lifetime.abort();
     catalog.consumers.clear();
+    catalog.pendingEdits.clear();
     stopScan(catalog);
     room.removeListener(RoomEvent.TimelineReset, onTimelineReset);
-    clearScanCursor(catalog);
     clearTimeout(catalog.timer);
     room.removeListener(ThreadEvent.Delete, onThreadDelete);
-    room.removeListener(ThreadEvent.New, onThread);
-    room.removeListener(ThreadEvent.Update, onThread);
+    threadChanges.forEach((name) => room.removeListener(name, onThread));
     roomChanges.forEach((name) => room.removeListener(name, onEvent));
     clientChanges.forEach((name) => client.removeListener(name, onEvent));
     catalog.rootIds.forEach((id) => forget(room, catalog, id));
     notify(room);
   };
-  const onDeleteRoom = (id: string) => {
-    if (id === room.roomId) dispose();
-  };
-  const unsubscribeRevocation = subscribeCacheStoreRevocation(sessionId, (revokedRoomId) => {
-    if (!revokedRoomId || revokedRoomId === room.roomId) dispose();
-  });
-  client.on(ClientEvent.DeleteRoom, onDeleteRoom);
+  const unsubscribeRevocation = subscribeCacheStoreRevocation(sessionId, dispose);
+  client.on(ClientEvent.DeleteRoom, dispose);
   return catalog;
 };
 
 const kickScan = (catalog: Catalog, more = false): Promise<void> => {
   const active = catalog.work;
   if (active) {
-    if (more && !active.more) catalog.queuedMore = true;
+    if (more && !active.more) active.queuedMore = true;
     return active.promise;
   }
   const options = catalog.consumers.values().next().value;
@@ -474,20 +439,18 @@ const kickScan = (catalog: Catalog, more = false): Promise<void> => {
       if (!abort.signal.aborted) catalog.status = 'error';
     })
     .finally(() => {
-      if (catalog.work?.abort !== abort) return catalog.work?.promise;
-      const queuedMore = catalog.queuedMore;
+      const work = catalog.work;
+      if (work?.abort !== abort) return work?.promise;
       delete catalog.work;
-      delete catalog.queuedMore;
       notify(options.room);
-      return queuedMore ? kickScan(catalog, true) : undefined;
+      return work.queuedMore ? kickScan(catalog, true) : undefined;
     });
   catalog.work = { more, abort, promise };
   return promise;
 };
 
-export const loadRoomStandaloneRoots = (options: Options, more = false): Promise<void> => {
+const addConsumer = (options: Options) => {
   const { room, signal, subscribeRoomRecovery } = options;
-  if (signal.aborted) return Promise.resolve();
   const catalog = catalogs.get(room) ?? createCatalog(options);
   if (!catalog.unsubscribeRecovery && subscribeRoomRecovery)
     catalog.unsubscribeRecovery = subscribeRoomRecovery(room.roomId, (events) =>
@@ -505,5 +468,19 @@ export const loadRoomStandaloneRoots = (options: Options, more = false): Promise
       { once: true, signal: catalog.lifetime.signal }
     );
   }
-  return kickScan(catalog, more);
+  return catalog;
 };
+
+export const registerRoomStandaloneRoots = (options: Options) => {
+  const { room, signal } = options;
+  let catalog: Catalog | undefined;
+  return (more = false) => {
+    if (signal.aborted) return Promise.resolve();
+    // Reattach only when the old catalog was disposed (e.g. after a cache clear).
+    if (!catalog || catalog !== catalogs.get(room)) catalog = addConsumer(options);
+    return kickScan(catalog, more);
+  };
+};
+
+export const loadRoomStandaloneRoots = (options: Options, more = false) =>
+  registerRoomStandaloneRoots(options)(more);

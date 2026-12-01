@@ -398,7 +398,7 @@ export const isEventOrderedAfter = (a: MatrixEvent, b: MatrixEvent): boolean => 
 
 /**
  * The newest of the candidate replacements by the target's sender, by timestamp and then event
- * ID. When both tie, the earlier candidate wins, so the result does not flip between equal copies.
+ * ID. For the same revision, prefer a readable copy, otherwise keep the earlier instance.
  */
 export const getLatestEdit = (
   targetEvent: MatrixEvent,
@@ -406,7 +406,13 @@ export const getLatestEdit = (
 ): MatrixEvent | undefined =>
   editEvents.reduce<MatrixEvent | undefined>((latest, candidate) => {
     if (!isSameSenderEditEvent(targetEvent, candidate)) return latest;
-    return !latest || isEventOrderedAfter(candidate, latest) ? candidate : latest;
+    if (!latest || isEventOrderedAfter(candidate, latest)) return candidate;
+    return candidate.getId() === latest.getId() &&
+      candidate.getTs() === latest.getTs() &&
+      isUnreadableYet(latest) &&
+      !isUnreadableYet(candidate)
+      ? candidate
+      : latest;
   }, undefined);
 
 const getNewContent = (edit: MatrixEvent): Record<string, unknown> | undefined => {

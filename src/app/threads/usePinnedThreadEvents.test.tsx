@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import { ClientEvent, MatrixEvent, SyncState, type IEvent } from 'matrix-js-sdk';
+import { ClientEvent, MatrixError, MatrixEvent, SyncState, type IEvent } from 'matrix-js-sdk';
 import { beforeAll, expect, it, vi } from 'vitest';
 import {
   deleteCacheStoreDb,
@@ -9,6 +9,9 @@ import {
 } from '../event-store/cache/db';
 import { revokeRoomCacheStoreWrites } from '../event-store/cache/db/cacheStoreDb';
 import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
+import type { SyncEngine } from '../event-store/engine/types';
+import { SyncEngineProvider } from '../event-store/engine/engineContext';
+import { useThreadForks } from './fork/useThreadForks';
 import { MAX_STANDALONE_ROOTS } from '../event-store/cache/db/cacheStoreStandaloneRoots';
 import {
   getRoomStandaloneRoots,
@@ -24,6 +27,7 @@ import {
   roomId,
   sessionId,
   setup,
+  startSyncEngine,
   text,
   tombstone,
   waitFor,
@@ -40,7 +44,7 @@ const withEdit = (replacement: Partial<IEvent>): IEvent => ({
 const cached = withEdit(pinEdit('$cached-edit', 130, 'Cached edit'));
 const forward = withEdit(pinEdit('$forward-edit', 150, 'Fresh edit'));
 
-const mount = ({ mx, room, wrapper: Wrapper }: ReturnType<typeof setup>) => {
+const mount = ({ mx, room, wrapper: Wrapper }: ReturnType<typeof setup>, engine?: SyncEngine) => {
   room.currentState.setStateEvents([
     new MatrixEvent({
       ...text('$pin-state', 140),
@@ -49,17 +53,27 @@ const mount = ({ mx, room, wrapper: Wrapper }: ReturnType<typeof setup>) => {
       content: { pinned: [root.event_id] },
     }),
   ]);
-  const { promise, resolve } = deferred<IEvent>();
+  const { promise, resolve, reject } = deferred<IEvent>();
   const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(promise);
   const view = renderHook(() => usePinnedThreadEvents(room, true), {
     wrapper: ({ children }) => (
       <MatrixClientProvider value={mx}>
-        <Wrapper>{children}</Wrapper>
+        {engine ? (
+          <SyncEngineProvider engine={engine}>{children}</SyncEngineProvider>
+        ) : (
+          <Wrapper>{children}</Wrapper>
+        )}
       </MatrixClientProvider>
     ),
   });
   return {
     read: () => view.result.current[0],
+    swap: (next: SyncEngine) => {
+      engine = next;
+      view.rerender();
+    },
+    unmount: view.unmount,
+    fail: (error: MatrixError) => act(async () => reject(error)),
     known: () => room.getKnownEvent(root.event_id),
     fetch,
     finish: (raw: IEvent) => act(async () => resolve(structuredClone(raw))),
@@ -76,6 +90,44 @@ it('does one /event lookup on a cold miss and adopts it without writing room his
   expect(pins.read()).toBe(pins.known());
   expect(f.room.getTimelineForEvent(root.event_id)).toBeNull();
   expect(await loadCachedRoomEvent(sessionId, roomId, root.event_id)).toBeUndefined();
+});
+
+it.each([
+  ['M_UNKNOWN', 503, true],
+  ['M_NOT_FOUND', 404, false],
+  ['M_FORBIDDEN', 403, false],
+] as const)(
+  'retries only transient lookup failures (%s) without a sync transition',
+  async (errcode, status, retries) => {
+    const f = setup();
+    const pins = mount(f);
+    await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+    pins.fetch.mockResolvedValue(forward);
+    vi.useFakeTimers();
+    try {
+      await pins.fail(new MatrixError({ errcode }, status));
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+      expect(pins.fetch).toHaveBeenCalledTimes(retries ? 2 : 1);
+      expect(pins.read()?.getContent().body).toBe(retries ? 'Fresh edit' : undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
+
+it('cancels the pending retry when the pin reader unmounts', async () => {
+  const f = setup();
+  const pins = mount(f);
+  await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+  vi.useFakeTimers();
+  try {
+    await pins.fail(new MatrixError({ errcode: 'M_UNKNOWN' }, 503));
+    pins.unmount();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(pins.fetch).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('paints an offline cache seed in Room and revalidates it once when sync resumes', async () => {
@@ -228,12 +280,69 @@ it.each(['room cache clear', 'session cache clear', 'room delete'] as const)(
   }
 );
 
-it('keeps a pruned pin known but not in the contiguous cache prefix, then honors its tombstone', async () => {
+it('reloads a detached pin when a warm client swaps engines in the same session', async () => {
   const f = setup();
+  f.mx.store.storeRoom(f.room);
+  const first = startSyncEngine(f.mx, f.room);
+  const pins = mount(f, first);
+  let second: SyncEngine | undefined;
+  try {
+    await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+    await pins.finish(root);
+    const held = pins.known();
+    pins.fetch.mockResolvedValue(forward);
+    await act(async () => {
+      second = startSyncEngine(f.mx, f.room);
+      expect(second.sessionId).toBe(first.sessionId);
+      expect(second.isLiveMode()).toBe(true);
+      expect(pins.known()).toBeUndefined();
+      pins.swap(second);
+    });
+    await waitFor(() => expect(pins.read()?.getContent().body).toBe('Fresh edit'));
+    expect(pins.read()).not.toBe(held);
+    expect(pins.fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    pins.unmount();
+    second?.stop();
+    first.stop();
+    await deleteCacheStoreDb(first.sessionId);
+  }
+});
+
+it('reloads a forgotten pin under a fresh lease without reseeding from the cache being cleared', async () => {
+  const f = setup();
+  await saveRoomEventsToCache(sessionId, roomId, [cached], null);
+  const pins = mount(f);
+  await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+  expect(pins.read()?.getContent().body).toBe('Cached edit');
+  const afterClear = deferred<IEvent>();
+  pins.fetch.mockReturnValue(afterClear.promise);
+  await act(async () => {
+    revokeRoomCacheStoreWrites(sessionId, roomId);
+    f.room.clearKnownEvents();
+  });
+  expect(pins.fetch).toHaveBeenCalledTimes(2);
+  expect(pins.read()).toBeUndefined();
+  await pins.finish(withEdit(pinEdit('$stale-edit', 500, 'Old request')));
+  expect(pins.known()).toBeUndefined();
+  await act(async () => afterClear.resolve(forward));
+  expect(pins.read()?.getContent().body).toBe('Fresh edit');
+  expect(pins.read()).toBe(pins.known());
+});
+
+it('keeps a pruned pin and its fork link outside the cache prefix, then honors its tombstone', async () => {
+  const f = setup();
+  const fork = {
+    ...cached,
+    content: {
+      ...cached.content,
+      'io.mindroom.fork': { thread_id: '$parent', event_id: '$point' },
+    },
+  };
   await saveRoomEventsToCache(
     sessionId,
     roomId,
-    [...messages(MAX_STANDALONE_ROOTS - 1), cached],
+    [...messages(MAX_STANDALONE_ROOTS - 1), fork],
     null
   );
   await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
@@ -251,6 +360,12 @@ it('keeps a pruned pin known but not in the contiguous cache prefix, then honors
   expect(getRoomStandaloneRoots(f.room)).toHaveLength(MAX_STANDALONE_ROOTS);
   expect(getRoomStandaloneRoots(f.room)).not.toContain(held);
   expect(pins.read()).toBe(held);
+  const forks = renderHook(() => useThreadForks(f.room, '$parent'), {
+    wrapper: ({ children }) => <MatrixClientProvider value={f.mx}>{children}</MatrixClientProvider>,
+  });
+  expect(forks.result.current.get('$point')).toEqual([
+    { threadId: root.event_id, ts: root.origin_server_ts },
+  ]);
 
   await pins.finish(forward);
   expect(pins.read()?.getContent().body).toBe('Fresh edit');
