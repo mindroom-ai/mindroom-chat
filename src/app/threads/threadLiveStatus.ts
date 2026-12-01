@@ -13,7 +13,7 @@ import {
 import { isUnreadableYet } from '../matrix/decryptionWaits';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
-import { formatCostUsd, formatLowerBoundCostUsd } from '../messages/agent-run/aiRunDisplay';
+import { formatConversationCostUsd } from '../messages/agent-run/aiRunDisplay';
 
 /** What a thread is doing now, as the stores tell it. */
 export type ThreadLiveStatus = {
@@ -97,16 +97,10 @@ export const threadLiveStatusRows = (
   const lastReply = status.cost?.replies.at(-1);
   const total = lastReply && status.cost?.byEventId.get(lastReply.eventId)?.usd;
   if (status.cost && total !== undefined) {
-    const amount = (status.cost.complete ? formatCostUsd : formatLowerBoundCostUsd)(
-      total,
-      language
-    );
     rows.push({
       key: 'cost',
       label: t('mindroomUi.messages.mindroomReplyDetails.cost'),
-      value: status.cost.complete
-        ? amount
-        : t('mindroomUi.messages.mindroomReplyDetails.atLeastCost', { cost: amount }),
+      value: formatConversationCostUsd(total, status.cost.complete, t, language),
     });
   }
   return rows;
@@ -120,25 +114,19 @@ export const threadLiveStatusRows = (
  */
 export const summarizeLoadedThreadCost = (
   thread: Thread,
-  viewerId: string | undefined,
-  ignoredUserIds?: ReadonlySet<string>
+  viewerId: string | undefined
 ): ThreadConversationCost | undefined => {
   const timelines = getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline());
   const events = getThreadTimelineEvents(thread);
   return summarizeThreadConversationCost(events, {
-    history: {
-      sdkLoaded:
-        hasLoadedEveryThreadReply(thread, events) &&
-        !timelines.at(-1)?.getPaginationToken(Direction.Forward),
-      canPaginateBack: typeof timelines[0]?.getPaginationToken(Direction.Backward) === 'string',
-      hasMoreCachedBack: false,
-      prefixComplete:
-        !!thread.rootEvent &&
-        !isUnreadableYet(thread.rootEvent) &&
-        !parseThreadForkRef(thread.rootEvent.getOriginalContent()),
-    },
+    historyComplete:
+      hasLoadedEveryThreadReply(thread, events) &&
+      !timelines.at(-1)?.getPaginationToken(Direction.Forward) &&
+      typeof timelines[0]?.getPaginationToken(Direction.Backward) !== 'string' &&
+      !!thread.rootEvent &&
+      !isUnreadableYet(thread.rootEvent) &&
+      !parseThreadForkRef(thread.rootEvent.getOriginalContent()),
     isTrustedSender: (userId) => isMindroomAgentUserIdForViewer(userId, viewerId),
-    ignoredUserIds,
     getTimelineSet: () => thread.timelineSet,
   });
 };

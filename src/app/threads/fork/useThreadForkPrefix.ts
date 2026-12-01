@@ -17,7 +17,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { loadThreadForkPrefix, type ThreadForkPrefix } from './loadThreadForkPrefix';
-import { copyThreadHistoryEvent, loadThreadHistory, resolveHopRoom } from './loadThreadHistory';
+import { copyThreadHistoryEvent, loadForkHopHistory, resolveHopRoom } from './loadThreadHistory';
 
 const holds = (events: MatrixEvent[], eventId: string): boolean =>
   events.some((event) => event.getId() === eventId);
@@ -80,12 +80,11 @@ export const useThreadForkPrefix = (
     const watchedRoomIds = new Set<string>();
     const loadThreadEvents = (hopRoomId: string, threadId: string, forkPointId: string) => {
       if (hopRoomId !== room.roomId) watchedRoomIds.add(hopRoomId);
-      const hopRoom = resolveHopRoom(mx, room, hopRoomId);
-      if (!hopRoom) return Promise.resolve({ ...UNKNOWN_PREFIX, unavailable: true });
-      return loadThreadHistory(
-        { mx, room: hopRoom, sessionId, scheduler, isCurrent: () => current },
+      return loadForkHopHistory(
+        { mx, room, sessionId, scheduler, isCurrent: () => current },
+        hopRoomId,
         threadId,
-        { forkPointId }
+        forkPointId
       );
     };
     void loadThreadForkPrefix({ loadThreadEvents, roomId: room.roomId }, shownRoot)

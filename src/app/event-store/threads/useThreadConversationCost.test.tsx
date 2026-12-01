@@ -3,7 +3,6 @@ import { EventEmitter } from 'events';
 import { MatrixEvent, MatrixEventEvent } from 'matrix-js-sdk';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it } from 'vitest';
-import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { useThreadConversationCostSummary } from './useThreadConversationCost';
 import type { ThreadConversationCost } from './threadConversationCost';
 
@@ -58,8 +57,7 @@ class EncryptedEvent extends EventEmitter {
 }
 
 const options = {
-  history: { sdkLoaded: true, canPaginateBack: false, hasMoreCachedBack: false },
-  getContent: (event: MatrixEvent) => event.getContent(),
+  historyComplete: true,
   ignoredUserIds: new Set<string>(),
   viewerId: VIEWER,
 };
@@ -103,13 +101,7 @@ describe('useThreadConversationCostSummary', () => {
     const events = [reply];
     const results: (ThreadConversationCost | undefined)[] = [];
     function Harness() {
-      results.push(
-        useThreadConversationCostSummary(events, {
-          ...options,
-          getContent: (event) =>
-            getLatestMessageContent(event, getEditedEvent('$reply', event, undefined)),
-        })
-      );
+      results.push(useThreadConversationCostSummary(events, options));
       return null;
     }
     let renderer!: ReactTestRenderer;

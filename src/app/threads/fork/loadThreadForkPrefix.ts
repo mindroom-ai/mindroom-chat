@@ -1,5 +1,6 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import type { ThreadServerHead } from './editRelationsView';
 import type { ThreadHistory } from './loadThreadHistory';
 import {
   MAX_FORK_DEPTH,
@@ -13,6 +14,7 @@ export type ThreadForkPrefix = {
   /** Each parent's messages up to its fork point, the oldest parent first. */
   events: MatrixEvent[];
   edits?: MatrixEvent[];
+  serverHeads?: ReadonlyMap<string, ThreadServerHead>;
   complete: boolean;
   unavailable?: boolean;
   /** The root's own reference; undefined when the root is no fork. */
@@ -42,11 +44,13 @@ export const loadThreadForkPrefix = async (
   const parent = parseThreadForkRef(root.getOriginalContent());
   const segments: MatrixEvent[][] = [];
   const edits: MatrixEvent[] = [];
+  const serverHeads = new Map<string, ThreadServerHead>();
   const visited = new Set([visitKey(currentRoomId, root.getId())]);
   let complete = !isUnreadableYet(root);
   const prefix = (whole: boolean, unavailable = false): ThreadForkPrefix => ({
     events: segments.flat(),
     ...(edits.length ? { edits } : {}),
+    ...(serverHeads.size ? { serverHeads } : {}),
     parent,
     complete: whole,
     ...(unavailable ? { unavailable } : {}),
@@ -73,6 +77,8 @@ export const loadThreadForkPrefix = async (
     const cut = cutThreadAtForkPoint(threadId, events, eventId);
     if (!cut || hop.unavailable) return prefix(false, hop.unavailable || hop.complete);
     segments.unshift(cut);
+    if (hop.serverHead)
+      cut.forEach((event) => serverHeads.set(event.getId() ?? '', hop.serverHead!));
     if (hop.edits) edits.push(...hop.edits);
     const parentRoot = events.find((event) => event.getId() === threadId);
     if (!parentRoot) return prefix(false, hop.complete);

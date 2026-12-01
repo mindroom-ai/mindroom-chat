@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import {
   AI_RUN_TOKEN_KINDS,
+  MICROS_PER_USD,
   getAiRunTokenCounts,
   type AiRunErrorInfo,
   type AiRunInfo,
@@ -40,11 +41,23 @@ export const formatCostUsd = (usd: number, locale?: string): string => {
 export const formatLowerBoundCostUsd = (usd: number, locale?: string): string => {
   // Sums are integer micro-dollars on the wire. Work in those units so e.g. $0.29
   // stays at 29 cents instead of losing one to a floating-point multiplication.
-  const rounded = Math.round(usd * 1_000_000);
-  const micros = rounded / 1_000_000 > usd ? rounded - 1 : rounded;
+  const rounded = Math.round(usd * MICROS_PER_USD);
+  const micros = rounded / MICROS_PER_USD > usd ? rounded - 1 : rounded;
   const step = usd >= 0.1 ? 10_000 : 10 ** Math.max(0, String(micros).length - 2);
-  return formatCostUsd((Math.floor(micros / step) * step) / 1_000_000, locale);
+  return formatCostUsd((Math.floor(micros / step) * step) / MICROS_PER_USD, locale);
 };
+
+export const formatConversationCostUsd = (
+  usd: number,
+  exact: boolean,
+  t: TFunction,
+  locale?: string
+): string =>
+  exact
+    ? formatCostUsd(usd, locale)
+    : t('mindroomUi.messages.mindroomReplyDetails.atLeastCost', {
+        cost: formatLowerBoundCostUsd(usd, locale),
+      });
 
 /** A share of a bar, such as 82.6 %, in the reader's number style. */
 export const formatAiRunPercentage = (percentage: number, locale?: string): string =>

@@ -14,12 +14,12 @@ import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import {
   AI_RUN_TOKEN_KINDS,
+  MICROS_PER_USD,
   getAiRunInfo,
   getAiRunTokenCounts,
   type AiRunTokenCounts,
   getStreamStatusFromContent,
 } from '../../matrix/protocol/aiRun';
-import { isThreadHistoryComplete, type ThreadSummaryHistory } from './threadSummaryTimeline';
 
 type ConversationCostTotal = {
   usd: number;
@@ -51,16 +51,16 @@ export type ThreadConversationCost = {
 };
 
 type SummarizeOptions = {
-  history: ThreadSummaryHistory;
+  historyComplete: boolean;
   /** Senders whose cost metadata counts; anyone else can write the same keys. */
   isTrustedSender: (userId: string) => boolean;
-  /** The content an event's row shows, after its latest edit. */
-  getContent?: (event: MatrixEvent) => Record<string, unknown>;
   ignoredUserIds?: ReadonlySet<string>;
-  getTimelineSet?: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
+  getTimelineSet?: (event: MatrixEvent) => CostEditRelations | undefined;
 };
 
-type EditRelations = Pick<EventTimelineSet, 'relations'>;
+export type CostEditRelations = Pick<EventTimelineSet, 'relations'> & {
+  acceptsLiveEdit?: (edit: MatrixEvent) => boolean;
+};
 
 const copyReadableEdit = (edit: MatrixEvent): MatrixEvent => {
   if (isUnreadableYet(edit)) return edit;
@@ -75,26 +75,33 @@ const copyReadableEdit = (edit: MatrixEvent): MatrixEvent => {
     : edit;
 };
 
+// Scope the row reader to this view's relations rather than its implicit sync lookup.
+const scopedRelations = (id: string, base: CostEditRelations | undefined, copy = false) => {
+  const synced = getSyncedEdit(id);
+  const getChildEventsForEvent = (_id: string, relation: string, type: string) => {
+    const live = base?.relations?.getChildEventsForEvent(id, relation, type)?.getRelations() ?? [];
+    const edits =
+      synced &&
+      matchesEnum(type, EventType.RoomMessage) &&
+      (base?.acceptsLiveEdit?.(synced) ?? true)
+        ? [...live, synced]
+        : live;
+    return { getRelations: () => (copy ? edits.map(copyReadableEdit) : edits) };
+  };
+  return { relations: { getChildEventsForEvent } } as CostEditRelations;
+};
+
+export const getPendingCostEdits = (event: MatrixEvent, base: CostEditRelations | undefined) =>
+  getPendingEdits('', event, scopedRelations(event.getId() ?? '', base));
+
 /** The row resolver borrows into its chosen edit. Give it copies, not the SDK's edits. */
-const readCostEdit = (id: string, event: MatrixEvent, base: EditRelations | undefined) => {
+const readCostEdit = (id: string, event: MatrixEvent, base: CostEditRelations | undefined) => {
   const applied = getAppliedEdit(event);
   const target = applied ? new MatrixEvent(event.event) : event;
   if (applied) target.makeReplaced(copyReadableEdit(applied));
-  const synced = getSyncedEdit(id);
-  const getChildEventsForEvent = (eventId: string, relation: string, type: string) => ({
-    getRelations: () =>
-      [
-        ...(base?.relations?.getChildEventsForEvent(eventId, relation, type)?.getRelations() ?? []),
-        // Relations precede the sync candidate. On a tie the resolver picks the copy.
-        ...(synced && matchesEnum(type, EventType.RoomMessage) ? [synced] : []),
-      ].map(copyReadableEdit),
-  });
-  const relations = { relations: { getChildEventsForEvent } } as EditRelations;
-  return getEditedEvent(id, target, relations);
+  return getEditedEvent('', target, scopedRelations(id, base, true));
 };
 
-// The backend rounds each cost to micro-dollars, so integer sums are exact.
-const MICROS_PER_USD = 1_000_000;
 // Replies that ended so, by their run's status or, on a terminal note without run metadata, their
 // stream status: their usage can be unknown, and then the backend leaves the cost out. A completed
 // run leaves it out only when it used no priced model, so it cost nothing.
@@ -102,7 +109,7 @@ const UNKNOWN_COST_ENDINGS = new Set(['cancelled', 'error', 'interrupted']);
 
 export const summarizeThreadConversationCost = (
   events: readonly MatrixEvent[],
-  { history, isTrustedSender, getTimelineSet, getContent, ignoredUserIds }: SummarizeOptions
+  { historyComplete, isTrustedSender, getTimelineSet, ignoredUserIds }: SummarizeOptions
 ): ThreadConversationCost | undefined => {
   const byEventId = new Map<string, ConversationCostTotal>();
   const replies: { eventId: string; usd: number }[] = [];
@@ -121,22 +128,25 @@ export const summarizeThreadConversationCost = (
     if (!isTrustedSender(sender) || ignoredUserIds?.has(sender)) return;
     const timelineSet = getTimelineSet?.(event);
     const shown = readCostEdit(eventId, event, timelineSet);
-    const content = getContent?.(event) ?? getLatestMessageContent(event, shown);
+    const content = getLatestMessageContent(event, shown);
     const run = getAiRunInfo(content);
     const replyTokens = run ? getAiRunTokenCounts(run) : {};
     const hasTokens = Object.keys(replyTokens).length > 0;
-    const pending = getPendingEdits(eventId, event, timelineSet);
+    const relations = scopedRelations(eventId, timelineSet);
+    const pending = getPendingEdits('', event, relations);
+    const originalUnreadable = isUnreadableYet(event);
     const unreadable =
-      isUnreadableYet(event) ||
+      (!shown && originalUnreadable) ||
       (pending.length > 0 &&
-        (hasUndecryptedNewerEdit(eventId, event, timelineSet, shown) ||
+        (hasUndecryptedNewerEdit('', event, relations, shown) ||
           pending.some((edit) => !shown || isEventOrderedAfter(edit, shown))));
+    const olderUnreadable = (!!shown && originalUnreadable) || pending.length > 0;
     const endedEarly = [run?.status, getStreamStatusFromContent(content)].some(
       (ending) => ending && UNKNOWN_COST_ENDINGS.has(ending)
     );
     hasUnknownCost ||=
       unreadable ||
-      (pending.length > 0 &&
+      (olderUnreadable &&
         run?.costUsd === undefined &&
         run?.subagentsCostUsd === undefined &&
         run?.costUnknown === undefined) ||
@@ -144,7 +154,7 @@ export const summarizeThreadConversationCost = (
       (endedEarly && run?.costUnknown !== false && run?.costUsd === undefined);
     hasUnknownUsage ||=
       unreadable ||
-      (pending.length > 0 && !hasTokens) ||
+      (olderUnreadable && !hasTokens) ||
       (endedEarly && run?.inputTokens === undefined && run?.outputTokens === undefined);
     if (hasTokens) {
       // A copy, since each reply keeps the sum through it.
@@ -172,7 +182,6 @@ export const summarizeThreadConversationCost = (
     byEventId.set(eventId, { usd: micros / MICROS_PER_USD, replyCount, hasUnknownCost });
   });
   if (replyCount === 0 && tokenReplyCount === 0) return undefined;
-  const historyComplete = isThreadHistoryComplete(history);
   return {
     historyComplete,
     complete: historyComplete && !hasUnknownCost,

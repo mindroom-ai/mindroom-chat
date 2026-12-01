@@ -190,7 +190,7 @@ export const refreshLatestThreadSlice = async (
     room,
     expectedThreadId,
     rootEvent,
-    rootEvent ? [rootEvent, ...allEvents] : allEvents,
+    allEvents,
     backwardToken
   );
 
@@ -204,7 +204,7 @@ export const refreshLatestThreadSlice = async (
       true,
       snapshotComplete,
       rootEvent ? getKnownThreadReplyCount(rootEvent) : undefined,
-      backwardToken === null && snapshotComplete ? true : undefined
+      snapshotComplete || undefined
     );
   }
 

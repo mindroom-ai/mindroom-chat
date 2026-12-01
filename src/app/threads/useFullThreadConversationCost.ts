@@ -16,6 +16,7 @@ import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getSerializedReplacementEventId } from '../matrix/editEvent';
 import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
+import type { ThreadForkPrefix } from './fork/loadThreadForkPrefix';
 import { mergeThreadHistoryEvents, resolveHopRoom } from './fork/loadThreadHistory';
 import {
   createCostTimelineSetReader,
@@ -28,7 +29,7 @@ type Request = {
   lease: ThreadOpenLease;
   liveTimeline?: EventTimeline;
   sessionId?: string;
-  redactions: number;
+  revalidate: boolean;
 } & (
   | { status: 'loading' | 'failed' | 'unavailable' | 'invalidated' }
   | { status: 'loaded'; history: ConversationHistory }
@@ -49,6 +50,7 @@ export const useFullThreadConversationCost = ({
   prefixEvents,
   prefixEdits,
   prefixUnavailable,
+  prefixServerHeads,
   commands,
   enabled,
 }: {
@@ -65,6 +67,7 @@ export const useFullThreadConversationCost = ({
   prefixEvents: MatrixEvent[];
   prefixEdits?: MatrixEvent[];
   prefixUnavailable?: boolean;
+  prefixServerHeads?: ThreadForkPrefix['serverHeads'];
   commands: Pick<ThreadSessionCommands, 'captureLease' | 'isCurrent'>;
   enabled: boolean;
 }) => {
@@ -80,13 +83,13 @@ export const useFullThreadConversationCost = ({
     value.liveTimeline === threadLiveTimeline() &&
     value.sessionId === sessionId;
   const current = enabled && inWindow(request.current) ? request.current : undefined;
-  const redactions = current?.redactions ?? 0;
+  const revalidate = current?.revalidate === true;
   const loaded = current?.status === 'loaded' ? current.history : undefined;
-  const canReadPrefixEvent = (event: MatrixEvent) =>
-    !!resolveHopRoom(mx, room, event.getRoomId() ?? room.roomId);
   const prefixBlocked =
     !!prefixUnavailable ||
-    (loaded?.prefix?.events ?? prefixEvents).some((event) => !canReadPrefixEvent(event));
+    (loaded?.prefix?.events ?? prefixEvents).some(
+      (event) => !resolveHopRoom(mx, room, event.getRoomId() ?? room.roomId)
+    );
   const full = prefixBlocked ? undefined : loaded;
   useEffect(() => {
     if (!prefixBlocked) return;
@@ -115,7 +118,7 @@ export const useFullThreadConversationCost = ({
         return;
       const target = event.getAssociatedId();
       if (target && !ids.has(target)) return;
-      request.current = { ...held, status: 'invalidated', redactions: held.redactions + 1 };
+      request.current = { ...held, status: 'invalidated', revalidate: true };
       changed();
     };
     mx.on(ClientEvent.Event, onRedaction);
@@ -124,16 +127,14 @@ export const useFullThreadConversationCost = ({
     };
   }, [changed, full, mx, room.roomId]);
 
-  const prefixRooms = useMemo(
-    () => [
-      ...new Set(
-        [...prefixEvents, ...(prefixEdits ?? [])].map((event) => event.getRoomId() ?? room.roomId)
-      ),
-    ],
-    [prefixEvents, prefixEdits, room.roomId]
-  );
   const accessibleRooms = prefixBlocked
-    ? prefixRooms.filter((id) => resolveHopRoom(mx, room, id)).join(' ')
+    ? [
+        ...new Set(
+          [...prefixEvents, ...(prefixEdits ?? [])].map((event) => event.getRoomId() ?? room.roomId)
+        ),
+      ]
+        .filter((id) => resolveHopRoom(mx, room, id))
+        .join(' ')
     : '';
   const [accessiblePrefix, accessibleEdits] = useMemo(() => {
     if (!prefixBlocked) return [prefixEvents, prefixEdits] as const;
@@ -149,48 +150,44 @@ export const useFullThreadConversationCost = ({
   }, [accessiblePrefix, events, full, history.prefixComplete, ownEvents, prefixBlocked, thread]);
   const getTimelineSet = useMemo(
     () =>
-      createCostTimelineSetReader(mx, room, [
-        ...(full?.own.edits ?? []),
-        ...(full?.prefix?.edits ?? accessibleEdits ?? []),
-      ]),
-    [accessibleEdits, full, mx, room]
+      createCostTimelineSetReader(
+        mx,
+        room,
+        full?.own,
+        full?.prefix ?? { edits: accessibleEdits, serverHeads: prefixServerHeads }
+      ),
+    [accessibleEdits, full, mx, prefixServerHeads, room]
   );
+  const historyComplete = isThreadHistoryComplete(history);
   const cost = useThreadConversationCostSummary(costEvents, {
-    history: full
-      ? { sdkLoaded: true, canPaginateBack: false, hasMoreCachedBack: false }
-      : {
-          ...history,
-          prefixComplete: !prefixBlocked && history.prefixComplete,
-          sdkLoaded: history.sdkLoaded && redactions === 0,
-        },
+    historyComplete: !!full || (!prefixBlocked && !revalidate && historyComplete),
     ignoredUserIds,
     viewerId,
     getTimelineSet,
   });
-  const sources = useLatestRef({ mx, sessionId, scheduler, liveEvents: ownEvents });
   const view = useLatestRef({
+    sources: { mx, sessionId, scheduler, liveEvents: ownEvents },
     enabled,
     inWindow,
     prefixBlocked,
-    complete: isThreadHistoryComplete(history),
+    historyComplete,
   });
   const loadFullCost = useCallback(
     async ({ force = false } = {}) => {
       // A redaction wakes mounted Reply Details. A failed read only retries on reopen or click.
       const previous = view.current.inWindow(request.current) ? request.current : undefined;
-      const revalidate = redactions > 0;
       if (
         !view.current.enabled ||
         view.current.prefixBlocked ||
         previous?.status === 'loading' ||
         previous?.status === 'loaded' ||
         previous?.status === 'unavailable' ||
-        (!force && !revalidate && view.current.complete)
+        (!force && !revalidate && view.current.historyComplete)
       )
         return;
       const lease = commands.captureLease();
       if (!lease) return;
-      const pending: Request = { lease, liveTimeline, sessionId, status: 'loading', redactions };
+      const pending: Request = { lease, liveTimeline, sessionId, status: 'loading', revalidate };
       request.current = pending;
       changed();
       const isCurrent = () =>
@@ -198,7 +195,7 @@ export const useFullThreadConversationCost = ({
         view.current.inWindow(pending) &&
         !view.current.prefixBlocked;
       const result = await readThreadConversationHistory({
-        ...sources.current,
+        ...view.current.sources,
         room,
         threadId,
         isCurrent,
@@ -207,7 +204,7 @@ export const useFullThreadConversationCost = ({
       if (!isCurrent()) return;
       request.current =
         result?.own.complete && result.prefix?.complete
-          ? { ...pending, status: 'loaded', history: result, redactions: 0 }
+          ? { ...pending, status: 'loaded', history: result, revalidate: false }
           : {
               ...pending,
               status:
@@ -215,19 +212,15 @@ export const useFullThreadConversationCost = ({
             };
       changed();
     },
-    [changed, commands, liveTimeline, redactions, room, sessionId, sources, threadId, view]
+    [changed, commands, liveTimeline, revalidate, room, sessionId, threadId, view]
   );
-  const loading = !prefixBlocked && current?.status === 'loading';
-  const failed = !prefixBlocked && current?.status === 'failed';
-  const unavailable = prefixBlocked || current?.status === 'unavailable';
+  const status = prefixBlocked ? 'unavailable' : current?.status;
   return useMemo(
     () => ({
       cost,
-      loading,
-      failed,
-      unavailable,
+      status: status === 'loaded' || status === 'invalidated' ? undefined : status,
       loadFullCost: enabled ? loadFullCost : undefined,
     }),
-    [cost, enabled, failed, loadFullCost, loading, unavailable]
+    [cost, enabled, loadFullCost, status]
   );
 };

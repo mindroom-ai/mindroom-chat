@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import {
+  ClientEvent,
   createClient,
   Direction,
   MatrixEvent,
@@ -14,6 +15,7 @@ import {
   loadThreadCachedSnapshot,
 } from '../event-store/cache/eventRepository';
 import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtils';
+import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { threadForkContent } from '../event-store/threads/threadFork';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { mergeThreadHistoryEvents } from './fork/loadThreadHistory';
@@ -161,20 +163,46 @@ const fixture = (sessionId = 'stale-cost') => {
       maxPages: 1,
       mapEvent: mx.getEventMapper(),
     });
-  return { args, raw, root, relations, readCache };
+  const save = (
+    events: Partial<IEvent>[],
+    options: {
+      rootEvent?: Partial<IEvent>;
+      expected?: number;
+      before?: string;
+      id?: string;
+    } = {}
+  ) =>
+    saveThreadEventsToCache(
+      sessionId,
+      room.roomId,
+      options.id ?? threadId,
+      events,
+      options.rootEvent ?? root,
+      options.before ?? null,
+      !options.before,
+      !options.before,
+      options.expected ?? events.length,
+      options.before ? undefined : true
+    );
+  const edit = (
+    id: string,
+    ts: number,
+    newContent: Partial<IEvent>['content'],
+    target = '$current'
+  ) => ({
+    ...raw(id, ts),
+    content: {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
+      'm.new_content': newContent,
+    },
+  });
+  return { args, edit, raw, root, relations, readCache, save };
 };
 
 it('does not resurrect a cached $1 reply missing from the exhausted $2 server snapshot', async () => {
-  const { args, raw, root, readCache } = fixture();
+  const { args, raw, readCache, save } = fixture();
   const stale = raw('$stale', 2, 1);
-  await saveThreadEventsToCache(
-    args.sessionId,
-    args.room.roomId,
-    args.threadId,
-    [stale],
-    root,
-    'partial'
-  );
+  await save([stale], { before: 'partial' });
   const staleRendered = new MatrixEvent(stale);
   const result = await loadFullThreadConversationCost({ ...args, liveEvents: [staleRendered] });
   expect(result.cost?.complete).toBe(true);
@@ -193,24 +221,16 @@ it('does not resurrect a cached $1 reply missing from the exhausted $2 server sn
 });
 
 it('keeps the live root count unchanged and trusts an exhausted drain over stale counts', async () => {
-  const { args, root, raw, readCache } = fixture('stale-count');
+  const { args, root, raw, readCache, save } = fixture('stale-count');
   const summary = (count: number) => ({ 'm.relations': { 'm.thread': { count } } });
   const liveRoot = new MatrixEvent({ ...root, unsigned: summary(4) });
   vi.mocked(args.room.findEventById).mockImplementation((id) =>
     id === args.threadId ? liveRoot : undefined
   );
-  await saveThreadEventsToCache(
-    args.sessionId,
-    args.room.roomId,
-    args.threadId,
-    [raw('$current', 3, 2)],
-    { ...root, unsigned: summary(8) },
-    null,
-    true,
-    true,
-    8,
-    true
-  );
+  await save([raw('$current', 3, 2)], {
+    rootEvent: { ...root, unsigned: summary(8) },
+    expected: 8,
+  });
   const result = await loadFullThreadConversationCost(args);
   expect(getKnownThreadReplyCount(liveRoot)).toBe(4);
   expect(result.failed).toBe(false);
@@ -264,7 +284,7 @@ it.each([false, true])(
 );
 
 it('honors a fork parent reply already redacted in the room, even when the cache still has its body', async () => {
-  const { args, raw, root } = fixture('room-redaction');
+  const { args, raw, root, save } = fixture('room-redaction');
   const child = new MatrixEvent({
     ...raw('$child', 4),
     content: threadForkContent({ threadId: '$root', eventId: '$current' }),
@@ -283,18 +303,7 @@ it('honors a fork parent reply already redacted in the room, even when the cache
           ? new MatrixEvent(root)
           : undefined
   );
-  await saveThreadEventsToCache(
-    args.sessionId,
-    args.room.roomId,
-    '$root',
-    [old, raw('$current', 3, 2)],
-    root,
-    null,
-    true,
-    true,
-    1,
-    true
-  );
+  await save([old, raw('$current', 3, 2)], { expected: 1 });
   const result = await loadFullThreadConversationCost({
     ...args,
     threadId: '$child',
@@ -310,36 +319,65 @@ it('honors a fork parent reply already redacted in the room, even when the cache
   expect(redacted.getContent().body).toBeUndefined();
 });
 
-it('does not reinstate a rendered edit absent from an exhausted relations drain', async () => {
-  const { args, raw, relations } = fixture('removed-edit');
+it('does not reinstate an edit retained by the rendered row, SDK relations, and sync after a drain', async () => {
+  const { args, raw, edit, relations } = fixture('removed-edit');
   const reply = raw('$current', 3, 1);
   const stale = new MatrixEvent(reply);
-  stale.makeReplaced(
-    new MatrixEvent({
-      ...raw('$removed-edit', 4),
-      content: {
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$current' },
-        'm.new_content': raw('$current', 3, 3).content,
-      },
-    })
+  const removed = new MatrixEvent(edit('$removed-edit', 4, raw('$current', 3, 3).content));
+  const timeline = args.room.getUnfilteredTimelineSet();
+  await timeline.relations.aggregateChildEvent(removed, timeline, stale);
+  const stop = keepSyncedEdits(args.mx);
+  try {
+    args.mx.emit(ClientEvent.Event, removed);
+    expect(getSyncedEdit('$current')).toBe(removed);
+    expect(timeline.relations.getAllChildEventsForEvent('$current')).toContain(removed);
+    relations.mockResolvedValue({ chunk: [reply] });
+    const result = await loadFullThreadConversationCost({
+      ...args,
+      liveEvents: [stale],
+      revalidate: true,
+    });
+    expect(result.cost?.byEventId.get('$current')?.usd).toBe(1);
+    expect(result.cost?.complete).toBe(true);
+    expect(
+      mergeThreadHistoryEvents(result.history.own, [stale], [stale]).at(-1)?.replacingEvent()
+    ).toBeNull();
+    const fresh = new MatrixEvent(edit('$fresh', 5, raw('$current', 3, 2).content));
+    args.mx.emit(ClientEvent.Event, fresh);
+    expect(summarizeConversationHistory(args, result.history)?.byEventId.get('$current')?.usd).toBe(
+      2
+    );
+  } finally {
+    stop();
+    keepSyncedEdits(args.mx)();
+  }
+});
+
+it('does not cancel a shared drain when the first reader closes', async () => {
+  const { args, raw, relations } = fixture('shared-drain');
+  let active = true;
+  let finish!: (page: { chunk: IEvent[]; next_batch: string }) => void;
+  relations.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
   );
-  relations.mockResolvedValue({ chunk: [reply] });
-  const result = await loadFullThreadConversationCost({
-    ...args,
-    liveEvents: [stale],
-    revalidate: true,
-  });
-  expect(result.cost?.byEventId.get('$current')?.usd).toBe(1);
-  expect(result.cost?.complete).toBe(true);
-  expect(
-    mergeThreadHistoryEvents(result.history.own, [stale], [stale]).at(-1)?.replacingEvent()
-  ).toBeNull();
+  const options = { ...args, revalidate: true };
+  const closing = loadFullThreadConversationCost({ ...options, isCurrent: () => active });
+  await vi.waitFor(() => expect(relations).toHaveBeenCalledOnce());
+  const staying = loadFullThreadConversationCost(options);
+  active = false;
+  finish({ chunk: [raw('$older', 2, 1)], next_batch: 'last' });
+  expect((await staying).cost?.byEventId.get('$current')?.usd).toBe(3);
+  expect((await closing).history.own.complete).toBe(false);
+  expect(relations).toHaveBeenCalledTimes(2);
 });
 
 it.each(['bundled', 'standalone'] as const)(
   'honors a %s cached redaction of a fork parent root without redacting the room copy',
   async (kind) => {
-    const { args, raw, root } = fixture(`redacted-parent-${kind}`);
+    const { args, raw, root, save } = fixture(`redacted-parent-${kind}`);
     const parent = new MatrixEvent({
       ...root,
       content: { ...root.content, body: 'Removed parent' },
@@ -357,20 +395,13 @@ it.each(['bundled', 'standalone'] as const)(
     vi.mocked(args.room.findEventById).mockImplementation((id) =>
       id === '$root' ? parent : id === '$child' ? child : undefined
     );
-    await saveThreadEventsToCache(
-      args.sessionId,
-      args.room.roomId,
-      '$root',
-      [raw('$current', 3, 2), ...(kind === 'standalone' ? [redaction] : [])],
-      kind === 'bundled'
-        ? { ...parent.event, unsigned: { redacted_because: redaction } }
-        : parent.event,
-      null,
-      true,
-      true,
-      1,
-      true
-    );
+    await save([raw('$current', 3, 2), ...(kind === 'standalone' ? [redaction] : [])], {
+      rootEvent:
+        kind === 'bundled'
+          ? { ...parent.event, unsigned: { redacted_because: redaction } }
+          : parent.event,
+      expected: 1,
+    });
     const result = await loadFullThreadConversationCost({
       ...args,
       threadId: '$child',
@@ -474,34 +505,17 @@ const clearData = (event: MatrixEvent, clear: Pick<IEvent, 'type' | 'content'>) 
   event['setClearData']({ clearEvent: { type: clear.type, content: clear.content } });
 
 it('decrypts a cached bundled edit using the containing reply’s room', async () => {
-  const { args, raw, root, relations } = fixture('bundled-room');
+  const { args, raw, edit, relations, save } = fixture('bundled-room');
   const priced = raw('$current', 3, 2);
   const original = { ...priced, content: { ...priced.content } };
   delete original.content['io.mindroom.ai_run'];
-  const finish = {
-    ...raw('$finish', 4),
-    content: {
-      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$current' },
-      'm.new_content': priced.content,
-    },
-  };
+  const finish = edit('$finish', 4, priced.content);
   const bundle = { ...encrypt(finish), room_id: undefined };
   const encryptedReply = {
     ...encrypt(original),
     unsigned: { 'm.relations': { 'm.replace': bundle } },
   };
-  await saveThreadEventsToCache(
-    args.sessionId,
-    args.room.roomId,
-    args.threadId,
-    [encryptedReply],
-    root,
-    null,
-    true,
-    true,
-    1,
-    true
-  );
+  await save([encryptedReply]);
   const decrypt = vi.spyOn(args.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
     if (event.getRoomId() !== args.room.roomId) return;
     clearData(event, event.getId() === '$finish' ? finish : original);
@@ -518,15 +532,9 @@ it('decrypts a cached bundled edit using the containing reply’s room', async (
 });
 
 it('prefers decrypted SDK replies and edits to equal cached ciphertext on a cache-only read', async () => {
-  const { args, raw, root, relations } = fixture('readable-replies');
+  const { args, raw, edit, relations, save } = fixture('readable-replies');
   const current = raw('$current', 3, 2);
-  const finish = {
-    ...raw('$finish', 4),
-    content: {
-      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$current' },
-      'm.new_content': current.content,
-    },
-  };
+  const finish = edit('$finish', 4, current.content);
   const cached = {
     ...encrypt(current),
     unsigned: { 'm.relations': { 'm.replace': encrypt(finish) } },
@@ -543,18 +551,7 @@ it('prefers decrypted SDK replies and edits to equal cached ciphertext on a cach
     timelineSet,
     getUnfilteredTimelineSet: () => timelineSet,
   } as unknown as Thread);
-  await saveThreadEventsToCache(
-    args.sessionId,
-    args.room.roomId,
-    args.threadId,
-    [earlier, cached],
-    root,
-    null,
-    true,
-    true,
-    2,
-    true
-  );
+  await save([earlier, cached]);
 
   const result = await loadFullThreadConversationCost({ ...args, scheduler: undefined });
   const shown = result.history.own.events.find((event) => event.getId() === '$current');
@@ -568,7 +565,7 @@ it('prefers decrypted SDK replies and edits to equal cached ciphertext on a cach
 });
 
 it('reads a fork’s parent through the decrypted SDK root on a cache-only read', async () => {
-  const { args, raw, root, relations } = fixture('readable-fork-root');
+  const { args, raw, root, relations, save } = fixture('readable-fork-root');
   const child = {
     ...raw('$fork', 3),
     content: { ...root.content, ...threadForkContent({ threadId: '$root', eventId: '$earlier' }) },
@@ -582,21 +579,8 @@ it('reads a fork’s parent through the decrypted SDK root on a cache-only read'
   const earlier = raw('$earlier', 2, 1);
   const current = raw('$current', 4, 2);
   current.content['m.relates_to'] = { rel_type: RelationType.Thread, event_id: '$fork' };
-  const write = (id: string, reply: Partial<IEvent>, rootEvent: Partial<IEvent>) =>
-    saveThreadEventsToCache(
-      args.sessionId,
-      args.room.roomId,
-      id,
-      [reply],
-      rootEvent,
-      null,
-      true,
-      true,
-      1,
-      true
-    );
-  await write('$root', earlier, root);
-  await write('$fork', current, cachedChild);
+  await save([earlier]);
+  await save([current], { rootEvent: cachedChild, id: '$fork' });
 
   const result = await loadFullThreadConversationCost({
     ...args,

@@ -23,7 +23,7 @@ import {
 } from '../../event-store/engine';
 import { mergeThreadRenderEvents } from '../../event-store/threads/threadRenderUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
-import { getPendingEdits, reactionOrEditEvent } from '../../matrix/room';
+import { reactionOrEditEvent } from '../../matrix/room';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { withBundledEditRoom } from '../../matrix/client/bundledEditRoom';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
@@ -31,14 +31,15 @@ import { cloneRawEvent, getSameSenderBundledEdit } from '../../matrix/editEvent'
 import { compareEventRevisions, describeMatrixEventRevision } from '../../matrix/eventRevision';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { ErrorCode } from '../../matrix/cs-errorcode';
-import { createEditRelationsView } from './editRelationsView';
+import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { arrivedAfterThreadHead, type ThreadServerHead } from './editRelationsView';
 
 export type ThreadHistory = {
   events: MatrixEvent[];
   edits?: MatrixEvent[];
   complete: boolean;
   unavailable?: boolean;
-  serverHead?: { ts: number; knownSdkIds: ReadonlySet<string | undefined> };
+  serverHead?: ThreadServerHead;
 };
 export type ThreadHistorySources = {
   mx: MatrixClient;
@@ -110,7 +111,7 @@ export const mergeThreadHistoryEvents = (
     ...(edits ?? []).map((edit) => edit.getId()),
   ]);
   const arrived = (id: string | undefined, ts: number) =>
-    ts > serverHead.ts && !serverHead.knownSdkIds.has(id);
+    arrivedAfterThreadHead(serverHead, id, ts);
   const canUpgrade = (event: MatrixEvent) => {
     const edit = replacement(event);
     return !edit || editIds.has(edit.eventId) || arrived(edit.eventId, edit.ts);
@@ -150,8 +151,6 @@ export const loadThreadHistory = async (
   threadId: string,
   { liveEvents = [], forkPointId }: { liveEvents?: MatrixEvent[]; forkPointId?: string } = {}
 ): Promise<ThreadHistory> => {
-  const thread = room.getThread(threadId);
-  const liveRoot = thread?.rootEvent ?? room.findEventById(threadId);
   // The SDK mapper reuses known events even with preventReEmit; history must own its copies.
   const mapEvent = (raw: Partial<IEvent>) => {
     const copy = new MatrixEvent(
@@ -183,14 +182,26 @@ export const loadThreadHistory = async (
           shouldContinue: isCurrent,
         }).catch(() => undefined)
       : undefined;
+  const thread = room.getThread(threadId);
+  const liveRoot = thread?.rootEvent ?? room.findEventById(threadId);
   const cached = snapshot?.events ?? [];
   const cachedRoot = cached.find((event) => event.getId() === threadId);
   let root = liveRoot ? copyThreadHistoryEvent(liveRoot) : cachedRoot;
   const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
   const live = mergeThreadRenderEvents(sdkEvents, liveEvents);
   const cachedIds = new Set(cached.map((event) => event.getId()));
+  const sdkRelations =
+    thread?.timelineSet?.relations ?? room.getUnfilteredTimelineSet?.()?.relations;
   const knownSdkIds = new Set(
-    live.flatMap((event) => [event.getId(), replacement(event)?.eventId])
+    live.flatMap((event) => {
+      const id = event.getId() ?? '';
+      return [
+        id,
+        replacement(event)?.eventId,
+        getSyncedEdit(id)?.getId(),
+        ...(sdkRelations?.getAllChildEventsForEvent?.(id) ?? []).map((child) => child.getId()),
+      ];
+    })
   );
   const complete =
     !!snapshot &&
@@ -211,7 +222,6 @@ export const loadThreadHistory = async (
       rootEvent: liveRoot,
       cachedRootEvent: cachedRoot,
       cachedEvents: snapshot.events,
-      beforeToken: snapshot.beforeToken,
       snapshotComplete: snapshot.snapshotComplete === true,
       tailLoaded: snapshot.tailLoaded === true,
     });
@@ -225,10 +235,13 @@ export const loadThreadHistory = async (
             threadId,
             drainToStart,
             mapEvent,
-            shouldContinue: drainToStart ? isCurrent : undefined,
           })
         )
       : [];
+  if (!isCurrent()) return { events: [], complete: false };
+  const currentThread = room.getThread(threadId);
+  const currentRoot = currentThread?.rootEvent ?? room.findEventById(threadId);
+  if (currentRoot && currentRoot !== liveRoot) root = copyThreadHistoryEvent(currentRoot);
   let unavailable = isUnavailable(relationsError);
   if (!root && scheduler && isCurrent() && !unavailable) {
     const raw =
@@ -270,17 +283,17 @@ export const loadThreadHistory = async (
   );
   hydrateCachedEvents({ room, events });
   if (scheduler) {
-    const decrypt = (event: MatrixEvent) => decryptWithoutCacheWriteThrough(mx, event);
-    const timelineSet = createEditRelationsView(edits)(
-      thread?.timelineSet ?? room.getUnfilteredTimelineSet?.()
+    // Only decrypt the copies this read owns, not live pending edits from SDK relations.
+    const detached = [
+      ...events,
+      ...edits,
+      ...events.flatMap((event) => getAppliedEdit(event) ?? []),
+    ];
+    await Promise.all(
+      [...new Set(detached)]
+        .filter((event) => event.isEncrypted())
+        .map((event) => decryptWithoutCacheWriteThrough(mx, event))
     );
-    const encrypted = new Set([...events, ...edits].filter((event) => event.isEncrypted()));
-    for (const event of events) {
-      getPendingEdits(event.getId() ?? '', event, timelineSet).forEach((edit) =>
-        encrypted.add(edit)
-      );
-    }
-    await Promise.all([...encrypted].map(decrypt));
     hydrateCachedEvents({ room, events });
   }
   if (!isCurrent()) return { events: [], complete: false };
@@ -292,4 +305,24 @@ export const loadThreadHistory = async (
     serverHead,
     unavailable,
   };
+};
+
+export const loadForkHopHistory = (
+  sources: ThreadHistorySources,
+  roomId: string,
+  threadId: string,
+  forkPointId: string
+): Promise<ThreadHistory> => {
+  const { mx, room, isCurrent } = sources;
+  const parent = resolveHopRoom(mx, room, roomId);
+  if (!parent) return Promise.resolve({ events: [], complete: false, unavailable: true });
+  return loadThreadHistory(
+    {
+      ...sources,
+      room: parent,
+      isCurrent: () => isCurrent() && resolveHopRoom(mx, room, roomId) === parent,
+    },
+    threadId,
+    { forkPointId }
+  );
 };

@@ -350,6 +350,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     prefixEvents: forkPrefix.events,
     prefixEdits: forkPrefix.edits,
     prefixUnavailable: forkPrefix.unavailable,
+    prefixServerHeads: forkPrefix.serverHeads,
     commands: session.commands,
     viewerId,
     ignoredUserIds: ignoredUsersSet,

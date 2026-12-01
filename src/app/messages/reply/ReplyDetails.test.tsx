@@ -176,10 +176,17 @@ describe('ReplyDetails', () => {
 
   it('shows a lower bound without Retry when a fork parent is inaccessible', () => {
     const loadFullCost = vi.fn(async () => undefined);
-    render(reply, '$r1', undefined, { loadFullCost, unavailable: true });
+    render(reply, '$r1', undefined, { loadFullCost, status: 'unavailable' });
     expect(costCard()?.textContent).toContain('≥ $0.00511 loaded reply');
     expect(text()).not.toContain('Retry');
     expect(loadFullCost).not.toHaveBeenCalled();
+  });
+
+  it('preserves cents when adding reply and subagent cost for the unavailable fallback', () => {
+    render({ ...reply, costUsd: 0.1, subagentsCostUsd: 0.7 }, '$r1', undefined, {
+      status: 'unavailable',
+    });
+    expect(costCard()?.textContent).toContain('≥ $0.80');
   });
 
   it('requests history and shows the loading, retry, and exact states from its owner', () => {
@@ -187,11 +194,11 @@ describe('ReplyDetails', () => {
     const partial = thread([0, 0.046], false);
     render(reply, '$r2', partial, { loadFullCost });
     expect(loadFullCost).toHaveBeenCalledTimes(1);
-    render(reply, '$r2', partial, { loadFullCost, loading: true });
+    render(reply, '$r2', partial, { loadFullCost, status: 'loading' });
     expect(costCard()?.textContent).toContain('This reply$0.0051');
     expect(costCard()?.querySelector('[role="status"]')?.textContent).toBe('Calculating…');
     expect(costCard()?.textContent).not.toContain('≥');
-    render(reply, '$r2', partial, { loadFullCost, failed: true });
+    render(reply, '$r2', partial, { loadFullCost, status: 'failed' });
     expect(costCard()?.textContent).toContain('≥ $0.0462 loaded replies');
     const retry = costCard()?.querySelector('button');
     expect(retry?.textContent).toBe('Retry');

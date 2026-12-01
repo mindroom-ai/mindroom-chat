@@ -52,6 +52,20 @@ const aiRun = (usd: string, split: 'writes' | 'reads' | 'none' = 'writes') => ({
   cost: { usd },
 });
 
+const registerCostUsers = async (scenario: string) => {
+  const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
+  const password = randomUUID();
+  const username = `cost_${scenario}_${suffix}`;
+  const register = (name: string) =>
+    matrixFetch<{ access_token: string; user_id: string }>(HOMESERVER, '/register', {
+      method: 'POST',
+      body: JSON.stringify({ username: name, password, auth: { type: 'm.login.dummy' } }),
+    });
+  const viewer = await register(username);
+  const agent = await register(`mindroom_code_${suffix}`);
+  return { viewer, agent, username, password };
+};
+
 test('reply details show what a reply and the conversation so far cost', async ({
   page,
   context,
@@ -62,16 +76,7 @@ test('reply details show what a reply and the conversation so far cost', async (
   );
   // Several window sizes and color schemes.
   test.slow();
-  const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
-  const password = randomUUID();
-  const register = (username: string) =>
-    matrixFetch<{ access_token: string; user_id: string }>(HOMESERVER, '/register', {
-      method: 'POST',
-      body: JSON.stringify({ username, password, auth: { type: 'm.login.dummy' } }),
-    });
-  const username = `cost_viewer_${suffix}`;
-  const viewer = await register(username);
-  const agent = await register(`mindroom_code_${suffix}`);
+  const { viewer, agent, username, password } = await registerCostUsers('viewer');
   await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.user_id)}/displayname`, {
     method: 'PUT',
     accessToken: agent.access_token,
@@ -314,16 +319,7 @@ test('targeted reply details read older pages without scrolling the thread', asy
     !(await disposableHomeserverIsUp()),
     `No homeserver at ${HOMESERVER}; run \`just hs-up\``
   );
-  const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
-  const password = randomUUID();
-  const username = `cost_history_${suffix}`;
-  const register = (name: string) =>
-    matrixFetch<{ access_token: string; user_id: string }>(HOMESERVER, '/register', {
-      method: 'POST',
-      body: JSON.stringify({ username: name, password, auth: { type: 'm.login.dummy' } }),
-    });
-  const viewer = await register(username);
-  const agent = await register(`mindroom_code_${suffix}`);
+  const { viewer, agent, username, password } = await registerCostUsers('history');
   const fixture = await createThreadFixture(HOMESERVER, viewer.access_token, {
     name: 'Cost history',
     topic: 'Reply costs across pages',

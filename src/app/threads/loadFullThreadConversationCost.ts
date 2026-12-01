@@ -3,11 +3,13 @@ import { summarizeThreadConversationCost } from '../event-store/threads/threadCo
 import { ownThreadId } from '../event-store/threads/threadFork';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { createEditRelationsView } from './fork/editRelationsView';
-import { loadThreadForkPrefix } from './fork/loadThreadForkPrefix';
+import { loadThreadForkPrefix, type ThreadForkPrefix } from './fork/loadThreadForkPrefix';
 import {
+  loadForkHopHistory,
   loadThreadHistory,
   mergeThreadHistoryEvents,
   resolveHopRoom,
+  type ThreadHistory,
   type ThreadHistorySources,
 } from './fork/loadThreadHistory';
 
@@ -17,13 +19,21 @@ type HistoryArgs = Omit<ThreadHistorySources, 'drainToStart'> & {
 };
 type Viewer = { viewerId?: string; ignoredUserIds: ReadonlySet<string> };
 
-export const createCostTimelineSetReader = (mx: MatrixClient, room: Room, edits: MatrixEvent[]) => {
-  const withEdits = createEditRelationsView(edits);
+export const createCostTimelineSetReader = (
+  mx: MatrixClient,
+  room: Room,
+  own?: ThreadHistory,
+  prefix?: Pick<ThreadForkPrefix, 'edits' | 'serverHeads'>
+) => {
+  const withEdits = createEditRelationsView([...(own?.edits ?? []), ...(prefix?.edits ?? [])]);
+  const ownIds = new Set(own?.events.map((event) => event.getId()));
   return (event: MatrixEvent) => {
     const eventRoom = resolveHopRoom(mx, room, event.getRoomId() ?? room.roomId);
+    const id = event.getId() ?? '';
     return withEdits(
-      eventRoom?.getThread(ownThreadId(event) ?? event.getId() ?? '')?.timelineSet ??
-        eventRoom?.getUnfilteredTimelineSet?.()
+      eventRoom?.getThread(ownThreadId(event) ?? id)?.timelineSet ??
+        eventRoom?.getUnfilteredTimelineSet?.(),
+      ownIds.has(id) ? own?.serverHead : prefix?.serverHeads?.get(id)
     );
   };
 };
@@ -34,7 +44,7 @@ export const readThreadConversationHistory = async ({
   liveEvents,
   ...sources
 }: HistoryArgs) => {
-  const { mx, room, isCurrent } = sources;
+  const { room, isCurrent } = sources;
   const historySources = { ...sources, drainToStart: true };
   const own = await loadThreadHistory(historySources, threadId, { liveEvents });
   const root = own.events.find((event) => event.getId() === threadId);
@@ -43,19 +53,8 @@ export const readThreadConversationHistory = async ({
       ? await loadThreadForkPrefix(
           {
             roomId: room.roomId,
-            loadThreadEvents: async (roomId, id, forkPointId) => {
-              const parent = resolveHopRoom(mx, room, roomId);
-              if (!parent) return { events: [], complete: false, unavailable: true };
-              return loadThreadHistory(
-                {
-                  ...historySources,
-                  room: parent,
-                  isCurrent: () => isCurrent() && resolveHopRoom(mx, room, roomId) === parent,
-                },
-                id,
-                { forkPointId }
-              );
-            },
+            loadThreadEvents: (roomId, id, forkPointId) =>
+              loadForkHopHistory(historySources, roomId, id, forkPointId),
           },
           root
         )
@@ -74,17 +73,9 @@ export const summarizeConversationHistory = (
   summarizeThreadConversationCost(
     [...(prefix?.events ?? []), ...mergeThreadHistoryEvents(own, [], sdkLive)],
     {
-      history: {
-        sdkLoaded: sameWindow && own.complete,
-        canPaginateBack: false,
-        hasMoreCachedBack: false,
-        prefixComplete: prefix?.complete === true,
-      },
+      historyComplete: sameWindow && own.complete && prefix?.complete === true,
       ignoredUserIds,
       isTrustedSender: (sender) => isMindroomAgentUserIdForViewer(sender, viewerId),
-      getTimelineSet: createCostTimelineSetReader(mx, room, [
-        ...(own.edits ?? []),
-        ...(prefix?.edits ?? []),
-      ]),
+      getTimelineSet: createCostTimelineSetReader(mx, room, own, prefix),
     }
   );

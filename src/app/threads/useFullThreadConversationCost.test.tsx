@@ -74,7 +74,7 @@ const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
         },
       });
       const { loadFullCost } = cost;
-      const needsHistory = watching && !cost.cost?.historyComplete && !cost.unavailable;
+      const needsHistory = watching && !cost.cost?.historyComplete && cost.status !== 'unavailable';
       useEffect(() => {
         if (needsHistory) void loadFullCost?.();
       }, [loadFullCost, needsHistory]);
@@ -164,7 +164,7 @@ it('uses live prefix membership once complete and drops a withdrawn fork prefix'
     watching: true,
   });
   view.expectTotal(3, false);
-  expect(view.result.current.unavailable).toBe(true);
+  expect(view.result.current.status).toBe('unavailable');
   expect(view.relations).toHaveBeenCalledTimes(2);
 });
 
@@ -183,7 +183,7 @@ it('includes a joined parent in the lower bound when the grandparent is unavaila
   const props = { prefixEvents, prefixComplete: false, prefixUnavailable: true, watching: true };
   view.rerender(props);
   view.expectTotal(3, false);
-  expect(view.result.current.unavailable).toBe(true);
+  expect(view.result.current.status).toBe('unavailable');
   expect(view.relations).not.toHaveBeenCalled();
 
   membership.mockReturnValue(KnownMembership.Leave);
@@ -196,7 +196,7 @@ it('retries a transient failure when Reply Details reopens', async () => {
   const props = { prefixEvents: [], prefixComplete: true, prefixUnavailable: false };
   view.relations.mockRejectedValueOnce(new Error('offline'));
   view.rerender({ ...props, watching: true });
-  await waitFor(() => expect(view.result.current.failed).toBe(true));
+  await waitFor(() => expect(view.result.current.status).toBe('failed'));
   expect(view.relations).toHaveBeenCalledOnce();
   view.rerender({ ...props, watching: false });
   view.rerender({ ...props, watching: true });

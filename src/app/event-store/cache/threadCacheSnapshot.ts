@@ -48,7 +48,7 @@ export const isCompleteCachedThreadSnapshot = ({
   rootEvent?: MatrixEvent;
   cachedRootEvent?: MatrixEvent;
   cachedEvents: MatrixEvent[];
-  beforeToken: string | null | undefined;
+  beforeToken?: string | null;
   hasMoreBefore: boolean;
   expectedReplyCount?: number;
   snapshotComplete: boolean;

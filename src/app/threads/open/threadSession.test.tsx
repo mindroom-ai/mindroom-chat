@@ -101,20 +101,24 @@ const openFixture = () => {
     },
     viewport: { resetForOpen: vi.fn(), resetAfterLeave: vi.fn(), requestLatestPin: vi.fn() },
   };
-  const cache = (complete = true) =>
-    ({
-      events: [root, reply],
-      cachedPage: {
-        events: [reply.event],
-        rootEvent: root.event,
-        hasMoreBefore: !complete,
-        beforeToken: complete ? null : 'older',
-        tailLoaded: complete,
-        snapshotComplete: complete,
-        relationSnapshotComplete: complete,
-        expectedReplyCount: 1,
-      },
-    }) as unknown as ThreadCachedSnapshot;
+  const cache = (
+    complete = true,
+    replies = [reply],
+    page: Partial<ThreadCachedSnapshot['cachedPage']> = {}
+  ) => {
+    const cachedPage = {
+      events: replies.map((event) => event.event),
+      rootEvent: root.event,
+      hasMoreBefore: !complete,
+      beforeToken: complete ? null : 'older',
+      tailLoaded: complete,
+      snapshotComplete: complete,
+      relationSnapshotComplete: complete,
+      expectedReplyCount: 1,
+      ...page,
+    } as ThreadCachedSnapshot['cachedPage'];
+    return { ...cachedPage, events: [root, ...replies], cachedPage };
+  };
   return { runtime, root, reply, timeline, bootstrap, context, rendered, cache, getThread };
 };
 
@@ -415,16 +419,9 @@ describe('thread session opening', () => {
       ...room.getThread('$a'),
       events: [fixture.reply, later],
     } as Thread);
-    const cache = fixture.cache();
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
-      ...cache.cachedPage,
-      ...cache,
-      events: [fixture.root, fixture.reply, later],
-      cachedPage: {
-        ...cache.cachedPage,
-        events: [fixture.reply.event, later.event] as typeof cache.cachedPage.events,
-      },
-    });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
+      fixture.cache(true, [fixture.reply, later])
+    );
     const view = renderOpen(fixture.runtime, { roomId: room.roomId, threadId: '$a' });
     try {
       await act(async () => undefined);
@@ -454,7 +451,6 @@ describe('thread session opening', () => {
     'keeps older history available on a disjoint targeted open with no SDK cursor (%s)',
     async (beforeToken) => {
       const fixture = openFixture();
-      const cache = fixture.cache(false);
       const older = new MatrixEvent({
         ...fixture.reply.event,
         event_id: '$older',
@@ -462,15 +458,9 @@ describe('thread session opening', () => {
       });
       fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 3 } } });
       fixture.timeline.setPaginationToken(null, Direction.Backward);
-      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
-        ...cache,
-        events: [fixture.root, older],
-        cachedPage: {
-          ...cache.cachedPage,
-          beforeToken,
-          events: [older.event] as typeof cache.cachedPage.events,
-        },
-      });
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
+        fixture.cache(false, [older], { beforeToken })
+      );
       const view = renderOpen(fixture.runtime, {
         roomId: fixture.runtime.room.roomId,
         threadId: '$a',
@@ -510,17 +500,9 @@ describe('thread session opening', () => {
         events: replies.slice(50),
       } as Thread);
       const older = replies.slice(0, 10);
-      const cache = fixture.cache(false);
-      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
-        ...cache,
-        events: [fixture.root, ...older],
-        cachedPage: {
-          ...cache.cachedPage,
-          beforeToken,
-          hasMoreBefore: true,
-          events: older.map((event) => event.event) as typeof cache.cachedPage.events,
-        },
-      });
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
+        fixture.cache(false, older, { beforeToken, hasMoreBefore: true })
+      );
       fixture.timeline.setPaginationToken('toward-missing-middle', Direction.Backward);
       const view = renderOpen(fixture.runtime, {
         roomId: fixture.runtime.room.roomId,
@@ -569,12 +551,7 @@ describe('thread session opening', () => {
     const [first, cached, latest] = [reply(1), reply(2), reply(4)];
     fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 4 } } });
     fixture.timeline.setPaginationToken(null, Direction.Backward);
-    const cache = fixture.cache(false);
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
-      ...cache,
-      events: [fixture.root, cached],
-      cachedPage: { ...cache.cachedPage, events: [cached.event] as typeof cache.cachedPage.events },
-    });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(fixture.cache(false, [cached]));
     const thread = { ...room.getThread('$a'), events: [latest] } as Thread;
     fixture.getThread.mockReturnValue(thread);
     const view = renderOpen(fixture.runtime, {
@@ -605,11 +582,9 @@ describe('thread session opening', () => {
       const fixture = openFixture();
       fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count } } });
       fixture.timeline.setPaginationToken(null, Direction.Backward);
-      const cache = fixture.cache(false);
-      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
-        ...cache,
-        cachedPage: { ...cache.cachedPage, beforeToken: null, hasMoreBefore: false },
-      });
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
+        fixture.cache(false, [fixture.reply], { beforeToken: null, hasMoreBefore: false })
+      );
       const view = renderOpen(fixture.runtime, {
         roomId: fixture.runtime.room.roomId,
         threadId: '$a',
@@ -643,21 +618,14 @@ describe('thread session opening', () => {
       const bootstrap = deferred<boolean>();
       fixture.timeline.setPaginationToken('sdk-older', Direction.Backward);
       fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 3 } } });
-      const cache = fixture.cache(false);
       const older = new MatrixEvent({
         ...fixture.reply.event,
         event_id: '$older',
         origin_server_ts: 1,
       });
-      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
-        ...cache,
-        events: [fixture.root, older],
-        cachedPage: {
-          ...cache.cachedPage,
-          beforeToken,
-          events: [older.event as (typeof cache.cachedPage.events)[number]],
-        },
-      });
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(
+        fixture.cache(false, [older], { beforeToken })
+      );
       fixture.bootstrap.mockReturnValueOnce(bootstrap.promise).mockImplementationOnce(async () => {
         expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('sdk-older');
         fixture.timeline.setPaginationToken(null, Direction.Backward);

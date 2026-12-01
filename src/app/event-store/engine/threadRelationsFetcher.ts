@@ -46,9 +46,9 @@ const sortThreadSeedEvents = (events: MatrixEvent[]): MatrixEvent[] =>
 
 /**
  * Page through `/relations` for a thread, returning the accumulated
- * MatrixEvent list plus the last observed `next_batch` token. Bounded
- * above by MAX_THREAD_FETCH_ITERATIONS / MAX_THREAD_FETCH_EVENTS so a
- * pathological homeserver can't stream tokens indefinitely.
+ * MatrixEvent list plus the last observed `next_batch` token. Prewarm
+ * caps pages and events; exact reads can request up to 2,000 pages.
+ * Both stop on exhaustion or a repeated cursor.
  *
  * `isAborted` is cooperative — the fetch is only cancellable between
  * batches, not mid-request (see cooperative-abort v1 in

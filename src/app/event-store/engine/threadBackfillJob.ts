@@ -1,25 +1,4 @@
-/**
- * ISSUE-207 P5.1 Commit 2: thread-backfill scheduler job producer.
- *
- * Routes full `/relations` drains through the P4.1 BackfillScheduler
- * under the `'thread-backfill'` kind. Background producers are bounded
- * since the 2026-07-06 open-path consolidation: the prewarm band
- * (`threadContentPrefetch.ts`) and the P4.4 overview-resume controller
- * share this dedup domain, so concurrent requests for the same thread
- * coalesce into one round-trip and both get the scheduler's
- * concurrency cap + cooperative abort for free. (The open-time
- * relations-backfill leg that used to be the third producer was
- * deleted — a thread open converges via the choke-point reconcile and
- * the SDK bootstrap + refreshLatestThreadSlice drain instead.)
- *
- * This producer is purely the network side of the fetch so the arch
- * guard for `/relations` can tighten (defined + imported only within
- * engine/**). A reconcile job on the same thread coexists (different
- * kind, different dedup domain, in-place divergence checks) — both
- * may run against the same thread but not the same (kind, thread)
- * key.
- */
-
+/** Scheduler-owned /relations reads. Exact drains do not share the bounded prewarm job. */
 import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { fetchAllThreadRelations, type ThreadRelationPageResult } from './threadRelationsFetcher';
 import type { BackfillJobPriority, BackfillScheduler } from './backfillScheduler';
@@ -39,11 +18,7 @@ export type EnqueueThreadBackfillArgs = {
   readonly priority?: BackfillJobPriority;
   readonly drainToStart?: boolean;
   readonly mapEvent?: (raw: IEvent) => MatrixEvent;
-  /**
-   * Optional predicate the executor polls between iterations —
-   * complements the scheduler's AbortSignal. A component unmount can
-   * short-circuit before the scheduler's abort propagates.
-   */
+  /** Optional cancellation for bounded background prewarm, not shared exact reads. */
   readonly shouldContinue?: () => boolean;
 };
 
@@ -51,7 +26,7 @@ export type EnqueueThreadBackfillArgs = {
  * Enqueue a thread-backfill fetch. Returns the scheduler's promise;
  * production callers await it to read `events` + `nextBatchToken`.
  * `null` is returned when the fetch aborted, failed on the first
- * page, or the shouldContinue predicate flipped false — same shape
+ * page of a bounded fetch, or the bounded prewarm predicate flipped false. Same shape
  * `fetchAllThreadRelations` returns to its callers.
  */
 export type ThreadBackfillResult = ThreadRelationPageResult | null;
@@ -86,7 +61,8 @@ export const enqueueThreadBackfillJob = (
         room.roomId,
         threadId,
         THREAD_BACKFILL_BATCH_SIZE,
-        () => signal.aborted || shouldContinue?.() === false,
+        // A caller may stop using a shared drain, but only the scheduler can cancel it.
+        () => signal.aborted || (!drainToStart && !mapEvent && shouldContinue?.() === false),
         { drainToStart, mapEvent }
       );
     },

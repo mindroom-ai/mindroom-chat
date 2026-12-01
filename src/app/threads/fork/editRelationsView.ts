@@ -2,7 +2,15 @@ import { EventType, RelationType, type EventTimelineSet, type MatrixEvent } from
 import { matchesEnum } from '../../lib/matchesEnum';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 
+import type { CostEditRelations } from '../../event-store/threads/threadConversationCost';
+
 type TimelineRelations = Pick<EventTimelineSet, 'relations'>;
+export type ThreadServerHead = { ts: number; knownSdkIds: ReadonlySet<string | undefined> };
+export const arrivedAfterThreadHead = (
+  head: ThreadServerHead,
+  id: string | undefined,
+  ts: number
+) => ts > head.ts && !head.knownSdkIds.has(id);
 
 /** Expose detached edits to the same reader as SDK relations, without aggregating into the SDK. */
 export const createEditRelationsView = (edits: readonly MatrixEvent[]) => {
@@ -15,16 +23,26 @@ export const createEditRelationsView = (edits: readonly MatrixEvent[]) => {
     if (siblings) siblings.push(edit);
     else byTarget.set(target, [edit]);
   }
-  return (base: TimelineRelations | undefined): TimelineRelations | undefined => {
-    if (byTarget.size === 0) return base;
+  return (
+    base: TimelineRelations | undefined,
+    head?: ThreadServerHead
+  ): CostEditRelations | undefined => {
+    if (byTarget.size === 0 && !head) return base;
+    const acceptsLiveEdit =
+      head && ((edit: MatrixEvent) => arrivedAfterThreadHead(head, edit.getId(), edit.getTs()));
     const getChildEventsForEvent = (id: string, relationType: string, eventType: string) => {
       const live = base?.relations?.getChildEventsForEvent(id, relationType, eventType);
       const detached = matchesEnum(relationType, RelationType.Replace)
         ? byTarget.get(id)
         : undefined;
-      if (!detached) return live;
+      if (!detached && (!acceptsLiveEdit || !matchesEnum(relationType, RelationType.Replace)))
+        return live;
       const byId = new Map<string, MatrixEvent>();
-      for (const edit of [...detached, ...(live?.getRelations() ?? [])]) {
+      const liveEdits = live?.getRelations() ?? [];
+      for (const edit of [
+        ...(detached ?? []),
+        ...(acceptsLiveEdit ? liveEdits.filter(acceptsLiveEdit) : liveEdits),
+      ]) {
         const editId = edit.getId();
         if (!editId) continue;
         const existing = byId.get(editId);
@@ -43,6 +61,6 @@ export const createEditRelationsView = (edits: readonly MatrixEvent[]) => {
       };
     };
     // The room's edit readers use only these two methods of the SDK's relation classes.
-    return { relations: { getChildEventsForEvent } } as TimelineRelations;
+    return { relations: { getChildEventsForEvent }, acceptsLiveEdit } as CostEditRelations;
   };
 };

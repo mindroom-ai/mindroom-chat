@@ -1,6 +1,3 @@
-import 'fake-indexeddb/auto';
-import * as eventRepository from '../event-store/cache/eventRepository';
-import { saveThreadEventsToCache } from '../event-store/cache/db/cacheStoreEvents';
 import React from 'react';
 import {
   ClientEvent,
@@ -29,11 +26,7 @@ import { ThreadLiveStatusRows } from './ThreadLiveStatusRows';
 
 // Stands in for what a thread's events say it waits on, when a test sets it.
 const signals = vi.hoisted(() => ({
-  sessionId: undefined as string | undefined,
   read: undefined as ((now: number) => Partial<ThreadSignals>) | undefined,
-}));
-vi.mock('../matrix/session/useSessionStore', () => ({
-  useActiveSession: () => ({ sessionId: signals.sessionId }),
 }));
 vi.mock('./cross-room/threadSignals', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./cross-room/threadSignals')>();
@@ -152,7 +145,6 @@ describe('ThreadLiveStatusRows', () => {
     if (renderer) act(() => renderer?.unmount());
     renderer = undefined;
     signals.read = undefined;
-    signals.sessionId = undefined;
     clearLongTextHydrationCache();
     vi.useRealTimers();
     Thread.hasServerSideSupport = previousThreadSupport;
@@ -175,106 +167,6 @@ describe('ThreadLiveStatusRows', () => {
 
     expect(textOf(render(mx, room, false))).toEqual([]);
   });
-
-  it('reads complete history from IndexedDB without fetching it on hover', async () => {
-    const { mx, room } = await setup([priced]);
-    const thread = room.getThread(ROOT)!;
-    signals.sessionId = 'cost-hover';
-    const older = reply('$cached', 1500, {
-      'io.mindroom.ai_run': { version: 1, status: 'completed', cost: { usd: '0.25' } },
-    });
-    await saveThreadEventsToCache(
-      signals.sessionId,
-      ROOM_ID,
-      ROOT,
-      [older.event, priced.event],
-      thread.rootEvent?.event,
-      null,
-      true,
-      true,
-      2,
-      true
-    );
-    vi.mocked(mx.http.authedRequest).mockClear();
-    const cacheRead = vi.spyOn(eventRepository, 'loadThreadCachedSnapshot');
-    const rows = render(mx, room, false);
-    expect(textOf(rows)).toContain('≥ $0.50');
-    await vi.waitFor(async () => {
-      await act(async () => undefined);
-      expect(textOf(rows)).toEqual(['Cost', '$0.75']);
-    });
-    const newer = reply('$newer', 3500, {
-      'io.mindroom.ai_run': { version: 1, status: 'completed', cost: { usd: '0.10' } },
-    });
-    await act(async () => {
-      thread.addEvents([newer], false);
-      mx.emit(ClientEvent.Event, newer);
-    });
-    expect(textOf(rows)).toEqual(['Cost', '$0.85']);
-    expect(cacheRead).toHaveBeenCalledOnce();
-    expect(mx.http.authedRequest).not.toHaveBeenCalled();
-  });
-
-  it.each([true, false])(
-    'drops a cached reply redacted while hovered (root count changed: %s)',
-    async (countChanged) => {
-      const live = reply('$live', 2000, { 'io.mindroom.ai_run': { version: 1, cost: { usd: 2 } } });
-      const { mx, room } = await setup([live]);
-      const root = room.getThread(ROOT)!.rootEvent!;
-      const summary = (count: number) => ({ 'm.relations': { 'm.thread': { count } } });
-      root.setUnsigned(summary(2));
-      signals.sessionId = `hover-redaction-${countChanged}`;
-      const older = reply('$cached', 1500, {
-        'io.mindroom.ai_run': { version: 1, cost: { usd: 1 } },
-      });
-      await saveThreadEventsToCache(
-        signals.sessionId,
-        ROOM_ID,
-        ROOT,
-        [older.event, live.event],
-        root.event,
-        null,
-        true,
-        true,
-        2,
-        true
-      );
-      const cacheRead = vi.spyOn(eventRepository, 'loadThreadCachedSnapshot');
-      const rows = render(mx, room, false);
-      await vi.waitFor(async () => {
-        await act(async () => undefined);
-        expect(textOf(rows)).toEqual(['Cost', '$3.00']);
-      });
-
-      const redaction = {
-        event_id: '$redaction',
-        room_id: ROOM_ID,
-        type: 'm.room.redaction',
-        redacts: '$cached',
-        sender: ME,
-        origin_server_ts: 3000,
-        content: {},
-        unsigned: {},
-      };
-      await act(async () => {
-        if (countChanged) root.setUnsigned(summary(1));
-        const redacted = new MatrixEvent({
-          ...older.event,
-          unsigned: { redacted_because: redaction },
-        });
-        const find = room.findEventById.bind(room);
-        vi.spyOn(room, 'findEventById').mockImplementation((id) =>
-          id === '$cached' ? redacted : find(id)
-        );
-        mx.emit(ClientEvent.Event, new MatrixEvent(redaction));
-      });
-      await vi.waitFor(async () => {
-        await act(async () => undefined);
-        expect(textOf(rows)).toEqual(['Cost', countChanged ? '$2.00' : '≥ $2.00']);
-        expect(cacheRead).toHaveBeenCalledTimes(countChanged ? 2 : 1);
-      });
-    }
-  );
 
   it('shows what a busy thread runs and what it cost', async () => {
     const { mx, room } = await setup([priced, streamingReply]);

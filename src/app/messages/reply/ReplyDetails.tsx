@@ -1,20 +1,20 @@
 import React, { ReactNode, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Text } from 'folds';
-import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { ProviderModelIcon } from '../../ui/ProviderModelIcon';
 import { IconTooltip } from '../../ui/IconTooltip';
 import type { ThreadConversationCost } from '../../event-store/threads/threadConversationCost';
 import { useThreadConversationCost } from '../../event-store/threads/useThreadConversationCost';
-import { AiRunInfo } from '../../matrix/protocol/aiRun';
+import { MICROS_PER_USD, type AiRunInfo } from '../../matrix/protocol/aiRun';
 import {
   formatAiRunCompactNumber,
   formatAiRunNumber,
   formatAiRunPercentage,
   formatAiRunTimeToFirstToken,
   formatCostUsd,
-  formatLowerBoundCostUsd,
+  formatConversationCostUsd,
   getAiRunContextBarSegments,
   getAiRunContextLabel,
   getAiRunTokenCountParts,
@@ -193,6 +193,14 @@ function CostHistory({ threadCost, index }: { threadCost: ThreadConversationCost
   );
 }
 
+const replyCountLabel = (t: TFunction, count: number, historyComplete?: boolean) =>
+  t(
+    historyComplete
+      ? 'mindroomUi.messages.mindroomReplyDetails.replyCount'
+      : 'mindroomUi.messages.mindroomReplyDetails.loadedReplyCount',
+    { count }
+  );
+
 function CostCard({
   costUsd,
   subagentsCostUsd,
@@ -215,22 +223,28 @@ function CostCard({
   const throughReply =
     (eventId ? threadCost?.byEventId.get(eventId) : undefined) ??
     (historyFailed
-      ? { usd: (costUsd ?? 0) + (subagentsCostUsd ?? 0), replyCount: 1, hasUnknownCost: true }
+      ? {
+          usd:
+            [costUsd, subagentsCostUsd].reduce<number>(
+              (sum, usd) => sum + Math.round((usd ?? 0) * MICROS_PER_USD),
+              0
+            ) / MICROS_PER_USD,
+          replyCount: 1,
+          hasUnknownCost: true,
+        }
       : undefined);
   const index =
     threadCost && eventId ? threadCost.replies.findIndex((reply) => reply.eventId === eventId) : -1;
   const historyComplete = threadCost?.historyComplete === true;
-  const exact = historyComplete && !throughReply?.hasUnknownCost;
   const conversationCost =
-    throughReply && (exact ? formatCostUsd : formatLowerBoundCostUsd)(throughReply.usd, language);
-  const replyCount =
     throughReply &&
-    t(
-      historyComplete
-        ? 'mindroomUi.messages.mindroomReplyDetails.replyCount'
-        : 'mindroomUi.messages.mindroomReplyDetails.loadedReplyCount',
-      { count: throughReply.replyCount }
+    formatConversationCostUsd(
+      throughReply.usd,
+      historyComplete && !throughReply.hasUnknownCost,
+      t,
+      language
     );
+  const replyCount = throughReply && replyCountLabel(t, throughReply.replyCount, historyComplete);
   const subagentsLabel = t('mindroomUi.messages.mindroomReplyDetails.subagents');
   return (
     <section
@@ -263,15 +277,7 @@ function CostCard({
               <span role="status">{t('mindroomUi.messages.mindroomReplyDetails.calculating')}</span>
             ) : (
               <>
-                {conversationCost && (
-                  <span className={css.CostValue}>
-                    {exact
-                      ? conversationCost
-                      : t('mindroomUi.messages.mindroomReplyDetails.atLeastCost', {
-                          cost: conversationCost,
-                        })}
-                  </span>
-                )}
+                {conversationCost && <span className={css.CostValue}>{conversationCost}</span>}
                 <span className={css.CostNote}>
                   {historyComplete && throughReply?.hasUnknownCost
                     ? t('mindroomUi.messages.mindroomReplyDetails.someSpendUnknown', {
@@ -322,12 +328,7 @@ function Tokens({
       : formatAiRunCompactNumber(count, language);
   let label = t('mindroomUi.messages.mindroomReplyDetails.thisReply');
   if (tokens !== reply && throughReply) {
-    const replies = t(
-      threadCost?.historyComplete
-        ? 'mindroomUi.messages.mindroomReplyDetails.replyCount'
-        : 'mindroomUi.messages.mindroomReplyDetails.loadedReplyCount',
-      { count: throughReply.replyCount }
-    );
+    const replies = replyCountLabel(t, throughReply.replyCount, threadCost?.historyComplete);
     label = `${t('mindroomUi.messages.mindroomReplyDetails.conversationSoFar')} · ${replies}`;
   }
   const total = amount(tokens.total);
@@ -431,20 +432,20 @@ export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: str
   const { t } = useTranslation();
   const {
     cost: threadCost,
-    loading = false,
-    failed,
-    unavailable,
+    status: historyStatus,
     loadFullCost,
   } = useThreadConversationCost() ?? {};
+  const loading = historyStatus === 'loading';
   const showCost = info.costUsd !== undefined || info.subagentsCostUsd !== undefined;
-  const showConversation = showCost || !!getAiRunTokenParts(info, t);
-  const needsHistory = showConversation && !threadCost?.historyComplete && !unavailable;
-  const loadingRef = useLatestRef(loading);
+  const needsHistory =
+    !threadCost?.historyComplete &&
+    historyStatus !== 'unavailable' &&
+    (showCost || !!getAiRunTokenParts(info, t));
   // Remounts retry a transient failure; settling the same read does not.
   useEffect(() => {
-    if (needsHistory && !loadingRef.current) void loadFullCost?.();
-  }, [loadFullCost, loadingRef, needsHistory]);
-  const retry = failed && !unavailable && loadFullCost && (
+    if (needsHistory) void loadFullCost?.();
+  }, [loadFullCost, needsHistory]);
+  const retry = historyStatus === 'failed' && loadFullCost && (
     <button
       type="button"
       className={segmented.Segment}
@@ -492,7 +493,7 @@ export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: str
           eventId={eventId}
           threadCost={threadCost}
           loading={loading}
-          historyFailed={failed || unavailable}
+          historyFailed={historyStatus === 'failed' || historyStatus === 'unavailable'}
           retry={retry}
         />
       ) : loading ? (

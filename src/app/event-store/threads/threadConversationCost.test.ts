@@ -1,8 +1,6 @@
-import { createClient, Direction, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
-import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
+import { describe, expect, it } from 'vitest';
 import { summarizeThreadConversationCost } from './threadConversationCost';
-import { summarizeLoadedThreadCost } from '../../threads/threadLiveStatus';
 import { createEditRelationsView } from '../../threads/fork/editRelationsView';
 
 const AGENT = '@mindroom_code:example.org';
@@ -42,14 +40,13 @@ const edit = (id: string, targetId: string, usd: string) =>
     },
   });
 
-const loaded = { sdkLoaded: true, canPaginateBack: false, hasMoreCachedBack: false };
 const isTrustedSender = (userId: string) => userId === AGENT;
 
 describe('summarizeThreadConversationCost', () => {
   it('sums priced agent replies in order', () => {
     const cost = summarizeThreadConversationCost(
       [message('$root', PERSON), message('$r1', AGENT, '0.01'), message('$r2', AGENT, '0.02')],
-      { history: loaded, isTrustedSender }
+      { historyComplete: true, isTrustedSender }
     );
 
     expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0.01, replyCount: 1, hasUnknownCost: false });
@@ -64,13 +61,10 @@ describe('summarizeThreadConversationCost', () => {
   it("uses the latest edit's cost", () => {
     const original = message('$r1', AGENT);
     const latest = edit('$e1', '$r1', '0.5');
+    original.makeReplaced(latest);
     const cost = summarizeThreadConversationCost([original, latest], {
-      history: loaded,
+      historyComplete: true,
       isTrustedSender,
-      getContent: (event) =>
-        event === original
-          ? (latest.getContent()['m.new_content'] as Record<string, unknown>)
-          : event.getContent(),
     });
 
     expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0.5, replyCount: 1, hasUnknownCost: false });
@@ -101,7 +95,7 @@ describe('summarizeThreadConversationCost', () => {
     await timelineSet.relations.aggregateChildEvent(finish, timelineSet, target);
 
     const cost = summarizeThreadConversationCost([target], {
-      history: loaded,
+      historyComplete: true,
       isTrustedSender,
       getTimelineSet: () => timelineSet,
     });
@@ -146,7 +140,7 @@ describe('summarizeThreadConversationCost', () => {
       await timeline.relations.aggregateChildEvent(finish, timeline, reply);
       const relations = createEditRelationsView([opaque])(timeline);
       const cost = summarizeThreadConversationCost([reply], {
-        history: loaded,
+        historyComplete: true,
         isTrustedSender,
         getTimelineSet: () => relations,
       });
@@ -159,10 +153,44 @@ describe('summarizeThreadConversationCost', () => {
     }
   );
 
+  it('counts a readable final edit exactly even without the original placeholder’s key', () => {
+    const reply = new MatrixEvent({
+      ...message('$encrypted', AGENT).event,
+      type: 'm.room.encrypted',
+      content: {},
+    });
+    const priced = (usd: number) =>
+      message('$clear', AGENT, undefined, {
+        'io.mindroom.ai_run': {
+          version: 1,
+          cost: { usd },
+          usage: { input_tokens: 100, output_tokens: 50 },
+        },
+      }).getContent();
+    reply.makeReplaced(
+      new MatrixEvent({
+        ...edit('$final', '$encrypted', '2').event,
+        content: { 'm.new_content': priced(2) },
+      })
+    );
+    const later = message('$later', AGENT, undefined, priced(1));
+    const cost = summarizeThreadConversationCost([reply, later], {
+      historyComplete: true,
+      isTrustedSender,
+    });
+    expect(cost?.historyComplete).toBe(true);
+    expect(cost?.complete).toBe(true);
+    expect(cost?.byEventId.get('$later')).toMatchObject({ usd: 3, hasUnknownCost: false });
+    expect(cost?.tokensByEventId.get('$later')).toMatchObject({
+      counts: { input: 200, output: 100 },
+      hasUnknownUsage: false,
+    });
+  });
+
   it('ignores costs from non-agent senders', () => {
     const cost = summarizeThreadConversationCost(
       [message('$r1', AGENT, '0.01'), message('$fake', PERSON, '100')],
-      { history: loaded, isTrustedSender }
+      { historyComplete: true, isTrustedSender }
     );
 
     expect(cost?.replies).toEqual([{ eventId: '$r1', usd: 0.01 }]);
@@ -171,7 +199,7 @@ describe('summarizeThreadConversationCost', () => {
 
   it('ignores costs from ignored senders', () => {
     const cost = summarizeThreadConversationCost([message('$r1', AGENT, '0.01')], {
-      history: loaded,
+      historyComplete: true,
       isTrustedSender,
       ignoredUserIds: new Set([AGENT]),
     });
@@ -188,7 +216,7 @@ describe('summarizeThreadConversationCost', () => {
         message('$r1', AGENT, undefined, run({ usd: '0.01', subagents_usd: '0.25' })),
         message('$r2', AGENT, undefined, run({ subagents_usd: '0.5' })),
       ],
-      { history: loaded, isTrustedSender }
+      { historyComplete: true, isTrustedSender }
     );
 
     expect(cost?.replies).toEqual([
@@ -209,7 +237,7 @@ describe('summarizeThreadConversationCost', () => {
             'io.mindroom.ai_run': { version: 1, status, cost: { subagents_usd: '0.5' } },
           }),
         ],
-        { history: loaded, isTrustedSender }
+        { historyComplete: true, isTrustedSender }
       );
 
       expect(cost?.complete).toBe(false);
@@ -248,7 +276,7 @@ describe('summarizeThreadConversationCost', () => {
             },
           }),
         ],
-        { history: loaded, isTrustedSender }
+        { historyComplete: true, isTrustedSender }
       );
       expect(cost?.historyComplete).toBe(true);
       expect(cost?.byEventId.get('$r1')?.hasUnknownCost).toBe(false);
@@ -265,7 +293,7 @@ describe('summarizeThreadConversationCost', () => {
       sender: AGENT,
     });
     const cost = summarizeThreadConversationCost([encrypted, message('$r1', AGENT, '0.01')], {
-      history: { ...loaded, prefixComplete: false },
+      historyComplete: false,
       isTrustedSender,
     });
     expect(cost?.historyComplete).toBe(false);
@@ -275,7 +303,7 @@ describe('summarizeThreadConversationCost', () => {
   it('skips replies without cost', () => {
     const cost = summarizeThreadConversationCost(
       [message('$r1', AGENT), message('$r2', AGENT, '0.02')],
-      { history: loaded, isTrustedSender }
+      { historyComplete: true, isTrustedSender }
     );
 
     expect(cost?.replies).toEqual([{ eventId: '$r2', usd: 0.02 }]);
@@ -287,7 +315,7 @@ describe('summarizeThreadConversationCost', () => {
       message(id, sender, undefined, { 'io.mindroom.ai_run': { version: 1, status } });
     const complete = (events: MatrixEvent[]) =>
       summarizeThreadConversationCost([message('$r1', AGENT, '0.01'), ...events], {
-        history: loaded,
+        historyComplete: true,
         isTrustedSender,
       })?.complete;
 
@@ -304,7 +332,7 @@ describe('summarizeThreadConversationCost', () => {
       message(id, AGENT, undefined, { 'io.mindroom.stream_status': status });
     const complete = (events: MatrixEvent[]) =>
       summarizeThreadConversationCost([message('$r1', AGENT, '0.01'), ...events], {
-        history: loaded,
+        historyComplete: true,
         isTrustedSender,
       })?.complete;
 
@@ -317,7 +345,7 @@ describe('summarizeThreadConversationCost', () => {
   it('returns undefined when nothing is priced', () => {
     expect(
       summarizeThreadConversationCost([message('$root', PERSON), message('$r1', AGENT)], {
-        history: loaded,
+        historyComplete: true,
         isTrustedSender,
       })
     ).toBeUndefined();
@@ -349,7 +377,7 @@ describe('summarizeThreadConversationCost', () => {
         // An unpriced model's reply has no cost but still used tokens.
         message('$r2', AGENT, undefined, used({ input_tokens: 300, output_tokens: 20 })),
       ],
-      { history: loaded, isTrustedSender }
+      { historyComplete: true, isTrustedSender }
     );
 
     const r1 = { cacheRead: 1_250_000, cacheWrite: 240_600, notCached: 1_400, output: 2_700 };
@@ -375,7 +403,7 @@ describe('summarizeThreadConversationCost', () => {
           'io.mindroom.ai_run': { version: 1, status: 'completed', usage: { output_tokens: 5 } },
         }),
       ],
-      { history: loaded, isTrustedSender }
+      { historyComplete: true, isTrustedSender }
     );
 
     expect(cost?.replies).toEqual([]);
@@ -386,134 +414,16 @@ describe('summarizeThreadConversationCost', () => {
     });
   });
 
-  it('is complete only once the thread start is loaded', () => {
+  it('does not report an exact total when history is incomplete', () => {
     const events = [message('$r1', AGENT, '0.01')];
-    const options = { isTrustedSender };
-
-    expect(summarizeThreadConversationCost(events, { ...options, history: loaded })?.complete).toBe(
-      true
-    );
-    [
-      { ...loaded, sdkLoaded: false },
-      { ...loaded, canPaginateBack: true },
-      { ...loaded, hasMoreCachedBack: true },
-    ].forEach((history) => {
-      expect(summarizeThreadConversationCost(events, { ...options, history })?.complete).toBe(
-        false
-      );
+    expect(
+      summarizeThreadConversationCost(events, { historyComplete: true, isTrustedSender })?.complete
+    ).toBe(true);
+    const incomplete = summarizeThreadConversationCost(events, {
+      historyComplete: false,
+      isTrustedSender,
     });
-  });
-});
-
-describe('summarizeLoadedThreadCost', () => {
-  const ROOM_ID = '!room:example.org';
-  const inThread = (event: MatrixEvent) =>
-    new MatrixEvent({
-      ...event.event,
-      content: {
-        ...event.getContent(),
-        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
-      },
-    });
-  let previousThreadSupport: FeatureSupport;
-
-  beforeEach(() => {
-    previousThreadSupport = Thread.hasServerSideSupport;
-    Thread.hasServerSideSupport = FeatureSupport.Stable;
-  });
-
-  afterEach(() => {
-    Thread.hasServerSideSupport = previousThreadSupport;
-    vi.restoreAllMocks();
-  });
-
-  const setup = async (replies: MatrixEvent[], { fetched = false } = {}) => {
-    const mx = createClient({ baseUrl: 'https://example.org', userId: PERSON });
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    const root = message('$root', PERSON);
-    // The root's own request answers with the root, every page with no event.
-    vi.spyOn(mx.http, 'authedRequest').mockImplementation(async (_method, path) =>
-      path.includes('/event/') ? root.event : { chunk: [] }
-    );
-    const room = new Room(ROOM_ID, mx, PERSON);
-    mx.store.storeRoom(room);
-    room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
-    const thread = room.createThread('$root', root, [], false);
-    if (fetched) await thread.initialize();
-    thread.addEvents(replies.map(inThread), false);
-    await vi.waitFor(() => expect(thread.events.length).toBeGreaterThanOrEqual(replies.length));
-    return thread;
-  };
-
-  it("sums the agents' priced replies the thread holds, as a lower bound until it is fetched", async () => {
-    const thread = await setup([
-      message('$r1', AGENT, '0.25'),
-      message('$fake', PERSON, '9'),
-      message('$r2', AGENT, '1'),
-    ]);
-
-    const cost = summarizeLoadedThreadCost(thread, PERSON);
-
-    expect(cost?.replies).toEqual([
-      { eventId: '$r1', usd: 0.25 },
-      { eventId: '$r2', usd: 1 },
-    ]);
-    expect(cost?.complete).toBe(false);
-  });
-
-  it('is complete once the thread is fetched with no older page', async () => {
-    const thread = await setup([message('$r1', AGENT, '0.25')], { fetched: true });
-
-    expect(summarizeLoadedThreadCost(thread, PERSON)?.complete).toBe(true);
-  });
-
-  // An older segment the SDK holds before the live one, as a jump or a sync gap leaves it.
-  const linkOlderSegment = (thread: Thread, events: MatrixEvent[], backToken: string | null) => {
-    const timelineSet = thread.getUnfilteredTimelineSet();
-    const live = timelineSet.getLiveTimeline();
-    const older = timelineSet.addTimeline();
-    events.forEach((event) =>
-      timelineSet.addEventToTimeline(event, older, { toStartOfTimeline: false, addToState: false })
-    );
-    older.setPaginationToken(backToken, Direction.Backward);
-    older.setNeighbouringTimeline(live, Direction.Forward);
-    live.setNeighbouringTimeline(older, Direction.Backward);
-  };
-
-  it('sums the replies of older linked segments, as a lower bound while the oldest pages back', async () => {
-    const thread = await setup([message('$new', AGENT, '1')]);
-    thread.initialEventsFetched = true;
-    linkOlderSegment(thread, [inThread(message('$old', AGENT, '2'))], 'older');
-
-    const cost = summarizeLoadedThreadCost(thread, PERSON);
-
-    expect(cost?.byEventId.get('$new')).toEqual({ usd: 3, replyCount: 2, hasUnknownCost: false });
-    expect(cost?.complete).toBe(false);
-  });
-
-  it('is complete once the oldest linked segment starts at the root', async () => {
-    const thread = await setup([message('$new', AGENT, '1')]);
-    thread.initialEventsFetched = true;
-    linkOlderSegment(thread, [thread.rootEvent!, inThread(message('$old', AGENT, '2'))], null);
-
-    const cost = summarizeLoadedThreadCost(thread, PERSON);
-
-    expect(cost?.byEventId.get('$new')?.usd).toBe(3);
-    expect(cost?.complete).toBe(true);
-  });
-
-  it('is a lower bound when the first page was marked fetched but never reached the root', async () => {
-    // A standalone root's thread is marked fetched before its first page loads, and stays so when
-    // that page fails; a reply /sync brings is then all it holds.
-    const thread = await setup([message('$r1', AGENT, '0.25')]);
-    thread.initialEventsFetched = true;
-
-    expect(summarizeLoadedThreadCost(thread, PERSON)?.complete).toBe(false);
-  });
-
-  it('is undefined when no reply is priced', async () => {
-    const thread = await setup([message('$r1', AGENT)]);
-
-    expect(summarizeLoadedThreadCost(thread, PERSON)).toBeUndefined();
+    expect(incomplete?.complete).toBe(false);
+    expect(incomplete?.byEventId.get('$r1')?.usd).toBe(0.01);
   });
 });
