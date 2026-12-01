@@ -1,16 +1,5 @@
-import { EventType, MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
-import {
-  getEditedEvent,
-  getLatestMessageContent,
-  getPendingEdits,
-  hasUndecryptedNewerEdit,
-  isEventOrderedAfter,
-  reactionOrEditEvent,
-} from '../../matrix/room';
-import { isRecord } from '../../lib/isRecord';
-import { matchesEnum } from '../../lib/matchesEnum';
-import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
-import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import type { MatrixEvent } from 'matrix-js-sdk';
+import { isEventOrderedAfter, reactionOrEditEvent, resolveMessageEdits } from '../../matrix/room';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import {
   AI_RUN_TOKEN_KINDS,
@@ -55,51 +44,7 @@ type SummarizeOptions = {
   /** Senders whose cost metadata counts; anyone else can write the same keys. */
   isTrustedSender: (userId: string) => boolean;
   ignoredUserIds?: ReadonlySet<string>;
-  getTimelineSet?: (event: MatrixEvent) => CostEditRelations | undefined;
-};
-
-export type CostEditRelations = Pick<EventTimelineSet, 'relations'> & {
-  acceptsLiveEdit?: (edit: MatrixEvent) => boolean;
-};
-
-const copyReadableEdit = (edit: MatrixEvent): MatrixEvent => {
-  if (isUnreadableYet(edit)) return edit;
-  const content = edit.getContent();
-  const revised = content['m.new_content'];
-  return isRecord(revised)
-    ? new MatrixEvent({
-        ...edit.event,
-        type: edit.getType(),
-        content: { ...content, 'm.new_content': { ...revised } },
-      })
-    : edit;
-};
-
-// Scope the row reader to this view's relations rather than its implicit sync lookup.
-const scopedRelations = (id: string, base: CostEditRelations | undefined, copy = false) => {
-  const synced = getSyncedEdit(id);
-  const getChildEventsForEvent = (_id: string, relation: string, type: string) => {
-    const live = base?.relations?.getChildEventsForEvent(id, relation, type)?.getRelations() ?? [];
-    const edits =
-      synced &&
-      matchesEnum(type, EventType.RoomMessage) &&
-      (base?.acceptsLiveEdit?.(synced) ?? true)
-        ? [...live, synced]
-        : live;
-    return { getRelations: () => (copy ? edits.map(copyReadableEdit) : edits) };
-  };
-  return { relations: { getChildEventsForEvent } } as CostEditRelations;
-};
-
-export const getPendingCostEdits = (event: MatrixEvent, base: CostEditRelations | undefined) =>
-  getPendingEdits('', event, scopedRelations(event.getId() ?? '', base));
-
-/** The row resolver borrows into its chosen edit. Give it copies, not the SDK's edits. */
-const readCostEdit = (id: string, event: MatrixEvent, base: CostEditRelations | undefined) => {
-  const applied = getAppliedEdit(event);
-  const target = applied ? new MatrixEvent(event.event) : event;
-  if (applied) target.makeReplaced(copyReadableEdit(applied));
-  return getEditedEvent('', target, scopedRelations(id, base, true));
+  getEdits?: (event: MatrixEvent) => readonly MatrixEvent[];
 };
 
 // Replies that ended so, by their run's status or, on a terminal note without run metadata, their
@@ -109,7 +54,7 @@ const UNKNOWN_COST_ENDINGS = new Set(['cancelled', 'error', 'interrupted']);
 
 export const summarizeThreadConversationCost = (
   events: readonly MatrixEvent[],
-  { historyComplete, isTrustedSender, getTimelineSet, ignoredUserIds }: SummarizeOptions
+  { historyComplete, isTrustedSender, getEdits, ignoredUserIds }: SummarizeOptions
 ): ThreadConversationCost | undefined => {
   const byEventId = new Map<string, ConversationCostTotal>();
   const replies: { eventId: string; usd: number }[] = [];
@@ -126,20 +71,14 @@ export const summarizeThreadConversationCost = (
     // Edits and reactions carry no cost of their own; a reply's latest edit is read through it.
     if (!eventId || reactionOrEditEvent(event) || event.isRedacted()) return;
     if (!isTrustedSender(sender) || ignoredUserIds?.has(sender)) return;
-    const timelineSet = getTimelineSet?.(event);
-    const shown = readCostEdit(eventId, event, timelineSet);
-    const content = getLatestMessageContent(event, shown);
+    const { shown, content, pending } = resolveMessageEdits(event, getEdits?.(event) ?? []);
     const run = getAiRunInfo(content);
     const replyTokens = run ? getAiRunTokenCounts(run) : {};
     const hasTokens = Object.keys(replyTokens).length > 0;
-    const relations = scopedRelations(eventId, timelineSet);
-    const pending = getPendingEdits('', event, relations);
     const originalUnreadable = isUnreadableYet(event);
     const unreadable =
       (!shown && originalUnreadable) ||
-      (pending.length > 0 &&
-        (hasUndecryptedNewerEdit('', event, relations, shown) ||
-          pending.some((edit) => !shown || isEventOrderedAfter(edit, shown))));
+      pending.some((edit) => !shown || isEventOrderedAfter(edit, shown));
     const olderUnreadable = (!!shown && originalUnreadable) || pending.length > 0;
     const endedEarly = [run?.status, getStreamStatusFromContent(content)].some(
       (ending) => ending && UNKNOWN_COST_ENDINGS.has(ending)

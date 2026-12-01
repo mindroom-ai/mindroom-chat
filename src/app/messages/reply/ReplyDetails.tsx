@@ -1,4 +1,4 @@
-import React, { ReactNode, useEffect, useState } from 'react';
+import React, { ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Text } from 'folds';
@@ -430,29 +430,15 @@ const STATUS_LABEL_KEYS = {
  */
 export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: string }) {
   const { t } = useTranslation();
+  const showCost = info.costUsd !== undefined || info.subagentsCostUsd !== undefined;
   const {
     cost: threadCost,
     status: historyStatus,
-    loadFullCost,
-  } = useThreadConversationCost() ?? {};
+    retry: retryHistory,
+  } = useThreadConversationCost(showCost || !!getAiRunTokenParts(info, t));
   const loading = historyStatus === 'loading';
-  const showCost = info.costUsd !== undefined || info.subagentsCostUsd !== undefined;
-  const needsHistory =
-    !threadCost?.historyComplete &&
-    historyStatus !== 'unavailable' &&
-    (showCost || !!getAiRunTokenParts(info, t));
-  // Remounts retry a transient failure; settling the same read does not.
-  useEffect(() => {
-    if (needsHistory) void loadFullCost?.();
-  }, [loadFullCost, needsHistory]);
-  const retry = historyStatus === 'failed' && loadFullCost && (
-    <button
-      type="button"
-      className={segmented.Segment}
-      onClick={() => {
-        void loadFullCost({ force: true });
-      }}
-    >
+  const retry = historyStatus === 'failed' && retryHistory && (
+    <button type="button" className={segmented.Segment} onClick={retryHistory}>
       {t('mindroomUi.messages.mindroomReplyDetails.retryHistory')}
     </button>
   );

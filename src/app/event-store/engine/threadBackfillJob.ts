@@ -1,6 +1,6 @@
 /** Scheduler-owned /relations reads. Exact drains do not share the bounded prewarm job. */
 import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { fetchAllThreadRelations, type ThreadRelationPageResult } from './threadRelationsFetcher';
+import type { ThreadRelationPageResult } from './threadRelationsFetcher';
 import type { BackfillJobPriority, BackfillScheduler } from './backfillScheduler';
 
 const THREAD_BACKFILL_BATCH_SIZE = 200;
@@ -55,6 +55,8 @@ export const enqueueThreadBackfillJob = (
         : 'thread-backfill',
     priority,
     execute: async (signal) => {
+      if (signal.aborted) return null;
+      const { fetchAllThreadRelations } = await import('./threadRelationsFetcher');
       if (signal.aborted) return null;
       return fetchAllThreadRelations(
         mx,

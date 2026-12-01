@@ -16,18 +16,13 @@ export type ThreadSessionSnapshot = Readonly<{
   open: Readonly<{
     loadError: boolean;
     initialCacheHydrated: boolean;
-    completeCacheHydrated: boolean;
     sdkReady: boolean;
     latestPending: boolean;
     /** The first paint waits for the replies the open's first rows would leave out. */
     firstPaintHeld: boolean;
     editResetEpoch: number;
   }>;
-  history: Readonly<{
-    hasMoreCachedBack: boolean;
-    tailLoaded: boolean;
-    hasIncompleteSlice?: boolean;
-  }>;
+  history: Readonly<{ hasMoreCachedBack: boolean; tailLoaded: boolean }>;
   timelineRevision: number;
   targetRevision: number;
 }>;
@@ -74,12 +69,7 @@ export type ThreadOpenRuntime = {
   onThreadLoadError?: (threadId: string) => void;
 };
 export type ThreadPageCommit =
-  | {
-      kind: 'back-cache';
-      events: MatrixEvent[];
-      hasMoreCachedBack: boolean;
-      startsAtRoot?: boolean;
-    }
+  | { kind: 'back-cache'; events: MatrixEvent[]; hasMoreCachedBack: boolean }
   | { kind: 'back-network'; hasMoreCachedBack: boolean }
   | { kind: 'front-network'; tailLoaded: boolean };
 export type ThreadSessionCommands = {

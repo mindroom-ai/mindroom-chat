@@ -1,5 +1,7 @@
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
+import type { MatrixClient } from 'matrix-js-sdk/lib/client';
+import { isJoinedRoom } from '../../navigation/routeVisibility';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { isEventId, isRoomId } from '../../lib/matrixIds';
 import { THREAD_FORK_KEY } from '../../matrix/protocol/threadFork';
@@ -8,6 +10,12 @@ import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { compareThreadRenderOrder } from './threadRenderUtils';
 import { isConfirmedMatrixEventId } from './threadRouteUtils';
 import { eventBelongsToThread } from './threadUtils';
+
+export const resolveHopRoom = (mx: MatrixClient, room: Room, roomId: string) => {
+  if (roomId === room.roomId) return room;
+  const candidate = mx.getRoom(roomId);
+  return isJoinedRoom(candidate) ? (candidate ?? undefined) : undefined;
+};
 
 /** A chain of forks is followed through at most this many parents. */
 export const MAX_FORK_DEPTH = 8;

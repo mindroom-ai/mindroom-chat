@@ -137,6 +137,9 @@ const renderPrefix = async (
   await act(async () => {
     renderer = create(tree(root));
   });
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   return {
     results,
     mounts: () => mounts,
@@ -177,6 +180,7 @@ describe('useThreadForkPrefix', () => {
     });
     await act(async () => {
       mx.emit(ClientEvent.Event, edit);
+      await vi.dynamicImportSettled();
     });
 
     const edited = view.results.at(-1)!;
@@ -322,6 +326,7 @@ describe('useThreadForkPrefix', () => {
     });
     await act(async () => {
       mx.emit(ClientEvent.Event, edit);
+      await vi.dynamicImportSettled();
     });
     const edited = view.results.at(-1)!;
     expect(ids(edited.events)).toEqual(['$p', '$a', '$b']);
@@ -470,6 +475,7 @@ describe('useThreadForkPrefix for cross-room forks', () => {
     });
     await act(async () => {
       mx.emit(ClientEvent.Event, edit);
+      await vi.dynamicImportSettled();
     });
     expect(view.results.at(-1)!.events[1]!.getContent().body).toBe('updated');
     await view.unmount();

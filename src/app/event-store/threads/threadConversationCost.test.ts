@@ -1,7 +1,6 @@
-import { createClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
+import { MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import { summarizeThreadConversationCost } from './threadConversationCost';
-import { createEditRelationsView } from '../../threads/fork/editRelationsView';
 
 const AGENT = '@mindroom_code:example.org';
 const PERSON = '@alice:example.org';
@@ -61,8 +60,8 @@ describe('summarizeThreadConversationCost', () => {
   it("uses the latest edit's cost", () => {
     const original = message('$r1', AGENT);
     const latest = edit('$e1', '$r1', '0.5');
-    original.makeReplaced(latest);
     const cost = summarizeThreadConversationCost([original, latest], {
+      getEdits: () => [latest],
       historyComplete: true,
       isTrustedSender,
     });
@@ -71,10 +70,7 @@ describe('summarizeThreadConversationCost', () => {
     expect(cost?.byEventId.has('$e1')).toBe(false);
   });
 
-  it('treats the ciphertext bundle of an already readable latest edit as known spend', async () => {
-    const mx = createClient({ baseUrl: 'https://example.org' });
-    const room = new Room('!room:example.org', mx, PERSON);
-    const timelineSet = room.getUnfilteredTimelineSet();
+  it('treats the ciphertext bundle of an already readable latest edit as known spend', () => {
     const encrypted = (clear: MatrixEvent, ts: number) => {
       const ciphertext = new MatrixEvent({
         ...clear.event,
@@ -91,13 +87,12 @@ describe('summarizeThreadConversationCost', () => {
     const progress = encrypted(edit('$progress', '$r1', '1'), 2);
     const finish = encrypted(edit('$finish', '$r1', '2'), 3);
     target.setUnsigned({ 'm.relations': { 'm.replace': finish.event } });
-    await timelineSet.relations.aggregateChildEvent(progress, timelineSet, target);
-    await timelineSet.relations.aggregateChildEvent(finish, timelineSet, target);
+    const bundle = new MatrixEvent(finish.event);
 
     const cost = summarizeThreadConversationCost([target], {
       historyComplete: true,
       isTrustedSender,
-      getTimelineSet: () => timelineSet,
+      getEdits: () => [progress, finish, bundle],
     });
     expect(cost?.complete).toBe(true);
     expect(cost?.byEventId.get('$r1')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: false });
@@ -105,10 +100,7 @@ describe('summarizeThreadConversationCost', () => {
 
   it.each([true, false])(
     'keeps explicit final spend and usage exact unless an unreadable edit is newer (%s)',
-    async (newer) => {
-      const mx = createClient({ baseUrl: 'https://example.org' });
-      const room = new Room('!room:example.org', mx, PERSON);
-      const timeline = room.getUnfilteredTimelineSet();
+    (newer) => {
       const original = message('$r1', AGENT);
       const reply = new MatrixEvent({ ...original.event, type: 'm.room.encrypted', content: {} });
       reply['setClearData']({
@@ -136,13 +128,10 @@ describe('summarizeThreadConversationCost', () => {
         type: 'm.room.encrypted',
         content: { 'm.relates_to': finish.getRelation() ?? undefined },
       });
-      // The SDK does not aggregate unreadable edits; use the same relations view as a detached read.
-      await timeline.relations.aggregateChildEvent(finish, timeline, reply);
-      const relations = createEditRelationsView([opaque])(timeline);
       const cost = summarizeThreadConversationCost([reply], {
         historyComplete: true,
         isTrustedSender,
-        getTimelineSet: () => relations,
+        getEdits: () => [opaque, finish],
       });
       expect(cost?.complete).toBe(!newer);
       expect(cost?.byEventId.get('$r1')).toMatchObject({ usd: 2, hasUnknownCost: newer });
@@ -167,14 +156,13 @@ describe('summarizeThreadConversationCost', () => {
           usage: { input_tokens: 100, output_tokens: 50 },
         },
       }).getContent();
-    reply.makeReplaced(
-      new MatrixEvent({
-        ...edit('$final', '$encrypted', '2').event,
-        content: { 'm.new_content': priced(2) },
-      })
-    );
+    const final = new MatrixEvent({
+      ...edit('$final', '$encrypted', '2').event,
+      content: { 'm.new_content': priced(2) },
+    });
     const later = message('$later', AGENT, undefined, priced(1));
     const cost = summarizeThreadConversationCost([reply, later], {
+      getEdits: (event) => (event === reply ? [final] : []),
       historyComplete: true,
       isTrustedSender,
     });

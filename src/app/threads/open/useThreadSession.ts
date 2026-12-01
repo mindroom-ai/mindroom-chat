@@ -1,19 +1,14 @@
 import { startTransition, useLayoutEffect, useRef, useState } from 'react';
-import { Direction, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { Direction } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
-import { isThreadHistoryEvent } from '../../event-store/threads/threadFork';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
 import {
   getLinkedTimelines,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
-import {
-  getAuthoritativeCachedThreadReplyCount,
-  isCompleteFetchedThreadSnapshot,
-} from '../../event-store/cache/threadCacheSnapshot';
 import { hasThreadCacheBackwardGap } from '../../event-store/cache/threadCacheCoverage';
 import { createThreadOpenSeedSession } from './threadOpenSeedController';
 import { runThreadOpenCacheFirst } from './threadOpenCacheFirst';
@@ -37,7 +32,6 @@ const initialState = {
   open: {
     loadError: false,
     initialCacheHydrated: false,
-    completeCacheHydrated: false,
     sdkReady: false,
     latestPending: false,
     firstPaintHeld: false,
@@ -48,41 +42,14 @@ const initialState = {
   targetRevision: 0,
 };
 
-const hasReplyCoverage = (
-  room: Room,
-  threadId: string,
-  events: MatrixEvent[],
-  cachedReplyCount?: number
-) => {
-  const rootEvent = room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId);
-  const expectedReplyCount = getAuthoritativeCachedThreadReplyCount({
-    rootEvent,
-    expectedReplyCount: cachedReplyCount,
-  });
-  if (expectedReplyCount === undefined) return events.some((event) => event.getId() === threadId);
-  const threadEvents = events.filter((event) => isThreadHistoryEvent(event, threadId));
-  return isCompleteFetchedThreadSnapshot(
-    room,
-    threadId,
-    rootEvent,
-    threadEvents,
-    null,
-    expectedReplyCount
-  );
-};
-
 /** State initializes before indexes and viewport consumers; opening installs separately. */
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   const [state, publish] = useState<Omit<ThreadSessionSnapshot, 'route'>>(initialState);
   const routeRef = useRef(route);
-  const lifetime = useRef<{ generation: number; alive: boolean; expectedReplyCount?: number }>({
-    generation: 0,
-    alive: true,
-  });
+  const lifetime = useRef({ generation: 0, alive: true });
   const runtimeRef = useRef<ThreadOpenRuntime>(undefined);
   if (routeRef.current.roomId !== route.roomId || routeRef.current.threadId !== route.threadId) {
     lifetime.current.generation += 1;
-    lifetime.current.expectedReplyCount = undefined;
     runtimeRef.current = undefined;
   }
   routeRef.current = route;
@@ -161,7 +128,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           shouldAbortRefresh,
         },
         threadId,
-        { ...options, expectedReplyCount: lifetime.current.expectedReplyCount }
+        options
       );
       if (!result || shouldAbortRefresh()) return false;
       if (result.events.length > 0) runtime.render.append(threadId, result.events);
@@ -171,7 +138,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         history: {
           hasMoreCachedBack: result.hasMoreCachedBack ?? current.history.hasMoreCachedBack,
           tailLoaded: true,
-          ...(!result.snapshotComplete && { hasIncompleteSlice: true }),
         },
       }));
       return true;
@@ -204,35 +170,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       },
       commitPage: (lease, page) => {
         if (!commands.isCurrent(lease)) return false;
-        const { room, render } = runtimeRef.current!;
-        const { threadId } = lease;
-        const cached = page.kind === 'back-cache' ? page.events : [];
-        if (cached.length) render.append(threadId, cached);
-        const exhausted =
-          page.kind === 'back-cache'
-            ? page.startsAtRoot
-            : page.kind === 'back-network' && !page.hasMoreCachedBack;
-        const thread = exhausted ? room.getThread(threadId) : undefined;
-        const replies = thread ? getThreadTimelineEvents(thread) : [];
-        const incomplete =
-          exhausted &&
-          !hasReplyCoverage(
-            room,
-            threadId,
-            replies.concat(render.getEvents(threadId), cached),
-            lifetime.current.expectedReplyCount
-          );
+        const runtime = runtimeRef.current!;
+        if (page.kind === 'back-cache') runtime.render.append(lease.threadId, page.events);
         publish((current) => ({
           ...current,
           timelineRevision: current.timelineRevision + 1,
           history:
             page.kind === 'front-network'
               ? { ...current.history, tailLoaded: page.tailLoaded }
-              : {
-                  ...current.history,
-                  hasMoreCachedBack: page.hasMoreCachedBack,
-                  ...(exhausted && { hasIncompleteSlice: incomplete || undefined }),
-                },
+              : { ...current.history, hasMoreCachedBack: page.hasMoreCachedBack },
         }));
         return true;
       },
@@ -349,8 +295,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 expectedThreadId
               );
               if (!page || !isCurrentThreadOpen()) return undefined;
-              lifetime.current.expectedReplyCount =
-                page.expectedReplyCount ?? lifetime.current.expectedReplyCount;
               cachedHasMoreBack = hasThreadCacheBackwardGap(page.cacheCoverage);
               if (page.hydratedEvents?.length) {
                 render.append(expectedThreadId, page.hydratedEvents);
@@ -371,16 +315,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 open: {
                   ...current.open,
                   initialCacheHydrated: true,
-                  completeCacheHydrated: complete,
                   loadError: networkLoadError && !complete,
                   latestPending: complete ? false : current.open.latestPending,
                 },
                 history: cacheHasTail
                   ? { hasMoreCachedBack: false, tailLoaded: true }
-                  : {
-                      ...current.history,
-                      hasMoreCachedBack: hasMoreCachedBack ?? current.history.hasMoreCachedBack,
-                    },
+                  : hasMoreCachedBack !== undefined
+                    ? { ...current.history, hasMoreCachedBack }
+                    : current.history,
               }));
             },
           }).then((result) => {
@@ -440,24 +382,19 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
             const completeCache = cacheResult?.shouldContinue === false;
-            const { expectedReplyCount } = lifetime.current;
-            const sdkHasReplyCoverage = hasReplyCoverage(
-              room,
-              threadId,
-              threadEvents,
-              expectedReplyCount
-            );
-            reconcileCachedThreadBackwardToken({
-              // Count-proven pages can reach the start without recording a cursor.
-              cachedPage:
-                completeCache && cachedPage ? { ...cachedPage, beforeToken: null } : cachedPage,
-              firstThreadTimeline: firstTimeline,
-              sdkHasReplyCoverage,
-              threadEvents,
-              threadId,
-            });
-            const startsAtRoot = firstTimeline?.getPaginationToken(Direction.Backward) === null;
-            if (completeCache && startsAtRoot) {
+            if (completeCache && cachedPage?.relationSnapshotComplete) {
+              firstTimeline?.setPaginationToken(null, Direction.Backward);
+            } else {
+              reconcileCachedThreadBackwardToken({
+                cachedPage:
+                  completeCache && cachedPage ? { ...cachedPage, beforeToken: null } : cachedPage,
+                firstThreadTimeline: firstTimeline,
+                sdkRoot: thread?.rootEvent,
+                threadEvents,
+                threadId,
+              });
+            }
+            if (completeCache && firstTimeline?.getPaginationToken(Direction.Backward) === null) {
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },
@@ -480,18 +417,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 ?.getUnfilteredTimelineSet()
                 .getLiveTimeline()
                 .getPaginationToken(Direction.Forward);
-              const hasIncompleteSlice = startsAtRoot && !sdkHasReplyCoverage;
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },
                 history: {
-                  ...current.history,
+                  hasMoreCachedBack: cachedPage
+                    ? cachedPage.hasMoreBefore || typeof cachedPage.beforeToken === 'string'
+                    : current.history.hasMoreCachedBack,
                   tailLoaded: current.history.tailLoaded || !hasForwardGap,
-                  hasMoreCachedBack:
-                    (hasIncompleteSlice && cachedPage?.hasMoreBefore === true) ||
-                    (!startsAtRoot &&
-                      (cachedHasMoreBack === true || current.history.hasMoreCachedBack)),
-                  ...(hasIncompleteSlice && { hasIncompleteSlice: true }),
                 },
                 timelineRevision: current.timelineRevision + 1,
               }));

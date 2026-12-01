@@ -91,9 +91,6 @@ export const getSyncedEdit = (eventId: string): MatrixEvent | undefined => {
   return edit && !isRedactedBundledEdit(edit) ? edit : undefined;
 };
 
-export const getKnownSyncedEditIds = (): string[] =>
-  [...newestEdits.values()].flatMap((edit) => edit.getId() ?? []);
-
 /** Whether the client can read `edit`: sent in the clear, or decrypted. */
 const isReadable = (edit: MatrixEvent): boolean =>
   !edit.isEncrypted?.() || (!!edit.getClearContent?.() && !edit.isDecryptionFailure?.());

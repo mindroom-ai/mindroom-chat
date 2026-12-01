@@ -171,7 +171,6 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
               kind: 'back-cache',
               events: cached.events,
               hasMoreCachedBack: cached.hasMoreCachedBack,
-              startsAtRoot: !cached.hasMoreCachedBack && cached.cachedPage.beforeToken === null,
             });
             if (committed) countCacheProbe('threadPaginateBackCacheCommits');
             return;

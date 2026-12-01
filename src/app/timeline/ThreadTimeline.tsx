@@ -38,7 +38,7 @@ import { useThreadGapRecovery } from '../threads/open/useThreadGapRecovery';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { useThreadSummaryPublishController } from '../threads/summary/threadSummaryPublishController';
 import { useThreadSummaryTimeline } from '../threads/summary/useThreadSummaryTimeline';
-import { useFullThreadConversationCost } from '../threads/useFullThreadConversationCost';
+import type { ReadConversationCost } from '../event-store/threads/useThreadConversationCost';
 import {
   useThreadApprovalRowMeasurements,
   useThreadApprovalTimeline,
@@ -55,6 +55,7 @@ import {
   isScrollNearBottom,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
+import { isThreadHistoryEvent } from '../event-store/threads/threadFork';
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
@@ -276,16 +277,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const { threadTimelineSet } = threadState;
   const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
-  const getRowTimelineSet = useCallback(
-    (event: MatrixEvent) => {
-      const id = event.getId() ?? '';
-      const prefixThreadId = forkPrefixThreadId(event, id, forkPrefixEventIds);
-      return rowEditTimelineSet(
-        rowEventRoom(mx, room, event, prefixThreadId),
-        prefixThreadId,
-        rowTimelineSet
-      );
-    },
+  const getRowTimelineSet = useMemo(
+    () =>
+      forkPrefixEventIds.size === 0
+        ? undefined
+        : (event: MatrixEvent) => {
+            const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
+            return prefix
+              ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
+              : rowTimelineSet;
+          },
     [forkPrefixEventIds, mx, room, rowTimelineSet]
   );
   // The row renderer watches mounted events and edits; plans also depend on offscreen ones.
@@ -327,13 +328,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       if (!content) {
         content = getLatestMessageContent(
           event,
-          getEditedEvent(event.getId() ?? '', event, getRowTimelineSet(event))
+          getEditedEvent(
+            event.getId() ?? '',
+            event,
+            getRowTimelineSet?.(event) ?? threadTimelineSet
+          )
         );
         contentByEvent.set(event, content);
       }
       return content;
     };
-  }, [rowDataRevision, threadEvents, getRowTimelineSet]);
+  }, [rowDataRevision, threadEvents, getRowTimelineSet, threadTimelineSet]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
   const newlyRevealed = [eventId, focusEventId].filter(
@@ -370,37 +375,55 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ignoredUsersSet,
   });
   const threadHistory = {
-    sdkLoaded:
-      !session.snapshot.history.hasIncompleteSlice &&
-      (session.snapshot.open.sdkReady || session.snapshot.open.completeCacheHydrated),
-    prefixComplete: forkPrefix.complete,
-    // Before SDK bootstrap finishes, its temporary cursor cannot disprove a complete cache.
-    canPaginateBack:
-      threadState.canPaginateThreadBack &&
-      (session.snapshot.open.sdkReady || !session.snapshot.open.completeCacheHydrated),
+    sdkLoaded: session.snapshot.open.sdkReady,
+    canPaginateBack: threadState.canPaginateThreadBack,
     hasMoreCachedBack: threadHasMoreCachedBack,
   };
   const { trustedAccountIds, viewerId, membershipRevision } = useTrustedRoomAccounts(
     room,
     ignoredUsersSet
   );
-  const threadConversationCost = useFullThreadConversationCost({
+  const costRows = useLatestRef(readThreadEvents);
+  const draftRows = useMemo(() => {
+    if (!forkAt) return undefined;
+    const prefix = new Set(forkPrefix.events);
+    return threadEvents.filter(
+      (event) => prefix.has(event) || isThreadHistoryEvent(event, threadId)
+    );
+  }, [forkAt, forkPrefix.events, threadEvents, threadId]);
+  const threadConversationCost = useMemo(() => {
+    const read: ReadConversationCost = (signal, publish) => {
+      publish({ status: 'loading' });
+      void import('../threads/loadFullThreadConversationCost')
+        .then(({ summarizeForkDraftCost, watchConversationCost }) => {
+          if (signal.aborted) return;
+          const args = {
+            mx,
+            room,
+            threadId,
+            sessionId,
+            scheduler: engine.scheduler,
+            viewerId,
+            ignoredUserIds: ignoredUsersSet,
+            liveEvents: costRows.current,
+          };
+          if (draftRows) publish({ cost: summarizeForkDraftCost(args, draftRows) });
+          else watchConversationCost(args, signal, publish);
+        })
+        .catch(() => publish({ status: 'failed' }));
+    };
+    return { read };
+  }, [
+    costRows,
+    draftRows,
+    engine.scheduler,
+    ignoredUsersSet,
     mx,
     room,
-    threadId,
     sessionId,
-    scheduler: engine.scheduler,
-    history: threadHistory,
-    ownEvents: readThreadEvents,
-    prefixEvents: forkPrefix.events,
-    prefixEdits: forkPrefix.edits,
-    prefixUnavailable: forkPrefix.unavailable,
-    prefixServerHeads: forkPrefix.serverHeads,
-    commands: session.commands,
+    threadId,
     viewerId,
-    ignoredUserIds: ignoredUsersSet,
-    enabled: !forkAt,
-  });
+  ]);
   const approvalTimeline = useThreadApprovalTimeline(
     ownThreadEvents,
     ignoredUsersSet,
@@ -513,7 +536,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     keepFile: pasteFileOwnsRow({
       pinnedIds: pinnedRowIds,
       forksByPoint,
-      timelineSetFor: getRowTimelineSet,
+      timelineSetFor: getRowTimelineSet ?? (() => rowTimelineSet),
     }),
   });
 

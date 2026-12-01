@@ -622,7 +622,8 @@ vi.mock('../../lib/hooks/useDocumentFocusChange', () => ({
 vi.mock('../../matrix/hooks/useStateEvents', () => {
   const empty: never[] = [];
   return {
-    useStateEvents: (_room: unknown, eventType: string) => stateEventsByTypeMock.get(eventType) ?? empty,
+    useStateEvents: (_room: unknown, eventType: string) =>
+      stateEventsByTypeMock.get(eventType) ?? empty,
   };
 });
 vi.mock('../../matrix/hooks/useStateEvent', () => ({
@@ -708,6 +709,12 @@ vi.mock('../../matrix/room', () => ({
   decryptAllTimelineEvent: vi.fn(),
   getEditedEvent: (_eventId: string, event: { __editedEvent?: unknown }) => event.__editedEvent,
   getEditStreamFinishTs: (edit: { getTs: () => number }) => edit.getTs(),
+  collectMessageEdits: () => [],
+  resolveMessageEdits: (event: { getContent: () => Record<string, unknown> }) => ({
+    shown: undefined,
+    content: event.getContent(),
+    pending: [],
+  }),
   getEventReactions: (
     timelineSet?: {
       relations?: {

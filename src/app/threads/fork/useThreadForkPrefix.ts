@@ -9,7 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import { useSyncEngine } from '../../event-store/engine';
-import { parseThreadForkRef } from '../../event-store/threads/threadFork';
+import { parseThreadForkRef, resolveHopRoom } from '../../event-store/threads/threadFork';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
@@ -17,7 +17,6 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { loadThreadForkPrefix, type ThreadForkPrefix } from './loadThreadForkPrefix';
-import { copyThreadHistoryEvent, loadForkHopHistory, resolveHopRoom } from './loadThreadHistory';
 
 const holds = (events: MatrixEvent[], eventId: string): boolean =>
   events.some((event) => event.getId() === eventId);
@@ -78,8 +77,9 @@ export const useThreadForkPrefix = (
     if (!shownRoot || !parentKey) return undefined;
     let current = true;
     const watchedRoomIds = new Set<string>();
-    const loadThreadEvents = (hopRoomId: string, threadId: string, forkPointId: string) => {
+    const loadThreadEvents = async (hopRoomId: string, threadId: string, forkPointId: string) => {
       if (hopRoomId !== room.roomId) watchedRoomIds.add(hopRoomId);
+      const { loadForkHopHistory } = await import('../../event-store/threads/readThreadHistory');
       return loadForkHopHistory(
         { mx, room, sessionId, scheduler, isCurrent: () => current },
         hopRoomId,
@@ -105,9 +105,11 @@ export const useThreadForkPrefix = (
   const shown = loaded?.parentKey === parentKey ? loaded : undefined;
   const events = shown?.prefix.events;
   const watchedRoomIds = shown?.watchedRoomIds;
+  const detachedEdits = shown?.prefix.edits;
   const parentRoomId = reference?.roomId;
   useEffect(() => {
     if (!root) return undefined;
+    let current = true;
     const prefixEvents = events ?? [];
     const held = new Set([root, ...prefixEvents]);
     const prefixRoomIds = new Set(
@@ -137,18 +139,23 @@ export const useThreadForkPrefix = (
       const edits = roomPrefixEvents
         .map((prefixEvent) => getAppliedEdit(prefixEvent))
         .filter((edit): edit is MatrixEvent => !!edit);
-      if (!holds([...roomPrefixEvents, ...edits], targetId)) return;
+      if (!holds([...roomPrefixEvents, ...edits, ...(detachedEdits ?? [])], targetId)) return;
       // A redacted message leaves its thread. Redacting a copy would put it in the room's main
       // timeline (the SDK's `makeRedacted`), so the prefix is read again, as a new view reads it.
       if (event.isRedaction()) {
         reload();
         return;
       }
-      hydrateCachedEvents({
-        room: editRoom,
-        events: [...roomPrefixEvents, ...edits, copyThreadHistoryEvent(event)],
-      });
-      refresh();
+      void import('../../event-store/threads/readThreadHistory')
+        .then(({ copyThreadHistoryEvent }) => {
+          if (!current || !resolveHopRoom(mx, room, eventRoomId)) return;
+          hydrateCachedEvents({
+            room: editRoom,
+            events: [...roomPrefixEvents, ...edits, copyThreadHistoryEvent(event)],
+          });
+          refresh();
+        })
+        .catch(() => reload());
     };
     const onMembershipChange = (changedRoom: Room) => {
       if (membershipRoomIds.has(changedRoom.roomId)) reload();
@@ -167,6 +174,7 @@ export const useThreadForkPrefix = (
       mx.on(ClientEvent.Room, onMembershipChange);
     }
     return () => {
+      current = false;
       unreadable.forEach((event) => event.off(MatrixEventEvent.Decrypted, refresh));
       mx.removeListener(ClientEvent.Event, onChange);
       mx.removeListener(MatrixEventEvent.Decrypted, onChange);
@@ -176,7 +184,7 @@ export const useThreadForkPrefix = (
         mx.removeListener(ClientEvent.Room, onMembershipChange);
       }
     };
-  }, [events, mx, parentRoomId, refresh, reload, room, root, watchedRoomIds]);
+  }, [detachedEdits, events, mx, parentRoomId, refresh, reload, room, root, watchedRoomIds]);
 
   return useMemo(() => {
     // The held events change in place; a new list tells consumers so.

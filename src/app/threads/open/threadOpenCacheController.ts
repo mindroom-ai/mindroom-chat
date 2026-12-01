@@ -1,17 +1,19 @@
 import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import to from 'await-to-js';
+import { isThreadHistoryEvent } from '../../event-store/threads/threadFork';
+import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import {
   getLinkedTimelines,
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
+import { reconcileThreadBackwardPagination } from '../../event-store/timeline/threadPaginationUtils';
 import {
   createPreferLiveEventMapper,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
-import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine';
-import { isThreadHistoryEvent } from '../../event-store/threads/threadFork';
+import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine/threadRelationsFetcher';
 import {
   getAuthoritativeCachedThreadReplyCount,
   isCompleteCachedThreadSnapshot,
@@ -108,33 +110,49 @@ export const hydrateThreadFromCache = async (
     snapshotComplete,
     tailLoaded,
   });
-  if (cachedEvents.length) saveThreadOpenSeedSnapshot(room, expectedThreadId, cachedEvents);
-  logTimelineDebug(
-    debugTraceId,
-    cachedEvents.length ? 'thread-cache-hydrate-applied' : 'thread-cache-hydrate-empty',
-    {
-      appliedCount: cachedEvents.length,
+  if (cachedEvents.length === 0) {
+    logTimelineDebug(debugTraceId, 'thread-cache-hydrate-empty', {
       tailLoaded,
       threadId: expectedThreadId,
-    }
-  );
-  // Pass the same rendered instances to the reconciler so repairs update the viewport.
+    });
+    return {
+      ...cachedPage,
+      cacheCoverage,
+      expectedReplyCount: authoritativeExpectedReplyCount,
+      relationSnapshotComplete: cachedRelationSnapshotComplete,
+      snapshotComplete,
+      tailLoaded,
+    };
+  }
+
+  saveThreadOpenSeedSnapshot(room, expectedThreadId, cachedEvents);
+  logTimelineDebug(debugTraceId, 'thread-cache-hydrate-applied', {
+    appliedCount: cachedEvents.length,
+    expectedReplyCount: authoritativeExpectedReplyCount ?? null,
+    hasMoreBefore: cachedPage.hasMoreBefore,
+    relationSnapshotComplete: cachedRelationSnapshotComplete,
+    snapshotComplete,
+    tailLoaded,
+    threadId: expectedThreadId,
+  });
+  // ISSUE-207 P5-GATE-FIX v2 (AC2 instance-race): expose the exact
+  // MatrixEvent instances the render layer just received via
+  // `setSupplementalThreadEvents`. These cached clones can render
+  // before SDK bootstrap finishes, so the reconciler must apply
+  // `makeReplaced`/`makeRedacted` against them (not fresh remaps)
+  // for the repair to become visible. See engine/reconciler.ts.
   return {
     ...cachedPage,
     cacheCoverage,
     expectedReplyCount: authoritativeExpectedReplyCount,
-    ...(cachedEvents.length && { hydratedEvents: cachedEvents }),
+    hydratedEvents: cachedEvents,
     hydratedRootEvent: cachedRootMatrixEvent,
     relationSnapshotComplete: cachedRelationSnapshotComplete,
     snapshotComplete,
     tailLoaded,
   };
 };
-export type ThreadLatestSlice = {
-  events: MatrixEvent[];
-  hasMoreCachedBack?: boolean;
-  snapshotComplete: boolean;
-};
+export type ThreadLatestSlice = { events: MatrixEvent[]; hasMoreCachedBack?: boolean };
 export const refreshLatestThreadSlice = async (
   {
     mx,
@@ -150,7 +168,7 @@ export const refreshLatestThreadSlice = async (
     shouldAbortRefresh: () => boolean;
   },
   expectedThreadId: string,
-  opts?: { allowWhenThreadClosed?: boolean; expectedReplyCount?: number }
+  opts?: { allowWhenThreadClosed?: boolean }
 ): Promise<ThreadLatestSlice | undefined> => {
   logTimelineDebug(debugTraceId, 'thread-refresh-latest-start');
   const allowWhenThreadClosed = opts?.allowWhenThreadClosed === true;
@@ -164,18 +182,21 @@ export const refreshLatestThreadSlice = async (
   }
   if (!currentThread) return undefined;
   const threadTimelineSet = currentThread.getUnfilteredTimelineSet();
-  const visitedTokens = new Set<string>();
+  const startedWithCursor = !!getLinkedTimelines(
+    threadTimelineSet.getLiveTimeline()
+  )[0]?.getPaginationToken(Direction.Backward);
   for (let iteration = 0; iteration < MAX_THREAD_FETCH_ITERATIONS; iteration += 1) {
     if (shouldAbortRefresh()) return undefined;
 
     const linkedTimelines = getLinkedTimelines(threadTimelineSet.getLiveTimeline());
     const firstTimeline = linkedTimelines[0];
-    const token = firstTimeline?.getPaginationToken(Direction.Backward);
-    if (!firstTimeline || !token || visitedTokens.has(token)) break;
-    visitedTokens.add(token);
+    if (!firstTimeline?.getPaginationToken(Direction.Backward)) break;
 
     const [err, didPaginate] = await to(
-      mx.paginateEventTimeline(firstTimeline, { backwards: true, limit: THREAD_BATCH_SIZE })
+      mx.paginateEventTimeline(firstTimeline, {
+        backwards: true,
+        limit: THREAD_BATCH_SIZE,
+      })
     );
     if (err || didPaginate === false) break;
   }
@@ -186,20 +207,16 @@ export const refreshLatestThreadSlice = async (
   const rootEvent = currentThread.rootEvent ?? room.findEventById(expectedThreadId);
   const firstThreadTimeline = getLinkedTimelines(threadTimelineSet.getLiveTimeline())[0];
   const backwardToken = firstThreadTimeline?.getPaginationToken(Direction.Backward) ?? null;
-  const expectedReplyCount = getAuthoritativeCachedThreadReplyCount({
-    rootEvent,
-    expectedReplyCount: opts?.expectedReplyCount,
-  });
   const snapshotComplete =
-    (expectedReplyCount !== undefined ||
-      allEvents.some((event) => event.getId() === expectedThreadId)) &&
+    (startedWithCursor ||
+      allEvents.some((event) => event.getId() === expectedThreadId) ||
+      (rootEvent !== undefined && getKnownThreadReplyCount(rootEvent) !== undefined)) &&
     isCompleteFetchedThreadSnapshot(
       room,
       expectedThreadId,
       rootEvent,
       allEvents.filter((event) => isThreadHistoryEvent(event, expectedThreadId)),
-      backwardToken,
-      expectedReplyCount
+      backwardToken
     );
 
   if (allEvents.length > 0) {
@@ -210,9 +227,15 @@ export const refreshLatestThreadSlice = async (
       rootEvent,
       backwardToken,
       true,
-      snapshotComplete,
-      expectedReplyCount
+      snapshotComplete
     );
+  }
+
+  let hasMoreCachedBack: boolean | undefined;
+  if (firstThreadTimeline) {
+    reconcileThreadBackwardPagination(firstThreadTimeline, backwardToken, (value) => {
+      hasMoreCachedBack = value;
+    });
   }
 
   logTimelineDebug(debugTraceId, 'thread-refresh-latest-complete', {
@@ -222,9 +245,5 @@ export const refreshLatestThreadSlice = async (
     threadId: expectedThreadId,
     backwardTokenPresent: typeof backwardToken === 'string',
   });
-  return {
-    events: allEvents,
-    hasMoreCachedBack: firstThreadTimeline && !!backwardToken,
-    snapshotComplete,
-  };
+  return { events: allEvents, hasMoreCachedBack };
 };

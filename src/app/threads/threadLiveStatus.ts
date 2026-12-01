@@ -10,6 +10,8 @@ import {
   getLinkedTimelines,
   getThreadTimelineEvents,
 } from '../event-store/timeline/linkedTimelines';
+import { getSyncedEdit } from '../matrix/client/syncedEdits';
+import { collectMessageEdits } from '../matrix/room';
 import { isUnreadableYet } from '../matrix/decryptionWaits';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
@@ -136,6 +138,9 @@ export const summarizeLoadedThreadCost = (
       !isUnreadableYet(thread.rootEvent) &&
       !parseThreadForkRef(thread.rootEvent.getOriginalContent()),
     isTrustedSender: (userId) => isMindroomAgentUserIdForViewer(userId, viewerId),
-    getTimelineSet: () => thread.timelineSet,
+    getEdits: (event) => {
+      const id = event.getId();
+      return id ? collectMessageEdits(id, event, thread.timelineSet, getSyncedEdit(id)) : [];
+    },
   });
 };

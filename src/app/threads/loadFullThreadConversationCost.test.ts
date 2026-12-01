@@ -4,28 +4,29 @@ import {
   createClient,
   Direction,
   MatrixEvent,
+  MatrixEventEvent,
+  RoomEvent,
   RelationType,
   Room,
   type IEvent,
   type Thread,
 } from 'matrix-js-sdk';
+import type { CostRead } from '../event-store/threads/useThreadConversationCost';
 import { UNSIGNED_THREAD_ID_FIELD } from 'matrix-js-sdk/lib/@types/event';
 import { expect, it, vi } from 'vitest';
 import {
   saveThreadEventsToCache,
   loadThreadCachedSnapshot,
-  persistThreadEventCacheSnapshot,
 } from '../event-store/cache/eventRepository';
 import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtils';
 import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { threadForkContent } from '../event-store/threads/threadFork';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
-import { mergeThreadHistoryEvents } from './fork/loadThreadHistory';
-import { hydrateThreadFromCache, refreshLatestThreadSlice } from './open/threadOpenCacheController';
 import { createBackfillScheduler, enqueueThreadBackfillJob } from '../event-store/engine';
 import {
   readThreadConversationHistory,
   summarizeConversationHistory,
+  watchConversationCost,
 } from './loadFullThreadConversationCost';
 
 const loadFullThreadConversationCost = async (
@@ -234,89 +235,6 @@ it.each(['tombstone', 'standalone'] as const)(
   }
 );
 
-it.each([undefined, 2])(
-  'refreshes, persists, and reopens a partial thread without claiming complete coverage (reply count: %s)',
-  async (expected) => {
-    const { args, raw, root, relations } = fixture(`partial-round-trip-${expected}`);
-    const { mx, room, sessionId, threadId } = args;
-    const current = raw('$current', 3, 2);
-    const sdkRoot = new MatrixEvent(root);
-    const timelineSet = room.getUnfilteredTimelineSet();
-    const events = [new MatrixEvent(current)];
-    if (expected !== undefined) {
-      sdkRoot.setUnsigned({ 'm.relations': { 'm.thread': { count: expected } } });
-      const ordinary = raw('$ordinary', 2, 4);
-      events.unshift(
-        new MatrixEvent({
-          ...ordinary,
-          content: {
-            ...ordinary.content,
-            'm.relates_to': { 'm.in_reply_to': { event_id: threadId } },
-          },
-          unsigned: { [UNSIGNED_THREAD_ID_FIELD.name]: threadId },
-        })
-      );
-    }
-    vi.spyOn(room, 'getThread').mockReturnValue({
-      rootEvent: sdkRoot,
-      events,
-      timelineSet,
-      getUnfilteredTimelineSet: () => timelineSet,
-    } as unknown as Thread);
-    let committed: Promise<void | boolean> | undefined;
-    const refresh = await refreshLatestThreadSlice(
-      {
-        mx,
-        room,
-        shouldAbortRefresh: () => false,
-        persistThreadEventCache: (
-          id,
-          rows,
-          rootEvent,
-          beforeTokenForEarliest,
-          tailLoaded,
-          snapshotComplete,
-          expectedReplyCount
-        ) => {
-          committed = persistThreadEventCacheSnapshot({
-            sessionId,
-            room,
-            threadId: id,
-            events: rows,
-            rootEvent,
-            beforeTokenForEarliest,
-            tailLoaded,
-            snapshotComplete,
-            expectedReplyCount,
-          }).write;
-        },
-      },
-      threadId
-    );
-    expect(refresh).toMatchObject({ snapshotComplete: false, hasMoreCachedBack: false });
-    expect(await committed).toBe(true);
-
-    const reopened = await hydrateThreadFromCache(
-      { mx, room, sessionId, isCurrentThread: () => true },
-      threadId
-    );
-    expect(reopened?.snapshotComplete).toBe(false);
-    expect(reopened?.expectedReplyCount).toBe(expected);
-    if (expected !== undefined) {
-      expect(reopened?.hydratedEvents?.map((event) => event.getId())).toContain('$ordinary');
-    }
-    relations.mockResolvedValue({ chunk: [current, raw('$older', 2, 1)] });
-    const loaded = await loadFullThreadConversationCost(args);
-    expect(relations).toHaveBeenCalledOnce();
-    expect(loaded.cost?.complete).toBe(true);
-    expect(loaded.cost?.byEventId.get('$current')).toEqual({
-      usd: 3,
-      replyCount: 2,
-      hasUnknownCost: false,
-    });
-  }
-);
-
 it('does not resurrect a cached $1 reply missing from the exhausted $2 server snapshot', async () => {
   const { args, raw, readCache, save } = fixture();
   const stale = raw('$stale', 2, 1);
@@ -326,13 +244,6 @@ it('does not resurrect a cached $1 reply missing from the exhausted $2 server sn
   expect(result.cost?.complete).toBe(true);
   expect(result.cost?.byEventId.get('$current')?.usd).toBe(2);
   expect(result.cost?.byEventId.has('$stale')).toBe(false);
-  // The already-open viewport still has the cached row; only genuine new SDK events can add IDs.
-  const arrived = new MatrixEvent(raw('$arrived', 4, 3));
-  expect(
-    mergeThreadHistoryEvents(result.history.own, [staleRendered, arrived], [arrived]).map((event) =>
-      event.getId()
-    )
-  ).toEqual(['$root', '$current', '$arrived']);
   const cache = await readCache();
   expect(cache?.snapshotComplete).not.toBe(true);
   expect(cache?.events.map((event) => event.getId())).toEqual(['$root', '$stale']);
@@ -493,14 +404,7 @@ it('does not reinstate an edit retained by the rendered row, SDK relations, and 
     });
     expect(result.cost?.byEventId.get('$current')?.usd).toBe(1);
     expect(result.cost?.complete).toBe(true);
-    expect(
-      mergeThreadHistoryEvents(result.history.own, [stale], [stale]).at(-1)?.replacingEvent()
-    ).toBeNull();
-    const fresh = new MatrixEvent(edit('$fresh', 5, raw('$current', 3, 2).content));
-    args.mx.emit(ClientEvent.Event, fresh);
-    expect(summarizeConversationHistory(args, result.history)?.byEventId.get('$current')?.usd).toBe(
-      2
-    );
+    expect(result.history.own.events.at(-1)?.replacingEvent()).toBeNull();
   } finally {
     stop();
     keepSyncedEdits(args.mx)();
@@ -509,7 +413,6 @@ it('does not reinstate an edit retained by the rendered row, SDK relations, and 
 
 it.each([
   ['rendered replacement', 0],
-  ['SDK relations', 0],
   ['SDK relations', undefined],
 ] as const)(
   'keeps a live finish edit from %s when recursion depth is %s',
@@ -534,7 +437,6 @@ it.each([
       liveEvents: [absent, live],
       revalidate: true,
     });
-    expect(result.history.own.serverHead?.editsAuthoritative).toBe(false);
     expect(result.cost?.complete).toBe(true);
     expect(result.cost?.byEventId.has('$absent')).toBe(false);
     expect(result.cost?.byEventId.get('$current')?.usd).toBe(5);
@@ -681,16 +583,16 @@ it('borrows detached finish metadata without changing a live correction or later
 
   const loaded = await loadFullThreadConversationCost(args);
   expect(loaded.cost?.byEventId.get('$current')?.usd).toBe(2);
-  // A correction arriving after the read makes the actual SDK reply win the render merge.
+  // A correction received while Details is open can borrow without changing either edit.
   const newCorrection = new MatrixEvent({
     ...liveCorrection.event,
     event_id: '$new-correction',
     origin_server_ts: 6,
   });
   message.makeReplaced(newCorrection);
-  expect(mergeThreadHistoryEvents(loaded.history.own, [], [message]).at(-1)).toBe(message);
   expect(
-    summarizeConversationHistory(args, loaded.history, [message])?.byEventId.get('$current')?.usd
+    summarizeConversationHistory(args, loaded.history, [newCorrection])?.byEventId.get('$current')
+      ?.usd
   ).toBe(2);
   expect(liveCorrection.getContent()['m.new_content']).toEqual({
     msgtype: 'm.text',
@@ -809,4 +711,93 @@ it('reads a fork’s parent through the decrypted SDK root on a cache-only read'
   expect(result.cost?.complete).toBe(true);
   expect(result.cost?.byEventId.get('$current')?.usd).toBe(3);
   expect(relations).not.toHaveBeenCalled();
+});
+
+it('uses actual arrivals even with older timestamps, then invalidates on a redaction or sync reset', async () => {
+  const { args, raw, edit, relations } = fixture('live-details');
+  const earlier = raw('$earlier', 2, 1);
+  const latest = raw('$current', 20, 2);
+  const finish = edit('$detached-finish', 3, raw('$earlier', 2, 2).content, '$earlier');
+  let pending: MatrixEvent | undefined;
+  vi.spyOn(args.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (event.getId() === finish.event_id) pending = event;
+  });
+  const response = { chunk: [latest, earlier, encrypt(finish)], recursion_depth: 1 };
+  relations.mockResolvedValue(response);
+  const controller = new AbortController();
+  let state: CostRead | undefined;
+  watchConversationCost(args, controller.signal, (next) => {
+    state = next;
+  });
+  const total = () => state?.cost?.byEventId.get('$current')?.usd;
+  try {
+    await vi.waitFor(() => expect(total()).toBe(3));
+    expect(state?.cost?.complete).toBe(false);
+    clearData(pending!, finish);
+    pending!.emit(MatrixEventEvent.Decrypted, pending!);
+    await vi.waitFor(() => expect(total()).toBe(4));
+    const arrived = new MatrixEvent(raw('$late-sync', 10, 0.5));
+    args.mx.emit(ClientEvent.Event, arrived);
+    await vi.waitFor(() => expect(total()).toBe(4.5));
+    const revised = edit('$revised', 4, raw('$earlier', 2, 4).content, '$earlier');
+    const encrypted = new MatrixEvent(encrypt(revised));
+    args.mx.emit(ClientEvent.Event, encrypted);
+    await vi.waitFor(() => expect(state?.cost?.complete).toBe(false));
+    clearData(encrypted, revised);
+    args.mx.emit(MatrixEventEvent.Decrypted, encrypted);
+    await vi.waitFor(() => expect(total()).toBe(6.5));
+    const redaction = new MatrixEvent({
+      ...raw('$redaction', 21),
+      type: 'm.room.redaction',
+      redacts: '$earlier',
+    });
+    args.mx.emit(ClientEvent.Event, redaction);
+    // Even if the next relations response still contains the old reply, the observed redaction wins.
+    await vi.waitFor(() => expect(total()).toBe(2.5));
+    relations.mockResolvedValue({ chunk: [latest] });
+    args.mx.emit(RoomEvent.TimelineReset, args.room, args.room.getUnfilteredTimelineSet(), true);
+    await vi.waitFor(() => expect(total()).toBe(2));
+    expect(relations).toHaveBeenCalledTimes(3);
+  } finally {
+    controller.abort();
+  }
+});
+
+it('drops a fork parent from an open cost read when its room is left', async () => {
+  const { args, root, raw, relations } = fixture('leave-parent');
+  const parent = new Room('!parent:example.org', args.mx, args.viewerId);
+  const membership = vi.spyOn(parent, 'getMyMembership').mockReturnValue('join');
+  vi.spyOn(args.mx, 'getRoom').mockImplementation((id) => (id === parent.roomId ? parent : null));
+  const fork = threadForkContent({
+    roomId: parent.roomId,
+    threadId: '$parent',
+    eventId: '$prefix',
+  });
+  vi.mocked(args.room.findEventById).mockReturnValue(
+    new MatrixEvent({ ...root, content: { ...root.content, ...fork } })
+  );
+  vi.spyOn(parent, 'findEventById').mockReturnValue(
+    new MatrixEvent({ ...root, event_id: '$parent', room_id: parent.roomId })
+  );
+  const prefix = raw('$prefix', 2, 1);
+  prefix.room_id = parent.roomId;
+  prefix.content['m.relates_to'] = { rel_type: RelationType.Thread, event_id: '$parent' };
+  relations.mockImplementation(async (id) => ({
+    chunk: [id === parent.roomId ? prefix : raw('$current', 3, 2)],
+  }));
+  const controller = new AbortController();
+  let state: CostRead | undefined;
+  watchConversationCost(args, controller.signal, (next) => {
+    state = next;
+  });
+  try {
+    await vi.waitFor(() => expect(state?.cost?.byEventId.get('$current')?.usd).toBe(3));
+    membership.mockReturnValue('leave');
+    args.mx.emit(RoomEvent.MyMembership, parent, 'leave', 'join');
+    await vi.waitFor(() => expect(state?.status).toBe('unavailable'));
+    expect(state?.cost?.historyComplete).toBe(false);
+    expect(state?.cost?.byEventId.get('$current')?.usd).toBe(2);
+  } finally {
+    controller.abort();
+  }
 });

@@ -13,6 +13,10 @@ import {
   roomTimelineVirtualizerState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
+import type {
+  CostRead,
+  ReadConversationCost,
+} from '../../event-store/threads/useThreadConversationCost';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -269,7 +273,15 @@ describe('a fork draft', () => {
       });
 
       const { threadConversationCost } = renderer!.root.findByType(TimelineViewport).props;
-      expect(threadConversationCost?.cost?.replies).toEqual([
+      const readDraft: ReadConversationCost | undefined = threadConversationCost?.read;
+      expect(readDraft).toBeDefined();
+      const signal = new AbortController().signal;
+      const costs = await new Promise<CostRead>((resolve) => {
+        readDraft!(signal, (value) => {
+          if (value.status !== 'loading') resolve(value);
+        });
+      });
+      expect(costs.cost?.replies).toEqual([
         { eventId: '$a', usd: 1 },
         { eventId: '$b', usd: 1 },
       ]);

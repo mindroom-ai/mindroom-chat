@@ -60,11 +60,6 @@ describe('refreshLatestThreadSlice', () => {
         paginateEventTimeline.mock.calls.length >= exhaustAfterPaginateCall
       ) {
         timeline.setPaginationToken(null, Direction.Backward);
-      } else {
-        timeline.setPaginationToken(
-          `token-${paginateEventTimeline.mock.calls.length}`,
-          Direction.Backward
-        );
       }
       return true;
     });
@@ -80,8 +75,7 @@ describe('refreshLatestThreadSlice', () => {
     // downloader when the background prefetch has not covered this thread
     // yet — it MUST finish with the full history cached, not a partial
     // window. Token exhausts after 3 pages; expect exactly 3 paginations.
-    const { mx, room, thread, rootEvent, paginateEventTimeline } = setup('token-deep-history', 3);
-    thread.events.unshift(rootEvent);
+    const { mx, room, paginateEventTimeline } = setup('token-deep-history', 3);
     const persistThreadEventCache = vi.fn();
 
     const result = await refreshLatestThreadSlice(
@@ -103,14 +97,11 @@ describe('refreshLatestThreadSlice', () => {
     expect(beforeToken).toBeNull();
     expect(tailLoaded).toBe(true);
     expect(snapshotComplete).toBe(true);
-    expect(persistThreadEventCache.mock.calls[0]).toHaveLength(7);
     expect(result?.hasMoreCachedBack).toBe(false);
   });
 
-  it('leaves the cursor intact and does not retry a failed pagination', async () => {
-    const { mx, room, rootEvent, paginateEventTimeline } = setup('token-last-page', 1);
-    rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 1 } } });
-    paginateEventTimeline.mockRejectedValueOnce(new Error('transient'));
+  it('records a complete snapshot when a single page exhausts the token', async () => {
+    const { mx, room, paginateEventTimeline } = setup('token-last-page', 1);
     const persistThreadEventCache = vi.fn();
 
     const result = await refreshLatestThreadSlice(
@@ -125,59 +116,15 @@ describe('refreshLatestThreadSlice', () => {
 
     expect(paginateEventTimeline).toHaveBeenCalledTimes(1);
     expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
-    const [
-      ,
-      ,
-      ,
-      beforeToken,
-      tailLoaded,
-      snapshotComplete,
-      expectedReplyCount,
-      relationSnapshotComplete,
-    ] = persistThreadEventCache.mock.calls[0]!;
-    expect(beforeToken).toBe('token-last-page');
+    const [, , , beforeToken, tailLoaded, snapshotComplete] =
+      persistThreadEventCache.mock.calls[0]!;
+    expect(beforeToken).toBeNull();
     expect(tailLoaded).toBe(true);
-    expect(snapshotComplete).toBe(false);
-    expect(expectedReplyCount).toBe(1);
-    expect(relationSnapshotComplete).toBeUndefined();
-    expect(result?.hasMoreCachedBack).toBe(true);
-    expect(result?.snapshotComplete).toBe(false);
+    expect(snapshotComplete).toBe(true);
+    expect(result?.hasMoreCachedBack).toBe(false);
   });
 
-  it('does not count an attached room reply when deciding if an exhausted cursor covers the thread', async () => {
-    const { mx, room, thread, rootEvent, replyEvent } = setup('sdk-older', 1);
-    rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 2 } } });
-    const ordinary = makeMessageEvent('$ordinary', 3_000);
-    ordinary.setThreadId(THREAD_ID);
-    thread.events.push(ordinary);
-    const persistThreadEventCache = vi.fn();
-    await refreshLatestThreadSlice(
-      { mx, room, persistThreadEventCache, shouldAbortRefresh: () => false },
-      THREAD_ID
-    );
-    expect(persistThreadEventCache).toHaveBeenCalledWith(
-      THREAD_ID,
-      [replyEvent, ordinary],
-      rootEvent,
-      null,
-      true,
-      false,
-      2
-    );
-  });
-
-  it('does not spin on a backward cursor that fails to advance', async () => {
-    const { mx, room, paginateEventTimeline } = setup('repeat');
-    paginateEventTimeline.mockResolvedValue(true);
-    const result = await refreshLatestThreadSlice(
-      { mx, room, persistThreadEventCache: vi.fn(), shouldAbortRefresh: () => false },
-      THREAD_ID
-    );
-    expect(paginateEventTimeline).toHaveBeenCalledTimes(1);
-    expect(result?.hasMoreCachedBack).toBe(true);
-  });
-
-  it('skips pagination without claiming coverage if the SDK has no token, count, or root row', async () => {
+  it('skips pagination entirely when the SDK has no backward token', async () => {
     const { mx, room, paginateEventTimeline } = setup(null);
     const persistThreadEventCache = vi.fn();
 
@@ -192,8 +139,8 @@ describe('refreshLatestThreadSlice', () => {
     );
 
     expect(result?.hasMoreCachedBack).toBe(false);
-    expect(result?.snapshotComplete).toBe(false);
     expect(paginateEventTimeline).not.toHaveBeenCalled();
     expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
+    expect(persistThreadEventCache.mock.calls[0]?.[5]).toBe(false);
   });
 });

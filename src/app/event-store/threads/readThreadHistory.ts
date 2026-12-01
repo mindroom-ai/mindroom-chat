@@ -1,0 +1,274 @@
+import {
+  EventTimelineSet,
+  EventType,
+  MatrixError,
+  MatrixEvent,
+  RelationType,
+  type IEvent,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
+import to from 'await-to-js';
+import { withBundledEditRoom } from '../../matrix/client/bundledEditRoom';
+import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { cloneRawEvent, getSerializedReplacementEventId } from '../../matrix/editEvent';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
+import { collectMessageEdits } from '../../matrix/room';
+import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
+import {
+  decryptWithoutCacheWriteThrough,
+  loadThreadCachedSnapshot,
+} from '../cache/eventRepository';
+import { THREAD_BATCH_SIZE } from '../cache/preloadSettings';
+import { isCompleteCachedThreadSnapshot } from '../cache/threadCacheSnapshot';
+import { enqueueThreadBackfillJob } from '../engine';
+import { MAX_THREAD_FETCH_ITERATIONS } from '../engine/threadRelationsFetcher';
+import type { BackfillScheduler } from '../engine/backfillScheduler';
+import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
+import { isThreadHistoryEvent, resolveHopRoom } from './threadFork';
+import { compareThreadRenderOrder } from './threadRenderUtils';
+
+export type ThreadHistory = {
+  events: MatrixEvent[];
+  edits?: MatrixEvent[];
+  complete: boolean;
+  unavailable?: boolean;
+};
+export type ThreadHistorySources = {
+  mx: MatrixClient;
+  room: Room;
+  sessionId?: string;
+  isCurrent: () => boolean;
+  scheduler?: BackfillScheduler;
+  drainToStart?: boolean;
+  revalidate?: boolean;
+  redactions?: readonly MatrixEvent[];
+};
+
+const unavailable = (error: unknown) =>
+  error instanceof MatrixError &&
+  (error.httpStatus === 403 ||
+    error.httpStatus === 404 ||
+    error.errcode === 'M_FORBIDDEN' ||
+    error.errcode === 'M_NOT_FOUND');
+
+export const copyThreadHistoryEvent = (source: MatrixEvent, raw = source.event) => {
+  const copy = new MatrixEvent(cloneRawEvent(raw));
+  const clear = source.getClearContent();
+  if (clear && !source.isDecryptionFailure() && !copy.isRedacted()) {
+    copy['setClearData']({ clearEvent: cloneRawEvent({ type: source.getType(), content: clear }) });
+  }
+  copy.status = source.status;
+  return copy;
+};
+
+const indexEvents = (events: readonly MatrixEvent[]) =>
+  new Map(
+    events.flatMap((event) => {
+      const id = event.getId();
+      return id ? [[id, event] as const] : [];
+    })
+  );
+
+/** Read beside the SDK timeline. An exhausted server read owns membership; SDK copies can supply keys, not rows. */
+export const readThreadHistory = async (
+  {
+    mx,
+    room,
+    sessionId,
+    scheduler,
+    isCurrent,
+    drainToStart,
+    revalidate,
+    redactions = [],
+  }: ThreadHistorySources,
+  threadId: string,
+  {
+    liveEvents = [],
+    forkPointId,
+  }: { liveEvents?: readonly MatrixEvent[]; forkPointId?: string } = {}
+): Promise<ThreadHistory> => {
+  const empty = { events: [], complete: false };
+  const mapEvent = (raw: Partial<IEvent>) =>
+    new MatrixEvent(
+      cloneRawEvent(
+        withBundledEditRoom({
+          ...raw,
+          room_id: raw.room_id ?? room.roomId,
+        })
+      )
+    );
+  const snapshot =
+    sessionId && !revalidate
+      ? await loadThreadCachedSnapshot({
+          sessionId,
+          roomId: room.roomId,
+          threadId,
+          limit: THREAD_BATCH_SIZE,
+          maxPages: MAX_THREAD_FETCH_ITERATIONS,
+          mapEvent,
+          // A read must not trigger legacy-edit cleanup.
+          deleteEvents: () => Promise.resolve(),
+          shouldContinue: isCurrent,
+        }).catch(() => undefined)
+      : undefined;
+  const thread = room.getThread(threadId);
+  const liveRoot = thread?.rootEvent ?? room.findEventById(threadId);
+  const live = indexEvents([...liveEvents, ...(thread ? getThreadTimelineEvents(thread) : [])]);
+  const cached = snapshot?.events ?? [];
+  const cachedById = indexEvents(cached);
+  const cachedRoot = cachedById.get(threadId);
+  const completeCache =
+    !!snapshot &&
+    !!(liveRoot ?? cachedRoot) &&
+    (!forkPointId || cachedById.has(forkPointId)) &&
+    [...live].every(
+      ([id, event]) =>
+        event.status ||
+        event.isRedacted() ||
+        !isThreadHistoryEvent(event, threadId) ||
+        id === threadId ||
+        cachedById.has(id)
+    ) &&
+    isCompleteCachedThreadSnapshot({
+      ...snapshot,
+      room,
+      threadId,
+      rootEvent: liveRoot,
+      cachedRootEvent: cachedRoot,
+      cachedEvents: cached.filter((event) => isThreadHistoryEvent(event, threadId)),
+      snapshotComplete: snapshot.snapshotComplete === true,
+      tailLoaded: snapshot.tailLoaded === true,
+    });
+  if (!isCurrent()) return empty;
+  const [error, page] =
+    !completeCache && scheduler
+      ? await to(
+          enqueueThreadBackfillJob({ mx, scheduler, room, threadId, drainToStart, mapEvent })
+        )
+      : [];
+  if (!isCurrent()) return empty;
+  if (unavailable(error)) return { ...empty, unavailable: true };
+  let root = cachedRoot?.isRedacted() ? cachedRoot : (liveRoot ?? cachedRoot);
+  if (!root && scheduler) {
+    const [rootError, raw] = await to(mx.fetchRoomEvent(room.roomId, threadId));
+    if (unavailable(rootError)) return { ...empty, unavailable: true };
+    if (raw) root = mapEvent(raw);
+  }
+  if (!isCurrent()) return empty;
+
+  const exhausted = !!page && !page.nextBatchToken;
+  const replies = indexEvents(
+    [...(exhausted ? [] : cached), ...(page?.events ?? [])].filter(
+      (event) => event.getRoomId() === room.roomId
+    )
+  );
+  if (root) replies.set(threadId, root);
+  for (const [id, event] of live) {
+    if (!replies.has(id) && (!exhausted || event.status) && isThreadHistoryEvent(event, threadId))
+      replies.set(id, event);
+  }
+  // SDK makeRedacted can move a thread row to the main timeline. Give it a private timeline and
+  // still let cache hydration consult the live room's redaction decisions.
+  const detachedRoom = Object.create(room) as Room;
+  const detachedTimeline = new EventTimelineSet(undefined).getLiveTimeline();
+  detachedRoom.getLiveTimeline = () => detachedTimeline;
+  const editsAuthoritative = exhausted && page.includesNestedRelations;
+  const detached = (event: MatrixEvent) => {
+    const id = event.getId();
+    const known = id ? (room.findEventById(id) ?? live.get(id)) : undefined;
+    let raw = withBundledEditRoom(event.event);
+    const bundleId = getSerializedReplacementEventId(event);
+    // A root from live state or cache is outside the replies response. Its stale bundle cannot
+    // override an authoritative nested-relations read.
+    if (id === threadId && editsAuthoritative && bundleId && !replies.has(bundleId)) {
+      const unsigned = { ...raw.unsigned };
+      const relations = { ...unsigned['m.relations'] };
+      delete relations[RelationType.Replace];
+      unsigned['m.relations'] = relations;
+      raw = { ...raw, unsigned };
+    }
+    const copy = copyThreadHistoryEvent(event.getClearContent() ? event : (known ?? event), raw);
+    const redaction =
+      event.getUnsigned().redacted_because ??
+      (known?.isRedacted()
+        ? (known.getUnsigned().redacted_because ?? {
+            type: EventType.RoomRedaction,
+            redacts: id,
+          })
+        : undefined);
+    if (redaction) copy.makeRedacted(new MatrixEvent(cloneRawEvent(redaction)), detachedRoom);
+    return copy;
+  };
+  const knownEdits = new Map<string, MatrixEvent>();
+  for (const [id, event] of replies) {
+    if (!isThreadHistoryEvent(event, threadId)) continue;
+    const sdk = room.findEventById(id) ?? live.get(id) ?? event;
+    const relations = thread?.timelineSet ?? room.getUnfilteredTimelineSet?.();
+    for (const edit of collectMessageEdits(id, sdk, relations, getSyncedEdit(id))) {
+      const editId = edit.getId();
+      if (editId && (!editsAuthoritative || replies.has(editId) || edit.status))
+        knownEdits.set(editId, edit);
+    }
+  }
+  const events = [
+    ...[...replies].map(([id, event]) => {
+      const copy = detached(event);
+      const sdkEdit = knownEdits.get(id);
+      return sdkEdit?.getClearContent() && !copy.getClearContent() && !copy.isRedacted()
+        ? copyThreadHistoryEvent(sdkEdit, copy.event)
+        : copy;
+    }),
+    ...[...knownEdits].filter(([id]) => !replies.has(id)).map(([, event]) => detached(event)),
+    ...[...cached, ...redactions]
+      .filter((event) => event.isRedaction() && event.getRoomId() === room.roomId)
+      .map(detached),
+  ];
+  hydrateCachedEvents({ room: detachedRoom, events });
+  if (scheduler) {
+    const encrypted = new Set(events.flatMap((event) => [event, getAppliedEdit(event) ?? event]));
+    await Promise.all(
+      [...encrypted]
+        .filter((event) => event.isEncrypted())
+        .map((event) => decryptWithoutCacheWriteThrough(mx, event))
+    );
+    hydrateCachedEvents({ room: detachedRoom, events });
+  }
+  if (!isCurrent()) return empty;
+  const rows = events
+    .filter((event) => isThreadHistoryEvent(event, threadId))
+    .sort(compareThreadRenderOrder);
+  const ids = indexEvents(rows);
+  return {
+    events: rows,
+    edits: [...new Set(events)].filter((event) => {
+      const relation = event.getRelation();
+      return (
+        relation?.rel_type === RelationType.Replace &&
+        !!relation.event_id &&
+        ids.has(relation.event_id)
+      );
+    }),
+    complete: completeCache || (exhausted && !!root),
+  };
+};
+
+export const loadForkHopHistory = (
+  sources: ThreadHistorySources,
+  roomId: string,
+  threadId: string,
+  forkPointId: string
+): Promise<ThreadHistory> => {
+  const { mx, room, isCurrent } = sources;
+  const parent = resolveHopRoom(mx, room, roomId);
+  if (!parent) return Promise.resolve({ events: [], complete: false, unavailable: true });
+  return readThreadHistory(
+    {
+      ...sources,
+      room: parent,
+      isCurrent: () => isCurrent() && resolveHopRoom(mx, room, roomId) === parent,
+    },
+    threadId,
+    { forkPointId }
+  );
+};
