@@ -1,7 +1,6 @@
-import { getAppliedEdit } from './protocol/untrustedContent';
 import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from './editEvent';
-import { getLatestEdit, isReadableEdit } from './room';
+import { getLatestEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
 
@@ -677,7 +676,7 @@ export const mergeSameIdEventRevision = ({
   // stale bundled edit can never transiently downgrade a newer streamed edit.
   const incomingEvent = new MatrixEvent(rawEvent);
   const incomingReplacement = getSerializedReplacementEvent(incomingEvent);
-  const currentReplacement = getAppliedEdit(liveEvent) ?? undefined;
+  const currentReplacement = liveEvent.replacingEvent() ?? undefined;
   const serializedLiveReplacement = getSerializedReplacementEvent(liveEvent);
   const isKnownRedactedEvent = createIsKnownRedacted(room, new Set<string>());
   const isKnownRedacted = (replacement: MatrixEvent | undefined): boolean =>
@@ -720,22 +719,16 @@ export const mergeSameIdEventRevision = ({
   let resolvedReplacement = latestReplacement;
   if (latestReplacement && latestReplacement !== currentReplacement) {
     const mappedReplacement = mapDetached(latestReplacement.event);
-    // Room may only have an unreadable timeline copy of this same edit.
     resolvedReplacement =
       isSameSenderEditEvent(liveEvent, mappedReplacement) && !isKnownRedacted(mappedReplacement)
-        ? getLatestEdit(liveEvent, [mappedReplacement, latestReplacement])
+        ? mappedReplacement
         : undefined;
   }
   if (currentReplacement !== resolvedReplacement) {
     liveEvent.makeReplaced(resolvedReplacement);
   }
 
-  // Keep the readable bundle while the applied edit waits for its key.
-  const bundled =
-    resolvedReplacement && !isReadableEdit(resolvedReplacement)
-      ? (getLatestEdit(liveEvent, validCandidates.filter(isReadableEdit)) ?? resolvedReplacement)
-      : resolvedReplacement;
-  const liveWithReplacement = withRawReplacement(liveEvent.event, bundled?.event);
+  const liveWithReplacement = withRawReplacement(liveEvent.event, resolvedReplacement?.event);
   if (liveWithReplacement !== liveEvent.event) {
     liveEvent.setUnsigned(liveWithReplacement.unsigned ?? {});
   }

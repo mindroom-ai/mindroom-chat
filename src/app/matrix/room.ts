@@ -398,7 +398,7 @@ export const isEventOrderedAfter = (a: MatrixEvent, b: MatrixEvent): boolean => 
 
 /**
  * The newest of the candidate replacements by the target's sender, by timestamp and then event
- * ID. For the same revision, prefer a readable copy, otherwise keep the earlier instance.
+ * ID. When both tie, the earlier candidate wins, so the result does not flip between equal copies.
  */
 export const getLatestEdit = (
   targetEvent: MatrixEvent,
@@ -406,13 +406,7 @@ export const getLatestEdit = (
 ): MatrixEvent | undefined =>
   editEvents.reduce<MatrixEvent | undefined>((latest, candidate) => {
     if (!isSameSenderEditEvent(targetEvent, candidate)) return latest;
-    if (!latest || isEventOrderedAfter(candidate, latest)) return candidate;
-    return candidate.getId() === latest.getId() &&
-      candidate.getTs() === latest.getTs() &&
-      isUnreadableYet(latest) &&
-      !isUnreadableYet(candidate)
-      ? candidate
-      : latest;
+    return !latest || isEventOrderedAfter(candidate, latest) ? candidate : latest;
   }, undefined);
 
 const getNewContent = (edit: MatrixEvent): Record<string, unknown> | undefined => {
@@ -495,7 +489,7 @@ const isUnreadableEdit = (edit: MatrixEvent): boolean =>
   (matchesEnum(edit.getType(), EventType.RoomMessageEncrypted) && !getNewContent(edit));
 
 /** Whether `getEditedEvent` can show `edit` once it is not redacted: it decrypted and replaces. */
-export const isReadableEdit = (edit: MatrixEvent): boolean =>
+const isReadableEdit = (edit: MatrixEvent): boolean =>
   !isUnreadableEdit(edit) && isUsableEdit(edit);
 
 /**
