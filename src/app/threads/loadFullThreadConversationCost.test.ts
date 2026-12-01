@@ -335,7 +335,7 @@ it('coalesces sync arrivals and edits into a fresh read', async () => {
   }
 });
 
-it.each(['membership loss', 'room deletion', 'redaction'] as const)(
+it.each(['membership loss', 'room deletion', 'redaction', 'v11 redaction'] as const)(
   'withdraws a published parent total and bar on %s during a pending reload',
   async (reason) => {
     const { mx, room, fetch, parent, controller, start, result, total } = fork();
@@ -376,7 +376,9 @@ it.each(['membership loss', 'room deletion', 'redaction'] as const)(
             ...raw('$redaction', 21),
             room_id: parent.roomId,
             type: EventType.RoomRedaction,
-            redacts: '$cut',
+            ...(reason === 'v11 redaction'
+              ? { content: { redacts: '$cut' } }
+              : { redacts: '$cut' }),
           })
         );
       }
@@ -386,7 +388,7 @@ it.each(['membership loss', 'room deletion', 'redaction'] as const)(
       finishLeaf(leaf);
       await vi.waitFor(() => expect(total()).toBe(2));
       expect(result()?.cost?.replies).toEqual([{ eventId: '$two', usd: 2 }]);
-      if (reason !== 'redaction') {
+      if (reason === 'membership loss' || reason === 'room deletion') {
         expect(result()?.status).toBe('unavailable');
         expect(result()?.cost?.complete).toBe(false);
       }

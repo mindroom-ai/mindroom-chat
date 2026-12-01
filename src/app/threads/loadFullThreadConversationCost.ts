@@ -41,10 +41,10 @@ const hasAmounts = (run: AiRunInfo) =>
 
 export const watchConversationCost = (
   { threadId, mx, room, viewerId, ignoredUserIds, ...sources }: CostArgs,
-  signal: AbortSignal,
+  lifetime: AbortSignal,
   publish: (read: CostRead) => void
 ) => {
-  if (signal.aborted) return;
+  if (lifetime.aborted) return;
   let threads = new Map<string, Set<string>>();
   const redactions = new Map<string, MatrixEvent>();
   // Only IDs are queued during a drain. No sync object can extend the detached snapshot.
@@ -60,18 +60,17 @@ export const watchConversationCost = (
     else threads.set(roomId, new Set([id]));
   };
   const refresh = ({ clear = false } = {}) => {
-    if (signal.aborted) return;
+    if (lifetime.aborted) return;
     if (clear && displayed) {
       displayed = undefined;
       publish({ status: 'loading' });
     }
     if (read?.signal.aborted) return;
     read?.abort();
-    queueMicrotask(() => {
-      if (!signal.aborted) void load();
-    });
+    queueMicrotask(() => void load());
   };
   const load = async () => {
+    if (lifetime.aborted) return;
     read = new AbortController();
     const current = read.signal;
     arrival = false;
@@ -83,7 +82,7 @@ export const watchConversationCost = (
       { ...sources, mx, room, signal: current, onThread, redactions: [...redactions.values()] },
       threadId
     ).catch(() => undefined);
-    if (current.aborted) return;
+    if (lifetime.aborted || current.aborted) return;
     if (!history || history.unavailable) {
       displayed = undefined;
       return publish({ status: history ? 'unavailable' : 'failed' });
@@ -133,7 +132,8 @@ export const watchConversationCost = (
     const ids = threads.get(roomId);
     if (event.isRedaction()) {
       if (!ids && !displayed?.rooms.has(roomId)) return;
-      const id = event.getAssociatedId();
+      const redacts: unknown = event.getContent().redacts;
+      const id = event.getAssociatedId() ?? (typeof redacts === 'string' ? redacts : undefined);
       if (!id || redactions.has(id)) return;
       const relevant = held?.has(id) || displayed?.rows.has(id);
       if (held && !relevant) return;
@@ -195,7 +195,7 @@ export const watchConversationCost = (
   mx.on(ClientEvent.DeleteRoom, onDeleteRoom);
   mx.on(RoomEvent.MyMembership, onMembership);
   mx.on(MatrixEventEvent.Decrypted, onDecrypted);
-  signal.addEventListener(
+  lifetime.addEventListener(
     'abort',
     () => {
       read?.abort();

@@ -5,7 +5,10 @@ import { Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { ProviderModelIcon } from '../../ui/ProviderModelIcon';
 import { IconTooltip } from '../../ui/IconTooltip';
-import type { ThreadConversationCost } from '../../event-store/threads/threadConversationCost';
+import {
+  unknownRunAmounts,
+  type ThreadConversationCost,
+} from '../../event-store/threads/threadConversationCost';
 import { useThreadConversationCost } from '../../event-store/threads/useThreadConversationCost';
 import { MICROS_PER_USD, type AiRunInfo } from '../../matrix/protocol/aiRun';
 import {
@@ -202,16 +205,14 @@ const replyCountLabel = (t: TFunction, count: number, historyComplete?: boolean)
   );
 
 function CostCard({
-  costUsd,
-  subagentsCostUsd,
+  info,
   eventId,
   threadCost,
   loading,
   historyFailed,
   retry,
 }: {
-  costUsd: number | undefined;
-  subagentsCostUsd: number | undefined;
+  info: AiRunInfo;
   eventId?: string;
   threadCost?: ThreadConversationCost;
   loading: boolean;
@@ -220,6 +221,7 @@ function CostCard({
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
+  const { costUsd, subagentsCostUsd } = info;
   const throughReply =
     (eventId ? threadCost?.byEventId.get(eventId) : undefined) ??
     (historyFailed && !threadCost
@@ -230,7 +232,7 @@ function CostCard({
               0
             ) / MICROS_PER_USD,
           replyCount: 1,
-          hasUnknownCost: true,
+          hasUnknownCost: unknownRunAmounts(info, {}).cost,
         }
       : undefined);
   const index =
@@ -279,7 +281,7 @@ function CostCard({
               <>
                 {conversationCost && <span className={css.CostValue}>{conversationCost}</span>}
                 <span className={css.CostNote}>
-                  {threadCost && throughReply?.hasUnknownCost
+                  {throughReply?.hasUnknownCost
                     ? t('mindroomUi.messages.mindroomReplyDetails.someSpendUnknown', {
                         replies: replyCount,
                       })
@@ -474,8 +476,7 @@ export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: str
       )}
       {showCost ? (
         <CostCard
-          costUsd={info.costUsd}
-          subagentsCostUsd={info.subagentsCostUsd}
+          info={info}
           eventId={eventId}
           threadCost={threadCost}
           loading={loading}

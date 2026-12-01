@@ -207,6 +207,25 @@ describe('ReplyDetails', () => {
     expect(text()).not.toContain('some spend unknown');
   });
 
+  it.each([
+    {
+      label: 'explicit unknown spend',
+      info: { costUnknown: true, subagentsCostUsd: 0.42 },
+      unknown: true,
+    },
+    {
+      label: 'cancelled without own spend',
+      info: { status: 'cancelled', subagentsCostUsd: 0.42 },
+      unknown: true,
+    },
+    { label: 'ordinary priced reply', info: { costUsd: 0.42 }, unknown: false },
+  ])('labels the failed history fallback for $label', ({ info, unknown }) => {
+    render(info, '$r1', undefined, { status: 'failed' });
+    expect(costCard()?.textContent).toContain('1 loaded reply');
+    if (unknown) expect(costCard()?.textContent).toContain('some spend unknown');
+    else expect(costCard()?.textContent).not.toContain('some spend unknown');
+  });
+
   it('requests history and shows the loading, retry, and exact states from its owner', () => {
     const read = vi.fn<ReadConversationCost>();
     const initial = renderToStaticMarkup(

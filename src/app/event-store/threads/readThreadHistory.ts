@@ -32,6 +32,7 @@ import {
   resolveHopRoom,
 } from './threadFork';
 import { compareThreadRenderOrder } from './threadRenderUtils';
+import { isConfirmedMatrixEventId } from './threadRouteUtils';
 
 export type ThreadHistory = {
   events: MatrixEvent[];
@@ -108,32 +109,31 @@ const readHop = async (
   const rootVerified = !!fetchedRoot && inRoom(fetchedRoot) && fetchedRoot.getId() === threadId;
   const editsAuthoritative = exhausted && page.includesNestedRelations && rootVerified;
   const thread = editsAuthoritative ? undefined : room.getThread(threadId);
-  const roomRoot = editsAuthoritative ? undefined : room.findEventById(threadId);
-  const liveRoot = thread?.rootEvent ?? roomRoot;
+  const fallback = editsAuthoritative
+    ? []
+    : [
+        thread?.rootEvent,
+        room.findEventById(threadId),
+        ...liveEvents,
+        ...(thread ? getThreadTimelineEvents(thread) : []),
+      ].filter((row): row is MatrixEvent => !!row && !row.status && inRoom(row));
+  const liveRoot = isConfirmedMatrixEventId(threadId)
+    ? fallback.find((row) => row.getId() === threadId)
+    : undefined;
   const root = rootVerified
     ? fetchedRoot
-    : liveRoot && inRoom(liveRoot) && mapEvent(withoutRawReplacement(liveRoot.event));
+    : liveRoot && mapEvent(withoutRawReplacement(liveRoot.event));
   const rowsById = new Map<string, MatrixEvent>();
   const fallbackEdits = new Map<string, Map<string, MatrixEvent>>();
-  if (!editsAuthoritative) {
-    // Local edits are evidence only; rendering may have folded stale metadata into their content.
-    for (const row of [
-      thread?.rootEvent,
-      roomRoot,
-      ...liveEvents,
-      ...(thread ? getThreadTimelineEvents(thread) : []),
-    ]) {
-      const id = row?.getId();
-      if (!row || !id || row.status || !inRoom(row) || !isThreadHistoryEvent(row, threadId))
-        continue;
-      const timeline = (id !== threadId && thread?.timelineSet) || room.getUnfilteredTimelineSet();
-      const known = fallbackEdits.get(id) ?? new Map<string, MatrixEvent>();
-      for (const edit of collectMessageEdits(id, row, timeline, getSyncedEdit(id)))
-        known.set(edit.getId() ?? '', edit);
-      if (known.size) fallbackEdits.set(id, known);
-      if (!exhausted && id !== threadId)
-        rowsById.set(id, mapEvent(withoutRawReplacement(row.event)));
-    }
+  // Local edits are evidence only; rendering may have folded stale metadata into their content.
+  for (const row of fallback) {
+    const id = row.getId();
+    if (!id || !isThreadHistoryEvent(row, threadId)) continue;
+    const timeline = (id !== threadId && thread?.timelineSet) || room.getUnfilteredTimelineSet();
+    const known = fallbackEdits.get(id) ?? new Map<string, MatrixEvent>();
+    for (const edit of collectMessageEdits(id, row, timeline)) known.set(edit.getId() ?? '', edit);
+    if (known.size) fallbackEdits.set(id, known);
+    if (!exhausted && id !== threadId) rowsById.set(id, mapEvent(withoutRawReplacement(row.event)));
   }
   for (const row of remote) {
     const id = row.getId();
@@ -154,7 +154,7 @@ const readHop = async (
     room,
     collectKnownRedactedEventIds(
       room,
-      batch.map(({ event }) => event)
+      [...batch, ...fallback].map(({ event }) => event)
     )
   );
   applyCachedRedactions(room, batch);
@@ -188,15 +188,18 @@ const readHop = async (
   await Promise.all(decryptions);
   if (dialog.aborted || shutdown.aborted) return emptyHistory();
   const supersedableIds = new Set<string>();
-  for (const [id, candidates] of fallbackEdits) {
-    const row = targets.get(id);
-    const missing = [...candidates].filter(
-      ([key, edit]) => !editsById.has(key) && !isKnownRedacted(edit)
+  for (const [id, row] of targets) {
+    if (!id || editsAuthoritative) continue;
+    const candidates = [...(fallbackEdits.get(id)?.values() ?? [])];
+    const synced = getSyncedEdit(id);
+    if (synced && inRoom(synced) && synced.getSender() === row.getSender()) candidates.push(synced);
+    const missing = candidates.filter(
+      (edit) => !editsById.has(edit.getId() ?? '') && !isKnownRedacted(edit)
     );
-    if (!row || !missing.length) continue;
+    if (!missing.length) continue;
     const serverCandidates = edits.filter((edit) => edit.getRelation()?.event_id === id);
     const { aiRunSource } = resolveMessageEdits(row, serverCandidates);
-    if (missing.some(([, edit]) => !aiRunSource || isEventOrderedAfter(edit, aiRunSource)))
+    if (missing.some((edit) => !aiRunSource || isEventOrderedAfter(edit, aiRunSource)))
       supersedableIds.add(id);
   }
   return { events, edits, complete: editsAuthoritative, supersedableIds };

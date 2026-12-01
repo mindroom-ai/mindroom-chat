@@ -1,4 +1,5 @@
 import {
+  ClientEvent,
   createClient,
   EventType,
   HTTPError,
@@ -9,6 +10,7 @@ import {
   type IEvent,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { getEditedEvent, resolveMessageEdits } from '../../matrix/room';
 import { createBackfillScheduler } from '../engine/backfillScheduler';
 import { readThreadHistory, type ThreadHistory } from './readThreadHistory';
@@ -151,6 +153,65 @@ it('excludes supersedable spend even after an exhausted shallow response', async
   expect(subtotal?.historyComplete).toBe(false);
   expect(subtotal?.byEventId.get('$two')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: true });
 });
+
+it('excludes an offscreen reply superseded by a synced edit on an exhausted shallow read', async () => {
+  const {
+    sources: { mx },
+    fetch,
+    read,
+  } = fixture();
+  const stop = keepSyncedEdits(mx);
+  try {
+    mx.emit(ClientEvent.Event, new MatrixEvent(edit('$correction', 3, '$one', run(1))));
+    const page = { chunk: [reply('$one', 2, 5), reply('$two', 4, 2)], recursion_depth: 0 };
+    fetch.mockResolvedValue(page);
+    const subtotal = cost(await read());
+    expect(subtotal?.historyComplete).toBe(false);
+    expect(subtotal?.byEventId.get('$two')).toEqual({
+      usd: 2,
+      replyCount: 1,
+      hasUnknownCost: true,
+    });
+  } finally {
+    stop();
+    keepSyncedEdits(mx)(); // Clear the process-wide edit map for the other fixtures.
+  }
+});
+
+it.each(['cache-only root', 'rendered root tombstone'])(
+  'keeps the correct offline subtotal with a %s',
+  async (kind) => {
+    const {
+      sources: { room },
+      fetch,
+      fetchRoot,
+      read,
+    } = fixture();
+    const priced = raw('$root', 1, run(5));
+    const tombstone = kind === 'rendered root tombstone';
+    const rendered = new MatrixEvent(structuredClone(priced));
+    if (tombstone) {
+      vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+        id === '$root' ? new MatrixEvent(structuredClone(priced)) : undefined
+      );
+      rendered.makeRedacted(
+        new MatrixEvent({
+          ...raw('$redaction', 3),
+          type: EventType.RoomRedaction,
+          redacts: '$root',
+        }),
+        room
+      );
+    }
+    fetchRoot.mockRejectedValue(new HTTPError('offline', 503));
+    fetch.mockRejectedValue(new HTTPError('offline', 503));
+    const liveEvents = [rendered, new MatrixEvent(reply('$two', 2, 2))];
+    const subtotal = cost(await read({ liveEvents }));
+    expect(subtotal?.historyComplete).toBe(false);
+    expect(subtotal?.byEventId.get('$two')?.usd).toBe(tombstone ? 2 : 7);
+    if (tombstone) expect((await read({ liveEvents, cutoffEventId: '$root' })).events).toEqual([]);
+  }
+);
 
 it('excludes a stale offline SDK root price using the rendered root replacement', async () => {
   const {

@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { MatrixEventEvent, ThreadEvent, type MatrixEvent, type Thread } from 'matrix-js-sdk';
+import {
+  anySignal,
+  MatrixEventEvent,
+  ThreadEvent,
+  type MatrixEvent,
+  type Thread,
+} from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
@@ -369,10 +375,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const costRows = useLatestRef(readThreadEvents);
   const threadConversationCost = useMemo(() => {
     const read: ReadConversationCost = (signal, publish) => {
+      const { signal: lifetime } = anySignal([signal, engine.scheduler.abortSignal()]);
+      if (lifetime.aborted) return;
       publish({ status: 'loading' });
       void import('../threads/loadFullThreadConversationCost')
         .then(({ watchConversationCost }) => {
-          if (signal.aborted) return;
+          if (lifetime.aborted) return;
           watchConversationCost(
             {
               mx,
@@ -384,12 +392,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
               viewerId,
               ignoredUserIds: ignoredUsersSet,
             },
-            signal,
+            lifetime,
             publish
           );
         })
         .catch(() => {
-          if (!signal.aborted) publish({ status: 'failed' });
+          if (!lifetime.aborted) publish({ status: 'failed' });
         });
     };
     return { read };
