@@ -158,7 +158,12 @@ export const MessageOptionsBar = style([
   glassDenseOverBackdrop,
   {
     padding: compactToolbarPadding,
-    borderRadius: `calc(${compactToolbarButtonRadius} + ${compactToolbarPadding} + ${config.borderWidth.B300})`,
+    selectors: {
+      '&&&': {
+        borderRadius: `calc(${compactToolbarButtonRadius} + ${compactToolbarPadding} + ${config.borderWidth.B300})`,
+        vars: { [config.radii.R300]: config.radii.R400 },
+      },
+    },
   },
 ]);
 

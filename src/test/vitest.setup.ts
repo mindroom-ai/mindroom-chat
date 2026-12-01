@@ -145,6 +145,10 @@ vi.mock('../app/messages/reply/ReplyDetails.css', () => {
 });
 vi.mock('../app/ui/glass/Surface.css', () => ({
   inheritSurface: 'surface-inherit',
+  menuSurface: 'menu-surface',
+  menuRadius: '0.875rem',
+  menuItemRadius: '0.625rem',
+  floatingCardSurface: 'floating-card-surface',
 }));
 vi.mock('../app/ui/styles/RoomOverlay.css', () => ({
   Header: 'room-header',

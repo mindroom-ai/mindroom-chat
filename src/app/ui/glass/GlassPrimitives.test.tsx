@@ -5,6 +5,7 @@ import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, Header, Menu, Modal, Surface } from './GlassPrimitives';
 import { ScrollHeaderProvider } from './SurfaceContext';
+import { menuSurface } from './Surface.css';
 
 vi.unmock('./GlassPrimitives');
 vi.mock('../styles/ContainerColor.css', () => ({
@@ -81,6 +82,14 @@ describe('shared surface appearance', () => {
       expect(pointAt(element)).toBe('75%');
     }
   );
+
+  it.each(['glass', 'plain', 'inherit'] as const)('applies the menu shape in %s', (appearance) => {
+    act(() => root.render(<Menu appearance={appearance} className="caller-style" />));
+    expect(container.firstElementChild?.className.split(' ').slice(-2)).toEqual([
+      menuSurface,
+      'caller-style',
+    ]);
+  });
 
   it('inherits nested headers, honors explicit overrides, and gives portal menus their own glass', () => {
     act(() =>

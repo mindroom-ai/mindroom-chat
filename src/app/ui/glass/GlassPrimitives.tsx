@@ -27,7 +27,7 @@ import {
   useScrollHeaderContext,
   useSurfaceContext,
 } from './SurfaceContext';
-import { inheritSurface } from './Surface.css';
+import { inheritSurface, menuSurface } from './Surface.css';
 import { DialogNoticeSlot } from '../noticeSlots';
 import { MenuRoleProvider, useMenuBehaviour, useMenuItemRole } from './menuBehaviour';
 import { useScrolledBeneath } from './useScrolledBeneath';
@@ -150,6 +150,7 @@ export const Menu = as<'div', MenuProps>(
                 surface.className,
                 appearance === 'glass' && glassScrollPanel,
                 appearance === 'glass' && glassFloating,
+                menuSurface,
                 className
               )}
             />

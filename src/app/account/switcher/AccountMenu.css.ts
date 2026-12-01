@@ -107,7 +107,7 @@ export const ManageButton = style({
   alignItems: 'center',
   flexShrink: 0,
   border: 0,
-  borderRadius: config.radii.R300,
+  borderRadius: config.radii.R400,
   paddingBlock: toRem(2),
   paddingInline: toRem(6),
   marginInlineEnd: toRem(-6),
