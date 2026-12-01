@@ -88,9 +88,7 @@ type VirtualizerInternals = {
   itemSizeCacheVersion?: number;
   _holdOffset?: number;
   _canWriteScroll?: () => boolean;
-  _lastElementOffset?: number | null;
-  _clampedAdjustment?: unknown;
-  pendingWrite?: { target: number } | null;
+  _unseenLiveOffset?: () => number | null;
   applyScrollAdjustment?: (delta: number) => boolean;
   pendingScrollAnchor?: unknown;
   scrollState?: { phase?: string } | null;
@@ -447,23 +445,9 @@ export const useTimelineScrollLedgerController = ({
       if (widthUnreportedRef.current !== undefined) unrenderedInRowReportRef.current = true;
       const internal = asInternals(instance);
       const holdOffset = readVirtualizerHoldOffset(instance);
-      let offset = instance.scrollOffset ?? 0;
-      // The compositor can bring a row into view before the scroll event updates the cache.
-      if (
-        holdOffset === 0 &&
-        !hasPendingVirtualizerAnchor(instance) &&
-        internal?._clampedAdjustment == null &&
-        internal?._lastElementOffset != null &&
-        instance.scrollElement != null
-      ) {
-        const live = instance.scrollElement.scrollTop;
-        if (
-          live !== internal._lastElementOffset &&
-          (internal.pendingWrite == null || Math.abs(live - internal.pendingWrite.target) >= 1.5)
-        ) {
-          offset = live;
-        }
-      }
+      const offset = !hasPendingVirtualizerAnchor(instance)
+        ? (internal?._unseenLiveOffset?.() ?? instance.scrollOffset ?? 0)
+        : (instance.scrollOffset ?? 0);
       const above = instance.itemSizeCache?.has(item.key)
         ? item.end <= offset
         : item.start < offset;

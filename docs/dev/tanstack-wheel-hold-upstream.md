@@ -12,8 +12,7 @@ On desktop WebKit, synchronous `scrollTop` corrections during wheel input can fi
 
 ```diff
 -  const offset = this.getScrollOffset() // in applyScrollAdjustment() else-branch
-+  const live = this._holdOffset === 0 && this._clampedAdjustment === null ? this._readElementOffset() : null
-+  const offset = live !== null && this._lastElementOffset !== null && live !== this._lastElementOffset && (this.pendingWrite === null || !approxEqual(live, this.pendingWrite.target)) ? this._toLayoutOffset(live) : this.getScrollOffset()
++  const offset = this._unseenLiveOffset() ?? this.getScrollOffset()
 -  if (this.pendingWrite === write) this.scrollOffset += delta
 -  if (this.scrollOffset < 0) this.scrollOffset = 0
 +  if (this.pendingWrite === write) this.scrollOffset = offset + delta
@@ -121,4 +120,4 @@ On desktop WebKit, synchronous `scrollTop` corrections during wheel input can fi
 
 Save the anchor's original start. If that start does not move, leave the offset alone rather than clamping it to zero. Clamping an unchanged negative iOS overscroll or held layout offset manufactures a jump.
 
-Extend PR 2's live-offset check to anchor capture in `setOptions()`. When the compositor moves `scrollTop` from `500` to `460` before the scroll event, a `100px` prepend should land at `560`, not `600`. Ignore known writes, holds, outstanding clamps, and commands awaiting readback. Do not repeat the check in `_willUpdate()`: by then the new DOM may have clamped `scrollTop` on shrink, or a mount ref may already have applied a measurement correction.
+Share PR 2's `_unseenLiveOffset()` helper across `applyScrollAdjustment()`, anchor capture in `setOptions()`, and the timeline's resize policy. When the compositor moves `scrollTop` from `500` to `460` before the scroll event, a `100px` prepend should land at `560`, not `600`. Ignore known writes, holds, outstanding clamps, and commands awaiting readback. Do not repeat the check in `_willUpdate()`: by then the new DOM may have clamped `scrollTop` on shrink, or a mount ref may already have applied a measurement correction.

@@ -353,6 +353,7 @@ test.describe('thread timeline jumps reproducers', () => {
     }) => {
       const fixture = requireFixture(setup);
       const targets = fixture.editTargets.slice(2 * index, 2 * index + 2);
+      expect(targets).toHaveLength(2);
       const editsReady = holdResponse();
       const resumeSync = holdResponse();
       let pauseSync = false;
@@ -405,6 +406,8 @@ test.describe('thread timeline jumps reproducers', () => {
             expect(await count()).toBe(beforeCount);
             expect(r.maxRowJumpPx, JSON.stringify(r.jumps.slice(0, 4))).toBeLessThanOrEqual(4);
             expect(r.maxAnchorDriftPx).toBeLessThanOrEqual(20);
+            expect(r.lostPlaceFrames).toBe(0);
+            expect(r.minVisibleCount).toBeGreaterThan(0);
           } finally {
             editsReady.release();
             resumeSync.release();

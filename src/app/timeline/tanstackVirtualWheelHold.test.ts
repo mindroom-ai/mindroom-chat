@@ -84,6 +84,7 @@ describe('TanStack virtual-core end anchor across estimate rebuilds', () => {
 
   it('does not write during negative overscroll when the anchor did not move', () => {
     const { el, v, scrollTo } = mountVirtualizer('end', 0);
+    scroll(el);
     el.scrollTop = -20;
     v.setOptions({ ...v.options, getItemKey: (i) => i });
     v._willUpdate();
