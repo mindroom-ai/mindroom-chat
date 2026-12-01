@@ -28,6 +28,7 @@ import { hasUnsavedRoomCacheGap, whenRoomCacheGapsSaved } from './cacheStoreGap'
 import {
   applyRoomOfflineProgressPatch,
   OFFLINE_SCOPE,
+  readRoomOfflineProgress,
   type RoomOfflineProgressPatch,
 } from './cacheStoreMeta';
 import {
@@ -2045,75 +2046,43 @@ export const loadCachedStandaloneRootsForRoom = async ({
   before?: CursorAnchor | undefined;
   signal?: AbortSignal;
 }) => {
-  if (signal?.aborted) return undefined;
-  const db = await openCacheStore(sessionId);
-  const lower = [roomId, ROOM_SCOPE, 0, ''];
-  const upper = [roomId, ROOM_SCOPE, MAX_EVENT_TS, MAX_EVENT_ID];
-  let meta: CachedMetaRecord | undefined;
-  let progress: CachedMetaRecord | undefined;
-  const events: IEvent[] = [];
+  const events: (Partial<IEvent> & Pick<IEvent, 'event_id'>)[] = [];
   let nextBefore = before;
-  if (db) {
-    let firstPage = true;
-    while (!signal?.aborted) {
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
-        const store = tx.objectStore(EVENTS_STORE);
-        if (firstPage) {
-          const metaStore = tx.objectStore(META_STORE);
-          const roomMeta = metaStore.get(buildMetaKey(roomId, ROOM_SCOPE));
-          const offlineMeta = metaStore.get(buildMetaKey(roomId, OFFLINE_SCOPE));
-          roomMeta.onsuccess = () => {
-            meta = roomMeta.result as CachedMetaRecord | undefined;
-          };
-          offlineMeta.onsuccess = () => {
-            progress = offlineMeta.result as CachedMetaRecord | undefined;
-          };
-          firstPage = false;
-        }
-        const edge = nextBefore;
-        nextBefore = undefined;
-        const take = ({ rawEvent }: CachedEventRecord) => {
-          if (isRawStandaloneRootCandidate(rawEvent, roomId)) events.push(rawEvent as IEvent);
-        };
-        if (maxRoots > 0) {
-          const range = IDBKeyRange.bound(
-            lower,
-            edge ? [roomId, ROOM_SCOPE, edge.ts, edge.eventId] : upper,
-            false,
-            !!edge
-          );
-          const page = store.index(EVENTS_BY_SCOPE_TS_INDEX).openCursor(range, 'prev');
-          let rows = 0;
-          let last: CachedEventRecord | undefined;
-          page.onsuccess = () => {
-            const cursor = page.result;
-            if (!cursor) return;
-            // Look ahead one row so a page ending exactly on the limit has no false continuation.
-            if (last && (rows >= 128 || events.length >= maxRoots)) {
-              nextBefore = { ts: last.ts, eventId: last.eventId };
-              return;
-            }
-            last = cursor.value as CachedEventRecord;
-            take(last);
-            rows += 1;
-            cursor.continue();
-          };
-        }
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error);
-      });
-      if (signal?.aborted || !nextBefore || events.length >= maxRoots) break;
-      // eslint-disable-next-line no-await-in-loop
-      await yieldMacrotask();
+  let hasGap = false;
+  /* eslint-disable no-await-in-loop -- Release IndexedDB between bounded room-scope pages. */
+  while (!signal?.aborted && events.length < maxRoots) {
+    const page = await runScopedCursor({
+      sessionId,
+      roomId,
+      scope: ROOM_SCOPE,
+      limit: 128,
+      ...(nextBefore ? { upperBound: nextBefore } : {}),
+      shouldSkip: () => false,
+    });
+    if (signal?.aborted) return undefined;
+    hasGap = !!page.meta?.tailDiscontinuity;
+    let i = 0;
+    for (; i < page.events.length && events.length < maxRoots; i += 1) {
+      const raw = page.events[i]!;
+      if (isRawStandaloneRootCandidate(raw, roomId)) events.push(raw);
     }
+    const last = page.events[i - 1];
+    nextBefore =
+      last && (page.hasMoreBefore || i < page.events.length)
+        ? { ts: last.origin_server_ts, eventId: last.event_id }
+        : undefined;
+    if (!nextBefore || events.length >= maxRoots) break;
+    await yieldMacrotask();
   }
+  /* eslint-enable no-await-in-loop */
   if (signal?.aborted) return undefined;
-  return {
-    events,
-    hasGap: !!meta?.tailDiscontinuity || hasUnsavedRoomCacheGap(sessionId, roomId),
-    offline: progress?.offline,
-    nextBefore,
-  };
+  const offline = await readRoomOfflineProgress(sessionId, roomId);
+  return signal?.aborted
+    ? undefined
+    : {
+        events,
+        nextBefore,
+        offline,
+        hasGap: hasGap || hasUnsavedRoomCacheGap(sessionId, roomId),
+      };
 };

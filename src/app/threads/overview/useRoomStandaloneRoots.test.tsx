@@ -363,18 +363,7 @@ it('keeps an encrypted reference in the catalog but renders it only after visibl
       },
     };
     await saveRoomEventsToCache(sessionId, roomId, [encrypted], null);
-    vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
-      event['setClearData']({
-        clearEvent: {
-          type: 'm.room.message',
-          content: {
-            msgtype: 'm.bad.encrypted',
-            body: 'Missing keys',
-            'm.relates_to': encrypted.content['m.relates_to'],
-          },
-        },
-      });
-    });
+    vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
     const { result } = renderHook(
       () => {
         const { standaloneRoots } = useRoomStandaloneRoots(room, true);
@@ -394,7 +383,7 @@ it('keeps an encrypted reference in the catalog but renders it only after visibl
       { wrapper }
     );
     await waitFor(() => expect(result.current.standaloneRoots).toHaveLength(1));
-    expect(result.current.standaloneRoots[0]?.isDecryptionFailure()).toBe(true);
+    expect(result.current.standaloneRoots[0]?.getType()).toBe('m.room.encrypted');
     expect(result.current.cards).toEqual([]);
     act(() => {
       const candidate = result.current.standaloneRoots[0]!;

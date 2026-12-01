@@ -12,15 +12,16 @@ import { abortableDelay, waitForScheduledWork } from '../../lib/waitForScheduled
 import {
   getSerializedReplacementEvent,
   getSerializedReplacementEventId,
-  isSameSenderEditEvent,
 } from '../../matrix/editEvent';
 import { isKnownRedactedEventId, mergeSameIdEventRevision } from '../../matrix/eventRevision';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
-import { waitForInteractionIdle } from '../../navigation/interactionIdle';
+import {
+  isBackgroundInteractionBusy,
+  waitForInteractionIdle,
+} from '../../navigation/interactionIdle';
 import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
 import {
   captureRoomCacheLease,
-  createPreferLiveEventMapper,
   decryptWithoutCacheWriteThrough,
   isRawStandaloneRootCandidate,
   loadCachedStandaloneRootsForRoom,
@@ -134,7 +135,8 @@ export const reconcileRoomStandaloneRootEvent = (room: Room, event: MatrixEvent 
   }
   if (event.getRoomId() && event.getRoomId() !== room.roomId) return;
   const id = event.getId();
-  const targetId = event.getAssociatedId();
+  const relation = event.getRelation();
+  const targetId = event.isRedaction() ? event.getAssociatedId() : relation?.event_id;
   const redactedId = event.isRedaction() ? targetId : event.isRedacted() ? id : undefined;
   const root =
     catalog.roots.get(id ?? '') ??
@@ -154,7 +156,7 @@ export const reconcileRoomStandaloneRootEvent = (room: Room, event: MatrixEvent 
     if (!target || !mayRedact(room, event, target)) return;
   }
   if (id && event.isRedacted() && root.getId() === id) catalog.roots.set(id, event);
-  else if (redactedId || event.getRelation()?.rel_type === RelationType.Replace)
+  else if (redactedId || relation?.rel_type === RelationType.Replace)
     hydrateCachedEvents({ room, events: [root, ...(edit ? [edit] : []), event] });
   publish(room, catalog, true);
 };
@@ -182,32 +184,27 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
   const current = () => !signal.aborted && catalog.isCurrent();
   const downloading = () => offline?.isHistoryDownloadActive(room.roomId);
   const mapEvent = mx.getEventMapper({ decrypt: false });
-  const mapper = createPreferLiveEventMapper(room, mapEvent);
-  const add = async (events: (Partial<IEvent> & Pick<IEvent, 'event_id'>)[], refresh: boolean) => {
+  const add = async (events: (Partial<IEvent> & Pick<IEvent, 'event_id'>)[], cached: boolean) => {
     for (let offset = 0; offset < events.length && current(); offset += PAGE_SIZE) {
       const batch = events.slice(offset, offset + PAGE_SIZE).flatMap((raw) => {
         const held = catalog.roots.get(raw.event_id);
-        if ((!refresh && held) || isKnownRedactedEventId(room, raw.event_id)) return [];
+        if ((!cached && held) || isKnownRedactedEventId(room, raw.event_id)) return [];
         const rawEvent = raw.room_id ? raw : { ...raw, room_id: room.roomId };
+        const liveEvent = room.findEventById(raw.event_id) ?? held;
         return [
-          held && !room.findEventById(raw.event_id)
-            ? mergeSameIdEventRevision({ room, mapEvent, liveEvent: held, rawEvent })
-            : mapper(rawEvent),
+          liveEvent
+            ? mergeSameIdEventRevision({ room, mapEvent, liveEvent, rawEvent })
+            : mapEvent(rawEvent),
         ];
       });
       await Promise.all(
         batch.map(async (event) => {
           await decryptWithoutCacheWriteThrough(mx, event);
-          const edit = getAppliedEdit(event) ?? getSerializedReplacementEvent(event);
-          if (!edit) return;
-          edit.event.room_id ??= room.roomId;
-          await decryptWithoutCacheWriteThrough(mx, edit);
-          if (
-            edit.getClearContent() &&
-            !edit.isDecryptionFailure() &&
-            isSameSenderEditEvent(event, edit)
-          )
-            event.makeReplaced(edit);
+          const edit = getAppliedEdit(event);
+          if (edit) {
+            edit.event.room_id ??= room.roomId;
+            await decryptWithoutCacheWriteThrough(mx, edit);
+          }
         })
       );
       if (!current()) return;
@@ -216,6 +213,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
         const id = event.getId();
         if (!id || !standalone(room, event, id)) return;
         catalog.roots.set(id, event);
+        if (cached) catalog.cachedIds.add(id);
         room
           .getUnfilteredTimelineSet()
           .relations?.getChildEventsForEvent(id, RelationType.Replace, event.getType())
@@ -240,9 +238,8 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     const { events, ...cache } = result;
     await add(events, true);
     if (!current()) return;
-    const ids = new Set(events.map((event) => event.event_id));
-    if (before) ids.forEach((id) => catalog.cachedIds.add(id));
-    else {
+    if (!before) {
+      const ids = new Set(events.map((event) => event.event_id));
       catalog.cachedIds.forEach((id) => {
         if (!ids.has(id)) catalog.roots.delete(id);
       });
@@ -250,7 +247,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       delete catalog.snapshot;
     }
     catalog.cache = cache;
-    if (!cache.nextBefore && !cache.hasGap && cache.offline?.exhausted) catalog.status = 'complete';
+    if (!cache.nextBefore && !cache.hasGap && cache.offline.exhausted) catalog.status = 'complete';
   }
   const cache = catalog.cache;
   if (catalog.status === 'complete' || downloading() || (!more && catalog.status === 'partial'))
@@ -262,7 +259,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
   const first = getFirstLinkedTimeline(room.getLiveTimeline(), Direction.Backward);
   const from =
     catalog.nextToken ??
-    (!cache.hasGap ? cache.offline?.nextToken : undefined) ??
+    (!cache.hasGap ? cache.offline.nextToken : undefined) ??
     first.getPaginationToken(Direction.Backward);
   if (from === null) {
     // An empty pre-sync timeline has a null token too. Wait for its live edge.
@@ -277,10 +274,10 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
   for (let page = 0; page < (more ? 1 : MAX_REMOTE_PAGES); page += 1) {
     if (page > 0) {
       await waitForScheduledWork(signal, afterNextPaint);
-      await waitForInteractionIdle(signal);
+      await waitForInteractionIdle(signal, isBackgroundInteractionBusy);
     }
     if (!current() || downloading()) return;
-    const token = catalog.nextToken;
+    const token: string = catalog.nextToken;
     visited.add(token);
     // Filtered cursors skip state and must never be persisted or added to a timeline.
     const response = await mx.createMessagesRequest(
