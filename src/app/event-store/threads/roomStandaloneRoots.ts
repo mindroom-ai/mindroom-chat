@@ -21,7 +21,7 @@ import {
   isRawStandaloneRootCandidate,
   loadCachedStandaloneRootsForRoom,
 } from '../cache/eventRepository';
-import { getSerializedReplacementEvent } from '../../matrix/editEvent';
+import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
 import type { OfflineRoomController } from '../engine/roomOffline';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
@@ -195,8 +195,14 @@ const addEvents = async (
         await decryptWithoutCacheWriteThrough(mx, event);
         const edit = event.replacingEvent() ?? getSerializedReplacementEvent(event);
         if (edit) {
+          edit.event.room_id ??= room.roomId;
           await decryptWithoutCacheWriteThrough(mx, edit);
-          if (edit.getClearContent() && !edit.isDecryptionFailure()) event.makeReplaced(edit);
+          if (
+            edit.getClearContent() &&
+            !edit.isDecryptionFailure() &&
+            isSameSenderEditEvent(event, edit)
+          )
+            event.makeReplaced(edit);
         }
       })
     );

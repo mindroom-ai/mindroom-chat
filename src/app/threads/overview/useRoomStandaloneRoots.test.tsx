@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { createStore, Provider } from 'jotai';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { createClient, Direction, MatrixEvent, Room, RoomEvent, type IEvent } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
@@ -27,6 +28,10 @@ import {
   createThreadRecordChanges,
   type ThreadRecordChanges,
 } from '../../event-store/threads/threadRecord';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { allRoomsAtom } from '../../matrix/state/roomList';
+import { ALL_THREADS_SCOPE } from '../all/roomCatalog';
+import { useAllThreadsRooms } from '../all/useAllThreadsRooms';
 import {
   mergeMultiRoomThreadEntries,
   scanStandaloneThreadEntries,
@@ -34,6 +39,8 @@ import {
 import { runThreadOpenSdkBootstrap } from '../open/threadOpenSdkBootstrap';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import { buildThreadRootEventMap, withStandaloneThreadRoots } from './useThreadIndex';
+
+vi.mock('../page/useJoinedRoomThreadLists', () => ({ useJoinedRoomThreadLists: () => true }));
 
 vi.mock('../../lib/nextPaint', async (original) => ({
   ...(await original<typeof import('../../lib/nextPaint')>()),
@@ -157,6 +164,38 @@ it('discovers 614 resolved roots and one older open root from IDB with no networ
   const second = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
   expect(second.result.current.standaloneRoots).toHaveLength(615);
   expect(cursor).toHaveBeenCalledTimes(scans);
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('hydrates All Threads only while active and updates it on background cache commits', async () => {
+  const { mx, room, request, wrapper: EngineProvider, commit } = setup();
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <Provider store={store}>
+      <MatrixClientProvider value={mx}>
+        <EngineProvider>{children}</EngineProvider>
+      </MatrixClientProvider>
+    </Provider>
+  );
+  const first = text('$cached', 200);
+  await saveRoomEventsToCache(sessionId, roomId, [first], 'older');
+  const { result, rerender } = renderHook(
+    ({ passive }) => useAllThreadsRooms(ALL_THREADS_SCOPE, passive),
+    {
+      wrapper,
+      initialProps: { passive: true },
+    }
+  );
+  expect(getRoomStandaloneRoots(room)).toEqual([]);
+  rerender({ passive: false });
+  const ids = () =>
+    result.current.standalone.get(roomId)?.entries.map((entry) => entry.threadRootId);
+  await waitFor(() => expect(ids()).toEqual(['$cached']));
+  const older = text('$older', 100);
+  await saveRoomEventsToCache(sessionId, roomId, [older], null);
+  act(() => commit([new MatrixEvent(older)]));
+  await waitFor(() => expect(ids()).toEqual(['$cached', '$older']));
   expect(request).not.toHaveBeenCalled();
 });
 

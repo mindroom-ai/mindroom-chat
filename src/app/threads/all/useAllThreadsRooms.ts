@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
+  ClientEvent,
   MatrixEventEvent,
   RelationType,
   RoomEvent,
@@ -35,6 +36,7 @@ import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { useMDirectContent } from '../../matrix/state/mDirectList';
 import { StateEvent } from '../../matrix/types/room';
+import { AccountDataEvent } from '../../matrix/types/accountData';
 import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
@@ -272,6 +274,10 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
         schedule();
       }
     };
+    const onAccountData = (event: MatrixEvent) => {
+      if (event.getType() === (AccountDataEvent.IgnoredUserList as string))
+        latest.current.roomById.forEach((_room, id) => dirtyRoom(id));
+    };
     const onDecrypted = (event: MatrixEvent) => onTimelineEvent(event);
     const onLocalEcho = (event: MatrixEvent, room: Room) => onTimelineEvent(event, room);
 
@@ -282,6 +288,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       flush();
     }
     catalogDirtyOnReveal.current = false;
+    mx.on(ClientEvent.AccountData, onAccountData);
     mx.on(RoomEvent.Name, onName);
     mx.on(RoomEvent.Timeline, onTimelineEvent);
     mx.on(RoomEvent.TimelineReset, onReset);
@@ -296,6 +303,7 @@ export const useAllThreadsRooms = (scope: AllThreadsScope, passive = false) => {
       catalogDirtyOnReveal.current = true;
       onDirectSummary.current = undefined;
       clearTimeout(timer);
+      mx.removeListener(ClientEvent.AccountData, onAccountData);
       mx.removeListener(RoomEvent.Name, onName);
       mx.removeListener(RoomEvent.Timeline, onTimelineEvent);
       mx.removeListener(RoomEvent.TimelineReset, onReset);

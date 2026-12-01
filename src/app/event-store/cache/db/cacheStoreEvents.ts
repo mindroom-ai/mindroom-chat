@@ -2129,6 +2129,7 @@ export const loadCachedStandaloneRootsForRoom = async ({
       !hasGap && (oldest?.rawEvent.type === 'm.room.create' || oldestBeforeToken === null),
     truncated: !!nextBefore,
     nextBefore,
-    overlapEventIds: meta?.tailDiscontinuity?.overlapEventIds,
+    overlapEventIds:
+      meta?.tailDiscontinuity?.overlapEventIds ?? (hasGap && oldest ? [oldest.eventId] : undefined),
   };
 };
