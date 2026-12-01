@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import {
@@ -38,6 +39,13 @@ const summary = (title: string) => ({
 });
 
 test.use({ serviceWorkers: 'block' });
+
+test.beforeEach(async () => {
+  if (await disposableHomeserverIsUp()) return;
+  const message = `No disposable homeserver at ${homeserver}; run \`just hs-up\``;
+  if (process.env.CI) throw new Error(message);
+  test.skip(true, message);
+});
 
 test('the server bundles an old title and an edited latest reply without thread history', async ({
   page,
