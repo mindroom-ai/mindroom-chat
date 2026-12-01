@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  applyThreadSearchQuery,
+  createDefaultRoomThreadFilterState,
+} from '../../event-store/threads/roomThreadOverviewModel';
+import { filterThreadRecordRootIds } from '../../event-store/threads/threadRecordOverview';
 import type { ThreadRecord, ThreadStatusSnapshot } from '../../event-store/threads/types';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
@@ -98,6 +102,33 @@ describe('buildCompactThreadSections', () => {
     ]);
     expect(sections([])).toEqual([]);
     expect(sections(['$unknown'])).toEqual([]);
+  });
+
+  it('keeps Needs you visible under is:scheduled after the last question is answered', () => {
+    const filter = applyThreadSearchQuery(
+      createDefaultRoomThreadFilterState('compact'),
+      'is:scheduled',
+      true
+    );
+    const sections = (hasWaitingSignal: boolean) => {
+      const recordMap = recordsOf(
+        record('$scheduled', { scheduledTaskCount: 1, hasWaitingSignal, isUnread: false })
+      );
+      return buildCompactThreadSections({
+        threadRootIds: filterThreadRecordRootIds(['$scheduled'], filter, recordMap, NOW),
+        recordMap,
+        entryOf: () => undefined,
+        signalsOf: () => undefined,
+        pinnedRootIds: [],
+        now: NOW,
+        keepEmpty: shouldKeepEmptyNeedsYou(filter) ? KEEP_EMPTY_NEEDS_YOU : undefined,
+      }).sections;
+    };
+    expect(sections(true)).toEqual([{ id: 'needsYou', rootIds: ['$scheduled'] }]);
+    expect(sections(false)).toEqual([
+      { id: 'needsYou', rootIds: [] },
+      { id: 'later', rootIds: ['$scheduled'] },
+    ]);
   });
 
   it('moves a thread out of Working once its record carries no live job', () => {
@@ -369,5 +400,6 @@ it('uses filtered empty copy only for restrictions applied to grouped cards', ()
   const defaults = createDefaultRoomThreadFilterState('compact');
   expect(isNeedsYouEmptyFiltered(undefined)).toBe(false);
   expect(isNeedsYouEmptyFiltered(defaults)).toBe(false);
+  expect(isNeedsYouEmptyFiltered({ ...defaults, unsupportedQuery: 'is:unknown' })).toBe(false);
   expect(isNeedsYouEmptyFiltered({ ...defaults, freeText: 'notes' })).toBe(true);
 });

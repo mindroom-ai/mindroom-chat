@@ -68,7 +68,7 @@ export function CompactSectionHeader({
         <Text
           as="span"
           size="T200"
-          priority="400"
+          priority="300"
           className={css.SectionEmptyHint}
           data-compact-section-empty={id}
         >

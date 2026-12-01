@@ -20,13 +20,7 @@ export type CompactThreadSectionId = ThreadWorkflowBucket | 'quiet';
 
 export const KEEP_EMPTY_NEEDS_YOU: readonly CompactThreadSectionId[] = ['needsYou'];
 
-const NON_NEEDS_YOU_STATUS_KEYS = [
-  'resolved',
-  'snoozed',
-  'idle',
-  'streaming',
-  'scheduled',
-] as const;
+const NON_NEEDS_YOU_STATUS_KEYS = ['resolved', 'snoozed', 'idle', 'streaming'] as const;
 
 export const shouldKeepEmptyNeedsYou = (state: ThreadFilterState | undefined): boolean => {
   if (!state) return true;
@@ -41,7 +35,13 @@ export const shouldKeepEmptyNeedsYou = (state: ThreadFilterState | undefined): b
 };
 
 export const isNeedsYouEmptyFiltered = (state: ThreadFilterState | undefined): boolean =>
-  Boolean(state && hasNarrowingThreadFilters(listedThreadFilterState(state, true)));
+  Boolean(
+    state &&
+      hasNarrowingThreadFilters({
+        ...listedThreadFilterState(state, true),
+        unsupportedQuery: '',
+      })
+  );
 
 /** The sections in workflow-tab order, with Quiet folded before Done. */
 export const COMPACT_THREAD_SECTION_ORDER: readonly CompactThreadSectionId[] = [

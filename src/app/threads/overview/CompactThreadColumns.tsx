@@ -227,7 +227,7 @@ function CompactOpenColumnBody({
           <Text
             as="p"
             size="T200"
-            priority="400"
+            priority="300"
             className={css.EmptyColumnMessage}
             data-compact-column-empty="needsYou"
           >
