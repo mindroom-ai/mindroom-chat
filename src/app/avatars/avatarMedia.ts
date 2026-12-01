@@ -1,6 +1,8 @@
 import type { MatrixClient } from 'matrix-js-sdk';
+import { encodeBase64 } from 'matrix-js-sdk/lib/base64';
 import { authenticatedMediaRequestInit, supportsAuthenticatedMedia } from '../matrix/mediaUrl';
-import { getBlobSafeMimeType } from '../lib/mimeTypes';
+import { getThumbnail } from '../lib/dom';
+import { getBlobSafeMimeType, getMimeTypeBase } from '../lib/mimeTypes';
 import { isNativeMediaShell } from '../lib/nativeShell';
 import {
   forgetAvatars,
@@ -166,8 +168,23 @@ export const peekFetchedAvatar = (mx: AvatarMediaClient, src: string): string | 
   return entry.objectUrl;
 };
 
-// The object URL belongs to the app's origin, where "Open image in new tab" would run an SVG or
-// HTML body's script, so the blob gets one of the safe image types or a plain download type.
+const rasterizeSvg = async (blob: Blob): Promise<Blob | undefined> => {
+  if (typeof Image !== 'function' || typeof document === 'undefined') return undefined;
+  // SVG in image mode cannot run scripts or load external resources. Keep its URL off the DOM.
+  const image = new Image();
+  image.src = `data:image/svg+xml;base64,${encodeBase64(new Uint8Array(await blob.arrayBuffer()))}`;
+  await image.decode();
+  const width = image.naturalWidth || 128;
+  const height = image.naturalHeight || 128;
+  const scale = Math.min(1, 512 / Math.max(width, height));
+  return getThumbnail(
+    image,
+    Math.max(1, Math.round(width * scale)),
+    Math.max(1, Math.round(height * scale)),
+    'image/png'
+  );
+};
+
 // Prefer the account's saved thumbnail, including on an offline start.
 const download = async (
   target: string,
@@ -181,6 +198,11 @@ const download = async (
   if (!response.ok) return undefined;
   const blob = await response.blob();
   if (blob.size === 0) return undefined;
+  // An object URL belongs to the app's origin. Never make SVG or HTML navigable there.
+  if (getMimeTypeBase(blob.type) === 'image/svg+xml') {
+    const png = await rasterizeSvg(blob);
+    return png?.type === 'image/png' && png.size > 0 ? URL.createObjectURL(png) : undefined;
+  }
   return URL.createObjectURL(new Blob([blob], { type: getBlobSafeMimeType(blob.type) }));
 };
 

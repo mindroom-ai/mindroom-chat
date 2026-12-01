@@ -225,6 +225,13 @@ test('@homeserver renders authenticated image and avatar, plays video, and copie
   const avatarUri = await upload(PIXEL_PNG, 'image/png', 'media-auth-avatar.png');
   expect(avatarUri).not.toBe(imageUri);
   const videoUri = await upload(TINY_WEBM, 'video/webm', 'media-auth-clip.webm');
+  const emojiUri = await upload(
+    Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="14" fill="purple"/></svg>'
+    ),
+    'image/svg+xml',
+    'emoji.svg'
+  );
 
   const profilePath = `/profile/${encodeURIComponent(alice.userId)}`;
   await matrixFetch(homeserver, `${profilePath}/displayname`, {
@@ -256,21 +263,27 @@ test('@homeserver renders authenticated image and avatar, plays video, and copie
     body: '{}',
   });
 
-  const sendMessage = async (txn: string, content: Record<string, unknown>): Promise<void> => {
-    await matrixFetch(homeserver, `${roomPath}/send/m.room.message/${encodeURIComponent(txn)}`, {
-      method: 'PUT',
-      accessToken: alice.accessToken,
-      body: JSON.stringify(content),
-    });
-  };
+  const sendEvent = (type: string, txn: string, content: Record<string, unknown>) =>
+    matrixFetch<{ event_id: string }>(
+      homeserver,
+      `${roomPath}/send/${type}/${encodeURIComponent(txn)}`,
+      {
+        method: 'PUT',
+        accessToken: alice.accessToken,
+        body: JSON.stringify(content),
+      }
+    );
 
-  await sendMessage(`img_${suffix}`, {
+  const { event_id: pictureEventId } = await sendEvent('m.room.message', `img_${suffix}`, {
     msgtype: 'm.image',
     body: 'media-auth-picture.png',
     url: imageUri,
     info: { mimetype: 'image/png', w: 1, h: 1, size: PIXEL_PNG.length },
   });
-  await sendMessage(`vid_${suffix}`, {
+  await sendEvent('m.reaction', `reaction_${suffix}`, {
+    'm.relates_to': { rel_type: 'm.annotation', event_id: pictureEventId, key: emojiUri },
+  });
+  await sendEvent('m.room.message', `vid_${suffix}`, {
     msgtype: 'm.video',
     body: 'media-auth-clip.webm',
     url: videoUri,
@@ -341,6 +354,16 @@ test('@homeserver renders authenticated image and avatar, plays video, and copie
     expect(avatarSrc).toMatch(/^blob:/);
     expect(avatarSrc).not.toContain('access_token');
     expect(avatarSrc).not.toContain(alice.accessToken);
+
+    // Custom reactions use the original download, not the homeserver's thumbnailer.
+    const reaction = timeline.getByAltText(emojiUri, { exact: true });
+    await expectLoadedAvatar(reaction);
+    await expect(reaction).toHaveAttribute('src', /^blob:/);
+    expect(
+      await reaction.evaluate(async (img: HTMLImageElement) =>
+        (await fetch(img.currentSrc)).headers.get('content-type')
+      )
+    ).toBe('image/png');
 
     // 3. Video loads and plays (currentTime > 0).
     const video = timeline.locator('video').first();

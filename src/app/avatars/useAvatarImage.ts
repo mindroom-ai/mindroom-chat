@@ -109,6 +109,8 @@ export type AvatarImage = {
   imageSrc: string | undefined;
   /** Whether an authenticated fetch for `src` is currently in flight. */
   loading: boolean;
+  /** The caller asked to wait for the viewport, and this image needs a renderer fetch. */
+  deferred: boolean;
   /** For the `<img>`'s `onError`. */
   onImageError: () => void;
 };
@@ -121,13 +123,22 @@ export type AvatarImage = {
  * recovers, since the homeserver may only have been out of reach.
  */
 export function useAvatarImage(
-  src: string | undefined,
-  clientOverride?: AvatarMediaClient
+  requestedSrc: string | undefined,
+  clientOverride?: AvatarMediaClient,
+  waitForViewport = false
 ): AvatarImage {
   const contextClient = useClientIfAny();
   const mx = clientOverride ?? contextClient;
   const ownerKey = clientOwnerKey(mx);
   const versions = useSpecVersions();
+  // Direct URLs already have the browser's lazy loading. Only gate uncached renderer fetches.
+  const deferred =
+    waitForViewport &&
+    !!requestedSrc &&
+    !!mx &&
+    avatarNeedsFetch(mx, requestedSrc, versions) &&
+    !peekFetchedAvatar(mx, requestedSrc);
+  const src = deferred ? undefined : requestedSrc;
   const [state, setState] = useState<ImageState>(() => startFor(src, mx, ownerKey, versions));
   const reconnectCount = useSyncReconnectCount(mx);
   const reconnectRef = useRef(reconnectCount);
@@ -185,5 +196,5 @@ export function useAvatarImage(
   let imageSrc: string | undefined;
   if (current.source === 'direct') imageSrc = src;
   else if (current.source === 'fetched') imageSrc = current.objectUrl;
-  return { imageSrc, loading: fetching, onImageError };
+  return { imageSrc, loading: fetching, deferred, onImageError };
 }

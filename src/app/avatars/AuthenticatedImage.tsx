@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ImgHTMLAttributes, type ReactNode } from 'react';
+import classNames from 'classnames';
+import { ImagePlaceholder } from './AuthenticatedImage.css';
 import type { AvatarMediaClient } from './avatarMedia';
 import { useAvatarImage } from './useAvatarImage';
 
@@ -10,6 +12,9 @@ type AuthenticatedImageProps = ImgHTMLAttributes<HTMLImageElement> & {
   /** Render `fallback` during the initial fetch too, e.g. to keep an anchor labelled. */
   showFallbackWhileLoading?: boolean;
 };
+
+const placeholderDimension = (value: number | string | undefined): string | undefined =>
+  typeof value === 'number' || (value !== undefined && /^\d+$/.test(value)) ? `${value}px` : value;
 
 /**
  * An `<img>` whose `src` resolves through `useAvatarImage`, so homeserver media fetches with
@@ -24,14 +29,20 @@ export function AuthenticatedImage({
   onError,
   className,
   style,
+  width,
+  height,
   loading: requestedLoading,
   ...props
 }: AuthenticatedImageProps) {
   const sentinelRef = useRef<HTMLSpanElement>(null);
   const [inView, setInView] = useState(false);
-  // Native lazy loading cannot defer a renderer fetch, which starts before the <img> exists.
-  const deferred =
-    !!src && requestedLoading === 'lazy' && !inView && typeof IntersectionObserver === 'function';
+  const waitForViewport =
+    requestedLoading === 'lazy' && !inView && typeof IntersectionObserver === 'function';
+  const { imageSrc, loading, deferred, onImageError } = useAvatarImage(
+    src,
+    client,
+    waitForViewport
+  );
   useEffect(() => {
     const sentinel = sentinelRef.current;
     if (!deferred || !sentinel) return undefined;
@@ -46,14 +57,21 @@ export function AuthenticatedImage({
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [deferred]);
-  const { imageSrc, loading, onImageError } = useAvatarImage(deferred ? undefined : src, client);
 
-  if (deferred) {
+  const placeholderWidth = style?.width ?? placeholderDimension(width);
+  const placeholderHeight = style?.height ?? placeholderDimension(height);
+  const reserveWhileFetching =
+    requestedLoading === 'lazy' &&
+    loading &&
+    !showFallbackWhileLoading &&
+    placeholderWidth !== undefined &&
+    placeholderHeight !== undefined;
+  if (deferred || reserveWhileFetching) {
     return (
       <span
         ref={sentinelRef}
-        className={className}
-        style={{ display: 'inline-block', ...style }}
+        className={classNames(ImagePlaceholder, className)}
+        style={{ ...style, width: placeholderWidth, height: placeholderHeight }}
         aria-hidden={showFallbackWhileLoading ? undefined : true}
       >
         {showFallbackWhileLoading ? fallback : null}
@@ -66,6 +84,8 @@ export function AuthenticatedImage({
       {...props}
       className={className}
       style={style}
+      width={width}
+      height={height}
       loading={requestedLoading}
       src={imageSrc}
       alt={alt}

@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as dom from '../lib/dom';
 import {
   authenticatedAvatarRequest,
   avatarNeedsFetch,
@@ -188,13 +189,50 @@ describe('fetchAvatar', () => {
       new Response(new Blob(['<svg onload="alert(1)"/>'], { type }), { status: 200 });
 
     fetchMock.mockImplementationOnce(served('image/svg+xml'));
-    await fetchAvatar(client('@a:hs.test'), AUTHED);
+    await expect(fetchAvatar(client('@a:hs.test'), AUTHED)).resolves.toBeUndefined();
     fetchMock.mockImplementationOnce(served('text/html'));
     await fetchAvatar(client('@b:hs.test'), AUTHED);
     fetchMock.mockImplementationOnce(served('image/png'));
     await fetchAvatar(client('@c:hs.test'), AUTHED);
 
-    expect(types).toEqual(['application/octet-stream', 'application/octet-stream', 'image/png']);
+    expect(types).toEqual(['application/octet-stream', 'image/png']);
+  });
+
+  it('rasterizes SVG to a bounded PNG and never creates an SVG object URL', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1024"/>';
+    const encode = vi.spyOn(dom, 'getThumbnail');
+    const png = new Blob(['raster'], { type: 'image/png' });
+    encode.mockResolvedValueOnce(png).mockResolvedValueOnce(new Blob([], { type: 'image/png' }));
+    const decode = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    class DetachedImage {
+      src = '';
+      naturalWidth = 2048;
+      naturalHeight = 1024;
+      decode = decode;
+    }
+    vi.stubGlobal('Image', DetachedImage);
+    vi.stubGlobal('document', {});
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(svg, {
+          headers: { 'Content-Type': 'image/svg+xml; charset=utf-8' },
+        })
+    );
+
+    expect(await fetchAvatar(client(), AUTHED)).toBe('blob:avatar-1');
+    expect(encode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        src: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
+      }),
+      512,
+      256,
+      'image/png'
+    );
+    expect(await fetchAvatar(client(), `${AUTHED}&case=empty`)).toBeUndefined();
+    decode.mockRejectedValueOnce(new Error('Invalid SVG'));
+    expect(await fetchAvatar(client(), `${AUTHED}&case=bad-svg`)).toBeUndefined();
+    expect(encode).toHaveBeenCalledTimes(2);
+    expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(png);
   });
 
   it('shares one download between concurrent requests of one account', async () => {

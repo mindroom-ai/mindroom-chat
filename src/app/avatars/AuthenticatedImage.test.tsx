@@ -110,6 +110,57 @@ describe('authenticated image rendering on Capacitor', () => {
     expect(container.querySelector('img')?.getAttribute('alt')).toBe('sticker');
   });
 
+  it('uses native lazy loading for an image the service worker can load directly', () => {
+    const observers = mockViewport();
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { controller: {} },
+    });
+    const src = mediaUrl('direct');
+    renderWithProviders(<AuthenticatedImage src={src} loading="lazy" width={160} height={120} />);
+
+    const image = container.querySelector('img');
+    expect(image?.getAttribute('src')).toBe(src);
+    expect(image?.getAttribute('loading')).toBe('lazy');
+    expect(image?.getAttribute('width')).toBe('160');
+    expect(image?.getAttribute('height')).toBe('120');
+    expect(container.querySelector('span')).toBeNull();
+    expect(observers).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reserves the lazy image box before and during the renderer fetch', async () => {
+    const observers = mockViewport();
+    let respond!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        respond = resolve;
+      })
+    );
+    renderWithProviders(
+      <AuthenticatedImage
+        src={mediaUrl('with-size')}
+        loading="lazy"
+        className="message-image"
+        width={160}
+        height="120"
+      />
+    );
+    const placeholderSize = () => {
+      const placeholder = container.querySelector<HTMLElement>('span.message-image');
+      return [placeholder?.style.width, placeholder?.style.height, placeholder?.style.display];
+    };
+    expect(placeholderSize()).toEqual(['160px', '120px', '']); // The class can still set display.
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    observers[0]!.intersect(true);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(placeholderSize()).toEqual(['160px', '120px', '']);
+    await act(async () => respond(new Response(new Blob(['png']))));
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:cap-1');
+    expect(container.querySelector('span')).toBeNull();
+  });
+
   it('fetches only the lazy pack rows that approach the viewport', async () => {
     const observers = mockViewport();
     const rows = Array.from({ length: 301 }, (_, i) => (
