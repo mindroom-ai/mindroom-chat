@@ -12,10 +12,7 @@ import {
   ThreadEvent,
 } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  loadRoomStandaloneRoots,
-  reopenStandaloneRootScan,
-} from '../../event-store/threads/roomStandaloneRoots';
+import { loadRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
 import { useThreadTitle } from './ThreadForkDivider';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { groupThreadForks, useThreadForks, useWarmThreadForkIndex } from './useThreadForks';
@@ -357,7 +354,7 @@ it('names a detached parent, updates its title on edit, and finds its detached f
 
   request.mockResolvedValueOnce({ start: 'edge', chunk: [fork] });
   await act(async () => {
-    reopenStandaloneRootScan(room);
+    room.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), false);
     await loadRoomStandaloneRoots(options);
   });
   expect(room.getTimelineForEvent('$fork')).toBeNull();
