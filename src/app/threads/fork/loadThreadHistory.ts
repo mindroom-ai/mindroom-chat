@@ -1,4 +1,5 @@
 import {
+  EventType,
   MatrixError,
   RelationType,
   type IEvent,
@@ -14,16 +15,12 @@ import {
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
-import {
-  getAuthoritativeCachedThreadReplyCount,
-  isCompleteCachedThreadSnapshot,
-} from '../../event-store/cache/threadCacheSnapshot';
+import { isCompleteCachedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
 import {
   enqueueThreadBackfillJob,
   MAX_THREAD_FETCH_ITERATIONS,
   type BackfillScheduler,
 } from '../../event-store/engine';
-import { buildThreadReplyCountMap } from '../../event-store/threads/threadUtils';
 import { mergeThreadRenderEvents } from '../../event-store/threads/threadRenderUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { getPendingEdits, reactionOrEditEvent } from '../../matrix/room';
@@ -98,22 +95,32 @@ const mergeHistoryCopies = (existing: MatrixEvent[], incoming: MatrixEvent[]) =>
   return merged;
 };
 
-/** A drain owns membership; rendered rows can only upgrade the IDs it actually returned. */
+const replacement = (event: MatrixEvent) => describeMatrixEventRevision(event).replacement;
+
+/** A drain owns membership. Rendered rows may fill in readable copies or newer arrivals. */
 export const mergeThreadHistoryEvents = (
-  { events, serverHead }: ThreadHistory,
+  { events, edits, serverHead }: Pick<ThreadHistory, 'events' | 'edits' | 'serverHead'>,
   rows: MatrixEvent[],
   sdkLive: MatrixEvent[]
 ): MatrixEvent[] => {
   if (!serverHead) return mergeHistoryCopies(events, [...rows, ...sdkLive]);
   const ids = new Set(events.map((event) => event.getId()));
+  const editIds = new Set([
+    ...events.map((event) => replacement(event)?.eventId),
+    ...(edits ?? []).map((edit) => edit.getId()),
+  ]);
+  const arrived = (id: string | undefined, ts: number) =>
+    ts > serverHead.ts && !serverHead.knownSdkIds.has(id);
+  const canUpgrade = (event: MatrixEvent) => {
+    const edit = replacement(event);
+    return !edit || editIds.has(edit.eventId) || arrived(edit.eventId, edit.ts);
+  };
   return mergeHistoryCopies(events, [
-    ...rows.filter((event) => ids.has(event.getId())),
-    // Supplemental rows may be cached. Only the SDK live segment can add a newer arrival.
-    ...sdkLive.filter(
-      (event) =>
-        ids.has(event.getId()) ||
-        event.status ||
-        (event.getTs() > serverHead.ts && !serverHead.knownSdkIds.has(event.getId()))
+    ...rows.filter((event) => ids.has(event.getId()) && canUpgrade(event)),
+    ...sdkLive.filter((event) =>
+      ids.has(event.getId())
+        ? canUpgrade(event)
+        : event.status || arrived(event.getId(), event.getTs())
     ),
   ]);
 };
@@ -150,8 +157,16 @@ export const loadThreadHistory = async (
     const copy = new MatrixEvent(
       cloneRawEvent(withBundledEditRoom({ ...raw, room_id: raw.room_id ?? room.roomId }))
     );
-    const redaction = copy.getUnsigned().redacted_because;
-    if (redaction) copy.makeRedacted(new MatrixEvent(redaction), room);
+    const live = raw.event_id ? room.findEventById(raw.event_id) : undefined;
+    const redaction =
+      copy.getUnsigned().redacted_because ??
+      (live?.isRedacted()
+        ? (live.getUnsigned().redacted_because ?? {
+            type: EventType.RoomRedaction,
+            redacts: raw.event_id,
+          })
+        : undefined);
+    if (redaction) copy.makeRedacted(new MatrixEvent(cloneRawEvent(redaction)), room);
     return copy;
   };
   const snapshot =
@@ -171,21 +186,14 @@ export const loadThreadHistory = async (
   const cached = snapshot?.events ?? [];
   const cachedRoot = cached.find((event) => event.getId() === threadId);
   let root = liveRoot ? copyThreadHistoryEvent(liveRoot) : cachedRoot;
-  const expected = getAuthoritativeCachedThreadReplyCount({
-    rootEvent: liveRoot,
-    cachedRootEvent: cachedRoot,
-    expectedReplyCount: snapshot?.expectedReplyCount,
-  });
-  const disputed =
-    typeof expected === 'number' &&
-    (buildThreadReplyCountMap(cached).get(threadId) ?? 0) > expected;
-
   const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
-  const live = mergeThreadRenderEvents(sdkEvents, disputed ? [] : liveEvents);
+  const live = mergeThreadRenderEvents(sdkEvents, liveEvents);
   const cachedIds = new Set(cached.map((event) => event.getId()));
+  const knownSdkIds = new Set(
+    live.flatMap((event) => [event.getId(), replacement(event)?.eventId])
+  );
   const complete =
     !!snapshot &&
-    !disputed &&
     !!root &&
     (!forkPointId || cachedIds.has(forkPointId)) &&
     live.every(
@@ -239,10 +247,10 @@ export const loadThreadHistory = async (
     page && !page.nextBatchToken
       ? {
           ts: fetched.reduce((head, event) => Math.max(head, event.getTs()), root?.getTs() ?? 0),
-          knownSdkIds: new Set(sdkEvents.map((event) => event.getId())),
+          knownSdkIds,
         }
       : undefined;
-  const sourceEvents = serverHead || disputed ? fetched : [...cached, ...fetched];
+  const sourceEvents = serverHead ? fetched : [...cached, ...fetched];
   // The replies endpoint does not return the root. Keep any cached evidence of its redaction.
   if (cachedRoot?.isRedacted()) root = cachedRoot;
   const rootRedactions = cached.filter(
@@ -252,24 +260,28 @@ export const loadThreadHistory = async (
     (event) => event.getRelation()?.rel_type === RelationType.Replace
   );
   const events = mergeThreadHistoryEvents(
-    { events: [...(root ? [root] : []), ...sourceEvents, ...rootRedactions], complete, serverHead },
+    {
+      events: root ? [root, ...sourceEvents, ...rootRedactions] : sourceEvents,
+      edits,
+      serverHead,
+    },
     live.map(copyThreadHistoryEvent),
     (room.getThread(threadId)?.events ?? []).map(copyThreadHistoryEvent)
   );
-  const hydrate = () => hydrateCachedEvents({ room, events });
-  hydrate();
+  hydrateCachedEvents({ room, events });
   if (scheduler) {
     const decrypt = (event: MatrixEvent) => decryptWithoutCacheWriteThrough(mx, event);
     const timelineSet = createEditRelationsView(edits)(
       thread?.timelineSet ?? room.getUnfilteredTimelineSet?.()
     );
     const encrypted = new Set([...events, ...edits].filter((event) => event.isEncrypted()));
+    for (const event of events) {
+      getPendingEdits(event.getId() ?? '', event, timelineSet).forEach((edit) =>
+        encrypted.add(edit)
+      );
+    }
     await Promise.all([...encrypted].map(decrypt));
-    const pending = new Set(
-      events.flatMap((event) => getPendingEdits(event.getId() ?? '', event, timelineSet))
-    );
-    await Promise.all([...pending].filter((event) => !encrypted.has(event)).map(decrypt));
-    hydrate();
+    hydrateCachedEvents({ room, events });
   }
   if (!isCurrent()) return { events: [], complete: false };
   // An exhausted server cursor outranks the root's possibly pre-redaction count.

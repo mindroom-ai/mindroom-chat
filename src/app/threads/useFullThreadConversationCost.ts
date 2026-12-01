@@ -124,8 +124,23 @@ export const useFullThreadConversationCost = ({
     };
   }, [changed, full, mx, room.roomId]);
 
-  const accessiblePrefix = prefixBlocked ? prefixEvents.filter(canReadPrefixEvent) : prefixEvents;
-  const accessibleEdits = prefixBlocked ? prefixEdits?.filter(canReadPrefixEvent) : prefixEdits;
+  const prefixRooms = useMemo(
+    () => [
+      ...new Set(
+        [...prefixEvents, ...(prefixEdits ?? [])].map((event) => event.getRoomId() ?? room.roomId)
+      ),
+    ],
+    [prefixEvents, prefixEdits, room.roomId]
+  );
+  const accessibleRooms = prefixBlocked
+    ? prefixRooms.filter((id) => resolveHopRoom(mx, room, id)).join(' ')
+    : '';
+  const [accessiblePrefix, accessibleEdits] = useMemo(() => {
+    if (!prefixBlocked) return [prefixEvents, prefixEdits] as const;
+    const ids = new Set(accessibleRooms.split(' '));
+    const accessible = (event: MatrixEvent) => ids.has(event.getRoomId() ?? room.roomId);
+    return [prefixEvents.filter(accessible), prefixEdits?.filter(accessible)] as const;
+  }, [accessibleRooms, prefixBlocked, prefixEdits, prefixEvents, room.roomId]);
   const costEvents = useMemo(() => {
     if (prefixBlocked) return [...accessiblePrefix, ...ownEvents];
     if (!full) return events;

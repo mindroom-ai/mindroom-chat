@@ -1,5 +1,5 @@
 import { startTransition, useLayoutEffect, useRef, useState } from 'react';
-import { Direction } from 'matrix-js-sdk';
+import { Direction, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
@@ -43,6 +43,15 @@ const initialState = {
   timelineRevision: 0,
   targetRevision: 0,
 };
+
+const hasReplyCoverage = (room: Room, threadId: string, events: MatrixEvent[]) =>
+  isCompleteFetchedThreadSnapshot(
+    room,
+    threadId,
+    room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
+    events,
+    null
+  );
 
 /** State initializes before indexes and viewport consumers; opening installs separately. */
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
@@ -140,7 +149,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         history: {
           hasMoreCachedBack: result.hasMoreCachedBack ?? current.history.hasMoreCachedBack,
           tailLoaded: true,
-          ...(current.history.cacheSuperset && { cacheSuperset: true }),
           ...(!result.snapshotComplete && { hasIncompleteSlice: true }),
         },
       }));
@@ -174,8 +182,19 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       },
       commitPage: (lease, page) => {
         if (!commands.isCurrent(lease)) return false;
-        const runtime = runtimeRef.current!;
-        if (page.kind === 'back-cache') runtime.render.append(lease.threadId, page.events);
+        const { room, render } = runtimeRef.current!;
+        const { threadId } = lease;
+        const cached = page.kind === 'back-cache' ? page.events : [];
+        if (cached.length) render.append(threadId, cached);
+        const exhausted =
+          page.kind === 'back-cache'
+            ? page.startsAtRoot
+            : page.kind === 'back-network' && !page.hasMoreCachedBack;
+        const thread = exhausted ? room.getThread(threadId) : undefined;
+        const replies = thread ? getThreadTimelineEvents(thread) : [];
+        const incomplete =
+          exhausted &&
+          !hasReplyCoverage(room, threadId, replies.concat(render.getEvents(threadId), cached));
         publish((current) => ({
           ...current,
           timelineRevision: current.timelineRevision + 1,
@@ -185,11 +204,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               : {
                   ...current.history,
                   hasMoreCachedBack: page.hasMoreCachedBack,
-                  hasIncompleteSlice: (
-                    page.kind === 'back-cache' ? page.startsAtRoot : !page.hasMoreCachedBack
-                  )
-                    ? undefined
-                    : current.history.hasIncompleteSlice,
+                  ...(exhausted && { hasIncompleteSlice: incomplete || undefined }),
                 },
         }));
         return true;
@@ -285,7 +300,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         let networkLoadError = false;
         let cacheComplete: boolean | undefined;
         let cachedHasMoreBack: boolean | undefined;
-        let cacheSuperset: boolean | undefined;
         let cacheChangedRows = false;
         const startCache = () =>
           runThreadOpenCacheFirst({
@@ -309,7 +323,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               );
               if (!page || !isCurrentThreadOpen()) return undefined;
               cachedHasMoreBack = hasThreadCacheBackwardGap(page.cacheCoverage);
-              cacheSuperset = page.cacheSuperset;
               if (page.hydratedEvents?.length) {
                 render.append(expectedThreadId, page.hydratedEvents);
                 cacheChangedRows = true;
@@ -333,14 +346,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   loadError: networkLoadError && !complete,
                   latestPending: complete ? false : current.open.latestPending,
                 },
-                history: {
-                  ...current.history,
-                  hasMoreCachedBack: cacheHasTail
-                    ? false
-                    : (hasMoreCachedBack ?? current.history.hasMoreCachedBack),
-                  tailLoaded: cacheHasTail || current.history.tailLoaded,
-                  ...(cacheSuperset && { cacheSuperset: true }),
-                },
+                history: cacheHasTail
+                  ? { hasMoreCachedBack: false, tailLoaded: true }
+                  : {
+                      ...current.history,
+                      hasMoreCachedBack: hasMoreCachedBack ?? current.history.hasMoreCachedBack,
+                    },
               }));
             },
           }).then((result) => {
@@ -433,14 +444,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 .getLiveTimeline()
                 .getPaginationToken(Direction.Forward);
               const hasIncompleteSlice =
-                startsAtRoot &&
-                !isCompleteFetchedThreadSnapshot(
-                  room,
-                  threadId,
-                  thread?.rootEvent ?? room.findEventById(threadId),
-                  threadEvents,
-                  null
-                );
+                startsAtRoot && !hasReplyCoverage(room, threadId, threadEvents);
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },

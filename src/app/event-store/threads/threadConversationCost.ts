@@ -3,6 +3,8 @@ import {
   getEditedEvent,
   getLatestMessageContent,
   getPendingEdits,
+  hasUndecryptedNewerEdit,
+  isEventOrderedAfter,
   reactionOrEditEvent,
 } from '../../matrix/room';
 import { isRecord } from '../../lib/isRecord';
@@ -74,7 +76,7 @@ const copyReadableEdit = (edit: MatrixEvent): MatrixEvent => {
 };
 
 /** The row resolver borrows into its chosen edit. Give it copies, not the SDK's edits. */
-const readCostContent = (id: string, event: MatrixEvent, base: EditRelations | undefined) => {
+const readCostEdit = (id: string, event: MatrixEvent, base: EditRelations | undefined) => {
   const applied = getAppliedEdit(event);
   const target = applied ? new MatrixEvent(event.event) : event;
   if (applied) target.makeReplaced(copyReadableEdit(applied));
@@ -88,7 +90,7 @@ const readCostContent = (id: string, event: MatrixEvent, base: EditRelations | u
       ].map(copyReadableEdit),
   });
   const relations = { relations: { getChildEventsForEvent } } as EditRelations;
-  return getLatestMessageContent(event, getEditedEvent(id, target, relations));
+  return getEditedEvent(id, target, relations);
 };
 
 // The backend rounds each cost to micro-dollars, so integer sums are exact.
@@ -118,22 +120,33 @@ export const summarizeThreadConversationCost = (
     if (!eventId || reactionOrEditEvent(event) || event.isRedacted()) return;
     if (!isTrustedSender(sender) || ignoredUserIds?.has(sender)) return;
     const timelineSet = getTimelineSet?.(event);
-    const content = getContent ? getContent(event) : readCostContent(eventId, event, timelineSet);
+    const shown = readCostEdit(eventId, event, timelineSet);
+    const content = getContent?.(event) ?? getLatestMessageContent(event, shown);
     const run = getAiRunInfo(content);
+    const replyTokens = run ? getAiRunTokenCounts(run) : {};
+    const hasTokens = Object.keys(replyTokens).length > 0;
+    const pending = getPendingEdits(eventId, event, timelineSet);
     const unreadable =
-      isUnreadableYet(event) || getPendingEdits(eventId, event, timelineSet).length > 0;
+      isUnreadableYet(event) ||
+      (pending.length > 0 &&
+        (hasUndecryptedNewerEdit(eventId, event, timelineSet, shown) ||
+          pending.some((edit) => !shown || isEventOrderedAfter(edit, shown))));
     const endedEarly = [run?.status, getStreamStatusFromContent(content)].some(
       (ending) => ending && UNKNOWN_COST_ENDINGS.has(ending)
     );
     hasUnknownCost ||=
       unreadable ||
+      (pending.length > 0 &&
+        run?.costUsd === undefined &&
+        run?.subagentsCostUsd === undefined &&
+        run?.costUnknown === undefined) ||
       run?.costUnknown === true ||
       (endedEarly && run?.costUnknown !== false && run?.costUsd === undefined);
     hasUnknownUsage ||=
       unreadable ||
+      (pending.length > 0 && !hasTokens) ||
       (endedEarly && run?.inputTokens === undefined && run?.outputTokens === undefined);
-    const replyTokens: AiRunTokenCounts = run ? getAiRunTokenCounts(run) : {};
-    if (Object.keys(replyTokens).length > 0) {
+    if (hasTokens) {
       // A copy, since each reply keeps the sum through it.
       tokens = { ...tokens };
       AI_RUN_TOKEN_KINDS.forEach((kind) => {

@@ -27,7 +27,6 @@ export type ThreadSessionSnapshot = Readonly<{
     hasMoreCachedBack: boolean;
     tailLoaded: boolean;
     hasIncompleteSlice?: boolean;
-    cacheSuperset?: boolean;
   }>;
   timelineRevision: number;
   targetRevision: number;

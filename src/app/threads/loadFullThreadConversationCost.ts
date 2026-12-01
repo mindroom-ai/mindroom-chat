@@ -88,13 +88,3 @@ export const summarizeConversationHistory = (
       ]),
     }
   );
-
-export const loadFullThreadConversationCost = async (args: HistoryArgs & Viewer) => {
-  const history = await readThreadConversationHistory(args);
-  return {
-    history,
-    cost: args.isCurrent() ? summarizeConversationHistory(args, history) : undefined,
-    failed: !history.own.complete || history.prefix?.complete !== true,
-    unavailable: history.own.unavailable || history.prefix?.unavailable,
-  };
-};

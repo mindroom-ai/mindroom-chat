@@ -258,22 +258,19 @@ describe('ThreadLiveStatusRows', () => {
       };
       await act(async () => {
         if (countChanged) root.setUnsigned(summary(1));
-        else {
-          // The sync knows the target was redacted before the root count catches up.
-          const redacted = new MatrixEvent({
-            ...older.event,
-            unsigned: { redacted_because: redaction },
-          });
-          const find = room.findEventById.bind(room);
-          vi.spyOn(room, 'findEventById').mockImplementation((id) =>
-            id === '$cached' ? redacted : find(id)
-          );
-        }
+        const redacted = new MatrixEvent({
+          ...older.event,
+          unsigned: { redacted_because: redaction },
+        });
+        const find = room.findEventById.bind(room);
+        vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+          id === '$cached' ? redacted : find(id)
+        );
         mx.emit(ClientEvent.Event, new MatrixEvent(redaction));
       });
       await vi.waitFor(async () => {
         await act(async () => undefined);
-        expect(textOf(rows)).toEqual(['Cost', '≥ $2.00']);
+        expect(textOf(rows)).toEqual(['Cost', countChanged ? '$2.00' : '≥ $2.00']);
         expect(cacheRead).toHaveBeenCalledTimes(countChanged ? 2 : 1);
       });
     }

@@ -3,6 +3,7 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { summarizeThreadConversationCost } from './threadConversationCost';
 import { summarizeLoadedThreadCost } from '../../threads/threadLiveStatus';
+import { createEditRelationsView } from '../../threads/fork/editRelationsView';
 
 const AGENT = '@mindroom_code:example.org';
 const PERSON = '@alice:example.org';
@@ -107,6 +108,56 @@ describe('summarizeThreadConversationCost', () => {
     expect(cost?.complete).toBe(true);
     expect(cost?.byEventId.get('$r1')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: false });
   });
+
+  it.each([true, false])(
+    'keeps explicit final spend and usage exact unless an unreadable edit is newer (%s)',
+    async (newer) => {
+      const mx = createClient({ baseUrl: 'https://example.org' });
+      const room = new Room('!room:example.org', mx, PERSON);
+      const timeline = room.getUnfilteredTimelineSet();
+      const original = message('$r1', AGENT);
+      const reply = new MatrixEvent({ ...original.event, type: 'm.room.encrypted', content: {} });
+      reply['setClearData']({
+        clearEvent: { type: original.getType(), content: original.getContent() },
+      });
+      const finish = new MatrixEvent({
+        ...edit('$finish', '$r1', '2').event,
+        origin_server_ts: 2,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$r1' },
+          'm.new_content': message('$r1', AGENT, undefined, {
+            'io.mindroom.ai_run': {
+              version: 1,
+              cost: { usd: 2 },
+              usage: { input_tokens: 100, output_tokens: 50 },
+            },
+          }).getContent(),
+        },
+      });
+      reply.makeReplaced(finish);
+      const opaque = new MatrixEvent({
+        ...finish.event,
+        event_id: '$opaque',
+        origin_server_ts: newer ? 3 : 1,
+        type: 'm.room.encrypted',
+        content: { 'm.relates_to': finish.getRelation() ?? undefined },
+      });
+      // The SDK does not aggregate unreadable edits; use the same relations view as a detached read.
+      await timeline.relations.aggregateChildEvent(finish, timeline, reply);
+      const relations = createEditRelationsView([opaque])(timeline);
+      const cost = summarizeThreadConversationCost([reply], {
+        history: loaded,
+        isTrustedSender,
+        getTimelineSet: () => relations,
+      });
+      expect(cost?.complete).toBe(!newer);
+      expect(cost?.byEventId.get('$r1')).toMatchObject({ usd: 2, hasUnknownCost: newer });
+      expect(cost?.tokensByEventId.get('$r1')).toMatchObject({
+        counts: { input: 100, output: 50 },
+        hasUnknownUsage: newer,
+      });
+    }
+  );
 
   it('ignores costs from non-agent senders', () => {
     const cost = summarizeThreadConversationCost(
