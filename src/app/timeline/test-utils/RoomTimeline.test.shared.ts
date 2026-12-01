@@ -703,7 +703,8 @@ vi.mock('../../matrix/matrix', () => ({
   getMxIdServer: (userId: string) => userId.match(/^@[^:]+:(.+)$/)?.[1],
 }));
 
-vi.mock('../../matrix/room', () => ({
+vi.mock('../../matrix/room', async (importOriginal) => ({
+  findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
   getStateEvent: () => undefined,
   canEditEvent: () => false,
   decryptAllTimelineEvent: vi.fn(),
@@ -882,7 +883,9 @@ vi.mock('../../matrix/state/roomToUnread', () => ({
   roomToUnreadAtom: {},
 }));
 
-vi.mock('../../event-store/threads/threadUtils', () => ({
+vi.mock('../../event-store/threads/threadUtils', async (original) => ({
+  getThreadRootCandidate: (await original<typeof import('../../event-store/threads/threadUtils')>())
+    .getThreadRootCandidate,
   findThreadRootEvent: (room: { findEventById?: (id: string) => unknown }, id: string) =>
     room.findEventById?.(id),
   buildThreadReplyCountMap: (
@@ -1262,6 +1265,19 @@ vi.mock('../../threads/overview/CompactRoomView', () => ({
   CompactRoomView: compactPlaceholderType,
 }));
 
+// These timeline fixtures use SDK stand-ins. The standalone reader's cache and network
+// lifecycle is tested with real SDK Rooms in useRoomStandaloneRoots.test.tsx.
+vi.mock('../../threads/overview/useRoomStandaloneRoots', () => {
+  const settled = {
+    standaloneRoots: [],
+    loading: false,
+    settled: true,
+    hasMore: false,
+    loadMore: vi.fn(),
+  };
+  return { useRoomStandaloneRoots: () => settled };
+});
+
 vi.mock('../../threads/overview/useRoomThreadList', () => {
   const empty: never[] = [];
   return {
@@ -1459,6 +1475,7 @@ const makeRoom = ({
       .flatMap((timeline) => timeline.getEvents())
       .find((event) => event.getId() === eventId);
   const timelineSet = {
+    findEventById: getEventFromTimelines,
     getLiveTimeline: () => roomLiveTimeline,
     getTimelineForEvent: (eventId: string) =>
       currentLiveEvents.some((event) => event.getId() === eventId)
