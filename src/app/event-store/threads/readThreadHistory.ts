@@ -10,6 +10,7 @@ import to from 'await-to-js';
 import { withBundledEditRoom } from '../../matrix/client/bundledEditRoom';
 import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import {
   cloneRawEvent,
   getSerializedReplacementEvent,
