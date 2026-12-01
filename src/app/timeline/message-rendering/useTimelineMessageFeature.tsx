@@ -964,7 +964,6 @@ export const useTimelineMessageFeature = ({
               {isAgentReply &&
                 kind === 'message' &&
                 !editNotDecrypted &&
-                !highlighted &&
                 shouldShowSteeredSeam(content) && <SteeredSeam />}
               {editNotDecrypted && (
                 <div>

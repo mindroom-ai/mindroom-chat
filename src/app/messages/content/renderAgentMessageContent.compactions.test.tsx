@@ -930,25 +930,6 @@ describe('compaction seams across the edits of a reply', () => {
     ).toHaveLength(0);
   });
 
-  it('does not show the previous run’s steered seam during regeneration', () => {
-    const run = { version: 1, status: 'completed', ended_for: 'steer' };
-    const steered = { ...finished, 'io.mindroom.ai_run': run };
-    const steeredSeams = () =>
-      renderer!.root.findAll(
-        (node) => isHost(node) && node.props['data-steered-seam'] !== undefined
-      );
-    render(steered);
-    expect(steeredSeams()).toHaveLength(1);
-
-    const regenerating = reply('New answer in progress.', [], {
-      'io.mindroom.stream_status': 'streaming',
-    });
-    const content = withEdits(steered, regenerating).read();
-    expect(content['io.mindroom.ai_run']).toEqual(run);
-    render(content);
-    expect(steeredSeams()).toHaveLength(0);
-  });
-
   it('keeps the work of a regenerated reply open when its own stream stopped or failed', () => {
     for (const streamStatus of ['cancelled', 'error']) {
       const regenerated = reply(paragraphs('Again.', markerLine('t1', 1), ANSWER), [running], {

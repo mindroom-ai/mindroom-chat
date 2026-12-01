@@ -419,43 +419,20 @@ describe('finished agent work', () => {
     expect(toolCalls()).toEqual(['web_search']);
   });
 
-  it.each([
-    { label: 'steer in preview', fromPreview: true, showSeam: true },
-    { label: 'steer in sidecar', showSeam: true },
-    { label: 'outer stream error', outer: { 'io.mindroom.stream_status': 'error' } },
-    {
-      label: 'outer run streaming',
-      outer: { 'io.mindroom.ai_run': { version: 1, status: 'streaming' } },
-    },
-    {
-      label: 'outer run cancelled',
-      outer: { 'io.mindroom.ai_run': { version: 1, status: 'cancelled' } },
-    },
-  ])(
-    'resolves steered seam from current reply and sidecar: $label',
-    async ({ fromPreview, outer, showSeam }) => {
-      const url = 'mxc://example.org/steered-reply';
-      const metadata = {
-        'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
-      };
-      sidecarHydrations.set(url, {
-        ...reply(undefined),
-        ...(!fromPreview && metadata),
+  it('renders the downloaded answer of a completed long-text reply', async () => {
+    const url = 'mxc://example.org/completed-reply';
+    sidecarHydrations.set(url, reply(undefined));
+    await act(async () => {
+      render({
+        msgtype: 'm.file',
+        body: 'Response preview',
+        url,
+        'io.mindroom.stream_status': 'completed',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
       });
-      await act(async () => {
-        render({
-          msgtype: 'm.file',
-          body: 'Response preview',
-          url,
-          'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-          ...(fromPreview && metadata),
-          ...outer,
-        });
-      });
-      expect(text()).toContain('The answer.');
-      expect(text().includes('Steered · continued below')).toBe(!!showSeam);
-    }
-  );
+    });
+    expect(text()).toContain('The answer.');
+  });
 
   it('folds the work while the cog hides the tool calls', () => {
     getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: false });

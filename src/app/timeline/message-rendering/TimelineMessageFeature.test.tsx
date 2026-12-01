@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { createRef } from 'react';
 import {
   EventStatus,
@@ -83,6 +84,10 @@ const forkChips = async (renderer: ReturnType<typeof create>) => {
 };
 
 const openRoomSettings = vi.hoisted(() => vi.fn());
+// The shared harness already bypasses plugin renderers; exercise the agent's body without booting plugins.
+vi.mock('../../plugins/messageBodyFormatters', () => ({
+  useMessageBodyFormatter: () => undefined,
+}));
 // Its own test draws it; here only which row shows it counts.
 vi.mock('../../messages/ModelChangeMarker', () => ({ ModelChangeMarker: () => null }));
 vi.mock('../../messages/TriggerWakeMarker', () => ({ TriggerWakeMarker: () => null }));
@@ -283,6 +288,7 @@ const mountFeature = async (
   };
 };
 
+let ReplyBody: typeof RenderMessageContent;
 importBeforeTests(async () => {
   // This suite checks the real expand-once and bulk effects together.
   vi.doUnmock('../CollapsibleMessage');
@@ -290,7 +296,11 @@ importBeforeTests(async () => {
   vi.doUnmock('../../messages/content/MsgTypeRenderers');
   vi.doUnmock('../../messages/content/FallbackContent');
   vi.doUnmock('../../messages/layout/layout');
+  vi.doUnmock('../../rich-text/CustomHtml.css');
   await import('../RoomTimeline');
+  ({ RenderMessageContent: ReplyBody } = await vi.importActual<
+    typeof import('../../messages/content/RenderMessageContent')
+  >('../../messages/content/RenderMessageContent'));
 });
 
 describe('steered reply seam', () => {
@@ -327,9 +337,6 @@ describe('steered reply seam', () => {
     { name: 'thinking and hidden tool calls', toolsOnly: true },
     { name: 'a long reply with collapsed work', long: true },
   ])('puts one seam outside the body fold after $name', async ({ preview, toolsOnly, long }) => {
-    const { RenderMessageContent: ReplyBody } = await vi.importActual<
-      typeof import('../../messages/content/RenderMessageContent')
-    >('../../messages/content/RenderMessageContent');
     const { CollapsibleMessage } = await import('../CollapsibleMessage');
     messageContentMock.render = (_, props) => (
       <ClientConfigProvider value={{}}>
@@ -338,7 +345,7 @@ describe('steered reply seam', () => {
     );
     settingsState.urlPreview = !!preview;
     const url = 'https://example.org/article';
-    const prose = long ? 'Partial answer. '.repeat(100) : 'Partial answer.';
+    const prose = long ? 'Partial answer. '.repeat(100).trimEnd() : 'Partial answer.';
     const event = reply({
       ...(long || toolsOnly ? thinkingAndTools : {}),
       body: toolsOnly ? '🔧 `search` [1]' : preview ? `Source: ${url}` : prose,
@@ -373,6 +380,38 @@ describe('steered reply seam', () => {
         expect(fold.findByProps({ 'data-work-fold': '' }).props['aria-expanded']).toBe(false);
       }
     }
+  });
+
+  it('puts the seam on a long-text preview using metadata on the row event', async () => {
+    const event = reply({
+      msgtype: 'm.file',
+      body: 'Response preview.',
+      formatted_body: '<p>Response preview.</p>',
+      url: 'mxc://example.org/long-reply',
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    });
+    // The body is not hydrated in this test: the row already has the run metadata.
+    const { renderer } = await mountFeature([rowFor(event)], '$thread');
+    expect(renderedContent(renderer)[0]!.props.getContent()).toMatchObject({
+      body: 'Response preview.',
+      'io.mindroom.ai_run': STEERED,
+    });
+    expect(seams(renderer)).toHaveLength(1);
+  });
+
+  it('keeps the same seam as the timeline jump highlight clears', async () => {
+    const { Message } = await import('../../messages/Message');
+    const rows = [rowFor(reply())];
+    const { renderer, update } = await mountFeature(rows, '$thread');
+    expect(renderer.root.findByType(Message).props.highlight).toBe(true);
+    expect(seams(renderer)).toHaveLength(1);
+    const [seam] = seams(renderer);
+
+    rows[0] = { ...rows[0]!, highlighted: false };
+    update();
+    expect(renderer.root.findByType(Message).props.highlight).toBe(false);
+    expect(seams(renderer)).toHaveLength(1);
+    expect(seams(renderer)[0]).toBe(seam);
   });
 
   it.each([false, true])('puts the seam after attached cards (read-only: %s)', async (readOnly) => {
@@ -418,9 +457,8 @@ describe('steered reply seam', () => {
     { name: 'a retry streaming over completed run metadata', streamStatus: 'streaming' },
     { name: 'a human sender', sender: '@colleague:example.org' },
     { name: 'a foreign agent sender', sender: '@mindroom_helper:elsewhere.org' },
-    { name: 'a highlighted timeline row', highlighted: true },
     { name: 'a normally completed run', aiRun: { version: 1, status: 'completed' } },
-  ])('hides the seam for $name', async ({ aiRun, streamStatus, sender, highlighted }) => {
+  ])('hides the seam for $name', async ({ aiRun, streamStatus, sender }) => {
     const event = reply(
       {
         'io.mindroom.ai_run': aiRun ?? STEERED,
@@ -428,7 +466,7 @@ describe('steered reply seam', () => {
       },
       sender
     );
-    const { renderer } = await mountFeature([{ ...rowFor(event), highlighted: !!highlighted }]);
+    const { renderer } = await mountFeature([{ ...rowFor(event), highlighted: false }]);
     expect(seams(renderer)).toHaveLength(0);
   });
 

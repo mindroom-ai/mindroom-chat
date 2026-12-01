@@ -1300,47 +1300,50 @@ vi.mock('../../threads/tags/useRoomThreadTags', () => ({
   useRoomThreadResolutionMap: () => threadResolutionMapMock,
 }));
 
-vi.stubGlobal('window', {
-  addEventListener: vi.fn(),
-  dispatchEvent: vi.fn(),
-  removeEventListener: vi.fn(),
-  setTimeout: (...args: Parameters<typeof setTimeout>) => globalThis.setTimeout(...args),
-  clearTimeout: (...args: Parameters<typeof clearTimeout>) => globalThis.clearTimeout(...args),
-  matchMedia: vi.fn(() => ({
-    matches: false,
+// Node-only timeline tests need browser stand-ins. Leave jsdom intact for real message bodies.
+if (typeof document === 'undefined') {
+  vi.stubGlobal('window', {
     addEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
     removeEventListener: vi.fn(),
-  })),
-  history: {
-    state: {},
-    replaceState: vi.fn(),
-  },
-  location: {
-    pathname: '/',
-    search: '',
-    hash: '',
-  },
-  navigator: {
+    setTimeout: (...args: Parameters<typeof setTimeout>) => globalThis.setTimeout(...args),
+    clearTimeout: (...args: Parameters<typeof clearTimeout>) => globalThis.clearTimeout(...args),
+    matchMedia: vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+    history: {
+      state: {},
+      replaceState: vi.fn(),
+    },
+    location: {
+      pathname: '/',
+      search: '',
+      hash: '',
+    },
+    navigator: {
+      platform: 'MacIntel',
+    },
+  });
+
+  vi.stubGlobal('document', {
+    hasFocus: () => true,
+  });
+
+  vi.stubGlobal('navigator', {
     platform: 'MacIntel',
-  },
-});
+  });
 
-vi.stubGlobal('document', {
-  hasFocus: () => true,
-});
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 0;
+  });
 
-vi.stubGlobal('navigator', {
-  platform: 'MacIntel',
-});
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
 
-vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-  callback(0);
-  return 0;
-});
-
-vi.stubGlobal('cancelAnimationFrame', vi.fn());
-
-vi.stubGlobal('getComputedStyle', () => ({ scrollPaddingTop: '0px' }));
+  vi.stubGlobal('getComputedStyle', () => ({ scrollPaddingTop: '0px' }));
+}
 
 const makeEvent = (
   eventId: string,
