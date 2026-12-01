@@ -267,7 +267,10 @@ describe('useCompactThreadSections', () => {
       { wrapper: wrapperOf(store) }
     );
 
-    expect(result.current?.sections).toEqual([{ id: 'done', rootIds: ['$detached', '$indexed'] }]);
+    expect(result.current?.sections).toEqual([
+      EMPTY_NEEDS_YOU,
+      { id: 'done', rootIds: ['$detached', '$indexed'] },
+    ]);
   });
 
   it('moves a thread to Quiet on timer at 5 days without shifting the snooze clock', () => {
