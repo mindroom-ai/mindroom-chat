@@ -642,6 +642,7 @@
         "usage": "權杖, 費用, 價格, 模型, 工具呼叫, 子代理, 背景工作",
         "plugins": "外掛程式, 插件, 擴充功能, 整合",
         "appUpdates": "更新, 版本, 升級, 重新啟動",
+        "iosMicrophonePriority": "麥克風、話筒、AirPods、藍牙、Bluetooth、音訊、聽寫、語音輸入、語音訊息",
         "mediaCompression": "螢幕截圖, 螢幕錄影, 圖片, 影片, 壓縮, 上傳大小",
         "autoZipLargeFiles": "zip, 壓縮檔, 壓縮, json, csv, 日誌, 大型檔案, 上傳大小"
       },
@@ -665,6 +666,10 @@
         "updateReady": "版本 {{version}} 已準備好安裝。",
         "restartToUpdate": "重新啟動以更新",
         "updateInstallFailed": "無法重新啟動以安裝更新，請再試一次。"
+      },
+      "iosMicrophonePriority": {
+        "title": "優先使用內建麥克風",
+        "description": "透過此裝置進行語音輸入及錄製語音訊息，讓藍牙耳機維持在高音質模式。"
       },
       "mediaCompression": {
         "title": "媒體壓縮",
@@ -1714,6 +1719,14 @@
       "groupTools": "工具 · {{number}}",
       "tools_other": "{{count}} 個工具",
       "needApproval_other": "{{count}} 個待核准",
+      "waitingSecret": "等待提供密鑰",
+      "waitingDesktop": "等待電腦端核准",
+      "waitingDesktopHint": "請在已配對的電腦上查看是否有核准提示。",
+      "awaitingSecret": "等待提供密鑰：{{tool}}",
+      "awaitingDesktop": "等待電腦端核准：{{tool}}",
+      "openSecretFor": "開啟討論串以提供密鑰：{{tool}}",
+      "noPendingApprovalFound": "找不到此工作待處理的工具核准請求。",
+      "waitingCount_other": "{{count}} 個等待中",
       "tokens_other": "{{tokens}} 個權杖",
       "started": "開始於{{time}}",
       "open": "開啟",
@@ -2628,6 +2641,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "沒有需要你處理的討論串",
+    "emptyNeedsYouFiltered": "沒有符合條件的討論串",
     "moreThreads_other": "另有 {{count}} 個討論串",
     "forMe": "與我相關",
     "forMeHint": "只顯示你參與過、代理程式代你發過訊息或你已釘選的討論串",
@@ -2655,6 +2670,7 @@
       "background": "背景",
       "jobs_other": "{{count}} 個工作",
       "jobsWaiting_other": "{{jobs}}，{{count}} 個等待核准",
+      "jobsWaitingGeneric_other": "{{jobs}}，{{count}} 個等待中",
       "waitingForAnswer": "等待回答"
     }
   },

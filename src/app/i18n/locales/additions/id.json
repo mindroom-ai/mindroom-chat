@@ -642,6 +642,7 @@
         "usage": "token, biaya, harga, model, panggilan alat, subagen, tugas latar belakang",
         "plugins": "plugin, ekstensi, pengaya, integrasi",
         "appUpdates": "pembaruan, update, versi, tingkatkan, mulai ulang, restart",
+        "iosMicrophonePriority": "mikrofon, mik, AirPods, Bluetooth, audio, dikte, suara, pesan suara",
         "mediaCompression": "tangkapan layar, rekaman layar, gambar, video, kompresi, ukuran unggahan",
         "autoZipLargeFiles": "zip, arsip, kompres, json, csv, log, file besar, ukuran unggahan"
       },
@@ -665,6 +666,10 @@
         "updateReady": "Versi {{version}} siap dipasang.",
         "restartToUpdate": "Mulai ulang untuk memperbarui",
         "updateInstallFailed": "Tidak dapat memulai ulang untuk memasang pembaruan. Coba lagi."
+      },
+      "iosMicrophonePriority": {
+        "title": "Utamakan mikrofon bawaan",
+        "description": "Gunakan perangkat ini untuk mendikte dan merekam pesan suara agar headphone Bluetooth tetap dalam mode audio berkualitas tinggi."
       },
       "mediaCompression": {
         "title": "Kompresi media",
@@ -1714,6 +1719,14 @@
       "groupTools": "Alat · {{number}}",
       "tools_other": "{{count}} alat",
       "needApproval_other": "{{count}} perlu persetujuan",
+      "waitingSecret": "Menunggu rahasia",
+      "waitingDesktop": "Menunggu persetujuan di komputer",
+      "waitingDesktopHint": "Periksa apakah ada permintaan persetujuan di komputer yang dipasangkan.",
+      "awaitingSecret": "Menunggu rahasia: {{tool}}",
+      "awaitingDesktop": "Menunggu persetujuan di komputer: {{tool}}",
+      "openSecretFor": "Buka utas untuk memasukkan rahasia: {{tool}}",
+      "noPendingApprovalFound": "Tidak ada permintaan persetujuan alat yang tertunda untuk tugas ini.",
+      "waitingCount_other": "{{count}} menunggu",
       "tokens_other": "{{tokens}} token",
       "started": "Dimulai {{time}}",
       "open": "Buka",
@@ -2628,6 +2641,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Tidak ada yang memerlukan perhatian Anda",
+    "emptyNeedsYouFiltered": "Tidak ada utas yang cocok",
     "moreThreads_other": "{{count}} utas lagi",
     "forMe": "Untuk saya",
     "forMeHint": "Hanya utas yang Anda ikuti, yang berisi pesan dari agen atas nama Anda, atau yang Anda sematkan",
@@ -2655,6 +2670,7 @@
       "background": "Latar belakang",
       "jobs_other": "{{count}} tugas",
       "jobsWaiting_other": "{{jobs}}, {{count}} menunggu persetujuan",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} menunggu",
       "waitingForAnswer": "Menunggu jawaban"
     }
   },

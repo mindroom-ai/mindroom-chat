@@ -658,6 +658,7 @@
         "usage": "tokens, cost, price, model, tool calls, sub-agents, background jobs",
         "plugins": "plugins, extensions, add-ons, integrations",
         "appUpdates": "update, updates, version, upgrade, restart",
+        "iosMicrophonePriority": "microphone, mic, airpods, bluetooth, audio, dictation, voice",
         "mediaCompression": "screenshots, screen recordings, images, videos, compression, upload size",
         "autoZipLargeFiles": "zip, archive, compress, json, csv, log, large files, upload size"
       },
@@ -681,6 +682,10 @@
         "updateReady": "Version {{version}} is ready to install.",
         "restartToUpdate": "Restart to update",
         "updateInstallFailed": "Couldn't restart to install the update. Try again."
+      },
+      "iosMicrophonePriority": {
+        "title": "Prefer built-in microphone",
+        "description": "Record dictation and voice messages from this device so Bluetooth headphones stay in high-quality audio mode."
       },
       "mediaCompression": {
         "title": "Media compression",
@@ -1766,6 +1771,15 @@
       "tools_other": "{{count}} tools",
       "needApproval_one": "{{count}} needs approval",
       "needApproval_other": "{{count}} need approval",
+      "waitingSecret": "Waiting for secret",
+      "waitingDesktop": "Waiting on desktop",
+      "waitingDesktopHint": "Check your paired computer for an approval prompt.",
+      "awaitingSecret": "Waiting for secret: {{tool}}",
+      "awaitingDesktop": "Waiting on desktop: {{tool}}",
+      "openSecretFor": "Open thread for secret: {{tool}}",
+      "noPendingApprovalFound": "No pending tool approval found for this job.",
+      "waitingCount_one": "{{count}} waiting",
+      "waitingCount_other": "{{count}} waiting",
       "tokens_one": "{{tokens}} token",
       "tokens_other": "{{tokens}} tokens",
       "started": "Started {{time}}",
@@ -2722,6 +2736,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Nothing needs you",
+    "emptyNeedsYouFiltered": "No matching threads",
     "moreThreads_one": "{{count}} more thread",
     "moreThreads_other": "{{count}} more threads",
     "forMe": "For me",
@@ -2754,6 +2770,8 @@
       "jobs_other": "{{count}} jobs",
       "jobsWaiting_one": "{{jobs}}, {{count}} waiting for approval",
       "jobsWaiting_other": "{{jobs}}, {{count}} waiting for approval",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} waiting",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} waiting",
       "waitingForAnswer": "Waiting for an answer"
     }
   },

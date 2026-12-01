@@ -9,7 +9,11 @@ import type { Unread } from '../../matrix/types/room';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
-import { buildCompactThreadSections, type CompactThreadSectionId } from './compactThreadSections';
+import {
+  buildCompactThreadSections,
+  KEEP_EMPTY_NEEDS_YOU,
+  type CompactThreadSectionId,
+} from './compactThreadSections';
 import { useQuietClock, useQuietClockDeadline } from './useQuietClock';
 
 type SectionSnapshot = ReturnType<typeof buildCompactThreadSections>;
@@ -20,6 +24,7 @@ const warmSectionsByRoom = new WeakMap<
   {
     threadRootIds: string[];
     sectionOrder: readonly CompactThreadSectionId[] | undefined;
+    keepEmptyNeedsYou: boolean;
     result: SectionSnapshot;
   }
 >();
@@ -44,6 +49,7 @@ export const useCompactThreadSections = ({
   threadRecordMap,
   pinnedRootIds,
   sectionOrder,
+  keepEmptyNeedsYou = true,
 }: {
   room: Room;
   now: number | undefined;
@@ -51,12 +57,16 @@ export const useCompactThreadSections = ({
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   pinnedRootIds: readonly string[];
   sectionOrder?: readonly CompactThreadSectionId[];
+  keepEmptyNeedsYou?: boolean;
 }): SectionSnapshot | undefined => {
   const enabled = now !== undefined;
   const paused = usePanePaused();
   const warm = paused && enabled ? warmSectionsByRoom.get(room) : undefined;
   const warmPeek =
-    warm && warm.threadRootIds === threadRootIds && warm.sectionOrder === sectionOrder
+    warm &&
+    warm.threadRootIds === threadRootIds &&
+    warm.sectionOrder === sectionOrder &&
+    warm.keepEmptyNeedsYou === keepEmptyNeedsYou
       ? warm.result
       : undefined;
   const entries = useAtomValue(
@@ -92,11 +102,13 @@ export const useCompactThreadSections = ({
       now,
       quietNow,
       sectionOrder,
+      keepEmpty: keepEmptyNeedsYou ? KEEP_EMPTY_NEEDS_YOU : undefined,
     });
     // roomUnread only triggers the rebuild; the signals read the counts themselves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     entries,
+    keepEmptyNeedsYou,
     now,
     pinnedRootIds,
     quietNow,
@@ -109,9 +121,10 @@ export const useCompactThreadSections = ({
   ]);
   useLayoutEffect(() => {
     if (paused) return;
-    if (result) warmSectionsByRoom.set(room, { threadRootIds, sectionOrder, result });
+    if (result)
+      warmSectionsByRoom.set(room, { threadRootIds, sectionOrder, keepEmptyNeedsYou, result });
     else warmSectionsByRoom.delete(room);
-  }, [paused, result, room, sectionOrder, threadRootIds]);
+  }, [keepEmptyNeedsYou, paused, result, room, sectionOrder, threadRootIds]);
 
   useQuietClockDeadline(quietClock, running ? result?.nextQuietWakeTs : undefined);
 

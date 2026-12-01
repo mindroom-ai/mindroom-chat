@@ -658,6 +658,7 @@
         "usage": "Tokens, Kosten, Preis, Modell, Tool-Aufrufe, Sub-Agenten, Hintergrundaufgaben",
         "plugins": "Plugins, Erweiterungen, Add-ons, Integrationen",
         "appUpdates": "Update, Updates, Aktualisierung, Version, Upgrade, Neustart",
+        "iosMicrophonePriority": "Mikrofon, Mikro, AirPods, Bluetooth, Audio, Diktat, Sprache, Sprachnachricht",
         "mediaCompression": "Screenshots, Bildschirmaufnahmen, Bilder, Videos, Komprimierung, Upload-Größe",
         "autoZipLargeFiles": "zip, Archiv, komprimieren, json, csv, Log, große Dateien, Upload-Größe"
       },
@@ -681,6 +682,10 @@
         "updateReady": "Version {{version}} kann installiert werden.",
         "restartToUpdate": "Zum Aktualisieren neu starten",
         "updateInstallFailed": "Neustart zum Installieren des Updates fehlgeschlagen. Versuche es erneut."
+      },
+      "iosMicrophonePriority": {
+        "title": "Integriertes Mikrofon bevorzugen",
+        "description": "Nimm Diktate und Sprachnachrichten direkt mit diesem Gerät auf, damit Bluetooth-Kopfhörer im Modus für hohe Audioqualität bleiben."
       },
       "mediaCompression": {
         "title": "Medienkomprimierung",
@@ -1766,6 +1771,15 @@
       "tools_other": "{{count}} Werkzeuge",
       "needApproval_one": "{{count}} braucht Freigabe",
       "needApproval_other": "{{count}} brauchen Freigabe",
+      "waitingSecret": "Wartet auf ein Geheimnis",
+      "waitingDesktop": "Wartet auf den Computer",
+      "waitingDesktopHint": "Sieh auf deinem gekoppelten Computer nach einer Freigabeanfrage.",
+      "awaitingSecret": "Wartet auf ein Geheimnis: {{tool}}",
+      "awaitingDesktop": "Wartet auf den Computer: {{tool}}",
+      "openSecretFor": "Thread für Geheimnis öffnen: {{tool}}",
+      "noPendingApprovalFound": "Für diese Aufgabe wurde keine ausstehende Tool-Freigabe gefunden.",
+      "waitingCount_one": "{{count}} wartet",
+      "waitingCount_other": "{{count}} warten",
       "tokens_one": "{{tokens}} Token",
       "tokens_other": "{{tokens}} Tokens",
       "started": "Gestartet {{time}}",
@@ -2722,6 +2736,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Nichts erfordert deine Aufmerksamkeit",
+    "emptyNeedsYouFiltered": "Keine passenden Threads",
     "moreThreads_one": "{{count}} weiterer Thread",
     "moreThreads_other": "{{count}} weitere Threads",
     "forMe": "Für mich",
@@ -2754,6 +2770,8 @@
       "jobs_other": "{{count}} Aufgaben",
       "jobsWaiting_one": "{{jobs}}, {{count}} wartet auf Freigabe",
       "jobsWaiting_other": "{{jobs}}, {{count}} warten auf Freigabe",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} wartet",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} warten",
       "waitingForAnswer": "Wartet auf eine Antwort"
     }
   },

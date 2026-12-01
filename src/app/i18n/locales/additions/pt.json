@@ -674,6 +674,7 @@
         "usage": "tokens, custo, preço, modelo, chamadas de ferramentas, subagentes, tarefas em segundo plano",
         "plugins": "plugins, extensões, complementos, integrações",
         "appUpdates": "atualização, atualizações, versão, atualizar, reiniciar",
+        "iosMicrophonePriority": "microfone, mic, AirPods, Bluetooth, áudio, ditado, voz, mensagens de voz",
         "mediaCompression": "capturas de tela, gravações de tela, imagens, vídeos, compressão, tamanho do envio",
         "autoZipLargeFiles": "zip, arquivo, compactar, json, csv, log, arquivos grandes, tamanho do envio"
       },
@@ -697,6 +698,10 @@
         "updateReady": "A versão {{version}} está pronta para instalar.",
         "restartToUpdate": "Reiniciar para atualizar",
         "updateInstallFailed": "Não foi possível reiniciar para instalar a atualização. Tente novamente."
+      },
+      "iosMicrophonePriority": {
+        "title": "Preferir o microfone integrado",
+        "description": "Use este dispositivo para ditar e gravar mensagens de voz. Assim, os fones de ouvido Bluetooth continuam no modo de áudio de alta qualidade."
       },
       "mediaCompression": {
         "title": "Compressão de mídia",
@@ -1818,6 +1823,16 @@
       "needApproval_one": "{{count}} precisa de aprovação",
       "needApproval_many": "{{count}} precisam de aprovação",
       "needApproval_other": "{{count}} precisam de aprovação",
+      "waitingSecret": "Aguardando um segredo",
+      "waitingDesktop": "Aguardando no computador",
+      "waitingDesktopHint": "Verifique se há um pedido de aprovação no seu computador pareado.",
+      "awaitingSecret": "Aguardando um segredo: {{tool}}",
+      "awaitingDesktop": "Aguardando no computador: {{tool}}",
+      "openSecretFor": "Abrir conversa para o segredo: {{tool}}",
+      "noPendingApprovalFound": "Nenhuma aprovação de ferramenta pendente encontrada para esta tarefa.",
+      "waitingCount_one": "{{count}} em espera",
+      "waitingCount_many": "{{count}} em espera",
+      "waitingCount_other": "{{count}} em espera",
       "tokens_one": "{{tokens}} token",
       "tokens_many": "{{tokens}} tokens",
       "tokens_other": "{{tokens}} tokens",
@@ -2816,6 +2831,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Nada precisa da sua atenção",
+    "emptyNeedsYouFiltered": "Nenhum tópico correspondente",
     "moreThreads_one": "Mais {{count}} tópico",
     "moreThreads_many": "Mais {{count}} de tópicos",
     "moreThreads_other": "Mais {{count}} tópicos",
@@ -2853,6 +2870,9 @@
       "jobsWaiting_one": "{{jobs}}, {{count}} aguardando aprovação",
       "jobsWaiting_many": "{{jobs}}, {{count}} aguardando aprovação",
       "jobsWaiting_other": "{{jobs}}, {{count}} aguardando aprovação",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} em espera",
+      "jobsWaitingGeneric_many": "{{jobs}}, {{count}} em espera",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} em espera",
       "waitingForAnswer": "Aguardando uma resposta"
     }
   },

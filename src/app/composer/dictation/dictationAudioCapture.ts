@@ -5,6 +5,10 @@ import {
 } from '../../lib/speechModelAssets';
 import { timeDomainDataToWaveformPoint } from '../../lib/audioWaveform';
 import {
+  shouldUseNativeIOSMicrophone,
+  startNativeIOSDictationCapture,
+} from '../../native/nativeAudio';
+import {
   getVoiceRecorderErrorMessage,
   VOICE_RECORDER_AUDIO_CONSTRAINTS,
 } from '../voice/voiceCaptureSession';
@@ -122,6 +126,19 @@ export const createBrowserCaptureFactory =
     signal?.addEventListener('abort', onAbort, { once: true });
 
     try {
+      // Load the worklet while the microphone opens. Handle its rejection immediately,
+      // but report microphone errors first, including a denied permission prompt.
+      const workletReady = (async () => {
+        if (!('audioWorklet' in context) || typeof AudioWorkletNode !== 'function') {
+          throw new Error('AudioWorklet unavailable');
+        }
+        const workletUrl =
+          options.workletUrl ?? `${getSpeechModelDirectory()}${DICTATION_WORKLET_FILE}`;
+        await context.audioWorklet.addModule(workletUrl);
+      })().then(
+        () => true,
+        () => false
+      );
       const acquired = await requestMicrophone(options.getUserMedia);
       if (disposed || signal?.aborted) {
         acquired.getTracks().forEach((track) => track.stop());
@@ -133,6 +150,10 @@ export const createBrowserCaptureFactory =
         audioTrack.addEventListener('ended', onTrackEnded);
         detachTrackEnded = () => audioTrack.removeEventListener('ended', onTrackEnded);
       }
+
+      const loaded = await workletReady;
+      if (disposed || signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      if (!loaded) throw new DictationCaptureError('Could not initialize dictation audio capture.');
 
       sourceNode = context.createMediaStreamSource(stream);
       const analyser = context.createAnalyser();
@@ -148,14 +169,7 @@ export const createBrowserCaptureFactory =
       silentGain.gain.value = 0;
       silentGain.connect(context.destination);
 
-      const workletUrl =
-        options.workletUrl ?? `${getSpeechModelDirectory()}${DICTATION_WORKLET_FILE}`;
       try {
-        if (!('audioWorklet' in context) || typeof AudioWorkletNode !== 'function') {
-          throw new Error('AudioWorklet unavailable');
-        }
-        await context.audioWorklet.addModule(workletUrl);
-        if (disposed || signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         const node = new AudioWorkletNode(context, 'dictation-capture-processor', {
           channelCount: 1,
           channelCountMode: 'explicit',
@@ -224,3 +238,17 @@ export const createBrowserCaptureFactory =
       throw error;
     }
   };
+
+export const createDefaultDictationCaptureFactory = (
+  options: DictationAudioCaptureOptions
+): DictationCaptureFactory => {
+  const browser = createBrowserCaptureFactory(options);
+  if (options.getUserMedia || options.createAudioContext || options.workletUrl !== undefined)
+    return browser;
+  return (callbacks) => {
+    const { onFrame, onTrackEnded, signal } = callbacks;
+    return shouldUseNativeIOSMicrophone()
+      ? startNativeIOSDictationCapture({ onFrame, onInterrupted: onTrackEnded, signal })
+      : browser(callbacks);
+  };
+};

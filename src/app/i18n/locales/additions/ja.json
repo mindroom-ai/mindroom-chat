@@ -642,6 +642,7 @@
         "usage": "トークン, コスト, 料金, モデル, ツール呼び出し, サブエージェント, バックグラウンドジョブ",
         "plugins": "プラグイン, 拡張機能, アドオン, 連携",
         "appUpdates": "アップデート, 更新, バージョン, アップグレード, 再起動",
+        "iosMicrophonePriority": "マイク、マイクロフォン、AirPods、エアポッズ、Bluetooth、ブルートゥース、オーディオ、音声入力、音声、ボイスメッセージ",
         "mediaCompression": "スクリーンショット, 画面録画, 画像, 動画, 圧縮, アップロードサイズ",
         "autoZipLargeFiles": "zip, アーカイブ, 圧縮, json, csv, ログ, 大きなファイル, アップロードサイズ"
       },
@@ -665,6 +666,10 @@
         "updateReady": "バージョン {{version}} をインストールする準備ができました。",
         "restartToUpdate": "再起動してアップデート",
         "updateInstallFailed": "アップデートをインストールするための再起動に失敗しました。もう一度試してください。"
+      },
+      "iosMicrophonePriority": {
+        "title": "内蔵マイクを優先",
+        "description": "音声入力やボイスメッセージの録音にこのデバイスを使うと、Bluetoothヘッドホンを高音質モードのまま使えます。"
       },
       "mediaCompression": {
         "title": "メディア圧縮",
@@ -1714,6 +1719,14 @@
       "groupTools": "ツール · {{number}}",
       "tools_other": "ツール {{count}} 件",
       "needApproval_other": "承認待ち {{count}} 件",
+      "waitingSecret": "シークレットの入力待ち",
+      "waitingDesktop": "パソコンでの承認待ち",
+      "waitingDesktopHint": "ペアリング済みのパソコンに承認の確認が表示されていないか確認してください。",
+      "awaitingSecret": "シークレットの入力待ち：{{tool}}",
+      "awaitingDesktop": "パソコンでの承認待ち：{{tool}}",
+      "openSecretFor": "シークレットを入力するスレッドを開く：{{tool}}",
+      "noPendingApprovalFound": "このジョブに保留中のツール承認リクエストは見つかりませんでした。",
+      "waitingCount_other": "待機中 {{count}} 件",
       "tokens_other": "{{tokens}} トークン",
       "started": "{{time}}に開始",
       "open": "開く",
@@ -2628,6 +2641,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "対応が必要なスレッドはありません",
+    "emptyNeedsYouFiltered": "条件に一致するスレッドはありません",
     "moreThreads_other": "ほかに {{count}} 件のスレッド",
     "forMe": "自分向け",
     "forMeHint": "自分が参加しているスレッド、エージェントが自分の代わりに投稿したスレッド、または自分がピン留めしたスレッドのみ",
@@ -2655,6 +2670,7 @@
       "background": "バックグラウンド",
       "jobs_other": "{{count}} 件",
       "jobsWaiting_other": "{{jobs}}、承認待ち {{count}} 件",
+      "jobsWaitingGeneric_other": "{{jobs}}、待機中 {{count}} 件",
       "waitingForAnswer": "回答待ち"
     }
   },

@@ -658,6 +658,7 @@
         "usage": "tokens, kosten, prijs, model, toolaanroepen, subagenten, achtergrondtaken",
         "plugins": "plug-ins, plugins, extensies, add-ons, integraties",
         "appUpdates": "update, updates, bijwerken, versie, upgrade, herstart, opnieuw opstarten",
+        "iosMicrophonePriority": "microfoon, mic, AirPods, Bluetooth, audio, dicteren, spraak, spraakberichten",
         "mediaCompression": "schermafbeeldingen, schermopnamen, afbeeldingen, video’s, compressie, uploadgrootte",
         "autoZipLargeFiles": "zip, archief, comprimeren, json, csv, log, grote bestanden, uploadgrootte"
       },
@@ -681,6 +682,10 @@
         "updateReady": "Versie {{version}} staat klaar om te installeren.",
         "restartToUpdate": "Opnieuw opstarten om bij te werken",
         "updateInstallFailed": "Kan niet opnieuw opstarten om de update te installeren. Probeer het opnieuw."
+      },
+      "iosMicrophonePriority": {
+        "title": "Voorkeur voor ingebouwde microfoon",
+        "description": "Dicteer en neem spraakberichten op met dit apparaat, zodat je Bluetooth-koptelefoon in de modus voor hoge geluidskwaliteit blijft."
       },
       "mediaCompression": {
         "title": "Mediacompressie",
@@ -1766,6 +1771,15 @@
       "tools_other": "{{count}} tools",
       "needApproval_one": "{{count}} wacht op goedkeuring",
       "needApproval_other": "{{count}} wachten op goedkeuring",
+      "waitingSecret": "Wacht op een geheim",
+      "waitingDesktop": "Wacht op de computer",
+      "waitingDesktopHint": "Kijk op je gekoppelde computer of er een goedkeuringsverzoek klaarstaat.",
+      "awaitingSecret": "Wacht op een geheim: {{tool}}",
+      "awaitingDesktop": "Wacht op de computer: {{tool}}",
+      "openSecretFor": "Open gesprek voor het geheim: {{tool}}",
+      "noPendingApprovalFound": "Geen openstaand goedkeuringsverzoek voor een tool gevonden bij deze taak.",
+      "waitingCount_one": "{{count}} wacht",
+      "waitingCount_other": "{{count}} wachten",
       "tokens_one": "{{tokens}} token",
       "tokens_other": "{{tokens}} tokens",
       "started": "Gestart {{time}}",
@@ -2722,6 +2736,8 @@
     }
   },
   "threadNav": {
+    "emptyNeedsYou": "Niets vraagt om je aandacht",
+    "emptyNeedsYouFiltered": "Geen overeenkomende threads",
     "moreThreads_one": "Nog {{count}} thread",
     "moreThreads_other": "Nog {{count}} threads",
     "forMe": "Voor mij",
@@ -2754,6 +2770,8 @@
       "jobs_other": "{{count}} taken",
       "jobsWaiting_one": "{{jobs}}, {{count}} wacht op goedkeuring",
       "jobsWaiting_other": "{{jobs}}, {{count}} wachten op goedkeuring",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} wacht",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} wachten",
       "waitingForAnswer": "Wacht op een antwoord"
     }
   },

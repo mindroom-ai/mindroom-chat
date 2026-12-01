@@ -52,6 +52,8 @@ const record = (rootId: string, status: Partial<ThreadStatusSnapshot> = {}): Thr
 const recordsOf = (...items: ThreadRecord[]) =>
   new Map(items.map((item) => [item.threadRootId, item] as const));
 
+const EMPTY_NEEDS_YOU = { id: 'needsYou', rootIds: [] };
+
 const wrapperOf =
   (store: ReturnType<typeof createStore>) =>
   ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>;
@@ -131,12 +133,21 @@ describe('useCompactThreadSections', () => {
         <PassivePeekContext value={paused}>{children}</PassivePeekContext>
       </Provider>
     );
-    const useSections = ({ activeRoom, records }: { activeRoom: Room; records: typeof before }) =>
+    const useSections = ({
+      activeRoom,
+      records,
+      keepEmptyNeedsYou = true,
+    }: {
+      activeRoom: Room;
+      records: typeof before;
+      keepEmptyNeedsYou?: boolean;
+    }) =>
       useCompactThreadSections({
         room: activeRoom,
         now: NOW,
         threadRootIds: ids,
         threadRecordMap: records,
+        keepEmptyNeedsYou,
         pinnedRootIds: [],
       });
     const visible = renderHook(useSections, {
@@ -151,21 +162,26 @@ describe('useCompactThreadSections', () => {
       initialProps: { activeRoom: otherRoom, records: changed },
     });
     const otherSnapshot = other.result.current;
-    expect(otherSnapshot?.sections).toEqual([{ id: 'done', rootIds: ids }]);
+    expect(otherSnapshot?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'done', rootIds: ids }]);
     other.unmount();
 
     paused = true;
-    const peek = renderHook(useSections, {
-      wrapper,
-      initialProps: { activeRoom: firstRoom, records: changed },
-    });
+    const peek = renderHook<ReturnType<typeof useSections>, Parameters<typeof useSections>[0]>(
+      useSections,
+      {
+        wrapper,
+        initialProps: { activeRoom: firstRoom, records: changed },
+      }
+    );
     expect(peek.result.current).toBe(snapshot);
     peek.rerender({ activeRoom: otherRoom, records: before });
     expect(peek.result.current).toBe(otherSnapshot);
+    peek.rerender({ activeRoom: otherRoom, records: changed, keepEmptyNeedsYou: false });
+    expect(peek.result.current?.sections).toEqual([{ id: 'done', rootIds: ids }]);
 
     paused = false;
     peek.rerender({ activeRoom: firstRoom, records: changed });
-    expect(peek.result.current?.sections).toEqual([{ id: 'done', rootIds: ids }]);
+    expect(peek.result.current?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'done', rootIds: ids }]);
   });
 
   it('orders Done by the resolve time the index holds for the room', () => {
@@ -199,7 +215,10 @@ describe('useCompactThreadSections', () => {
       { wrapper: wrapperOf(store) }
     );
 
-    expect(result.current?.sections).toEqual([{ id: 'done', rootIds: ['$new', '$old'] }]);
+    expect(result.current?.sections).toEqual([
+      EMPTY_NEEDS_YOU,
+      { id: 'done', rootIds: ['$new', '$old'] },
+    ]);
   });
 
   it('puts an older detached root resolved today above a newer thread resolved yesterday', () => {
@@ -280,6 +299,7 @@ describe('useCompactThreadSections', () => {
       vi.advanceTimersByTime(1_000);
     });
     expect(result.current?.sections).toEqual([
+      EMPTY_NEEDS_YOU,
       { id: 'later', rootIds: ['$snoozed'] },
       { id: 'quiet', rootIds: ['$aging'] },
     ]);
@@ -324,7 +344,10 @@ describe('useCompactThreadSections', () => {
 
     mentioned = false;
     act(() => store.set(roomToUnreadAtom, { type: 'DELETE', roomId: ROOM_ID }));
-    expect(result.current?.sections).toEqual([{ id: 'quiet', rootIds: ['$mentioned'] }]);
+    expect(result.current?.sections).toEqual([
+      EMPTY_NEEDS_YOU,
+      { id: 'quiet', rootIds: ['$mentioned'] },
+    ]);
   });
 
   it('folds already-due threads on the first render when Sections turns on after wall time passes, preserving snooze parity', () => {
@@ -356,6 +379,7 @@ describe('useCompactThreadSections', () => {
     vi.setSystemTime(openedAt + 70 * minute);
     rerender({ now: openedAt });
     expect(result.current?.sections).toEqual([
+      EMPTY_NEEDS_YOU,
       { id: 'later', rootIds: ['$snoozed'] },
       { id: 'quiet', rootIds: ['$due'] },
     ]);
@@ -403,7 +427,7 @@ describe('useCompactThreadSections', () => {
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(result.current?.sections).toEqual([{ id: 'quiet', rootIds: ['$due'] }]);
+    expect(result.current?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'quiet', rootIds: ['$due'] }]);
   });
 
   it('folds a past-due thread arriving while Sections is open immediately without looping', () => {
@@ -447,7 +471,7 @@ describe('useCompactThreadSections', () => {
     act(() => {
       vi.advanceTimersByTime(0);
     });
-    expect(result.current?.sections).toEqual([{ id: 'quiet', rootIds: ['$due'] }]);
+    expect(result.current?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'quiet', rootIds: ['$due'] }]);
     expect(vi.getTimerCount()).toBe(0);
   });
 });

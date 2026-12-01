@@ -76,6 +76,7 @@ export function CompactRoomSurface({
         }
         focusScope={threadIndex.threadSortControlSignature}
         filterScopeKey={threadIndex.threadSortControlSignature}
+        effectiveFilterState={threadIndex.effectiveThreadFilterState}
         ignoredFilter={threadIndex.effectiveThreadFilterState.ignored}
         countsSettled={threadIndex.threadListSettled && threadIndex.standaloneRoots.settled}
         listTimeBandsEnabled={sortBy === 'lastReply' && sortDirection === 'desc'}
