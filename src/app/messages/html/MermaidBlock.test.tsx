@@ -229,18 +229,21 @@ describe('MermaidBlock', () => {
     );
   });
 
-  it('renders an opaque flowchart edge label in the palette surface colour', async () => {
+  it.each([
+    ['flowchart', 'flowchart LR\n  A -->|yes| B'],
+    ['statediagram', 'stateDiagram-v2\n  A --> B : yes'],
+  ])('renders an opaque palette-coloured edge label (%s)', async (svgClass, source) => {
     const surface = '#123456';
     const surfaceVar = /^var\((--[\w-]+)/.exec(color.SurfaceVariant.Container)![1]!;
     document.body.style.setProperty(surfaceVar, surface);
     sandboxRenderMock.mockImplementation(
       (_source, { themeVariables }) =>
-        '<svg xmlns="http://www.w3.org/2000/svg" class="flowchart">' +
+        `<svg xmlns="http://www.w3.org/2000/svg" class="${svgClass}">` +
         `<style>.edgeLabel rect{opacity:0.5;fill:${String(themeVariables.edgeLabelBackground)}}</style>` +
         '<g class="edgeLabel"><rect class="background" width="40" height="16"/><text>yes</text></g></svg>'
     );
     renderMessageHtml(
-      '<pre><code class="language-mermaid">flowchart LR\n A --&gt;|yes| B</code></pre>'
+      `<pre><code class="language-mermaid">${source.replaceAll('>', '&gt;')}</code></pre>`
     );
     const diagram = await screen.findByRole('region', { name: 'Mermaid diagram' });
     // jsdom does not apply stylesheets embedded in SVG.
