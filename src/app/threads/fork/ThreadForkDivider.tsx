@@ -56,15 +56,15 @@ export const useThreadTitle = (
     (notify: () => void) => subscribeRoomStandaloneRoots(room, notify),
     [room]
   );
-  const readRoot = useCallback(
-    () => immediateRoot ?? findRoomStandaloneRootEvent(room, threadId),
-    [immediateRoot, room, threadId]
-  );
-  const knownRoot = useSyncExternalStore(
-    immediateRoot ? noopSubscribe : subscribe,
-    readRoot,
-    readRoot
-  );
+  const readKey = useCallback(() => {
+    const standalone = immediateRoot ? undefined : findRoomStandaloneRootEvent(room, threadId);
+    if (!standalone) return undefined;
+    const body: unknown = standalone.getContent().body;
+    return `${standalone.getId()}:${standalone.replacingEvent()?.getId() ?? ''}:${typeof body === 'string' ? body : ''}`;
+  }, [immediateRoot, room, threadId]);
+  const rootKey = useSyncExternalStore(immediateRoot ? noopSubscribe : subscribe, readKey, readKey);
+  const knownRoot =
+    rootKey === undefined ? immediateRoot : findRoomStandaloneRootEvent(room, threadId);
   const cachedRoot = useCachedThreadRoot(room, threadId, knownRoot);
   const presentation = resolveThreadPresentationSnapshot({
     room,

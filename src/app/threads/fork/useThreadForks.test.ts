@@ -13,7 +13,9 @@ import {
 } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  findRoomStandaloneRootEvent,
   loadRoomStandaloneRoots,
+  reconcileRoomStandaloneRootEvent,
   reopenStandaloneRootScan,
 } from '../../event-store/threads/roomStandaloneRoots';
 import { useThreadTitle } from './ThreadForkDivider';
@@ -305,7 +307,7 @@ describe('useThreadForks', () => {
   });
 });
 
-it('names a detached parent and updates its forks when standalone history changes', async () => {
+it('names a detached parent, updates its title on edit, and finds its detached forks', async () => {
   const userId = '@maya:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId });
   client.emitter = mx;
@@ -321,6 +323,20 @@ it('names a detached parent and updates its forks when standalone history change
   await act(async () => loadRoomStandaloneRoots(options));
   expect(room.findEventById('$parent')).toBeUndefined();
   await waitFor(() => expect(title.result.current).toBe('Sample parent title'));
+
+  const standalone = findRoomStandaloneRootEvent(room, '$parent');
+  const editedTitle = 'Edited parent title';
+  act(() => {
+    const edit = root('$edit', 15, undefined, {
+      body: `* ${editedTitle}`,
+      'm.new_content': { msgtype: 'm.text', body: editedTitle },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$parent' },
+    });
+    reconcileRoomStandaloneRootEvent(room, edit, true);
+  });
+  expect(findRoomStandaloneRootEvent(room, '$parent')).toBe(standalone);
+  expect(standalone?.getContent().body).toBe(editedTitle);
+  await waitFor(() => expect(title.result.current).toBe(editedTitle));
   title.unmount();
   const { result, unmount } = renderHook(() => useThreadForks(room, '$parent'));
   expect(result.current.size).toBe(0);

@@ -52,6 +52,7 @@ type BuildCompactThreadSectionsInput = {
   threadRootIds: readonly string[];
   recordMap: ReadonlyMap<string, ThreadRecord>;
   entryOf: (rootId: string) => CrossRoomThreadIndexEntry | undefined;
+  resolvedTsOf?: (rootId: string) => number | undefined;
   signalsOf: (entry: CrossRoomThreadIndexEntry) => ThreadSignals | undefined;
   pinnedRootIds: readonly string[];
   now: number;
@@ -71,6 +72,7 @@ export const buildCompactThreadSections = ({
   threadRootIds,
   recordMap,
   entryOf,
+  resolvedTsOf,
   signalsOf,
   pinnedRootIds,
   now,
@@ -141,7 +143,10 @@ export const buildCompactThreadSections = ({
       threadReturnTs(left.status, now) - threadReturnTs(right.status, now) ||
       listOrder(left, right),
     quiet: byFinished,
-    done: newestFirst((item) => entryOf(item.threadRootId)?.resolvedTs ?? activityOf(item)),
+    done: newestFirst((item) => {
+      const id = item.threadRootId;
+      return entryOf(id)?.resolvedTs ?? resolvedTsOf?.(id) ?? activityOf(item);
+    }),
   };
 
   const pinnedFirst =
