@@ -116,7 +116,7 @@ const standalone = (room: Room, event: MatrixEvent, id: string) => {
 
 export const getRoomStandaloneRoots = (room: Room): readonly MatrixEvent[] => {
   const catalog = currentCatalog(room);
-  if (!catalog) return emptyRoots;
+  if (!catalog?.roots.size) return emptyRoots;
   return (catalog.snapshot ??= [...catalog.roots]
     .filter(([, root]) => !root.isRedacted())
     .map(([id, root]) => [id, room.findEventById(id) ?? root] as const)
@@ -367,6 +367,7 @@ const load = (options: Options, more: boolean) => {
   if (catalog.remoteWork) return catalog.remoteWork;
   if (!more && catalog.settled) return hydrateCachedStandaloneRootsForRoom(options);
   if (catalog.exhausted) return Promise.resolve();
+  const wasSettled = catalog.settled;
   catalog.settled = false;
   catalog.remoteWork = scan(options, catalog, more)
     .catch(() => {
@@ -377,7 +378,7 @@ const load = (options: Options, more: boolean) => {
       catalog.remoteWork = undefined;
       publish(options.room, catalog);
     });
-  publish(options.room, catalog);
+  if (wasSettled) publish(options.room, catalog);
   return catalog.remoteWork;
 };
 

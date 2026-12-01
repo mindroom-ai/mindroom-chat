@@ -1,9 +1,8 @@
 import { MatrixEventEvent, RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { listenRoomThreadListChanges } from '../../event-store/threads/roomThreadList';
 import { createSessionId } from '../../matrix/session/sessions';
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import {
   getRoomStandaloneRoots,
   reconcileStandaloneThreadPromotion,
@@ -19,7 +18,23 @@ import {
 export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
   const mx = room.client;
   const engine = useOptionalSyncEngine();
-  const [, update] = useForceUpdate();
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      enabled ? subscribeRoomStandaloneRoots(room, notify) : () => undefined,
+    [enabled, room]
+  );
+  const readRoots = useCallback(() => getRoomStandaloneRoots(room), [room]);
+  const readStatus = useCallback(
+    () =>
+      roomStandaloneRootsIsSettled(room)
+        ? roomStandaloneRootsHasMore(room)
+          ? 'partial'
+          : 'complete'
+        : 'loading',
+    [room]
+  );
+  const standaloneRoots = useSyncExternalStore(subscribe, readRoots, readRoots);
+  const status = useSyncExternalStore(subscribe, readStatus, readStatus);
   const run = useRef<Parameters<typeof loadRoomStandaloneRoots>[0]>(undefined);
   useEffect(() => {
     if (!enabled || !mx) return undefined;
@@ -51,7 +66,6 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       reconcileRoomStandaloneRootEvent(room, event);
     };
     const cleanup = [
-      subscribeRoomStandaloneRoots(room, update),
       listenRoomThreadListChanges(room, (id) => reconcileStandaloneThreadPromotion(room, id)),
       engine?.subscribeRoomRecovery?.(room.roomId, onRecovery),
       engine?.offline?.subscribe?.(room.roomId, wake),
@@ -70,17 +84,16 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       room.removeListener(RoomEvent.Redaction, reconcile);
       mx.removeListener(MatrixEventEvent.Decrypted, reconcile);
     };
-  }, [enabled, engine, room, mx, update]);
-  const settled = roomStandaloneRootsIsSettled(room);
+  }, [enabled, engine, room, mx]);
   const loadMore = useCallback(async () => {
     if (run.current && roomStandaloneRootsHasMore(room))
       await loadMoreRoomStandaloneRoots(run.current);
   }, [room]);
   return {
-    standaloneRoots: getRoomStandaloneRoots(room),
-    loading: enabled && !settled,
-    settled,
-    hasMore: roomStandaloneRootsHasMore(room),
+    standaloneRoots,
+    loading: enabled && status === 'loading',
+    settled: status !== 'loading',
+    hasMore: status === 'partial',
     loadMore,
   };
 };

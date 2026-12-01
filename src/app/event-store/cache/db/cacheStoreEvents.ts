@@ -2046,32 +2046,25 @@ export const loadCachedStandaloneRootsForRoom = async ({
 }) => {
   const db = await openCacheStore(sessionId);
   const lower = [roomId, ROOM_SCOPE, 0, ''];
-  const upper = before
-    ? [roomId, ROOM_SCOPE, before.ts, before.eventId]
-    : [roomId, ROOM_SCOPE, MAX_EVENT_TS, MAX_EVENT_ID];
-  let edge: IDBValidKey = upper;
-  let open = !!before;
+  const upper = [roomId, ROOM_SCOPE, MAX_EVENT_TS, MAX_EVENT_ID];
   let meta: CachedMetaRecord | undefined;
   let offline: CachedMetaRecord | undefined;
   let oldest: CachedEventRecord | undefined;
   const events: IEvent[] = [];
-  let nextBefore: CursorAnchor | undefined;
+  let nextBefore = before;
   if (db) {
+    let firstPage = true;
+    let offset = 0;
     do {
       // eslint-disable-next-line no-await-in-loop
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
         const store = tx.objectStore(EVENTS_STORE);
         const index = store.index(EVENTS_BY_SCOPE_TS_INDEX);
-        const range = IDBKeyRange.bound(lower, edge, false, open);
-        let rows = 0;
-        const take = ({ rawEvent }: CachedEventRecord) => {
-          if (isRawStandaloneRootCandidate(rawEvent, roomId)) events.push(rawEvent as IEvent);
-        };
-        let next: IDBValidKey | undefined;
-        if (!nextBefore) {
-          const roomMeta = tx.objectStore(META_STORE).get(buildMetaKey(roomId, ROOM_SCOPE));
-          const progress = tx.objectStore(META_STORE).get(buildMetaKey(roomId, OFFLINE_SCOPE));
+        if (firstPage) {
+          const metaStore = tx.objectStore(META_STORE);
+          const roomMeta = metaStore.get(buildMetaKey(roomId, ROOM_SCOPE));
+          const progress = metaStore.get(buildMetaKey(roomId, OFFLINE_SCOPE));
           const first = index.openCursor(IDBKeyRange.bound(lower, upper));
           roomMeta.onsuccess = () => {
             meta = roomMeta.result as CachedMetaRecord | undefined;
@@ -2082,43 +2075,47 @@ export const loadCachedStandaloneRootsForRoom = async ({
           first.onsuccess = () => {
             oldest = first.result?.value as CachedEventRecord | undefined;
           };
+          firstPage = false;
         }
+        const edge = nextBefore;
         nextBefore = undefined;
+        const take = ({ rawEvent }: CachedEventRecord) => {
+          if (isRawStandaloneRootCandidate(rawEvent, roomId)) events.push(rawEvent as IEvent);
+        };
         if (eventIds) {
-          eventIds.forEach((id) => {
+          eventIds.slice(offset, offset + 128).forEach((id) => {
             const request = store.get(buildEventCacheKey(roomId, ROOM_SCOPE, id));
             request.onsuccess = () => {
               const row = request.result as CachedEventRecord | undefined;
               if (row) take(row);
             };
           });
+          offset += 128;
         } else if (maxRoots > 0) {
+          const range = IDBKeyRange.bound(
+            lower,
+            edge ? [roomId, ROOM_SCOPE, edge.ts, edge.eventId] : upper,
+            false,
+            !!edge
+          );
           const page = index.openCursor(range, 'prev');
+          let rows = 0;
           page.onsuccess = () => {
             const cursor = page.result;
             if (!cursor) return;
             const row = cursor.value as CachedEventRecord;
             take(row);
             if (++rows < 128 && events.length < maxRoots) cursor.continue();
-            else {
-              next = cursor.key;
-              nextBefore = { ts: row.ts, eventId: row.eventId };
-            }
+            else nextBefore = { ts: row.ts, eventId: row.eventId };
           };
         }
-        tx.oncomplete = () => {
-          if (next) {
-            edge = next;
-            open = true;
-          }
-          resolve();
-        };
+        tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
       });
-      if (!nextBefore || events.length >= maxRoots) break;
+      if (eventIds ? offset >= eventIds.length : !nextBefore || events.length >= maxRoots) break;
       // eslint-disable-next-line no-await-in-loop
       await yieldMacrotask();
-    } while (true);
+    } while (eventIds ? offset < eventIds.length : nextBefore);
   }
   if (nextBefore?.eventId === oldest?.eventId) nextBefore = undefined;
   const hasGap = !!meta?.tailDiscontinuity || hasUnsavedRoomCacheGap(sessionId, roomId);
