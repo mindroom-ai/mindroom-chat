@@ -14,6 +14,7 @@ import {
   avatarNeedsFetch,
   canFetchAvatar,
   fetchAvatar,
+  type FetchedAvatar,
   peekFetchedAvatar,
 } from './avatarMedia';
 
@@ -25,7 +26,7 @@ type ImageState = {
   src: string | undefined;
   ownerKey: string;
   source: Source;
-  objectUrl?: string;
+  image?: FetchedAvatar;
   retriedEvicted?: boolean;
   failedAt?: number;
 };
@@ -99,14 +100,16 @@ const startFor = (
 ): ImageState => {
   if (!src) return { src, ownerKey, source: 'none' };
   if (!mx) return { src, ownerKey, source: 'direct' };
-  const objectUrl = peekFetchedAvatar(mx, src);
-  if (objectUrl) return { src, ownerKey, source: 'fetched', objectUrl };
+  const image = peekFetchedAvatar(mx, src);
+  if (image) return { src, ownerKey, source: 'fetched', image };
   return { src, ownerKey, source: avatarNeedsFetch(mx, src, versions) ? 'fetching' : 'direct' };
 };
 
 export type AvatarImage = {
   /** What the `<img>` shows; undefined while there is nothing to show, so the fallback renders. */
   imageSrc: string | undefined;
+  /** Original bytes for saving when the display image was rasterized. */
+  downloadBlob?: Blob;
   /** Whether an authenticated fetch for `src` is currently in flight. */
   loading: boolean;
   /** The caller asked to wait for the viewport, and this image needs a renderer fetch. */
@@ -158,12 +161,12 @@ export function useAvatarImage(
     const pending = fetching && src ? fetchForCurrentClient(src) : undefined;
     if (!pending) return undefined;
     let mounted = true;
-    void pending.then((objectUrl) => {
+    void pending.then((image) => {
       if (!mounted) return;
       setState((prev) => {
         if (prev.src !== src || prev.ownerKey !== ownerKey) return prev;
-        return objectUrl
-          ? { ...prev, source: 'fetched', objectUrl }
+        return image
+          ? { ...prev, source: 'fetched', image }
           : { ...prev, source: 'none', failedAt: reconnectRef.current };
       });
     });
@@ -185,7 +188,7 @@ export function useAvatarImage(
         if (
           prev.source === 'fetched' &&
           !prev.retriedEvicted &&
-          peekFetchedAvatar(mx, src) !== prev.objectUrl
+          peekFetchedAvatar(mx, src)?.objectUrl !== prev.image?.objectUrl
         ) {
           return { src, ownerKey, source: 'fetching', retriedEvicted: true };
         }
@@ -193,8 +196,7 @@ export function useAvatarImage(
       return { src, ownerKey, source: 'none', failedAt: reconnectRef.current };
     });
 
-  let imageSrc: string | undefined;
-  if (current.source === 'direct') imageSrc = src;
-  else if (current.source === 'fetched') imageSrc = current.objectUrl;
-  return { imageSrc, loading: fetching, deferred, onImageError };
+  const image = current.source === 'fetched' ? current.image : undefined;
+  const imageSrc = current.source === 'direct' ? src : image?.objectUrl;
+  return { imageSrc, downloadBlob: image?.downloadBlob, loading: fetching, deferred, onImageError };
 }

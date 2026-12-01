@@ -126,10 +126,11 @@ export const canFetchAvatar = (mx: AvatarMediaClient, src: string): boolean =>
 // Object URLs of fetched avatars, most recently used last. The cap bounds memory in rooms with
 // thousands of members; an `<img>` keeps showing an image whose URL was revoked after it loaded.
 const MAX_CACHED_AVATARS = 300;
+export type FetchedAvatar = { objectUrl: string; downloadBlob?: Blob };
 // `cleared` marks an entry dropped by clearFetchedAvatars while it downloaded.
 type CachedAvatar = {
-  objectUrl?: string;
-  pending?: Promise<string | undefined>;
+  image?: FetchedAvatar;
+  pending?: Promise<FetchedAvatar | undefined>;
   cleared?: boolean;
 };
 const fetchedAvatars = new Map<string, CachedAvatar>();
@@ -153,19 +154,22 @@ const touch = (key: string, entry: CachedAvatar) => {
   while (fetchedAvatars.size > MAX_CACHED_AVATARS) {
     const [oldestKey, oldest] = fetchedAvatars.entries().next().value as [string, CachedAvatar];
     fetchedAvatars.delete(oldestKey);
-    if (oldest.objectUrl) URL.revokeObjectURL(oldest.objectUrl);
+    if (oldest.image) URL.revokeObjectURL(oldest.image.objectUrl);
   }
 };
 
-/** The object URL of an avatar fetched earlier for this account, if it is still cached. */
-export const peekFetchedAvatar = (mx: AvatarMediaClient, src: string): string | undefined => {
+/** The image fetched earlier for this account, if it is still cached. */
+export const peekFetchedAvatar = (
+  mx: AvatarMediaClient,
+  src: string
+): FetchedAvatar | undefined => {
   const target = toAuthenticatedAvatarUrl(mx, src);
   if (!target) return undefined;
   const key = cacheKey(ownerOf(mx), target);
   const entry = fetchedAvatars.get(key);
-  if (!entry?.objectUrl) return undefined;
+  if (!entry?.image) return undefined;
   touch(key, entry);
-  return entry.objectUrl;
+  return entry.image;
 };
 
 const rasterizeSvg = async (blob: Blob): Promise<Blob | undefined> => {
@@ -190,7 +194,7 @@ const download = async (
   target: string,
   init: RequestInit,
   owner: string
-): Promise<string | undefined> => {
+): Promise<FetchedAvatar | undefined> => {
   const cacheable = !!owner && isAvatarThumbnailUrl(target);
   const cached = cacheable ? await recallAvatar(target, owner) : undefined;
   const response = cached ?? (await fetch(target, init));
@@ -201,17 +205,22 @@ const download = async (
   // An object URL belongs to the app's origin. Never make SVG or HTML navigable there.
   if (getMimeTypeBase(blob.type) === 'image/svg+xml') {
     const png = await rasterizeSvg(blob);
-    return png?.type === 'image/png' && png.size > 0 ? URL.createObjectURL(png) : undefined;
+    if (png?.type !== 'image/png' || png.size === 0) return undefined;
+    return { objectUrl: URL.createObjectURL(png), downloadBlob: blob };
   }
-  return URL.createObjectURL(new Blob([blob], { type: getBlobSafeMimeType(blob.type) }));
+  return {
+    objectUrl: URL.createObjectURL(new Blob([blob], { type: getBlobSafeMimeType(blob.type) })),
+  };
 };
 
 /**
- * Fetches homeserver media with the access token in a header and resolves to an object URL for
- * an `<img>`, or undefined when that is not possible or the server refuses. Concurrent requests
- * for one image share a single download.
+ * Fetches homeserver media with the access token in a header. A rasterized SVG keeps its source
+ * bytes for saving, but only the safe image gets an object URL. Concurrent requests share a download.
  */
-export const fetchAvatar = (mx: AvatarMediaClient, src: string): Promise<string | undefined> => {
+export const fetchAvatar = (
+  mx: AvatarMediaClient,
+  src: string
+): Promise<FetchedAvatar | undefined> => {
   const request = authenticatedAvatarRequest(mx, src);
   if (!request || typeof fetch !== 'function' || typeof URL.createObjectURL !== 'function') {
     return Promise.resolve(undefined);
@@ -223,23 +232,23 @@ export const fetchAvatar = (mx: AvatarMediaClient, src: string): Promise<string 
   const cached = fetchedAvatars.get(key);
   if (cached) {
     touch(key, cached);
-    return cached.pending ?? Promise.resolve(cached.objectUrl);
+    return cached.pending ?? Promise.resolve(cached.image);
   }
 
   const entry: CachedAvatar = {};
   entry.pending = download(target, init, owner)
     .catch(() => undefined)
-    .then((objectUrl) => {
+    .then((image) => {
       entry.pending = undefined;
-      if (!objectUrl) {
+      if (!image) {
         // A refusal is not kept, so the next mount asks again.
         if (fetchedAvatars.get(key) === entry) fetchedAvatars.delete(key);
         return undefined;
       }
-      entry.objectUrl = objectUrl;
+      entry.image = image;
       // Evicted while it downloaded: keep it after all, it is about to be shown.
       if (!fetchedAvatars.has(key) && !entry.cleared) touch(key, entry);
-      return objectUrl;
+      return image;
     });
   touch(key, entry);
   return entry.pending;
@@ -255,7 +264,7 @@ export const clearFetchedAvatars = (userId?: string): Promise<void> => {
     if (userId !== undefined && !key.startsWith(`${userId}\n`)) return;
     fetchedAvatars.delete(key);
     entry.cleared = true;
-    if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl);
+    if (entry.image) URL.revokeObjectURL(entry.image.objectUrl);
   });
   return forgetAvatars(userId);
 };

@@ -148,17 +148,43 @@ describe('authenticated image rendering on Capacitor', () => {
     );
     const placeholderSize = () => {
       const placeholder = container.querySelector<HTMLElement>('span.message-image');
-      return [placeholder?.style.width, placeholder?.style.height, placeholder?.style.display];
+      return [
+        placeholder?.style.width,
+        placeholder?.style.height,
+        placeholder?.style.aspectRatio,
+        placeholder?.style.display,
+      ];
     };
-    expect(placeholderSize()).toEqual(['160px', '120px', '']); // The class can still set display.
+    expect(placeholderSize()).toEqual(['160px', '', '160 / 120', '']); // The class can still set display.
     expect(fetchMock).not.toHaveBeenCalled();
 
     observers[0]!.intersect(true);
     expect(fetchMock).toHaveBeenCalledOnce();
-    expect(placeholderSize()).toEqual(['160px', '120px', '']);
+    expect(placeholderSize()).toEqual(['160px', '', '160 / 120', '']);
     await act(async () => respond(new Response(new Blob(['png']))));
     expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:cap-1');
     expect(container.querySelector('span')).toBeNull();
+  });
+
+  it('preserves a height-only placeholder and explicit style dimensions', () => {
+    mockViewport();
+    const src = mediaUrl('height-only');
+    renderWithProviders(<AuthenticatedImage src={src} loading="lazy" height={120} />);
+    const size = () => container.querySelector('span')?.style;
+    expect(size()?.height).toBe('120px');
+    expect(size()?.aspectRatio).toBe('');
+
+    renderWithProviders(
+      <AuthenticatedImage
+        src={src}
+        loading="lazy"
+        width={160}
+        height={120}
+        style={{ height: 64, aspectRatio: '1 / 1' }}
+      />
+    );
+    expect(size()?.height).toBe('64px');
+    expect(size()?.aspectRatio).toBe('1 / 1');
   });
 
   it('fetches only the lazy pack rows that approach the viewport', async () => {

@@ -13,8 +13,10 @@ type AuthenticatedImageProps = ImgHTMLAttributes<HTMLImageElement> & {
   showFallbackWhileLoading?: boolean;
 };
 
-const placeholderDimension = (value: number | string | undefined): string | undefined =>
-  typeof value === 'number' || (value !== undefined && /^\d+$/.test(value)) ? `${value}px` : value;
+const numericDimension = (value: number | string | undefined): number | undefined =>
+  typeof value === 'number' || (value !== undefined && /^\d+$/.test(value))
+    ? Number(value)
+    : undefined;
 
 /**
  * An `<img>` whose `src` resolves through `useAvatarImage`, so homeserver media fetches with
@@ -58,8 +60,20 @@ export function AuthenticatedImage({
     return () => observer.disconnect();
   }, [deferred]);
 
-  const placeholderWidth = style?.width ?? placeholderDimension(width);
-  const placeholderHeight = style?.height ?? placeholderDimension(height);
+  const w = numericDimension(width);
+  const h = numericDimension(height);
+  const placeholderWidth = style?.width ?? (w === undefined ? width : `${w}px`);
+  const placeholderHeight = style?.height ?? (h === undefined ? height : `${h}px`);
+  // Like the <img>, a width constrained by max-width must shrink its auto height too.
+  const attributeAspectRatio =
+    style?.height === undefined &&
+    style?.aspectRatio === undefined &&
+    w !== undefined &&
+    h !== undefined &&
+    w > 0 &&
+    h > 0
+      ? `${w} / ${h}`
+      : undefined;
   const reserveWhileFetching =
     requestedLoading === 'lazy' &&
     loading &&
@@ -71,7 +85,12 @@ export function AuthenticatedImage({
       <span
         ref={sentinelRef}
         className={classNames(ImagePlaceholder, className)}
-        style={{ ...style, width: placeholderWidth, height: placeholderHeight }}
+        style={{
+          ...style,
+          width: placeholderWidth,
+          height: attributeAspectRatio ? undefined : placeholderHeight,
+          aspectRatio: attributeAspectRatio ?? style?.aspectRatio,
+        }}
         aria-hidden={showFallbackWhileLoading ? undefined : true}
       >
         {showFallbackWhileLoading ? fallback : null}

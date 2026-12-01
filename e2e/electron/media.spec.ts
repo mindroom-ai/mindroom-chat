@@ -233,6 +233,14 @@ test('@homeserver renders authenticated image and avatar, plays video, and copie
     'emoji.svg'
   );
 
+  const diagram = await upload(
+    Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"><rect width="1600" height="900" fill="teal"/></svg>'
+    ),
+    'image/svg+xml',
+    'diagram.svg'
+  );
+
   const profilePath = `/profile/${encodeURIComponent(alice.userId)}`;
   await matrixFetch(homeserver, `${profilePath}/displayname`, {
     method: 'PUT',
@@ -290,6 +298,14 @@ test('@homeserver renders authenticated image and avatar, plays video, and copie
     info: { mimetype: 'video/webm', w: 32, h: 32, duration: 1000, size: TINY_WEBM.length },
   });
 
+  const diagramAlt = 'Wide inline diagram';
+  await sendEvent('m.room.message', `diagram_${suffix}`, {
+    msgtype: 'm.text',
+    body: diagramAlt,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<img src="${diagram}" alt="${diagramAlt}" width="1600" height="900">`,
+  });
+
   const avatarPath = avatarUri.replace('mxc://', '');
   const openRoom = (page: Page) => page.getByRole('link', { name: roomName }).first().click();
   // The sender avatar uses CacheStorage; the account rail stores a separate profile data URL.
@@ -322,10 +338,49 @@ test('@homeserver renders authenticated image and avatar, plays video, and copie
     });
     await login(page, alice.username);
 
-    // Open the seeded room through the sidebar: no reload between the sign-in and the first image.
-    await openRoom(page);
+    // Hold the real inline image fetch open so Chromium lays out its actual placeholder.
+    let releaseDiagram!: () => void;
+    const diagramReady = new Promise<void>((resolve) => {
+      releaseDiagram = resolve;
+    });
+    const diagramPath = `/download/${diagram.replace('mxc://', '')}`;
+    await page.route(
+      (url) => url.pathname.endsWith(diagramPath),
+      async (route) => {
+        await diagramReady;
+        await route.continue();
+      }
+    );
     const timeline = page.getByTestId('room-virtual-inner');
-    await expect(timeline).toBeVisible({ timeout: 20_000 });
+    const diagramHost = timeline.getByRole('button', { name: diagramAlt, exact: true });
+    const setColumnWidth = (width: number) =>
+      diagramHost.evaluate((el, columnWidth) => {
+        Object.assign(el.style, { width: `${columnWidth}px`, maxWidth: 'none' });
+      }, width);
+    const measure = (el: HTMLElement) => {
+      const { width, height } = el.getBoundingClientRect();
+      return [width, height];
+    };
+    try {
+      // Open through the sidebar without reloading after sign-in.
+      await openRoom(page);
+      const placeholder = diagramHost.locator('span[aria-hidden="true"]');
+      await setColumnWidth(400);
+      expect(await placeholder.evaluate(measure)).toEqual([400, 225]);
+      await setColumnWidth(700);
+      // At 700 px the natural ratio is taller than the actual InlineImage class's 24rem cap.
+      const maxHeight = await placeholder.evaluate((el) =>
+        parseFloat(getComputedStyle(el).maxHeight)
+      );
+      expect(maxHeight).toBeLessThan((700 * 900) / 1600);
+      expect(await placeholder.evaluate(measure)).toEqual([700, maxHeight]);
+      await setColumnWidth(400);
+    } finally {
+      releaseDiagram();
+    }
+    const diagramImage = diagramHost.getByAltText(diagramAlt, { exact: true });
+    await expectLoadedAvatar(diagramImage);
+    expect(await diagramImage.evaluate(measure)).toEqual([400, 225]);
 
     // The timeline image renders from a blob fetched from the authenticated endpoint.
     const image = timeline.locator('img[alt="media-auth-picture.png"]').first();

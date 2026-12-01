@@ -168,15 +168,15 @@ describe('fetchAvatar', () => {
   });
 
   it('downloads with the token in a header from the authenticated endpoint', async () => {
-    const objectUrl = await fetchAvatar(client(), LEGACY);
+    const image = await fetchAvatar(client(), LEGACY);
 
-    expect(objectUrl).toBe('blob:avatar-1');
+    expect(image).toEqual({ objectUrl: 'blob:avatar-1' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(AUTHED, {
       headers: { Authorization: 'Bearer secret-token' },
       cache: 'no-store',
     });
-    expect(peekFetchedAvatar(client(), AUTHED)).toBe('blob:avatar-1');
+    expect(peekFetchedAvatar(client(), AUTHED)).toBe(image);
   });
 
   it('gives the object URL a safe type, never one that runs script in the app origin', async () => {
@@ -219,7 +219,11 @@ describe('fetchAvatar', () => {
         })
     );
 
-    expect(await fetchAvatar(client(), AUTHED)).toBe('blob:avatar-1');
+    const image = await fetchAvatar(client(), AUTHED);
+    expect(image?.objectUrl).toBe('blob:avatar-1');
+    expect(image?.downloadBlob?.type).toMatch(/^image\/svg\+xml/);
+    expect(await image?.downloadBlob?.text()).toBe(svg);
+    expect(peekFetchedAvatar(client(), AUTHED)).toBe(image);
     expect(encode).toHaveBeenCalledWith(
       expect.objectContaining({
         src: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
@@ -241,8 +245,8 @@ describe('fetchAvatar', () => {
       fetchAvatar(client(), AUTHED),
     ]);
 
-    expect(first).toBe('blob:avatar-1');
-    expect(second).toBe('blob:avatar-1');
+    expect(first?.objectUrl).toBe('blob:avatar-1');
+    expect(second).toBe(first);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -262,7 +266,7 @@ describe('fetchAvatar', () => {
     fetchMock.mockImplementationOnce(async () => new Response('', { status: 404 }));
 
     expect(await fetchAvatar(client(), AUTHED)).toBe(undefined);
-    expect(await fetchAvatar(client(), AUTHED)).toBe('blob:avatar-1');
+    expect((await fetchAvatar(client(), AUTHED))?.objectUrl).toBe('blob:avatar-1');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -286,7 +290,7 @@ describe('fetchAvatar', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:avatar-1');
     expect(peekFetchedAvatar(client('@alice:hs.test'), AUTHED)).toBe(undefined);
-    expect(peekFetchedAvatar(client('@bob:hs.test'), AUTHED)).toBe('blob:avatar-2');
+    expect(peekFetchedAvatar(client('@bob:hs.test'), AUTHED)?.objectUrl).toBe('blob:avatar-2');
   });
 
   it('does not keep a download that finishes after its account signed out', async () => {
@@ -302,7 +306,7 @@ describe('fetchAvatar', () => {
     void clearFetchedAvatars('@alice:hs.test');
     finish(new Response(new Blob(['png']), { status: 200 }));
 
-    expect(await pending).toBe('blob:avatar-1');
+    expect((await pending)?.objectUrl).toBe('blob:avatar-1');
     expect(peekFetchedAvatar(client(), AUTHED)).toBe(undefined);
   });
 
@@ -313,12 +317,12 @@ describe('fetchAvatar', () => {
       await fetchAvatar(client(), url(n));
     }
     // Showing the first image again makes the second the oldest one.
-    expect(peekFetchedAvatar(client(), url(0))).toBe('blob:avatar-1');
+    expect(peekFetchedAvatar(client(), url(0))?.objectUrl).toBe('blob:avatar-1');
     await fetchAvatar(client(), url(300));
 
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:avatar-2');
     expect(peekFetchedAvatar(client(), url(1))).toBe(undefined);
-    expect(peekFetchedAvatar(client(), url(0))).toBe('blob:avatar-1');
+    expect(peekFetchedAvatar(client(), url(0))?.objectUrl).toBe('blob:avatar-1');
   });
 });
