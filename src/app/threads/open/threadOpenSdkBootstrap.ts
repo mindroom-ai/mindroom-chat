@@ -95,12 +95,7 @@ export const runThreadOpenSdkBootstrap = async ({
   let threadModel = room.getThread(threadId);
   const catalogRoot = findRoomStandaloneRootEvent(room, threadId);
   const root = threadModel ? undefined : (room.findEventById(threadId) ?? catalogRoot);
-  const newStandaloneRoot =
-    root &&
-    isZeroReplyStandaloneThreadRootEvent(root) &&
-    !root.getUnsigned()['m.relations']?.['m.thread']
-      ? root
-      : undefined;
+  const newStandaloneRoot = root && isZeroReplyStandaloneThreadRootEvent(root) ? root : undefined;
   if (newStandaloneRoot) threadModel = createInitializedThreadForRoot(room, newStandaloneRoot);
   if (catalogRoot || newStandaloneRoot) {
     onBootstrap({ kind: 'root-ready' });
@@ -226,7 +221,10 @@ export const runThreadOpenSdkBootstrap = async ({
     if (relErr) {
       const knownEmpty =
         findRoomStandaloneRootEvent(room, threadId) ||
-        (newStandaloneRoot && !threadModel.length && !threadModel.replyToEvent);
+        (newStandaloneRoot &&
+          !newStandaloneRoot.getUnsigned()['m.relations']?.['m.thread'] &&
+          !threadModel.length &&
+          !threadModel.replyToEvent);
       if (!knownEmpty) onBootstrap({ kind: 'load-error' });
       return false;
     }

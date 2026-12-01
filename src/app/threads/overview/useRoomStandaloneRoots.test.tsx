@@ -560,7 +560,7 @@ it('opens the same detached zero-reply root twice offline, but reports missing k
       onBootstrap,
     });
   expect(room.findEventById(threadId)).toBeUndefined();
-  expect(room.getThread(threadId)).toBeUndefined();
+  expect(room.getThread(threadId)).toBeNull();
   await open();
   const thread = room.getThread(threadId)!;
   expect(thread.rootEvent?.getContent().body).toBe('Sample question');
