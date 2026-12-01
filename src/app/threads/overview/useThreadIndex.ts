@@ -4,7 +4,7 @@ import {
   indexThreadBackgroundJobs,
   type ThreadBackgroundState,
 } from '../../matrix/protocol/threadBackgroundJobs';
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import type { EventTimeline, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import { buildThreadSummaryMap, type ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';

@@ -2064,10 +2064,10 @@ export const loadCachedStandaloneRootsForRoom = async ({
     const candidates = page.events.filter((raw) => isRawStandaloneRootCandidate(raw, roomId));
     const available = maxRoots - events.length;
     events.push(...candidates.slice(0, available));
-    const capped = candidates.length > available;
-    const last = capped ? candidates[available - 1] : page.events.at(-1);
+    const pageTail = page.events.at(-1);
+    const last = candidates.length >= available ? candidates[available - 1] : pageTail;
     nextBefore =
-      last && (page.hasMoreBefore || capped)
+      last && (page.hasMoreBefore || last !== pageTail)
         ? { ts: last.origin_server_ts, eventId: last.event_id }
         : undefined;
     if (!nextBefore || events.length >= maxRoots) break;
