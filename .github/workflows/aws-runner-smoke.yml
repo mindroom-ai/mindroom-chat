@@ -1,0 +1,41 @@
+name: AWS Runner Smoke Test
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/aws-runner-smoke.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: [self-hosted, linux, x64, aws-4vcpu]
+    timeout-minutes: 10
+    steps:
+      - name: Check host & EC2 metadata
+        run: |
+          set -euo pipefail
+          TOKEN=$(curl -fsS -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+          ITYPE=$(curl -fsS -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-type)
+          LIFE=$(curl -fsS -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-life-cycle)
+          echo "Instance type: $ITYPE ($LIFE)"
+          echo "CPUs: $(nproc)"
+          free -h
+          df -h /
+      - name: Check baked tools & Docker
+        run: |
+          set -euo pipefail
+          docker --version
+          docker compose version
+          docker run --rm alpine:3.20 echo "docker-ok"
+          google-chrome --version
+          busybox --help | head -n 1
+          ffmpeg -version | head -n 1
+          bwrap --version
+          aws --version
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Check Node 24
+        run: node --version
