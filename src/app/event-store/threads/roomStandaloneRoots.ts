@@ -149,20 +149,19 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       catalog.cache = cache;
       if (!cache.nextBefore && !cache.hasGap && cache.offline.exhausted)
         catalog.status = 'complete';
-      else if (cache.nextBefore && catalog.status === 'complete') catalog.status = 'partial';
     } else delete catalog.cache;
   }
   const cache = catalog.cache;
+  if (cache?.nextBefore && (!cache.hasGap || more || catalog.status === 'complete')) {
+    catalog.status = 'partial';
+    return;
+  }
   if (
     (cache && catalog.status === 'complete') ||
     downloading() ||
     (!more && catalog.status === 'partial')
   )
     return;
-  if (cache?.nextBefore && (!cache.hasGap || more)) {
-    catalog.status = 'partial';
-    return;
-  }
   const first = getFirstLinkedTimeline(room.getLiveTimeline(), Direction.Backward);
   const from =
     catalog.nextToken ??
@@ -170,7 +169,8 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     first.getPaginationToken(Direction.Backward);
   if (from === null) {
     // An empty pre-sync timeline has a null token too. Wait for its live edge.
-    if (!cache?.hasGap && first.getEvents().length > 0) catalog.status = 'complete';
+    if (cache?.nextBefore) catalog.status = 'partial';
+    else if (!cache?.hasGap && first.getEvents().length > 0) catalog.status = 'complete';
     return;
   }
   catalog.nextToken = from;
@@ -206,7 +206,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     if (!current()) return;
     if (!response.end || response.end === token) {
       delete catalog.nextToken;
-      catalog.status = 'complete';
+      catalog.status = cache?.nextBefore ? 'partial' : 'complete';
       return;
     }
     catalog.nextToken = response.end;

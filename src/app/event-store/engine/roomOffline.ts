@@ -354,12 +354,10 @@ export const createRoomOfflineController = ({
     const pause = (checkAllowance?: boolean) => pauseReason(roomId, checkAllowance);
     const update = (patch: Parameters<typeof updateRoomOfflineProgress>[2]) =>
       updateRoomOfflineProgress(sessionId, roomId, patch, lease);
-    const publishStatus = (status: OfflineRoomStatus) => publish(roomId, { status });
     let terminalStatus: OfflineRoomStatus | undefined;
     const onSpace = () => {
       terminalStatus = 'space';
     };
-    const admitPage = () => canSavePage(roomId, lease, onSpace);
     try {
       await refresh(roomId, lease);
       if (!current() || !intent.snapshot.storageAvailable) return;
@@ -376,7 +374,7 @@ export const createRoomOfflineController = ({
         terminalStatus = isCacheWritable() ? 'error' : 'read-only';
         return;
       }
-      publishStatus('saving');
+      publish(roomId, { status: 'saving' });
       const recent = recentLiveEvents(room);
       if ((!intent.warmed || evictedSinceWarm) && recent.length) {
         const saved = await saveRecent(room, recent, lease);
@@ -425,7 +423,7 @@ export const createRoomOfflineController = ({
       } while (after && (intent.explicit || retried < historyBudget()));
 
       while (current() && !pause()) {
-        if (!(await admitPage())) return;
+        if (!(await canSavePage(roomId, lease, onSpace))) return;
         const page = await enqueueRoomDeepHistoryJob({
           mx,
           sessionId,
@@ -452,10 +450,11 @@ export const createRoomOfflineController = ({
         onChanged(roomId, page.events);
         if (bodiesAdmitted === false || intent.fullScanPending) return;
         if (page.exhausted) {
-          if (!(await admitPage()) || !current() || intent.fullScanPending) return;
+          if (!(await canSavePage(roomId, lease, onSpace)) || !current() || intent.fullScanPending)
+            return;
           intent.explicit = intent.explicit && intent.snapshot.hasGap;
           protectDownloads();
-          publishStatus('ready');
+          publish(roomId, { status: 'ready' });
           return;
         }
       }
@@ -468,8 +467,8 @@ export const createRoomOfflineController = ({
       // Discovery checks the running intent synchronously when it receives a terminal status.
       intent.running = false;
       if (intent.dirty && current() && !pause()) void run(roomId);
-      else if (terminalStatus) publishStatus(terminalStatus);
-      else if (intent.snapshot.status === 'saving') publishStatus(pause() ?? 'idle');
+      else if (terminalStatus || intent.snapshot.status === 'saving')
+        publish(roomId, { status: terminalStatus ?? pause() ?? 'idle' });
       background.kick();
     }
   };

@@ -51,8 +51,10 @@ import {
   createThreadRecordChanges,
   type ThreadRecordChanges,
 } from '../../event-store/threads/threadRecord';
+import { buildPerTagStateKey, RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { runThreadOpenSdkBootstrap } from '../open/threadOpenSdkBootstrap';
+import { setThreadResolved } from '../tags/useMutateThreadTags';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
 import { CompactRoomView } from './CompactRoomView';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
@@ -239,12 +241,17 @@ it('discovers 614 resolved roots and one older open root from IDB with no networ
   );
 
   const tag = tags[40]!;
-  expect(room.findEventById(tag.state_key!)).toBeUndefined();
-  act(() => {
+  const rootId = tag.state_key!;
+  const stateKey = buildPerTagStateKey(rootId, RESOLVED_TAG);
+  const send = vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$unresolved' });
+  expect(room.findEventById(rootId)).toBeUndefined();
+  await act(async () => {
+    await setThreadResolved(mx, room, rootId, false);
     room.currentState.setStateEvents([
-      new MatrixEvent({ ...tag, event_id: '$unresolved', content: { tags: {} } }),
+      new MatrixEvent({ ...tag, event_id: '$unresolved', state_key: stateKey, content: {} }),
     ]);
   });
+  expect(send).toHaveBeenCalledWith(roomId, tag.type, {}, stateKey);
   await waitFor(() => expect(count('done')).toBe('613'));
   expect(count('needsYou')).toBe('2');
   expect(openColumn()?.querySelector('[data-thread-root-id="$question40"]')).toBeInstanceOf(
