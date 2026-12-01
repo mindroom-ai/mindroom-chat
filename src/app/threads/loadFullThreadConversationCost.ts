@@ -25,7 +25,7 @@ import {
   readThreadHistory,
   type ThreadHistorySources,
 } from '../event-store/threads/readThreadHistory';
-import { loadThreadForkPrefix } from './fork/loadThreadForkPrefix';
+import { loadThreadForkPrefix, type LoadThreadEvents } from './fork/loadThreadForkPrefix';
 
 type HistoryArgs = Omit<ThreadHistorySources, 'drainToStart'> & {
   threadId: string;
@@ -35,27 +35,20 @@ type HistoryArgs = Omit<ThreadHistorySources, 'drainToStart'> & {
 type Viewer = { viewerId?: string; ignoredUserIds: ReadonlySet<string> };
 type CostArgs = Pick<HistoryArgs, 'mx' | 'room' | 'threadId'> & Viewer;
 
-export const readThreadConversationHistory = async ({
-  threadId,
-  liveEvents,
-  onRoom,
-  ...sources
-}: HistoryArgs) => {
+export const readThreadConversationHistory = async (args: HistoryArgs) => {
+  const { threadId, liveEvents, onRoom, ...sources } = args;
   const exact = { ...sources, drainToStart: true };
   const own = await readThreadHistory(exact, threadId, { liveEvents });
   const root = own.events.find((event) => event.getId() === threadId);
-  if (!root || !sources.isCurrent()) return { own };
-  const prefix = await loadThreadForkPrefix(
-    {
-      roomId: sources.room.roomId,
-      loadThreadEvents: (roomId, id, forkPointId) => {
-        onRoom?.(roomId);
-        return loadForkHopHistory(exact, roomId, id, forkPointId);
-      },
-    },
-    root
-  );
-  return { own, prefix };
+  const loadThreadEvents: LoadThreadEvents = (roomId, id, forkPointId) => {
+    onRoom?.(roomId);
+    return loadForkHopHistory(exact, roomId, id, forkPointId);
+  };
+  const prefix =
+    root && sources.isCurrent()
+      ? await loadThreadForkPrefix({ roomId: sources.room.roomId, loadThreadEvents }, root)
+      : undefined;
+  return { own, prefix, edits: indexEdits([...own.edits, ...(prefix?.edits ?? [])]) };
 };
 
 type ConversationHistory = Awaited<ReturnType<typeof readThreadConversationHistory>>;
@@ -118,7 +111,7 @@ const summarizeRows = (
 
 export const summarizeConversationHistory = (
   args: CostArgs,
-  { own, prefix }: ConversationHistory,
+  { own, prefix, edits }: ConversationHistory,
   arrivals: readonly MatrixEvent[] = []
 ) => {
   const { room, threadId } = args;
@@ -129,26 +122,20 @@ export const summarizeConversationHistory = (
       isThreadHistoryEvent(row, threadId) &&
       !ownIds.has(row.getId())
   );
-  const newIds = new Set(newReplies.map((row) => row.getId()));
-  const edits = indexEdits([...own.edits, ...(prefix?.edits ?? []), ...arrivals]);
+  const synced = indexEdits(arrivals);
   const ownRows = [...own.events, ...newReplies].sort(compareThreadRenderOrder);
   const rows = [...(prefix?.events ?? []), ...ownRows];
-  return summarizeRows(
-    args,
-    rows,
-    own.complete && prefix?.complete === true,
-    (row, owner, live) => {
-      const candidates = edits.get(row.getId()) ?? [];
-      // Snapshot edits own membership; SDK copies can lend keys, not missing edits.
-      const pending = new Set(candidates.filter(isUnreadableYet).map((edit) => edit.getId()));
-      const added = owner === room && newIds.has(row.getId());
-      if (!added && !pending.size) return candidates;
-      return [
-        ...candidates,
-        ...liveEdits(owner, live ?? row).filter((edit) => added || pending.has(edit.getId())),
-      ];
-    }
-  );
+  const getEdits = (row: MatrixEvent, owner: Room, live?: MatrixEvent) => {
+    const id = row.getId();
+    const candidates = [...(edits.get(id) ?? []), ...(synced.get(id) ?? [])];
+    // Snapshot edits own membership; SDK copies can lend keys, not missing edits.
+    const pending = new Set(candidates.filter(isUnreadableYet).map((edit) => edit.getId()));
+    const added = owner === room && !ownIds.has(id) && isThreadHistoryEvent(row, threadId);
+    if (!added && !pending.size) return candidates;
+    const fresh = liveEdits(owner, live ?? row);
+    return [...candidates, ...fresh.filter((edit) => added || pending.has(edit.getId()))];
+  };
+  return summarizeRows(args, rows, own.complete && prefix?.complete === true, getEdits);
 };
 
 const batched = (signal: AbortSignal, run: () => void) => {
@@ -163,11 +150,11 @@ const batched = (signal: AbortSignal, run: () => void) => {
   };
 };
 
-const sdkChanges = [
-  RoomEvent.Timeline,
-  MatrixEventEvent.Replaced,
-  MatrixEventEvent.Decrypted,
-] as const;
+const onAbort = (signal: AbortSignal, stop: () => void) =>
+  signal.addEventListener('abort', stop, { once: true });
+
+const { BeforeRedaction, Decrypted, Replaced } = MatrixEventEvent;
+const sdkChanges = [RoomEvent.Timeline, Replaced, Decrypted] as const;
 const syncChanges = [ClientEvent.Event, RoomEvent.Redaction] as const;
 const membershipChanges = [ClientEvent.Room, RoomEvent.MyMembership] as const;
 const listen = (
@@ -178,14 +165,10 @@ const listen = (
 ) => {
   sdkChanges.forEach((event) => mx.on(event, change));
   syncChanges.forEach((event) => mx.on(event, synced));
-  signal.addEventListener(
-    'abort',
-    () => {
-      sdkChanges.forEach((event) => mx.removeListener(event, change));
-      syncChanges.forEach((event) => mx.removeListener(event, synced));
-    },
-    { once: true }
-  );
+  onAbort(signal, () => {
+    sdkChanges.forEach((event) => mx.removeListener(event, change));
+    syncChanges.forEach((event) => mx.removeListener(event, synced));
+  });
 };
 
 export const watchConversationCost = (
@@ -200,59 +183,48 @@ export const watchConversationCost = (
   const arrivals = new Map<string, MatrixEvent>();
   const redactions = new Map<string, MatrixEvent>();
   let history: ConversationHistory | undefined;
-  let held = new Set<string | undefined>();
-  let waitingRoots = new Set<string | undefined>();
-  let controller: AbortController;
-  let loading: boolean;
-  let stopKeys = () => {};
-  const emit = () => {
-    if (!history) return publish({ status: 'failed' });
-    const { own, prefix } = history;
+  let held = new Map<string | undefined, boolean>();
+  let read: AbortController | undefined;
+  const emit = (snapshot: ConversationHistory) => {
+    const { own, prefix } = snapshot;
     if (own.unavailable) return publish({ status: 'unavailable' });
-    const status =
-      prefix?.unavailable
-        ? 'unavailable'
-        : own.complete && prefix?.complete
-          ? undefined
-          : 'failed';
-    publish({ status, cost: summarizeConversationHistory(args, history, [...arrivals.values()]) });
+    const complete = own.complete && prefix?.complete;
+    const status = prefix?.unavailable ? 'unavailable' : complete ? undefined : 'failed';
+    publish({ status, cost: summarizeConversationHistory(args, snapshot, [...arrivals.values()]) });
+  };
+  const refresh = batched(signal, () => {
+    if (read?.signal.aborted) void load(true);
+    else if (history) emit(history);
+  });
+  const invalidate = () => {
+    read?.abort();
+    history = undefined;
+    refresh();
   };
   const load = async (revalidate: boolean) => {
-    const read = new AbortController();
-    controller = read;
-    loading = true;
-    stopKeys();
+    read = new AbortController();
+    const signal = read.signal;
     publish({ status: 'loading' });
-    const isCurrent = () => !read.signal.aborted;
     const result = await readThreadConversationHistory({
       ...args,
       revalidate,
-      isCurrent,
-      signal: read.signal,
+      signal,
+      isCurrent: () => !signal.aborted,
       redactions: [...redactions.values()],
       onRoom: (id) => rooms.add(id),
     }).catch(() => undefined);
-    if (!isCurrent()) return;
-    loading = false;
+    if (signal.aborted) return;
+    if (!result) return publish({ status: 'failed' });
     history = result;
-    const rows = [...(result?.own.events ?? []), ...(result?.prefix?.events ?? [])];
-    const events = [...rows, ...(result?.own.edits ?? []), ...(result?.prefix?.edits ?? [])];
-    held = new Set(events.map((event) => event.getId()));
-    waitingRoots = new Set(
-      rows.filter((row) => !row.getRelation() && isUnreadableYet(row)).map((row) => row.getId())
+    const parts = result.prefix ? [result.own, result.prefix] : [result.own];
+    const events = parts.flatMap(({ events, edits }) => [...events, ...(edits ?? [])]);
+    held = new Map(
+      events.map((event) => [event.getId(), !event.getRelation() && isUnreadableYet(event)])
     );
     const copies = new Set(events.filter(isUnreadableYet));
-    copies.forEach((event) => event.on(MatrixEventEvent.Decrypted, onChange));
-    stopKeys = () => copies.forEach((event) => event.off(MatrixEventEvent.Decrypted, onChange));
-    emit();
-  };
-  const refresh = batched(signal, () => {
-    if (controller.signal.aborted) void load(true);
-    else if (!loading) emit();
-  });
-  const invalidate = () => {
-    controller.abort();
-    refresh();
+    copies.forEach((event) => event.on(Decrypted, onChange));
+    onAbort(signal, () => copies.forEach((event) => event.off(Decrypted, onChange)));
+    emit(result);
   };
   const tracks = (id: string | undefined) => !!id && (held.has(id) || arrivals.has(id));
   const ownRow = (event: MatrixEvent) =>
@@ -261,7 +233,7 @@ export const watchConversationCost = (
     const id = event.getId();
     if (!rooms.has(event.getRoomId())) return;
     // A newly readable root can change which fork parents belong to this history.
-    if (!isUnreadableYet(event) && waitingRoots.delete(id)) invalidate();
+    if (history && held.get(id) && !isUnreadableYet(event)) invalidate();
     else if (tracks(id) || tracks(editTarget(event)) || ownRow(event)) refresh();
   };
   const onArrival = (event: MatrixEvent) => {
@@ -270,17 +242,15 @@ export const watchConversationCost = (
     if (event.isRedaction()) {
       const target = event.getAssociatedId();
       if (!target || redactions.get(target)?.getId() === id) return;
-      if (history && !loading && !tracks(target)) {
-        refresh(); // An SDK bundle on a newly arrived row may have taken the redaction.
-        return;
-      }
+      // An SDK bundle on a newly arrived row may have taken the redaction.
+      if (history && !tracks(target)) return refresh();
       redactions.set(target, event);
       arrivals.delete(target);
       invalidate();
       return;
     }
     const target = editTarget(event);
-    if (!redactions.has(id) && (ownRow(event) || (target && (loading || tracks(target)))))
+    if (!redactions.has(id) && (ownRow(event) || (target && (!history || tracks(target)))))
       arrivals.set(id, event);
     onChange(event);
   };
@@ -299,16 +269,11 @@ export const watchConversationCost = (
   listen(mx, signal, onChange, onArrival);
   mx.on(RoomEvent.TimelineReset, onReset);
   membershipChanges.forEach((event) => mx.on(event, onMembership));
-  signal.addEventListener(
-    'abort',
-    () => {
-      controller.abort();
-      stopKeys();
-      mx.off(RoomEvent.TimelineReset, onReset);
-      membershipChanges.forEach((event) => mx.off(event, onMembership));
-    },
-    { once: true }
-  );
+  onAbort(signal, () => {
+    read?.abort();
+    mx.off(RoomEvent.TimelineReset, onReset);
+    membershipChanges.forEach((event) => mx.off(event, onMembership));
+  });
   void load(false);
 };
 
@@ -325,32 +290,20 @@ export const watchForkDraftCost = (
   const prefixEdits = indexEdits(edits ?? []);
   const removed = new Set<string>();
   let watched = new Set(rows);
-  const updates = [
-    MatrixEventEvent.Decrypted,
-    MatrixEventEvent.Replaced,
-    MatrixEventEvent.BeforeRedaction,
-  ] as const;
+  const updates = [Decrypted, Replaced, BeforeRedaction] as const;
   const refresh = batched(signal, () => emit());
   const stop = () =>
     updates.forEach((name) => watched.forEach((event) => event.off?.(name, refresh)));
+  const getEdits = (row: MatrixEvent, owner: Room, live?: MatrixEvent) => {
+    const candidates = [...(prefixEdits.get(row.getId()) ?? []), ...liveEdits(owner, row)];
+    if (live && live !== row) candidates.push(...liveEdits(owner, live));
+    candidates.forEach((edit) => watched.add(edit));
+    return candidates;
+  };
   const emit = () => {
     stop();
     watched = new Set(rows);
-    const cost = summarizeRows(
-      args,
-      rows,
-      false,
-      (row, owner, live) => {
-        const candidates = [
-          ...(prefixEdits.get(row.getId()) ?? []),
-          ...liveEdits(owner, row),
-          ...(live && live !== row ? liveEdits(owner, live) : []),
-        ];
-        candidates.forEach((edit) => watched.add(edit));
-        return candidates;
-      },
-      removed
-    );
+    const cost = summarizeRows(args, rows, false, getEdits, removed);
     updates.forEach((name) => watched.forEach((event) => event.on?.(name, refresh)));
     publish({ cost });
   };
@@ -364,6 +317,6 @@ export const watchForkDraftCost = (
     refresh();
   };
   listen(mx, signal, onChange);
-  signal.addEventListener('abort', stop, { once: true });
+  onAbort(signal, stop);
   emit();
 };

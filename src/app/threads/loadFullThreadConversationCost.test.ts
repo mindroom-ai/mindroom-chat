@@ -741,7 +741,7 @@ it('uses actual arrivals even with older timestamps, then invalidates on a redac
   });
   const total = () => state?.cost?.byEventId.get('$current')?.usd;
   try {
-    await vi.waitFor(() => expect(total()).toBe(3));
+    await vi.waitFor(() => expect(total()).toBe(2));
     expect(state?.cost?.complete).toBe(false);
     clearData(pending!, finish);
     pending!.emit(MatrixEventEvent.Decrypted, pending!);
@@ -752,7 +752,8 @@ it('uses actual arrivals even with older timestamps, then invalidates on a redac
     const revised = edit('$revised', 4, raw('$earlier', 2, 4).content, '$earlier');
     const encrypted = new MatrixEvent(encrypt(revised));
     args.mx.emit(ClientEvent.Event, encrypted);
-    await vi.waitFor(() => expect(state?.cost?.complete).toBe(false));
+    await vi.waitFor(() => expect(total()).toBe(2.5));
+    expect(state?.cost?.complete).toBe(false);
     clearData(encrypted, revised);
     args.mx.emit(MatrixEventEvent.Decrypted, encrypted);
     await vi.waitFor(() => expect(total()).toBe(6.5));
@@ -885,7 +886,6 @@ it('updates open fork draft cost as a displayed reply and its pending edit decry
   const later = new MatrixEvent(raw('$outside-fork', 4, 8));
   const revision = edit('$revision', 5, raw('$early', 2, 4).content, '$early');
   const pending = new MatrixEvent(encrypt(revision));
-  encrypted.makeReplaced(pending);
   const controller = new AbortController();
   const publish = vi.fn<(read: CostRead) => void>();
   const redactionListeners = args.mx.listenerCount(RoomEvent.Redaction);
@@ -894,11 +894,13 @@ it('updates open fork draft cost as a displayed reply and its pending edit decry
   try {
     expect(total()).toBe(2);
     expect(encrypted.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
-    expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
     clearData(encrypted, early);
     encrypted.emit(MatrixEventEvent.Decrypted, encrypted);
     await vi.waitFor(() => expect(total()).toBe(3));
     args.mx.emit(ClientEvent.Event, later);
+    encrypted.makeReplaced(pending);
+    await vi.waitFor(() => expect(total()).toBe(2));
+    expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
     clearData(pending, revision);
     pending.emit(MatrixEventEvent.Decrypted, pending);
     await vi.waitFor(() => expect(total()).toBe(6));

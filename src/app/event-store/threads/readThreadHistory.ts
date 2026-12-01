@@ -139,6 +139,7 @@ export const readThreadHistory = async (
       ...snapshot,
       room,
       threadId,
+      beforeToken: snapshot.beforeToken ?? null,
       rootEvent: liveRoot,
       cachedRootEvent: cachedRoot,
       cachedEvents: cached.filter((event) => isThreadHistoryEvent(event, threadId)),
@@ -192,11 +193,11 @@ export const readThreadHistory = async (
   const localRedactions = [...cached, ...redactions].filter(
     (event) => event.isRedaction() && inRoom(event)
   );
-  const batch = [...cached, ...remote, ...redactions, ...live.values()];
-  if (root) batch.push(root);
+  const batch = [...cached, ...remote, ...redactions, ...live.values()].filter(inRoom);
+  if (root && inRoom(root)) batch.push(root);
   const redactedIds = collectKnownRedactedEventIds(
     room,
-    batch.filter(inRoom).map(({ event }) => event)
+    batch.map(({ event }) => event)
   );
   const isKnownRedacted = createIsKnownRedacted(room, redactedIds);
   const rootBundle = editsAuthoritative && root && getSerializedReplacementEventId(root);
@@ -264,10 +265,7 @@ export const readThreadHistory = async (
     .sort(compareThreadRenderOrder);
   const ids = indexEvents(rows);
   const editsByTarget = new Map<string, MatrixEvent[]>();
-  const bundledEdits = rows.flatMap((row) => {
-    const id = row.getId();
-    return id ? collectMessageEdits(id, row, undefined) : [];
-  });
+  const bundledEdits = [...ids].flatMap(([id, row]) => collectMessageEdits(id, row, undefined));
   const edits = [...new Set([...events, ...bundledEdits])].filter((event) => {
     const relation = event.getRelation();
     const targetId = relation?.event_id;
@@ -283,7 +281,6 @@ export const readThreadHistory = async (
   // Reply counts do not tell us whether compaction dropped a cost-bearing older edit. Check
   // edit evidence before hydration strips known-redacted bundles and applies the newest edit.
   for (const event of batch) {
-    if (!inRoom(event)) continue;
     const relation = event.getRelation();
     const target = relation?.rel_type === RelationType.Replace ? relation.event_id : undefined;
     if (target && ids.get(target)?.getSender() === event.getSender()) editHints.add(target);

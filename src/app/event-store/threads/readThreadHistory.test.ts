@@ -12,7 +12,6 @@ import {
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { loadThreadForkPrefix } from '../../threads/fork/loadThreadForkPrefix';
-import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { loadThreadCachedSnapshot, saveThreadEventsToCache } from '../cache/eventRepository';
 import { createBackfillScheduler } from '../engine/backfillScheduler';
 import { loadForkHopHistory, readThreadHistory, type ThreadHistory } from './readThreadHistory';
@@ -79,11 +78,7 @@ const cost = (history: ThreadHistory) =>
   summarizeThreadConversationCost(history.events, {
     historyComplete: history.complete,
     isTrustedSender: (sender) => sender === AGENT,
-    getEdits: (row) => {
-      const applied = getAppliedEdit(row);
-      const edits = history.edits.filter((edit) => edit.getRelation()?.event_id === row.getId());
-      return applied ? [applied, ...edits] : edits;
-    },
+    getEdits: (row) => history.edits.filter((edit) => edit.getRelation()?.event_id === row.getId()),
   });
 
 it('verifies a reply-complete legacy cache and reports a lower bound without nested edits', async () => {
@@ -103,6 +98,9 @@ it('verifies a reply-complete legacy cache and reports a lower bound without nes
     maxPages: 1,
   });
   expect(snapshot).toMatchObject({ beforeToken: null, snapshotComplete: true });
+  const bounded = await readThreadHistory(sources, THREAD_ID, { forkPointId: '$two' });
+  expect(bounded.events.map((event) => event.getId())).toEqual([THREAD_ID, '$one', '$two']);
+  expect(fetch).not.toHaveBeenCalled();
 
   const exact = { ...sources, drainToStart: true };
   const offline = await readThreadHistory({ ...exact, scheduler: undefined }, THREAD_ID);
@@ -140,11 +138,12 @@ it('does not borrow cost from a stale standalone finish redacted only by ID', as
 
 it.each([
   [0, new MatrixError({ errcode: 'M_FORBIDDEN' })],
+  [1, new MatrixError({ errcode: 'M_FORBIDDEN' })],
   [1, new HTTPError('not found', 404)],
 ] as const)(
-  'drops a locally joined cached fork parent when bounded page %i is denied',
+  'drops a locally joined cached fork parent when bounded page %i is denied: %s',
   async (page, error) => {
-    const { sources, fetch, save } = fixture(`denied-fork-${page}`);
+    const { sources, fetch, save } = fixture(`denied-fork-${page}-${error.name}`);
     const { mx, room } = sources;
     room.updateMyMembership(KnownMembership.Join);
     vi.spyOn(mx, 'getRoom').mockReturnValue(room);
