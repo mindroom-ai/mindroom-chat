@@ -305,7 +305,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         content = getLatestMessageContent(
           event,
           getEditedEvent(event.getId() ?? '', event, threadTimelineSet)
-        ) as Record<string, unknown>;
+        );
         contentByEvent.set(event, content);
       }
       return content;
