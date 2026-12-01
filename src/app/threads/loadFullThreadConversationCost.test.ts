@@ -12,6 +12,7 @@ import {
   saveThreadEventsToCache,
   loadThreadCachedSnapshot,
 } from '../event-store/cache/eventRepository';
+import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { threadForkContent } from '../event-store/threads/threadFork';
 import { mergeThreadHistoryEvents } from './fork/loadThreadHistory';
 import {
@@ -109,7 +110,7 @@ it.each([false, true])(
         null,
         true,
         true,
-        undefined,
+        55,
         true
       );
     }
@@ -118,8 +119,7 @@ it.each([false, true])(
   }
 );
 
-const fixture = (fork = false) => {
-  const sessionId = fork ? 'fork-cost' : 'stale-cost';
+const fixture = (fork = false, sessionId = fork ? 'fork-cost' : 'stale-cost') => {
   const viewerId = '@viewer:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId: viewerId });
   const room = new Room('!room:example.org', mx, viewerId);
@@ -219,3 +219,85 @@ it('persists only fork-owned events even when the parent cannot be opened', asyn
   await loadFullThreadConversationCost(args);
   expect(relations).toHaveBeenCalledOnce();
 });
+
+it('keeps the live root count unchanged and trusts an exhausted drain over stale counts', async () => {
+  const { args, root, raw, readCache } = fixture(false, 'stale-count');
+  const summary = (count: number) => ({ 'm.relations': { 'm.thread': { count } } });
+  const liveRoot = new MatrixEvent({ ...root, unsigned: summary(4) });
+  vi.mocked(args.room.findEventById).mockImplementation((id) =>
+    id === args.threadId ? liveRoot : undefined
+  );
+  await saveThreadEventsToCache(
+    args.sessionId,
+    args.room.roomId,
+    args.threadId,
+    [raw('$current', 3, 2)],
+    { ...root, unsigned: summary(8) },
+    null,
+    true,
+    true,
+    8,
+    true
+  );
+  const result = await loadFullThreadConversationCost(args);
+  expect(getKnownThreadReplyCount(liveRoot)).toBe(4);
+  expect(result.failed).toBe(false);
+  expect(result.cost?.complete).toBe(true);
+  expect(result.cost?.byEventId.get('$current')?.usd).toBe(2);
+  await vi.waitFor(async () => expect((await readCache())?.expectedReplyCount).toBe(1));
+});
+
+it.each([false, true])(
+  'borrows earlier standalone edit cost without SDK relations (encrypted=%s)',
+  async (encrypted) => {
+    const { args, relations, raw, readCache } = fixture(false, `edit-cost-${encrypted}`);
+    const original = {
+      ...raw('$current', 3),
+      content: {
+        msgtype: 'm.text',
+        body: '$current',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: args.threadId },
+      },
+    };
+    const relation = { rel_type: RelationType.Replace, event_id: '$current' };
+    const edit = (id: string, ts: number, content: Record<string, unknown>) => ({
+      ...raw(id, ts),
+      content: {
+        'm.relates_to': relation,
+        'm.new_content': { msgtype: 'm.text', body: id, ...content },
+      },
+    });
+    const finish = edit('$finish', 4, {
+      'io.mindroom.ai_run': { version: 1, cost: { usd: '2' }, usage: { input_tokens: 10 } },
+    });
+    const manual = edit('$manual', 5, {});
+    const ciphertext = {
+      ...finish,
+      type: 'm.room.encrypted',
+      content: { 'm.relates_to': relation, ciphertext: 'opaque' },
+    };
+    if (encrypted)
+      vi.spyOn(args.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+        if (event.getId() === '$finish')
+          event['setClearData']({ clearEvent: { type: finish.type, content: finish.content } });
+      });
+    relations.mockResolvedValue({ chunk: [manual, encrypted ? ciphertext : finish, original] });
+    const expectCost = (result: Awaited<ReturnType<typeof loadFullThreadConversationCost>>) => {
+      expect(result.cost?.complete).toBe(true);
+      expect(result.cost?.byEventId.get('$current')?.usd).toBe(2);
+      expect(result.cost?.tokensByEventId.get('$current')?.counts).toEqual({ input: 10 });
+    };
+    expectCost(await loadFullThreadConversationCost(args));
+    await vi.waitFor(async () => {
+      const cache = await readCache();
+      expect(cache?.snapshotComplete).toBe(true);
+      expect(cache?.events.some((event) => event.getId() === '$finish')).toBe(encrypted);
+      if (encrypted)
+        expect(JSON.stringify(cache?.events.map((event) => event.event))).not.toContain(
+          'io.mindroom.ai_run'
+        );
+    });
+    expectCost(await loadFullThreadConversationCost(args));
+    expect(relations).toHaveBeenCalledOnce();
+  }
+);

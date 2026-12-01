@@ -1,4 +1,10 @@
-import { MatrixError, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  MatrixError,
+  type IEvent,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import to from 'await-to-js';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
@@ -7,10 +13,7 @@ import {
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
-import {
-  isCompleteCachedThreadSnapshot,
-  isCompleteFetchedThreadSnapshot,
-} from '../../event-store/cache/threadCacheSnapshot';
+import { isCompleteCachedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
 import { fetchRoomEventFor } from '../../event-store/cache/useRoomEvent';
 import {
   enqueueThreadBackfillJob,
@@ -18,12 +21,15 @@ import {
   type BackfillScheduler,
   type EnginePersistFacade,
 } from '../../event-store/engine';
-import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
+import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { mergeThreadRenderEvents } from '../../event-store/threads/threadRenderUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { getPendingEdits, reactionOrEditEvent } from '../../matrix/room';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
-import { eventBelongsToThread } from '../../event-store/threads/threadUtils';
+import {
+  eventBelongsToThread,
+  getThreadReplyEventsForRoot,
+} from '../../event-store/threads/threadUtils';
 import { ErrorCode } from '../../matrix/cs-errorcode';
 
 export type ThreadHistory = {
@@ -83,7 +89,11 @@ export const loadThreadHistory = async (
 ): Promise<ThreadHistory> => {
   const thread = room.getThread(threadId);
   let root = thread?.rootEvent ?? room.findEventById(threadId);
-  const mapEvent = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
+  const readEvent = readOnlyEventMapper(
+    room,
+    createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }))
+  );
+  const mapEvent = (raw: Partial<IEvent>) => readEvent(raw as IEvent);
   const snapshot = sessionId
     ? await loadThreadCachedSnapshot({
         sessionId,
@@ -179,8 +189,9 @@ export const loadThreadHistory = async (
   }
   if (!isCurrent()) return { events: [], complete: false };
   if (serverHead && root) {
-    complete = isCompleteFetchedThreadSnapshot(room, threadId, root, events, null);
-    if (complete && persist) {
+    // An exhausted server cursor outranks the root's possibly pre-redaction count.
+    complete = true;
+    if (persist) {
       const write = persist.forRoom(room);
       const ids = new Set(events.map((event) => event.getId()));
       // The usual cache write merges rows. Remove the cached replies this drain proved absent
@@ -191,20 +202,19 @@ export const loadThreadHistory = async (
           ? [id]
           : [];
       });
-      if (sessionId && removed.length && write.isCurrent()) {
-        await deleteThreadEventsFromCache(sessionId, room.roomId, threadId, removed);
+      const deleted =
+        !sessionId ||
+        !removed.length ||
+        (write.isCurrent() &&
+          (await deleteThreadEventsFromCache(sessionId, room.roomId, threadId, removed)
+            .then(() => true)
+            .catch(() => undefined)));
+      if (deleted && isCurrent()) {
+        const count = getThreadReplyEventsForRoot(events, threadId).filter(
+          (event) => !event.status
+        ).length;
+        write.persistThreadEventCache(threadId, events, root, null, true, true, count, true);
       }
-      if (isCurrent())
-        write.persistThreadEventCache(
-          threadId,
-          events,
-          root,
-          null,
-          true,
-          true,
-          getKnownThreadReplyCount(root),
-          true
-        );
     }
   }
   return { events, complete, serverHead, unavailable };

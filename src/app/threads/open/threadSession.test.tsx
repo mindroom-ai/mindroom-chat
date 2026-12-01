@@ -462,6 +462,53 @@ describe('thread session opening', () => {
     }
   });
 
+  it('paginates an untargeted SDK tail even if a partial cache has a null cursor', async () => {
+    const fixture = openFixture();
+    const bootstrap = deferred<boolean>();
+    fixture.timeline.setPaginationToken('sdk-older', Direction.Backward);
+    fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 3 } } });
+    const cache = fixture.cache();
+    const older = new MatrixEvent({
+      ...fixture.reply.event,
+      event_id: '$older',
+      origin_server_ts: 1,
+    });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue({
+      ...cache,
+      events: [fixture.root, older],
+      cachedPage: {
+        ...cache.cachedPage,
+        events: [older.event as (typeof cache.cachedPage.events)[number]],
+      },
+    });
+    fixture.bootstrap.mockReturnValueOnce(bootstrap.promise).mockImplementationOnce(async () => {
+      expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('sdk-older');
+      fixture.timeline.setPaginationToken(null, Direction.Backward);
+      return false;
+    });
+    const view = renderOpen(fixture.runtime, {
+      roomId: fixture.runtime.room.roomId,
+      threadId: '$a',
+    });
+    try {
+      await act(async () => undefined);
+      await act(async () => bootstrap.resolve(false));
+      expect(fixture.bootstrap).toHaveBeenCalledTimes(2);
+      expect(fixture.runtime.beginCacheWrite()).toHaveBeenLastCalledWith(
+        '$a',
+        [fixture.reply],
+        fixture.root,
+        null,
+        true,
+        false,
+        3,
+        false
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('reports server failure while storage remains pending', async () => {
     const fixture = openFixture();
     fixture.getThread.mockReturnValue(undefined);

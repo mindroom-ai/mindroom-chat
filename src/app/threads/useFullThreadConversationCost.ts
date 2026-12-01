@@ -61,12 +61,25 @@ export const useFullThreadConversationCost = ({
   const full = lostPrefixAccess ? undefined : current;
   const costEvents = useMemo(() => {
     if (!full) return events;
-    const prefixById = new Map(prefixEvents.map((event) => [event.getId(), event]));
-    return [
-      ...(full.prefix?.events ?? []).map((event) => prefixById.get(event.getId()) ?? event),
-      ...mergeThreadHistoryEvents(full.own, ownEvents, thread?.events ?? []),
-    ];
-  }, [events, full, ownEvents, prefixEvents, thread]);
+    let prefix = prefixEvents;
+    if (!history.prefixComplete) {
+      const prefixById = new Map(prefixEvents.map((event) => [event.getId(), event]));
+      prefix = (full.prefix?.events ?? []).flatMap((event) => {
+        const { roomId } = room;
+        const id = event.getId();
+        const shown = prefixById.get(id) ?? event;
+        return event.isRedacted() ||
+          shown.isRedacted() ||
+          (id &&
+            resolveHopRoom(mx, room, event.getRoomId() ?? roomId)
+              ?.findEventById(id)
+              ?.isRedacted())
+          ? []
+          : [shown];
+      });
+    }
+    return [...prefix, ...mergeThreadHistoryEvents(full.own, ownEvents, thread?.events ?? [])];
+  }, [events, full, history.prefixComplete, mx, ownEvents, prefixEvents, room, thread]);
   const getTimelineSet = useCallback(
     (event: MatrixEvent) => getCostTimelineSet(mx, room, event),
     [mx, room]

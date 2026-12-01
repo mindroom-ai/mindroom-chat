@@ -141,6 +141,26 @@ describe('refreshLatestThreadSlice', () => {
     expect(result?.hasMoreCachedBack).toBe(false);
   });
 
+  it('does not mark relations complete on an exhausted cursor with missing replies', async () => {
+    const { mx, room, rootEvent, replyEvent } = setup('sdk-older', 1);
+    rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 100 } } });
+    const persistThreadEventCache = vi.fn();
+    await refreshLatestThreadSlice(
+      { mx, room, persistThreadEventCache, shouldAbortRefresh: () => false },
+      THREAD_ID
+    );
+    expect(persistThreadEventCache).toHaveBeenCalledWith(
+      THREAD_ID,
+      [replyEvent],
+      rootEvent,
+      null,
+      true,
+      false,
+      100,
+      false
+    );
+  });
+
   it('does not spin on a backward cursor that fails to advance', async () => {
     const { mx, room, paginateEventTimeline } = setup('repeat');
     paginateEventTimeline.mockResolvedValue(true);

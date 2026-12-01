@@ -384,9 +384,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
             const unprovenCachedStart =
-              !shouldScrollToLatestOnOpen &&
-              cachedPage?.beforeToken === null &&
-              !cachedPage.snapshotComplete;
+              cachedPage?.beforeToken === null && !cachedPage.snapshotComplete;
             if (cacheResult?.shouldContinue === false) {
               if (cachedPage?.relationSnapshotComplete) {
                 firstTimeline?.setPaginationToken(null, Direction.Backward);
