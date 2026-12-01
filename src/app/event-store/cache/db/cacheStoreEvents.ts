@@ -1989,7 +1989,7 @@ const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp
       };
     }
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
+    // Request errors abort the transaction. Keep the write slot until that abort ends.
     transaction.onabort = () => reject(transaction.error);
   });
 };
