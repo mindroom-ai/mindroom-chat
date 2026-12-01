@@ -14,12 +14,14 @@ import { expect, it, vi } from 'vitest';
 import {
   saveThreadEventsToCache,
   loadThreadCachedSnapshot,
+  persistThreadEventCacheSnapshot,
 } from '../event-store/cache/eventRepository';
 import { serializeEventsForCache } from '../event-store/cache/eventCacheEditUtils';
 import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { threadForkContent } from '../event-store/threads/threadFork';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { mergeThreadHistoryEvents } from './fork/loadThreadHistory';
+import { hydrateThreadFromCache, refreshLatestThreadSlice } from './open/threadOpenCacheController';
 import { createBackfillScheduler, enqueueThreadBackfillJob } from '../event-store/engine';
 import {
   readThreadConversationHistory,
@@ -199,6 +201,121 @@ const fixture = (sessionId = 'stale-cost') => {
   });
   return { args, edit, raw, root, relations, readCache, save };
 };
+
+it.each(['tombstone', 'standalone'] as const)(
+  'keeps a thread-attributed %s redaction out of the live room timeline',
+  async (kind) => {
+    const { args, raw, relations, save } = fixture(`detached-redaction-${kind}`);
+    const removed = raw('$removed', 2, 1);
+    const current = raw('$current', 3, 2);
+    const redaction = { ...raw('$redact', 4), type: 'm.room.redaction', redacts: removed.event_id };
+    const attribution = { [UNSIGNED_THREAD_ID_FIELD.name]: args.threadId };
+    if (kind === 'tombstone') {
+      await save(
+        [
+          { ...removed, content: {}, unsigned: { ...attribution, redacted_because: redaction } },
+          current,
+        ],
+        { expected: 1 }
+      );
+    } else {
+      relations.mockResolvedValue({
+        chunk: [redaction, current, { ...removed, unsigned: attribution }],
+      });
+    }
+    const live = args.room.getLiveTimeline();
+    expect(live.getEvents()).toEqual([]);
+
+    const history = await readThreadConversationHistory(args);
+    expect(history.own.complete).toBe(true);
+    expect(history.own.events.map((event) => event.getId())).toEqual(['$root', '$current']);
+    expect(relations).toHaveBeenCalledTimes(kind === 'tombstone' ? 0 : 1);
+    expect(live.getEvents()).toEqual([]);
+  }
+);
+
+it.each([undefined, 2])(
+  'refreshes, persists, and reopens a partial thread without claiming complete coverage (reply count: %s)',
+  async (expected) => {
+    const { args, raw, root, relations } = fixture(`partial-round-trip-${expected}`);
+    const { mx, room, sessionId, threadId } = args;
+    const current = raw('$current', 3, 2);
+    const sdkRoot = new MatrixEvent(root);
+    const timelineSet = room.getUnfilteredTimelineSet();
+    const events = [new MatrixEvent(current)];
+    if (expected !== undefined) {
+      sdkRoot.setUnsigned({ 'm.relations': { 'm.thread': { count: expected } } });
+      const ordinary = raw('$ordinary', 2, 4);
+      events.unshift(
+        new MatrixEvent({
+          ...ordinary,
+          content: {
+            ...ordinary.content,
+            'm.relates_to': { 'm.in_reply_to': { event_id: threadId } },
+          },
+          unsigned: { [UNSIGNED_THREAD_ID_FIELD.name]: threadId },
+        })
+      );
+    }
+    vi.spyOn(room, 'getThread').mockReturnValue({
+      rootEvent: sdkRoot,
+      events,
+      timelineSet,
+      getUnfilteredTimelineSet: () => timelineSet,
+    } as unknown as Thread);
+    let committed: Promise<void | boolean> | undefined;
+    const refresh = await refreshLatestThreadSlice(
+      {
+        mx,
+        room,
+        shouldAbortRefresh: () => false,
+        persistThreadEventCache: (
+          id,
+          rows,
+          rootEvent,
+          beforeTokenForEarliest,
+          tailLoaded,
+          snapshotComplete,
+          expectedReplyCount
+        ) => {
+          committed = persistThreadEventCacheSnapshot({
+            sessionId,
+            room,
+            threadId: id,
+            events: rows,
+            rootEvent,
+            beforeTokenForEarliest,
+            tailLoaded,
+            snapshotComplete,
+            expectedReplyCount,
+          }).write;
+        },
+      },
+      threadId
+    );
+    expect(refresh).toMatchObject({ snapshotComplete: false, hasMoreCachedBack: false });
+    expect(await committed).toBe(true);
+
+    const reopened = await hydrateThreadFromCache(
+      { mx, room, sessionId, isCurrentThread: () => true },
+      threadId
+    );
+    expect(reopened?.snapshotComplete).toBe(false);
+    expect(reopened?.expectedReplyCount).toBe(expected);
+    if (expected !== undefined) {
+      expect(reopened?.hydratedEvents?.map((event) => event.getId())).toContain('$ordinary');
+    }
+    relations.mockResolvedValue({ chunk: [current, raw('$older', 2, 1)] });
+    const loaded = await loadFullThreadConversationCost(args);
+    expect(relations).toHaveBeenCalledOnce();
+    expect(loaded.cost?.complete).toBe(true);
+    expect(loaded.cost?.byEventId.get('$current')).toEqual({
+      usd: 3,
+      replyCount: 2,
+      hasUnknownCost: false,
+    });
+  }
+);
 
 it('does not resurrect a cached $1 reply missing from the exhausted $2 server snapshot', async () => {
   const { args, raw, readCache, save } = fixture();

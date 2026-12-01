@@ -1007,7 +1007,8 @@ export const persistThreadEventCacheSnapshot = ({
   const persistedExpectedReplyCount =
     expectedReplyCount ??
     (resolvedRootEvent ? getKnownThreadReplyCount(resolvedRootEvent) : undefined) ??
-    (snapshotComplete === true || (beforeTokenForEarliest === null && tailLoaded === true)
+    (snapshotComplete === true ||
+    (snapshotComplete !== false && beforeTokenForEarliest === null && tailLoaded === true)
       ? loadedReplyCount
       : undefined);
   const rawEvents = authoritativeRawEvents

@@ -92,7 +92,7 @@ export const hydrateThreadFromCache = async (
     threadId: expectedThreadId,
     rootEvent: liveRootMatrixEvent,
     cachedRootEvent: cachedRootMatrixEvent,
-    cachedEvents,
+    cachedEvents: cachedEvents.filter((event) => isThreadHistoryEvent(event, expectedThreadId)),
     beforeToken: cachedPage.beforeToken,
     hasMoreBefore: cachedPage.hasMoreBefore,
     expectedReplyCount: authoritativeExpectedReplyCount,

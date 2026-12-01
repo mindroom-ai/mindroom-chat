@@ -1,4 +1,5 @@
 import {
+  EventTimelineSet,
   EventType,
   MatrixError,
   RelationType,
@@ -153,6 +154,11 @@ export const loadThreadHistory = async (
   threadId: string,
   { liveEvents = [], forkPointId }: { liveEvents?: MatrixEvent[]; forkPointId?: string } = {}
 ): Promise<ThreadHistory> => {
+  // SDK redaction can move a thread-attributed event onto a room's main timeline.
+  const detachedRoom = Object.create(room) as Room;
+  const detachedTimeline = new EventTimelineSet(undefined).getLiveTimeline();
+  detachedRoom.getLiveTimeline = () => detachedTimeline;
+  detachedRoom.findEventById = (id) => room.findEventById(id);
   // The SDK mapper reuses known events even with preventReEmit; history must own its copies.
   const mapEvent = (raw: Partial<IEvent>) => {
     const copy = new MatrixEvent(
@@ -167,7 +173,7 @@ export const loadThreadHistory = async (
             redacts: raw.event_id,
           })
         : undefined);
-    if (redaction) copy.makeRedacted(new MatrixEvent(cloneRawEvent(redaction)), room);
+    if (redaction) copy.makeRedacted(new MatrixEvent(cloneRawEvent(redaction)), detachedRoom);
     return copy;
   };
   const snapshot =
@@ -210,7 +216,7 @@ export const loadThreadHistory = async (
       threadId,
       rootEvent: liveRoot,
       cachedRootEvent: cachedRoot,
-      cachedEvents: snapshot.events,
+      cachedEvents: cached.filter((event) => isThreadHistoryEvent(event, threadId)),
       snapshotComplete: snapshot.snapshotComplete === true,
       tailLoaded: snapshot.tailLoaded === true,
     });
@@ -284,7 +290,7 @@ export const loadThreadHistory = async (
     live.map(copyThreadHistoryEvent),
     (room.getThread(threadId)?.events ?? []).map(copyThreadHistoryEvent)
   );
-  hydrateCachedEvents({ room, events });
+  hydrateCachedEvents({ room: detachedRoom, events });
   if (scheduler) {
     // Only decrypt the copies this read owns, not live pending edits from SDK relations.
     const detached = [
@@ -297,7 +303,7 @@ export const loadThreadHistory = async (
         .filter((event) => event.isEncrypted())
         .map((event) => decryptWithoutCacheWriteThrough(mx, event))
     );
-    hydrateCachedEvents({ room, events });
+    hydrateCachedEvents({ room: detachedRoom, events });
   }
   if (!isCurrent()) return { events: [], complete: false };
   const threadEvents = events.filter((event) => isThreadHistoryEvent(event, threadId));
