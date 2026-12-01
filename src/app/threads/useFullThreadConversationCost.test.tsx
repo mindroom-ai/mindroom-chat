@@ -59,8 +59,20 @@ const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
     enabled: true,
     commands: { captureLease: () => lease, isCurrent: () => true },
   };
+  const initialProps: {
+    prefixEvents: MatrixEvent[];
+    prefixComplete: boolean;
+    prefixUnavailable: boolean;
+    watching: boolean;
+    canPaginateBack?: boolean;
+  } = {
+    prefixEvents: fork ? [parentRoot, new MatrixEvent(forkPoint)] : [],
+    prefixComplete: !fork,
+    prefixUnavailable: false,
+    watching: false,
+  };
   const view = renderHook(
-    ({ prefixEvents, prefixComplete, prefixUnavailable, watching }) => {
+    ({ prefixEvents, prefixComplete, prefixUnavailable, watching, canPaginateBack }) => {
       const cost = useFullThreadConversationCost({
         ...base,
         prefixEvents,
@@ -68,7 +80,7 @@ const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
         events: [...prefixEvents, ...ownEvents],
         history: {
           sdkLoaded: true,
-          canPaginateBack: true,
+          canPaginateBack: canPaginateBack ?? true,
           hasMoreCachedBack: false,
           prefixComplete,
         },
@@ -80,14 +92,7 @@ const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
       }, [loadFullCost, needsHistory]);
       return cost;
     },
-    {
-      initialProps: {
-        prefixEvents: fork ? [parentRoot, new MatrixEvent(forkPoint)] : [],
-        prefixComplete: !fork,
-        prefixUnavailable: false,
-        watching: false,
-      },
-    }
+    { initialProps }
   );
   const expectTotal = (usd: number, exact = true, hasUnknownCost = false) => {
     expect(view.result.current.cost?.complete).toBe(exact);
@@ -202,6 +207,22 @@ it('retries a transient failure when Reply Details reopens', async () => {
   view.rerender({ ...props, watching: true });
   await waitFor(() => view.expectTotal(3));
   expect(view.relations).toHaveBeenCalledTimes(2);
+});
+
+it('clears a failed request status when the normal thread window becomes complete', async () => {
+  const view = fixture();
+  view.relations.mockRejectedValueOnce(new Error('offline'));
+  await view.load();
+  expect(view.result.current.status).toBe('failed');
+  view.rerender({
+    prefixEvents: [],
+    prefixComplete: true,
+    prefixUnavailable: false,
+    watching: true,
+    canPaginateBack: false,
+  });
+  view.expectTotal(2);
+  expect(view.result.current.status).toBeUndefined();
 });
 
 it('recomputes a lower bound when an older detached edit decrypts behind a readable edit', async () => {

@@ -218,7 +218,12 @@ export const useFullThreadConversationCost = ({
   return useMemo(
     () => ({
       cost,
-      status: status === 'loaded' || status === 'invalidated' ? undefined : status,
+      status:
+        status === 'loaded' ||
+        status === 'invalidated' ||
+        (status === 'failed' && cost?.historyComplete)
+          ? undefined
+          : status,
       loadFullCost: enabled ? loadFullCost : undefined,
     }),
     [cost, enabled, loadFullCost, status]

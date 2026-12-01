@@ -97,9 +97,12 @@ export async function fetchAllThreadRelations(
     }
     if (isAborted()) return null;
 
-    // Older servers may omit the depth; an explicit zero means direct relations only.
-    if ('recursion_depth' in relData && relData.recursion_depth === 0)
-      includesNestedRelations = false;
+    const page: typeof relData & {
+      recursion_depth?: unknown;
+      'org.matrix.msc3981.recursion_depth'?: unknown;
+    } = relData;
+    const depth = page.recursion_depth ?? page['org.matrix.msc3981.recursion_depth'];
+    includesNestedRelations &&= typeof depth === 'number' && depth >= 1;
 
     const batchEvents = relData.chunk
       .slice()

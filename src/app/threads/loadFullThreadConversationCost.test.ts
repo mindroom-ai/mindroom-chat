@@ -220,6 +220,40 @@ it('does not resurrect a cached $1 reply missing from the exhausted $2 server sn
   expect(cache?.events.map((event) => event.getId())).toEqual(['$root', '$stale']);
 });
 
+it('excludes recursively fetched replies and edits belonging to a different thread', async () => {
+  const { args, raw, edit, relations } = fixture('nested-other-thread');
+  const roomReply = raw('$other-thread', 2);
+  const otherRoot = {
+    ...roomReply,
+    content: {
+      ...roomReply.content,
+      'm.relates_to': { 'm.in_reply_to': { event_id: args.threadId } },
+    },
+  };
+  const otherReply = raw('$other-reply', 3, 1);
+  otherReply.content['m.relates_to'] = { rel_type: RelationType.Thread, event_id: '$other-thread' };
+  const page = {
+    chunk: [
+      raw('$current', 5, 2),
+      edit('$other-edit', 4, otherReply.content, '$other-reply'),
+      otherReply,
+      otherRoot,
+    ],
+    recursion_depth: 2,
+  };
+  relations.mockResolvedValue(page);
+
+  const result = await loadFullThreadConversationCost(args);
+  expect(result.history.own.events.map((event) => event.getId())).toEqual(['$root', '$current']);
+  expect(result.history.own.edits).toEqual([]);
+  expect(result.cost?.complete).toBe(true);
+  expect(result.cost?.byEventId.get('$current')).toEqual({
+    usd: 2,
+    replyCount: 1,
+    hasUnknownCost: false,
+  });
+});
+
 it('keeps the live root count unchanged and trusts an exhausted drain over stale counts', async () => {
   const { args, root, raw, readCache, save } = fixture('stale-count');
   const summary = (count: number) => ({ 'm.relations': { 'm.thread': { count } } });
@@ -331,7 +365,8 @@ it('does not reinstate an edit retained by the rendered row, SDK relations, and 
     args.mx.emit(ClientEvent.Event, removed);
     expect(getSyncedEdit('$current')).toBe(removed);
     expect(timeline.relations.getAllChildEventsForEvent('$current')).toContain(removed);
-    relations.mockResolvedValue({ chunk: [reply] });
+    const page = { chunk: [reply], recursion_depth: 1 };
+    relations.mockResolvedValue(page);
     const result = await loadFullThreadConversationCost({
       ...args,
       liveEvents: [stale],
@@ -353,18 +388,25 @@ it('does not reinstate an edit retained by the rendered row, SDK relations, and 
   }
 });
 
-it.each(['rendered replacement', 'SDK relations'])(
-  'keeps a live finish edit from %s when relations are not recursive',
-  async (source) => {
+it.each([
+  ['rendered replacement', 0],
+  ['SDK relations', 0],
+  ['SDK relations', undefined],
+] as const)(
+  'keeps a live finish edit from %s when recursion depth is %s',
+  async (source, depth) => {
     const { args, raw, edit, relations } = fixture('shallow-relations');
     const older = raw('$older', 2, 1);
-    const current = raw('$current', 3, 1);
+    const current = raw('$current', 3, 2);
     const live = new MatrixEvent(older);
-    const finish = new MatrixEvent(edit('$finish', 4, raw('$older', 2, 2).content, '$older'));
+    const finish = new MatrixEvent(edit('$finish', 4, raw('$older', 2, 3).content, '$older'));
     const timeline = args.room.getUnfilteredTimelineSet();
     if (source === 'rendered replacement') live.makeReplaced(finish);
     else await timeline.relations.aggregateChildEvent(finish, timeline, new MatrixEvent(older));
-    const response = { chunk: [current, older], recursion_depth: 0 };
+    const response =
+      depth === undefined
+        ? { chunk: [current, older] }
+        : { chunk: [current, older], recursion_depth: depth };
     relations.mockResolvedValue(response);
 
     const absent = new MatrixEvent(raw('$absent', 1, 4));
@@ -376,7 +418,7 @@ it.each(['rendered replacement', 'SDK relations'])(
     expect(result.history.own.serverHead?.editsAuthoritative).toBe(false);
     expect(result.cost?.complete).toBe(true);
     expect(result.cost?.byEventId.has('$absent')).toBe(false);
-    expect(result.cost?.byEventId.get('$current')?.usd).toBe(3);
+    expect(result.cost?.byEventId.get('$current')?.usd).toBe(5);
   }
 );
 
@@ -392,7 +434,8 @@ it('ignores pre-drain synced edits of replies outside the loaded window', async 
   try {
     args.mx.emit(ClientEvent.Event, removed);
     expect(getSyncedEdit('$older')).toBe(removed);
-    relations.mockResolvedValue({ chunk: [current, raw('$older', 2, 1)] });
+    const page = { chunk: [current, raw('$older', 2, 1)], recursion_depth: 1 };
+    relations.mockResolvedValue(page);
     const result = await loadFullThreadConversationCost({
       ...args,
       liveEvents: [new MatrixEvent(current)],
