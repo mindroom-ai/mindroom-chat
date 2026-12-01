@@ -177,6 +177,14 @@ export const useThreadForkPrefix = (
         return reload();
       onChange(event);
     };
+    // A paginated tombstone can redact a live message without a sync or replacement event.
+    const prefixRooms = [...prefixRoomIds].flatMap((id) => resolveHopRoom(mx, room, id) ?? []);
+    const onBeforeRedaction = (_event: MatrixEvent, redaction: MatrixEvent) => {
+      if (!redaction.status) onChange(redaction);
+    };
+    prefixRooms.forEach((owner) =>
+      owner.on?.(MatrixEventEvent.BeforeRedaction, onBeforeRedaction)
+    );
     const onMembershipChange = (changedRoom: Room) => {
       if (membershipRoomIds.has(changedRoom.roomId)) reload();
     };
@@ -199,6 +207,9 @@ export const useThreadForkPrefix = (
       mx.removeListener(ClientEvent.Event, onChange);
       mx.removeListener(MatrixEventEvent.Decrypted, onChange);
       mx.removeListener(MatrixEventEvent.Replaced, onReplaced);
+      prefixRooms.forEach((owner) =>
+        owner.off?.(MatrixEventEvent.BeforeRedaction, onBeforeRedaction)
+      );
       if (membershipRoomIds.size > 0) {
         mx.removeListener(RoomEvent.MyMembership, onMembershipChange);
         mx.removeListener(ClientEvent.Room, onMembershipChange);

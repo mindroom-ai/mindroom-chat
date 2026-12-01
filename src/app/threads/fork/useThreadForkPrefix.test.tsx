@@ -12,6 +12,7 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mergeSameIdEventRevision } from '../../matrix/eventRevision';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import {
   createBackfillScheduler,
@@ -417,6 +418,34 @@ describe('useThreadForkPrefix and a redaction of a prefix message', () => {
       expect(shownParent()?.getContent().body).toBe('$p');
     } finally {
       mx.off(ClientEvent.Event, synced);
+      await view.unmount();
+    }
+  });
+
+  it('removes detached parent text when pagination supplies a root tombstone', async () => {
+    const mx = newClient();
+    const room = realRoom(mx);
+    mx.store.storeRoom(room);
+    const mapEvent = mx.getEventMapper();
+    const liveParent = mapEvent(raw('$p', 1));
+    await room.addLiveEvents([liveParent], { addToState: false });
+    cacheParent([message('$p', 1), message('$a', 2, '$p'), message('$b', 3, '$p')]);
+    const view = await renderPrefix(room, mx, {} as BackfillScheduler, forkRoot());
+    const shown = () => view.results.at(-1)?.events.find((row) => row.getId() === '$p');
+    try {
+      expect(shown()).not.toBe(liveParent);
+      expect(shown()?.getContent().body).toBe('$p');
+      await act(async () => {
+        mergeSameIdEventRevision({
+          liveEvent: liveParent,
+          rawEvent: { ...raw('$p', 1), unsigned: { redacted_because: redaction('$p').event } },
+          mapEvent,
+          room,
+        });
+      });
+      expect(liveParent.isRedacted()).toBe(true);
+      expect(shown()?.getContent().body).toBeUndefined();
+    } finally {
       await view.unmount();
     }
   });
