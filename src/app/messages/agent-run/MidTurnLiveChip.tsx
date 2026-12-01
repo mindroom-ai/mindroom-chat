@@ -9,7 +9,6 @@ export function MidTurnLiveChip({ state }: { state: LivePendingMidTurnState | un
   return (
     <div
       className={state ? css.Chip[state] : css.Idle}
-      role="status"
       aria-live="polite"
       aria-atomic="true"
       data-mid-turn-status={state}

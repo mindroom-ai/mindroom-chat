@@ -3,7 +3,7 @@ import type { IContent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
-import { getStreamStatusFromContent, STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
+import { readLiveReplyStatus, STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
 import {
   isThinkingPlaceholderBody,
@@ -64,7 +64,7 @@ export const getLiveVerdict = (
   now: number
 ): 'show' | 'wait' | 'drop' => {
   if (event.isRedacted() || entry.sender !== event.getSender()) return 'drop';
-  const status = getStreamStatusFromContent(content);
+  const status = readLiveReplyStatus(content);
   if (!isLiveReplyStatus(status)) return 'drop';
   if (now - entry.lastFrameAt >= LIVE_REPLY_FRESHNESS_MS) return 'drop';
   const checkpoint = getLiveCheckpoint(content);
@@ -228,7 +228,7 @@ const isEarlierState = (
   content: IContent,
   shown: { docs: LiveDocs; order: LiveOrder }
 ): boolean => {
-  const status = getStreamStatusFromContent(content);
+  const status = readLiveReplyStatus(content);
   if (event.isRedacted() || !isLiveReplyStatus(status)) return false;
   const { md } = shown.docs;
   const checkpoint = getLiveCheckpoint(content);
@@ -294,7 +294,7 @@ export const useLiveReplyContent = (
   // reader saw. The row keeps that text until an edit with more of it arrives, so a reply only
   // grows or pauses.
   const replyIdentity = roomId && replyId ? `${roomId}\0${replyId}` : undefined;
-  const status = getStreamStatusFromContent(content);
+  const status = readLiveReplyStatus(content);
   const durableStreaming = !!event && !event.isRedacted() && isLiveReplyStatus(status);
   const shownRef = useRef<{ identity: string | undefined; docs: LiveDocs; order: LiveOrder }>(
     undefined

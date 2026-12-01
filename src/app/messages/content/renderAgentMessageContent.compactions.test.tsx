@@ -49,11 +49,12 @@ vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) =
 // alone, as a reply that arrives without its HTML does, so the agent's Markdown body renders as
 // MindRoom writes it.
 vi.mock('./MsgTypeRenderers', async () => {
-  const MText = ({ content, renderBody }: any) =>
+  const MText = ({ content, renderBody, renderAfterBody }: any) =>
     React.createElement(
       'div',
       null,
-      renderBody({ body: content.body, customBody: content.formatted_body })
+      renderBody({ body: content.body, customBody: content.formatted_body }),
+      renderAfterBody
     );
   return { MEmote: () => null, MNotice: MText, MText };
 });
@@ -927,6 +928,25 @@ describe('compaction seams across the edits of a reply', () => {
     expect(
       renderer!.root.findAll((node) => node.type === 'button' && textOf(node).startsWith('Worked'))
     ).toHaveLength(0);
+  });
+
+  it('does not show the previous run’s steered seam during regeneration', () => {
+    const run = { version: 1, status: 'completed', ended_for: 'steer' };
+    const steered = { ...finished, 'io.mindroom.ai_run': run };
+    const steeredSeams = () =>
+      renderer!.root.findAll(
+        (node) => isHost(node) && node.props['data-steered-seam'] !== undefined
+      );
+    render(steered);
+    expect(steeredSeams()).toHaveLength(1);
+
+    const regenerating = reply('New answer in progress.', [], {
+      'io.mindroom.stream_status': 'streaming',
+    });
+    const content = withEdits(steered, regenerating).read();
+    expect(content['io.mindroom.ai_run']).toEqual(run);
+    render(content);
+    expect(steeredSeams()).toHaveLength(0);
   });
 
   it('keeps the work of a regenerated reply open when its own stream stopped or failed', () => {

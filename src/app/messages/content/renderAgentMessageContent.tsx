@@ -21,7 +21,13 @@ import { BrokenContent } from './BrokenContent';
 import { trimReplyFromBody } from '../../matrix/room';
 import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
-import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
+import {
+  getAiRunInfo,
+  isAiRunStreaming,
+  isFinishedAgentReply,
+  readStreamStatus,
+  SUCCESSFUL_STREAM_STATUSES,
+} from '../../matrix/protocol/aiRun';
 import { formatMarkdownTextBodyAsHtml, formatMessageTextBodyAsHtml } from '../html/blocks';
 import { getLongTextSource, type LongTextSource } from '../../matrix/protocol/longText';
 import { useResolvedMessageContent } from './useResolvedMessageContent';
@@ -174,8 +180,19 @@ const renderRunFeedback = (
   ) {
     return null;
   }
-  const aiRun = getAiRunInfo(bodyContent) ?? getAiRunInfo(options.content);
-  const seam = !isStreaming && aiRun?.endedFor === 'steer' ? <SteeredSeam /> : null;
+  const bodyRun = getAiRunInfo(bodyContent);
+  const aiRun = bodyRun ?? getAiRunInfo(options.content);
+  let seam: ReactNode = null;
+  if (!isStreaming && aiRun?.endedFor === 'steer') {
+    // Its current stream status can contradict the completed run it borrowed from an older edit.
+    const status = readStreamStatus(options.content);
+    if (
+      (status === undefined || SUCCESSFUL_STREAM_STATUSES.has(status)) &&
+      isFinishedAgentReply(bodyRun ? bodyContent : options.content)
+    ) {
+      seam = <SteeredSeam />;
+    }
+  }
   if (!aiRun?.error) return seam;
   return (
     <>

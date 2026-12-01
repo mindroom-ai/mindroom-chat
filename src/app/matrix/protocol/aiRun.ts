@@ -382,6 +382,16 @@ export const readOwnStreamStatus = (content: Record<string, unknown>): string | 
   return borrowed ? undefined : readStreamStatus(content);
 };
 
+/** The revision's own stream status, with its run status as a fallback on retry edits. */
+export const readLiveReplyStatus = (content: Record<string, unknown>): string | undefined => {
+  const status = readOwnStreamStatus(content);
+  if (status !== undefined) return status;
+  const runStatus = getAiRunMetadata(content)?.status;
+  return typeof runStatus === 'string' && runStatus
+    ? runStatus.toLowerCase()
+    : readStreamStatus(content);
+};
+
 /**
  * True only when the content itself proves the stream reached a terminal
  * state. Absent or unrecognized metadata returns false — callers must not

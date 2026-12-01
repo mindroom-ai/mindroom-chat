@@ -93,13 +93,14 @@ const setup = (enabled = true) => {
       );
     });
   return {
+    mx,
     room,
     store,
     watch,
     ordinaryRenders,
     send,
     finish,
-    region: () => container.querySelector('[role="status"]'),
+    region: () => container.querySelector('[aria-live="polite"]'),
   };
 };
 
@@ -107,6 +108,7 @@ describe('MidTurnLiveChip from live frames', () => {
   it('fills the existing polite region and clears it on completion of an unloaded reply', async () => {
     const { room, store, ordinaryRenders, send, finish, region } = setup();
     const idle = region();
+    expect(idle?.hasAttribute('role')).toBe(false);
     expect(idle?.getAttribute('aria-live')).toBe('polite');
     expect(idle?.getAttribute('aria-atomic')).toBe('true');
     expect(idle?.textContent).toBe('');
@@ -137,6 +139,35 @@ describe('MidTurnLiveChip from live frames', () => {
     await send('queued', '$b');
     expect(region()?.getAttribute('data-mid-turn-status')).toBe('steering');
     finish('$a');
+    expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
+  });
+
+  it('falls back when history applies a bundled finish without a synced edit', async () => {
+    const { mx, room, store, send, region } = setup();
+    await send('steering', '$a');
+    await send('queued', '$b');
+    const reply = mx.getEventMapper()({
+      event_id: '$a',
+      type: 'm.room.message',
+      room_id: ROOM,
+      sender: AGENT,
+      content: { 'io.mindroom.stream_status': 'streaming' },
+    });
+    const bundled = new MatrixEvent({
+      event_id: '$finish',
+      type: 'm.room.message',
+      room_id: ROOM,
+      sender: AGENT,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$a' },
+        'm.new_content': { 'io.mindroom.stream_status': 'completed' },
+      },
+    });
+    act(() => reply.makeReplaced(bundled));
+    expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
+    expect(store.get(ROOM, '$a')).toBeUndefined();
+    room.getUnfilteredTimelineSet().addLiveEvent(reply, { addToState: false });
+    await send('steering', '$a', 1);
     expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
   });
 

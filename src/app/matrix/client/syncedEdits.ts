@@ -9,6 +9,7 @@ import {
   ACTIVE_STREAM_STATUSES,
   getStreamStatusFromContent,
   hasTerminalStreamMetadata,
+  readOwnStreamStatus,
   TERMINAL_STREAM_STATUSES,
 } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
@@ -77,17 +78,17 @@ const isRedactedBundledEdit = (edit: MatrixEvent): boolean => {
   return !!editId && !!client?.getRoom(edit.getRoomId())?.redactedBundledEdits.has(editId);
 };
 
-/** The status the sync sent in the clear, or in the edit's decrypted content. */
+/** The status the sync sent in the clear, or in the edit's decrypted content, not a borrowed one. */
 export const getSyncedStreamStatus = (edit: MatrixEvent): string | undefined => {
   // Optional calls: thread tests pass edit stand-ins without wire content or decryption state.
   return (
-    getStreamStatusFromContent(edit.getWireContent?.() ?? {}) ??
-    (!edit.isDecryptionFailure?.() ? getStreamStatusFromContent(edit.getContent()) : undefined)
+    readOwnStreamStatus(edit.getWireContent?.() ?? {}) ??
+    (!edit.isDecryptionFailure?.() ? readOwnStreamStatus(edit.getContent()) : undefined)
   );
 };
 
 /** Whether `edit` ends its reply's stream, by the status in the clear or the decrypted content. */
-export const isFinishingEdit = (edit: MatrixEvent): boolean => {
+const isFinishingEdit = (edit: MatrixEvent): boolean => {
   const status = getSyncedStreamStatus(edit);
   if (status) return TERMINAL_STREAM_STATUSES.has(status);
   return !edit.isDecryptionFailure?.() && hasTerminalStreamMetadata(edit.getContent());

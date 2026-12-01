@@ -290,7 +290,11 @@ describe('bindLiveReplyFrames', () => {
   });
 
   it('does not ingest a frame over a loaded reply that already ended', async () => {
-    const { loaded, receive, ingest } = bind({ encrypted: false });
+    const { loaded, receive, ingest, store } = bind({ encrypted: false });
+    receive(snapshotFrame);
+    await settle();
+    expect(store.get(ROOM, '$reply')).toBeDefined();
+    ingest.mockClear();
     loaded.set(
       '$reply',
       new MatrixEvent({
@@ -304,32 +308,40 @@ describe('bindLiveReplyFrames', () => {
     receive(snapshotFrame);
     await settle();
     expect(ingest).not.toHaveBeenCalled();
+    expect(store.get(ROOM, '$reply')).toBeUndefined();
   });
 
-  it('accepts new frames for the same reply after a newer durable revision resumes streaming', async () => {
-    const { mx, receive, store } = bind({ encrypted: false });
-    const statusEdit = (status: string, ts: number) =>
-      new MatrixEvent({
-        event_id: `$edit${ts}`,
-        type: 'm.room.message',
-        sender: AGENT,
-        room_id: ROOM,
-        origin_server_ts: ts,
-        content: {
-          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
-          'm.new_content': { 'io.mindroom.stream_status': status },
-        },
-      });
-    const done = statusEdit('completed', 1);
-    mx.emit(ClientEvent.Event, done);
-    receive(snapshotFrame);
-    await settle();
-    expect(store.get(ROOM, '$reply')).toBeUndefined();
-    mx.emit(ClientEvent.Event, statusEdit('streaming', 2));
-    receive(snapshotFrame);
-    await settle();
-    expect(store.get(ROOM, '$reply')).toBeDefined();
-    mx.emit(MatrixEventEvent.Decrypted, done);
-    expect(store.get(ROOM, '$reply')).toBeDefined();
-  });
+  it.each(['streaming', 'pending'])(
+    'accepts snapshots and deltas when a retry sets only ai_run.status=%s',
+    async (retryStatus) => {
+      const { mx, receive, store } = bind({ encrypted: false });
+      const statusEdit = (newContent: Record<string, unknown>, ts: number) =>
+        new MatrixEvent({
+          event_id: `$edit${ts}`,
+          type: 'm.room.message',
+          sender: AGENT,
+          room_id: ROOM,
+          origin_server_ts: ts,
+          content: {
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+            'm.new_content': newContent,
+          },
+        });
+      const done = statusEdit({ 'io.mindroom.stream_status': 'completed' }, 1);
+      mx.emit(ClientEvent.Event, done);
+      receive(snapshotFrame);
+      await settle();
+      expect(store.get(ROOM, '$reply')).toBeUndefined();
+      const retry = statusEdit({ 'io.mindroom.ai_run': { version: 1, status: retryStatus } }, 2);
+      mx.emit(ClientEvent.Event, retry);
+      receive(snapshotFrame);
+      await settle();
+      expect(store.get(ROOM, '$reply')).toBeDefined();
+      mx.emit(MatrixEventEvent.Decrypted, retry);
+      mx.emit(MatrixEventEvent.Decrypted, done);
+      receive(deltaFrame);
+      await settle();
+      expect(store.get(ROOM, '$reply')?.docs.md).toBe('Hello!');
+    }
+  );
 });

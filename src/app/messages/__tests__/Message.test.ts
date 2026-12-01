@@ -541,9 +541,11 @@ it.each([
   async ({ enabled, sender, name: _name, ...options }) => {
     if (sender) messageSender = sender;
     const { renderer } = await renderMessage({ msgtype: 'm.text', body: 'A message.' }, options);
-    expect(renderer.root.findAllByType('div').some((node) => node.props.role === 'status')).toBe(
-      !!enabled
-    );
+    const divs = renderer.root.findAllByType('div');
+    expect(divs.filter((node) => node.props.role === 'status')).toHaveLength(0);
+    const regions = divs.filter((node) => node.props['aria-live'] === 'polite');
+    expect(regions).toHaveLength(enabled ? 1 : 0);
+    if (enabled) expect(regions[0]?.props['aria-atomic']).toBe('true');
     act(() => renderer.unmount());
   }
 );
