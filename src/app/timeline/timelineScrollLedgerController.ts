@@ -31,10 +31,15 @@ import { planRoomLedgerRender, type RoomLedgerAnchor } from './roomScrollLedger'
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';
 import { useWidthReflowAnchor, type WidthReflowControl } from './useWidthReflowAnchor';
-import { asInternals, readVirtualizerHoldOffset, widthChangedFrom } from './widthReflowAnchor';
+import {
+  asInternals,
+  canWriteScroll,
+  readVirtualizerHoldOffset,
+  widthChangedFrom,
+} from './widthReflowAnchor';
 
 export type { WidthReflowControl } from './useWidthReflowAnchor';
-export { readVirtualizerHoldOffset } from './widthReflowAnchor';
+export { canWriteScroll, readVirtualizerHoldOffset } from './widthReflowAnchor';
 
 type VirtualItemKey = VirtualItem['key'];
 
@@ -266,12 +271,25 @@ export const useTimelineScrollLedgerController = ({
   // Oldest-first rooms/threads use upstream `anchorTo: 'end'` (`scrollEndThreshold: -1`; pin hooks
   // own bottom-following). Newest-first Threads view keeps `anchorTo: 'start'` + `roomScrollLedger`.
   const anchorToEnd = !!threadId || !latestAtTop;
+  const previousOptions = virtualizerRef.current?.options;
+  // The width session owns same-edge estimate rebuilds, including when core would bank a hold
+  // instead of queuing a DOM write. Keep end anchoring for actual prepend/trim outside that case.
+  const reflowRebuild =
+    anchorToEnd &&
+    reflow.getKind() !== undefined &&
+    previousOptions?.count === itemCount &&
+    previousOptions.getItemKey !== getItemKey &&
+    itemCount > 0 &&
+    previousOptions.getItemKey(0) === getItemKey(0) &&
+    previousOptions.getItemKey(itemCount - 1) === getItemKey(itemCount - 1);
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
     getScrollElement,
     estimateSize,
     overscan: 10,
-    ...(anchorToEnd ? { anchorTo: 'end' as const, scrollEndThreshold: -1, anchorSkipLeading } : {}),
+    ...(anchorToEnd
+      ? { anchorTo: reflowRebuild ? 'start' : 'end', scrollEndThreshold: -1, anchorSkipLeading }
+      : {}),
     ...(threadId ? { rangeExtractor } : {}),
     observeElementRect: observeTimelineRect,
     measureElement: measureRow,
@@ -449,10 +467,6 @@ export const useTimelineScrollLedgerController = ({
     }
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
       if (widthUnreportedRef.current !== undefined) unrenderedInRowReportRef.current = true;
-      const offset = instance.scrollOffset ?? 0;
-      const above = instance.itemSizeCache?.has(item.key)
-        ? item.end <= offset
-        : item.start < offset;
       const rewrapped = rowRewrappedRef.current;
       rowRewrappedRef.current = false;
       if (rewrapped) unrenderedRewrapRef.current = true;
@@ -460,19 +474,23 @@ export const useTimelineScrollLedgerController = ({
         renderRowMoveBeforePaint();
         return false;
       }
+      const internal = asInternals(instance);
+      const holdOffset = readVirtualizerHoldOffset(instance);
+      const offset = !hasPendingVirtualizerAnchor(instance)
+        ? (internal?._unseenLiveOffset?.() ?? instance.scrollOffset ?? 0)
+        : (instance.scrollOffset ?? 0);
+      const above = instance.itemSizeCache?.has(item.key)
+        ? item.end <= offset
+        : item.start < offset;
       if (above) {
         if (delta < 0) measurementCorrectionPxRef.current += delta;
-        if (readVirtualizerHoldOffset(instance) === 0) unrenderedRowMovesPxRef.current += delta;
+        if (holdOffset === 0) unrenderedRowMovesPxRef.current += delta;
         renderRowMoveBeforePaint();
         return true;
       }
       let endCorrection = 0;
       let shownPx: number | undefined;
-      if (
-        delta < 0 &&
-        asInternals(instance)?._canWriteScroll?.() !== false &&
-        readVirtualizerHoldOffset(instance) === 0
-      ) {
+      if (delta < 0 && canWriteScroll(instance) && holdOffset === 0) {
         shownPx =
           item.index !== undefined
             ? listShrinkAfterResize(
@@ -500,7 +518,7 @@ export const useTimelineScrollLedgerController = ({
         measurementCorrectionPxRef.current += endCorrection;
         if (shownPx === undefined) unrenderedRowMovesPxRef.current += endCorrection;
         renderRowMoveBeforePaint();
-        const applyAdjustment = asInternals(instance)?.applyScrollAdjustment;
+        const applyAdjustment = internal?.applyScrollAdjustment;
         if (endCorrection !== delta && typeof applyAdjustment === 'function') {
           applyAdjustment.call(instance, endCorrection);
           return false;

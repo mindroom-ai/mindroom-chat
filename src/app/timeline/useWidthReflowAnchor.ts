@@ -9,6 +9,7 @@ import { READER_INTENT_EVENTS, SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiesce
 import {
   asInternals,
   bottomOffset,
+  canWriteScroll,
   captureWidthReflowSession,
   evictOffscreenItemSizes,
   findVisibleBlockInRow,
@@ -356,13 +357,13 @@ export const useWidthReflowAnchor = ({
         : (pinnedTop ? 0 : bottomOffset(scroll)) + held;
     if (target !== undefined) {
       const internal = asInternals(v);
-      if (internal?._canWriteScroll?.() === false) {
+      if (!canWriteScroll(v)) {
         // Inertia owns the DOM offset. Replace only the not-yet-applied part of the hold.
         v.scrollOffset = logicalTop;
         if (
           !pinnedTop &&
           Math.abs(target - logicalTop) > 0.01 &&
-          internal.applyScrollAdjustment?.(target - logicalTop)
+          internal?.applyScrollAdjustment?.(target - logicalTop)
         )
           requestCommit();
       } else {

@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  hasPendingVirtualizerAnchor,
   readVirtualizerHoldOffset,
   type WidthReflowControl,
   useTimelineScrollLedgerController,
@@ -437,3 +438,41 @@ it('keeps a measured row mounted when it shrinks past the old block offset', () 
     timeline.unmount();
   }
 });
+
+it.each([
+  { intent: 'start', initialTop: 0, writable: true, target: 0 },
+  { intent: 'row', initialTop: 2005, writable: true, target: 3605 },
+  { intent: 'live-end', initialTop: 3400, writable: true, target: 6600 },
+  { intent: 'live-end', initialTop: 3400, writable: false, target: 6600 },
+])(
+  'keeps a same-edge estimate rebuild under $intent width ownership (writable=$writable)',
+  ({ intent, initialTop, writable, target }) => {
+    const timeline = mount({ initialTop });
+    const { virtualizer } = timeline.ledger;
+    try {
+      if (intent === 'start') {
+        // The DOM is at the start, but core may still track a deeper layout offset.
+        virtualizer.scrollOffset = 300;
+      }
+      if (!writable) Object.defineProperty(virtualizer, '_canWriteScroll', { value: () => false });
+      const coreSetOptions = virtualizer.setOptions;
+      const rebuild = vi.fn();
+      vi.spyOn(virtualizer, 'setOptions').mockImplementation((options) => {
+        const changedEstimates = virtualizer.options.getItemKey !== options.getItemKey;
+        coreSetOptions(options);
+        if (changedEstimates)
+          rebuild(hasPendingVirtualizerAnchor(virtualizer), readVirtualizerHoldOffset(virtualizer));
+      });
+
+      timeline.layout.width = 480;
+      timeline.commit();
+      // Observe setOptions before the reflow plan can clear a write or apply its own hold.
+      expect(rebuild).toHaveBeenCalledExactlyOnceWith(false, 0);
+      expect(timeline.scroll.scrollTop + readVirtualizerHoldOffset(virtualizer)).toBe(target);
+      timeline.commit();
+      expect(virtualizer.options.anchorTo).toBe('end');
+    } finally {
+      timeline.unmount();
+    }
+  }
+);

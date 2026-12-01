@@ -18,6 +18,7 @@ type VirtualizerInternals = {
   itemSizeCacheVersion?: number;
   _holdOffset?: number;
   _canWriteScroll?: () => boolean;
+  _unseenLiveOffset?: () => number | null;
   applyScrollAdjustment?: (delta: number) => boolean;
   pendingScrollAnchor?: unknown;
   scrollState?: { phase?: string } | null;
@@ -26,6 +27,9 @@ type VirtualizerInternals = {
 
 export const asInternals = (virtualizer: unknown): VirtualizerInternals | undefined =>
   (virtualizer as VirtualizerInternals | null | undefined) ?? undefined;
+
+export const canWriteScroll = (virtualizer: unknown): boolean =>
+  asInternals(virtualizer)?._canWriteScroll?.() !== false;
 
 export const hasSmoothScroll = (virtualizer: unknown) =>
   asInternals(virtualizer)?.scrollState?.phase?.startsWith('smooth');

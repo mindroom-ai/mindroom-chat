@@ -1523,6 +1523,7 @@
         "label": {
           "running": "コンテキストを圧縮中…",
           "preTurn": "返信前に圧縮",
+          "idle": "待機中に圧縮",
           "midTurn": "コンテキストを圧縮",
           "manual": "リクエストにより圧縮",
           "failed": "圧縮に失敗",
@@ -1532,11 +1533,13 @@
         "title": "コンテキストを圧縮しました",
         "tag": {
           "preTurn": "返信前",
+          "idle": "待機中",
           "midTurn": "ターン途中",
           "manual": "手動"
         },
         "subtitle": {
           "preTurn": "この返信の最初のモデルリクエストの前。",
+          "idle": "この返信の前、会話に動きがなかった間。",
           "midTurn": "2 つのモデルリクエストの間、ツール呼び出し {{n, number}} の後。",
           "midTurnNoTools": "2 つのモデルリクエストの間。",
           "manual": "圧縮コマンドでリクエストされました。"
@@ -1760,7 +1763,8 @@
         "cancelled": "キャンセル",
         "interrupted": "中断"
       },
-      "counts": "完了 {{done}}、実行中 {{running}}、待機中 {{waiting}}",
+      "counts_other": "{{count}} ステップ完了、実行中 {{running}} 件、待機中 {{waiting}} 件",
+      "stepsDone_other": "{{count}} ステップ完了",
       "reused": "再利用: {{count}}",
       "cost": "これまで {{spent}}、合計約 {{projected}}",
       "costAtLeast": "これまで少なくとも {{spent}}",
@@ -1805,7 +1809,6 @@
         "omittedEdges_other": "{{count}} 件のメッセージ経路が省略されました。",
         "omittedMessages_other": "{{count}} 件のメッセージが省略されました。",
         "omittedLog_other": "{{count}} 件のログ項目が省略されました。",
-        "setupSteps_other": "{{count}} 件のセットアップステップ",
         "showMore": "さらに {{count}} 件表示",
         "omitted": {
           "queued_other": "他に待機中 {{count}} 件",
@@ -1821,8 +1824,17 @@
         "parallel": "並列",
         "run": "保存済みワークフロー",
         "workflow": "入れ子ワークフロー",
-        "progress": "{{done}} / {{total}}",
+        "steps_other": "{{progress}} ステップ",
+        "items_other": "{{count}} 項目",
+        "branches_other": "{{count}} 分岐",
         "failed": "失敗: {{count}}"
+      },
+      "plumbing": {
+        "random": "乱数",
+        "now": "現在時刻",
+        "state": "状態",
+        "send": "送信",
+        "inbox": "受信箱"
       },
       "node": {
         "reused": "前回の実行から再利用",
@@ -1845,11 +1857,16 @@
         "script": "スクリプト",
         "routeBetween": "{{from}} と {{to}}: {{count}}",
         "duration": "所要時間",
+        "sandbox": "サンドボックス",
+        "sandboxStartup": "サンドボックスの起動",
+        "workerWait": "ワーカーの待機時間",
+        "sandboxStartupTime": "サンドボックスの起動に {{time}}",
+        "workerWaitTime": "ワーカーの待機に {{time}}",
         "tokens": "トークン",
         "cost": "コスト",
         "open": "開く",
-        "detailsUnavailable": "再読み込み後は詳細を表示できません。",
-        "transcriptUnavailable": "再読み込み後は完全な記録を表示できません。",
+        "detailsUnavailable": "指標とステータスは保存されています。完全な記録はライブセッション中に確認できます。",
+        "transcriptUnavailable": "保存済みのステップ概要を表示しています。完全な記録はライブセッション中に確認できます。",
         "stop": "エージェントを停止"
       }
     },
