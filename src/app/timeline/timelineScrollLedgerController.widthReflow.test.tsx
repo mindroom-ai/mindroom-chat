@@ -426,7 +426,8 @@ it('keeps a measured row mounted when it shrinks past the old block offset', () 
     const tile = scroll.querySelector('[data-index="1"]')!;
     const line = tile.querySelector('li')!;
     expect(line.getBoundingClientRect().top).toBe(0);
-    tile.getBoundingClientRect = () => new DOMRect(0, 100 - scroll.scrollTop, 100, 1800);
+    tile.getBoundingClientRect = () =>
+      new DOMRect(0, 100 - scroll.scrollTop, 100, layout.width < 950 ? 5400 : 1800);
     v.elementsCache.set('ferry-log-1', tile);
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
 
