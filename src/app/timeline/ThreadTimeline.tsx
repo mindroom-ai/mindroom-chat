@@ -488,31 +488,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (shownForkPoint) ids.add(shownForkPoint);
     return ids;
   }, [forkStartId, revealed, shownForkPoint]);
-  const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan(
-    useMemo(
-      () => ({
-        events: threadEvents,
-        getContent: getRowContent,
-        isHidden: isHiddenWithoutPastes,
-        hiddenCaptionIds: secretRequestTimeline.hiddenEventIds,
-        keepFile: pasteFileOwnsRow({
-          pinnedIds: pinnedRowIds,
-          forksByPoint,
-          timelineSetFor: getRowTimelineSet ?? (() => rowTimelineSet),
-        }),
-      }),
-      [
-        threadEvents,
-        getRowContent,
-        isHiddenWithoutPastes,
-        secretRequestTimeline,
-        pinnedRowIds,
-        forksByPoint,
-        getRowTimelineSet,
-        rowTimelineSet,
-      ]
-    )
-  );
+  const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
+    events: threadEvents,
+    getContent: getRowContent,
+    isHidden: isHiddenWithoutPastes,
+    hiddenCaptionIds: secretRequestTimeline.hiddenEventIds,
+    keepFile: pasteFileOwnsRow({
+      pinnedIds: pinnedRowIds,
+      forksByPoint,
+      timelineSetFor: getRowTimelineSet ?? (() => rowTimelineSet),
+    }),
+  });
 
   const isTitleRowHidden = useMemo(() => {
     const inlineCardIds = new Set<string>();
