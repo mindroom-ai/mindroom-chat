@@ -59,6 +59,7 @@ jobs:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
           CALLER_REF: ${{ github.event.pull_request.head.sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -67,7 +68,7 @@ jobs:
             local body line pr sha
             local pattern=$'^Depends-On:[ \t]*mindroom-ai/'"$1"$'#([0-9]+)[ \t]*\r?$'
             # Use the current body so reruns pick up Depends-On edits.
-            body="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.body // ""')" || return
+            body="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.body // ""' 2>/dev/null || printf '%s' "$PR_BODY")"
             while IFS= read -r line; do
               [[ "$line" =~ $pattern ]] || continue
               pr="${BASH_REMATCH[1]}"

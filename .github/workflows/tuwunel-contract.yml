@@ -27,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   tuwunel-contract:
@@ -46,6 +47,7 @@ jobs:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
           GH_TOKEN: ${{ github.token }}
         run: |
           dependency_ref() {
@@ -64,7 +66,7 @@ jobs:
           chat_ref="$INPUT_CHAT_REF"
           mindroom_ref="$INPUT_MINDROOM_REF"
           if [[ "$EVENT_NAME" == pull_request && -n "$PR_NUMBER" && ( -z "$chat_ref" || -z "$mindroom_ref" ) ]]; then
-            body="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.body // ""')"
+            body="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.body // ""' 2>/dev/null || printf '%s' "$PR_BODY")"
             chat_ref="${chat_ref:-$(dependency_ref mindroom-chat)}"
             mindroom_ref="${mindroom_ref:-$(dependency_ref mindroom)}"
           fi
@@ -95,7 +97,8 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           WORKFLOW_REPO: ${{ job.workflow_repository }}
-          CALLER_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CALLER_SHA: ${{ github.sha }}
+          CALLER_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           chat_sha="$(git rev-parse HEAD)"
           mindroom_sha="$(git -C mindroom-backend rev-parse HEAD)"
@@ -104,7 +107,10 @@ jobs:
           echo "mindroom-chat SHA: $chat_sha"
           echo "mindroom SHA:      $mindroom_sha"
           if [[ "$REPO" != "$WORKFLOW_REPO" ]]; then
-            echo "Caller ($REPO) SHA: $CALLER_SHA"
+            echo "Caller ($REPO) tested SHA: $CALLER_SHA"
+            if [[ -n "$CALLER_PR_HEAD_SHA" ]]; then
+              echo "Caller ($REPO) PR head SHA: $CALLER_PR_HEAD_SHA"
+            fi
           fi
 
       - uses: actions/setup-node@v7
@@ -149,14 +155,14 @@ jobs:
 
       # Only workflow_call declares artifact_name. A reusable call inherits the caller's event name.
       - name: Download Tuwunel PR binary
-        if: toJSON(inputs.artifact_name) != 'null'
+        if: inputs.artifact_name != ''
         uses: actions/download-artifact@v7
         with:
           name: ${{ inputs.artifact_name }}
           path: tuwunel-artifact
 
       - name: Build and start Tuwunel PR image
-        if: toJSON(inputs.artifact_name) != 'null'
+        if: inputs.artifact_name != ''
         env:
           MINDROOM_TUWUNEL_IMAGE: mindroom-tuwunel:pr
         run: |
@@ -175,7 +181,7 @@ jobs:
           fi
 
       - name: Start test homeserver from image
-        if: toJSON(inputs.artifact_name) == 'null'
+        if: inputs.artifact_name == ''
         env:
           TUWUNEL_IMAGE: ${{ inputs.tuwunel_image }}
         run: |

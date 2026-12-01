@@ -101,7 +101,7 @@ just e2e-slot 3 down                                                        # st
 
 [`perf-and-testing.md`](perf-and-testing.md) documents all performance scripts (`scripts/perf/`, including the real-activity replay harness) and the testing and verification scripts under `scripts/`.
 
-The [Agent Contract workflow](../.github/workflows/agent-contract.yml) compares the shared fixtures and runs Chat against a stub-model MindRoom backend. Pair a Chat PR with a backend PR using `Depends-On: mindroom-ai/mindroom#<pr>` in the Chat PR body, or `Depends-On: mindroom-ai/mindroom-chat#<pr>` in the calling backend PR body. The [Tuwunel Contract workflow](../.github/workflows/tuwunel-contract.yml) accepts both dependencies in the calling PR body, runs against the caller's Tuwunel binary artifact, and can also be dispatched against a Compose image. Explicit `chat_ref` and `mindroom_ref` inputs override PR dependencies.
+The [Agent Contract workflow](../.github/workflows/agent-contract.yml) compares the shared fixtures and runs Chat against a stub-model MindRoom backend. Pair a Chat PR with a backend PR using `Depends-On: mindroom-ai/mindroom#<pr>` in the Chat PR body, or `Depends-On: mindroom-ai/mindroom-chat#<pr>` in the calling backend PR body. The latter checks out the Chat PR's code while still using the workflow definition from `@main`. The [Tuwunel Contract workflow](../.github/workflows/tuwunel-contract.yml) accepts both dependencies in the calling PR body, runs against the caller's Tuwunel binary artifact, and can also be dispatched against a Compose image. Explicit `chat_ref` and `mindroom_ref` inputs override PR dependencies.
 
 ## Native shells
 
