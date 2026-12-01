@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Icon, Text } from 'folds';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { findKnownThreadRootEvent } from '../../event-store/threads/roomStandaloneRoots';
 import { useCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
@@ -44,7 +45,7 @@ export const useThreadTitle = (
 ): string => {
   const { t } = useTranslation();
   const thread = room.getThread(threadId);
-  const knownRoot = thread?.rootEvent ?? room.findEventById(threadId) ?? root;
+  const knownRoot = findKnownThreadRootEvent(room, threadId) ?? root;
   const cachedRoot = useCachedThreadRoot(room, threadId, knownRoot);
   const presentation = resolveThreadPresentationSnapshot({
     room,

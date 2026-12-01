@@ -8,6 +8,7 @@ import {
 import { getThreadStreamingState } from './useThreadStreamingState';
 import { withRoomActiveRunsSnapshot } from '../../matrix/protocol/activeRunsContract';
 import type { getBundledThreadPreviews } from './threadBundledPreviews';
+import { getKnownThreadReplyCount } from './threadReplyCount';
 import { getThreadLastActivityTs } from './useThreadLastActivityTs';
 import { resolveRecentThreadSummaryText } from './recentThreadSummaryUtils';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
@@ -40,6 +41,8 @@ import { RESOLVED_TAG, SNOOZED_TAG, type TagMetadata } from './threadTags';
 import { parseThreadSnooze } from './threadSnooze';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
+
+export { getKnownThreadReplyCount };
 
 const THREAD_PARTICIPANT_LIMIT = 3;
 
@@ -312,15 +315,6 @@ export const getThreadReplyCount = (
   return replyCount > 0 || allowZeroReplyCount ? replyCount : undefined;
 };
 
-export const getKnownThreadReplyCount = (mEvent: MatrixEvent): number | undefined => {
-  const threadMeta = mEvent.getUnsigned()?.['m.relations']?.['m.thread'] as
-    { count?: unknown; c?: unknown } | undefined;
-  if (typeof threadMeta?.count === 'number') return threadMeta.count;
-  if (typeof threadMeta?.c === 'number') return threadMeta.c;
-
-  return undefined;
-};
-
 export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent): boolean => {
   const eventId = mEvent.getId();
   if (eventId) {
@@ -508,7 +502,8 @@ export const buildThreadRecord = ({
     resolvedScheduledTaskCount > 0 ? scheduledStatus.nextScheduledTs : undefined;
   const resolvedCronDescription =
     resolvedScheduledTaskCount > 0 ? scheduledStatus.cronDescription : undefined;
-  const liveLastActivityTs = getThreadLastActivityTs(room, threadRootId) ?? 0;
+  const liveLastActivityTs =
+    getThreadLastActivityTs(room, threadRootId, resolvedThreadRootEvent) ?? 0;
   const lastActivityTs =
     Math.max(
       liveLastActivityTs,

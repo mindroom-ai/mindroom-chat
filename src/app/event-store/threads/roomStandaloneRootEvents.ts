@@ -10,13 +10,18 @@ import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
 import { decryptWithoutCacheWriteThrough } from '../cache/eventRepository';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
 
-export const isStandaloneRoot = (room: Room, event: MatrixEvent, id: string) => {
+export const isStandaloneRoot = (
+  room: Room,
+  event: MatrixEvent,
+  id: string,
+  ignoreBundledThread = false
+) => {
   const thread = room.getThread(id);
   return (
     !thread?.length &&
     !thread?.replyToEvent &&
     !isKnownRedactedEventId(room, id) &&
-    !event.getUnsigned()['m.relations']?.['m.thread'] &&
+    (ignoreBundledThread || !event.getUnsigned()['m.relations']?.['m.thread']) &&
     isZeroReplyStandaloneThreadRootEvent(event)
   );
 };
@@ -86,8 +91,14 @@ export const hydrateStandaloneRoots = async (
   {
     roots,
     cachedIds,
+    deletedThreadIds,
     isCurrent,
-  }: { roots: Map<string, MatrixEvent>; cachedIds: Set<string>; isCurrent: () => boolean },
+  }: {
+    roots: Map<string, MatrixEvent>;
+    cachedIds: Set<string>;
+    deletedThreadIds: ReadonlySet<string>;
+    isCurrent: () => boolean;
+  },
   signal: AbortSignal,
   cached: boolean
 ) => {
@@ -98,12 +109,14 @@ export const hydrateStandaloneRoots = async (
   for (let offset = 0; offset < events.length && current(); offset += HYDRATION_BATCH_SIZE) {
     const batch = events.slice(offset, offset + HYDRATION_BATCH_SIZE).flatMap((raw) => {
       const id = raw.event_id;
+      const held = roots.get(id);
+      if (held?.isRedacted()) return [];
       if (isKnownRedactedEventId(room, id)) {
         roots.delete(id);
         return [];
       }
       const rawEvent = raw.room_id ? raw : { ...raw, room_id: room.roomId };
-      const liveEvent = room.findEventById(id) ?? roots.get(id);
+      const liveEvent = room.findEventById(id) ?? held;
       return [
         liveEvent
           ? mergeSameIdEventRevision({ room, mapEvent, liveEvent, rawEvent })
@@ -131,10 +144,11 @@ export const hydrateStandaloneRoots = async (
       batch.forEach((event) => {
         const id = event.getId();
         if (!id) return;
-        if (isStandaloneRoot(room, event, id)) {
+        if (isStandaloneRoot(room, event, id, deletedThreadIds.has(id))) {
           roots.set(id, event);
           if (cached) cachedIds.add(id);
-        } else roots.delete(id);
+        } else if (event.isRedacted()) roots.set(id, event);
+        else roots.delete(id);
       });
     }
     if (offset + HYDRATION_BATCH_SIZE < events.length) await abortableDelay(0, signal);

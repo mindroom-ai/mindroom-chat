@@ -1,6 +1,11 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { useState } from 'react';
+import { Direction, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import {
+  getRoomStandaloneRoots,
+  loadRoomStandaloneRoots,
+} from '../../event-store/threads/roomStandaloneRoots';
 import { useCompactRootEditBackfillController } from './compactRootEditBackfillController';
 
 let renderer: ReactTestRenderer | undefined;
@@ -66,4 +71,72 @@ it('starts root edit requests after paint and does not mark a cancelled start as
     'm.room.message',
     expect.anything()
   );
+});
+
+it('repairs a detached streaming placeholder in the UI without writing it to the room cache', async () => {
+  const roomId = '!room:example.org';
+  const userId = '@agent:example.org';
+  const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
+  const room = new Room(roomId, mx, userId);
+  const raw = {
+    event_id: '$detached',
+    room_id: roomId,
+    sender: userId,
+    origin_server_ts: 100,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'Thinking…' },
+  };
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  vi.spyOn(mx, 'createMessagesRequest').mockResolvedValueOnce({ start: 'edge', chunk: [raw] });
+  await loadRoomStandaloneRoots({
+    room,
+    sessionId: 'detached-backfill-test',
+    signal: new AbortController().signal,
+  });
+  expect(room.findEventById(raw.event_id)).toBeUndefined();
+  const [root] = getRoomStandaloneRoots(room);
+  expect(root?.getId()).toBe(raw.event_id);
+  const completed = { msgtype: 'm.text', body: 'Sample completed result' };
+  vi.spyOn(mx, 'relations').mockResolvedValue({
+    originalEvent: null,
+    nextBatch: null,
+    prevBatch: null,
+    events: [
+      new MatrixEvent({
+        ...raw,
+        event_id: '$completed',
+        origin_server_ts: 200,
+        content: {
+          ...completed,
+          'm.new_content': completed,
+          'm.relates_to': { rel_type: 'm.replace', event_id: raw.event_id },
+        },
+      }),
+    ],
+  });
+  const persist = vi.fn();
+  const options = {
+    mx,
+    room,
+    enabled: true,
+    overviewThreadRootIds: [raw.event_id],
+    roomSurfaceEventEntries: [],
+    roomThreadListThreads: [],
+    beginRoomCacheWrite: () => persist,
+  };
+  const Harness = () => {
+    const [, setOverviewRefreshCounter] = useState(0);
+    useCompactRootEditBackfillController({ ...options, setOverviewRefreshCounter });
+    return <output>{String(root?.getContent().body)}</output>;
+  };
+  vi.useFakeTimers();
+  act(() => {
+    renderer = create(<Harness />);
+  });
+  expect(renderer?.root.findByType('output').children).toEqual(['Thinking…']);
+  await act(async () => {
+    await vi.runAllTimersAsync();
+  });
+  expect(renderer?.root.findByType('output').children).toEqual(['Sample completed result']);
+  expect(persist).not.toHaveBeenCalled();
 });

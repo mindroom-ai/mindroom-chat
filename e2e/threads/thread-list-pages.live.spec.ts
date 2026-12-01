@@ -336,7 +336,7 @@ const seedQuestions = async (): Promise<QuestionsSeed> => {
 
 let seededQuestions: Promise<QuestionsSeed> | undefined;
 
-/** Scrolls the cards up a little and back to their end, as a reader reaching the end does. */
+/** Discovery finishes without scrolling; then walk the virtual list to see every root. */
 const checkOlderQuestions = async (page: Page, name: string) => {
   seededQuestions ??= seedQuestions();
   const { reader, roomId, questions, threads } = await seededQuestions;
@@ -357,8 +357,10 @@ const checkOlderQuestions = async (page: Page, name: string) => {
   const roots = [...questions, ...threads];
   await expectCompactCardCount(view, total);
   expect((await walkCompactCards(view, roots)).sort()).toEqual(roots.sort());
-  await expect(page.locator(`[data-thread-root-id="${questions[0]}"]`)).toBeVisible();
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-questions-after.png` });
+  if (SHOTS) {
+    await walkCompactCards(view, `[data-thread-root-id="${questions[0]}"]`);
+    await page.screenshot({ path: `${SHOTS}/${name}-questions-after.png` });
+  }
   report({
     type: 'older history',
     description: `${name}: ${historyPages.length} history pages to discover older questions`,

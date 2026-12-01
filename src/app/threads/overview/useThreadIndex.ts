@@ -65,6 +65,10 @@ import { usePinnedEventIds } from '../../event-store/threads/useThreadPinning';
 import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
 import { mergeThreadWriterIds, useThreadWriters } from '../../event-store/threads/threadWriters';
 import { useRoomThreadList } from './useRoomThreadList';
+import {
+  findRoomStandaloneRootEvent,
+  isRoomStandaloneRootRedacted,
+} from '../../event-store/threads/roomStandaloneRoots';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import type { RoomOverviewReuse } from './roomOverviewReuse';
 import {
@@ -237,9 +241,9 @@ export const withStandaloneThreadRoots = (
   const detached: TimelineEventEntry[] = [];
   [...pins, ...roots].forEach((root, rank) => {
     const id = root.getId();
-    if (!id || seen.has(id)) return;
+    if (!id || seen.has(id) || isRoomStandaloneRootRedacted(room, id)) return;
     seen.add(id);
-    const event = room.findEventById(id) ?? root;
+    const event = room.findEventById(id) ?? findRoomStandaloneRootEvent(room, id) ?? root;
     if (isShown(event)) detached.push({ event, absoluteIndex: -(rank + 1) });
   });
   return [...detached, ...entries];

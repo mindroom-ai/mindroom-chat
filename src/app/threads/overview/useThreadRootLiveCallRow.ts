@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { MatrixEventEvent, type Room } from 'matrix-js-sdk';
-import { findThreadRootEvent } from '../../event-store/threads/threadUtils';
+import { findKnownThreadRootEvent } from '../../event-store/threads/roomStandaloneRoots';
 import { isCallRowEvent, readCallRow } from '../../matrix/protocol/callRow';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 
@@ -11,7 +11,7 @@ import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
  * loaded.
  */
 export const useThreadRootLiveCallRow = (room: Room | null, rootId: string) => {
-  const root = room ? findThreadRootEvent(room, rootId) : undefined;
+  const root = room ? findKnownThreadRootEvent(room, rootId) : undefined;
   const isRow = !!root && isCallRowEvent(root);
   const [, setEdits] = useState(0);
   useEffect(() => {
