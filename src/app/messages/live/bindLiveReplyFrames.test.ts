@@ -1,9 +1,19 @@
 import { EventEmitter } from 'events';
-import { ClientEvent, MatrixEvent, MatrixEventEvent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient as createMatrixClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { getFinishingEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { STREAM_STATUS_TS_KEY } from '../../matrix/protocol/editMetadata';
+import { getEditedEvent } from '../../matrix/room';
 import { bindLiveReplyFrames } from './bindLiveReplyFrames';
 import { LiveReplyStore } from './liveReplyStore';
 
@@ -344,4 +354,86 @@ describe('bindLiveReplyFrames', () => {
       expect(store.get(ROOM, '$reply')?.docs.md).toBe('Hello!');
     }
   );
+
+  it('restores a queued status after replaying a retry that borrows an older finish', async () => {
+    const message = (
+      event_id: string,
+      origin_server_ts: number,
+      content: Record<string, unknown>
+    ) => ({
+      event_id,
+      origin_server_ts,
+      type: 'm.room.message',
+      sender: AGENT,
+      content,
+    });
+    const edit = (id: string, ts: number, metadata: Record<string, unknown>) =>
+      message(id, ts, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        'm.new_content': { msgtype: 'm.text', body: id, ...metadata },
+      });
+    const timeline = [
+      message('$reply', 1, { msgtype: 'm.text', body: 'Thinking…' }),
+      edit('$done', 2, { 'io.mindroom.stream_status': 'completed' }),
+      edit('$retry', 3, { 'io.mindroom.ai_run': { version: 1, status: 'streaming' } }),
+    ];
+    const accumulator = new SyncAccumulator();
+    accumulator.accumulate({
+      next_batch: 'saved',
+      account_data: { events: [] },
+      rooms: {
+        join: {
+          [ROOM]: {
+            state: { events: [] },
+            summary: { 'm.heroes': [] },
+            account_data: { events: [] },
+            ephemeral: { events: [] },
+            unread_notifications: {},
+            timeline: { prev_batch: 'before', events: timeline },
+          },
+        },
+        leave: {},
+        invite: {},
+        knock: {},
+      },
+    });
+
+    const mx = createMatrixClient({ baseUrl: 'https://matrix.example', userId: VIEWER });
+    const room = new Room(ROOM, mx, VIEWER);
+    mx.store.storeRoom(room);
+    const store = new LiveReplyStore();
+    unbinds.push(keepSyncedEdits(mx), bindLiveReplyFrames(mx, store));
+    const saved = structuredClone(accumulator.getJSON(true).roomsData.join[ROOM]!.timeline.events);
+    const map = mx.getEventMapper();
+    const events = saved.map((raw) => map({ ...raw, room_id: ROOM }));
+    await room.addLiveEvents(events, { fromCache: true, addToState: false });
+
+    // The reply can render from the room's relations before sync emits the saved events.
+    const reply = room.findEventById('$reply')!;
+    const shown = getEditedEvent('$reply', reply, room.getUnfilteredTimelineSet());
+    expect(shown?.getWireContent()['m.new_content']).toMatchObject({
+      'io.mindroom.stream_status': 'completed',
+      [STREAM_STATUS_TS_KEY]: 2,
+    });
+    events.forEach((event) => mx.emit(ClientEvent.Event, event));
+    mx.emit(
+      ClientEvent.Event,
+      new MatrixEvent({
+        type: 'io.mindroom.live',
+        room_id: ROOM,
+        sender: AGENT,
+        content: {
+          ...snapshotFrame,
+          snapshot: {
+            ...snapshotFrame.snapshot,
+            pending_mid_turn: [{ event_id: '$waiting', state: 'queued' }],
+          },
+        },
+      })
+    );
+    await settle();
+
+    expect(store.getPendingMidTurn(ROOM, '$waiting')?.state).toBe('queued');
+    expect(getFinishingEdit(reply)?.getId()).toBe('$done');
+  });
 });

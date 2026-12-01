@@ -85,8 +85,11 @@ const isFinishingEdit = (edit: MatrixEvent): boolean => {
   const status =
     getStreamStatusFromContent(edit.getWireContent?.() ?? {}) ??
     (readable ? getStreamStatusFromContent(edit.getContent()) : undefined);
-  if (status) return TERMINAL_STREAM_STATUSES.has(status);
-  return readable && hasTerminalStreamMetadata(edit.getContent());
+  const terminal = status
+    ? TERMINAL_STREAM_STATUSES.has(status)
+    : readable && hasTerminalStreamMetadata(edit.getContent());
+  // A retry can borrow the previous finish, but its own active status wins.
+  return terminal && !ACTIVE_STREAM_STATUSES.has(getSyncedStreamStatus(edit) ?? '');
 };
 
 /** Live status read from the clear envelope, then the decoded revision. */
