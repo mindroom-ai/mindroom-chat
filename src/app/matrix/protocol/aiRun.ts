@@ -78,6 +78,7 @@ export type AiRunErrorInfo = {
 type AiRunMetadata = {
   version?: unknown;
   status?: unknown;
+  ended_for?: unknown;
   run_id?: unknown;
   session_id?: unknown;
   model?: unknown;
@@ -90,6 +91,7 @@ type AiRunMetadata = {
 
 export type AiRunInfo = {
   status?: string;
+  endedFor?: 'steer';
   runId?: string;
   sessionId?: string;
   modelConfig?: string;
@@ -238,6 +240,7 @@ export const getAiRunInfo = (content: Record<string, unknown>): AiRunInfo | unde
 
   const info: AiRunInfo = {
     status: asString(metadata.status),
+    endedFor: metadata.ended_for === 'steer' ? 'steer' : undefined,
     runId: asString(metadata.run_id),
     sessionId: asString(metadata.session_id),
     ...parseAiRunModel(metadata.model),

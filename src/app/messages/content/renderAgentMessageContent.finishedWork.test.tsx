@@ -34,11 +34,12 @@ vi.mock('./MsgTypeRenderers', async () => {
   return {
     MEmote: () => null,
     MNotice: () => null,
-    MText: ({ content, renderBody }: any) =>
+    MText: ({ content, renderBody, renderAfterBody }: any) =>
       React.createElement(
         'div',
         null,
-        renderBody({ body: content.body, customBody: content.formatted_body })
+        renderBody({ body: content.body, customBody: content.formatted_body }),
+        renderAfterBody
       ),
   };
 });
@@ -417,6 +418,31 @@ describe('finished agent work', () => {
     expect(text()).toContain('Let me look.');
     expect(toolCalls()).toEqual(['web_search']);
   });
+
+  it.each(['preview', 'sidecar'])(
+    'shows the seam when steer metadata is in the %s',
+    async (source) => {
+      const url = 'mxc://example.org/steered-reply';
+      const metadata = {
+        'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
+      };
+      sidecarHydrations.set(url, {
+        ...reply(undefined),
+        ...(source === 'sidecar' ? metadata : {}),
+      });
+      await act(async () => {
+        render({
+          msgtype: 'm.file',
+          body: 'Response preview',
+          url,
+          'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+          ...(source === 'preview' ? metadata : {}),
+        });
+      });
+      expect(text()).toContain('The answer.');
+      expect(text()).toContain('Steered · continued below');
+    }
+  );
 
   it('folds the work while the cog hides the tool calls', () => {
     getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: false });

@@ -69,6 +69,12 @@ vi.mock('../agent-run/ModelBadge.css', () => ({
   Mark: 'Mark',
 }));
 
+vi.mock('../agent-run/MidTurnLiveChip.css', () => ({
+  Chip: { queued: 'Queued', steering: 'Steering' },
+  Icon: 'ChipIcon',
+  Label: 'ChipLabel',
+}));
+
 vi.mock('../MessageCopyActions.css', () => ({
   CopyActionDivider: 'CopyActionDivider',
 }));

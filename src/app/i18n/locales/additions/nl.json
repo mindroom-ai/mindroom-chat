@@ -1625,6 +1625,11 @@
         "label": "Antwoord stoppen",
         "stopping": "Wordt gestopt…"
       },
+      "midTurn": {
+        "steeredSeam": "Bijgestuurd · vervolg hieronder",
+        "queuedChip": "In de wachtrij · wacht op antwoord",
+        "steeringChip": "Bijsturen na de huidige stap…"
+      },
       "runError": {
         "cardLabel": "Uitvoeringsfout",
         "actions": {

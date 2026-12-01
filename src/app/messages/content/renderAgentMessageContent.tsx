@@ -30,6 +30,7 @@ import { ThinkingPlaceholder } from '../agent-run/ThinkingPlaceholder';
 import { ReplyReasoning } from '../agent-run/Reasoning';
 import { FinishedWorkFold } from '../agent-run/FinishedWorkFold';
 import { RestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
+import { SteeredSeam } from '../agent-run/SteeredSeam';
 import { stripTrailingRunErrorText } from '../agent-run/runErrorHtml';
 import { getReplySlot, parseRenderedHtml, prepareAgentReplyDom } from '../agent-run/replyDom';
 import { LIVE_COMPACTIONS_KEY } from '../live/useLiveReplyContent';
@@ -156,14 +157,15 @@ export type RenderAgentMessageContentOptions = {
   hydrateLongText?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
-  /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
+  /** Disable run cards, seams, and fallback error stripping (e.g. search previews). */
   disableRunErrorUi?: boolean;
 };
 
-/** Renders RunErrorCard outside MessageTextBody so it never inherits P400/P300 opacity dimming. */
-const renderRunErrorCard = (
+/** Renders run feedback outside MessageTextBody so it never inherits P400/P300 opacity dimming. */
+const renderRunFeedback = (
   options: RenderAgentMessageContentOptions,
-  bodyContent: Record<string, unknown>
+  bodyContent: Record<string, unknown>,
+  isStreaming: boolean
 ): ReactNode => {
   if (
     !options.fromMindroomAgent ||
@@ -173,17 +175,21 @@ const renderRunErrorCard = (
     return null;
   }
   const aiRun = getAiRunInfo(bodyContent) ?? getAiRunInfo(options.content);
-  if (!aiRun?.error) return null;
+  const seam = !isStreaming && aiRun?.endedFor === 'steer' ? <SteeredSeam /> : null;
+  if (!aiRun?.error) return seam;
   return (
-    <RunErrorCard
-      error={aiRun.error}
-      aiRun={aiRun}
-      mEvent={options.mEvent}
-      roomId={options.roomId ?? options.mEvent?.getRoomId()}
-      threadId={options.threadId}
-      readOnly={options.readOnly}
-      linkifyOpts={options.linkifyOpts}
-    />
+    <>
+      <RunErrorCard
+        error={aiRun.error}
+        aiRun={aiRun}
+        mEvent={options.mEvent}
+        roomId={options.roomId ?? options.mEvent?.getRoomId()}
+        threadId={options.threadId}
+        readOnly={options.readOnly}
+        linkifyOpts={options.linkifyOpts}
+      />
+      {seam}
+    </>
   );
 };
 
@@ -541,7 +547,7 @@ function AgentTextMessage({
             allowFallback={!longTextSource}
           />
         ),
-    renderAfterBody: renderRunErrorCard(options, resolved.content),
+    renderAfterBody: renderRunFeedback(options, resolved.content, isStreaming),
     renderUrlsPreview:
       isThinkingPlaceholder || resolved.toolMetadataStatus === 'loading'
         ? undefined
@@ -707,7 +713,7 @@ export const renderAgentMessageContent = (
     if (mEvent && uiAction && (!options.edited || editableUiAction)) {
       const canvasTitle = fromMindroomAgent ? readCanvasNoticeTitle(content) : undefined;
       const uiActionButton = !options.readOnly && <ChatUiActionButton event={mEvent} />;
-      const runErrorCard = renderRunErrorCard(options, content);
+      const runFeedback = renderRunFeedback(options, content, isAiRunStreaming(content));
       const noticeElement = (
         <MNotice
           content={content}
@@ -729,13 +735,13 @@ export const renderAgentMessageContent = (
                 )
           }
           renderAfterBody={
-            uiActionButton && runErrorCard ? (
+            uiActionButton && runFeedback ? (
               <>
                 {uiActionButton}
-                {runErrorCard}
+                {runFeedback}
               </>
             ) : (
-              uiActionButton || runErrorCard
+              uiActionButton || runFeedback
             )
           }
         />

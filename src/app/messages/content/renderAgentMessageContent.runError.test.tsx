@@ -425,6 +425,68 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
     });
   };
 
+  it.each(['', 'Partial answer.'])(
+    'keeps the steered seam below a folded or tool-only reply (%j)',
+    (prose) => {
+      renderMessage({
+        msgtype: MsgType.Text,
+        body: prose ? `Checking.\n\n🔧 \`search\` [1]\n\n${prose}` : '🔧 `search` [1]',
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          (prose ? '<p>Checking.</p>' : '') +
+          '<p>🔧 <code>search</code> [1]</p>' +
+          (prose ? `<p>${prose}</p>` : ''),
+        'io.mindroom.reasoning': { text: 'Looking for the source.', duration_ms: 6000 },
+        'io.mindroom.tool_trace': {
+          version: 2,
+          events: [{ type: 'tool_call_completed', tool_name: 'search' }],
+        },
+        'io.mindroom.stream_status': 'completed',
+        'io.mindroom.ai_run': { version: 1, status: 'completed', ended_for: 'steer' },
+      });
+
+      const seam = container.querySelector('[data-steered-seam]');
+      expect(seam?.textContent).toBe('Steered · continued below');
+      expect(seam?.previousElementSibling?.hasAttribute('dir')).toBe(true);
+      if (prose) {
+        expect(container.querySelector('[data-work-fold]')).not.toBeNull();
+        expect(container.textContent).toContain(prose);
+      } else {
+        expect(container.textContent).toContain('Thought for 6 s');
+        const cog = container.querySelector<HTMLButtonElement>(
+          '[data-tool-calls-fold] button[aria-expanded="false"]'
+        );
+        expect(cog).not.toBeNull();
+        act(() => cog?.click());
+        expect(cog?.getAttribute('aria-expanded')).toBe('true');
+        expect(container.querySelector('[data-steered-seam]')).toBe(seam);
+      }
+    }
+  );
+
+  it.each(['streaming', 'search', 'preview', 'human', 'normal'])(
+    'omits the steered seam for %s replies',
+    (variant) => {
+      renderMessage(
+        {
+          msgtype: MsgType.Text,
+          body: 'Partial answer.',
+          'io.mindroom.ai_run': {
+            version: 1,
+            status: variant === 'streaming' ? 'streaming' : 'completed',
+            ended_for: variant === 'normal' ? undefined : 'steer',
+          },
+        },
+        {
+          sender: variant === 'human' ? HUMAN : AGENT,
+          highlightRegex: variant === 'search' ? /answer/gi : undefined,
+          disableRunErrorUi: variant === 'preview',
+        }
+      );
+      expect(container.querySelector('[data-steered-seam]')).toBeNull();
+    }
+  );
+
   it('deduplicates trailing fallback text and renders RunErrorCard alone when body has only fallback error', () => {
     renderMessage({
       msgtype: MsgType.Text,
