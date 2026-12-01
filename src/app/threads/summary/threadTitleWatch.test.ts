@@ -1,10 +1,21 @@
-import { createClient, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  EventStatus,
+  MatrixEvent,
+  MatrixEventEvent,
+  RoomEvent,
+  type IEvent,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import {
   FeatureSupport,
   FILTER_RELATED_BY_REL_TYPES,
   FILTER_RELATED_BY_SENDERS,
   THREAD_RELATION_TYPE,
   Thread,
+  ThreadEvent,
 } from 'matrix-js-sdk/lib/models/thread';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,10 +24,12 @@ import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import {
   clearThreadSummarySharedState,
   ensureThreadSummaryStateLoaded,
+  forgetRedactedThreadSummaries,
   getThreadSummaryStateSnapshot,
   subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
 import { keepThreadTitles } from './threadTitleWatch';
+import { mapCachedPagesForOverview } from '../overview/threadOverviewCacheHydration';
 import { defined } from '../../../test/utils/defined';
 
 // The titles' disk copy: empty, and every write succeeds.
@@ -52,13 +65,13 @@ const inThread = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
 const root = (): IEvent => message(rootId, 1, { body: 'What goes into the release?' }, personId);
 const reply = (): IEvent =>
   message('$reply', 100, { body: 'The checklist has 4 items.', ...inThread });
-const titleNotice = (): IEvent =>
-  message('$title', 110, {
+const titleNotice = (id = '$title', ts = 110, text = TITLE): IEvent =>
+  message(id, ts, {
     msgtype: 'm.notice',
-    body: TITLE,
+    body: text,
     'io.mindroom.thread_summary': {
       version: 1,
-      summary: TITLE,
+      summary: text,
       message_count: 1,
       generated_at: '2026-11-05T10:00:00Z',
       model: 'default',
@@ -126,6 +139,7 @@ const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
 
 const clients: MatrixClient[] = [];
+const stops: Array<() => void> = [];
 
 /** A real SDK client against a fake homeserver; `serverThread` is the thread's latest page. */
 const fixture = (serverThread: () => IEvent[]) => {
@@ -181,8 +195,13 @@ const fixture = (serverThread: () => IEvent[]) => {
     else pendingSyncs.push(response);
     await settle();
   };
+  const watch = () => {
+    const stop = keepThreadTitles(mx, sessionId);
+    stops.push(stop);
+    return stop;
+  };
   const start = async (keep = true) => {
-    if (keep) keepThreadTitles(mx, sessionId);
+    if (keep) watch();
     void mx.startClient({ threadSupport: true, lazyLoadMembers: true });
     await vi.waitFor(() => expect(waitingSyncs.length > 0 || pendingSyncs.length > 0).toBe(true));
     await settle();
@@ -195,8 +214,63 @@ const fixture = (serverThread: () => IEvent[]) => {
       threadRootId: rootId,
       summaryInfo: getThreadSummaryStateSnapshot(sessionId, roomId).get(rootId),
     }).presentation.primarySummaryText;
-  return { mx, deliver, start, room, title };
+  return { mx, deliver, start, room, title, watch };
 };
+
+const loadedThread = async (replyCount = 0) => {
+  const f = fixture(() => []);
+  await f.start(false);
+  await f.deliver([listedRoot(laterQuestion(), replyCount + 2)]);
+  const room = f.room();
+  const thread = defined(room.getThread(rootId), 'the listed thread');
+  const timelineSet = thread.getUnfilteredTimelineSet();
+  const map = (raw: IEvent) => f.mx.getEventMapper({ decrypt: false })(raw);
+  const insert = (event: MatrixEvent) =>
+    timelineSet.insertEventIntoTimeline(
+      event,
+      timelineSet.getLiveTimeline(),
+      room.currentState,
+      false
+    );
+  thread.events.push(
+    ...Array.from({ length: replyCount }, (_, i) => map(message(`$reply-${i}`, 300 + i, inThread)))
+  );
+  const redaction = (id: string): IEvent => ({
+    ...message('$redaction', 800, {}),
+    type: 'm.room.redaction',
+    redacts: id,
+  });
+  const redact = (id: string) => {
+    room.tryApplyRedaction(map(redaction(id)));
+    // Model the cache write-through, including its Timeline path for unknown targets.
+    forgetRedactedThreadSummaries(sessionId, roomId, new Set([id]));
+  };
+  return {
+    ...f,
+    thread,
+    timelineSet,
+    map,
+    insert,
+    redact,
+    redaction,
+    update: () => room.emit(ThreadEvent.Update, thread),
+  };
+};
+
+const stored = () => getThreadSummaryStateSnapshot(sessionId, roomId).get(rootId);
+const editedNotice = () =>
+  message('$edit', 700, {
+    ...titleNotice().content,
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$title' },
+    'm.new_content': titleNotice('$edit', 700, 'Edited title').content,
+  });
+const encrypted = (raw: IEvent): IEvent => ({
+  ...raw,
+  type: 'm.room.encrypted',
+  content: { 'm.relates_to': raw.content['m.relates_to'] },
+});
+const decrypt = (event: MatrixEvent, raw: IEvent) =>
+  event.attemptDecryption({ decryptEvent: async () => ({ clearEvent: raw }) } as never);
 
 const threadNamespaces = [
   FILTER_RELATED_BY_REL_TYPES,
@@ -218,6 +292,7 @@ describe('thread titles a device did not see arrive', () => {
     ];
   });
   afterEach(() => {
+    stops.splice(0).forEach((stop) => stop());
     clients.splice(0).forEach((mx) => mx.stopClient());
     [
       Thread.hasServerSideSupport,
@@ -287,6 +362,202 @@ describe('thread titles a device did not see arrive', () => {
     await settle();
     expect(getThreadSummaryStateSnapshot(sessionId, roomId).get(rootId)?.summaryText).toBe(TITLE);
   });
+
+  it.each(['initial', 'prepend', 'middle'] as const)(
+    'finds a title in 250 replies (%s) and checks only the append and latest afterward',
+    async (placement) => {
+      const f = await loadedThread(250);
+      const notice = f.map(titleNotice());
+      if (placement === 'initial') f.thread.events.unshift(notice);
+      f.watch();
+      if (placement !== 'initial') {
+        expect(stored()).toBeUndefined();
+        f.thread.events.splice(placement === 'middle' ? 125 : 0, 0, notice);
+        f.update();
+      }
+      expect(stored()?.summaryText).toBe(TITLE);
+      const appended = f.map(message('~append', 600, inThread));
+      appended.setStatus(EventStatus.SENDING);
+      f.thread.events.push(appended);
+      const eventReads = vi.fn();
+      const events = new Proxy(f.thread.events, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) eventReads();
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+      vi.spyOn(f.thread, 'events', 'get').mockReturnValue(events);
+      const lookup = vi.spyOn(f.room(), 'findEventById');
+      f.update();
+      expect(eventReads.mock.calls.length).toBeLessThanOrEqual(4);
+      expect(lookup.mock.calls.length).toBeLessThanOrEqual(1);
+    }
+  );
+
+  it('publishes a non-latest encrypted notice through the client and cleans up listeners', async () => {
+    const f = await loadedThread();
+    const event = f.map(encrypted(titleNotice()));
+    f.thread.events.unshift(event);
+    const count = () => [
+      f.mx.listenerCount(MatrixEventEvent.Decrypted),
+      f.mx.listenerCount(MatrixEventEvent.Replaced),
+      f.room().listenerCount(RoomEvent.LocalEchoUpdated),
+      f.room().listenerCount(RoomEvent.Redaction),
+      f.room().listenerCount(MatrixEventEvent.BeforeRedaction),
+    ];
+    const before = count();
+    const stop = f.watch();
+    expect(stored()).toBeUndefined();
+    expect(f.thread.replyToEvent).not.toBe(event);
+    await decrypt(event, titleNotice());
+    expect(stored()?.summaryText).toBe(TITLE);
+    event.makeReplaced(f.map(editedNotice()));
+    expect(stored()?.summaryText).toBe('Edited title');
+    stop();
+    expect(count()).toEqual(before);
+  });
+
+  it('reads a detached latest that does not re-emit decryption and removes its listener', async () => {
+    const f = await loadedThread();
+    const detached = new MatrixEvent(encrypted(titleNotice()));
+    const latest = vi.spyOn(f.thread, 'replyToEvent', 'get').mockReturnValue(detached);
+    f.watch();
+    await decrypt(detached, titleNotice());
+    expect(stored()?.summaryText).toBe(TITLE);
+    expect(detached.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+    const pending = new MatrixEvent(encrypted(titleNotice('$pending')));
+    latest.mockReturnValue(pending);
+    f.update();
+    expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
+    f.mx.emit(ClientEvent.DeleteRoom, roomId);
+    expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+  });
+
+  it('does not republish a redacted title from its detached overview copy', async () => {
+    const f = await loadedThread();
+    await f.deliver([], [encryption()]);
+    const wire = encrypted(titleNotice());
+    vi.spyOn(f.mx, 'decryptEventIfNeeded').mockImplementation((event) =>
+      decrypt(event, titleNotice())
+    );
+    f.watch();
+    const mapper = await mapCachedPagesForOverview(f.mx, f.room(), [
+      { events: [wire], hasMoreBefore: false },
+    ]);
+    const detached = mapper(wire);
+    expect(detached.getThread()).toBeUndefined();
+    expect(stored()?.summaryText).toBe(TITLE);
+    const canonical = new MatrixEvent(structuredClone(wire));
+    canonical.setThread(f.thread);
+    f.insert(canonical);
+    f.redact('$title');
+    expect(canonical.isRedacted()).toBe(true);
+    expect(detached.isRedacted()).toBe(false);
+    f.mx.emit(MatrixEventEvent.Decrypted, detached);
+    f.update();
+    expect(stored()).toBeUndefined();
+  });
+
+  it('does not republish a redacted title discarded by the first-page timeline reset', async () => {
+    const f = await loadedThread();
+    const discarded = f.map(titleNotice());
+    f.insert(discarded);
+    f.watch();
+    expect(stored()?.summaryText).toBe(TITLE);
+    f.timelineSet.resetLiveTimeline();
+    f.timelineSet.addLiveEvent(f.map(laterQuestion()), { addToState: false });
+    expect(f.room().findEventById('$title')).toBeUndefined();
+    f.redact('$title');
+    f.update();
+    expect(discarded.isRedacted()).toBe(false);
+    expect(stored()).toBeUndefined();
+  });
+
+  it.each(['target', 'edit'] as const)(
+    'publishes the applied bundled edit when %s decrypts first, never a standalone edit',
+    async (first) => {
+      const f = await loadedThread();
+      f.watch();
+      const raw = titleNotice();
+      const replacement = editedNotice();
+      const target = f.map({
+        ...encrypted(raw),
+        unsigned: { 'm.relations': { 'm.replace': encrypted(replacement) } },
+      });
+      const edit = defined(target.replacingEvent() ?? undefined, 'the bundled edit');
+      const standalone = f.map(encrypted({ ...replacement, event_id: '$standalone' }));
+      standalone.setThreadId(rootId);
+      await decrypt(standalone, replacement);
+      f.thread.events.push(standalone);
+      f.update();
+      expect(stored()).toBeUndefined();
+      // Like an SDK latest_event wrapper, this reply isn't indexed in a room timeline.
+      vi.spyOn(f.thread, 'replyToEvent', 'get').mockReturnValue(target);
+      const [one, two] =
+        first === 'target'
+          ? [() => decrypt(target, raw), () => decrypt(edit, replacement)]
+          : [() => decrypt(edit, replacement), () => decrypt(target, raw)];
+      await one();
+      expect(stored()).toBeUndefined();
+      await two();
+      expect(stored()).toMatchObject({
+        summaryText: 'Edited title',
+        eventId: '$title',
+        replacingEventId: '$edit',
+      });
+    }
+  );
+
+  it('waits for in-place confirmation of a local title echo', async () => {
+    const f = await loadedThread();
+    const echo = f.map(titleNotice('~local'));
+    echo.setStatus(EventStatus.SENT);
+    f.thread.events.push(echo);
+    f.watch();
+    expect(stored()).toBeUndefined();
+    echo.handleRemoteEcho(titleNotice());
+    f.room().emit(RoomEvent.LocalEchoUpdated, echo, f.room(), '~local', EventStatus.SENT);
+    expect(stored()).toMatchObject({ summaryText: TITLE, eventId: '$title', eventTs: 110 });
+  });
+
+  it.each(['notice', 'edit', 'unstamped edit', 'bundled edit', 'stop'] as const)(
+    'recovers an older surviving live notice after redaction (%s)',
+    async (kind) => {
+      const f = await loadedThread();
+      const editWins = kind.endsWith('edit');
+      const raw = titleNotice('$title', editWins ? 110 : 400);
+      const target = f.map(
+        kind === 'bundled edit'
+          ? {
+              ...raw,
+              unsigned: { 'm.relations': { 'm.replace': editedNotice() } },
+            }
+          : raw
+      );
+      f.insert(target);
+      f.insert(f.map(titleNotice('$older-title', 300, 'Surviving title')));
+      if (editWins && kind !== 'bundled edit') {
+        const edit = f.map(editedNotice());
+        f.insert(edit);
+        await vi.waitFor(() => expect(target.replacingEvent()).toBe(edit));
+        if (kind === 'unstamped edit') edit.setThread(undefined);
+      }
+      const stop = f.watch();
+      await ensureThreadSummaryStateLoaded(sessionId, roomId);
+      expect(stored()?.summaryText).toBe(editWins ? 'Edited title' : TITLE);
+      if (kind === 'bundled edit') {
+        await f.deliver([f.redaction('$edit')]);
+        // The SDK announces an unplaced redaction to the cache writer after dropping its bundle.
+        forgetRedactedThreadSummaries(sessionId, roomId, new Set(['$edit']));
+      } else {
+        f.redact(editWins ? '$edit' : '$title');
+        expect(stored()).toBeUndefined();
+      }
+      if (kind === 'stop') stop();
+      await settle();
+      expect(stored()?.summaryText).toBe(kind === 'stop' ? undefined : 'Surviving title');
+    }
+  );
 
   it("knows a title from the room's state, in a thread it never loaded", async () => {
     const f = fixture(() => []);

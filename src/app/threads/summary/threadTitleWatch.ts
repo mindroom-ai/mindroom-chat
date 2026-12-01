@@ -1,82 +1,134 @@
 import {
   MatrixEventEvent,
+  RelationType,
+  RoomEvent,
   RoomStateEvent,
   type MatrixClient,
   type MatrixEvent,
   type Room,
   type Thread,
 } from 'matrix-js-sdk';
+import { isRecord } from '../../lib/isRecord';
 import { watchRoomThreads } from '../../matrix/watchRoomThreads';
 import {
+  getThreadSummaryEventInfo,
   getThreadSummaryInfo,
-  getThreadSummaryInfosFromEventSources,
   isThreadSummaryEvent,
   THREAD_SUMMARY_METADATA_KEY,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import {
+  forgetRedactedThreadSummaries,
+  getThreadSummaryStateSnapshot,
   runThreadSummaryBatch,
   storeThreadSummaryInState,
 } from '../../event-store/threads/threadSummaryState';
 
-// MindRoom titles a thread with an `m.notice` thread event (`io.mindroom.thread_summary`). A device
-// that was not online when it arrived learns a title only from the thread's events: the latest
-// event of the root's server summary, which is the notice until someone writes after it, or a page
-// of the thread the device loaded (a card shown on screen loads its latest page). Those events stay
-// in memory only, so the card fell back to the root's text once a later reply took the summary's
-// place, and every reload lost them again. This module saves each title it finds there to the
-// thread summary state, which keeps it on disk for the room's cards, the sidebar and the Threads
-// page.
-//
-// A room can also hold each thread's current title as state: an `io.mindroom.thread_summary` state
-// event whose key is the thread's root ID and whose content is the title notice's metadata plus its
-// `event_id`. Every device then knows every title from the room's state, also titles in a sync gap
-// and in threads it never loaded. Encrypted rooms keep titles in their encrypted notices only: a
-// title in plain state there would show the room's conversation to the server, so such state is
-// ignored.
-
-/** A shown card's first page holds 30 events; the newest title of a loaded thread is near its end. */
-const SCANNED_TAIL = 100;
+// A device can learn a title from room state or from a loaded title notice, including
+// the server summary's latest-event wrapper. Persist it so a later reply or reload
+// doesn't lose it. Encrypted rooms publish titles through encrypted notices only.
 
 const isUndecrypted = (event: MatrixEvent): boolean =>
-  event.isEncrypted() && (event.isBeingDecrypted() || event.getClearContent() === null);
+  event.isEncrypted() &&
+  (event.isBeingDecrypted() || event.isDecryptionFailure() || event.getClearContent() === null);
 
-/**
- * Saves the titles a thread holds in memory. An encrypted latest event is read again once it is
- * decrypted. Returns what removes the listener it may leave on that event.
- */
+const getThreadRootId = (event: MatrixEvent): string | undefined => {
+  if (event.threadRootId) return event.threadRootId;
+  const relation: unknown = event.getOriginalContent()['m.relates_to'];
+  if (
+    isRecord(relation) &&
+    relation.rel_type === RelationType.Thread &&
+    typeof relation.event_id === 'string'
+  )
+    return relation.event_id;
+  return undefined;
+};
+
+const findAppliedEditTarget = (room: Room, edit: MatrixEvent): MatrixEvent | undefined => {
+  const id = edit.getAssociatedId();
+  if (!id) return undefined;
+  const target =
+    room.findEventById(id) ??
+    room.getThreads().find((t) => t.replyToEvent?.getId() === id)?.replyToEvent;
+  return target?.replacingEvent() === edit ? target : undefined;
+};
+
+const getNoticeTitle = (room: Room, rootId: string, event: MatrixEvent) => {
+  if (
+    event.status !== null ||
+    isUndecrypted(event) ||
+    event.isRedacted() ||
+    event.isRelation(RelationType.Replace) ||
+    !isThreadSummaryEvent(event)
+  )
+    return undefined;
+  const edit = event.replacingEvent();
+  if (edit && (isUndecrypted(edit) || edit.isRedacted())) return undefined;
+  // Do not trust a detached wrapper over the SDK's redacted timeline event.
+  const id = event.getId();
+  const editId = edit?.getId() ?? event.replacingEventId();
+  if (
+    !id ||
+    id === rootId ||
+    room.findEventById(id)?.isRedacted() ||
+    (editId && (room.redactedBundledEdits.has(editId) || room.findEventById(editId)?.isRedacted()))
+  )
+    return undefined;
+  const info = getThreadSummaryEventInfo(event);
+  return info?.summaryText && info.eventTs !== undefined ? info : undefined;
+};
+
+/** Reads loaded notices and listens directly to detached latest-event wrappers. */
 const createThreadTitleReader = (sessionId: string) => {
+  const scanned = new WeakMap<Thread, { seen: WeakSet<MatrixEvent>; lastLength: number }>();
   const awaiting = new WeakSet<MatrixEvent>();
   const stops = new Set<() => void>();
-
-  const read = (roomId: string, thread: Thread) => {
-    const latest = thread.replyToEvent ?? undefined;
-    if (latest && isUndecrypted(latest) && !awaiting.has(latest)) {
-      awaiting.add(latest);
+  const read = (room: Room, thread: Thread, rescan = false) => {
+    const { events, replyToEvent: latest } = thread;
+    const edit = latest?.replacingEvent();
+    const pending = latest && isUndecrypted(latest) ? latest : edit;
+    if (pending && isUndecrypted(pending) && !awaiting.has(pending)) {
+      awaiting.add(pending);
       const stop = () => {
-        latest.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
+        pending.off(MatrixEventEvent.Decrypted, onDecrypted);
         stops.delete(stop);
       };
       const onDecrypted = () => {
-        if (latest.isDecryptionFailure()) return;
+        if (pending.isDecryptionFailure()) return;
         stop();
-        read(roomId, thread);
+        read(room, thread);
       };
-      latest.on(MatrixEventEvent.Decrypted, onDecrypted);
+      pending.on(MatrixEventEvent.Decrypted, onDecrypted);
       stops.add(stop);
     }
-    const tail = thread.events.slice(-SCANNED_TAIL);
-    const listed = latest && isThreadSummaryEvent(latest) ? [latest] : undefined;
-    const infos = getThreadSummaryInfosFromEventSources(listed, tail).filter(
-      (info) => !!info?.summaryText && info.eventTs !== undefined
-    );
-    if (infos.length > 0) storeThreadSummaryInState(sessionId, roomId, thread.id, ...infos);
-  };
 
-  return {
-    read,
-    stop: () => stops.forEach((stop) => stop()),
+    const state = scanned.get(thread) ?? { seen: new WeakSet<MatrixEvent>(), lastLength: 0 };
+    const infos: ThreadSummaryInfo[] = [];
+    let added = 0;
+    const collect = (event: MatrixEvent) => {
+      if (!state.seen.has(event)) added += 1;
+      if (event.status !== null) return; // An echo can be confirmed on the same wrapper.
+      state.seen.add(event); // Client Decrypted/Replaced handles later content changes.
+      const info = getNoticeTitle(room, thread.id, event);
+      if (info) infos.push(info);
+    };
+    let tail = events.length;
+    while (tail > 0 && (rescan || !state.seen.has(events[tail - 1]!))) collect(events[--tail]!);
+    const suffix = infos.splice(0).reverse();
+    const listed = latest && getNoticeTitle(room, thread.id, latest);
+    if (listed) infos.push(listed);
+    let head = 0;
+    while (head < tail && !state.seen.has(events[head]!)) collect(events[head++]!);
+    // Growth unaccounted for by the two edges can be an out-of-order insertion.
+    if (tail > 0 && added < events.length - state.lastLength) {
+      for (let i = head; i < tail; i += 1) if (!state.seen.has(events[i]!)) collect(events[i]!);
+    }
+    state.lastLength = events.length;
+    scanned.set(thread, state);
+    if (infos.length || suffix.length)
+      storeThreadSummaryInState(sessionId, room.roomId, thread.id, ...infos, ...suffix);
   };
+  return { read, stop: () => stops.forEach((stop) => stop()) };
 };
 
 /** The title a room's state holds for one thread, dated by the state event. */
@@ -110,14 +162,90 @@ const keepStateTitles = (sessionId: string, room: Room): (() => void) => {
  * what stops it.
  */
 export const keepThreadTitles = (mx: MatrixClient, sessionId: string): (() => void) => {
-  const reader = createThreadTitleReader(sessionId);
+  const readers = new WeakMap<Room, ReturnType<typeof createThreadTitleReader>>();
+  const fallback = (room: Room, rootId: string) => {
+    // Wait for write-through to clear the winner and the SDK to prune the edit.
+    queueMicrotask(() => {
+      const reader = readers.get(room); // Cleared on room removal and stop.
+      if (!reader || getThreadSummaryStateSnapshot(sessionId, room.roomId).has(rootId)) return;
+      const thread = room.getThread(rootId);
+      if (thread) reader.read(room, thread, true);
+    });
+  };
+  const publish = (room: Room, event: MatrixEvent) => {
+    if (event.isDecryptionFailure()) return;
+    const notice = event.isRelation(RelationType.Replace)
+      ? findAppliedEditTarget(room, event)
+      : event;
+    if (!notice) return;
+    const rootId = getThreadRootId(notice);
+    if (!rootId) return;
+    if (room.redactedBundledEdits.size) {
+      const winner = getThreadSummaryStateSnapshot(sessionId, room.roomId).get(rootId);
+      const editId = winner?.replacingEventId;
+      if (
+        winner &&
+        editId &&
+        winner.eventId === notice.getId() &&
+        room.redactedBundledEdits.has(editId)
+      ) {
+        // The SDK already removed this bundled edit, but emits no Room.Redaction for it.
+        forgetRedactedThreadSummaries(sessionId, room.roomId, new Set([editId]));
+        fallback(room, rootId);
+        return;
+      }
+    }
+    const info = getNoticeTitle(room, rootId, notice);
+    if (info) storeThreadSummaryInState(sessionId, room.roomId, rootId, info);
+  };
+  const onSummaryChanged = (event: MatrixEvent) => {
+    const roomId = event.getRoomId();
+    const room = roomId && mx.getRoom(roomId);
+    if (room) publish(room, event);
+  };
+  mx.on(MatrixEventEvent.Decrypted, onSummaryChanged);
+  mx.on(MatrixEventEvent.Replaced, onSummaryChanged);
   const stopRooms = watchRoomThreads(mx, {
-    onThread: (room, thread) => reader.read(room.roomId, thread),
-    onRoom: (room) => keepStateTitles(sessionId, room),
+    onThread: (room, thread) => readers.get(room)?.read(room, thread),
+    onRoom: (room) => {
+      const reader = createThreadTitleReader(sessionId);
+      readers.set(room, reader);
+      const stopState = keepStateTitles(sessionId, room);
+      const onEcho = (event: MatrixEvent) => {
+        if (event.status === null) publish(room, event);
+      };
+      const onRedaction = (event: MatrixEvent, _room: Room, rootId?: string) => {
+        if (event.status === null && rootId) fallback(room, rootId);
+      };
+      const onBeforeRedaction = (event: MatrixEvent, redaction: MatrixEvent) => {
+        // A room-scoped edit loses its target relation before Room.Redaction can resolve it.
+        if (
+          redaction.status !== null ||
+          event.threadRootId ||
+          !event.isRelation(RelationType.Replace)
+        )
+          return;
+        const target = findAppliedEditTarget(room, event);
+        const rootId = target && getThreadRootId(target);
+        if (rootId) fallback(room, rootId);
+      };
+      room.on(RoomEvent.LocalEchoUpdated, onEcho);
+      room.on(RoomEvent.Redaction, onRedaction);
+      room.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+      return () => {
+        readers.delete(room);
+        reader.stop();
+        room.off(RoomEvent.LocalEchoUpdated, onEcho);
+        room.off(RoomEvent.Redaction, onRedaction);
+        room.off(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+        stopState();
+      };
+    },
     batchInitial: (room, initialize) => runThreadSummaryBatch(sessionId, room.roomId, initialize),
   });
   return () => {
+    mx.off(MatrixEventEvent.Decrypted, onSummaryChanged);
+    mx.off(MatrixEventEvent.Replaced, onSummaryChanged);
     stopRooms();
-    reader.stop();
   };
 };
