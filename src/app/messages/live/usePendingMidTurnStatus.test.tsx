@@ -201,13 +201,11 @@ describe('MidTurnLiveChip from live frames', () => {
       sender: USER,
       content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
     });
-    await act(async () => {
-      await spoof.attemptDecryption({
-        decryptEvent: async () => ({
-          clearEvent: { type: EventType.RoomRedaction, content: { redacts: '$reply' } },
-        }),
-      } as Parameters<MatrixEvent['attemptDecryption']>[0]);
+    type Crypto = Parameters<MatrixEvent['attemptDecryption']>[0];
+    const decryptEvent: Crypto['decryptEvent'] = async () => ({
+      clearEvent: { type: EventType.RoomRedaction, content: { redacts: '$reply' } },
     });
+    await act(() => spoof.attemptDecryption({ decryptEvent } as Crypto));
     expect(spoof.isRedaction()).toBe(true);
     expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
     await send('steering', '$reply', 1);
