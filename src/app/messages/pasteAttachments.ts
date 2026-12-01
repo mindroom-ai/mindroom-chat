@@ -1,4 +1,4 @@
-import { createContext, useCallback, useRef } from 'react';
+import { createContext, useCallback, useMemo, useRef } from 'react';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { isTag, type ChildNode } from 'domhandler';
 import { isRecord } from '../lib/isRecord';
@@ -194,17 +194,19 @@ const eventKey = (event: MatrixEvent) => {
 };
 
 export const usePasteAttachmentPlan = (input: Parameters<typeof planPasteAttachments>[0]) => {
-  const plan = planPasteAttachments(input);
-  const signature = JSON.stringify([
-    [...plan.hiddenEventIds],
-    [...plan.byCaption].map(([id, pastes]) => [
-      id,
-      [...pastes].map(([key, { event, attachment }]) => [key, eventKey(event), attachment]),
-    ]),
-  ]);
-  const previous = useRef({ plan, signature });
-  if (previous.current.signature !== signature) previous.current = { plan, signature };
-  const pasteAttachments = previous.current.plan;
+  const previous = useRef<{ plan: PasteAttachmentPlan; signature: string }>(undefined);
+  const pasteAttachments = useMemo(() => {
+    const plan = planPasteAttachments(input);
+    const signature = JSON.stringify([
+      [...plan.hiddenEventIds],
+      [...plan.byCaption].map(([id, pastes]) => [
+        id,
+        [...pastes].map(([key, { event, attachment }]) => [key, eventKey(event), attachment]),
+      ]),
+    ]);
+    if (previous.current?.signature !== signature) previous.current = { plan, signature };
+    return previous.current.plan;
+  }, [input]);
   const { isHidden } = input;
   const { hiddenEventIds } = pasteAttachments;
   const isHiddenBeforeFolding = useCallback(

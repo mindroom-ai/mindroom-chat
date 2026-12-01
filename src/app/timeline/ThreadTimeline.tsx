@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useReducer, useRef, useState } from 'react';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { MatrixEventEvent, ThreadEvent, type MatrixEvent, type Thread } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
@@ -99,6 +99,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkAt,
     canCompose: canComposeDraft = true,
   } = props;
+  const opensAtLatest = !eventId && !forkAt && !isLocalEchoEventId(threadId);
   const crossRoomForkTarget =
     props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined;
   const env = useTimelineEnvironment();
@@ -273,23 +274,59 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     messageSpacing: settings.messageSpacing,
     hideActivity: settings.hideActivity,
   });
-  const getRowContent = useCallback(
-    (event: MatrixEvent) =>
-      getLatestMessageContent(
-        event,
-        getEditedEvent(event.getId() ?? '', event, threadStateRef.current.threadTimelineSet)
-      ) as Record<string, unknown>,
-    [threadStateRef]
-  );
+  const { threadTimelineSet, threadEventMap } = threadState;
+  // Mounted rows already repaint on decryption. The plans also read offscreen rows and edits.
+  useEffect(() => {
+    const onDecrypted = (event: MatrixEvent) => {
+      if (
+        threadEventMap?.has(event.getId() ?? '') ||
+        threadEventMap?.has(event.getAssociatedId() ?? '')
+      )
+        forceDataRender();
+    };
+    const onThreadUpdate = (thread: Thread) => {
+      if (thread.id !== threadId && threadEventMap?.has(thread.id)) forceDataRender();
+    };
+    mx.on(MatrixEventEvent.Decrypted, onDecrypted);
+    room.on(ThreadEvent.Update, onThreadUpdate);
+    return () => {
+      mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
+      room.removeListener(ThreadEvent.Update, onThreadUpdate);
+    };
+  }, [mx, room, threadEventMap, threadId]);
+  const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
+  const getRowContent = useMemo(() => {
+    void rowDataRevision;
+    void threadEvents; // SDK replacements and timeline resets also rebuild the rows.
+    const contentByEvent = new Map<MatrixEvent, Record<string, unknown>>();
+    return (event: MatrixEvent) => {
+      let content = contentByEvent.get(event);
+      if (!content) {
+        content = getLatestMessageContent(
+          event,
+          getEditedEvent(event.getId() ?? '', event, threadTimelineSet)
+        ) as Record<string, unknown>;
+        contentByEvent.set(event, content);
+      }
+      return content;
+    };
+  }, [rowDataRevision, threadEvents, threadTimelineSet]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
-  const pluginRevealedRef = useRef(new Set<string>());
-  const isHiddenByPlugin = useMemo(() => {
-    if (eventId) pluginRevealedRef.current.add(eventId);
-    if (focusEventId) pluginRevealedRef.current.add(focusEventId);
-    const revealed = pluginRevealedRef.current;
-    return (event: MatrixEvent) =>
-      isPluginHiddenRow(event, getRowContent, threadRowHidden, revealed);
-  }, [eventId, focusEventId, getRowContent, threadRowHidden]);
+  const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
+  const revealed = useMemo(() => {
+    const current = pluginRevealedRef.current;
+    if ((!eventId || current.has(eventId)) && (!focusEventId || current.has(focusEventId)))
+      return current;
+    const next = new Set(current);
+    if (eventId) next.add(eventId);
+    if (focusEventId) next.add(focusEventId);
+    pluginRevealedRef.current = next;
+    return next;
+  }, [eventId, focusEventId]);
+  const isHiddenByPlugin = useCallback(
+    (event: MatrixEvent) => isPluginHiddenRow(event, getRowContent, threadRowHidden, revealed),
+    [getRowContent, threadRowHidden, revealed]
+  );
   const isHiddenByPluginId = useCallback(
     (id: string) => {
       const event = threadRowHidden ? threadState.threadEventMap?.get(id) : undefined;
@@ -319,7 +356,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     canPaginateBack: threadState.canPaginateThreadBack,
     hasMoreCachedBack: threadHasMoreCachedBack,
   };
-  const { trustedAccountIds, viewerId } = useTrustedRoomAccounts(room, ignoredUsersSet);
+  const { trustedAccountIds, viewerId, membershipRevision } = useTrustedRoomAccounts(
+    room,
+    ignoredUsersSet
+  );
   const threadConversationCost = useThreadConversationCostSummary(threadEvents, {
     history: threadHistory,
     getContent: getRowContent,
@@ -348,37 +388,63 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => ({ hiddenEventIds: drawnSecretRequestIds }),
     [drawnSecretRequestIds]
   );
-  const voiceTranscripts = useVoiceTranscriptPlan({
-    events: threadEvents,
-    getContent: getRowContent,
-    trustedAccountIds,
-    ignored: ignoredUsersSet,
-    revealed: pluginRevealedRef.current,
-    viewerId,
-    expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, trustedAccountIds),
-    hasThreadReplies: (event) => {
-      const id = event.getId();
-      return (
-        (getKnownThreadReplyCount(event) ?? 0) > 0 ||
-        (!!id && (room.getThread(id)?.length ?? 0) > 0)
-      );
-    },
-  });
-  const modelChanges = useModelChangePlan({
-    events: threadEvents,
-    getContent: getRowContent,
-    trustedAccountIds,
-    ignored: ignoredUsersSet,
-    keeps: (id) =>
-      pluginRevealedRef.current.has(id) || isHiddenByPluginId(id) || feature.forksByPoint.has(id),
-  });
-  const replyCards = useReplyCardPlan(room, {
-    threadId,
-    events: ownThreadEvents,
-    viewerId,
-    isHidden: (event) => isHiddenByPlugin(event) || modelChanges.byAckId.has(event.getId() ?? ''),
-    revealed: pluginRevealedRef.current,
-  });
+  const voiceTranscripts = useVoiceTranscriptPlan(
+    useMemo(
+      () => ({
+        events: threadEvents,
+        getContent: getRowContent,
+        trustedAccountIds,
+        ignored: ignoredUsersSet,
+        revealed,
+        viewerId,
+        expectsAnswer: () => roomExpectsVoiceAnswer(room, viewerId, trustedAccountIds),
+        hasThreadReplies: (event: MatrixEvent) => {
+          const id = event.getId();
+          return (
+            (getKnownThreadReplyCount(event) ?? 0) > 0 ||
+            (!!id && (room.getThread(id)?.length ?? 0) > 0)
+          );
+        },
+      }),
+      [threadEvents, getRowContent, trustedAccountIds, ignoredUsersSet, revealed, viewerId, room]
+    )
+  );
+  const { forksByPoint } = feature;
+  const modelChanges = useModelChangePlan(
+    useMemo(
+      () => ({
+        events: threadEvents,
+        getContent: getRowContent,
+        trustedAccountIds,
+        ignored: ignoredUsersSet,
+        keeps: (id: string) => revealed.has(id) || isHiddenByPluginId(id) || forksByPoint.has(id),
+      }),
+      [
+        threadEvents,
+        getRowContent,
+        trustedAccountIds,
+        ignoredUsersSet,
+        revealed,
+        isHiddenByPluginId,
+        forksByPoint,
+      ]
+    )
+  );
+  const replyCards = useReplyCardPlan(
+    room,
+    useMemo(
+      () => ({
+        threadId,
+        events: ownThreadEvents,
+        viewerId,
+        isHidden: (event: MatrixEvent) =>
+          isHiddenByPlugin(event) || modelChanges.byAckId.has(event.getId() ?? ''),
+        revealed,
+      }),
+      [threadId, ownThreadEvents, viewerId, isHiddenByPlugin, modelChanges, revealed]
+    ),
+    membershipRevision
+  );
   const isHiddenWithoutPastes = useCallback(
     (event: MatrixEvent) =>
       isTimelineRowHidden(event, {
@@ -411,23 +477,36 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const forkStartId = forkPrefix.parent ? ownThreadEvents[0]?.getId() : undefined;
   const pinnedRowIds = useMemo(() => {
-    void isHiddenByPlugin;
-    const ids = new Set(pluginRevealedRef.current);
+    const ids = new Set(revealed);
     if (forkStartId) ids.add(forkStartId);
     if (shownForkPoint) ids.add(shownForkPoint);
     return ids;
-  }, [forkStartId, isHiddenByPlugin, shownForkPoint]);
-  const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan({
-    events: threadEvents,
-    getContent: getRowContent,
-    isHidden: isHiddenWithoutPastes,
-    hiddenCaptionIds: secretRequestTimeline.hiddenEventIds,
-    keepFile: pasteFileOwnsRow({
-      pinnedIds: pinnedRowIds,
-      forksByPoint: feature.forksByPoint,
-      timelineSetFor: getRowTimelineSet ?? (() => rowTimelineSet),
-    }),
-  });
+  }, [forkStartId, revealed, shownForkPoint]);
+  const { pasteAttachments, isHiddenBeforeFolding } = usePasteAttachmentPlan(
+    useMemo(
+      () => ({
+        events: threadEvents,
+        getContent: getRowContent,
+        isHidden: isHiddenWithoutPastes,
+        hiddenCaptionIds: secretRequestTimeline.hiddenEventIds,
+        keepFile: pasteFileOwnsRow({
+          pinnedIds: pinnedRowIds,
+          forksByPoint,
+          timelineSetFor: getRowTimelineSet ?? (() => rowTimelineSet),
+        }),
+      }),
+      [
+        threadEvents,
+        getRowContent,
+        isHiddenWithoutPastes,
+        secretRequestTimeline,
+        pinnedRowIds,
+        forksByPoint,
+        getRowTimelineSet,
+        rowTimelineSet,
+      ]
+    )
+  );
 
   const isTitleRowHidden = useMemo(() => {
     const inlineCardIds = new Set<string>();
@@ -519,7 +598,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const coarsePointer =
     phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
   const wrapChars = columnWrapCharsForWidth(scrollElement?.clientWidth || (phone ? 390 : 960));
-  const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
   const { estimateSize, getItemKey } = useMemo(() => {
     void rowDataRevision; // SDK events and relations can change in place.
     return timelineRowSizing({
@@ -560,6 +638,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     latestAtTop: false,
     roomId: room.roomId,
     threadId,
+    opensAtLatest,
     pinThreadLeadingItem: showThreadLoadOlder,
     anchorSkipLeading: threadLeadingOffset + (threadEvents[0]?.getId() === threadId ? 1 : 0),
     canLoadOlder: showThreadLoadOlder,

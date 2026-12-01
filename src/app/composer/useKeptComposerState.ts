@@ -58,7 +58,18 @@ export const useKeptComposerState = (
   useLayoutEffect(() => {
     const staged = store.get(roomIdToUploadItemsAtomFamily(fileScope)).length > 0;
     const kept = keptFilesKey && !staged ? readKeptFileNames(keptFilesKey) : [];
-    setLost({ scope: fileScope, names: kept.filter((name) => !isPasteFileName(name)) });
+    const names = kept.filter((name) => !isPasteFileName(name));
+    if (!names.length) {
+      if (lost) setLost(undefined);
+    } else if (
+      lost?.scope !== fileScope ||
+      lost.names.length !== names.length ||
+      names.some((name, index) => name !== lost.names[index])
+    ) {
+      setLost({ scope: fileScope, names });
+    }
+    // Only reload storage when the composer scope changes, not when a notice is dismissed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileScope, keptFilesKey, store]);
   // Attaching files again answers the notice.
   useEffect(() => {

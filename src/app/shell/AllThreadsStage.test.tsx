@@ -78,6 +78,7 @@ const probe = {
   under: null as ReturnType<typeof useAllThreadsUnderLayer>,
   space: null as ReturnType<typeof useSpaceUnderLayer>,
   mounts: 0,
+  threadRenders: 0,
   activePolls: 0,
   hideWithMarker: [] as boolean[],
 };
@@ -105,6 +106,7 @@ function Overview() {
 }
 
 function Thread() {
+  probe.threadRenders += 1;
   probe.under = useAllThreadsUnderLayer();
   probe.space = useSpaceUnderLayer();
   return <p data-testid="thread">Thread</p>;
@@ -233,64 +235,70 @@ it('keeps /threads mounted across rotation, then leaves Home to its routed Welco
   expect(document.querySelector('[data-all-threads-layer]')).toBeNull();
 });
 
-it.each([spaceRoom, directRoom, homeRoom])('parks /threads/ for %s without a remount', async (roomPath) => {
-  const { navigate, step } = mountStage('/threads/');
-  const overview = screen.getByTestId('threads');
-  const layer = overview.closest<HTMLElement>('[data-all-threads-layer]')!;
-  const overviewMain = main();
-  overview.scrollTop = 230;
-  screen.getByRole('textbox', { name: 'Find a thread' }).focus();
+it.each([spaceRoom, directRoom, homeRoom])(
+  'parks /threads/ for %s without a remount',
+  async (roomPath) => {
+    const { navigate, step } = mountStage('/threads/');
+    const overview = screen.getByTestId('threads');
+    const layer = overview.closest<HTMLElement>('[data-all-threads-layer]')!;
+    const overviewMain = main();
+    overview.scrollTop = 230;
+    screen.getByRole('textbox', { name: 'Find a thread' }).focus();
 
-  await navigate(thread(roomPath), { state: origin() });
-  expect(isLiveSlideActive()).toBe(true);
-  expect(layer.inert).toBe(true);
-  expect(layer.getAttribute('aria-hidden')).toBe('true');
-  expect(overview.closest('main')).toBe(overviewMain);
-  expect(overviewMain.id).toBe('');
-  expect(document.activeElement).toBe(document.body);
-  expect(main()).toContain(screen.getByTestId('thread'));
-  if (roomPath === spaceRoom) expect(probe.space?.hasWarmSpaceThreads()).toBe(false);
-  act(() => skipActiveLiveSlide());
-  expect(overview.style.display).toBe('none');
-  expect(probe.mounts).toBe(1);
+    await navigate(thread(roomPath), { state: origin() });
+    expect(isLiveSlideActive()).toBe(true);
+    expect(layer.inert).toBe(true);
+    expect(layer.getAttribute('aria-hidden')).toBe('true');
+    expect(overview.closest('main')).toBe(overviewMain);
+    expect(overviewMain.id).toBe('');
+    expect(document.activeElement).toBe(document.body);
+    expect(main()).toContain(screen.getByTestId('thread'));
+    if (roomPath === spaceRoom) expect(probe.space?.hasWarmSpaceThreads()).toBe(false);
+    act(() => skipActiveLiveSlide());
+    expect(overview.style.display).toBe('none');
+    expect(probe.mounts).toBe(1);
 
-  const lastPoll = probe.activePolls;
-  const peek = () => probe.under?.enterLiveAllThreadsPeek() ?? null;
-  const begin = () =>
-    createLiveBackSwipeScene({ enterLiveUnder: peek, onCommit: () => undefined });
-  let scene: ReturnType<typeof begin>;
-  act(() => {
-    scene = begin();
-  });
-  expect(layer.hasAttribute('data-swipe-under-thread')).toBe(true);
-  expect(overview.style.display).not.toBe('none');
-  expect(overview.dataset.passive).toBe('true');
-  expect(overview.scrollTop).toBe(230);
-  expect(probe.activePolls).toBe(lastPoll);
-  expect(overview.querySelector('[aria-label="Back"]')).not.toBeNull();
-  expect(main()).not.toContain(overview);
-  act(() => scene!.cleanup(false));
-  expect(overview.style.display).toBe('none');
-  expect(probe.hideWithMarker.at(-1)).toBe(true);
-  expect(layer.hasAttribute('data-swipe-under-thread')).toBe(false);
+    const lastPoll = probe.activePolls;
+    const beforePeek = { context: probe.under, renders: probe.threadRenders };
+    const peek = () => probe.under?.enterLiveAllThreadsPeek() ?? null;
+    const begin = () =>
+      createLiveBackSwipeScene({ enterLiveUnder: peek, onCommit: () => undefined });
+    let scene: ReturnType<typeof begin>;
+    act(() => {
+      scene = begin();
+    });
+    expect(layer.hasAttribute('data-swipe-under-thread')).toBe(true);
+    expect(probe.under).toBe(beforePeek.context);
+    expect(probe.threadRenders).toBe(beforePeek.renders);
+    expect(overview.style.display).not.toBe('none');
+    expect(overview.dataset.passive).toBe('true');
+    expect(overview.scrollTop).toBe(230);
+    expect(probe.activePolls).toBe(lastPoll);
+    expect(overview.querySelector('[aria-label="Back"]')).not.toBeNull();
+    expect(main()).not.toContain(overview);
+    act(() => scene!.cleanup(false));
+    expect(overview.style.display).toBe('none');
+    expect(probe.hideWithMarker.at(-1)).toBe(true);
+    expect(layer.hasAttribute('data-swipe-under-thread')).toBe(false);
 
-  act(() => {
-    begin()?.commit();
-  });
-  expect(isLiveHandoffActive()).toBe(true);
-  await step(-1);
-  expect(isLiveHandoffActive()).toBe(false);
-  expect(main()).toBe(overviewMain);
-  expect(screen.getByTestId('threads')).toBe(overview);
-  expect(overview.scrollTop).toBe(230);
-  expect(layer.inert).toBe(false);
-  expect(layer.hasAttribute('aria-hidden')).toBe(false);
+    act(() => {
+      begin()?.commit();
+    });
+    expect(isLiveHandoffActive()).toBe(true);
+    await step(-1);
+    expect(isLiveHandoffActive()).toBe(false);
+    expect(main()).toBe(overviewMain);
+    expect(screen.getByTestId('threads')).toBe(overview);
+    expect(overview.scrollTop).toBe(230);
+    expect(layer.inert).toBe(false);
+    expect(layer.hasAttribute('aria-hidden')).toBe(false);
 
-  await step(1);
-  expect(overview.isConnected).toBe(true);
-  expect(overview.style.display).toBe('none');
-  expect(isLiveSlideActive()).toBe(false);
-});
+    await step(1);
+    expect(overview.isConnected).toBe(true);
+    expect(overview.style.display).toBe('none');
+    expect(isLiveSlideActive()).toBe(false);
+  }
+);
 
 it('defers an alias entry slide and survives alias and local-echo replacement, but not desktop parking', async () => {
   const { navigate, waitForAlias, resize } = mountStage('/threads/');

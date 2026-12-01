@@ -321,7 +321,7 @@ describe('ISSUE-207 P2.2 commit 1: cacheStore ledger', () => {
     expect(meta?.lastOpenedTs).toBeLessThanOrEqual(after);
   });
 
-  it('noteThreadOpened stamps lastOpenedTs preserving other meta fields', async () => {
+  it('coalesces a burst into one meta write while keeping the newest stamp and existing fields', async () => {
     const cacheStore = await import('../index');
     const dbName = cacheStore.getCacheStoreDbName(SESSION_ID);
 
@@ -338,7 +338,19 @@ describe('ISSUE-207 P2.2 commit 1: cacheStore ledger', () => {
       true
     );
 
-    // Then: stamp lastOpenedTs.
+    const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(100);
+    const first = cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID, THREAD_ID);
+    now.mockReturnValue(300);
+    const second = cacheStore.noteThreadOpened(SESSION_ID, ROOM_ID, THREAD_ID);
+    now.mockReturnValue(200);
+    await Promise.all([first, second, cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID, THREAD_ID)]);
+    expect(
+      transaction.mock.calls.filter(
+        ([stores, mode]) => stores === META_STORE && mode === 'readwrite'
+      )
+    ).toHaveLength(1);
+    // The next batch cannot overwrite a newer durable timestamp with an older one.
     await cacheStore.noteThreadOpened(SESSION_ID, ROOM_ID, THREAD_ID);
 
     const db = await openTestDb(dbName);
@@ -349,7 +361,8 @@ describe('ISSUE-207 P2.2 commit 1: cacheStore ledger', () => {
           rootEvent?: { event_id?: string };
         }
       | undefined;
-    expect(openedMeta?.lastOpenedTs).toBeGreaterThan(0);
+    expect(openedMeta?.lastOpenedTs).toBe(300);
+    expect(await readMeta(db, ROOM_ID, '')).toMatchObject({ lastOpenedTs: 200 });
 
     await cacheStore.saveThreadEventsToCache(SESSION_ID, ROOM_ID, THREAD_ID, [
       makeRawEvent('$later-reply', 200, 10),
@@ -360,5 +373,19 @@ describe('ISSUE-207 P2.2 commit 1: cacheStore ledger', () => {
     // Prior fields survive.
     expect(savedMeta?.snapshotComplete).toBe(true);
     expect(savedMeta?.rootEvent?.event_id).toBe(THREAD_ID);
+  });
+
+  it('settles a queued stamp invalidated by a clear, without borrowing its timestamp on reopen', async () => {
+    const cacheStore = await import('../index');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(300);
+    const stale = cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID, THREAD_ID);
+    const cleared = cacheStore.clearRoomCachedContent(SESSION_ID, ROOM_ID);
+    now.mockReturnValue(200);
+    const reopened = cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID);
+    await Promise.all([stale, cleared, reopened]);
+
+    const db = await openTestDb(cacheStore.getCacheStoreDbName(SESSION_ID));
+    expect(await readMeta(db, ROOM_ID, THREAD_ID)).toBeUndefined();
+    expect(await readMeta(db, ROOM_ID, '')).toMatchObject({ lastOpenedTs: 200 });
   });
 });
