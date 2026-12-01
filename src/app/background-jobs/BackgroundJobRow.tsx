@@ -325,8 +325,8 @@ export function BackgroundJobRow({
   const doing = workflowCounts ?? item.activity?.preview;
   const waitingLabel =
     !item.stopping && item.waitingOn ? t(waitingLabels[item.waitingOn]) : undefined;
-  const waitingHint =
-    item.waitingOn === 'desktop' ? t('mindroomUi.backgroundJobs.waitingDesktopHint') : waitingLabel;
+  const desktopHint =
+    item.waitingOn === 'desktop' ? t('mindroomUi.backgroundJobs.waitingDesktopHint') : undefined;
   const detail = details && ((described && meta) || tool || doing);
   const headlineTitle = meta?.task || item.name;
   const waitAction = onReviewApproval ?? onOpenSecretThread;
@@ -399,6 +399,7 @@ export function BackgroundJobRow({
       data-job-kind={isWorkflow ? 'workflow' : item.subagent ? 'subagent' : 'tool'}
       data-job-depth={item.depth}
       data-job-folded={folded ? '' : undefined}
+      data-job-actionable={actionableRow ? '' : undefined}
       data-job-reviewable={actionableRow && onReviewApproval ? '' : undefined}
     >
       {folded?.inlineTyping}
@@ -420,11 +421,12 @@ export function BackgroundJobRow({
                 <span className={css.PillText}>{waitingLabel}</span>
               </button>
             ) : (
-              <span className={css.Pill.waiting} title={waitingHint}>
+              <span className={css.Pill.waiting} title={desktopHint ?? waitingLabel}>
                 <span className={css.PillIcon}>
                   <IconAlertCircle size={14} stroke={1.8} aria-hidden />
                 </span>
                 <span className={css.PillText}>{waitingLabel}</span>
+                {desktopHint && <span className={VisuallyHidden}>{` ${desktopHint}`}</span>}
               </span>
             ))}
           {item.finished && (

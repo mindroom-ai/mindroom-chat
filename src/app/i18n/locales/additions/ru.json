@@ -2968,6 +2968,10 @@
       "jobsWaiting_few": "{{jobs}}, {{count}} ожидают одобрения",
       "jobsWaiting_many": "{{jobs}}, {{count}} ожидают одобрения",
       "jobsWaiting_other": "{{jobs}}, {{count}} ожидают одобрения",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} ожидает",
+      "jobsWaitingGeneric_few": "{{jobs}}, {{count}} ожидают",
+      "jobsWaitingGeneric_many": "{{jobs}}, {{count}} ожидают",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} ожидают",
       "waitingForAnswer": "Ожидает ответа"
     }
   },

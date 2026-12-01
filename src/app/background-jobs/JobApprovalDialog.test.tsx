@@ -341,14 +341,26 @@ describe('JobApprovalDialog', () => {
     expect(buttonByText('Open thread')).toBeTruthy();
   });
 
-  it.each([null, '~pending-thread'])(
-    'shows no pending approval for an empty room or unconfirmed thread (%s)',
-    async (threadId) => {
-      await renderDialog({ job: makeJob({ threadId }) });
-      expect(dialogText()).toContain('No pending tool approval found for this job.');
-      expect(buttonByText('Open thread')).toBeUndefined();
-    }
-  );
+  it('shows no pending approval for an empty room timeline', async () => {
+    await renderDialog({ job: makeJob({ threadId: null }) });
+    expect(dialogText()).toContain('No pending tool approval found for this job.');
+    expect(buttonByText('Open thread')).toBeUndefined();
+  });
+
+  it('never shows a matching room-level approval for an unconfirmed thread', async () => {
+    await addLive(
+      approvalEvent('$room-card', {
+        thread_id: null,
+        background_run_id: 'tool-job:job-alpha',
+        tool_name: 'room_only_tool',
+      })
+    );
+    await renderDialog({ job: makeJob({ threadId: '~pending-thread' }) });
+    expect(dialogText()).toContain('No pending tool approval found for this job.');
+    expect(dialogText()).not.toContain('room_only_tool');
+    expect(buttonByText('Approve')).toBeUndefined();
+    expect(buttonByText('Open thread')).toBeUndefined();
+  });
 
   it('handles room-level (threadId: null) approvals and ignores non-agent senders', async () => {
     const roomApproval = approvalEvent('$room-appr', {

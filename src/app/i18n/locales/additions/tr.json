@@ -2768,6 +2768,8 @@
       "jobs_other": "{{count}} iş",
       "jobsWaiting_one": "{{jobs}}, {{count}} onay bekliyor",
       "jobsWaiting_other": "{{jobs}}, {{count}} onay bekliyor",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} bekliyor",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} bekliyor",
       "waitingForAnswer": "Yanıt bekliyor"
     }
   },

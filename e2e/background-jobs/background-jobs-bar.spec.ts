@@ -537,7 +537,7 @@ test('reviewing and approving a waiting background job works from Room Overview 
   });
 });
 
-test('a secret wait opens its thread, and in-thread secret and desktop waits are passive', async ({
+test('secret and desktop waits route correctly and expanded phone rows show every wait label', async ({
   page,
   context,
 }) => {
@@ -571,7 +571,7 @@ test('a secret wait opens its thread, and in-thread secret and desktop waits are
       'm.in_reply_to': { event_id: replyId },
     },
   });
-  const publishWait = (waitingOn: 'secret' | 'desktop', tool: string) =>
+  const publishWaits = (...waits: [waitingOn: 'approval' | 'secret' | 'desktop', tool: string][]) =>
     sendStateEvent(
       HOMESERVER,
       agent.accessToken,
@@ -579,20 +579,18 @@ test('a secret wait opens its thread, and in-thread secret and desktop waits are
       'io.mindroom.background_jobs',
       agent.userId,
       {
-        jobs: [
-          {
-            job_id: `job_${waitingOn}`,
-            thread_id: rootId,
-            kind: 'tool',
-            tool,
-            status: 'awaiting_approval',
-            waiting_on: waitingOn,
-            started_at: new Date().toISOString(),
-          },
-        ],
+        jobs: waits.map(([waitingOn, tool]) => ({
+          job_id: `job_${waitingOn}`,
+          thread_id: rootId,
+          kind: 'tool',
+          tool,
+          status: 'awaiting_approval',
+          waiting_on: waitingOn,
+          started_at: new Date().toISOString(),
+        })),
       }
     );
-  await publishWait('secret', 'request_temporary_secret');
+  await publishWaits(['secret', 'request_temporary_secret']);
   await useDisposableHomeserver(context);
   await page.setViewportSize({ width: 1280, height: 800 });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...viewer });
@@ -611,7 +609,7 @@ test('a secret wait opens its thread, and in-thread secret and desktop waits are
   const review = page.getByRole('dialog', { name: 'Review tool calls' });
   await expect(review).toHaveCount(0);
 
-  await publishWait('desktop', 'run_desktop_shell');
+  await publishWaits(['desktop', 'run_desktop_shell']);
   const desktopWait = bar.getByText('Waiting on desktop', { exact: true });
   await expect(desktopWait).toBeVisible();
   await expect(
@@ -619,4 +617,20 @@ test('a secret wait opens its thread, and in-thread secret and desktop waits are
   ).toContainText('Waiting on desktop');
   await desktopWait.click();
   await expect(review).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(desktopWait).toHaveCSS('clip-path', 'inset(50%)');
+  await publishWaits(
+    ['approval', 'shell'],
+    ['secret', 'request_temporary_secret'],
+    ['desktop', 'run_desktop_shell']
+  );
+  const phoneBar = page.getByRole('region', { name: '3 background jobs' });
+  await phoneBar.locator('button[aria-expanded="false"]').click();
+  const rows = phoneBar.getByRole('listitem');
+  for (const label of ['Waiting for approval', 'Waiting for secret', 'Waiting on desktop']) {
+    const text = rows.getByText(label, { exact: true });
+    await expect(text).toBeVisible();
+    await expect(text).toHaveCSS('clip-path', 'none');
+  }
 });

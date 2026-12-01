@@ -370,7 +370,7 @@ export const Activity = style({ ...truncate, flex: '1 1 0' });
 
 export const Preview = style({ fontFamily: 'var(--font-mono)', opacity: config.opacity.P300 });
 
-// At most one pill a row, at the end of its headline; on a phone it is its icon.
+// At most one pill a row, at the end of its headline.
 const pill = {
   display: 'inline-flex',
   alignItems: 'center',
@@ -392,15 +392,12 @@ export const Pill = styleVariants({
       background: color.Warning.Container,
       color: color.Warning.OnContainer,
       selectors: {
-        [`${Job}:has(${RowOpen}:is([data-job-review-approval], [data-job-open-secret])) &`]: {
+        [`${Job}[data-job-actionable] &`]: {
           boxShadow: `inset 0 0 0 1px ${color.Warning.ContainerLine}`,
         },
-        [`${Job}:has(${RowOpen}:is([data-job-review-approval], [data-job-open-secret])):hover &`]: {
+        [`${Job}[data-job-actionable]:hover &`]: {
           background: color.Warning.ContainerHover,
         },
-      },
-      '@container': {
-        [phone]: { paddingInline: 0, inlineSize: config.lineHeight.T200, justifyContent: 'center' },
       },
     },
   ],
@@ -432,21 +429,9 @@ export const PillButton = style({
   },
 });
 
-// On a phone the pill is its icon; its words stay for screen readers.
-export const PillText = style({
-  '@container': {
-    [phone]: {
-      position: 'absolute',
-      width: 1,
-      height: 1,
-      overflow: 'hidden',
-      clipPath: 'inset(50%)',
-      whiteSpace: 'nowrap',
-    },
-  },
-});
+export const PillText = style({});
 
-export const PillIcon = style({ display: 'none', '@container': { [phone]: { display: 'grid' } } });
+export const PillIcon = style({ display: 'none' });
 
 // The number columns: bare numbers, end-aligned on the row's middle with its time and buttons.
 export const Num = style({ textAlign: 'end', whiteSpace: 'nowrap', opacity: config.opacity.P300 });
@@ -626,6 +611,39 @@ export const Folded = style({
   },
   '@container': {
     [phone]: { vars: { [foldedColumns]: narrowFolded } },
+  },
+});
+
+// Only the folded row needs the icon-only pill on narrow screens. Its words stay for readers.
+globalStyle(`${Folded} ${Pill.waiting}`, {
+  '@container': {
+    [phone]: { paddingInline: 0, inlineSize: config.lineHeight.T200, justifyContent: 'center' },
+  },
+});
+globalStyle(`${Folded} ${PillText}`, {
+  '@container': {
+    [phone]: {
+      position: 'absolute',
+      width: 1,
+      height: 1,
+      overflow: 'hidden',
+      clipPath: 'inset(50%)',
+      whiteSpace: 'nowrap',
+    },
+  },
+});
+globalStyle(`${Folded} ${PillIcon}`, { '@container': { [phone]: { display: 'grid' } } });
+
+// In listed rows, let long wait labels wrap rather than clip against the time and actions.
+globalStyle(`${Job} ${Pill.waiting}`, {
+  '@container': {
+    [phone]: {
+      maxInlineSize: '100%',
+      blockSize: 'auto',
+      minBlockSize: config.lineHeight.T200,
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
+    },
   },
 });
 

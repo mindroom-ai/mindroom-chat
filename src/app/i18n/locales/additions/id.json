@@ -2668,6 +2668,7 @@
       "background": "Latar belakang",
       "jobs_other": "{{count}} tugas",
       "jobsWaiting_other": "{{jobs}}, {{count}} menunggu persetujuan",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} menunggu",
       "waitingForAnswer": "Menunggu jawaban"
     }
   },

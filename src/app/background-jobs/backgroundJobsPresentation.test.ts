@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import en from '../i18n/englishResources';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
 import type { ToolTraceEvent } from '../matrix/protocol/toolTrace';
+import { parseWorkflowFrame } from '../matrix/protocol/workflowFrame';
+import workflowFrames from '../messages/live/__fixtures__/workflow-frames-v1.json';
 import type { SubagentRun } from '../messages/live/subagentRunStore';
 import { FINISHED_JOB_STATUS, presentBackgroundJobs } from './backgroundJobsPresentation';
 
@@ -532,4 +534,38 @@ describe('presentBackgroundJobs, rich rows', () => {
     expect(approvalModel?.items[0]).toMatchObject({ state: 'waiting', waitingOn: 'approval' });
     expect(approvalModel?.summary.waiting).toBe(1);
   });
+
+  it.each([
+    [['user', 'desktop'], 'desktop', 'Waiting on desktop'],
+    [['user', 'desktop', 'secret'], 'secret', 'Waiting for secret'],
+    [['secret', 'approval'], 'approval', 'Waiting for approval'],
+  ] as const)(
+    'chooses the highest-priority workflow node wait from %j',
+    (waits, waitingOn, label) => {
+      const frame = parseWorkflowFrame(workflowFrames[0]);
+      if (!frame || !('snapshot' in frame)) throw new Error('Expected a workflow snapshot');
+      const { snapshot, ...run } = frame;
+      const nodes = waits.map((reason, index) => ({
+        ...snapshot.nodes[0]!,
+        id: `n${index}`,
+        status: 'waiting' as const,
+        waitingOn: reason,
+      }));
+      const workflowEntry = {
+        ...run,
+        roomId: '!room:example.org',
+        sender: '@mindroom_panels:example.org',
+        graph: { ...snapshot, nodes },
+        lastFrameAt: 1000,
+        stale: false,
+      };
+      const jobs = [job('job_wf', { kind: 'workflow', workflow: run.run })];
+      const model = presentBackgroundJobs(jobs, none, t, 1, {
+        ...lookups([]),
+        workflowRuns: new Map([[run.run, workflowEntry]]),
+      });
+      expect(model?.items[0]).toMatchObject({ state: 'waiting', waitingOn });
+      expect(model?.title).toBe(`${label}: Audit the sample module`);
+    }
+  );
 });

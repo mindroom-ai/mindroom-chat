@@ -1493,6 +1493,8 @@ it.each([false, true])('opens the secret thread without review (expanded: %s)', 
     tr('mindroomUi.backgroundJobs.openSecretFor', { tool: taskName('tool a') })
   );
   expect(open?.classList.contains(expanded ? 'RowOpen' : 'PillButton')).toBe(true);
+  expect(!!open?.closest('[data-job-actionable]')).toBe(expanded);
+  expect(open?.closest('[data-job-reviewable]')).toBeNull();
   act(() => open?.click());
   expect(navigation.navigateRoomThread).toHaveBeenCalledWith(room.roomId, '$thread');
   expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
@@ -1518,12 +1520,16 @@ it.each([
   }
 );
 
-it('shows the desktop wait as a passive pill with a hint and keeps the thread button', () => {
+it('shows a passive desktop pill with a tooltip and a screen-reader hint, plus the thread button', () => {
   state.jobs = [job('a', { status: 'awaiting_approval', waitingOn: 'desktop' })];
   render(null);
   const pill = container.querySelector('span.Pill');
-  expect(pill?.textContent).toBe('mindroomUi.backgroundJobs.waitingDesktop');
-  expect(pill?.getAttribute('title')).toBe('mindroomUi.backgroundJobs.waitingDesktopHint');
+  const hint = 'mindroomUi.backgroundJobs.waitingDesktopHint';
+  expect(pill?.querySelector('.PillText')?.textContent).toBe(
+    'mindroomUi.backgroundJobs.waitingDesktop'
+  );
+  expect(pill?.getAttribute('title')).toBe(hint);
+  expect(pill?.querySelector('.VisuallyHidden:not([aria-hidden])')?.textContent?.trim()).toBe(hint);
   expect(container.querySelector('[data-job-open-secret], [data-job-review-approval]')).toBeNull();
   expect(container.querySelector('[data-job-thread="$thread"]')).not.toBeNull();
 });

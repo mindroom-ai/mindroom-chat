@@ -2768,6 +2768,8 @@
       "jobs_other": "{{count}} jobs",
       "jobsWaiting_one": "{{jobs}}, {{count}} waiting for approval",
       "jobsWaiting_other": "{{jobs}}, {{count}} waiting for approval",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} waiting",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} waiting",
       "waitingForAnswer": "Waiting for an answer"
     }
   },

@@ -2768,6 +2768,8 @@
       "jobs_other": "{{count}} Aufgaben",
       "jobsWaiting_one": "{{jobs}}, {{count}} wartet auf Freigabe",
       "jobsWaiting_other": "{{jobs}}, {{count}} warten auf Freigabe",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} wartet",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} warten",
       "waitingForAnswer": "Wartet auf eine Antwort"
     }
   },

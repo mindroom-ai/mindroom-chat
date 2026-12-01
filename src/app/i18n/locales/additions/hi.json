@@ -2768,6 +2768,8 @@
       "jobs_other": "{{count}} कार्य",
       "jobsWaiting_one": "{{jobs}}, {{count}} स्वीकृति की प्रतीक्षा में",
       "jobsWaiting_other": "{{jobs}}, {{count}} स्वीकृति की प्रतीक्षा में",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} प्रतीक्षा में",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} प्रतीक्षा में",
       "waitingForAnswer": "उत्तर की प्रतीक्षा"
     }
   },

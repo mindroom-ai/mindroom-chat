@@ -2868,6 +2868,9 @@
       "jobsWaiting_one": "{{jobs}}, {{count}} in attesa di approvazione",
       "jobsWaiting_many": "{{jobs}}, {{count}} in attesa di approvazione",
       "jobsWaiting_other": "{{jobs}}, {{count}} in attesa di approvazione",
+      "jobsWaitingGeneric_one": "{{jobs}}, {{count}} in attesa",
+      "jobsWaitingGeneric_many": "{{jobs}}, {{count}} in attesa",
+      "jobsWaitingGeneric_other": "{{jobs}}, {{count}} in attesa",
       "waitingForAnswer": "In attesa di una risposta"
     }
   },

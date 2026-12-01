@@ -2668,6 +2668,7 @@
       "background": "バックグラウンド",
       "jobs_other": "{{count}} 件",
       "jobsWaiting_other": "{{jobs}}、承認待ち {{count}} 件",
+      "jobsWaitingGeneric_other": "{{jobs}}、待機中 {{count}} 件",
       "waitingForAnswer": "回答待ち"
     }
   },

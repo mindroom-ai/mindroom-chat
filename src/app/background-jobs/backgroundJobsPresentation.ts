@@ -100,12 +100,15 @@ const waitingTitles = {
   user: 'mindroomUi.backgroundJobs.awaitingAnswer',
 } as const;
 
-const workflowWaitKind = (workflowRun?: WorkflowRunEntry): 'approval' | 'user' | undefined => {
-  const nodes = workflowRun?.graph.nodes;
-  if (nodes?.some((n) => n.status === 'waiting' && n.waitingOn === 'approval')) return 'approval';
-  if (nodes?.some((n) => n.status === 'waiting' && n.waitingOn === 'user')) return 'user';
+const WORKFLOW_WAIT_PRIORITY = ['approval', 'secret', 'desktop', 'user'] as const;
+
+const workflowWaitKind = (workflowRun?: WorkflowRunEntry): BackgroundJobWaitingOn | undefined => {
+  const waitingNodes = workflowRun?.graph.nodes.filter((node) => node.status === 'waiting') ?? [];
+  const reason = WORKFLOW_WAIT_PRIORITY.find((kind) =>
+    waitingNodes.some((node) => node.waitingOn === kind)
+  );
+  if (reason) return reason;
   if (workflowRun?.meta.status !== 'waiting') return undefined;
-  const waitingNodes = nodes?.filter((n) => n.status === 'waiting') ?? [];
   return waitingNodes.length > 0 && waitingNodes.every((n) => n.waitingOn === 'peer')
     ? undefined
     : 'user';

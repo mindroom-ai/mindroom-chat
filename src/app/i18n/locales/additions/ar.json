@@ -3168,6 +3168,12 @@
       "jobsWaiting_few": "⁨{{jobs}}⁩، ⁨{{count}}⁩ بانتظار الموافقة",
       "jobsWaiting_many": "⁨{{jobs}}⁩، ⁨{{count}}⁩ بانتظار الموافقة",
       "jobsWaiting_other": "⁨{{jobs}}⁩، ⁨{{count}}⁩ بانتظار الموافقة",
+      "jobsWaitingGeneric_zero": "⁨{{jobs}}⁩، ⁨{{count}}⁩ قيد الانتظار",
+      "jobsWaitingGeneric_one": "⁨{{jobs}}⁩، ⁨{{count}}⁩ قيد الانتظار",
+      "jobsWaitingGeneric_two": "⁨{{jobs}}⁩، ⁨{{count}}⁩ قيد الانتظار",
+      "jobsWaitingGeneric_few": "⁨{{jobs}}⁩، ⁨{{count}}⁩ قيد الانتظار",
+      "jobsWaitingGeneric_many": "⁨{{jobs}}⁩، ⁨{{count}}⁩ قيد الانتظار",
+      "jobsWaitingGeneric_other": "⁨{{jobs}}⁩، ⁨{{count}}⁩ قيد الانتظار",
       "waitingForAnswer": "بانتظار إجابة"
     }
   },
