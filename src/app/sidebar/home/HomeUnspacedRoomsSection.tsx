@@ -130,8 +130,8 @@ export function HomeUnspacedRoomsSection({
 export function HomeEmptyRoomsDropZone({ addRoomsMenu }: { addRoomsMenu: HomeAddRoomsMenu }) {
   const sectionDrop = useRoomSectionDrop(HOME_ROOM_LIST);
   return (
-    <NavCategory {...sectionDrop}>
+    <div {...sectionDrop}>
       <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />
-    </NavCategory>
+    </div>
   );
 }

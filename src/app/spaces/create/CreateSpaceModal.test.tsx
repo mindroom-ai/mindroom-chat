@@ -33,9 +33,20 @@ vi.mock('../../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({ navigateSpace: mocks.navigateSpace }),
 }));
 vi.mock('../../ui/CreateDialogFrame', () => ({
-  CreateDialogFrame: ({ title, children }: { title: string; children: React.ReactNode }) => (
+  CreateDialogFrame: ({
+    title,
+    children,
+    requestClose,
+  }: {
+    title: string;
+    children: React.ReactNode;
+    requestClose: () => void;
+  }) => (
     <div role="dialog" aria-label={title}>
       {children}
+      <button type="button" onClick={requestClose}>
+        Cancel
+      </button>
     </div>
   ),
 }));
@@ -116,7 +127,8 @@ describe('Create Space dialog', () => {
 
   it('closes without navigating after creating a top-level Space from Home', async () => {
     mocks.createRoom.mockResolvedValue(NEW_SPACE);
-    const store = open({ navigateOnCreate: false });
+    const onCreated = vi.fn();
+    const store = open({ navigateOnCreate: false, onCreated });
     fill('Team');
 
     await act(async () => byText('Create')!.click());
@@ -124,6 +136,26 @@ describe('Create Space dialog', () => {
 
     expect(store.get(createSpaceModalAtom)).toBeUndefined();
     expect(mocks.navigateSpace).not.toHaveBeenCalled();
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(NEW_SPACE);
+  });
+
+  it('does not report success when a dismissed request finishes', async () => {
+    let finish: (roomId: string) => void = () => undefined;
+    mocks.createRoom.mockReturnValue(
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const onCreated = vi.fn();
+    const store = open({ navigateOnCreate: false, onCreated });
+    fill('Team');
+
+    await act(async () => byText('Create')!.click());
+    act(() => byText('Cancel')!.click());
+    await act(async () => finish(NEW_SPACE));
+
+    expect(store.get(createSpaceModalAtom)).toBeUndefined();
+    expect(onCreated).not.toHaveBeenCalled();
   });
 
   it('creates a subspace open to the parent space and stays in its lobby', async () => {

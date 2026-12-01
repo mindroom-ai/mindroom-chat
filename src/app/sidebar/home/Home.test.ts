@@ -1,9 +1,11 @@
+// @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
 import { RelationType, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
@@ -295,10 +297,15 @@ const getMockClient = (): EventEmitter => {
           currentState: { getStateEvents: () => [] },
           getLiveTimeline: () => ({
             getState: () => ({
-              getStateEvents: (type: string) =>
-                type === 'm.room.create' && info.space
-                  ? { getContent: () => ({ type: 'm.space' }), getTs: () => 1 }
-                  : undefined,
+              getStateEvents: (type: string) => {
+                if (!info.space) return undefined;
+                if (type === 'm.room.create')
+                  return { getContent: () => ({ type: 'm.space' }), getTs: () => 1 };
+                if (type === 'm.room.power_levels') {
+                  return { getContent: () => ({ users: { [homeState.userId]: 100 } }) };
+                }
+                return undefined;
+              },
             }),
           }),
           on: vi.fn(),
@@ -316,7 +323,10 @@ const getMockClient = (): EventEmitter => {
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => getMockClient(),
 }));
-vi.mock('../../ui/VirtualTile', () => ({ VirtualTile: 'div' }));
+vi.mock('../../ui/VirtualTile', () => ({
+  VirtualTile: ({ children }: { children: React.ReactNode }) =>
+    React.createElement('div', null, children),
+}));
 vi.mock('../room-nav/RoomNavCategoryButton', () => ({
   RoomNavCategoryButton: ({
     children,
@@ -454,6 +464,7 @@ vi.mock('../space/SpaceRoomSection', () => {
         'data-quiet-unread': String(Boolean(quietUnread)),
         'data-pin-mode': resolvedPin ?? '',
       },
+      React.createElement('button', { 'data-category-id': section.categoryId }),
       !section.closed
         ? childNodes.map((child) =>
             React.createElement(MockSpaceRoomSection, {
@@ -485,10 +496,18 @@ vi.mock('../../ui/page/Page', async () => {
   const pageNavContent = ({
     header,
     children,
+    scrollRef,
   }: {
     header?: React.ReactNode;
     children?: React.ReactNode;
-  }) => reactModule.createElement('div', { 'data-page-nav-content': true }, header, children);
+    scrollRef?: React.Ref<HTMLDivElement>;
+  }) =>
+    reactModule.createElement(
+      'div',
+      { ref: scrollRef, 'data-page-nav-content': true },
+      header,
+      children
+    );
   return { PageNav: passthrough, PageNavContent: pageNavContent, PageNavHeader: passthrough };
 });
 vi.mock('../../ui/nav/useClosedNavCategories', () => ({
@@ -618,12 +637,13 @@ const homeActions = (renderer: ReactTestRenderer, action: string) =>
 
 const expectCreateSpaceStaysInHome = (
   button: ReactTestInstance,
-  store: ReturnType<typeof createStore>
+  store: ReturnType<typeof createStore>,
+  extraOptions = {}
 ) => {
   act(() => {
     button.props.onClick();
   });
-  expect(store.get(createSpaceModalAtom)).toEqual({ navigateOnCreate: false });
+  expect(store.get(createSpaceModalAtom)).toEqual({ navigateOnCreate: false, ...extraOptions });
   act(() => store.set(createSpaceModalAtom, undefined));
 };
 
@@ -801,13 +821,86 @@ describe('Home', () => {
     expectEmptyRoomActionsWork(renderer);
     const [createSpace] = homeActions(renderer, 'create-space');
     expect(textOf(createSpace!).trim()).toBe('Create Space');
-    expectCreateSpaceStaysInHome(createSpace!, store);
+    expectCreateSpaceStaysInHome(createSpace!, store, { onCreated: expect.any(Function) });
     expect(homeActions(renderer, 'new-space')).toHaveLength(0);
     expect(findFields(renderer)).toHaveLength(1);
     expect(renderer.root.findAllByProps({ 'data-recently-opened-nav': true })).toHaveLength(1);
 
     act(() => renderer.unmount());
   });
+
+  const mountEmptyHome = () => {
+    closedState.atom = makeClosedNavCategoriesAtom(homeState.userId);
+    const store = makeStore([]);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    onTestFinished(() => {
+      act(() => root.unmount());
+      host.remove();
+    });
+    act(() => root.render(React.createElement(Provider, { store }, React.createElement(Home))));
+    return {
+      store,
+      createSpace: host.querySelector<HTMLButtonElement>('[data-home-room-action="create-space"]')!,
+      spaceHeader: (id: string) =>
+        host.querySelector(`button[data-category-id="home|space|${id}"]`),
+      syncRooms: (rooms: string[]) =>
+        act(() => store.set(allRoomsAtom, { type: 'INITIALIZE', rooms })),
+    };
+  };
+
+  const settleFocus = () =>
+    act(async () => {
+      await Promise.resolve();
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    });
+
+  it.each(['before', 'after'])(
+    'focuses the newly created Space when sync arrives %s the dialog closes',
+    async (order) => {
+      const { store, createSpace, spaceHeader, syncRooms } = mountEmptyHome();
+      const created = '!work:example.org';
+      const other = '!garden:example.org';
+      createSpace.focus();
+      act(() => createSpace.click());
+      const { onCreated } = store.get(createSpaceModalAtom)!;
+      expect(onCreated).toBeTypeOf('function');
+
+      if (order === 'before') {
+        syncRooms([other, created]);
+        await settleFocus();
+        expect(document.activeElement).toBe(document.body);
+      }
+      act(() => {
+        store.set(createSpaceModalAtom, undefined);
+        onCreated?.(created);
+      });
+      if (order === 'after') {
+        syncRooms([other]);
+        await settleFocus();
+        expect(document.activeElement).toBe(document.body);
+        syncRooms([other, created]);
+      }
+      await settleFocus();
+      expect(document.activeElement).toBe(spaceHeader(created));
+    }
+  );
+
+  it.each([false, true])(
+    'does not move focus on unrelated sync (Create Space cancelled: %s)',
+    async (cancelled) => {
+      const { store, createSpace, syncRooms } = mountEmptyHome();
+      if (cancelled) {
+        act(() => createSpace.click());
+        act(() => store.set(createSpaceModalAtom, undefined));
+      }
+      expect(document.activeElement).toBe(document.body);
+      syncRooms(['!room:example.org']);
+      await settleFocus();
+      expect(document.activeElement).toBe(document.body);
+    }
+  );
 
   it('opens a single-space all-spaced Home expanded by default without Rooms header, Home sort, or No Rooms', () => {
     const { renderer } = renderHome(

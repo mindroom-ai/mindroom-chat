@@ -1,4 +1,6 @@
 import { useTranslation } from 'react-i18next';
+import { useStore } from 'jotai';
+import { createSpaceModalAtom } from '../../navigation/createSpaceModal';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { waitForJoinedRoom } from '../../matrix/waitForJoinedRoom';
@@ -16,6 +18,7 @@ import { CreateRoomForm } from '../../rooms/create/CreateRoom';
 export function CreateSpaceModalRenderer() {
   const { t } = useTranslation();
   const client = useMatrixClient();
+  const store = useStore();
   const requested = useCreateSpaceModalState();
   const close = useCloseCreateSpaceModal();
   const { navigateSpace } = useRoomNavigate();
@@ -27,7 +30,10 @@ export function CreateSpaceModalRenderer() {
     : t('nav.createSpace');
 
   const handleCreated = (spaceId: string) => {
+    // An in-flight request may finish after its dialog was dismissed.
+    if (store.get(createSpaceModalAtom) !== requested) return;
     close();
+    requested.onCreated?.(spaceId);
     if (parent || requested.navigateOnCreate === false) return;
     waitForJoinedRoom(client, spaceId).then(
       () => navigateSpace(spaceId),

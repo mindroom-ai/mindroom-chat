@@ -22,6 +22,7 @@ import {
   type RoomState,
 } from 'matrix-js-sdk';
 import { PageNav, PageNavContent } from '../../ui/page/Page';
+import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { NavCategory, NavEmptyLayout, NavItem, NavLink } from '../../ui/nav/NavItem';
 import { JoinAddressPrompt } from '../../rooms/join/JoinAddressPrompt';
 import { getJoinedHomeRoomPath } from '../../rooms/join/joinAddress';
@@ -184,6 +185,7 @@ export function Home() {
     tree,
     listedRoomIds,
     roomOrder,
+    sections,
     sectionTree,
     shortcutRoomIds,
     onCategoryClick,
@@ -213,32 +215,42 @@ export function Home() {
   const hasUnspacedRooms = unspaced.length > 0;
   const hasRoomSections = hasUnspacedRooms || sectionTree.length > 0;
   const isEmptyHome = !hasRoomSections && humanDms.length === 0 && agents.length === 0;
-  const wasEmptyHomeRef = useRef(isEmptyHome);
+  const [pendingCreatedSpaceId, setPendingCreatedSpaceId] = useState<string>();
   const createSpaceModalOpen = useCreateSpaceModalState() !== undefined;
+  const readyCreatedSpaceId =
+    pendingCreatedSpaceId &&
+    !createSpaceModalOpen &&
+    !isEmptyHome &&
+    sections.some((section) => section.spaceId === pendingCreatedSpaceId)
+      ? pendingCreatedSpaceId
+      : undefined;
   useEffect(() => {
-    if (isEmptyHome) wasEmptyHomeRef.current = true;
     const scroll = listScrollRef.current;
-    if (isEmptyHome || createSpaceModalOpen || !wasEmptyHomeRef.current || !scroll) return;
+    if (!readyCreatedSpaceId || !scroll) return;
     // Sync can replace the empty-state opener before or after the dialog closes. Let the
     // overlay's MutationObserver queue its own focus restoration first, in case the opener survives.
     let cancelled = false;
     queueMicrotask(() => {
       window.setTimeout(() => {
         if (cancelled) return;
-        wasEmptyHomeRef.current = false;
+        setPendingCreatedSpaceId(undefined);
         const { activeElement, body } = scroll.ownerDocument;
         if (activeElement && activeElement !== body && activeElement.isConnected) return;
-        scroll
-          .querySelector<HTMLElement>(
+        const categoryId = makeNavCategoryId('home', 'space', readyCreatedSpaceId);
+        const targets = [
+          ...scroll.querySelectorAll<HTMLElement>(
             'button[data-category-id^="home|space|"], [data-home-room-action="new-space"]'
-          )
-          ?.focus({ preventScroll: true });
+          ),
+        ];
+        const target =
+          targets.find((element) => element.dataset.categoryId === categoryId) ?? targets[0];
+        target?.focus({ preventScroll: true });
       }, 0);
     });
     return () => {
       cancelled = true;
     };
-  }, [isEmptyHome, createSpaceModalOpen]);
+  }, [readyCreatedSpaceId]);
 
   const visibleDirectRooms = useMemo(
     () => selectRenderedDirectRooms(humanDms, selectedRoomId, directClosed, showAllDms),
@@ -326,7 +338,12 @@ export function Home() {
           action="create-space"
           icon={Icons.SpacePlus}
           label={t('nav.createSpace')}
-          onSelect={handleCreateSpace}
+          onSelect={() =>
+            openCreateSpace(undefined, {
+              navigateOnCreate: false,
+              onCreated: setPendingCreatedSpaceId,
+            })
+          }
         />
       )}
     </NavCategory>
