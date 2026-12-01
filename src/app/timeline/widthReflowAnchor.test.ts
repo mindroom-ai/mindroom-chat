@@ -138,3 +138,41 @@ it.each([true, false])(
     );
   }
 );
+
+it.each([
+  { open: false, summaryY: 90, anchor: 'answer' },
+  { open: false, summaryY: 125, anchor: 'summary' },
+  { open: true, summaryY: 90, anchor: 'notes' },
+] as const)(
+  'anchors to $anchor with details open=$open and summary at $summaryY',
+  ({ open, summaryY, anchor }) => {
+    const scroller = document.createElement('div');
+    const rowEl = document.createElement('div');
+    const details = document.createElement('details');
+    details.open = open;
+    const summary = document.createElement('summary');
+    const block = (text: string, top: number) => {
+      const p = document.createElement('p');
+      p.textContent = text;
+      p.getBoundingClientRect = () => new DOMRect(0, top, 600, 22);
+      return p;
+    };
+    const blocks = {
+      summary: block('Harbor log', summaryY),
+      notes: block('Record the depth at the wooden pier.', 150),
+      answer: block('The ferry leaves from the outer dock.', 240),
+    };
+    summary.append(blocks.summary);
+    details.append(summary, blocks.notes);
+    rowEl.append(details, blocks.answer);
+    scroller.append(rowEl);
+    scroller.getBoundingClientRect = rowEl.getBoundingClientRect = () =>
+      new DOMRect(0, 0, 600, 500);
+
+    const expected = blocks[anchor];
+    expect(findVisibleBlockInRow(rowEl, scroller, 120)).toEqual({
+      element: expected,
+      viewportY: expected.getBoundingClientRect().top,
+    });
+  }
+);

@@ -128,6 +128,9 @@ export function findVisibleBlockInRow(rowEl: Element, scrollEl: HTMLElement, top
     // A block can move under the fold's clip even when the row stays the same height.
     const clip = element.closest(COLLAPSED_MESSAGE_SELECTOR);
     if (clip && rowEl.contains(clip)) continue;
+    // Chromium can report nonzero boxes in a closed details body; only its first summary shows.
+    const closedBody = element.closest('details:not([open]) > :not(summary:first-of-type)');
+    if (closedBody && rowEl.contains(closedBody.parentElement)) continue;
     const { top, bottom } = element.getBoundingClientRect();
     if (bottom <= top || rowBottom <= line || bottom <= line + 1 || top >= rowBottom) continue;
     const block = { element, viewportY: top - viewport.top };
