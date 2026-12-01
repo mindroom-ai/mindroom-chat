@@ -1962,7 +1962,6 @@ export const deleteThreadEventsFromCache = (
   eventIds: string[]
 ): Promise<void> => deleteScopedEventsFromCache(sessionId, roomId, threadId, eventIds);
 
-/** Stamp eviction recency for all supplied scopes without disturbing other meta fields. */
 type OpenStamp = { roomId: string; scope: string; openedTs: number; lease: CacheStoreWriteLease };
 const pendingOpenStamps = new Map<
   string,
@@ -1995,6 +1994,7 @@ const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp
   });
 };
 
+/** Coalesce queued stamps, then seal the batch before opening its transaction. */
 const noteScopesOpened = (sessionId: string, roomId: string, scopes: readonly string[]) => {
   let pending = pendingOpenStamps.get(sessionId);
   if (!pending) {

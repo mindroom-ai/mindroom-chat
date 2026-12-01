@@ -313,16 +313,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [rowDataRevision, threadEvents, threadTimelineSet]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
-  const revealed = useMemo(() => {
-    const current = pluginRevealedRef.current;
-    if ((!eventId || current.has(eventId)) && (!focusEventId || current.has(focusEventId)))
-      return current;
-    const next = new Set(current);
+  const previousRevealed = pluginRevealedRef.current;
+  if (
+    (eventId && !previousRevealed.has(eventId)) ||
+    (focusEventId && !previousRevealed.has(focusEventId))
+  ) {
+    const next = new Set(previousRevealed);
     if (eventId) next.add(eventId);
     if (focusEventId) next.add(focusEventId);
     pluginRevealedRef.current = next;
-    return next;
-  }, [eventId, focusEventId]);
+  }
+  const revealed = pluginRevealedRef.current;
   const isHiddenByPlugin = useCallback(
     (event: MatrixEvent) => isPluginHiddenRow(event, getRowContent, threadRowHidden, revealed),
     [getRowContent, threadRowHidden, revealed]

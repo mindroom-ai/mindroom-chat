@@ -158,7 +158,7 @@ export const useVoiceTranscriptPlan = (
   const last = useRef(NO_VOICE_TRANSCRIPTS);
   // Each firing re-arms while still pending (an early timer or a clock moved back), so it ends.
   const [tick, refresh] = useForceUpdate();
-  const nextExpiry = useMemo(() => {
+  const { plan, nextExpiry } = useMemo(() => {
     void tick;
     const plan = planVoiceTranscripts(input);
     if (!sameVoiceTranscriptPlan(plan, last.current)) last.current = plan;
@@ -170,14 +170,14 @@ export const useVoiceTranscriptPlan = (
           expiry = Math.min(expiry, event.localTimestamp + TRANSCRIBING_MS);
       }
     }
-    return expiry;
+    return { plan: last.current, nextExpiry: expiry };
   }, [input, tick]);
   useEffect(() => {
     if (!Number.isFinite(nextExpiry)) return undefined;
     const timer = setTimeout(refresh, Math.max(0, nextExpiry - Date.now()));
     return () => clearTimeout(timer);
   }, [nextExpiry, refresh, tick]);
-  return last.current;
+  return plan;
 };
 
 const TRANSCRIPT_PREFIX = '🎤 ';
