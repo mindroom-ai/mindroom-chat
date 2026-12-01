@@ -18,7 +18,14 @@ export type ThreadSummaryHistory = {
   sdkLoaded: boolean;
   canPaginateBack: boolean;
   hasMoreCachedBack: boolean;
+  prefixComplete?: boolean;
 };
+
+export const isThreadHistoryComplete = (history: ThreadSummaryHistory): boolean =>
+  history.sdkLoaded &&
+  !history.canPaginateBack &&
+  !history.hasMoreCachedBack &&
+  (history.prefixComplete ?? true);
 
 type PlanOptions = {
   history: ThreadSummaryHistory;
@@ -46,8 +53,7 @@ export const planThreadSummaryTimeline = (
   }: PlanOptions
 ): ThreadSummaryTimelinePlan => {
   // Only then is the earliest summary given also the thread's first.
-  const historyStartLoaded =
-    history.sdkLoaded && !history.canPaginateBack && !history.hasMoreCachedBack;
+  const historyStartLoaded = isThreadHistoryComplete(history);
   const hiddenEventIds = new Set<string>();
   const markersByEventId = new Map<string, ThreadSummaryMarkerPlan>();
   let previousSummaryText: string | undefined;

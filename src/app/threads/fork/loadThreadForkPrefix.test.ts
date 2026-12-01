@@ -34,7 +34,10 @@ const ids = (events: MatrixEvent[]) => events.map((event) => event.getId());
 /** A loader over fixed threads; keys are either `roomId|threadId` or `threadId`. */
 const loaderOf = (threads: Record<string, MatrixEvent[]>) =>
   vi.fn((roomId: string, threadId: string) =>
-    Promise.resolve(threads[`${roomId}|${threadId}`] ?? threads[threadId] ?? [])
+    Promise.resolve({
+      events: threads[`${roomId}|${threadId}`] ?? threads[threadId] ?? [],
+      complete: true,
+    })
   );
 
 afterEach(() => {
@@ -45,7 +48,7 @@ describe('loadThreadForkPrefix', () => {
   it('is empty for a root that is no fork', async () => {
     const loadThreadEvents = loaderOf({});
     const prefix = await loadThreadForkPrefix({ loadThreadEvents }, root('$f', 10));
-    expect(prefix).toEqual({ events: [], parent: undefined });
+    expect(prefix).toEqual({ events: [], parent: undefined, complete: true });
     expect(loadThreadEvents).not.toHaveBeenCalled();
   });
 
@@ -62,6 +65,7 @@ describe('loadThreadForkPrefix', () => {
     });
     const prefix = await loadThreadForkPrefix({ loadThreadEvents }, root('$f', 10, parent));
     expect(ids(prefix.events)).toEqual(['$p', '$a', '$b']);
+    expect(prefix.complete).toBe(true);
     expect(prefix.parent).toEqual(parent);
     expect(loadThreadEvents).toHaveBeenCalledWith(ROOM_A, '$p', '$b');
   });
@@ -118,20 +122,34 @@ describe('loadThreadForkPrefix', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a found fork point but marks a truncated parent incomplete', async () => {
+    const prefix = await loadThreadForkPrefix(
+      {
+        loadThreadEvents: async () => ({
+          events: [root('$p', 1), message('$a', 2, '$p')],
+          complete: false,
+        }),
+      },
+      root('$f', 10, { threadId: '$p', eventId: '$a' })
+    );
+    expect(ids(prefix.events)).toEqual(['$p', '$a']);
+    expect(prefix.complete).toBe(false);
+  });
+
   it('ignores a parent without messages', async () => {
     const parent = { threadId: '$gone', eventId: '$e' };
     const prefix = await loadThreadForkPrefix(
       { loadThreadEvents: loaderOf({}) },
       root('$f', 10, parent)
     );
-    expect(prefix).toEqual({ events: [], parent });
+    expect(prefix).toEqual({ events: [], parent, complete: false, unavailable: true });
   });
 
   it('ignores a parent that lacks the fork point', async () => {
     const parent = { threadId: '$p', eventId: '$missing' };
     const loadThreadEvents = loaderOf({ $p: [root('$p', 1), message('$a', 2, '$p')] });
     const prefix = await loadThreadForkPrefix({ loadThreadEvents }, root('$f', 10, parent));
-    expect(prefix).toEqual({ events: [], parent });
+    expect(prefix).toEqual({ events: [], parent, complete: false, unavailable: true });
   });
 
   it('keeps the parents resolved below a missing grandparent', async () => {

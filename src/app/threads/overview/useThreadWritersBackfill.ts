@@ -163,7 +163,8 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
             const expected = (latestRef.current.records.get(rootId) ?? available.get(rootId))
               ?.status.replyCount;
             complete =
-              page.relationSnapshotComplete === true || replyCount >= (expected ?? Infinity);
+              !page.hasMoreBefore &&
+              (page.relationSnapshotComplete === true || replyCount >= (expected ?? Infinity));
             recordThreadWriters(room, rootId, writerIds, complete);
           }
           cacheRead.set(rootId, complete);

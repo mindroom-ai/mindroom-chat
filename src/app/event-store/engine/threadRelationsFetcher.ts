@@ -59,14 +59,21 @@ export async function fetchAllThreadRelations(
   roomId: string,
   threadId: string,
   batchSize: number,
-  isAborted: () => boolean
+  isAborted: () => boolean,
+  { drainToStart = false }: { drainToStart?: boolean } = {}
 ): Promise<ThreadRelationPageResult | null> {
   const mapper = mx.getEventMapper();
   const allBatches: MatrixEvent[][] = [];
   let nextBatchToken: string | undefined;
+  const visitedTokens = new Set<string>();
   let totalEventCount = 0;
 
-  for (let iteration = 0; iteration < MAX_THREAD_FETCH_ITERATIONS; iteration += 1) {
+  const maxPages = drainToStart ? 2000 : MAX_THREAD_FETCH_ITERATIONS;
+  for (let iteration = 0; iteration < maxPages && !isAborted(); iteration += 1) {
+    if (nextBatchToken) {
+      if (visitedTokens.has(nextBatchToken)) break;
+      visitedTokens.add(nextBatchToken);
+    }
     // eslint-disable-next-line no-await-in-loop
     const [err, relData] = await to(
       mx.fetchRelations(roomId, threadId, null, null, {
@@ -77,7 +84,10 @@ export async function fetchAllThreadRelations(
       })
     );
     if (err || !relData) {
-      if (iteration === 0) return null;
+      if (iteration === 0) {
+        if (err && drainToStart) throw err;
+        return null;
+      }
       break;
     }
     if (isAborted()) return null;
@@ -90,7 +100,7 @@ export async function fetchAllThreadRelations(
     totalEventCount += batchEvents.length;
     nextBatchToken = relData.next_batch ?? undefined;
 
-    if (!nextBatchToken || totalEventCount >= MAX_THREAD_FETCH_EVENTS) break;
+    if (!nextBatchToken || (!drainToStart && totalEventCount >= MAX_THREAD_FETCH_EVENTS)) break;
   }
 
   if (isAborted()) return null;

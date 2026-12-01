@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { ThreadConversationCost } from '../event-store/threads/threadConversationCost';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
-import { formatCostUsd } from '../messages/agent-run/aiRunDisplay';
+import { formatCostUsd, formatLowerBoundCostUsd } from '../messages/agent-run/aiRunDisplay';
 
 /** What a thread is doing now, as the stores tell it. */
 export type ThreadLiveStatus = {
@@ -85,7 +85,10 @@ export const threadLiveStatusRows = (
   const lastReply = status.cost?.replies.at(-1);
   const total = lastReply && status.cost?.byEventId.get(lastReply.eventId)?.usd;
   if (status.cost && total !== undefined) {
-    const amount = formatCostUsd(total, language);
+    const amount = (status.cost.complete ? formatCostUsd : formatLowerBoundCostUsd)(
+      total,
+      language
+    );
     rows.push({
       key: 'cost',
       label: t('mindroomUi.messages.mindroomReplyDetails.cost'),

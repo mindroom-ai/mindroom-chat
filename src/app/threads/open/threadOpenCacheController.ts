@@ -11,7 +11,8 @@ import {
   createPreferLiveEventMapper,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
-import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine/threadRelationsFetcher';
+import { MAX_THREAD_FETCH_ITERATIONS } from '../../event-store/engine';
+import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import {
   getAuthoritativeCachedThreadReplyCount,
   isCompleteCachedThreadSnapshot,
@@ -180,19 +181,20 @@ export const refreshLatestThreadSlice = async (
   }
   if (!currentThread) return undefined;
   const threadTimelineSet = currentThread.getUnfilteredTimelineSet();
+  const visitedTokens = new Set<string>();
   for (let iteration = 0; iteration < MAX_THREAD_FETCH_ITERATIONS; iteration += 1) {
     if (shouldAbortRefresh()) return undefined;
 
     const linkedTimelines = getLinkedTimelines(threadTimelineSet.getLiveTimeline());
     const firstTimeline = linkedTimelines[0];
-    if (!firstTimeline?.getPaginationToken(Direction.Backward)) break;
+    const token = firstTimeline?.getPaginationToken(Direction.Backward);
+    if (!firstTimeline || !token || visitedTokens.has(token)) break;
+    visitedTokens.add(token);
 
-    const [err, didPaginate] = await to(
-      mx.paginateEventTimeline(firstTimeline, {
-        backwards: true,
-        limit: THREAD_BATCH_SIZE,
-      })
-    );
+    const paginate = () =>
+      to(mx.paginateEventTimeline(firstTimeline, { backwards: true, limit: THREAD_BATCH_SIZE }));
+    let [err, didPaginate] = await paginate();
+    if (err && !shouldAbortRefresh()) [err, didPaginate] = await paginate();
     if (err || didPaginate === false) break;
   }
 
@@ -218,7 +220,9 @@ export const refreshLatestThreadSlice = async (
       rootEvent,
       backwardToken,
       true,
-      snapshotComplete
+      snapshotComplete,
+      rootEvent ? getKnownThreadReplyCount(rootEvent) : undefined,
+      backwardToken === null
     );
   }
 

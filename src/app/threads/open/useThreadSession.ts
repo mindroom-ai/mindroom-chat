@@ -32,6 +32,7 @@ const initialState = {
   open: {
     loadError: false,
     initialCacheHydrated: false,
+    completeCacheHydrated: false,
     sdkReady: false,
     latestPending: false,
     firstPaintHeld: false,
@@ -315,6 +316,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 open: {
                   ...current.open,
                   initialCacheHydrated: true,
+                  completeCacheHydrated: complete,
                   loadError: networkLoadError && !complete,
                   latestPending: complete ? false : current.open.latestPending,
                 },
@@ -381,6 +383,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               ? getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline())[0]
               : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
+            const unprovenCachedStart =
+              !shouldScrollToLatestOnOpen &&
+              cachedPage?.beforeToken === null &&
+              !cachedPage.snapshotComplete;
             if (cacheResult?.shouldContinue === false) {
               if (cachedPage?.relationSnapshotComplete) {
                 firstTimeline?.setPaginationToken(null, Direction.Backward);
@@ -406,14 +412,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   : current.history,
                 timelineRevision: current.timelineRevision + 1,
               }));
-              return;
+              if (startsAtRoot) return;
+            } else {
+              reconcileCachedThreadBackwardToken({
+                cachedPage: unprovenCachedStart ? undefined : cachedPage,
+                firstThreadTimeline: firstTimeline,
+                threadEvents,
+                threadId,
+              });
             }
-            reconcileCachedThreadBackwardToken({
-              cachedPage,
-              firstThreadTimeline: firstTimeline,
-              threadEvents,
-              threadId,
-            });
             if (shouldScrollToLatestOnOpen) {
               publish((current) => ({ ...current, open: { ...current.open, sdkReady: true } }));
               const refreshed = await refreshLatest(threadId, {
@@ -431,7 +438,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },
-                history: hasForwardGap ? current.history : { ...current.history, tailLoaded: true },
+                history: {
+                  ...current.history,
+                  tailLoaded: current.history.tailLoaded || !hasForwardGap,
+                  hasMoreCachedBack:
+                    unprovenCachedStart ||
+                    (firstTimeline?.getPaginationToken(Direction.Backward) !== null &&
+                      current.history.hasMoreCachedBack),
+                },
                 timelineRevision: current.timelineRevision + 1,
               }));
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
@@ -443,7 +457,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               shouldScrollToLatestOnOpen,
               threadId,
             });
-            if (shouldScrollToLatestOnOpen) pinThreadToBottomOnOpen();
+            if (shouldScrollToLatestOnOpen && !cacheComplete) pinThreadToBottomOnOpen();
             if (!shouldScrollToLatestOnOpen && eventId && eventId !== threadId) {
               await runThreadOpenTargetEvent({
                 eventId,

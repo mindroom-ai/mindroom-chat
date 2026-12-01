@@ -26,11 +26,12 @@ const cost = (usd: number[], complete: boolean): ThreadConversationCost => {
   const replies = usd.map((value, index) => ({ eventId: `$r${index}`, usd: value }));
   return {
     complete,
+    historyComplete: complete,
     replies,
     byEventId: new Map(
       replies.map(({ eventId, usd: value }, index) => {
         sum += value;
-        return [eventId, { usd: sum, replyCount: index + 1 }];
+        return [eventId, { usd: sum, replyCount: index + 1, hasUnknownCost: false }];
       })
     ),
     tokensByEventId: new Map(),

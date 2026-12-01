@@ -4,25 +4,11 @@ import {
   MatrixEventEvent,
   RelationType,
   RoomEvent,
-  type MatrixClient,
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
-import {
-  createPreferLiveEventMapper,
-  loadThreadCachedSnapshot,
-} from '../../event-store/cache/eventRepository';
-import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
-import { isCompleteCachedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
-import { fetchRoomEventFor } from '../../event-store/cache/useRoomEvent';
-import { isJoinedRoom } from '../../navigation/routeVisibility';
-import {
-  enqueueThreadBackfillJob,
-  MAX_THREAD_FETCH_ITERATIONS,
-  useSyncEngine,
-  type BackfillScheduler,
-} from '../../event-store/engine';
+import { useSyncEngine } from '../../event-store/engine';
 import { parseThreadForkRef } from '../../event-store/threads/threadFork';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
@@ -31,117 +17,10 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { loadThreadForkPrefix, type ThreadForkPrefix } from './loadThreadForkPrefix';
-
-type Sources = {
-  mx: MatrixClient;
-  room: Room;
-  sessionId: string | undefined;
-  scheduler: BackfillScheduler;
-  isCurrent: () => boolean;
-};
-
-const resolveHopRoom = (
-  mx: MatrixClient,
-  currentRoom: Room,
-  hopRoomId: string
-): Room | undefined => {
-  if (hopRoomId === currentRoom.roomId) return currentRoom;
-  const candidate = mx.getRoom(hopRoomId);
-  return isJoinedRoom(candidate) ? candidate ?? undefined : undefined;
-};
-
-const uniqueEvents = (events: (MatrixEvent | null | undefined)[]): MatrixEvent[] => {
-  const byId = new Map<string, MatrixEvent>();
-  events.forEach((event) => {
-    const eventId = event?.getId();
-    if (event && eventId && !byId.has(eventId)) byId.set(eventId, event);
-  });
-  return [...byId.values()];
-};
+import { loadThreadHistory, resolveHopRoom } from './loadThreadHistory';
 
 const holds = (events: MatrixEvent[], eventId: string): boolean =>
   events.some((event) => event.getId() === eventId);
-
-/** The cached thread, when the cache holds all of it and the fork point. */
-const cachedThreadEvents = async (
-  { mx, room, sessionId, isCurrent }: Sources,
-  threadId: string,
-  forkPointId: string
-) => {
-  if (!sessionId) return undefined;
-  const snapshot = await loadThreadCachedSnapshot({
-    sessionId,
-    roomId: room.roomId,
-    threadId,
-    limit: THREAD_BATCH_SIZE,
-    maxPages: MAX_THREAD_FETCH_ITERATIONS,
-    mapEvent: createPreferLiveEventMapper(room, mx.getEventMapper()),
-    shouldContinue: isCurrent,
-  }).catch(() => undefined);
-  if (!snapshot || !holds(snapshot.events, forkPointId)) return undefined;
-  const whole = isCompleteCachedThreadSnapshot({
-    room,
-    threadId,
-    rootEvent: room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
-    cachedRootEvent: snapshot.events.find((event) => event.getId() === threadId),
-    cachedEvents: snapshot.events,
-    beforeToken: snapshot.beforeToken,
-    hasMoreBefore: snapshot.hasMoreBefore,
-    expectedReplyCount: snapshot.expectedReplyCount,
-    snapshotComplete: snapshot.snapshotComplete === true,
-    tailLoaded: snapshot.tailLoaded === true,
-  });
-  return whole ? snapshot.events : undefined;
-};
-
-/**
- * The thread from the server's `/relations`, through the engine's backfill job, with its root. The
- * job may be shared with other consumers, so the engine owns its cancellation; a fetch that
- * stopped before the thread's start keeps the newest events it read.
- */
-const backfilledThreadEvents = async (
-  { mx, room, sessionId, scheduler, isCurrent }: Sources,
-  threadId: string
-): Promise<MatrixEvent[]> => {
-  if (!isCurrent()) return [];
-  const page = await enqueueThreadBackfillJob({
-    mx,
-    scheduler,
-    room,
-    threadId,
-    priority: 0,
-  }).catch(() => null);
-  if (!page) return [];
-  const root =
-    room.getThread(threadId)?.rootEvent ??
-    room.findEventById(threadId) ??
-    (await fetchRoomEventFor(mx, sessionId, room.roomId, threadId, threadId).catch(
-      () => undefined
-    ));
-  return uniqueEvents([root, ...page.events]);
-};
-
-/**
- * A parent thread's events: the cache's when it holds all of them and the fork point, otherwise
- * the server's. Not the SDK thread's: a thread opened from the cache keeps its older replies beside
- * it. Loaded copies get their edits and redactions and are decrypted.
- */
-const loadParentThreadEvents = async (
-  sources: Sources,
-  threadId: string,
-  forkPointId: string
-): Promise<MatrixEvent[]> => {
-  const events =
-    (await cachedThreadEvents(sources, threadId, forkPointId)) ??
-    (await backfilledThreadEvents(sources, threadId));
-  hydrateCachedEvents({ room: sources.room, events });
-  await Promise.all(
-    events
-      .flatMap((event) => [event, getAppliedEdit(event)])
-      .map((event) => event && sources.mx.decryptEventIfNeeded(event).catch(() => undefined))
-  );
-  return events;
-};
 
 /** The message an edit or a redaction changes. */
 const changedEventId = (event: MatrixEvent): string | undefined => {
@@ -154,11 +33,13 @@ const changedEventId = (event: MatrixEvent): string | undefined => {
 type Loaded = {
   rootId: string | undefined;
   parentKey: string;
+  reloads: number;
   prefix: ThreadForkPrefix;
   watchedRoomIds: ReadonlySet<string>;
 };
 
-const NOT_A_FORK: ThreadForkPrefix = { events: [] };
+const NOT_A_FORK: ThreadForkPrefix = { events: [], complete: true };
+const UNKNOWN_PREFIX: ThreadForkPrefix = { events: [], complete: false };
 
 /**
  * The prefix of the fork whose root is `root`: its parents' messages up to each fork point. It is
@@ -200,23 +81,21 @@ export const useThreadForkPrefix = (
     const loadThreadEvents = (hopRoomId: string, threadId: string, forkPointId: string) => {
       if (hopRoomId !== room.roomId) watchedRoomIds.add(hopRoomId);
       const hopRoom = resolveHopRoom(mx, room, hopRoomId);
-      if (!hopRoom) return Promise.resolve([]);
-      const sources: Sources = {
-        mx,
-        room: hopRoom,
-        sessionId,
-        scheduler,
-        isCurrent: () => current,
-      };
-      return loadParentThreadEvents(sources, threadId, forkPointId);
+      if (!hopRoom) return Promise.resolve({ ...UNKNOWN_PREFIX, unavailable: true });
+      return loadThreadHistory(
+        { mx, room: hopRoom, sessionId, scheduler, isCurrent: () => current },
+        threadId,
+        { forkPointId }
+      );
     };
     void loadThreadForkPrefix({ loadThreadEvents, roomId: room.roomId }, shownRoot)
       .catch((error: unknown): ThreadForkPrefix => {
         console.warn('[threadFork] prefix load failed', error);
-        return { events: [], parent: parseThreadForkRef(shownRoot.getOriginalContent()) };
+        return { ...UNKNOWN_PREFIX, parent: parseThreadForkRef(shownRoot.getOriginalContent()) };
       })
       .then((prefix) => {
-        if (current) setLoaded({ rootId: shownRoot.getId(), parentKey, prefix, watchedRoomIds });
+        if (current)
+          setLoaded({ rootId: shownRoot.getId(), parentKey, prefix, watchedRoomIds, reloads });
       });
     return () => {
       current = false;
@@ -293,8 +172,13 @@ export const useThreadForkPrefix = (
   return useMemo(() => {
     // The held events change in place; a new list tells consumers so.
     void revision;
-    if (!root || !parentKey) return NOT_A_FORK;
-    if (!shown) return { events: [], parent: parseThreadForkRef(root.getOriginalContent()) };
-    return { ...shown.prefix, events: [...shown.prefix.events] };
-  }, [parentKey, revision, root, shown]);
+    if (!root) return UNKNOWN_PREFIX;
+    if (!parentKey) return isUnreadableYet(root) ? UNKNOWN_PREFIX : NOT_A_FORK;
+    if (!shown) return { ...UNKNOWN_PREFIX, parent: parseThreadForkRef(root.getOriginalContent()) };
+    return {
+      ...shown.prefix,
+      events: [...shown.prefix.events],
+      complete: shown.prefix.complete && shown.reloads === reloads && !isUnreadableYet(root),
+    };
+  }, [parentKey, reloads, revision, root, shown]);
 };

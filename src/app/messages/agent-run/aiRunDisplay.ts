@@ -36,6 +36,16 @@ export const formatCostUsd = (usd: number, locale?: string): string => {
   return currency({ maximumSignificantDigits: 2 }).format(usd);
 };
 
+/** A lower bound cannot round up to the next cent or significant digit. */
+export const formatLowerBoundCostUsd = (usd: number, locale?: string): string => {
+  // Sums are integer micro-dollars on the wire. Work in those units so e.g. $0.29
+  // stays at 29 cents instead of losing one to a floating-point multiplication.
+  const rounded = Math.round(usd * 1_000_000);
+  const micros = rounded / 1_000_000 > usd ? rounded - 1 : rounded;
+  const step = usd >= 0.1 ? 10_000 : 10 ** Math.max(0, String(micros).length - 2);
+  return formatCostUsd((Math.floor(micros / step) * step) / 1_000_000, locale);
+};
+
 /** A share of a bar, such as 82.6 %, in the reader's number style. */
 export const formatAiRunPercentage = (percentage: number, locale?: string): string =>
   new Intl.NumberFormat(locale, {

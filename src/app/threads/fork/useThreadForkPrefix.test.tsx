@@ -39,7 +39,8 @@ vi.mock('../../event-store/cache/eventRepository', async (original) => ({
     }
   ),
 }));
-vi.mock('../../event-store/cache/threadCacheSnapshot', () => ({
+vi.mock('../../event-store/cache/threadCacheSnapshot', async (original) => ({
+  ...(await original<typeof import('../../event-store/cache/threadCacheSnapshot')>()),
   isCompleteCachedThreadSnapshot: () => true,
 }));
 
@@ -359,10 +360,8 @@ describe('useThreadForkPrefix and a redaction of a prefix message', () => {
     cache.load.mockClear();
     const mx = newClient();
     // The parent's SDK thread has not loaded its replies, so the prefix comes from the cache.
-    const unloadedThread = Object.assign(new EventEmitter(), {
-      id: '$p',
+    const unloadedThread = Object.assign(new EventEmitter(), sdkThreadOf([], undefined), {
       initialEventsFetched: false,
-      events: [],
       timelineSet: { removeEvent: vi.fn() },
     }) as unknown as Thread;
     const room = realRoom(mx, unloadedThread);
@@ -501,6 +500,8 @@ describe('useThreadForkPrefix for cross-room forks', () => {
     const view = await renderPrefix(targetRoom, mx, {} as BackfillScheduler, crossRoot);
     expect(view.results.at(-1)!).toEqual({
       events: [],
+      complete: false,
+      unavailable: true,
       parent: { roomId: sourceRoomId, threadId: '$p', eventId: '$a' },
     });
     expect(cache.load).not.toHaveBeenCalled();

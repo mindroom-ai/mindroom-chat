@@ -1,3 +1,6 @@
+import 'fake-indexeddb/auto';
+import * as eventRepository from '../event-store/cache/eventRepository';
+import { saveThreadEventsToCache } from '../event-store/cache/db/cacheStoreEvents';
 import React from 'react';
 import {
   ClientEvent,
@@ -26,7 +29,11 @@ import { ThreadLiveStatusRows } from './ThreadLiveStatusRows';
 
 // Stands in for what a thread's events say it waits on, when a test sets it.
 const signals = vi.hoisted(() => ({
+  sessionId: undefined as string | undefined,
   read: undefined as ((now: number) => Partial<ThreadSignals>) | undefined,
+}));
+vi.mock('../matrix/session/useSessionStore', () => ({
+  useActiveSession: () => ({ sessionId: signals.sessionId }),
 }));
 vi.mock('./cross-room/threadSignals', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./cross-room/threadSignals')>();
@@ -145,6 +152,7 @@ describe('ThreadLiveStatusRows', () => {
     if (renderer) act(() => renderer?.unmount());
     renderer = undefined;
     signals.read = undefined;
+    signals.sessionId = undefined;
     clearLongTextHydrationCache();
     vi.useRealTimers();
     Thread.hasServerSideSupport = previousThreadSupport;
@@ -166,6 +174,45 @@ describe('ThreadLiveStatusRows', () => {
     const { mx, room } = await setup([reply('$plain', 2000, {})]);
 
     expect(textOf(render(mx, room, false))).toEqual([]);
+  });
+
+  it('reads complete history from IndexedDB without fetching it on hover', async () => {
+    const { mx, room } = await setup([priced]);
+    const thread = room.getThread(ROOT)!;
+    signals.sessionId = 'cost-hover';
+    const older = reply('$cached', 1500, {
+      'io.mindroom.ai_run': { version: 1, status: 'completed', cost: { usd: '0.25' } },
+    });
+    await saveThreadEventsToCache(
+      signals.sessionId,
+      ROOM_ID,
+      ROOT,
+      [older.event, priced.event],
+      thread.rootEvent?.event,
+      null,
+      true,
+      true,
+      2,
+      true
+    );
+    vi.mocked(mx.http.authedRequest).mockClear();
+    const cacheRead = vi.spyOn(eventRepository, 'loadThreadCachedSnapshot');
+    const rows = render(mx, room, false);
+    expect(textOf(rows)).toContain('≥ $0.50');
+    await vi.waitFor(async () => {
+      await act(async () => undefined);
+      expect(textOf(rows)).toEqual(['Cost', '$0.75']);
+    });
+    const newer = reply('$newer', 3500, {
+      'io.mindroom.ai_run': { version: 1, status: 'completed', cost: { usd: '0.10' } },
+    });
+    await act(async () => {
+      thread.addEvents([newer], false);
+      mx.emit(ClientEvent.Event, newer);
+    });
+    expect(textOf(rows)).toEqual(['Cost', '$0.85']);
+    expect(cacheRead).toHaveBeenCalledOnce();
+    expect(mx.http.authedRequest).not.toHaveBeenCalled();
   });
 
   it('shows what a busy thread runs and what it cost', async () => {

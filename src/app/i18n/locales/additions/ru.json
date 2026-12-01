@@ -1602,6 +1602,9 @@
         "nameChose": "Выбор: {{name}}"
       },
       "mindroomReplyDetails": {
+        "calculating": "Вычисление…",
+        "someSpendUnknown": "{{replies}} · часть расходов неизвестна",
+        "retryHistory": "Повторить",
         "subagents": "Субагенты",
         "writtenToCache": "Записано в кеш",
         "notCached": "Без кеша",

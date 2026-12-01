@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -39,13 +40,14 @@ const reply: AiRunInfo = {
 const thread = (
   costs: number[],
   complete = true,
-  tokens: AiRunTokenCounts[] = []
+  tokens: AiRunTokenCounts[] = [],
+  unknown = false
 ): ThreadConversationCost => {
   let total = 0;
-  const byEventId = new Map<string, { usd: number; replyCount: number }>();
+  const byEventId = new Map<string, { usd: number; replyCount: number; hasUnknownCost: boolean }>();
   const replies = costs.map((usd, index) => {
     total += usd;
-    byEventId.set(`$r${index + 1}`, { usd: total, replyCount: index + 1 });
+    byEventId.set(`$r${index + 1}`, { usd: total, replyCount: index + 1, hasUnknownCost: unknown });
     return { eventId: `$r${index + 1}`, usd };
   });
   let counts: AiRunTokenCounts = {};
@@ -55,10 +57,19 @@ const thread = (
       AI_RUN_TOKEN_KINDS.forEach((kind) => {
         if (reply[kind]) counts[kind] = (counts[kind] ?? 0) + reply[kind];
       });
-      return [`$r${index + 1}`, { counts, replyCount: index + 1 }] as const;
+      return [
+        `$r${index + 1}`,
+        { counts, replyCount: index + 1, hasUnknownUsage: unknown },
+      ] as const;
     })
   );
-  return { complete, byEventId, replies, tokensByEventId };
+  return {
+    complete: complete && !unknown,
+    historyComplete: complete,
+    byEventId,
+    replies,
+    tokensByEventId,
+  };
 };
 
 let container: HTMLDivElement;
@@ -73,10 +84,17 @@ afterEach(() => {
   container.remove();
 });
 
-const render = (info: AiRunInfo, eventId?: string, cost?: ThreadConversationCost) =>
+const render = (
+  info: AiRunInfo,
+  eventId?: string,
+  cost?: ThreadConversationCost,
+  loadFullCost?: NonNullable<
+    ComponentProps<typeof ThreadConversationCostProvider>['value']
+  >['loadFullCost']
+) =>
   act(() => {
     root.render(
-      <ThreadConversationCostProvider value={cost}>
+      <ThreadConversationCostProvider value={{ cost, loadFullCost }}>
         <ReplyDetails info={info} eventId={eventId} />
       </ThreadConversationCostProvider>
     );
@@ -133,6 +151,61 @@ describe('ReplyDetails', () => {
 
     expect(costCard()?.textContent).toContain('≥ $0.0097');
     expect(costCard()?.textContent).toContain('3 loaded replies');
+  });
+
+  it('keeps exact numbering when all replies are loaded but spend is unknown', () => {
+    render(reply, '$r2', thread([0.12, 0.006], true, [], true));
+    expect(costCard()?.textContent).toContain('≥ $0.12');
+    expect(costCard()?.textContent).toContain('2 replies · some spend unknown');
+    expect(costCard()?.textContent).not.toContain('loaded replies');
+    expect(bars()[1]?.textContent).toBe('Reply 2: $0.006');
+    expect(caption()).toEqual(['This reply · 2 of 2']);
+  });
+
+  it('does not request history for run metadata alone', async () => {
+    const loader = vi.fn(async () => ({ cost: undefined, failed: true }));
+    render(
+      { modelDisplayName: 'Luna', runId: 'metadata-only' },
+      '$r2',
+      thread([0.02], false),
+      loader
+    );
+    await act(async () => undefined);
+    expect(text()).toContain('Luna');
+    expect(loader).not.toHaveBeenCalled();
+    expect(text()).not.toMatch(/Calculating|Retry/);
+  });
+
+  it('shows a lower bound without Retry when a fork parent is inaccessible', async () => {
+    const loader = vi.fn(async () => ({ cost: undefined, failed: true, unavailable: true }));
+    render(reply, '$r1', undefined, loader);
+    await act(async () => undefined);
+    expect(costCard()?.textContent).toContain('≥ $0.00511 loaded reply');
+    expect(text()).not.toContain('Retry');
+  });
+
+  it('loads on mount without flashing a lower bound and lets the user retry', async () => {
+    let reject!: (error: Error) => void;
+    const loader = vi
+      .fn(() => Promise.resolve({ cost: thread([0.08, 0.046]), failed: false }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, fail) => {
+            reject = fail;
+          })
+      );
+    render(reply, '$r2', thread([0, 0.046], false), loader);
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(costCard()?.textContent).toContain('This reply$0.0051');
+    expect(costCard()?.querySelector('[role="status"]')?.textContent).toBe('Calculating…');
+    expect(costCard()?.textContent).not.toContain('≥');
+    await act(async () => reject(new Error('offline')));
+    expect(costCard()?.textContent).toContain('≥ $0.0462 loaded replies');
+    const retry = costCard()?.querySelector('button');
+    expect(retry?.textContent).toBe('Retry');
+    await act(async () => retry?.click());
+    expect(costCard()?.textContent).toContain('Conversation so far$0.132 replies');
+    expect(costCard()?.textContent).not.toContain('≥');
   });
 
   it('keeps a lower bound numeric for tiny totals', () => {

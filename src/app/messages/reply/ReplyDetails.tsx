@@ -1,11 +1,14 @@
-import React, { ReactNode, useState } from 'react';
+import React, { ReactNode, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { ProviderModelIcon } from '../../ui/ProviderModelIcon';
 import { IconTooltip } from '../../ui/IconTooltip';
 import type { ThreadConversationCost } from '../../event-store/threads/threadConversationCost';
-import { useThreadConversationCost } from '../../event-store/threads/useThreadConversationCost';
+import {
+  useThreadConversationCost,
+  useThreadConversationCostLoader,
+} from '../../event-store/threads/useThreadConversationCost';
 import { AiRunInfo } from '../../matrix/protocol/aiRun';
 import {
   formatAiRunCompactNumber,
@@ -13,6 +16,7 @@ import {
   formatAiRunPercentage,
   formatAiRunTimeToFirstToken,
   formatCostUsd,
+  formatLowerBoundCostUsd,
   formatRunErrorCode,
   getAiRunContextBarSegments,
   getAiRunContextLabel,
@@ -106,7 +110,7 @@ function CostHistory({ threadCost, index }: { threadCost: ThreadConversationCost
   // The reply under the pointer, which the caption names in place of this one. It is kept by
   // event ID, because replies can arrive or be redacted while the dialog is open.
   const [pointedId, setPointedId] = useState<string>();
-  const { replies, complete } = threadCost;
+  const { replies, historyComplete } = threadCost;
   const pointedIndex = replies.findIndex((reply) => reply.eventId === pointedId);
   const pointed = pointedIndex < 0 ? undefined : pointedIndex;
   const start = Math.max(
@@ -118,7 +122,7 @@ function CostHistory({ threadCost, index }: { threadCost: ThreadConversationCost
   // Without older replies the numbers would be wrong, so a reply is named by its cost alone.
   const replyLabel = (position: number) => {
     const cost = formatCostUsd(replies[position]!.usd, language);
-    return complete
+    return historyComplete
       ? t('mindroomUi.messages.mindroomReplyDetails.costHistoryBar', { index: position + 1, cost })
       : cost;
   };
@@ -140,7 +144,7 @@ function CostHistory({ threadCost, index }: { threadCost: ThreadConversationCost
   };
   let caption: string;
   if (pointed !== undefined) caption = replyLabel(pointed);
-  else if (complete) {
+  else if (historyComplete) {
     caption = t('mindroomUi.messages.mindroomReplyDetails.costHistoryPosition', {
       index: index + 1,
       count: replies.length,
@@ -181,7 +185,7 @@ function CostHistory({ threadCost, index }: { threadCost: ThreadConversationCost
       <div className={css.Caption}>
         <span>{caption}</span>
         {/* A long thread shows a window of its replies; the range says which. */}
-        {complete && shown.length < replies.length && (
+        {historyComplete && shown.length < replies.length && (
           <span className={css.Range}>
             {start + 1}–{start + shown.length}
           </span>
@@ -195,25 +199,47 @@ function CostCard({
   costUsd,
   subagentsCostUsd,
   eventId,
+  threadCost,
+  loading,
+  historyFailed,
+  retry,
 }: {
   costUsd: number | undefined;
   subagentsCostUsd: number | undefined;
   eventId?: string;
+  threadCost?: ThreadConversationCost;
+  loading: boolean;
+  historyFailed?: boolean;
+  retry?: ReactNode;
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
-  const threadCost = useThreadConversationCost();
-  const throughReply = eventId ? threadCost?.byEventId.get(eventId) : undefined;
+  const throughReply =
+    (eventId ? threadCost?.byEventId.get(eventId) : undefined) ??
+    (historyFailed
+      ? { usd: (costUsd ?? 0) + (subagentsCostUsd ?? 0), replyCount: 1, hasUnknownCost: true }
+      : undefined);
   const index =
     threadCost && eventId ? threadCost.replies.findIndex((reply) => reply.eventId === eventId) : -1;
-  const conversationCost = throughReply && formatCostUsd(throughReply.usd, language);
+  const historyComplete = threadCost?.historyComplete === true;
+  const exact = historyComplete && !throughReply?.hasUnknownCost;
+  const conversationCost =
+    throughReply && (exact ? formatCostUsd : formatLowerBoundCostUsd)(throughReply.usd, language);
+  const replyCount =
+    throughReply &&
+    t(
+      historyComplete
+        ? 'mindroomUi.messages.mindroomReplyDetails.replyCount'
+        : 'mindroomUi.messages.mindroomReplyDetails.loadedReplyCount',
+      { count: throughReply.replyCount }
+    );
   const subagentsLabel = t('mindroomUi.messages.mindroomReplyDetails.subagents');
   return (
     <section
       className={css.CostCard}
       aria-label={t('mindroomUi.messages.mindroomReplyDetails.cost')}
     >
-      <div className={throughReply ? css.CostFigures.two : css.CostFigures.one}>
+      <div className={throughReply || loading || retry ? css.CostFigures.two : css.CostFigures.one}>
         <div className={css.CostFigure}>
           {costUsd !== undefined && (
             <>
@@ -240,31 +266,38 @@ function CostCard({
             </>
           )}
         </div>
-        {threadCost && throughReply && (
+        {(throughReply || loading || retry) && (
           <div className={css.CostFigure}>
             <span className={css.CostLabel}>
               {t('mindroomUi.messages.mindroomReplyDetails.conversationSoFar')}
             </span>
-            <span className={css.CostValue}>
-              {threadCost.complete
-                ? conversationCost
-                : t('mindroomUi.messages.mindroomReplyDetails.atLeastCost', {
-                    cost: conversationCost,
-                  })}
-            </span>
-            <span className={css.CostNote}>
-              {threadCost.complete
-                ? t('mindroomUi.messages.mindroomReplyDetails.replyCount', {
-                    count: throughReply.replyCount,
-                  })
-                : t('mindroomUi.messages.mindroomReplyDetails.loadedReplyCount', {
-                    count: throughReply.replyCount,
-                  })}
-            </span>
+            {loading ? (
+              <span role="status">{t('mindroomUi.messages.mindroomReplyDetails.calculating')}</span>
+            ) : (
+              <>
+                {conversationCost && (
+                  <span className={css.CostValue}>
+                    {exact
+                      ? conversationCost
+                      : t('mindroomUi.messages.mindroomReplyDetails.atLeastCost', {
+                          cost: conversationCost,
+                        })}
+                  </span>
+                )}
+                <span className={css.CostNote}>
+                  {historyComplete && throughReply?.hasUnknownCost
+                    ? t('mindroomUi.messages.mindroomReplyDetails.someSpendUnknown', {
+                        replies: replyCount,
+                      })
+                    : replyCount}
+                </span>
+                {retry}
+              </>
+            )}
           </div>
         )}
       </div>
-      {threadCost && index >= 0 && threadCost.replies.length > 1 && (
+      {!loading && threadCost && index >= 0 && threadCost.replies.length > 1 && (
         <CostHistory threadCost={threadCost} index={index} />
       )}
     </section>
@@ -274,17 +307,25 @@ function CostCard({
 const TOKEN_VIEWS = ['thisReply', 'conversation'] as const;
 
 /** What this reply's tokens, or in a thread the conversation's through it, were spent on. */
-function Tokens({ info, eventId }: { info: AiRunInfo; eventId: string | undefined }) {
+function Tokens({
+  info,
+  eventId,
+  threadCost,
+}: {
+  info: AiRunInfo;
+  eventId?: string;
+  threadCost?: ThreadConversationCost;
+}) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const [view, setView] = useState<(typeof TOKEN_VIEWS)[number]>('thisReply');
-  const threadCost = useThreadConversationCost();
   const throughReply = eventId ? threadCost?.tokensByEventId.get(eventId) : undefined;
   const reply = getAiRunTokenParts(info, t);
   const conversation = throughReply && getAiRunTokenCountParts(throughReply.counts, t);
   if (!reply) return null;
   const tokens = view === 'conversation' && conversation ? conversation : reply;
-  const complete = tokens === reply || !!threadCost?.complete;
+  const complete =
+    tokens === reply || (!!threadCost?.historyComplete && !throughReply?.hasUnknownUsage);
   // The conversation's sums read short, but a lower bound stays exact: a rounded-up short count
   // would claim more than was counted.
   const amount = (count: number) =>
@@ -294,7 +335,7 @@ function Tokens({ info, eventId }: { info: AiRunInfo; eventId: string | undefine
   let label = t('mindroomUi.messages.mindroomReplyDetails.thisReply');
   if (tokens !== reply && throughReply) {
     const replies = t(
-      complete
+      threadCost?.historyComplete
         ? 'mindroomUi.messages.mindroomReplyDetails.replyCount'
         : 'mindroomUi.messages.mindroomReplyDetails.loadedReplyCount',
       { count: throughReply.replyCount }
@@ -400,6 +441,43 @@ const STATUS_LABEL_KEYS = {
  */
 export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: string }) {
   const { t } = useTranslation();
+  const liveCost = useThreadConversationCost();
+  const loader = useThreadConversationCostLoader();
+  const showCost = info.costUsd !== undefined || info.subagentsCostUsd !== undefined;
+  const loadFullCost =
+    !liveCost?.historyComplete && (showCost || getAiRunTokenParts(info, t)) ? loader : undefined;
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{
+    loader: typeof loader;
+    attempt: number;
+    cost?: ThreadConversationCost;
+    failed: boolean;
+    unavailable?: boolean;
+  }>();
+  useEffect(() => {
+    if (!loadFullCost) return undefined;
+    let current = true;
+    void loadFullCost()
+      .catch(() => ({ cost: undefined, failed: true }))
+      .then((result) => {
+        if (current) setLoaded({ loader: loadFullCost, attempt, ...result });
+      });
+    return () => {
+      current = false;
+    };
+  }, [attempt, loadFullCost]);
+  const result =
+    loadFullCost && loaded?.loader === loadFullCost && loaded.attempt === attempt
+      ? loaded
+      : undefined;
+  const loading = !!loadFullCost && !result;
+  const threadCost = result?.cost ?? liveCost;
+  const retry =
+    result?.failed && !result.unavailable ? (
+      <button type="button" className={segmented.Segment} onClick={() => setAttempt(attempt + 1)}>
+        {t('mindroomUi.messages.mindroomReplyDetails.retryHistory')}
+      </button>
+    ) : undefined;
   const modelLabel = getAiRunCompactModelLabel(info);
   const modelSource = [info.modelProvider, info.modelId].filter(Boolean).join(' · ');
   const status = info.status?.toLowerCase();
@@ -430,14 +508,22 @@ export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: str
           )}
         </div>
       )}
-      {(info.costUsd !== undefined || info.subagentsCostUsd !== undefined) && (
+      {showCost ? (
         <CostCard
           costUsd={info.costUsd}
           subagentsCostUsd={info.subagentsCostUsd}
           eventId={eventId}
+          threadCost={threadCost}
+          loading={loading}
+          historyFailed={result?.failed}
+          retry={retry}
         />
+      ) : loading ? (
+        <span role="status">{t('mindroomUi.messages.mindroomReplyDetails.calculating')}</span>
+      ) : (
+        retry
       )}
-      <Tokens info={info} eventId={eventId} />
+      <Tokens info={info} eventId={eventId} threadCost={loading ? undefined : threadCost} />
       <ContextWindow info={info} />
       <Activity info={info} />
       {(info.modelConfig || info.runId || info.sessionId || info.error) && (

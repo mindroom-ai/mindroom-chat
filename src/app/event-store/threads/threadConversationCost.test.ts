@@ -53,7 +53,7 @@ describe('summarizeThreadConversationCost', () => {
       { history: loaded, isTrustedSender }
     );
 
-    expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0.01, replyCount: 1 });
+    expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0.01, replyCount: 1, hasUnknownCost: false });
     expect(cost?.byEventId.get('$r2')?.usd).toBeCloseTo(0.03);
     expect(cost?.byEventId.get('$r2')?.replyCount).toBe(2);
     expect(cost?.replies).toEqual([
@@ -74,7 +74,7 @@ describe('summarizeThreadConversationCost', () => {
           : event.getContent(),
     });
 
-    expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0.5, replyCount: 1 });
+    expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0.5, replyCount: 1, hasUnknownCost: false });
     expect(cost?.byEventId.has('$e1')).toBe(false);
   });
 
@@ -114,8 +114,8 @@ describe('summarizeThreadConversationCost', () => {
       { eventId: '$r1', usd: 0.26 },
       { eventId: '$r2', usd: 0.5 },
     ]);
-    expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0.26, replyCount: 1 });
-    expect(cost?.byEventId.get('$r2')).toEqual({ usd: 0.76, replyCount: 2 });
+    expect(cost?.byEventId.get('$r1')).toEqual({ usd: 0.26, replyCount: 1, hasUnknownCost: false });
+    expect(cost?.byEventId.get('$r2')).toEqual({ usd: 0.76, replyCount: 2, hasUnknownCost: false });
   });
 
   it.each(['cancelled', 'error', 'interrupted'])(
@@ -132,9 +132,64 @@ describe('summarizeThreadConversationCost', () => {
       );
 
       expect(cost?.complete).toBe(false);
-      expect(cost?.byEventId.get('$r2')).toEqual({ usd: 0.51, replyCount: 2 });
+      expect(cost?.byEventId.get('$r2')).toEqual({
+        usd: 0.51,
+        replyCount: 2,
+        hasUnknownCost: true,
+      });
     }
   );
+
+  it.each([
+    ['cancelled', undefined, false, true],
+    ['error', true, true, true],
+    ['error', false, false, false],
+  ] as const)(
+    'keeps earlier totals exact when a later %s has cost_unknown=%s',
+    (status, costUnknown, priced, unknown) => {
+      const cost = summarizeThreadConversationCost(
+        [
+          message('$r1', AGENT, '0.01'),
+          message('$ended', AGENT, undefined, {
+            'io.mindroom.ai_run': {
+              version: 1,
+              status,
+              cost_unknown: costUnknown,
+              ...(priced ? { cost: { usd: '0.02' } } : {}),
+            },
+          }),
+          message('$r3', AGENT, undefined, {
+            'io.mindroom.ai_run': {
+              version: 1,
+              status: 'completed',
+              cost: { usd: '0.03' },
+              usage: { output_tokens: 50 },
+            },
+          }),
+        ],
+        { history: loaded, isTrustedSender }
+      );
+      expect(cost?.historyComplete).toBe(true);
+      expect(cost?.byEventId.get('$r1')?.hasUnknownCost).toBe(false);
+      expect(cost?.byEventId.get('$r3')?.hasUnknownCost).toBe(unknown);
+      expect(cost?.tokensByEventId.get('$r3')?.hasUnknownUsage).toBe(true);
+      expect(cost?.complete).toBe(!unknown);
+    }
+  );
+
+  it('counts unreadable agent spend as unknown independently of missing fork history', () => {
+    const encrypted = new MatrixEvent({
+      type: 'm.room.encrypted',
+      event_id: '$encrypted',
+      sender: AGENT,
+    });
+    const cost = summarizeThreadConversationCost([encrypted, message('$r1', AGENT, '0.01')], {
+      history: { ...loaded, prefixComplete: false },
+      isTrustedSender,
+    });
+    expect(cost?.historyComplete).toBe(false);
+    expect(cost?.byEventId.get('$r1')?.hasUnknownCost).toBe(true);
+  });
 
   it('skips replies without cost', () => {
     const cost = summarizeThreadConversationCost(
@@ -217,11 +272,16 @@ describe('summarizeThreadConversationCost', () => {
     );
 
     const r1 = { cacheRead: 1_250_000, cacheWrite: 240_600, notCached: 1_400, output: 2_700 };
-    expect(cost?.tokensByEventId.get('$r1')).toEqual({ counts: r1, replyCount: 1 });
+    expect(cost?.tokensByEventId.get('$r1')).toEqual({
+      counts: r1,
+      replyCount: 1,
+      hasUnknownUsage: false,
+    });
     // A reply without a cache split adds to the input as a whole, so the parts still add up.
     expect(cost?.tokensByEventId.get('$r2')).toEqual({
       counts: { ...r1, input: 300, output: 2_720 },
       replyCount: 2,
+      hasUnknownUsage: false,
     });
     expect(cost?.tokensByEventId.has('$root')).toBe(false);
     expect(cost?.replies).toEqual([{ eventId: '$r1', usd: 0.5 }]);
@@ -238,7 +298,11 @@ describe('summarizeThreadConversationCost', () => {
     );
 
     expect(cost?.replies).toEqual([]);
-    expect(cost?.tokensByEventId.get('$r1')).toEqual({ counts: { output: 5 }, replyCount: 1 });
+    expect(cost?.tokensByEventId.get('$r1')).toEqual({
+      counts: { output: 5 },
+      replyCount: 1,
+      hasUnknownUsage: false,
+    });
   });
 
   it('is complete only once the thread start is loaded', () => {
@@ -342,7 +406,7 @@ describe('summarizeLoadedThreadCost', () => {
 
     const cost = summarizeLoadedThreadCost(thread, PERSON);
 
-    expect(cost?.byEventId.get('$new')).toEqual({ usd: 3, replyCount: 2 });
+    expect(cost?.byEventId.get('$new')).toEqual({ usd: 3, replyCount: 2, hasUnknownCost: false });
     expect(cost?.complete).toBe(false);
   });
 

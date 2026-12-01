@@ -42,14 +42,14 @@ export const useThreadSummaryTimeline = (
     };
   }, [events]);
 
-  const { sdkLoaded, canPaginateBack, hasMoreCachedBack } = history;
+  const { sdkLoaded, canPaginateBack, hasMoreCachedBack, prefixComplete } = history;
   return useMemo(() => {
     void decryptions;
     void rowRepaintRevision;
     if (routeId) revealed.current.add(routeId);
     if (focusId) revealed.current.add(focusId);
     return planThreadSummaryTimeline(events, {
-      history: { sdkLoaded, canPaginateBack, hasMoreCachedBack },
+      history: { sdkLoaded, canPaginateBack, hasMoreCachedBack, prefixComplete },
       revealedEventIds: revealed.current,
       getContent,
       isHidden,
@@ -59,6 +59,7 @@ export const useThreadSummaryTimeline = (
     sdkLoaded,
     canPaginateBack,
     hasMoreCachedBack,
+    prefixComplete,
     getContent,
     isHidden,
     rowRepaintRevision,

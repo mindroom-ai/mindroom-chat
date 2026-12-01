@@ -1,6 +1,13 @@
-import { Direction, type MatrixEvent } from 'matrix-js-sdk';
+import { Direction, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
-import { getEditedEvent, getLatestMessageContent, reactionOrEditEvent } from '../../matrix/room';
+import {
+  getEditedEvent,
+  getLatestMessageContent,
+  getPendingEdits,
+  reactionOrEditEvent,
+} from '../../matrix/room';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import { parseThreadForkRef } from './threadFork';
 import {
   AI_RUN_TOKEN_KINDS,
   getAiRunInfo,
@@ -9,27 +16,27 @@ import {
   getStreamStatusFromContent,
 } from '../../matrix/protocol/aiRun';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
-import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
+import { hasLoadedEveryThreadReply } from './threadUtils';
 import { getLinkedTimelines, getThreadTimelineEvents } from '../timeline/linkedTimelines';
-import type { ThreadSummaryHistory } from './threadSummaryTimeline';
+import { isThreadHistoryComplete, type ThreadSummaryHistory } from './threadSummaryTimeline';
 
 type ConversationCostTotal = {
   usd: number;
+  hasUnknownCost: boolean;
   /** Replies that carried a cost. */
   replyCount: number;
 };
 
 type ConversationTokenTotal = {
   counts: AiRunTokenCounts;
+  hasUnknownUsage: boolean;
   /** Replies that reported tokens. */
   replyCount: number;
 };
 
 export type ThreadConversationCost = {
-  /**
-   * Whether the sums are exact: the thread's first event is loaded, so no older reply is missing,
-   * and no agent's run ended without a cost (stopped or failed), so none is left out.
-   */
+  historyComplete: boolean;
+  /** Whether history and cost are both complete across the whole thread. */
   complete: boolean;
   /** The conversation's cost through each priced reply. */
   byEventId: ReadonlyMap<string, ConversationCostTotal>;
@@ -49,6 +56,7 @@ type SummarizeOptions = {
   /** The content an event's row shows, after its latest edit. */
   getContent?: (event: MatrixEvent) => Record<string, unknown>;
   ignoredUserIds?: ReadonlySet<string>;
+  getTimelineSet?: (event: MatrixEvent) => EventTimelineSet | undefined;
 };
 
 // The backend rounds each cost to micro-dollars, so integer sums are exact.
@@ -63,7 +71,12 @@ export const summarizeThreadConversationCost = (
   {
     history,
     isTrustedSender,
-    getContent = (event) => event.getContent(),
+    getTimelineSet,
+    getContent = (event) =>
+      getLatestMessageContent(
+        event,
+        getEditedEvent(event.getId() ?? '', event, getTimelineSet?.(event))
+      ),
     ignoredUserIds,
   }: SummarizeOptions
 ): ThreadConversationCost | undefined => {
@@ -71,7 +84,8 @@ export const summarizeThreadConversationCost = (
   const replies: { eventId: string; usd: number }[] = [];
   let micros = 0;
   let replyCount = 0;
-  let unknownCost = false;
+  let hasUnknownCost = false;
+  let hasUnknownUsage = false;
   const tokensByEventId = new Map<string, ConversationTokenTotal>();
   let tokens: AiRunTokenCounts = {};
   let tokenReplyCount = 0;
@@ -83,12 +97,18 @@ export const summarizeThreadConversationCost = (
     if (!isTrustedSender(sender) || ignoredUserIds?.has(sender)) return;
     const content = getContent(event);
     const run = getAiRunInfo(content);
-    // A stopped or failed reply without its own cost leaves the sum a lower bound, even when it
-    // still carries what its subagents cost.
-    if (run?.costUsd === undefined) {
-      const endings = [run?.status, getStreamStatusFromContent(content)];
-      if (endings.some((ending) => ending && UNKNOWN_COST_ENDINGS.has(ending))) unknownCost = true;
-    }
+    const unreadable =
+      isUnreadableYet(event) || getPendingEdits(eventId, event, getTimelineSet?.(event)).length > 0;
+    const endedEarly = [run?.status, getStreamStatusFromContent(content)].some(
+      (ending) => ending && UNKNOWN_COST_ENDINGS.has(ending)
+    );
+    hasUnknownCost ||=
+      unreadable ||
+      run?.costUnknown === true ||
+      (endedEarly && run?.costUnknown !== false && run?.costUsd === undefined);
+    hasUnknownUsage ||=
+      unreadable ||
+      (endedEarly && run?.inputTokens === undefined && run?.outputTokens === undefined);
     const replyTokens: AiRunTokenCounts = run ? getAiRunTokenCounts(run) : {};
     if (Object.keys(replyTokens).length > 0) {
       // A copy, since each reply keeps the sum through it.
@@ -98,7 +118,11 @@ export const summarizeThreadConversationCost = (
         if (count) tokens[kind] = (tokens[kind] ?? 0) + count;
       });
       tokenReplyCount += 1;
-      tokensByEventId.set(eventId, { counts: tokens, replyCount: tokenReplyCount });
+      tokensByEventId.set(eventId, {
+        counts: tokens,
+        replyCount: tokenReplyCount,
+        hasUnknownUsage,
+      });
     }
     // A reply's spend is its own cost plus its subagents'; either alone prices it.
     const costs = [run?.costUsd, run?.subagentsCostUsd].filter(
@@ -109,12 +133,13 @@ export const summarizeThreadConversationCost = (
     micros += replyMicros;
     replyCount += 1;
     replies.push({ eventId, usd: replyMicros / MICROS_PER_USD });
-    byEventId.set(eventId, { usd: micros / MICROS_PER_USD, replyCount });
+    byEventId.set(eventId, { usd: micros / MICROS_PER_USD, replyCount, hasUnknownCost });
   });
   if (replyCount === 0 && tokenReplyCount === 0) return undefined;
+  const historyComplete = isThreadHistoryComplete(history);
   return {
-    complete:
-      !unknownCost && history.sdkLoaded && !history.canPaginateBack && !history.hasMoreCachedBack,
+    historyComplete,
+    complete: historyComplete && !hasUnknownCost,
     byEventId,
     replies,
     tokensByEventId,
@@ -129,20 +154,25 @@ export const summarizeThreadConversationCost = (
  */
 export const summarizeLoadedThreadCost = (
   thread: Thread,
-  viewerId: string | undefined
+  viewerId: string | undefined,
+  ignoredUserIds?: ReadonlySet<string>
 ): ThreadConversationCost | undefined => {
-  const oldest = getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline())[0];
-  return summarizeThreadConversationCost(getThreadTimelineEvents(thread), {
+  const timelines = getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline());
+  const events = getThreadTimelineEvents(thread);
+  return summarizeThreadConversationCost(events, {
     history: {
-      sdkLoaded: hasLoadedFirstThreadPage(thread) && oldest?.getEvents()[0]?.getId() === thread.id,
-      canPaginateBack: typeof oldest?.getPaginationToken(Direction.Backward) === 'string',
+      sdkLoaded:
+        hasLoadedEveryThreadReply(thread, events) &&
+        !timelines.at(-1)?.getPaginationToken(Direction.Forward),
+      canPaginateBack: typeof timelines[0]?.getPaginationToken(Direction.Backward) === 'string',
       hasMoreCachedBack: false,
+      prefixComplete:
+        !!thread.rootEvent &&
+        !isUnreadableYet(thread.rootEvent) &&
+        !parseThreadForkRef(thread.rootEvent.getOriginalContent()),
     },
     isTrustedSender: (userId) => isMindroomAgentUserIdForViewer(userId, viewerId),
-    getContent: (event) =>
-      getLatestMessageContent(
-        event,
-        getEditedEvent(event.getId() ?? '', event, thread.timelineSet)
-      ),
+    ignoredUserIds,
+    getTimelineSet: () => thread.timelineSet,
   });
 };

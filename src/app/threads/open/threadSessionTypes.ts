@@ -16,6 +16,7 @@ export type ThreadSessionSnapshot = Readonly<{
   open: Readonly<{
     loadError: boolean;
     initialCacheHydrated: boolean;
+    completeCacheHydrated: boolean;
     sdkReady: boolean;
     latestPending: boolean;
     /** The first paint waits for the replies the open's first rows would leave out. */

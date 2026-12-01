@@ -38,7 +38,7 @@ import { useThreadGapRecovery } from '../threads/open/useThreadGapRecovery';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { useThreadSummaryPublishController } from '../threads/summary/threadSummaryPublishController';
 import { useThreadSummaryTimeline } from '../threads/summary/useThreadSummaryTimeline';
-import { useThreadConversationCostSummary } from '../event-store/threads/useThreadConversationCost';
+import { useFullThreadConversationCost } from '../threads/useFullThreadConversationCost';
 import {
   useThreadApprovalRowMeasurements,
   useThreadApprovalTimeline,
@@ -273,13 +273,25 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     messageSpacing: settings.messageSpacing,
     hideActivity: settings.hideActivity,
   });
+  const getRowTimelineSet = useCallback(
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      const prefixThreadId = forkPrefixThreadId(event, id, forkPrefixEventIds);
+      return rowEditTimelineSet(
+        rowEventRoom(mx, room, event, prefixThreadId),
+        prefixThreadId,
+        threadStateRef.current.threadTimelineSet ?? room.getUnfilteredTimelineSet()
+      );
+    },
+    [forkPrefixEventIds, mx, room, threadStateRef]
+  );
   const getRowContent = useCallback(
     (event: MatrixEvent) =>
       getLatestMessageContent(
         event,
-        getEditedEvent(event.getId() ?? '', event, threadStateRef.current.threadTimelineSet)
-      ) as Record<string, unknown>,
-    [threadStateRef]
+        getEditedEvent(event.getId() ?? '', event, getRowTimelineSet(event))
+      ),
+    [getRowTimelineSet]
   );
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
   const pluginRevealedRef = useRef(new Set<string>());
@@ -315,16 +327,30 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ignoredUsersSet,
   });
   const threadHistory = {
-    sdkLoaded: session.snapshot.open.sdkReady,
-    canPaginateBack: threadState.canPaginateThreadBack,
+    sdkLoaded: session.snapshot.open.sdkReady || session.snapshot.open.completeCacheHydrated,
+    prefixComplete: forkPrefix.complete,
+    // Before SDK bootstrap finishes, its temporary cursor cannot disprove a complete cache.
+    canPaginateBack:
+      threadState.canPaginateThreadBack &&
+      (session.snapshot.open.sdkReady || !session.snapshot.open.completeCacheHydrated),
     hasMoreCachedBack: threadHasMoreCachedBack,
   };
   const { trustedAccountIds, viewerId } = useTrustedRoomAccounts(room, ignoredUsersSet);
-  const threadConversationCost = useThreadConversationCostSummary(threadEvents, {
+  const threadConversationCost = useFullThreadConversationCost({
+    mx,
+    room,
+    threadId,
+    sessionId,
+    scheduler: engine.scheduler,
+    persist: engine.persist,
     history: threadHistory,
-    getContent: getRowContent,
-    ignoredUserIds: ignoredUsersSet,
+    events: threadEvents,
+    ownEvents: ownThreadEvents,
+    prefixEvents: forkPrefix.events,
+    commands: session.commands,
     viewerId,
+    ignoredUserIds: ignoredUsersSet,
+    enabled: !forkAt,
   });
   const approvalTimeline = useThreadApprovalTimeline(
     ownThreadEvents,
@@ -397,18 +423,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isHiddenByPlugin,
     ]
   );
-  const getRowTimelineSet = useMemo(
-    () =>
-      forkPrefixEventIds.size === 0
-        ? undefined
-        : (event: MatrixEvent) => {
-            const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
-            return prefix
-              ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
-              : rowTimelineSet;
-          },
-    [forkPrefixEventIds, mx, room, rowTimelineSet]
-  );
   const forkStartId = forkPrefix.parent ? ownThreadEvents[0]?.getId() : undefined;
   const pinnedRowIds = useMemo(() => {
     void isHiddenByPlugin;
@@ -425,7 +439,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     keepFile: pasteFileOwnsRow({
       pinnedIds: pinnedRowIds,
       forksByPoint: feature.forksByPoint,
-      timelineSetFor: getRowTimelineSet ?? (() => rowTimelineSet),
+      timelineSetFor: getRowTimelineSet,
     }),
   });
 

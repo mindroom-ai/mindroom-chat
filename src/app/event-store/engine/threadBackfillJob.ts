@@ -2,7 +2,7 @@
  * ISSUE-207 P5.1 Commit 2: thread-backfill scheduler job producer.
  *
  * Routes full `/relations` drains through the P4.1 BackfillScheduler
- * under the `'thread-backfill'` kind. Producers are BACKGROUND-only
+ * under the `'thread-backfill'` kind. Background producers are bounded
  * since the 2026-07-06 open-path consolidation: the prewarm band
  * (`threadContentPrefetch.ts`) and the P4.4 overview-resume controller
  * share this dedup domain, so concurrent requests for the same thread
@@ -37,6 +37,7 @@ export type EnqueueThreadBackfillArgs = {
    * overview-resume uses band 2).
    */
   readonly priority?: BackfillJobPriority;
+  readonly drainToStart?: boolean;
   /**
    * Optional predicate the executor polls between iterations —
    * complements the scheduler's AbortSignal. A component unmount can
@@ -57,11 +58,12 @@ export type ThreadBackfillResult = ThreadRelationPageResult | null;
 export const enqueueThreadBackfillJob = (
   args: EnqueueThreadBackfillArgs
 ): Promise<ThreadBackfillResult> => {
-  const { mx, scheduler, room, threadId, priority = 0, shouldContinue } = args;
+  const { mx, scheduler, room, threadId, priority = 0, drainToStart, shouldContinue } = args;
   return scheduler.enqueue<ThreadBackfillResult>({
     roomId: room.roomId,
     threadId,
-    kind: 'thread-backfill',
+    // A bounded prewarm cannot satisfy an exact-cost read. Concurrent drains still coalesce.
+    kind: drainToStart ? 'thread-backfill-drain' : 'thread-backfill',
     priority,
     execute: async (signal) => {
       if (signal.aborted) return null;
@@ -70,7 +72,8 @@ export const enqueueThreadBackfillJob = (
         room.roomId,
         threadId,
         THREAD_BACKFILL_BATCH_SIZE,
-        () => signal.aborted || (shouldContinue ? !shouldContinue() : false)
+        () => signal.aborted || shouldContinue?.() === false,
+        { drainToStart }
       );
     },
   });

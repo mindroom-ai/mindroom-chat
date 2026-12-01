@@ -125,6 +125,38 @@ it.each(['empty', 'partial'] as const)(
   }
 );
 
+it('does not claim all writers from the newest page of a complete thread snapshot', async () => {
+  const options = optionsFor([rootId]);
+  const newest = Array.from({ length: 200 }, (_, index) => ({
+    ...replies[1]!,
+    event_id: `$new-${index}`,
+    origin_server_ts: index + 3,
+  }));
+  await saveThreadEventsToCache(
+    sessionId,
+    roomId,
+    rootId,
+    [replies[0]!, ...newest],
+    message(rootId, ownId, 1),
+    null,
+    true,
+    true,
+    201,
+    true
+  );
+  renderHook(() => useThreadWritersBackfill(options));
+  await flushCacheRead();
+  const page = (await read.mock.results[0]?.value)?.get(rootId);
+  expect(page).toMatchObject({ hasMoreBefore: true, relationSnapshotComplete: true });
+  expect(page?.events).toHaveLength(200);
+  await vi.waitFor(() =>
+    expect(getThreadWriters(options.room).get(rootId)).toEqual({
+      senderIds: [ownId],
+      complete: false,
+    })
+  );
+});
+
 it('retries a rejected cache read on remount', async () => {
   await saveThreadEventsToCache(sessionId, roomId, rootId, replies);
   read.mockRejectedValueOnce(new Error('Transient IndexedDB failure'));

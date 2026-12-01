@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
@@ -19,6 +19,15 @@ import type { CrossRoomThreadIndexEntry } from './cross-room/crossRoomThreadInde
 import { getThreadSignalsReader, subscribeRoomSignals } from './cross-room/threadSignalsReader';
 import { useSnoozeNow } from './tags/useSnoozeNow';
 import { threadLiveStatusRows } from './threadLiveStatus';
+import {
+  readThreadConversationHistory,
+  summarizeConversationHistory,
+  type ConversationHistory,
+} from './loadFullThreadConversationCost';
+import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { useActiveSession } from '../matrix/session/useSessionStore';
+import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 
 const NO_EVENTS: MatrixEvent[] = [];
 
@@ -74,6 +83,9 @@ export function ThreadLiveStatusRows({ room, entry }: ThreadLiveStatusRowsProps)
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const mx = useMatrixClient();
+  const sessionId = useActiveSession()?.sessionId;
+  const ignored = useIgnoredUsers();
+  const ignoredUserIds = useMemo(() => new Set(ignored), [ignored]);
   const userId = mx.getUserId() ?? '';
   const threadId = entry.threadRootId;
   const streaming = entry.threadRecord.status.isStreaming;
@@ -94,12 +106,71 @@ export function ThreadLiveStatusRows({ room, entry }: ThreadLiveStatusRowsProps)
   const signals = getThreadSignalsReader(mx).read(room, entry, userId, Date.now());
   // Renders again once what the thread waits on lapses, such as an approval that expires.
   useSnoozeNow([signals.waitsUntil]);
-  const cost = useMemo(() => {
+  const sdkCost = useMemo(() => {
     void entry;
     void roomChanges;
     const thread = room.getThread(threadId);
-    return thread ? summarizeLoadedThreadCost(thread, userId) : undefined;
-  }, [entry, room, roomChanges, threadId, userId]);
+    return thread ? summarizeLoadedThreadCost(thread, userId, ignoredUserIds) : undefined;
+  }, [entry, ignoredUserIds, room, roomChanges, threadId, userId]);
+  const key = `${sessionId}|${room.roomId}|${threadId}`;
+  const currentKey = useLatestRef(key);
+  const thread = room.getThread(threadId);
+  const liveTimeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
+  const readWindow = useLatestRef(liveTimeline);
+  type CacheBaseline = { key: string; history: ConversationHistory; window: typeof liveTimeline };
+  const [cached, setCached] = useState<CacheBaseline>();
+  const read = useRef<{ key: string; promise: Promise<CacheBaseline | undefined> }>(undefined);
+  const sdkComplete = sdkCost?.historyComplete === true;
+  useEffect(() => {
+    if (sdkComplete || !sessionId) return undefined;
+    let current = true;
+    if (read.current?.key !== key) {
+      const window = readWindow.current;
+      read.current = {
+        key,
+        promise: readThreadConversationHistory({
+          mx,
+          room,
+          sessionId,
+          threadId,
+          isCurrent: () => currentKey.current === key,
+        }).then(
+          (history) => ({ key, history, window }),
+          () => undefined
+        ),
+      };
+    }
+    void read.current.promise.then((baseline) => {
+      if (current && baseline) setCached(baseline);
+    });
+    return () => {
+      current = false;
+    };
+  }, [currentKey, key, mx, readWindow, room, sdkComplete, sessionId, threadId]);
+  const cost = useMemo(() => {
+    void roomChanges;
+    if (sdkComplete || cached?.key !== key) return sdkCost;
+    return (
+      summarizeConversationHistory(
+        { mx, room, viewerId: userId, ignoredUserIds },
+        cached.history,
+        thread ? getThreadTimelineEvents(thread) : [],
+        cached.window === liveTimeline
+      ) ?? sdkCost
+    );
+  }, [
+    cached,
+    ignoredUserIds,
+    key,
+    liveTimeline,
+    mx,
+    room,
+    roomChanges,
+    sdkComplete,
+    sdkCost,
+    thread,
+    userId,
+  ]);
 
   const rows = threadLiveStatusRows(
     {
