@@ -611,7 +611,8 @@ vi.mock('../../lib/hooks/useDocumentFocusChange', () => ({
 vi.mock('../../matrix/hooks/useStateEvents', () => {
   const empty: never[] = [];
   return {
-    useStateEvents: (_room: unknown, eventType: string) => stateEventsByTypeMock.get(eventType) ?? empty,
+    useStateEvents: (_room: unknown, eventType: string) =>
+      stateEventsByTypeMock.get(eventType) ?? empty,
   };
 });
 vi.mock('../../matrix/hooks/useStateEvent', () => ({
@@ -1243,6 +1244,19 @@ vi.mock('../../threads/overview/RoomThreadOverview', () => ({
 vi.mock('../../threads/overview/CompactRoomView', () => ({
   CompactRoomView: compactPlaceholderType,
 }));
+
+// These timeline fixtures use SDK stand-ins. The standalone reader's cache and network
+// lifecycle is tested with real SDK Rooms in useRoomStandaloneRoots.test.tsx.
+vi.mock('../../threads/overview/useRoomStandaloneRoots', () => {
+  const settled = {
+    standaloneRoots: [],
+    loading: false,
+    settled: true,
+    hasMore: false,
+    loadMore: vi.fn(),
+  };
+  return { useRoomStandaloneRoots: () => settled };
+});
 
 vi.mock('../../threads/overview/useRoomThreadList', () => {
   const empty: never[] = [];
