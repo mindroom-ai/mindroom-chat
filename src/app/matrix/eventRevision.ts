@@ -1,7 +1,7 @@
 import { getAppliedEdit } from './protocol/untrustedContent';
 import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from './editEvent';
-import { getLatestEdit } from './room';
+import { getLatestEdit, isReadableEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
 
@@ -730,7 +730,12 @@ export const mergeSameIdEventRevision = ({
     liveEvent.makeReplaced(resolvedReplacement);
   }
 
-  const liveWithReplacement = withRawReplacement(liveEvent.event, resolvedReplacement?.event);
+  // Keep the readable bundle while the applied edit waits for its key.
+  const bundled =
+    resolvedReplacement && !isReadableEdit(resolvedReplacement)
+      ? (getLatestEdit(liveEvent, validCandidates.filter(isReadableEdit)) ?? resolvedReplacement)
+      : resolvedReplacement;
+  const liveWithReplacement = withRawReplacement(liveEvent.event, bundled?.event);
   if (liveWithReplacement !== liveEvent.event) {
     liveEvent.setUnsigned(liveWithReplacement.unsigned ?? {});
   }

@@ -7,6 +7,7 @@ import {
   EventStatus,
   MatrixEvent,
   MatrixEventEvent,
+  PendingEventOrdering,
   Room,
   RoomEvent,
   ThreadEvent,
@@ -366,11 +367,12 @@ it('names a detached parent, updates its title on edit, and finds its detached f
   unmount();
 });
 
-it('updates a warm fork index when a pinned root becomes known or is forgotten', () => {
+it('updates a warm fork index when a pin is known, redacted locally, restored, or forgotten', () => {
   const userId = '@maya:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId });
   client.emitter = mx;
-  const room = new Room(ROOM, mx, userId);
+  const room = new Room(ROOM, mx, userId, { pendingEventOrdering: PendingEventOrdering.Detached });
+  mx.store.storeRoom(room);
   room.currentState.setStateEvents([
     new MatrixEvent({
       ...rawRoot('$pins', 1),
@@ -383,8 +385,22 @@ it('updates a warm fork index when a pinned root becomes known or is forgotten',
   try {
     expect(result.current.size).toBe(0);
     act(() => {
-      room.addKnownEvent(root('$fork', 10, { thread_id: '$parent', event_id: '$point' }));
+      const fork = mx.getEventMapper()(
+        rawRoot('$fork', 10, { thread_id: '$parent', event_id: '$point' })
+      );
+      room.addKnownEvent(fork);
     });
+    expect(result.current.get('$point')).toEqual([{ threadId: '$fork', ts: 10 }]);
+    const pending = new MatrixEvent({
+      ...rawRoot('~redaction', 11),
+      type: 'm.room.redaction',
+      redacts: '$fork',
+      content: {},
+    });
+    pending.setStatus(EventStatus.NOT_SENT);
+    act(() => room.addPendingEvent(pending, 'redact'));
+    expect(result.current.size).toBe(0);
+    act(() => room.updatePendingEvent(pending, EventStatus.CANCELLED));
     expect(result.current.get('$point')).toEqual([{ threadId: '$fork', ts: 10 }]);
     act(() => room.clearKnownEvents());
     expect(result.current.size).toBe(0);

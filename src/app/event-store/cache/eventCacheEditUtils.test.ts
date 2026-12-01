@@ -10,7 +10,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
-import { getEditedEvent, getEditStreamFinishTs } from '../../matrix/room';
+import { getEditedEvent, getEditStreamFinishTs, getLatestMessageContent } from '../../matrix/room';
 import { createPreferLiveEventMapper } from './eventRepository';
 import { insertCachedRoomTimeline } from '../sdk/roomTimelineSdk';
 import {
@@ -720,6 +720,40 @@ describe('a cached copy whose edit the room took a redaction of while it could n
 
     expect(cached.getContent().body).toBe('original');
   });
+});
+
+it('keeps the last readable bundle until a newer applied edit decrypts after a merge', async () => {
+  const target = makeMessageEvent('$target', 1000);
+  const older = makeEditEvent('$e1', 2000, '$target', target.getSender(), 'Last readable edit');
+  const clear = makeEditEvent('$e2', 3000, '$target', target.getSender(), 'Late edit');
+  const newer = new MatrixEvent({
+    ...clear.event,
+    type: 'm.room.encrypted',
+    content: { ciphertext: 'sample', 'm.relates_to': clear.getRelation() ?? undefined },
+  });
+  const client = createClient({ baseUrl: 'https://example.org', userId: target.getSender() });
+  const room = new Room(target.getRoomId()!, client, client.getSafeUserId());
+  const crypto = {
+    decryptEvent: vi
+      .fn()
+      .mockRejectedValueOnce(new Error('No key'))
+      .mockResolvedValue({
+        clearEvent: { type: clear.getType(), content: clear.getContent() },
+      }),
+  } as never;
+  await newer.attemptDecryption(crypto);
+  target.setUnsigned({ 'm.relations': { 'm.replace': older.event } });
+  target.makeReplaced(newer);
+  room.addKnownEvent(target);
+  const displayedBody = () =>
+    getLatestMessageContent(target, getEditedEvent('$target', target, undefined)).body;
+  expect(displayedBody()).toBe('Last readable edit');
+
+  createPreferLiveEventMapper(room, client.getEventMapper({ decrypt: false }))(target.event);
+  expect(displayedBody()).toBe('Last readable edit');
+  expect(getAppliedEdit(target)).toBe(newer);
+  await newer.attemptDecryption(crypto, { isRetry: true });
+  expect(displayedBody()).toBe('Late edit');
 });
 
 describe('readable copies of a failed applied edit', () => {

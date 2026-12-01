@@ -13,6 +13,7 @@ import { isZeroReplyStandaloneThreadRootEvent as isStandaloneRoot } from '../eve
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { threadListRetryDelay } from '../matrix/client/threadListRetryDelay';
+import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
 import { findPlacedEvent } from '../matrix/room';
 import { createSessionId } from '../matrix/session/sessions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -47,7 +48,8 @@ export const usePinnedThreadEvents = (room: Room, enabled: boolean): MatrixEvent
         isCacheStoreWriteLeaseCurrent(lease) &&
         !findPlacedEvent(room, id);
       const hydrate = createPreferLiveHydrator(room, (event) => {
-        if (current() && (event.isRedacted() || isStandaloneRoot(event))) room.addKnownEvent(event);
+        if (current() && (event.isRedacted() || isStandaloneRoot(event)))
+          catchUp(room.addKnownEvent(event));
       });
       const adopt = async (raw?: Partial<IEvent>) => {
         if (
@@ -79,30 +81,45 @@ export const usePinnedThreadEvents = (room: Room, enabled: boolean): MatrixEvent
         })
         .catch(() => undefined);
     };
+    const catchUp = (root: MatrixEvent) => {
+      if (root.isRedacted()) return;
+      const targets = [root, getAppliedEdit(root)].flatMap((event) => {
+        if (!event || caughtUp.has(event)) return [];
+        caughtUp.add(event);
+        return event.getId() ?? [];
+      });
+      if (!targets.length) return;
+      // Room reattaches held edits. Replay only redactions that arrived before their target.
+      for (const timeline of room.getUnfilteredTimelineSet().getTimelines()) {
+        for (const event of timeline.getEvents()) {
+          const target = event.getAssociatedId();
+          if (event.isRedaction() && target && targets.includes(target))
+            room.tryApplyRedaction(event, [], false);
+        }
+      }
+    };
     const onKnown = (_room: Room, changed: readonly string[], initial = false) => {
       const changedPins = changed.filter((id) => ids.has(id));
       for (const id of changedPins) {
         const root = room.findEventById(id);
         // A cache clear can revoke the lease before its IDB delete commits.
         if (initial || !root) load(id, initial);
-        if (!root || caughtUp.has(root) || root.isRedacted()) continue;
-        caughtUp.add(root);
-        const editId = root.replacingEventId();
-        // Room reattaches held edits. Replay only redactions that arrived before their target.
-        for (const timeline of room.getUnfilteredTimelineSet().getTimelines()) {
-          for (const event of timeline.getEvents()) {
-            const target = event.getAssociatedId();
-            if (event.isRedaction() && target && (target === id || target === editId))
-              room.tryApplyRedaction(event, [], false);
-          }
-        }
+        if (root) catchUp(root);
       }
       if (changedPins.length) refresh();
     };
     const relevant = (id?: string) =>
       id && (ids.has(id) || pins.some((pin) => room.findEventById(pin)?.replacingEventId() === id));
     const onChange = (event: MatrixEvent) => {
-      if (relevant(event.getId()) || relevant(event.getAssociatedId())) refresh();
+      const id = event.getId();
+      if (relevant(id) || relevant(event.getAssociatedId())) refresh();
+      if (!id || !ids.has(id)) return;
+      const edit = getAppliedEdit(event);
+      if (!edit || caughtUp.has(edit)) return;
+      // The mapper may emit Replaced before it stores the raw bundle.
+      queueMicrotask(() => {
+        if (!cancelled && room.findEventById(id) === event) catchUp(event);
+      });
     };
     const onSync = (state: SyncState, previous: SyncState | null) => {
       const wasReady = previous === SyncState.Syncing || previous === SyncState.Prepared;

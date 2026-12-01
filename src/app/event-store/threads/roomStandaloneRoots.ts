@@ -207,6 +207,8 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       }
       if (offset + PAGE_SIZE < raws.length) await abortableDelay(0, signal);
     }
+    // Let the SDK settle child-relation replacements before publishing the batch.
+    await Promise.resolve();
     if (current() && raws.length) changed(room, catalog);
   };
   for (let page = 0; page < pageLimit; page += 1) {
@@ -449,8 +451,9 @@ const kickScan = (catalog: Catalog, more = false): Promise<void> => {
   return promise;
 };
 
-const addConsumer = (options: Options) => {
+export const loadRoomStandaloneRoots = (options: Options, more = false): Promise<void> => {
   const { room, signal, subscribeRoomRecovery } = options;
+  if (signal.aborted) return Promise.resolve();
   const catalog = catalogs.get(room) ?? createCatalog(options);
   if (!catalog.unsubscribeRecovery && subscribeRoomRecovery)
     catalog.unsubscribeRecovery = subscribeRoomRecovery(room.roomId, (events) =>
@@ -468,19 +471,5 @@ const addConsumer = (options: Options) => {
       { once: true, signal: catalog.lifetime.signal }
     );
   }
-  return catalog;
+  return kickScan(catalog, more);
 };
-
-export const registerRoomStandaloneRoots = (options: Options) => {
-  const { room, signal } = options;
-  let catalog: Catalog | undefined;
-  return (more = false) => {
-    if (signal.aborted) return Promise.resolve();
-    // Reattach only when the old catalog was disposed (e.g. after a cache clear).
-    if (!catalog || catalog !== catalogs.get(room)) catalog = addConsumer(options);
-    return kickScan(catalog, more);
-  };
-};
-
-export const loadRoomStandaloneRoots = (options: Options, more = false) =>
-  registerRoomStandaloneRoots(options)(more);

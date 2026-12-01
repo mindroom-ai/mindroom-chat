@@ -495,7 +495,7 @@ const isUnreadableEdit = (edit: MatrixEvent): boolean =>
   (matchesEnum(edit.getType(), EventType.RoomMessageEncrypted) && !getNewContent(edit));
 
 /** Whether `getEditedEvent` can show `edit` once it is not redacted: it decrypted and replaces. */
-const isReadableEdit = (edit: MatrixEvent): boolean =>
+export const isReadableEdit = (edit: MatrixEvent): boolean =>
   !isUnreadableEdit(edit) && isUsableEdit(edit);
 
 /**

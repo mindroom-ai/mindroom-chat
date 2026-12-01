@@ -164,6 +164,22 @@ it('merges /event into the copy discovered by the scanner while it was in flight
   expect(pins.read()?.getContent().body).toBe('Fresh edit');
 });
 
+it('does not show a stale bundled edit redacted while a cached pin revalidates', async () => {
+  const f = setup();
+  await saveRoomEventsToCache(sessionId, roomId, [root], null);
+  const pins = mount(f);
+  await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+  const held = pins.read();
+  expect(held?.getContent().body).toBe(root.content.body);
+  await act(async () =>
+    f.room.addLiveEvents([new MatrixEvent(redaction('$forward-edit'))], { addToState: false })
+  );
+  await pins.finish(forward);
+  expect(pins.read()).toBe(held);
+  expect(pins.read()?.getContent().body).toBe(root.content.body);
+  expect(f.room.redactedBundledEdits.has('$forward-edit')).toBe(true);
+});
+
 it('renders the timeline instance if the pin is placed before /event settles', async () => {
   const f = setup();
   const pins = mount(f);
@@ -373,7 +389,15 @@ it('keeps a pruned pin and its fork link outside the cache prefix, then honors i
   expect(getRoomStandaloneRoots(f.room).at(-1)).toBe(held);
   expect(pins.read()?.getContent().body).toBe('Fresh edit');
 
-  act(() => f.commit([new MatrixEvent(redaction('$forward-edit'))]));
+  // Push the fork back outside the prefix after verifying the older cached copy does not
+  // overwrite its fresh edit. The fork link must disappear on /event, not the next scan.
+  await saveRoomEventsToCache(sessionId, roomId, [text('$another-root', 32_000)], null);
+  await act(async () => {
+    f.commit([new MatrixEvent(redaction('$forward-edit'))]);
+    await loadRoomStandaloneRoots(f.options);
+  });
+  expect(getRoomStandaloneRoots(f.room)).not.toContain(held);
+  expect(forks.result.current.get('$point')).toBeDefined();
   expect(pins.read()?.getContent().body).toBe(root.content.body);
   expect(pins.known()).toBe(held);
 
@@ -381,6 +405,7 @@ it('keeps a pruned pin and its fork link outside the cache prefix, then honors i
   await act(async () => f.mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error));
   expect(pins.known()?.isRedacted()).toBe(true);
   expect(pins.read()).toBeUndefined();
+  expect(forks.result.current.has('$point')).toBe(false);
   await act(async () => {
     f.commit([]);
     await loadRoomStandaloneRoots(f.options, true);

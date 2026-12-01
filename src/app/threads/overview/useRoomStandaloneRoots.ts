@@ -5,7 +5,7 @@ import { createSessionId } from '../../matrix/session/sessions';
 import {
   getRoomStandaloneRoots,
   getRoomStandaloneRootsStatus,
-  registerRoomStandaloneRoots,
+  loadRoomStandaloneRoots,
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
 
@@ -24,19 +24,19 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
   const readStatus = useCallback(() => getRoomStandaloneRootsStatus(room), [room]);
   const standaloneRoots = useSyncExternalStore(subscribe, readRoots, readRoots);
   const status = useSyncExternalStore(subscribe, readStatus, readStatus);
-  const run = useRef<ReturnType<typeof registerRoomStandaloneRoots>>(undefined);
+  const run = useRef<Parameters<typeof loadRoomStandaloneRoots>[0]>(undefined);
   useEffect(() => {
     if (!enabled || !mx) return undefined;
     const controller = new AbortController();
-    const request = registerRoomStandaloneRoots({
+    const options = {
       room,
       signal: controller.signal,
       offline: engine?.offline,
       subscribeRoomRecovery: engine?.subscribeRoomRecovery,
       sessionId: engine?.sessionId ?? createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()),
-    });
-    run.current = request;
-    const wake = () => void request();
+    };
+    run.current = options;
+    const wake = () => void loadRoomStandaloneRoots(options);
     const onTimeline = () => {
       if (getRoomStandaloneRootsStatus(room) === 'loading') wake();
     };
@@ -54,7 +54,7 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
   }, [enabled, engine, room, mx]);
   const loadMore = useCallback(async () => {
     const currentStatus = getRoomStandaloneRootsStatus(room);
-    if (run.current && canLoadMore(currentStatus)) await run.current(true);
+    if (run.current && canLoadMore(currentStatus)) await loadRoomStandaloneRoots(run.current, true);
   }, [room]);
   return {
     standaloneRoots,

@@ -167,14 +167,21 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
     rebuild();
     notify();
   };
-  const onRedaction = (event: MatrixEvent, eventRoom: Room) => {
-    if (eventRoom !== room) return;
-    const id = event.getAssociatedId();
+  const removeFork = (id?: string) => {
     const parent = id && remove(id);
     if (parent) {
       publish(parent);
       notify();
     }
+  };
+  const onRedaction = (event: MatrixEvent, eventRoom: Room) => {
+    if (eventRoom === room) removeFork(event.getAssociatedId());
+  };
+  const onBeforeRedaction = (event: MatrixEvent) => removeFork(event.getId());
+  const onRedactionCancelled = (event: MatrixEvent) => {
+    const id = event.getAssociatedId();
+    const restored = id && room.findEventById(id);
+    if (restored) update(restored);
   };
   const onStandaloneRoots = () => onReset(room);
   const onKnown = (_room: Room, ids: readonly string[]) => {
@@ -191,6 +198,8 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
         mx.on(MatrixEventEvent.Decrypted, onDecrypted);
         room.on(RoomEvent.LocalEchoUpdated, onLocalEcho);
         room.on(RoomEvent.KnownEventsChanged, onKnown);
+        room.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+        room.on(RoomEvent.RedactionCancelled, onRedactionCancelled);
         room.on(ThreadEvent.New, onThread);
         room.on(ThreadEvent.Update, onThread);
         room.on(ThreadEvent.Delete, onStandaloneRoots);
@@ -207,6 +216,8 @@ const createForkIndex = (room: Room, mx: MatrixClient) => {
         mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
         room.removeListener(RoomEvent.LocalEchoUpdated, onLocalEcho);
         room.removeListener(RoomEvent.KnownEventsChanged, onKnown);
+        room.removeListener(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+        room.removeListener(RoomEvent.RedactionCancelled, onRedactionCancelled);
         room.removeListener(ThreadEvent.New, onThread);
         room.removeListener(ThreadEvent.Update, onThread);
         room.removeListener(ThreadEvent.Delete, onStandaloneRoots);
