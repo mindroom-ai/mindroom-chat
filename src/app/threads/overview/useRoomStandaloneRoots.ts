@@ -9,6 +9,9 @@ import {
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
 
+const canLoadMore = (status: ReturnType<typeof getRoomStandaloneRootsStatus>) =>
+  status === 'partial' || status === 'error';
+
 export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
   const mx = room.client;
   const engine = useOptionalSyncEngine();
@@ -57,14 +60,13 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
   }, [enabled, engine, room, mx]);
   const loadMore = useCallback(async () => {
     const currentStatus = getRoomStandaloneRootsStatus(room);
-    if (run.current && (currentStatus === 'partial' || currentStatus === 'error'))
-      await loadRoomStandaloneRoots(run.current, true);
+    if (run.current && canLoadMore(currentStatus)) await loadRoomStandaloneRoots(run.current, true);
   }, [room]);
   return {
     standaloneRoots,
     loading: enabled && status === 'loading',
     settled: status !== 'loading',
-    hasMore: status === 'partial' || status === 'error',
+    hasMore: canLoadMore(status),
     loadMore,
   };
 };

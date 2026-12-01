@@ -1,6 +1,7 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import type { VisibleThreadRootData } from '../../event-store/threads/roomThreadOverviewModel';
+import { isDeletedThreadStandaloneRoot } from '../../event-store/threads/roomStandaloneRoots';
 import {
   buildThreadRecordMap,
   type ThreadRecordBuildStats,
@@ -36,7 +37,6 @@ export type BuildThreadIndexRecordMapsOptions = {
     | 'lastActivityTsMap'
     | 'coverageMap'
   >;
-  ignoreReplyFallback?: (id: string) => boolean;
   fallbackParticipantMap: ReadonlyMap<string, string[]>;
   threadResolutionMap: ReadonlyMap<string, ThreadResolutionLike>;
   currentUserId: string | undefined;
@@ -65,7 +65,6 @@ export const buildThreadIndexRecordMaps = ({
   fallbackSummaryMap,
   fallbackReplyCountMap,
   cachedMetadata,
-  ignoreReplyFallback,
   fallbackParticipantMap,
   threadResolutionMap,
   currentUserId,
@@ -87,7 +86,7 @@ export const buildThreadIndexRecordMaps = ({
     summaryMap,
     fallbackSummaryMap,
     fallbackReplyCountMap,
-    ignoreReplyFallback,
+    ignoreReplyFallback: (id: string) => isDeletedThreadStandaloneRoot(room, id),
     fallbackLatestReplyPreviewMap: cachedMetadata.latestReplyPreviewMap,
     fallbackLatestReplyTsMap: cachedMetadata.latestReplyTsMap,
     fallbackLastSenderIdMap: cachedMetadata.lastSenderIdMap,

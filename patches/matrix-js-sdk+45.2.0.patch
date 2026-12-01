@@ -1718,7 +1718,7 @@ index 34ffb71..f0370dc 100644
      /**
       * Add an event to the end of this room's live timelines. Will fire
 diff --git a/node_modules/matrix-js-sdk/lib/models/room.js b/node_modules/matrix-js-sdk/lib/models/room.js
-index 4dd18d1..bb42b82 100644
+index 4dd18d1..abad3a1 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room.js
 +++ b/node_modules/matrix-js-sdk/lib/models/room.js
 @@ -36,7 +36,7 @@ import { BeaconEvent } from "./beacon.js";
@@ -1776,7 +1776,7 @@ index 4dd18d1..bb42b82 100644
 +      for (const event of new Set([roomEvent, this.getKnownEvent(thread.id), root])) {
 +        thread.clearEventMetadata(event);
        }
-+      if (!roomEvent && root && !root.isRedacted() && !root.isState() && !root.status) this.addKnownEvent(root);
++      if (root && !root.isRedacted()) this.addKnownEvent(root);
        for (const timelineSet of this.threadsTimelineSets) {
          timelineSet.removeEvent(thread.id);
        }
@@ -2054,7 +2054,7 @@ index 4dd18d1..bb42b82 100644
  
      // This is necessary to be able to jump to events in threads:
      // If we jump to an event in a thread where neither the event, nor the root,
-@@ -2153,7 +2293,7 @@ export class Room extends ReadReceipt {
+@@ -2153,9 +2293,9 @@ export class Room extends ReadReceipt {
     * @param redactedEvent The event being redacted.
     * @private
     */
@@ -2064,6 +2064,8 @@ index 4dd18d1..bb42b82 100644
 -    redactedEvent.makeRedacted(redactionEvent, this);
 +    redactedEvent.makeRedacted(redactionEvent, this, emitRedaction);
  
+     // If this is in the current state, replace it with the redacted version
+     if (redactedEvent.isState()) {
 @@ -2164,7 +2304,7 @@ export class Room extends ReadReceipt {
          this.currentState.setStateEvents([redactedEvent]);
        }
@@ -5697,7 +5699,7 @@ index e3dc0b8..4a64135 100644
          }
  
 diff --git a/node_modules/matrix-js-sdk/src/models/room.ts b/node_modules/matrix-js-sdk/src/models/room.ts
-index f01b44c..33957d4 100644
+index f01b44c..2c322cf 100644
 --- a/node_modules/matrix-js-sdk/src/models/room.ts
 +++ b/node_modules/matrix-js-sdk/src/models/room.ts
 @@ -27,6 +27,7 @@ import { getHttpUriForMxc } from "../content-repo.ts";
@@ -5956,7 +5958,7 @@ index f01b44c..33957d4 100644
 +        for (const event of new Set([roomEvent, this.getKnownEvent(thread.id), root])) {
 +            thread.clearEventMetadata(event);
          }
-+        if (!roomEvent && root && !root.isRedacted() && !root.isState() && !root.status) this.addKnownEvent(root);
++        if (root && !root.isRedacted()) this.addKnownEvent(root);
          for (const timelineSet of this.threadsTimelineSets) {
              timelineSet.removeEvent(thread.id);
          }
@@ -6009,7 +6011,7 @@ index f01b44c..33957d4 100644
  
          // This is necessary to be able to jump to events in threads:
          // If we jump to an event in a thread where neither the event, nor the root,
-@@ -2611,7 +2747,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2611,9 +2747,9 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
       * @param redactedEvent The event being redacted.
       * @private
       */
@@ -6019,6 +6021,8 @@ index f01b44c..33957d4 100644
 -        redactedEvent.makeRedacted(redactionEvent, this);
 +        redactedEvent.makeRedacted(redactionEvent, this, emitRedaction);
  
+         // If this is in the current state, replace it with the redacted version
+         if (redactedEvent.isState()) {
 @@ -2626,7 +2762,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
              }
          }

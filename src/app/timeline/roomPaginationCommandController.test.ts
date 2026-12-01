@@ -410,6 +410,7 @@ describe('useRoomPaginationCommandController', () => {
       roomId: '!room:server',
       eventShouldLiveIn: () => ({ shouldLiveInRoom: true, shouldLiveInThread: false }),
       findEventById: () => undefined,
+      getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
       partitionThreadedEvents: vi.fn(() => [[olderRoot], [], [olderReply]]),
       addEventsToTimeline: vi.fn((events) => {
         timelineEvents.unshift(...events);

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Text } from 'folds';
 import { MatrixEventEvent, RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
@@ -17,6 +18,12 @@ import { ForkIcon } from '../../messages/ForkIcon';
 import { revealDirectionControls } from '../../ui/directional';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import * as css from './ThreadForkDivider.css';
+
+const ROOT_CHANGES = [
+  MatrixEventEvent.Replaced,
+  MatrixEventEvent.Decrypted,
+  MatrixEventEvent.BeforeRedaction,
+] as const;
 
 /**
  * Resolves the parent room for a fork reference: `fallbackRoom` for same-room forks, the joined
@@ -46,7 +53,7 @@ export const useThreadTitle = (
 ): string => {
   const { t } = useTranslation();
   const thread = room.getThread(threadId);
-  const knownRoot = thread?.rootEvent ?? room.findEventById(threadId) ?? root;
+  const knownRoot = getThreadRootCandidate(room, threadId, thread ?? null) ?? root;
   const [, refresh] = useForceUpdate();
   useEffect(() => {
     const onKnownEventsChanged = (_room: Room, ids: readonly string[]) => {
@@ -54,14 +61,10 @@ export const useThreadTitle = (
     };
     room.on(RoomEvent.KnownEventsChanged, onKnownEventsChanged);
     if (!knownRoot && room.findEventById(threadId)) refresh();
-    knownRoot?.on(MatrixEventEvent.Replaced, refresh);
-    knownRoot?.on(MatrixEventEvent.Decrypted, refresh);
-    knownRoot?.on(MatrixEventEvent.BeforeRedaction, refresh);
+    ROOT_CHANGES.forEach((change) => knownRoot?.on(change, refresh));
     return () => {
       room.removeListener(RoomEvent.KnownEventsChanged, onKnownEventsChanged);
-      knownRoot?.removeListener(MatrixEventEvent.Replaced, refresh);
-      knownRoot?.removeListener(MatrixEventEvent.Decrypted, refresh);
-      knownRoot?.removeListener(MatrixEventEvent.BeforeRedaction, refresh);
+      ROOT_CHANGES.forEach((change) => knownRoot?.removeListener(change, refresh));
     };
   }, [knownRoot, room, threadId, refresh]);
   const cachedRoot = useCachedThreadRoot(room, threadId, knownRoot);

@@ -183,10 +183,12 @@ describe('RoomTimeline Compact sections wiring', () => {
           compactThreadRecordMap: new Map(),
           effectiveThreadFilterState: createDefaultThreadFilterState(),
           threadListLoading: false,
-          get hasMoreStandaloneRoots() {
-            return hasMore;
+          standaloneRoots: {
+            get hasMore() {
+              return hasMore;
+            },
+            loadMore: loadMoreStandaloneRoots,
           },
-          loadMoreStandaloneRoots,
           threadSortControlSignature: 'default',
           snoozeNow: Date.now(),
         },

@@ -7,8 +7,10 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
+import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import { flushThreadSyncGap } from './activeThreadSyncGaps';
 import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
+import { hasNoKnownReplies } from '../../event-store/threads/roomStandaloneRoots';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { isPendingLocalEchoThreadRoot } from '../../event-store/threads/threadRouteUtils';
 import {
@@ -20,10 +22,7 @@ import {
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
-import {
-  getThreadCursorAnchor,
-  hasBundledThreadReplies,
-} from '../../event-store/cache/eventRepository';
+import { getThreadCursorAnchor } from '../../event-store/cache/eventRepository';
 import { isThreadNotFoundError } from './threadBootstrap';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 import {
@@ -96,14 +95,11 @@ export const runThreadOpenSdkBootstrap = async ({
   }
 
   let threadModel = room.getThread(threadId);
-  const root = threadModel?.rootEvent ?? room.findEventById(threadId);
+  const root = getThreadRootCandidate(room, threadId, threadModel ?? null);
   const knownEmptyRoot = () =>
     root &&
     (!threadModel || hasLoadedFirstThreadPage(threadModel) || room.getKnownEvent?.(threadId)) &&
-    isZeroReplyStandaloneThreadRootEvent(root) &&
-    !hasBundledThreadReplies(root.getUnsigned()) &&
-    !threadModel?.length &&
-    !threadModel?.replyToEvent;
+    hasNoKnownReplies(threadModel, root);
   const newRoot = !threadModel && isZeroReplyStandaloneThreadRootEvent(root) ? root : undefined;
   if (newRoot) threadModel = createInitializedThreadForRoot(room, newRoot);
   if (newRoot || knownEmptyRoot()) {

@@ -11,16 +11,15 @@ import {
   loadLatestCachedRoomEvents,
   MAX_STANDALONE_ROOTS,
 } from '../../event-store/cache/eventRepository';
-import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
-import { createRoomOfflineController } from '../../event-store/engine/roomOffline';
 import {
   getRoomStandaloneRoots,
   getRoomStandaloneRootsStatus,
   loadRoomStandaloneRoots,
-  notifyStandaloneRootRecovery,
 } from '../../event-store/threads/roomStandaloneRoots';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import {
+  createOffline,
+  deferred,
   messages,
   pendingMessages,
   roomId,
@@ -180,18 +179,7 @@ it.each([
       vi.spyOn(indexedDB, 'open').mockImplementation(() => {
         throw new DOMException('Test storage denied', 'SecurityError');
       });
-    const control = createRoomOfflineController({
-      mx,
-      sessionId,
-      scheduler: createBackfillScheduler(),
-      connection: {
-        getSnapshot: () => ({ connected: true, unmetered: true }),
-        subscribe: () => () => undefined,
-      },
-      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
-      isLive: () => false,
-      onChanged: (_id, events) => notifyStandaloneRootRecovery(room, events),
-    });
+    const control = createOffline(mx, room);
     const { controller: offline } = control;
     room.getLiveTimeline().setPaginationToken('live-edge', Direction.Backward);
     request.mockResolvedValue({ start: 'live-edge', chunk: [text('$older', 50)] });
@@ -285,24 +273,10 @@ it.each(['error', 'space'] as const)(
   'resumes filtered discovery from committed offline history after %s',
   async (status) => {
     const { mx, room, request, wrapWithOffline } = setup();
-    const control = createRoomOfflineController({
-      mx,
-      sessionId,
-      scheduler: createBackfillScheduler(),
-      connection: {
-        getSnapshot: () => ({ connected: true, unmetered: true }),
-        subscribe: () => () => undefined,
-      },
-      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
-      isLive: () => false,
-      onChanged: (_id, events) => notifyStandaloneRootRecovery(room, events),
-    });
+    const control = createOffline(mx, room);
     const offline = control.controller;
     const wrapper = wrapWithOffline(offline);
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: held, resolve: release } = deferred<void>();
     const evict = cacheDb.runCacheEvictionIfOverBudget;
     // Hold the next admission until Compact has read the committed page and deferred.
     vi.spyOn(cacheDb, 'runCacheEvictionIfOverBudget')

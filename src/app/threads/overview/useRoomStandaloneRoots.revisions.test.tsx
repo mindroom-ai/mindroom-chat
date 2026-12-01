@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   ClientEvent,
   Direction,
@@ -20,30 +19,23 @@ import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStore
 import { MAX_STANDALONE_ROOTS } from '../../event-store/cache/eventRepository';
 import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
 import { createGapFillExecutor } from '../../event-store/engine/gapFillExecutor';
-import { buildCompactZeroReplyRootData } from '../../event-store/threads/compactThreadRootData';
 import {
   getRoomStandaloneRoots,
   getRoomStandaloneRootsStatus,
-  isDeletedThreadStandaloneRoot,
   loadRoomStandaloneRoots,
   notifyStandaloneRootRecovery,
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
-import {
-  buildThreadRecord,
-  createThreadRecordChanges,
-} from '../../event-store/threads/threadRecord';
-import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { runThreadOpenSdkBootstrap } from '../open/threadOpenSdkBootstrap';
-import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
-import {
-  buildThreadIndexRecordMaps,
-  type BuildThreadIndexRecordMapsOptions,
-} from './threadIndexRecords';
+import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
-import { buildThreadRootEventMap, withStandaloneThreadRoots } from './useThreadIndex';
+import { withStandaloneThreadRoots } from './useThreadIndex';
 import {
+  buildStandaloneIndexRecord,
+  edit,
+  openThread,
+  redaction,
+  tombstone,
   messages,
   roomId,
   sessionId,
@@ -93,24 +85,6 @@ it('disposes a forgotten room catalog and unsubscribes before later cache revoca
   unsubscribe();
 });
 
-const edit = (targetId: string, body: string) => {
-  const content = { msgtype: 'm.text', body };
-  return {
-    ...text(`$edit-${targetId}`, 125),
-    content: {
-      ...content,
-      'm.new_content': content,
-      'm.relates_to': { rel_type: 'm.replace', event_id: targetId },
-    },
-  };
-};
-const redaction = (targetId: string, sender = userId): IEvent => ({
-  ...text(`$redaction-${targetId}-${sender}`, 130),
-  type: 'm.room.redaction',
-  sender,
-  redacts: targetId,
-});
-
 it('merges a remote edit and drops held roots on tombstones or thread summaries', async () => {
   const { room, options, request } = setup();
   const root = text('$root', 100);
@@ -130,7 +104,7 @@ it('merges a remote edit and drops held roots on tombstones or thread summaries'
       return {
         start: 'tombstone',
         chunk: [
-          { ...root, content: {}, unsigned: { redacted_because: redaction('$root') } },
+          tombstone(root),
           { ...threaded, unsigned: { 'm.relations': { 'm.thread': { count: 1 } } } },
         ],
       };
@@ -290,196 +264,6 @@ it('reconciles SDK edits, detached redactions, and thread replies without a moun
   }
 });
 
-it.each(['edit', 'redaction'])(
-  'uses a fresh pinned /event %s in the pin and standalone catalog',
-  async (change) => {
-    const { mx, room, options } = setup();
-    const root = text('$pinned', 100);
-    await saveRoomEventsToCache(sessionId, roomId, [root], null);
-    await loadRoomStandaloneRoots(options);
-    room.currentState.setStateEvents([
-      new MatrixEvent({
-        ...text('$pin-state', 120),
-        type: 'm.room.pinned_events',
-        state_key: '',
-        content: { pinned: [root.event_id] },
-      }),
-    ]);
-    const fresh =
-      change === 'redaction'
-        ? { ...root, content: {}, unsigned: { redacted_because: redaction(root.event_id) } }
-        : {
-            ...root,
-            unsigned: {
-              'm.relations': { 'm.replace': edit(root.event_id, 'Fresh edit from the server') },
-            },
-          };
-    let completeFetch!: (event: IEvent) => void;
-    const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(
-      new Promise((resolve) => {
-        completeFetch = resolve;
-      })
-    );
-    const client = new QueryClient();
-    client.setQueryData([roomId, root.event_id, undefined], new MatrixEvent(structuredClone(root)));
-    const { result, unmount } = renderHook(() => usePinnedThreadEvents(room, true), {
-      wrapper: ({ children }) => (
-        <MatrixClientProvider value={mx}>
-          <QueryClientProvider client={client}>{children}</QueryClientProvider>
-        </MatrixClientProvider>
-      ),
-    });
-    const rows = () =>
-      withStandaloneThreadRoots([], room, result.current, getRoomStandaloneRoots(room), () => true);
-    try {
-      await waitFor(() => expect(fetch).toHaveBeenCalledWith(roomId, root.event_id));
-      expect(rows()[0]?.event.getContent().body).toBe('Sample question');
-      await act(async () => completeFetch(fresh));
-      const expected = change === 'redaction' ? [] : ['Fresh edit from the server'];
-      const bodies = (events: readonly MatrixEvent[]) =>
-        events.map((event) => event.getContent().body);
-      await waitFor(() => expect(bodies(result.current)).toEqual(expected));
-      expect(bodies(getRoomStandaloneRoots(room))).toEqual(expected);
-      expect(bodies(rows().map(({ event }) => event))).toEqual(expected);
-      if (change === 'edit') expect(rows()[0]?.event).toBe(result.current[0]);
-
-      notifyStandaloneRootRecovery(room);
-      await loadRoomStandaloneRoots(options);
-      expect(bodies(getRoomStandaloneRoots(room))).toEqual(expected);
-    } finally {
-      unmount();
-      client.clear();
-    }
-  }
-);
-
-it.each(['older edit', 'no edit', 'live edit'] as const)(
-  'refreshes an unchanged detached pin authoritatively but preserves a concurrent %s',
-  async (change) => {
-    const { mx, room } = setup();
-    const raw = text('$pin', 100);
-    const oldEdit = { ...edit(raw.event_id, 'A'), event_id: '$edit-A' };
-    const cachedEdit = { ...edit(raw.event_id, 'B'), event_id: '$edit-B', origin_server_ts: 150 };
-    const bundle = (replacement: typeof oldEdit) => ({
-      'm.relations': { 'm.replace': replacement },
-    });
-    const map = mx.getEventMapper({ decrypt: false });
-    const cached = map({ ...raw, unsigned: bundle(cachedEdit) });
-    const held = room.addKnownEvent(map({ ...raw, unsigned: bundle(cachedEdit) }));
-    room.currentState.setStateEvents([
-      new MatrixEvent({
-        ...text('$pin-state', 120),
-        type: 'm.room.pinned_events',
-        state_key: '',
-        content: { pinned: [raw.event_id] },
-      }),
-    ]);
-    let completeFetch!: (event: IEvent) => void;
-    const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(
-      new Promise((resolve) => {
-        completeFetch = resolve;
-      })
-    );
-    const client = new QueryClient();
-    const key = [roomId, raw.event_id, undefined];
-    client.setQueryData(key, cached);
-    const { result, unmount } = renderHook(() => usePinnedThreadEvents(room, true), {
-      wrapper: ({ children }) => (
-        <MatrixClientProvider value={mx}>
-          <QueryClientProvider client={client}>{children}</QueryClientProvider>
-        </MatrixClientProvider>
-      ),
-    });
-    try {
-      await waitFor(() => expect(fetch).toHaveBeenCalledWith(roomId, raw.event_id));
-      expect(result.current[0]?.getContent().body).toBe('B');
-      if (change === 'live edit') {
-        // The preferred Room instance changes, but the React Query instance is untouched.
-        await act(async () => {
-          await room.addLiveEvents(
-            [map({ ...edit(raw.event_id, 'C'), event_id: '$edit-C', origin_server_ts: 200 })],
-            { addToState: false }
-          );
-        });
-        expect(held.replacingEvent()?.getId()).toBe('$edit-C');
-      }
-      await act(async () =>
-        completeFetch(change === 'no edit' ? raw : { ...raw, unsigned: bundle(oldEdit) })
-      );
-      const expected =
-        change === 'older edit' ? 'A' : change === 'no edit' ? 'Sample question' : 'C';
-      await waitFor(() => expect(result.current[0]?.getContent().body).toBe(expected));
-      expect(result.current[0]).toBe(held);
-      if (change === 'live edit') {
-        expect(client.getQueryData(key)).toBe(cached);
-        expect(held.replacingEvent()?.getId()).toBe('$edit-C');
-      } else {
-        const appliedId = change === 'older edit' ? '$edit-A' : undefined;
-        expect(held.replacingEvent()?.getId()).toBe(appliedId);
-        expect(held.getUnsigned()['m.relations']?.['m.replace']?.event_id).toBe(appliedId);
-      }
-    } finally {
-      unmount();
-      client.clear();
-    }
-  }
-);
-
-it('does not rediscover a stale cached root after its pinned refresh returned a tombstone', async () => {
-  const { mx, room, wrapper, request } = setup();
-  const root = text('$old-pin', 10);
-  const older = text('$even-older', 5);
-  await saveRoomEventsToCache(
-    sessionId,
-    roomId,
-    [...messages(MAX_STANDALONE_ROOTS), root, older],
-    null
-  );
-  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
-  const catalog = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
-  await waitFor(() => expect(catalog.result.current.hasMore).toBe(true));
-  expect(catalog.result.current.standaloneRoots).toHaveLength(MAX_STANDALONE_ROOTS);
-  expect(room.getKnownEvent(root.event_id)).toBeUndefined();
-  room.currentState.setStateEvents([
-    new MatrixEvent({
-      ...text('$pin-state', 120),
-      type: 'm.room.pinned_events',
-      state_key: '',
-      content: { pinned: [root.event_id] },
-    }),
-  ]);
-  vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
-    ...root,
-    content: {},
-    unsigned: { redacted_because: redaction(root.event_id) },
-  });
-  const client = new QueryClient();
-  const queryKey = [roomId, root.event_id, undefined];
-  client.setQueryData(queryKey, new MatrixEvent(structuredClone(root)));
-  const pins = renderHook(() => usePinnedThreadEvents(room, true), {
-    wrapper: ({ children }) => (
-      <MatrixClientProvider value={mx}>
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-      </MatrixClientProvider>
-    ),
-  });
-  try {
-    await waitFor(() =>
-      expect(client.getQueryData<MatrixEvent>(queryKey)?.isRedacted()).toBe(true)
-    );
-    await act(async () => catalog.result.current.loadMore());
-    expect(catalog.result.current.hasMore).toBe(false);
-    expect(catalog.result.current.standaloneRoots).toHaveLength(MAX_STANDALONE_ROOTS + 1);
-    expect(catalog.result.current.standaloneRoots.at(-1)?.getId()).toBe(older.event_id);
-    expect(room.getKnownEvent(root.event_id)?.isRedacted()).toBe(true);
-    expect(pins.result.current).toEqual([]);
-    expect(request).not.toHaveBeenCalled();
-  } finally {
-    pins.unmount();
-    client.clear();
-  }
-});
-
 it('keeps a tombstone received by an empty catalog without spending the active root budget', async () => {
   const { room, options, request } = setup();
   const root = text('$deleted', 10);
@@ -498,42 +282,6 @@ it('keeps a tombstone received by an empty catalog without spending the active r
   expect(getRoomStandaloneRoots(room)).toHaveLength(MAX_STANDALONE_ROOTS);
   expect(getRoomStandaloneRoots(room).at(-1)?.getId()).toBe('$undiscovered');
 });
-
-const buildStandaloneIndexRecord = (
-  rootId: string,
-  roots: readonly MatrixEvent[],
-  options: Pick<
-    BuildThreadIndexRecordMapsOptions,
-    'room' | 'cachedMetadata' | 'fallbackParticipantMap'
-  > &
-    Partial<Pick<BuildThreadIndexRecordMapsOptions, 'fallbackReplyCountMap'>>
-) => {
-  const { room } = options;
-  const entries = withStandaloneThreadRoots([], room, [], roots, () => true);
-  const data = buildCompactZeroReplyRootData({
-    room,
-    roomSurfaceEntries: entries,
-    knownThreadRootIds: [],
-  });
-  return buildThreadIndexRecordMaps({
-    threadId: undefined,
-    compactViewRequested: true,
-    visibleThreadRootData: { ids: [], indexMap: new Map(), bodyMap: new Map() },
-    compactThreadRootData: data,
-    visibleThreadRootEventMap: new Map(),
-    compactThreadRootEventMap: buildThreadRootEventMap(entries, data.indexMap),
-    compactThreadRootBodyMap: data.bodyMap,
-    summaryMap: new Map(),
-    fallbackSummaryMap: new Map(),
-    fallbackReplyCountMap: new Map(),
-    threadResolutionMap: new Map(),
-    currentUserId: undefined,
-    scheduledStatusMap: new Map(),
-    changes: createThreadRecordChanges(),
-    ignoreReplyFallback: (id) => isDeletedThreadStandaloneRoot(room, id),
-    ...options,
-  }).compactThreadRecordMap.get(rootId);
-};
 
 const replier = '@replier:example.org';
 
@@ -686,18 +434,7 @@ it.each(['mounted', 'unmounted'])(
 
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
     await act(async () => {
-      await runThreadOpenSdkBootstrap({
-        room,
-        mx,
-        threadId: rootId,
-        debugTraceId: undefined,
-        isMounted: () => true,
-        pinThreadToBottomOnOpen: vi.fn(),
-        persistThreadEventCache: vi.fn(),
-        setSupplementalThreadEvents: vi.fn(),
-        shouldScrollToLatestOnOpen: false,
-        onBootstrap: vi.fn(),
-      });
+      await openThread(room, mx, rootId);
     });
     expect(room.getThread(rootId)?.length).toBe(0);
     expect(room.getThread(rootId)?.replyToEvent).toBeFalsy();

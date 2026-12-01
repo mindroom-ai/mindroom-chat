@@ -41,8 +41,8 @@ export function CompactRoomSurface({
     enabled: !paused && !eventId,
     roomId: room.roomId,
     hostRef: compactHostRef,
-    canPaginateBack: threadIndex.hasMoreStandaloneRoots,
-    paginateBack: threadIndex.loadMoreStandaloneRoots,
+    canPaginateBack: threadIndex.standaloneRoots.hasMore,
+    paginateBack: threadIndex.standaloneRoots.loadMore,
   });
   // RoomView omits the history entry key for the Back slide's explicit preview target.
   const preview = props.uncommittedBackPeek && props.entryKey === undefined;
@@ -72,12 +72,12 @@ export function CompactRoomSurface({
         indexPending={
           (eventId ? state.clientCatchingUp : state.hydrating) ||
           threadIndex.threadListLoading ||
-          threadIndex.standaloneRootsLoading
+          threadIndex.standaloneRoots.loading
         }
         focusScope={threadIndex.threadSortControlSignature}
         filterScopeKey={threadIndex.threadSortControlSignature}
         ignoredFilter={threadIndex.effectiveThreadFilterState.ignored}
-        countsSettled={threadIndex.threadListSettled && threadIndex.standaloneRootsSettled}
+        countsSettled={threadIndex.threadListSettled && threadIndex.standaloneRoots.settled}
         listTimeBandsEnabled={sortBy === 'lastReply' && sortDirection === 'desc'}
         filterBarShown={state.filterBarShown}
         staleCleanup={state.staleCleanup}

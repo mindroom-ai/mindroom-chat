@@ -194,7 +194,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const hydrating = roomInitialCacheHydratedKey !== room.roomId || clientCatchingUp;
   const rowsTimelineMounted = !(
     compactCards &&
-    (hydrating || threadIndex.standaloneRootsLoading || threadIndex.showCompactRoomView)
+    (hydrating || threadIndex.standaloneRoots.loading || threadIndex.showCompactRoomView)
   );
   const { sortBy, sortDirection } = threadIndex.effectiveThreadFilterState;
   const sortedNewestFirst = sortBy === 'lastReply' && sortDirection === 'desc';
@@ -607,7 +607,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       clientSyncReadiness === 'live' &&
       threadListGapReady &&
       threadIndex.threadListReady &&
-      (!compactCards || threadIndex.standaloneRootsSettled) &&
+      (!compactCards || threadIndex.standaloneRoots.settled) &&
       threadIndex.triggersReady,
     triggersFetching: threadIndex.triggersFetching,
     snoozeNow: threadIndex.snoozeNow,
@@ -760,7 +760,7 @@ function RoomSurfaceContent(
   if (
     state.compactCards &&
     !state.threadIndex.showCompactRoomView &&
-    (state.hydrating || state.threadIndex.standaloneRootsLoading)
+    (state.hydrating || state.threadIndex.standaloneRoots.loading)
   ) {
     return (
       <Box grow="Yes" alignItems="Center" justifyContent="Center">

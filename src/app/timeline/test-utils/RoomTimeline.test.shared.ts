@@ -876,7 +876,9 @@ vi.mock('../../matrix/state/roomToUnread', () => ({
   roomToUnreadAtom: {},
 }));
 
-vi.mock('../../event-store/threads/threadUtils', () => ({
+vi.mock('../../event-store/threads/threadUtils', async (original) => ({
+  getThreadRootCandidate: (await original<typeof import('../../event-store/threads/threadUtils')>())
+    .getThreadRootCandidate,
   findThreadRootEvent: (room: { findEventById?: (id: string) => unknown }, id: string) =>
     room.findEventById?.(id),
   buildThreadReplyCountMap: (
@@ -1466,6 +1468,7 @@ const makeRoom = ({
       .flatMap((timeline) => timeline.getEvents())
       .find((event) => event.getId() === eventId);
   const timelineSet = {
+    findEventById: getEventFromTimelines,
     getLiveTimeline: () => roomLiveTimeline,
     getTimelineForEvent: (eventId: string) =>
       currentLiveEvents.some((event) => event.getId() === eventId)

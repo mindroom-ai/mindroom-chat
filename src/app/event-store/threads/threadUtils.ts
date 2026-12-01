@@ -308,14 +308,20 @@ export const buildVisibleThreadParticipantMap = (
   return participants;
 };
 
+/** A root candidate may be an ordinary standalone message, not yet marked as a thread root. */
+export const getThreadRootCandidate = (
+  room: Pick<Room, 'findEventById' | 'getThread'>,
+  id: string,
+  thread = room.getThread(id)
+) => thread?.rootEvent ?? room.findEventById(id);
+
 export const getValidThreadRootEvent = (
   room: Pick<Room, 'findEventById' | 'getThread'>,
   threadRootId?: string
 ): MatrixEvent | undefined => {
   if (!threadRootId) return undefined;
 
-  const candidateThreadRoot =
-    room.getThread(threadRootId)?.rootEvent ?? room.findEventById(threadRootId);
+  const candidateThreadRoot = getThreadRootCandidate(room, threadRootId);
 
   if (!candidateThreadRoot || candidateThreadRoot.getId() !== threadRootId) {
     return undefined;

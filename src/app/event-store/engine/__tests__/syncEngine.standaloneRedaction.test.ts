@@ -40,6 +40,8 @@ const makeRoom = () => {
   mx.store.storeRoom(room);
   return { mx, room };
 };
+const makeEngine = (mx: ReturnType<typeof createClient>) =>
+  createSyncEngine({ mx, getPrefetchConfig: () => ({ scope: 'current-room-only' }) });
 const text = (id: string, body: string, ts: number) => ({
   event_id: id,
   room_id: roomId,
@@ -65,10 +67,7 @@ it.each(['ClientEvent.Event', 'RoomEvent.Timeline'])(
   '%s keeps an unauthorized detached root redaction out of the cache',
   async (route) => {
     const { mx, room } = makeRoom();
-    const engine = createSyncEngine({
-      mx,
-      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
-    });
+    const engine = makeEngine(mx);
     const { sessionId } = engine;
     const loadRoots = (target: Room) =>
       loadRoomStandaloneRoots({ room: target, sessionId, signal: new AbortController().signal });
@@ -139,10 +138,7 @@ it.each(['ClientEvent.Event', 'RoomEvent.Timeline'])(
 
 it('persists revisions at the live edge without inserting an uncached standalone root into room history', async () => {
   const { mx, room } = makeRoom();
-  const engine = createSyncEngine({
-    mx,
-    getPrefetchConfig: () => ({ scope: 'current-room-only' }),
-  });
+  const engine = makeEngine(mx);
   const { sessionId } = engine;
   const rows = Array.from({ length: 200 }, (_, i) => text(`$row-${i}`, 'cached', 801 + i));
   const remote = text('$remote', 'remote-only', 100);
@@ -213,10 +209,7 @@ it('persists revisions at the live edge without inserting an uncached standalone
 it('keeps a thread-only encrypted root out of room history when its key arrives after opening', async () => {
   const { mx, room } = makeRoom();
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-  const engine = createSyncEngine({
-    mx,
-    getPrefetchConfig: () => ({ scope: 'current-room-only' }),
-  });
+  const engine = makeEngine(mx);
   const { sessionId } = engine;
   const root = room.addKnownEvent(
     new MatrixEvent({
@@ -356,10 +349,7 @@ it.each(['room cache clear', 'session revocation', 'engine stop', 'forgotten roo
   'releases known events that were never in Compact on %s',
   async (reason) => {
     const { mx, room } = makeRoom();
-    const engine = createSyncEngine({
-      mx,
-      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
-    });
+    const engine = makeEngine(mx);
     const reply = {
       ...text('$reply', 'reply', 105),
       content: {

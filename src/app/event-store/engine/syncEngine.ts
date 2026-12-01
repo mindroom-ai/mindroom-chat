@@ -242,6 +242,15 @@ export const createSyncEngine = ({
   /** Confirmed events already saved from a timeline, so their echo is not saved again. */
   const confirmedTimelineEvents = new WeakSet<MatrixEvent>();
 
+  const dispatchTimelineWrite = (event: MatrixEvent, room: Room) => {
+    effectiveWriteThrough.handleLiveEvent(event, room, {
+      kind: 'timeline',
+      roomId: room.roomId,
+      liveEvent: true,
+      toStartOfTimeline: false,
+    });
+  };
+
   const handleTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
     event: MatrixEvent,
     room: Room | undefined,
@@ -267,13 +276,7 @@ export const createSyncEngine = ({
 
     if (!event.status) confirmedTimelineEvents.add(event);
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
-    const meta: EngineLiveEventMeta = {
-      kind: 'timeline',
-      roomId: room.roomId,
-      liveEvent: true,
-      toStartOfTimeline: false,
-    };
-    effectiveWriteThrough.handleLiveEvent(event, room, meta);
+    dispatchTimelineWrite(event, room);
   };
 
   // The SDK keeps the edits of a thread it has not fetched off every timeline, to replay when the
@@ -290,24 +293,14 @@ export const createSyncEngine = ({
     const eventId = event.getId();
     if (!room || !eventId || findPlacedEvent(room, eventId)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
-    effectiveWriteThrough.handleLiveEvent(event, room, {
-      kind: 'timeline',
-      roomId: room.roomId,
-      liveEvent: true,
-      toStartOfTimeline: false,
-    });
+    dispatchTimelineWrite(event, room);
   };
 
   const handleDecrypted = (event: MatrixEvent) => {
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
     if (!room || !started || !canPersistDecryptedEvent(event, sessionId)) return;
-    effectiveWriteThrough.handleLiveEvent(event, room, {
-      kind: 'timeline',
-      roomId: room.roomId,
-      liveEvent: true,
-      toStartOfTimeline: false,
-    });
+    dispatchTimelineWrite(event, room);
   };
 
   const handleRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (
@@ -351,12 +344,7 @@ export const createSyncEngine = ({
     if (!liveMode || !oldStatus || event.status || event.isRedaction()) return;
     if (confirmedTimelineEvents.has(event)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
-    effectiveWriteThrough.handleLiveEvent(event, room, {
-      kind: 'timeline',
-      roomId: room.roomId,
-      liveEvent: true,
-      toStartOfTimeline: false,
-    });
+    dispatchTimelineWrite(event, room);
   };
 
   const handleTimelineReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (

@@ -7,7 +7,6 @@ import {
   type SetStateAction,
 } from 'react';
 import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { findPlacedEvent } from '../matrix/room';
 import { prependCachedRoomTimeline } from '../event-store/sdk/roomTimelineSdk';
 import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
 import { takePageThreadEvents } from '../event-store/timeline/classicHistoryReplies';
@@ -130,11 +129,10 @@ export const useRoomPaginationCommandController = ({
         cachedPaginationSnapshot.status === 'cache-hit' &&
         cachedEvents.some((mEvent) => {
           const id = mEvent.getId() ?? '';
-          const timelineSet = room.getUnfilteredTimelineSet?.();
-          const placed = timelineSet?.findEventById
-            ? timelineSet.findEventById(id)
-            : findPlacedEvent(room, id);
-          return !placed && room.eventShouldLiveIn(mEvent, cachedEvents).shouldLiveInRoom;
+          return (
+            !room.getUnfilteredTimelineSet().findEventById(id) &&
+            room.eventShouldLiveIn(mEvent, cachedEvents).shouldLiveInRoom
+          );
         })
       ) {
         await prependCachedRoomTimeline({

@@ -2168,7 +2168,8 @@ export const isRawStandaloneRootCandidate = (
     typeof raw.event_id === 'string' &&
     raw.event_id.length > 0 &&
     !isRawLocalEchoEventId(raw.event_id) &&
-    (raw.room_id === undefined || raw.room_id === roomId)
+    (raw.room_id === undefined || typeof raw.room_id === 'string') &&
+    !isOtherRoomEvent(raw, roomId)
   );
 };
 

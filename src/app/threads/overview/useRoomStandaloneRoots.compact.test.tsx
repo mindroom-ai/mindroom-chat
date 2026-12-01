@@ -6,7 +6,6 @@ import { expect, it, vi } from 'vitest';
 import { saveRoomEventsToCache } from '../../event-store/cache/db';
 import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStoreMeta';
 import { loadLatestCachedRoomEvents } from '../../event-store/cache/eventRepository';
-import { buildCompactZeroReplyRootData } from '../../event-store/threads/compactThreadRootData';
 import {
   getRoomStandaloneRoots,
   getRoomStandaloneRootsStatus,
@@ -22,7 +21,6 @@ import { createDefaultRoomThreadFilterState } from '../../event-store/threads/ro
 import { filterThreadRecordRootIds } from '../../event-store/threads/threadRecordOverview';
 import { buildPerTagStateKey, RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { runThreadOpenSdkBootstrap } from '../open/threadOpenSdkBootstrap';
 import { setThreadResolved } from '../tags/useMutateThreadTags';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
 import { CompactRoomView } from './CompactRoomView';
@@ -31,6 +29,8 @@ import { buildThreadRootEventMap, withStandaloneThreadRoots } from './useThreadI
 import {
   messages,
   pendingMessages,
+  openThread,
+  standaloneRootData,
   roomId,
   sessionId,
   setup,
@@ -72,11 +72,7 @@ it('discovers 614 resolved roots and one older open root from IDB with no networ
     const threadResolutionMap = useRoomThreadResolutionMap(room);
     const { ids, records } = useMemo(() => {
       const entries = withStandaloneThreadRoots([], room, [], standaloneRoots, () => true);
-      const data = buildCompactZeroReplyRootData({
-        room,
-        roomSurfaceEntries: entries,
-        knownThreadRootIds: [],
-      });
+      const data = standaloneRootData(room, entries);
       const records = buildThreadRecordMap({
         room,
         threadRootIds: data.ids,
@@ -199,8 +195,7 @@ it('keeps an encrypted reference in the catalog but renders it only after visibl
         );
         return {
           standaloneRoots,
-          cards: buildCompactZeroReplyRootData({ room, roomSurfaceEntries, knownThreadRootIds: [] })
-            .ids,
+          cards: standaloneRootData(room, roomSurfaceEntries).ids,
         };
       },
       { wrapper }
@@ -269,11 +264,7 @@ it('caps auto discovery, then preserves newer record identity when the next olde
       getRoomStandaloneRoots(room),
       () => true
     );
-    const data = buildCompactZeroReplyRootData({
-      room,
-      roomSurfaceEntries: entries,
-      knownThreadRootIds: [],
-    });
+    const data = standaloneRootData(room, entries);
     return buildThreadRecordMap({
       room,
       threadRootIds: data.ids,
@@ -310,19 +301,7 @@ it('opens the same detached zero-reply root twice offline, but reports missing k
   vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('offline'));
   const threadId = '$detached';
   const onBootstrap = vi.fn();
-  const open = () =>
-    runThreadOpenSdkBootstrap({
-      room,
-      mx,
-      threadId,
-      debugTraceId: undefined,
-      isMounted: () => true,
-      pinThreadToBottomOnOpen: vi.fn(),
-      persistThreadEventCache: vi.fn(),
-      setSupplementalThreadEvents: vi.fn(),
-      shouldScrollToLatestOnOpen: false,
-      onBootstrap,
-    });
+  const open = () => openThread(room, mx, threadId, onBootstrap);
   expect(room.getTimelineForEvent(threadId)).toBeNull();
   expect(room.findEventById(threadId)?.getId()).toBe(threadId);
   expect(room.getThread(threadId)).toBeNull();

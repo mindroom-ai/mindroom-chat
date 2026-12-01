@@ -66,7 +66,6 @@ import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
 import { mergeThreadWriterIds, useThreadWriters } from '../../event-store/threads/threadWriters';
 import { useRoomThreadList } from './useRoomThreadList';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { isDeletedThreadStandaloneRoot } from '../../event-store/threads/roomStandaloneRoots';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import type { RoomOverviewReuse } from './roomOverviewReuse';
 import {
@@ -116,10 +115,7 @@ type WarmThreadIndexEntry = {
   roomIgnored: Readonly<Record<string, IgnoredThreadEntry>>;
   result: Omit<
     UseThreadIndexResult,
-    | 'standaloneRootsLoading'
-    | 'standaloneRootsSettled'
-    | 'hasMoreStandaloneRoots'
-    | 'loadMoreStandaloneRoots'
+    | 'standaloneRoots'
     | 'threadListLoading'
     | 'threadListReady'
     | 'threadListSettled'
@@ -165,10 +161,7 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   roomSurfaceEventEntries: TimelineEventEntry[];
   visibleThreadRootData: VisibleThreadRootData;
   compactThreadRootData: VisibleThreadRootData;
-  standaloneRootsLoading: boolean;
-  standaloneRootsSettled: boolean;
-  hasMoreStandaloneRoots: boolean;
-  loadMoreStandaloneRoots: () => Promise<void>;
+  standaloneRoots: ReturnType<typeof useRoomStandaloneRoots>;
   threadReplyCountMap: Map<string, number>;
   threadParticipantMap: Map<string, string[]>;
   threadSummaryInfoMap: Map<string, ThreadSummaryInfo>;
@@ -624,12 +617,9 @@ export const useThreadIndex = ({
     return { ids, indexMap, bodyMap, sourceTsMap };
   }, [warmPeek, roomSurfaceEventEntries, room, threadResolutionMap, threadReplyCountMap]);
   const pinnedEventIds = usePinnedEventIds(room);
-  const pinnedThreadEvents = usePinnedThreadEvents(
-    room,
-    compactViewRequested && !threadId && !paused,
-    overviewRefreshCounter
-  );
-  const standalone = useRoomStandaloneRoots(room, compactViewRequested && !threadId && !paused);
+  const compactDiscovery = compactViewRequested && !threadId && !paused;
+  const pinnedThreadEvents = usePinnedThreadEvents(room, compactDiscovery, overviewRefreshCounter);
+  const standalone = useRoomStandaloneRoots(room, compactDiscovery);
   const compactRoomSurfaceEntries = useMemo(
     () =>
       !compactViewRequested
@@ -753,7 +743,6 @@ export const useThreadIndex = ({
         fallbackSummaryMap: threadSummaryInfoMap,
         fallbackReplyCountMap: threadReplyCountMap,
         cachedMetadata,
-        ignoreReplyFallback: (id) => isDeletedThreadStandaloneRoot(room, id),
         fallbackParticipantMap: threadParticipantMap,
         threadResolutionMap,
         currentUserId,
@@ -947,9 +936,6 @@ export const useThreadIndex = ({
     triggersFetching,
     refreshRoomThreadList,
     applyThreadOverviewRelationEvents,
-    standaloneRootsLoading: standalone.loading,
-    standaloneRootsSettled: standalone.settled,
-    hasMoreStandaloneRoots: standalone.hasMore,
-    loadMoreStandaloneRoots: standalone.loadMore,
+    standaloneRoots: standalone,
   };
 };

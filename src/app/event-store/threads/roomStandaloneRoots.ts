@@ -23,7 +23,8 @@ import {
   isRawStandaloneRootCandidate,
   loadCachedStandaloneRootsForRoom,
   MAX_STANDALONE_ROOTS,
-  onRoomCacheRevoked,
+  subscribeCacheStoreRevocation,
+  isOtherRoomEvent,
 } from '../cache/eventRepository';
 import type { OfflineRoomController } from '../engine/roomOfflineState';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
@@ -80,16 +81,14 @@ export const subscribeRoomStandaloneRoots = (room: Room, listener: Listener) => 
     subscriptions.delete(listener);
   };
 };
-const isStandaloneRoot = (room: Room, event: MatrixEvent, id: string) => {
-  const thread = room.getThread(id);
-  return (
-    !thread?.length &&
-    !thread?.replyToEvent &&
-    !isKnownRedactedEventId(room, id) &&
-    !hasBundledThreadReplies(event.getUnsigned()) &&
-    isZeroReplyStandaloneThreadRootEvent(event)
-  );
-};
+export const hasNoKnownReplies = (thread: Thread | null | undefined, event: MatrixEvent): boolean =>
+  !thread?.length &&
+  !thread?.replyToEvent &&
+  !hasBundledThreadReplies(event.getUnsigned()) &&
+  isZeroReplyStandaloneThreadRootEvent(event);
+
+const isStandaloneRoot = (room: Room, event: MatrixEvent, id: string) =>
+  !isKnownRedactedEventId(room, id) && hasNoKnownReplies(room.getThread(id), event);
 
 export const getRoomStandaloneRoots = (room: Room): readonly MatrixEvent[] => {
   const catalog = catalogs.get(room);
@@ -307,7 +306,8 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       (response.chunk ?? []).filter(
         (raw) =>
           ((catalog.rootIds.has(raw.event_id) || isTombstone(raw)) &&
-            (raw.room_id === undefined || raw.room_id === roomId)) ||
+            (raw.room_id === undefined || typeof raw.room_id === 'string') &&
+            !isOtherRoomEvent(raw, roomId)) ||
           isRawStandaloneRootCandidate(raw, roomId)
       )
     );
@@ -381,7 +381,9 @@ const createCatalog = (room: Room, sessionId: string): Catalog => {
   const onDeleteRoom = (id: string) => {
     if (id === room.roomId) dispose();
   };
-  const unsubscribeRevocation = onRoomCacheRevoked(sessionId, room.roomId, dispose);
+  const unsubscribeRevocation = subscribeCacheStoreRevocation(sessionId, (revokedRoomId) => {
+    if (!revokedRoomId || revokedRoomId === room.roomId) dispose();
+  });
   client.on(ClientEvent.DeleteRoom, onDeleteRoom);
   return catalog;
 };

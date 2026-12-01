@@ -37,7 +37,6 @@ import {
   compareCachedPaginationAnchors,
 } from './eventCacheTokenUtils';
 import { hydrateCachedEvents, serializeEventsForCache } from './eventCacheEditUtils';
-import { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
 import { readRoomOfflineProgress, type RoomOfflineProgressPatch } from './db/cacheStoreMeta';
 import { collectEventAttachments } from '../../matrix/protocol/eventAttachments';
 import {
@@ -87,11 +86,8 @@ export {
   isRawStandaloneRootCandidate,
 } from './db/cacheStoreEvents';
 
-/** Run catalog cleanup as soon as writes to its room cache are revoked. */
-export const onRoomCacheRevoked = (sessionId: string, roomId: string, discard: () => void) =>
-  subscribeCacheStoreRevocation(sessionId, (revokedRoomId) => {
-    if (!revokedRoomId || revokedRoomId === roomId) discard();
-  });
+export { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
+export { isOtherRoomEvent } from './db/cacheStoreNormalize';
 
 export {
   deleteRoomEventsFromCache,
@@ -792,7 +788,7 @@ export const loadRoomCachedPaginationSnapshot = async ({
 export const collectStateTargetEvents = (
   room: Room,
   events: MatrixEvent[],
-  canIncludeTarget?: (id: string) => boolean
+  canIncludeTarget: (id: string) => boolean = (id) => !room.getKnownEvent?.(id)
 ): MatrixEvent[] => {
   const eventsById = new Map<string, MatrixEvent>();
 
@@ -806,9 +802,7 @@ export const collectStateTargetEvents = (
       mEvent.getRelation()?.rel_type === RelationType.Replace || mEvent.isRedaction()
         ? mEvent.getAssociatedId()
         : undefined;
-    if (!targetEventId || eventsById.has(targetEventId)) return;
-    if (canIncludeTarget ? !canIncludeTarget(targetEventId) : room.getKnownEvent?.(targetEventId))
-      return;
+    if (!targetEventId || eventsById.has(targetEventId) || !canIncludeTarget(targetEventId)) return;
 
     const targetEvent = room.findEventById(targetEventId);
     if (!targetEvent?.getId()) return;
@@ -1424,7 +1418,7 @@ export const persistRoomChunkWithPreferLive = async ({
     roomScopeIds.has(id) || !!room.getUnfilteredTimelineSet?.()?.findEventById?.(id);
   const canKeepDecryptionLease = (event: MatrixEvent, id: string) =>
     canWriteRoomEvent(id) || getThreadCacheTargetId(room, event) !== undefined;
-  const decrypt = async (event: MatrixEvent, keepLease = true) => {
+  const decrypt = async (event: MatrixEvent, keepLease: boolean) => {
     const decryptEvent = async (target: MatrixEvent) => {
       if (keepLease) rememberEventCacheWriteLease(target, writeLease);
       await decryptWithoutCacheWriteThrough(mx, target);
