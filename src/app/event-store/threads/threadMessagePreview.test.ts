@@ -2,10 +2,10 @@ import type { TFunction } from 'i18next';
 import { describe, expect, it, vi } from 'vitest';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import {
-  getThreadMessageBodyPreview,
   getThreadMessagePreviewText,
   getThreadPreviewLocalization,
   localizeThreadPreview,
+  resolveThreadBodyPreview,
   stripPreviewMarkdown,
   VOICE_MESSAGE_PREVIEW_TEXT,
 } from './threadMessagePreview';
@@ -16,11 +16,11 @@ const textContent = (body: string): Record<string, unknown> => ({
   body,
 });
 
-describe('getThreadMessageBodyPreview', () => {
+describe('resolveThreadBodyPreview', () => {
   it('counts tool calls and drops Markdown as the preview does, keeping the lines', () => {
     const body = '🔧 `shell` [1]\n🔧 `read_file` [2] ⏳\nAll **green**.\nNext: `deploy`.';
     const prose = 'All green.\nNext: deploy.';
-    expect(getThreadMessageBodyPreview(body)).toEqual({
+    expect(resolveThreadBodyPreview(textContent(body))).toEqual({
       text: `🔧 2 tools · ${prose}`,
       localization: { kind: 'tools', count: 2, prose },
     });
@@ -30,18 +30,19 @@ describe('getThreadMessageBodyPreview', () => {
   });
 
   it('keeps one blank line between paragraphs, and drops the reply quote', () => {
-    expect(getThreadMessageBodyPreview('> <@a:x> Asked\n\nOne\n\n\n\n  Two  ')).toEqual({
+    const body = '> <@a:x> Asked\n\nOne\n\n\n\n  Two  ';
+    expect(resolveThreadBodyPreview(textContent(body))).toEqual({
       text: 'One\n\nTwo',
       localization: undefined,
     });
   });
 
   it('gives the badge alone for a body of tool calls, and nothing for an empty body', () => {
-    expect(getThreadMessageBodyPreview('🔧 `shell` [1]')).toEqual({
+    expect(resolveThreadBodyPreview(textContent('🔧 `shell` [1]'))).toEqual({
       text: '🔧 1 tool',
       localization: { kind: 'tools', count: 1, prose: '' },
     });
-    expect(getThreadMessageBodyPreview(' \n ').text).toBeUndefined();
+    expect(resolveThreadBodyPreview(textContent(' \n ')).text).toBeUndefined();
   });
 });
 
@@ -392,6 +393,17 @@ describe('agent restart previews', () => {
     }
   );
 
+  it('keeps pre-tool prose and the tool badge in the full-body preview of a completed reply', () => {
+    const body = `Checking the parcel.\n\n🔧 \`sort_parcel\` [1]\n\n${marker}\n\nParcel sorted.`;
+    const content = { ...textContent(body), ...aiRun(1, 'completed') };
+    const prose = 'Checking the parcel.\n\nParcel sorted.';
+    expect(getThreadMessagePreviewText(content)).toBe('Parcel sorted.');
+    expect(resolveThreadBodyPreview(content)).toEqual({
+      text: `🔧 1 tool · ${prose}`,
+      localization: { kind: 'tools', count: 1, prose },
+    });
+  });
+
   it('uses the localized thinking placeholder for a streaming restart without tools', () => {
     const content = { ...textContent(marker), ...streaming };
     const preview = getThreadMessagePreviewText(content);
@@ -409,10 +421,15 @@ describe('agent restart previews', () => {
   });
 
   it.each([
-    { ...textContent(marker), 'io.mindroom.stream_status': 'error' },
+    { ...textContent(marker), ...aiRun(0, 'error'), 'io.mindroom.stream_status': 'error' },
     { body: marker, ...sidecar, 'io.mindroom.stream_status': 'interrupted' },
-  ])('skips a terminal restart without prose or tools ($msgtype)', (content) => {
-    expect(getThreadMessagePreviewText(content)).toBeUndefined();
+  ])('keeps the terminal restart notice without prose or tools ($msgtype)', (content) => {
+    expect(getThreadMessagePreviewText(content)).toBe(restartText);
+  });
+
+  it('uses the inline tool count for a terminal restart sidecar with no prose', () => {
+    const content = { body: marker, ...sidecar, ...aiRun(4, 'error') };
+    expect(getThreadMessagePreviewText(content)).toBe('🔧 4 tools');
   });
 
   it('uses the inline tool count for an ordinary thinking sidecar', () => {
@@ -426,7 +443,7 @@ describe('agent restart previews', () => {
     expect(getThreadMessagePreviewText(human)).toBe(restartText);
     expect(getThreadMessagePreviewText(agent)).toBe('Thinking…');
     expect(getThreadMessagePreviewText(human)).toBe(restartText);
-    expect(getThreadMessageBodyPreview(marker).text).toBe(restartText);
+    expect(resolveThreadBodyPreview(textContent(marker)).text).toBe(restartText);
   });
 
   it.each([

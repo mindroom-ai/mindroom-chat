@@ -33,7 +33,6 @@ import {
   getVisibleThreadEventBodyPreviewText,
   getVisibleThreadMessageCount,
   isVisibleThreadReplyEvent,
-  isVisibleThreadTextMessageEventType,
   type VisibleThreadEventCollectionLike,
 } from './threadUtils';
 
@@ -215,23 +214,20 @@ export const resolveThreadPresentationSnapshot = ({
   // Use it for presentation without treating one event as the full reply count. Like the server's
   // bundled reply, it replaces a cached copy of the reply older than its newest revision.
   const bundledReply = visibleBundledReply ?? summaryReply;
-  // Drop cached previews of replies that no longer have one, such as a folded secret request or a
-  // restart-only terminal reply. Caches outside the reply's original-to-current revision window
-  // or from another sender still stand.
-  const cachedSupersededByHiddenReply =
+  // A cached prompt from a secret request that has since folded must not outlive its folding edit
+  // and shadow an older agent reply; cached answers predating the request (< event.getTs()), from
+  // another sender, or genuinely newer after the fold (> revisionTs) still win.
+  const cachedSupersededByFoldedSecret =
     cachedReplyTs !== undefined &&
     knownReplies.some(
       (event) =>
         !!event &&
+        isFolded(event) &&
         (!fallbackLastSenderId || fallbackLastSenderId === event.getSender()) &&
         cachedReplyTs >= event.getTs() &&
-        getThreadPreviewRevisionTs(event) >= cachedReplyTs &&
-        (isFolded(event) ||
-          (isVisibleThreadTextMessageEventType(event.getType?.()) &&
-            !isThreadSummaryEvent(event) &&
-            !resolveRenderableReplyPreview(event, viewerUserId)))
+        getThreadPreviewRevisionTs(event) >= cachedReplyTs
     );
-  const cachedFallback = cachedSupersededByHiddenReply
+  const cachedFallback = cachedSupersededByFoldedSecret
     ? undefined
     : {
         previewText: fallbackLatestReplyPreviewText,

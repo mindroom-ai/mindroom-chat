@@ -58,7 +58,7 @@ const mapPreviewLines = (
 
 const extractPreviewTools = (
   body: string,
-  stripRestartMarkers = false
+  stripRestartMarkers: boolean
 ): {
   body: string;
   toolCallCount: number;
@@ -232,9 +232,9 @@ const toTidyLines = (text: string): string =>
 
 const computeBodyPreview = (
   body: string,
-  tidy: (text: string) => string = toOneLine,
-  preferPostToolAnswer = false,
-  stripRestartMarkers = false
+  tidy: (text: string) => string,
+  preferPostToolAnswer: boolean,
+  stripRestartMarkers: boolean
 ): BodyPreviewAnalysis => {
   const withoutReply = trimReplyFromBody(body);
   const {
@@ -340,11 +340,11 @@ const getMediaFallbackPreview = (content: Record<string, unknown>): ThreadPrevie
   }
 };
 
-// The preview text and the origin of its generated copy come from one
-// analysis, so a localized preview reads the body once.
+// Resolve the preview and the origin of any generated copy together.
 const resolvePreview = (
   content: Record<string, unknown> | null | undefined,
-  tidy: (text: string) => string
+  tidy: (text: string) => string,
+  allowPostToolAnswer: boolean
 ): ThreadPreview => {
   if (!content || !isRecord(content)) return NO_PREVIEW;
 
@@ -364,27 +364,35 @@ const resolvePreview = (
   const canvasTitle = readCanvasNoticeTitle(previewContent);
   if (canvasTitle) return { text: canvasTitle, localization: undefined };
 
-  const isAgentContent = hasMindroomAgentMessageMetadata(content);
-  const aiRunToolCount = isAgentContent ? positiveInteger(getAiRunInfo(content)?.toolCount) : 0;
-  const isLongText = hasLongTextMetadata(previewContent);
-  const preferPostToolAnswer = isFinishedAgentReply(content) && !isLongText;
-  const bodyAnalysis =
-    typeof previewContent.body === 'string'
-      ? analyzeBodyPreview(previewContent.body, tidy, preferPostToolAnswer, isAgentContent)
-      : undefined;
-  if (bodyAnalysis?.preview.text) {
-    if (isLongText && aiRunToolCount > 0 && isThinkingPlaceholderBody(previewContent)) {
-      return toolCallPreview(aiRunToolCount);
+  const { body } = previewContent;
+  if (typeof body === 'string') {
+    const isAgentContent = hasMindroomAgentMessageMetadata(content);
+    const aiRunToolCount = isAgentContent ? positiveInteger(getAiRunInfo(content)?.toolCount) : 0;
+    const isLongText = hasLongTextMetadata(previewContent);
+    const preferPostToolAnswer =
+      allowPostToolAnswer && !isLongText && isFinishedAgentReply(content);
+    const { preview, strippedRestartMarker } = analyzeBodyPreview(
+      body,
+      tidy,
+      preferPostToolAnswer,
+      isAgentContent
+    );
+    if (preview.text) {
+      // Streaming sidecars move the trace out of the event, but the tool count stays inline.
+      if (isLongText && aiRunToolCount > 0 && isThinkingPlaceholderBody(previewContent)) {
+        return toolCallPreview(aiRunToolCount);
+      }
+      return preview;
     }
-    return bodyAnalysis.preview;
-  }
 
-  if (bodyAnalysis?.strippedRestartMarker) {
-    if (aiRunToolCount > 0) return toolCallPreview(aiRunToolCount);
-    if (isAiRunStreaming(content)) {
-      return { text: 'Thinking…', localization: { kind: 'thinking' } };
+    if (strippedRestartMarker) {
+      if (aiRunToolCount > 0) return toolCallPreview(aiRunToolCount);
+      if (isAiRunStreaming(content)) {
+        return { text: 'Thinking…', localization: { kind: 'thinking' } };
+      }
+      // The terminal notice is the only meaningful preview left.
+      return analyzeBodyPreview(body, tidy, false, false).preview;
     }
-    return NO_PREVIEW;
   }
 
   return getMediaFallbackPreview(previewContent) ?? NO_PREVIEW;
@@ -392,20 +400,12 @@ const resolvePreview = (
 
 export const resolveThreadPreview = (
   content: Record<string, unknown> | null | undefined
-): ThreadPreview => resolvePreview(content, toOneLine);
+): ThreadPreview => resolvePreview(content, toOneLine, true);
 
 /** The content-aware preview with its lines kept, for a view that shows the whole reply. */
 export const resolveThreadBodyPreview = (
   content: Record<string, unknown> | null | undefined
-): ThreadPreview => resolvePreview(content, toTidyLines);
-
-/**
- * A message body cleaned as its preview is (the reply quote, Markdown and math syntax dropped, the
- * tool calls counted into a badge), with its lines kept: for a view that shows a whole reply.
- * `localizeThreadPreview` gives the text to show.
- */
-export const getThreadMessageBodyPreview = (body: string): ThreadPreview =>
-  computeBodyPreview(body, toTidyLines).preview;
+): ThreadPreview => resolvePreview(content, toTidyLines, false);
 
 export const getThreadMessagePreviewText = (
   content: Record<string, unknown> | null | undefined
