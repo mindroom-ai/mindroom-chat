@@ -55,8 +55,6 @@ export type EngineLifecycle = {
   stop(): void;
 };
 
-export type RoomRecoveryListener = (events?: readonly MatrixEvent[]) => void;
-
 export type SyncEngine = EngineLifecycle & {
   readonly offline: OfflineRoomController;
   clearRoomFocus(roomId: string): void;
@@ -98,7 +96,7 @@ export type SyncEngine = EngineLifecycle & {
    */
   readonly scheduler: BackfillScheduler;
   /** Notify mounted readers after a recovered room page commits to the cache. */
-  subscribeRoomRecovery(roomId: string, listener: RoomRecoveryListener): () => void;
+  subscribeRoomRecovery(roomId: string, listener: () => void): () => void;
   /**
    * ISSUE-207 P4.2: consolidated per-room "you are here" hook. Called
    * from `MindroomRoomTimeline` whenever the mounted room changes (or

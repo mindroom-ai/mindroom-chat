@@ -231,7 +231,7 @@ export const withStandaloneThreadRoots = (
   room: Room,
   pins: readonly MatrixEvent[],
   roots: readonly MatrixEvent[],
-  ignoredUsersSet: ReadonlySet<string>
+  isShown: (event: MatrixEvent) => boolean
 ): TimelineEventEntry[] => {
   const seen = new Set(entries.map(({ event }) => event.getId()));
   const detached: TimelineEventEntry[] = [];
@@ -240,9 +240,7 @@ export const withStandaloneThreadRoots = (
     if (!id || seen.has(id)) return;
     seen.add(id);
     const event = room.findEventById(id) ?? root;
-    if (!ignoredUsersSet.has(event.getSender() ?? '')) {
-      detached.push({ event, absoluteIndex: -(rank + 1) });
-    }
+    if (isShown(event)) detached.push({ event, absoluteIndex: -(rank + 1) });
   });
   return [...detached, ...entries];
 };
@@ -537,6 +535,19 @@ export const useThreadIndex = ({
     Boolean(warmPeek),
     threadId ? undefined : roomOverviewReuse?.reuseCacheRef
   );
+  const isRenderableRoot = useCallback(
+    (rootEvent: MatrixEvent) =>
+      isRenderableEvent(
+        rootEvent,
+        room,
+        undefined,
+        ignoredUsersSet,
+        showHiddenEvents,
+        hideMembershipEvents,
+        hideNickAvatarEvents
+      ),
+    [room, ignoredUsersSet, showHiddenEvents, hideMembershipEvents, hideNickAvatarEvents]
+  );
   const roomSurfaceEventEntries = useMemo(() => {
     if (warmPeek) return [] as TimelineEventEntry[];
     // Mutable SDK/event metadata can change without changing the timeline array identity.
@@ -554,17 +565,7 @@ export const useThreadIndex = ({
       threadResolutionMap,
     });
     if (!threadsViewListed) return entries;
-    return withListedThreadRoots(entries, room, roomThreadListThreads, (rootEvent) =>
-      isRenderableEvent(
-        rootEvent,
-        room,
-        undefined,
-        ignoredUsersSet,
-        showHiddenEvents,
-        hideMembershipEvents,
-        hideNickAvatarEvents
-      )
-    );
+    return withListedThreadRoots(entries, room, roomThreadListThreads, isRenderableRoot);
   }, [
     warmPeek,
     threadId,
@@ -580,6 +581,7 @@ export const useThreadIndex = ({
     overviewRefreshCounter,
     threadsViewListed,
     roomThreadListThreads,
+    isRenderableRoot,
   ]);
   const visibleThreadRootData = useMemo(() => {
     if (warmPeek) return EMPTY_ROOT_DATA;
@@ -621,7 +623,7 @@ export const useThreadIndex = ({
             room,
             pinnedThreadEvents,
             standalone.standaloneRoots,
-            ignoredUsersSet
+            isRenderableRoot
           ),
     [
       warmPeek,
@@ -629,7 +631,7 @@ export const useThreadIndex = ({
       standalone.standaloneRoots,
       room,
       roomSurfaceEventEntries,
-      ignoredUsersSet,
+      isRenderableRoot,
     ]
   );
   const compactThreadRootData = useMemo(() => {

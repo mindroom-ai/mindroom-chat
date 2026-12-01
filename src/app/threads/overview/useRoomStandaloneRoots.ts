@@ -6,7 +6,6 @@ import { createSessionId } from '../../matrix/session/sessions';
 import {
   getRoomStandaloneRoots,
   getRoomStandaloneRootsStatus,
-  loadMoreRoomStandaloneRoots,
   loadRoomStandaloneRoots,
   reconcileRoomStandaloneRootEvent,
   subscribeRoomStandaloneRoots,
@@ -34,22 +33,16 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       signal: controller.signal,
       offline: engine?.offline,
       sessionId: engine?.sessionId ?? createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()),
-      captureLease: () => engine?.persist.forRoom(room).isCurrent,
     };
     run.current = options;
-    const load = () => {
-      if (!options.signal.aborted) void loadRoomStandaloneRoots(options);
-    };
     const wake = () => {
-      void loadRoomStandaloneRoots(options)
-        .then(load)
-        .catch(() => undefined);
+      void loadRoomStandaloneRoots(options);
     };
     const reconcile = (event: MatrixEvent) => {
       reconcileRoomStandaloneRootEvent(room, event);
     };
     const onTimeline = (event: MatrixEvent) => {
-      reconcile(event);
+      if (!engine) reconcile(event);
       if (getRoomStandaloneRootsStatus(room) === 'loading') wake();
     };
     const cleanup = [
@@ -62,22 +55,27 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       engine?.offline?.subscribe?.(room.roomId, wake),
     ];
     room.on(RoomEvent.Timeline, onTimeline);
-    room.on(RoomEvent.Redaction, reconcile);
-    mx.on(MatrixEventEvent.Decrypted, reconcile);
-    // The second call can resume a page handed off by the preceding mount's cancelled scan.
+    if (!engine) {
+      room.on(RoomEvent.Redaction, reconcile);
+      mx.on(MatrixEventEvent.Decrypted, reconcile);
+    }
+    window.addEventListener('online', wake);
     wake();
     return () => {
       run.current = undefined;
       controller.abort();
       cleanup.forEach((stop) => stop?.());
       room.removeListener(RoomEvent.Timeline, onTimeline);
-      room.removeListener(RoomEvent.Redaction, reconcile);
-      mx.removeListener(MatrixEventEvent.Decrypted, reconcile);
+      if (!engine) {
+        room.removeListener(RoomEvent.Redaction, reconcile);
+        mx.removeListener(MatrixEventEvent.Decrypted, reconcile);
+      }
+      window.removeEventListener('online', wake);
     };
   }, [enabled, engine, room, mx]);
   const loadMore = useCallback(async () => {
     if (run.current && getRoomStandaloneRootsStatus(room) === 'partial')
-      await loadMoreRoomStandaloneRoots(run.current);
+      await loadRoomStandaloneRoots(run.current, true);
   }, [room]);
   return {
     standaloneRoots,

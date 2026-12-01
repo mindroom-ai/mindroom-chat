@@ -2037,15 +2037,12 @@ export const loadCachedStandaloneRootsForRoom = async ({
   roomId,
   maxRoots = MAX_STANDALONE_ROOTS,
   before,
-  eventIds,
   signal,
 }: {
   sessionId: string;
   roomId: string;
   maxRoots?: number;
   before?: CursorAnchor | undefined;
-  /** Recovery supplies the committed event IDs so a new page need not rescan cached history. */
-  eventIds?: readonly string[] | undefined;
   signal?: AbortSignal;
 }) => {
   if (signal?.aborted) return undefined;
@@ -2058,7 +2055,6 @@ export const loadCachedStandaloneRootsForRoom = async ({
   let nextBefore = before;
   if (db) {
     let firstPage = true;
-    let offset = 0;
     while (!signal?.aborted) {
       // eslint-disable-next-line no-await-in-loop
       await new Promise<void>((resolve, reject) => {
@@ -2081,16 +2077,7 @@ export const loadCachedStandaloneRootsForRoom = async ({
         const take = ({ rawEvent }: CachedEventRecord) => {
           if (isRawStandaloneRootCandidate(rawEvent, roomId)) events.push(rawEvent as IEvent);
         };
-        if (eventIds) {
-          eventIds.slice(offset, offset + 128).forEach((id) => {
-            const request = store.get(buildEventCacheKey(roomId, ROOM_SCOPE, id));
-            request.onsuccess = () => {
-              const row = request.result as CachedEventRecord | undefined;
-              if (row) take(row);
-            };
-          });
-          offset += 128;
-        } else if (maxRoots > 0) {
+        if (maxRoots > 0) {
           const range = IDBKeyRange.bound(
             lower,
             edge ? [roomId, ROOM_SCOPE, edge.ts, edge.eventId] : upper,
@@ -2117,11 +2104,7 @@ export const loadCachedStandaloneRootsForRoom = async ({
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
       });
-      if (
-        signal?.aborted ||
-        (eventIds ? offset >= eventIds.length : !nextBefore || events.length >= maxRoots)
-      )
-        break;
+      if (signal?.aborted || !nextBefore || events.length >= maxRoots) break;
       // eslint-disable-next-line no-await-in-loop
       await yieldMacrotask();
     }

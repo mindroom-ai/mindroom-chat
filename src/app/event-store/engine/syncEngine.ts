@@ -30,7 +30,7 @@ import { createEnginePersistFacade, type EnginePersistFacade } from './enginePer
 import { createBackfillScheduler, type BackfillScheduler } from './backfillScheduler';
 import { createGapFillExecutor } from './gapFillExecutor';
 import { DEFAULT_PREFETCH_SCOPE, type PrefetchConfig } from './prefetchPolicy';
-import type { EngineLiveEventMeta, RoomRecoveryListener, SyncEngine } from './types';
+import type { EngineLiveEventMeta, SyncEngine } from './types';
 import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
 import { rememberEventCacheWriteLease, canPersistDecryptedEvent } from '../cache/eventRepository';
 import { createLiveWriteQueue } from './liveWriteQueue';
@@ -124,20 +124,19 @@ export const createSyncEngine = ({
 
   const effectiveScheduler = scheduler ?? createBackfillScheduler({ mx });
   const effectivePersist = persist ?? createEnginePersistFacade({ sessionId });
-  const recoveryListeners = new Map<string, Set<RoomRecoveryListener>>();
+  const recoveryListeners = new Map<string, Set<() => void>>();
   const notifyRoomRecovery = (roomId: string, events?: readonly MatrixEvent[]) => {
     const room = mx.getRoom(roomId);
     if (room) notifyStandaloneRootRecovery(room, events);
     Array.from(recoveryListeners.get(roomId) ?? []).forEach((notify) => {
       try {
-        if (events) notify(events);
-        else notify();
+        notify();
       } catch {
         // A reader cannot undo a successful cache commit or interrupt the other readers.
       }
     });
   };
-  const subscribeRoomRecovery = (roomId: string, listener: RoomRecoveryListener): (() => void) => {
+  const subscribeRoomRecovery = (roomId: string, listener: () => void): (() => void) => {
     const listeners = recoveryListeners.get(roomId) ?? new Set();
     listeners.add(listener);
     recoveryListeners.set(roomId, listeners);
@@ -170,9 +169,9 @@ export const createSyncEngine = ({
     reservePage: offline.reservePage,
     canSavePage: offline.canSaveForGapFill,
     isForegroundRoom: offline.isForegroundRoom,
-    onRoomRecovered: (roomId) => {
+    onRoomRecovered: (roomId, events) => {
       offline.recheck();
-      notifyRoomRecovery(roomId);
+      notifyRoomRecovery(roomId, events);
     },
   });
   const liveWriteQueue = createLiveWriteQueue({
