@@ -40,10 +40,12 @@ export function CompactStaleThreadsDivider({ count, days, onOpen }: StaleCleanup
   const { t } = useTranslation();
   return (
     <div className={css.StaleBandDivider} data-stale-threads-divider="true">
-      <Icon size="100" src={Icons.Clock} className={css.StaleBandIcon} aria-hidden="true" />
-      <Text size="T200" className={css.StaleBandLabel}>
-        {t('staleThreads.dividerLabel', { count, days })}
-      </Text>
+      <span className={css.StaleBandHeading}>
+        <Icon size="100" src={Icons.Clock} className={css.StaleBandIcon} aria-hidden="true" />
+        <Text as="span" size="T200" className={css.StaleBandLabel}>
+          {t('staleThreads.dividerLabel', { count, days })}
+        </Text>
+      </span>
       <span className={css.StaleBandRule} aria-hidden="true" />
       <Button
         type="button"

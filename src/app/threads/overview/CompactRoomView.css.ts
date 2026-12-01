@@ -147,14 +147,14 @@ export const TimeBandDivider = style({
 const stalePill = style({
   selectors: {
     '&&': {
-      height: toRem(26),
+      height: 'auto',
+      minHeight: toRem(26),
       gap: config.space.S100,
       paddingInline: config.space.S300,
-      whiteSpace: 'nowrap',
     },
     '&&[data-ui-before=true]': { paddingInlineStart: config.space.S200 },
   },
-  '@media': { '(pointer: coarse)': { selectors: { '&&': { height: toRem(32) } } } },
+  '@media': { '(pointer: coarse)': { selectors: { '&&': { minHeight: toRem(32) } } } },
 });
 export const StalePillLabel = style({
   fontWeight: config.fontWeight.W500,
@@ -163,7 +163,7 @@ export const StalePillLabel = style({
 });
 export const StaleCleanupAction = style([
   stalePill,
-  { marginInlineStart: 'auto', alignSelf: 'center', flexShrink: 0 },
+  { marginInlineStart: 'auto', alignSelf: 'center', flexShrink: 0, whiteSpace: 'nowrap' },
 ]);
 
 export const StaleBandDivider = style({
@@ -172,13 +172,21 @@ export const StaleBandDivider = style({
   paddingBlock: config.space.S200,
   rowGap: config.space.S100,
 });
+export const StaleBandHeading = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: timeBandBase.gap,
+});
 export const StaleBandIcon = style({ flexShrink: 0, opacity: config.opacity.P400 });
 export const StaleBandLabel = style({ overflowWrap: 'anywhere', minInlineSize: 0 });
 export const StaleBandRule = style({
   flex: `1 0 ${config.space.S200}`,
   borderBlockStart: `1px solid color-mix(in srgb, ${color.SurfaceVariant.ContainerLine} 65%, transparent)`,
 });
-export const StaleBandButton = style([stalePill, { marginInlineStart: 'auto' }]);
+export const StaleBandButton = style([
+  stalePill,
+  { marginInlineStart: 'auto', whiteSpace: 'normal', textAlign: 'center', overflowWrap: 'anywhere' },
+]);
 
 export const PinnedSection = style({
   marginBlockEnd: config.space.S300,

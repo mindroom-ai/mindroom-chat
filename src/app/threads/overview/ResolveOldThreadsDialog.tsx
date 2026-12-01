@@ -204,7 +204,6 @@ export default function ResolveOldThreadsDialog({
                   key={id}
                   htmlFor={checkboxId}
                   className={classNames(css.Row, submitting && css.RowDisabled)}
-                  data-unchecked={checked ? undefined : true}
                 >
                   <Checkbox
                     id={checkboxId}
@@ -219,8 +218,8 @@ export default function ResolveOldThreadsDialog({
                     onClick={() =>
                       setUncheckedIds((current) => {
                         const next = new Set(current);
-                        if (checked) next.add(id);
-                        else next.delete(id);
+                        if (current.has(id)) next.delete(id);
+                        else next.add(id);
                         return next;
                       })
                     }

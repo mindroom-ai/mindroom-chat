@@ -156,6 +156,11 @@ export const Row = style({
   },
 });
 export const RowDisabled = style({ cursor: 'default' });
+globalStyle(`${Row} input[type=checkbox]`, {
+  '@media': {
+    '(forced-colors: active)': { border: '1px solid ButtonText', forcedColorAdjust: 'auto' },
+  },
+});
 
 export const Thread = style({
   flex: 1,
@@ -165,8 +170,6 @@ export const Thread = style({
   alignItems: 'baseline',
   columnGap: config.space.S300,
   rowGap: toRem(2),
-  '@media': { [reducedMotionOff]: { transition: 'opacity 150ms ease' } },
-  selectors: { '[data-unchecked] > &': { opacity: 0.55 } },
 });
 export const ThreadTitle = style({
   flex: `1 1 ${toRem(160)}`,
