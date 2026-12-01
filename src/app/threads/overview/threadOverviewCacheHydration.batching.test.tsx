@@ -7,7 +7,10 @@ import {
   Room,
   type MatrixClient,
 } from 'matrix-js-sdk';
-import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import type {
+  CryptoBackend,
+  EventDecryptionResult,
+} from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   loadLatestCachedThreadEventsBatch,
@@ -322,11 +325,13 @@ describe('overview cache publication', () => {
       result.get('$root-0')?.events.push(cachedReply);
       return result;
     });
-    const decryptedEdit =
-      Promise.withResolvers<Awaited<ReturnType<CryptoBackend['decryptEvent']>>>();
+    let finishEdit!: (result: EventDecryptionResult) => void;
+    const decryptedEdit = new Promise<EventDecryptionResult>((resolve) => {
+      finishEdit = resolve;
+    });
     const decryptEvent: CryptoBackend['decryptEvent'] = async (event) =>
       event.getId() === edit.event_id
-        ? decryptedEdit.promise
+        ? decryptedEdit
         : { clearEvent: { type: 'm.room.message', content: { msgtype: 'm.text', body: 'old' } } };
     const crypto = { decryptEvent } as CryptoBackend;
     const { mx, room, getRefreshCounter } = await mount(async (client, activeRoom) => {
@@ -353,7 +358,7 @@ describe('overview cache publication', () => {
     const notified = vi.fn();
     mx.on(MatrixEventEvent.Decrypted, notified);
     await act(async () => {
-      decryptedEdit.resolve({
+      finishEdit({
         clearEvent: {
           type: 'm.room.message',
           content: { 'm.new_content': { msgtype: 'm.text', body: 'new' } },
