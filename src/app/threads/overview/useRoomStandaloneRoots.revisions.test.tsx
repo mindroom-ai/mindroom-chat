@@ -78,12 +78,14 @@ it('notifies mounted readers when the room lease is already revoked', async () =
 it('disposes a forgotten room catalog and unsubscribes before later cache revocation', async () => {
   const { mx, room, options } = setup();
   await saveRoomEventsToCache(sessionId, roomId, [text('$past', 100)], null);
+  const pin = room.addKnownEvent(new MatrixEvent(text('$pin', 101)));
   await loadRoomStandaloneRoots(options);
   const listener = vi.fn();
   const unsubscribe = subscribeRoomStandaloneRoots(room, listener);
   const remove = vi.spyOn(mx, 'removeListener');
   mx.emit(ClientEvent.DeleteRoom, roomId);
   expect(room.findEventById('$past')).toBeUndefined();
+  expect(room.getKnownEvent('$pin')).toBe(pin);
   expect(getRoomStandaloneRoots(room)).toEqual([]);
   expect(remove).toHaveBeenCalledWith(ClientEvent.DeleteRoom, expect.any(Function));
   revokeRoomCacheStoreWrites(sessionId, roomId);

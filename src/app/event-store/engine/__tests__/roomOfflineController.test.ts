@@ -22,6 +22,7 @@ import {
   loadCachedRoomEvent,
   loadRoomTailDiscontinuity,
   loadLatestCachedThreadEvents,
+  readRoomAttachmentStorage,
   markRoomTailDiscontinuity,
   resetCacheStoreForTesting,
 } from '../../cache/db';
@@ -39,7 +40,10 @@ import {
   setConfiguredCacheStoreByteBudget,
 } from '../../cache/db';
 import { reportCacheWriteError, resetCacheHealthForTesting } from '../../cache/cacheHealth';
-import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
+import {
+  persistRoomChunkWithPreferLive,
+  persistThreadEventCacheSnapshotCommitted,
+} from '../../cache/eventRepository';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
 
 const roomId = '!opened:test';
@@ -319,6 +323,64 @@ it('keeps failed body coverage separate and retries it after history exhaustion'
   expect(f.request).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it.each(['focus', 'explicit download'] as const)(
+  'does not promote an attachment stored only in thread scope during %s',
+  async (mode) => {
+    const f = fixture();
+    const engine = f.make();
+    const { sessionId } = engine;
+    const id = '$filtered-image';
+    const image = {
+      ...raw(id),
+      content: {
+        msgtype: 'm.image',
+        body: 'sample image',
+        url: 'mxc://test/image',
+        info: { size: 3 },
+      },
+    };
+    const rootEvent = new MatrixEvent(image);
+    const saveThread = (threadId: string, events: MatrixEvent[], root?: MatrixEvent) =>
+      persistThreadEventCacheSnapshotCommitted({
+        sessionId,
+        room: f.room,
+        threadId,
+        events,
+        rootEvent: root,
+      }).write;
+    // This is how opening a filtered-only root stores it: as thread root metadata.
+    expect(await saveThread(id, [], rootEvent)).toBe(true);
+    if (mode === 'explicit download') {
+      // The full retry cursor also includes thread-only event rows, not just room rows.
+      expect(await saveThread('$retained-thread', [rootEvent])).toBe(true);
+    }
+    expect(await loadCachedRoomEvent(sessionId, roomId, id)).toBeUndefined();
+    expect(await readRoomAttachmentStorage(sessionId, roomId)).toMatchObject({ missing: 1 });
+    await updateRoomOfflineProgress(sessionId, roomId, { opened: true, exhausted: true });
+    const map = vi.fn(f.mx.getEventMapper());
+    vi.spyOn(f.mx, 'getEventMapper').mockReturnValue(map);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('abc'))
+    );
+
+    if (mode === 'focus') engine.noteRoomFocused(roomId);
+    else engine.offline.download(roomId, { includeAllMedia: true });
+    await vi.waitFor(() =>
+      expect(engine.offline.getSnapshot(roomId)).toMatchObject({
+        status: 'ready',
+        downloading: false,
+      })
+    );
+    expect(map).toHaveBeenCalledWith(expect.objectContaining({ event_id: id }));
+    expect(
+      (await loadLatestCachedThreadEvents(sessionId, roomId, id, 10)).rootEvent?.content
+    ).toEqual(image.content);
+    expect(await loadCachedRoomEvent(sessionId, roomId, id)).toBeUndefined();
+    expect(f.request).not.toHaveBeenCalled();
+  }
+);
 
 it('awaits SDK decryption before grouping and retains ciphertext for late keys', async () => {
   const encrypted = {

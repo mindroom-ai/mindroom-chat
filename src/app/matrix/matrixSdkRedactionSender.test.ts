@@ -324,6 +324,35 @@ describe.each([true, false])(
   }
 );
 
+it('does not move a reply or insert its redaction when mapping a server tombstone', () => {
+  const room = new Room(ROOM, client, AUTHOR);
+  const reply = room.addKnownEvent(message('$reply'));
+  reply.setThreadId('$thread');
+  const getRoom = vi.spyOn(client, 'getRoom').mockReturnValue(room);
+  onTestFinished(() => {
+    getRoom.mockRestore();
+  });
+  const mapped = client.getEventMapper()({
+    ...reply.event,
+    content: {},
+    unsigned: {
+      redacted_because: {
+        event_id: '$tombstone-redaction',
+        type: 'm.room.redaction',
+        sender: AUTHOR,
+        origin_server_ts: 5,
+        redacts: '$reply',
+        content: {},
+        unsigned: {},
+      },
+    },
+  });
+  expect(mapped).toBe(reply);
+  expect(mapped.getWireContent()).toEqual({});
+  expect(room.getKnownEvent('$reply')).toBe(reply);
+  expect(room.getLiveTimeline().getEvents()).toEqual([]);
+});
+
 it('unmarks a known event when its pending redaction is cancelled', () => {
   const room = new Room(ROOM, client, AUTHOR, {
     pendingEventOrdering: PendingEventOrdering.Detached,

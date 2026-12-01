@@ -861,9 +861,14 @@ export const loadRoomOfflineEventBatch = async (
   roomId: string,
   afterEventId?: string,
   limit = 200
-): Promise<{ events: Partial<IEvent>[]; nextEventId?: string }> => {
+): Promise<{
+  events: Partial<IEvent>[];
+  roomScopeIds: ReadonlySet<string>;
+  nextEventId?: string;
+}> => {
+  const roomScopeIds = new Set<string>();
   const db = await openCacheStore(sessionId);
-  if (!db) return { events: [] };
+  if (!db) return { events: [], roomScopeIds };
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(EVENTS_STORE, 'readonly');
     const events = new Map<string, Partial<IEvent>>();
@@ -876,7 +881,7 @@ export const loadRoomOfflineEventBatch = async (
     request.onsuccess = () => {
       const cursor = request.result;
       if (!cursor) {
-        resolve({ events: [...events.values()] });
+        resolve({ events: [...events.values()], roomScopeIds });
         return;
       }
       const row = cursor.value as CachedEventRecord;
@@ -885,9 +890,14 @@ export const loadRoomOfflineEventBatch = async (
         return;
       }
       if (!events.has(row.eventId) && events.size >= limit) {
-        resolve({ events: [...events.values()], nextEventId: [...events.keys()].at(-1) });
+        resolve({
+          events: [...events.values()],
+          roomScopeIds,
+          nextEventId: [...events.keys()].at(-1),
+        });
         return;
       }
+      if (row.scope === ROOM_SCOPE) roomScopeIds.add(row.eventId);
       events.set(row.eventId, mergeRawEventRevisions(events.get(row.eventId), row.rawEvent));
       cursor.continue();
     };

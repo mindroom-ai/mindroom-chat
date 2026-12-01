@@ -283,15 +283,15 @@ it('caps auto discovery, then preserves newer record identity when the next olde
     });
   };
   const first = records();
-  // The offline writer advanced while no reader was mounted. Do not resume the stale filter cursor.
+  // A cache-only recovery must not replace the partial filtered cursor with the offline cursor.
   await updateRoomOfflineProgress(sessionId, roomId, { nextToken: 'offline-cursor' });
   commit([]);
   const pending = pendingMessages();
   request.mockReturnValueOnce(pending.promise);
   const loadingMore = loadRoomStandaloneRoots(options, true);
-  await waitFor(() => expect(request.mock.lastCall?.[1]).toBe('offline-cursor'));
+  await waitFor(() => expect(request.mock.lastCall?.[1]).toBe('10'));
   expect(getRoomStandaloneRootsStatus(room)).toBe('partial');
-  pending.resolve({ start: 'offline-cursor', chunk: messages(5, 2_000) });
+  pending.resolve({ start: '10', chunk: messages(5, 2_000) });
   await loadingMore;
   expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
   const next = records(first);

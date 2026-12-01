@@ -331,9 +331,11 @@ export const createRoomOfflineController = ({
     after: string | undefined
   ) => {
     const next = ids.filter((id) => !after || id > after).slice(0, 200);
-    const loaded = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, next);
+    const roomScopeIds = new Set<string>();
+    const loaded = await loadCachedEventsAcrossRoomScopes(sessionId, roomId, next, roomScopeIds);
     return {
       events: next.map((id) => loaded.get(id)).filter((event) => event !== undefined),
+      roomScopeIds,
       nextEventId: ids.some((id) => id > (next.at(-1) ?? after ?? '')) ? next.at(-1) : undefined,
     };
   };
@@ -409,6 +411,7 @@ export const createRoomOfflineController = ({
           sessionId,
           room,
           chunk: batch.events,
+          roomScopeEventIds: batch.roomScopeIds,
           roomTailLoaded: false,
           writeLease: lease,
         });

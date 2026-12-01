@@ -175,7 +175,8 @@ const invalidate = (room: Room, catalog: Catalog, reset: boolean) => {
   catalog.work?.abort.abort();
   delete catalog.cache;
   if (!reset) delete catalog.snapshot;
-  if (reset || catalog.status !== 'error') delete catalog.nextToken;
+  if (reset || (catalog.status !== 'error' && catalog.status !== 'partial'))
+    delete catalog.nextToken;
   if (reset) catalog.status = 'loading';
   notify(room, true);
 };
@@ -387,7 +388,7 @@ const createCatalog = (room: Room, sessionId: string): Catalog => {
     room.removeListener(ThreadEvent.Update, onThread);
     roomChanges.forEach((name) => room.removeListener(name, onEvent));
     clientChanges.forEach((name) => client.removeListener(name, onEvent));
-    room.clearKnownEvents();
+    catalog.rootIds.forEach((id) => forget(room, catalog, id));
     notify(room);
   };
   const onDeleteRoom = (id: string) => {

@@ -23,6 +23,7 @@ import {
   saveRoomEventsToCache,
   saveThreadEventsToCache,
 } from '../../cache/db';
+import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
 import { getRoomStandaloneRoots, loadRoomStandaloneRoots } from '../../threads/roomStandaloneRoots';
 import { receiptEventsVersion, receiptReadTs } from '../../../matrix/receiptReadTs';
 import { createSyncEngine } from '../syncEngine';
@@ -202,6 +203,49 @@ it('persists revisions at the live edge without inserting an uncached standalone
     expect(events[0]?.origin_server_ts).toBe(801);
   } finally {
     engine.stop();
+    await deleteCacheStoreDb(sessionId);
+  }
+});
+
+it('prunes a held root when a room page promotes its server tombstone to the timeline and cache', async () => {
+  const { mx, room } = makeRoom();
+  const sessionId = 'promoted-tombstone';
+  const raw = text('$root', 'deleted sample', 100);
+  const root = room.addKnownEvent(new MatrixEvent(raw));
+  const tombstone = {
+    ...raw,
+    content: {},
+    unsigned: {
+      redacted_because: {
+        ...text('$redaction', '', 101),
+        type: 'm.room.redaction',
+        redacts: '$root',
+        content: {},
+        unsigned: {},
+      },
+    },
+  };
+  try {
+    const mapped = mx.getEventMapper({ decrypt: false })(tombstone);
+    expect(mapped).toBe(root);
+    expect(mapped.isRedacted()).toBe(true);
+    expect(mapped.getContent().body).toBeUndefined();
+    expect(mapped.event.content?.body).toBeUndefined();
+    expect(room.getTimelineForEvent('$root')).toBeNull();
+    room.addEventsToTimeline([mapped], true, false, room.getLiveTimeline());
+    expect(room.getTimelineForEvent('$root')).toBe(room.getLiveTimeline());
+    expect(room.getKnownEvent('$root')).toBeUndefined();
+    await persistRoomChunkWithPreferLive({
+      mx,
+      room,
+      sessionId,
+      chunk: [tombstone],
+      mappedEvents: [mapped],
+    });
+    const saved = await loadCachedRoomEvent(sessionId, roomId, '$root');
+    expect(saved?.unsigned?.redacted_because?.event_id).toBe('$redaction');
+    expect(saved?.content).toEqual({});
+  } finally {
     await deleteCacheStoreDb(sessionId);
   }
 });
