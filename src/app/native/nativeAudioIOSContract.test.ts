@@ -129,12 +129,23 @@ describe('MindRoomAudio iOS contract', () => {
     expect(readIOS('App/Info.plist')).not.toContain('NSSpeechRecognitionUsageDescription');
   });
 
-  it('invalidates old microphone starts and transcription work when the WebView exits', () => {
+  it('invalidates old microphone starts and transcription work when the WebView or its scene exits', () => {
     expect(plugin).toMatch(
       /for name in \[Notification\.Name\.capacitorWebViewNavigationStarted, \.capacitorWebViewTerminated\] \{\s*observe\(name\) \{ plugin, note in\s*if note\.object as AnyObject\? === plugin\.webView \{\s*plugin\.navigationStarted\(\)\s*\}\s*\}\s*\}/
     );
     expect(plugin).toMatch(
       /observe\(UIApplication\.willTerminateNotification\) \{ plugin, _ in\s*plugin\.navigationStarted\(\)\s*\}/
+    );
+    const disconnect = section(
+      plugin,
+      /forName: UIScene\.didDisconnectNotification, object: nil, queue: \.main\s*\) \{ \[weak self\] note in([\s\S]*?)\n {8}\}\)/
+    );
+    expect(disconnect).toMatch(
+      /MainActor\.assumeIsolated \{\s*guard let self, let scene = note\.object as\? UIScene else \{ return \}\s*let owner = self\.bridge\?\.viewController\?\.viewIfLoaded\?\.window\?\.windowScene\s*guard owner == nil \|\| owner === scene else \{ return \}\s*self\.audioQueue\.async \{ self\.navigationStarted\(\) \}/
+    );
+    expect(plugin).not.toContain('didEnterBackgroundNotification');
+    expect(plugin).toMatch(
+      /deinit \{\s*observers\.forEach\(NotificationCenter\.default\.removeObserver\)\s*audioQueue\.async \{ \[capture, audioSession\] in\s*if let capture, !capture\.finishing \{\s*try\? capture\.removeTap\(drain: false\)\s*capture\.voice\?\.writer\.cancelWriting\(\)\s*\}\s*audioSession\.releaseAudioSession\(\)/
     );
     expect(plugin).toMatch(
       /navigationEpoch \+= 1\s*interruptCapture\(\)\s*transcriptions\.values\.forEach \{ \$0\.cancel\(\) \}/

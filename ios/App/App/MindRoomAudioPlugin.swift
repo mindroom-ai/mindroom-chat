@@ -46,9 +46,28 @@ public final class MindRoomAudioPlugin: CAPPlugin, CAPBridgedPlugin, AVAssetWrit
             }
         }
         observe(UIApplication.willTerminateNotification) { plugin, _ in plugin.navigationStarted() }
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIScene.didDisconnectNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, let scene = note.object as? UIScene else { return }
+                let owner = self.bridge?.viewController?.viewIfLoaded?.window?.windowScene
+                guard owner == nil || owner === scene else { return }
+                self.audioQueue.async { self.navigationStarted() }
+            }
+        })
     }
 
-    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        audioQueue.async { [capture, audioSession] in
+            if let capture, !capture.finishing {
+                try? capture.removeTap(drain: false)
+                capture.voice?.writer.cancelWriting()
+            }
+            audioSession.releaseAudioSession()
+        }
+    }
 
     // Capacitor normally changes listeners on its bridge queue, but clears them on the main thread
     // when the WebView resets. Serialize both with notifications from the audio queue.
