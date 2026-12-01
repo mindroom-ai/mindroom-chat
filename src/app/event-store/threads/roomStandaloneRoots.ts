@@ -48,7 +48,7 @@ type RoomStandaloneRootCatalog = {
   cache?: CacheRead;
   cacheWork?: Promise<void> | undefined;
   dirty: boolean;
-  recoveredIds: Set<string>;
+  recoveredIds?: Set<string> | undefined;
   recoveryVersion?: number | undefined;
   remoteWork?: Promise<void> | undefined;
   remoteNextToken?: string | null;
@@ -73,7 +73,6 @@ const catalogFor = ({ room, sessionId, captureLease }: Options) => {
     sessionId,
     isCurrent: () => isCurrent() && catalogs.get(room) === catalog,
     roots: new Map(),
-    recoveredIds: new Set(),
     dirty: false,
     settled: false,
     exhausted: false,
@@ -89,9 +88,10 @@ const publish = (room: Room, catalog: RoomStandaloneRootCatalog, defer = false) 
     catalog.timer = undefined;
     if (catalog.isCurrent()) listeners.get(room)?.forEach((notify) => notify());
   };
-  catalog.snapshot = undefined;
-  if (defer) catalog.timer ??= setTimeout(flush, 150);
-  else flush();
+  if (defer) {
+    catalog.snapshot = undefined;
+    catalog.timer ??= setTimeout(flush, 150);
+  } else flush();
 };
 
 export const subscribeRoomStandaloneRoots = (room: Room, notify: () => void) => {
@@ -103,11 +103,16 @@ export const subscribeRoomStandaloneRoots = (room: Room, notify: () => void) => 
   };
 };
 
-const standalone = (room: Room, event: MatrixEvent, id: string) =>
-  !isKnownRedactedEventId(room, id) &&
-  isZeroReplyStandaloneThreadRootEvent(event) &&
-  !(room.getThread(id)?.length || room.getThread(id)?.replyToEvent) &&
-  !event.getUnsigned()['m.relations']?.['m.thread'];
+const standalone = (room: Room, event: MatrixEvent, id: string) => {
+  const thread = room.getThread(id);
+  return (
+    !isKnownRedactedEventId(room, id) &&
+    isZeroReplyStandaloneThreadRootEvent(event) &&
+    !thread?.length &&
+    !thread?.replyToEvent &&
+    !event.getUnsigned()['m.relations']?.['m.thread']
+  );
+};
 
 export const getRoomStandaloneRoots = (room: Room): readonly MatrixEvent[] => {
   const catalog = currentCatalog(room);
@@ -163,7 +168,7 @@ export const reconcileRoomStandaloneRootEvent = (room: Room, event: MatrixEvent)
 const addEvents = async (
   options: Options,
   catalog: RoomStandaloneRootCatalog,
-  events: IEvent[],
+  events: (Partial<IEvent> & Pick<IEvent, 'event_id'>)[],
   updateKnown = false
 ) => {
   const { room, mx } = options;
@@ -230,31 +235,30 @@ export const hydrateCachedStandaloneRootsForRoom = (
   ) {
     catalog.dirty = true;
   } else if (typeof recovery !== 'boolean') {
+    const recoveredIds = (catalog.recoveredIds ??= new Set());
     recovery.forEach((event) => {
       reconcileRoomStandaloneRootEvent(room, event);
       const id = event.getId();
-      if (id && isRawStandaloneRootCandidate(event.event, room.roomId))
-        catalog.recoveredIds.add(id);
+      if (id && isRawStandaloneRootCandidate(event.event, room.roomId)) recoveredIds.add(id);
     });
-    // Even an empty last page can commit new exhaustion metadata.
-    if (!catalog.recoveredIds.size) catalog.recoveredIds.add('');
   }
   if (catalog.cacheWork) return catalog.cacheWork;
-  if (catalog.cache && !catalog.dirty && !catalog.recoveredIds.size && !more)
-    return Promise.resolve();
+  if (catalog.cache && !catalog.dirty && !catalog.recoveredIds && !more) return Promise.resolve();
   const read = async () => {
     do {
       const before = more ? catalog.cache?.nextBefore : undefined;
+      const recoveredIds = catalog.recoveredIds;
       const eventIds =
         catalog.cache &&
         !catalog.dirty &&
         !before &&
-        catalog.roots.size + catalog.recoveredIds.size <= MAX_STANDALONE_ROOTS
-          ? [...catalog.recoveredIds].filter(Boolean)
+        recoveredIds &&
+        catalog.roots.size + recoveredIds.size <= MAX_STANDALONE_ROOTS
+          ? [...recoveredIds]
           : undefined;
       const version = options.recoveryVersion?.();
       catalog.dirty = false;
-      catalog.recoveredIds.clear();
+      catalog.recoveredIds = undefined;
       const result = await loadCachedStandaloneRootsForRoom({
         sessionId,
         roomId: room.roomId,
@@ -279,7 +283,7 @@ export const hydrateCachedStandaloneRootsForRoom = (
       }
       more = false;
     } while (
-      (catalog.dirty || catalog.recoveredIds.size) &&
+      (catalog.dirty || catalog.recoveredIds) &&
       catalog.isCurrent() &&
       !options.signal.aborted
     );
@@ -334,16 +338,16 @@ const scan = async (options: Options, catalog: RoomStandaloneRootCatalog, more: 
       filter
     );
     if (!catalog.isCurrent()) return;
-    const chunk = response.chunk ?? [];
+    const chunk: Partial<IEvent>[] = response.chunk ?? [];
     await addEvents(
       options,
       catalog,
-      chunk.filter(
-        (raw) => isRawStandaloneRootCandidate(raw, room.roomId) && !room.getThread(raw.event_id)
-      )
+      chunk
+        .filter((raw) => isRawStandaloneRootCandidate(raw, room.roomId))
+        .filter((raw) => !room.getThread(raw.event_id))
     );
     let next = response.end;
-    if (catalog.bridging && chunk.some((raw) => overlap.has(raw.event_id))) {
+    if (catalog.bridging && chunk.some((raw) => raw.event_id && overlap.has(raw.event_id))) {
       catalog.bridging = false;
       if (cache?.oldestBeforeToken !== undefined) next = cache.oldestBeforeToken ?? undefined;
     }

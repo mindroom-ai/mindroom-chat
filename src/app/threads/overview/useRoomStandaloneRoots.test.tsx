@@ -6,7 +6,6 @@ import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveRoomEventsToCache } from '../../event-store/cache/db';
 import { markRoomTailDiscontinuity } from '../../event-store/cache/db/cacheStoreDiscontinuity';
-import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStoreMeta';
 import {
   loadCachedThreadRootsForRoom,
   loadLatestCachedRoomEvents,
@@ -51,6 +50,7 @@ const text = (eventId: string, ts: number): IEvent => ({
   event_id: eventId,
   origin_server_ts: ts,
   type: 'm.room.message',
+  unsigned: {},
   room_id: roomId,
   sender: userId,
   content: { msgtype: 'm.text', body: 'Sample question' },
@@ -296,7 +296,7 @@ it('caps auto discovery, then preserves newer record identity when the next olde
       threadRootIds: data.ids,
       absoluteIndexMap: data.indexMap,
       threadRootEventMap: buildThreadRootEventMap(entries, data.indexMap),
-      ...(previous && { reuse: { previous, changes } }),
+      reuse: { previous, changes },
     });
   };
   const first = records();
@@ -344,9 +344,10 @@ it('keeps live edits and redactions current and hands promoted roots to the real
   const { entries } = scanStandaloneThreadEntries(room, userId);
   const indexEntry = entries[0]!;
   act(() => {
-    const thread = room.createThread('$target', root, [], false);
-    thread.length = 1;
-    room.emit(RoomEvent.Timeline, related('$reply', '$target', 'm.thread'), room, false, false, {
+    const reply = related('$reply', '$target', 'm.thread');
+    const thread = room.createThread('$target', root, [reply], false);
+    vi.spyOn(thread, 'length', 'get').mockReturnValue(1);
+    room.emit(RoomEvent.Timeline, reply, room, false, false, {
       liveEvent: true,
       timeline: room.getLiveTimeline(),
     });

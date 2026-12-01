@@ -125,7 +125,8 @@ export const createSyncEngine = ({
     recoveryVersions.set(roomId, (recoveryVersions.get(roomId) ?? 0) + 1);
     Array.from(recoveryListeners.get(roomId) ?? []).forEach((notify) => {
       try {
-        notify(events);
+        if (events) notify(events);
+        else notify();
       } catch {
         // A reader cannot undo a successful cache commit or interrupt the other readers.
       }

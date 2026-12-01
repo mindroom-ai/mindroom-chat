@@ -8,12 +8,13 @@ import { updateRoomOfflineProgress } from '../cacheStoreMeta';
 
 const sessionId = 'standalone-cache-test';
 const roomId = '!room:example.org';
-const message = (id: string, ts: number): Partial<IEvent> => ({
+const message = (id: string, ts: number): IEvent => ({
   event_id: id,
   origin_server_ts: ts,
   room_id: roomId,
   sender: '@writer:example.org',
   type: 'm.room.message',
+  unsigned: {},
   content: { msgtype: 'm.text', body: 'Sample question' },
 });
 
@@ -36,13 +37,13 @@ it('scans bounded room-scope chunks, reporting the oldest raw row and durable pr
     sessionId,
     roomId,
     [
-      { ...message('$old', 1), room_id: undefined } as Partial<IEvent>,
+      { ...message('$old', 1), room_id: undefined },
       ...states,
       related('m.replace', '$edit', 271),
       related('m.thread', '$legacy-reply', 272),
       {
         ...message('$redacted', 273),
-        unsigned: { redacted_because: { type: 'm.room.redaction' } },
+        unsigned: { redacted_because: { ...message('$redaction', 277), type: 'm.room.redaction' } },
       },
       { ...message('$thread', 274), unsigned: { 'm.relations': { 'm.thread': { count: 1 } } } },
       { ...message('$foreign', 275), room_id: '!other:example.org' },

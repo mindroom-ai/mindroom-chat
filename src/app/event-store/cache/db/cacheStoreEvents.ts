@@ -2015,7 +2015,7 @@ export const deleteThreadEventFromCacheByEventId = (
 export const isRawStandaloneRootCandidate = (
   raw: Partial<IEvent>,
   roomId: string
-): raw is IEvent => {
+): raw is Partial<IEvent> & Pick<IEvent, 'event_id'> => {
   const relation = raw.content?.['m.relates_to']?.rel_type;
   return (
     (raw.type === 'm.room.message' || raw.type === 'm.room.encrypted') &&
@@ -2065,7 +2065,9 @@ export const loadCachedStandaloneRootsForRoom = async ({
         const index = store.index(EVENTS_BY_SCOPE_TS_INDEX);
         const range = IDBKeyRange.bound(lower, edge, false, open);
         let rows = 0;
-
+        const take = ({ rawEvent }: CachedEventRecord) => {
+          if (isRawStandaloneRootCandidate(rawEvent, roomId)) events.push(rawEvent as IEvent);
+        };
         let next: IDBValidKey | undefined;
         if (!nextBefore) {
           const roomMeta = tx.objectStore(META_STORE).get(buildMetaKey(roomId, ROOM_SCOPE));
@@ -2087,8 +2089,7 @@ export const loadCachedStandaloneRootsForRoom = async ({
             const request = store.get(buildEventCacheKey(roomId, ROOM_SCOPE, id));
             request.onsuccess = () => {
               const row = request.result as CachedEventRecord | undefined;
-              if (row && isRawStandaloneRootCandidate(row.rawEvent, roomId))
-                events.push(row.rawEvent);
+              if (row) take(row);
             };
           });
         } else if (maxRoots > 0) {
@@ -2097,7 +2098,7 @@ export const loadCachedStandaloneRootsForRoom = async ({
             const cursor = page.result;
             if (!cursor) return;
             const row = cursor.value as CachedEventRecord;
-            if (isRawStandaloneRootCandidate(row.rawEvent, roomId)) events.push(row.rawEvent);
+            take(row);
             if (++rows < 128 && events.length < maxRoots) cursor.continue();
             else {
               next = cursor.key;

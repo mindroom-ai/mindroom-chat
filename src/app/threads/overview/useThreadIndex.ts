@@ -643,10 +643,10 @@ export const useThreadIndex = ({
       visibleSourceTsMap: visibleThreadRootData.sourceTsMap,
       threads: roomThreadListThreads,
     });
+    // Opening a detached root can create an empty SDK Thread. Keep the standalone card
+    // until the real-thread builder can supply it instead.
     const knownRealThreadRootIds = new Set(
-      roomThreadListThreads
-        .map((thread) => thread.id)
-        .filter((threadId): threadId is string => !!threadId)
+      baseCompactThreadRootData.ids.filter((id) => !visibleThreadRootData.indexMap.has(id))
     );
     visibleThreadRootData.ids.forEach((rootId) => {
       if (room.getThread(rootId) || (threadReplyCountMap.get(rootId) ?? 0) > 0) {
