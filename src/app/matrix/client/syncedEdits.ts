@@ -7,12 +7,12 @@ import {
 } from 'matrix-js-sdk';
 import {
   hasTerminalStreamMetadata,
-  readLiveReplyStatus,
   readOwnReplyPhase,
   readReplyPhase,
   type ReplyPhase,
 } from '../protocol/aiRun';
-import { isEventOrderedAfter, isSameSenderEditEvent } from '../editEvent';
+import { isEventOrderedAfter } from '../editEvent';
+import { canReadAgentWireMetadata } from '../protocol/untrustedContent';
 import { isRecord } from '../../lib/isRecord';
 
 // The SDK puts an edit on its message, and among the message's relations, only once it decrypted
@@ -79,24 +79,22 @@ const isRedactedBundledEdit = (edit: MatrixEvent): boolean => {
   return !!editId && !!client?.getRoom(edit.getRoomId())?.redactedBundledEdits.has(editId);
 };
 
+/** Read decoded content through the guard; encrypted envelopes are a trusted fallback only. */
 const readSynced = <T>(
   event: MatrixEvent,
   read: (content: Record<string, unknown>) => T | undefined
 ): T | undefined =>
-  // Optional calls: thread tests pass edit stand-ins without wire content or decryption state.
-  read(event.getWireContent?.() ?? {}) ??
-  (event.isDecryptionFailure?.() ? undefined : read(event.getContent()));
+  (isReadable(event) ? read(event.getContent()) : undefined) ??
+  (event.isEncrypted?.() && canReadAgentWireMetadata(event.getSender())
+    ? read(event.getWireContent())
+    : undefined);
 
 /** A finishing edit requires the durable wire status or recognized terminal metadata. */
 const isFinishingEdit = (edit: MatrixEvent): boolean =>
   readSynced(edit, readOwnReplyPhase) === 'ended' &&
   !!readSynced(edit, (content) => hasTerminalStreamMetadata(content) || undefined);
 
-/** Live status read from the clear envelope, then the decoded revision. */
-export const getSyncedStreamStatus = (event: MatrixEvent): string | undefined =>
-  readSynced(event, readLiveReplyStatus);
-
-/** Lifecycle evidence from the clear envelope, then the decoded revision. */
+/** Lifecycle evidence from the decoded revision, then the trusted encrypted envelope. */
 export const getSyncedReplyPhase = (event: MatrixEvent): ReplyPhase | undefined =>
   readSynced(event, readReplyPhase);
 
@@ -123,11 +121,11 @@ export const getLatestSyncedReplyRevision = (
   replyId: string | undefined,
   sender: string | undefined,
   reply?: MatrixEvent,
-  current = reply?.replacingEvent?.() ?? reply
+  shown?: MatrixEvent
 ): MatrixEvent | undefined => {
-  if (current && reply && (!isSameSenderEditEvent(reply, current) || current.isRedacted?.())) {
-    current = reply;
-  }
+  const applied = shown ?? reply?.replacingEvent?.();
+  const current =
+    applied && applied.getSender() === sender && !applied.isRedacted?.() ? applied : reply;
   const edit = replyId ? getSyncedEdit(replyId) : undefined;
   return edit &&
     edit.getSender() === sender &&
@@ -182,10 +180,11 @@ const latestRevision = (reply: MatrixEvent, shown?: MatrixEvent): MatrixEvent =>
 export const hasStreamEnded = (reply: MatrixEvent, latest = latestRevision(reply)): boolean => {
   const id = reply.getId();
   const sender = reply.getSender();
-  const active = readSynced(latest, readOwnReplyPhase) === 'live' ? latest : undefined;
-  if (id && sender && finishedAtOrAfter(id, sender, active)) return true;
+  const phase = readSynced(latest, readOwnReplyPhase);
+  const resumed = phase === 'live' || phase === 'paused' ? latest : undefined;
+  if (id && sender && finishedAtOrAfter(id, sender, resumed)) return true;
   const finish = getFinishingEdit(reply);
-  return !!finish && (!active || !isEventOrderedAfter(active, finish));
+  return !!finish && (!resumed || !isEventOrderedAfter(resumed, finish));
 };
 
 const finishedAtOrAfter = (replyId: string, sender: string, revision?: MatrixEvent): boolean => {

@@ -1,4 +1,4 @@
-import { BORROWED_AI_RUN_KEY, STREAM_STATUS_TS_KEY } from './editMetadata';
+import { STREAM_STATUS_TS_KEY } from './editMetadata';
 
 const AI_RUN_METADATA_KEY = 'io.mindroom.ai_run';
 
@@ -375,12 +375,12 @@ export const readStreamStatus = (content: Record<string, unknown>): string | und
  * edit (`getEditedEvent`, which marks it with `STREAM_STATUS_TS_KEY`): that one says how an earlier
  * run ended or paused, so it does not outweigh a run status that says the edit's own run goes on.
  */
-export const readOwnStreamStatus = (content: Record<string, unknown>): string | undefined =>
-  hasEditMarker(content, STREAM_STATUS_TS_KEY) ? undefined : readStreamStatus(content);
-
-const hasEditMarker = (content: Record<string, unknown>, key: string): boolean =>
-  content[key] !== undefined ||
-  (isRecord(content['m.new_content']) && content['m.new_content'][key] !== undefined);
+export const readOwnStreamStatus = (content: Record<string, unknown>): string | undefined => {
+  const newContent = isRecord(content['m.new_content']) ? content['m.new_content'] : undefined;
+  const borrowed =
+    newContent?.[STREAM_STATUS_TS_KEY] !== undefined || content[STREAM_STATUS_TS_KEY] !== undefined;
+  return borrowed ? undefined : readStreamStatus(content);
+};
 
 const readAiRunStatus = (content: Record<string, unknown>): string | undefined =>
   asString(getAiRunMetadata(content)?.status)?.toLowerCase();
@@ -396,28 +396,23 @@ const streamPhase = (status: string | undefined): ReplyPhase | undefined => {
 };
 
 const readReplyState = (content: Record<string, unknown>, includeBorrowed = true) => {
+  const own = readOwnStreamStatus(content);
+  const phase = streamPhase(own);
+  if (phase) return { status: own, phase };
   const run = readAiRunStatus(content);
-  const runBorrowed = run !== undefined && hasEditMarker(content, BORROWED_AI_RUN_KEY);
-  const runEnded = run !== undefined && TERMINAL_AI_RUN_STATUSES.has(run);
-  if (runEnded && !runBorrowed) return { status: run, phase: 'ended' as const };
-  const streamBorrowed = hasEditMarker(content, STREAM_STATUS_TS_KEY);
-  const status = includeBorrowed || !streamBorrowed ? readStreamStatus(content) : undefined;
-  const phase = streamPhase(status);
-  if (phase && !streamBorrowed) return { status, phase };
-  if (run && (includeBorrowed || !runBorrowed)) {
-    return runEnded
+  if (run) {
+    return TERMINAL_AI_RUN_STATUSES.has(run)
       ? { status: run, phase: 'ended' as const }
       : { status: 'streaming', phase: 'live' as const };
   }
-  return { status, phase };
+  const status = own ?? (includeBorrowed ? readStreamStatus(content) : undefined);
+  return { status, phase: streamPhase(status) };
 };
 
 /**
- * Explicit lifecycle evidence, in order: own terminal run status, recognized own stream status
- * (approval pauses), run status, then borrowed stream status. An inherited run can only supply
- * a fallback; it cannot veto a retry with an explicit stream status. Unknown or absent statuses
- * give no phase. A status-less run alone still drives the legacy reply spinner
- * (`isAiRunStreaming`), but cannot attach live frames.
+ * Recognized own stream status (approval pauses), then run status, then borrowed stream status.
+ * A retry's own status comes first because cached edits can carry an older run with no marker.
+ * A status-less run alone drives the legacy reply spinner, not the live overlay.
  */
 export const readReplyPhase = (content: Record<string, unknown>): ReplyPhase | undefined =>
   readReplyState(content).phase;
@@ -443,6 +438,9 @@ export const hasTerminalStreamMetadata = (content: Record<string, unknown>): boo
 };
 
 export const isAiRunStreaming = (content: Record<string, unknown>): boolean => {
+  // Unlike the reply phase, the run indicator never calls a terminal run active.
+  const run = readAiRunStatus(content);
+  if (run && TERMINAL_AI_RUN_STATUSES.has(run)) return false;
   const { phase, status } = readReplyState(content);
   return phase === 'live' || (status === undefined && !!getAiRunMetadata(content));
 };

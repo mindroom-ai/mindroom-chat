@@ -22,19 +22,19 @@ describe('reply lifecycle metadata', () => {
   ];
 
   it.each([
-    ['own active', 'streaming', false, ['live', 'ended', 'live', 'live']],
+    ['own active', 'streaming', false, ['live', 'live', 'live', 'live']],
     ['own terminal', 'completed', false, ['ended', 'ended', 'ended', 'ended']],
-    ['own pause', 'approval_pending', false, ['paused', 'ended', 'paused', 'paused']],
+    ['own pause', 'approval_pending', false, ['paused', 'paused', 'paused', 'paused']],
     ['borrowed active', 'streaming', true, ['live', 'ended', 'live', 'live']],
     ['borrowed terminal', 'completed', true, ['live', 'ended', 'ended', 'ended']],
     ['borrowed pause', 'approval_pending', true, ['live', 'ended', 'paused', 'paused']],
-    ['record active', { state: 'streaming' }, false, ['live', 'ended', 'live', 'live']],
+    ['record active', { state: 'streaming' }, false, ['live', 'live', 'live', 'live']],
     ['record terminal', { status: 'cancelled' }, false, ['ended', 'ended', 'ended', 'ended']],
     [
       'record pause',
       { status: 'approval_pending' },
       false,
-      ['paused', 'ended', 'paused', 'paused'],
+      ['paused', 'paused', 'paused', 'paused'],
     ],
     ['no stream status', undefined, false, ['live', 'ended', undefined, undefined]],
     ['unknown stream status', 'future', false, ['live', 'ended', undefined, undefined]],
@@ -53,12 +53,13 @@ describe('reply lifecycle metadata', () => {
     expect(readLiveReplyStatus(content)).toBeUndefined();
   });
 
-  it('ends the live overlay without treating a conflicting stream status as success', () => {
+  it('keeps the live overlay without calling a conflicting terminal run active or successful', () => {
     const content = {
       'io.mindroom.ai_run': { version: 1, status: 'completed' },
       'io.mindroom.stream_status': 'streaming',
     };
-    expect(readLiveReplyStatus(content)).toBe('completed');
+    expect(readLiveReplyStatus(content)).toBe('streaming');
+    expect(isAiRunStreaming(content)).toBe(false);
     expect(isFinishedAgentReply(content)).toBe(false);
   });
 });

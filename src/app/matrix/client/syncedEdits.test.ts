@@ -1,7 +1,8 @@
 import { ClientEvent, MatrixEvent, MatrixEventEvent, type MatrixClient } from 'matrix-js-sdk';
 import { EventEmitter } from 'events';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  getCurrentReplyPhase,
   getFinishingEdit,
   getSyncedEdit,
   hasStreamEnded,
@@ -11,12 +12,19 @@ import {
 } from './syncedEdits';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
 import { isAgentStopButton, isStaleStopReactionKey } from '../protocol/stopReaction';
+import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
 
 // Regression (P2-e2ee-F002): a device without the room's keys showed a stopped reply as streaming
 // for good. The SDK never puts an edit it cannot decrypt on its reply, but MindRoom keeps each
 // edit's stream status outside the encrypted payload.
 
 const AGENT = '@mindroom_helper:example.org';
+const FOREIGN_AGENT = '@mindroom_x:evil.org';
+
+beforeAll(() => {
+  installEventContentGuard();
+  trustAgentsOfViewer('@viewer:example.org');
+});
 
 const reply = new MatrixEvent({
   type: 'm.room.encrypted',
@@ -42,12 +50,58 @@ const edit = (eventId: string, ts: number, status: string, sender = AGENT) =>
     },
   });
 
-const decrypt = async (event: MatrixEvent, content = { msgtype: 'm.text', body: 'done' }) => {
+const decrypt = async (
+  event: MatrixEvent,
+  content: Record<string, unknown> = { msgtype: 'm.text', body: 'done' }
+) => {
   await event.attemptDecryption({
     decryptEvent: async () => ({ clearEvent: { type: 'm.room.message', content } }),
   } as never);
   return event;
 };
+
+describe('reply status from the event content guard', () => {
+  const streaming = { msgtype: 'm.text', body: 'Hello', 'io.mindroom.stream_status': 'streaming' };
+  const timelineSet = {
+    relations: { getChildEventsForEvent: () => undefined },
+  } as unknown as Parameters<typeof isEventStreaming>[2];
+
+  it.each(['@alice:example.org', FOREIGN_AGENT])(
+    'ignores a plaintext stream status from %s',
+    (sender) => {
+      const message = new MatrixEvent({
+        ...reply.event,
+        type: 'm.room.message',
+        sender,
+        content: streaming,
+      });
+      expect(isEventStreaming(message, undefined, timelineSet)).toBe(false);
+    }
+  );
+
+  it('never treats a foreign sender’s encrypted reaction as a Stop button', async () => {
+    const message = new MatrixEvent({
+      ...reply.event,
+      sender: FOREIGN_AGENT,
+      content: { ...reply.event.content, ...streaming },
+    });
+    const reaction = new MatrixEvent({ type: 'm.reaction', sender: FOREIGN_AGENT });
+    expect(isStreamingByServer(message)).toBeUndefined();
+    await decrypt(message, streaming);
+    expect(isAgentStopButton('🛑', [reaction], message)).toBe(false);
+    expect(isStaleStopReactionKey('🛑', message)).toBe(false);
+  });
+
+  it('prefers decrypted status to a stale clear envelope from a trusted sender', async () => {
+    const message = new MatrixEvent({
+      ...reply.event,
+      content: { ...reply.event.content, ...streaming },
+    });
+    await decrypt(message, { ...streaming, 'io.mindroom.stream_status': 'completed' });
+    expect(isEventStreaming(message, undefined, timelineSet)).toBe(false);
+    expect(isStaleStopReactionKey('🛑', message)).toBe(true);
+  });
+});
 
 describe('the edit that finished a reply', () => {
   it('is known from its status in the clear, without the room keys', () => {
@@ -187,6 +241,13 @@ describe('an encrypted retry the client cannot decrypt', () => {
     if (!redact) readable.makeReplaced(finish);
     expect(isStaleStopReactionKey('🛑', readable)).toBe(false);
     expect(isAgentStopButton('🛑', [reaction], readable)).toBe(true);
+
+    mx.emit(ClientEvent.Event, edit('$approval', 300, 'approval_pending'));
+    expect(getCurrentReplyPhase(readable)).toBe('paused');
+    expect(hasStreamEnded(readable)).toBe(false);
+    expect(isEventStreaming(readable, undefined, timelineSet)).toBe(false);
+    expect(isStaleStopReactionKey('🛑', readable)).toBe(false);
+    expect(isAgentStopButton('🛑', [reaction], readable)).toBe(false);
   });
 });
 

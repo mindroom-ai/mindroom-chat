@@ -22,18 +22,10 @@ import {
   isEventOrderedAfter,
   isSameSenderEditEvent,
 } from './editEvent';
-import {
-  BORROWED_AI_RUN_KEY,
-  copyResolvedEditMetadata,
-  STREAM_STATUS_TS_KEY,
-} from './protocol/editMetadata';
+import { copyResolvedEditMetadata, STREAM_STATUS_TS_KEY } from './protocol/editMetadata';
 import { getAppliedEdit, isUsableEdit } from './protocol/untrustedContent';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from './protocol/toolApproval';
-import {
-  AI_RUN_METADATA_KEY,
-  hasTerminalStreamMetadata,
-  STREAM_STATUS_KEY,
-} from './protocol/aiRun';
+import { hasTerminalStreamMetadata, STREAM_STATUS_KEY } from './protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
 import { isRecord } from '../lib/isRecord';
 import { mxcUrlToHttp } from './mediaUrl';
@@ -464,7 +456,6 @@ const fillMetadataFromOlderEdits = (latest: MatrixEvent, older: MatrixEvent[]): 
   Object.entries(borrowed).forEach(([key, value]) => {
     if (newContent[key] !== undefined || wrapper[key] !== undefined) return;
     newContent[key] = value;
-    if (key === AI_RUN_METADATA_KEY) newContent[BORROWED_AI_RUN_KEY] = true;
     const source = key === STREAM_STATUS_KEY ? older.find(carriesStreamStatus) : undefined;
     if (source) newContent[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
   });
