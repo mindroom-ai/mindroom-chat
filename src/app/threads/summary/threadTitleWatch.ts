@@ -13,10 +13,12 @@ import { watchRoomThreads } from '../../matrix/watchRoomThreads';
 import {
   getThreadSummaryEventInfo,
   getThreadSummaryInfo,
+  hasThreadSummary,
   isThreadSummaryEvent,
   THREAD_SUMMARY_METADATA_KEY,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import {
   forgetRedactedThreadSummaries,
   getThreadSummaryStateSnapshot,
@@ -45,15 +47,27 @@ const getThreadRootId = (event: MatrixEvent): string | undefined => {
 };
 
 const findAppliedEditTarget = (room: Room, edit: MatrixEvent): MatrixEvent | undefined => {
+  if (!hasThreadSummary(edit.getContent())) return undefined;
   const id = edit.getAssociatedId();
   if (!id) return undefined;
-  const target =
-    room.findEventById(id) ??
-    room.getThreads().find((t) => t.replyToEvent?.getId() === id)?.replyToEvent;
-  return target?.replacingEvent() === edit ? target : undefined;
+  const isTarget = (event: MatrixEvent | null | undefined): event is MatrixEvent =>
+    event?.getId() === id && event.replacingEvent() === edit;
+  const rootId = edit.threadRootId;
+  const latest = rootId ? room.getThread(rootId)?.replyToEvent : undefined;
+  if (isTarget(latest)) return latest;
+  const target = room.findEventById(id);
+  if (isTarget(target)) return target;
+  // An unstamped bundled edit may only be held on an unopened thread's latest reply.
+  if (!rootId) {
+    for (const thread of room.getThreads()) {
+      const reply = thread.replyToEvent;
+      if (isTarget(reply)) return reply;
+    }
+  }
+  return undefined;
 };
 
-const getNoticeTitle = (room: Room, rootId: string, event: MatrixEvent) => {
+const getNoticeTitle = (room: Room, rootId: string, event: MatrixEvent, checkCanonical = false) => {
   if (
     event.status !== null ||
     isUndecrypted(event) ||
@@ -62,16 +76,16 @@ const getNoticeTitle = (room: Room, rootId: string, event: MatrixEvent) => {
     !isThreadSummaryEvent(event)
   )
     return undefined;
-  const edit = event.replacingEvent();
+  // The content guard hides failed edits, but the SDK still exposes their timestamp.
+  const edit = getAppliedEdit(event);
   if (edit && (isUndecrypted(edit) || edit.isRedacted())) return undefined;
-  // Do not trust a detached wrapper over the SDK's redacted timeline event.
   const id = event.getId();
   const editId = edit?.getId() ?? event.replacingEventId();
+  if (!id || id === rootId || (editId && room.redactedBundledEdits.has(editId))) return undefined;
+  // Only detached copies need a separate check against the SDK's redacted timeline event.
   if (
-    !id ||
-    id === rootId ||
-    room.findEventById(id)?.isRedacted() ||
-    (editId && (room.redactedBundledEdits.has(editId) || room.findEventById(editId)?.isRedacted()))
+    checkCanonical &&
+    (room.findEventById(id)?.isRedacted() || (editId && room.findEventById(editId)?.isRedacted()))
   )
     return undefined;
   const info = getThreadSummaryEventInfo(event);
@@ -85,15 +99,17 @@ const createThreadTitleReader = (sessionId: string) => {
   const stops = new Set<() => void>();
   const read = (room: Room, thread: Thread, rescan = false) => {
     const { events, replyToEvent: latest } = thread;
-    const edit = latest?.replacingEvent();
+    const edit = latest && getAppliedEdit(latest);
     const pending = latest && isUndecrypted(latest) ? latest : edit;
-    if (pending && isUndecrypted(pending) && !awaiting.has(pending)) {
+    const waiting = !!pending && isUndecrypted(pending);
+    if (waiting && !awaiting.has(pending)) {
       awaiting.add(pending);
       const stop = () => {
         pending.off(MatrixEventEvent.Decrypted, onDecrypted);
         stops.delete(stop);
       };
       const onDecrypted = () => {
+        // A detached wrapper may not re-emit on the client, even when a key arrives later.
         if (pending.isDecryptionFailure()) return;
         stop();
         read(room, thread);
@@ -103,11 +119,13 @@ const createThreadTitleReader = (sessionId: string) => {
     }
 
     const state = scanned.get(thread) ?? { seen: new WeakSet<MatrixEvent>(), lastLength: 0 };
+    if (latest && waiting) state.seen.delete(latest);
     const infos: ThreadSummaryInfo[] = [];
     let added = 0;
     const collect = (event: MatrixEvent) => {
       if (!state.seen.has(event)) added += 1;
-      if (event.status !== null) return; // An echo can be confirmed on the same wrapper.
+      // A local echo or a pending latest wrapper may become readable in place.
+      if (event.status !== null || (event === latest && waiting)) return;
       state.seen.add(event); // Client Decrypted/Replaced handles later content changes.
       const info = getNoticeTitle(room, thread.id, event);
       if (info) infos.push(info);
@@ -115,18 +133,21 @@ const createThreadTitleReader = (sessionId: string) => {
     let tail = events.length;
     while (tail > 0 && (rescan || !state.seen.has(events[tail - 1]!))) collect(events[--tail]!);
     const suffix = infos.splice(0).reverse();
-    const listed = latest && getNoticeTitle(room, thread.id, latest);
-    if (listed) infos.push(listed);
     let head = 0;
     while (head < tail && !state.seen.has(events[head]!)) collect(events[head++]!);
     // Growth unaccounted for by the two edges can be an out-of-order insertion.
     if (tail > 0 && added < events.length - state.lastLength) {
       for (let i = head; i < tail; i += 1) if (!state.seen.has(events[i]!)) collect(events[i]!);
     }
+    let listed: ThreadSummaryInfo | undefined;
+    if (latest?.status === null && !waiting && (rescan || !state.seen.has(latest))) {
+      state.seen.add(latest);
+      listed = getNoticeTitle(room, thread.id, latest);
+    }
     state.lastLength = events.length;
     scanned.set(thread, state);
-    if (infos.length || suffix.length)
-      storeThreadSummaryInState(sessionId, room.roomId, thread.id, ...infos, ...suffix);
+    if (listed || infos.length || suffix.length)
+      storeThreadSummaryInState(sessionId, room.roomId, thread.id, listed, ...infos, ...suffix);
   };
   return { read, stop: () => stops.forEach((stop) => stop()) };
 };
@@ -195,7 +216,7 @@ export const keepThreadTitles = (mx: MatrixClient, sessionId: string): (() => vo
         return;
       }
     }
-    const info = getNoticeTitle(room, rootId, notice);
+    const info = getNoticeTitle(room, rootId, notice, true);
     if (info) storeThreadSummaryInState(sessionId, room.roomId, rootId, info);
   };
   const onSummaryChanged = (event: MatrixEvent) => {

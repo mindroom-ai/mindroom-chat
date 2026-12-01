@@ -9,6 +9,8 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import {
   FeatureSupport,
   FILTER_RELATED_BY_REL_TYPES,
@@ -18,7 +20,7 @@ import {
   ThreadEvent,
 } from 'matrix-js-sdk/lib/models/thread';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveCachedThreadSummaries } from '../../event-store/cache/db';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import {
@@ -28,6 +30,7 @@ import {
   getThreadSummaryStateSnapshot,
   subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
+import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { keepThreadTitles } from './threadTitleWatch';
 import { mapCachedPagesForOverview } from '../overview/threadOverviewCacheHydration';
 import { defined } from '../../../test/utils/defined';
@@ -281,6 +284,7 @@ const threadNamespaces = [
 describe('thread titles a device did not see arrive', () => {
   let support: [FeatureSupport, FeatureSupport, FeatureSupport];
   let namespaces: boolean[];
+  beforeAll(installEventContentGuard);
   beforeEach(() => {
     clearThreadSummarySharedState();
     vi.mocked(saveCachedThreadSummaries).mockClear();
@@ -393,6 +397,66 @@ describe('thread titles a device did not see arrive', () => {
       expect(lookup.mock.calls.length).toBeLessThanOrEqual(1);
     }
   );
+
+  it('does not reread or look up a held latest title when older pages arrive', async () => {
+    const f = await loadedThread();
+    const latest = f.map(titleNotice());
+    f.insert(latest);
+    expect(f.room().findEventById('$title')).toBe(latest);
+    vi.spyOn(f.thread, 'replyToEvent', 'get').mockReturnValue(latest);
+    const lookup = vi.spyOn(f.room(), 'findEventById');
+    f.watch();
+    expect(stored()?.summaryText).toBe(TITLE);
+    const readContent = vi.spyOn(latest, 'getContent');
+    for (let page = 0; page < 4; page += 1) {
+      const older = Array.from({ length: 25 }, (_, i) => {
+        const ts = 109 - page * 25 - i;
+        return new MatrixEvent(message(`$older-${ts}`, ts, inThread));
+      });
+      f.thread.events.unshift(...older.reverse());
+      f.update();
+    }
+    expect(f.thread.events.at(-1)).toBe(latest);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(readContent).not.toHaveBeenCalled();
+  });
+
+  it('does not look up targets of decrypted ordinary edits in a room with many threads', async () => {
+    const f = fixture(() => []);
+    await f.start(false);
+    const ids = Array.from({ length: 12 }, (_, i) => `$thread-${i}`);
+    await f.deliver(
+      ids.map((id) => ({
+        ...listedRoot(
+          message(`${id}-reply`, 100, { 'm.relates_to': { rel_type: 'm.thread', event_id: id } }),
+          2
+        ),
+        event_id: id,
+      })),
+      [encryption()]
+    );
+    const room = f.room();
+    expect(room.getThreads()).toHaveLength(ids.length);
+    // Isolate the title watcher from the SDK's own decrypted-event bookkeeping.
+    f.mx.removeAllListeners(MatrixEventEvent.Decrypted);
+    f.watch();
+    const threads = vi.spyOn(room, 'getThreads');
+    const lookup = vi.spyOn(room, 'findEventById');
+    for (const id of ids) {
+      for (let i = 0; i < 4; i += 1) {
+        const raw = message(`${id}-edit-${i}`, 200 + i, {
+          'm.relates_to': { rel_type: 'm.replace', event_id: `${id}-reply` },
+          'm.new_content': { msgtype: 'm.text', body: `Streamed reply ${i}` },
+        });
+        const edit = new MatrixEvent(encrypted(raw));
+        edit.setThreadId(id);
+        await decrypt(edit, raw);
+        f.mx.emit(MatrixEventEvent.Decrypted, edit);
+      }
+    }
+    expect(threads).not.toHaveBeenCalled();
+    expect(lookup).not.toHaveBeenCalled();
+  });
 
   it('publishes a non-latest encrypted notice through the client and cleans up listeners', async () => {
     const f = await loadedThread();
@@ -507,6 +571,42 @@ describe('thread titles a device did not see arrive', () => {
       });
     }
   );
+
+  it('keeps the newer title while a bundled edit fails decryption', async () => {
+    const f = await loadedThread();
+    const raw = titleNotice('$title', 100, 'Title A');
+    const replacement = message('$edit', 300, {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$title' },
+      'm.new_content': titleNotice('$edit', 300, 'Title C').content,
+    });
+    const target = f.map({
+      ...raw,
+      unsigned: { 'm.relations': { 'm.replace': encrypted(replacement) } },
+    });
+    const edit = defined(getAppliedEdit(target), 'the bundled edit');
+    edit.setThreadId(rootId);
+    await edit.attemptDecryption({
+      decryptEvent: () =>
+        Promise.reject(
+          new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'withheld')
+        ),
+    } as never);
+    expect(edit.isDecryptionFailure()).toBe(true);
+    expect(target.replacingEvent()).toBeNull();
+    expect(target.getContent().body).toBe('Title A');
+    expect(target.replacingEventDate()?.getTime()).toBe(300);
+    f.insert(f.map(titleNotice('$newer-title', 200, 'Title B')));
+    f.watch();
+    expect(stored()).toMatchObject({ summaryText: 'Title B', eventTs: 200 });
+
+    vi.spyOn(f.thread, 'replyToEvent', 'get').mockReturnValue(target);
+    f.update();
+    expect(stored()).toMatchObject({ summaryText: 'Title B', eventTs: 200 });
+    const threads = vi.spyOn(f.room(), 'getThreads');
+    await decrypt(edit, replacement);
+    expect(threads).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ summaryText: 'Title C', eventTs: 300 });
+  });
 
   it('waits for in-place confirmation of a local title echo', async () => {
     const f = await loadedThread();
