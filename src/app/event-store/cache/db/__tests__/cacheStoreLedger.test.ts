@@ -393,15 +393,16 @@ describe('ISSUE-207 P2.2 commit 1: cacheStore ledger', () => {
     const cacheStore = await import('../index');
     const db = (await cacheStore.openCacheStore(SESSION_ID))!;
     const transaction = db.transaction.bind(db);
-    const started = Promise.withResolvers<void>();
-    vi.spyOn(db, 'transaction').mockImplementationOnce((...args) => {
-      const txn = transaction(...args);
-      started.resolve();
-      return txn;
+    const started = new Promise<void>((resolve) => {
+      vi.spyOn(db, 'transaction').mockImplementationOnce((...args) => {
+        const txn = transaction(...args);
+        resolve();
+        return txn;
+      });
     });
 
     const first = cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID);
-    await started.promise;
+    await started;
     const queued = cacheStore.noteThreadOpened(SESSION_ID, ROOM_ID, THREAD_ID);
     await Promise.all([first, queued, cacheStore.deleteCacheStoreDb(SESSION_ID)]);
 
