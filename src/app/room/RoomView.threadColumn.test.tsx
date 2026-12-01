@@ -761,12 +761,13 @@ it("keeps the thread's view, and so its composer, as the column changes width", 
   renderView();
   fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
   const messages = screen.getByTestId('messages');
+  const beforeFull = state.timelineMounts;
   fireEvent.click(screen.getByRole('button', { name: 'Full' }));
   expect(screen.queryByTestId('messages')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Beside' }));
   expect(state.viewMounts).toBe(1);
   // Desktop remounts Compact, but the plugin cover stays mounted.
-  expect(state.timelineMounts).toBe(2);
+  expect(state.timelineMounts).toBe(beforeFull + 1);
   expect(screen.getByTestId('messages')).not.toBe(messages);
   expect(state.coverMounts).toBe(1);
   expect(store.get(conversationHiddenAtom)).toBe(false);
