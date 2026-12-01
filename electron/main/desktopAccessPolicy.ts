@@ -330,16 +330,23 @@ export type ApplySetBrowserConfigResult = {
   status: DesktopAccessHelperStatus;
   modeFallback: boolean;
   modeSent: boolean;
-  loopbackFallback: boolean;
-  loopbackSent: boolean;
 };
 
 export const applySetBrowserConfig = async (
   ctx: PolicyContext,
   req: DesktopAccessSetBrowserConfigRequest,
-  options?: { allowMode?: boolean; allowLoopback?: boolean }
+  options?: { allowMode?: boolean }
 ): Promise<ApplySetBrowserConfigResult> => {
   let status = ctx.getLatest() ?? (await ctx.getStatus());
+  const currentAllowLoopback =
+    typeof status.browser?.allow_loopback === 'boolean' ? status.browser.allow_loopback : null;
+  const helperSupportsLoopback = currentAllowLoopback !== null;
+  if (req.allowLoopback !== undefined && !helperSupportsLoopback) {
+    throw new DesktopHelperError(
+      'UNSUPPORTED',
+      'Update MindRoom Desktop Helper to configure localhost and loopback browser access.'
+    );
+  }
   const wasRunning = isBridgeRunning(status);
 
   const legacyBrowserPayload = {
@@ -361,17 +368,15 @@ export const applySetBrowserConfig = async (
       : req.cdpUrl !== undefined
         ? req.cdpUrl
         : null;
+  const loopbackPayload = helperSupportsLoopback
+    ? { allow_loopback: req.allowLoopback ?? currentAllowLoopback }
+    : {};
 
-  const allowLoopback = options?.allowLoopback ?? true;
-  const helperSupportsLoopback = typeof status.browser?.allow_loopback === 'boolean';
-  const shouldSendLoopback =
-    allowLoopback && (helperSupportsLoopback || req.allowLoopback !== undefined);
-  const nextAllowLoopback = req.allowLoopback ?? status.browser?.allow_loopback ?? false;
-
-  const modeBrowserPayload = {
+  const fullBrowserPayload = {
     ...legacyBrowserPayload,
     mode: nextMode,
     cdp_url: nextCdpUrl,
+    ...loopbackPayload,
   };
 
   const restartIfNeeded = async (
@@ -400,8 +405,6 @@ export const applySetBrowserConfig = async (
 
   let modeFallback = false;
   let modeSent = false;
-  let loopbackFallback = false;
-  let loopbackSent = false;
   try {
     const sendConfig = async (browser: Record<string, unknown>): Promise<void> => {
       const res = await ctx.client.request<{ status?: DesktopAccessHelperStatus }>(
@@ -414,37 +417,18 @@ export const applySetBrowserConfig = async (
       status = res.status ?? ctx.getLatest() ?? (await ctx.getStatus());
     };
 
-    const sendWithLoopback = async (
-      base: Record<string, unknown>,
-      withMode: boolean
-    ): Promise<void> => {
-      if (shouldSendLoopback) {
-        try {
-          await sendConfig({ ...base, allow_loopback: nextAllowLoopback });
-          if (withMode) modeSent = true;
-          loopbackSent = true;
-          return;
-        } catch (error) {
-          if (!isUnsupportedBrowserFieldError(error)) throw error;
-          status = ctx.getLatest() ?? (await ctx.getStatus());
-          loopbackFallback = true;
-        }
-      }
-      await sendConfig(base);
-      if (withMode) modeSent = true;
-    };
-
     if (shouldSendMode) {
       try {
-        await sendWithLoopback(modeBrowserPayload, true);
+        await sendConfig(fullBrowserPayload);
+        modeSent = true;
       } catch (error) {
-        if (!isUnsupportedBrowserFieldError(error)) throw error;
+        if (helperSupportsLoopback || !isUnsupportedBrowserFieldError(error)) throw error;
         status = ctx.getLatest() ?? (await ctx.getStatus());
         await sendConfig(legacyBrowserPayload);
         modeFallback = true;
       }
     } else {
-      await sendWithLoopback(legacyBrowserPayload, false);
+      await sendConfig({ ...legacyBrowserPayload, ...loopbackPayload });
     }
   } catch (error) {
     const latest = ctx.getLatest() ?? status;
@@ -453,5 +437,5 @@ export const applySetBrowserConfig = async (
   }
 
   const finalStatus = await restartIfNeeded(status);
-  return { status: finalStatus, modeFallback, modeSent, loopbackFallback, loopbackSent };
+  return { status: finalStatus, modeFallback, modeSent };
 };

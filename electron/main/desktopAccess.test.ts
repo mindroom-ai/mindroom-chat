@@ -147,6 +147,7 @@ const makeBaseStatus = (
     configured: false,
     mode: 'profile',
     cdp_url: null,
+    allow_loopback: null,
     executable_path: null,
     user_data_dir: null,
     runtime: 'available',
@@ -252,6 +253,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           configured: false,
           mode: null,
           cdp_url: null,
+          allow_loopback: null,
           executable_path: null,
           user_data_dir: null,
           runtime: 'available' as const,
@@ -266,11 +268,10 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           configured: browser.enabled,
           mode: 'mode' in browser ? (browser.mode ?? prev.mode) : prev.mode,
           cdp_url: 'cdp_url' in browser ? (browser.cdp_url ?? null) : prev.cdp_url,
-          ...('allow_loopback' in browser && typeof browser.allow_loopback === 'boolean'
-            ? { allow_loopback: browser.allow_loopback }
-            : prev.allow_loopback !== undefined
-              ? { allow_loopback: prev.allow_loopback }
-              : {}),
+          allow_loopback:
+            'allow_loopback' in browser && typeof browser.allow_loopback === 'boolean'
+              ? browser.allow_loopback
+              : prev.allow_loopback,
           executable_path: browser.executable_path ?? null,
           user_data_dir: browser.user_data_dir ?? null,
           extension: browser.enabled ? 'disconnected' : 'disabled',
@@ -2634,6 +2635,7 @@ describe('desktop browser config IPC and policy', () => {
         configured: false,
         mode: 'profile',
         cdp_url: null,
+        allow_loopback: null,
         executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
         user_data_dir: null,
         runtime: 'available',
@@ -2764,6 +2766,7 @@ describe('desktop browser config IPC and policy', () => {
         configured: false,
         mode: 'profile',
         cdp_url: null,
+        allow_loopback: null,
         executable_path: null,
         user_data_dir: null,
         runtime: 'available',
@@ -2879,6 +2882,7 @@ describe('desktop browser config IPC and policy', () => {
         configured: false,
         mode: null,
         cdp_url: null,
+        allow_loopback: null,
         executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
         user_data_dir: '/Users/alice/Profile',
         runtime: 'available',
@@ -3035,40 +3039,55 @@ describe('desktop browser config IPC and policy', () => {
     ]);
   });
 
-  it('falls back cleanly when an older helper rejects allow_loopback without losing mode or cdp_url', async () => {
-    const { fake, access } = setupBrowserAccess(3, {
-      configured: true,
-      mode: 'cdp',
-      cdp_url: 'http://127.0.0.1:9222',
-      allow_loopback: false,
-      extension: 'disconnected',
-    });
-    const originalRequest = fake.client.request;
-    fake.client.request = vi.fn(
-      async (action: string, parameters: Record<string, unknown> = {}) => {
-        if (
-          action === 'set_browser_config' &&
-          'allow_loopback' in (parameters.browser as Record<string, unknown>)
-        ) {
-          fake.calls.push({ action, parameters: structuredClone(parameters) });
-          throw new DesktopHelperError('invalid_request', 'Unknown field allow_loopback.');
-        }
-        return originalRequest(action, parameters);
-      }
-    ) as DesktopBridgeClient['request'];
-
-    access.noteGesture();
-    const res = await access.setBrowserConfig({ enabled: true, allowLoopback: true });
-    expect(res.ok).toBe(true);
-    if (res.ok) {
-      expect(res.value.status?.browser).toMatchObject({
+  it('rejects explicit allowLoopback updates when helper does not advertise allow_loopback and omits it on non-loopback updates', async () => {
+    const initial = makeBaseStatus({
+      config: {
+        state: 'ready',
+        revision: 3,
+        enabled: true,
+        controllers: [],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: false,
+      },
+      bridge: { state: 'control', active_action: null, last_error: null },
+      browser: {
+        ...makeBaseStatus().browser!,
+        configured: true,
         mode: 'cdp',
         cdp_url: 'http://127.0.0.1:9222',
         allow_loopback: null,
-      });
-    }
+        extension: 'disconnected',
+      },
+    });
+    const fake = createFakeBridgeClient(initial);
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir: makeTempDir(),
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
 
-    // Subsequent update omits allow_loopback and continues sending mode + cdp_url.
+    // Stale explicit allowLoopback request fails before stopping the running bridge.
+    access.noteGesture();
+    const rejected = await access.setBrowserConfig({ enabled: true, allowLoopback: true });
+    expect(rejected).toEqual({
+      ok: false,
+      code: 'UNSUPPORTED',
+      message: 'Update MindRoom Desktop Helper to configure localhost and loopback browser access.',
+    });
+    expect(fake.calls).toEqual([]);
+
+    // Non-loopback update still succeeds without sending allow_loopback.
     access.noteGesture();
     const nextRes = await access.setBrowserConfig({ enabled: true, mode: 'profile', cdpUrl: null });
     expect(nextRes.ok).toBe(true);
@@ -3079,40 +3098,115 @@ describe('desktop browser config IPC and policy', () => {
         allow_loopback: null,
       });
     }
+    expect(fake.calls.map((c) => c.action)).toEqual(['stop', 'set_browser_config', 'start']);
+    expect(fake.calls[1]?.parameters).toEqual({
+      expected_revision: 3,
+      browser: {
+        enabled: true,
+        executable_path: null,
+        user_data_dir: null,
+        mode: 'profile',
+        cdp_url: null,
+      },
+    });
+  });
 
-    expect(fake.calls.map((c) => c.parameters)).toEqual([
-      {
-        expected_revision: 3,
-        browser: {
-          enabled: true,
-          executable_path: null,
-          user_data_dir: null,
-          mode: 'cdp',
-          cdp_url: 'http://127.0.0.1:9222',
-          allow_loopback: true,
-        },
+  it('restarts a running bridge and reapplies active consent when toggling allowLoopback', async () => {
+    const userDataDir = makeTempDir();
+    setControllerFullAccess(userDataDir, 'ctrl-loopback', { agentName: 'code' });
+
+    const initial = makeBaseStatus({
+      config: {
+        state: 'ready',
+        revision: 8,
+        enabled: true,
+        controllers: [
+          {
+            controller_key: 'ctrl-loopback',
+            user_id: '@mindroom_code:mindroom.chat',
+            device_id: 'DEV1',
+            ed25519: 'ed1',
+            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_agent_names: ['code'],
+          },
+        ],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: true,
       },
-      {
-        expected_revision: 3,
-        browser: {
-          enabled: true,
-          executable_path: null,
-          user_data_dir: null,
-          mode: 'cdp',
-          cdp_url: 'http://127.0.0.1:9222',
-        },
+      bridge: { state: 'control', active_action: null, last_error: null },
+      shell: {
+        enabled: true,
+        ready: true,
+        pending: null,
+        auto_approve_remaining_seconds: 0,
+        auto_approve_until_revoked: true,
+        active_request_id: null,
+        handles: [],
+        controllers: {},
       },
-      {
-        expected_revision: 4,
-        browser: {
-          enabled: true,
-          executable_path: null,
-          user_data_dir: null,
-          mode: 'profile',
-          cdp_url: null,
-        },
+      browser: {
+        ...makeBaseStatus().browser!,
+        configured: true,
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: false,
+        executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        extension: 'disconnected',
       },
+    });
+    const fake = createFakeBridgeClient(initial);
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    access.noteGesture();
+    const res = await access.setBrowserConfig({ enabled: true, allowLoopback: true });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.status?.bridge.state).toBe('control');
+      expect(res.value.status?.browser).toMatchObject({
+        configured: true,
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: true,
+        executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        extension: 'disconnected',
+      });
+    }
+
+    expect(fake.calls.map((c) => c.action)).toEqual([
+      'stop',
+      'set_browser_config',
+      'start',
+      'grant_control',
+      'grant_shell',
     ]);
+    expect(fake.calls[1]?.parameters).toEqual({
+      expected_revision: 8,
+      browser: {
+        enabled: true,
+        executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        user_data_dir: null,
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: true,
+      },
+    });
+    expect(fake.calls[3]?.parameters).toMatchObject({ controller_key: 'ctrl-loopback' });
+    expect(fake.calls[4]?.parameters).toMatchObject({ controller_key: 'ctrl-loopback' });
   });
 
   it('keeps extension sync opt-in until extension mode is enabled or desktop:access-open-extension-dir is invoked', async () => {

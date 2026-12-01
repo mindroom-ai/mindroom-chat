@@ -188,7 +188,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let helperError: string | null = null;
   let latestStatus: DesktopAccessHelperStatus | null = null;
   let browserModeUnsupported = false;
-  let browserLoopbackUnsupported = false;
   let browserExtensionSynced = false;
   let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | null = null;
   let screenRecordingRequested = false;
@@ -299,14 +298,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         ? {
             ...latestStatus,
             permissions,
-            ...(latestStatus.browser && (browserModeUnsupported || browserLoopbackUnsupported)
-              ? {
-                  browser: {
-                    ...latestStatus.browser,
-                    ...(browserModeUnsupported ? { mode: null } : {}),
-                    ...(browserLoopbackUnsupported ? { allow_loopback: null } : {}),
-                  },
-                }
+            ...(browserModeUnsupported && latestStatus.browser
+              ? { browser: { ...latestStatus.browser, mode: null } }
               : {}),
           }
         : null,
@@ -341,7 +334,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       unexpected: boolean;
     }) => {
       browserModeUnsupported = false;
-      browserLoopbackUnsupported = false;
       if (!unexpected) return;
       helperError = 'MindRoom Desktop Helper exited unexpectedly.';
       syncUi();
@@ -976,18 +968,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       runBridge(consumeGesture, async (client) => {
         const result = await applySetBrowserConfig(policyContext(client), req, {
           allowMode: !browserModeUnsupported,
-          allowLoopback: !browserLoopbackUnsupported,
         });
         latestStatus = result.status;
         if (result.modeFallback) {
           browserModeUnsupported = true;
         } else if (result.modeSent) {
           browserModeUnsupported = false;
-        }
-        if (result.loopbackFallback) {
-          browserLoopbackUnsupported = true;
-        } else if (result.loopbackSent) {
-          browserLoopbackUnsupported = false;
         }
         return syncUi();
       }),

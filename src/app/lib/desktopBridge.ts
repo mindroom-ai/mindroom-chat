@@ -68,7 +68,7 @@ export type DesktopAccessBrowserStatus = {
   mode: DesktopBrowserMode | null;
   cdp_url: string | null;
   /** Non-null when the running desktop helper advertises loopback access policy. */
-  allow_loopback?: boolean | null;
+  allow_loopback: boolean | null;
   executable_path: string | null;
   user_data_dir: string | null;
   runtime: DesktopBrowserRuntimeState;
