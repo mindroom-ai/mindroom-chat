@@ -574,6 +574,40 @@ describe('thread titles a device did not see arrive', () => {
     expect(stored()?.summaryText).toBe('Surviving title');
   });
 
+  it.each([
+    { redacted: '$title', surviving: undefined },
+    { redacted: '$title', surviving: 'Surviving title' },
+    { redacted: '$edit', surviving: TITLE },
+  ])(
+    'does not recover a redacted unindexed listed title ($redacted; fallback: $surviving)',
+    async ({ redacted, surviving }) => {
+      const f = fixture(() => []);
+      await f.start(false);
+      const edited = redacted === '$edit';
+      await f.deliver([listedRoot(titleNotice(), surviving && !edited ? 2 : 1)]);
+      const room = f.room();
+      const thread = defined(room.getThread(rootId), 'the listed thread');
+      const latest = defined(thread.replyToEvent ?? undefined, 'the bundled latest event');
+      expect(latest.getId()).toBe('$title');
+      expect(room.findEventById('$title')).toBeUndefined();
+      if (edited) {
+        latest.makeReplaced(new MatrixEvent(editedNotice()));
+        thread.events.push(new MatrixEvent(titleNotice()));
+      } else if (surviving) {
+        thread.events.push(new MatrixEvent(titleNotice('$older', 90, surviving)));
+      }
+      f.watch();
+      await ensureThreadSummaryStateLoaded(sessionId, roomId);
+      expect(stored()?.summaryText).toBe(edited ? 'Edited title' : TITLE);
+
+      forgetRedactedThreadSummaries(sessionId, roomId, new Set([redacted]));
+      await Promise.resolve();
+      expect(stored()?.summaryText).toBe(surviving);
+      room.emit(ThreadEvent.Update, thread);
+      expect(stored()?.summaryText).toBe(surviving);
+    }
+  );
+
   it('recovers a seen title when the redacted winner was discarded by a timeline reset', async () => {
     const f = await loadedThread();
     const discarded = f.map(titleNotice());
