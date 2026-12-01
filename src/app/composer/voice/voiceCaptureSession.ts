@@ -1,3 +1,7 @@
+import {
+  shouldUseNativeIOSMicrophone,
+  startNativeIOSVoiceRecorder,
+} from '../../native/nativeAudio';
 import { isNativeApp } from '../../native/nativeSso';
 import {
   createFallbackWaveform,
@@ -374,13 +378,22 @@ export const createVoiceCaptureSession = (
     current = generation;
     publish({ errorMessage: undefined });
     if (!owns(generation)) return false;
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    const useNativeIOS = shouldUseNativeIOSMicrophone();
+    if (
+      !useNativeIOS &&
+      (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined')
+    ) {
       current = undefined;
       retire(generation);
       publish({ errorMessage: 'Voice recording is not supported in this browser.' });
       return false;
     }
-    if (typeof window !== 'undefined' && !window.isSecureContext && !isNativeApp()) {
+    if (
+      !useNativeIOS &&
+      typeof window !== 'undefined' &&
+      !window.isSecureContext &&
+      !isNativeApp()
+    ) {
       current = undefined;
       retire(generation);
       publish({ errorMessage: getInsecureContextVoiceRecorderMessage() });
@@ -390,34 +403,48 @@ export const createVoiceCaptureSession = (
     publish({ ...idleSnapshot(), phase: 'requesting' });
     if (!owns(generation)) return false;
     try {
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: VOICE_RECORDER_AUDIO_CONSTRAINTS,
-        });
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'OverconstrainedError') {
-          if (!owns(generation)) return false;
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        } else throw err;
+      let recorder: VoiceRecorder;
+      let browserRecorder: MediaRecorder | undefined;
+      let mimeType: string | undefined;
+      if (useNativeIOS) {
+        const nativeRecorder = await startNativeIOSVoiceRecorder();
+        if (!owns(generation)) {
+          nativeRecorder.stop();
+          return false;
+        }
+        recorder = nativeRecorder;
+        generation.readLevel = () => nativeRecorder.level();
+      } else {
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: VOICE_RECORDER_AUDIO_CONSTRAINTS,
+          });
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'OverconstrainedError') {
+            if (!owns(generation)) return false;
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          } else throw err;
+        }
+        if (!owns(generation)) {
+          stream.getTracks().forEach((track) => track.stop());
+          return false;
+        }
+        generation.stream = stream;
+        mimeType = getSupportedRecorderMimeType();
+        const options: MediaRecorderOptions = {
+          audioBitsPerSecond: VOICE_RECORDER_AUDIO_BITS_PER_SECOND,
+        };
+        if (mimeType) options.mimeType = mimeType;
+        browserRecorder = new MediaRecorder(stream, options);
+        recorder = browserRecorder;
       }
-      if (!owns(generation)) {
-        stream.getTracks().forEach((track) => track.stop());
-        return false;
-      }
-      generation.stream = stream;
-      const mimeType = getSupportedRecorderMimeType();
-      const options: MediaRecorderOptions = {
-        audioBitsPerSecond: VOICE_RECORDER_AUDIO_BITS_PER_SECOND,
-      };
-      if (mimeType) options.mimeType = mimeType;
-      const recorder = new MediaRecorder(stream, options);
       generation.recorder = recorder;
       publish({
         canPause: typeof recorder.pause === 'function' && typeof recorder.resume === 'function',
       });
       if (!owns(generation)) return false;
-      setupAnalyser(generation, stream);
+      if (generation.stream) setupAnalyser(generation, generation.stream);
       const onData = (event: Event) => {
         const { data } = event as BlobEvent;
         if (!generation.acceptsEvents || data.size === 0) return;
@@ -443,7 +470,7 @@ export const createVoiceCaptureSession = (
       } catch {
         // Storage is best effort; capture still works from memory.
       }
-      recorder.start(VOICE_RECORDER_TIMESLICE_MS);
+      browserRecorder?.start(VOICE_RECORDER_TIMESLICE_MS);
       startTimers(generation);
       if (!isRecording(generation)) return false;
       publish({ phase: 'recording' });

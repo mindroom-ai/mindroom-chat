@@ -10,6 +10,11 @@ import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import type { ClientSessions } from '../../computer/clientSessions';
 import { computerServicePreferenceAtom } from '../../computer/computerServiceSettings';
 import { dictationAvailabilityStorageKey } from '../../preferences/accountStorageKeys';
+import {
+  getNativeIOSSpeechAvailability,
+  isNativeIOSAudioAvailable,
+} from '../../native/nativeAudio';
+import { DICTATION_STATUS_CACHE_TTL_MS } from './api';
 import { isDictationSupported, useDictationServer } from './useDictationServer';
 
 const VIEWER = '@alice:example.org';
@@ -29,6 +34,11 @@ const state = vi.hoisted(
     sessionCache: new Map(),
   })
 );
+
+vi.mock('../../native/nativeAudio', () => ({
+  isNativeIOSAudioAvailable: vi.fn(),
+  getNativeIOSSpeechAvailability: vi.fn(),
+}));
 
 vi.mock('../../matrix/openidAudience', () => ({
   readOpenIdBinding: () => state.readOpenIdBinding(),
@@ -156,6 +166,10 @@ beforeEach(() => {
   );
   state.sessionCache = new Map();
   installMediaCapabilities(true);
+  vi.mocked(isNativeIOSAudioAvailable).mockReset().mockReturnValue(false);
+  vi.mocked(getNativeIOSSpeechAvailability)
+    .mockReset()
+    .mockResolvedValue({ available: true, locale: 'fr-FR' });
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
@@ -208,6 +222,58 @@ afterEach(() => {
 });
 
 describe('useDictationServer', () => {
+  it.each([
+    [200, 'server'],
+    [404, 'native-ios'],
+    [503, undefined],
+    [403, undefined],
+  ] as const)(
+    'uses %s status to select the provider without flashing native dictation',
+    async (status, mode) => {
+      vi.mocked(isNativeIOSAudioAvailable).mockReturnValue(true);
+      let resolveStatus!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        resolveStatus = resolve;
+      });
+      const { mount } = await setupPersistedOutageRoom([pending], {
+        persisted: false,
+        fakeTimers: false,
+      });
+      const { result, rerender } = mount();
+      await flushEffects();
+      expect(state.send).toHaveBeenCalledTimes(1);
+      expect(result.current.mode).toBeUndefined();
+      expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+      await act(async () =>
+        resolveStatus(status === 200 ? statusOk() : new Response(null, { status }))
+      );
+      expect(result.current.mode).toBe(mode);
+      expect(getNativeIOSSpeechAvailability).toHaveBeenCalledTimes(mode === 'native-ios' ? 1 : 0);
+      if (mode === 'native-ios') {
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + DICTATION_STATUS_CACHE_TTL_MS);
+        rerender();
+        expect(result.current.mode).toBe('native-ios');
+      }
+    }
+  );
+
+  it('supports native dictation without browser capture or a MindRoom server', async () => {
+    installMediaCapabilities(false);
+    vi.mocked(isNativeIOSAudioAvailable).mockReturnValue(true);
+    const { result } = renderServerHook(createTestClient());
+    expect(result.current.mode).toBeUndefined();
+    await flushEffects();
+    expect(result.current).toMatchObject({
+      available: true,
+      confirmed: true,
+      mode: 'native-ios',
+      nativeLocale: 'fr-FR',
+      apiUrl: undefined,
+      sessions: undefined,
+    });
+    expect(state.send).not.toHaveBeenCalled();
+  });
+
   it('hides Dictate and makes zero requests when navigator.mediaDevices is undefined', async () => {
     installMediaCapabilities(false);
     expect(isDictationSupported()).toBe(false);

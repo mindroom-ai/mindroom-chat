@@ -30,7 +30,7 @@ type AudioPlugin = {
     listener: (event: AudioEvents[K]) => void
   ): Promise<PluginListenerHandle>;
   startDictationCapture(options: CaptureOptions): Promise<CaptureId>;
-  stopDictationCapture(options: CaptureId): Promise<{ tailPcm16?: string }>;
+  stopDictationCapture(options: CaptureId): Promise<{ tailPcm16?: string } | undefined>;
   cancelDictationCapture(options: CaptureId): Promise<void>;
   startVoiceRecording(options: CaptureOptions): Promise<CaptureId>;
   pauseVoiceRecording(options: CaptureId): Promise<void>;
@@ -233,9 +233,9 @@ export const startNativeIOSDictationCapture = async ({
     if (!capture) return;
     const active = capture;
     try {
-      const { tailPcm16 } = await plugin().stopDictationCapture(active);
+      const result = await plugin().stopDictationCapture(active);
       events.open(active.id);
-      if (!closed && tailPcm16) deliver(tailPcm16);
+      if (!closed && result?.tailPcm16) deliver(result.tailPcm16);
     } catch (error) {
       dispose();
       throw microphoneError(error);

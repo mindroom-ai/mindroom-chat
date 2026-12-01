@@ -5,6 +5,11 @@ import {
   getStorageItemSafe,
   setStorageItemSafe,
 } from '../../lib/safeLocalStorage';
+import {
+  getNativeIOSSpeechAvailability,
+  isNativeIOSAudioAvailable,
+  type NativeIOSSpeechAvailability,
+} from '../../native/nativeAudio';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { dictationAvailabilityStorageKey } from '../../preferences/accountStorageKeys';
 import { clientSessions, type ClientSessions } from '../../computer/clientSessions';
@@ -14,29 +19,30 @@ import {
   expireTransientDictationCache,
   probeDictationAvailability,
   readCachedDictationAvailability,
+  readCachedDictationReason,
   readCachedDictationRetryAt,
+  type DictationAvailabilityReason,
 } from './api';
 
 export type DictationServerInfo = {
   available: boolean;
   confirmed: boolean;
   temporarilyUnavailable: boolean;
+  mode: 'server' | 'native-ios' | undefined;
+  nativeLocale?: string;
   apiUrl: string | undefined;
   roomId: string | undefined;
   sessions: ClientSessions | undefined;
 };
 
-/**
- * Dictation requires browser microphone capture plus Web Audio AudioWorklet.
- * On runtimes where `navigator.mediaDevices` or AudioWorklet is unavailable this returns false so
- * Dictate stays hidden.
- */
+/** Dictation can capture through native iOS audio or the browser's AudioWorklet. */
 export const isDictationSupported = (): boolean =>
-  typeof navigator !== 'undefined' &&
-  typeof navigator.mediaDevices?.getUserMedia === 'function' &&
-  (typeof AudioContext !== 'undefined' ||
-    typeof (globalThis as { webkitAudioContext?: unknown }).webkitAudioContext !== 'undefined') &&
-  typeof AudioWorkletNode !== 'undefined';
+  (typeof navigator !== 'undefined' &&
+    typeof navigator.mediaDevices?.getUserMedia === 'function' &&
+    (typeof AudioContext !== 'undefined' ||
+      typeof (globalThis as { webkitAudioContext?: unknown }).webkitAudioContext !== 'undefined') &&
+    typeof AudioWorkletNode !== 'undefined') ||
+  isNativeIOSAudioAvailable();
 
 const MAX_PERSISTED_ROOMS = 128;
 
@@ -112,7 +118,13 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
 
   const cached = sessions ? readCachedDictationAvailability(sessions, roomId) : undefined;
   const [probed, setProbed] = useState<
-    { sessions: ClientSessions; roomId: string | undefined; value: boolean } | undefined
+    | {
+        sessions: ClientSessions;
+        roomId: string | undefined;
+        value: boolean;
+        reason: DictationAvailabilityReason | undefined;
+      }
+    | undefined
   >(undefined);
 
   useEffect(() => {
@@ -208,8 +220,9 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
     };
 
     const applyResult = (value: boolean) => {
-      setProbed({ sessions, roomId, value });
-      const transient = !value && readCachedDictationRetryAt(sessions, roomId) !== undefined;
+      const reason = readCachedDictationReason(sessions, roomId);
+      setProbed({ sessions, roomId, value, reason });
+      const transient = reason === 'transient';
       if (userId && !transient) writePersistedDictationAvailability(userId, roomId, value);
       if (transient) attachTransientRecovery();
     };
@@ -246,13 +259,57 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
         : false;
   let persistedTrue: boolean | undefined;
   const isPersistedTrue = () =>
-    (persistedTrue ??= userId ? readPersistedDictationAvailability(userId, roomId) === true : false);
-  const cachedTransient =
-    sessions !== undefined && readCachedDictationRetryAt(sessions, roomId) !== undefined;
+    (persistedTrue ??= userId
+      ? readPersistedDictationAvailability(userId, roomId) === true
+      : false);
+  const reason = sessions && (readCachedDictationReason(sessions, roomId) ?? matchedProbed?.reason);
+  const canProbeNative =
+    !roomServer.pending &&
+    (sessions === undefined || (settled === false && reason === 'unconfigured')) &&
+    isNativeIOSAudioAvailable();
+  const [nativeSpeech, setNativeSpeech] = useState<NativeIOSSpeechAvailability>();
+  useEffect(() => {
+    if (!canProbeNative) return undefined;
+    let cancelled = false;
+    void getNativeIOSSpeechAvailability().then(
+      (availability) => {
+        if (!cancelled) setNativeSpeech(availability);
+      },
+      () => undefined
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [canProbeNative]);
+
+  if (canProbeNative && nativeSpeech?.available) {
+    return {
+      available: true,
+      confirmed: true,
+      temporarilyUnavailable: false,
+      mode: 'native-ios',
+      nativeLocale: nativeSpeech.locale,
+      apiUrl: undefined,
+      roomId,
+      sessions: undefined,
+    };
+  }
   const confirmed = supported && sessions !== undefined && settled === true;
   const temporarilyUnavailable =
-    supported && sessions !== undefined && settled !== true && cachedTransient && isPersistedTrue();
+    supported &&
+    sessions !== undefined &&
+    settled !== true &&
+    reason === 'transient' &&
+    isPersistedTrue();
   const available = temporarilyUnavailable || (supported && (settled ?? isPersistedTrue()));
 
-  return { available, confirmed, temporarilyUnavailable, apiUrl, roomId, sessions };
+  return {
+    available,
+    confirmed,
+    temporarilyUnavailable,
+    mode: confirmed ? 'server' : undefined,
+    apiUrl,
+    roomId,
+    sessions,
+  };
 };

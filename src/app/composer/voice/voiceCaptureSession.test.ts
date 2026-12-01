@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  shouldUseNativeIOSMicrophone,
+  startNativeIOSVoiceRecorder,
+  type NativeIOSVoiceRecorder,
+} from '../../native/nativeAudio';
+import {
   createVoiceCaptureSession,
   VOICE_RECORDER_STOP_TIMEOUT_MS,
   VOICE_RECORDER_TIMESLICE_MS,
@@ -11,6 +16,10 @@ vi.mock('../../diagnostics/flightRecorder', () => ({
   setFlightRecorderVoiceCaptureState: diagnostics.publish,
 }));
 vi.mock('../../diagnostics/deepTrace', () => ({ recordDeepTraceEvent: diagnostics.trace }));
+vi.mock('../../native/nativeAudio', () => ({
+  shouldUseNativeIOSMicrophone: vi.fn(),
+  startNativeIOSVoiceRecorder: vi.fn(),
+}));
 vi.mock('../../native/nativeSso', () => ({ isNativeApp: () => false }));
 
 class Recorder {
@@ -134,6 +143,8 @@ const finish = async (session: VoiceCaptureSession, body = 'voice') => {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.mocked(shouldUseNativeIOSMicrophone).mockReset().mockReturnValue(false);
+  vi.mocked(startNativeIOSVoiceRecorder).mockReset();
   sessions = [];
   stream = newStream();
   getUserMedia = vi.fn(async () => stream);
@@ -153,6 +164,57 @@ afterEach(() => {
 });
 
 describe('voice capture session', () => {
+  it('streams already-started native MP4 chunks into the existing voice journal', async () => {
+    vi.mocked(shouldUseNativeIOSMicrophone).mockReturnValue(true);
+    vi.stubGlobal('MediaRecorder', undefined);
+    const recorder = Object.assign(
+      new Recorder(stream as unknown as MediaStream, { mimeType: 'audio/mp4' }),
+      {
+        state: 'recording',
+        level: () => 42,
+      }
+    );
+    const start = vi.spyOn(recorder, 'start');
+    vi.mocked(startNativeIOSVoiceRecorder).mockResolvedValue(
+      recorder as unknown as NativeIOSVoiceRecorder
+    );
+    const append = vi.fn(async () => undefined);
+    const beginJournal = vi.fn(() => ({
+      id: 'native-recording',
+      append,
+      remove: vi.fn(),
+      release: vi.fn(),
+    }));
+    const session = createVoiceCaptureSession(beginJournal);
+    sessions.push(session);
+    expect(await session.start()).toBe(true);
+    expect(startNativeIOSVoiceRecorder).toHaveBeenCalledTimes(1);
+    expect(start).not.toHaveBeenCalled();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(session.getSnapshot().waveform).toEqual([42]);
+    expect(beginJournal).toHaveBeenCalledWith(expect.any(Number), 'audio/mp4');
+    const first = new Blob(['init'], { type: 'audio/mp4' });
+    const tail = new Blob(['segment'], { type: 'audio/mp4' });
+    recorder.emitData(first);
+    expect(append).toHaveBeenNthCalledWith(1, 0, first, expect.any(Number));
+    expect(session.pause()).toBe(true);
+    expect(recorder.state).toBe('paused');
+    expect(session.resume()).toBe(true);
+    expect(recorder.state).toBe('recording');
+    const result = session.finish();
+    expect(recorder.stop).toHaveBeenCalledTimes(1);
+    recorder.emitData(tail);
+    recorder.emitStop();
+    expect(append).toHaveBeenNthCalledWith(2, 1, tail, expect.any(Number));
+    expect(await result).toMatchObject({
+      status: 'captured',
+      recording: {
+        recordingId: 'native-recording',
+        file: { type: 'audio/mp4', size: first.size + tail.size },
+      },
+    });
+  });
+
   it('constructs without browser effects and publishes stable immutable snapshots', async () => {
     const session = capture();
     const idle = session.getSnapshot();
@@ -184,6 +246,7 @@ describe('voice capture session', () => {
   it('captures compressed audio and counts only active time across pause', async () => {
     const session = capture();
     await session.start();
+    expect(startNativeIOSVoiceRecorder).not.toHaveBeenCalled();
     expect(getUserMedia).toHaveBeenCalledWith({
       audio: {
         channelCount: 1,

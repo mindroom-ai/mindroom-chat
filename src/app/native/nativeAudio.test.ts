@@ -120,6 +120,16 @@ describe('dictation capture', () => {
     expect(listenerCount()).toBe(0);
   });
 
+  it('finishes cleanly when the native stop returns no tail payload', async () => {
+    native.startDictationCapture.mockResolvedValueOnce({ id: 'd' });
+    native.stopDictationCapture.mockResolvedValueOnce(undefined);
+    const handlers = callbacks();
+    const capture = await startNativeIOSDictationCapture(handlers);
+    await expect(capture.stopAndFlush()).resolves.toBeUndefined();
+    expect(handlers.onFrame).not.toHaveBeenCalled();
+    expect(listenerCount()).toBe(0);
+  });
+
   it('ignores stale interruptions and delivers accepted audio before the active interruption', async () => {
     const handlers = callbacks();
     native.startDictationCapture.mockResolvedValueOnce({ id: 'd' });

@@ -14,6 +14,8 @@ import type { Descendant } from 'slate';
 import { Icon } from 'folds';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
+import { activeCallAtom, callStartingAtom } from '../calls/callStore';
+import { shouldUseNativeIOSMicrophone } from '../native/nativeAudio';
 import { useMediaConfig } from '../matrix/hooks/useMediaConfig';
 import {
   type PendingVoiceSendContext,
@@ -738,6 +740,11 @@ export const useRoomInputVoice = ({
     store.get(pendingVoiceSendDraftAtom)?.context.ownerSessionId === currentSessionId;
   const microphoneDisabled = microphoneBlocked();
   const startRecording = (): boolean => {
+    if (
+      shouldUseNativeIOSMicrophone() &&
+      (store.get(activeCallAtom) || store.get(callStartingAtom))
+    )
+      return false;
     if (microphoneBlocked(store.get(voiceDraftRestoresAtom), store.get(dictationRestoresAtom))) {
       return false;
     }
