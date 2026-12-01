@@ -392,10 +392,10 @@ export const Pill = styleVariants({
       background: color.Warning.Container,
       color: color.Warning.OnContainer,
       selectors: {
-        [`${Job}[data-job-reviewable] &`]: {
+        [`${Job}:has(${RowOpen}:is([data-job-review-approval], [data-job-open-secret])) &`]: {
           boxShadow: `inset 0 0 0 1px ${color.Warning.ContainerLine}`,
         },
-        [`${Job}[data-job-reviewable]:hover &`]: {
+        [`${Job}:has(${RowOpen}:is([data-job-review-approval], [data-job-open-secret])):hover &`]: {
           background: color.Warning.ContainerHover,
         },
       },

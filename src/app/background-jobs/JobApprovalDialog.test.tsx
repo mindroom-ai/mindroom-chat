@@ -111,7 +111,7 @@ const editApproval = (origin: MatrixEvent, eventId: string, status: 'approved' |
 const makeJob = (overrides: Partial<BackgroundJobsBarItem> = {}): BackgroundJobsBarItem => ({
   jobId: 'job-alpha',
   name: 'run_sample_check',
-  waiting: true,
+  waitingOn: 'approval',
   stopping: false,
   finished: false,
   subagent: false,
@@ -330,30 +330,25 @@ describe('JobApprovalDialog', () => {
     expect(buttonByText('Open thread')).toBeUndefined();
   });
 
-  it('shows unavailable + Open thread when only unrelated cards exist, and for unconfirmed thread IDs', async () => {
+  it('shows no pending approval and offers to open the thread when only unrelated cards exist', async () => {
     mocks.backfill.mockResolvedValueOnce({
       events: [approvalEvent('$fg-only', { tool_name: 'foreground_tool' })],
       repairedEventIds: [],
     });
     await renderDialog({ job: makeJob({ jobId: 'job-target' }) });
-    expect(dialogText()).toContain('Some requests are no longer available.');
+    expect(dialogText()).toContain('No pending tool approval found for this job.');
     expect(dialogText()).not.toContain('foreground_tool');
     expect(buttonByText('Open thread')).toBeTruthy();
-
-    await addLive(
-      approvalEvent('$room-card', {
-        thread_id: null,
-        background_run_id: 'tool-job:job-target',
-        tool_name: 'room_only_tool',
-      })
-    );
-    await renderDialog({
-      key: 'unconfirmed',
-      job: makeJob({ jobId: 'job-target', threadId: '~pending-thread' }),
-    });
-    expect(dialogText()).toContain('Some requests are no longer available.');
-    expect(dialogText()).not.toContain('room_only_tool');
   });
+
+  it.each([null, '~pending-thread'])(
+    'shows no pending approval for an empty room or unconfirmed thread (%s)',
+    async (threadId) => {
+      await renderDialog({ job: makeJob({ threadId }) });
+      expect(dialogText()).toContain('No pending tool approval found for this job.');
+      expect(buttonByText('Open thread')).toBeUndefined();
+    }
+  );
 
   it('handles room-level (threadId: null) approvals and ignores non-agent senders', async () => {
     const roomApproval = approvalEvent('$room-appr', {
