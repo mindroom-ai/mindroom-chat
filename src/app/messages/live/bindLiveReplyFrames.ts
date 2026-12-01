@@ -13,7 +13,6 @@ import {
   hasSyncedStreamEnded,
 } from '../../matrix/client/syncedEdits';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
-import { readLiveReplyStatus } from '../../matrix/protocol/aiRun';
 import {
   isLiveReplyStatus,
   LIVE_FRAME_EVENT_TYPE,
@@ -95,11 +94,7 @@ export const bindLiveFrames = (
   };
 };
 
-const revisionStatus = (event: MatrixEvent): string | undefined =>
-  getSyncedStreamStatus(event) ??
-  (event.isDecryptionFailure() ? undefined : readLiveReplyStatus(event.getContent()));
-
-const endsLiveReply = (event: MatrixEvent, status = revisionStatus(event)): boolean => {
+const endsLiveReply = (event: MatrixEvent, status = getSyncedStreamStatus(event)): boolean => {
   if (status !== undefined) return !isLiveReplyStatus(status);
   // An unreadable edit without clear stream status says nothing until it decrypts.
   return event.isRelation(RelationType.Replace) && isRecord(event.getContent()['m.new_content']);
@@ -136,7 +131,7 @@ export const bindLiveReplyFrames = (
   ): boolean => {
     if (reply && (reply.isRedacted() || reply.getSender() !== sender)) return true;
     const latest = latestReplyRevision(roomId, replyId, sender, reply);
-    const status = latest && revisionStatus(latest);
+    const status = latest && getSyncedStreamStatus(latest);
     if (latest && endsLiveReply(latest, status)) return true;
     const activeTs = latest && isLiveReplyStatus(status) ? latest.getTs() : undefined;
     return hasSyncedStreamEnded(mx, replyId, sender, activeTs);
@@ -170,7 +165,11 @@ export const bindLiveReplyFrames = (
     // A late decryption of an older finish does not stop a reply that has since resumed.
     const reply = mx.getRoom(roomId)?.findEventById(replyId);
     const latest = latestReplyRevision(roomId, replyId, sender, reply);
-    if (latest && isEventOrderedAfter(latest, event) && isLiveReplyStatus(revisionStatus(latest))) {
+    if (
+      latest &&
+      isEventOrderedAfter(latest, event) &&
+      isLiveReplyStatus(getSyncedStreamStatus(latest))
+    ) {
       return;
     }
     store.drop(roomId, replyId);

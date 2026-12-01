@@ -9,7 +9,7 @@ import {
   ACTIVE_STREAM_STATUSES,
   getStreamStatusFromContent,
   hasTerminalStreamMetadata,
-  readOwnStreamStatus,
+  readLiveReplyStatus,
   TERMINAL_STREAM_STATUSES,
 } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
@@ -78,21 +78,21 @@ const isRedactedBundledEdit = (edit: MatrixEvent): boolean => {
   return !!editId && !!client?.getRoom(edit.getRoomId())?.redactedBundledEdits.has(editId);
 };
 
-/** The status the sync sent in the clear, or in the edit's decrypted content, not a borrowed one. */
-export const getSyncedStreamStatus = (edit: MatrixEvent): string | undefined => {
+/** A finishing edit requires the durable wire status or recognized terminal metadata. */
+const isFinishingEdit = (edit: MatrixEvent): boolean => {
   // Optional calls: thread tests pass edit stand-ins without wire content or decryption state.
-  return (
-    readOwnStreamStatus(edit.getWireContent?.() ?? {}) ??
-    (!edit.isDecryptionFailure?.() ? readOwnStreamStatus(edit.getContent()) : undefined)
-  );
+  const readable = !edit.isDecryptionFailure?.();
+  const status =
+    getStreamStatusFromContent(edit.getWireContent?.() ?? {}) ??
+    (readable ? getStreamStatusFromContent(edit.getContent()) : undefined);
+  if (status) return TERMINAL_STREAM_STATUSES.has(status);
+  return readable && hasTerminalStreamMetadata(edit.getContent());
 };
 
-/** Whether `edit` ends its reply's stream, by the status in the clear or the decrypted content. */
-const isFinishingEdit = (edit: MatrixEvent): boolean => {
-  const status = getSyncedStreamStatus(edit);
-  if (status) return TERMINAL_STREAM_STATUSES.has(status);
-  return !edit.isDecryptionFailure?.() && hasTerminalStreamMetadata(edit.getContent());
-};
+/** Live status read from the clear envelope, then the decoded revision. */
+export const getSyncedStreamStatus = (event: MatrixEvent): string | undefined =>
+  readLiveReplyStatus(event.getWireContent()) ??
+  (event.isDecryptionFailure() ? undefined : readLiveReplyStatus(event.getContent()));
 
 /**
  * The newest edit of the message `eventId` the sync brought, readable or not, unless the room took
