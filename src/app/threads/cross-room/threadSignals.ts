@@ -1,6 +1,7 @@
 import { MatrixEvent, NotificationCountType, Room } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { canSubmitApprovalDecision } from '../../approvals/approvalActions';
+import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getThreadReadState, isReplyUnread } from '../../event-store/threads/roomThreadList';
 import {
   getThreadMessagePreviewText,
@@ -217,7 +218,7 @@ const threadEvents = (room: Room, rootId: string) => {
   const thread = room.getThread(rootId);
   const all = [...(thread?.events ?? [])];
   const root = thread?.rootEvent ?? room.findEventById(rootId);
-  const bundled = thread?.initialEventsFetched
+  const bundled = thread && hasLoadedFirstThreadPage(thread)
     ? undefined
     : getBundledThreadPreviews(room, root).reply;
   for (const reply of [thread?.replyToEvent, bundled]) {
