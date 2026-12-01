@@ -51,6 +51,7 @@ import {
 } from '../../matrix/hooks/useStateEventCallback';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/agentRoomState';
 import { StateEvent } from '../../matrix/types/room';
+import { useOpenCreateSpaceModal } from '../../navigation/useCreateSpaceModal';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { useHomeCreateSelected } from '../../routes/useHomeSelected';
 import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
@@ -67,7 +68,7 @@ import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeCreatePath, getHomeRoomPath } from '../../routes/pathUtils';
 import { THREADS_PATH } from '../../routes/paths';
-import { useRailButtons } from '../../settings/railButtons';
+import { useOfferedRailButtons, useRailButtons } from '../../settings/railButtons';
 import { type RenderedSpaceRoomSection, SpaceRoomSection } from '../space/SpaceRoomSection';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
 import { useHomeAgents } from './homeAgents';
@@ -87,6 +88,7 @@ import {
   HomeActionRowContent,
   HomeAddRoomsRow,
   HomeEmptyRoomAction,
+  HomeNewSpaceRow,
   HomeSectionHeader,
   useHomeAddRoomsMenu,
 } from './HomeSectionChrome';
@@ -294,6 +296,8 @@ export function Home() {
     shortcutRoomIds,
     onCategoryClick,
     onReorder,
+    canMoveRoom,
+    onMoveRoom,
   } = useHomeRoomSections(selectedRoomId);
   const directRooms = useDirectRooms();
   const homeAgents = useHomeAgents();
@@ -348,9 +352,13 @@ export function Home() {
     [client]
   );
   useRoomListShortcuts(allShortcutRoomIds, selectedRoomId, homeRoomPath);
+  const { createSpace: canCreateSpace } = useOfferedRailButtons();
+  const openCreateSpace = useOpenCreateSpaceModal();
+  const handleCreateSpace = () => openCreateSpace(undefined, { navigateOnCreate: false });
   const addRoomsMenu = useHomeAddRoomsMenu({
     onCreate: () => void navigate(getHomeCreatePath()),
     onJoin: (opener) => setJoinPrompt({ returnFocusTo: opener }),
+    onCreateSpace: canCreateSpace ? handleCreateSpace : undefined,
   });
 
   // A room's row, the same at top level and under the room it sits under, except that there it
@@ -398,6 +406,14 @@ export function Home() {
         label={t('sharedUi.joinAddressPrompt.joinARoom')}
         onSelect={() => setJoinPrompt({})}
       />
+      {canCreateSpace && (
+        <HomeEmptyRoomAction
+          action="create-space"
+          icon={Icons.SpacePlus}
+          label={t('nav.createSpace')}
+          onSelect={handleCreateSpace}
+        />
+      )}
     </NavCategory>
   );
 
@@ -450,7 +466,7 @@ export function Home() {
               </NavItem>
             </NavCategory>
             {(unspaced.length > 0 || sectionTree.length > 0) && (
-              <SortableRoomGroup>
+              <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
                 <div className={spaceSectionCss.SpaceSectionStack}>
                   {unspaced.length > 0 && (
                     <HomeUnspacedRoomsSection
@@ -488,9 +504,10 @@ export function Home() {
                 </div>
               </SortableRoomGroup>
             )}
-            {unspaced.length === 0 && (
+            {(unspaced.length === 0 || canCreateSpace) && (
               <NavCategory>
-                <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />
+                {unspaced.length === 0 && <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />}
+                {canCreateSpace && <HomeNewSpaceRow onCreateSpace={handleCreateSpace} />}
               </NavCategory>
             )}
             <div

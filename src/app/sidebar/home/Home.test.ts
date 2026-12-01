@@ -8,11 +8,13 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import type { RoomToParents } from '../../matrix/types/room';
+import { createSpaceModalAtom } from '../../navigation/createSpaceModal';
 import {
   type ClosedNavCategoriesAtom,
   makeClosedNavCategoriesAtom,
 } from '../../ui/nav/closedNavCategories';
 import { clearExpandedHomeDirectSectionsStore } from '../../ui/nav/homeExpandedDirectSections';
+import { NavCategory } from '../../ui/nav/NavItem';
 import * as searchFieldCss from '../../ui/SearchField.css';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
 import * as homeSectionsCss from './HomeSections.css';
@@ -58,6 +60,7 @@ const {
       directRooms: [] as Array<{ roomId: string }>,
       homeAgents: [] as Array<Record<string, unknown>>,
       directTabShown: true,
+      createSpaceOffered: true,
       selectedRoomId: undefined as string | undefined,
     },
     shortcutCalls: [] as Array<readonly string[]>,
@@ -141,6 +144,7 @@ vi.mock('folds', async () => {
       Plus: 'Plus',
       Search: 'Search',
       Sort: 'Sort',
+      SpacePlus: 'SpacePlus',
       VerticalDots: 'VerticalDots',
     },
     Spinner: () => reactModule.createElement('span', { 'data-spinner': 'true' }),
@@ -533,7 +537,8 @@ vi.mock('./homeAgents', () => ({
   agentNameIn: (_room: unknown, userId: string) => userId.replace(/^@mindroom_/, '').split(':')[0],
 }));
 vi.mock('../../settings/railButtons', () => ({
-  useRailButtons: () => ({ direct: homeState.directTabShown }),
+  useRailButtons: () => ({ direct: homeState.directTabShown, createSpace: false }),
+  useOfferedRailButtons: () => ({ createSpace: homeState.createSpaceOffered }),
 }));
 vi.mock('../useRoomListShortcuts', () => ({
   useRoomListShortcuts: (roomIds: readonly string[]) => {
@@ -604,6 +609,22 @@ const fakeAnchorEvent = {
     getBoundingClientRect: () => ({ x: 0, y: 0, width: 120, height: 32 }),
     focus: vi.fn(),
   },
+};
+
+const homeActions = (renderer: ReactTestRenderer, action: string) =>
+  renderer.root.findAll(
+    (node) => node.type === 'button' && node.props['data-home-room-action'] === action
+  );
+
+const expectCreateSpaceStaysInHome = (
+  button: ReactTestInstance,
+  store: ReturnType<typeof createStore>
+) => {
+  act(() => {
+    button.props.onClick();
+  });
+  expect(store.get(createSpaceModalAtom)).toEqual({ navigateOnCreate: false });
+  store.set(createSpaceModalAtom, undefined);
 };
 
 const expectEmptyRoomActionsWork = (renderer: ReactTestRenderer) => {
@@ -714,6 +735,7 @@ describe('Home', () => {
     homeState.directRooms = [];
     homeState.homeAgents = [];
     homeState.directTabShown = true;
+    homeState.createSpaceOffered = true;
     homeState.selectedRoomId = undefined;
     vi.unstubAllGlobals();
     clearExpandedHomeDirectSectionsStore('@alice:example.org');
@@ -767,7 +789,7 @@ describe('Home', () => {
   });
 
   it('shows the empty state only when both unspaced rooms and space sections are empty', () => {
-    const { renderer } = renderHome([]);
+    const { renderer, store } = renderHome([]);
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(1);
     expect(findAllThreadsLinks(renderer)).toHaveLength(0);
@@ -777,6 +799,10 @@ describe('Home', () => {
       )
     ).toHaveLength(0);
     expectEmptyRoomActionsWork(renderer);
+    const [createSpace] = homeActions(renderer, 'create-space');
+    expect(textOf(createSpace!).trim()).toBe('Create Space');
+    expectCreateSpaceStaysInHome(createSpace!, store);
+    expect(homeActions(renderer, 'new-space')).toHaveLength(0);
     expect(findFields(renderer)).toHaveLength(1);
     expect(renderer.root.findAllByProps({ 'data-recently-opened-nav': true })).toHaveLength(1);
 
@@ -950,7 +976,7 @@ describe('Home', () => {
     act(() => renderer.unmount());
   });
 
-  it('wraps unspaced Rooms (with HOME_ROOM_LIST section drop) and space sections in one SortableRoomGroup without cross-section moves', () => {
+  it('wraps unspaced Rooms (with HOME_ROOM_LIST section drop) and space sections in one SortableRoomGroup with cross-section moves', () => {
     const { renderer } = renderHome(
       ['!room:example.org', '!work:example.org', '!planning:example.org'],
       { '!planning:example.org': ['!work:example.org'] }
@@ -960,10 +986,10 @@ describe('Home', () => {
       (node) => typeof node.type === 'string' && node.props['data-sortable-group'] === 'true'
     );
     expect(groups).toHaveLength(1);
-    expect(groupProps.length).toBeGreaterThanOrEqual(1);
-    expect(
-      groupProps.every((entry) => entry.canMoveRoom === undefined && entry.onMoveRoom === undefined)
-    ).toBe(true);
+    expect(groupProps.at(-1)).toEqual({
+      canMoveRoom: expect.any(Function),
+      onMoveRoom: expect.any(Function),
+    });
     expect(sectionDropIds).toContain('home');
     expect(sectionDropIds.every((id) => id === 'home')).toBe(true);
 
@@ -1077,29 +1103,57 @@ describe('Home', () => {
 
     act(() => renderer.unmount());
   });
-  it('opens the Create/Join menu from the Rooms header hover + button and shows standalone + Add rooms on all-spaced Home', () => {
-    const { renderer } = renderHome(['!room:example.org']);
+  it('offers New Space from both Add rooms menus and the inline row, even with the rail button hidden', () => {
+    const { renderer, store } = renderHome(['!room:example.org', '!work:example.org']);
     const headerPlus = renderer.root.find(
       (node) => node.type === 'button' && node.props['aria-label'] === 'Add rooms'
     );
-    act(() => {
-      headerPlus.props.onClick(fakeAnchorEvent);
-    });
-    const createItem = renderer.root.find(
-      (node) => node.type === 'button' && node.props['data-home-room-action'] === 'create'
-    );
-    act(() => {
-      createItem.props.onClick();
-    });
-    expect(navigate).toHaveBeenCalledWith('/home/create');
+    const [addRooms] = homeActions(renderer, 'add');
+    const [newSpace] = homeActions(renderer, 'new-space');
+    expect(textOf(newSpace!).trim()).toBe('New Space');
+    expectCreateSpaceStaysInHome(newSpace!, store);
+    for (const opener of [headerPlus, addRooms!]) {
+      act(() => {
+        opener.props.onClick(fakeAnchorEvent);
+      });
+      const [entry] = homeActions(renderer, 'create-space');
+      expect(textOf(entry!).trim()).toBe('New Space');
+      expectCreateSpaceStaysInHome(entry!, store);
+      expect(homeActions(renderer, 'create-space')).toHaveLength(0);
+    }
     act(() => renderer.unmount());
 
-    navigate.mockReset();
     const { renderer: spacedOnly } = renderHome(['!work:example.org', '!planning:example.org'], {
       '!planning:example.org': ['!work:example.org'],
     });
+    const [spacedAdd] = homeActions(spacedOnly, 'add');
+    const [spacedNew] = homeActions(spacedOnly, 'new-space');
+    expect(
+      spacedOnly.root
+        .findAllByType(NavCategory)
+        .some(
+          (category) =>
+            category.findAll((node) => node === spacedAdd || node === spacedNew).length === 2
+        )
+    ).toBe(true);
     expectPopulatedAddRoomsMenuWorks(spacedOnly);
     act(() => spacedOnly.unmount());
+  });
+
+  it('hides Home space creation when the deployment does not offer it', () => {
+    homeState.createSpaceOffered = false;
+    const { renderer } = renderHome(['!room:example.org']);
+    expect(homeActions(renderer, 'new-space')).toHaveLength(0);
+    act(() => {
+      homeActions(renderer, 'add')[0]!.props.onClick(fakeAnchorEvent);
+    });
+    expect(homeActions(renderer, 'create-space')).toHaveLength(0);
+    expect(homeActions(renderer, 'create')).toHaveLength(1);
+    act(() => renderer.unmount());
+
+    const { renderer: empty } = renderHome([]);
+    expect(homeActions(empty, 'create-space')).toHaveLength(0);
+    act(() => empty.unmount());
   });
 
   it('renders Direct messages and Agents sections in mindroom categories, stays in Home on click, and includes DMs in shortcuts and Mark as Read', () => {

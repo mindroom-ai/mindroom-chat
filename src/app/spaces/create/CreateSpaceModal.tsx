@@ -10,8 +10,8 @@ import { CreateDialogFrame } from '../../ui/CreateDialogFrame';
 import { CreateRoomForm } from '../../rooms/create/CreateRoom';
 
 /**
- * The "Create Space" dialog, opened from the icon rail, the command palette or a lobby. A new
- * top-level space opens once sync has it; a subspace stays in the lobby it was added to.
+ * The "Create Space" dialog. Home and subspace creation stay in place; otherwise the new
+ * top-level space opens once sync has it.
  */
 export function CreateSpaceModalRenderer() {
   const { t } = useTranslation();
@@ -28,7 +28,7 @@ export function CreateSpaceModalRenderer() {
 
   const handleCreated = (spaceId: string) => {
     close();
-    if (parent) return;
+    if (parent || requested.navigateOnCreate === false) return;
     waitForJoinedRoom(client, spaceId).then(
       () => navigateSpace(spaceId),
       () => navigateSpace(spaceId)

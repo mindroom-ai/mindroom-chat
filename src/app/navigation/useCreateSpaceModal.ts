@@ -7,7 +7,11 @@ export const useCreateSpaceModalState = (): CreateSpaceModalState | undefined =>
 
 export const useOpenCreateSpaceModal = () => {
   const setState = useSetAtom(createSpaceModalAtom);
-  return useCallback((spaceId?: string) => setState({ spaceId }), [setState]);
+  return useCallback(
+    (spaceId?: string, options?: Pick<CreateSpaceModalState, 'navigateOnCreate'>) =>
+      setState({ spaceId, ...options }),
+    [setState]
+  );
 };
 
 export const useCloseCreateSpaceModal = () => {

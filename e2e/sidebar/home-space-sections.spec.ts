@@ -7,12 +7,12 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { addRoomToSpace, joinRoom, sendRoomMessage } from '../helpers/matrix';
+import { addRoomToSpace, joinRoom, listedRooms, sendRoomMessage } from '../helpers/matrix';
 
 // Home groups rooms outside spaces under Rooms first, then renders a nested space tree in rail
 // order. Multi-space or mixed Home starts spaces collapsed with subtree unread roll-up; a lone
 // space with zero unspaced rooms opens expanded. Set HOME_SPACE_SECTIONS_SHOTS=<directory> to
-// capture collapsed.png, expanded.png, and single-space.png.
+// capture collapsed.png, expanded.png, single-space.png, rooms-menu.png, and after-dnd.png.
 const PASSWORD = 'home-space-sections-spec-password';
 const RUN = Date.now().toString(36);
 const SHOTS = process.env.HOME_SPACE_SECTIONS_SHOTS;
@@ -281,4 +281,90 @@ test('opens a single-space all-spaced Home expanded by default without Rooms hea
   }
   expect(prototypesBox.x).toBeGreaterThan(studioBox.x);
   await captureShot(page, 'single-space');
+});
+
+test('creates a space without leaving Home and drags rooms across editable sections only', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const account = await registerDisposableUser(`hss_drag_${RUN}`, PASSWORD);
+  const owner = await registerDisposableUser(`hss_readonly_${RUN}`, PASSWORD);
+  const notes = await createRoom(HOMESERVER, account.accessToken, { name: 'Personal Notes' });
+  // Keep Rooms available as a drop target after Personal Notes moves into a space.
+  await createRoom(HOMESERVER, account.accessToken, { name: 'Spare Room' });
+  const work = await createRoom(HOMESERVER, account.accessToken, { name: 'Work', space: true });
+  const design = await createRoom(HOMESERVER, account.accessToken, { name: 'Design', space: true });
+  await addRoomToSpace(HOMESERVER, account.accessToken, work, design);
+  const invite = [account.userId];
+  const readOnly = await createRoom(HOMESERVER, owner.accessToken, {
+    name: 'Read-only Space',
+    space: true,
+    invite,
+  });
+  const bulletin = await createRoom(HOMESERVER, owner.accessToken, { name: 'Bulletin', invite });
+  await addRoomToSpace(HOMESERVER, owner.accessToken, readOnly, bulletin);
+  await joinRoom(HOMESERVER, account.accessToken, readOnly);
+  await joinRoom(HOMESERVER, account.accessToken, bulletin);
+
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
+  const home = homeNav(page);
+  const header = (name: string) => home.getByRole('button', { name, exact: true });
+  const section = (name: string) => header(name).locator('xpath=../..');
+  const notesRow = `[data-room-id="${notes}"]`;
+  await header('Rooms').hover();
+  const homeUrl = page.url();
+  await home.getByLabel('Add rooms', { exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'New Space', exact: true })).toBeVisible();
+  await captureShot(page, 'rooms-menu');
+  await page.keyboard.press('Escape');
+
+  await header('New Space').click();
+  const dialog = page.getByRole('dialog', { name: 'Create Space' });
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('New Studio');
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(header('New Studio')).toHaveAttribute('aria-expanded', 'false');
+  await expect(section('New Studio').locator('[data-room-id]')).toHaveCount(0);
+  await expect(page).toHaveURL(homeUrl);
+
+  const drag = async (from: string, to: string, allowed = true) => {
+    const start = await section(from).locator(notesRow).boundingBox();
+    const target = await header(to).boundingBox();
+    if (!start || !target) throw new Error(`Could not drag notes from ${from} to ${to}`);
+    const x = start.x + start.width / 2;
+    const y = start.y + start.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 12, { steps: 4 });
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 });
+    const highlight = expect(section(to));
+    if (allowed) await highlight.toHaveAttribute('data-section-drop-target', 'true');
+    else await expect(home.locator('[data-section-drop-target]')).toHaveCount(0);
+    await page.mouse.up();
+  };
+
+  await drag('Rooms', 'New Studio');
+  await expect(section('Rooms').locator(notesRow)).toHaveCount(0);
+  await page.reload();
+  await expect(header('New Studio')).toHaveAttribute('aria-expanded', 'false');
+  await header('New Studio').click();
+  await expect(section('New Studio').locator(notesRow)).toBeVisible();
+
+  await header('Work').click();
+  await header('Design').click();
+  await drag('New Studio', 'Design');
+  await expect(section('Design').locator(notesRow)).toBeVisible();
+  await expect(section('New Studio').locator(notesRow)).toHaveCount(0);
+  await captureShot(page, 'after-dnd');
+
+  await drag('Design', 'Read-only Space', false);
+  await expect(section('Design').locator(notesRow)).toBeVisible();
+  await expect
+    .poll(() => listedRooms(HOMESERVER, account.accessToken, readOnly))
+    .toEqual([bulletin]);
+
+  await drag('Design', 'Rooms');
+  await expect(section('Rooms').locator(notesRow)).toBeVisible();
+  await expect(section('Design').locator(notesRow)).toHaveCount(0);
+  await expect(page).toHaveURL(homeUrl);
 });

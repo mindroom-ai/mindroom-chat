@@ -3,7 +3,10 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
-import { createSpaceModalAtom } from '../../navigation/createSpaceModal';
+import {
+  type CreateSpaceModalState,
+  createSpaceModalAtom,
+} from '../../navigation/createSpaceModal';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { CreateRoomAccess } from '../../matrix/createRoomTypes';
 import { RoomType } from '../../matrix/types/room';
@@ -55,9 +58,9 @@ describe('Create Space dialog', () => {
     host.remove();
   });
 
-  const open = (spaceId?: string) => {
+  const open = (state: CreateSpaceModalState = {}) => {
     const store = createStore();
-    store.set(createSpaceModalAtom, { spaceId });
+    store.set(createSpaceModalAtom, state);
     act(() =>
       root.render(
         <ClientConfigProvider value={{}}>
@@ -111,9 +114,21 @@ describe('Create Space dialog', () => {
     expect(mocks.navigateSpace).toHaveBeenCalledWith(NEW_SPACE);
   });
 
+  it('closes without navigating after creating a top-level Space from Home', async () => {
+    mocks.createRoom.mockResolvedValue(NEW_SPACE);
+    const store = open({ navigateOnCreate: false });
+    fill('Team');
+
+    await act(async () => byText('Create')!.click());
+    await settle();
+
+    expect(store.get(createSpaceModalAtom)).toBeUndefined();
+    expect(mocks.navigateSpace).not.toHaveBeenCalled();
+  });
+
   it('creates a subspace open to the parent space and stays in its lobby', async () => {
     mocks.createRoom.mockResolvedValue(NEW_SPACE);
-    open(mocks.parent.roomId);
+    open({ spaceId: mocks.parent.roomId });
     fill('Sub');
 
     await act(async () => byText('Create')!.click());
