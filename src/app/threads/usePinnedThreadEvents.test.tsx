@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import {
   ClientEvent,
   MatrixError,
   MatrixEvent,
+  RoomEvent,
   SyncState,
   type IEvent,
   type Room,
@@ -17,6 +19,7 @@ import {
 } from '../event-store/cache/db';
 import { revokeRoomCacheStoreWrites } from '../event-store/cache/db/cacheStoreDb';
 import { updateRoomOfflineProgress } from '../event-store/cache/db/cacheStoreMeta';
+import { useRoomEvent } from '../event-store/cache/useRoomEvent';
 import type { SyncEngine } from '../event-store/engine/types';
 import { SyncEngineProvider } from '../event-store/engine/engineContext';
 import { useThreadForks } from './fork/useThreadForks';
@@ -161,6 +164,51 @@ it('paints an offline cache seed in Room and revalidates it once when sync resum
   expect(pins.read()).toBe(held);
   expect(pins.read()?.getContent().body).toBe('Fresh edit');
   expect(await loadCachedRoomEvent(sessionId, roomId, root.event_id)).toEqual(cached);
+});
+
+it('repaints an open pin preview when a reconnect redacts its held root', async () => {
+  const f = setup();
+  await saveRoomEventsToCache(sessionId, roomId, [root], null);
+  const pins = mount(f);
+  await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+  await pins.finish(root);
+  const held = pins.known()!;
+  const queryClient = new QueryClient();
+  // Render independently of the pin loader. Read scalars during render, not a mutable event later.
+  const preview = renderHook(
+    () => {
+      const event = useRoomEvent(f.room, root.event_id);
+      return { isRedacted: event?.isRedacted(), body: event?.getContent().body };
+    },
+    {
+      wrapper: ({ children }) => (
+        <MatrixClientProvider value={f.mx}>
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        </MatrixClientProvider>
+      ),
+    }
+  );
+  try {
+    expect(preview.result.current).toEqual({ isRedacted: false, body: root.content.body });
+
+    // The SDK emits BeforeRedaction for optimistic deletes too. Undoing one must restore the row.
+    const pending = new MatrixEvent(redaction(root.event_id));
+    await act(async () => held.markLocallyRedacted(pending));
+    expect(preview.result.current.isRedacted).toBe(true);
+    act(() => {
+      held.unmarkLocallyRedacted();
+      f.room.emit(RoomEvent.RedactionCancelled, pending, f.room);
+    });
+    expect(preview.result.current).toEqual({ isRedacted: false, body: root.content.body });
+
+    pins.fetch.mockResolvedValue(tombstone(root));
+    await act(async () => f.mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error));
+    expect(pins.known()).toBe(held);
+    expect(preview.result.current).toEqual({ isRedacted: true, body: undefined });
+  } finally {
+    preview.unmount();
+    queryClient.clear();
+  }
 });
 
 it('merges /event into the copy discovered by the scanner while it was in flight', async () => {
