@@ -8,6 +8,7 @@ import {
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { getActiveAnnotationsByKey } from '../../matrix/protocol/reactionAnnotations';
+import { canReadAgentWireMetadata } from '../../matrix/protocol/untrustedContent';
 import { getEditedEvent, getEventReactions } from '../../matrix/room';
 import { DEFAULT_THREAD_TAIL_EVENT_COUNT, getThreadTailEvents } from '../../matrix/thread';
 import { getCurrentReplyPhase } from '../../matrix/client/syncedEdits';
@@ -53,7 +54,12 @@ export const isEventStreaming = (
   timelineSet: ReturnType<Room['getUnfilteredTimelineSet']>
 ): boolean => {
   const phase = getCurrentReplyPhase(mEvent, getPreferredEdit(mEvent, timelineSet));
-  return phase === 'live' || (phase === undefined && hasStopReaction(relations));
+  return (
+    phase === 'live' ||
+    (phase === undefined &&
+      canReadAgentWireMetadata(mEvent.getSender()) &&
+      hasStopReaction(relations))
+  );
 };
 
 /** Whether any agent reports an active run for `threadRootId` in `io.mindroom.active_runs`. */

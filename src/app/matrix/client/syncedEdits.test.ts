@@ -125,6 +125,7 @@ describe('reply status from the event content guard', () => {
     expect(getCurrentReplyPhase(message)).toBeUndefined();
     expect(isStaleStopReactionKey('🛑', message)).toBe(false);
     expect(getRenderableAnnotationsByKey(relations, message)).toEqual(annotations);
+    expect(isEventStreaming(message, relations, timelineSet)).toBe(false);
     expect(getFinishingEdit(message)).toBe(finish);
   });
 

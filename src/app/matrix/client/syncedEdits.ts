@@ -13,7 +13,7 @@ import {
   TERMINAL_STREAM_STATUSES,
   type ReplyPhase,
 } from '../protocol/aiRun';
-import { isEventOrderedAfter } from '../editEvent';
+import { isEventOrderedAfter, isEventOrderedAfterKey } from '../editEvent';
 import { canReadAgentWireMetadata } from '../protocol/untrustedContent';
 import { isRecord } from '../../lib/isRecord';
 
@@ -192,12 +192,7 @@ export const hasStreamEnded = (reply: MatrixEvent, latest = latestRevision(reply
 
 const finishedAtOrAfter = (replyId: string, sender: string, revision?: MatrixEvent): boolean => {
   const finish = finishes.get(finishKey(replyId, sender));
-  return !!finish && (!revision || !isOrderedAfterKey(revision, finish));
-};
-
-const isOrderedAfterKey = (event: MatrixEvent, key: EventOrderKey): boolean => {
-  const ts = event.getTs();
-  return ts === key.ts ? (event.getId() ?? '') > key.id : ts > key.ts;
+  return !!finish && (!revision || !isEventOrderedAfterKey(revision, finish.ts, finish.id));
 };
 
 /** A synced finish by this client and sender, even if the original reply is off-page. */
