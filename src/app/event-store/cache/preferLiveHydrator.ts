@@ -11,11 +11,11 @@ export const createPreferLiveHydrator = (room: Room, onMapped?: (event: MatrixEv
   const { client } = room;
   const map = createPreferLiveEventMapper(room, client.getEventMapper({ decrypt: false }));
   return async (raw: Partial<IEvent>) => {
-    const sanitized = stripRedactedRelationsFromRawEvent(
-      raw,
-      collectKnownRedactedEventIds(room, [raw])
-    );
-    const event = map({ ...sanitized, room_id: room.roomId });
+    const input =
+      typeof raw.event_id === 'string' && room.findEventById(raw.event_id)
+        ? raw
+        : stripRedactedRelationsFromRawEvent(raw, collectKnownRedactedEventIds(room, [raw]));
+    const event = map({ ...input, room_id: room.roomId });
     onMapped?.(event);
     await decryptWithoutCacheWriteThrough(client, event);
     const edit = getAppliedEdit(event);

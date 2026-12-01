@@ -227,14 +227,12 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       const { events, ...cache } = result;
       await add(events, true);
       if (!current()) return;
-      if (!before) {
+      if (!before && !cache.nextBefore) {
         const pins = new Set(getRoomPinnedEventIds(room));
         const ids = new Set(events.map((event) => event.event_id));
         catalog.cachedIds.forEach((id) => {
           if (ids.has(id) || room.findEventById(id)?.isRedacted()) return;
           if (pins.has(id)) catalog.rootIds.delete(id);
-          else if (cache.nextBefore)
-            ids.add(id); // A truncated read does not disprove earlier coverage.
           else forget(room, catalog, id);
         });
         catalog.cachedIds = ids;

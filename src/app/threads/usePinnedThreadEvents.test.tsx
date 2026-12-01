@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import { ClientEvent, MatrixError, MatrixEvent, SyncState, type IEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  MatrixError,
+  MatrixEvent,
+  SyncState,
+  type IEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import { beforeAll, expect, it, vi } from 'vitest';
 import {
   deleteCacheStoreDb,
+  deleteRoomEventsFromCache,
   loadCachedRoomEvent,
   saveRoomEventsToCache,
 } from '../event-store/cache/db';
@@ -15,6 +23,7 @@ import { useThreadForks } from './fork/useThreadForks';
 import { MAX_STANDALONE_ROOTS } from '../event-store/cache/db/cacheStoreStandaloneRoots';
 import {
   getRoomStandaloneRoots,
+  getRoomStandaloneRootsStatus,
   loadRoomStandaloneRoots,
 } from '../event-store/threads/roomStandaloneRoots';
 import { getAppliedEdit, installEventContentGuard } from '../matrix/protocol/untrustedContent';
@@ -44,15 +53,19 @@ const withEdit = (replacement: Partial<IEvent>): IEvent => ({
 const cached = withEdit(pinEdit('$cached-edit', 130, 'Cached edit'));
 const forward = withEdit(pinEdit('$forward-edit', 150, 'Fresh edit'));
 
-const mount = ({ mx, room, wrapper: Wrapper }: ReturnType<typeof setup>, engine?: SyncEngine) => {
+const setPins = (room: Room, pinned: string[]) => {
   room.currentState.setStateEvents([
     new MatrixEvent({
-      ...text('$pin-state', 140),
+      ...text(pinned.length ? '$pin-state' : '$unpin-state', pinned.length ? 140 : 160),
       type: 'm.room.pinned_events',
       state_key: '',
-      content: { pinned: [root.event_id] },
+      content: { pinned },
     }),
   ]);
+};
+
+const mount = ({ mx, room, wrapper: Wrapper }: ReturnType<typeof setup>, engine?: SyncEngine) => {
+  setPins(room, [root.event_id]);
   const { promise, resolve, reject } = deferred<IEvent>();
   const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(promise);
   const view = renderHook(() => usePinnedThreadEvents(room, true), {
@@ -183,7 +196,7 @@ it('does not show a stale bundled edit redacted while a cached pin revalidates',
 it('drops a redacted timeline edit bundled without room_id on a cold pin lookup', async () => {
   const f = setup();
   const rawEdit = pinEdit('$withdrawn', 120, 'Withdrawn edit');
-  const liveEdit = new MatrixEvent(rawEdit);
+  const liveEdit = new MatrixEvent(structuredClone(rawEdit));
   await f.room.addLiveEvents([liveEdit], { addToState: false });
   await f.room.addLiveEvents([new MatrixEvent(redaction(rawEdit.event_id))], { addToState: false });
   expect(f.room.getUnfilteredTimelineSet().findEventById(rawEdit.event_id)).toBe(liveEdit);
@@ -197,6 +210,20 @@ it('drops a redacted timeline edit bundled without room_id on a cold pin lookup'
   expect(pins.read()).toBe(pins.known());
   expect(pins.read()?.getContent().body).toBe(root.content.body);
   expect(getAppliedEdit(pins.known()!)).toBeNull();
+});
+
+it('clears a held pin edit when /event returns its redacted bundle', async () => {
+  const f = setup();
+  const rawEdit = pinEdit('$withdrawn', 120, 'Withdrawn edit');
+  await saveRoomEventsToCache(sessionId, roomId, [withEdit(rawEdit)], null);
+  const pins = mount(f);
+  await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+  const held = pins.read();
+  expect(held?.getContent().body).toBe('Withdrawn edit');
+
+  await pins.finish(withEdit(tombstone(rawEdit)));
+  expect(pins.read()).toBe(held);
+  expect(pins.read()?.getContent().body).toBe(root.content.body);
 });
 
 it('renders the timeline instance if the pin is placed before /event settles', async () => {
@@ -365,19 +392,12 @@ it('reloads a forgotten pin under a fresh lease without reseeding from the cache
   expect(pins.read()).toBe(pins.known());
 });
 
-it('keeps a pruned pin and its fork link outside the cache prefix, then honors its tombstone', async () => {
+it('keeps a discovered pin in Compact after a truncated reread and unpinning', async () => {
   const f = setup();
-  const fork = {
-    ...cached,
-    content: {
-      ...cached.content,
-      'io.mindroom.fork': { thread_id: '$parent', event_id: '$point' },
-    },
-  };
   await saveRoomEventsToCache(
     sessionId,
     roomId,
-    [...messages(MAX_STANDALONE_ROOTS - 1), fork],
+    [...messages(MAX_STANDALONE_ROOTS - 1), cached],
     null
   );
   await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
@@ -392,43 +412,79 @@ it('keeps a pruned pin and its fork link outside the cache prefix, then honors i
     f.commit([]);
     await loadRoomStandaloneRoots(f.options);
   });
-  expect(getRoomStandaloneRoots(f.room)).toHaveLength(MAX_STANDALONE_ROOTS);
-  expect(getRoomStandaloneRoots(f.room)).not.toContain(held);
-  expect(pins.read()).toBe(held);
+  expect(getRoomStandaloneRootsStatus(f.room)).toBe('partial');
+  expect(getRoomStandaloneRoots(f.room)).toContain(held);
+
+  await pins.finish(forward);
+  act(() => setPins(f.room, []));
+  expect(pins.read()).toBeUndefined();
+  expect(getRoomStandaloneRoots(f.room)).toContain(held);
+  await act(async () => loadRoomStandaloneRoots(f.options, true));
+  expect(getRoomStandaloneRoots(f.room).at(-1)).toBe(held);
+  expect(held?.getContent().body).toBe('Fresh edit');
+});
+
+it('keeps an out-of-range pinned fork linked until its tombstone arrives', async () => {
+  const f = setup();
+  const fork = {
+    ...cached,
+    content: {
+      ...cached.content,
+      'io.mindroom.fork': { thread_id: '$parent', event_id: '$point' },
+    },
+  };
+  await saveRoomEventsToCache(sessionId, roomId, [...messages(MAX_STANDALONE_ROOTS), fork], null);
+  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  await loadRoomStandaloneRoots(f.options);
+  expect(f.room.getKnownEvent(root.event_id)).toBeUndefined();
   const forks = renderHook(() => useThreadForks(f.room, '$parent'), {
     wrapper: ({ children }) => <MatrixClientProvider value={f.mx}>{children}</MatrixClientProvider>,
   });
+  const pins = mount(f);
+  await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+  const held = pins.known();
+  expect(pins.read()).toBe(held);
+  expect(getRoomStandaloneRoots(f.room)).toHaveLength(MAX_STANDALONE_ROOTS);
+  expect(getRoomStandaloneRoots(f.room)).not.toContain(held);
   expect(forks.result.current.get('$point')).toEqual([
     { threadId: root.event_id, ts: root.origin_server_ts },
   ]);
 
   await pins.finish(forward);
   expect(pins.read()?.getContent().body).toBe('Fresh edit');
-  await act(async () => loadRoomStandaloneRoots(f.options, true));
-  expect(getRoomStandaloneRoots(f.room).at(-1)).toBe(held);
-  expect(pins.read()?.getContent().body).toBe('Fresh edit');
-
-  // Push the fork back outside the prefix after verifying the older cached copy does not
-  // overwrite its fresh edit. The fork link must disappear on /event, not the next scan.
-  await saveRoomEventsToCache(sessionId, roomId, [text('$another-root', 32_000)], null);
   await act(async () => {
     f.commit([new MatrixEvent(redaction('$forward-edit'))]);
     await loadRoomStandaloneRoots(f.options);
   });
-  expect(getRoomStandaloneRoots(f.room)).not.toContain(held);
-  expect(forks.result.current.get('$point')).toBeDefined();
   expect(pins.read()?.getContent().body).toBe(root.content.body);
-  expect(pins.known()).toBe(held);
+  expect(getRoomStandaloneRoots(f.room)).not.toContain(held);
+  expect(forks.result.current.has('$point')).toBe(true);
 
   pins.fetch.mockResolvedValue(tombstone(root));
   await act(async () => f.mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error));
-  expect(pins.known()?.isRedacted()).toBe(true);
+  expect(pins.known()).toBe(held);
+  expect(held?.isRedacted()).toBe(true);
   expect(pins.read()).toBeUndefined();
   expect(forks.result.current.has('$point')).toBe(false);
-  await act(async () => {
-    f.commit([]);
-    await loadRoomStandaloneRoots(f.options, true);
-  });
+
+  await act(async () => loadRoomStandaloneRoots(f.options, true));
   expect(getRoomStandaloneRoots(f.room)).not.toContain(held);
-  expect(pins.known()).toBe(held);
+});
+
+it('prunes an evicted cached pin from an exhaustive reread without forgetting it', async () => {
+  const f = setup();
+  setPins(f.room, [root.event_id]);
+  const survivor = text('$survivor', 200);
+  await saveRoomEventsToCache(sessionId, roomId, [cached, survivor], null);
+  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  await loadRoomStandaloneRoots(f.options);
+  const held = f.room.getKnownEvent(root.event_id);
+  expect(getRoomStandaloneRoots(f.room)).toContain(held);
+
+  await deleteRoomEventsFromCache(sessionId, roomId, [root.event_id]);
+  f.commit([]);
+  await loadRoomStandaloneRoots(f.options);
+  expect(getRoomStandaloneRootsStatus(f.room)).toBe('complete');
+  expect(getRoomStandaloneRoots(f.room).map((event) => event.getId())).toEqual([survivor.event_id]);
+  expect(f.room.getKnownEvent(root.event_id)).toBe(held);
 });
