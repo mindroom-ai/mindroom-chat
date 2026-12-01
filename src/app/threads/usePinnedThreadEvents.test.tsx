@@ -4,11 +4,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MatrixEvent, type IEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
+  loadCachedAttachment,
   loadCachedRoomEvent,
+  putCachedAttachment,
+  readRoomAttachmentStorage,
   loadLatestCachedThreadEvents,
   saveRoomEventsToCache,
   saveThreadEventsToCache,
 } from '../event-store/cache/db';
+import { readRoomMissingAttachmentEventIds } from '../event-store/cache/db/cacheStoreAttachments';
+import * as eventRepository from '../event-store/cache/eventRepository';
 import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import {
@@ -48,19 +53,19 @@ const withEdit = (replacement: Partial<IEvent>): IEvent => ({
 const cached = withEdit(pinEdit('$B', 130, 'B'));
 const older = withEdit(pinEdit('$A', 110, 'A'));
 
-const mount = (fixture: ReturnType<typeof setup>) => {
+const mount = (fixture: ReturnType<typeof setup>, initial = cached) => {
   const { mx, room } = fixture;
   room.currentState.setStateEvents([
     new MatrixEvent({
       ...text('$pin-state', 140),
       type: 'm.room.pinned_events',
       state_key: '',
-      content: { pinned: [root.event_id] },
+      content: { pinned: [initial.event_id] },
     }),
   ]);
   const client = new QueryClient();
-  const key = [roomId, root.event_id, undefined];
-  client.setQueryData(key, mx.getEventMapper({ decrypt: false })(structuredClone(cached)));
+  const key = [roomId, initial.event_id, undefined];
+  client.setQueryData(key, mx.getEventMapper({ decrypt: false })(structuredClone(initial)));
   const { promise, resolve: finish } = deferred<IEvent>();
   const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(promise);
   const view = renderHook(() => usePinnedThreadEvents(room, true), {
@@ -91,17 +96,18 @@ it.each(['rollback', 'clear', 'tombstone'] as const)(
       await act(async () =>
         view.finish(kind === 'rollback' ? older : kind === 'clear' ? root : removal)
       );
-      await waitFor(() => expect(view.client.getQueryData(view.key)).toBe(pin));
-      const saved = await loadCachedRoomEvent(sessionId, roomId, root.event_id);
-      const meta = (await loadLatestCachedThreadEvents(sessionId, roomId, root.event_id, 10))
-        .rootEvent;
-      for (const row of [saved, meta]) {
-        expect(row?.event_id).toBe(root.event_id);
-        expect(row?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(expectedId);
-        expect(row?.unsigned?.redacted_because?.event_id).toBe(
-          kind === 'tombstone' ? '$delete' : undefined
-        );
-      }
+      await waitFor(async () => {
+        const saved = await loadCachedRoomEvent(sessionId, roomId, root.event_id);
+        const meta = (await loadLatestCachedThreadEvents(sessionId, roomId, root.event_id, 10))
+          .rootEvent;
+        for (const row of [saved, meta]) {
+          expect(row?.event_id).toBe(root.event_id);
+          expect(row?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(expectedId);
+          expect(row?.unsigned?.redacted_because?.event_id).toBe(
+            kind === 'tombstone' ? '$delete' : undefined
+          );
+        }
+      });
       notifyStandaloneRootRecovery(f.room, []);
       await loadRoomStandaloneRoots(f.options);
       if (kind === 'tombstone') expect(pin?.getContent().body).toBeUndefined();
@@ -162,6 +168,198 @@ it('decrypts the new bundled edit with the room ID, without inserting either cac
     expect(
       (await loadLatestCachedThreadEvents(sessionId, roomId, root.event_id, 10)).rootEvent
     ).toBeUndefined();
+  } finally {
+    view.unmount();
+    view.client.clear();
+  }
+});
+
+const image = (name: string) => ({
+  msgtype: 'm.image',
+  body: `${name}.png`,
+  url: `mxc://example.org/${name}`,
+  info: { mimetype: 'image/png', size: 4 },
+});
+const imageEdit = (id: string, ts: number, name: string) => {
+  const result = pinEdit(id, ts, name);
+  return { ...result, content: { ...result.content, 'm.new_content': image(name) } };
+};
+
+it.each(['rollback', 'tombstone'] as const)(
+  'retires an unshared pinned attachment on %s',
+  async (kind) => {
+    const f = setup();
+    const retiring = kind === 'rollback' ? image('newer') : image('original');
+    const newer = imageEdit('$B', 130, 'newer');
+    const original = { ...root, content: image('original') };
+    const current = kind === 'rollback' ? withEdit(newer) : original;
+    const olderEdit = imageEdit('$A', 110, 'older');
+    const revised = kind === 'rollback' ? withEdit(olderEdit) : tombstone(original);
+    const put = (mxcUri: string, revision?: IEvent) =>
+      putCachedAttachment(
+        sessionId,
+        { mxcUri, bytes: new ArrayBuffer(4), mimeType: 'image/png' },
+        {
+          roomId,
+          eventId: root.event_id,
+          revisionTs: revision?.origin_server_ts ?? root.origin_server_ts,
+          ...(revision ? { revisionId: revision.event_id } : {}),
+        }
+      );
+    const event = f.mx.getEventMapper({ decrypt: false })(structuredClone(current));
+    await eventRepository.persistRoomEventCacheSnapshot({
+      sessionId,
+      room: f.room,
+      events: [event],
+    }).write;
+    if (kind === 'rollback') await saveRoomEventsToCache(sessionId, roomId, [newer]);
+    expect(await put(retiring.url, kind === 'rollback' ? newer : undefined)).toBe('committed');
+    expect(await readRoomAttachmentStorage(sessionId, roomId)).toMatchObject({
+      saved: 1,
+      bytes: 4,
+    });
+    const view = mount(f, current);
+    try {
+      const before = view.client.getQueryData(view.key);
+      await waitFor(() => expect(view.fetch).toHaveBeenCalledOnce());
+      await act(async () => view.finish(revised));
+      await waitFor(() => expect(view.client.getQueryData(view.key)).not.toBe(before));
+      expect(await loadCachedAttachment(sessionId, retiring.url)).toBeUndefined();
+      expect(await readRoomAttachmentStorage(sessionId, roomId)).toMatchObject({
+        saved: 0,
+        bytes: 0,
+        missing: kind === 'rollback' ? 1 : 0,
+      });
+      const missing = await readRoomMissingAttachmentEventIds(sessionId, roomId);
+      expect(missing).toEqual(kind === 'rollback' ? [root.event_id] : []);
+      if (kind === 'rollback') {
+        expect(await loadCachedRoomEvent(sessionId, roomId, newer.event_id)).toBeUndefined();
+        expect(await put(image('older').url, olderEdit)).toBe('committed');
+        expect(await readRoomAttachmentStorage(sessionId, roomId)).toMatchObject({
+          saved: 1,
+          bytes: 4,
+          missing: 0,
+        });
+      }
+    } finally {
+      view.unmount();
+      view.client.clear();
+    }
+  }
+);
+
+it('scrubs a pinned reply tombstone from its cached parent preview', async () => {
+  const f = setup();
+  const parentId = '$parent';
+  const reply = {
+    ...root,
+    content: {
+      ...root.content,
+      body: 'deleted reply',
+      'm.relates_to': { rel_type: 'm.thread', event_id: parentId },
+    },
+  };
+  const parent = {
+    ...text(parentId, 90),
+    unsigned: { 'm.relations': { 'm.thread': { count: 1, latest_event: reply } } },
+  };
+  await saveRoomEventsToCache(sessionId, roomId, [parent]);
+  await saveThreadEventsToCache(sessionId, roomId, parentId, [reply], parent);
+  const view = mount(f, reply);
+  try {
+    await waitFor(() => expect(view.fetch).toHaveBeenCalledOnce());
+    await act(async () => view.finish(tombstone(reply)));
+    await waitFor(() =>
+      expect(view.client.getQueryData<MatrixEvent>(view.key)?.isRedacted()).toBe(true)
+    );
+    const thread = await loadLatestCachedThreadEvents(sessionId, roomId, parentId, 10);
+    for (const copy of [thread.rootEvent, await loadCachedRoomEvent(sessionId, roomId, parentId)]) {
+      const bundle = copy?.unsigned?.['m.relations']?.['m.thread'];
+      expect(bundle?.count).toBe(0);
+      expect(bundle?.latest_event).toBeUndefined();
+    }
+    expect(thread.events[0]?.unsigned?.redacted_because).toBeDefined();
+  } finally {
+    view.unmount();
+    view.client.clear();
+  }
+});
+
+it('keeps the rollback when a startup scan resumes from a buffered stale row', async () => {
+  const f = setup();
+  await saveRoomEventsToCache(sessionId, roomId, [structuredClone(cached)], null);
+  const read = eventRepository.loadCachedStandaloneRootsForRoom;
+  const buffered = deferred<void>();
+  const release = deferred<void>();
+  vi.spyOn(eventRepository, 'loadCachedStandaloneRootsForRoom').mockImplementationOnce(
+    async (options) => {
+      const page = await read(options);
+      expect(page?.events[0]?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe('$B');
+      buffered.resolve();
+      await release.promise;
+      return page;
+    }
+  );
+  const view = mount(f);
+  const scan = loadRoomStandaloneRoots(f.options);
+  try {
+    await buffered.promise;
+    await waitFor(() => expect(view.fetch).toHaveBeenCalledOnce());
+    expect(f.room.findEventById(root.event_id)).toBeUndefined();
+    await act(async () => view.finish(older));
+    await waitFor(() =>
+      expect(view.client.getQueryData<MatrixEvent>(view.key)?.getContent().body).toBe('A')
+    );
+    expect(f.room.getKnownEvent(root.event_id)?.getContent().body).toBe('A');
+    await act(async () => {
+      release.resolve();
+      await scan;
+    });
+    expect(f.room.findEventById(root.event_id)?.getContent().body).toBe('A');
+    expect(getRoomStandaloneRoots(f.room)[0]?.getContent().body).toBe('A');
+  } finally {
+    release.resolve();
+    await scan;
+    view.unmount();
+    view.client.clear();
+  }
+});
+
+it('scrubs a retracted edit even when the encrypted pin has no key', async () => {
+  const f = setup();
+  const encrypted = {
+    ...cached,
+    type: 'm.room.encrypted',
+    content: { ciphertext: 'sample', algorithm: 'm.megolm.v1.aes-sha2' },
+  };
+  await saveRoomEventsToCache(sessionId, roomId, [structuredClone(encrypted)]);
+  const models = f.mx.getEventMapper({ decrypt: false });
+  const held = f.room.addKnownEvent(models(structuredClone(encrypted)));
+  vi.spyOn(f.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (event.isEncrypted())
+      await event.attemptDecryption({
+        decryptEvent: async () => {
+          throw new Error('key unavailable');
+        },
+      } as unknown as Parameters<MatrixEvent['attemptDecryption']>[0]);
+  });
+  const view = mount(f, encrypted);
+  try {
+    await waitFor(() => expect(view.fetch).toHaveBeenCalledOnce());
+    expect(getAppliedEdit(held)?.getId()).toBe('$B');
+    await act(async () => view.finish({ ...encrypted, unsigned: {} }));
+    await waitFor(async () => {
+      const saved = await loadCachedRoomEvent(sessionId, roomId, root.event_id);
+      expect(saved?.type).toBe('m.room.encrypted');
+      expect(saved?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
+    });
+    expect(held.isDecryptionFailure()).toBe(true);
+    expect(f.room.redactedBundledEdits.has('$B')).toBe(true);
+    notifyStandaloneRootRecovery(f.room, []);
+    await loadRoomStandaloneRoots(f.options);
+    held['setClearData']({ clearEvent: { type: 'm.room.message', content: root.content } });
+    expect(getAppliedEdit(held)).toBeNull();
+    expect(held.getContent().body).toBe(root.content.body);
   } finally {
     view.unmount();
     view.client.clear();

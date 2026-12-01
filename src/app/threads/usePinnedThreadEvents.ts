@@ -15,7 +15,7 @@ import {
   createPreferLiveHydrator,
   prepareCachedRoomEventRefresh,
 } from '../event-store/cache/eventRepository';
-import { stableSerialize } from '../matrix/eventRevision';
+import { getRetractedEditId, stableSerialize } from '../matrix/eventRevision';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { getSerializedReplacementEventId } from '../matrix/editEvent';
 import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
@@ -125,14 +125,29 @@ export const usePinnedThreadEvents = (
         if (!tombstone && (before.isRedacted() || !cachedUnchanged(current) || !sameHeldRevision))
           return;
 
+        // The server's edit ID is visible even if the pin or edit cannot be decrypted.
+        const retractedEditId = tombstone
+          ? undefined
+          : getRetractedEditId(heldBefore ?? before, raw);
+        if (retractedEditId) {
+          room.redactedBundledEdits.add(retractedEditId);
+          hydrateCachedEvents({ room, events: [before] });
+          refreshRelations();
+        }
+
         const hydrate = createPreferLiveHydrator(room, 'authoritative');
         const hydrated = hydrate(raw);
         // Mapping happens synchronously; the guard excludes changes due to decryption itself.
         const mappedUnchanged = capturePinRevision(heldNow, false);
+        const queryUnchanged = capturePinRevision(current, false);
         const stillCurrent = () =>
           canRefresh() &&
-          (tombstone || (readPin() === current && mappedUnchanged(room.findEventById(eventId))));
+          (tombstone ||
+            (queryUnchanged(readPin()) && mappedUnchanged(room.findEventById(eventId))));
         const fresh = await hydrated;
+        if (!stillCurrent()) return;
+        if (tombstone) await cache?.scrub(eventId, stillCurrent, fresh);
+        else if (retractedEditId) await cache?.scrub(retractedEditId, stillCurrent);
         if (!stillCurrent()) return;
         // Keep the prior model (and its late-key observer) if /event only gave us ciphertext.
         if (
@@ -141,9 +156,10 @@ export const usePinnedThreadEvents = (
           (fresh.getClearContent() === null || fresh.isDecryptionFailure())
         )
           return;
-        if (fresh.isRedacted()) room.addKnownEvent(fresh);
-        if (cache) await cache.commit(fresh, stillCurrent);
+        if (!tombstone && !fresh.isRedacted()) await cache?.commit(fresh, stillCurrent);
         if (!stillCurrent()) return;
+        if (fresh.isRedacted() || isZeroReplyStandaloneThreadRootEvent(fresh))
+          room.addKnownEvent(fresh);
         queryClient.setQueryData(queryKey, fresh);
         refreshRelations();
       } catch {

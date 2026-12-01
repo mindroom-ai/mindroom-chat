@@ -145,7 +145,7 @@ const hydrateBatch = async (
       continue;
     const unsigned = event.getUnsigned();
     const relations = unsigned['m.relations'];
-    if (relations && RelationType.Thread in relations) {
+    if (relations && RelationType.Thread in relations && !hasBundledThreadReplies(unsigned)) {
       const rest = { ...relations };
       delete rest[RelationType.Thread];
       event.setUnsigned({ ...unsigned, 'm.relations': rest });

@@ -22,7 +22,8 @@ import {
   saveRoomChunkToCacheCommitted,
   loadCachedEventsAcrossRoomScopes,
   saveThreadEventsToCacheCommitted,
-  updateExistingCachedEventAuthoritatively,
+  refreshExistingCachedEvent,
+  scrubCachedEventRevision,
   type CachedRoomEventPage,
   type CachedThreadEvent,
   type CachedThreadEventPage,
@@ -1308,10 +1309,21 @@ export const prepareCachedRoomEventRefresh = (sessionId: string, room: Room) => 
   const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
   return {
     isCurrent: () => isCacheStoreWriteLeaseCurrent(lease),
+    scrub: (eventId: string, stillCurrent: () => boolean, tombstone?: MatrixEvent) => {
+      const raw = tombstone && serializeEventsForCache(room, [tombstone])[0];
+      if (tombstone && !raw) return Promise.resolve();
+      return scrubCachedEventRevision(lease, room.roomId, eventId, stillCurrent, raw);
+    },
     commit: async (event: MatrixEvent, stillCurrent: () => boolean) => {
       const [raw] = serializeEventsForCache(room, [event]);
       if (raw)
-        await updateExistingCachedEventAuthoritatively(lease, room.roomId, raw, stillCurrent);
+        await refreshExistingCachedEvent(
+          lease,
+          room.roomId,
+          raw,
+          collectSnapshotAttachmentOwners(room, [raw], [event]),
+          stillCurrent
+        );
     },
   };
 };

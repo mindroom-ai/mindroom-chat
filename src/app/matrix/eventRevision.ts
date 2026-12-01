@@ -628,29 +628,16 @@ export const mergeRawEventRevisions = (
   return withMergedRelations(incoming, current, incoming, replacement, relationSnapshotMode);
 };
 
-/** An authoritative /event snapshot can roll back an edit, but never a redaction. */
-export const mergeAuthoritativeCachedEvent = (
-  previous: Partial<IEvent>,
-  incoming: Partial<IEvent>
-) => {
-  const keepClearContent = (
-    cached: Partial<IEvent> | undefined,
-    fresh: Partial<IEvent>
-  ): Partial<IEvent> =>
-    cached?.event_id === fresh.event_id &&
-    cached?.type === 'm.room.message' &&
-    fresh.type === 'm.room.encrypted' &&
-    !fresh.unsigned?.redacted_because
-      ? { ...fresh, type: cached.type, content: cached.content }
-      : fresh;
-  const merged = mergeRawEventRevisions(
-    withoutRawReplacement(previous),
-    keepClearContent(previous, incoming)
-  );
-  const edit = getRawReplacement(merged);
-  return edit
-    ? withRawReplacement(merged, keepClearContent(getRawReplacement(previous), edit))
-    : merged;
+/** A pin's unchanged revision was superseded by an older edit or by the original. */
+export const getRetractedEditId = (event: MatrixEvent, authoritative: Partial<IEvent>) => {
+  const previous = getAppliedEdit(event) ?? getSerializedReplacementEvent(event);
+  const before = getReplacementRevision(event.getSender(), previous?.event);
+  const incoming = getReplacementRevision(authoritative.sender, getRawReplacement(authoritative));
+  return before &&
+    before.eventId !== incoming?.eventId &&
+    compareReplacementRevision(incoming, before) < 0
+    ? before.eventId
+    : undefined;
 };
 
 /**

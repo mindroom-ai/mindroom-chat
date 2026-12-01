@@ -16,7 +16,10 @@ import {
 } from '../../event-store/cache/db';
 import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db/cacheStoreDb';
 import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStoreMeta';
-import { MAX_STANDALONE_ROOTS } from '../../event-store/cache/eventRepository';
+import {
+  MAX_STANDALONE_ROOTS,
+  persistRoomEventCacheSnapshot,
+} from '../../event-store/cache/eventRepository';
 import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
 import { createGapFillExecutor } from '../../event-store/engine/gapFillExecutor';
 import {
@@ -118,6 +121,34 @@ it('merges a remote edit and drops held roots on tombstones or thread summaries'
   await loadRoomStandaloneRoots(options);
   expect(getRoomStandaloneRoots(room)).toEqual([]);
   expect(request).toHaveBeenCalledTimes(3);
+});
+
+it('preserves surviving replies on a redacted root through discovery and room persistence', async () => {
+  const { room, request, options } = setup();
+  const rootId = '$redacted-root';
+  const reply = {
+    ...text('$reply', 130),
+    content: {
+      msgtype: 'm.text',
+      body: 'surviving reply',
+      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+    },
+  };
+  const bundle = { count: 1, latest_event: reply };
+  const removed = tombstone(text(rootId, 100));
+  const raw = {
+    ...removed,
+    unsigned: { ...removed.unsigned, 'm.relations': { 'm.thread': bundle } },
+  };
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  request.mockResolvedValueOnce({ start: 'edge', chunk: [raw] });
+  await loadRoomStandaloneRoots(options);
+  const held = room.getKnownEvent(rootId)!;
+  expect(held.isRedacted()).toBe(true);
+  expect(held.getUnsigned()['m.relations']?.['m.thread']).toEqual(bundle);
+  await persistRoomEventCacheSnapshot({ sessionId, room, events: [held] }).write;
+  const saved = await loadCachedRoomEvent(sessionId, roomId, rootId);
+  expect(saved?.unsigned?.['m.relations']?.['m.thread']).toEqual(bundle);
 });
 
 it('reconciles edits and redactions in committed gap pages for a remote-only root', async () => {
