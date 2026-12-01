@@ -24,6 +24,7 @@ let desktopAccessEnabled = false;
 let onQuitCancelled: (() => void) | undefined;
 let onWindowFocus: (() => void) | undefined;
 let quitting = false;
+let closingToQuit = false;
 let hideAfterFullScreen = false;
 let activeFlushWindowState: (() => void) | undefined;
 
@@ -43,9 +44,11 @@ export const configureMainWindow = (options: {
 
 export const setQuitting = (value: boolean): void => {
   quitting = value;
+  if (!value) closingToQuit = false;
 };
 
 export const isQuitting = (): boolean => quitting;
+export const isClosingToQuit = (): boolean => quitting || closingToQuit;
 
 export const flushMainWindowState = (): void => {
   activeFlushWindowState?.();
@@ -83,6 +86,7 @@ export const showMainWindow = (): BrowserWindow => {
     return existing;
   }
 
+  closingToQuit = false;
   const userData = app.getPath('userData');
   const restored = fitToDisplays(
     loadWindowState(userData),
@@ -217,14 +221,19 @@ export const showMainWindow = (): BrowserWindow => {
   attachTrackpadSwipe(win);
 
   win.webContents.on('will-prevent-unload', () => {
-    quitting = false;
+    setQuitting(false);
     hideAfterFullScreen = false;
     onQuitCancelled?.();
   });
 
   win.on('close', (event) => {
     flush();
-    if (process.platform !== 'darwin' || quitting) return;
+    if (!isDarwin) {
+      // WebContents is destroyed before 'closed' can call app.quit(). Do not set quitting yet.
+      closingToQuit = true;
+      return;
+    }
+    if (quitting) return;
     event.preventDefault();
     if (win.isDestroyed()) return;
     win.webContents.send('desktop:shell-event', { type: 'window-hidden' });

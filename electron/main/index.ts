@@ -27,6 +27,7 @@ import {
   configureMainWindow,
   flushMainWindowState,
   getMainWindow,
+  isClosingToQuit,
   isQuitting,
   setQuitting,
   showMainWindow,
@@ -539,10 +540,10 @@ const initializeApp = (): void => {
     const clearMainBadge = () => {
       if (wc === getMainWindow()?.webContents) setAppBadge(0);
     };
-    wc.once('destroyed', () => forgetMedia(wc.id, { clearCache: !isQuitting() }));
+    wc.once('destroyed', () => forgetMedia(wc.id, { clearCache: !isClosingToQuit() }));
     wc.on('did-navigate', clearMainBadge);
     wc.on('render-process-gone', () => {
-      forgetMedia(wc.id, { clearCache: !isQuitting() });
+      forgetMedia(wc.id, { clearCache: !isClosingToQuit() });
       clearMainBadge();
     });
     // Sensitive desktop actions start only after a click or key press in an authorized window.

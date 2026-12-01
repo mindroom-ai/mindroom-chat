@@ -541,8 +541,8 @@ test('keeps the same account’s HTTP media cache across a clean quit and relaun
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'mindroom-media-relaunch-'));
   const sentinelPath = path.join(userData, 'media-cache-clear-pending');
   try {
-    for (const phase of ['first launch', 'relaunch with the same profile']) {
-      await test.step(phase, async () => {
+    for (const relaunch of [false, true]) {
+      await test.step(relaunch ? 'relaunch with the same profile' : 'first launch', async () => {
         const desktop = await launchDesktop({ userData });
         try {
           expect(await setAccount(desktop.page, server.url, 'a')).toEqual({
@@ -551,6 +551,15 @@ test('keeps the same account’s HTTP media cache across a clean quit and relaun
           });
           expect(await fetchText(desktop.page, cacheableUrl(server))).toBe('body-a');
           expect(cachedRequests(server).map((r) => r.authorization)).toEqual(['Bearer tok-a']);
+          if (!relaunch && process.platform !== 'darwin') {
+            // Closing the window must let its 'closed' handler quit, not Playwright's cleanup.
+            await Promise.all([
+              desktop.app.waitForEvent('close', { timeout: 15_000 }),
+              desktop.app.evaluate(({ BrowserWindow }) => {
+                setImmediate(() => BrowserWindow.getAllWindows()[0]?.close());
+              }),
+            ]);
+          }
         } finally {
           // Playwright's Electron close calls app.quit() and waits for the process to exit.
           await desktop.close();
