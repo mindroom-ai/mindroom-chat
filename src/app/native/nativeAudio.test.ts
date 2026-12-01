@@ -178,9 +178,9 @@ describe('dictation capture', () => {
 });
 
 describe('voice recorder', () => {
-  it('streams initialization, media and final chunks in order and keeps a synchronous level', async () => {
+  it('streams the header with the first media chunk, then later chunks in order and keeps a synchronous level', async () => {
     native.startVoiceRecording.mockImplementationOnce(async () => {
-      emit('voiceChunk', 'voice', { data: btoa('init') });
+      emit('voiceChunk', 'voice', { data: btoa('init+first') });
       return { id: 'voice' };
     });
     const recorder = await startNativeIOSVoiceRecorder();
@@ -194,12 +194,17 @@ describe('voice recorder', () => {
     emit('voiceChunk', 'old', { data: btoa('stale') });
     emit('voiceChunk', 'voice', { data: btoa('media') });
     emit('voiceLevel', 'voice', { rms: 0.25 });
+    emit('voiceLevel', 'old', { rms: 1 });
     expect(recorder.level()).toBe(512);
     recorder.pause();
     expect(recorder.state).toBe('paused');
     expect(recorder.level()).toBe(0);
+    emit('voiceLevel', 'voice', { rms: 1 });
     recorder.resume();
     expect(recorder.state).toBe('recording');
+    expect(recorder.level()).toBe(0);
+    emit('voiceLevel', 'voice', { rms: 0.0625 });
+    expect(recorder.level()).toBe(256);
     expect(native.pauseVoiceRecording).toHaveBeenCalledExactlyOnceWith({ id: 'voice' });
     expect(native.resumeVoiceRecording).toHaveBeenCalledExactlyOnceWith({ id: 'voice' });
     const stopping = deferred<void>();
@@ -212,7 +217,7 @@ describe('voice recorder', () => {
     await vi.runAllTimersAsync();
     expect(onStop).toHaveBeenCalledOnce();
     expect(chunks.map((chunk) => chunk.type)).toEqual(Array<string>(3).fill('audio/mp4'));
-    expect(await new Blob(chunks).text()).toBe('initmediafinal');
+    expect(await new Blob(chunks).text()).toBe('init+firstmediafinal');
     expect(listenerCount()).toBe(0);
   });
 
@@ -224,14 +229,64 @@ describe('voice recorder', () => {
     });
     const recorder = await startNativeIOSVoiceRecorder();
     const stopped = vi.fn();
+    const failed = vi.fn();
     recorder.addEventListener('stop', stopped);
+    recorder.addEventListener('error', failed);
     await vi.runAllTimersAsync();
-    expect(stopped).toHaveBeenCalledOnce();
+    expect(stopped).not.toHaveBeenCalled();
+    expect(failed).toHaveBeenCalledOnce();
     expect(recorder.state).toBe('inactive');
     recorder.stop();
     expect(native.stopVoiceRecording).not.toHaveBeenCalled();
     expect(listenerCount()).toBe(0);
   });
+  it.each(['stop', 'resume'] as const)(
+    'cancels a rejected native %s and reports only an error',
+    async (action) => {
+      native.startVoiceRecording.mockResolvedValueOnce({ id: 'voice' });
+      const recorder = await startNativeIOSVoiceRecorder();
+      const stopped = vi.fn();
+      const failed = vi.fn();
+      recorder.addEventListener('stop', stopped);
+      recorder.addEventListener('error', failed);
+      if (action === 'resume') {
+        recorder.pause();
+        native.resumeVoiceRecording.mockRejectedValueOnce(new Error('resume failed'));
+      } else native.stopVoiceRecording.mockRejectedValueOnce(new Error('writer failed'));
+      recorder[action]();
+      await vi.runAllTimersAsync();
+      expect(native.cancelVoiceRecording).toHaveBeenCalledExactlyOnceWith({ id: 'voice' });
+      expect(stopped).not.toHaveBeenCalled();
+      expect(failed).toHaveBeenCalledOnce();
+      expect(recorder.state).toBe('inactive');
+      expect(listenerCount()).toBe(0);
+    }
+  );
+
+  it.each([false, true])(
+    'cancels without delivering late chunks or events (already stopping: %s)',
+    async (stopping) => {
+      native.startVoiceRecording.mockResolvedValueOnce({ id: 'voice' });
+      const recorder = await startNativeIOSVoiceRecorder();
+      const event = vi.fn();
+      for (const name of ['stop', 'error', 'dataavailable']) recorder.addEventListener(name, event);
+      const done = deferred<void>();
+      if (stopping) {
+        native.stopVoiceRecording.mockReturnValueOnce(done.promise);
+        recorder.stop();
+      }
+      recorder.cancel();
+      recorder.cancel();
+      done.resolve();
+      emit('voiceChunk', 'voice', { data: btoa('late') });
+      await vi.runAllTimersAsync();
+      expect(native.cancelVoiceRecording).toHaveBeenCalledExactlyOnceWith({ id: 'voice' });
+      expect(native.stopVoiceRecording).toHaveBeenCalledTimes(stopping ? 1 : 0);
+      expect(event).not.toHaveBeenCalled();
+      expect(recorder.state).toBe('inactive');
+      expect(listenerCount()).toBe(0);
+    }
+  );
 });
 
 describe('on-device speech', () => {

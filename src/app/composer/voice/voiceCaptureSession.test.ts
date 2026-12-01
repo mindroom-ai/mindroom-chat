@@ -133,6 +133,21 @@ const capture = () => {
   return session;
 };
 const latest = () => Recorder.instances.at(-1)!;
+const nativeRecorder = () => {
+  vi.mocked(shouldUseNativeIOSMicrophone).mockReturnValue(true);
+  const recorder = Object.assign(
+    new Recorder(stream as unknown as MediaStream, { mimeType: 'audio/mp4' }),
+    {
+      state: 'recording',
+      level: () => 42,
+      cancel: vi.fn(),
+    }
+  );
+  vi.mocked(startNativeIOSVoiceRecorder).mockResolvedValue(
+    recorder as unknown as NativeIOSVoiceRecorder
+  );
+  return recorder;
+};
 const finish = async (session: VoiceCaptureSession, body = 'voice') => {
   const recorder = latest();
   const result = session.finish();
@@ -165,19 +180,9 @@ afterEach(() => {
 
 describe('voice capture session', () => {
   it('streams already-started native MP4 chunks into the existing voice journal', async () => {
-    vi.mocked(shouldUseNativeIOSMicrophone).mockReturnValue(true);
     vi.stubGlobal('MediaRecorder', undefined);
-    const recorder = Object.assign(
-      new Recorder(stream as unknown as MediaStream, { mimeType: 'audio/mp4' }),
-      {
-        state: 'recording',
-        level: () => 42,
-      }
-    );
+    const recorder = nativeRecorder();
     const start = vi.spyOn(recorder, 'start');
-    vi.mocked(startNativeIOSVoiceRecorder).mockResolvedValue(
-      recorder as unknown as NativeIOSVoiceRecorder
-    );
     const append = vi.fn(async () => undefined);
     const beginJournal = vi.fn(() => ({
       id: 'native-recording',
@@ -193,7 +198,7 @@ describe('voice capture session', () => {
     expect(getUserMedia).not.toHaveBeenCalled();
     expect(session.getSnapshot().waveform).toEqual([42]);
     expect(beginJournal).toHaveBeenCalledWith(expect.any(Number), 'audio/mp4');
-    const first = new Blob(['init'], { type: 'audio/mp4' });
+    const first = new Blob(['init+first'], { type: 'audio/mp4' });
     const tail = new Blob(['segment'], { type: 'audio/mp4' });
     recorder.emitData(first);
     expect(append).toHaveBeenNthCalledWith(1, 0, first, expect.any(Number));
@@ -214,6 +219,62 @@ describe('voice capture session', () => {
       },
     });
   });
+
+  it.each([
+    ['error', true],
+    ['timeout', true],
+    ['timeout', false],
+  ] as const)(
+    'never sends a native stop %s as success (has media: %s)',
+    async (reason, hasMedia) => {
+      const recorder = nativeRecorder();
+      const park = vi.fn<(recording: { file: File }) => boolean>(() => true);
+      const session = createVoiceCaptureSession(undefined, park);
+      sessions.push(session);
+      await session.start();
+      if (hasMedia) recorder.emitData(new Blob(['init+first'], { type: 'audio/mp4' }));
+      const result = session.finish();
+      if (reason === 'timeout') vi.advanceTimersByTime(VOICE_RECORDER_STOP_TIMEOUT_MS);
+      else recorder.listeners.get('error')?.forEach((listener) => listener(new Event('error')));
+      expect(await result).toEqual({ status: 'failed' });
+      expect(recorder.cancel).toHaveBeenCalledTimes(reason === 'timeout' ? 1 : 0);
+      expect(session.getSnapshot().phase).toBe('idle');
+      if (hasMedia) {
+        expect(park).toHaveBeenCalledOnce();
+        expect(await park.mock.calls[0]![0].file.text()).toBe('init+first');
+        expect(session.getSnapshot().errorMessage).toBeUndefined();
+      } else {
+        expect(park).not.toHaveBeenCalled();
+        expect(session.getSnapshot().errorMessage).toMatch(/stopped unexpectedly/);
+      }
+      recorder.emitStop();
+      expect(park).toHaveBeenCalledTimes(hasMedia ? 1 : 0);
+    }
+  );
+
+  it.each(['reset', 'discard'] as const)(
+    'cancels the native capture on %s without asking for final chunks',
+    async (action) => {
+      const recorder = nativeRecorder();
+      const journal = {
+        id: 'native',
+        append: vi.fn(async () => undefined),
+        release: vi.fn(),
+        remove: vi.fn(async () => undefined),
+      };
+      const session = createVoiceCaptureSession(() => journal);
+      sessions.push(session);
+      await session.start();
+      recorder.emitData(new Blob(['init+first']));
+      await session[action]();
+      expect(recorder.cancel).toHaveBeenCalledOnce();
+      expect(recorder.stop).not.toHaveBeenCalled();
+      expect(journal.release).toHaveBeenCalledTimes(action === 'reset' ? 1 : 0);
+      expect(journal.remove).toHaveBeenCalledTimes(action === 'discard' ? 1 : 0);
+      recorder.emitData(new Blob(['late']));
+      expect(journal.append).toHaveBeenCalledOnce();
+    }
+  );
 
   it('constructs without browser effects and publishes stable immutable snapshots', async () => {
     const session = capture();

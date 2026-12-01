@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 const readIOS = (file: string) =>
   readFileSync(new URL(`../../../ios/App/${file}`, import.meta.url), 'utf8');
 const plugin = readIOS('App/MindRoomAudioPlugin.swift');
+const capture = readIOS('App/MindRoomAudioCapture.swift');
 const speech = readIOS('App/MindRoomSpeechTranscriber.swift');
 
 const section = (source: string, pattern: RegExp) => {
@@ -13,30 +14,106 @@ const section = (source: string, pattern: RegExp) => {
 };
 
 describe('MindRoomAudio iOS contract', () => {
-  it('preserves A2DP output with built-in input and without speaker or hands-free overrides', () => {
-    const builtIn = section(plugin, /case \.builtIn:([\s\S]*?)case \.system:/);
-    expect(builtIn).toContain(
-      'setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP])'
-    );
-    expect(builtIn).not.toMatch(/\.allowBluetooth\b|\.allowBluetoothHFP\b|\.defaultToSpeaker\b/);
-    expect(builtIn).toMatch(
-      /availableInputs\?[\s\S]*?\.builtInMic[\s\S]*?setPreferredInput\(builtIn\)[\s\S]*?setActive\(true\)/
-    );
-    expect(plugin).toContain('options: [.allowBluetoothHFP, .allowBluetoothA2DP]');
+  it('uses only built-in priority with A2DP output, then restores the previous audio session', () => {
     expect(plugin).toMatch(
-      /guard ownsAudioSession else \{ return \}[\s\S]*?setPreferredInput\(nil\)[\s\S]*?setActive\(false, options: \.notifyOthersOnDeactivation\)/
+      /guard call.getString\("priority"\) == "builtIn" else \{\s*return call.reject\([^\n]*"INVALID_PRIORITY"\)/
+    );
+    expect(plugin + capture).not.toMatch(
+      /\.system\b|\.allowBluetooth\b|\.allowBluetoothHFP\b|\.defaultToSpeaker\b/
+    );
+    expect(capture).toMatch(
+      /session\.category, session\.mode, session\.categoryOptions[\s\S]*?setCategory\(\.playAndRecord, mode: \.default, options: \[\.allowBluetoothA2DP\]\)[\s\S]*?previous = settings/
+    );
+    expect(capture).toMatch(
+      /setPreferredInput\(builtInInput\(session\)\)[\s\S]*?setActive\(true\)[\s\S]*?setPreferredInput\(builtIn\)/
+    );
+    expect(capture).toMatch(
+      /session\.availableInputs\?\.first\(where: \{ \$0\.portType == \.builtInMic \}\)/
+    );
+    expect(capture).toMatch(
+      /guard let \(category, mode, options\) = previous[\s\S]*?setPreferredInput\(nil\)[\s\S]*?setCategory\(category, mode: mode, options: options\)[\s\S]*?setActive\(false, options: \.notifyOthersOnDeactivation\)/
+    );
+    expect(capture).toContain(
+      '[.newDeviceAvailable, .oldDeviceUnavailable, .override].contains(reason)'
+    );
+    expect(capture).not.toContain('.categoryChange');
+  });
+
+  it('releases the engine, tap and audio session on pause without finalizing the writer', () => {
+    const pause = section(plugin, /func pauseVoiceRecording([\s\S]*?)func resumeVoiceRecording/);
+    expect(pause).toMatch(
+      /removeTap\(drain: true\)[\s\S]*?capture\.paused = true\s*self\.audioSession\.releaseAudioSession\(\)/
+    );
+    expect(pause).not.toMatch(/finishVoice|finishWriting|cancelWriting|samplesWritten/);
+    expect(capture).toMatch(
+      /engine\.stop\(\)\s*engine\.inputNode\.removeTap\(onBus: 0\)\s*if drain \{ try convert\(/
+    );
+
+    const resume = section(plugin, /func resumeVoiceRecording([\s\S]*?)func stopVoiceRecording/);
+    expect(resume).toMatch(
+      /acquireBuiltIn\(\)\s*try capture\.startTap\(\)\s*capture\.paused = false/
+    );
+    expect(resume).toMatch(
+      /catch \{[\s\S]*?releaseAudioSession\(\)\s*Self\.rejectCapture\(call, error\)/
     );
     expect(plugin).toMatch(
-      /\[\.newDeviceAvailable, \.oldDeviceUnavailable, \.override\]\.contains\(reason\)/
+      /observe\(\.AVAudioEngineConfigurationChange\)[\s\S]*?!capture\.paused[\s\S]*?else \{ return \}[\s\S]*?try capture\.startTap\(\)/
     );
-    expect(plugin).not.toContain('.categoryChange');
+    expect(plugin.match(/try capture\.startTap\(\)/g)).toHaveLength(3);
+    expect(capture).not.toContain('outputFormat(forBus: 0)');
+    expect(capture).toMatch(
+      /input\.inputFormat\(forBus: 0\)\s*guard format\.sampleRate > 0, format\.channelCount > 0[\s\S]*?AVAudioConverter\(from: format, to: target\)[\s\S]*?installTap\([^\n]*format: format[\s\S]*?try engine\.start\(\)/
+    );
+  });
+
+  it('emits no header-only chunk and prepends the header only to the first media segment', () => {
+    expect(capture).toMatch(
+      /case \.initialization:[\s\S]*?initializationSegment = data\s*return nil/
+    );
+    expect(capture).toMatch(
+      /case \.separable:\s*guard !data\.isEmpty[\s\S]*?let header = initializationSegment else \{ return data \}\s*initializationSegment = nil\s*return header \+ data/
+    );
+    expect(plugin).toMatch(
+      /let chunk = voice\.acceptSegment\(data, type: segmentType\) else \{ return \}\s*self\.emit\("voiceChunk"/
+    );
+  });
+
+  it('interrupts on writer backpressure or append failure without skipping samples', () => {
+    expect(capture).toMatch(
+      /guard input\.isReadyForMoreMediaData else \{ throw MindRoomCaptureError\.writer \}/
+    );
+    expect(capture).toMatch(/input\.append\(sample\) else \{ throw [^\n]+\}\s*samplesWritten \+=/);
+    expect(capture).toMatch(
+      /try self\.convert\(with: converter, input: copy\) \}\s*catch \{ self\.onTapFailure\(\) \}/
+    );
+    expect(plugin).toContain(
+      'onTapFailure: { [weak self] in self?.interruptCapture(drain: false) }'
+    );
+    expect(plugin).toContain('self.emit("voiceInterrupted"');
+  });
+
+  it('can cancel a finishing writer without its old completion clearing a newer slot', () => {
+    expect(plugin).toContain('cancelling || !capture.finishing');
+    expect(plugin).toMatch(
+      /withCapture\(call, voice: voice, cancelling: true\)[\s\S]*?self\.capture = nil\s*audioSession\.releaseAudioSession\(\)\s*capture\.voice\?\.writer\.cancelWriting\(\)/
+    );
+    expect(plugin).toMatch(
+      /voice\.finish[\s\S]*?guard let self, self\.capture === capture else \{ return \}/
+    );
+  });
+
+  it('throttles native voice levels to at most ten bridge events per second', () => {
+    expect(capture).toContain('let levelInterval: TimeInterval = 0.1');
+    expect(capture).toMatch(
+      /ProcessInfo\.processInfo\.systemUptime\s*guard now - lastLevelAt >= Self\.levelInterval else \{ return \}\s*lastLevelAt = now\s*emit\("voiceLevel"/
+    );
   });
 
   it('gates newer Apple APIs while never requesting a speech authorization prompt', () => {
-    expect(plugin).toMatch(
+    expect(capture).toMatch(
       /if #available\(iOS 17\.0, \*\) \{\s*AVAudioApplication\.requestRecordPermission[\s\S]*?AVAudioSession\.sharedInstance\(\)\.requestRecordPermission/
     );
-    expect(plugin).toMatch(/#if canImport\(Speech\)\s*if #available\(iOS 26\.0, \*\)/);
+    expect(speech).toMatch(/#if canImport\(Speech\)\s*if #available\(iOS 26\.0, \*\)/);
     expect(speech).toMatch(
       /#if canImport\(Speech\)[\s\S]*?@available\(iOS 26\.0, \*\)\s*actor MindRoomSpeechTranscriber/
     );
@@ -58,7 +135,7 @@ describe('MindRoomAudio iOS contract', () => {
     expect(plugin).toContain('self.navigationEpoch == epoch, self.pendingStart === call');
   });
 
-  it('registers the plugin and puts both sources in the App group and target', () => {
+  it('registers the plugin and puts all native audio sources in the App group and target', () => {
     expect(readIOS('App/MindRoomBridgeViewController.swift')).toMatch(
       /func capacitorDidLoad\(\)[\s\S]*?registerPluginInstance\(MindRoomAudioPlugin\(\)\)/
     );
@@ -75,7 +152,11 @@ describe('MindRoomAudio iOS contract', () => {
         `${sourcesID} /\\* Sources \\*/ = \\{\\s*isa = PBXSourcesBuildPhase;([\\s\\S]*?)\\n\\t\\t\\};`
       )
     );
-    for (const name of ['MindRoomAudioPlugin.swift', 'MindRoomSpeechTranscriber.swift']) {
+    for (const name of [
+      'MindRoomAudioPlugin.swift',
+      'MindRoomAudioCapture.swift',
+      'MindRoomSpeechTranscriber.swift',
+    ]) {
       const ref = section(
         project,
         new RegExp(`([A-F0-9]+) /\\* ${name} \\*/ = \\{isa = PBXFileReference;`)

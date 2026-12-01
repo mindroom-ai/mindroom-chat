@@ -163,6 +163,11 @@ export const useRoomInputVoice = ({
 }: UseRoomInputVoiceOptions): VoiceFeature => {
   const { t } = useTranslation();
   const store = useStore();
+  const activeCall = useAtomValue(activeCallAtom);
+  const callStarting = useAtomValue(callStartingAtom);
+  const microphonePriority = useSettingValue(settingsAtom, 'iosMicrophonePriority');
+  const nativeCallBusy =
+    shouldUseNativeIOSMicrophone(microphonePriority) && Boolean(activeCall || callStarting);
   const view = useContext(ConversationViewContext);
   const mediaConfig = useMediaConfig();
   const allowUploadSize = mediaConfig['m.upload.size'] ?? Infinity;
@@ -708,6 +713,7 @@ export const useRoomInputVoice = ({
         ref={voiceRecorderRef}
         ownsPendingVoiceDraft={ownsPendingVoiceDraft}
         sendDisabled={voiceAutoSendPending}
+        resumeDisabled={nativeCallBusy}
         onSendStopRequest={claimVoiceAutoSend}
         onSendStopFailure={releaseVoiceAutoSend}
         onRetryRequest={onRetryRequest}
@@ -738,7 +744,7 @@ export const useRoomInputVoice = ({
     liveCapture !== undefined ||
     store.get(voiceAutoSendPendingAtom) ||
     store.get(pendingVoiceSendDraftAtom)?.context.ownerSessionId === currentSessionId;
-  const microphoneDisabled = microphoneBlocked();
+  const microphoneDisabled = nativeCallBusy || microphoneBlocked();
   const startRecording = (): boolean => {
     if (
       shouldUseNativeIOSMicrophone() &&

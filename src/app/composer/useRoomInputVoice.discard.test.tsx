@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { activeCallAtom, callStartingAtom, type ActiveCall } from '../calls/callStore';
+import { shouldUseNativeIOSMicrophone } from '../native/nativeAudio';
 import { composersHoldUnsavedWork } from './roomInputDrafts';
 import { useRoomInputVoice } from './useRoomInputVoice';
 import { liveCaptureAtom } from './capture/liveCapture';
@@ -16,6 +18,10 @@ import type { VoiceCaptureSession, VoiceCaptureSnapshot } from './voice/voiceCap
 
 vi.unmock('../ui/glass/GlassPrimitives');
 vi.mock('../matrix/hooks/useMediaConfig', () => ({ useMediaConfig: () => ({}) }));
+vi.mock('../native/nativeAudio', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../native/nativeAudio')>()),
+  shouldUseNativeIOSMicrophone: vi.fn(() => false),
+}));
 
 const ROOM_ID = '!example:example.org';
 const room = { roomId: ROOM_ID, name: 'Example room' } as unknown as Room;
@@ -60,6 +66,7 @@ const question = () => screen.queryByRole('dialog', { name: 'Discard voice recor
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.mocked(shouldUseNativeIOSMicrophone).mockReset().mockReturnValue(false);
 });
 
 it('keeps its Discard question up, busy, until the disk copy is gone', async () => {
@@ -138,4 +145,68 @@ it('keeps voice microphone disabled while dictationRestoresAtom is still in flig
     store.set(dictationRestoresAtom, new Map([[sessionId, null]]));
   });
   expect(mic.disabled).toBe(false);
+});
+
+it.each([true, false])(
+  'only disables the voice microphone during calls in native mode (%s)',
+  (native) => {
+    vi.mocked(shouldUseNativeIOSMicrophone).mockReturnValue(native);
+    const store = createStore();
+    const userId = '@me:example.org';
+    store.set(voiceDraftRestoresAtom, new Map([[userId, null]]));
+    render(
+      <Provider store={store}>
+        <Composer />
+      </Provider>
+    );
+    const microphone = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'Record voice message',
+    });
+    expect(microphone.disabled).toBe(false);
+    act(() => store.set(callStartingAtom, { roomId: ROOM_ID }));
+    expect(microphone.disabled).toBe(native);
+    act(() => {
+      store.set(activeCallAtom, { kind: 'room' } as ActiveCall);
+      store.set(callStartingAtom, undefined);
+    });
+    expect(microphone.disabled).toBe(native);
+    act(() => store.set(activeCallAtom, undefined));
+    expect(microphone.disabled).toBe(false);
+  }
+);
+
+it('disables voice Resume while a native iOS call starts', () => {
+  vi.mocked(shouldUseNativeIOSMicrophone).mockReturnValue(true);
+  const store = createStore();
+  const snapshot: VoiceCaptureSnapshot = {
+    phase: 'paused',
+    elapsedMs: 32_000,
+    waveform: [],
+    sampleCount: 0,
+    canPause: true,
+    errorMessage: undefined,
+  };
+  const resume = vi.fn(() => true);
+  store.set(liveCaptureAtom, {
+    kind: 'voice',
+    session: {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => undefined,
+      resume,
+    } as unknown as VoiceCaptureSession,
+  });
+  render(
+    <Provider store={store}>
+      <Composer />
+    </Provider>
+  );
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Resume voice recording' });
+  expect(button.disabled).toBe(false);
+  act(() => store.set(callStartingAtom, { roomId: ROOM_ID }));
+  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(resume).not.toHaveBeenCalled();
+  act(() => store.set(callStartingAtom, undefined));
+  fireEvent.click(button);
+  expect(resume).toHaveBeenCalledOnce();
 });

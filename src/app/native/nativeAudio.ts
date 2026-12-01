@@ -51,8 +51,8 @@ const captureOptions = (): CaptureOptions => ({ priority: getSettings().iosMicro
 
 export const isNativeIOSAudioAvailable = (): boolean =>
   isNativeIOS() && Capacitor.isPluginAvailable(NAME);
-export const shouldUseNativeIOSMicrophone = (): boolean =>
-  isNativeIOSAudioAvailable() && getSettings().iosMicrophonePriority === 'builtIn';
+export const shouldUseNativeIOSMicrophone = (priority?: CaptureOptions['priority']): boolean =>
+  isNativeIOSAudioAvailable() && (priority ?? getSettings().iosMicrophonePriority) === 'builtIn';
 
 export class NativeIOSAudioError extends Error {
   readonly retryable: boolean;
@@ -273,9 +273,9 @@ export class NativeIOSVoiceRecorder extends EventTarget {
           )
         ),
         events.listen('voiceLevel', ({ rms }) => {
-          recorder.currentLevel = analyserRmsToMatrixPoint(rms);
+          if (recorder.state === 'recording') recorder.currentLevel = analyserRmsToMatrixPoint(rms);
         }),
-        events.listen('voiceInterrupted', () => recorder.finish()),
+        events.listen('voiceInterrupted', () => recorder.finish('error')),
       ]);
       const capture = await plugin().startVoiceRecording(captureOptions());
       recorder = new NativeIOSVoiceRecorder(capture, events);
@@ -297,6 +297,7 @@ export class NativeIOSVoiceRecorder extends EventTarget {
   pause() {
     if (this.status !== 'recording') return;
     this.status = 'paused';
+    this.currentLevel = 0;
     this.control(plugin().pauseVoiceRecording(this.capture));
   }
 
@@ -312,24 +313,31 @@ export class NativeIOSVoiceRecorder extends EventTarget {
     this.control(
       plugin()
         .stopVoiceRecording(this.capture)
-        .then(() => this.finish())
+        .then(() => this.finish('stop'))
     );
+  }
+
+  cancel() {
+    if (this.finished) return;
+    discard(plugin().cancelVoiceRecording(this.capture));
+    this.finish();
   }
 
   private control(request: Promise<void>) {
     void request.catch(() => {
+      if (this.finished) return;
       discard(plugin().cancelVoiceRecording(this.capture));
-      this.finish();
+      this.finish('error');
     });
   }
 
-  private finish() {
+  private finish(event?: 'stop' | 'error') {
     if (this.finished) return;
     this.finished = true;
     this.status = 'inactive';
-    this.events.open(this.capture.id);
+    if (event) this.events.open(this.capture.id);
     this.events.close();
-    this.dispatchEvent(new Event('stop'));
+    if (event) this.dispatchEvent(new Event(event));
   }
 }
 

@@ -18,6 +18,17 @@ import { playChime } from '../notifications/playChime';
 import { CanvasIndexFeature } from '../canvas/CanvasIndexFeature';
 import { InviteNotifications } from '../notifications/InviteNotifications';
 
+import { activeCallAtom, callStartingAtom, type ActiveCall } from '../calls/callStore';
+import { liveCaptureAtom } from '../composer/capture/liveCapture';
+import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
+import { shouldUseNativeIOSMicrophone } from '../native/nativeAudio';
+import { NativeIOSCaptureCallFeature } from './ClientNonUIFeatures';
+
+vi.mock('../native/nativeAudio', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../native/nativeAudio')>()),
+  shouldUseNativeIOSMicrophone: vi.fn(),
+}));
+
 type Store = ReturnType<typeof createStore>;
 
 vi.mock('../notifications/playChime', () => ({ playChime: vi.fn(() => Promise.resolve()) }));
@@ -421,4 +432,43 @@ describe('CanvasIndexFeature', () => {
   it('records for a server the room agents publish while the homeserver binds tokens', async () => {
     expect(await recordNoticeWith({ canvas: { enabled: false } }, true)).toBe(true);
   });
+});
+
+describe('NativeIOSCaptureCallFeature', () => {
+  it.each(['start', 'active'] as const)(
+    'parks native audio synchronously on call %s, not WebKit audio',
+    async (stage) => {
+      const store = createStore();
+      const park = vi.fn();
+      const session = {
+        park,
+        getSnapshot: () => ({ phase: 'recording' }),
+      } as unknown as VoiceCaptureSession;
+      store.set(liveCaptureAtom, { kind: 'voice', session });
+      const update = (busy: boolean) => {
+        if (stage === 'start')
+          store.set(callStartingAtom, busy ? { roomId: '!room:server' } : undefined);
+        else store.set(activeCallAtom, busy ? ({ kind: 'room' } as ActiveCall) : undefined);
+      };
+      const useNative = vi.mocked(shouldUseNativeIOSMicrophone);
+      useNative.mockReturnValue(false);
+      let renderer: ReactTestRenderer | undefined;
+      await act(async () => {
+        renderer = create(
+          React.createElement(Provider, { store }, React.createElement(NativeIOSCaptureCallFeature))
+        );
+      });
+      try {
+        update(true);
+        expect(park).not.toHaveBeenCalled();
+        update(false);
+        useNative.mockReturnValue(true);
+        update(true);
+        expect(park).toHaveBeenCalledOnce();
+      } finally {
+        await act(async () => renderer?.unmount());
+        useNative.mockReset();
+      }
+    }
+  );
 });

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useAtomValue, useStore } from 'jotai';
+import { activeCallAtom, callStartingAtom } from '../../calls/callStore';
+import { shouldUseNativeIOSMicrophone } from '../../native/nativeAudio';
 import { createFallbackWaveform } from '../../lib/audioWaveform';
 import { pendingVoiceSendDraftAtom, type PendingVoiceSendContext } from '../roomInputDrafts';
 import {
@@ -180,6 +182,11 @@ export function useVoiceRecorder({
     return current?.kind === 'voice' ? current.session.pause() : false;
   }, [store]);
   const resume = useCallback(() => {
+    if (
+      shouldUseNativeIOSMicrophone() &&
+      (store.get(activeCallAtom) || store.get(callStartingAtom))
+    )
+      return false;
     const current = store.get(liveCaptureAtom);
     return current?.kind === 'voice' ? current.session.resume() : false;
   }, [store]);

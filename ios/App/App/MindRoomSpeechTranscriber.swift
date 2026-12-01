@@ -1,3 +1,6 @@
+import Foundation
+@preconcurrency import Capacitor
+
 #if canImport(Speech)
 import AVFoundation
 import Speech
@@ -161,3 +164,90 @@ actor MindRoomSpeechTranscriber {
     }
 }
 #endif
+
+// The Capacitor speech bridge uses the plugin queue and shares its navigation lifecycle.
+extension MindRoomAudioPlugin {
+    #if canImport(Speech)
+    @available(iOS 26.0, *)
+    private var speech: MindRoomSpeechTranscriber { .shared }
+    #endif
+
+    @objc func getSpeechAvailability(_ call: CAPPluginCall) {
+        #if canImport(Speech)
+        if #available(iOS 26.0, *) {
+            Task { call.resolve(await speech.getAvailability()) }
+            return
+        }
+        #endif
+        call.resolve(["available": false])
+    }
+
+    @objc func prepareSpeechTranscriber(_ call: CAPPluginCall) {
+        #if canImport(Speech)
+        if #available(iOS 26.0, *) {
+            Task {
+                do {
+                    try await speech.prepare(locale: call.getString("locale"))
+                    call.resolve()
+                } catch { Self.rejectSpeech(call, error) }
+            }
+            return
+        }
+        #endif
+        call.reject("On-device speech is unavailable", "SPEECH_UNAVAILABLE")
+    }
+
+    @objc func transcribeAudio(_ call: CAPPluginCall) {
+        #if canImport(Speech)
+        if #available(iOS 26.0, *) {
+            audioQueue.async {
+                guard let id = call.getString("requestId"), !id.isEmpty, self.transcriptions[id] == nil,
+                      let base64 = call.getString("wavBase64"), let data = Data(base64Encoded: base64), !data.isEmpty else {
+                    return call.reject("Invalid transcription request", "INVALID_AUDIO")
+                }
+                let epoch = self.navigationEpoch
+                self.transcriptions[id] = Task {
+                    let result: Result<MindRoomSpeechTranscriber.Transcript, Error>
+                    do {
+                        result = .success(try await self.speech.transcribe(
+                            requestId: id, wavData: data, locale: call.getString("locale")
+                        ))
+                    } catch { result = .failure(error) }
+                    self.audioQueue.async {
+                        guard self.navigationEpoch == epoch else { return call.reject("Transcription cancelled", "CANCELLED") }
+                        self.transcriptions.removeValue(forKey: id)
+                        switch result {
+                        case .success(let value): call.resolve(["text": value.text, "seconds": value.seconds])
+                        case .failure(let error): Self.rejectSpeech(call, error)
+                        }
+                    }
+                }
+            }
+            return
+        }
+        #endif
+        call.reject("On-device speech is unavailable", "SPEECH_UNAVAILABLE")
+    }
+
+    @objc func cancelTranscription(_ call: CAPPluginCall) {
+        #if canImport(Speech)
+        if #available(iOS 26.0, *) {
+            audioQueue.async {
+                if let id = call.getString("requestId") { self.transcriptions[id]?.cancel() }
+                call.resolve()
+            }
+            return
+        }
+        #endif
+        call.reject("On-device speech is unavailable", "SPEECH_UNAVAILABLE")
+    }
+
+    #if canImport(Speech)
+    @available(iOS 26.0, *)
+    private static func rejectSpeech(_ call: CAPPluginCall, _ error: Error) {
+        let code = (error as? MindRoomSpeechTranscriber.Failure)?.rawValue
+            ?? (error is CancellationError ? "CANCELLED" : "TRANSCRIPTION_FAILED")
+        call.reject(error.localizedDescription, code, error)
+    }
+    #endif
+}

@@ -35,6 +35,7 @@
 		C0DEC0DE0000000000000007 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000006 /* Localizable.strings */; };
 		C0DEC0DE0000000000000009 /* MindRoomFileSavePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE0000000000000008 /* MindRoomFileSavePlugin.swift */; };
 		763CBEB06CA070C989EBEAC1 /* MindRoomAudioPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5391CB25A2CF6DF526AF12BB /* MindRoomAudioPlugin.swift */; };
+		42CCB33D5F224D4D8F16616E /* MindRoomAudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8958BC7B753D40B8B44C990E /* MindRoomAudioCapture.swift */; };
 		B89DD58AFD28C21D878BC532 /* MindRoomSpeechTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73317E7BBBC17C318D0E86A5 /* MindRoomSpeechTranscriber.swift */; };
 		C0DEC0DE000000000000000B /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DEC0DE000000000000000A /* SceneDelegate.swift */; };
 		C41100000000000000000002 /* ring.wav in Resources */ = {isa = PBXBuildFile; fileRef = C41100000000000000000001 /* ring.wav */; };
@@ -174,6 +175,7 @@
 		C0DEC0DE0000000000000005 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000008 /* MindRoomFileSavePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MindRoomFileSavePlugin.swift; sourceTree = "<group>"; };
 		5391CB25A2CF6DF526AF12BB /* MindRoomAudioPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MindRoomAudioPlugin.swift; sourceTree = "<group>"; };
+		8958BC7B753D40B8B44C990E /* MindRoomAudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MindRoomAudioCapture.swift; sourceTree = "<group>"; };
 		73317E7BBBC17C318D0E86A5 /* MindRoomSpeechTranscriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MindRoomSpeechTranscriber.swift; sourceTree = "<group>"; };
 		C0DEC0DE000000000000000A /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		C41100000000000000000001 /* ring.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = ring.wav; sourceTree = "<group>"; };
@@ -374,6 +376,7 @@
 				C0DEC0DE0000000000000001 /* MindRoomAuthPlugin.swift */,
 				C0DEC0DE0000000000000008 /* MindRoomFileSavePlugin.swift */,
 				5391CB25A2CF6DF526AF12BB /* MindRoomAudioPlugin.swift */,
+				8958BC7B753D40B8B44C990E /* MindRoomAudioCapture.swift */,
 				73317E7BBBC17C318D0E86A5 /* MindRoomSpeechTranscriber.swift */,
 				D1A600000000000000000001 /* MindRoomDiagnosticsStore.swift */,
 				D1A600000000000000000003 /* MindRoomDiagnosticsRecorder.swift */,
@@ -714,6 +717,7 @@
 				C0DEC0DE0000000000000002 /* MindRoomAuthPlugin.swift in Sources */,
 				C0DEC0DE0000000000000009 /* MindRoomFileSavePlugin.swift in Sources */,
 				763CBEB06CA070C989EBEAC1 /* MindRoomAudioPlugin.swift in Sources */,
+				42CCB33D5F224D4D8F16616E /* MindRoomAudioCapture.swift in Sources */,
 				B89DD58AFD28C21D878BC532 /* MindRoomSpeechTranscriber.swift in Sources */,
 				D1A600000000000000000002 /* MindRoomDiagnosticsStore.swift in Sources */,
 				D1A600000000000000000004 /* MindRoomDiagnosticsRecorder.swift in Sources */,

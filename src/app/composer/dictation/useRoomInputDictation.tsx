@@ -29,6 +29,8 @@ import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { prepareNativeIOSSpeech, shouldUseNativeIOSMicrophone } from '../../native/nativeAudio';
 import type { TUploadItem } from '../../matrix/state/upload';
+import { settingsAtom } from '../../preferences/settings';
+import { useSettingValue } from '../../preferences/useSettingValue';
 import { openOverlay } from '../../shortcuts/shortcutDom';
 import { shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { isComposingKey, matchesShortcut } from '../../shortcuts/shortcuts';
@@ -267,6 +269,11 @@ export const useRoomInputDictation = ({
 }: UseRoomInputDictationOptions): RoomInputDictationFeature => {
   const { t } = useTranslation();
   const store = useStore();
+  const activeCall = useAtomValue(activeCallAtom);
+  const callStarting = useAtomValue(callStartingAtom);
+  const microphonePriority = useSettingValue(settingsAtom, 'iosMicrophonePriority');
+  const nativeCallBusy =
+    shouldUseNativeIOSMicrophone(microphonePriority) && Boolean(activeCall || callStarting);
   const mx = useOptionalMatrixClient();
   const userId = mx?.getUserId() ?? undefined;
   const sessionId = getDictationSessionId(mx);
@@ -858,6 +865,7 @@ export const useRoomInputDictation = ({
     !isLocalEchoEventId(threadId);
   const blocksSubmit = detachedSending || (active && !canSend);
   const disabled =
+    nativeCallBusy ||
     !confirmed ||
     !mode ||
     (mode === 'server' && !sessions) ||
@@ -943,6 +951,7 @@ export const useRoomInputDictation = ({
             onCancel={handleRequestDiscardLive}
             onPause={handlePause}
             onResume={handleResume}
+            resumeDisabled={nativeCallBusy}
             onFinish={handleFinish}
             onRetry={
               detachedEntry

@@ -544,16 +544,21 @@ describe('useRoomInputDictation', () => {
     const { getFeature } = renderHarness(makeSlateEditor(), store, session, undefined, {
       createSession,
     });
-    store.set(callStartingAtom, { roomId });
+    const microphone = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'composer.dictation.label',
+    });
+    act(() => store.set(callStartingAtom, { roomId }));
+    expect(microphone.disabled).toBe(true);
     expect(getFeature().start()).toBe(false);
-    store.set(callStartingAtom, undefined);
-    store.set(activeCallAtom, { kind: 'room', call: {} as RoomCall });
+    act(() => {
+      store.set(callStartingAtom, undefined);
+      store.set(activeCallAtom, { kind: 'room', call: {} as RoomCall });
+    });
+    expect(microphone.disabled).toBe(true);
     expect(getFeature().start()).toBe(false);
     expect(prepareNativeIOSSpeech).not.toHaveBeenCalled();
-    store.set(activeCallAtom, undefined);
-    expect(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'composer.dictation.label' }).disabled
-    ).toBe(false);
+    act(() => store.set(activeCallAtom, undefined));
+    expect(microphone.disabled).toBe(false);
     act(() => {
       expect(getFeature().start()).toBe(true);
     });
@@ -564,6 +569,26 @@ describe('useRoomInputDictation', () => {
         client: expect.objectContaining({ refine: false }),
       })
     );
+  });
+
+  it('disables Resume for a paused native capture while a call is connecting', () => {
+    vi.mocked(shouldUseNativeIOSMicrophone).mockReturnValue(true);
+    const store = createStore();
+    const { session } = createMockSession({ initial: { phase: 'paused' } });
+    restoreLiveCapture(store, { kind: 'dictation', session });
+    renderHarness(makeSlateEditor(), store, session);
+    const resume = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'composer.dictation.resume',
+    });
+    expect(resume.disabled).toBe(false);
+    act(() => store.set(callStartingAtom, { roomId: '!room:example.org' }));
+    expect(resume.disabled).toBe(true);
+    fireEvent.click(resume);
+    expect(session.resume).not.toHaveBeenCalled();
+    act(() => store.set(callStartingAtom, undefined));
+    expect(resume.disabled).toBe(false);
+    fireEvent.click(resume);
+    expect(session.resume).toHaveBeenCalledOnce();
   });
 
   it.each([NATIVE_IOS_DICTATION_ORIGIN, 'https://mr.example'])(

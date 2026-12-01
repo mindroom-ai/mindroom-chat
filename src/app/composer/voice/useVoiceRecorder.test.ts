@@ -4,6 +4,8 @@ import { MatrixError, Room } from 'matrix-js-sdk';
 import { Capacitor } from '@capacitor/core';
 import { createStore, Provider, useStore } from 'jotai';
 import { readFileSync } from 'fs';
+import { activeCallAtom, callStartingAtom, type ActiveCall } from '../../calls/callStore';
+import * as nativeAudio from '../../native/nativeAudio';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import {
   normalizeMatrixWaveform,
@@ -419,6 +421,31 @@ describe('useVoiceRecorder', () => {
     expect(stream.track.stop).toHaveBeenCalledOnce();
 
     renderer.unmount();
+  });
+
+  it('guards direct resume calls during native call startup and active calls', async () => {
+    const { store } = await renderHarness();
+    await act(async () => {
+      await recorderState.current?.start();
+      recorderState.current?.pause();
+    });
+    const native = vi.spyOn(nativeAudio, 'shouldUseNativeIOSMicrophone').mockReturnValue(true);
+    const resume = recorderState.current!.resume;
+    try {
+      store.set(callStartingAtom, { roomId: ROOM_ID });
+      expect(resume()).toBe(false);
+      store.set(activeCallAtom, { kind: 'room' } as ActiveCall);
+      store.set(callStartingAtom, undefined);
+      expect(resume()).toBe(false);
+      expect(MockMediaRecorder.instances[0]!.resume).not.toHaveBeenCalled();
+      store.set(activeCallAtom, undefined);
+      act(() => {
+        expect(resume()).toBe(true);
+      });
+      expect(MockMediaRecorder.instances[0]!.resume).toHaveBeenCalledOnce();
+    } finally {
+      native.mockRestore();
+    }
   });
 
   it('reports every capture phase in order, and inactive after a send or a discard, not an unmount', async () => {
