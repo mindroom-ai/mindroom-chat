@@ -13,6 +13,8 @@ import {
   loadLatestCachedThreadEventsBatch,
   type CachedThreadEventPage,
 } from '../../event-store/cache/eventRepository';
+import { notifyThreadCacheChanged } from '../../event-store/cache/threadCacheChanges';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useThreadOverviewCacheHydration } from './threadOverviewCacheHydration';
 import { useThreadOverviewRefreshCounter } from './threadOverviewRefreshCounter';
@@ -31,9 +33,9 @@ const pages = (ids: readonly string[]) =>
     ids.map((id) => [id, { events: [], hasMoreBefore: false, expectedReplyCount: 1 }])
   );
 
-const pagesWithReply = (ids: readonly string[], summary = false) => {
+const pagesWithReply = (ids: readonly string[], summary = false, rootId = '$root-2') => {
   const result = pages(ids);
-  const page = result.get('$root-2');
+  const page = result.get(rootId);
   if (page)
     page.events.push({
       event_id: summary ? '$cached-summary' : '$cached-reply',
@@ -45,7 +47,7 @@ const pagesWithReply = (ids: readonly string[], summary = false) => {
         body: summary ? 'Cached summary' : 'Cached reply',
         msgtype: summary ? 'm.notice' : 'm.text',
         ...(summary ? { 'io.mindroom.thread_summary': true } : {}),
-        'm.relates_to': { rel_type: 'm.thread', event_id: '$root-2' },
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
       },
     });
   return result;
@@ -60,10 +62,13 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const mount = async (configureEncryptedOverview?: (mx: MatrixClient, room: Room) => void) => {
+const mount = async (
+  configureEncryptedOverview?: (mx: MatrixClient, room: Room) => void | Promise<void>,
+  batchSize = 2
+) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: '@self:example.org' });
   const room = new Room('!room:example.org', mx, '@self:example.org');
-  configureEncryptedOverview?.(mx, room);
+  await configureEncryptedOverview?.(mx, room);
   const roots = Array.from({ length: 8 }, (_, index) => `$root-${index}`);
   const bodies = new Map(roots.map((id) => [id, 'Complete live preview']));
   const noThreads: [] = [];
@@ -71,6 +76,7 @@ const mount = async (configureEncryptedOverview?: (mx: MatrixClient, room: Room)
   const storeSummary = vi.fn();
   const publishedSizes: number[] = [];
   let replyPreviews: ReadonlyMap<string, string> = new Map();
+  let refreshCounter = 0;
   function Harness({
     records = noRecords,
     activeRoom = room,
@@ -86,6 +92,7 @@ const mount = async (configureEncryptedOverview?: (mx: MatrixClient, room: Room)
       activeRoom,
       configureEncryptedOverview ? undefined : '$open-thread'
     );
+    refreshCounter = overviewRefreshCounter;
     const liveRecords = useMemo(
       () => (overviewRefreshCounter ? new Map(records) : records),
       [overviewRefreshCounter, records]
@@ -97,7 +104,7 @@ const mount = async (configureEncryptedOverview?: (mx: MatrixClient, room: Room)
     useThreadOverviewCacheHydration({
       paused,
       overviewThreadRootIds: roots,
-      overviewThreadMetadataCacheLimit: 2,
+      overviewThreadMetadataCacheLimit: batchSize,
       room: activeRoom,
       roomThreadListThreads: noThreads,
       sessionId,
@@ -116,10 +123,12 @@ const mount = async (configureEncryptedOverview?: (mx: MatrixClient, room: Room)
   });
   return {
     mx,
+    room,
     publishedSizes,
     roots,
     storeSummary,
     getReplyPreviews: () => replyPreviews,
+    getRefreshCounter: () => refreshCounter,
     refresh: async (
       records = new Map<string, ThreadRecord>(),
       scope: { sessionId?: string; roomId?: string; paused?: boolean } = {}
@@ -248,6 +257,109 @@ describe('overview cache publication', () => {
       await live.attemptDecryption(crypto);
     });
     expect(liveDecrypted).toHaveBeenCalledWith(live, undefined, expect.any(MatrixEvent));
+  });
+
+  it('publishes a derived prefix while one thread keeps invalidating the cache', async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    let moving = false;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.spyOn(Room.prototype, 'getThread').mockImplementation((id) => {
+      if (id === '$root-0') {
+        now += 13;
+        moving = true;
+      }
+      return null;
+    });
+    loadBatch.mockImplementation(async (_session, _room, ids) =>
+      pagesWithReply(ids, false, '$root-0')
+    );
+    const unregister = registerNavigationMotion(() => moving);
+    const writes = setInterval(() => {
+      notifyThreadCacheChanged('batching', '!room:example.org', '$root-7');
+    }, 120);
+    try {
+      const { getReplyPreviews, publishedSizes } = await mount(undefined, 8);
+      for (let cycle = 0; cycle < 2; cycle += 1) {
+        // Let the cache revision commit while hydration is between slices.
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(360);
+        });
+        moving = false;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS);
+        });
+      }
+      expect(getReplyPreviews().get('$root-0')).toBe('Cached reply');
+      expect(publishedSizes).toEqual([0, 1, 8]);
+    } finally {
+      unregister();
+      clearInterval(writes);
+    }
+  });
+
+  it('refreshes the overview when a cached replacement of a live reply decrypts', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const reply = {
+      event_id: '$live-reply',
+      room_id: '!room:example.org',
+      origin_server_ts: 1000,
+      sender: '@agent:example.org',
+      type: 'm.room.encrypted',
+      content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root-0' } },
+    };
+    const edit = {
+      ...reply,
+      event_id: '$cached-edit',
+      origin_server_ts: 2000,
+      content: { 'm.relates_to': { rel_type: 'm.replace', event_id: reply.event_id } },
+    };
+    const cachedReply = { ...reply, unsigned: { 'm.relations': { 'm.replace': edit } } };
+    loadBatch.mockImplementation(async (_session, _room, ids) => {
+      const result = pages(ids);
+      result.get('$root-0')?.events.push(cachedReply);
+      return result;
+    });
+    const decryptedEdit =
+      Promise.withResolvers<Awaited<ReturnType<CryptoBackend['decryptEvent']>>>();
+    const decryptEvent: CryptoBackend['decryptEvent'] = async (event) =>
+      event.getId() === edit.event_id
+        ? decryptedEdit.promise
+        : { clearEvent: { type: 'm.room.message', content: { msgtype: 'm.text', body: 'old' } } };
+    const crypto = { decryptEvent } as CryptoBackend;
+    const { mx, room, getRefreshCounter } = await mount(async (client, activeRoom) => {
+      client.store.storeRoom(activeRoom);
+      vi.spyOn(activeRoom, 'hasEncryptionStateEvent').mockReturnValue(true);
+      vi.spyOn(client, 'decryptEventIfNeeded').mockImplementation((event) =>
+        event.shouldAttemptDecryption()
+          ? event.attemptDecryption(crypto)
+          : (event.getDecryptionPromise() ?? Promise.resolve())
+      );
+      const live = client.getEventMapper({ decrypt: false })(reply);
+      await client.decryptEventIfNeeded(live);
+      activeRoom.getUnfilteredTimelineSet().addLiveEvent(live, { addToState: false });
+    });
+    const live = room.findEventById(reply.event_id)!;
+    expect(live.replacingEvent()?.getId()).toBe(edit.event_id);
+    const body = () => getLatestMessageContent(live, getEditedEvent(live, room)).body;
+    expect(body()).toBe('old');
+    const initialRefresh = getRefreshCounter();
+    const notified = vi.fn();
+    mx.on(MatrixEventEvent.Decrypted, notified);
+    await act(async () => {
+      decryptedEdit.resolve({
+        clearEvent: {
+          type: 'm.room.message',
+          content: { 'm.new_content': { msgtype: 'm.text', body: 'new' } },
+        },
+      });
+      await live.replacingEvent()?.getDecryptionPromise();
+      await vi.runAllTimersAsync();
+    });
+    expect(body()).toBe('new');
+    expect(notified).toHaveBeenCalledWith(live.replacingEvent(), undefined, live.replacingEvent());
+    expect(getRefreshCounter()).toBe(initialRefresh + 1);
   });
 
   it('publishes progress during slower cache reads', async () => {
