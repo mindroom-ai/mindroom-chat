@@ -593,10 +593,7 @@ export function RoomView(props: RoomViewProps) {
   const isSameRoomForkDraft = !crossRoomFork && Boolean(openThreadId && isEventId(forkAt));
   // The open thread's banner (or read-only draft banner for same-room and cross-room fork drafts).
   const { handleExitThread, threadFilterState } = threadState;
-  const summaryInfo =
-    peekingForwardOnly && renderedThreadId
-      ? threadState.summaryMap.get(renderedThreadId)
-      : threadState.threadSummaryInfo;
+  const summaryInfo = renderedThreadId ? threadState.summaryMap.get(renderedThreadId) : undefined;
   const threadBanner = useMemo(
     () =>
       crossRoomFork || isSameRoomForkDraft ? (

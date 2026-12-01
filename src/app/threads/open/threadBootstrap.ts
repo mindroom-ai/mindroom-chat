@@ -69,8 +69,7 @@ export const getLoadedRoomThreadEvents = (room: Room, threadId: string): MatrixE
 
 export const getLoadedRoomThreadSeedEvents = (
   room: Room,
-  threadId: string,
-  loadedThreadEvents = getLoadedRoomThreadEvents(room, threadId)
+  loadedThreadEvents: readonly MatrixEvent[]
 ): MatrixEvent[] => {
   const seedEventsById = new Map<string, MatrixEvent>();
   const linkedTimelineEvents = getLinkedTimelines(getLiveTimeline(room)).flatMap((timeline) =>

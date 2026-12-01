@@ -25,8 +25,7 @@ export function selectPhoneHeaderActions(
 }
 
 const pixels = (value: string) => Number.parseFloat(value) || 0;
-let lastMeasuredSlots:
-  { width: number; signature: string; geometry: string; slots: number } | undefined;
+let lastMeasuredSlots: { width: number; key: string; slots: number } | undefined;
 
 export function usePhoneHeaderSlots(phone: boolean, passive = false, signature = '') {
   const headerRef = useRef<HTMLElement>(null);
@@ -46,15 +45,11 @@ export function usePhoneHeaderSlots(phone: boolean, passive = false, signature =
       if (!header || !tail || !more) return;
       const width = window.innerWidth;
       const containerWidth = header.clientWidth;
-      // The fixed boxes track rem changes too. A matching shape needs no style/rect reads.
-      const geometry = `${containerWidth}:${tail.offsetWidth}:${more.offsetWidth}:${callGroupRef.current?.offsetWidth ?? 0}:${window.devicePixelRatio}`;
+      // App zoom changes the root inline size even when rounded box widths are unchanged.
+      const geometry = `${containerWidth}:${tail.offsetWidth}:${more.offsetWidth}:${callGroupRef.current?.offsetWidth ?? 0}:${window.devicePixelRatio}:${document.documentElement.style.fontSize}`;
+      const key = `${signature}\n${geometry}`;
       const cached = lastMeasuredSlots;
-      if (
-        !force &&
-        cached?.width === width &&
-        cached.signature === signature &&
-        cached.geometry === geometry
-      ) {
+      if (!force && cached?.width === width && cached.key === key) {
         setSlots(cached.slots);
         return;
       }
@@ -70,8 +65,7 @@ export function usePhoneHeaderSlots(phone: boolean, passive = false, signature =
       const mandatoryWidth =
         tail.getBoundingClientRect().width + (callWidth > 0 ? callWidth + gap : 0);
       const next = getPhoneHeaderSlots(contentWidth, mandatoryWidth, slotWidth);
-      if (containerWidth > 0 && slotWidth > 0)
-        lastMeasuredSlots = { width, signature, geometry, slots: next };
+      if (containerWidth > 0 && slotWidth > 0) lastMeasuredSlots = { width, key, slots: next };
       setSlots(next);
     },
     [passive, phone, signature]

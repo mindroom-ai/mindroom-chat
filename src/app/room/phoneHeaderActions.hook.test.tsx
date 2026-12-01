@@ -71,3 +71,39 @@ it('reuses matching geometry across mounts and passive activation, but not diffe
     measure.mockRestore();
   }
 });
+
+it('remeasures after app zoom changes between mounts even when rounded widths match', () => {
+  function Header() {
+    const { headerRef, mandatoryTailRef, slots } = usePhoneHeaderSlots(true);
+    return (
+      <header ref={headerRef}>
+        <div ref={mandatoryTailRef}>
+          <button data-room-more-options />
+        </div>
+        <output>{slots}</output>
+      </header>
+    );
+  }
+  const root = document.documentElement;
+  const originalSize = root.style.fontSize;
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(280);
+  const rounded = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(40);
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(() => new DOMRect(0, 0, root.style.fontSize === '16px' ? 40 : 40.25, 40));
+  try {
+    root.style.fontSize = '16px';
+    const before = render(<Header />);
+    expect(before.getByRole('status').textContent).toBe('3');
+    before.unmount();
+
+    root.style.fontSize = '16.1px';
+    const after = render(<Header />);
+    expect(after.getByRole('status').textContent).toBe('2');
+  } finally {
+    root.style.fontSize = originalSize;
+    width.mockRestore();
+    rounded.mockRestore();
+    bounds.mockRestore();
+  }
+});

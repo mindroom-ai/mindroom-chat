@@ -158,6 +158,36 @@ const renderPrefix = async (
 };
 
 describe('useThreadForkPrefix', () => {
+  it('does not subscribe the client when an ordinary thread has no prefix', async () => {
+    const mx = newClient();
+    const on = vi.spyOn(mx, 'on');
+    const root = message('$root', 1);
+    const view = await renderPrefix(makeRoom([root]), mx, {} as BackfillScheduler, root);
+    try {
+      expect(view.results.at(-1)?.events).toEqual([]);
+      expect(on).not.toHaveBeenCalled();
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('loads the prefix when a root decrypts to a fork reference', async () => {
+    const parents = cacheParent([message('$p', 1), message('$b', 2, '$p')]);
+    const root = new MatrixEvent({ ...raw('$f', 10), type: 'm.room.encrypted' });
+    const view = await renderPrefix(makeRoom(parents), newClient(), {} as BackfillScheduler, root);
+    try {
+      expect(view.results.at(-1)?.events).toEqual([]);
+      await act(async () => {
+        await root.attemptDecryption({
+          decryptEvent: async () => ({ clearEvent: forkRoot().event }),
+        } as never);
+      });
+      expect(view.results.at(-1)?.events).toEqual(parents);
+    } finally {
+      await view.unmount();
+    }
+  });
+
   it('shows an edit a prefix message gets in the parent without remounting', async () => {
     const parentEvents = [
       message('$p', 1),
@@ -483,7 +513,7 @@ describe('useThreadForkPrefix for cross-room forks', () => {
     await view.unmount();
   });
 
-  it('unfolds a parent paste with a new reaction and folds it again when redacted', async () => {
+  it('unfolds a parent paste when history creates its reaction collection and folds it again after redaction', async () => {
     const mx = newClient();
     const source = new Room(sourceRoomId, mx, bob);
     vi.spyOn(source, 'getMyMembership').mockReturnValue(KnownMembership.Join);
@@ -547,7 +577,6 @@ describe('useThreadForkPrefix for cross-room forks', () => {
       });
       await act(async () => {
         await timelineSet.relations.aggregateChildEvent(reaction, timelineSet, file);
-        mx.emit(ClientEvent.Event, reaction);
       });
       expect(checkHidden).toHaveBeenLastCalledWith(false);
       await act(async () => {

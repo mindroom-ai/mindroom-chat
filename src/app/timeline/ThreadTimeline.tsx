@@ -323,16 +323,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [rowDataRevision, threadEvents, threadTimelineSet]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
-  const previousRevealed = pluginRevealedRef.current;
-  if (
-    (eventId && !previousRevealed.has(eventId)) ||
-    (focusEventId && !previousRevealed.has(focusEventId))
-  ) {
-    const next = new Set(previousRevealed);
-    if (eventId) next.add(eventId);
-    if (focusEventId) next.add(focusEventId);
-    pluginRevealedRef.current = next;
-  }
+  const newlyRevealed = [eventId, focusEventId].filter(
+    (id): id is string => !!id && !pluginRevealedRef.current.has(id)
+  );
+  if (newlyRevealed.length)
+    pluginRevealedRef.current = new Set([...pluginRevealedRef.current, ...newlyRevealed]);
   const revealed = pluginRevealedRef.current;
   const isHiddenByPlugin = useCallback(
     (event: MatrixEvent) => isPluginHiddenRow(event, getRowContent, threadRowHidden, revealed),
@@ -352,7 +347,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         : EMPTY_IDS,
     [threadRowHidden, threadEvents, isHiddenByPlugin]
   );
-  const rowTimelineSet = threadState.threadTimelineSet || room.getUnfilteredTimelineSet();
+  const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
   const getImageSlides = useTimelineImageSlides({
     mx,
     room,
@@ -531,7 +526,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     history: threadHistory,
     getContent: getRowContent,
     isHidden: isTitleRowHidden,
-    rowRepaintRevision: feature.rowRepaintRevision,
     routeId: eventId,
     focusId: focusEventId,
   });

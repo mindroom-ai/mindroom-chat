@@ -622,8 +622,7 @@ vi.mock('../../lib/hooks/useDocumentFocusChange', () => ({
 vi.mock('../../matrix/hooks/useStateEvents', () => {
   const empty: never[] = [];
   return {
-    useStateEvents: (_room: unknown, eventType: string) =>
-      stateEventsByTypeMock.get(eventType) ?? empty,
+    useStateEvents: (_room: unknown, eventType: string) => stateEventsByTypeMock.get(eventType) ?? empty,
   };
 });
 vi.mock('../../matrix/hooks/useStateEvent', () => ({

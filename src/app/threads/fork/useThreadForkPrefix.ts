@@ -51,7 +51,7 @@ const resolveHopRoom = (
 ): Room | undefined => {
   if (hopRoomId === currentRoom.roomId) return currentRoom;
   const candidate = mx.getRoom(hopRoomId);
-  return isJoinedRoom(candidate) ? (candidate ?? undefined) : undefined;
+  return isJoinedRoom(candidate) ? candidate ?? undefined : undefined;
 };
 
 const uniqueEvents = (events: (MatrixEvent | null | undefined)[]): MatrixEvent[] => {
@@ -232,10 +232,18 @@ export const useThreadForkPrefix = (
   const events = shown?.prefix.events;
   const watchedRoomIds = shown?.watchedRoomIds;
   const parentRoomId = reference?.roomId;
+  // An encrypted root may gain a fork reference before there is any prefix to watch.
   useEffect(() => {
-    if (!root) return undefined;
-    const prefixEvents = events ?? [];
-    const held = new Set([root, ...prefixEvents]);
+    if (!root?.isEncrypted?.() || typeof root.on !== 'function') return undefined;
+    root.on(MatrixEventEvent.Decrypted, refresh);
+    return () => {
+      root.removeListener(MatrixEventEvent.Decrypted, refresh);
+    };
+  }, [refresh, root]);
+  useEffect(() => {
+    if (!root || (!events?.length && !parentRoomId && !watchedRoomIds?.size)) return undefined;
+    const prefixEvents = events ?? NOT_A_FORK.events;
+    const held = new Set(prefixEvents);
     const prefixRoomIds = new Set(
       prefixEvents.map((prefixEvent) => prefixEvent.getRoomId() ?? room.roomId)
     );
@@ -282,10 +290,9 @@ export const useThreadForkPrefix = (
     const onAnnotation = (event: MatrixEvent) => {
       if (!matchesEnum(event.getType(), EventType.Reaction)) return false;
       const relation = event.getRelation();
-      const roomId = event.getRoomId();
+      const roomId = event.getRoomId() ?? '';
       if (
         relation?.rel_type === RelationType.Annotation &&
-        roomId &&
         prefixRoomIds.has(roomId) &&
         prefixEvents.some(
           (row) => row.getId() === relation.event_id && (row.getRoomId() ?? room.roomId) === roomId
@@ -328,11 +335,15 @@ export const useThreadForkPrefix = (
     const onMembershipChange = (changedRoom: Room) => {
       if (membershipRoomIds.has(changedRoom.roomId)) reload();
     };
-    mx.on(ClientEvent.Event, onChange);
-    mx.on(MatrixEventEvent.Decrypted, onChange);
-    mx.on(MatrixEventEvent.Replaced, onChange);
-    mx.on(RoomEvent.Timeline, onAnnotation);
-    mx.on(RoomEvent.LocalEchoUpdated, onAnnotation);
+    const eventSignals = prefixEvents.length
+      ? ([ClientEvent.Event, MatrixEventEvent.Decrypted, MatrixEventEvent.Replaced] as const)
+      : [];
+    const annotationSignals = prefixEvents.length
+      ? ([RoomEvent.Timeline, RoomEvent.LocalEchoUpdated] as const)
+      : [];
+    prefixEvents.forEach((event) => event.on(MatrixEventEvent.RelationsCreated, refreshReactions));
+    eventSignals.forEach((name) => mx.on(name, onChange));
+    annotationSignals.forEach((name) => mx.on(name, onAnnotation));
     if (membershipRoomIds.size > 0) {
       mx.on(RoomEvent.MyMembership, onMembershipChange);
       mx.on(ClientEvent.Room, onMembershipChange);
@@ -342,11 +353,11 @@ export const useThreadForkPrefix = (
       reactions.forEach((collection) =>
         reactionChanges.forEach((name) => collection.removeListener(name, refreshReactions))
       );
-      mx.removeListener(RoomEvent.Timeline, onAnnotation);
-      mx.removeListener(RoomEvent.LocalEchoUpdated, onAnnotation);
-      mx.removeListener(ClientEvent.Event, onChange);
-      mx.removeListener(MatrixEventEvent.Decrypted, onChange);
-      mx.removeListener(MatrixEventEvent.Replaced, onChange);
+      prefixEvents.forEach((event) =>
+        event.removeListener(MatrixEventEvent.RelationsCreated, refreshReactions)
+      );
+      eventSignals.forEach((name) => mx.removeListener(name, onChange));
+      annotationSignals.forEach((name) => mx.removeListener(name, onAnnotation));
       if (membershipRoomIds.size > 0) {
         mx.removeListener(RoomEvent.MyMembership, onMembershipChange);
         mx.removeListener(ClientEvent.Room, onMembershipChange);

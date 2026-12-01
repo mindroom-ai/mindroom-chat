@@ -55,7 +55,7 @@ export const createThreadOpenSeedSession = ({
     ? getLoadedThreadModelSeedEvents(room, threadId)
     : [];
   const initialRoomThreadSeedEvents = hasInitialRoomThreadVisibleEvents
-    ? getLoadedRoomThreadSeedEvents(room, threadId, initialRoomThreadEvents)
+    ? getLoadedRoomThreadSeedEvents(room, initialRoomThreadEvents)
     : [];
 
   const buildUntargetedThreadSeedEvents = (memorySeedEvents: MatrixEvent[]) =>
