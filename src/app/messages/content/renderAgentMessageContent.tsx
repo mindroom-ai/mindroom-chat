@@ -21,12 +21,7 @@ import { BrokenContent } from './BrokenContent';
 import { trimReplyFromBody } from '../../matrix/room';
 import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
-import {
-  getAiRunInfo,
-  hasSuccessfulStreamStatus,
-  isAiRunStreaming,
-  isFinishedAgentReply,
-} from '../../matrix/protocol/aiRun';
+import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
 import { formatMarkdownTextBodyAsHtml, formatMessageTextBodyAsHtml } from '../html/blocks';
 import { getLongTextSource, type LongTextSource } from '../../matrix/protocol/longText';
 import { useResolvedMessageContent } from './useResolvedMessageContent';
@@ -36,6 +31,7 @@ import { ReplyReasoning } from '../agent-run/Reasoning';
 import { FinishedWorkFold } from '../agent-run/FinishedWorkFold';
 import { RestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
 import { SteeredSeam } from '../agent-run/SteeredSeam';
+import { canShowRunFeedback, shouldShowSteeredSeam } from '../agent-run/steeredSeamVisibility';
 import { stripTrailingRunErrorText } from '../agent-run/runErrorHtml';
 import { getReplySlot, parseRenderedHtml, prepareAgentReplyDom } from '../agent-run/replyDom';
 import { LIVE_COMPACTIONS_KEY } from '../live/useLiveReplyContent';
@@ -166,39 +162,6 @@ export type RenderAgentMessageContentOptions = {
   disableRunErrorUi?: boolean;
   /** The timeline draws the seam below its attached reply cards instead. */
   deferSteeredSeam?: boolean;
-};
-
-type RunFeedbackOptions = Pick<
-  RenderAgentMessageContentOptions,
-  'fromMindroomAgent' | 'content' | 'disableRunErrorUi' | 'highlightRegex'
->;
-
-const canShowRunFeedback = (options: RunFeedbackOptions) =>
-  !!options.fromMindroomAgent && !options.disableRunErrorUi && options.highlightRegex === undefined;
-
-export const shouldShowSteeredSeam = (
-  options: RunFeedbackOptions,
-  bodyContent: Record<string, unknown>
-): boolean => {
-  const { content } = options;
-  // An older sidecar or borrowed run cannot override the current revision.
-  if (
-    !canShowRunFeedback(options) ||
-    !hasSuccessfulStreamStatus(content) ||
-    isAiRunStreaming(content)
-  ) {
-    return false;
-  }
-  const outerRun = getAiRunInfo(content);
-  const bodyRun = bodyContent === content ? outerRun : getAiRunInfo(bodyContent);
-  const aiRun = bodyRun ?? outerRun;
-  return (
-    aiRun?.endedFor === 'steer' &&
-    !aiRun.error &&
-    !outerRun?.error &&
-    (outerRun?.status === undefined || isFinishedAgentReply(content)) &&
-    isFinishedAgentReply(bodyRun ? bodyContent : content)
-  );
 };
 
 const renderSteeredSeam = (

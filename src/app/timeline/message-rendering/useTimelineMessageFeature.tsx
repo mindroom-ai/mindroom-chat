@@ -38,7 +38,7 @@ import { isEmptyEditor } from '../../editor/utils';
 import { Reply } from '../../messages/reply/Reply';
 import { MessageAside } from '../../messages/layout/MessageAside';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
-import { shouldShowSteeredSeam } from '../../messages/content/renderAgentMessageContent';
+import { shouldShowSteeredSeam } from '../../messages/agent-run/steeredSeamVisibility';
 import { SteeredSeam } from '../../messages/agent-run/SteeredSeam';
 import { hasTextFilePreview } from '../../messages/content/MsgTypeRenderers';
 import { VoiceTranscript, VoiceTranscriptPending } from '../../messages/content/VoiceTranscript';
