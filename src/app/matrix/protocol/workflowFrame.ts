@@ -64,6 +64,7 @@ const WAITING_SET: ReadonlySet<string> = new Set(WAITING_REASONS);
 
 const isNonNegInt = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const isPosInt = (v: unknown): v is number => isNonNegInt(v) && v > 0;
 const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const nonNegInt = (v: unknown, fallback = 0): number => (isNonNegInt(v) ? v : fallback);
 const nullStr = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -207,9 +208,7 @@ const parseNode = (v: unknown) => {
     turns: nonNegInt(v.turns, kind === 'agent' || kind === 'turn' ? 1 : 0),
     ...(order ? { order } : {}),
     ...(v.sandbox === true ? { sandbox: true as const } : {}),
-    ...(isNonNegInt(v.worker_wait_ms) && v.worker_wait_ms > 0
-      ? { workerWaitMs: v.worker_wait_ms }
-      : {}),
+    ...(isPosInt(v.worker_wait_ms) ? { workerWaitMs: v.worker_wait_ms } : {}),
     startedAt: nullNum(v.started_at),
     endedAt: nullNum(v.ended_at),
     cached: v.cached === true,
@@ -229,7 +228,7 @@ const parseGroup = (v: unknown) => {
     id,
     kind,
     ...(label ? { label } : {}),
-    ...(isNonNegInt(v.branches) && v.branches > 0 ? { branches: v.branches } : {}),
+    ...(isPosInt(v.branches) ? { branches: v.branches } : {}),
     ...(order ? { order } : {}),
     phase: isNonNegInt(v.phase) ? v.phase : null,
     parent: optStr(v.parent) ?? null,
@@ -243,7 +242,7 @@ export type WorkflowRunGroup = NonNullable<ReturnType<typeof parseGroup>>;
 const parseEdge = (v: unknown) => {
   if (!isRecord(v)) return null;
   const [from, to] = [optStr(v.from), optStr(v.to)];
-  return from && to && isNonNegInt(v.count) && v.count >= 1 ? { from, to, count: v.count } : null;
+  return from && to && isPosInt(v.count) ? { from, to, count: v.count } : null;
 };
 export type WorkflowRunEdge = NonNullable<ReturnType<typeof parseEdge>>;
 

@@ -87,7 +87,9 @@ describe('workflowRunContent', () => {
       parseWorkflowRunCard({ [WORKFLOW_RUN_CONTENT_KEY]: { ...cardPayload, ...overrides } });
     expect(parse({ agent: 'cedar' })?.agent).toBe('cedar');
     expect(parse({})?.agent).toBeUndefined();
-    expect(parse({ agent: '' })?.agent).toBeUndefined();
+    const emptyAgent = parse({ agent: '' });
+    expect(emptyAgent).toMatchObject({ run: RUN });
+    expect(emptyAgent).not.toHaveProperty('agent');
   });
 
   it('reads an edited card from m.new_content', () => {

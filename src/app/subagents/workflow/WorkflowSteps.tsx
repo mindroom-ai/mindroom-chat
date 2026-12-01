@@ -17,6 +17,8 @@ import {
   type WorkflowGraphItem,
   type WorkflowSessionInfo,
 } from './workflowGraphModel';
+import { SessionBadge } from './WorkflowGraphChrome';
+import { isParallelGroup } from './workflowGraphHelpers';
 import * as css from './workflowPanel.css';
 
 const GROUP_KIND_KEYS = new Map([
@@ -25,6 +27,11 @@ const GROUP_KIND_KEYS = new Map([
   ['run', 'mindroomUi.workflowRun.group.run'],
   ['workflow', 'mindroomUi.workflowRun.group.workflow'],
 ] as const);
+
+const BRANCH_COUNT_KEYS = {
+  parallel: 'mindroomUi.workflowRun.group.branches',
+  foreach: 'mindroomUi.workflowRun.group.items',
+} as const;
 
 export const groupKindLabel = (kind: string, t: TFunction): string => {
   const key = GROUP_KIND_KEYS.get(kind as never);
@@ -37,31 +44,15 @@ export const formatNodeErrorBadge = (error: string | null, t: TFunction): string
   return short.kind === 'timeout' ? t('mindroomUi.workflowRun.node.timeout') : short.text;
 };
 
-export const isSessionHighlighted = (
-  node: WorkflowRunNode,
-  selected: boolean,
-  selectedSessionId: string | null
-): boolean =>
-  !selected &&
-  Boolean(
-    selectedSessionId && (node.session === selectedSessionId || node.id === selectedSessionId)
-  );
-
-export const resolveSessionLabel = (
-  node: WorkflowRunNode,
-  sessionsById: ReadonlyMap<string, WorkflowSessionInfo>
-): string | undefined =>
-  node.session ? sessionBadgeLabel(sessionsById.get(node.session)) : undefined;
-
 export function GroupHeaderRow({
   group,
-  hasNestedGroups,
+  items,
   t,
   language,
   compact = false,
 }: {
   group: WorkflowRunGroup;
-  hasNestedGroups?: boolean;
+  items: readonly WorkflowGraphItem[];
   t: TFunction;
   language: string;
   compact?: boolean;
@@ -71,15 +62,11 @@ export function GroupHeaderRow({
     count: group.total,
     progress: localDigits(`${group.done}/${group.total}`, language),
   });
-  const showBranches = group.branches && (hasNestedGroups || group.branches !== group.total);
   const branches =
-    showBranches && (group.kind === 'parallel' || group.kind === 'foreach')
-      ? t(
-          group.kind === 'parallel'
-            ? 'mindroomUi.workflowRun.group.branches'
-            : 'mindroomUi.workflowRun.group.items',
-          { count: group.branches }
-        )
+    isParallelGroup(group) &&
+    group.branches &&
+    (group.branches !== group.total || items.some((item) => item.type === 'group'))
+      ? t(BRANCH_COUNT_KEYS[group.kind], { count: group.branches })
       : undefined;
   return (
     <div className={css.GroupHeader}>
@@ -132,6 +119,32 @@ export type StepsCtx = {
   onSelect: (id: string) => void;
 };
 
+export function useFoldedGroupItems(items: readonly WorkflowGraphItem[], parallel: boolean) {
+  const [expanded, setExpanded] = useState(false);
+  const folded = expanded ? { shown: items, more: 0 } : foldGroupItems(items, undefined, !parallel);
+  return { ...folded, onExpand: () => setExpanded(true) };
+}
+
+export function nodeRowProps(node: WorkflowRunNode, ctx: StepsCtx) {
+  const selected = ctx.selectedId === node.id;
+  const { selectedSessionId, sessionsById, t, language, onSelect } = ctx;
+  return {
+    node,
+    selected,
+    sessionLabel: node.session ? sessionBadgeLabel(sessionsById.get(node.session)) : undefined,
+    sessionHighlighted:
+      !selected &&
+      !!selectedSessionId &&
+      (node.session === selectedSessionId || node.id === selectedSessionId),
+    now: isLiveWorkflowNodeStatus(node.status) ? ctx.now : 0,
+    t,
+    language,
+    onSelect,
+  };
+}
+
+export type NodeRowProps = ReturnType<typeof nodeRowProps>;
+
 const WorkflowStepRow = memo(function WorkflowStepRow({
   node,
   sessionLabel,
@@ -141,16 +154,7 @@ const WorkflowStepRow = memo(function WorkflowStepRow({
   t,
   language,
   onSelect,
-}: {
-  node: WorkflowRunNode;
-  sessionLabel?: string;
-  selected: boolean;
-  sessionHighlighted: boolean;
-  now: number;
-  t: TFunction;
-  language: string;
-  onSelect: (id: string) => void;
-}) {
+}: NodeRowProps) {
   const isLive = isLiveWorkflowNodeStatus(node.status);
   const elapsed = formatWorkflowElapsed(
     node.startedAt,
@@ -184,11 +188,7 @@ const WorkflowStepRow = memo(function WorkflowStepRow({
       <span className={css.VisuallyHidden}>{` (${srStatus})`}</span>
       {hasBadges && (
         <span className={css.StepRowBadges}>
-          {sessionLabel && (
-            <span className={css.SessionBadge} {...ownDirectionLine}>
-              @{sessionLabel}
-            </span>
-          )}
+          <SessionBadge label={sessionLabel} />
           {errorBadge && (
             <span className={css.ErrorPill} {...ownDirectionLine}>
               {errorBadge}
@@ -215,23 +215,13 @@ function StepsGroup({
   items: readonly WorkflowGraphItem[];
   ctx: StepsCtx;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const parallel = group.kind === 'parallel' || group.kind === 'foreach';
-  const { shown, more } = expanded
-    ? { shown: items, more: 0 }
-    : foldGroupItems(items, 24, !parallel);
+  const { shown, more, onExpand } = useFoldedGroupItems(items, isParallelGroup(group));
   return (
     <div className={css.Stack} data-workflow-group-id={group.id}>
-      <GroupHeaderRow
-        group={group}
-        hasNestedGroups={items.some((item) => item.type === 'group')}
-        t={ctx.t}
-        language={ctx.language}
-        compact
-      />
+      <GroupHeaderRow group={group} items={items} t={ctx.t} language={ctx.language} compact />
       <div className={css.IndentRail}>
         <WorkflowStepsItems items={shown} ctx={ctx} />
-        {more > 0 && <ShowMoreButton count={more} t={ctx.t} onExpand={() => setExpanded(true)} />}
+        {more > 0 && <ShowMoreButton count={more} t={ctx.t} onExpand={onExpand} />}
       </div>
     </div>
   );
@@ -251,19 +241,9 @@ export function WorkflowStepsItems({
         if (item.type === 'group') {
           return <StepsGroup key={item.group.id} group={item.group} items={item.items} ctx={ctx} />;
         }
-        const selected = ctx.selectedId === item.node.id;
         return (
           <div key={item.node.id} className={css.Stack}>
-            <WorkflowStepRow
-              node={item.node}
-              sessionLabel={resolveSessionLabel(item.node, ctx.sessionsById)}
-              selected={selected}
-              sessionHighlighted={isSessionHighlighted(item.node, selected, ctx.selectedSessionId)}
-              now={isLiveWorkflowNodeStatus(item.node.status) ? ctx.now : 0}
-              t={ctx.t}
-              language={ctx.language}
-              onSelect={ctx.onSelect}
-            />
+            <WorkflowStepRow {...nodeRowProps(item.node, ctx)} />
             {item.children && item.children.length > 0 && (
               <div className={css.IndentRail}>
                 <WorkflowStepsItems items={item.children} ctx={ctx} />

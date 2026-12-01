@@ -380,7 +380,7 @@ export const MetaBadge = style([
   },
 ]);
 export const TimingMeta = style({ opacity: opacity.P400, overflowWrap: 'anywhere' });
-globalStyle(`${ChipMeta} > span:not(${SessionBadge}):not(${MetaBadge}):not(${TimingMeta})`, {
+export const MetaPart = style({
   minInlineSize: 0,
   maxInlineSize: '100%',
   opacity: opacity.P400,

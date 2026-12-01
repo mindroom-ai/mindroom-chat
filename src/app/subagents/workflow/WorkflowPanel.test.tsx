@@ -227,7 +227,6 @@ describe('WorkflowPanel', () => {
     getWorkflowRunStore(mx).ingest(ROOM_ID, AGENT, makeSnapshotFrame({ groups }), Date.now());
     renderPanel(mx, room);
     const expectWrappingTitle = () => {
-      expect(GroupTitle).toBeDefined();
       expect([...screen.getByText(label).classList]).toEqual(
         expect.arrayContaining(GroupTitle.split(' '))
       );
@@ -556,13 +555,14 @@ describe('WorkflowPanel', () => {
       true,
       true
     );
-    await i18next.changeLanguage('de');
     try {
+      await i18next.changeLanguage('de');
       renderPanel(mx, room);
       fireEvent.click(screen.getByRole('button', { name: '1× Zufall · 1× sample · 1× jetzt +2' }));
       expect(screen.getByRole('button', { name: 'send' })).toBeTruthy();
     } finally {
       cleanup();
+      i18next.removeResourceBundle('de', 'translation');
       await i18next.changeLanguage(previousLanguage);
     }
   });

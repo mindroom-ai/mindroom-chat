@@ -29,14 +29,20 @@ export function FlowArrowSvg() {
 export function ForkJoinSvg({
   direction,
   count,
-  nested,
+  variant,
 }: {
   direction: 'fork' | 'join';
   count: number;
-  nested?: boolean;
+  variant: keyof typeof css.BranchGrid;
 }) {
   const two = direction === 'fork' ? FORK_TWO : JOIN_TWO;
-  const twoMid = direction === 'join' && count > 2 && count % 2 === 1 ? JOIN_TWO_ODD : two;
+  const twoPaths = direction === 'join' && count > 2 && count % 2 === 1 ? JOIN_TWO_ODD : two;
+  const twoClass =
+    variant === 'nested'
+      ? css.ForkVis.nestedTwo
+      : variant === 'two'
+        ? css.ForkVis.two
+        : css.ForkVis.twoMid;
   const three = direction === 'fork' ? FORK_THREE : JOIN_THREE;
   const draw = (paths: readonly string[]) =>
     paths.map((d) => (
@@ -49,23 +55,31 @@ export function ForkJoinSvg({
       preserveAspectRatio="none"
       aria-hidden="true"
     >
-      {count <= 1 ? (
+      {variant === 'one' ? (
         draw(FORK_ONE)
-      ) : nested || count === 2 ? (
-        <>
-          <g className={nested ? css.ForkVis.nestedTwo : css.ForkVis.two}>{draw(twoMid)}</g>
-          <g className={nested ? css.ForkVis.nestedOne : css.ForkVis.one}>{draw(FORK_ONE)}</g>
-        </>
       ) : (
         <>
-          <g className={css.ForkVis.three}>{draw(three)}</g>
-          <g className={css.ForkVis.twoMid}>{draw(twoMid)}</g>
-          <g className={css.ForkVis.one}>{draw(FORK_ONE)}</g>
+          {variant === 'many' && <g className={css.ForkVis.three}>{draw(three)}</g>}
+          <g className={twoClass}>{draw(twoPaths)}</g>
+          <g className={variant === 'nested' ? css.ForkVis.nestedOne : css.ForkVis.one}>
+            {draw(FORK_ONE)}
+          </g>
         </>
       )}
     </svg>
   );
 }
+
+export const SessionBadge = ({ label }: { label?: string }) =>
+  label ? (
+    <span className={css.SessionBadge} {...ownDirectionLine}>
+      @{label}
+    </span>
+  ) : null;
+
+export const SandboxBadge = ({ t }: { t: TFunction }) => (
+  <span className={css.MetaBadge}>{t('mindroomUi.workflowRun.node.sandbox')}</span>
+);
 
 export function PeerBridges({
   bridges,

@@ -80,22 +80,24 @@ const itemEntry = (item: WorkflowGraphItem) => (item.type === 'group' ? item.gro
 const compareItems = (a: WorkflowGraphItem, b: WorkflowGraphItem) =>
   compareOrder(itemEntry(a), itemEntry(b));
 
+export const isParallelGroup = (
+  group: WorkflowRunGroup
+): group is WorkflowRunGroup & { kind: 'parallel' | 'foreach' } =>
+  group.kind === 'parallel' || group.kind === 'foreach';
+
 /** Keep a branch together even when folding prioritizes some steps over their lane-mates. */
-export const groupBranchColumns = (items: readonly WorkflowGraphItem[]): WorkflowGraphItem[][] => {
-  const columns: WorkflowGraphItem[][] = [];
-  const lanes = new Map<number, WorkflowGraphItem[]>();
+export const groupBranchColumns = (items: readonly WorkflowGraphItem[]) => {
+  const columns = new Map<string, { key: string; items: WorkflowGraphItem[] }>();
   for (const item of items) {
-    const lane = itemEntry(item).order?.[0];
-    const column = lane === undefined ? undefined : lanes.get(lane);
-    if (column) column.push(item);
-    else {
-      const next = [item];
-      columns.push(next);
-      if (lane !== undefined) lanes.set(lane, next);
-    }
+    const { id, order } = itemEntry(item);
+    const key = order ? `lane:${order[0]}` : `item:${id}`;
+    const column = columns.get(key);
+    if (column) column.items.push(item);
+    else columns.set(key, { key, items: [item] });
   }
-  for (const column of columns) if (column.length > 1) column.sort(compareItems);
-  return columns;
+  const ordered = [...columns.values()];
+  for (const column of ordered) column.items.sort(compareItems);
+  return ordered;
 };
 
 const collectItemIds = (items: readonly WorkflowFlowItem[], out: string[]) => {

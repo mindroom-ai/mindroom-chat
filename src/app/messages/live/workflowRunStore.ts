@@ -76,9 +76,7 @@ export const selectWorkflowRun = (
   return {
     ...summary,
     run: record?.card.run ?? live!.run,
-    agent: liveWins
-      ? live!.meta.agent
-      : (record.card.agent ?? live?.meta.agent ?? agentFromSender(record.sender)),
+    agent: summary.agent ?? live?.meta.agent ?? agentFromSender(record!.sender),
     threadId: live ? live.meta.threadId : record!.threadId,
     error: liveWins ? null : record.card.error,
     requester: record?.card.requester ?? live?.meta.requester,

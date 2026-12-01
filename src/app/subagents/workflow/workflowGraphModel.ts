@@ -9,7 +9,10 @@ import type {
 } from '../../matrix/protocol/workflowFrame';
 import { formatCostUsd } from '../../messages/agent-run/aiRunDisplay';
 import type { SubagentRun } from '../../messages/live/subagentRunStore';
-import { formatWorkflowElapsed } from '../../messages/workflow-run/workflowRunLabels';
+import {
+  formatWorkflowElapsed,
+  workflowElapsedMs,
+} from '../../messages/workflow-run/workflowRunLabels';
 import { formatTokens } from '../runUsage';
 import {
   compareOrder,
@@ -27,7 +30,6 @@ export {
   itemPrecedesItem,
   stripGroupPrefix,
   summarizePlumbingNodes,
-  type WorkflowFlowItem,
   type WorkflowGraphBand,
   type WorkflowGraphItem,
 } from './workflowGraphHelpers';
@@ -53,6 +55,7 @@ export type WorkflowGraphLayout = {
   sessionsById: Map<string, WorkflowSessionInfo>;
   peerBridgesByGroup: Map<string, WorkflowPeerBridge[]>;
   stepCount: number;
+  nodesById: ReadonlyMap<string, WorkflowRunNode>;
 };
 export type ShortNodeError = { kind: 'timeout' } | { kind: 'text'; text: string };
 
@@ -118,10 +121,10 @@ export const getWorkflowNodeMetrics = (
   const isLive = isLiveWorkflowNodeStatus(node.status);
   const usage = isLive ? (subagentRun?.meta.usage ?? node.usage) : node.usage;
   const tokensCount = usage ? usage.inputTokens + usage.outputTokens : 0;
-  const elapsedMs =
-    node.startedAt !== null && node.endedAt !== null
-      ? Math.max(0, (node.endedAt - node.startedAt) * 1000)
-      : Infinity;
+  const waitMs = Math.min(
+    node.workerWaitMs ?? 0,
+    workflowElapsedMs(node.startedAt, node.endedAt) ?? Infinity
+  );
   return {
     model: formatWorkflowModelLabel(node.model, subagentRun?.meta.model),
     tokens: tokensCount > 0 ? formatTokens(tokensCount, language) : undefined,
@@ -130,10 +133,7 @@ export const getWorkflowNodeMetrics = (
         ? formatCostUsd(usage.costUsd, language)
         : undefined,
     elapsed: formatWorkflowElapsed(node.startedAt, node.endedAt, isLive ? now : null, language),
-    workerWait:
-      node.workerWaitMs !== undefined && node.workerWaitMs >= 1000
-        ? formatWorkDuration(Math.min(node.workerWaitMs, elapsedMs), language)
-        : undefined,
+    workerWait: waitMs >= 1000 ? formatWorkDuration(waitMs, language) : undefined,
   };
 };
 
@@ -309,7 +309,7 @@ export const layoutWorkflowRunGraph = (
 
   const bands: WorkflowGraphBand[] = unphased.length ? [{ phase: null, items: unphased }] : [];
   graph.phases.forEach((phase, i) => bands.push({ phase, items: phased[i]! }));
-  return { bands, sessionsById, peerBridgesByGroup, stepCount };
+  return { bands, sessionsById, peerBridgesByGroup, stepCount, nodesById };
 };
 
 const FENCE_MULTILINE = /^```[^\n]*\n([\s\S]*?)\n?```$/;

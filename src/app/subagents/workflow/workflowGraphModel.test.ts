@@ -9,6 +9,7 @@ import {
   bandPrecedesBand,
   foldGroupItems,
   formatWorkflowModelLabel,
+  getWorkflowNodeMetrics,
   groupBranchColumns,
   groupFlowItems,
   isCollapsiblePlumbingItem,
@@ -142,7 +143,11 @@ describe('workflowGraphModel', () => {
     expect(ids(roots)).toEqual(['n35', 'n34']);
     const first = roots[0];
     if (first?.type !== 'group') throw new Error('Expected first group');
-    expect(groupBranchColumns(first.items).map(ids)).toEqual([['n3', 'n2'], ['n1'], ['n4']]);
+    expect(groupBranchColumns(first.items).map(({ key, items }) => [key, ids(items)])).toEqual([
+      ['lane:0', ['n3', 'n2']],
+      ['lane:1', ['n1']],
+      ['item:n4', ['n4']],
+    ]);
   });
 
   it('keeps priority when folding branches and declared order for ties and sequential groups', () => {
@@ -555,6 +560,17 @@ describe('workflowGraphModel', () => {
       })
     ).toBe('Fable 5.2');
     expect(formatWorkflowModelLabel(undefined)).toBeUndefined();
+  });
+
+  it('omits worker wait when capped elapsed time is under a second', () => {
+    const node = makeNode('n1', {
+      kind: 'tool',
+      status: 'completed',
+      startedAt: 1000,
+      endedAt: 1000.3,
+      workerWaitMs: 1500,
+    });
+    expect(getWorkflowNodeMetrics(node, undefined, 0, 'en').workerWait).toBeUndefined();
   });
 
   it('strips code fences verbatim without rounding 64-bit JSON integers, and truncates to 300 chars', () => {

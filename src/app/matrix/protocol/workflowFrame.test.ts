@@ -12,11 +12,6 @@ const firstFrame = frames[0]!;
 const secondFrame = frames[1]!;
 const fourthFrame = frames[3]!;
 
-const withNodes = (frame: (typeof frames)[number], nodes: unknown[]) => ({
-  ...frame,
-  snapshot: { ...frame.snapshot, nodes },
-});
-
 describe('workflowFrame', () => {
   it('exports the workflow ephemeral event type', () => {
     expect(WORKFLOW_FRAME_EVENT_TYPE).toBe('io.mindroom.workflow');
@@ -76,9 +71,8 @@ describe('workflowFrame', () => {
       sandbox: true,
       workerWaitMs: 62100,
     });
-    const updated = applyWorkflowRunDelta(snapshot.snapshot, delta.delta);
-    expect(updated.nodes).toEqual(snapshot.snapshot.nodes);
-    expect(updated.groups).toEqual(snapshot.snapshot.groups);
+    expect(delta.delta.nodes).toEqual(snapshot.snapshot.nodes);
+    expect(delta.delta.groups).toEqual(snapshot.snapshot.groups);
   });
 
   it('defaults omitted legacy fields without losing agent or turn counts', () => {
@@ -126,6 +120,8 @@ describe('workflowFrame', () => {
         { id: 'n2', label: 'shell', status: 'completed', order, sandbox: 1, worker_wait_ms: -1 },
       ],
     });
+    expect(graph?.groups[0]?.id).toBe('n1');
+    expect(graph?.nodes[0]?.id).toBe('n2');
     expect(graph?.groups[0]?.order).toBeUndefined();
     expect(graph?.groups[0]?.branches).toBeUndefined();
     expect(graph?.groups[0]?.label).toBeUndefined();
@@ -182,7 +178,7 @@ describe('workflowFrame', () => {
   it('keeps the frame and drops a malformed node, group, or edge row', () => {
     const validNode = firstFrame.snapshot!.nodes[0];
     const frame = parseWorkflowFrame({
-      ...withNodes(firstFrame, [{ id: 7 }, validNode]),
+      ...firstFrame,
       snapshot: {
         ...firstFrame.snapshot,
         nodes: [{ id: 7 }, validNode],
