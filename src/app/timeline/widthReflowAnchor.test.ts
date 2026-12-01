@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 import { expect, it } from 'vitest';
 import {
   captureWidthReflowSession,
   evictOffscreenItemSizes,
+  findVisibleBlockInRow,
   solveWidthReflowOffset,
 } from './widthReflowAnchor';
 
@@ -104,3 +106,31 @@ it('evicts old sizes only for rows not mounted at the new width', () => {
   expect(evictOffscreenItemSizes(sizes, new Map([['rolls', {} as Element]]))).toBe(2);
   expect([...sizes]).toEqual([['rolls', 80]]);
 });
+
+it.each([true, false])(
+  'does not anchor to a clipped paragraph (first paragraph visible: %s)',
+  (firstVisible) => {
+    const scroller = document.createElement('div');
+    const rowEl = document.createElement('div');
+    const fold = document.createElement('div');
+    fold.dataset.expanded = 'false';
+    const first = document.createElement('p');
+    first.textContent = 'Check the ferry fenders.';
+    const second = document.createElement('p');
+    second.textContent = 'Log the tide at the outer pier.';
+    const empty = document.createElement('p');
+    fold.append(first, second, empty);
+    rowEl.append(fold);
+    scroller.append(rowEl);
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 600, 500);
+    rowEl.getBoundingClientRect = () => new DOMRect(0, 32, 600, 420);
+    fold.getBoundingClientRect = () => new DOMRect(0, 72, 600, 180);
+    first.getBoundingClientRect = () => new DOMRect(0, firstVisible ? 100 : 260, 600, 140);
+    second.getBoundingClientRect = () => new DOMRect(0, 320, 600, 80);
+    empty.getBoundingClientRect = () => new DOMRect(0, 180, 600, 0);
+
+    expect(findVisibleBlockInRow(rowEl, scroller, 120)).toEqual(
+      firstVisible ? { element: first, viewportY: 100 } : undefined
+    );
+  }
+);

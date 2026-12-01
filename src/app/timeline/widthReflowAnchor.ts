@@ -117,15 +117,27 @@ export function findWidthReflowRow(
 /** Read DOM geometry only before a width change and only within the one tall reading row. */
 export function findVisibleBlockInRow(rowEl: Element, scrollEl: HTMLElement, topInset: number) {
   const viewport = scrollEl.getBoundingClientRect();
-  const line = viewport.top + topInset;
+  const row = rowEl.getBoundingClientRect();
+  const line = Math.max(viewport.top + topInset, row.top);
+  const rowBottom = Math.min(viewport.bottom, row.bottom);
   let intersecting: { element: Element; viewportY: number } | undefined;
   for (const element of rowEl.querySelectorAll(
     'p, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, hr'
   )) {
     const { top, bottom } = element.getBoundingClientRect();
-    if (bottom <= line + 1 || top >= viewport.bottom) continue;
+    const clip = element.closest('[data-expanded="false"]');
+    const clipRect = clip && rowEl.contains(clip) ? clip.getBoundingClientRect() : undefined;
+    const visibleTop = Math.max(line, clipRect?.top ?? line);
+    const visibleBottom = Math.min(rowBottom, clipRect?.bottom ?? rowBottom);
+    if (
+      bottom <= top ||
+      visibleBottom <= visibleTop ||
+      bottom <= visibleTop + 1 ||
+      top >= visibleBottom
+    )
+      continue;
     const block = { element, viewportY: top - viewport.top };
-    if (top >= line - 1) return block;
+    if (top >= visibleTop - 1) return block;
     intersecting ??= block;
   }
   return intersecting;
