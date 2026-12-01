@@ -36,13 +36,17 @@ vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   loadThreadCachedSnapshot: cache.load.mockImplementation(
     async ({ roomId: reqRoomId }: { roomId: string }) => {
       const list = cache.byRoom.get(reqRoomId) ?? cache.events;
-      return list ? { events: list } : undefined;
+      return list
+        ? {
+            events: list,
+            beforeToken: null,
+            hasMoreBefore: false,
+            snapshotComplete: true,
+            tailLoaded: true,
+          }
+        : undefined;
     }
   ),
-}));
-vi.mock('../../event-store/cache/threadCacheSnapshot', async (original) => ({
-  ...(await original<typeof import('../../event-store/cache/threadCacheSnapshot')>()),
-  isCompleteCachedThreadSnapshot: () => true,
 }));
 
 const roomId = '!room:example.org';
@@ -275,21 +279,31 @@ describe('useThreadForkPrefix', () => {
     await view.unmount();
   });
   it("reads the parent from the cache, not the SDK's thread, which can lack older replies", async () => {
+    const afterPoint = message('$c', 4, '$p');
+    const cachedEdit = message('$after-edit', 5, undefined, {
+      'm.new_content': { msgtype: 'm.text', body: 'After the fork' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$c' },
+    });
     const parentEvents = cacheParent([
       message('$p', 1),
       message('$a', 2, '$p'),
       message('$b', 3, '$p'),
-      message('$c', 4, '$p'),
+      afterPoint,
+      cachedEdit,
     ]);
     // Opened from the cache: the SDK's thread starts at `$b` and says nothing is before it.
-    const partial = sdkThreadOf([parentEvents[0]!, ...parentEvents.slice(2)], parentEvents[0]);
+    const partial = sdkThreadOf([parentEvents[0]!, parentEvents[2]!, afterPoint], parentEvents[0]);
     const view = await renderPrefix(
-      makeRoom(parentEvents, partial),
+      makeRoom(partial.events, partial),
       newClient(),
       {} as BackfillScheduler,
       forkRoot()
     );
-    expect(ids(view.results.at(-1)!.events)).toEqual(['$p', '$a', '$b']);
+    const shown = view.results.at(-1)!.events;
+    expect(ids(shown)).toEqual(['$p', '$a', '$b']);
+    expect(shown[1]).not.toBe(parentEvents[1]); // Cache-only row remains detached.
+    expect(shown[2]).toBe(parentEvents[2]); // SDK-owned row keeps its identity.
+    expect(afterPoint.replacingEvent()).toBeNull(); // Revisions past the bound stay detached.
     await view.unmount();
   });
 
@@ -383,69 +397,92 @@ describe('useThreadForkPrefix and a redaction of a prefix message', () => {
       .getEvents()
       .map((e) => e.getId());
 
-  it('reloads a detached prefix only when a live replacement reports a paginated edit redaction', async () => {
+  it('merges a newer cache root bundle and reflects reconciliation and a v11 tombstone in place', async () => {
     const mx = newClient();
     const room = realRoom(mx);
-    const edit = raw('$edit', 4, undefined, {
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$p' },
-      'm.new_content': { msgtype: 'm.text', body: 'Updated parent' },
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...raw('$create', 0),
+        type: 'm.room.create',
+        state_key: '',
+        content: { room_version: '11' },
+      }),
+    ]);
+    mx.store.storeRoom(room);
+    const mapEvent = mx.getEventMapper();
+    const withEdit = (id: string, ts: number, body: string): IEvent => ({
+      ...raw('$p', 1),
+      unsigned: {
+        'm.relations': {
+          'm.replace': raw(id, ts, undefined, {
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$p' },
+            'm.new_content': { msgtype: 'm.text', body },
+          }),
+        },
+      },
     });
-    const parent = { ...raw('$p', 1), unsigned: { 'm.relations': { 'm.replace': edit } } };
-    const liveParent = mx.getEventMapper()(structuredClone(parent));
+    const liveParent = mapEvent(withEdit('$sdk-edit', 4, 'Stale SDK title'));
     await room.addLiveEvents([liveParent], { addToState: false });
-    cacheParent([new MatrixEvent(parent), message('$a', 2, '$p'), message('$b', 3, '$p')]);
+    cacheParent([
+      new MatrixEvent(withEdit('$cache-edit', 5, 'Cached title')),
+      message('$a', 2, '$p'),
+      message('$b', 3, '$p'),
+    ]);
     cache.load.mockClear();
+    const fetchRelations = vi.spyOn(mx, 'fetchRelations');
     const synced = vi.fn();
     mx.on(ClientEvent.Event, synced);
     const view = await renderPrefix(room, mx, {} as BackfillScheduler, forkRoot());
-    const shownParent = () => view.results.at(-1)?.events[0];
+    const shown = () => view.results.at(-1)!.events;
     try {
-      expect(shownParent()).not.toBe(liveParent);
-      expect(shownParent()?.getContent().body).toBe('Updated parent');
-      expect(cache.load).toHaveBeenCalledOnce();
+      const cached = shown();
+      expect(cached[0]).toBe(liveParent);
+      expect(cached[0]?.getContent().body).toBe('Cached title');
+      expect(fetchRelations).not.toHaveBeenCalled();
 
-      await act(async () => {
-        liveParent.makeReplaced(new MatrixEvent(edit));
-      });
-      expect(cache.load).toHaveBeenCalledOnce();
-
-      await act(async () => {
-        room.processThreadedEvents([redaction('$edit')], true);
-      });
-      expect(liveParent.getContent().body).toBe('$p');
-      expect(synced).not.toHaveBeenCalled();
-      expect(cache.load).toHaveBeenCalledTimes(2);
-      expect(shownParent()?.getContent().body).toBe('$p');
-    } finally {
-      mx.off(ClientEvent.Event, synced);
-      await view.unmount();
-    }
-  });
-
-  it('removes detached parent text when pagination supplies a root tombstone', async () => {
-    const mx = newClient();
-    const room = realRoom(mx);
-    mx.store.storeRoom(room);
-    const mapEvent = mx.getEventMapper();
-    const liveParent = mapEvent(raw('$p', 1));
-    await room.addLiveEvents([liveParent], { addToState: false });
-    cacheParent([message('$p', 1), message('$a', 2, '$p'), message('$b', 3, '$p')]);
-    const view = await renderPrefix(room, mx, {} as BackfillScheduler, forkRoot());
-    const shown = () => view.results.at(-1)?.events.find((row) => row.getId() === '$p');
-    try {
-      expect(shown()).not.toBe(liveParent);
-      expect(shown()?.getContent().body).toBe('$p');
+      // Reconciliation uses the same revision merge on the live event, not a sync edit.
       await act(async () => {
         mergeSameIdEventRevision({
           liveEvent: liveParent,
-          rawEvent: { ...raw('$p', 1), unsigned: { redacted_because: redaction('$p').event } },
+          rawEvent: withEdit('$reconciled-edit', 6, 'Reconciled title'),
           mapEvent,
           room,
         });
       });
-      expect(liveParent.isRedacted()).toBe(true);
-      expect(shown()?.getContent().body).toBeUndefined();
+      const reconciled = shown();
+      expect(reconciled).not.toBe(cached);
+      expect(reconciled[0]).toBe(liveParent);
+      expect(reconciled[0]?.getContent().body).toBe('Reconciled title');
+
+      // Paginating an edit redaction drops its bundle from the same live parent.
+      await act(async () => {
+        room.processThreadedEvents([redaction('$reconciled-edit')], true);
+      });
+      const reverted = shown();
+      expect(reverted).not.toBe(reconciled);
+      expect(reverted[0]).toBe(liveParent);
+      expect(reverted[0]?.getContent().body).toBe('$p');
+
+      // Pagination's event mapper sees the root's redacted observation. In v11 the nested
+      // redaction gives its target in content, not in the top-level `redacts` field.
+      const v11Redaction: IEvent = {
+        ...raw('$v11-redaction', 30),
+        type: 'm.room.redaction',
+        content: { redacts: '$p' },
+      };
+      await act(async () => {
+        mapEvent({ ...raw('$p', 1), content: {}, unsigned: { redacted_because: v11Redaction } });
+      });
+      expect(shown()).not.toBe(reverted);
+      expect(shown()[0]).toBe(liveParent);
+      expect(shown()[0]?.isRedacted()).toBe(true);
+      expect(shown()[0]?.getContent().body).toBeUndefined();
+      expect(cache.load).toHaveBeenCalledOnce();
+      expect(synced).not.toHaveBeenCalled();
+      expect(mainTimeline(room)).toEqual(['$p']);
+      expect(view.mounts()).toBe(1);
     } finally {
+      mx.off(ClientEvent.Event, synced);
       await view.unmount();
     }
   });

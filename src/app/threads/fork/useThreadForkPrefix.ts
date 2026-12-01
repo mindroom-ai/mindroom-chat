@@ -13,8 +13,6 @@ import { parseThreadForkRef, resolveHopRoom } from '../../event-store/threads/th
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
-import { getSerializedReplacementEventId } from '../../matrix/editEvent';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
@@ -41,6 +39,7 @@ type Loaded = {
 
 const NOT_A_FORK: ThreadForkPrefix = { events: [], complete: true };
 const UNKNOWN_PREFIX: ThreadForkPrefix = { events: [], complete: false };
+const ROW_UPDATES = [MatrixEventEvent.Replaced, MatrixEventEvent.BeforeRedaction] as const;
 
 /**
  * The prefix of the fork whose root is `root`: its parents' messages up to each fork point. It is
@@ -87,7 +86,8 @@ export const useThreadForkPrefix = (
         { mx, room, sessionId, scheduler, signal, isCurrent: () => !signal.aborted },
         hopRoomId,
         threadId,
-        forkPointId
+        forkPointId,
+        { reuseLiveRows: true }
       );
     };
     void loadThreadForkPrefix({ loadThreadEvents, roomId: room.roomId }, shownRoot)
@@ -106,11 +106,10 @@ export const useThreadForkPrefix = (
   const shown = loaded?.parentKey === parentKey ? loaded : undefined;
   const events = shown?.prefix.events;
   const watchedRoomIds = shown?.watchedRoomIds;
-  const detachedEdits = shown?.prefix.edits;
+  const prefixEdits = shown?.prefix.edits;
   const parentRoomId = reference?.roomId;
   useEffect(() => {
     if (!root) return undefined;
-    let current = true;
     const prefixEvents = events ?? [];
     const held = new Set([root, ...prefixEvents]);
     const prefixRoomIds = new Set(
@@ -140,82 +139,43 @@ export const useThreadForkPrefix = (
       const edits = roomPrefixEvents
         .map((prefixEvent) => getAppliedEdit(prefixEvent))
         .filter((edit): edit is MatrixEvent => !!edit);
-      if (!holds([...roomPrefixEvents, ...edits, ...(detachedEdits ?? [])], targetId)) return;
-      // A redacted message leaves its thread. Redacting a copy would put it in the room's main
-      // timeline (the SDK's `makeRedacted`), so the prefix is read again, as a new view reads it.
+      if (!holds([...roomPrefixEvents, ...edits, ...(prefixEdits ?? [])], targetId)) return;
+      // A redacted message can leave its parent thread, so re-read the bound from history.
       if (event.isRedaction()) {
         reload();
         return;
       }
-      void import('../../event-store/threads/readThreadHistory')
-        .then(({ copyThreadHistoryEvent }) => {
-          if (!current || !resolveHopRoom(mx, room, eventRoomId)) return;
-          hydrateCachedEvents({
-            room: editRoom,
-            events: [...roomPrefixEvents, ...edits, copyThreadHistoryEvent(event)],
-          });
-          refresh();
-        })
-        .catch(() => reload());
+      hydrateCachedEvents({ room: editRoom, events: [...roomPrefixEvents, ...edits, event] });
+      refresh();
     };
-    const onReplaced = (event: MatrixEvent) => {
-      const id = event.getId();
-      const roomId = event.getRoomId();
-      if (!id || !roomId || !prefixRoomIds.has(roomId) || held.has(event)) return onChange(event);
-      const copy = prefixEvents.find(
-        (row) => row.getId() === id && (row.getRoomId() ?? room.roomId) === roomId
-      );
-      const owner = copy && resolveHopRoom(mx, room, roomId);
-      // Pagination can clear a bundle on the live row without a synced redaction.
-      if (
-        copy &&
-        owner &&
-        [getAppliedEdit(copy)?.getId(), getSerializedReplacementEventId(copy)].some(
-          (editId) => editId && isKnownRedactedEventId(owner, editId)
-        )
-      )
-        return reload();
-      onChange(event);
-    };
-    // A paginated tombstone can redact a live message without a sync or replacement event.
-    const prefixRooms = [...prefixRoomIds].flatMap((id) => resolveHopRoom(mx, room, id) ?? []);
-    const onBeforeRedaction = (_event: MatrixEvent, redaction: MatrixEvent) => {
-      if (!redaction.status) onChange(redaction);
-    };
-    prefixRooms.forEach((owner) =>
-      owner.on?.(MatrixEventEvent.BeforeRedaction, onBeforeRedaction)
-    );
     const onMembershipChange = (changedRoom: Room) => {
       if (membershipRoomIds.has(changedRoom.roomId)) reload();
     };
-    // History copies do not re-emit through the client (or its cache write-through).
+    // Standalone history rows and their edits need not re-emit through the client.
     const prefixCopies = new Set(
       prefixEvents.flatMap((event) => [event, getAppliedEdit(event) ?? event])
     );
     const unreadable = [...prefixCopies].filter(isUnreadableYet);
     unreadable.forEach((event) => event.on(MatrixEventEvent.Decrypted, refresh));
+    // Reconciliation and pagination can change a held row without a client Event.
+    held.forEach((event) => ROW_UPDATES.forEach((update) => event.on?.(update, refresh)));
     mx.on(ClientEvent.Event, onChange);
     mx.on(MatrixEventEvent.Decrypted, onChange);
-    mx.on(MatrixEventEvent.Replaced, onReplaced);
     if (membershipRoomIds.size > 0) {
       mx.on(RoomEvent.MyMembership, onMembershipChange);
       mx.on(ClientEvent.Room, onMembershipChange);
     }
     return () => {
-      current = false;
       unreadable.forEach((event) => event.off(MatrixEventEvent.Decrypted, refresh));
       mx.removeListener(ClientEvent.Event, onChange);
       mx.removeListener(MatrixEventEvent.Decrypted, onChange);
-      mx.removeListener(MatrixEventEvent.Replaced, onReplaced);
-      prefixRooms.forEach((owner) =>
-        owner.off?.(MatrixEventEvent.BeforeRedaction, onBeforeRedaction)
-      );
+      held.forEach((event) => ROW_UPDATES.forEach((update) => event.off?.(update, refresh)));
       if (membershipRoomIds.size > 0) {
         mx.removeListener(RoomEvent.MyMembership, onMembershipChange);
         mx.removeListener(ClientEvent.Room, onMembershipChange);
       }
     };
-  }, [detachedEdits, events, mx, parentRoomId, refresh, reload, room, root, watchedRoomIds]);
+  }, [events, mx, parentRoomId, prefixEdits, refresh, reload, room, root, watchedRoomIds]);
 
   return useMemo(() => {
     // The held events change in place; a new list tells consumers so.

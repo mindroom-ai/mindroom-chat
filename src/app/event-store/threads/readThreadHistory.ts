@@ -18,7 +18,10 @@ import {
 import {
   collectKnownRedactedEventIds,
   createIsKnownRedacted,
+  mergeRawEventRevisions,
+  mergeSameIdEventRevision,
   stripRedactedRelationsFromRawEvent,
+  withoutRawReplacement,
 } from '../../matrix/eventRevision';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
@@ -37,7 +40,7 @@ import {
   MAX_THREAD_FETCH_ITERATIONS,
 } from '../engine/threadRelationsFetcher';
 import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
-import { isThreadHistoryEvent, resolveHopRoom } from './threadFork';
+import { cutThreadAtForkPoint, isThreadHistoryEvent, resolveHopRoom } from './threadFork';
 import { compareThreadRenderOrder } from './threadRenderUtils';
 
 export type ThreadHistory = {
@@ -61,7 +64,7 @@ export type ThreadHistorySources = {
 const emptyHistory = (): ThreadHistory => ({ events: [], edits: [], complete: false });
 const unavailableHistory = (): ThreadHistory => ({ ...emptyHistory(), unavailable: true });
 
-export const copyThreadHistoryEvent = (source: MatrixEvent, raw = source.event) => {
+const copyThreadHistoryEvent = (source: MatrixEvent, raw = source.event) => {
   const copy = new MatrixEvent(cloneRawEvent(raw));
   const clear = source.getClearContent();
   if (clear && !source.isDecryptionFailure() && !copy.isRedacted()) {
@@ -79,7 +82,7 @@ const indexEvents = (events: readonly MatrixEvent[]) =>
     })
   );
 
-/** Read beside the SDK timeline. An exhausted server read owns membership; SDK copies can supply keys, not rows. */
+/** Validate history beside the SDK timeline. Only a visible fork cut may reuse live rows. */
 export const readThreadHistory = async (
   {
     mx,
@@ -96,7 +99,8 @@ export const readThreadHistory = async (
   {
     liveEvents = [],
     forkPointId,
-  }: { liveEvents?: readonly MatrixEvent[]; forkPointId?: string } = {}
+    reuseLiveRows = false,
+  }: { liveEvents?: readonly MatrixEvent[]; forkPointId?: string; reuseLiveRows?: boolean } = {}
 ): Promise<ThreadHistory> => {
   const isCurrent = () => !signal?.aborted && sourceIsCurrent();
   if (!isCurrent()) return emptyHistory();
@@ -164,6 +168,10 @@ export const readThreadHistory = async (
   if (!isCurrent()) return emptyHistory();
   if (isThreadHistoryUnavailable(error)) return unavailableHistory();
   let root = cachedRoot?.isRedacted() ? cachedRoot : (liveRoot ?? cachedRoot);
+  // The root is outside /relations. A stale SDK root must not hide a newer cached bundle.
+  if (forkPointId && !drainToStart && liveRoot && cachedRoot?.getRoomId() === room.roomId) {
+    root = mapEvent(mergeRawEventRevisions(cachedRoot.event, liveRoot.event));
+  }
   if (!root && scheduler) {
     const [rootError, raw] = await to(mx.fetchRoomEvent(room.roomId, threadId));
     if (isThreadHistoryUnavailable(rootError)) return unavailableHistory();
@@ -297,14 +305,69 @@ export const readThreadHistory = async (
       const { shown, content } = resolveMessageEdits(row, candidates);
       return !!shown && !!getAiRunInfo(content);
     });
-  return { events: rows, edits, complete: (completeCache || (exhausted && !!root)) && editsProved };
+  const complete = (completeCache || (exhausted && !!root)) && editsProved;
+  const cut =
+    reuseLiveRows && !drainToStart && forkPointId
+      ? cutThreadAtForkPoint(threadId, rows, forkPointId)
+      : undefined;
+  if (!cut) return { events: rows, edits, complete };
+
+  // Membership, decryption and redaction are validated on copies first. Only the displayed
+  // rows get their SDK identity back; do not map standalone rows into the room or its timelines.
+  const visible = new Set(cut);
+  const sdkThread = room.getThread(threadId);
+  const sdkRows = indexEvents(sdkThread ? getThreadTimelineEvents(sdkThread) : []);
+  const mapSdkEvent = mx.getEventMapper();
+  const display = rows.map((row) => {
+    if (!visible.has(row) || !isCurrent()) return row;
+    const id = row.getId()!;
+    const sdk =
+      room.findEventById(id) ?? (id === threadId ? sdkThread?.rootEvent : sdkRows.get(id));
+    if (!sdk || !inRoom(sdk) || sdk.getSender() !== row.getSender()) return row;
+    if (sdk.status) return sdk;
+
+    const replacement = getAppliedEdit(row);
+    const applied = getAppliedEdit(sdk);
+    const pruned = stripRedactedRelationsFromRawEvent(sdk.event, redactedIds);
+    if (pruned !== sdk.event) sdk.setUnsigned(pruned.unsigned ?? {});
+    if (applied && isKnownRedacted(applied)) sdk.makeReplaced();
+
+    // Include the validated applied edit (which may have arrived as a standalone relation).
+    // Revision merging keeps a newer live edit, and uses the already-decrypted edit when mapped.
+    const rawEvent = replacement
+      ? {
+          ...row.event,
+          unsigned: {
+            ...row.getUnsigned(),
+            'm.relations': { ...row.getUnsigned()['m.relations'], 'm.replace': replacement.event },
+          },
+        }
+      : withoutRawReplacement(row.event);
+    mergeSameIdEventRevision({
+      liveEvent: sdk,
+      rawEvent,
+      // An unreadable replacement must have SDK-owned key retries, not this read's lease.
+      mapEvent: (raw) =>
+        replacement && raw.event_id === replacement.getId() && !isUnreadableYet(replacement)
+          ? replacement
+          : mapSdkEvent(raw),
+      room,
+    });
+    if (isUnreadableYet(sdk) && row.getClearContent()) {
+      // The SDK owns decryption of its event; the view's abort still releases its copies.
+      void mx.decryptEventIfNeeded(sdk).catch(() => undefined);
+    }
+    return sdk;
+  });
+  return isCurrent() ? { events: display, edits, complete } : emptyHistory();
 };
 
 export const loadForkHopHistory = (
   sources: ThreadHistorySources,
   roomId: string,
   threadId: string,
-  forkPointId: string
+  forkPointId: string,
+  { reuseLiveRows = false }: { reuseLiveRows?: boolean } = {}
 ): Promise<ThreadHistory> => {
   const { mx, room, isCurrent } = sources;
   const parent = resolveHopRoom(mx, room, roomId);
@@ -316,6 +379,6 @@ export const loadForkHopHistory = (
       isCurrent: () => isCurrent() && resolveHopRoom(mx, room, roomId) === parent,
     },
     threadId,
-    { forkPointId }
+    { forkPointId, reuseLiveRows }
   );
 };
