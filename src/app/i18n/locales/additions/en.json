@@ -684,10 +684,8 @@
         "updateInstallFailed": "Couldn't restart to install the update. Try again."
       },
       "iosMicrophonePriority": {
-        "title": "Microphone priority",
-        "description": "Use this device's built-in microphone for dictation and voice messages so Bluetooth headphones stay in high-quality audio mode.",
-        "system": "System default",
-        "builtIn": "Built-in microphone"
+        "title": "Prefer built-in microphone",
+        "description": "Record dictation and voice messages from this device so Bluetooth headphones stay in high-quality audio mode."
       },
       "mediaCompression": {
         "title": "Media compression",

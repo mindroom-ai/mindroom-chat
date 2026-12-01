@@ -668,10 +668,8 @@
         "updateInstallFailed": "无法重启以安装更新，请重试。"
       },
       "iosMicrophonePriority": {
-        "title": "麦克风优先级",
-        "description": "使用此设备的内置麦克风进行语音输入和录制语音消息，让蓝牙耳机保持在高音质模式。",
-        "system": "系统默认",
-        "builtIn": "内置麦克风"
+        "title": "优先使用内置麦克风",
+        "description": "使用此设备进行语音输入和录制语音消息，让蓝牙耳机保持在高音质模式。"
       },
       "mediaCompression": {
         "title": "媒体压缩",

@@ -668,10 +668,8 @@
         "updateInstallFailed": "アップデートをインストールするための再起動に失敗しました。もう一度試してください。"
       },
       "iosMicrophonePriority": {
-        "title": "マイクの優先設定",
-        "description": "音声入力やボイスメッセージの録音にこのデバイスの内蔵マイクを使うと、Bluetoothヘッドホンを高音質モードのまま使えます。",
-        "system": "システムのデフォルト",
-        "builtIn": "内蔵マイク"
+        "title": "内蔵マイクを優先",
+        "description": "音声入力やボイスメッセージの録音にこのデバイスを使うと、Bluetoothヘッドホンを高音質モードのまま使えます。"
       },
       "mediaCompression": {
         "title": "メディア圧縮",

@@ -33,8 +33,22 @@ vi.mock('../../ui/SettingTile', () => ({
 }));
 
 vi.mock('folds', () => ({
-  Switch: ({ value, onChange }: { value: boolean; onChange: (on: boolean) => void }) => (
-    <button type="button" role="switch" aria-checked={value} onClick={() => onChange(!value)} />
+  Switch: ({
+    'aria-label': label,
+    value,
+    onChange,
+  }: {
+    'aria-label': string;
+    value: boolean;
+    onChange: (on: boolean) => void;
+  }) => (
+    <button
+      type="button"
+      role="switch"
+      aria-label={label}
+      aria-checked={value}
+      onClick={() => onChange(!value)}
+    />
   ),
 }));
 
@@ -122,7 +136,9 @@ afterEach(() => {
 });
 
 describe('Chats settings page', () => {
-  it('lets iOS users choose Microphone priority after the voice shortcut without roaming it', () => {
+  const microphoneSwitch = { role: 'switch', 'aria-label': 'Prefer built-in microphone' };
+
+  it('lets native iOS users toggle the built-in microphone after the voice shortcut without roaming it', () => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
     const storageKey = pendingRoamingSettingsKey('@alice:example.org', 'ALICEPHONE');
@@ -136,26 +152,24 @@ describe('Chats settings page', () => {
     expect(focusIds[focusIds.indexOf('voiceHoldShortcut') + 1]).toBe('iosMicrophonePriority');
 
     const tile = editorSection.findByProps({ 'data-focus-id': 'iosMicrophonePriority' });
-    const picker = tile.findByProps({ 'data-choice-label': 'Microphone priority' });
-    expect(picker.props['data-choice-value']).toBe('system');
-    expect(picker.findAllByType('button').map((button) => button.children.join(''))).toEqual([
-      'System default',
-      'Built-in microphone',
-    ]);
+    const toggle = tile.findByProps(microphoneSwitch);
+    expect(toggle.props['aria-checked']).toBe(false);
+    expect(getSettings().iosMicrophonePriority).toBe('system');
 
     for (const value of ['builtIn', 'system'] as const) {
       act(() => {
-        picker.findByProps({ 'data-choice-option': value }).props.onClick();
+        toggle.props.onClick();
       });
-      expect(picker.props['data-choice-value']).toBe(value);
+      expect(toggle.props['aria-checked']).toBe(value === 'builtIn');
       expect(getSettings().iosMicrophonePriority).toBe(value);
       expect(store.get(pendingRoamingSettingsAtom).values).toEqual({});
     }
   });
 
-  it('hides Microphone priority on the web', () => {
+  it('hides the built-in microphone switch on the web', () => {
     renderChats();
 
+    expect(renderer.root.findAllByProps(microphoneSwitch)).toEqual([]);
     expect(renderer.root.findAllByProps({ 'data-focus-id': 'iosMicrophonePriority' })).toEqual([]);
   });
 

@@ -684,10 +684,8 @@
         "updateInstallFailed": "Kan niet opnieuw opstarten om de update te installeren. Probeer het opnieuw."
       },
       "iosMicrophonePriority": {
-        "title": "Microfoonvoorkeur",
-        "description": "Gebruik de ingebouwde microfoon van dit apparaat om te dicteren en spraakberichten op te nemen, zodat je Bluetooth-koptelefoon in de modus voor hoge geluidskwaliteit blijft.",
-        "system": "Systeemstandaard",
-        "builtIn": "Ingebouwde microfoon"
+        "title": "Voorkeur voor ingebouwde microfoon",
+        "description": "Dicteer en neem spraakberichten op met dit apparaat, zodat je Bluetooth-koptelefoon in de modus voor hoge geluidskwaliteit blijft."
       },
       "mediaCompression": {
         "title": "Mediacompressie",

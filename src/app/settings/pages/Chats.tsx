@@ -1,11 +1,11 @@
 import { useState } from 'react';
+import { Switch } from 'folds';
 import type { ParseKeys } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { ImagePack } from '../../emoji/custom/ImagePack';
 import { ImagePackView } from '../../emoji/packs/ImagePackView';
 import { isMacOS } from '../../lib/user-agent';
 import { isNativeIOS } from '../../native/nativeSso';
-import { IOS_MICROPHONE_PRIORITIES } from '../../preferences/iosMicrophonePriority';
 import {
   MEDIA_COMPRESSION_PRESETS,
   type MediaCompressionPreset,
@@ -57,22 +57,19 @@ function MediaCompressionTile() {
 function IosMicrophonePriorityTile() {
   const { t } = useTranslation();
   const [priority, setPriority] = useSetting(settingsAtom, 'iosMicrophonePriority');
-  const label = t('featureUi.settings.iosMicrophonePriority.title');
+  const title = t('featureUi.settings.iosMicrophonePriority.title');
 
   return (
     <SettingTile
       focusId="iosMicrophonePriority"
-      title={label}
+      title={title}
       description={t('featureUi.settings.iosMicrophonePriority.description')}
       after={
-        <ChoiceButton
-          label={label}
-          value={priority}
-          choices={IOS_MICROPHONE_PRIORITIES.map((value) => ({
-            value,
-            label: t(`featureUi.settings.iosMicrophonePriority.${value}`),
-          }))}
-          onChoose={setPriority}
+        <Switch
+          variant="Primary"
+          aria-label={title}
+          value={priority === 'builtIn'}
+          onChange={(on: boolean) => setPriority(on ? 'builtIn' : 'system')}
         />
       }
     />

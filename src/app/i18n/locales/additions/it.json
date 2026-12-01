@@ -700,10 +700,8 @@
         "updateInstallFailed": "Impossibile riavviare per installare l’aggiornamento. Riprova."
       },
       "iosMicrophonePriority": {
-        "title": "Priorità del microfono",
-        "description": "Usa il microfono integrato di questo dispositivo per la dettatura e i messaggi vocali, così le cuffie Bluetooth restano in modalità audio di alta qualità.",
-        "system": "Predefinito di sistema",
-        "builtIn": "Microfono integrato"
+        "title": "Preferisci il microfono integrato",
+        "description": "Usa questo dispositivo per dettare e registrare messaggi vocali, così le cuffie Bluetooth restano in modalità audio di alta qualità."
       },
       "mediaCompression": {
         "title": "Compressione multimediale",

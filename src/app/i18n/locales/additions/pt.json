@@ -700,10 +700,8 @@
         "updateInstallFailed": "Não foi possível reiniciar para instalar a atualização. Tente novamente."
       },
       "iosMicrophonePriority": {
-        "title": "Prioridade do microfone",
-        "description": "Use o microfone integrado deste dispositivo para ditar e gravar mensagens de voz. Assim, os fones de ouvido Bluetooth permanecem no modo de áudio de alta qualidade.",
-        "system": "Padrão do sistema",
-        "builtIn": "Microfone integrado"
+        "title": "Preferir o microfone integrado",
+        "description": "Use este dispositivo para ditar e gravar mensagens de voz. Assim, os fones de ouvido Bluetooth continuam no modo de áudio de alta qualidade."
       },
       "mediaCompression": {
         "title": "Compressão de mídia",

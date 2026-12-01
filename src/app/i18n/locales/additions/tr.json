@@ -684,10 +684,8 @@
         "updateInstallFailed": "Güncellemeyi yüklemek için yeniden başlatılamadı. Tekrar deneyin."
       },
       "iosMicrophonePriority": {
-        "title": "Mikrofon önceliği",
-        "description": "Bluetooth kulaklığınızın yüksek kaliteli ses modunda kalması için dikte ederken ve sesli mesaj kaydederken bu cihazın yerleşik mikrofonunu kullanın.",
-        "system": "Sistem varsayılanı",
-        "builtIn": "Yerleşik mikrofon"
+        "title": "Yerleşik mikrofonu tercih et",
+        "description": "Bluetooth kulaklığınızın yüksek kaliteli ses modunda kalması için dikte ve sesli mesaj kayıtlarını bu cihazla yapın."
       },
       "mediaCompression": {
         "title": "Medya sıkıştırma",

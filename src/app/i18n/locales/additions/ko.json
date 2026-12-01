@@ -668,10 +668,8 @@
         "updateInstallFailed": "업데이트를 설치하기 위해 다시 시작하지 못했습니다. 다시 시도하세요."
       },
       "iosMicrophonePriority": {
-        "title": "마이크 우선순위",
-        "description": "받아쓰기와 음성 메시지 녹음에 이 기기의 내장 마이크를 사용하면 Bluetooth 헤드폰을 고음질 모드로 유지할 수 있습니다.",
-        "system": "시스템 기본값",
-        "builtIn": "내장 마이크"
+        "title": "내장 마이크 우선 사용",
+        "description": "받아쓰기와 음성 메시지 녹음에 이 기기를 사용하면 블루투스 헤드폰을 고음질 모드로 유지할 수 있습니다."
       },
       "mediaCompression": {
         "title": "미디어 압축",

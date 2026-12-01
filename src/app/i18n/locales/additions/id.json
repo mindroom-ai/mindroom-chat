@@ -668,10 +668,8 @@
         "updateInstallFailed": "Tidak dapat memulai ulang untuk memasang pembaruan. Coba lagi."
       },
       "iosMicrophonePriority": {
-        "title": "Prioritas mikrofon",
-        "description": "Gunakan mikrofon bawaan perangkat ini untuk mendikte dan merekam pesan suara agar headphone Bluetooth tetap dalam mode audio berkualitas tinggi.",
-        "system": "Bawaan sistem",
-        "builtIn": "Mikrofon bawaan"
+        "title": "Utamakan mikrofon bawaan",
+        "description": "Gunakan perangkat ini untuk mendikte dan merekam pesan suara agar headphone Bluetooth tetap dalam mode audio berkualitas tinggi."
       },
       "mediaCompression": {
         "title": "Kompresi media",

@@ -668,10 +668,8 @@
         "updateInstallFailed": "無法重新啟動以安裝更新，請再試一次。"
       },
       "iosMicrophonePriority": {
-        "title": "麥克風優先順序",
-        "description": "使用此裝置的內建麥克風進行語音輸入和錄製語音訊息，讓藍牙耳機維持在高音質模式。",
-        "system": "系統預設",
-        "builtIn": "內建麥克風"
+        "title": "優先使用內建麥克風",
+        "description": "透過此裝置進行語音輸入及錄製語音訊息，讓藍牙耳機維持在高音質模式。"
       },
       "mediaCompression": {
         "title": "媒體壓縮",
