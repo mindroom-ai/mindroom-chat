@@ -8,6 +8,7 @@ import {
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
 import { withBundledEditRoom } from '../../matrix/client/bundledEditRoom';
+import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import {
   cloneRawEvent,
@@ -252,11 +253,10 @@ export const readThreadHistory = async (
   hydrateCachedEvents({ room: detachedRoom, events });
   if (scheduler) {
     const encrypted = new Set(events.flatMap((event) => [event, getAppliedEdit(event) ?? event]));
-    await Promise.all(
-      [...encrypted]
-        .filter((event) => event.isEncrypted())
-        .map((event) => decryptWithoutCacheWriteThrough(mx, event))
-    );
+    const copies = [...encrypted].filter((event) => event.isEncrypted());
+    const decryptions = copies.map((event) => decryptWithoutCacheWriteThrough(mx, event));
+    if (signal && copies.length) releaseDetachedDecryptionsOnAbort(mx, copies, signal);
+    await Promise.all(decryptions);
     hydrateCachedEvents({ room: detachedRoom, events });
   }
   if (!isCurrent()) return emptyHistory();
