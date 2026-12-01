@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -111,7 +111,8 @@ const mount = ({
       return new DOMRect(0, rowTop() + offset, 80, 22);
     };
   };
-  function Timeline() {
+  function Timeline({ beforeLedgerCommit }: { beforeLedgerCommit?: () => void }) {
+    useLayoutEffect(() => beforeLedgerCommit?.(), [beforeLedgerCommit]);
     useFooterBottomPin(pinFooter ? scroll : null, probeRef, followLatestRows, widthReflowRef);
     const narrow = scroll.clientWidth < 800;
     const sizing = useMemo(
@@ -150,7 +151,8 @@ const mount = ({
       </div>
     );
   }
-  const commit = () => flushSync(() => root.render(<Timeline />));
+  const commit = (beforeLedgerCommit?: () => void) =>
+    flushSync(() => root.render(<Timeline beforeLedgerCommit={beforeLedgerCommit} />));
   commit();
   if (initialTop !== 0) {
     scroll.scrollTop = initialTop;
@@ -338,6 +340,28 @@ it('follows the live end when a taller viewport clamps the old bottom to zero be
     expect(timeline.followLatestRows).toHaveBeenCalledOnce();
     expect(scroll.scrollHeight).toBe(1400);
     expect(scroll.scrollTop).toBe(600);
+  } finally {
+    timeline.unmount();
+  }
+});
+
+it('follows the live end when a fitting thread starts scrolling during the panel commit', async () => {
+  const timeline = mount({ pinFooter: true, itemCount: 6, threadId: 'ferry-log' });
+  const { scroll, layout } = timeline;
+  try {
+    scroll.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(scroll.scrollTop).toBe(0);
+    expect(scroll.scrollHeight).toBe(scroll.clientHeight);
+
+    timeline.commit(() => {
+      // With reduced motion the panel takes its full width before the ledger's layout effect.
+      layout.width = 510;
+      layout.renderedScrollHeight = 1100;
+    });
+    timeline.reportFooter();
+    expect(timeline.followLatestRows).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+    expect(scroll.scrollTop).toBe(500);
   } finally {
     timeline.unmount();
   }

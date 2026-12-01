@@ -295,11 +295,20 @@ export const useWidthReflowAnchor = ({
 
   const commit = (v: TimelineVirtualizer, session?: WidthReflowSession) => {
     const inner = virtualInnerRef.current;
-    if (!scroll || !inner || !clientWidth) {
+    const committedWidth = scroll?.clientWidth ?? 0;
+    if (!scroll || !inner || !committedWidth) {
       committed.current = undefined;
       clearBlock();
       return;
     }
+    // A sibling can resize the scroller in this commit. Keep the old geometry until capture.
+    if (
+      !resettingView &&
+      !sessionRef.current &&
+      previous?.scroll === scroll &&
+      widthChangedFrom(previous.clientWidth, committedWidth)
+    )
+      return;
     const { clientHeight, scrollHeight } = scroll;
     // Ignore sizer-only changes. The preceding sibling also catches a toggle or loading
     // placeholder disappearing while scrollHeight is still floored by the viewport.
@@ -326,8 +335,8 @@ export const useWidthReflowAnchor = ({
     committed.current = {
       scroll,
       inner,
-      clientWidth,
-      viewWidth: view?.width ?? previous?.viewWidth ?? clientWidth,
+      clientWidth: committedWidth,
+      viewWidth: view?.width ?? previous?.viewWidth ?? committedWidth,
       clientHeight,
       scrollHeight,
       scrollTop: scroll.scrollTop,
