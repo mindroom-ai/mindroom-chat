@@ -32,3 +32,42 @@ it('mounts an active header at its previous slot count, then checks the real wid
     measure.mockRestore();
   }
 });
+
+it('reuses matching geometry across mounts and passive activation, but not different actions or font scale', () => {
+  function Header({ passive, signature }: { passive?: boolean; signature: string }) {
+    const { headerRef, mandatoryTailRef } = usePhoneHeaderSlots(true, passive, signature);
+    return (
+      <header ref={headerRef}>
+        <div ref={mandatoryTailRef}>
+          <button data-room-more-options />
+        </div>
+      </header>
+    );
+  }
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390);
+  const boxWidth = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(40);
+  const measure = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(0, 0, 40, 40));
+  try {
+    render(<Header signature="base" />).unmount();
+    expect(measure).toHaveBeenCalled();
+    measure.mockClear();
+    render(<Header signature="base" />).unmount();
+    const parked = render(<Header passive signature="base" />);
+    parked.rerender(<Header signature="base" />);
+    expect(measure).not.toHaveBeenCalled();
+    parked.rerender(<Header signature="new-action" />);
+    expect(measure).toHaveBeenCalled();
+    measure.mockClear();
+    boxWidth.mockReturnValue(50);
+    parked.rerender(<Header passive signature="new-action" />);
+    parked.rerender(<Header signature="new-action" />);
+    expect(measure).toHaveBeenCalled();
+    parked.unmount();
+  } finally {
+    width.mockRestore();
+    boxWidth.mockRestore();
+    measure.mockRestore();
+  }
+});

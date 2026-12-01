@@ -269,16 +269,14 @@ export function RoomViewHeader({
   const room = useRoom();
   const { t } = useTranslation();
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
-  const fixedActions = pluginPanels
-    .filter(({ placement }) => placement === 'row')
-    .map(({ id }) => `panel:${id}`)
-    .concat(
-      pluginActions.filter(({ placement }) => placement === 'row').map(({ id }) => `action:${id}`)
-    );
+  const signature = JSON.stringify([
+    Boolean(calls),
+    ...pluginPanels.filter(({ placement }) => placement === 'row').map(({ id }) => id),
+  ]);
   const { slots, headerRef, callGroupRef, mandatoryTailRef } = usePhoneHeaderSlots(
     mobile,
     passive,
-    JSON.stringify([Boolean(calls), fixedActions])
+    signature
   );
   const mx = useMatrixClient();
   const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents);

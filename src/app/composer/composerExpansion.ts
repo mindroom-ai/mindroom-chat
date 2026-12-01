@@ -68,8 +68,7 @@ export const useComposerFocus = (
     (root: HTMLElement | null) => {
       stopWatching.current?.();
       stopWatching.current = undefined;
-      if (!root) return;
-      if (!watch) {
+      if (!root || !watch) {
         setFocused(false);
         return;
       }

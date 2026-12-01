@@ -43,6 +43,7 @@ describe('createThreadOpenSeedSession', () => {
       shouldScrollToLatestOnOpen: false,
     });
 
+    expect(room.findEventById).toHaveBeenCalledTimes(1);
     expect(session.applyInitialRoomThreadSeed()).toBe(true);
     expect(supplemental).toHaveBeenCalledWith('$root', [root, reply]);
     // The edit is hydrated into the room's timeline set with the visible events.

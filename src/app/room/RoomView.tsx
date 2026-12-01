@@ -159,6 +159,25 @@ const useTypeToCompose = (focusComposer: (evt: KeyboardEvent) => boolean, enable
  * column's width, so a thread never moves between composers.
  */
 export function RoomView(props: RoomViewProps) {
+  const headerProps = useMemo(() => {
+    const {
+      room: _room,
+      eventId: _event,
+      threadId: _thread,
+      forkAt: _fork,
+      crossRoomFork: _crossRoomFork,
+      onExitCrossRoomFork: _onExit,
+      focusEventInRoom: _focus,
+      entryKey: _entryKey,
+      entryPushed: _pushed,
+      entryReturned: _returned,
+      hasMindroomAgents: _hasAgents,
+      onThreadLoadError: _onLoadError,
+      besideWhileSecond: _beside,
+      ...headerProps
+    } = props;
+    return headerProps;
+  }, [props]);
   const {
     room,
     eventId,
@@ -173,41 +192,7 @@ export function RoomView(props: RoomViewProps) {
     hasMindroomAgents,
     onThreadLoadError,
     besideWhileSecond = false,
-    headerProps,
-  } = useMemo(() => {
-    const {
-      room,
-      eventId,
-      threadId,
-      forkAt,
-      crossRoomFork,
-      onExitCrossRoomFork,
-      focusEventInRoom,
-      entryKey,
-      entryPushed,
-      entryReturned,
-      hasMindroomAgents,
-      onThreadLoadError,
-      besideWhileSecond,
-      ...headerProps
-    } = props;
-    return {
-      room,
-      eventId,
-      threadId,
-      forkAt,
-      crossRoomFork,
-      onExitCrossRoomFork,
-      focusEventInRoom,
-      entryKey,
-      entryPushed,
-      entryReturned,
-      hasMindroomAgents,
-      onThreadLoadError,
-      besideWhileSecond,
-      headerProps,
-    };
-  }, [props]);
+  } = props;
   const { t } = useTranslation();
   const client = useMatrixClient();
   const editor = useEditor();
