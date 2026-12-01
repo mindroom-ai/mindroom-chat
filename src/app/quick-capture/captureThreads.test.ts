@@ -269,6 +269,38 @@ describe('readCaptureThreads', () => {
     expect(copied('@mindroom_helper:elsewhere')?.copyText).toBe(body);
   });
 
+  it('shows the tool badge for a restart-only reply without changing its copy text', () => {
+    const body = '**[Response interrupted by service restart]**';
+    const reply = message(
+      '$reply',
+      {
+        msgtype: 'm.text',
+        body,
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.ai_run': { version: 1, status: 'streaming', tools: { count: 3 } },
+      },
+      500,
+      AGENT
+    );
+    const room = makeRoom({ loaded: [reply] });
+    mocks.read.mockReturnValue({
+      ...QUIET,
+      lastReply: {
+        eventId: '$reply',
+        senderId: AGENT,
+        ts: 500,
+        preview: { kind: 'text', text: '🔧 3 tools' },
+      },
+    });
+
+    const [thread] = readCaptureThreads(mx, room, [makeEntry('$t')], t, NOW);
+
+    expect(thread?.reply()).toMatchObject({
+      replyText: '🔧 t:sharedUi.threadPreviews.tools',
+      copyText: body,
+    });
+  });
+
   it('says which threads are pinned, from the room state', () => {
     const pinned = new MatrixEvent({
       type: 'm.room.pinned_events',

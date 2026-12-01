@@ -212,6 +212,52 @@ describe('resolveThreadPresentationSnapshot', () => {
     expect(presentation.lastSenderDisplayName).toBe('Alice');
   });
 
+  it('drops the cached thinking preview when that reply ends with only a restart notice', () => {
+    const sender = '@mindroom_parcel:example.org';
+    const reply = new MatrixEvent({
+      event_id: '$parcel-reply',
+      room_id: '!room:example.org',
+      sender,
+      type: 'm.room.message',
+      origin_server_ts: 2,
+      content: {
+        msgtype: 'm.text',
+        body: 'Thinking...',
+        'io.mindroom.stream_status': 'streaming',
+        'm.relates_to': { event_id: '$root', rel_type: RelationType.Thread },
+      },
+    });
+    reply.makeReplaced(
+      new MatrixEvent({
+        ...reply.event,
+        event_id: '$parcel-reply-edit',
+        origin_server_ts: 3,
+        content: {
+          msgtype: 'm.text',
+          body: '* Restart notice',
+          'io.mindroom.stream_status': 'interrupted',
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: '**[Response interrupted by service restart]**',
+          },
+          'm.relates_to': { event_id: '$parcel-reply', rel_type: RelationType.Replace },
+        },
+      })
+    );
+
+    const presentation = resolveThreadPresentationSnapshot({
+      room,
+      threadRootId: '$root',
+      thread: { events: [reply], timeline: [reply] },
+      fallbackLatestReplyPreviewText: 'Thinking...',
+      fallbackLatestReplyTs: 2,
+      fallbackLastSenderId: sender,
+    });
+
+    expect(presentation.latestReplyPreviewText).toBeUndefined();
+    expect(presentation.latestReplyTs).toBeUndefined();
+  });
+
   it('shows the post-tool answer preview for a finished agent reply whose edit carries outer-only ai_run', () => {
     const rootEvent = makeRootEvent('$root', 'Check status');
     const reply = new MatrixEvent({

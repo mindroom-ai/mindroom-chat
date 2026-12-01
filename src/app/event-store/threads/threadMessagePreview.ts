@@ -293,9 +293,13 @@ let bodyPreviewCacheChars = 0;
 
 const analyzeBodyPreview = (
   body: string,
+  tidy: (text: string) => string,
   preferPostToolAnswer: boolean,
   stripRestartMarkers: boolean
 ): BodyPreviewAnalysis => {
+  if (tidy !== toOneLine) {
+    return computeBodyPreview(body, tidy, preferPostToolAnswer, stripRestartMarkers);
+  }
   const cacheKey = `${preferPostToolAnswer ? '1' : '0'}${stripRestartMarkers ? '1' : '0'}\0${body}`;
   const cached = bodyPreviewCache.get(cacheKey);
   if (cached) {
@@ -338,8 +342,9 @@ const getMediaFallbackPreview = (content: Record<string, unknown>): ThreadPrevie
 
 // The preview text and the origin of its generated copy come from one
 // analysis, so a localized preview reads the body once.
-export const resolveThreadPreview = (
-  content: Record<string, unknown> | null | undefined
+const resolvePreview = (
+  content: Record<string, unknown> | null | undefined,
+  tidy: (text: string) => string
 ): ThreadPreview => {
   if (!content || !isRecord(content)) return NO_PREVIEW;
 
@@ -365,7 +370,7 @@ export const resolveThreadPreview = (
   const preferPostToolAnswer = isFinishedAgentReply(content) && !isLongText;
   const bodyAnalysis =
     typeof previewContent.body === 'string'
-      ? analyzeBodyPreview(previewContent.body, preferPostToolAnswer, isAgentContent)
+      ? analyzeBodyPreview(previewContent.body, tidy, preferPostToolAnswer, isAgentContent)
       : undefined;
   if (bodyAnalysis?.preview.text) {
     if (isLongText && aiRunToolCount > 0 && isThinkingPlaceholderBody(previewContent)) {
@@ -382,9 +387,17 @@ export const resolveThreadPreview = (
     return NO_PREVIEW;
   }
 
-  if (isLongText) return NO_PREVIEW;
   return getMediaFallbackPreview(previewContent) ?? NO_PREVIEW;
 };
+
+export const resolveThreadPreview = (
+  content: Record<string, unknown> | null | undefined
+): ThreadPreview => resolvePreview(content, toOneLine);
+
+/** The content-aware preview with its lines kept, for a view that shows the whole reply. */
+export const resolveThreadBodyPreview = (
+  content: Record<string, unknown> | null | undefined
+): ThreadPreview => resolvePreview(content, toTidyLines);
 
 /**
  * A message body cleaned as its preview is (the reply quote, Markdown and math syntax dropped, the
