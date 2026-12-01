@@ -231,7 +231,7 @@ export default function ResolveOldThreadsDialog({
                     <Text
                       as="span"
                       size="T200"
-                      priority="300"
+                      priority="400"
                       id={metaId}
                       className={css.ThreadMeta}
                     >
