@@ -388,4 +388,23 @@ describe('ISSUE-207 P2.2 commit 1: cacheStore ledger', () => {
     expect(await readMeta(db, ROOM_ID, THREAD_ID)).toBeUndefined();
     expect(await readMeta(db, ROOM_ID, '')).toMatchObject({ lastOpenedTs: 200 });
   });
+
+  it('settles a stamp queued during sign-out without recreating the deleted cache', async () => {
+    const cacheStore = await import('../index');
+    const db = (await cacheStore.openCacheStore(SESSION_ID))!;
+    const transaction = db.transaction.bind(db);
+    const started = Promise.withResolvers<void>();
+    vi.spyOn(db, 'transaction').mockImplementationOnce((...args) => {
+      const txn = transaction(...args);
+      started.resolve();
+      return txn;
+    });
+
+    const first = cacheStore.noteRoomOpened(SESSION_ID, ROOM_ID);
+    await started.promise;
+    const queued = cacheStore.noteThreadOpened(SESSION_ID, ROOM_ID, THREAD_ID);
+    await Promise.all([first, queued, cacheStore.deleteCacheStoreDb(SESSION_ID)]);
+
+    expect(await indexedDB.databases()).toEqual([]);
+  });
 });

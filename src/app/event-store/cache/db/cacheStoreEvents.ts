@@ -1969,8 +1969,11 @@ const pendingOpenStamps = new Map<
 >();
 
 const drainOpenStamps = async (sessionId: string, entries: Map<string, OpenStamp>) => {
+  const isCurrent = ([, { lease }]: [string, OpenStamp]) => isCacheStoreWriteLeaseCurrent(lease);
+  const queued = [...entries].filter(isCurrent);
+  if (!queued.length) return; // A queued stamp must not reopen a deleted account's cache.
   const db = await openCacheStore(sessionId);
-  const live = [...entries].filter(([, entry]) => isCacheStoreWriteLeaseCurrent(entry.lease));
+  const live = queued.filter(isCurrent);
   if (!db || !live.length) return;
 
   await new Promise<void>((resolve, reject) => {

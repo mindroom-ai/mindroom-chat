@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ClientEvent,
+  EventType,
   MatrixEventEvent,
   RelationType,
   RoomEvent,
@@ -8,6 +9,7 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
+import { RelationsEvent, type Relations } from 'matrix-js-sdk/lib/models/relations';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
   createPreferLiveEventMapper,
@@ -29,6 +31,7 @@ import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
+import { getEventReactions } from '../../matrix/room';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { loadThreadForkPrefix, type ThreadForkPrefix } from './loadThreadForkPrefix';
 
@@ -47,7 +50,7 @@ const resolveHopRoom = (
 ): Room | undefined => {
   if (hopRoomId === currentRoom.roomId) return currentRoom;
   const candidate = mx.getRoom(hopRoomId);
-  return isJoinedRoom(candidate) ? candidate ?? undefined : undefined;
+  return isJoinedRoom(candidate) ? (candidate ?? undefined) : undefined;
 };
 
 const uniqueEvents = (events: (MatrixEvent | null | undefined)[]): MatrixEvent[] => {
@@ -165,8 +168,8 @@ const NOT_A_FORK: ThreadForkPrefix = { events: [] };
  * loaded again when the root's ID or its reference changes, and the loaded one shows meanwhile
  * while the reference stays; another copy of the same root (the SDK's replacing the cache's)
  * keeps it, also while that copy waits to be decrypted. Edits the
- * parents' messages get later show in the events it holds; a redaction of one, or a membership
- * change in any parent room, loads it again.
+ * parents' messages get later show in the events it holds, and a change to their reactions
+ * refreshes the rows. A message redaction or parent-room membership change loads it again.
  */
 export const useThreadForkPrefix = (
   room: Room,
@@ -240,7 +243,61 @@ export const useThreadForkPrefix = (
     prefixRoomIds.forEach((id) => {
       if (id !== room.roomId) membershipRoomIds.add(id);
     });
+    const reactions = new Set<Relations>();
+    const reactionChanges = [
+      RelationsEvent.Add,
+      RelationsEvent.Remove,
+      RelationsEvent.Redaction,
+    ] as const;
+    let current = true;
+    let reactionRefreshQueued = false;
+    const refreshReactions = () => {
+      if (reactionRefreshQueued) return;
+      reactionRefreshQueued = true;
+      queueMicrotask(() => {
+        reactionRefreshQueued = false;
+        if (!current) return;
+        // The SDK can announce decryption just before inserting the annotation in its collection.
+        watchReactions();
+        refresh();
+      });
+    };
+    const watchReactions = () => {
+      for (const prefixEvent of prefixEvents) {
+        const id = prefixEvent.getId();
+        const timeline = resolveHopRoom(
+          mx,
+          room,
+          prefixEvent.getRoomId() ?? room.roomId
+        )?.getUnfilteredTimelineSet?.();
+        const collection = id && timeline ? getEventReactions(timeline, id) : undefined;
+        if (!collection || reactions.has(collection)) continue;
+        reactions.add(collection);
+        reactionChanges.forEach((name) => collection.on(name, refreshReactions));
+      }
+    };
+    // A first reaction has no collection to listen to yet. Once subscribed, removals (including
+    // redactions, which lose their target when pruned) are reported by the collection itself.
+    const onAnnotation = (event: MatrixEvent) => {
+      if (event.getType() !== EventType.Reaction) return;
+      const relation = event.getRelation();
+      const roomId = event.getRoomId();
+      if (
+        relation?.rel_type === RelationType.Annotation &&
+        roomId &&
+        prefixRoomIds.has(roomId) &&
+        prefixEvents.some(
+          (row) => row.getId() === relation.event_id && (row.getRoomId() ?? room.roomId) === roomId
+        )
+      )
+        refreshReactions();
+    };
+    watchReactions();
     const onChange = (event: MatrixEvent) => {
+      if (event.getType() === EventType.Reaction) {
+        onAnnotation(event);
+        return;
+      }
       // A held message decrypted or took an edit in place.
       if (held.has(event)) {
         refresh();
@@ -275,11 +332,19 @@ export const useThreadForkPrefix = (
     mx.on(ClientEvent.Event, onChange);
     mx.on(MatrixEventEvent.Decrypted, onChange);
     mx.on(MatrixEventEvent.Replaced, onChange);
+    mx.on(RoomEvent.Timeline, onAnnotation);
+    mx.on(RoomEvent.LocalEchoUpdated, onAnnotation);
     if (membershipRoomIds.size > 0) {
       mx.on(RoomEvent.MyMembership, onMembershipChange);
       mx.on(ClientEvent.Room, onMembershipChange);
     }
     return () => {
+      current = false;
+      reactions.forEach((collection) =>
+        reactionChanges.forEach((name) => collection.removeListener(name, refreshReactions))
+      );
+      mx.removeListener(RoomEvent.Timeline, onAnnotation);
+      mx.removeListener(RoomEvent.LocalEchoUpdated, onAnnotation);
       mx.removeListener(ClientEvent.Event, onChange);
       mx.removeListener(MatrixEventEvent.Decrypted, onChange);
       mx.removeListener(MatrixEventEvent.Replaced, onChange);

@@ -274,26 +274,36 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     messageSpacing: settings.messageSpacing,
     hideActivity: settings.hideActivity,
   });
-  const { threadTimelineSet, threadEventMap } = threadState;
-  // Mounted rows already repaint on decryption. The plans also read offscreen rows and edits.
+  const { threadTimelineSet } = threadState;
+  // The row renderer watches mounted events and edits; plans also depend on offscreen ones.
   useEffect(() => {
+    let queued = false;
+    let current = true;
     const onDecrypted = (event: MatrixEvent) => {
+      const indexes = threadEventIndexMapRef.current;
       if (
-        threadEventMap?.has(event.getId() ?? '') ||
-        threadEventMap?.has(event.getAssociatedId() ?? '')
+        queued ||
+        (!indexes.has(event.getId() ?? '') && !indexes.has(event.getAssociatedId() ?? ''))
       )
-        forceDataRender();
+        return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        if (current) forceDataRender();
+      });
     };
     const onThreadUpdate = (thread: Thread) => {
-      if (thread.id !== threadId && threadEventMap?.has(thread.id)) forceDataRender();
+      if (thread.id !== threadId && threadEventIndexMapRef.current.has(thread.id))
+        forceDataRender();
     };
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     room.on(ThreadEvent.Update, onThreadUpdate);
     return () => {
+      current = false;
       mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
       room.removeListener(ThreadEvent.Update, onThreadUpdate);
     };
-  }, [mx, room, threadEventMap, threadId]);
+  }, [mx, room, threadEventIndexMapRef, threadId]);
   const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
   const getRowContent = useMemo(() => {
     void rowDataRevision;

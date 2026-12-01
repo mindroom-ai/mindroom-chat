@@ -1,9 +1,10 @@
 import { EventEmitter } from 'events';
-import { useEffect } from 'react';
+import { useEffect, useMemo, type ComponentType } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   ClientEvent,
   createClient,
+  KnownMembership,
   MatrixEvent,
   Room,
   RoomEvent,
@@ -21,6 +22,10 @@ import {
 } from '../../event-store/engine';
 import { threadForkContent } from '../../event-store/threads/threadFork';
 import { useThreadForkPrefix } from './useThreadForkPrefix';
+import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
+import { usePasteAttachmentPlan } from '../../messages/pasteAttachments';
+import { pasteFileOwnsRow } from '../../timeline/roomTimelineRows';
+import type { ThreadForkPrefix } from './loadThreadForkPrefix';
 
 const session = vi.hoisted(() => ({ value: undefined as { sessionId: string } | undefined }));
 vi.mock('../../matrix/session/useSessionStore', () => ({ useActiveSession: () => session.value }));
@@ -113,16 +118,18 @@ const renderPrefix = async (
   room: Room,
   mx: MatrixClient,
   scheduler: BackfillScheduler,
-  root: MatrixEvent
+  root: MatrixEvent,
+  Rows?: ComponentType<{ prefix: ThreadForkPrefix }>
 ) => {
   const results: ReturnType<typeof useThreadForkPrefix>[] = [];
   let mounts = 0;
   const Probe = ({ shownRoot }: { shownRoot: MatrixEvent }) => {
-    results.push(useThreadForkPrefix(room, shownRoot));
+    const prefix = useThreadForkPrefix(room, shownRoot);
+    results.push(prefix);
     useEffect(() => {
       mounts += 1;
     }, []);
-    return null;
+    return Rows ? <Rows prefix={prefix} /> : null;
   };
   const engine = { scheduler } as unknown as SyncEngine;
   const tree = (shownRoot: MatrixEvent) => (
@@ -474,6 +481,85 @@ describe('useThreadForkPrefix for cross-room forks', () => {
     });
     expect(view.results.at(-1)!.events[1]!.getContent().body).toBe('updated');
     await view.unmount();
+  });
+
+  it('unfolds a parent paste with a new reaction and folds it again when redacted', async () => {
+    const mx = newClient();
+    const source = new Room(sourceRoomId, mx, bob);
+    vi.spyOn(source, 'getMyMembership').mockReturnValue(KnownMembership.Join);
+    vi.spyOn(mx, 'getRoom').mockReturnValue(source);
+    const fileName = 'mindroom-paste-aabbcc.txt';
+    const submission = { 'io.mindroom.submission': { id: 'paste-send' } };
+    const file = makeMsg(sourceRoomId, '$paste', 2, '$p', {
+      msgtype: 'm.file',
+      body: fileName,
+      url: 'mxc://example.org/paste',
+      ...submission,
+    });
+    const caption = makeMsg(sourceRoomId, '$b', 3, '$p', {
+      body: createPasteMarker({ id: 'paste-aabbcc', chars: 24_000, fileName }),
+      ...submission,
+    });
+    session.value = { sessionId: 'session' };
+    cache.byRoom.set(sourceRoomId, [makeMsg(sourceRoomId, '$p', 1), file, caption]);
+    const root = makeMsg(
+      targetRoomId,
+      '$f',
+      10,
+      undefined,
+      threadForkContent({ roomId: sourceRoomId, threadId: '$p', eventId: '$b' })
+    );
+    const timelineSet = source.getUnfilteredTimelineSet();
+    const checkHidden = vi.fn<(hidden: boolean) => void>();
+    function Rows({ prefix }: { prefix: ThreadForkPrefix }) {
+      const { events } = prefix;
+      const input = useMemo(
+        () => ({
+          events,
+          getContent: (event: MatrixEvent) => event.getContent(),
+          isHidden: () => false,
+          keepFile: pasteFileOwnsRow({
+            pinnedIds: new Set(),
+            forksByPoint: new Map(),
+            timelineSetFor: () => timelineSet,
+          }),
+        }),
+        [events]
+      );
+      checkHidden(usePasteAttachmentPlan(input).pasteAttachments.hiddenEventIds.has('$paste'));
+      return null;
+    }
+    const view = await renderPrefix(
+      makeMockRoom(targetRoomId, [root]),
+      mx,
+      {} as BackfillScheduler,
+      root,
+      Rows
+    );
+    try {
+      expect(checkHidden).toHaveBeenLastCalledWith(true);
+      const reaction = new MatrixEvent({
+        event_id: '$reaction',
+        room_id: sourceRoomId,
+        sender: bob,
+        type: 'm.reaction',
+        content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$paste', key: '👍' } },
+      });
+      await act(async () => {
+        await timelineSet.relations.aggregateChildEvent(reaction, timelineSet, file);
+        mx.emit(ClientEvent.Event, reaction);
+      });
+      expect(checkHidden).toHaveBeenLastCalledWith(false);
+      await act(async () => {
+        reaction.makeRedacted(
+          new MatrixEvent({ type: 'm.room.redaction', redacts: '$reaction' }),
+          source
+        );
+      });
+      expect(checkHidden).toHaveBeenLastCalledWith(true);
+    } finally {
+      await view.unmount();
+    }
   });
 
   it('returns empty events for an unjoined source room, reloads when joined, and clears when left', async () => {

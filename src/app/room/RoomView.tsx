@@ -159,25 +159,6 @@ const useTypeToCompose = (focusComposer: (evt: KeyboardEvent) => boolean, enable
  * column's width, so a thread never moves between composers.
  */
 export function RoomView(props: RoomViewProps) {
-  const headerProps = useMemo(() => {
-    const {
-      room: _room,
-      eventId: _event,
-      threadId: _thread,
-      forkAt: _fork,
-      crossRoomFork: _crossRoomFork,
-      onExitCrossRoomFork: _onExit,
-      focusEventInRoom: _focus,
-      entryKey: _entryKey,
-      entryPushed: _pushed,
-      entryReturned: _returned,
-      hasMindroomAgents: _hasAgents,
-      onThreadLoadError: _onLoadError,
-      besideWhileSecond: _beside,
-      ...headerProps
-    } = props;
-    return headerProps;
-  }, [props]);
   const {
     room,
     eventId,
@@ -192,7 +173,13 @@ export function RoomView(props: RoomViewProps) {
     hasMindroomAgents,
     onThreadLoadError,
     besideWhileSecond = false,
+    ...headerProps
   } = props;
+  // A local peek changes state, not incoming props. Keep the header passed to the thread stable.
+  const headerPropsRef = useRef<{ source: RoomViewProps; value: typeof headerProps }>(undefined);
+  if (headerPropsRef.current?.source !== props)
+    headerPropsRef.current = { source: props, value: headerProps };
+  const stableHeaderProps = headerPropsRef.current.value;
   const { t } = useTranslation();
   const client = useMatrixClient();
   const editor = useEditor();
@@ -663,7 +650,7 @@ export function RoomView(props: RoomViewProps) {
           threadFilterState={threadFilterState}
           onFocusComposer={focusScheduleComposer}
           canEditSchedule={canEditThreadSchedule}
-          {...headerProps}
+          {...stableHeaderProps}
         />
         {!peekingForwardOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
       </>
@@ -672,7 +659,7 @@ export function RoomView(props: RoomViewProps) {
       canEditThreadSchedule,
       focusScheduleComposer,
       hasMindroomAgents,
-      headerProps,
+      stableHeaderProps,
       peekingForwardOnly,
       renderedThreadId,
       room,
@@ -737,7 +724,7 @@ export function RoomView(props: RoomViewProps) {
               threadSections={threadState.threadSections}
               onFocusComposer={focusScheduleComposer}
               canEditSchedule={composerShown && !hidden}
-              {...headerProps}
+              {...stableHeaderProps}
             />
             {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
           </>
@@ -793,7 +780,7 @@ export function RoomView(props: RoomViewProps) {
                     threadId={openThreadId}
                     threadFilterState={threadState.threadFilterState}
                     canEditSchedule={false}
-                    {...headerProps}
+                    {...stableHeaderProps}
                   />
                 )}
                 <PageHeroSection>
