@@ -1556,7 +1556,7 @@
         },
         "subtitle": {
           "preTurn": "Vóór de eerste modelaanvraag van dit antwoord.",
-          "idle": "Toen deze thread nog stillag, vóór het antwoord.",
+          "idle": "Vóór dit antwoord, toen het gesprek stillag.",
           "midTurn": "Tussen twee modelaanvragen, na toolaanroep {{n, number}}.",
           "midTurnNoTools": "Tussen twee modelaanvragen.",
           "manual": "Aangevraagd met het compact-commando."

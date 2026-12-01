@@ -1596,7 +1596,7 @@
         },
         "subtitle": {
           "preTurn": "Antes de la primera solicitud al modelo de esta respuesta.",
-          "idle": "Mientras este hilo estaba inactivo, antes de la respuesta.",
+          "idle": "Mientras la conversación estaba inactiva, antes de esta respuesta.",
           "midTurn": "Entre dos solicitudes al modelo, después de la llamada a herramienta {{n, number}}.",
           "midTurnNoTools": "Entre dos solicitudes al modelo.",
           "manual": "Solicitado con el comando de compactación."

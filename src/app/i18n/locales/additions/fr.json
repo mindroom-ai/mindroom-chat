@@ -1596,7 +1596,7 @@
         },
         "subtitle": {
           "preTurn": "Avant la première requête au modèle de cette réponse.",
-          "idle": "Pendant que ce fil était inactif, avant la réponse.",
+          "idle": "Pendant que la conversation était inactive, avant cette réponse.",
           "midTurn": "Entre deux requêtes au modèle, après l’appel d’outil {{n, number}}.",
           "midTurnNoTools": "Entre deux requêtes au modèle.",
           "manual": "Demandé avec la commande de compactage."

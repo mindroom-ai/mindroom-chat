@@ -1540,7 +1540,7 @@
         "label": {
           "running": "Bağlam sıkıştırılıyor…",
           "preTurn": "Yanıttan önce sıkıştırıldı",
-          "idle": "Konu etkin değilken sıkıştırıldı",
+          "idle": "Etkinlik yokken sıkıştırıldı",
           "midTurn": "Bağlam sıkıştırıldı",
           "manual": "İstek üzerine sıkıştırıldı",
           "failed": "Sıkıştırma başarısız oldu",
@@ -1550,13 +1550,13 @@
         "title": "Bağlam sıkıştırıldı",
         "tag": {
           "preTurn": "yanıttan önce",
-          "idle": "konu etkin değilken",
+          "idle": "etkinlik yokken",
           "midTurn": "tur ortasında",
           "manual": "elle"
         },
         "subtitle": {
           "preTurn": "Bu yanıtın modele ilk isteğinden önce.",
-          "idle": "Yanıt gelmeden önce, bu konu etkin değilken.",
+          "idle": "Bu yanıttan önce, konuşmada etkinlik yokken.",
           "midTurn": "İki model isteği arasında, {{n, number}}. araç çağrısından sonra.",
           "midTurnNoTools": "İki model isteği arasında.",
           "manual": "Sıkıştırma komutuyla istendi."

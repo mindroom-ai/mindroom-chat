@@ -1596,7 +1596,7 @@
         },
         "subtitle": {
           "preTurn": "Prima della prima richiesta al modello di questa risposta.",
-          "idle": "Mentre questo thread era inattivo, prima della risposta.",
+          "idle": "Mentre la conversazione era inattiva, prima di questa risposta.",
           "midTurn": "Tra due richieste al modello, dopo la chiamata allo strumento {{n, number}}.",
           "midTurnNoTools": "Tra due richieste al modello.",
           "manual": "Richiesto con il comando di compattazione."

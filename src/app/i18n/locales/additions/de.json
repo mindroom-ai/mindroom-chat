@@ -1556,7 +1556,7 @@
         },
         "subtitle": {
           "preTurn": "Vor der ersten Modellanfrage dieser Antwort.",
-          "idle": "Als dieser Thread vor der Antwort inaktiv war.",
+          "idle": "Als das Gespräch vor dieser Antwort ruhte.",
           "midTurn": "Zwischen zwei Modellanfragen, nach Tool-Aufruf {{n, number}}.",
           "midTurnNoTools": "Zwischen zwei Modellanfragen.",
           "manual": "Mit dem Befehl zum Verdichten angefordert."

@@ -384,7 +384,7 @@ describe('CompactionSeam card', () => {
     await act(() => trigger(renderer).props.onPointerEnter({ pointerType: 'mouse' }));
     const [tip] = card(renderer);
     expect(text(tip!.findByProps({ 'data-compaction-tag': true }))).toBe('while idle');
-    expect(text(tip!)).toContain('While this thread was idle before the reply.');
+    expect(text(tip!)).toContain('While the conversation was idle before this reply.');
     expect(rows(renderer)).toContainEqual(['History', '366,804 → 6,336 tokens']);
     expect(rows(renderer)).toContainEqual(['Folded', '24 runs into 1 summary']);
     expect(rows(renderer)).toContainEqual(['Summarized by', 'haiku in 8.4 s']);
