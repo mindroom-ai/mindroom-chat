@@ -1,8 +1,12 @@
-import { Button, Text } from 'folds';
+import { Button, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import * as css from './CompactRoomView.css';
 
-export type StaleCleanupAction = { count: number; days: number; onOpen: (opener: HTMLElement) => void };
+export type StaleCleanupAction = {
+  count: number;
+  days: number;
+  onOpen: (opener: HTMLElement) => void;
+};
 
 export function CompactStaleCleanupButton({
   action,
@@ -18,13 +22,14 @@ export function CompactStaleCleanupButton({
       type="button"
       size="300"
       radii="Pill"
-      fill="None"
-      variant="Secondary"
+      fill="Soft"
+      variant="Primary"
       className={css.StaleCleanupAction}
       data-stale-cleanup-trigger={trigger}
+      before={<Icon size="50" src={Icons.Check} aria-hidden="true" />}
       onClick={(event) => onOpen(event.currentTarget)}
     >
-      <Text size="T200">
+      <Text as="span" size="T200" className={css.StalePillLabel}>
         {t('staleThreads.cleanUp')} · {new Intl.NumberFormat(i18n.language).format(count)}
       </Text>
     </Button>
@@ -35,7 +40,8 @@ export function CompactStaleThreadsDivider({ count, days, onOpen }: StaleCleanup
   const { t } = useTranslation();
   return (
     <div className={css.StaleBandDivider} data-stale-threads-divider="true">
-      <Text size="T200" priority="300" className={css.StaleBandLabel}>
+      <Icon size="100" src={Icons.Clock} className={css.StaleBandIcon} aria-hidden="true" />
+      <Text size="T200" className={css.StaleBandLabel}>
         {t('staleThreads.dividerLabel', { count, days })}
       </Text>
       <span className={css.StaleBandRule} aria-hidden="true" />
@@ -43,13 +49,15 @@ export function CompactStaleThreadsDivider({ count, days, onOpen }: StaleCleanup
         type="button"
         size="300"
         radii="Pill"
-        fill="None"
-        variant="Secondary"
+        fill="Soft"
+        variant="Primary"
         className={css.StaleBandButton}
         data-stale-cleanup-trigger="divider"
         onClick={(event) => onOpen(event.currentTarget)}
       >
-        <Text size="T200">{t('staleThreads.reviewAndResolve')}</Text>
+        <Text as="span" size="T200" className={css.StalePillLabel}>
+          {t('staleThreads.reviewAndResolve')}
+        </Text>
       </Button>
     </div>
   );

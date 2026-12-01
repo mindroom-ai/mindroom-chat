@@ -149,7 +149,7 @@ const openWorkshop = async (page: Page) => {
   const medium = await seed('Update the tool lending log', 'The returns are recorded.', 18);
   await seed('Restock the sanding station', 'The sanding discs are here.', 2, 'unread');
   await seed('Sketch the assembly bench', 'The first sketch is ready.', 0, 'unread');
-  await seedSettings(page, { tourOffered: true });
+  await seedSettings(page, { tourOffered: true, useSystemTheme: true });
   await setFixtureTime(page, now, timestamps);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await page.goto(`/home/${encodedRoomId}/`);
@@ -202,6 +202,20 @@ test('Compact cleanup reviews, resolves, and restores inactive threads', async (
     await expect(cleanup).toHaveAccessibleName(cleanupLabel);
     await expect(dividerLabel).toBeVisible();
     await expect(review).toHaveAccessibleName('Review and resolve');
+    // With the members panel open, the folded cleanup pill keeps Search on the toolbar's one row.
+    const rowControls = [
+      cleanup,
+      toolbar.locator('[data-layout-option="list"]'),
+      button(toolbar, 'Search threads'),
+    ];
+    const tops = await Promise.all(
+      rowControls.map(async (control) => (await control.boundingBox())?.y ?? Number.NaN)
+    );
+    const toolbarWidth = await toolbar.evaluate((element) => element.clientWidth);
+    expect(
+      Math.max(...tops) - Math.min(...tops),
+      `toolbar ${toolbarWidth}px wide, row tops ${tops.join(', ')}`
+    ).toBeLessThanOrEqual(6);
     // The 18-day card separates Older from the stale divider, which does not repeat Older.
     const boundaries = compact.locator(`[data-time-band], ${DIVIDER}, ${cardSelector(medium.id)}`);
     await expect(boundaries).toHaveText([
@@ -252,6 +266,12 @@ test('Compact cleanup reviews, resolves, and restores inactive threads', async (
     await expect(exactText(skippedRow(unread.title), 'Unread')).toBeVisible();
     await expect(exactText(skippedRow(snoozed.title), 'Snoozed')).toBeVisible();
     await shot(page, 'dialog-open');
+    if (SHOTS) {
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await expect(page.locator('body')).toHaveCSS('color-scheme', 'dark');
+      await shot(page, 'dialog-open-dark');
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
 
     await button(dialog, '14 days').click();
     await expect(selected).toHaveText('4 of 4 selected');

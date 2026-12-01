@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import { useStore } from 'jotai';
-import { Box, Button, Text } from 'folds';
+import classNames from 'classnames';
+import { Box, Button, Checkbox, Icon, Icons, Text, type IconSrc } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import {
@@ -14,14 +15,23 @@ import { markOverlayDismissed } from '../../lib/overlayFocus';
 import { formatRelativeTime } from '../../lib/time';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { SheetScrollArea } from '../../ui/DialogChrome';
-import { SheetFooter, SheetRow } from '../../ui/DialogChrome.css';
+import { SheetFooter } from '../../ui/DialogChrome.css';
 import { Modal500 } from '../../ui/Modal500';
-import { Segment, Segments } from '../../ui/styles/Segmented.css';
 import { resolveThreadsBatch } from '../tags/useMutateThreadTags';
 import { getCompactThreadTitleText } from './compactThreadCardUtils';
 import { getCompactThreadMessageCountLabel } from './compactThreadCardViewModel';
 import * as css from './ResolveOldThreadsDialog.css';
 import { StaleDialogHeader } from './StaleDialogHeader';
+
+const REASON_ICONS: Record<StaleThreadSkipReason, IconSrc> = {
+  pinned: Icons.Pin,
+  snoozed: Icons.Clock,
+  trigger: Icons.BellRing,
+  scheduled: Icons.RecentClock,
+  active: Icons.Play,
+  waiting: Icons.Message,
+  unread: Icons.ThreadUnread,
+};
 
 type Props = {
   room: Room;
@@ -105,12 +115,12 @@ export default function ResolveOldThreadsDialog({
       <StaleDialogHeader ref={closeRef} onClick={requestClose} disabled={submitting} />
       <SheetScrollArea tabIndex={0}>
         <div className={css.Content}>
-          <div role="group" aria-label={t('staleThreads.cutoffLabel')} className={Segments}>
+          <div role="group" aria-label={t('staleThreads.cutoffLabel')} className={css.Cutoff}>
             {STALE_THREAD_CUTOFF_OPTIONS.map((count) => (
               <button
                 key={count}
                 type="button"
-                className={Segment}
+                className={css.CutoffOption}
                 aria-pressed={days === count}
                 disabled={submitting}
                 onClick={() => {
@@ -123,87 +133,131 @@ export default function ResolveOldThreadsDialog({
               </button>
             ))}
           </div>
-          <Text size="T300" className={css.Info}>
-            {t('staleThreads.reassurance')}
-          </Text>
+          <div className={css.Info}>
+            <Icon size="100" src={Icons.Info} className={css.InfoIcon} aria-hidden="true" />
+            <Text size="T200">{t('staleThreads.reassurance')}</Text>
+          </div>
           {failureCount > 0 && (
-            <Text size="T300" role="alert" className={css.Error}>
-              {t('staleThreads.partialFailure', { count: failureCount })}
-            </Text>
+            <div className={css.Error}>
+              <Icon size="100" src={Icons.Warning} className={css.CalloutIcon} aria-hidden="true" />
+              <Text size="T200" role="alert">
+                {t('staleThreads.partialFailure', { count: failureCount })}
+              </Text>
+            </div>
           )}
           <div className={css.Selection}>
-            <Text size="T300" role="status">
+            <Text size="T200" priority="300" role="status" className={css.SelectedCount}>
               {t('staleThreads.selectedCount', {
                 selected: selectedIds.length,
                 total: eligible.length,
               })}
             </Text>
-            <Button
-              size="300"
-              variant="Secondary"
-              fill="None"
-              type="button"
-              disabled={submitting || !eligible.length}
-              onClick={() =>
-                setUncheckedIds((current) => new Set([...current].filter((id) => !eligibleIds.has(id))))
-              }
-            >
-              {t('staleThreads.selectAll')}
-            </Button>
-            <Button
-              size="300"
-              variant="Secondary"
-              fill="None"
-              type="button"
-              disabled={submitting || !eligible.length}
-              onClick={() => setUncheckedIds((current) => new Set([...current, ...eligibleIds]))}
-            >
-              {t('staleThreads.none')}
-            </Button>
+            <div className={css.SelectionActions}>
+              <Button
+                size="300"
+                radii="300"
+                variant="Primary"
+                fill="None"
+                type="button"
+                className={css.SelectionButton}
+                disabled={submitting || !eligible.length}
+                onClick={() =>
+                  setUncheckedIds(
+                    (current) => new Set([...current].filter((id) => !eligibleIds.has(id)))
+                  )
+                }
+              >
+                <Text as="span" size="T200">
+                  {t('staleThreads.selectAll')}
+                </Text>
+              </Button>
+              <Button
+                size="300"
+                radii="300"
+                variant="Primary"
+                fill="None"
+                type="button"
+                className={css.SelectionButton}
+                disabled={submitting || !eligible.length}
+                onClick={() => setUncheckedIds((current) => new Set([...current, ...eligibleIds]))}
+              >
+                <Text as="span" size="T200">
+                  {t('staleThreads.none')}
+                </Text>
+              </Button>
+            </div>
           </div>
-          {eligible.length === 0 && <Text size="T300">{t('staleThreads.empty')}</Text>}
-          {eligible.map(({ record, lastActivityTs }) => {
-            const id = record.threadRootId;
-            const titleId = `${rowPrefix}-${id}-title`;
-            const metaId = `${rowPrefix}-${id}-meta`;
-            return (
-              <label key={id} className={`${SheetRow} ${css.Row}`}>
-                <input
-                  type="checkbox"
-                  aria-labelledby={titleId}
-                  aria-describedby={metaId}
-                  checked={!uncheckedIds.has(id)}
-                  disabled={submitting}
-                  onChange={(event) => {
-                    const { checked } = event.currentTarget;
-                    setUncheckedIds((current) => {
-                      const next = new Set(current);
-                      if (checked) next.delete(id);
-                      else next.add(id);
-                      return next;
-                    });
-                  }}
-                />
-                <span className={css.Thread}>
-                  <Text as="span" size="T300" id={titleId}>
-                    <bdi>{getCompactThreadTitleText(room, record.presentation, t)}</bdi>
-                  </Text>
-                  <Text as="span" size="T200" priority="300" id={metaId}>
-                    {formatRelativeTime(lastActivityTs, language, 'short', now)} ·{' '}
-                    {getCompactThreadMessageCountLabel(
-                      record.presentation.messageCount,
-                      t,
-                      language
-                    )}
-                  </Text>
-                </span>
-              </label>
-            );
-          })}
+          <div className={css.Card}>
+            {eligible.length === 0 && (
+              <Text size="T200" className={css.Empty}>
+                {t('staleThreads.empty')}
+              </Text>
+            )}
+            {eligible.map(({ record, lastActivityTs }) => {
+              const id = record.threadRootId;
+              const titleId = `${rowPrefix}-${id}-title`;
+              const metaId = `${rowPrefix}-${id}-meta`;
+              const checkboxId = `${rowPrefix}-${id}-checkbox`;
+              const checked = !uncheckedIds.has(id);
+              return (
+                <label
+                  key={id}
+                  htmlFor={checkboxId}
+                  className={classNames(css.Row, submitting && css.RowDisabled)}
+                  data-unchecked={checked ? undefined : true}
+                >
+                  <Checkbox
+                    id={checkboxId}
+                    variant="Primary"
+                    size="200"
+                    aria-labelledby={titleId}
+                    aria-describedby={metaId}
+                    checked={checked}
+                    disabled={submitting}
+                    // folds leaves onChange out of its Checkbox type; the click toggles the choice.
+                    readOnly
+                    onClick={() =>
+                      setUncheckedIds((current) => {
+                        const next = new Set(current);
+                        if (checked) next.add(id);
+                        else next.delete(id);
+                        return next;
+                      })
+                    }
+                  />
+                  <span className={css.Thread}>
+                    <Text as="span" size="T300" id={titleId} className={css.ThreadTitle}>
+                      <bdi>{getCompactThreadTitleText(room, record.presentation, t)}</bdi>
+                    </Text>
+                    <Text
+                      as="span"
+                      size="T200"
+                      priority="300"
+                      id={metaId}
+                      className={css.ThreadMeta}
+                    >
+                      {formatRelativeTime(lastActivityTs, language, 'short', now)} ·{' '}
+                      {getCompactThreadMessageCountLabel(
+                        record.presentation.messageCount,
+                        t,
+                        language
+                      )}
+                    </Text>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
           {skipped.length > 0 && (
-            <details>
+            <details className={css.Skipped}>
               <summary className={css.Summary}>
-                <Text as="span" size="B300">
+                <Icon
+                  size="100"
+                  src={Icons.ChevronRight}
+                  className={css.Chevron}
+                  aria-hidden="true"
+                />
+                <Text as="span" size="T200" className={css.SummaryTitle}>
                   {t('staleThreads.skippedSummary', { count: skipped.length })}
                 </Text>
                 <Text as="span" size="T200" priority="300" className={css.Breakdown}>
@@ -211,13 +265,16 @@ export default function ResolveOldThreadsDialog({
                 </Text>
               </summary>
               {skipped.map(({ record, reason }) => (
-                <div key={record.threadRootId} className={`${SheetRow} ${css.Row}`}>
-                  <Text size="T300">
+                <div key={record.threadRootId} className={css.SkippedRow}>
+                  <Text size="T200" priority="300" className={css.SkippedTitle}>
                     <bdi>{getCompactThreadTitleText(room, record.presentation, t)}</bdi>
                   </Text>
-                  <Text size="T200" className={css.Badge}>
-                    {reasonLabel(reason)}
-                  </Text>
+                  <span className={css.Badge}>
+                    <Icon size="50" src={REASON_ICONS[reason]} aria-hidden="true" />
+                    <Text as="span" size="T200" className={css.BadgeLabel}>
+                      {reasonLabel(reason)}
+                    </Text>
+                  </span>
                 </div>
               ))}
             </details>
@@ -229,11 +286,13 @@ export default function ResolveOldThreadsDialog({
           size="400"
           type="button"
           variant="Secondary"
-          fill="None"
+          fill="Soft"
           disabled={submitting}
           onClick={requestClose}
         >
-          {t('threadActions.cancel')}
+          <Text as="span" size="B400">
+            {t('threadActions.cancel')}
+          </Text>
         </Button>
         <Button
           size="400"
@@ -244,9 +303,11 @@ export default function ResolveOldThreadsDialog({
             void submit();
           }}
         >
-          {submitting
-            ? t('staleThreads.resolving')
-            : t('staleThreads.resolve', { count: selectedIds.length })}
+          <Text as="span" size="B400">
+            {submitting
+              ? t('staleThreads.resolving')
+              : t('staleThreads.resolve', { count: selectedIds.length })}
+          </Text>
         </Button>
       </Box>
     </Modal500>

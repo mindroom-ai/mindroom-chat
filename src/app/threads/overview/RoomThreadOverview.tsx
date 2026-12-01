@@ -412,13 +412,13 @@ export function RoomThreadOverview({
               <button
                 ref={triggerRef}
                 type="button"
-                className={css.SortButton}
+                className={classNames(css.SortButton, css.CleanUpButton)}
                 aria-label={`${t('staleThreads.cleanUp')} · ${new Intl.NumberFormat(i18n.language).format(staleCleanup.count)}`}
                 data-stale-cleanup-trigger="toolbar"
                 onClick={(event) => staleCleanup.onOpen(event.currentTarget)}
               >
-                <Icon size="100" src={Icons.Check} aria-hidden="true" />
-                <Text size="T200" className={css.BarToggleLabel}>
+                <Icon size="100" src={Icons.Check} className={css.CleanUpIcon} aria-hidden="true" />
+                <Text size="T200" className={css.CleanUpLabel}>
                   {t('staleThreads.cleanUp')} ·
                 </Text>
                 <Text size="T200">
