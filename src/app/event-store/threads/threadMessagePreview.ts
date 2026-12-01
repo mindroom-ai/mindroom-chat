@@ -8,7 +8,6 @@ import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matr
 import { readCanvasNoticeTitle } from '../../matrix/protocol/chatUiProtocol';
 import { hasLongTextMetadata } from '../../matrix/protocol/longText';
 import { isRestartMarkerLine } from '../../matrix/protocol/restartMarker';
-import { isThinkingPlaceholderBody } from '../../matrix/protocol/thinkingPlaceholder';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { revealDirectionControls } from '../../ui/directional';
 import { stripPreviewMath } from './previewMath';
@@ -377,13 +376,7 @@ const resolvePreview = (
       preferPostToolAnswer,
       isAgentContent
     );
-    if (preview.text) {
-      // Streaming sidecars move the trace out of the event, but the tool count stays inline.
-      if (isLongText && aiRunToolCount > 0 && isThinkingPlaceholderBody(previewContent)) {
-        return toolCallPreview(aiRunToolCount);
-      }
-      return preview;
-    }
+    if (preview.text) return preview;
 
     if (strippedRestartMarker) {
       if (aiRunToolCount > 0) return toolCallPreview(aiRunToolCount);

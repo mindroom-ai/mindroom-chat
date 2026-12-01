@@ -432,9 +432,11 @@ describe('agent restart previews', () => {
     expect(getThreadMessagePreviewText(content)).toBe('🔧 4 tools');
   });
 
-  it('uses the inline tool count for an ordinary thinking sidecar', () => {
+  it('keeps ordinary thinking sidecars eligible for edit backfill', () => {
     const content = { body: 'Thinking...', ...sidecar, ...streaming, ...aiRun(6) };
-    expect(getThreadMessagePreviewText(content)).toBe('🔧 6 tools');
+    const preview = getThreadMessagePreviewText(content);
+    expect(preview).toBe('Thinking...');
+    expect(hasLikelyIncompleteStreamingBody(preview)).toBe(true);
   });
 
   it('does not reuse the cached agent analysis for an identical human message', () => {
