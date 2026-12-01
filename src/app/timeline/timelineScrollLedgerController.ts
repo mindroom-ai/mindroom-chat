@@ -30,28 +30,13 @@ import {
 import { planRoomLedgerRender, type RoomLedgerAnchor } from './roomScrollLedger';
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';
-import { READER_INTENT_EVENTS } from './scrollQuiescence';
-import {
-  captureWidthReflowSession,
-  evictOffscreenItemSizes,
-  solveWidthReflowOffset,
-  type PendingClickAnchor,
-  type WidthReflowSession,
-} from './widthReflowAnchor';
+import { useWidthReflowAnchor, type WidthReflowControl } from './useWidthReflowAnchor';
+import { asInternals, readVirtualizerHoldOffset, widthChangedFrom } from './widthReflowAnchor';
+
+export type { WidthReflowControl } from './useWidthReflowAnchor';
+export { readVirtualizerHoldOffset } from './widthReflowAnchor';
 
 type VirtualItemKey = VirtualItem['key'];
-export type WidthReflowControl = {
-  session?: WidthReflowSession;
-  pendingClick?: PendingClickAnchor;
-  onSettled?: (clickOwned: boolean) => void;
-};
-
-const widthChangedFrom = (previous: number, next: number) =>
-  previous > 0 && next > 0 && previous !== next;
-const bottomOffset = (scroll: HTMLElement) =>
-  Math.max(0, scroll.scrollHeight - scroll.clientHeight);
-const hasSmoothScroll = (virtualizer: unknown) =>
-  asInternals(virtualizer)?.scrollState?.phase?.startsWith('smooth');
 
 export type TimelineScrollLedgerControllerOptions = {
   /**
@@ -102,32 +87,13 @@ export type TimelineScrollLedgerController = {
   virtualizer: ReactVirtualizer<HTMLDivElement, Element>;
 };
 
-/**
- * virtual-core 3.19.14 releases wheel holds before explicit scroll commands. Touch and overscroll
- * holds still survive commands and `cancelScroll()`. Clear them on jumps, pins, and status-bar taps
- * so quiescence cannot shift the landed scroll position away from the target.
- */
-type VirtualizerInternals = {
-  getMeasurements?: () => VirtualItem[];
-  pendingMin?: number | null;
-  itemSizeCacheVersion?: number;
-  _holdOffset?: number;
-  _canWriteScroll?: () => boolean;
-  applyScrollAdjustment?: (delta: number) => boolean;
-  pendingScrollAnchor?: unknown;
-  scrollState?: { phase?: string } | null;
-  notify?: (sync: boolean) => void;
-};
-
-const asInternals = (virtualizer: unknown): VirtualizerInternals | undefined =>
-  (virtualizer as VirtualizerInternals | null | undefined) ?? undefined;
-
-export const readVirtualizerHoldOffset = (virtualizer: unknown): number =>
-  asInternals(virtualizer)?._holdOffset ?? 0;
-
 export const hasPendingVirtualizerAnchor = (virtualizer: unknown): boolean =>
   Boolean(asInternals(virtualizer)?.pendingScrollAnchor);
 
+/**
+ * Wheel holds release before explicit commands, but touch and overscroll holds can survive
+ * even `cancelScroll()`. Clear those on jumps and pins so quiescence cannot shift the target.
+ */
 export const clearVirtualizerHoldOffset = (virtualizer: {
   cancelScroll: () => void;
   scrollElement?: { scrollTop: number } | null;
@@ -165,79 +131,16 @@ export const useTimelineScrollLedgerController = ({
   const resettingView = viewKeyRef.current !== viewKey;
   const [, setCommitTick] = useState(0);
   const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
-  const committedClientWidthRef = useRef(0);
-  const committedListTopRef = useRef(0);
-  const lastWrittenScrollTopRef = useRef(0);
-  const localReflow = useRef<WidthReflowControl>({});
-  const reflow = (widthReflowRef ?? localReflow).current;
-  const reflowFrameRef = useRef<number>(undefined);
-  const latestAtTopRef = useRef(latestAtTop);
-  const cancelReflow = useCallback(() => {
-    if (reflowFrameRef.current !== undefined) cancelAnimationFrame(reflowFrameRef.current);
-    reflowFrameRef.current = undefined;
-    reflow.session = undefined;
-    reflow.pendingClick = undefined;
-  }, [reflow]);
-  const finishReflow = useCallback(() => {
-    const clickOwned = reflow.session?.kind === 'row' && !!reflow.session.element;
-    cancelReflow();
-    reflow.onSettled?.(clickOwned);
-  }, [cancelReflow, reflow]);
-  const ensureReflowSession = useCallback(
-    (scroll: HTMLDivElement) => {
-      const v = virtualizerRef.current;
-      if (hasSmoothScroll(v)) {
-        cancelReflow();
-        return;
-      }
-      if (!reflow.session && v?.measurementsCache?.length) {
-        const session = captureWidthReflowSession({
-          measurements: v.measurementsCache,
-          pendingClickAnchor: reflow.pendingClick,
-          latestAtTop: latestAtTopRef.current,
-          scrollTop: scroll.scrollTop,
-          holdOffset: readVirtualizerHoldOffset(v),
-          scrollHeight: scroll.scrollHeight,
-          clientHeight: scroll.clientHeight,
-          listTop: committedListTopRef.current,
-          topInset: readTopInset(scroll),
-        });
-        reflow.session = session;
-        reflow.pendingClick = undefined;
-        lastWrittenScrollTopRef.current = scroll.scrollTop;
-      }
-      if (!reflow.session) return;
-      if (reflowFrameRef.current !== undefined) cancelAnimationFrame(reflowFrameRef.current);
-      // Eviction can change the list height even when no mounted row changed. Keep it out of RO.
-      reflowFrameRef.current = requestAnimationFrame(() => {
-        reflowFrameRef.current = requestAnimationFrame(() => {
-          reflowFrameRef.current = undefined;
-          const session = reflow.session;
-          if (!session || scroll.clientWidth <= 0 || hasSmoothScroll(v)) {
-            cancelReflow();
-            return;
-          }
-          const evicted = evictOffscreenItemSizes(v.itemSizeCache, v.elementsCache);
-          if (evicted > 0) {
-            const internal = asInternals(v)!;
-            internal.pendingMin = 0;
-            internal.itemSizeCacheVersion = (internal.itemSizeCacheVersion ?? 0) + 1;
-          }
-          session.settled = true;
-          if (
-            evicted > 0 ||
-            widthChangedFrom(committedClientWidthRef.current, scroll.clientWidth) ||
-            (session.kind === 'live-end' &&
-              !latestAtTopRef.current &&
-              bottomOffset(scroll) - scroll.scrollTop > 1)
-          )
-            flushSync(() => setCommitTick((tick) => tick + 1));
-          else finishReflow();
-        });
-      });
-    },
-    [cancelReflow, finishReflow, reflow]
-  );
+  const requestCommit = useCallback(() => setCommitTick((tick) => tick + 1), []);
+  const { reflow, plan, commit } = useWidthReflowAnchor({
+    getScrollElement,
+    virtualInnerRef,
+    virtualizerRef,
+    latestAtTop,
+    resettingView,
+    widthReflowRef,
+    requestCommit,
+  });
   // Pricing for newest-first Threads-view reorders uses the previous committed cache.
   const anchorSizeCacheRef = useRef<Map<VirtualItemKey, number>>(undefined);
 
@@ -265,21 +168,10 @@ export const useTimelineScrollLedgerController = ({
   useInsertionEffect(() => {
     observeThreadRectRef.current = !!threadId;
   }, [threadId]);
-  // A new width of the scroll area (a splitter's drag, a window's resize) wraps every row anew in
-  // the same layout. In the pass of the browser's ResizeObserver loop that reports the scroll
-  // area, the scroll content inside it may still change size: its own observers (the scrollbar,
-  // the minimap, the follow-growth observer) are reported in the next pass. The render before
-  // the paint then gives the list its new height, and the pins of that commit reach the newest
-  // row before the browser paints it away from the composer. In any other pass, also a later
-  // one of the same frame, that render leaves the content's size alone, or the loop would end
-  // with those observers unreported ("ResizeObserver loop completed with undelivered
-  // notifications"). The pass is known in two ways, since the browser may call the scroll
-  // area's observer before or after the rows':
-  // - The scroll area's observer measures the mounted rows itself, inside its own report.
-  // - The rows' observer finds a width the scroll area's observer has not been told of yet. The
-  //   browser gathers what a pass reports before it calls any observer, so that width is
-  //   reported in this pass too.
-  // Widths are compared unrounded: a row wraps anew at a change of a fraction of a pixel.
+  // Resize the sizer before paint only in the RO pass that reports the scroll area's new
+  // width. Its descendants can still be reported in a later pass without a loop error.
+  // Either the scroll area's observer measures the rows, or the rows report first and see
+  // the unrounded width the outer observer is about to report in this same pass.
   const reportedWidthRef = useRef<{ scrollElement: Element; width: number }>(undefined);
   const widthUnreportedRef = useRef<boolean>(undefined);
   const rowRewrappedRef = useRef(false);
@@ -292,23 +184,19 @@ export const useTimelineScrollLedgerController = ({
     if (unrenderedRowMoveRef.current) return;
     unrenderedRowMoveRef.current = true;
     queueMicrotask(() => {
-      if (unrenderedRowMoveRef.current) flushSync(() => setCommitTick((tick) => tick + 1));
+      if (unrenderedRowMoveRef.current) flushSync(requestCommit);
       unrenderedRewrapRef.current = false;
     });
-  }, []);
-  const measureRow = useCallback(
-    (
-      element: Element,
-      entry: ResizeObserverEntry | undefined,
-      instance: Parameters<typeof measureRowElement>[2]
-    ): number => {
+  }, [requestCommit]);
+  const measureRow = useCallback<typeof measureRowElement>(
+    (element, entry, instance) => {
       const scrollElement = getScrollElement();
       if (entry && scrollElement && widthUnreportedRef.current === undefined) {
         const reported = reportedWidthRef.current;
         widthUnreportedRef.current =
           reported?.scrollElement === scrollElement &&
           widthChangedFrom(reported.width, scrollElement.getBoundingClientRect().width);
-        if (widthUnreportedRef.current) ensureReflowSession(scrollElement);
+        if (widthUnreportedRef.current) reflow.ensure(scrollElement);
         // The browser runs microtasks when the observer's callback returns.
         queueMicrotask(() => {
           widthUnreportedRef.current = undefined;
@@ -318,7 +206,7 @@ export const useTimelineScrollLedgerController = ({
       rowRewrappedRef.current = !!entry && !!widthUnreportedRef.current;
       return measureRowElement(element, entry, instance);
     },
-    [ensureReflowSession, getScrollElement]
+    [getScrollElement, reflow]
   );
   const observeTimelineRect = useCallback(
     (
@@ -340,14 +228,14 @@ export const useTimelineScrollLedgerController = ({
           widthChanged =
             reported?.scrollElement === scrollElement && widthChangedFrom(reported.width, width);
           if (observing && widthChanged) {
-            ensureReflowSession(scrollElement);
+            reflow.ensure(scrollElement);
             // Not `measureRow`: without an entry it takes the row as not wrapped anew.
             measureMountedRows(instance, () => {
               rowRewrappedRef.current = true;
             });
             rowRewrappedRef.current = false;
             // An inline link can move within a row whose measured height didn't change.
-            if (reflow.session?.kind === 'row' && reflow.session.element) {
+            if (reflow.hasClickRow()) {
               unrenderedRewrapRef.current = true;
               renderRowMoveBeforePaint();
             }
@@ -360,7 +248,7 @@ export const useTimelineScrollLedgerController = ({
       observing = true;
       return stop;
     },
-    [ensureReflowSession, reflow, renderRowMoveBeforePaint]
+    [reflow, renderRowMoveBeforePaint]
   );
   // virtual-core caches the range by visible indexes, not by measured or estimated sizes.
   const sizeVersion = asInternals(virtualizerRef.current)?.itemSizeCacheVersion ?? 0;
@@ -378,14 +266,6 @@ export const useTimelineScrollLedgerController = ({
   // Oldest-first rooms/threads use upstream `anchorTo: 'end'` (`scrollEndThreshold: -1`; pin hooks
   // own bottom-following). Newest-first Threads view keeps `anchorTo: 'start'` + `roomScrollLedger`.
   const anchorToEnd = !!threadId || !latestAtTop;
-  const scrollElement = getScrollElement();
-  const clientWidth = scrollElement?.clientWidth ?? 0;
-  const widthChangedInRender = widthChangedFrom(committedClientWidthRef.current, clientWidth);
-  // Capture before setOptions can re-estimate unmeasured rows at the new width.
-  if (resettingView || hasSmoothScroll(virtualizerRef.current)) cancelReflow();
-  else if (scrollElement && widthChangedInRender) {
-    ensureReflowSession(scrollElement);
-  }
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
     getScrollElement,
@@ -399,81 +279,18 @@ export const useTimelineScrollLedgerController = ({
     getItemKey,
   });
   virtualizerRef.current = virtualizer;
-  const session = reflow.session;
-  const replanLiveEnd =
-    session?.kind === 'live-end' &&
-    (session.settled ||
-      (widthChangedInRender && (!unrenderedInRowReportRef.current || unrenderedRewrapRef.current)));
-  if (session?.kind === 'row') {
-    const internal = asInternals(virtualizer)!;
-    const planned = solveWidthReflowOffset(
-      session,
-      internal.getMeasurements!(),
-      committedListTopRef.current
-    );
-    if (planned !== undefined) {
-      virtualizer.scrollOffset = planned;
-      internal.pendingScrollAnchor = null;
-    }
-  } else if (replanLiveEnd && scrollElement) {
-    virtualizer.scrollOffset = latestAtTop
-      ? 0
-      : Math.max(
-          0,
-          committedListTopRef.current + virtualizer.getTotalSize() - scrollElement.clientHeight
-        );
-  }
-  useLayoutEffect(() => {
-    latestAtTopRef.current = latestAtTop;
-    const inner = virtualInnerRef.current;
-    committedClientWidthRef.current = clientWidth;
-    if (!scrollElement || !inner || !clientWidth) return;
-    const viewTop = scrollElement.getBoundingClientRect().top;
-    const listTop = scrollElement.scrollTop + inner.getBoundingClientRect().top - viewTop;
-    committedListTopRef.current = listTop;
-    // Now the new row positions and list height are in the DOM; don't clamp to the old sizer.
-    let target: number | undefined;
-    const held = readVirtualizerHoldOffset(virtualizer);
-    if (session?.kind === 'row') {
-      target =
-        session.element?.isConnected && inner.contains(session.element)
-          ? Math.max(
-              0,
-              scrollElement.scrollTop +
-                held +
-                session.element.getBoundingClientRect().top -
-                viewTop -
-                session.anchorY
-            )
-          : solveWidthReflowOffset(session, virtualizer.measurementsCache, listTop);
-    } else if (replanLiveEnd) target = (latestAtTop ? 0 : bottomOffset(scrollElement)) + held;
-    if (target !== undefined) {
-      const internal = asInternals(virtualizer);
-      if (internal?._canWriteScroll?.() === false) {
-        // Inertia owns the DOM offset. Replace only the not-yet-applied part of the hold.
-        const logicalTop = scrollElement.scrollTop + held;
-        virtualizer.scrollOffset = logicalTop;
-        if (
-          Math.abs(target - logicalTop) > 0.01 &&
-          internal.applyScrollAdjustment?.(target - logicalTop)
-        ) {
-          setCommitTick((tick) => tick + 1);
-        }
-      } else {
-        if (Math.abs(target - scrollElement.scrollTop) > 0.01) scrollElement.scrollTop = target;
-        virtualizer.scrollOffset = scrollElement.scrollTop;
-      }
-    }
-    lastWrittenScrollTopRef.current = scrollElement.scrollTop;
-    if (session?.settled) finishReflow();
-  });
+  const reflowPlan = plan(
+    virtualizer,
+    !unrenderedInRowReportRef.current || unrenderedRewrapRef.current
+  );
+  useLayoutEffect(() => commit(virtualizer, reflowPlan));
+  const reflowOwnsOffset = reflow.ownsOffset();
   const measureElement = useMemo(
     () => createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer)),
     [virtualizer]
   );
 
-  // The newest-first Threads view's rows, where the list sits in the scroll content and the
-  // headers' inset; the reader's row is recorded at every commit and scroll.
+  // Record the reader's row in newest-first Threads view at each commit and scroll.
   const roomLedgerViewRef = useRef<{
     keys: readonly (string | number | bigint)[];
     priceRow: RoomLedgerAnchor['priceRow'];
@@ -511,7 +328,7 @@ export const useTimelineScrollLedgerController = ({
         : { key, index, keys: view.keys, priceRow: view.priceRow };
   }, []);
   useLayoutEffect(() => {
-    if (!anchoringRoomRows || roomAnchorDeltaPx === 0 || session?.kind === 'row') return;
+    if (!anchoringRoomRows || roomAnchorDeltaPx === 0 || reflowOwnsOffset) return;
     const scrollElement = getScrollElement();
     if (!scrollElement) return;
     const internal = asInternals(virtualizerRef.current);
@@ -522,12 +339,12 @@ export const useTimelineScrollLedgerController = ({
       scrollElement.scrollTop = nextTop;
       virtualizerRef.current.scrollOffset = nextTop;
     }
-    setCommitTick((tick) => tick + 1);
-  }, [anchoringRoomRows, getScrollElement, roomAnchorDeltaPx, session]);
+    requestCommit();
+  }, [anchoringRoomRows, getScrollElement, reflowOwnsOffset, requestCommit, roomAnchorDeltaPx]);
   useLayoutEffect(() => {
     const scrollElement = getScrollElement();
     const inner = virtualInnerRef.current;
-    if (!anchoringRoomRows || !scrollElement || !inner || !clientWidth) {
+    if (!anchoringRoomRows || !scrollElement?.clientWidth || !inner) {
       roomLedgerViewRef.current = undefined;
       roomLedgerAnchorRef.current = undefined;
       return;
@@ -535,7 +352,7 @@ export const useTimelineScrollLedgerController = ({
     roomLedgerViewRef.current = {
       keys: roomRowKeys,
       priceRow: priceRoomRowForAnchor,
-      listTop: committedListTopRef.current,
+      listTop: reflow.committedListTopRef.current,
       inset: readTopInset(scrollElement),
     };
     anchorRoomLedgerAt(scrollElement.scrollTop);
@@ -555,30 +372,27 @@ export const useTimelineScrollLedgerController = ({
       const scrollElement = getScrollElement();
       const inner = virtualInnerRef.current;
       if (!scrollElement || !inner || !threadId) return;
-      if (reflow.session?.kind === 'row') {
+      const kind = reflow.getKind();
+      if (kind === 'row') {
         // The banner writes its height in rAF, outside any observer or timeline commit.
-        flushSync(() => setCommitTick((tick) => tick + 1));
+        flushSync(requestCommit);
         return;
       }
-      if (scrollTop <= 0) return;
-      if (
-        inner.getBoundingClientRect().top - deltaPx >
-        scrollElement.getBoundingClientRect().top + readTopInset(scrollElement)
-      )
-        return;
-      scrollElement.scrollTop = scrollTop + deltaPx;
-      lastWrittenScrollTopRef.current = scrollElement.scrollTop;
-      virtualizerRef.current.scrollOffset = scrollElement.scrollTop;
+      const listTop = reflow.syncListTop(scrollElement);
+      if (kind === 'start' || scrollTop <= 0) return;
+      if (listTop - scrollElement.scrollTop - deltaPx > readTopInset(scrollElement)) return;
+      virtualizerRef.current.scrollOffset =
+        reflow.writeTop(scrollElement, scrollTop + deltaPx) +
+        readVirtualizerHoldOffset(virtualizerRef.current);
     },
-    [getScrollElement, reflow, threadId]
+    [getScrollElement, reflow, requestCommit, threadId]
   );
 
   const measurementCorrectionPxRef = useRef(0);
   const readMeasurementCorrectionPx = useCallback(() => measurementCorrectionPxRef.current, []);
   const unrenderedRowMove = useCallback(() => unrenderedRowMoveRef.current, []);
   const unrenderedRewrap = useCallback(() => unrenderedRewrapRef.current, []);
-  // Whether the rows' observer reported a size since the last commit. A row measured as it
-  // mounts (`createScrollMountMeasurement`) is sized outside of the observer's report.
+  // A row measured as it mounts is outside of the observer's report.
   const unrenderedInRowReport = useCallback(() => unrenderedInRowReportRef.current, []);
   const unrenderedRowMovesPxRef = useRef(0);
   useInsertionEffect(() => {
@@ -592,35 +406,8 @@ export const useTimelineScrollLedgerController = ({
   useEffect(() => {
     const scrollElement = getScrollElement();
     if (!scrollElement) return undefined;
-    const clearClickAnchor = () => {
-      reflow.pendingClick = undefined;
-    };
-    const onClick = (event: MouseEvent) => {
-      const inner = virtualInnerRef.current;
-      if (!(event.target instanceof Element) || !inner?.contains(event.target)) return;
-      const element = event.target.closest('a, button, [role="link"], [role="button"]');
-      const tile = element?.closest('[data-index]');
-      if (!element || !tile || !inner.contains(tile)) return;
-      const rowIndex = Number(tile.getAttribute('data-index'));
-      const rowKey = virtualizerRef.current.options.getItemKey(rowIndex);
-      const viewportY =
-        element.getBoundingClientRect().top - scrollElement.getBoundingClientRect().top;
-      reflow.pendingClick = { element, rowKey, rowIndex, viewportY };
-    };
-    const onScroll = () => {
-      const top = scrollElement.scrollTop;
-      if (Math.abs(top - lastWrittenScrollTopRef.current) <= 1.5) return;
-      lastWrittenScrollTopRef.current = top;
-      // A live-end pin from the footer can write after this ledger's layout effect.
-      if (
-        reflow.session?.kind === 'live-end' &&
-        Math.abs(top - (latestAtTopRef.current ? 0 : bottomOffset(scrollElement))) <= 1.5
-      )
-        return;
-      cancelReflow();
-    };
     const onStatusBarScrollTop = (event: Event) => {
-      cancelReflow();
+      reflow.reset();
       event.preventDefault();
       const v = virtualizerRef.current;
       v.cancelScroll();
@@ -632,28 +419,12 @@ export const useTimelineScrollLedgerController = ({
         scrollElement.scrollTop = 0;
       }
       v.scrollOffset = scrollElement.scrollTop;
-      flushSync(() => setCommitTick((tick) => tick + 1));
+      flushSync(requestCommit);
     };
     scrollElement.addEventListener(STATUS_BAR_SCROLL_TOP_EVENT, onStatusBarScrollTop);
-    scrollElement.addEventListener('click', onClick, true);
-    scrollElement.addEventListener('scroll', onScroll, { passive: true, capture: true });
-    scrollElement.ownerDocument?.addEventListener('pointerdown', clearClickAnchor, true);
-    scrollElement.ownerDocument?.addEventListener('keydown', clearClickAnchor, true);
-    READER_INTENT_EVENTS.forEach((name) =>
-      scrollElement.addEventListener(name, cancelReflow, { passive: true, capture: true })
-    );
-    return () => {
+    return () =>
       scrollElement.removeEventListener(STATUS_BAR_SCROLL_TOP_EVENT, onStatusBarScrollTop);
-      scrollElement.removeEventListener('click', onClick, true);
-      scrollElement.removeEventListener('scroll', onScroll, true);
-      scrollElement.ownerDocument?.removeEventListener('pointerdown', clearClickAnchor, true);
-      scrollElement.ownerDocument?.removeEventListener('keydown', clearClickAnchor, true);
-      READER_INTENT_EVENTS.forEach((name) =>
-        scrollElement.removeEventListener(name, cancelReflow, true)
-      );
-      cancelReflow();
-    };
-  }, [cancelReflow, getScrollElement, reflow]);
+  }, [getScrollElement, reflow, requestCommit]);
 
   useLayoutEffect(() => {
     if (!automaticFill) return;
@@ -685,7 +456,7 @@ export const useTimelineScrollLedgerController = ({
       const rewrapped = rowRewrappedRef.current;
       rowRewrappedRef.current = false;
       if (rewrapped) unrenderedRewrapRef.current = true;
-      if (reflow.session?.kind === 'row') {
+      if (reflow.ownsOffset()) {
         renderRowMoveBeforePaint();
         return false;
       }
@@ -739,7 +510,7 @@ export const useTimelineScrollLedgerController = ({
       if (rewrapped || (item.index ?? itemCount) < itemCount - 1) renderRowMoveBeforePaint();
       return false;
     };
-  }, [itemCount, renderRowMoveBeforePaint, resettingView, threadId, viewKey, virtualizer]);
+  }, [itemCount, reflow, renderRowMoveBeforePaint, resettingView, threadId, viewKey, virtualizer]);
 
   return {
     holdThreadBannerResize,

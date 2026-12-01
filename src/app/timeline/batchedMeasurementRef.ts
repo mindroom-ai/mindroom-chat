@@ -41,6 +41,30 @@ type BatchedResizeVirtualizer = {
   _retryClampedAdjustment?: () => void;
 };
 
+/** Coalesce a measurement pass without changing its caller's before-paint policy. */
+const batchResize = (internal: BatchedResizeVirtualizer, resize: () => void, flush = false) => {
+  const notify = internal.notify;
+  if (typeof notify !== 'function' || internal._resizeBatch) {
+    if (flush) flushSync(resize);
+    else resize();
+    return;
+  }
+  const batch: ResizeBatch = { sync: false };
+  internal._resizeBatch = batch;
+  try {
+    resize();
+  } finally {
+    internal._resizeBatch = null;
+    if (batch.notify) {
+      if (flush && !batch.sync) flushSync(() => notify.call(internal, false));
+      else notify.call(internal, batch.sync);
+      internal._noteClampMax?.();
+      internal._flushHoldIfReady?.(true);
+      internal._retryClampedAdjustment?.();
+    }
+  }
+};
+
 /**
  * Gives the mounted rows the height they have in the layout of now, the size virtual-core's row
  * observer measures from its entry, so that observer's report of the same pass changes nothing.
@@ -61,28 +85,12 @@ export const measureMountedRows = <T extends Element>(
   });
   if (measurements.length === 0) return;
   measurements.sort(([left], [right]) => left - right);
-  const resize = () =>
+  batchResize(internal, () => {
     measurements.forEach(([index, size]) => {
       beforeRow();
       virtualizer.resizeItem(index, size);
     });
-  if (typeof internal.notify !== 'function' || internal._resizeBatch) {
-    resize();
-    return;
-  }
-  const batch: ResizeBatch = { sync: false };
-  internal._resizeBatch = batch;
-  try {
-    resize();
-  } finally {
-    internal._resizeBatch = null;
-    if (batch.notify) {
-      internal.notify(batch.sync);
-      internal._noteClampMax?.();
-      internal._flushHoldIfReady?.(true);
-      internal._retryClampedAdjustment?.();
-    }
-  }
+  });
 };
 
 /**
@@ -127,32 +135,11 @@ export const createScrollMountMeasurement = <T extends Element>(
       measurements.push([virtualizer.indexFromElement(node), readSize(node)]);
     });
     if (measurements.length === 0) return;
-    const internal = virtualizer as unknown as BatchedResizeVirtualizer;
-    if (typeof internal.notify !== 'function' || internal._resizeBatch) {
-      flushSync(() => {
-        measurements.forEach(([index, size]) => virtualizer.resizeItem(index, size));
-      });
-      return;
-    }
-    // Batch the mount pass through virtual-core's _resizeBatch so a multi-row prepend
-    // notifies once instead of running one synchronous React render per newly mounted row.
-    const batch: ResizeBatch = { sync: false };
-    internal._resizeBatch = batch;
-    try {
-      measurements.forEach(([index, size]) => virtualizer.resizeItem(index, size));
-    } finally {
-      internal._resizeBatch = null;
-      if (batch.notify) {
-        if (batch.sync) {
-          internal.notify(true);
-        } else {
-          flushSync(() => internal.notify!(false));
-        }
-        internal._noteClampMax?.();
-        internal._flushHoldIfReady?.(true);
-        internal._retryClampedAdjustment?.();
-      }
-    }
+    batchResize(
+      virtualizer as unknown as BatchedResizeVirtualizer,
+      () => measurements.forEach(([index, size]) => virtualizer.resizeItem(index, size)),
+      true
+    );
   };
   return (node: T | null) => {
     if (!node || programmaticScroll()) {

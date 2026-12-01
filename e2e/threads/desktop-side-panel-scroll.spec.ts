@@ -128,7 +128,13 @@ const measureMotion = async (
         frame = requestAnimationFrame(sample);
       });
       return async () => {
-        await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+        // The final width report can arrive after the panel's motion attribute clears.
+        // Keep sampling through both settle frames and their ResizeObserver callbacks.
+        await new Promise<void>((done) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)));
+          });
+        });
         cancelAnimationFrame(frame);
         read();
         return samples;

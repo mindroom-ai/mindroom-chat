@@ -37,13 +37,27 @@ it('prioritizes a connected in-view click over the live end, using the row key',
   expect(
     capture({
       scrollTop: 930,
-      pendingClickAnchor: { element, rowKey: 'ferry-2', rowIndex: 3, viewportY: 100 },
+      pendingClickAnchor: {
+        element,
+        rowKey: 'ferry-2',
+        rowIndex: 3,
+        viewportY: 100,
+        scrollTop: 930,
+        scrollHeight: 1500,
+      },
     })
   ).toMatchObject({ kind: 'row', key: 'ferry-2', index: 2, fraction: 1, anchorY: 100, element });
   expect(
     capture({
       scrollTop: 930,
-      pendingClickAnchor: { element, rowKey: 'ferry-2', rowIndex: 3, viewportY: -1 },
+      pendingClickAnchor: {
+        element,
+        rowKey: 'ferry-2',
+        rowIndex: 3,
+        viewportY: -1,
+        scrollTop: 930,
+        scrollHeight: 1500,
+      },
     })
   ).toMatchObject({ kind: 'live-end' });
 });
@@ -51,7 +65,7 @@ it('prioritizes a connected in-view click over the live end, using the row key',
 it.each([
   [10, 'ferry-0', 0, 20],
   [110, 'ferry-2', 0, 20], // At the boundary, skipping the hidden row.
-  [113, 'ferry-2', 0, 17], // Just inside the row, still hold its start.
+  [112, 'ferry-2', 0, 18], // Just inside the row, still hold its start.
   [560, 'ferry-2', 0.5, 20],
   [810, 'ferry-3', 0, 220], // The next row starts in the readable upper half.
 ])('picks the right history anchor at scrollTop %d', (scrollTop, key, fraction, anchorY) => {

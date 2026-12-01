@@ -25,6 +25,10 @@ export function useFooterBottomPin(
   widthReflow?: {
     isActive: () => boolean;
     hasClickAnchor?: () => boolean;
+    /** Capture the anchor before a footer-first width report can move the scroll position. */
+    onWidthChange?: () => boolean | undefined;
+    noteWrite?: (scrollTop: number) => void;
+    setReadWasNearBottom?: (reader?: () => boolean) => void;
     setOnSettled?: (handler?: (clickOwned: boolean) => void) => void;
   }
 ): void {
@@ -36,6 +40,7 @@ export function useFooterBottomPin(
     let viewWidth = scroll.getBoundingClientRect().width;
     // Read before the sizes change: once they have, the gap they open is not the reader's.
     let readerAtBottom = nearBottom(scroll);
+    widthReflow?.setReadWasNearBottom?.(() => readerAtBottom);
     const onScroll = () => {
       if (!widthReflow?.isActive()) readerAtBottom = nearBottom(scroll);
     };
@@ -53,10 +58,17 @@ export function useFooterBottomPin(
       inset = nextInset;
       viewHeight = nextViewHeight;
       viewWidth = nextViewWidth;
+      const pinBottom = rewrapped
+        ? (widthReflow?.onWidthChange?.() ?? readerAtBottom)
+        : readerAtBottom;
       const clickOwnsRewrap = rewrapped && !!widthReflow?.hasClickAnchor?.();
-      if (readerAtBottom && covered > 0 && !clickOwnsRewrap) scroll.scrollTop += covered;
+      if (pinBottom && covered > 0 && !clickOwnsRewrap) {
+        const before = scroll.scrollTop;
+        scroll.scrollTop += covered;
+        if (scroll.scrollTop !== before) widthReflow?.noteWrite?.(scroll.scrollTop);
+      }
       // Don't promote a reader in history when a widening list shrinks under them.
-      const followsRows = readerAtBottom && rewrapped && !clickOwnsRewrap;
+      const followsRows = pinBottom && rewrapped && !clickOwnsRewrap;
       if (followsRows) followLatestRows();
       if (widthReflow && rewrapped) readerAtBottom = followsRows;
       else if (!widthReflow?.isActive()) readerAtBottom = followsRows || nearBottom(scroll);
@@ -65,6 +77,7 @@ export function useFooterBottomPin(
     observer.observe(probe);
     observer.observe(scroll);
     return () => {
+      widthReflow?.setReadWasNearBottom?.(undefined);
       widthReflow?.setOnSettled?.(undefined);
       scroll.removeEventListener('scroll', onScroll);
       observer.disconnect();
