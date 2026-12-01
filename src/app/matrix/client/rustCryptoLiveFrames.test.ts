@@ -127,9 +127,9 @@ describe('Rust crypto decryption of live reply frames', () => {
       const { client, event: live, getPending } = await decryptAs(id);
       const room = new Room(ROOM_ID, client, VIEWER_ID);
       vi.spyOn(room, 'findEventById').mockReturnValue(live);
-      const page = { chunk: [], recursion_depth: 1 };
+      const page = { chunk: [], recursion_depth: 2 };
       vi.spyOn(client, 'fetchRelations').mockResolvedValue(page);
-      vi.spyOn(client, 'fetchRoomEvent').mockResolvedValue(live.event);
+      vi.spyOn(client.http, 'authedRequest').mockResolvedValue(live.event);
       const closing = new AbortController();
       const decrypt = client.decryptEventIfNeeded.bind(client);
       const attempt = vi.spyOn(client, 'decryptEventIfNeeded');

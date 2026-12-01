@@ -125,7 +125,7 @@ export async function fetchAllThreadRelations(
       'org.matrix.msc3981.recursion_depth'?: unknown;
     } = relData;
     const depth = page.recursion_depth ?? page['org.matrix.msc3981.recursion_depth'];
-    includesNestedRelations &&= typeof depth === 'number' && depth >= 1;
+    includesNestedRelations &&= typeof depth === 'number' && depth >= 2;
 
     const batchEvents = relData.chunk
       .slice()

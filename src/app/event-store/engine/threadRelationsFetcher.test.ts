@@ -108,7 +108,8 @@ describe('fetchAllThreadRelations', () => {
 
   it.each([
     [{ recursion_depth: 0 }, false],
-    [{ recursion_depth: 1 }, true],
+    [{ recursion_depth: 1 }, false],
+    [{ recursion_depth: 2 }, true],
     [{ 'org.matrix.msc3981.recursion_depth': 2 }, true],
     [{ recursion_depth: 0, 'org.matrix.msc3981.recursion_depth': 2 }, false],
     [{}, false],

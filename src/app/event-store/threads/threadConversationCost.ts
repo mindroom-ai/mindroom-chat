@@ -104,7 +104,7 @@ export const summarizeThreadConversationCost = (
     }
     const replyTokens = run ? getAiRunTokenCounts(run) : {};
     const hasTokens = Object.keys(replyTokens).length > 0;
-    const olderUnreadable = originalUnreadable || pending.length > 0;
+    const olderUnreadable = aiRunSource !== shown && (originalUnreadable || pending.length > 0);
     const endedEarly = [run?.status, getStreamStatusFromContent(content)].some(
       (ending) => ending && UNKNOWN_COST_ENDINGS.has(ending)
     );

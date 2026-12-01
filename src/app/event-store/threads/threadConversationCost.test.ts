@@ -282,6 +282,47 @@ describe('summarizeThreadConversationCost', () => {
     });
   });
 
+  it('does not make an explicit unpriced final run uncertain when its placeholder is unreadable', () => {
+    const original = message('$placeholder', AGENT, '5');
+    const placeholder = new MatrixEvent({
+      ...original.event,
+      type: 'm.room.encrypted',
+      content: {},
+    });
+    const finish = new MatrixEvent({
+      ...edit('$finish', '$placeholder', '0').event,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$placeholder' },
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: 'Done',
+          'io.mindroom.ai_run': { version: 1, status: 'completed', model: 'unpriced' },
+        },
+      },
+    });
+    const later = message('$later', AGENT, undefined, {
+      'io.mindroom.ai_run': { version: 1, cost: { usd: 1 }, usage: { input_tokens: 10 } },
+    });
+    const summarize = () =>
+      summarizeThreadConversationCost([placeholder, later], {
+        historyComplete: true,
+        isTrustedSender,
+        getEdits: (row) => (row === placeholder ? [finish] : []),
+      });
+    const unreadable = summarize();
+    expect(unreadable?.complete).toBe(true);
+    expect(unreadable?.byEventId.get('$later')).toEqual({
+      usd: 1,
+      replyCount: 1,
+      hasUnknownCost: false,
+    });
+    expect(unreadable?.tokensByEventId.get('$later')?.hasUnknownUsage).toBe(false);
+    placeholder['setClearData']({
+      clearEvent: { type: original.getType(), content: original.getContent() },
+    });
+    expect(summarize()).toEqual(unreadable);
+  });
+
   it('ignores costs from non-agent senders', () => {
     const cost = summarizeThreadConversationCost(
       [message('$r1', AGENT, '0.01'), message('$fake', PERSON, '100')],

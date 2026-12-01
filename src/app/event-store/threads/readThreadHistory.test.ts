@@ -41,13 +41,13 @@ const edit = (id: string, ts: number, target: string, content: IEvent['content']
     'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
     'm.new_content': { msgtype: 'm.text', body: id, ...content },
   });
-const nested = (...chunk: IEvent[]) => ({ chunk, recursion_depth: 1 });
+const nested = (...chunk: IEvent[]) => ({ chunk, recursion_depth: 2 });
 const fixture = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
   const room = new Room(ROOM, mx, VIEWER);
   const root = raw('$root', 1);
   const fetch = vi.spyOn(mx, 'fetchRelations');
-  const fetchRoot = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root);
+  const fetchRoot = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue(root);
   const scheduler = createBackfillScheduler();
   const sources = { mx, room, scheduler };
   const read = (options: Partial<Parameters<typeof readThreadHistory>[0]> = {}) =>
@@ -124,7 +124,7 @@ it('decrypts server ciphertext without leaking borrowed cost or reasoning from a
 it('never certifies a shallow response or an offline fallback', async () => {
   const { fetch, read } = fixture();
   const loaded = new MatrixEvent(reply('$loaded', 2, 1));
-  const page = { chunk: [reply('$server', 3, 2)], recursion_depth: 0 };
+  const page = { chunk: [reply('$server', 3, 2)], recursion_depth: 1 };
   fetch.mockResolvedValueOnce(page).mockRejectedValueOnce(new HTTPError('upstream', 503));
   const shallow = await read({ liveEvents: [loaded] });
   expect(cost(shallow)).toMatchObject({
@@ -183,6 +183,32 @@ it.each(['$one', '$two', '$root'])(
   }
 );
 
+it.each([true, false])(
+  'keeps server-verified spend on a partial read (replacement returned: %s)',
+  async (verified) => {
+    const { fetch, read } = fixture();
+    const one = reply('$one', 2, 5);
+    const replacement = edit('$finish', 3, '$one', {
+      'io.mindroom.ai_run': { ...run(2)['io.mindroom.ai_run'], status: 'completed' },
+    });
+    const live = new MatrixEvent(one);
+    live.makeReplaced(new MatrixEvent(replacement));
+    fetch
+      .mockResolvedValueOnce({
+        ...nested(one, ...(verified ? [replacement] : [])),
+        next_batch: 'older',
+      })
+      .mockRejectedValueOnce(new HTTPError('upstream', 503));
+    const floor = cost(await read({ liveEvents: [live] }));
+    expect(floor?.historyComplete).toBe(false);
+    expect(floor?.byEventId.get('$one')).toEqual({
+      usd: verified ? 2 : 0,
+      replyCount: verified ? 1 : 0,
+      hasUnknownCost: !verified,
+    });
+  }
+);
+
 it('trusts the fetched tombstone over a held priced root and requires a verified root', async () => {
   const {
     sources: { room },
@@ -228,8 +254,8 @@ const fork = () => {
   const parent = new Room(PARENT, mx, VIEWER);
   parent.updateMyMembership(KnownMembership.Join);
   vi.spyOn(mx, 'getRoom').mockImplementation((id) => (id === PARENT ? parent : null));
-  f.fetchRoot.mockImplementation(async (roomId) =>
-    roomId === PARENT
+  f.fetchRoot.mockImplementation(async (_method, path) =>
+    path.startsWith(`/rooms/${encodeURIComponent(PARENT)}/`)
       ? { ...raw('$parent', 1), room_id: PARENT }
       : {
           ...f.root,

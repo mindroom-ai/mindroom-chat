@@ -1,6 +1,6 @@
 import {
-  EventTimelineSet,
   MatrixEvent,
+  Method,
   RelationType,
   type IEvent,
   type MatrixClient,
@@ -63,8 +63,7 @@ const readHop = async (
     new MatrixEvent(
       cloneRawEvent(withBundledEditRoom({ ...raw, room_id: raw.room_id ?? room.roomId }))
     );
-  // /relations doesn't contain the root. Read it in parallel and stop waiting on close, since
-  // fetchRoomEvent has no per-request signal.
+  // /relations doesn't contain the root. Read it in parallel and cancel on close.
   let stopWaiting!: () => void;
   const aborted = new Promise<undefined>((resolve) => {
     stopWaiting = () => resolve(undefined);
@@ -82,7 +81,17 @@ const readHop = async (
         signal,
       })
     ),
-    to(mx.fetchRoomEvent(room.roomId, threadId)),
+    to(
+      mx.http?.authedRequest
+        ? mx.http.authedRequest<Partial<IEvent>>(
+            Method.Get,
+            `/rooms/${encodeURIComponent(room.roomId)}/event/${encodeURIComponent(threadId)}`,
+            undefined,
+            undefined,
+            { abortSignal: signal }
+          )
+        : mx.fetchRoomEvent(room.roomId, threadId)
+    ),
   ]);
   const results = await Promise.race([requests, aborted]).finally(() =>
     signal.removeEventListener('abort', stopWaiting)
@@ -98,10 +107,10 @@ const readHop = async (
   const fetchedRoot = rawRoot && mapEvent(rawRoot);
   const rootVerified = !!fetchedRoot && inRoom(fetchedRoot) && fetchedRoot.getId() === threadId;
   const thread = !exhausted || !rootVerified ? room.getThread(threadId) : undefined;
-  const supersedableIds = new Set<string>();
+  const fallbackEdits = new Map<string, MatrixEvent[]>();
   const mapFallback = (row: MatrixEvent, id: string) => {
     const timeline = (id !== threadId && thread?.timelineSet) || room.getUnfilteredTimelineSet();
-    if (collectMessageEdits(id, row, timeline, getSyncedEdit(id)).length) supersedableIds.add(id);
+    fallbackEdits.set(id, collectMessageEdits(id, row, timeline, getSyncedEdit(id)));
     return mapEvent(withoutRawReplacement(row.event));
   };
   const liveRoot = rootVerified ? undefined : (thread?.rootEvent ?? room.findEventById(threadId));
@@ -167,11 +176,12 @@ const readHop = async (
     )
       editsById.set(id, edit);
   }
-  // SDK redaction can move a thread row to the main timeline. Apply it beside the live room.
-  const detachedRoom = Object.create(room) as Room;
-  const timeline = new EventTimelineSet(undefined).getLiveTimeline();
-  detachedRoom.getLiveTimeline = () => timeline;
-  applyCachedRedactions(detachedRoom, batch);
+  const supersedableIds = new Set<string>();
+  for (const [id, candidates] of fallbackEdits) {
+    if (candidates.some((edit) => !editsById.has(edit.getId() ?? '') && !isKnownRedacted(edit)))
+      supersedableIds.add(id);
+  }
+  applyCachedRedactions(room, batch);
   const events = cut.filter((row) => row.isRedacted() || !isKnownRedacted(row));
   const edits = [...editsById.values()];
   const copies = [...events, ...edits].filter(

@@ -13,14 +13,14 @@ import {
 import { summarizeThreadConversationCost } from '../event-store/threads/threadConversationCost';
 import { isThreadHistoryEvent } from '../event-store/threads/threadFork';
 import type { CostRead } from '../event-store/threads/useThreadConversationCost';
-import { isRecord } from '../lib/isRecord';
 import { isUnreadableYet } from '../matrix/decryptionWaits';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import {
-  AI_RUN_METADATA_KEY,
+  getAiRunInfo,
   readOwnStreamStatus,
   TERMINAL_STREAM_STATUSES,
 } from '../matrix/protocol/aiRun';
+import { isJoinedRoom } from '../navigation/routeVisibility';
 
 type CostArgs = Omit<ThreadHistorySources, 'signal' | 'onThread' | 'redactions'> & {
   threadId: string;
@@ -34,21 +34,27 @@ export const watchConversationCost = (
   publish: (read: CostRead) => void
 ) => {
   if (signal.aborted) return;
-  const threads = new Map<string, Set<string>>();
+  let threads = new Map<string, Set<string>>();
   const redactions = new Map<string, MatrixEvent>();
   // Only IDs are queued during a drain. No sync object can extend the detached snapshot.
   const touched = new Set<string>();
   let arrival = false;
   let held: Map<string | undefined, MatrixEvent> | undefined;
-  let unreadableEdits: MatrixEvent[] = [];
+  let displayed: { rows: NonNullable<typeof held>; rooms: typeof threads } | undefined;
+  let editsByTarget = new Map<string | undefined, MatrixEvent[]>();
   let read: AbortController | undefined;
   const onThread = (roomId: string, id: string) => {
     const ids = threads.get(roomId);
     if (ids) ids.add(id);
     else threads.set(roomId, new Set([id]));
   };
-  const refresh = () => {
-    if (signal.aborted || read?.signal.aborted) return;
+  const refresh = ({ clear = false } = {}) => {
+    if (signal.aborted) return;
+    if (clear && displayed) {
+      displayed = undefined;
+      publish({ status: 'loading' });
+    }
+    if (read?.signal.aborted) return;
     read?.abort();
     queueMicrotask(() => {
       if (!signal.aborted) void load();
@@ -60,23 +66,24 @@ export const watchConversationCost = (
     arrival = false;
     touched.clear();
     held = undefined;
-    threads.clear();
+    threads = new Map();
     const redactionsAtStart = redactions.size;
     const history = await readThreadHistory(
       { ...sources, mx, room, signal: current, onThread, redactions: [...redactions.values()] },
       threadId
     ).catch(() => undefined);
     if (current.aborted) return;
-    if (!history) return publish({ status: 'failed' });
-    if (history.unavailable) return publish({ status: 'unavailable' });
+    if (!history || history.unavailable) {
+      displayed = undefined;
+      return publish({ status: history ? 'unavailable' : 'failed' });
+    }
 
     const { events, edits, complete, parentUnavailable, supersedableIds } = history;
     held = new Map([...events, ...edits].map((event) => [event.getId(), event]));
     // Unlike an arriving edit, a known redaction must not be published in an obsolete snapshot.
     if ([...redactions.keys()].slice(redactionsAtStart).some((id) => held?.has(id)))
-      return refresh();
+      return refresh({ clear: true });
     const unreadable = [...held.values()].filter(isUnreadableYet);
-    unreadableEdits = edits.filter(isUnreadableYet);
     unreadable.forEach((event) => event.on(MatrixEventEvent.Decrypted, onDecrypted));
     current.addEventListener(
       'abort',
@@ -85,13 +92,14 @@ export const watchConversationCost = (
       },
       { once: true }
     );
-    const editsByTarget = new Map<string | undefined, MatrixEvent[]>();
+    editsByTarget = new Map();
     for (const edit of edits) {
       const target = edit.getRelation()?.event_id;
       const siblings = editsByTarget.get(target);
       if (siblings) siblings.push(edit);
       else editsByTarget.set(target, [edit]);
     }
+    displayed = { rows: held, rooms: threads };
     publish({
       status: parentUnavailable ? 'unavailable' : complete ? undefined : 'failed',
       cost: summarizeThreadConversationCost(events, {
@@ -108,44 +116,58 @@ export const watchConversationCost = (
     if (!held) touched.add(id);
     else if (held.has(id)) refresh();
   };
-  const onEvent = (event: MatrixEvent) => {
+  const onRevision = (event: MatrixEvent) => {
     const roomId = event.getRoomId();
-    const ids = roomId && threads.get(roomId);
-    if (!ids) return;
+    if (!roomId) return;
+    const ids = threads.get(roomId);
     if (event.isRedaction()) {
+      if (!ids && !displayed?.rooms.has(roomId)) return;
       const id = event.getAssociatedId();
-      if (!id || redactions.has(id) || (held && !held.has(id))) return;
+      if (!id || redactions.has(id)) return;
+      const relevant = held?.has(id) || displayed?.rows.has(id);
+      if (held && !relevant) return;
       redactions.set(id, event);
-      if (held) refresh();
+      if (relevant) refresh({ clear: true });
       return;
     }
+    if (!ids) return;
     const relation = event.getRelation();
     if (relation?.rel_type === RelationType.Replace && relation.event_id) {
+      const id = relation.event_id;
       const content = event.getOriginalContent();
-      const next = content['m.new_content'];
+      const run = getAiRunInfo(content);
+      const edits = editsByTarget.get(id);
+      const target = (held ?? displayed?.rows)?.get(id);
       if (
-        event.isEncrypted() ||
-        content[AI_RUN_METADATA_KEY] !== undefined ||
-        (isRecord(next) && next[AI_RUN_METADATA_KEY] !== undefined) ||
         TERMINAL_STREAM_STATUSES.has(readOwnStreamStatus(content) ?? '') ||
-        unreadableEdits.some((edit) => edit.getRelation()?.event_id === relation.event_id)
+        run?.status !== undefined ||
+        run?.costUnknown !== undefined ||
+        edits?.some(isUnreadableYet) ||
+        (target &&
+          (isUnreadableYet(event) || (!edits && !run && getAiRunInfo(target.getOriginalContent()))))
       )
-        touch(relation.event_id);
+        touch(id);
     } else if ([...ids].some((id) => isThreadHistoryEvent(event, id))) {
       if (held) refresh();
       else arrival = true;
     }
   };
+  const onEvent = (event: MatrixEvent) => {
+    if (!event.isEncrypted() || !event.isRelation(RelationType.Replace)) onRevision(event);
+  };
   const onDecrypted = (event: MatrixEvent) => {
-    if (isUnreadableYet(event)) return;
     const copy = held?.get(event.getId());
+    if (copy && isUnreadableYet(event)) return;
     if (copy && (event === copy || isUnreadableYet(copy))) refresh();
+    else if (event.isRelation(RelationType.Replace)) onRevision(event);
   };
   const onReset = (changedRoom: Room | undefined) => {
     if (changedRoom && threads.has(changedRoom.roomId)) refresh();
   };
   const onMembership = (changedRoom: Room) => {
-    if (changedRoom.roomId !== room.roomId) onReset(changedRoom);
+    const { roomId } = changedRoom;
+    if (roomId !== room.roomId && (threads.has(roomId) || displayed?.rooms.has(roomId)))
+      refresh({ clear: !isJoinedRoom(changedRoom) });
   };
   mx.on(ClientEvent.Event, onEvent);
   mx.on(RoomEvent.Redaction, onEvent);
