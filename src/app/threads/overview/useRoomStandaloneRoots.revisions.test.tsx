@@ -162,20 +162,27 @@ it.each(['server tombstone', 'held root'] as const)(
   }
 );
 
-it.each(['same page', 'across pages'] as const)(
-  'applies an unbundled edit found %s without placing or caching it',
+it.each(['one page', 'automatic pages', 'manual pages'] as const)(
+  'applies an unbundled edit found on %s without placing or caching it',
   async (paging) => {
     const { room, request, options } = setup();
     const root = { ...text('$question', 100), content: { msgtype: 'm.text', body: 'Monday' } };
     const replacement = edit(root.event_id, 'Tuesday');
     room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
-    if (paging === 'same page')
+    if (paging === 'one page')
       request.mockResolvedValueOnce({ start: 'edge', chunk: [replacement, root] });
     else
       request
         .mockResolvedValueOnce({ start: 'edge', end: 'older', chunk: [replacement] })
         .mockResolvedValueOnce({ start: 'older', chunk: [root] });
-    await loadRoomStandaloneRoots(options);
+    if (paging === 'manual pages') {
+      await loadRoomStandaloneRoots(options, true);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(getRoomStandaloneRootsStatus(room)).toBe('partial');
+      expect(getRoomStandaloneRoots(room)).toEqual([]);
+      await loadRoomStandaloneRoots(options, true);
+      expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'older']);
+    } else await loadRoomStandaloneRoots(options);
     const cards = withStandaloneThreadRoots([], room, [], getRoomStandaloneRoots(room), () => true);
     expect(cards.map(({ event }) => [event.getId(), event.getContent().body])).toEqual([
       [root.event_id, 'Tuesday'],

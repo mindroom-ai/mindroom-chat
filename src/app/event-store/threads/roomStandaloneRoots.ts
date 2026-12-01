@@ -55,6 +55,7 @@ type Catalog = {
   snapshot?: MatrixEvent[];
   cache?: CacheRead | null; // undefined: unchecked; null: unavailable.
   nextToken?: string;
+  pendingEdits: Map<string, RawRoot[]>;
   status: Status;
   work?: { owner: AbortSignal; abort: AbortController; promise: Promise<void> };
   timer?: ReturnType<typeof setTimeout>;
@@ -159,12 +160,22 @@ const hydrateBatch = async (
   await Promise.resolve();
 };
 
+const clearScanCursor = (catalog: Catalog) => {
+  delete catalog.nextToken;
+  catalog.pendingEdits.clear();
+};
+
+const finishScan = (catalog: Catalog) => {
+  clearScanCursor(catalog);
+  catalog.status = 'complete';
+};
+
 const invalidate = (room: Room, catalog: Catalog, reset: boolean) => {
   catalog.work?.abort.abort();
   delete catalog.cache;
   if (!reset) delete catalog.snapshot;
   if (reset || (catalog.status !== 'error' && catalog.status !== 'partial'))
-    delete catalog.nextToken;
+    clearScanCursor(catalog);
   if (reset) catalog.status = 'loading';
   notify(room, true);
 };
@@ -245,8 +256,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
         delete catalog.snapshot;
       }
       catalog.cache = cache;
-      if (!cache.nextBefore && !cache.hasGap && cache.offline.exhausted)
-        catalog.status = 'complete';
+      if (!cache.nextBefore && !cache.hasGap && cache.offline.exhausted) finishScan(catalog);
     } else {
       catalog.cache = null;
       // An invalidated completion is not authoritative if its cache cannot be reread.
@@ -266,7 +276,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     first.getPaginationToken(direction);
   if (from === null) {
     // An empty pre-sync timeline has a null token too. Wait for its live edge.
-    if (!cache?.hasGap && first.getEvents().length > 0) catalog.status = 'complete';
+    if (!cache?.hasGap && first.getEvents().length > 0) finishScan(catalog);
     return;
   }
   catalog.nextToken = from;
@@ -277,7 +287,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
   const filter = Filter.fromJson(mx.getUserId() ?? '', '', {
     room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
   });
-  const pendingEdits = new Map<string, RawRoot[]>(); // At most PAGE_SIZE new edits per page; discarded at scan end.
+  const { pendingEdits } = catalog; // Carry unmatched edits forward with the filtered cursor.
   const hydrate = createPreferLiveHydrator(room);
   const visited = new Set<string>();
   const retry = createThreadListRetry(room, current);
@@ -361,8 +371,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       if (aggregated) changed(room, catalog);
     }
     if (!response.end || response.end === token) {
-      delete catalog.nextToken;
-      catalog.status = 'complete';
+      finishScan(catalog);
       return;
     }
     catalog.nextToken = response.end;
@@ -378,6 +387,7 @@ const createCatalog = (room: Room, sessionId: string): Catalog => {
     rootIds: new Set(),
     cachedIds: new Set(),
     deletedRoots: new Set(),
+    pendingEdits: new Map(),
     status: 'loading',
   };
   catalogs.set(room, catalog);
@@ -417,6 +427,7 @@ const createCatalog = (room: Room, sessionId: string): Catalog => {
     client.removeListener(ClientEvent.DeleteRoom, onDeleteRoom);
     catalogs.delete(room);
     catalog.work?.abort.abort();
+    clearScanCursor(catalog);
     clearTimeout(catalog.timer);
     room.removeListener(ThreadEvent.Delete, onThreadDelete);
     room.removeListener(ThreadEvent.New, onThread);

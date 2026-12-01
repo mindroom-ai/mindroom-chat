@@ -1718,7 +1718,7 @@ index 34ffb71..f0370dc 100644
      /**
       * Add an event to the end of this room's live timelines. Will fire
 diff --git a/node_modules/matrix-js-sdk/lib/models/room.js b/node_modules/matrix-js-sdk/lib/models/room.js
-index 4dd18d1..abad3a1 100644
+index 4dd18d1..380c89f 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room.js
 +++ b/node_modules/matrix-js-sdk/lib/models/room.js
 @@ -36,7 +36,7 @@ import { BeaconEvent } from "./beacon.js";
@@ -1812,7 +1812,7 @@ index 4dd18d1..abad3a1 100644
 +          for (const thread of this.threads.values()) removeElement(thread.replayEvents ?? [], e => e === redactedEvent);
 +          this.applyEventAsRedaction(event, redactedEvent, emitRedaction);
 +        } else if (redactId) {
-+          this.dropRedactedBundledEdit(event, redactId, batch, !emitRedaction);
++          this.dropRedactedBundledEdit(event, redactId, batch);
          }
        } else if (event.getType() === EventType.RoomMember) {
          const membership = event.getContent()["membership"];
@@ -2089,7 +2089,7 @@ index 4dd18d1..abad3a1 100644
 +   * copy that showed it shows its original content at once; the message's relations then put back the newest other
 +   * edit of its sender they hold.
 +   */
-+  dropRedactedBundledEdit(redaction, editId, batch, committed) {
++  dropRedactedBundledEdit(redaction, editId, batch) {
 +    const threads = this.getThreads();
 +    const timelines = [this.getUnfilteredTimelineSet(), ...threads.map(thread => thread.timelineSet)].flatMap(timelineSet => timelineSet.getTimelines());
 +    const events = [...timelines.flatMap(timeline => timeline.getEvents()), ...threads.flatMap(thread => [thread.rootEvent, thread.replyToEvent]), ...this.knownEvents.values()];
@@ -2103,7 +2103,7 @@ index 4dd18d1..abad3a1 100644
 +      if (bundled?.event_id !== editId && event.replacingEvent()?.getId() !== editId) continue;
 +      if (event.isRedacted()) continue;
 +      // Only the message's sender's edit may replace it, so the message stands in for the edit.
-+      if (!committed && !this.mayRedact(redaction, event, batch)) return batch.length ? this.rejectRedaction(redaction) : undefined;
++      if (!this.mayRedact(redaction, event, batch)) return batch.length ? this.rejectRedaction(redaction) : undefined;
 +      this.redactedBundledEdits.add(editId);
 +      const shownEditId = event.replacingEvent()?.getId();
 +      if (bundled?.event_id === editId) {
@@ -5699,7 +5699,7 @@ index e3dc0b8..4a64135 100644
          }
  
 diff --git a/node_modules/matrix-js-sdk/src/models/room.ts b/node_modules/matrix-js-sdk/src/models/room.ts
-index f01b44c..2c322cf 100644
+index f01b44c..ba94518 100644
 --- a/node_modules/matrix-js-sdk/src/models/room.ts
 +++ b/node_modules/matrix-js-sdk/src/models/room.ts
 @@ -27,6 +27,7 @@ import { getHttpUriForMxc } from "../content-repo.ts";
@@ -6044,7 +6044,7 @@ index f01b44c..2c322cf 100644
 +     * copy that showed it shows its original content at once; the message's relations then put back the newest other
 +     * edit of its sender they hold.
 +     */
-+    private dropRedactedBundledEdit(redaction: MatrixEvent, editId: string, batch: MatrixEvent[], committed: boolean): void {
++    private dropRedactedBundledEdit(redaction: MatrixEvent, editId: string, batch: MatrixEvent[]): void {
 +        const threads = this.getThreads();
 +        const timelines = [this.getUnfilteredTimelineSet(), ...threads.map((thread) => thread.timelineSet)].flatMap(
 +            (timelineSet) => timelineSet.getTimelines(),
@@ -6071,7 +6071,7 @@ index f01b44c..2c322cf 100644
 +            if (bundled?.event_id !== editId && event.replacingEvent()?.getId() !== editId) continue;
 +            if (event.isRedacted()) continue;
 +            // Only the message's sender's edit may replace it, so the message stands in for the edit.
-+            if (!committed && !this.mayRedact(redaction, event, batch)) return batch.length ? this.rejectRedaction(redaction) : undefined;
++            if (!this.mayRedact(redaction, event, batch)) return batch.length ? this.rejectRedaction(redaction) : undefined;
 +            this.redactedBundledEdits.add(editId);
 +            const shownEditId = event.replacingEvent()?.getId();
 +            if (bundled?.event_id === editId) {
@@ -6146,7 +6146,7 @@ index f01b44c..2c322cf 100644
 +                for (const thread of this.threads.values()) removeElement(thread.replayEvents ?? [], (e) => e === redactedEvent);
 +                this.applyEventAsRedaction(event, redactedEvent, emitRedaction);
 +            } else if (redactId) {
-+                this.dropRedactedBundledEdit(event, redactId, batch, !emitRedaction);
++                this.dropRedactedBundledEdit(event, redactId, batch);
              }
          } else if (event.getType() === EventType.RoomMember) {
              const membership = event.getContent()["membership"];

@@ -253,6 +253,20 @@ describe('SDK redactions by someone who may not redact the event', () => {
       expect(rejected.getAssociatedId()).toBe('$edit');
     });
 
+    it('does not let an unauthorized recovery redaction remove a known root’s bundled edit', async () => {
+      const { room, shown } = await moderatedRoom(edited(), true);
+      const rejected = redaction('$edit', OTHER);
+
+      room.tryApplyRedaction(rejected, [], false);
+
+      expect(shown().getContent().body).toBe('The forklift is back.');
+      expect(shown().getServerAggregatedRelation(RelationType.Replace)).toMatchObject({
+        event_id: '$edit',
+      });
+      expect(room.redactedBundledEdits.has('$edit')).toBe(false);
+      expect(rejected.getAssociatedId()).toBe('$edit');
+    });
+
     it('drops the edit a moderator redacts before leaving, in the same batch', async () => {
       const { room, add, shown } = await moderatedRoom(edited());
 

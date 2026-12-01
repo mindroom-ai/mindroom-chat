@@ -207,10 +207,40 @@ it('decrypts a remote-only pin edit missing room_id without writing room history
     await view.finish(withEdit(withoutRoomId));
     await waitFor(() => expect(view.result.current[0]?.getContent().body).toBe('Decoded edit'));
     expect(decrypt).toHaveBeenCalledWith(getAppliedEdit(view.read()!));
-    expect(f.room.findEventById(root.event_id)).toBeUndefined();
+    expect(f.room.getKnownEvent(root.event_id)).toBe(view.read());
+    expect(f.room.getTimelineForEvent(root.event_id)).toBeNull();
     expect(await loadCachedRoomEvent(sessionId, roomId, root.event_id)).toBeUndefined();
   } finally {
     view.close();
+  }
+});
+
+it('keeps a refreshed pin’s newer edit when the scanner reaches its older cached copy', async () => {
+  const f = setup();
+  const monday = { ...root, content: { ...root.content, body: 'Monday' } };
+  await saveRoomEventsToCache(sessionId, roomId, [...messages(MAX_STANDALONE_ROOTS), monday], null);
+  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  await loadRoomStandaloneRoots(f.options);
+  expect(f.room.findEventById(root.event_id)).toBeUndefined();
+
+  const pins = mount(f, monday);
+  try {
+    await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+    await pins.finish({
+      ...withEdit(pinEdit('$tuesday', 150, 'Tuesday')),
+      content: monday.content,
+    });
+    await waitFor(() => expect(pins.result.current[0]?.getContent().body).toBe('Tuesday'));
+    const refreshed = pins.read();
+    expect(f.room.getKnownEvent(root.event_id)).toBe(refreshed);
+    expect(getRoomStandaloneRoots(f.room).some((event) => event === refreshed)).toBe(false);
+
+    await act(async () => loadRoomStandaloneRoots(f.options, true));
+    expect(f.room.findEventById(root.event_id)).toBe(refreshed);
+    expect(getRoomStandaloneRoots(f.room).at(-1)?.getContent().body).toBe('Tuesday');
+    expect(await loadCachedRoomEvent(sessionId, roomId, root.event_id)).toEqual(monday);
+  } finally {
+    pins.close();
   }
 });
 

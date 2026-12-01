@@ -136,7 +136,8 @@ export const usePinnedThreadEvents = (
           (fresh.getClearContent() === null || fresh.isDecryptionFailure())
         )
           return;
-        if (fresh.isRedacted()) room.addKnownEvent(fresh);
+        if (fresh.isRedacted() || isZeroReplyStandaloneThreadRootEvent(fresh))
+          room.addKnownEvent(fresh);
         queryClient.setQueryData(queryKey, fresh);
         refreshRelations();
       } catch {
