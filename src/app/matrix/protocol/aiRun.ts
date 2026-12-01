@@ -395,18 +395,16 @@ const streamPhase = (status: string | undefined): ReplyPhase | undefined => {
   return undefined;
 };
 
-const readReplyState = (content: Record<string, unknown>, includeBorrowed = true) => {
+const classifyReplyPhase = (
+  content: Record<string, unknown>,
+  includeBorrowed = true
+): ReplyPhase | undefined => {
   const own = readOwnStreamStatus(content);
   const phase = streamPhase(own);
-  if (phase) return { status: own, phase };
+  if (phase) return phase;
   const run = readAiRunStatus(content);
-  if (run) {
-    return TERMINAL_AI_RUN_STATUSES.has(run)
-      ? { status: run, phase: 'ended' as const }
-      : { status: 'streaming', phase: 'live' as const };
-  }
-  const status = own ?? (includeBorrowed ? readStreamStatus(content) : undefined);
-  return { status, phase: streamPhase(status) };
+  if (run) return TERMINAL_AI_RUN_STATUSES.has(run) ? 'ended' : 'live';
+  return includeBorrowed && own === undefined ? streamPhase(readStreamStatus(content)) : undefined;
 };
 
 /**
@@ -415,15 +413,11 @@ const readReplyState = (content: Record<string, unknown>, includeBorrowed = true
  * A status-less run alone drives the legacy reply spinner, not the live overlay.
  */
 export const readReplyPhase = (content: Record<string, unknown>): ReplyPhase | undefined =>
-  readReplyState(content).phase;
+  classifyReplyPhase(content);
 
 /** The revision's phase without a stream status inherited from an older edit. */
 export const readOwnReplyPhase = (content: Record<string, unknown>): ReplyPhase | undefined =>
-  readReplyState(content, false).phase;
-
-/** The effective status behind the reply phase, for callers that need the status string. */
-export const readLiveReplyStatus = (content: Record<string, unknown>): string | undefined =>
-  readReplyState(content).status;
+  classifyReplyPhase(content, false);
 
 /**
  * Evidence used to identify a durable finish for receipts and edit retention. Record-form
@@ -441,8 +435,11 @@ export const isAiRunStreaming = (content: Record<string, unknown>): boolean => {
   // Unlike the reply phase, the run indicator never calls a terminal run active.
   const run = readAiRunStatus(content);
   if (run && TERMINAL_AI_RUN_STATUSES.has(run)) return false;
-  const { phase, status } = readReplyState(content);
-  return phase === 'live' || (status === undefined && !!getAiRunMetadata(content));
+  const phase = readReplyPhase(content);
+  return (
+    phase === 'live' ||
+    (phase === undefined && readStreamStatus(content) === undefined && !!getAiRunMetadata(content))
+  );
 };
 
 /** The stream status says it succeeded, or the reply carries no stream status. */

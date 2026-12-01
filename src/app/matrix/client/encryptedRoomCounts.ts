@@ -13,10 +13,10 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
-import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protocol/aiRun';
+import { TERMINAL_STREAM_STATUSES } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
 import { contextReceiptReadTs, receiptReadTs } from '../receiptReadTs';
-import { getFinishingEdit } from './syncedEdits';
+import { getFinishingEdit, getOriginalSyncedStreamStatus } from './syncedEdits';
 
 // The server cannot read an encrypted event, so in an encrypted room the SDK takes the server's
 // unread count only when it is 0 and otherwise counts each event itself as it decrypts. Counting
@@ -81,12 +81,7 @@ const relationOf = (event: MatrixEvent): Record<string, unknown> | undefined => 
 
 /** A reply's first event while MindRoom streams it; the server counts only its terminal edit. */
 const isStreamedReply = (event: MatrixEvent): boolean => {
-  const wire = getStreamStatusFromContent(event.getWireContent());
-  const status =
-    wire ??
-    (event.isDecryptionFailure()
-      ? undefined
-      : getStreamStatusFromContent(event.getOriginalContent()));
+  const status = getOriginalSyncedStreamStatus(event);
   return !!status && !TERMINAL_STREAM_STATUSES.has(status);
 };
 

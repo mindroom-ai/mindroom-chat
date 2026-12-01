@@ -5,7 +5,6 @@ import {
   hasTerminalStreamMetadata,
   isAiRunStreaming,
   isFinishedAgentReply,
-  readLiveReplyStatus,
   readOwnStreamStatus,
   readReplyPhase,
   withoutAiRunCost,
@@ -50,7 +49,7 @@ describe('reply lifecycle metadata', () => {
   it('uses a status-less run alone for the reply spinner, not for the live overlay', () => {
     const content = { 'io.mindroom.ai_run': { version: 1 } };
     expect(isAiRunStreaming(content)).toBe(true);
-    expect(readLiveReplyStatus(content)).toBeUndefined();
+    expect(readReplyPhase(content)).toBeUndefined();
   });
 
   it('keeps the live overlay without calling a conflicting terminal run active or successful', () => {
@@ -58,7 +57,7 @@ describe('reply lifecycle metadata', () => {
       'io.mindroom.ai_run': { version: 1, status: 'completed' },
       'io.mindroom.stream_status': 'streaming',
     };
-    expect(readLiveReplyStatus(content)).toBe('streaming');
+    expect(readReplyPhase(content)).toBe('live');
     expect(isAiRunStreaming(content)).toBe(false);
     expect(isFinishedAgentReply(content)).toBe(false);
   });
@@ -398,15 +397,15 @@ describe('isAiRunStreaming', () => {
   });
 });
 
-describe('readLiveReplyStatus', () => {
+describe('readReplyPhase', () => {
   it.each([
-    ['running', 'streaming'],
-    ['active', 'streaming'],
-    ['thinking', 'streaming'],
-    ['completed', 'completed'],
+    ['running', 'live'],
+    ['active', 'live'],
+    ['thinking', 'live'],
+    ['completed', 'ended'],
   ])('reads the run status %s ahead of a borrowed stream status', (status, expected) => {
     expect(
-      readLiveReplyStatus({
+      readReplyPhase({
         'm.new_content': {
           'io.mindroom.ai_run': { version: 1, status },
           'io.mindroom.stream_status': 'error',

@@ -41,7 +41,7 @@ export const isStaleStopReactionKey = (
 ): boolean => {
   if (!targetEvent || !STOP_REACTION_KEYS.has(key)) return false;
   const phase = readStopReplyPhase(targetEvent);
-  return phase === 'ended' || (phase === undefined && isUnreadableYet(targetEvent));
+  return isUnreadableYet(targetEvent) ? phase !== 'live' : phase === 'ended';
 };
 
 export const getRenderableAnnotationsByKey = (

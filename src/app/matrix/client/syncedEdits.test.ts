@@ -6,7 +6,6 @@ import {
   getFinishingEdit,
   getSyncedEdit,
   hasStreamEnded,
-  isStreamingByServer,
   keepSyncedEdits,
   onSyncedEditForgotten,
 } from './syncedEdits';
@@ -86,7 +85,7 @@ describe('reply status from the event content guard', () => {
       content: { ...reply.event.content, ...streaming },
     });
     const reaction = new MatrixEvent({ type: 'm.reaction', sender: FOREIGN_AGENT });
-    expect(isStreamingByServer(message)).toBeUndefined();
+    expect(getCurrentReplyPhase(message)).toBeUndefined();
     await decrypt(message, streaming);
     expect(isAgentStopButton('🛑', [reaction], message)).toBe(false);
     expect(isStaleStopReactionKey('🛑', message)).toBe(false);
@@ -154,13 +153,13 @@ describe('a redacted edit the client kept', () => {
     }) as unknown as MatrixClient;
     keepSyncedEdits(mx);
     mx.emit(ClientEvent.Event, edit('$streaming', 2, 'streaming'));
-    expect(isStreamingByServer(reply)).toBe(true);
+    expect(getCurrentReplyPhase(reply)).toBe('live');
 
     // The room takes a redaction of the edit, which it knew only from the reply's bundle.
     room.redactedBundledEdits.add('$streaming');
 
     expect(getSyncedEdit('$reply')).toBeUndefined();
-    expect(isStreamingByServer(reply)).toBeUndefined();
+    expect(getCurrentReplyPhase(reply)).toBeUndefined();
   });
 
   it('stays forgotten once the account forgets the room and joins it again', () => {
@@ -217,7 +216,7 @@ describe('an encrypted retry the client cannot decrypt', () => {
       );
     }
     expect(hasStreamEnded(reply)).toBe(true);
-    expect(isStreamingByServer(reply)).toBe(false);
+    expect(getCurrentReplyPhase(reply)).toBe('ended');
     expect(isEventStreaming(reply, undefined, timelineSet)).toBe(false);
     expect(isStaleStopReactionKey('🛑', reply)).toBe(true);
 
@@ -230,7 +229,7 @@ describe('an encrypted retry the client cannot decrypt', () => {
       await decrypt(finish);
       mx.emit(MatrixEventEvent.Decrypted, finish);
     }
-    expect(isStreamingByServer(reply)).toBe(true);
+    expect(getCurrentReplyPhase(reply)).toBe('live');
     expect(hasStreamEnded(reply)).toBe(false);
     expect(isEventStreaming(reply, undefined, timelineSet)).toBe(true);
     expect(isStaleStopReactionKey('🛑', reply)).toBe(false);
@@ -243,6 +242,8 @@ describe('an encrypted retry the client cannot decrypt', () => {
     expect(isAgentStopButton('🛑', [reaction], readable)).toBe(true);
 
     mx.emit(ClientEvent.Event, edit('$approval', 300, 'approval_pending'));
+    expect(isAgentStopButton('🛑', [reaction], reply)).toBe(false);
+    expect(isStaleStopReactionKey('🛑', reply)).toBe(true);
     expect(getCurrentReplyPhase(readable)).toBe('paused');
     expect(hasStreamEnded(readable)).toBe(false);
     expect(isEventStreaming(readable, undefined, timelineSet)).toBe(false);
@@ -346,7 +347,7 @@ describe('a full map of kept edits', () => {
 
     expect(getSyncedEdit('$reply')?.getId()).toBe('$stopped');
     expect(getFinishingEdit(reply)?.getId()).toBe('$stopped');
-    expect(isStreamingByServer(reply)).toBe(false);
+    expect(getCurrentReplyPhase(reply)).toBe('ended');
     expect(hasStreamEnded(reply)).toBe(true);
     expect(getSyncedEdit('$other0')).toBeUndefined();
     expect(getSyncedEdit('$other1')?.getId()).toBe('$edit1');

@@ -6,6 +6,7 @@ import {
   type MatrixEvent,
 } from 'matrix-js-sdk';
 import {
+  getStreamStatusFromContent,
   hasTerminalStreamMetadata,
   readOwnReplyPhase,
   readReplyPhase,
@@ -82,12 +83,19 @@ const isRedactedBundledEdit = (edit: MatrixEvent): boolean => {
 /** Read decoded content through the guard; encrypted envelopes are a trusted fallback only. */
 const readSynced = <T>(
   event: MatrixEvent,
-  read: (content: Record<string, unknown>) => T | undefined
+  read: (content: Record<string, unknown>) => T | undefined,
+  source: 'shown' | 'original' = 'shown'
 ): T | undefined =>
-  (isReadable(event) ? read(event.getContent()) : undefined) ??
+  (isReadable(event)
+    ? read(source === 'original' ? event.getOriginalContent() : event.getContent())
+    : undefined) ??
   (event.isEncrypted?.() && canReadAgentWireMetadata(event.getSender())
     ? read(event.getWireContent())
     : undefined);
+
+/** The original reply's status, not the status of its applied edit. */
+export const getOriginalSyncedStreamStatus = (event: MatrixEvent): string | undefined =>
+  readSynced(event, getStreamStatusFromContent, 'original');
 
 /** A finishing edit requires the durable wire status or recognized terminal metadata. */
 const isFinishingEdit = (edit: MatrixEvent): boolean =>
@@ -147,15 +155,6 @@ export const getFinishingEdit = (reply: MatrixEvent): MatrixEvent | undefined =>
     if (!edit || edit.getSender() !== reply.getSender() || !isFinishingEdit(edit)) return newest;
     return !newest || isNewerEditCopy(edit, newest) ? edit : newest;
   }, undefined);
-};
-
-/**
- * Whether the agent's reply still streams, even when its latest revision is unreadable. Its clear
- * envelope can report the phase; a later active revision supersedes a remembered finish.
- */
-export const isStreamingByServer = (reply: MatrixEvent): boolean | undefined => {
-  const phase = getCurrentReplyPhase(reply);
-  return phase === 'live' ? true : phase === 'ended' ? false : undefined;
 };
 
 /** Phase of the latest known revision, falling back to any shown or remembered finish. */
