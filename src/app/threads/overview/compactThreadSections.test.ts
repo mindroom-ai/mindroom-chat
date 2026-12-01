@@ -104,32 +104,46 @@ describe('buildCompactThreadSections', () => {
     expect(sections(['$unknown'])).toEqual([]);
   });
 
-  it('keeps Needs you visible under is:scheduled after the last question is answered', () => {
-    const filter = applyThreadSearchQuery(
-      createDefaultRoomThreadFilterState('compact'),
-      'is:scheduled',
-      true
-    );
-    const sections = (hasWaitingSignal: boolean) => {
-      const recordMap = recordsOf(
-        record('$scheduled', { scheduledTaskCount: 1, hasWaitingSignal, isUnread: false })
+  it.each([
+    {
+      query: 'is:scheduled',
+      status: { scheduledTaskCount: 1, isUnread: false },
+      waiting: 'hasWaitingSignal',
+      destination: 'later',
+    },
+    {
+      query: 'is:streaming',
+      status: { isStreaming: true, hasBackgroundJob: true },
+      waiting: 'hasBackgroundApproval',
+      destination: 'working',
+    },
+  ])(
+    'keeps Needs you visible under $query when a waiting thread moves to $destination',
+    ({ query, status, waiting, destination }) => {
+      const filter = applyThreadSearchQuery(
+        createDefaultRoomThreadFilterState('compact'),
+        query,
+        true
       );
-      return buildCompactThreadSections({
-        threadRootIds: filterThreadRecordRootIds(['$scheduled'], filter, recordMap, NOW),
-        recordMap,
-        entryOf: () => undefined,
-        signalsOf: () => undefined,
-        pinnedRootIds: [],
-        now: NOW,
-        keepEmpty: shouldKeepEmptyNeedsYou(filter) ? KEEP_EMPTY_NEEDS_YOU : undefined,
-      }).sections;
-    };
-    expect(sections(true)).toEqual([{ id: 'needsYou', rootIds: ['$scheduled'] }]);
-    expect(sections(false)).toEqual([
-      { id: 'needsYou', rootIds: [] },
-      { id: 'later', rootIds: ['$scheduled'] },
-    ]);
-  });
+      const sections = (isWaiting: boolean) => {
+        const recordMap = recordsOf(record('$job', { ...status, [waiting]: isWaiting }));
+        return buildCompactThreadSections({
+          threadRootIds: filterThreadRecordRootIds(['$job'], filter, recordMap, NOW),
+          recordMap,
+          entryOf: () => undefined,
+          signalsOf: () => undefined,
+          pinnedRootIds: [],
+          now: NOW,
+          keepEmpty: shouldKeepEmptyNeedsYou(filter) ? KEEP_EMPTY_NEEDS_YOU : undefined,
+        }).sections;
+      };
+      expect(sections(true)).toEqual([{ id: 'needsYou', rootIds: ['$job'] }]);
+      expect(sections(false)).toEqual([
+        { id: 'needsYou', rootIds: [] },
+        { id: destination, rootIds: ['$job'] },
+      ]);
+    }
+  );
 
   it('moves a thread out of Working once its record carries no live job', () => {
     expect(
@@ -394,6 +408,8 @@ it('keeps empty Needs you unless every allowed status is in other sections', () 
   expect(shouldKeepEmptyNeedsYou(resolved)).toBe(false);
   expect(shouldKeepEmptyNeedsYou({ ...resolved, statusMode: 'or' })).toBe(true);
   expect(shouldKeepEmptyNeedsYou({ ...resolved, statusMode: 'or', unread: 'any' })).toBe(false);
+  const streaming = applyThreadSearchQuery(defaults, 'is:resolved OR is:streaming', true);
+  expect(shouldKeepEmptyNeedsYou(streaming)).toBe(true);
 });
 
 it('uses filtered empty copy only for restrictions applied to grouped cards', () => {

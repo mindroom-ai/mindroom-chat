@@ -20,7 +20,7 @@ export type CompactThreadSectionId = ThreadWorkflowBucket | 'quiet';
 
 export const KEEP_EMPTY_NEEDS_YOU: readonly CompactThreadSectionId[] = ['needsYou'];
 
-const NON_NEEDS_YOU_STATUS_KEYS = ['resolved', 'snoozed', 'idle', 'streaming'] as const;
+const NON_NEEDS_YOU_STATUS_KEYS = ['resolved', 'snoozed', 'idle'] as const;
 
 export const shouldKeepEmptyNeedsYou = (state: ThreadFilterState | undefined): boolean => {
   if (!state) return true;
