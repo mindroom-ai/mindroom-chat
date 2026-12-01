@@ -702,7 +702,8 @@ vi.mock('../../matrix/matrix', () => ({
   getMxIdServer: (userId: string) => userId.match(/^@[^:]+:(.+)$/)?.[1],
 }));
 
-vi.mock('../../matrix/room', () => ({
+vi.mock('../../matrix/room', async (importOriginal) => ({
+  findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
   getStateEvent: () => undefined,
   canEditEvent: () => false,
   decryptAllTimelineEvent: vi.fn(),

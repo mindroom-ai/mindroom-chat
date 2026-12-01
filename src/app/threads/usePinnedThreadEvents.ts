@@ -15,14 +15,11 @@ import {
   createPreferLiveEventMapper,
   decryptWithoutCacheWriteThrough,
 } from '../event-store/cache/eventRepository';
-import { noteRoomKnownEvent } from '../matrix/receiptReadTs';
+import { findPlacedEvent } from '../matrix/room';
 import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSyncState } from '../matrix/hooks/useSyncState';
-
-const findPlacedEvent = (room: Room, id: string) =>
-  (room.findTimelineEventById ?? room.findEventById).call(room, id);
 
 const collectEvents = (results: UseQueryResult<MatrixEvent>[]) =>
   results.map((result) => result.data);
@@ -68,38 +65,38 @@ export const usePinnedThreadEvents = (
     if (!enabled) return undefined;
     let cancelled = false;
     const refresh = async (eventId: string) => {
-      if (findPlacedEvent(room, eventId)) return;
+      const canRefresh = () => !cancelled && !findPlacedEvent(room, eventId);
       const queryKey = [room.roomId, eventId, undefined];
+      const readPin = () => queryClient.getQueryData<MatrixEvent>(queryKey);
+      if (!canRefresh()) return;
       try {
-        // Publish the cached copy first; detached roots also need an authoritative refresh.
+        // Publish the cached pin first; a pin outside the timeline still needs /event.
         const before = await queryClient.ensureQueryData({
           queryKey,
           queryFn: () => fetchEvent(eventId),
           staleTime: Infinity,
         });
-        if (cancelled || findPlacedEvent(room, eventId)) return;
+        if (!canRefresh()) return;
         const beforeContent = before.getContent();
-        const map = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
         const raw = await mx.fetchRoomEvent(room.roomId, eventId);
-        if (cancelled || findPlacedEvent(room, eventId)) return;
-        const current = queryClient.getQueryData<MatrixEvent>(queryKey);
-        // Preserve edits/deletions delivered while the request was in flight.
+        if (!canRefresh()) return;
+        // A confirmed tombstone wins. Otherwise keep any newer revision observed in flight.
+        const tombstone = !!raw.unsigned?.redacted_because;
+        const current = readPin();
         if (
-          !raw.unsigned?.redacted_because &&
-          (current !== before || current.isRedacted() || current.getContent() !== beforeContent)
+          !tombstone &&
+          !(current === before && !before.isRedacted() && before.getContent() === beforeContent)
         )
           return;
+
+        const map = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
         const fresh = map({ ...raw, room_id: room.roomId });
         await decryptWithoutCacheWriteThrough(mx, fresh);
         const edit = fresh.replacingEvent();
         if (edit) await decryptWithoutCacheWriteThrough(mx, edit);
-        if (cancelled || findPlacedEvent(room, eventId)) return;
-        if (fresh.isRedacted()) {
-          room.addKnownEvent(fresh);
-          noteRoomKnownEvent(room, eventId);
-        } else if (fresh.isDecryptionFailure()) return;
-        if (queryClient.getQueryData<MatrixEvent>(queryKey) !== current && !fresh.isRedacted())
-          return;
+        if (!canRefresh()) return;
+        if (fresh.isRedacted()) room.addKnownEvent(fresh);
+        else if (fresh.isDecryptionFailure() || readPin() !== current) return;
         queryClient.setQueryData(queryKey, fresh);
         refreshRelations();
       } catch {

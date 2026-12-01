@@ -79,7 +79,7 @@ const namedEvents = new WeakMap<Room, NamedEvents>();
 
 /**
  * A count of the changes in the events `room` holds that may move how far a receipt reads: a
- * named event a timeline takes or drops, a local echo of one that moves on (it gets its ID, or the
+ * named event the room starts or stops holding, a local echo of one that moves on (it gets its ID, or the
  * server's time replaces the device's), a timeline that starts over and takes a named event with
  * it, and a thread that goes. A timeline that starts over and keeps its events for lookups (each
  * does after a sync with a gap), or that held no named event (a thread whose first page replaces
@@ -87,14 +87,6 @@ const namedEvents = new WeakMap<Room, NamedEvents>();
  * receipt was read for counts nothing: the redaction of a reaction takes it out of its thread.
  */
 export const receiptEventsVersion = (room: Room): number => namedEvents.get(room)?.version ?? 0;
-
-export const noteRoomKnownEvent = (room: Room, eventId: string): void => {
-  const kept = namedEvents.get(room);
-  if (!kept?.asked.has(eventId)) return;
-  kept.version += 1;
-  if (room.findEventById(eventId)) kept.held.add(eventId);
-  else kept.held.delete(eventId);
-};
 
 /** Whether the room looks events up in `timelineSet`: not in its lists of threads. */
 const holdsEvents = (room: Room, timelineSet: EventTimelineSet): boolean =>
@@ -120,6 +112,14 @@ const namedEventsOf = (room: Room): NamedEvents | undefined => {
     if (holdsEvents(room, data.timeline.getTimelineSet())) countNamed(event);
   });
   room.prependListener(RoomEvent.LocalEchoUpdated, countNamed);
+  room.prependListener(RoomEvent.KnownEventsChanged, (_room, eventIds) => {
+    for (const eventId of eventIds) {
+      if (!kept.asked.has(eventId)) continue;
+      kept.version += 1;
+      if (room.findEventById(eventId)) kept.held.add(eventId);
+      else kept.held.delete(eventId);
+    }
+  });
   // The timeline has started over by now, and tells nothing of the events it dropped.
   room.prependListener(RoomEvent.TimelineReset, () => {
     const lost = [...kept.held].filter((eventId) => !room.findEventById(eventId));

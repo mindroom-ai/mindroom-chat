@@ -792,7 +792,8 @@ export const yieldMacrotask = (): Promise<void> =>
 export const loadCachedEventsAcrossRoomScopes = async (
   sessionId: string,
   roomId: string,
-  eventIds: readonly string[]
+  eventIds: readonly string[],
+  roomScopeIds?: Set<string>
 ): Promise<Map<string, Partial<IEvent>>> => {
   const uniqueIds = [...new Set(eventIds)];
   const loaded = new Map<string, Partial<IEvent>>();
@@ -803,7 +804,7 @@ export const loadCachedEventsAcrossRoomScopes = async (
     const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
     // eslint-disable-next-line no-await-in-loop
     await enqueueBackgroundMetaRead(sessionId, () =>
-      readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded)
+      readEventsAcrossRoomScopesChunk(db, roomId, chunk, loaded, roomScopeIds)
     );
     if (offset + PAGE_SIZE < uniqueIds.length) {
       // eslint-disable-next-line no-await-in-loop
@@ -817,7 +818,8 @@ const readEventsAcrossRoomScopesChunk = (
   db: IDBDatabase,
   roomId: string,
   ids: readonly string[],
-  loaded: Map<string, Partial<IEvent>>
+  loaded: Map<string, Partial<IEvent>>,
+  roomScopeIds: Set<string> | undefined
 ): Promise<void> =>
   new Promise((resolve, reject) => {
     const transaction = db.transaction([EVENTS_STORE, META_STORE], 'readonly');
@@ -834,8 +836,9 @@ const readEventsAcrossRoomScopesChunk = (
         // A copy naming another room lends nothing. A root naming another room hides every copy.
         if (isOtherRoomEvent(merged, roomId)) continue;
         for (const row of events.result as CachedEventRecord[]) {
-          if (!isOtherRoomEvent(row.rawEvent, roomId))
-            merged = mergeRawEventRevisions(merged, row.rawEvent);
+          if (isOtherRoomEvent(row.rawEvent, roomId)) continue;
+          if (row.scope === ROOM_SCOPE) roomScopeIds?.add(id);
+          merged = mergeRawEventRevisions(merged, row.rawEvent);
         }
         if (merged) loaded.set(id, merged);
       }

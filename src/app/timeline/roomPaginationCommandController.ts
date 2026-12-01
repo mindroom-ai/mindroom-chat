@@ -7,6 +7,7 @@ import {
   type SetStateAction,
 } from 'react';
 import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { findPlacedEvent } from '../matrix/room';
 import { prependCachedRoomTimeline } from '../event-store/sdk/roomTimelineSdk';
 import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
 import { takePageThreadEvents } from '../event-store/timeline/classicHistoryReplies';
@@ -132,7 +133,7 @@ export const useRoomPaginationCommandController = ({
           const timelineSet = room.getUnfilteredTimelineSet?.();
           const placed = timelineSet?.findEventById
             ? timelineSet.findEventById(id)
-            : (room.findTimelineEventById ?? room.findEventById).call(room, id);
+            : findPlacedEvent(room, id);
           return !placed && room.eventShouldLiveIn(mEvent, cachedEvents).shouldLiveInRoom;
         })
       ) {

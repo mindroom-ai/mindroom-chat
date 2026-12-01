@@ -14,6 +14,7 @@ import type {
   Room,
   RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { findPlacedEvent } from '../../matrix/room';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -22,6 +23,7 @@ import {
   runCacheEvictionIfOverBudget,
   setEvictionProtectedRoomIds,
   revokeCacheStoreWrites,
+  subscribeCacheStoreRevocation,
   captureCacheStoreWriteLease,
 } from '../cache/db';
 import { createEngineWriteThrough, type EngineWriteThrough } from './engineWriteThrough';
@@ -286,8 +288,7 @@ export const createSyncEngine = ({
     const roomId = event.getRoomId();
     const room = roomId ? mx.getRoom(roomId) : undefined;
     const eventId = event.getId();
-    if (!room || !eventId || (room.findTimelineEventById ?? room.findEventById).call(room, eventId))
-      return;
+    if (!room || !eventId || findPlacedEvent(room, eventId)) return;
     rememberEventCacheWriteLease(event, captureCacheStoreWriteLease(sessionId, room.roomId));
     effectiveWriteThrough.handleLiveEvent(event, room, {
       kind: 'timeline',
@@ -367,12 +368,35 @@ export const createSyncEngine = ({
     if (room && timelineSet === room.getUnfilteredTimelineSet()) reopenStandaloneRootScan(room);
   };
 
+  // DeleteRoom carries only an ID and the SDK has already removed the room from its store.
+  const trackedRooms = new Map<string, Room>();
+  const trackRoom = (room: Room) => {
+    trackedRooms.set(room.roomId, room);
+  };
+  const clearKnownRoomEvents = (roomId?: string) => {
+    if (roomId !== undefined) {
+      (trackedRooms.get(roomId) ?? mx.getRoom?.(roomId))?.clearKnownEvents?.();
+    } else {
+      mx.getRooms?.().forEach(trackRoom);
+      trackedRooms.forEach((room) => room.clearKnownEvents?.());
+    }
+  };
+  const handleDeleteRoom = (roomId: string) => {
+    clearKnownRoomEvents(roomId);
+    trackedRooms.delete(roomId);
+  };
+  let unsubscribeRevocations: (() => void) | undefined;
+
   const start = () => {
     if (started) return;
     const previousStop = activeEngineStops.get(mx);
     if (previousStop && previousStop !== stop) previousStop();
     activeEngineStops.set(mx, stop);
     started = true;
+    mx.getRooms?.().forEach(trackRoom);
+    mx.on(ClientEvent.Room, trackRoom);
+    mx.on(ClientEvent.DeleteRoom, handleDeleteRoom);
+    unsubscribeRevocations = subscribeCacheStoreRevocation(sessionId, clearKnownRoomEvents);
     offline.start();
     // The cache keeps no text it read out of an encrypted room's events.
     forgetEncryptedRoomCheck = registerEncryptedRoomCheck(
@@ -425,6 +449,11 @@ export const createSyncEngine = ({
     } finally {
       // Structural teardown must finish even if the best-effort flush fails;
       // destructive account cleanup may delete these stores immediately.
+      mx.removeListener(ClientEvent.Room, trackRoom);
+      mx.removeListener(ClientEvent.DeleteRoom, handleDeleteRoom);
+      unsubscribeRevocations?.();
+      clearKnownRoomEvents();
+      trackedRooms.clear();
       mx.removeListener(ClientEvent.Sync, handleSync);
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
       mx.removeListener(RoomEvent.MyMembership, handleMembership);

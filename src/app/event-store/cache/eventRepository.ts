@@ -36,7 +36,7 @@ import {
   compareCachedPaginationAnchors,
 } from './eventCacheTokenUtils';
 import { hydrateCachedEvents, serializeEventsForCache } from './eventCacheEditUtils';
-import { subscribeCacheStoreWriteRevocation } from './db/cacheStoreDb';
+import { subscribeCacheStoreRevocation } from './db/cacheStoreDb';
 import { readRoomOfflineProgress, type RoomOfflineProgressPatch } from './db/cacheStoreMeta';
 import { collectEventAttachments } from '../../matrix/protocol/eventAttachments';
 import {
@@ -44,7 +44,7 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
-import { getLatestEdit } from '../../matrix/room';
+import { findPlacedEvent, getLatestEdit } from '../../matrix/room';
 import { isThreadOnlyRoomActivity } from '../threads/threadRenderUtils';
 import { buildThreadReplyCountMap } from '../threads/threadUtils';
 import { getKnownThreadReplyCount } from '../threads/threadRecord';
@@ -88,7 +88,9 @@ export {
 
 /** Run catalog cleanup as soon as writes to its room cache are revoked. */
 export const onRoomCacheRevoked = (sessionId: string, roomId: string, discard: () => void) =>
-  subscribeCacheStoreWriteRevocation(captureCacheStoreWriteLease(sessionId, roomId), discard);
+  subscribeCacheStoreRevocation(sessionId, (revokedRoomId) => {
+    if (!revokedRoomId || revokedRoomId === roomId) discard();
+  });
 
 export {
   deleteRoomEventsFromCache,
@@ -787,7 +789,11 @@ export const loadRoomCachedPaginationSnapshot = async ({
   };
 };
 
-export const collectStateTargetEvents = (room: Room, events: MatrixEvent[]): MatrixEvent[] => {
+export const collectStateTargetEvents = (
+  room: Room,
+  events: MatrixEvent[],
+  canIncludeTarget?: (id: string) => boolean
+): MatrixEvent[] => {
   const eventsById = new Map<string, MatrixEvent>();
 
   events.forEach((mEvent) => {
@@ -800,7 +806,8 @@ export const collectStateTargetEvents = (room: Room, events: MatrixEvent[]): Mat
       mEvent.getRelation()?.rel_type === RelationType.Replace || mEvent.isRedaction()
         ? mEvent.getAssociatedId()
         : undefined;
-    if (!targetEventId || eventsById.has(targetEventId) || room.getKnownEvent?.(targetEventId))
+    if (!targetEventId || eventsById.has(targetEventId)) return;
+    if (canIncludeTarget ? !canIncludeTarget(targetEventId) : room.getKnownEvent?.(targetEventId))
       return;
 
     const targetEvent = room.findEventById(targetEventId);
@@ -829,10 +836,14 @@ export const serializeThreadCacheEvents = (
     options
   );
 
-export const serializeRoomCacheEvents = (room: Room, events: MatrixEvent[]): Partial<IEvent>[] =>
+export const serializeRoomCacheEvents = (
+  room: Room,
+  events: MatrixEvent[],
+  canIncludeTarget?: (id: string) => boolean
+): Partial<IEvent>[] =>
   serializeEventsForCache(
     room,
-    collectStateTargetEvents(room, events).filter(
+    collectStateTargetEvents(room, events, canIncludeTarget).filter(
       (mEvent) => !isThreadOnlyRoomActivity(room, mEvent)
     )
   );
@@ -1219,6 +1230,7 @@ export const persistRoomEventCacheSnapshot = ({
   room,
   events,
   beforeTokenForEarliest,
+  canIncludeTarget,
   save = saveRoomEventsToCacheToStorage,
 }: {
   sessionId: string;
@@ -1226,8 +1238,9 @@ export const persistRoomEventCacheSnapshot = ({
   events: MatrixEvent[];
   beforeTokenForEarliest?: string | null;
   save?: SaveRoomEventsToCache;
+  canIncludeTarget?: (id: string) => boolean;
 }): RoomEventCacheSnapshotWrite => {
-  const rawEvents = serializeRoomCacheEvents(room, events);
+  const rawEvents = serializeRoomCacheEvents(room, events, canIncludeTarget);
 
   countCacheProbe('serializedEvents', rawEvents.length);
   forgetRedactedThreadSummaries(sessionId, room.roomId, collectExplicitRedactedEventIds(rawEvents));
@@ -1361,11 +1374,11 @@ export const persistRoomChunkWithPreferLive = async ({
   const mapper = mx.getEventMapper({ decrypt: false });
   const preferLive = createPreferLiveEventMapper(room, mapper);
   const mapped = mappedEvents ?? chunk.map((raw) => preferLive({ ...raw, room_id: room.roomId }));
-  const decryptEvent = async (event: MatrixEvent) => {
-    rememberEventCacheWriteLease(event, writeLease);
-    await decryptWithoutCacheWriteThrough(mx, event);
-  };
-  const decrypt = async (event: MatrixEvent) => {
+  const decrypt = async (event: MatrixEvent, keepLease = true) => {
+    const decryptEvent = async (target: MatrixEvent) => {
+      if (keepLease) rememberEventCacheWriteLease(target, writeLease);
+      await decryptWithoutCacheWriteThrough(mx, target);
+    };
     await decryptEvent(event);
     if (event.isRedacted()) return;
     const replacement = getLatestEdit(
@@ -1384,7 +1397,7 @@ export const persistRoomChunkWithPreferLive = async ({
     await decryptEvent(replacement);
     if (event.replacingEvent() !== replacement) event.makeReplaced(replacement);
   };
-  await Promise.all(mapped.map(decrypt));
+  await Promise.all(mapped.map((event) => decrypt(event)));
   if (!isCacheStoreWriteLeaseCurrent(writeLease)) throw new Error('cache room write revoked');
   const progress = await readRoomOfflineProgress(sessionId, room.roomId);
   const byId = new Map<string | undefined, MatrixEvent>();
@@ -1396,6 +1409,12 @@ export const persistRoomChunkWithPreferLive = async ({
     if (replacement && id) bundled.set(id, replacement);
   };
   mapped.forEach(remember);
+  const mappedIds = new Set(byId.keys());
+  const roomScopeIds = new Set<string>();
+  const canWriteRoomEvent = (id: string) =>
+    mappedIds.has(id) ||
+    roomScopeIds.has(id) ||
+    !!room.getUnfilteredTimelineSet?.()?.findEventById?.(id);
   const lookedUp = new Set<string>();
   const resolve = async (ids: readonly string[]) => {
     const missing = [...new Set(ids)].filter((id) => {
@@ -1406,15 +1425,24 @@ export const persistRoomChunkWithPreferLive = async ({
       lookedUp.add(id);
       return true;
     });
-    const cached = await loadCachedEventsAcrossRoomScopes(sessionId, room.roomId, missing);
+    const cached = await loadCachedEventsAcrossRoomScopes(
+      sessionId,
+      room.roomId,
+      missing,
+      roomScopeIds
+    );
     await Promise.all(
       missing.map(async (id) => {
         const raw = cached.get(id);
         const event = raw
           ? preferLive({ ...raw, room_id: room.roomId })
-          : (room.findTimelineEventById ?? room.findEventById).call(room, id);
+          : findPlacedEvent(room, id);
         if (!event) return;
-        await decrypt(event);
+        // Looking up an off-timeline root must not arm a later room write on decryption.
+        await decrypt(
+          event,
+          canWriteRoomEvent(id) || getThreadCacheTargetId(room, event) !== undefined
+        );
         remember(event);
       })
     );
@@ -1434,9 +1462,14 @@ export const persistRoomChunkWithPreferLive = async ({
   await resolve(observed.map(({ targetId }) => targetId));
   // Only relations in the chunk or its pending retries add new durable retry work.
   const unresolved = Object.fromEntries(
-    observed.flatMap(({ id, targetId }) =>
-      id && !byId.has(targetId) && !bundled.has(targetId) ? [[id, targetId] as const] : []
-    )
+    observed.flatMap(({ id, targetId }) => {
+      if (!id || bundled.has(targetId)) return [];
+      const target = byId.get(targetId);
+      // A thread-only root can mend this view but cannot absorb the room's edit row yet.
+      const canRepairInRoom = canWriteRoomEvent(targetId);
+      const isThreadReply = target?.threadRootId && target.threadRootId !== targetId;
+      return !target || (!canRepairInRoom && !isThreadReply) ? [[id, targetId] as const] : [];
+    })
   );
   const resolvedEvents = [...byId.values()];
   // A detached relation uses the same grouping/serialization as SDK-resident
@@ -1492,7 +1525,12 @@ export const persistRoomChunkWithPreferLive = async ({
   const roomWrite = persistRoomEventCacheSnapshot({
     sessionId,
     room: lookupRoom,
-    events: resolvedEvents,
+    // Relation hydration may read across scopes, but must not extend room history coverage.
+    events: resolvedEvents.filter((event) => {
+      const id = event.getId();
+      return id ? canWriteRoomEvent(id) : mappedIds.has(id);
+    }),
+    canIncludeTarget: canWriteRoomEvent,
     beforeTokenForEarliest,
     save: (
       _sessionId,

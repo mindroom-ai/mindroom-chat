@@ -7,16 +7,21 @@ import {
   Room,
   RoomEvent,
   SyncState,
+  ThreadEvent,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
+  clearRoomCachedContent,
   deleteCacheStoreDb,
   loadCachedRoomEvent,
   loadLatestCachedRoomEvents,
+  loadLatestCachedThreadEvents,
+  revokeCacheStoreWrites,
   revokeRoomCacheStoreWrites,
   openCacheStore,
   resetCacheStoreForTesting,
   saveRoomEventsToCache,
+  saveThreadEventsToCache,
 } from '../../cache/db';
 import { getRoomStandaloneRoots, loadRoomStandaloneRoots } from '../../threads/roomStandaloneRoots';
 import { receiptEventsVersion, receiptReadTs } from '../../../matrix/receiptReadTs';
@@ -142,8 +147,16 @@ it('persists revisions at the live edge without inserting an uncached standalone
   try {
     await saveRoomEventsToCache(sessionId, roomId, rows, 'edge');
     await loadRoomStandaloneRoots({ room, sessionId, signal: new AbortController().signal });
-    expect(room.getKnownEvent('$remote')).toBeDefined();
+    const root = room.getKnownEvent('$remote')!;
+    expect(root).toBeDefined();
     expect(room.getKnownEvent('$row-0')).toBeDefined();
+    // Opening the root seeds thread metadata without putting it on the room timeline.
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(remote);
+    room.createThread('$remote', root, [], false);
+    await saveThreadEventsToCache(sessionId, roomId, '$remote', [], root.event);
+    const loadThread = () => loadLatestCachedThreadEvents(sessionId, roomId, '$remote', 10);
+    expect((await loadThread()).rootEvent?.event_id).toBe('$remote');
+    expect(room.getUnfilteredTimelineSet().findEventById('$remote')).toBeUndefined();
     mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.Redaction]);
     engine.start();
     mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
@@ -164,6 +177,8 @@ it('persists revisions at the live edge without inserting an uncached standalone
     await vi.waitFor(
       async () => {
         expect((await load('$edit-$remote'))?.origin_server_ts).toBe(1001);
+        expect(await load('$remote')).toBeUndefined();
+        expect(root.replacingEventId()).toBe('$edit-$remote');
         expect((await load('$row-0'))?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(
           '$edit-$row-0'
         );
@@ -177,6 +192,9 @@ it('persists revisions at the live edge without inserting an uncached standalone
     await room.addLiveEvents(deletions, { addToState: false });
     await vi.waitFor(async () => {
       expect((await load('$delete-remote'))?.origin_server_ts).toBe(1001);
+      expect((await loadThread()).rootEvent?.unsigned?.redacted_because?.event_id).toBe(
+        '$delete-remote'
+      );
       expect((await load('$row-0'))?.unsigned?.redacted_because?.event_id).toBe('$delete-cached');
     });
     expect(await load('$remote')).toBeUndefined();
@@ -214,3 +232,81 @@ it('invalidates an asked-for receipt target when a catalog gains or loses it wit
     await deleteCacheStoreDb(sessionId);
   }
 });
+
+it.each(['room cache clear', 'session revocation', 'engine stop', 'forgotten room'] as const)(
+  'releases known events that were never in Compact on %s',
+  async (reason) => {
+    const { mx, room } = makeRoom();
+    const engine = createSyncEngine({
+      mx,
+      getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+    });
+    const reply = {
+      ...text('$reply', 'reply', 105),
+      content: {
+        msgtype: 'm.text',
+        body: 'reply',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    };
+    const root = {
+      ...text('$root', 'root', 100),
+      unsigned: {
+        'm.relations': { 'm.thread': { count: 1, latest_event: reply } },
+      },
+    };
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root);
+    vi.spyOn(mx, 'getOrCreateFilter').mockResolvedValue('thread-filter');
+    vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+      start: '',
+      chunk: [structuredClone(root)],
+    });
+    engine.start();
+    try {
+      await room.fetchRoomThreads();
+      const thread = room.getThread('$root')!;
+      thread.addEvents([mx.getEventMapper()(reply)], false);
+      const deleted = vi.fn();
+      room.on(ThreadEvent.Delete, deleted);
+      await room.addLiveEvents([redaction('$delete', '$reply', author, 110)], {
+        addToState: false,
+      });
+      expect(deleted).toHaveBeenCalledOnce();
+      expect(room.getKnownEvent('$root')).toBe(thread.rootEvent);
+      expect(room.getTimelineForEvent('$root')).toBeNull();
+      // The pin refresh can independently register a tombstone.
+      room.addKnownEvent(
+        new MatrixEvent({
+          ...text('$pin', '', 90),
+          unsigned: {
+            redacted_because: {
+              ...text('$pin-deleted', '', 91),
+              type: 'm.room.redaction',
+              redacts: '$pin',
+              unsigned: {},
+            },
+          },
+        })
+      );
+      expect(getRoomStandaloneRoots(room)).toEqual([]);
+
+      if (reason === 'room cache clear') {
+        await clearRoomCachedContent(engine.sessionId, roomId);
+      } else if (reason === 'session revocation') {
+        revokeRoomCacheStoreWrites(engine.sessionId, '!unrelated:example.org');
+        expect(room.getKnownEvent('$root')).toBeDefined();
+        revokeCacheStoreWrites(engine.sessionId);
+      } else if (reason === 'engine stop') engine.stop();
+      else {
+        mx.store.removeRoom(roomId);
+        mx.emit(ClientEvent.DeleteRoom, roomId);
+      }
+      expect(room.findEventById('$root')).toBeUndefined();
+      expect(room.findEventById('$pin')).toBeUndefined();
+    } finally {
+      engine.stop();
+      await deleteCacheStoreDb(engine.sessionId);
+    }
+  }
+);

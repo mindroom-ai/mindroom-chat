@@ -9,6 +9,7 @@ import {
   type IEvent,
 } from 'matrix-js-sdk';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { getEditedEvent, getLatestMessageContent } from './room';
 
 // Only a redaction its sender may make removes anything (Matrix specification, "Redactions"): the
 // target's own sender, or a member with redaction power where the redaction is in the timeline.
@@ -211,6 +212,25 @@ describe('SDK redactions by someone who may not redact the event', () => {
       expect(shown().getContent().body).toBe('The forklift is back.');
       expect(room.redactedBundledEdits.has('$edit')).toBe(false);
       expect(rejected.getAssociatedId()).toBeUndefined();
+    });
+
+    it('strips a stale bundle after redaction before preview reads it', async () => {
+      const root = edited();
+      const stale = structuredClone(root.event);
+      const { room, add } = await moderatedRoom(root, true);
+      const getRoom = vi.spyOn(client, 'getRoom').mockReturnValue(room);
+      onTestFinished(() => {
+        getRoom.mockRestore();
+      });
+      await add(redaction('$edit', AUTHOR));
+      expect(room.redactedBundledEdits.has('$edit')).toBe(true);
+      expect(client.getEventMapper()(stale)).toBe(root);
+      expect(stale.unsigned?.['m.relations']?.[RelationType.Replace]?.event_id).toBe('$edit');
+      expect(root.replacingEvent()).toBeNull();
+      expect(root.getUnsigned()['m.relations']?.[RelationType.Replace]).toBeUndefined();
+      const edit = getEditedEvent('$message', root, room.getUnfilteredTimelineSet());
+      expect(edit).toBeUndefined();
+      expect(getLatestMessageContent(root, edit).body).toBe('The forklift is charged.');
     });
 
     it('keeps the target of a redaction of the edit of a removed message', async () => {

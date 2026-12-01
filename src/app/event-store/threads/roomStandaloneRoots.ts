@@ -1,4 +1,5 @@
 import {
+  ClientEvent,
   Direction,
   Filter,
   MatrixEventEvent,
@@ -11,7 +12,6 @@ import {
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { noteRoomKnownEvent } from '../../matrix/receiptReadTs';
 import { abortableDelay, waitForScheduledWork } from '../../lib/waitForScheduledWork';
 import {
   isBackgroundInteractionBusy,
@@ -111,13 +111,11 @@ export const getRoomStandaloneRootsStatus = (room: Room): Status =>
 
 const forget = (room: Room, catalog: Catalog, id: string) => {
   catalog.rootIds.delete(id);
-  if (room.forgetKnownEvent(id)) noteRoomKnownEvent(room, id);
+  room.forgetKnownEvent(id);
 };
 const remember = (room: Room, catalog: Catalog, event: MatrixEvent, id: string) => {
   catalog.rootIds.add(id);
-  const known = room.getKnownEvent(id);
   room.addKnownEvent(event);
-  if (!known) noteRoomKnownEvent(room, id);
 };
 
 const isTombstone = (raw: Partial<IEvent>) =>
@@ -364,7 +362,6 @@ const createCatalog = (room: Room, sessionId: string): Catalog => {
     if (!root || !isZeroReplyStandaloneThreadRootEvent(root)) return;
     catalog.deletedRoots.add(thread.id);
     catalog.rootIds.add(thread.id);
-    noteRoomKnownEvent(room, thread.id);
     changed(room, catalog);
   };
   room.on(ThreadEvent.Delete, onThreadDelete);
@@ -378,7 +375,10 @@ const createCatalog = (room: Room, sessionId: string): Catalog => {
   room.on(ThreadEvent.Update, onThread);
   roomChanges.forEach((name) => room.on(name, onEvent));
   clientChanges.forEach((name) => client.on(name, onEvent));
-  onRoomCacheRevoked(sessionId, room.roomId, () => {
+  const dispose = () => {
+    if (catalogs.get(room) !== catalog) return;
+    unsubscribeRevocation();
+    client.removeListener(ClientEvent.DeleteRoom, onDeleteRoom);
     catalogs.delete(room);
     catalog.work?.abort.abort();
     clearTimeout(catalog.timer);
@@ -387,9 +387,14 @@ const createCatalog = (room: Room, sessionId: string): Catalog => {
     room.removeListener(ThreadEvent.Update, onThread);
     roomChanges.forEach((name) => room.removeListener(name, onEvent));
     clientChanges.forEach((name) => client.removeListener(name, onEvent));
-    catalog.rootIds.forEach((id) => forget(room, catalog, id));
+    room.clearKnownEvents();
     notify(room);
-  });
+  };
+  const onDeleteRoom = (id: string) => {
+    if (id === room.roomId) dispose();
+  };
+  const unsubscribeRevocation = onRoomCacheRevoked(sessionId, room.roomId, dispose);
+  client.on(ClientEvent.DeleteRoom, onDeleteRoom);
   return catalog;
 };
 

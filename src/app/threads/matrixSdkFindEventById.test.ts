@@ -1,9 +1,11 @@
 import {
   createClient,
   EventStatus,
+  EventTimelineSet,
   MatrixEvent,
   RelationType,
   Room,
+  RoomEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { fixNotificationCountOnDecryption } from 'matrix-js-sdk/lib/client';
@@ -11,7 +13,7 @@ import { compareEventOrdering } from 'matrix-js-sdk/lib/models/compare-event-ord
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
-import { receiptReadTs } from '../matrix/receiptReadTs';
+import { receiptEventsVersion, receiptReadTs } from '../matrix/receiptReadTs';
 
 const makeClient = (): MatrixClient =>
   ({
@@ -185,6 +187,39 @@ describe('matrix-js-sdk Room.findEventById (patched)', () => {
     expect(room.getTimelineForEvent('$root')).toBe(room.getLiveTimeline());
     expect(room.findEventById('$root')).toBe(root);
     expect(room.getKnownEvent('$root')).toBeUndefined();
+  });
+
+  it('keeps known roots in the fallback thread list and emits changes only for lookup transitions', async () => {
+    const room = makeRoom();
+    const changed = vi.fn();
+    room.on(RoomEvent.KnownEventsChanged, changed);
+    expect(receiptReadTs(room, room, '$root', 10)).toBe(10);
+    const root = room.addKnownEvent(rootEvent());
+    room.addKnownEvent(root);
+    expect(receiptEventsVersion(room)).toBe(1);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(room, ['$root']);
+
+    const list = new EventTimelineSet(room, { pendingEvents: false });
+    list.addLiveEvent(root, { addToState: false });
+    expect(list.findEventById('$root')).toBe(root);
+    expect(room.getKnownEvent('$root')).toBe(root);
+    expect(room.getTimelineForEvent('$root')).toBeNull();
+    await room.addLiveEvents([root], { addToState: false });
+    expect(room.getKnownEvent('$root')).toBeUndefined();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(receiptEventsVersion(room)).toBe(2);
+
+    room.addKnownEvent(rootEvent('$a'));
+    room.addKnownEvent(rootEvent('$b'));
+    room.clearKnownEvents();
+    room.clearKnownEvents();
+    expect(changed.mock.calls).toEqual([
+      [room, ['$root']],
+      [room, ['$a']],
+      [room, ['$b']],
+      [room, ['$a', '$b']],
+    ]);
+    expect(room.findEventById('$root')).toBe(root);
   });
 
   it('rejects pending, state, and foreign known events', () => {
