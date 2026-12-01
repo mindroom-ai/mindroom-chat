@@ -488,7 +488,7 @@ const unwrapAnchorToGroup = (doc: Document, anchor: Element): Element => {
  * Defense-in-depth SVG sanitizer: repairs missing `xmlns:xlink`, rejects non-empty
  * `<foreignObject>` (so the caller falls back to Source instead of showing missing labels),
  * turns `<a>` links into inert `<g>` wrappers, and strips active tags, handlers, non-fragment
- * URLs, and external CSS loads.
+ * URLs, and external CSS loads. Also normalizes flowchart label opacity for display.
  */
 export const sanitizeMermaidSvg = (svg: string): string | null => {
   if (!svg.trim() || typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
@@ -526,6 +526,12 @@ export const sanitizeMermaidSvg = (svg: string): string | null => {
     }
     if (tag === 'style' && el.textContent) el.textContent = sanitizeCssText(el.textContent);
     sanitizeElementAttributes(el);
+  }
+
+  // Mermaid already fills these backgrounds with the palette's edgeLabelBackground.
+  // Make the patches opaque so the edge lines do not show through the labels.
+  for (const rect of root.querySelectorAll('svg.flowchart .edgeLabel rect.background')) {
+    if (rect instanceof SVGElement) rect.style.opacity = '1';
   }
 
   return new XMLSerializer().serializeToString(root);
