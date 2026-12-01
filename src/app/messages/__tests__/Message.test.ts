@@ -451,14 +451,18 @@ beforeEach(() => {
   longTextMocks.useMindroomLongTextResolvedContent.mockReturnValue(undefined);
 });
 
-const createMessageEvent = (content: Record<string, unknown>, eventId = '$event') =>
+const createMessageEvent = (
+  content: Record<string, unknown>,
+  eventId = '$event',
+  redacted = false
+) =>
   ({
     threadRootId: undefined,
     getContent: () => content,
     getId: () => eventId,
     getSender: () => messageSender,
     getTs: () => 1,
-    isRedacted: () => false,
+    isRedacted: () => redacted,
   }) as unknown as MatrixEvent;
 
 const createRoom = () =>
@@ -480,6 +484,7 @@ const renderMessage = async (
     resolvedMessageContent,
     serverActions = false,
     edit = false,
+    redacted = false,
     onOpenInOriginalThread,
   }: {
     collapse?: boolean;
@@ -487,6 +492,7 @@ const renderMessage = async (
     resolvedMessageContent?: Record<string, unknown>;
     serverActions?: boolean;
     edit?: boolean;
+    redacted?: boolean;
     onOpenInOriginalThread?: () => void;
   } = {}
 ): Promise<RenderedMessage> => {
@@ -500,7 +506,7 @@ const renderMessage = async (
         Message,
         {
           room: createRoom(),
-          mEvent: createMessageEvent(content, eventId),
+          mEvent: createMessageEvent(content, eventId, redacted),
           collapse,
           highlight: false,
           canDelete: serverActions,
@@ -531,6 +537,7 @@ const hasSpanText = (renderer: ReactTestRenderer, text: string): boolean =>
 
 it.each([
   { name: 'confirmed human message', enabled: true },
+  { name: 'redacted human message', redacted: true },
   { name: 'agent reply', sender: '@mindroom_helper:example.org' },
   { name: 'local echo', eventId: '~sending' },
   { name: 'message being edited', edit: true },

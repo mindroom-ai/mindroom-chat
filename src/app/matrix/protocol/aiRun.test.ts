@@ -5,6 +5,7 @@ import {
   hasTerminalStreamMetadata,
   isAiRunStreaming,
   isFinishedAgentReply,
+  readLiveReplyStatus,
   readOwnStreamStatus,
   withoutAiRunCost,
 } from './aiRun';
@@ -341,6 +342,25 @@ describe('isAiRunStreaming', () => {
         ...borrowed('streaming'),
       })
     ).toBe(false);
+  });
+});
+
+describe('readLiveReplyStatus', () => {
+  it.each([
+    ['running', 'streaming'],
+    ['active', 'streaming'],
+    ['thinking', 'streaming'],
+    ['completed', 'completed'],
+  ])('reads the run status %s ahead of a borrowed stream status', (status, expected) => {
+    expect(
+      readLiveReplyStatus({
+        'm.new_content': {
+          'io.mindroom.ai_run': { version: 1, status },
+          'io.mindroom.stream_status': 'error',
+          [STREAM_STATUS_TS_KEY]: 2000,
+        },
+      })
+    ).toBe(expected);
   });
 });
 

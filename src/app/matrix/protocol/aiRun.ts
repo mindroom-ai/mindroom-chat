@@ -386,8 +386,14 @@ const readAiRunStatus = (content: Record<string, unknown>): string | undefined =
   asString(getAiRunMetadata(content)?.status)?.toLowerCase();
 
 /** The revision's own stream status, with its run status as a fallback on retry edits. */
-export const readLiveReplyStatus = (content: Record<string, unknown>): string | undefined =>
-  readOwnStreamStatus(content) ?? readAiRunStatus(content) ?? readStreamStatus(content);
+export const readLiveReplyStatus = (content: Record<string, unknown>): string | undefined => {
+  const ownStreamStatus = readOwnStreamStatus(content);
+  if (ownStreamStatus !== undefined) return ownStreamStatus;
+
+  const aiRunStatus = readAiRunStatus(content);
+  if (aiRunStatus === undefined) return readStreamStatus(content);
+  return TERMINAL_AI_RUN_STATUSES.has(aiRunStatus) ? aiRunStatus : 'streaming';
+};
 
 /**
  * True only when the content itself proves the stream reached a terminal
