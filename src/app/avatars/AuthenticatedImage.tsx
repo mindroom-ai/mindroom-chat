@@ -74,13 +74,7 @@ export function AuthenticatedImage({
     h > 0
       ? `${w} / ${h}`
       : undefined;
-  const reserveWhileFetching =
-    requestedLoading === 'lazy' &&
-    loading &&
-    !showFallbackWhileLoading &&
-    placeholderWidth !== undefined &&
-    placeholderHeight !== undefined;
-  if (deferred || reserveWhileFetching) {
+  if (deferred || (requestedLoading === 'lazy' && loading)) {
     return (
       <span
         ref={sentinelRef}

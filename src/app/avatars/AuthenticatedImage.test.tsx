@@ -144,6 +144,8 @@ describe('authenticated image rendering on Capacitor', () => {
         className="message-image"
         width={160}
         height="120"
+        fallback="Chart"
+        showFallbackWhileLoading
       />
     );
     const placeholderSize = () => {
@@ -158,8 +160,11 @@ describe('authenticated image rendering on Capacitor', () => {
     expect(placeholderSize()).toEqual(['160px', '', '160 / 120', '']); // The class can still set display.
     expect(fetchMock).not.toHaveBeenCalled();
 
+    const placeholder = container.querySelector('span.message-image');
     observers[0]!.intersect(true);
     expect(fetchMock).toHaveBeenCalledOnce();
+    expect(container.querySelector('span.message-image')).toBe(placeholder);
+    expect(placeholder?.textContent).toBe('Chart');
     expect(placeholderSize()).toEqual(['160px', '', '160 / 120', '']);
     await act(async () => respond(new Response(new Blob(['png']))));
     expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:cap-1');

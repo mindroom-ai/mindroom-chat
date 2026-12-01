@@ -199,15 +199,15 @@ describe('fetchAvatar', () => {
   });
 
   it('rasterizes SVG to a bounded PNG and never creates an SVG object URL', async () => {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1024"/>';
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="2048"/>';
     const encode = vi.spyOn(dom, 'getThumbnail');
     const png = new Blob(['raster'], { type: 'image/png' });
     encode.mockResolvedValueOnce(png).mockResolvedValueOnce(new Blob([], { type: 'image/png' }));
     const decode = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
     class DetachedImage {
       src = '';
-      naturalWidth = 2048;
-      naturalHeight = 1024;
+      naturalWidth = 4096;
+      naturalHeight = 2048;
       decode = decode;
     }
     vi.stubGlobal('Image', DetachedImage);
@@ -228,8 +228,8 @@ describe('fetchAvatar', () => {
       expect.objectContaining({
         src: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
       }),
-      512,
-      256,
+      2048,
+      1024,
       'image/png'
     );
     expect(await fetchAvatar(client(), `${AUTHED}&case=empty`)).toBeUndefined();

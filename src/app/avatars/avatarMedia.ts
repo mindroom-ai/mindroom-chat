@@ -172,6 +172,8 @@ export const peekFetchedAvatar = (
   return entry.image;
 };
 
+const MAX_SVG_RASTER_SIDE = 2048;
+
 const rasterizeSvg = async (blob: Blob): Promise<Blob | undefined> => {
   if (typeof Image !== 'function' || typeof document === 'undefined') return undefined;
   // SVG in image mode cannot run scripts or load external resources. Keep its URL off the DOM.
@@ -180,7 +182,7 @@ const rasterizeSvg = async (blob: Blob): Promise<Blob | undefined> => {
   await image.decode();
   const width = image.naturalWidth || 128;
   const height = image.naturalHeight || 128;
-  const scale = Math.min(1, 512 / Math.max(width, height));
+  const scale = Math.min(1, MAX_SVG_RASTER_SIDE / Math.max(width, height));
   return getThumbnail(
     image,
     Math.max(1, Math.round(width * scale)),
