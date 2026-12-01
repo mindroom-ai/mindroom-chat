@@ -200,9 +200,10 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     if (resolvedHelperPath === null) return null;
     const optedIn = force || isExtensionModeEnabled(latestStatus);
     if (force || (optedIn && !browserExtensionSynced)) {
-      browserExtensionStatus = ensureExtension(resolvedHelperPath);
-      browserExtensionSynced = true;
-      return browserExtensionStatus;
+      const status = ensureExtension(resolvedHelperPath);
+      browserExtensionStatus = status;
+      browserExtensionSynced = status.installed && !status.syncError;
+      return status;
     }
     browserExtensionStatus ??= inspectExtension(resolvedHelperPath);
     return browserExtensionStatus;
@@ -286,7 +287,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     };
   };
 
-  const buildSnapshot = (): DesktopAccessSnapshot => {
+  const buildSnapshot = (forceExtensionSync = false): DesktopAccessSnapshot => {
     const consent = loadConsent(options.userDataDir);
     const { permissions, relaunchRequired } = readPermissions(latestStatus);
     return {
@@ -305,12 +306,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       consent: consent.controllers,
       permissions,
       relaunchRequired,
-      browserExtension: syncBrowserExtension(false),
+      browserExtension: syncBrowserExtension(forceExtensionSync),
     };
   };
 
-  const syncUi = (): DesktopAccessSnapshot => {
-    const snapshot = buildSnapshot();
+  const syncUi = (forceExtensionSync = false): DesktopAccessSnapshot => {
+    const snapshot = buildSnapshot(forceExtensionSync);
     tray.sync(snapshot);
     syncControlHud(snapshot);
     shellWindow.syncPending(snapshot.status?.shell.pending ?? null);
@@ -999,8 +1000,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async openBrowserExtensionDir(): Promise<DesktopResult<DesktopAccessOpenExtensionDirResult>> {
       if (!consumeGesture()) return { ok: false, code: 'NO_USER_GESTURE' };
-      const status = syncBrowserExtension(true);
-      syncUi();
+      const status = syncUi(true).browserExtension;
       const extensionDir =
         status?.extensionDir ?? resolveExtensionInstallDir(platform, extensionHomeDir);
       if (!status || !status.installed) {

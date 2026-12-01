@@ -550,4 +550,57 @@ describe('browserExtensionInstall', () => {
     expect(both.installedManifestBrowsers).toEqual(['Brave', 'Chrome']);
     expect(fs.statSync(chromeManifestPath).mtimeMs).toBe(beforeMtime);
   });
+
+  it('rejects a symlinked or non-directory extension install root without modifying the linked target', () => {
+    const root = makeTempDir();
+    const homeDir = path.join(root, 'home');
+    const applicationsDir = path.join(root, 'Applications');
+    fs.mkdirSync(path.join(applicationsDir, 'Brave Browser.app'), { recursive: true });
+
+    const unrelatedDir = path.join(root, 'unrelated-user-files');
+    fs.mkdirSync(unrelatedDir, { recursive: true });
+    const preservedFile = path.join(unrelatedDir, 'keep.txt');
+    fs.writeFileSync(preservedFile, 'do not delete', 'utf8');
+
+    const extensionDir = resolveExtensionInstallDir('darwin', homeDir);
+    fs.mkdirSync(path.dirname(extensionDir), { recursive: true });
+    fs.symlinkSync(unrelatedDir, extensionDir);
+
+    const helper = createFakeHelperApp(root, 'Resources');
+    expect(() => syncBrowserExtensionFiles(helper.bundledDir!, extensionDir)).toThrow(
+      /Extension install directory must not be a symbolic link/i
+    );
+
+    const status = ensureBrowserExtensionInstalled(helper.helperPath, {
+      platform: 'darwin',
+      homeDir,
+      applicationsDir,
+      expectedExtensionId: TEST_EXTENSION_ID,
+    });
+    expect(status.installed).toBe(false);
+    expect(status.installedManifestBrowsers).toEqual([]);
+    expect(status.syncError).toMatch(/Extension install directory must not be a symbolic link/i);
+
+    // Linked directory contents remain untouched and no extension files or manifests were written.
+    expect(fs.readFileSync(preservedFile, 'utf8')).toBe('do not delete');
+    expect(fs.existsSync(path.join(unrelatedDir, 'manifest.json'))).toBe(false);
+    const braveManifestPath = path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'BraveSoftware',
+      'Brave-Browser',
+      'NativeMessagingHosts',
+      `${NATIVE_MESSAGING_HOST_NAME}.json`
+    );
+    expect(fs.existsSync(braveManifestPath)).toBe(false);
+
+    // A regular file at the install root also fails safely.
+    const fileRoot = path.join(root, 'regular-file-root');
+    fs.writeFileSync(fileRoot, 'not a dir', 'utf8');
+    expect(() => syncBrowserExtensionFiles(helper.bundledDir!, fileRoot)).toThrow(
+      /Extension install directory is not a directory/i
+    );
+    expect(fs.readFileSync(fileRoot, 'utf8')).toBe('not a dir');
+  });
 });

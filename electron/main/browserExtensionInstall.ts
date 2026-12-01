@@ -165,12 +165,27 @@ export const resolveExtensionInstallDir = (
 
 /** Mirrors sourceDir into targetDir, skipping unchanged files, removing stale entries, and normalizing modes. */
 export const syncBrowserExtensionFiles = (sourceDir: string, targetDir: string): void => {
-  ensureDirMode(targetDir, 0o755);
+  const resolvedTargetDir = path.resolve(targetDir);
+  let targetStat: fs.Stats | null = null;
+  try {
+    targetStat = fs.lstatSync(resolvedTargetDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  if (targetStat?.isSymbolicLink()) {
+    throw new Error(
+      `Extension install directory must not be a symbolic link: ${resolvedTargetDir}`
+    );
+  }
+  if (targetStat && !targetStat.isDirectory()) {
+    throw new Error(`Extension install directory is not a directory: ${resolvedTargetDir}`);
+  }
+  ensureDirMode(resolvedTargetDir, 0o755);
   const expectedNames = new Set<string>();
   for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
     if (entry.isSymbolicLink()) continue;
     const sourcePath = path.join(sourceDir, entry.name);
-    const targetPath = path.join(targetDir, entry.name);
+    const targetPath = path.join(resolvedTargetDir, entry.name);
     if (entry.isDirectory()) {
       expectedNames.add(entry.name);
       try {
@@ -186,9 +201,9 @@ export const syncBrowserExtensionFiles = (sourceDir: string, targetDir: string):
       writeFileAtomicIfChanged(targetPath, fs.readFileSync(sourcePath), 0o644);
     }
   }
-  for (const existing of fs.readdirSync(targetDir, { withFileTypes: true })) {
+  for (const existing of fs.readdirSync(resolvedTargetDir, { withFileTypes: true })) {
     if (!expectedNames.has(existing.name)) {
-      fs.rmSync(path.join(targetDir, existing.name), { recursive: true, force: true });
+      fs.rmSync(path.join(resolvedTargetDir, existing.name), { recursive: true, force: true });
     }
   }
 };

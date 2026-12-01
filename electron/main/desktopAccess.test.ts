@@ -53,10 +53,12 @@ const electronMocks = vi.hoisted(() => {
 vi.mock('electron', () => electronMocks);
 
 import {
+  MINDROOM_BROWSER_EXTENSION_ID,
   NATIVE_MESSAGING_HOST_NAME,
   deriveExtensionIdFromManifestKey,
   ensureBrowserExtensionInstalled,
   inspectBrowserExtensionAvailability,
+  type BrowserExtensionInstallStatus,
 } from './browserExtensionInstall';
 import { APP_ORIGIN } from './bundleProtocol';
 import {
@@ -3194,6 +3196,108 @@ describe('desktop browser config IPC and policy', () => {
       expect(res.value.error).toMatch(/Bundled browser extension is not available/i);
     }
     expect(openPath).not.toHaveBeenCalled();
+  });
+
+  it('retries failed extension sync on subsequent refresh until it succeeds cleanly', async () => {
+    const root = makeTempDir();
+    const userDataDir = path.join(root, 'userData');
+    const homeDir = path.join(root, 'home');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    const extensionDir = path.join(
+      homeDir,
+      'Library',
+      'Application Support',
+      'MindRoom',
+      'browser-extension'
+    );
+    const ensureBrowserExtension = vi
+      .fn(
+        (): BrowserExtensionInstallStatus => ({
+          extensionId: MINDROOM_BROWSER_EXTENSION_ID,
+          extensionDir,
+          installed: true,
+          installedManifestBrowsers: ['Brave', 'Chrome'],
+          syncError: null,
+        })
+      )
+      .mockReturnValueOnce({
+        extensionId: MINDROOM_BROWSER_EXTENSION_ID,
+        extensionDir,
+        installed: false,
+        installedManifestBrowsers: [],
+        syncError: 'EACCES: permission denied',
+      })
+      .mockReturnValueOnce({
+        extensionId: MINDROOM_BROWSER_EXTENSION_ID,
+        extensionDir,
+        installed: true,
+        installedManifestBrowsers: ['Brave'],
+        syncError: 'Chrome: EACCES',
+      });
+    const fake = createFakeBridgeClient(makeBaseStatus());
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      homeDir,
+      applicationsDir: path.join(root, 'Applications'),
+      inspectBrowserExtension: () => ({
+        extensionId: MINDROOM_BROWSER_EXTENSION_ID,
+        extensionDir,
+        installed: true,
+        installedManifestBrowsers: [],
+        syncError: null,
+      }),
+      ensureBrowserExtension,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: path.join(root, 'helper') },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    // Initial extension enable hits a hard sync error and must not mark sync as cached.
+    access.noteGesture();
+    const first = await access.setBrowserConfig({ enabled: true, mode: 'extension' });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error('expected ok');
+    expect(first.value.browserExtension).toMatchObject({
+      installed: false,
+      syncError: 'EACCES: permission denied',
+    });
+    expect(ensureBrowserExtension).toHaveBeenCalledTimes(1);
+
+    // Next refresh retries; a partial manifest syncError still keeps the cache open for retry.
+    const second = await access.getStatus();
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error('expected ok');
+    expect(second.value.browserExtension).toMatchObject({
+      installed: true,
+      installedManifestBrowsers: ['Brave'],
+      syncError: 'Chrome: EACCES',
+    });
+    expect(ensureBrowserExtension).toHaveBeenCalledTimes(2);
+
+    // Once the error clears, refresh retries and caches the clean result.
+    const third = await access.getStatus();
+    expect(third.ok).toBe(true);
+    if (!third.ok) throw new Error('expected ok');
+    expect(third.value.browserExtension).toMatchObject({
+      installed: true,
+      installedManifestBrowsers: ['Brave', 'Chrome'],
+      syncError: null,
+    });
+    expect(ensureBrowserExtension).toHaveBeenCalledTimes(3);
+
+    // Further refreshes reuse the cached clean sync without calling ensureBrowserExtension again.
+    const fourth = await access.getStatus();
+    expect(fourth.ok).toBe(true);
+    expect(ensureBrowserExtension).toHaveBeenCalledTimes(3);
   });
 });
 
