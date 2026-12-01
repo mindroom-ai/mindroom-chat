@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import { Direction, MatrixEvent } from 'matrix-js-sdk';
+import { ClientEvent, ConnectionError, Direction, MatrixEvent, SyncState } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import * as cacheDb from '../../event-store/cache/db';
 import { saveRoomEventsToCache } from '../../event-store/cache/db';
@@ -318,6 +318,35 @@ it('automatically retries a transient history failure at the same cursor while m
   );
   expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'resume', 'resume']);
   expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+});
+
+it('shows cached roots during an offline retry and completes on reconnect', async () => {
+  const { mx, room, wrapper, request } = setup();
+  const syncState = vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Error);
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  await saveRoomEventsToCache(sessionId, roomId, [text('$cached', 100)], 'edge');
+  request.mockRejectedValue(new ConnectionError('offline'));
+
+  const { result } = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
+  await waitFor(() => expect(result.current.settled).toBe(true));
+  expect(getRoomStandaloneRootsStatus(room)).toBe('error');
+  expect(result.current.standaloneRoots.map((event) => event.getId())).toEqual(['$cached']);
+  act(() => {
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(request).toHaveBeenCalledTimes(1);
+
+  request.mockResolvedValue({ start: 'edge', chunk: [text('$discovered', 90)] });
+  syncState.mockReturnValue(SyncState.Syncing);
+  act(() => {
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
+  });
+  await waitFor(() => expect(getRoomStandaloneRootsStatus(room)).toBe('complete'));
+  expect(result.current.standaloneRoots.map((event) => event.getId())).toEqual([
+    '$cached',
+    '$discovered',
+  ]);
+  expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'edge']);
 });
 
 it('settles a non-transient history failure and resumes the cursor on reopen', async () => {

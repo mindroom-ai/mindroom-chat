@@ -44,6 +44,7 @@ type Catalog = {
   onThreadDelete: (thread: Thread) => void;
   roots: Map<string, MatrixEvent>;
   cachedIds: Set<string>;
+  deletedRoots: Set<string>;
   snapshot?: MatrixEvent[];
   cache?: CacheRead | null; // undefined: unchecked; null: unavailable.
   nextToken?: string;
@@ -98,6 +99,11 @@ export const isRoomStandaloneRootRedacted = (room: Room, id: string) =>
   currentCatalog(room)?.roots.get(id)?.isRedacted() === true;
 export const isRoomStandaloneRootCached = (room: Room, id: string) =>
   currentCatalog(room)?.cachedIds.has(id) === true;
+export const isDeletedThreadStandaloneRoot = (room: Room, id: string): boolean => {
+  if (!currentCatalog(room)?.deletedRoots.has(id)) return false;
+  const thread = room.getThread(id);
+  return !thread?.length && !thread?.replyToEvent;
+};
 
 export const findKnownThreadRootEvent = (
   room: Pick<Room, 'getThread'> & Partial<Pick<Room, 'getUnfilteredTimelineSet' | 'findEventById'>>,
@@ -121,7 +127,11 @@ export const reconcileRoomStandaloneRootEvent = (
   live = false
 ) => {
   const catalog = currentCatalog(room);
-  if (catalog && reconcileStandaloneRoot(room, catalog.roots, event, live)) changed(room, catalog);
+  if (!catalog) return;
+  const id = typeof event === 'string' ? event : (event.threadRootId ?? event.getId());
+  if (id && catalog.deletedRoots.has(id) && !isDeletedThreadStandaloneRoot(room, id))
+    catalog.deletedRoots.delete(id);
+  if (reconcileStandaloneRoot(room, catalog.roots, event, live)) changed(room, catalog);
 };
 
 const adoptDeletedThreadStandaloneRoot = (
@@ -133,6 +143,7 @@ const adoptDeletedThreadStandaloneRoot = (
   if (!root || !id || !isZeroReplyStandaloneThreadRootEvent(root)) return;
   if (isKnownRedactedEventId(room, id) || catalog.roots.get(id)?.isRedacted()) return;
   stripStaleThreadBundle(root);
+  catalog.deletedRoots.add(id);
   catalog.roots.set(id, root);
   changed(room, catalog);
 };
@@ -240,6 +251,10 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
       const wait = retry.after(error, token);
       if (!wait) throw error;
       signal.addEventListener('abort', retry.wake, { once: true });
+      if (current() && catalog.status === 'loading') {
+        catalog.status = 'error';
+        notify(room);
+      }
       if (!(await wait.finally(() => signal.removeEventListener('abort', retry.wake)))) throw error;
       page -= 1;
       continue;
@@ -283,6 +298,7 @@ export const loadRoomStandaloneRoots = (options: Options, more = false): Promise
       onThreadDelete,
       roots: new Map(),
       cachedIds: new Set(),
+      deletedRoots: new Set(),
       status: 'loading',
     };
     catalogs.set(room, created);

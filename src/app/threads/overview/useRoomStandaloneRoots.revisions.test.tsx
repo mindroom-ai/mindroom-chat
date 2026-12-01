@@ -36,8 +36,12 @@ import {
   createThreadRecordChanges,
 } from '../../event-store/threads/threadRecord';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { runThreadOpenSdkBootstrap } from '../open/threadOpenSdkBootstrap';
 import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
-import { buildThreadIndexRecordMaps } from './threadIndexRecords';
+import {
+  buildThreadIndexRecordMaps,
+  type BuildThreadIndexRecordMapsOptions,
+} from './threadIndexRecords';
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import { buildThreadRootEventMap, withStandaloneThreadRoots } from './useThreadIndex';
@@ -410,18 +414,89 @@ it('keeps a tombstone received by an empty catalog without spending the active r
   expect(getRoomStandaloneRoots(room).at(-1)?.getId()).toBe('$undiscovered');
 });
 
+const buildStandaloneIndexRecord = (
+  rootId: string,
+  roots: readonly MatrixEvent[],
+  options: Pick<
+    BuildThreadIndexRecordMapsOptions,
+    'room' | 'cachedMetadata' | 'fallbackParticipantMap'
+  > &
+    Partial<Pick<BuildThreadIndexRecordMapsOptions, 'fallbackReplyCountMap'>>
+) => {
+  const { room } = options;
+  const entries = withStandaloneThreadRoots([], room, [], roots, () => true);
+  const data = buildCompactZeroReplyRootData({
+    room,
+    roomSurfaceEntries: entries,
+    knownThreadRootIds: [],
+  });
+  return buildThreadIndexRecordMaps({
+    threadId: undefined,
+    compactViewRequested: true,
+    visibleThreadRootData: { ids: [], indexMap: new Map(), bodyMap: new Map() },
+    compactThreadRootData: data,
+    visibleThreadRootEventMap: new Map(),
+    compactThreadRootEventMap: buildThreadRootEventMap(entries, data.indexMap),
+    compactThreadRootBodyMap: data.bodyMap,
+    summaryMap: new Map(),
+    fallbackSummaryMap: new Map(),
+    fallbackReplyCountMap: new Map(),
+    threadResolutionMap: new Map(),
+    currentUserId: undefined,
+    scheduledStatusMap: new Map(),
+    changes: createThreadRecordChanges(),
+    ...options,
+  }).compactThreadRecordMap.get(rootId);
+};
+
+const replier = '@replier:example.org';
+
+it('retains cached reply metadata for an answered room-scope root before threads load', async () => {
+  const { room, options } = setup();
+  const rootId = '$answered';
+  const replyTs = 40;
+  await saveRoomEventsToCache(sessionId, roomId, [text(rootId, 30)], null);
+  await loadRoomStandaloneRoots(options);
+  const roots = getRoomStandaloneRoots(room);
+  expect(roots.map((root) => root.getId())).toEqual([rootId]);
+  expect(roots[0]?.getUnsigned()['m.relations']?.['m.thread']).toBeUndefined();
+  expect(room.getThread(rootId)).toBeNull();
+
+  const record = buildStandaloneIndexRecord(rootId, roots, {
+    room,
+    cachedMetadata: {
+      messageCountMap: new Map([[rootId, 1]]),
+      latestReplyPreviewMap: new Map([[rootId, 'Cached reply']]),
+      latestReplyTsMap: new Map([[rootId, replyTs]]),
+      lastSenderIdMap: new Map([[rootId, replier]]),
+      lastActivityTsMap: new Map([[rootId, replyTs]]),
+      coverageMap: new Map(),
+    },
+    fallbackParticipantMap: new Map([[rootId, [replier]]]),
+  });
+  expect(record?.status).toMatchObject({ replyCount: 1, lastActivityTs: replyTs });
+  expect(record?.presentation).toMatchObject({
+    latestReplyPreviewText: 'Cached reply',
+    latestReplyTs: replyTs,
+    lastSenderId: replier,
+    replyParticipantIds: [replier],
+    participantIds: [replier, userId],
+  });
+});
+
 it.each(['mounted', 'unmounted'])(
   'adopts a thread after last-reply redaction with Compact %s, including after a cache reread',
   async (compact) => {
     const { mx, room, request, wrapper, options } = setup();
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     const rootId = '$older';
-    const reply = (id: string, ts: number) =>
+    const reply = (id: string, ts: number, body = 'Sample reply') =>
       new MatrixEvent({
         ...text(id, ts),
+        sender: replier,
         content: {
           msgtype: 'm.text',
-          body: 'Sample reply',
+          body,
           'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
         },
       });
@@ -471,14 +546,15 @@ it.each(['mounted', 'unmounted'])(
         nextReplyPreviewText: 'Sample reply',
         nextReplyTs: lastReply.getTs(),
         nextActivityTs: lastReply.getTs(),
-        nextLastSenderId: userId,
+        nextLastSenderId: replier,
         nextMessageCount: 1,
       })
     );
     if (compact === 'unmounted') first.unmount();
 
+    const redactLastReply = redaction('$last-reply', replier);
     await act(async () => {
-      await room.addLiveEvents([new MatrixEvent(redaction('$last-reply'))], { addToState: false });
+      await room.addLiveEvents([new MatrixEvent(redactLastReply)], { addToState: false });
     });
     expect(onDelete.mock.calls[0]?.[0]).toBe(thread);
     expect(room.getThread(rootId)).toBeNull();
@@ -486,41 +562,15 @@ it.each(['mounted', 'unmounted'])(
     expect(thread.rootEvent?.getUnsigned()['m.relations']?.['m.thread']).toBeUndefined();
     const { result } = compact === 'unmounted' ? mountCompact() : first;
     const checkRecord = () => {
-      const entries = withStandaloneThreadRoots(
-        [],
-        room,
-        [],
-        result.current.standaloneRoots,
-        () => true
-      );
-      expect(entries.map(({ event }) => event)).toEqual([thread.rootEvent]);
-      const data = buildCompactZeroReplyRootData({
-        room,
-        roomSurfaceEntries: entries,
-        knownThreadRootIds: [],
-      });
-      const cachedMetadata = result.current.cachedMetadata;
+      const { cachedMetadata, standaloneRoots } = result.current;
+      expect(standaloneRoots).toEqual([thread.rootEvent]);
       expect(cachedMetadata.latestReplyPreviewMap.get(rootId)).toBe('Sample reply');
-      const { compactThreadRecordMap } = buildThreadIndexRecordMaps({
-        threadId: undefined,
-        compactViewRequested: true,
+      const record = buildStandaloneIndexRecord(rootId, standaloneRoots, {
         room,
-        visibleThreadRootData: { ids: [], indexMap: new Map(), bodyMap: new Map() },
-        compactThreadRootData: data,
-        visibleThreadRootEventMap: new Map(),
-        compactThreadRootEventMap: buildThreadRootEventMap(entries, data.indexMap),
-        compactThreadRootBodyMap: data.bodyMap,
-        summaryMap: new Map(),
-        fallbackSummaryMap: new Map(),
         fallbackReplyCountMap: new Map([[rootId, 1]]),
         cachedMetadata,
-        fallbackParticipantMap: new Map(),
-        threadResolutionMap: new Map(),
-        currentUserId: undefined,
-        scheduledStatusMap: new Map(),
-        changes: createThreadRecordChanges(),
+        fallbackParticipantMap: new Map([[rootId, [replier]]]),
       });
-      const record = compactThreadRecordMap.get(rootId);
       expect(record?.status).toMatchObject({
         isKnownThreadRoot: true,
         replyCount: 0,
@@ -529,11 +579,13 @@ it.each(['mounted', 'unmounted'])(
       expect(record?.presentation.messageCount).toBe(0);
       expect(record?.presentation.latestReplyPreviewText).toBeUndefined();
       expect(record?.presentation.latestReplyTs).toBeUndefined();
-      expect(record?.presentation.lastSenderId).toBeUndefined();
+      expect(record?.presentation.lastSenderId).not.toBe(replier);
+      expect(record?.presentation.participantIds).not.toContain(replier);
+      expect(record?.presentation.peopleIds).not.toContain(replier);
     };
     await waitFor(checkRecord);
 
-    await saveRoomEventsToCache(sessionId, roomId, [redaction('$last-reply')]);
+    await saveRoomEventsToCache(sessionId, roomId, [redactLastReply]);
     expect(
       (await loadCachedRoomEvent(sessionId, roomId, rootId))?.unsigned?.['m.relations']?.[
         'm.thread'
@@ -546,11 +598,33 @@ it.each(['mounted', 'unmounted'])(
     await waitFor(checkRecord);
     expect(request).not.toHaveBeenCalled();
 
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
     await act(async () => {
-      await room.addLiveEvents([reply('$new-reply', 150)], { addToState: false });
+      await runThreadOpenSdkBootstrap({
+        room,
+        mx,
+        threadId: rootId,
+        debugTraceId: undefined,
+        isMounted: () => true,
+        pinThreadToBottomOnOpen: vi.fn(),
+        persistThreadEventCache: vi.fn(),
+        setSupplementalThreadEvents: vi.fn(),
+        shouldScrollToLatestOnOpen: false,
+        onBootstrap: vi.fn(),
+      });
+    });
+    expect(room.getThread(rootId)?.length).toBe(0);
+    expect(room.getThread(rootId)?.replyToEvent).toBeFalsy();
+    checkRecord();
+
+    await act(async () => {
+      await room.addLiveEvents([reply('$new-reply', 150, 'New reply')], { addToState: false });
     });
     await waitFor(() => expect(room.getThread(rootId)?.length).toBeGreaterThan(0));
     await waitFor(() => expect(result.current.standaloneRoots).toEqual([]));
+    const answered = buildThreadRecord({ room, threadRootId: rootId });
+    expect(answered.status.replyCount).toBe(1);
+    expect(answered.presentation.latestReplyPreviewText).toBe('New reply');
   }
 );
 
