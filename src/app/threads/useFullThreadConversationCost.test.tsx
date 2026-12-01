@@ -1,12 +1,20 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
-import { createClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
+import { useEffect } from 'react';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  RelationType,
+  Room,
+} from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { createBackfillScheduler, createEnginePersistFacade } from '../event-store/engine';
+import { createBackfillScheduler } from '../event-store/engine';
 import { threadForkContent } from '../event-store/threads/threadFork';
 import { useFullThreadConversationCost } from './useFullThreadConversationCost';
 
-it('uses the reloaded fork prefix membership, including parent redactions', async () => {
+const fixture = (fork = false, childUsd = fork ? 3 : 2) => {
   const viewerId = '@me:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId: viewerId });
   const room = new Room('!room:example.org', mx, viewerId);
@@ -19,26 +27,23 @@ it('uses the reloaded fork prefix membership, including parent redactions', asyn
     unsigned: {},
     content: { msgtype: 'm.text', body: id, ...content },
   });
-  const reply = (id: string, ts: number, threadId: string, usd: number) =>
+  const reply = (id: string, ts: number, usd?: number, threadId = '$child') =>
     raw(id, ts, {
       'm.relates_to': { rel_type: RelationType.Thread, event_id: threadId },
-      'io.mindroom.ai_run': { version: 1, cost: { usd } },
+      ...(usd === undefined ? {} : { 'io.mindroom.ai_run': { version: 1, cost: { usd } } }),
     });
   const parentRoot = new MatrixEvent(raw('$parent', 1, {}));
-  const removed = reply('$removed', 2, '$parent', 1);
-  const forkPoint = reply('$point', 3, '$parent', 2);
+  const forkPoint = reply('$point', 2, 1, '$parent');
   const childRoot = new MatrixEvent(
-    raw('$child', 4, threadForkContent({ threadId: '$parent', eventId: '$point' }))
+    raw('$child', 3, fork ? threadForkContent({ threadId: '$parent', eventId: '$point' }) : {})
   );
-  const childReply = reply('$reply', 5, '$child', 3);
-  let redacted: MatrixEvent | undefined;
-  vi.spyOn(room, 'findEventById').mockImplementation((id) => {
-    if (id === '$child') return childRoot;
-    if (id === '$parent') return parentRoot;
-    return id === '$removed' ? redacted : undefined;
-  });
-  vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
-    chunk: id === '$child' ? [childReply] : [forkPoint, removed],
+  const removed = reply('$removed', 4, 1);
+  const childReply = reply('$reply', 5, childUsd);
+  vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+    id === '$child' ? childRoot : id === '$parent' ? parentRoot : undefined
+  );
+  const relations = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
+    chunk: id === '$child' ? (fork ? [childReply] : [childReply, removed]) : [forkPoint],
   }));
   const ownEvents = [childRoot, new MatrixEvent(childReply)];
   const lease = { roomId: room.roomId, threadId: '$child', generation: 0 };
@@ -48,17 +53,17 @@ it('uses the reloaded fork prefix membership, including parent redactions', asyn
     threadId: '$child',
     viewerId,
     scheduler: createBackfillScheduler(),
-    persist: createEnginePersistFacade({ sessionId: 'redaction-test' }),
     ownEvents,
     ignoredUserIds: new Set<string>(),
     enabled: true,
     commands: { captureLease: () => lease, isCurrent: () => true },
   };
-  const { result, rerender } = renderHook(
-    ({ prefixEvents, prefixComplete }) =>
-      useFullThreadConversationCost({
+  const view = renderHook(
+    ({ prefixEvents, prefixComplete, prefixUnavailable, watching }) => {
+      const cost = useFullThreadConversationCost({
         ...base,
         prefixEvents,
+        prefixUnavailable,
         events: [...prefixEvents, ...ownEvents],
         history: {
           sdkLoaded: true,
@@ -66,27 +71,131 @@ it('uses the reloaded fork prefix membership, including parent redactions', asyn
           hasMoreCachedBack: false,
           prefixComplete,
         },
-      }),
+      });
+      const { loadFullCost } = cost;
+      const needsHistory = watching && !cost.cost?.historyComplete && !cost.unavailable;
+      useEffect(() => {
+        if (needsHistory) void loadFullCost?.();
+      }, [loadFullCost, needsHistory]);
+      return cost;
+    },
     {
       initialProps: {
-        prefixEvents: [parentRoot, new MatrixEvent(removed), new MatrixEvent(forkPoint)],
-        prefixComplete: false,
+        prefixEvents: fork ? [parentRoot, new MatrixEvent(forkPoint)] : [],
+        prefixComplete: !fork,
+        prefixUnavailable: false,
+        watching: false,
       },
     }
   );
-  const expectTotal = (usd: number) => {
-    expect(result.current.cost?.complete).toBe(true);
-    expect(result.current.cost?.byEventId.get('$reply')?.usd).toBe(usd);
+  const expectTotal = (usd: number, exact = true, hasUnknownCost = false) => {
+    expect(view.result.current.cost?.complete).toBe(exact);
+    expect(view.result.current.cost?.byEventId.get('$reply')).toMatchObject({
+      usd,
+      hasUnknownCost,
+    });
   };
-  await act(async () => {
-    await result.current.loadFullCost?.();
+  const load = async () => act(async () => view.result.current.loadFullCost?.());
+  return {
+    ...view,
+    mx,
+    room,
+    raw,
+    reply,
+    relations,
+    childReply,
+    parentRoot,
+    forkPoint,
+    expectTotal,
+    load,
+  };
+};
+
+it('invalidates a detached reply redacted while Details is watching, then rereads it', async () => {
+  const view = fixture();
+  view.rerender({
+    prefixEvents: [],
+    prefixComplete: true,
+    prefixUnavailable: false,
+    watching: true,
   });
-  expectTotal(6);
-  redacted = new MatrixEvent(removed);
-  vi.spyOn(redacted, 'isRedacted').mockReturnValue(true);
-  rerender({ prefixEvents: [parentRoot], prefixComplete: false });
-  expectTotal(5);
-  redacted = undefined; // The removed event isn't retained in the live room after reload.
-  rerender({ prefixEvents: [parentRoot, new MatrixEvent(forkPoint)], prefixComplete: true });
-  expectTotal(5);
+  await waitFor(() => view.expectTotal(3));
+  view.relations.mockResolvedValue({ chunk: [view.childReply] });
+  const redaction = new MatrixEvent({
+    ...view.raw('$redaction', 6, {}),
+    type: 'm.room.redaction',
+    redacts: '$removed',
+  });
+  await act(async () => {
+    view.mx.emit(ClientEvent.Event, redaction);
+  });
+  view.expectTotal(2);
+  expect(view.relations).toHaveBeenCalledTimes(2);
+});
+
+it('uses live prefix membership once complete and drops a withdrawn fork prefix', async () => {
+  const view = fixture(true);
+  await view.load();
+  view.expectTotal(4);
+  view.rerender({
+    prefixEvents: [view.parentRoot],
+    prefixComplete: true,
+    prefixUnavailable: false,
+    watching: false,
+  });
+  view.expectTotal(3);
+  view.rerender({
+    prefixEvents: [],
+    prefixComplete: false,
+    prefixUnavailable: true,
+    watching: true,
+  });
+  view.expectTotal(3, false);
+  expect(view.result.current.unavailable).toBe(true);
+  expect(view.relations).toHaveBeenCalledTimes(2);
+});
+
+it('retries a transient failure when Reply Details reopens', async () => {
+  const view = fixture();
+  const props = { prefixEvents: [], prefixComplete: true, prefixUnavailable: false };
+  view.relations.mockRejectedValueOnce(new Error('offline'));
+  view.rerender({ ...props, watching: true });
+  await waitFor(() => expect(view.result.current.failed).toBe(true));
+  expect(view.relations).toHaveBeenCalledOnce();
+  view.rerender({ ...props, watching: false });
+  view.rerender({ ...props, watching: true });
+  await waitFor(() => view.expectTotal(3));
+  expect(view.relations).toHaveBeenCalledTimes(2);
+});
+
+it('recomputes a lower bound when an older detached edit decrypts behind a readable edit', async () => {
+  const view = fixture(false, 1);
+  const relation = { rel_type: RelationType.Replace, event_id: '$stream' };
+  const edit = (id: string, ts: number, metadata = {}) =>
+    view.raw(id, ts, {
+      'm.relates_to': relation,
+      'm.new_content': { msgtype: 'm.text', body: id, ...metadata },
+    });
+  const finish = edit('$finish', 2, { 'io.mindroom.ai_run': { version: 1, cost: { usd: 1 } } });
+  const encrypted = {
+    ...finish,
+    type: 'm.room.encrypted',
+    content: { 'm.relates_to': relation, ciphertext: 'opaque' },
+  };
+  view.relations.mockResolvedValue({
+    chunk: [view.childReply, edit('$manual', 4), encrypted, view.reply('$stream', 1)],
+  });
+  let pending: MatrixEvent | undefined;
+  vi.spyOn(view.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (event.getId() === '$finish') pending = event;
+  });
+  await view.load();
+  expect(view.result.current.cost?.historyComplete).toBe(true);
+  view.expectTotal(1, false, true);
+  expect(pending?.listenerCount(MatrixEventEvent.Decrypted)).toBeGreaterThan(0);
+  act(() => {
+    pending!['setClearData']({ clearEvent: { type: finish.type, content: finish.content } });
+    pending!.emit(MatrixEventEvent.Decrypted, pending!);
+  });
+  view.expectTotal(2);
 });

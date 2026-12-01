@@ -13,13 +13,8 @@ import {
   loadThreadCachedSnapshot,
 } from '../event-store/cache/eventRepository';
 import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
-import { threadForkContent } from '../event-store/threads/threadFork';
 import { mergeThreadHistoryEvents } from './fork/loadThreadHistory';
-import {
-  createBackfillScheduler,
-  createEnginePersistFacade,
-  enqueueThreadBackfillJob,
-} from '../event-store/engine';
+import { createBackfillScheduler, enqueueThreadBackfillJob } from '../event-store/engine';
 import { loadFullThreadConversationCost } from './loadFullThreadConversationCost';
 
 it.each([false, true])(
@@ -65,7 +60,6 @@ it.each([false, true])(
           next_batch: cycle && id === 53 ? '54' : id > 1 ? String(id - 1) : undefined,
         };
       });
-    const persistThreadEventCache = vi.fn();
     const scheduler = createBackfillScheduler();
     const background = !cycle
       ? enqueueThreadBackfillJob({ mx, scheduler, room, threadId: '$event0' })
@@ -80,20 +74,10 @@ it.each([false, true])(
       viewerId: '@viewer:example.org',
       liveEvents: thread.events,
       isCurrent: () => true,
-      persist: {
-        persistThreadEventCache: vi.fn(),
-        persistRoomEventCache: vi.fn(),
-        forRoom: () => ({
-          persistThreadEventCache,
-          persistRoomEventCache: vi.fn(),
-          isCurrent: () => true,
-        }),
-      },
     });
     if (cycle) {
       expect(relations).toHaveBeenCalledTimes(3);
       expect(result.failed).toBe(true);
-      expect(persistThreadEventCache).not.toHaveBeenCalled();
     } else {
       expect((await background)?.nextBatchToken).toBe('5');
       expect(relations).toHaveBeenCalledTimes(105);
@@ -103,23 +87,13 @@ it.each([false, true])(
         replyCount: 55,
         hasUnknownCost: false,
       });
-      expect(persistThreadEventCache).toHaveBeenCalledWith(
-        '$event0',
-        result.history.own.events,
-        root,
-        null,
-        true,
-        true,
-        55,
-        true
-      );
     }
     expect(thread.events).toEqual([latest]);
     expect(live.getPaginationToken(Direction.Backward)).toBe('unlinked-tail');
   }
 );
 
-const fixture = (fork = false, sessionId = fork ? 'fork-cost' : 'stale-cost') => {
+const fixture = (sessionId = 'stale-cost') => {
   const viewerId = '@viewer:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId: viewerId });
   const room = new Room('!room:example.org', mx, viewerId);
@@ -139,13 +113,7 @@ const fixture = (fork = false, sessionId = fork ? 'fork-cost' : 'stale-cost') =>
             'm.relates_to': { rel_type: RelationType.Thread, event_id: threadId },
             'io.mindroom.ai_run': { version: 1, cost: { usd: cost } },
           }
-        : fork
-          ? threadForkContent({
-              roomId: '!unjoined:example.org',
-              threadId: '$parent',
-              eventId: '$parent',
-            })
-          : {}),
+        : {}),
     },
   });
   const root = raw(threadId, 1);
@@ -162,7 +130,6 @@ const fixture = (fork = false, sessionId = fork ? 'fork-cost' : 'stale-cost') =>
     viewerId,
     ignoredUserIds: new Set<string>(),
     scheduler: createBackfillScheduler(),
-    persist: createEnginePersistFacade({ sessionId }),
     isCurrent: () => true,
   };
   const readCache = () =>
@@ -200,28 +167,13 @@ it('does not resurrect a cached $1 reply missing from the exhausted $2 server sn
       event.getId()
     )
   ).toEqual(['$root', '$current', '$arrived']);
-  await vi.waitFor(async () => {
-    const cache = await readCache();
-    expect(cache?.snapshotComplete).toBe(true);
-    expect(cache?.events.map((event) => event.getId())).toEqual(['$root', '$current']);
-  });
-});
-
-it('persists only fork-owned events even when the parent cannot be opened', async () => {
-  const { args, relations, readCache } = fixture(true);
-  const result = await loadFullThreadConversationCost(args);
-  expect(result).toMatchObject({ failed: true, unavailable: true });
-  await vi.waitFor(async () => {
-    const cache = await readCache();
-    expect(cache?.snapshotComplete).toBe(true);
-    expect(cache?.events.map((event) => event.getId())).toEqual(['$root', '$current']);
-  });
-  await loadFullThreadConversationCost(args);
-  expect(relations).toHaveBeenCalledOnce();
+  const cache = await readCache();
+  expect(cache?.snapshotComplete).not.toBe(true);
+  expect(cache?.events.map((event) => event.getId())).toEqual(['$root', '$stale']);
 });
 
 it('keeps the live root count unchanged and trusts an exhausted drain over stale counts', async () => {
-  const { args, root, raw, readCache } = fixture(false, 'stale-count');
+  const { args, root, raw, readCache } = fixture('stale-count');
   const summary = (count: number) => ({ 'm.relations': { 'm.thread': { count } } });
   const liveRoot = new MatrixEvent({ ...root, unsigned: summary(4) });
   vi.mocked(args.room.findEventById).mockImplementation((id) =>
@@ -244,13 +196,13 @@ it('keeps the live root count unchanged and trusts an exhausted drain over stale
   expect(result.failed).toBe(false);
   expect(result.cost?.complete).toBe(true);
   expect(result.cost?.byEventId.get('$current')?.usd).toBe(2);
-  await vi.waitFor(async () => expect((await readCache())?.expectedReplyCount).toBe(1));
+  expect((await readCache())?.expectedReplyCount).toBe(8);
 });
 
 it.each([false, true])(
   'borrows earlier standalone edit cost without SDK relations (encrypted=%s)',
   async (encrypted) => {
-    const { args, relations, raw, readCache } = fixture(false, `edit-cost-${encrypted}`);
+    const { args, relations, raw } = fixture(`edit-cost-${encrypted}`);
     const original = {
       ...raw('$current', 3),
       content: {
@@ -282,22 +234,11 @@ it.each([false, true])(
           event['setClearData']({ clearEvent: { type: finish.type, content: finish.content } });
       });
     relations.mockResolvedValue({ chunk: [manual, encrypted ? ciphertext : finish, original] });
-    const expectCost = (result: Awaited<ReturnType<typeof loadFullThreadConversationCost>>) => {
-      expect(result.cost?.complete).toBe(true);
-      expect(result.cost?.byEventId.get('$current')?.usd).toBe(2);
-      expect(result.cost?.tokensByEventId.get('$current')?.counts).toEqual({ input: 10 });
-    };
-    expectCost(await loadFullThreadConversationCost(args));
-    await vi.waitFor(async () => {
-      const cache = await readCache();
-      expect(cache?.snapshotComplete).toBe(true);
-      expect(cache?.events.some((event) => event.getId() === '$finish')).toBe(encrypted);
-      if (encrypted)
-        expect(JSON.stringify(cache?.events.map((event) => event.event))).not.toContain(
-          'io.mindroom.ai_run'
-        );
-    });
-    expectCost(await loadFullThreadConversationCost(args));
-    expect(relations).toHaveBeenCalledOnce();
+    const result = await loadFullThreadConversationCost(args);
+    expect(result.history.own.edits?.map((event) => event.getId())).toEqual(['$finish', '$manual']);
+    expect(result.history.own.events.map((event) => event.getId())).toEqual(['$root', '$current']);
+    expect(result.cost?.complete).toBe(true);
+    expect(result.cost?.byEventId.get('$current')?.usd).toBe(2);
+    expect(result.cost?.tokensByEventId.get('$current')?.counts).toEqual({ input: 10 });
   }
 );

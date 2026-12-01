@@ -88,13 +88,14 @@ const render = (
   info: AiRunInfo,
   eventId?: string,
   cost?: ThreadConversationCost,
-  loadFullCost?: NonNullable<
-    ComponentProps<typeof ThreadConversationCostProvider>['value']
-  >['loadFullCost']
+  request?: Omit<
+    NonNullable<ComponentProps<typeof ThreadConversationCostProvider>['value']>,
+    'cost'
+  >
 ) =>
   act(() => {
     root.render(
-      <ThreadConversationCostProvider value={{ cost, loadFullCost }}>
+      <ThreadConversationCostProvider value={{ cost, ...request }}>
         <ReplyDetails info={info} eventId={eventId} />
       </ThreadConversationCostProvider>
     );
@@ -163,47 +164,40 @@ describe('ReplyDetails', () => {
   });
 
   it('does not request history for run metadata alone', async () => {
-    const loader = vi.fn(async () => ({ cost: undefined, failed: true }));
-    render(
-      { modelDisplayName: 'Luna', runId: 'metadata-only' },
-      '$r2',
-      thread([0.02], false),
-      loader
-    );
+    const loadFullCost = vi.fn(async () => undefined);
+    render({ modelDisplayName: 'Luna', runId: 'metadata-only' }, '$r2', thread([0.02], false), {
+      loadFullCost,
+    });
     await act(async () => undefined);
     expect(text()).toContain('Luna');
-    expect(loader).not.toHaveBeenCalled();
+    expect(loadFullCost).not.toHaveBeenCalled();
     expect(text()).not.toMatch(/Calculating|Retry/);
   });
 
-  it('shows a lower bound without Retry when a fork parent is inaccessible', async () => {
-    const loader = vi.fn(async () => ({ cost: undefined, failed: true, unavailable: true }));
-    render(reply, '$r1', undefined, loader);
-    await act(async () => undefined);
+  it('shows a lower bound without Retry when a fork parent is inaccessible', () => {
+    const loadFullCost = vi.fn(async () => undefined);
+    render(reply, '$r1', undefined, { loadFullCost, unavailable: true });
     expect(costCard()?.textContent).toContain('≥ $0.00511 loaded reply');
     expect(text()).not.toContain('Retry');
+    expect(loadFullCost).not.toHaveBeenCalled();
   });
 
-  it('loads on mount without flashing a lower bound and lets the user retry', async () => {
-    let reject!: (error: Error) => void;
-    const loader = vi
-      .fn(() => Promise.resolve({ cost: thread([0.08, 0.046]), failed: false }))
-      .mockImplementationOnce(
-        () =>
-          new Promise((_resolve, fail) => {
-            reject = fail;
-          })
-      );
-    render(reply, '$r2', thread([0, 0.046], false), loader);
-    expect(loader).toHaveBeenCalledTimes(1);
+  it('requests history and shows the loading, retry, and exact states from its owner', () => {
+    const loadFullCost = vi.fn(async () => undefined);
+    const partial = thread([0, 0.046], false);
+    render(reply, '$r2', partial, { loadFullCost });
+    expect(loadFullCost).toHaveBeenCalledTimes(1);
+    render(reply, '$r2', partial, { loadFullCost, loading: true });
     expect(costCard()?.textContent).toContain('This reply$0.0051');
     expect(costCard()?.querySelector('[role="status"]')?.textContent).toBe('Calculating…');
     expect(costCard()?.textContent).not.toContain('≥');
-    await act(async () => reject(new Error('offline')));
+    render(reply, '$r2', partial, { loadFullCost, failed: true });
     expect(costCard()?.textContent).toContain('≥ $0.0462 loaded replies');
     const retry = costCard()?.querySelector('button');
     expect(retry?.textContent).toBe('Retry');
-    await act(async () => retry?.click());
+    act(() => retry?.click());
+    expect(loadFullCost).toHaveBeenLastCalledWith({ force: true });
+    render(reply, '$r2', thread([0.08, 0.046]), { loadFullCost });
     expect(costCard()?.textContent).toContain('Conversation so far$0.132 replies');
     expect(costCard()?.textContent).not.toContain('≥');
   });

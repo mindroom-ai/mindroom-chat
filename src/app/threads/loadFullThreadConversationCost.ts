@@ -2,6 +2,7 @@ import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { summarizeThreadConversationCost } from '../event-store/threads/threadConversationCost';
 import { ownThreadId } from '../event-store/threads/threadFork';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { createEditRelationsView } from './fork/editRelationsView';
 import { loadThreadForkPrefix } from './fork/loadThreadForkPrefix';
 import {
   loadThreadHistory,
@@ -16,12 +17,15 @@ type HistoryArgs = Omit<ThreadHistorySources, 'drainToStart'> & {
 };
 type Viewer = { viewerId?: string; ignoredUserIds: ReadonlySet<string> };
 
-export const getCostTimelineSet = (mx: MatrixClient, room: Room, event: MatrixEvent) => {
-  const eventRoom = resolveHopRoom(mx, room, event.getRoomId() ?? room.roomId);
-  return (
-    eventRoom?.getThread(ownThreadId(event) ?? event.getId() ?? '')?.timelineSet ??
-    eventRoom?.getUnfilteredTimelineSet?.()
-  );
+export const createCostTimelineSetReader = (mx: MatrixClient, room: Room, edits: MatrixEvent[]) => {
+  const withEdits = createEditRelationsView(edits);
+  return (event: MatrixEvent) => {
+    const eventRoom = resolveHopRoom(mx, room, event.getRoomId() ?? room.roomId);
+    return withEdits(
+      eventRoom?.getThread(ownThreadId(event) ?? event.getId() ?? '')?.timelineSet ??
+        eventRoom?.getUnfilteredTimelineSet?.()
+    );
+  };
 };
 
 /** Read the whole conversation, or just what is cached when no scheduler is provided. */
@@ -78,7 +82,10 @@ export const summarizeConversationHistory = (
       },
       ignoredUserIds,
       isTrustedSender: (sender) => isMindroomAgentUserIdForViewer(sender, viewerId),
-      getTimelineSet: (event) => getCostTimelineSet(mx, room, event),
+      getTimelineSet: createCostTimelineSetReader(mx, room, [
+        ...(own.edits ?? []),
+        ...(prefix?.edits ?? []),
+      ]),
     }
   );
 

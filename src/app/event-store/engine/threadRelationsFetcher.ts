@@ -21,7 +21,7 @@
  *     explicitly excluded from that guard (see comment there).
  */
 
-import { Direction, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import { Direction, type IEvent, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
 import to from 'await-to-js';
 
 export const MAX_THREAD_FETCH_EVENTS = 5000;
@@ -60,9 +60,12 @@ export async function fetchAllThreadRelations(
   threadId: string,
   batchSize: number,
   isAborted: () => boolean,
-  { drainToStart = false }: { drainToStart?: boolean } = {}
+  {
+    drainToStart = false,
+    mapEvent,
+  }: { drainToStart?: boolean; mapEvent?: (raw: IEvent) => MatrixEvent } = {}
 ): Promise<ThreadRelationPageResult | null> {
-  const mapper = mx.getEventMapper();
+  const mapper = mapEvent ?? mx.getEventMapper();
   const allBatches: MatrixEvent[][] = [];
   let nextBatchToken: string | undefined;
   const visitedTokens = new Set<string>();

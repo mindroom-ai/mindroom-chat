@@ -6,9 +6,8 @@ import {
   RelationType,
   type EventTimelineSet,
   type IContent,
-  type IEvent,
   type MatrixClient,
-  MatrixEvent,
+  type MatrixEvent,
   type Room,
   type RoomMember,
 } from 'matrix-js-sdk';
@@ -450,36 +449,17 @@ const getBorrowableMetadata = (
  * it is. A borrowed stream status remembers when the edit that carries it was sent
  * (`getEditStreamFinishTs`).
  */
-// Never materialize decrypted metadata on a plaintext wire event, which the cache serializes.
-const privateBorrowedMetadata = new WeakMap<MatrixEvent, Record<string, unknown>>();
-
-export const fillMetadataFromOlderEdits = (
-  latest: MatrixEvent,
-  candidates: readonly MatrixEvent[]
-): void => {
-  if (!isReadableEdit(latest)) return;
-  const older = candidates
-    .filter(
-      (edit) =>
-        edit.getId() !== latest.getId() &&
-        edit.getSender() === latest.getSender() &&
-        !edit.isRedacted() &&
-        isReadableEdit(edit)
-    )
-    .sort((a, b) => (isEventOrderedAfter(a, b) ? -1 : 1));
+const fillMetadataFromOlderEdits = (latest: MatrixEvent, older: MatrixEvent[]): void => {
   const newContent = getNewContent(latest);
   if (!newContent || older.length === 0) return;
   const borrowed = getBorrowableMetadata(older.map((edit) => edit.getContent()));
   const wrapper = latest.getContent();
-  const keepPrivate = !latest.isEncrypted?.() && older.some((edit) => edit.isEncrypted?.());
-  const resolved = keepPrivate ? ({} as Record<string, unknown>) : newContent;
   Object.entries(borrowed).forEach(([key, value]) => {
     if (newContent[key] !== undefined || wrapper[key] !== undefined) return;
-    resolved[key] = value;
+    newContent[key] = value;
     const source = key === STREAM_STATUS_KEY ? older.find(carriesStreamStatus) : undefined;
-    if (source) resolved[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
+    if (source) newContent[STREAM_STATUS_TS_KEY] = getEditStreamFinishTs(source);
   });
-  if (keepPrivate) privateBorrowedMetadata.set(latest, resolved);
 };
 
 const getRelationEdits = (
@@ -582,34 +562,11 @@ export const getEditedEvent = (
   const latest = getLatestEdit(mEvent, candidates);
   if (!latest) return undefined;
 
-  fillMetadataFromOlderEdits(latest, candidates);
-  const privateMetadata = privateBorrowedMetadata.get(latest);
-  // Callers that inspect m.new_content directly still see the metadata, but only on a view copy.
-  return privateMetadata
-    ? new MatrixEvent({
-        ...latest.event,
-        content: {
-          ...latest.getContent(),
-          'm.new_content': { ...privateMetadata, ...getNewContent(latest) },
-        },
-      })
-    : latest;
-};
-
-/** Whether an older standalone edit has no wire metadata that the bundle needs to borrow. */
-export const bundledEditCoversMetadata = (
-  bundle: Partial<IEvent>,
-  standalone: Partial<IEvent>
-): boolean => {
-  if (bundle.event_id === standalone.event_id) return true;
-  if (
-    bundle.type === EventType.RoomMessageEncrypted ||
-    standalone.type === EventType.RoomMessageEncrypted
-  ) {
-    return false; // Its clear content cannot be folded into a durable wire event.
-  }
-  const own = getBorrowableMetadata([bundle.content ?? {}]);
-  return Object.keys(getBorrowableMetadata([standalone.content ?? {}])).every((key) => key in own);
+  const older = candidates
+    .filter((candidate) => candidate !== latest && candidate.getId() !== latest.getId())
+    .sort((a, b) => (isEventOrderedAfter(a, b) ? -1 : 1));
+  fillMetadataFromOlderEdits(latest, older);
+  return latest;
 };
 
 /** The MindRoom metadata `getEditedEvent` would borrow from `edit` for a newer edit lacking it. */
@@ -682,18 +639,7 @@ export const getPendingEdits = (
   eventId: string,
   mEvent: MatrixEvent,
   timelineSet: Pick<EventTimelineSet, 'relations'> | undefined
-): MatrixEvent[] => {
-  const candidates = getEditCandidates(eventId, mEvent, timelineSet);
-  const pending = candidates.filter(isUnreadableYet);
-  // A bundled ciphertext copy isn't pending if another instance of that edit already decrypted.
-  return pending.filter(
-    (edit) =>
-      !edit.getId() ||
-      !candidates.some(
-        (candidate) => candidate.getId() === edit.getId() && !isUnreadableYet(candidate)
-      )
-  );
-};
+): MatrixEvent[] => getEditCandidates(eventId, mEvent, timelineSet).filter(isUnreadableYet);
 
 /**
  * The event's own content. The SDK's `getContent` gives the `m.new_content` of the edit it
@@ -716,7 +662,7 @@ export const getLatestMessageContent = (
   const newContent = getNewContent(editedEvent);
   if (!newContent) return getOwnContent(targetEvent);
 
-  const content: IContent = { ...privateBorrowedMetadata.get(editedEvent), ...newContent };
+  const content: IContent = { ...newContent };
   // MindRoom metadata the edit carries beside `m.new_content` belongs to the shown content too.
   copyResolvedEditMetadata(content, [editedEvent.getContent()]);
   return content;

@@ -327,7 +327,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ignoredUsersSet,
   });
   const threadHistory = {
-    sdkLoaded: session.snapshot.open.sdkReady || session.snapshot.open.completeCacheHydrated,
+    sdkLoaded:
+      !session.snapshot.history.hasIncompleteSlice &&
+      (session.snapshot.open.sdkReady || session.snapshot.open.completeCacheHydrated),
     prefixComplete: forkPrefix.complete,
     // Before SDK bootstrap finishes, its temporary cursor cannot disprove a complete cache.
     canPaginateBack:
@@ -342,11 +344,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     sessionId,
     scheduler: engine.scheduler,
-    persist: engine.persist,
     history: threadHistory,
     events: threadEvents,
     ownEvents: ownThreadEvents,
     prefixEvents: forkPrefix.events,
+    prefixEdits: forkPrefix.edits,
+    prefixUnavailable: forkPrefix.unavailable,
     commands: session.commands,
     viewerId,
     ignoredUserIds: ignoredUsersSet,

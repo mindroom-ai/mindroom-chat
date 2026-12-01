@@ -139,6 +139,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         history: {
           hasMoreCachedBack: result.hasMoreCachedBack ?? current.history.hasMoreCachedBack,
           tailLoaded: true,
+          ...(!result.snapshotComplete && { hasIncompleteSlice: true }),
         },
       }));
       return true;
@@ -383,41 +384,24 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               ? getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline())[0]
               : undefined;
             const threadEvents = thread ? getThreadTimelineEvents(thread) : [];
-            const unprovenCachedStart =
-              cachedPage?.beforeToken === null && !cachedPage.snapshotComplete;
-            if (cacheResult?.shouldContinue === false) {
-              if (cachedPage?.relationSnapshotComplete) {
-                firstTimeline?.setPaginationToken(null, Direction.Backward);
-              } else if (cachedPage) {
-                // A complete page starts at the root. Where it reaches back past the SDK's loaded
-                // replies, the SDK cursor only says older relation events may exist, and Tuwunel
-                // returns one with every non-empty relations page.
-                reconcileCachedThreadBackwardToken({
-                  cachedPage: { ...cachedPage, beforeToken: null },
-                  firstThreadTimeline: firstTimeline,
-                  threadEvents,
-                  threadId,
-                });
-              }
-              const startsAtRoot =
-                cachedPage?.relationSnapshotComplete ||
-                firstTimeline?.getPaginationToken(Direction.Backward) === null;
+            const completeCache = cacheResult?.shouldContinue === false;
+            reconcileCachedThreadBackwardToken({
+              // Count-proven pages can reach the start without recording a cursor.
+              cachedPage:
+                completeCache && cachedPage ? { ...cachedPage, beforeToken: null } : cachedPage,
+              firstThreadTimeline: firstTimeline,
+              threadEvents,
+              threadId,
+            });
+            const startsAtRoot = firstTimeline?.getPaginationToken(Direction.Backward) === null;
+            if (completeCache && startsAtRoot) {
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },
-                history: startsAtRoot
-                  ? { ...current.history, hasMoreCachedBack: false }
-                  : current.history,
+                history: { ...current.history, hasMoreCachedBack: false },
                 timelineRevision: current.timelineRevision + 1,
               }));
-              if (startsAtRoot) return;
-            } else {
-              reconcileCachedThreadBackwardToken({
-                cachedPage: unprovenCachedStart ? undefined : cachedPage,
-                firstThreadTimeline: firstTimeline,
-                threadEvents,
-                threadId,
-              });
+              return;
             }
             if (shouldScrollToLatestOnOpen) {
               publish((current) => ({ ...current, open: { ...current.open, sdkReady: true } }));
@@ -439,10 +423,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 history: {
                   ...current.history,
                   tailLoaded: current.history.tailLoaded || !hasForwardGap,
-                  hasMoreCachedBack:
-                    unprovenCachedStart ||
-                    (firstTimeline?.getPaginationToken(Direction.Backward) !== null &&
-                      current.history.hasMoreCachedBack),
+                  hasMoreCachedBack: !startsAtRoot && current.history.hasMoreCachedBack,
+                  ...(startsAtRoot &&
+                    cachedPage?.beforeToken === null &&
+                    !cachedPage.snapshotComplete && { hasIncompleteSlice: true }),
                 },
                 timelineRevision: current.timelineRevision + 1,
               }));

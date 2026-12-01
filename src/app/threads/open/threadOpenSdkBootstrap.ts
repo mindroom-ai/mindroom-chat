@@ -8,7 +8,6 @@ import {
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
 import { flushThreadSyncGap } from './activeThreadSyncGaps';
-import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { isPendingLocalEchoThreadRoot } from '../../event-store/threads/threadRouteUtils';
 import {
@@ -20,7 +19,6 @@ import {
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
-import { getThreadCursorAnchor } from '../../event-store/cache/eventRepository';
 import { isThreadNotFoundError } from './threadBootstrap';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 import {
@@ -275,16 +273,13 @@ export const reconcileCachedThreadBackwardToken = ({
   threadEvents: MatrixEvent[];
   threadId: string;
 }): void => {
-  const cachedEarliestAnchor = getThreadCursorAnchor(cachedPage?.events[0]);
-  const earliestThreadReply = findEarliestLoadedThreadReplyByCacheOrder(threadEvents, threadId);
-  const threadTimelineAnchor = getThreadCursorAnchor(earliestThreadReply?.event);
+  const start = findEarliestLoadedThreadReplyByCacheOrder(threadEvents, threadId);
   if (
     firstThreadTimeline &&
     cachedPage?.beforeToken !== undefined &&
-    cachedEarliestAnchor &&
-    (!threadTimelineAnchor ||
-      compareCachedPaginationAnchors(threadTimelineAnchor, cachedEarliestAnchor) >= 0)
+    (cachedPage.beforeToken !== null || cachedPage.snapshotComplete) &&
+    (!start || cachedPage.events.some((event) => event.event_id === start.getId()))
   ) {
-    firstThreadTimeline.setPaginationToken(cachedPage.beforeToken ?? null, Direction.Backward);
+    firstThreadTimeline.setPaginationToken(cachedPage.beforeToken, Direction.Backward);
   }
 };

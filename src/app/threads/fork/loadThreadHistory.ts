@@ -1,5 +1,6 @@
 import {
   MatrixError,
+  RelationType,
   type IEvent,
   type MatrixClient,
   type MatrixEvent,
@@ -9,7 +10,7 @@ import to from 'await-to-js';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import {
   createPreferLiveEventMapper,
-  deleteThreadEventsFromCache,
+  decryptWithoutCacheWriteThrough,
   loadThreadCachedSnapshot,
 } from '../../event-store/cache/eventRepository';
 import { THREAD_BATCH_SIZE } from '../../event-store/cache/preloadSettings';
@@ -19,21 +20,18 @@ import {
   enqueueThreadBackfillJob,
   MAX_THREAD_FETCH_ITERATIONS,
   type BackfillScheduler,
-  type EnginePersistFacade,
 } from '../../event-store/engine';
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { mergeThreadRenderEvents } from '../../event-store/threads/threadRenderUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import { getPendingEdits, reactionOrEditEvent } from '../../matrix/room';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
-import {
-  eventBelongsToThread,
-  getThreadReplyEventsForRoot,
-} from '../../event-store/threads/threadUtils';
 import { ErrorCode } from '../../matrix/cs-errorcode';
+import { createEditRelationsView } from './editRelationsView';
 
 export type ThreadHistory = {
   events: MatrixEvent[];
+  edits?: MatrixEvent[];
   complete: boolean;
   unavailable?: boolean;
   serverHead?: { ts: number; knownSdkIds: ReadonlySet<string | undefined> };
@@ -45,7 +43,7 @@ export type ThreadHistorySources = {
   isCurrent: () => boolean;
   scheduler?: BackfillScheduler;
   drainToStart?: boolean;
-  persist?: EnginePersistFacade;
+  revalidate?: boolean;
 };
 
 export const resolveHopRoom = (mx: MatrixClient, room: Room, roomId: string) => {
@@ -83,33 +81,38 @@ export const mergeThreadHistoryEvents = (
 
 /** Read history beside the SDK timeline, never by extending its scroll window. No scheduler means cache only. */
 export const loadThreadHistory = async (
-  { mx, room, sessionId, scheduler, isCurrent, drainToStart, persist }: ThreadHistorySources,
+  { mx, room, sessionId, scheduler, isCurrent, drainToStart, revalidate }: ThreadHistorySources,
   threadId: string,
   { liveEvents = [], forkPointId }: { liveEvents?: MatrixEvent[]; forkPointId?: string } = {}
 ): Promise<ThreadHistory> => {
   const thread = room.getThread(threadId);
-  let root = thread?.rootEvent ?? room.findEventById(threadId);
+  const liveRoot = thread?.rootEvent ?? room.findEventById(threadId);
+  let root = liveRoot;
   const readEvent = readOnlyEventMapper(
     room,
-    createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }))
+    createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false, preventReEmit: true }))
   );
-  const mapEvent = (raw: Partial<IEvent>) => readEvent(raw as IEvent);
-  const snapshot = sessionId
-    ? await loadThreadCachedSnapshot({
-        sessionId,
-        roomId: room.roomId,
-        threadId,
-        limit: THREAD_BATCH_SIZE,
-        maxPages: MAX_THREAD_FETCH_ITERATIONS,
-        mapEvent,
-        shouldContinue: isCurrent,
-      }).catch(() => undefined)
-    : undefined;
+  const mapEvent = (raw: Partial<IEvent>) =>
+    raw.event_id === threadId && liveRoot ? liveRoot : readEvent(raw as IEvent);
+  const snapshot =
+    sessionId && !revalidate
+      ? await loadThreadCachedSnapshot({
+          sessionId,
+          roomId: room.roomId,
+          threadId,
+          limit: THREAD_BATCH_SIZE,
+          maxPages: MAX_THREAD_FETCH_ITERATIONS,
+          mapEvent,
+          // This read must not trigger the repository's optional legacy-edit cleanup.
+          deleteEvents: () => Promise.resolve(),
+          shouldContinue: isCurrent,
+        }).catch(() => undefined)
+      : undefined;
   const cachedRoot = snapshot?.events.find((event) => event.getId() === threadId);
   const sdkEvents = thread ? getThreadTimelineEvents(thread) : [];
   const live = mergeThreadRenderEvents(sdkEvents, liveEvents);
   const cachedIds = new Set(snapshot?.events.map((event) => event.getId()));
-  let complete =
+  const complete =
     !!snapshot &&
     !!(root ?? cachedRoot) &&
     (!forkPointId || cachedIds.has(forkPointId)) &&
@@ -141,6 +144,7 @@ export const loadThreadHistory = async (
             room,
             threadId,
             drainToStart,
+            mapEvent: drainToStart ? mapEvent : undefined,
             shouldContinue: drainToStart ? isCurrent : undefined,
           })
         )
@@ -155,7 +159,7 @@ export const loadThreadHistory = async (
     root = fetchedRoot;
   }
   if (!isCurrent()) return { events: [], complete: false };
-  const fetched = page?.events.map((event) => mapEvent(event.event)) ?? [];
+  const fetched = page?.events ?? [];
   const serverHead =
     page && !page.nextBatchToken
       ? {
@@ -163,59 +167,39 @@ export const loadThreadHistory = async (
           knownSdkIds: new Set(sdkEvents.map((event) => event.getId())),
         }
       : undefined;
+  const sourceEvents = serverHead ? fetched : [...(snapshot?.events ?? []), ...fetched];
+  const edits = sourceEvents.filter(
+    (event) => event.getRelation()?.rel_type === RelationType.Replace
+  );
   const events = mergeThreadHistoryEvents(
-    {
-      events: [
-        ...(root ? [root] : []),
-        ...(serverHead ? fetched : [...(snapshot?.events ?? []), ...fetched]),
-      ],
-      complete,
-      serverHead,
-    },
+    { events: [...(root ? [root] : []), ...sourceEvents], complete, serverHead },
     live,
     room.getThread(threadId)?.events ?? []
   );
-  hydrateCachedEvents({ room, events });
+  // Hydrate rendering copies without applying a cached root revision to the SDK's root.
+  const hydrate = () =>
+    hydrateCachedEvents({ room, events: events.filter((event) => event !== liveRoot) });
+  hydrate();
   if (scheduler) {
-    const decrypt = (event: MatrixEvent) => mx.decryptEventIfNeeded(event).catch(() => undefined);
-    const timelineSet = thread?.timelineSet ?? room.getUnfilteredTimelineSet?.();
-    await Promise.all(events.filter((event) => event.isEncrypted()).map(decrypt));
-    await Promise.all(
-      events
-        .flatMap((event) => getPendingEdits(event.getId() ?? '', event, timelineSet))
-        .map(decrypt)
+    const decrypt = (event: MatrixEvent) => decryptWithoutCacheWriteThrough(mx, event);
+    const timelineSet = createEditRelationsView(edits)(
+      thread?.timelineSet ?? room.getUnfilteredTimelineSet?.()
     );
-    hydrateCachedEvents({ room, events });
+    const encrypted = new Set([...events, ...edits].filter((event) => event.isEncrypted()));
+    await Promise.all([...encrypted].map(decrypt));
+    const pending = new Set(
+      events.flatMap((event) => getPendingEdits(event.getId() ?? '', event, timelineSet))
+    );
+    await Promise.all([...pending].filter((event) => !encrypted.has(event)).map(decrypt));
+    hydrate();
   }
   if (!isCurrent()) return { events: [], complete: false };
-  if (serverHead && root) {
-    // An exhausted server cursor outranks the root's possibly pre-redaction count.
-    complete = true;
-    if (persist) {
-      const write = persist.forRoom(room);
-      const ids = new Set(events.map((event) => event.getId()));
-      // The usual cache write merges rows. Remove the cached replies this drain proved absent
-      // before marking the child's own thread complete (the fork prefix is never written here).
-      const removed = (snapshot?.events ?? []).flatMap((event) => {
-        const id = event.getId();
-        return id && id !== threadId && !ids.has(id) && eventBelongsToThread(event, threadId)
-          ? [id]
-          : [];
-      });
-      const deleted =
-        !sessionId ||
-        !removed.length ||
-        (write.isCurrent() &&
-          (await deleteThreadEventsFromCache(sessionId, room.roomId, threadId, removed)
-            .then(() => true)
-            .catch(() => undefined)));
-      if (deleted && isCurrent()) {
-        const count = getThreadReplyEventsForRoot(events, threadId).filter(
-          (event) => !event.status
-        ).length;
-        write.persistThreadEventCache(threadId, events, root, null, true, true, count, true);
-      }
-    }
-  }
-  return { events, complete, serverHead, unavailable };
+  // An exhausted server cursor outranks the root's possibly pre-redaction count.
+  return {
+    events: events.filter((event) => event.getRelation()?.rel_type !== RelationType.Replace),
+    edits,
+    complete: complete || !!(serverHead && root),
+    serverHead,
+    unavailable,
+  };
 };

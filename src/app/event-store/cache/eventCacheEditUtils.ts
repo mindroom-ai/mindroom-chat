@@ -5,12 +5,7 @@ import {
   getSerializedRelationEvent,
   isSameSenderEditEvent,
 } from '../../matrix/editEvent';
-import {
-  bundledEditCoversMetadata,
-  fillMetadataFromOlderEdits,
-  getLatestEdit,
-  isEventOrderedAfter,
-} from '../../matrix/room';
+import { getLatestEdit, isEventOrderedAfter } from '../../matrix/room';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { countCacheProbe } from './cacheProbe';
 import {
@@ -198,17 +193,14 @@ export const applyCachedReplaceRelations = (
     const targetEvent = eventById.get(targetEventId);
     if (!targetEvent) return;
 
-    let replacingEvent = getAppliedEdit(targetEvent);
+    let replacingEvent = targetEvent.replacingEvent();
     if (replacingEvent && isKnownRedacted(replacingEvent)) {
       targetEvent.makeReplaced();
       replacingEvent = null;
     }
-    const bundle = getSerializedRelationEvent(targetEvent, RelationType.Replace);
-    const candidateEvents = [replacingEvent, ...editEvents, bundle].filter(
-      (edit): edit is MatrixEvent => !!edit && !isKnownRedacted(edit)
-    );
+    const validEditEvents = editEvents.filter((editEvent) => !isKnownRedacted(editEvent));
+    const candidateEvents = replacingEvent ? [replacingEvent, ...validEditEvents] : validEditEvents;
     const latestEdit = getLatestEdit(targetEvent, candidateEvents);
-    if (latestEdit) fillMetadataFromOlderEdits(latestEdit, candidateEvents);
 
     if (!latestEdit || latestEdit === replacingEvent) {
       // Applier counters: see cacheProbe.ts.
@@ -236,21 +228,23 @@ export const applySerializedCachedReplaceRelations = (
     const serializedReplacement = isSameSenderEditEvent(targetEvent, serializedReplacementCandidate)
       ? serializedReplacementCandidate
       : undefined;
-    let existingReplacement = getAppliedEdit(targetEvent) ?? undefined;
+    let existingReplacement = targetEvent.replacingEvent() ?? undefined;
     // Also an edit the app hides while it cannot decrypt it, which would show once it decrypts.
-    if (existingReplacement && isKnownRedacted(existingReplacement)) {
+    const appliedEdit = getAppliedEdit(targetEvent);
+    if (appliedEdit && isKnownRedacted(appliedEdit)) {
       targetEvent.makeReplaced();
       existingReplacement = undefined;
     }
     if (!serializedReplacement || isKnownRedacted(serializedReplacement)) return;
 
-    const candidates = existingReplacement
-      ? [existingReplacement, serializedReplacement]
-      : [serializedReplacement];
-    const latestEdit = getLatestEdit(targetEvent, candidates);
-    if (!latestEdit) return;
-    fillMetadataFromOlderEdits(latestEdit, candidates);
-    if (latestEdit === existingReplacement) return;
+    const latestEdit = getLatestEdit(
+      targetEvent,
+      [existingReplacement, serializedReplacement].filter(
+        (mEvent): mEvent is MatrixEvent => !!mEvent
+      )
+    );
+
+    if (!latestEdit || latestEdit === existingReplacement) return;
     targetEvent.makeReplaced(latestEdit);
   });
 };
@@ -439,10 +433,7 @@ export const serializeEventsForCache = (
     const rawEvent = mEvent.event as Partial<IEvent> | undefined;
     if (!eventId || !rawEvent) return;
 
-    if (isStandaloneSameSenderReplace(mEvent, eventById)) {
-      const bundled = eventById.get(getTargetEventId(mEvent) ?? '')?.replacingEvent()?.event;
-      if (bundled && bundledEditCoversMetadata(bundled, rawEvent)) return;
-    }
+    if (isStandaloneSameSenderReplace(mEvent, eventById)) return;
 
     serializedEvents.set(eventId, clone ? cloneRawEvent(rawEvent) : rawEvent);
   });

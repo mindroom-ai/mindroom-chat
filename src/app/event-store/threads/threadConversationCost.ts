@@ -56,7 +56,7 @@ type SummarizeOptions = {
   /** The content an event's row shows, after its latest edit. */
   getContent?: (event: MatrixEvent) => Record<string, unknown>;
   ignoredUserIds?: ReadonlySet<string>;
-  getTimelineSet?: (event: MatrixEvent) => EventTimelineSet | undefined;
+  getTimelineSet?: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
 };
 
 // The backend rounds each cost to micro-dollars, so integer sums are exact.

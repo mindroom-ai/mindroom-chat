@@ -9,28 +9,23 @@ import {
 } from './threadConversationCost';
 import type { ThreadSummaryHistory } from './threadSummaryTimeline';
 
-type LoadFullCost = () => Promise<{
-  cost: ThreadConversationCost | undefined;
-  failed: boolean;
+type ThreadConversationCostContext = {
+  cost?: ThreadConversationCost;
+  loading?: boolean;
+  failed?: boolean;
   unavailable?: boolean;
-}>;
-type ThreadConversationCostContext = { cost?: ThreadConversationCost; loadFullCost?: LoadFullCost };
+  loadFullCost?: (options?: { force?: boolean }) => Promise<void>;
+};
 const Context = createContext<ThreadConversationCostContext | undefined>(undefined);
 
 export const ThreadConversationCostProvider = Context.Provider;
-
-/**
- * Reply costs and tokens of the open thread, for Reply details; undefined outside a thread or when
- * no reply carries either. A summary is no evidence of spend: an unpriced thread has tokens only.
- */
-export const useThreadConversationCost = () => useContext(Context)?.cost;
-export const useThreadConversationCostLoader = () => useContext(Context)?.loadFullCost;
+export const useThreadConversationCost = () => useContext(Context);
 
 type SummaryOptions = {
   history: ThreadSummaryHistory;
   /** The content an event's row shows, after its latest edit; keep it stable. */
   getContent?: (event: MatrixEvent) => Record<string, unknown>;
-  getTimelineSet?: (event: MatrixEvent) => EventTimelineSet | undefined;
+  getTimelineSet?: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
   ignoredUserIds: ReadonlySet<string>;
   viewerId?: string;
 };

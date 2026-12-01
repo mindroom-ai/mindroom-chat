@@ -151,7 +151,11 @@ export const hydrateThreadFromCache = async (
     tailLoaded,
   };
 };
-export type ThreadLatestSlice = { events: MatrixEvent[]; hasMoreCachedBack?: boolean };
+export type ThreadLatestSlice = {
+  events: MatrixEvent[];
+  hasMoreCachedBack?: boolean;
+  snapshotComplete: boolean;
+};
 export const refreshLatestThreadSlice = async (
   {
     mx,
@@ -240,5 +244,5 @@ export const refreshLatestThreadSlice = async (
     threadId: expectedThreadId,
     backwardTokenPresent: typeof backwardToken === 'string',
   });
-  return { events: allEvents, hasMoreCachedBack };
+  return { events: allEvents, hasMoreCachedBack, snapshotComplete };
 };

@@ -151,6 +151,12 @@ export const useThreadForkPrefix = (
     const onMembershipChange = (changedRoom: Room) => {
       if (membershipRoomIds.has(changedRoom.roomId)) reload();
     };
+    // History copies do not re-emit through the client (or its cache write-through).
+    const prefixCopies = new Set(
+      prefixEvents.flatMap((event) => [event, getAppliedEdit(event) ?? event])
+    );
+    const unreadable = [...prefixCopies].filter(isUnreadableYet);
+    unreadable.forEach((event) => event.on(MatrixEventEvent.Decrypted, refresh));
     mx.on(ClientEvent.Event, onChange);
     mx.on(MatrixEventEvent.Decrypted, onChange);
     mx.on(MatrixEventEvent.Replaced, onChange);
@@ -159,6 +165,7 @@ export const useThreadForkPrefix = (
       mx.on(ClientEvent.Room, onMembershipChange);
     }
     return () => {
+      unreadable.forEach((event) => event.off(MatrixEventEvent.Decrypted, refresh));
       mx.removeListener(ClientEvent.Event, onChange);
       mx.removeListener(MatrixEventEvent.Decrypted, onChange);
       mx.removeListener(MatrixEventEvent.Replaced, onChange);

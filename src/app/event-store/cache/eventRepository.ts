@@ -43,7 +43,7 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
-import { bundledEditCoversMetadata, getLatestEdit } from '../../matrix/room';
+import { getLatestEdit } from '../../matrix/room';
 import { isThreadOnlyRoomActivity } from '../threads/threadRenderUtils';
 import { buildThreadReplyCountMap } from '../threads/threadUtils';
 import { getKnownThreadReplyCount } from '../threads/threadRecord';
@@ -216,11 +216,7 @@ export const collectLegacyStandaloneReplaceIds = (
     // same-sender validation). A server-provided cross-sender or id-less
     // aggregation must not license deleting a record hydration still needs.
     if (typeof bundled.event_id !== 'string' || bundled.event_id.length === 0) return false;
-    if (
-      bundled.sender !== standaloneEvent.sender ||
-      !bundledEditCoversMetadata(bundled, standaloneEvent)
-    )
-      return false;
+    if (bundled.sender !== standaloneEvent.sender) return false;
 
     const bundledTs = bundled.origin_server_ts;
     const standaloneTs = standaloneEvent.origin_server_ts;

@@ -12,6 +12,7 @@ import {
 export type ThreadForkPrefix = {
   /** Each parent's messages up to its fork point, the oldest parent first. */
   events: MatrixEvent[];
+  edits?: MatrixEvent[];
   complete: boolean;
   unavailable?: boolean;
   /** The root's own reference; undefined when the root is no fork. */
@@ -40,10 +41,12 @@ export const loadThreadForkPrefix = async (
   let currentRoomId = roomId ?? root.getRoomId() ?? '';
   const parent = parseThreadForkRef(root.getOriginalContent());
   const segments: MatrixEvent[][] = [];
+  const edits: MatrixEvent[] = [];
   const visited = new Set([visitKey(currentRoomId, root.getId())]);
   let complete = !isUnreadableYet(root);
   const prefix = (whole: boolean, unavailable = false): ThreadForkPrefix => ({
     events: segments.flat(),
+    ...(edits.length ? { edits } : {}),
     parent,
     complete: whole,
     ...(unavailable ? { unavailable } : {}),
@@ -70,6 +73,7 @@ export const loadThreadForkPrefix = async (
     const cut = cutThreadAtForkPoint(threadId, events, eventId);
     if (!cut || hop.unavailable) return prefix(false, hop.unavailable || hop.complete);
     segments.unshift(cut);
+    if (hop.edits) edits.push(...hop.edits);
     const parentRoot = events.find((event) => event.getId() === threadId);
     if (!parentRoot) return prefix(false, hop.complete);
     if (isUnreadableYet(parentRoot)) return prefix(false);

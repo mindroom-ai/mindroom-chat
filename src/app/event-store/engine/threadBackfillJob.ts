@@ -20,7 +20,7 @@
  * key.
  */
 
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { fetchAllThreadRelations, type ThreadRelationPageResult } from './threadRelationsFetcher';
 import type { BackfillJobPriority, BackfillScheduler } from './backfillScheduler';
 
@@ -38,6 +38,7 @@ export type EnqueueThreadBackfillArgs = {
    */
   readonly priority?: BackfillJobPriority;
   readonly drainToStart?: boolean;
+  readonly mapEvent?: (raw: IEvent) => MatrixEvent;
   /**
    * Optional predicate the executor polls between iterations —
    * complements the scheduler's AbortSignal. A component unmount can
@@ -58,7 +59,16 @@ export type ThreadBackfillResult = ThreadRelationPageResult | null;
 export const enqueueThreadBackfillJob = (
   args: EnqueueThreadBackfillArgs
 ): Promise<ThreadBackfillResult> => {
-  const { mx, scheduler, room, threadId, priority = 0, drainToStart, shouldContinue } = args;
+  const {
+    mx,
+    scheduler,
+    room,
+    threadId,
+    priority = 0,
+    drainToStart,
+    mapEvent,
+    shouldContinue,
+  } = args;
   return scheduler.enqueue<ThreadBackfillResult>({
     roomId: room.roomId,
     threadId,
@@ -73,7 +83,7 @@ export const enqueueThreadBackfillJob = (
         threadId,
         THREAD_BACKFILL_BATCH_SIZE,
         () => signal.aborted || shouldContinue?.() === false,
-        { drainToStart }
+        { drainToStart, mapEvent }
       );
     },
   });

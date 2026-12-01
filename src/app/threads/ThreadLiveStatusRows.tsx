@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
@@ -113,40 +113,35 @@ export function ThreadLiveStatusRows({ room, entry }: ThreadLiveStatusRowsProps)
     return thread ? summarizeLoadedThreadCost(thread, userId, ignoredUserIds) : undefined;
   }, [entry, ignoredUserIds, room, roomChanges, threadId, userId]);
   const key = `${sessionId}|${room.roomId}|${threadId}`;
-  const currentKey = useLatestRef(key);
   const thread = room.getThread(threadId);
   const liveTimeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
-  const readWindow = useLatestRef(liveTimeline);
-  type CacheBaseline = { key: string; history: ConversationHistory; window: typeof liveTimeline };
-  const [cached, setCached] = useState<CacheBaseline>();
-  const read = useRef<{ key: string; promise: Promise<CacheBaseline | undefined> }>(undefined);
+  const currentWindow = useLatestRef(liveTimeline);
+  const [cached, setCached] = useState<{
+    key: string;
+    history: ConversationHistory;
+    window: typeof liveTimeline;
+  }>();
   const sdkComplete = sdkCost?.historyComplete === true;
   useEffect(() => {
-    if (sdkComplete || !sessionId) return undefined;
+    if (sdkComplete || !sessionId || cached?.key === key) return undefined;
     let current = true;
-    if (read.current?.key !== key) {
-      const window = readWindow.current;
-      read.current = {
-        key,
-        promise: readThreadConversationHistory({
-          mx,
-          room,
-          sessionId,
-          threadId,
-          isCurrent: () => currentKey.current === key,
-        }).then(
-          (history) => ({ key, history, window }),
-          () => undefined
-        ),
-      };
-    }
-    void read.current.promise.then((baseline) => {
-      if (current && baseline) setCached(baseline);
-    });
+    const window = currentWindow.current;
+    void readThreadConversationHistory({
+      mx,
+      room,
+      sessionId,
+      threadId,
+      isCurrent: () => current,
+    }).then(
+      (history) => {
+        if (current) setCached({ key, history, window });
+      },
+      () => undefined
+    );
     return () => {
       current = false;
     };
-  }, [currentKey, key, mx, readWindow, room, sdkComplete, sessionId, threadId]);
+  }, [cached?.key, currentWindow, key, mx, room, sdkComplete, sessionId, threadId]);
   const cost = useMemo(() => {
     void roomChanges;
     if (sdkComplete || cached?.key !== key) return sdkCost;

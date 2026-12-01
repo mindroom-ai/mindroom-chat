@@ -23,7 +23,11 @@ export type ThreadSessionSnapshot = Readonly<{
     firstPaintHeld: boolean;
     editResetEpoch: number;
   }>;
-  history: Readonly<{ hasMoreCachedBack: boolean; tailLoaded: boolean }>;
+  history: Readonly<{
+    hasMoreCachedBack: boolean;
+    tailLoaded: boolean;
+    hasIncompleteSlice?: boolean;
+  }>;
   timelineRevision: number;
   targetRevision: number;
 }>;
