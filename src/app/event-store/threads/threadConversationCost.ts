@@ -6,6 +6,7 @@ import {
   MICROS_PER_USD,
   getAiRunInfo,
   getAiRunTokenCounts,
+  type AiRunInfo,
   type AiRunTokenCounts,
   getStreamStatusFromContent,
 } from '../../matrix/protocol/aiRun';
@@ -52,6 +53,17 @@ type SummarizeOptions = {
 // stream status: their usage can be unknown, and then the backend leaves the cost out. A completed
 // run leaves it out only when it used no priced model, so it cost nothing.
 const UNKNOWN_COST_ENDINGS = new Set(['cancelled', 'error', 'interrupted']);
+export const unknownRunAmounts = (run: AiRunInfo | undefined, content: Record<string, unknown>) => {
+  const endedEarly = [run?.status, getStreamStatusFromContent(content)].some(
+    (ending) => ending && UNKNOWN_COST_ENDINGS.has(ending)
+  );
+  return {
+    cost:
+      run?.costUnknown === true ||
+      (endedEarly && run?.costUnknown !== false && run?.costUsd === undefined),
+    usage: endedEarly && run?.inputTokens === undefined && run?.outputTokens === undefined,
+  };
+};
 
 export const summarizeThreadConversationCost = (
   events: readonly MatrixEvent[],
@@ -104,20 +116,15 @@ export const summarizeThreadConversationCost = (
     }
     const replyTokens = run ? getAiRunTokenCounts(run) : {};
     const hasTokens = Object.keys(replyTokens).length > 0;
-    const olderUnreadable = !aiRunSource && (originalUnreadable || pending.length > 0);
-    const endedEarly = [run?.status, getStreamStatusFromContent(content)].some(
-      (ending) => ending && UNKNOWN_COST_ENDINGS.has(ending)
-    );
+    const olderUnreadable = !aiRunSource && pending.length > 0;
+    const unknown = unknownRunAmounts(run, content);
     hasUnknownCost ||=
       (olderUnreadable &&
         run?.costUsd === undefined &&
         run?.subagentsCostUsd === undefined &&
         run?.costUnknown === undefined) ||
-      run?.costUnknown === true ||
-      (endedEarly && run?.costUnknown !== false && run?.costUsd === undefined);
-    hasUnknownUsage ||=
-      (olderUnreadable && !hasTokens) ||
-      (endedEarly && run?.inputTokens === undefined && run?.outputTokens === undefined);
+      unknown.cost;
+    hasUnknownUsage ||= (olderUnreadable && !hasTokens) || unknown.usage;
     if (hasTokens) {
       // A copy, since each reply keeps the sum through it.
       tokens = { ...tokens };

@@ -140,6 +140,40 @@ it('never certifies a shallow response or an offline fallback', async () => {
   });
 });
 
+it('excludes supersedable spend even after an exhausted shallow response', async () => {
+  const { fetch, read } = fixture();
+  const one = reply('$one', 2, 5);
+  const live = new MatrixEvent(structuredClone(one));
+  live.makeReplaced(new MatrixEvent(edit('$correction', 3, '$one', run(1))));
+  const page = { chunk: [one, reply('$two', 4, 2)], recursion_depth: 0 };
+  fetch.mockResolvedValue(page);
+  const subtotal = cost(await read({ liveEvents: [live] }));
+  expect(subtotal?.historyComplete).toBe(false);
+  expect(subtotal?.byEventId.get('$two')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: true });
+});
+
+it('excludes a stale offline SDK root price using the rendered root replacement', async () => {
+  const {
+    sources: { room },
+    fetch,
+    fetchRoot,
+    root,
+    read,
+  } = fixture();
+  root.content = { ...root.content, ...run(5) };
+  const sdkRoot = new MatrixEvent(root);
+  vi.spyOn(room, 'findEventById').mockReturnValue(sdkRoot);
+  const rendered = new MatrixEvent(structuredClone(root));
+  rendered.makeReplaced(new MatrixEvent(edit('$correction', 3, '$root', run(1))));
+  fetchRoot.mockRejectedValue(new HTTPError('upstream', 503));
+  fetch.mockRejectedValue(new HTTPError('upstream', 503));
+  const subtotal = cost(
+    await read({ liveEvents: [rendered, new MatrixEvent(reply('$two', 4, 2))] })
+  );
+  expect(subtotal?.historyComplete).toBe(false);
+  expect(subtotal?.byEventId.get('$two')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: true });
+});
+
 it.each(['$one', '$two', '$root'])(
   'keeps the verified spend and token floor when %s has a replacement and history fails',
   async (target) => {
@@ -341,6 +375,24 @@ it('uses the same detached drain for a fork draft and cuts rows and edit targets
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
+it('rejects the parent segment when its cutoff is known redacted', async () => {
+  const { read, fetch, prefix } = fork();
+  fetch.mockImplementation(async (roomId) =>
+    roomId === PARENT
+      ? nested({ ...reply('$before', 1, 5, '$parent'), room_id: PARENT }, ...prefix)
+      : nested(reply('$two', 11, 2))
+  );
+  const redaction = new MatrixEvent({
+    ...raw('$redaction', 12),
+    room_id: PARENT,
+    type: EventType.RoomRedaction,
+    redacts: '$parent-cut',
+  });
+  const result = await read({ redactions: [redaction] });
+  expect(result.events.map((event) => event.getId())).toEqual(['$root', '$two']);
+  expect(cost(result)).toMatchObject({ complete: false, replies: [{ eventId: '$two', usd: 2 }] });
+});
+
 it.each([
   [ROOM, 403],
   [PARENT, 403],
@@ -403,5 +455,48 @@ it('settles on abort with a pending page and root without cancelling another Det
     expect(scheduler.pendingJobs()).toEqual([]);
   } finally {
     releaseRoot(root);
+  }
+});
+
+it('aborts both fork transports at scheduler shutdown without reading the parent', async () => {
+  const {
+    sources: { scheduler },
+    fetch,
+    fetchRoot,
+    prefix,
+    read,
+  } = fork();
+  const rootResponse = fetchRoot.getMockImplementation()!;
+  const pending = (signal?: AbortSignal) =>
+    new Promise<never>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  let releaseRoot!: () => void;
+  fetchRoot.mockImplementationOnce((...args) =>
+    Promise.race([
+      pending(args[4]?.abortSignal),
+      new Promise<void>((resolve) => {
+        releaseRoot = resolve;
+      }).then(() => rootResponse(...args)),
+    ])
+  );
+  fetch
+    .mockImplementationOnce((_room, _id, _rel, _type, options) => pending(options?.abortSignal))
+    .mockImplementation(async (roomId) =>
+      roomId === PARENT ? nested(...prefix) : nested(reply('$two', 11, 2))
+    );
+  const reading = read({ liveEvents: [new MatrixEvent(reply('$cached', 11, 9))] });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  scheduler.abortAll();
+  try {
+    expect(fetch.mock.lastCall?.[4]?.abortSignal?.aborted).toBe(true);
+    expect(fetchRoot.mock.lastCall?.[4]?.abortSignal?.aborted).toBe(true);
+    expect(await reading).toEqual({ events: [], edits: [], complete: false });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetchRoot).toHaveBeenCalledOnce();
+    expect(cost(await read())?.byEventId.get('$two')?.usd).toBe(3);
+  } finally {
+    releaseRoot();
+    await reading;
   }
 });

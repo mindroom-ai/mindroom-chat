@@ -10,7 +10,10 @@ import {
   readThreadHistory,
   type ThreadHistorySources,
 } from '../event-store/threads/readThreadHistory';
-import { summarizeThreadConversationCost } from '../event-store/threads/threadConversationCost';
+import {
+  summarizeThreadConversationCost,
+  unknownRunAmounts,
+} from '../event-store/threads/threadConversationCost';
 import { isThreadHistoryEvent } from '../event-store/threads/threadFork';
 import type { CostRead } from '../event-store/threads/useThreadConversationCost';
 import { isUnreadableYet } from '../matrix/decryptionWaits';
@@ -146,14 +149,18 @@ export const watchConversationCost = (
       const run = getAiRunInfo(content);
       const edits = editsByTarget.get(id);
       const target = (held ?? displayed?.rows)?.get(id);
-      const prior = target && getAiRunInfo(resolveMessageEdits(target, edits ?? []).content);
+      const previous = target && resolveMessageEdits(target, edits ?? []).content;
+      const prior = previous && getAiRunInfo(previous);
+      const stream = readOwnStreamStatus(content);
+      const unknown = stream === 'streaming' && previous && unknownRunAmounts(prior, previous);
       if (
-        TERMINAL_STREAM_STATUSES.has(readOwnStreamStatus(content) ?? '') ||
+        TERMINAL_STREAM_STATUSES.has(stream ?? '') ||
         run?.status !== undefined ||
         run?.costUnknown !== undefined ||
         edits?.some(isUnreadableYet) ||
         (target && isUnreadableYet(event)) ||
-        (prior && (run ? hasAmounts(prior) && !hasAmounts(run) : !edits))
+        (prior && (run ? hasAmounts(prior) && !hasAmounts(run) : !edits)) ||
+        (unknown && (unknown.cost || unknown.usage))
       )
         touch(id);
     } else if ([...ids].some((id) => isThreadHistoryEvent(event, id))) {

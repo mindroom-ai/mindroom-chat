@@ -140,6 +140,8 @@ export type BackfillScheduler = {
    * make sure no orphan fetches survive account switch / logout.
    */
   abortAll(): void;
+  /** Signal for work started before the next abortAll(). */
+  abortSignal(): AbortSignal;
   /**
    * Snapshot of scheduler state for tests and observability. Order is
    * not guaranteed except that queued jobs come before running jobs.
@@ -210,6 +212,7 @@ export const createBackfillScheduler = (
   const queue: QueueEntry[] = [];
   const running = new Map<string, QueueEntry>();
   let ownedJobId = 0;
+  let lifetime = new AbortController();
 
   const pickNextIndex = (): number => {
     if (queue.length === 0) return -1;
@@ -413,6 +416,9 @@ export const createBackfillScheduler = (
       // the shared controller rather than object identity.
       if (byKey.get(key)?.controller === entry.controller) byKey.delete(key);
     });
+    const stopped = lifetime;
+    lifetime = new AbortController();
+    stopped.abort();
   };
 
   const pendingJobs = (): readonly BackfillJob[] => {
@@ -432,6 +438,7 @@ export const createBackfillScheduler = (
     enqueue,
     abort,
     abortAll,
+    abortSignal: () => lifetime.signal,
     pendingJobs,
   };
 };

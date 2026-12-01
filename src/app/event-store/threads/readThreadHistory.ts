@@ -1,4 +1,5 @@
 import {
+  anySignal,
   MatrixEvent,
   Method,
   RelationType,
@@ -55,20 +56,21 @@ const emptyHistory = (): ThreadHistory => ({ events: [], edits: [], complete: fa
 const unavailableHistory = (): ThreadHistory => ({ ...emptyHistory(), unavailable: true });
 
 const readHop = async (
-  { mx, room, scheduler, signal, liveEvents = [], redactions = [] }: ThreadHistorySources,
+  { mx, room, scheduler, signal: dialog, liveEvents = [], redactions = [] }: ThreadHistorySources,
   threadId: string,
-  cutoffEventId?: string
+  cutoffEventId: string | undefined,
+  shutdown: AbortSignal
 ): Promise<ThreadHistory> => {
   const mapEvent = (raw: Partial<IEvent>) =>
     new MatrixEvent(
       cloneRawEvent(withBundledEditRoom({ ...raw, room_id: raw.room_id ?? room.roomId }))
     );
-  // /relations doesn't contain the root. Read it in parallel and cancel on close.
-  let stopWaiting!: () => void;
-  const aborted = new Promise<undefined>((resolve) => {
-    stopWaiting = () => resolve(undefined);
-    signal.addEventListener('abort', stopWaiting, { once: true });
-  });
+  // /relations doesn't contain the root. Read it in parallel and cancel on close or shutdown.
+  const { signal, cleanup } = anySignal([dialog, shutdown]);
+  if (signal.aborted) return emptyHistory();
+  const aborted = new Promise<undefined>((resolve) =>
+    signal.addEventListener('abort', () => resolve(undefined), { once: true })
+  );
   const requests = Promise.all([
     to(
       enqueueThreadBackfillJob({
@@ -93,10 +95,8 @@ const readHop = async (
         : mx.fetchRoomEvent(room.roomId, threadId)
     ),
   ]);
-  const results = await Promise.race([requests, aborted]).finally(() =>
-    signal.removeEventListener('abort', stopWaiting)
-  );
-  if (!results || signal.aborted) return emptyHistory();
+  const results = await Promise.race([requests, aborted]).finally(cleanup);
+  if (!results || dialog.aborted || shutdown.aborted) return emptyHistory();
   const [[error, page], [rootError, rawRoot]] = results;
   if (isThreadHistoryUnavailable(error) || isThreadHistoryUnavailable(rootError))
     return unavailableHistory();
@@ -106,35 +106,33 @@ const readHop = async (
   const exhausted = !!page && !page.nextBatchToken;
   const fetchedRoot = rawRoot && mapEvent(rawRoot);
   const rootVerified = !!fetchedRoot && inRoom(fetchedRoot) && fetchedRoot.getId() === threadId;
-  const thread = !exhausted || !rootVerified ? room.getThread(threadId) : undefined;
-  const fallbackEdits = new Map<string, Map<string, MatrixEvent>>();
-  const mapFallback = (row: MatrixEvent, id: string) => {
-    const timeline = (id !== threadId && thread?.timelineSet) || room.getUnfilteredTimelineSet();
-    const known = fallbackEdits.get(id) ?? new Map<string, MatrixEvent>();
-    collectMessageEdits(id, row, timeline, getSyncedEdit(id)).forEach((edit) => {
-      known.set(edit.getId() ?? '', edit);
-    });
-    if (known.size) fallbackEdits.set(id, known);
-    return mapEvent(withoutRawReplacement(row.event));
-  };
-  const liveRoot = rootVerified ? undefined : (thread?.rootEvent ?? room.findEventById(threadId));
+  const editsAuthoritative = exhausted && page.includesNestedRelations && rootVerified;
+  const thread = editsAuthoritative ? undefined : room.getThread(threadId);
+  const roomRoot = editsAuthoritative ? undefined : room.findEventById(threadId);
+  const liveRoot = thread?.rootEvent ?? roomRoot;
   const root = rootVerified
     ? fetchedRoot
-    : liveRoot && inRoom(liveRoot) && mapFallback(liveRoot, threadId);
+    : liveRoot && inRoom(liveRoot) && mapEvent(withoutRawReplacement(liveRoot.event));
   const rowsById = new Map<string, MatrixEvent>();
-  if (!exhausted) {
-    // Loaded rows can still give an offline estimate. Never use SDK edit objects or their clear
-    // content: rendering can have folded a now-redacted edit's metadata into those objects.
-    for (const row of [...liveEvents, ...(thread ? getThreadTimelineEvents(thread) : [])]) {
-      const id = row.getId();
-      if (
-        id &&
-        id !== threadId &&
-        !row.status &&
-        inRoom(row) &&
-        isThreadHistoryEvent(row, threadId)
-      )
-        rowsById.set(id, mapFallback(row, id));
+  const fallbackEdits = new Map<string, Map<string, MatrixEvent>>();
+  if (!editsAuthoritative) {
+    // Local edits are evidence only; rendering may have folded stale metadata into their content.
+    for (const row of [
+      thread?.rootEvent,
+      roomRoot,
+      ...liveEvents,
+      ...(thread ? getThreadTimelineEvents(thread) : []),
+    ]) {
+      const id = row?.getId();
+      if (!row || !id || row.status || !inRoom(row) || !isThreadHistoryEvent(row, threadId))
+        continue;
+      const timeline = (id !== threadId && thread?.timelineSet) || room.getUnfilteredTimelineSet();
+      const known = fallbackEdits.get(id) ?? new Map<string, MatrixEvent>();
+      for (const edit of collectMessageEdits(id, row, timeline, getSyncedEdit(id)))
+        known.set(edit.getId() ?? '', edit);
+      if (known.size) fallbackEdits.set(id, known);
+      if (!exhausted && id !== threadId)
+        rowsById.set(id, mapEvent(withoutRawReplacement(row.event)));
     }
   }
   for (const row of remote) {
@@ -143,17 +141,13 @@ const readHop = async (
   }
   if (root) rowsById.set(threadId, root);
   const rows = [...rowsById.values()].sort(compareThreadRenderOrder);
-  const cut = cutoffEventId ? cutThreadAtForkPoint(threadId, rows, cutoffEventId) : rows;
-  if (!cut) return emptyHistory();
-
-  const targets = new Map(cut.map((row) => [row.getId(), row]));
   const bundles = [...remote, ...(fetchedRoot && rootVerified ? [fetchedRoot] : [])]
-    .filter((row) => targets.get(row.getId()) === row)
+    .filter((row) => rowsById.get(row.getId() ?? '') === row)
     .flatMap((row) => getSerializedReplacementEvent(row) ?? []);
   const batch = [
     ...remote,
     ...bundles,
-    ...cut,
+    ...rows,
     ...redactions.filter(inRoom).map((event) => mapEvent(event.event)),
   ];
   const isKnownRedacted = createIsKnownRedacted(
@@ -163,6 +157,10 @@ const readHop = async (
       batch.map(({ event }) => event)
     )
   );
+  applyCachedRedactions(room, batch);
+  const cut = cutoffEventId ? cutThreadAtForkPoint(threadId, rows, cutoffEventId) : rows;
+  if (!cut || (cutoffEventId && isKnownRedacted(cut.at(-1)!))) return emptyHistory();
+  const targets = new Map(cut.map((row) => [row.getId(), row]));
   const editsById = new Map<string, MatrixEvent>();
   // When the server gives both forms, prefer the standalone wire event.
   for (const edit of [...bundles, ...remote]) {
@@ -180,16 +178,15 @@ const readHop = async (
     )
       editsById.set(id, edit);
   }
-  applyCachedRedactions(room, batch);
   const events = cut.filter((row) => row.isRedacted() || !isKnownRedacted(row));
   const edits = [...editsById.values()];
   const copies = [...events, ...edits].filter(
     (event) => event.isEncrypted() && !event.isRedacted()
   );
   const decryptions = copies.map((copy) => decryptWithoutCacheWriteThrough(mx, copy));
-  if (copies.length) releaseDetachedDecryptionsOnAbort(mx, copies, signal);
+  if (copies.length) releaseDetachedDecryptionsOnAbort(mx, copies, dialog);
   await Promise.all(decryptions);
-  if (signal.aborted) return emptyHistory();
+  if (dialog.aborted || shutdown.aborted) return emptyHistory();
   const supersedableIds = new Set<string>();
   for (const [id, candidates] of fallbackEdits) {
     const row = targets.get(id);
@@ -202,8 +199,7 @@ const readHop = async (
     if (missing.some(([, edit]) => !aiRunSource || isEventOrderedAfter(edit, aiRunSource)))
       supersedableIds.add(id);
   }
-  const complete = exhausted && !!root && page.includesNestedRelations && rootVerified;
-  return { events, edits, complete, supersedableIds };
+  return { events, edits, complete: editsAuthoritative, supersedableIds };
 };
 
 /** Reply Details only: read the leaf and each fork ancestor the same way, oldest segment first. */
@@ -212,13 +208,14 @@ export const readThreadHistory = async (
   threadId: string
 ): Promise<ThreadHistory> => {
   const { mx, signal, onThread } = sources;
+  const shutdown = sources.scheduler.abortSignal();
   let room = sources.room;
   let cutoffEventId = sources.cutoffEventId;
   let complete = true;
   let parentUnavailable = false;
   const hops: ThreadHistory[] = [];
   const visited = new Set<string>();
-  while (!signal.aborted) {
+  while (!signal.aborted && !shutdown.aborted) {
     const key = `${room.roomId}\0${threadId}`;
     if (visited.has(key) || hops.length > MAX_FORK_DEPTH) {
       complete = false;
@@ -230,8 +227,10 @@ export const readThreadHistory = async (
     const hop = await readHop(
       { ...sources, room, liveEvents: hops.length ? undefined : sources.liveEvents },
       threadId,
-      cutoffEventId
+      cutoffEventId,
+      shutdown
     );
+    if (signal.aborted || shutdown.aborted) return emptyHistory();
     if (hop.unavailable || resolveHopRoom(mx, sources.room, room.roomId) !== room) {
       if (!hops.length) return unavailableHistory();
       parentUnavailable = true;
@@ -258,7 +257,7 @@ export const readThreadHistory = async (
     threadId = ref.threadId;
     cutoffEventId = ref.eventId;
   }
-  return signal.aborted
+  return signal.aborted || shutdown.aborted
     ? emptyHistory()
     : {
         events: hops.flatMap((hop) => hop.events),

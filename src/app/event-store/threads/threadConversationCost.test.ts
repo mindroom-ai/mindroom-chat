@@ -282,56 +282,60 @@ describe('summarizeThreadConversationCost', () => {
     });
   });
 
-  it('keeps a text-corrected unpriced final exact before and after its placeholder decrypts', () => {
-    const original = message('$placeholder', AGENT, '5');
-    const placeholder = new MatrixEvent({
-      ...original.event,
-      type: 'm.room.encrypted',
-      content: {},
-    });
-    const finish = new MatrixEvent({
-      ...edit('$finish', '$placeholder', '0').event,
-      origin_server_ts: 2,
-      content: {
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$placeholder' },
-        'm.new_content': {
-          msgtype: 'm.text',
-          body: 'Done',
-          'io.mindroom.ai_run': { version: 1, status: 'completed', model: 'unpriced' },
-        },
-      },
-    });
-    const correction = new MatrixEvent({
-      ...finish.event,
-      event_id: '$correction',
-      origin_server_ts: 3,
-      content: {
-        ...finish.event.content,
-        'm.new_content': { msgtype: 'm.text', body: 'Corrected' },
-      },
-    });
-    const later = message('$later', AGENT, undefined, {
-      'io.mindroom.ai_run': { version: 1, cost: { usd: 2 }, usage: { input_tokens: 10 } },
-    });
-    const summarize = () =>
-      summarizeThreadConversationCost([placeholder, later], {
-        historyComplete: true,
-        isTrustedSender,
-        getEdits: (row) => (row === placeholder ? [finish, correction] : []),
+  it.each([true, false])(
+    'keeps a text-only replacement exact before and after its original decrypts (unpriced edit donor: %s)',
+    (withDonor) => {
+      const original = message('$placeholder', AGENT, '5');
+      const placeholder = new MatrixEvent({
+        ...original.event,
+        type: 'm.room.encrypted',
+        content: {},
       });
-    const unreadable = summarize();
-    expect(unreadable?.complete).toBe(true);
-    expect(unreadable?.byEventId.get('$later')).toEqual({
-      usd: 2,
-      replyCount: 1,
-      hasUnknownCost: false,
-    });
-    expect(unreadable?.tokensByEventId.get('$later')?.hasUnknownUsage).toBe(false);
-    placeholder['setClearData']({
-      clearEvent: { type: original.getType(), content: original.getContent() },
-    });
-    expect(summarize()).toEqual(unreadable);
-  });
+      const finish = new MatrixEvent({
+        ...edit('$finish', '$placeholder', '0').event,
+        origin_server_ts: 2,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$placeholder' },
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: 'Done',
+            'io.mindroom.ai_run': { version: 1, status: 'completed', model: 'unpriced' },
+          },
+        },
+      });
+      const correction = new MatrixEvent({
+        ...finish.event,
+        event_id: '$correction',
+        origin_server_ts: 3,
+        content: {
+          ...finish.event.content,
+          'm.new_content': { msgtype: 'm.text', body: 'Corrected' },
+        },
+      });
+      const later = message('$later', AGENT, undefined, {
+        'io.mindroom.ai_run': { version: 1, cost: { usd: 2 }, usage: { input_tokens: 10 } },
+      });
+      const summarize = () =>
+        summarizeThreadConversationCost([placeholder, later], {
+          historyComplete: true,
+          isTrustedSender,
+          getEdits: (row) =>
+            row === placeholder ? (withDonor ? [finish, correction] : [correction]) : [],
+        });
+      const unreadable = summarize();
+      expect(unreadable?.complete).toBe(true);
+      expect(unreadable?.byEventId.get('$later')).toEqual({
+        usd: 2,
+        replyCount: 1,
+        hasUnknownCost: false,
+      });
+      expect(unreadable?.tokensByEventId.get('$later')?.hasUnknownUsage).toBe(false);
+      placeholder['setClearData']({
+        clearEvent: { type: original.getType(), content: original.getContent() },
+      });
+      expect(summarize()).toEqual(unreadable);
+    }
+  );
 
   it('ignores costs from non-agent senders', () => {
     const cost = summarizeThreadConversationCost(

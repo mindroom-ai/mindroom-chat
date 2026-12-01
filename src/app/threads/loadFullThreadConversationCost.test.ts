@@ -228,38 +228,48 @@ it('refreshes when the first text-only edit displaces a directly priced original
   }
 });
 
-it('refreshes once when a priced reply regenerates, not on later streaming checkpoints', async () => {
-  const { mx, fetch, fetchRoot, controller, start, result, total } = fixture();
-  const page = nested(reply('$one', 2), edit('$final', 3, 5, 'completed'), reply('$two', 4, 2));
-  const checkpoint = (i: number) => {
-    const revision = edit(`$regeneration-${i}`, 5 + i);
-    revision.content['m.new_content'] = {
-      msgtype: 'm.text',
-      body: `Regenerating ${i}`,
-      'io.mindroom.stream_status': 'streaming',
-      'io.mindroom.ai_run': { version: 1, model: { config: 'test-model' } },
+it.each(['completed', 'error', 'cancelled'])(
+  'refreshes once when a reply regenerates after %s, not on later streaming checkpoints',
+  async (status) => {
+    const { mx, fetch, fetchRoot, controller, start, result, total } = fixture();
+    const priced = status === 'completed';
+    const final = edit('$final', 3, priced ? 5 : undefined, status);
+    if (!priced) final.content['io.mindroom.ai_run'] = { version: 1, status };
+    const page = nested(reply('$one', 2), final, reply('$two', 4, 2));
+    const checkpoint = (i: number) => {
+      const revision = edit(`$regeneration-${i}`, 5 + i);
+      revision.content['m.new_content'] = {
+        msgtype: 'm.text',
+        body: `Regenerating ${i}`,
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.ai_run': { version: 1, model: { config: 'test-model' } },
+      };
+      return revision;
     };
-    return revision;
-  };
-  const regeneration = checkpoint(0);
-  fetch.mockResolvedValueOnce(page).mockResolvedValue(nested(...page.chunk, regeneration));
-  try {
-    start();
-    await vi.waitFor(() => expect(total()).toBe(7));
-    mx.emit(ClientEvent.Event, new MatrixEvent(regeneration));
-    await vi.waitFor(() => expect(total()).toBe(2));
-    expect(result()?.cost?.complete).toBe(true);
-    expect(result()?.cost?.replies).toEqual([{ eventId: '$two', usd: 2 }]);
-    for (let i = 1; i <= 4; i += 1) {
-      mx.emit(ClientEvent.Event, new MatrixEvent(checkpoint(i)));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(fetch).toHaveBeenCalledTimes(2);
-      expect(fetchRoot).toHaveBeenCalledTimes(2);
+    const regeneration = checkpoint(0);
+    fetch.mockResolvedValueOnce(page).mockResolvedValue(nested(...page.chunk, regeneration));
+    try {
+      start();
+      await vi.waitFor(() => expect(total()).toBe(priced ? 7 : 2));
+      expect(result()?.cost?.byEventId.get('$two')?.hasUnknownCost).toBe(!priced);
+      expect(result()?.cost?.tokensByEventId.get('$two')?.hasUnknownUsage).toBe(!priced);
+      mx.emit(ClientEvent.Event, new MatrixEvent(regeneration));
+      await vi.waitFor(() => {
+        expect(total()).toBe(2);
+        expect(result()?.cost?.complete).toBe(true);
+      });
+      expect(result()?.cost?.replies).toEqual([{ eventId: '$two', usd: 2 }]);
+      for (let i = 1; i <= 4; i += 1) {
+        mx.emit(ClientEvent.Event, new MatrixEvent(checkpoint(i)));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(fetchRoot).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      controller.abort();
     }
-  } finally {
-    controller.abort();
   }
-});
+);
 
 it('refreshes for a new edit to a held reply once its decryption fails', async () => {
   const { mx, fetch, controller, start, result, total } = fixture();
