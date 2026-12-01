@@ -21,7 +21,7 @@ export type RelationSnapshotMode = 'partial' | 'authoritative';
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const stableSerialize = (value: unknown): string => {
+export const stableSerialize = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
   if (isRecord(value)) {
     return `{${Object.keys(value)
@@ -60,7 +60,7 @@ export const withoutRawReplacement = (rawEvent: Partial<IEvent>): Partial<IEvent
 
 const withRawReplacement = (
   rawEvent: Partial<IEvent>,
-  replacement: MatrixEvent | undefined
+  replacement: Partial<IEvent> | undefined
 ): Partial<IEvent> => {
   const base = withoutRawReplacement(rawEvent);
   if (!replacement) return base;
@@ -68,7 +68,7 @@ const withRawReplacement = (
   const unsigned = { ...base.unsigned };
   const currentRelations = unsigned['m.relations'];
   const relations = isRecord(currentRelations) ? { ...currentRelations } : {};
-  relations[RelationType.Replace] = replacement.event;
+  relations[RelationType.Replace] = replacement;
   unsigned['m.relations'] = relations;
   return { ...base, unsigned };
 };
@@ -628,6 +628,31 @@ export const mergeRawEventRevisions = (
   return withMergedRelations(incoming, current, incoming, replacement, relationSnapshotMode);
 };
 
+/** An authoritative /event snapshot can roll back an edit, but never a redaction. */
+export const mergeAuthoritativeCachedEvent = (
+  previous: Partial<IEvent>,
+  incoming: Partial<IEvent>
+) => {
+  const keepClearContent = (
+    cached: Partial<IEvent> | undefined,
+    fresh: Partial<IEvent>
+  ): Partial<IEvent> =>
+    cached?.event_id === fresh.event_id &&
+    cached?.type === 'm.room.message' &&
+    fresh.type === 'm.room.encrypted' &&
+    !fresh.unsigned?.redacted_because
+      ? { ...fresh, type: cached.type, content: cached.content }
+      : fresh;
+  const merged = mergeRawEventRevisions(
+    withoutRawReplacement(previous),
+    keepClearContent(previous, incoming)
+  );
+  const edit = getRawReplacement(merged);
+  return edit
+    ? withRawReplacement(merged, keepClearContent(getRawReplacement(previous), edit))
+    : merged;
+};
+
 /**
  * Map a raw event without ever triggering the SDK mapper's reuse branch:
  * that branch permanently sets the mapper instance's `preventReEmit` flag,
@@ -642,7 +667,9 @@ export const mapEventDetached = (
   raw: Partial<IEvent>
 ): MatrixEvent => {
   const existing = typeof raw.event_id === 'string' ? room.findEventById(raw.event_id) : undefined;
-  return existing && !existing.status ? existing : mapEvent(raw);
+  return existing && !existing.status
+    ? existing
+    : mapEvent(raw.room_id ? raw : { ...raw, room_id: room.roomId });
 };
 
 /** Merge a cached/fetched observation into the SDK-owned same-id instance. */
@@ -729,7 +756,7 @@ export const mergeSameIdEventRevision = ({
     liveEvent.makeReplaced(resolvedReplacement);
   }
 
-  const liveWithReplacement = withRawReplacement(liveEvent.event, resolvedReplacement);
+  const liveWithReplacement = withRawReplacement(liveEvent.event, resolvedReplacement?.event);
   if (liveWithReplacement !== liveEvent.event) {
     liveEvent.setUnsigned(liveWithReplacement.unsigned ?? {});
   }

@@ -15,6 +15,7 @@ import {
   describeRawEventRevision,
   collectExplicitRedactedEventIds,
   mergeRawEventRevisions,
+  mergeAuthoritativeCachedEvent,
   stripRedactedRelationsFromRawEvent,
   type RelationSnapshotMode,
 } from '../../../matrix/eventRevision';
@@ -1024,6 +1025,110 @@ const enqueueCacheWrite = <T>(sessionId: string, run: () => Promise<T>): Promise
     if (cacheWriteFlight.get(sessionId) === flight) cacheWriteFlight.delete(sessionId);
   });
   return result;
+};
+
+/** Refresh copies already in the cache, without extending room or thread history coverage. */
+export const updateExistingCachedEventAuthoritatively = async (
+  writeLease: CacheStoreWriteLease,
+  roomId: string,
+  rawEvent: Partial<IEvent>,
+  stillCurrent: () => boolean
+): Promise<void> => {
+  const { sessionId } = writeLease;
+  const eventId = rawEvent.event_id;
+  if (!eventId || isOtherRoomEvent(rawEvent, roomId)) return;
+  const current = () =>
+    isCacheWritable() && isCacheStoreWriteLeaseCurrent(writeLease) && stillCurrent();
+  try {
+    await enqueueCacheWrite(sessionId, async () => {
+      if (!current()) return;
+      const db = await openCacheStore(sessionId);
+      if (!db || !current()) return;
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(
+          [EVENTS_STORE, META_STORE, EMBEDDED_EVENTS_STORE, ROOM_LEDGER_STORE],
+          'readwrite'
+        );
+        const events = transaction.objectStore(EVENTS_STORE);
+        const metas = transaction.objectStore(META_STORE);
+        const embeds = transaction.objectStore(EMBEDDED_EVENTS_STORE);
+        const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
+        const rows = events.index(EVENTS_BY_ROOM_EVENT_INDEX).getAll([roomId, eventId]);
+        const meta = metas.get(buildMetaKey(roomId, eventId));
+        const write = () => {
+          if (rows.readyState !== 'done' || meta.readyState !== 'done' || !current()) return;
+          const copies = (rows.result as CachedEventRecord[]).filter(
+            ({ rawEvent: raw }) => !isOtherRoomEvent(raw, roomId)
+          );
+          const rootMeta = meta.result as CachedMetaRecord | undefined;
+          const previousRoot = rootMeta?.rootEvent;
+          if (!copies.length && (!previousRoot || previousRoot.event_id !== eventId)) return;
+          loadKnownRedactedRelationEventIds(
+            metas,
+            roomId,
+            collectRedactionMarkerCandidateIds([rawEvent]),
+            NO_EVENT_IDS,
+            (ids) => {
+              const incoming = stripRedactedRelationsFromRawEvent(rawEvent, ids);
+              const merge = (previous: Partial<IEvent>) =>
+                canPersistMarkedEvent(incoming, previous, ids)
+                  ? mergeAuthoritativeCachedEvent(previous, incoming)
+                  : previous;
+              const ledger = createLedgerTracker(roomId);
+              const put = () => {
+                if (!current()) return;
+                for (const previous of copies) {
+                  const raw = merge(previous.rawEvent);
+                  const next = {
+                    ...previous,
+                    rawEvent: raw,
+                    approxBytes: estimateRawEventBytes(raw),
+                  };
+                  ledger.notePut(next, previous);
+                  events.put(next);
+                  listEmbeddedEvents(
+                    embeds,
+                    roomId,
+                    EMBED_OWNER_EVENT,
+                    previous.cacheKey,
+                    embeddedIdsOfEvent(previous.rawEvent),
+                    embeddedIdsOfEvent(raw)
+                  );
+                }
+                if (copies.length) ledger.finalize(ledgerStore);
+                if (
+                  rootMeta &&
+                  previousRoot?.event_id === eventId &&
+                  !isOtherRoomEvent(previousRoot, roomId)
+                ) {
+                  const rootEvent = merge(previousRoot);
+                  metas.put({ ...rootMeta, rootEvent });
+                  listEmbeddedEvents(
+                    embeds,
+                    roomId,
+                    EMBED_OWNER_META,
+                    rootMeta.metaKey,
+                    embeddedIdsOfRoot(previousRoot),
+                    embeddedIdsOfRoot(rootEvent)
+                  );
+                }
+              };
+              if (copies.length) ledger.readBaseline(ledgerStore, events, put);
+              else put();
+            },
+            () => abortTransaction(transaction)
+          );
+        };
+        rows.onsuccess = write;
+        meta.onsuccess = write;
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () =>
+          reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
+      });
+    });
+  } catch (error) {
+    reportCacheWriteError('roomEventCache.refresh', error);
+  }
 };
 
 type RoomDelete =

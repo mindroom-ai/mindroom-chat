@@ -22,6 +22,7 @@ import {
   saveRoomChunkToCacheCommitted,
   loadCachedEventsAcrossRoomScopes,
   saveThreadEventsToCacheCommitted,
+  updateExistingCachedEventAuthoritatively,
   type CachedRoomEventPage,
   type CachedThreadEvent,
   type CachedThreadEventPage,
@@ -1285,6 +1286,42 @@ export const decryptWithoutCacheWriteThrough = async (mx: MatrixClient, event: M
     if (!alreadyTracked) persistingDecryptions.delete(event);
   }
 };
+/** Map and decrypt a room observation without triggering a separate cache write. */
+export const createPreferLiveHydrator = (
+  room: Room,
+  replacementSnapshot?: RelationSnapshotMode
+) => {
+  const { client } = room;
+  const map = createPreferLiveEventMapper(
+    room,
+    client.getEventMapper({ decrypt: false }),
+    replacementSnapshot
+  );
+  return async (raw: Partial<IEvent>) => {
+    const event = map({ ...raw, room_id: room.roomId });
+    await decryptWithoutCacheWriteThrough(client, event);
+    const edit = event.replacingEvent();
+    if (edit) {
+      edit.event.room_id ??= room.roomId;
+      await decryptWithoutCacheWriteThrough(client, edit);
+    }
+    return event;
+  };
+};
+
+/** Fence an /event refresh against cache clear from the start of its request. */
+export const prepareCachedRoomEventRefresh = (sessionId: string, room: Room) => {
+  const lease = captureCacheStoreWriteLease(sessionId, room.roomId);
+  return {
+    isCurrent: () => isCacheStoreWriteLeaseCurrent(lease),
+    commit: async (event: MatrixEvent, stillCurrent: () => boolean) => {
+      const [raw] = serializeEventsForCache(room, [event]);
+      if (raw)
+        await updateExistingCachedEventAuthoritatively(lease, room.roomId, raw, stillCurrent);
+    },
+  };
+};
+
 export const rememberEventCacheWriteLease = (
   event: MatrixEvent,
   lease: CacheStoreWriteLease

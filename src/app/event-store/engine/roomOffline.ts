@@ -310,7 +310,7 @@ export const createRoomOfflineController = ({
       });
       if (page) {
         if (isObserved(roomId)) await refresh(roomId, lease);
-        onChanged(roomId, page.events);
+        if (isCacheStoreWriteLeaseCurrent(lease)) onChanged(roomId, page.events);
       }
       return page?.events;
     },
@@ -450,7 +450,7 @@ export const createRoomOfflineController = ({
         }
         const bodiesAdmitted = await bodyBatch(roomId, page.events, lease, { onSpace });
         await refresh(roomId, lease);
-        onChanged(roomId, page.events);
+        if (isCacheStoreWriteLeaseCurrent(lease)) onChanged(roomId, page.events);
         if (bodiesAdmitted === false || intent.fullScanPending) return;
         if (page.exhausted) {
           if (!(await canSavePage(roomId, lease, onSpace)) || !current() || intent.fullScanPending)

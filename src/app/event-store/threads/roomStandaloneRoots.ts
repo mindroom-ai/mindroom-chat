@@ -18,8 +18,7 @@ import {
   waitForInteractionIdle,
 } from '../../navigation/interactionIdle';
 import {
-  createPreferLiveEventMapper,
-  decryptWithoutCacheWriteThrough,
+  createPreferLiveHydrator,
   hasBundledThreadReplies,
   isRawStandaloneRootCandidate,
   loadCachedStandaloneRootsForRoom,
@@ -131,21 +130,9 @@ const hydrateBatch = async (
   current: () => boolean,
   cached: boolean
 ) => {
-  const mx = room.client;
-  const map = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
-  const events = raws.flatMap((raw) => {
-    if (isKnownRedactedEventId(room, raw.event_id)) return [];
-    return [map({ ...raw, room_id: room.roomId })];
-  });
-  await Promise.all(
-    events.map(async (event) => {
-      await decryptWithoutCacheWriteThrough(mx, event);
-      const edit = event.replacingEvent();
-      if (edit) {
-        edit.event.room_id ??= room.roomId;
-        await decryptWithoutCacheWriteThrough(mx, edit);
-      }
-    })
+  const hydrate = createPreferLiveHydrator(room);
+  const events = await Promise.all(
+    raws.filter((raw) => !isKnownRedactedEventId(room, raw.event_id)).map(hydrate)
   );
   if (!current()) return;
   for (const event of events) {

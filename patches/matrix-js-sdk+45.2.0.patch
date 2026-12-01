@@ -2061,7 +2061,8 @@ index 4dd18d1..bb42b82 100644
 -  applyEventAsRedaction(redactionEvent, redactedEvent) {
 +  applyEventAsRedaction(redactionEvent, redactedEvent, emitRedaction) {
      const threadRootId = redactedEvent.threadRootId;
-     redactedEvent.makeRedacted(redactionEvent, this);
+-    redactedEvent.makeRedacted(redactionEvent, this);
++    redactedEvent.makeRedacted(redactionEvent, this, emitRedaction);
  
 @@ -2164,7 +2304,7 @@ export class Room extends ReadReceipt {
          this.currentState.setStateEvents([redactedEvent]);
@@ -6015,7 +6016,8 @@ index f01b44c..33957d4 100644
 -    private applyEventAsRedaction(redactionEvent: MatrixEvent, redactedEvent: MatrixEvent): void {
 +    private applyEventAsRedaction(redactionEvent: MatrixEvent, redactedEvent: MatrixEvent, emitRedaction: boolean): void {
          const threadRootId = redactedEvent.threadRootId;
-         redactedEvent.makeRedacted(redactionEvent, this);
+-        redactedEvent.makeRedacted(redactionEvent, this);
++        redactedEvent.makeRedacted(redactionEvent, this, emitRedaction);
  
 @@ -2626,7 +2762,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
              }

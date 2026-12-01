@@ -4,6 +4,7 @@ import {
   createClient,
   Direction,
   MatrixEvent,
+  MatrixEventEvent,
   Room,
   RoomEvent,
   SyncState,
@@ -203,6 +204,48 @@ it('persists revisions at the live edge without inserting an uncached standalone
     expect(await load('$remote')).toBeUndefined();
     const { events } = await loadLatestCachedRoomEvents(sessionId, roomId, 220);
     expect(events[0]?.origin_server_ts).toBe(801);
+  } finally {
+    engine.stop();
+    await deleteCacheStoreDb(sessionId);
+  }
+});
+
+it('keeps a thread-only encrypted root out of room history when its key arrives after opening', async () => {
+  const { mx, room } = makeRoom();
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const engine = createSyncEngine({
+    mx,
+    getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+  });
+  const { sessionId } = engine;
+  const root = room.addKnownEvent(
+    new MatrixEvent({
+      ...text('$filtered', '', 100),
+      type: 'm.room.encrypted',
+      content: { ciphertext: 'encrypted', algorithm: 'm.megolm.v1.aes-sha2' },
+    })
+  );
+  const thread = room.createThread('$filtered', root, [], false);
+  thread.timelineSet.addLiveEvent(root, { addToState: false });
+  mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+  engine.start();
+  mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+  try {
+    engine.persist.forRoom(room).persistThreadEventCache('$filtered', [root], root);
+    await vi.waitFor(async () =>
+      expect(
+        (await loadLatestCachedThreadEvents(sessionId, roomId, '$filtered', 10)).rootEvent?.type
+      ).toBe('m.room.encrypted')
+    );
+    root['setClearData']({
+      clearEvent: { type: 'm.room.message', content: { msgtype: 'm.text', body: 'decoded' } },
+    });
+    mx.emit(MatrixEventEvent.Decrypted, root);
+    await room.addLiveEvents([new MatrixEvent(text('$live', 'live', 1000))], { addToState: false });
+    await vi.waitFor(async () =>
+      expect((await loadCachedRoomEvent(sessionId, roomId, '$live'))?.event_id).toBe('$live')
+    );
+    expect(await loadCachedRoomEvent(sessionId, roomId, '$filtered')).toBeUndefined();
   } finally {
     engine.stop();
     await deleteCacheStoreDb(sessionId);

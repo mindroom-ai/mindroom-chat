@@ -95,6 +95,7 @@ export {
   saveRoomChunkToCacheCommitted,
   saveThreadEventsToCache,
   saveThreadEventsToCacheCommitted,
+  updateExistingCachedEventAuthoritatively,
   type CachedRoomEventPage,
   type CachedThreadEventPage,
 } from './cacheStoreEvents';

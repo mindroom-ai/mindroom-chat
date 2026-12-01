@@ -25,6 +25,7 @@ import {
   readRoomAttachmentStorage,
   markRoomTailDiscontinuity,
   resetCacheStoreForTesting,
+  revokeRoomCacheStoreWrites,
 } from '../../cache/db';
 import {
   CACHE_BYTE_BUDGET_PRESETS,
@@ -381,6 +382,40 @@ it.each(['focus', 'explicit download'] as const)(
     expect(f.request).not.toHaveBeenCalled();
   }
 );
+
+it('does not deliver a committed page invalidated while refreshing the offline snapshot', async () => {
+  const f = fixture(vi.fn().mockResolvedValueOnce({ chunk: [raw('$page')] }));
+  const sessionId = createSessionId(f.mx.getHomeserverUrl(), f.mx.getSafeUserId());
+  const onChanged = vi.fn();
+  const control = createRoomOfflineController({
+    mx: f.mx,
+    sessionId,
+    scheduler: createBackfillScheduler({ maxConcurrent: 1 }),
+    getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+    onChanged,
+    connection: {
+      getSnapshot: () => ({ connected: true, unmetered: true }),
+      subscribe: () => () => undefined,
+    },
+  });
+  const revoked = vi.fn();
+  control.start();
+  const unsubscribe = control.controller.subscribe(roomId, () => {
+    if (!control.controller.getSnapshot(roomId).historyExhausted || revoked.mock.calls.length)
+      return;
+    revokeRoomCacheStoreWrites(sessionId, roomId);
+    revoked();
+  });
+  try {
+    control.focus(roomId);
+    await vi.waitFor(() => expect(revoked).toHaveBeenCalledOnce());
+    expect((await loadCachedRoomEvent(sessionId, roomId, '$page'))?.event_id).toBe('$page');
+    expect(onChanged).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+    control.stop();
+  }
+});
 
 it('awaits SDK decryption before grouping and retains ciphertext for late keys', async () => {
   const encrypted = {
