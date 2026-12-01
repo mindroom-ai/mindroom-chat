@@ -68,47 +68,52 @@ describe('a forked thread', () => {
     const room = makeRoom({ liveEvents });
     room.createThread('$fork', root, [reply]);
     const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
-    await act(async () => {
-      create(React.createElement(Harness, { room, threadId: '$fork' }));
-      await flushAsyncWork();
-    });
-    const emit = room.__listeners.get(RoomEvent.Timeline)!;
-    const arrive = (event: ReturnType<typeof makeEvent>) =>
-      emit(event, room, false, false, { liveEvent: true });
-    const threadReply = (id: string, threadRootId: string) =>
-      makeEvent(id, { threadRootId, relation: { rel_type: 'm.thread', event_id: threadRootId } });
-    const redact = (id: string, redacted: ReturnType<typeof makeEvent>) => {
-      liveEvents.push(redacted);
-      const targetId = redacted.getId();
-      arrive(
-        makeEvent(id, { type: 'm.room.redaction', isRedaction: true, associatedId: targetId })
-      );
-    };
-    const { setSupplementalThreadEvents } = threadRenderStateMock;
-    setSupplementalThreadEvents.mockClear();
+    let renderer: ReturnType<typeof create> | undefined;
+    try {
+      await act(async () => {
+        renderer = create(React.createElement(Harness, { room, threadId: '$fork' }));
+        await flushAsyncWork();
+      });
+      const emit = room.__listeners.get(RoomEvent.Timeline)!;
+      const arrive = (event: ReturnType<typeof makeEvent>) =>
+        emit(event, room, false, false, { liveEvent: true });
+      const threadReply = (id: string, threadRootId: string) =>
+        makeEvent(id, { threadRootId, relation: { rel_type: 'm.thread', event_id: threadRootId } });
+      const redact = (id: string, redacted: ReturnType<typeof makeEvent>) => {
+        liveEvents.push(redacted);
+        const targetId = redacted.getId();
+        arrive(
+          makeEvent(id, { type: 'm.room.redaction', isRedaction: true, associatedId: targetId })
+        );
+      };
+      const { setSupplementalThreadEvents } = threadRenderStateMock;
+      setSupplementalThreadEvents.mockClear();
 
-    act(() => {
-      arrive(threadReply('$parent-reply', '$parent'));
-      arrive(
-        makeEvent('$reaction', {
-          type: 'm.reaction',
-          relation: { rel_type: 'm.annotation', event_id: '$p1' },
-        })
-      );
-      redact('$p1-redaction', makeEvent('$p1', { isRedacted: true, content: {} }));
-    });
-    expect(setSupplementalThreadEvents).not.toHaveBeenCalled();
+      act(() => {
+        arrive(threadReply('$parent-reply', '$parent'));
+        arrive(
+          makeEvent('$reaction', {
+            type: 'm.reaction',
+            relation: { rel_type: 'm.annotation', event_id: '$p1' },
+          })
+        );
+        redact('$p1-redaction', makeEvent('$p1', { isRedacted: true, content: {} }));
+      });
+      expect(setSupplementalThreadEvents).not.toHaveBeenCalled();
 
-    const forkReply = threadReply('$fork-reply', '$fork');
-    const redactedReply = makeEvent('$r1', { isRedacted: true, content: {} });
-    act(() => {
-      arrive(forkReply);
-      redact('$r1-redaction', redactedReply);
-    });
-    expect(setSupplementalThreadEvents.mock.calls).toEqual([
-      ['$fork', [forkReply]],
-      ['$fork', [redactedReply]],
-    ]);
+      const forkReply = threadReply('$fork-reply', '$fork');
+      const redactedReply = makeEvent('$r1', { isRedacted: true, content: {} });
+      act(() => {
+        arrive(forkReply);
+        redact('$r1-redaction', redactedReply);
+      });
+      expect(setSupplementalThreadEvents.mock.calls).toEqual([
+        ['$fork', [forkReply]],
+        ['$fork', [redactedReply]],
+      ]);
+    } finally {
+      act(() => renderer?.unmount());
+    }
   });
 
   it('shows the divider over a paste-started fork, with parent rows above it and only its own counted', async () => {

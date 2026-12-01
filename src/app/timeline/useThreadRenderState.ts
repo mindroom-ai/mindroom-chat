@@ -150,12 +150,14 @@ const buildThreadEvents = ({
   const events = prefix.length === 0 ? visibleOwnEvents : [...prefix, ...visibleOwnEvents];
 
   const indexMap = new Map<string, number>();
-  const ownIndexMap = new Map<string, number>();
+  const ownIndexMap = prefix.length === 0 ? indexMap : new Map<string, number>();
   events.forEach((mEvent, index) => {
     const eventId = mEvent.getId();
     if (!eventId) return;
     indexMap.set(eventId, index);
-    if (index >= prefix.length) ownIndexMap.set(eventId, index - prefix.length);
+    if (ownIndexMap !== indexMap && index >= prefix.length) {
+      ownIndexMap.set(eventId, index - prefix.length);
+    }
   });
 
   return {
