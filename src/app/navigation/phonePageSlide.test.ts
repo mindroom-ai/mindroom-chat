@@ -428,6 +428,7 @@ describe('createLiveBackSwipeScene & createLiveForwardSwipeScene', () => {
 
   it('releases a committed swipe when the route removes the whole stage', async () => {
     const layers = createLiveStage(390);
+    layers.stage.setAttribute(PHONE_STAGE, '');
     const exit = vi.fn();
     const scene = createLiveBackSwipeScene({
       enterLiveUnder: () => ({ ...layers, exit }),
