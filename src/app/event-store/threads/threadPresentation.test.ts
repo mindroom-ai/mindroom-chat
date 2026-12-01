@@ -182,6 +182,36 @@ describe('resolveThreadPresentationSnapshot', () => {
     expect(getThreadPrimarySummaryText(presentation)).toBe('Voice message');
   });
 
+  it('uses the prior visible reply when the latest reply is only a terminal restart notice', () => {
+    const rootEvent = makeRootEvent('$root', 'Where is the parcel?');
+    const earlier = makeThreadReplyEvent('$parcel', '$root', 'The parcel is in locker seven.');
+    const interrupted = new MatrixEvent({
+      event_id: '$interrupted',
+      room_id: '!room:example.org',
+      sender: '@mindroom_parcel:example.org',
+      origin_server_ts: 3,
+      type: 'm.room.message',
+      content: {
+        msgtype: 'm.file',
+        body: '**[Response interrupted by service restart]**',
+        url: 'mxc://example.org/parcel-reply',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+        'io.mindroom.stream_status': 'interrupted',
+        'm.relates_to': { event_id: '$root', rel_type: RelationType.Thread },
+      },
+    });
+    const replies = [earlier, interrupted];
+    const presentation = resolveThreadPresentationSnapshot({
+      room,
+      threadRootId: '$root',
+      thread: { events: replies, timeline: replies },
+      rootEvent,
+    });
+
+    expect(presentation.latestReplyPreviewText).toBe('The parcel is in locker seven.');
+    expect(presentation.lastSenderDisplayName).toBe('Alice');
+  });
+
   it('shows the post-tool answer preview for a finished agent reply whose edit carries outer-only ai_run', () => {
     const rootEvent = makeRootEvent('$root', 'Check status');
     const reply = new MatrixEvent({

@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import type { TFunction } from 'i18next';
+import { describe, expect, it, vi } from 'vitest';
+import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import {
   getThreadMessageBodyPreview,
   getThreadMessagePreviewText,
   getThreadPreviewLocalization,
+  localizeThreadPreview,
   stripPreviewMarkdown,
   VOICE_MESSAGE_PREVIEW_TEXT,
 } from './threadMessagePreview';
@@ -324,6 +327,117 @@ describe('getThreadMessagePreviewText', () => {
     expect(getThreadMessagePreviewText(textContent('['.repeat(60_000)))).toBeDefined();
     expect(getThreadMessagePreviewText(textContent(' **a'.repeat(15_000)))).toBeDefined();
     expect(cpuNow() - start).toBeLessThan(500);
+  });
+});
+
+describe('agent restart previews', () => {
+  const restartText = '[Response interrupted by service restart]';
+  const marker = `**${restartText}**`;
+  const streaming = { 'io.mindroom.stream_status': 'streaming' };
+  const sidecar = {
+    msgtype: 'm.file',
+    url: 'mxc://example.org/parcel-reply',
+    'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+  };
+  const aiRun = (count: number, status = 'streaming') => ({
+    'io.mindroom.ai_run': { version: 1, status, tools: { count } },
+  });
+
+  it('uses and localizes the inline tool count when a restart moved the trace to a sidecar', () => {
+    const content = { body: marker, ...sidecar, ...streaming, ...aiRun(10) };
+    const preview = getThreadMessagePreviewText(content);
+    const localization = getThreadPreviewLocalization(content, preview);
+    const translate = vi.fn(() => '10 outils');
+    expect(preview).toBe('🔧 10 tools');
+    expect(localization).toEqual({ kind: 'tools', count: 10, prose: '' });
+    expect(localizeThreadPreview(preview, localization, translate as unknown as TFunction)).toBe(
+      '🔧 10 outils'
+    );
+    expect(translate).toHaveBeenCalledWith('sharedUi.threadPreviews.tools', { count: 10 });
+  });
+
+  it('uses singular wording for a config-change restart with one tool', () => {
+    const body = ' ** [Response interrupted: agent restarted to apply a config change] ** ';
+    expect(getThreadMessagePreviewText({ ...textContent(body), ...streaming, ...aiRun(1) })).toBe(
+      '🔧 1 tool'
+    );
+  });
+
+  it.each([
+    ['', '🔧 2 tools'],
+    ['\nParcel sorted.', '🔧 2 tools · Parcel sorted.'],
+  ])('omits restart markers beside inline tools (tail: %s)', (tail, expected) => {
+    const body = `🔧 \`sort_parcel\` [1]\n${marker}\n🔧 \`read_stamp\` [2]\n${restartText}${tail}`;
+    expect(getThreadMessagePreviewText({ ...textContent(body), ...streaming })).toBe(expected);
+  });
+
+  it.each([
+    ['', '🔧 1 tool'],
+    ['\nFinal answer.', 'Final answer.'],
+  ])(
+    'does not treat a restart seam as a finished post-tool answer (tail: %s)',
+    (tail, expected) => {
+      const body = `🔧 \`sort_parcel\` [1]\n\n${marker}${tail}`;
+      expect(getThreadMessagePreviewText({ ...textContent(body), ...aiRun(1, 'completed') })).toBe(
+        expected
+      );
+    }
+  );
+
+  it.each(['', `${marker}\n`])(
+    'does not add a badge to a finished sidecar excerpt with prose (prefix: %s)',
+    (prefix) => {
+      const content = { body: `${prefix}Parcel sorted.`, ...sidecar, ...aiRun(10, 'completed') };
+      expect(getThreadMessagePreviewText(content)).toBe('Parcel sorted.');
+    }
+  );
+
+  it('uses the localized thinking placeholder for a streaming restart without tools', () => {
+    const content = { ...textContent(marker), ...streaming };
+    const preview = getThreadMessagePreviewText(content);
+    const localization = getThreadPreviewLocalization(content, preview);
+    const translate = vi.fn(() => 'Réflexion…');
+    expect(preview).toBe('Thinking…');
+    expect(localization).toEqual({ kind: 'thinking' });
+    expect(localizeThreadPreview(preview, localization, translate as unknown as TFunction)).toBe(
+      'Réflexion…'
+    );
+    expect(translate).toHaveBeenCalledWith(
+      'mindroomUi.messages.mindroomThinkingPlaceholder.thinking'
+    );
+    expect(hasLikelyIncompleteStreamingBody(preview)).toBe(true);
+  });
+
+  it.each([
+    { ...textContent(marker), 'io.mindroom.stream_status': 'error' },
+    { body: marker, ...sidecar, 'io.mindroom.stream_status': 'interrupted' },
+  ])('skips a terminal restart without prose or tools ($msgtype)', (content) => {
+    expect(getThreadMessagePreviewText(content)).toBeUndefined();
+  });
+
+  it('uses the inline tool count for an ordinary thinking sidecar', () => {
+    const content = { body: 'Thinking...', ...sidecar, ...streaming, ...aiRun(6) };
+    expect(getThreadMessagePreviewText(content)).toBe('🔧 6 tools');
+  });
+
+  it('does not reuse the cached agent analysis for an identical human message', () => {
+    const human = textContent(`  ${marker}  `);
+    const agent = { ...human, ...streaming };
+    expect(getThreadMessagePreviewText(human)).toBe(restartText);
+    expect(getThreadMessagePreviewText(agent)).toBe('Thinking…');
+    expect(getThreadMessagePreviewText(human)).toBe(restartText);
+    expect(getThreadMessageBodyPreview(marker).text).toBe(restartText);
+  });
+
+  it.each([
+    [`\`\`\`text\n${marker}\n\`\`\``, restartText],
+    ['**[Response cancelled by user]**', '[Response cancelled by user]'],
+    [
+      '**[Response interrupted by an error: timeout]**',
+      '[Response interrupted by an error: timeout]',
+    ],
+  ])('preserves literals and other notices: %s', (body, expected) => {
+    expect(getThreadMessagePreviewText({ ...textContent(body), ...streaming })).toBe(expected);
   });
 });
 
