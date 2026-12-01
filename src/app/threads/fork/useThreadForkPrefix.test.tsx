@@ -155,6 +155,28 @@ const renderPrefix = async (
 };
 
 describe('useThreadForkPrefix', () => {
+  it('aborts the detached parent read when the fork view unmounts', async () => {
+    const mx = newClient();
+    const scheduler = createBackfillScheduler();
+    let request: AbortSignal | undefined;
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(
+      (_room, _root, _relation, _type, options) =>
+        new Promise((_resolve, reject) => {
+          request = options?.abortSignal;
+          request?.addEventListener('abort', () => reject(request?.reason), { once: true });
+        })
+    );
+    const view = await renderPrefix(makeRoom([message('$p', 1)]), mx, scheduler, forkRoot());
+    try {
+      await vi.waitFor(() => expect(request).toBeDefined());
+      expect(scheduler.pendingJobs()).toHaveLength(1);
+    } finally {
+      await view.unmount();
+    }
+    expect(request?.aborted).toBe(true);
+    await vi.waitFor(() => expect(scheduler.pendingJobs()).toEqual([]));
+  });
+
   it('shows an edit a prefix message gets in the parent without remounting', async () => {
     const parentEvents = [
       message('$p', 1),

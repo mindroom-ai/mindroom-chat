@@ -77,13 +77,14 @@ export const useThreadForkPrefix = (
     void reloads;
     const shownRoot = rootRef.current;
     if (!shownRoot || !parentKey) return undefined;
-    let current = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     const watchedRoomIds = new Set<string>();
     const loadThreadEvents = async (hopRoomId: string, threadId: string, forkPointId: string) => {
       if (hopRoomId !== room.roomId) watchedRoomIds.add(hopRoomId);
       const { loadForkHopHistory } = await import('../../event-store/threads/readThreadHistory');
       return loadForkHopHistory(
-        { mx, room, sessionId, scheduler, isCurrent: () => current },
+        { mx, room, sessionId, scheduler, signal, isCurrent: () => !signal.aborted },
         hopRoomId,
         threadId,
         forkPointId
@@ -95,12 +96,10 @@ export const useThreadForkPrefix = (
         return { ...UNKNOWN_PREFIX, parent: parseThreadForkRef(shownRoot.getOriginalContent()) };
       })
       .then((prefix) => {
-        if (current)
+        if (!signal.aborted)
           setLoaded({ rootId: shownRoot.getId(), parentKey, prefix, watchedRoomIds, reloads });
       });
-    return () => {
-      current = false;
-    };
+    return () => controller.abort();
   }, [mx, parentKey, reloads, room, rootId, rootRef, scheduler, sessionId]);
 
   // The prefix depends on the reference alone: a root that gets its server ID keeps it.
