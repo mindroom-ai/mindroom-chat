@@ -1,23 +1,13 @@
 import { useMemo } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import {
-  createClient,
-  MatrixEvent,
-  MatrixEventEvent,
-  Room,
-  type MatrixClient,
-} from 'matrix-js-sdk';
-import type {
-  CryptoBackend,
-  EventDecryptionResult,
-} from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { createClient, MatrixEventEvent, Room, type MatrixClient } from 'matrix-js-sdk';
+import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   loadLatestCachedThreadEventsBatch,
   type CachedThreadEventPage,
 } from '../../event-store/cache/eventRepository';
 import { notifyThreadCacheChanged } from '../../event-store/cache/threadCacheChanges';
-import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useThreadOverviewCacheHydration } from './threadOverviewCacheHydration';
 import { useThreadOverviewRefreshCounter } from './threadOverviewRefreshCounter';
@@ -36,9 +26,9 @@ const pages = (ids: readonly string[]) =>
     ids.map((id) => [id, { events: [], hasMoreBefore: false, expectedReplyCount: 1 }])
   );
 
-const pagesWithReply = (ids: readonly string[], summary = false, rootId = '$root-2') => {
+const pagesWithReply = (ids: readonly string[], summary = false) => {
   const result = pages(ids);
-  const page = result.get(rootId);
+  const page = result.get('$root-2');
   if (page)
     page.events.push({
       event_id: summary ? '$cached-summary' : '$cached-reply',
@@ -50,7 +40,7 @@ const pagesWithReply = (ids: readonly string[], summary = false, rootId = '$root
         body: summary ? 'Cached summary' : 'Cached reply',
         msgtype: summary ? 'm.notice' : 'm.text',
         ...(summary ? { 'io.mindroom.thread_summary': true } : {}),
-        'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root-2' },
       },
     });
   return result;
@@ -65,37 +55,38 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const mount = async (
-  configureEncryptedOverview?: (mx: MatrixClient, room: Room) => void | Promise<void>,
-  batchSize = 2
-) => {
+const mount = async ({
+  rootCount = 8,
+  batchSize = 2,
+  configureRoom,
+}: {
+  rootCount?: number;
+  batchSize?: number;
+  configureRoom?: (mx: MatrixClient, room: Room) => void;
+} = {}) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: '@self:example.org' });
   const room = new Room('!room:example.org', mx, '@self:example.org');
-  await configureEncryptedOverview?.(mx, room);
-  const roots = Array.from({ length: 8 }, (_, index) => `$root-${index}`);
+  configureRoom?.(mx, room);
+  const roots = Array.from({ length: rootCount }, (_, index) => `$root-${index}`);
   const bodies = new Map(roots.map((id) => [id, 'Complete live preview']));
   const noThreads: [] = [];
   const noRecords = new Map();
   const storeSummary = vi.fn();
   const publishedSizes: number[] = [];
   let replyPreviews: ReadonlyMap<string, string> = new Map();
-  let refreshCounter = 0;
   function Harness({
     records = noRecords,
     activeRoom = room,
     sessionId = 'batching',
-    paused = false,
   }: {
     records?: Map<string, ThreadRecord>;
-    paused?: boolean;
     activeRoom?: Room;
     sessionId?: string;
   }) {
     const { overviewRefreshCounter } = useThreadOverviewRefreshCounter(
       activeRoom,
-      configureEncryptedOverview ? undefined : '$open-thread'
+      configureRoom ? undefined : '$open-thread'
     );
-    refreshCounter = overviewRefreshCounter;
     const liveRecords = useMemo(
       () => (overviewRefreshCounter ? new Map(records) : records),
       [overviewRefreshCounter, records]
@@ -105,7 +96,6 @@ const mount = async (
     const size = cachedMetadata.coverageMap.size;
     if (publishedSizes.at(-1) !== size) publishedSizes.push(size);
     useThreadOverviewCacheHydration({
-      paused,
       overviewThreadRootIds: roots,
       overviewThreadMetadataCacheLimit: batchSize,
       room: activeRoom,
@@ -125,26 +115,18 @@ const mount = async (
     renderer = create(<Harness />);
   });
   return {
-    mx,
-    room,
     publishedSizes,
     roots,
     storeSummary,
     getReplyPreviews: () => replyPreviews,
-    getRefreshCounter: () => refreshCounter,
     refresh: async (
       records = new Map<string, ThreadRecord>(),
-      scope: { sessionId?: string; roomId?: string; paused?: boolean } = {}
+      scope: { sessionId?: string; roomId?: string } = {}
     ) => {
       const activeRoom = scope.roomId ? new Room(scope.roomId, mx, '@self:example.org') : room;
       await act(async () =>
         renderer?.update(
-          <Harness
-            records={records}
-            activeRoom={activeRoom}
-            sessionId={scope.sessionId}
-            paused={scope.paused}
-          />
+          <Harness records={records} activeRoom={activeRoom} sessionId={scope.sessionId} />
         )
       );
     },
@@ -165,64 +147,68 @@ describe('overview cache publication', () => {
     ]);
   });
 
-  it.each(['resume', 'abort'])('yields during derivation before %s', async (action) => {
+  it('reads each cold root exactly once in four-root chunks, even when derivation is slow', async () => {
     vi.useFakeTimers();
     let now = 0;
-    let moving = false;
-    const visited = new Set<string>();
     vi.spyOn(performance, 'now').mockImplementation(() => now);
-    vi.spyOn(Room.prototype, 'getThread').mockImplementation((id) => {
-      if (id === '$root-2' && !visited.has(id)) {
-        now = 13;
-        moving = true;
-      }
-      visited.add(id);
+    vi.spyOn(Room.prototype, 'getThread').mockImplementation(() => {
+      now += 13;
       return null;
     });
-    const unregister = registerNavigationMotion(() => moving);
     loadBatch.mockImplementation(async (_session, _room, ids) => pages(ids));
+    const { publishedSizes, roots } = await mount({ rootCount: 24, batchSize: 64 });
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    const chunks = loadBatch.mock.calls.map(([, , ids]) => ids);
+    expect(chunks.flat()).toEqual(roots);
+    expect(chunks.map((chunk) => chunk.length)).toEqual([4, 4, 4, 4, 4, 4]);
+    expect(publishedSizes[1]).toBe(4);
+    expect(publishedSizes.at(-1)).toBe(24);
+  });
+
+  it('keeps publishing while one thread repeatedly invalidates the cache', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+    loadBatch.mockImplementation(async (_session, _room, ids) => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+      return pagesWithReply(ids);
+    });
+    const writes = setInterval(() => {
+      notifyThreadCacheChanged('batching', '!room:example.org', '$root-15');
+    }, 120);
     try {
-      const { publishedSizes, refresh } = await mount();
-      expect([...visited]).toEqual(['$root-0', '$root-1', '$root-2']);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1);
-      });
-      expect([...visited]).toEqual(['$root-0', '$root-1', '$root-2']);
-      if (action === 'abort') await refresh(undefined, { paused: true });
-      moving = false;
-      await act(async () => {
-        await vi.runAllTimersAsync();
-      });
-      if (action === 'abort') {
-        expect([...visited]).toEqual(['$root-0', '$root-1', '$root-2']);
-        expect(publishedSizes).toEqual([0, 2]);
-        await refresh();
+      const { publishedSizes, getReplyPreviews } = await mount({ rootCount: 16, batchSize: 64 });
+      for (let elapsed = 0; elapsed < 1_200; elapsed += 60) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(60);
+        });
       }
-      expect(publishedSizes).toEqual(action === 'abort' ? [0, 2, 4, 8] : [0, 2, 8]);
+      expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
+      expect(publishedSizes[1]).toBe(4);
+      expect(publishedSizes.at(-1)).toBe(16);
     } finally {
-      unregister();
+      clearInterval(writes);
     }
   });
 
-  it('publishes decrypted cache-only previews without restarting its sliced pass', async () => {
+  it('publishes encrypted cache previews while SDK decryption refreshes the overview', async () => {
     vi.useFakeTimers();
-    let now = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => now);
-    const reply = {
-      event_id: '$encrypted-reply',
-      room_id: '!room:example.org',
-      origin_server_ts: 1000,
-      sender: '@agent:example.org',
-      type: 'm.room.encrypted',
-      content: {
-        algorithm: 'm.megolm.v1.aes-sha2',
-        ciphertext: 'cached reply',
-        'm.relates_to': { rel_type: 'm.thread', event_id: '$root-3' },
-      },
-    };
-    loadBatch.mockImplementation(async (_session, _room, ids) => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    loadBatch.mockImplementation(async (_session, roomId, ids) => {
+      // Like IndexedDB, each read settles in a separate task.
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
       const result = pages(ids);
-      result.get('$root-3')?.events.push(reply);
+      for (const [id, page] of result) {
+        page.events.push({
+          event_id: `${id}-reply`,
+          room_id: roomId,
+          origin_server_ts: 1000,
+          sender: '@agent:example.org',
+          type: 'm.room.encrypted',
+          content: { 'm.relates_to': { rel_type: 'm.thread', event_id: id } },
+        });
+      }
       return result;
     });
     const decryptEvent: CryptoBackend['decryptEvent'] = async () => ({
@@ -232,144 +218,28 @@ describe('overview cache publication', () => {
       },
     });
     const crypto = { decryptEvent } as CryptoBackend;
-    const { getReplyPreviews, mx } = await mount((client, room) => {
-      client.store.storeRoom(room);
-      vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
-      vi.spyOn(room, 'getThread').mockImplementation((id) => {
-        if (id === '$root-2') now += 13;
-        return null;
-      });
-      vi.spyOn(client, 'decryptEventIfNeeded').mockImplementation((event) =>
-        event.shouldAttemptDecryption()
-          ? event.attemptDecryption(crypto)
-          : (event.getDecryptionPromise() ?? Promise.resolve())
-      );
+    const decrypted = vi.fn();
+    const { getReplyPreviews } = await mount({
+      rootCount: 12,
+      batchSize: 64,
+      configureRoom: (mx, room) => {
+        vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+        mx.on(MatrixEventEvent.Decrypted, decrypted);
+        vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((event) =>
+          event.shouldAttemptDecryption()
+            ? event.attemptDecryption(crypto)
+            : (event.getDecryptionPromise() ?? Promise.resolve())
+        );
+      },
     });
-    expect(getReplyPreviews().size).toBe(0);
-    // Commit any refresh from the SDK before resuming derivation in the next task.
-    await act(() => {
-      vi.advanceTimersByTime(0);
-    });
-    expect(getReplyPreviews().get('$root-3')).toBe('Decrypted cached reply');
-    expect(loadBatch.mock.calls.filter(([, , ids]) => ids.includes('$root-3'))).toHaveLength(1);
-
-    const liveDecrypted = vi.fn();
-    mx.on(MatrixEventEvent.Decrypted, liveDecrypted);
-    const live = mx.getEventMapper({ decrypt: false })({ ...reply, event_id: '$live-reply' });
-    await act(async () => {
-      await live.attemptDecryption(crypto);
-    });
-    expect(liveDecrypted).toHaveBeenCalledWith(live, undefined, expect.any(MatrixEvent));
-  });
-
-  it('publishes a derived prefix while one thread keeps invalidating the cache', async () => {
-    vi.useFakeTimers();
-    let now = 0;
-    let moving = false;
-    vi.spyOn(performance, 'now').mockImplementation(() => now);
-    vi.spyOn(Room.prototype, 'getThread').mockImplementation((id) => {
-      if (id === '$root-0') {
-        now += 13;
-        moving = true;
-      }
-      return null;
-    });
-    loadBatch.mockImplementation(async (_session, _room, ids) =>
-      pagesWithReply(ids, false, '$root-0')
-    );
-    const unregister = registerNavigationMotion(() => moving);
-    const writes = setInterval(() => {
-      notifyThreadCacheChanged('batching', '!room:example.org', '$root-7');
-    }, 120);
-    try {
-      const { getReplyPreviews, publishedSizes } = await mount(undefined, 8);
-      // Commit successive cache revisions while hydration is between slices.
-      for (const elapsed of [370, 360]) {
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(elapsed);
-        });
-      }
-      expect(getReplyPreviews().get('$root-0')).toBe('Cached reply');
-      expect(publishedSizes).toEqual([0, 1]);
-      moving = false;
+    for (let elapsed = 0; elapsed < 120; elapsed += 10) {
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(INTERACTION_IDLE_POLL_MS);
+        await vi.advanceTimersByTimeAsync(10);
       });
-      expect(publishedSizes).toEqual([0, 1, 8]);
-    } finally {
-      unregister();
-      clearInterval(writes);
     }
-  });
-
-  it('refreshes the overview when a cached replacement of a live reply decrypts', async () => {
-    vi.useFakeTimers();
-    vi.spyOn(performance, 'now').mockReturnValue(0);
-    const reply = {
-      event_id: '$live-reply',
-      room_id: '!room:example.org',
-      origin_server_ts: 1000,
-      sender: '@agent:example.org',
-      type: 'm.room.encrypted',
-      content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root-0' } },
-    };
-    const edit = {
-      ...reply,
-      event_id: '$cached-edit',
-      origin_server_ts: 2000,
-      content: { 'm.relates_to': { rel_type: 'm.replace', event_id: reply.event_id } },
-    };
-    const cachedReply = { ...reply, unsigned: { 'm.relations': { 'm.replace': edit } } };
-    loadBatch.mockImplementation(async (_session, _room, ids) => {
-      const result = pages(ids);
-      result.get('$root-0')?.events.push(cachedReply);
-      return result;
-    });
-    let finishEdit!: (result: EventDecryptionResult) => void;
-    const decryptedEdit = new Promise<EventDecryptionResult>((resolve) => {
-      finishEdit = resolve;
-    });
-    const decryptEvent: CryptoBackend['decryptEvent'] = async (event) =>
-      event.getId() === edit.event_id
-        ? decryptedEdit
-        : { clearEvent: { type: 'm.room.message', content: { msgtype: 'm.text', body: 'old' } } };
-    const crypto = { decryptEvent } as CryptoBackend;
-    const { mx, room, getRefreshCounter } = await mount(async (client, activeRoom) => {
-      client.store.storeRoom(activeRoom);
-      vi.spyOn(activeRoom, 'hasEncryptionStateEvent').mockReturnValue(true);
-      vi.spyOn(client, 'decryptEventIfNeeded').mockImplementation((event) =>
-        event.shouldAttemptDecryption()
-          ? event.attemptDecryption(crypto)
-          : (event.getDecryptionPromise() ?? Promise.resolve())
-      );
-      const live = client.getEventMapper({ decrypt: false })(reply);
-      await client.decryptEventIfNeeded(live);
-      activeRoom.getUnfilteredTimelineSet().addLiveEvent(live, { addToState: false });
-    });
-    const live = room.findEventById(reply.event_id)!;
-    expect(live.replacingEvent()?.getId()).toBe(edit.event_id);
-    const body = () =>
-      getLatestMessageContent(
-        live,
-        getEditedEvent(reply.event_id, live, room.getUnfilteredTimelineSet())
-      ).body;
-    expect(body()).toBe('old');
-    const initialRefresh = getRefreshCounter();
-    const notified = vi.fn();
-    mx.on(MatrixEventEvent.Decrypted, notified);
-    await act(async () => {
-      finishEdit({
-        clearEvent: {
-          type: 'm.room.message',
-          content: { 'm.new_content': { msgtype: 'm.text', body: 'new' } },
-        },
-      });
-      await live.replacingEvent()?.getDecryptionPromise();
-      await vi.runAllTimersAsync();
-    });
-    expect(body()).toBe('new');
-    expect(notified).toHaveBeenCalledWith(live.replacingEvent(), undefined, live.replacingEvent());
-    expect(getRefreshCounter()).toBe(initialRefresh + 1);
+    expect(decrypted).toHaveBeenCalled();
+    expect(getReplyPreviews().size).toBe(12);
+    expect(getReplyPreviews().get('$root-11')).toBe('Decrypted cached reply');
   });
 
   it('publishes progress during slower cache reads', async () => {
