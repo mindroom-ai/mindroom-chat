@@ -8,6 +8,7 @@ import {
   RoomEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 import {
   getSyncedEdit,
   getSyncedStreamStatus,
@@ -146,7 +147,7 @@ export const bindLiveReplyFrames = (
   };
   const onRedaction = (event: MatrixEvent) => {
     // Only a server redaction can end another sender's reply.
-    if (event.status || event.getWireType() !== EventType.RoomRedaction) return;
+    if (event.status || !matchesEnum(event.getWireType(), EventType.RoomRedaction)) return;
     const roomId = event.getRoomId();
     const target: unknown = event.event.redacts ?? event.getWireContent().redacts;
     if (roomId && typeof target === 'string' && store.get(roomId, target))
