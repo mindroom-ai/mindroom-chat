@@ -48,9 +48,7 @@ export const groupFlowItems = (items: readonly WorkflowGraphItem[]): WorkflowFlo
 export const stripGroupPrefix = (label: string, groupLabel: string | undefined): string => {
   if (!groupLabel || !label.startsWith(groupLabel)) return label;
   const suffix = label.slice(groupLabel.length);
-  const delimiter = [' — ', ' – ', ' - ', ': ', ' / ', ' · ', ' | ', ' '].find((d) =>
-    suffix.startsWith(d)
-  );
+  const delimiter = /^(?:\s*[/—–:·|-]|\s+)/.exec(suffix)?.[0];
   return delimiter ? suffix.slice(delimiter.length).trim() || label : label;
 };
 

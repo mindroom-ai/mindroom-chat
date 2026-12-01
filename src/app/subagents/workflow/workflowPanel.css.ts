@@ -244,6 +244,7 @@ export const GroupBox = style([
   { gap: space.S100, containerName: groupBox, containerType: 'inline-size' },
 ]);
 export const GroupHeader = style({ ...flexRow, flexWrap: 'wrap', gap: space.S200 });
+export const GroupTitle = style([StrongText, { minInlineSize: 0, overflowWrap: 'anywhere' }]);
 export const ProgressTrack = style({
   inlineSize: '100%',
   blockSize: toRem(3),

@@ -20,6 +20,7 @@ import { keepCancelsOf } from '../../matrix/state/sentCancels';
 import { subagentsPanelAtom } from '../../navigation/subagentsPanel';
 import * as AgentAvatarModule from '../AgentAvatar';
 import { WorkflowPanel } from './WorkflowPanel';
+import { GroupTitle } from './workflowPanel.css';
 
 const ROOM_ID = '!room:example.org';
 const AGENT = '@mindroom_panels:example.org';
@@ -216,6 +217,25 @@ describe('WorkflowPanel', () => {
         </MatrixClientProvider>
       </JotaiProvider>
     );
+
+  it('applies the wrapping title style to a long unbroken group name in Flow and Steps', () => {
+    const { mx, room } = makeClient();
+    const label = 'customer_identity_verification_workflow_integration_tests';
+    const groups = [
+      { id: 'n1', kind: 'parallel', label, phase: 0, parent: null, total: 0, done: 0, failed: 0 },
+    ];
+    getWorkflowRunStore(mx).ingest(ROOM_ID, AGENT, makeSnapshotFrame({ groups }), Date.now());
+    renderPanel(mx, room);
+    const expectWrappingTitle = () => {
+      expect(GroupTitle).toBeDefined();
+      expect([...screen.getByText(label).classList]).toEqual(
+        expect.arrayContaining(GroupTitle.split(' '))
+      );
+    };
+    expectWrappingTitle();
+    fireEvent.click(screen.getByRole('tab', { name: 'Steps 0' }));
+    expectWrappingTitle();
+  });
 
   it('shows a single saved agent step and attributes it to the card owner, not the sender', () => {
     const { mx, room } = makeClient();

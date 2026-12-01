@@ -162,6 +162,11 @@ describe('workflowGraphModel', () => {
     }
   );
 
+  it('strips unspaced slash and hyphen delimiters', () => {
+    expect(stripGroupPrefix('Model A/code', 'Model A')).toBe('code');
+    expect(stripGroupPrefix('Model A-logic', 'Model A')).toBe('logic');
+  });
+
   it('preserves whole labels, unrelated prefixes, and labels without a named parent', () => {
     expect(stripGroupPrefix('Cedar — ', 'Cedar')).toBe('Cedar — ');
     expect(stripGroupPrefix('Cedarwood — Check', 'Cedar')).toBe('Cedarwood — Check');

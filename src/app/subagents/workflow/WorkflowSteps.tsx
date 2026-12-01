@@ -86,7 +86,7 @@ export function GroupHeaderRow({
       <Text
         as="span"
         size={compact ? 'T200' : 'T300'}
-        className={css.StrongText}
+        className={css.GroupTitle}
         {...ownDirectionLine}
       >
         {group.label ?? kind}
