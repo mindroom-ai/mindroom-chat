@@ -86,6 +86,7 @@ const state = vi.hoisted(() => ({
   onThreadViewUnmount: undefined as (() => void) | undefined,
   timelineMounts: 0,
   viewMode: 'compact',
+  threadColumns: false,
   headerProps: [] as Array<{ passive?: boolean; openThreadId?: string; threadId?: string }>,
 }));
 
@@ -119,6 +120,7 @@ vi.mock('./useRoomViewThreadState', () => ({
     state.enterLiveForwardPeek = opts.enterLiveForwardPeek;
     return {
       viewMode: state.viewMode,
+      threadColumns: state.threadColumns,
       handleToggleForMe: toggleForMe,
       effectiveThreadId: state.thread,
       handleExitThread: () => undefined,
@@ -375,6 +377,7 @@ beforeEach(() => {
   state.onThreadViewUnmount = undefined;
   state.timelineMounts = 0;
   state.viewMode = 'compact';
+  state.threadColumns = false;
   state.headerProps = [];
   localStorage.clear();
   vi.stubGlobal('PointerEvent', TestPointerEvent);
@@ -1130,11 +1133,16 @@ it('keeps the phone room timeline mounted as the visible view changes', () => {
   expect(state.timelineMounts).toBe(1);
 });
 
-it.each(['classic', 'threaded'] as const)(
-  'unmounts the phone %s room timeline behind a filling thread',
-  (mode) => {
+it.each([
+  { mode: 'classic', columns: false },
+  { mode: 'threaded', columns: false },
+  { mode: 'compact', columns: true },
+])(
+  'unmounts the phone $mode timeline (columns: $columns) behind a filling thread',
+  ({ mode, columns }) => {
     state.thread = undefined;
     state.viewMode = mode;
+    state.threadColumns = columns;
     const { rerender } = renderView({}, ScreenSize.Mobile);
     const messages = screen.getByTestId('messages');
     state.thread = '$thread';

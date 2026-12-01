@@ -344,7 +344,7 @@ export function RoomView({
   );
   // Every open thread (or cross-room fork draft) shows in the column: beside the room's messages
   // while the person chose that (or a second thread shows) and the page has room, else filling
-  // the page, over the room's conversation. Only phone Compact stays mounted under it.
+  // the page, over the room's conversation. Only the vertical phone Compact overview stays mounted under it.
   columnOpenRef.current = columnOpen;
   const columnFills = columnOpen && threadFillsPage;
   columnFillsRef.current = columnFills;
@@ -690,7 +690,7 @@ export function RoomView({
         passive={peekingOnly}
         bottomNotice={!hidden}
         collapsed={columnFills && liveLayer === null}
-        keepAliveOnCollapse={phone && viewMode === 'compact'}
+        keepAliveOnCollapse={phone && viewMode === 'compact' && !threadState.threadColumns}
         conversationRef={conversationRef}
       >
         <ConversationCover key={roomId} room={room} conversationRef={conversationRef} />
