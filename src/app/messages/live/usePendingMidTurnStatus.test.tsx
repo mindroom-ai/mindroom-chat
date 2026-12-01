@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createClient, RelationType, Room, RoomEvent } from 'matrix-js-sdk';
+import { ClientEvent, createClient, MatrixEvent, RelationType, Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import type { LivePendingMidTurnState } from '../../matrix/protocol/liveFrame';
 import { MidTurnLiveChip } from '../agent-run/MidTurnLiveChip';
+import { bindLiveReplyFrames } from './bindLiveReplyFrames';
 import { getLiveReplyStore } from './liveReplyStore';
 import { usePendingMidTurnStatus } from './usePendingMidTurnStatus';
 
@@ -12,66 +14,76 @@ const USER = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
 const ROOM = '!room:example.org';
 const SID = '1761858000123-0a1b2c3d';
-const BODY = { msgtype: 'm.text', body: 'Looking it up.' };
+const WAITING = '$waiting';
+let cleanup: (() => void) | undefined;
+afterEach(() => cleanup?.());
 
 const setup = (enabled = true) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
   const room = new Room(ROOM, mx, USER);
   mx.store.storeRoom(room);
+  const stopEdits = keepSyncedEdits(mx);
+  const stopFrames = bindLiveReplyFrames(mx);
   const store = getLiveReplyStore(mx);
+  const watch = vi.spyOn(store, 'subscribePendingMidTurn');
   const container = document.createElement('div');
   const root = createRoot(container);
   const ordinaryRenders = vi.fn();
-  const watch = vi.spyOn(store, 'subscribePendingMidTurn');
-  const event = (id: string, content: Record<string, unknown>, ts: number) =>
-    mx.getEventMapper()({
-      event_id: id,
-      room_id: ROOM,
-      sender: AGENT,
-      type: 'm.room.message',
-      origin_server_ts: ts,
-      content,
-    });
-  const reply = event('$reply', { ...BODY, 'io.mindroom.stream_status': 'streaming' }, 1000);
-  room.getUnfilteredTimelineSet().addLiveEvent(reply, { addToState: false });
 
   function Row({ eventId }: { eventId: string }) {
-    if (eventId === '$ordinary') ordinaryRenders();
+    if (eventId !== WAITING) ordinaryRenders();
     const state = usePendingMidTurnStatus(mx, room, eventId, enabled);
     return <MidTurnLiveChip state={state} />;
   }
   act(() =>
     root.render(
       <>
-        <Row eventId="$waiting" />
+        <Row eventId={WAITING} />
         <Row eventId="$ordinary" />
       </>
     )
   );
   cleanup = () => {
     act(() => root.unmount());
-    store.clear();
+    stopFrames();
+    stopEdits();
   };
-  const ingest = (state: LivePendingMidTurnState, seq = 0, sender = AGENT) =>
+  const emit = (type: string, content: Record<string, unknown>, sender = AGENT) => {
+    mx.emit(
+      ClientEvent.Event,
+      new MatrixEvent({ type, content, sender, room_id: ROOM, origin_server_ts: Date.now() })
+    );
+  };
+  const send = (state: LivePendingMidTurnState, reply = '$reply', seq = 0) =>
+    act(async () => {
+      emit('io.mindroom.live', {
+        v: 1,
+        reply,
+        sid: SID,
+        seq,
+        snapshot: {
+          md: '',
+          reasoning: '',
+          tools: [],
+          status: 'streaming',
+          activity: '',
+          pending_mid_turn: [{ event_id: WAITING, state }],
+        },
+      });
+    });
+  const finish = (replyId: string, sender = AGENT) =>
     act(() => {
-      store.ingest(
-        ROOM,
-        sender,
+      emit(
+        'm.room.message',
         {
-          reply: '$reply',
-          sid: SID,
-          seq,
-          snapshot: {
-            md: '',
-            reasoning: '',
-            tools: [],
-            status: 'streaming',
-            activity: '',
-            segments: [],
-            pending_mid_turn: [{ event_id: '$waiting', state }],
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: replyId },
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: 'Done.',
+            'io.mindroom.stream_status': 'completed',
           },
         },
-        Date.now()
+        sender
       );
     });
   return {
@@ -79,62 +91,53 @@ const setup = (enabled = true) => {
     store,
     watch,
     ordinaryRenders,
-    reply,
-    event,
-    ingest,
-    chip: () => container.querySelector('[role="status"]'),
+    send,
+    finish,
+    region: () => container.querySelector('[role="status"]'),
   };
 };
 
-let cleanup: (() => void) | undefined;
-afterEach(() => cleanup?.());
-
 describe('MidTurnLiveChip from live frames', () => {
-  it('shows queued and steering, then clears on a durable replacement without waiting for expiry', () => {
-    const { room, store, ordinaryRenders, reply, event, ingest, chip } = setup();
-    const idleListeners = room.listenerCount(RoomEvent.Timeline);
+  it('fills the existing polite region and clears it on completion of an unloaded reply', async () => {
+    const { room, store, ordinaryRenders, send, finish, region } = setup();
+    const idle = region();
+    expect(idle?.getAttribute('aria-live')).toBe('polite');
+    expect(idle?.getAttribute('aria-atomic')).toBe('true');
+    expect(idle?.textContent).toBe('');
+    expect(idle?.hasAttribute('data-mid-turn-status')).toBe(false);
     ordinaryRenders.mockClear();
-    ingest('queued');
-    expect(chip()?.textContent).toBe('Queued · waiting for reply');
-    expect(room.listenerCount(RoomEvent.Timeline)).toBe(idleListeners + 1);
-    ingest('steering', 1);
-    expect(chip()?.textContent).toBe('Steering after current step…');
+
+    await send('queued');
+    expect(region()).toBe(idle);
+    expect(region()?.textContent).toBe('Queued · waiting for reply');
+    await send('steering', '$reply', 1);
+    expect(region()?.textContent).toBe('Steering after current step…');
     expect(ordinaryRenders).not.toHaveBeenCalled();
 
-    act(() =>
-      reply.makeReplaced(
-        event(
-          '$edit',
-          {
-            ...BODY,
-            'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
-            'm.new_content': { ...BODY, 'io.mindroom.stream_status': 'completed' },
-          },
-          2000
-        )
-      )
-    );
-    expect(store.getPendingMidTurn(ROOM, '$waiting')?.state).toBe('steering');
-    expect(chip()).toBeNull();
+    expect(room.findEventById('$reply')).toBeUndefined();
+    finish('$reply', USER);
+    expect(region()?.getAttribute('data-mid-turn-status')).toBe('steering');
+    finish('$reply');
+    expect(store.getPendingMidTurn(ROOM, WAITING)).toBeUndefined();
+    expect(region()).toBe(idle);
+    expect(region()?.textContent).toBe('');
+    await send('steering', '$reply', 2);
+    expect(region()?.textContent).toBe('');
   });
 
-  it('clears on drop and detaches the reply listeners', () => {
-    const { room, store, ingest, chip } = setup();
-    const idleListeners = room.listenerCount(RoomEvent.Timeline);
-    ingest('queued');
-    expect(chip()?.getAttribute('data-mid-turn-status')).toBe('queued');
-    act(() => store.drop(ROOM, '$reply'));
-    expect(chip()).toBeNull();
-    expect(room.listenerCount(RoomEvent.Timeline)).toBe(idleListeners);
+  it('falls back immediately to the other active reply when the steering reply finishes', async () => {
+    const { send, finish, region } = setup();
+    await send('steering', '$a');
+    await send('queued', '$b');
+    expect(region()?.getAttribute('data-mid-turn-status')).toBe('steering');
+    finish('$a');
+    expect(region()?.getAttribute('data-mid-turn-status')).toBe('queued');
   });
 
-  it.each([false, true])(
-    'ignores pending status when disabled or sent by a foreign agent (enabled: %s)',
-    (enabled) => {
-      const { watch, ingest, chip } = setup(enabled);
-      ingest('queued', 0, enabled ? '@mindroom_helper:elsewhere.test' : AGENT);
-      if (!enabled) expect(watch).not.toHaveBeenCalled();
-      expect(chip()).toBeNull();
-    }
-  );
+  it('does not subscribe to pending status when disabled', async () => {
+    const { watch, send, region } = setup(false);
+    await send('queued');
+    expect(watch).not.toHaveBeenCalled();
+    expect(region()?.textContent).toBe('');
+  });
 });

@@ -49,15 +49,35 @@ describe('live reply frames', () => {
     });
   });
 
+  it('ignores future pending states without rejecting the snapshot or its next delta', () => {
+    const future = { event_id: '$future', state: 'paused' };
+    const queued = { event_id: '$waiting', state: 'queued' };
+    const parsed = parseLiveFrame(
+      frame({ snapshot: { ...docs, pending_mid_turn: [future, queued] } })
+    );
+    const update = parseLiveFrame(
+      frame({ delta: { activity: 'Still working', pending_mid_turn: [future] } })
+    );
+    if (!parsed || !('snapshot' in parsed) || !update || !('delta' in update)) {
+      throw new Error('Expected a snapshot and delta');
+    }
+    expect(parsed.snapshot.pending_mid_turn).toEqual([queued]);
+    expect(applyLiveDelta(parsed.snapshot, update.delta)).toEqual({
+      ...docs,
+      activity: 'Still working',
+      pending_mid_turn: [],
+    });
+  });
+
   it.each(
     [
       null,
       [0],
       [{ state: 'queued' }],
       [{ event_id: '', state: 'steering' }],
-      [{ event_id: '$waiting', state: 'done' }],
+      [{ event_id: '$waiting', state: 1 }],
       [
-        { event_id: '$waiting', state: 'queued' },
+        { event_id: '$waiting', state: 'paused' },
         { event_id: '$waiting', state: 'steering' },
       ],
     ].map((pending) => ({ pending }))

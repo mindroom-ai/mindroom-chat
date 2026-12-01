@@ -1014,12 +1014,8 @@ export function Message({
   const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isMindroomAgentUserIdForViewer(senderId, client.getUserId() ?? undefined);
-  const midTurnStatus = usePendingMidTurnStatus(
-    client,
-    room,
-    eventId,
-    !toolRows && confirmed && !edit && !onOpenInOriginalThread
-  );
+  const showMidTurn = !toolRows && confirmed && !edit && !onOpenInOriginalThread;
+  const midTurnStatus = usePendingMidTurnStatus(client, room, eventId, showMidTurn);
   // The sender edits their own confirmed text messages, long texts included.
   const canEdit = !!onEditId && confirmed && canEditEvent(client, mEvent);
   const startEdit = () => onEditId?.(eventId);
@@ -1170,7 +1166,7 @@ export function Message({
         ) : (
           children
         )}
-        {midTurnStatus && <MidTurnLiveChip state={midTurnStatus} />}
+        {showMidTurn && <MidTurnLiveChip state={midTurnStatus} />}
         {reactions}
       </>
     );

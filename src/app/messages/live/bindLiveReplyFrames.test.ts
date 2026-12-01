@@ -1,8 +1,9 @@
 import { EventEmitter } from 'events';
-import { ClientEvent, MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, MatrixEventEvent, type MatrixClient } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { bindLiveReplyFrames } from './bindLiveReplyFrames';
 import { LiveReplyStore } from './liveReplyStore';
 
@@ -51,10 +52,17 @@ const createClient = ({ encrypted }: { encrypted: boolean }) => {
       return { clearEvent: { ...result, room_id: ROOM } };
     },
   };
+  const loaded = new Map<string, MatrixEvent>();
   const mx = Object.assign(emitter, {
     getUserId: () => VIEWER,
     getRoom: vi.fn((roomId: string) =>
-      roomId === ROOM ? { hasEncryptionStateEvent: () => encrypted } : null
+      roomId === ROOM
+        ? {
+            hasEncryptionStateEvent: () => encrypted,
+            redactedBundledEdits: new Set<string>(),
+            findEventById: (id: string) => loaded.get(id),
+          }
+        : null
     ),
     decryptEventIfNeeded: vi.fn(async (event: MatrixEvent) => {
       decrypted.push(event);
@@ -63,7 +71,12 @@ const createClient = ({ encrypted }: { encrypted: boolean }) => {
   }) as unknown as MatrixClient;
   const store = new LiveReplyStore();
   const ingest = vi.spyOn(store, 'ingest');
-  const unbind = bindLiveReplyFrames(mx, store);
+  const stopEdits = keepSyncedEdits(mx);
+  const stopFrames = bindLiveReplyFrames(mx, store);
+  const unbind = () => {
+    stopFrames();
+    stopEdits();
+  };
   const receive = (content: unknown, { sender = AGENT, ts = 1234, roomId = ROOM } = {}) => {
     mx.emit(
       ClientEvent.Event,
@@ -76,7 +89,7 @@ const createClient = ({ encrypted }: { encrypted: boolean }) => {
       })
     );
   };
-  return { mx, store, ingest, unbind, receive, decryptions, decrypted };
+  return { mx, store, loaded, ingest, unbind, receive, decryptions, decrypted };
 };
 
 // Lets the frame queue run its promise turns.
@@ -220,5 +233,76 @@ describe('bindLiveReplyFrames', () => {
     await settle();
 
     expect(store.get(ROOM, '$reply')).toBeUndefined();
+  });
+
+  it('drops the synced redaction target in its own room', async () => {
+    const { mx, store, receive } = bind({ encrypted: false });
+    receive(snapshotFrame);
+    await settle();
+    expect(store.get(ROOM, '$reply')).toBeDefined();
+    const redact = (room_id: string) =>
+      mx.emit(
+        ClientEvent.Event,
+        new MatrixEvent({
+          type: 'm.room.redaction',
+          room_id,
+          sender: VIEWER,
+          content: { redacts: '$reply' },
+        })
+      );
+    redact('!other:example');
+    expect(store.get(ROOM, '$reply')).toBeDefined();
+    redact(ROOM);
+    expect(store.get(ROOM, '$reply')).toBeUndefined();
+  });
+
+  it('rechecks terminal status when a durable edit decrypts during a pending frame', async () => {
+    const { mx, store, receive, decryptions } = bind({ encrypted: true });
+    const lateFrame = deferred<Decryption>();
+    decryptions.set('start', Promise.resolve({ type: 'io.mindroom.live', content: snapshotFrame }));
+    decryptions.set('late', lateFrame.promise);
+    receive({ encrypted: megolm('start') });
+    await settle();
+    receive({ encrypted: megolm('late') });
+    const edit = new MatrixEvent({
+      type: 'm.room.encrypted',
+      sender: AGENT,
+      room_id: ROOM,
+      content: { ...megolm('edit'), 'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' } },
+    });
+    mx.emit(ClientEvent.Event, edit);
+    expect(store.get(ROOM, '$reply')).toBeDefined();
+    decryptions.set(
+      'edit',
+      Promise.resolve({
+        type: 'm.room.message',
+        content: {
+          'm.new_content': { 'io.mindroom.stream_status': 'completed' },
+        },
+      })
+    );
+    await mx.decryptEventIfNeeded(edit);
+    mx.emit(MatrixEventEvent.Decrypted, edit);
+    expect(store.get(ROOM, '$reply')).toBeUndefined();
+    lateFrame.resolve({ type: 'io.mindroom.live', content: { ...snapshotFrame, seq: 1 } });
+    await settle();
+    expect(store.get(ROOM, '$reply')).toBeUndefined();
+  });
+
+  it('does not ingest a frame over a loaded reply that already ended', async () => {
+    const { loaded, receive, ingest } = bind({ encrypted: false });
+    loaded.set(
+      '$reply',
+      new MatrixEvent({
+        event_id: '$reply',
+        type: 'm.room.message',
+        sender: AGENT,
+        room_id: ROOM,
+        content: { 'io.mindroom.stream_status': 'completed' },
+      })
+    );
+    receive(snapshotFrame);
+    await settle();
+    expect(ingest).not.toHaveBeenCalled();
   });
 });

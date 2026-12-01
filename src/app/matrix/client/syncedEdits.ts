@@ -71,15 +71,20 @@ const isRedactedBundledEdit = (edit: MatrixEvent): boolean => {
   return !!editId && !!client?.getRoom(edit.getRoomId())?.redactedBundledEdits.has(editId);
 };
 
-/** Whether `edit` ends its reply's stream, by the status in the clear or the decrypted content. */
-const isFinishingEdit = (edit: MatrixEvent): boolean => {
+/** The status the sync sent in the clear, or in the edit's decrypted content. */
+export const getSyncedStreamStatus = (edit: MatrixEvent): string | undefined => {
   // Optional calls: thread tests pass edit stand-ins without wire content or decryption state.
-  const readable = !edit.isDecryptionFailure?.();
-  const status =
+  return (
     getStreamStatusFromContent(edit.getWireContent?.() ?? {}) ??
-    (readable ? getStreamStatusFromContent(edit.getContent()) : undefined);
+    (!edit.isDecryptionFailure?.() ? getStreamStatusFromContent(edit.getContent()) : undefined)
+  );
+};
+
+/** Whether `edit` ends its reply's stream, by the status in the clear or the decrypted content. */
+export const isFinishingEdit = (edit: MatrixEvent): boolean => {
+  const status = getSyncedStreamStatus(edit);
   if (status) return TERMINAL_STREAM_STATUSES.has(status);
-  return readable && hasTerminalStreamMetadata(edit.getContent());
+  return !edit.isDecryptionFailure?.() && hasTerminalStreamMetadata(edit.getContent());
 };
 
 /**
@@ -138,6 +143,17 @@ export const hasStreamEnded = (reply: MatrixEvent): boolean => {
   const finish = replyId ? finishes.get(replyId) : undefined;
   if (!finish || finish.sender !== reply.getSender()) return false;
   return finish.ts >= (reply.replacingEvent?.() ?? reply).getTs();
+};
+
+/** A synced finish by this client and sender, even if the original reply is off-page. */
+export const hasSyncedStreamEnded = (
+  mx: MatrixClient,
+  replyId: string,
+  sender: string,
+  latestActiveTs = -Infinity
+): boolean => {
+  const finish = finishes.get(replyId);
+  return mx === client && finish?.sender === sender && finish.ts >= latestActiveTs;
 };
 
 const keepNewer = (edits: Map<string, MatrixEvent>, eventId: string, edit: MatrixEvent) => {

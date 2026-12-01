@@ -62,7 +62,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
-const isStatus = (value: unknown): value is string =>
+export const isLiveReplyStatus = (value: unknown): value is string =>
   typeof value === 'string' && LIVE_STATUSES.has(value);
 
 const parseTools = (value: unknown): ToolTraceEvent[] | null =>
@@ -79,15 +79,18 @@ const parseCompactions = (value: unknown): unknown[] | null =>
 
 const parsePendingMidTurn = (value: unknown): LivePendingMidTurn[] | null => {
   if (!Array.isArray(value)) return null;
-  const entries = new Map<string, LivePendingMidTurn>();
+  const seen = new Set<string>();
+  const entries: LivePendingMidTurn[] = [];
   for (const item of value as unknown[]) {
     if (!isRecord(item)) return null;
     const { event_id, state } = item;
-    if (typeof event_id !== 'string' || !event_id || entries.has(event_id)) return null;
-    if (state !== 'queued' && state !== 'steering') return null;
-    entries.set(event_id, { event_id, state });
+    if (typeof event_id !== 'string' || !event_id || seen.has(event_id)) return null;
+    if (typeof state !== 'string') return null;
+    seen.add(event_id);
+    // An older client ignores states it cannot show, not the reply's other live documents.
+    if (state === 'queued' || state === 'steering') entries.push({ event_id, state });
   }
-  return [...entries.values()];
+  return entries;
 };
 
 const parseSplice = (value: unknown): LiveSplice | null => {
@@ -123,7 +126,12 @@ const parseSnapshot = (value: unknown): LiveDocs | null => {
   const pending =
     'pending_mid_turn' in value ? parsePendingMidTurn(value.pending_mid_turn) : undefined;
   if (typeof md !== 'string' || typeof reasoning !== 'string' || !tools) return null;
-  if (!isStatus(status) || typeof activity !== 'string' || !segments || compactions === null) {
+  if (
+    !isLiveReplyStatus(status) ||
+    typeof activity !== 'string' ||
+    !segments ||
+    compactions === null
+  ) {
     return null;
   }
   if (pending === null) return null;
@@ -158,7 +166,7 @@ const parseDelta = (value: unknown): LiveDelta | null => {
     delta.tools = tools;
   }
   if ('status' in value) {
-    if (!isStatus(value.status)) return null;
+    if (!isLiveReplyStatus(value.status)) return null;
     delta.status = value.status;
   }
   if ('activity' in value) {

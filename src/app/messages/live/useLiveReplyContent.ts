@@ -15,7 +15,12 @@ import {
   toolStartedAt,
   type ToolTraceEvent,
 } from '../../matrix/protocol/toolTrace';
-import { compareLiveOrder, type LiveDocs, type LiveOrder } from '../../matrix/protocol/liveFrame';
+import {
+  compareLiveOrder,
+  isLiveReplyStatus,
+  type LiveDocs,
+  type LiveOrder,
+} from '../../matrix/protocol/liveFrame';
 import {
   getCachedLongTextContent,
   getLongTextSource,
@@ -39,7 +44,6 @@ export const LIVE_COMPACTIONS_KEY = 'io.mindroom.live_compactions';
 /** On durable progress edits: the warm-up lines after the body, one `<p>` each in the HTML. */
 const WARMUP_SUFFIX_KEY = 'io.mindroom.warmup_suffix';
 const LONG_TEXT_KEY = 'io.mindroom.long_text';
-const LIVE_DURABLE_STATUSES = new Set(['pending', 'streaming']);
 
 const getLiveCheckpoint = (content: IContent): LiveOrder | undefined => {
   const newContent = isRecord(content['m.new_content']) ? content['m.new_content'] : undefined;
@@ -61,7 +65,7 @@ export const getLiveVerdict = (
 ): 'show' | 'wait' | 'drop' => {
   if (event.isRedacted() || entry.sender !== event.getSender()) return 'drop';
   const status = getStreamStatusFromContent(content);
-  if (!status || !LIVE_DURABLE_STATUSES.has(status)) return 'drop';
+  if (!isLiveReplyStatus(status)) return 'drop';
   if (now - entry.lastFrameAt >= LIVE_REPLY_FRESHNESS_MS) return 'drop';
   const checkpoint = getLiveCheckpoint(content);
   // The entry stays: the frames after the checkpoint still apply to it.
@@ -225,7 +229,7 @@ const isEarlierState = (
   shown: { docs: LiveDocs; order: LiveOrder }
 ): boolean => {
   const status = getStreamStatusFromContent(content);
-  if (event.isRedacted() || !status || !LIVE_DURABLE_STATUSES.has(status)) return false;
+  if (event.isRedacted() || !isLiveReplyStatus(status)) return false;
   const { md } = shown.docs;
   const checkpoint = getLiveCheckpoint(content);
   // The reply is at least as new as the frame, whatever its text shows.
@@ -291,8 +295,7 @@ export const useLiveReplyContent = (
   // grows or pauses.
   const replyIdentity = roomId && replyId ? `${roomId}\0${replyId}` : undefined;
   const status = getStreamStatusFromContent(content);
-  const durableStreaming =
-    !!event && !event.isRedacted() && !!status && LIVE_DURABLE_STATUSES.has(status);
+  const durableStreaming = !!event && !event.isRedacted() && isLiveReplyStatus(status);
   const shownRef = useRef<{ identity: string | undefined; docs: LiveDocs; order: LiveOrder }>(
     undefined
   );

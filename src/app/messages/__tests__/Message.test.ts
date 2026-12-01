@@ -70,6 +70,7 @@ vi.mock('../agent-run/ModelBadge.css', () => ({
 }));
 
 vi.mock('../agent-run/MidTurnLiveChip.css', () => ({
+  Idle: 'IdleChip',
   Chip: { queued: 'Queued', steering: 'Steering' },
   Icon: 'ChipIcon',
   Label: 'ChipLabel',
@@ -479,11 +480,15 @@ const renderMessage = async (
     eventId = '$event',
     resolvedMessageContent,
     serverActions = false,
+    edit = false,
+    onOpenInOriginalThread,
   }: {
     collapse?: boolean;
     eventId?: string;
     resolvedMessageContent?: Record<string, unknown>;
     serverActions?: boolean;
+    edit?: boolean;
+    onOpenInOriginalThread?: () => void;
   } = {}
 ): Promise<RenderedMessage> => {
   const Message = await getMessageComponent();
@@ -503,6 +508,8 @@ const renderMessage = async (
           canPinEvent: serverActions,
           canSendReaction: serverActions,
           resolvedMessageContent,
+          edit,
+          onOpenInOriginalThread,
           messageLayout: MessageLayout.Modern,
           messageSpacing: '400',
           onUserClick: vi.fn(),
@@ -522,6 +529,24 @@ const renderMessage = async (
 
 const hasSpanText = (renderer: ReactTestRenderer, text: string): boolean =>
   renderer.root.findAllByType('span').some((node) => node.children.join('') === text);
+
+it.each([
+  { name: 'confirmed human message', enabled: true },
+  { name: 'agent reply', sender: '@mindroom_helper:example.org' },
+  { name: 'local echo', eventId: '~sending' },
+  { name: 'message being edited', edit: true },
+  { name: 'read-only fork prefix', onOpenInOriginalThread: () => undefined },
+])(
+  'mounts a mid-turn live region only on eligible rows: $name',
+  async ({ enabled, sender, name: _name, ...options }) => {
+    if (sender) messageSender = sender;
+    const { renderer } = await renderMessage({ msgtype: 'm.text', body: 'A message.' }, options);
+    expect(renderer.root.findAllByType('div').some((node) => node.props.role === 'status')).toBe(
+      !!enabled
+    );
+    act(() => renderer.unmount());
+  }
+);
 
 const getButtonByText = (
   renderer: ReactTestRenderer,
