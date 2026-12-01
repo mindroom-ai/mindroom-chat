@@ -81,6 +81,23 @@ describe('authenticated image rendering on Capacitor', () => {
     expect(container.querySelector('img')?.getAttribute('alt')).toBe('sticker');
   });
 
+  it('drops the old account’s object URL when the client changes but the source does not', async () => {
+    const src = `${HS}/_matrix/client/v1/media/download/hs.test/sticker`;
+    const next = createClient({ baseUrl: HS, userId: '@next:hs.test', accessToken: 'next-token' });
+    renderWithProviders(<AuthenticatedImage client={mx} src={src} alt="sticker" />);
+    await settle();
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:cap-1');
+
+    renderWithProviders(<AuthenticatedImage client={next} src={src} alt="sticker" />);
+    expect(container.querySelector('img')).toBeNull();
+    await settle();
+    expect(fetchMock).toHaveBeenLastCalledWith(src, {
+      headers: { Authorization: 'Bearer next-token' },
+      cache: 'no-store',
+    });
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:cap-2');
+  });
+
   it('shows provider fallback while fetching ModelIcon and swaps to the fetched object URL', async () => {
     renderWithProviders(
       <ModelIcon provider="OpenAI" id="fast-model" iconUrl="mxc://hs.test/model-icon" size={24} />

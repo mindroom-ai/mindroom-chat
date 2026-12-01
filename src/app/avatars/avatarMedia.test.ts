@@ -112,13 +112,13 @@ describe('avatarNeedsFetch', () => {
     expect(avatarNeedsFetch(client(), AUTHED, { versions: ['v1.11'] })).toBe(true);
   });
 
-  it('keeps direct image loading in the Electron desktop app even on capacitor://localhost', () => {
+  it('fetches immediately in Electron without a service worker', () => {
     vi.stubGlobal('navigator', {});
     vi.stubGlobal('window', {
-      location: { protocol: 'capacitor:' },
+      location: { protocol: 'https:' },
       mindroomDesktop: { onShellEvent: vi.fn(() => vi.fn()) },
     });
-    expect(avatarNeedsFetch(client(), AUTHED, { versions: ['v1.11'] })).toBe(false);
+    expect(avatarNeedsFetch(client(), AUTHED, { versions: ['v1.11'] })).toBe(true);
   });
 
   it('lets the image try first where there is no service worker API outside Capacitor', () => {
@@ -260,6 +260,7 @@ describe('fetchAvatar', () => {
         })
     );
     const pending = fetchAvatar(client(), AUTHED);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     void clearFetchedAvatars('@alice:hs.test');
     finish(new Response(new Blob(['png']), { status: 200 }));
 

@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   readSnapshot: vi.fn(),
   waitForServiceWorkerControl: vi.fn(),
   forgetAvatars: vi.fn(),
+  forgetLegacyAvatars: vi.fn(),
   startMemorySampler: vi.fn(),
 }));
 
@@ -112,6 +113,7 @@ vi.mock('./app/plugins/registry', () => ({}));
 
 vi.mock('./sw/avatarCache', () => ({
   forgetAvatars: mocks.forgetAvatars,
+  forgetLegacyAvatars: mocks.forgetLegacyAvatars,
 }));
 
 vi.mock('./app/plugins/pluginStorage', () => ({
@@ -196,6 +198,7 @@ describe('application bootstrap', () => {
 
     await import('./index');
 
+    expect(mocks.forgetLegacyAvatars).toHaveBeenCalledOnce();
     expect(mocks.forgetAvatars).toHaveBeenCalledTimes(deletes);
   });
 
@@ -303,7 +306,6 @@ describe('application bootstrap', () => {
           listeners.push(listener);
           return () => undefined;
         }),
-        setMediaSession: vi.fn(() => ({ ok: true as const, value: undefined })),
         startSignIn: vi.fn(async () => ({ ok: true as const, value: '' })),
         openSignIn: vi.fn(async () => ({ ok: true as const, value: undefined })),
         showMainWindow: vi.fn(async () => ({ ok: true as const, value: undefined })),
@@ -328,7 +330,6 @@ describe('application bootstrap', () => {
         expect(document.documentElement.dataset.shell).toBe('desktop');
         expect(document.documentElement.hasAttribute('data-custom-titlebar')).toBe(customTitlebar);
         expect(persist).toHaveBeenCalledOnce();
-        expect(bridge.setMediaSession).toHaveBeenCalledWith(null);
         expect(mocks.registerNativeAppUrlCallbacks).toHaveBeenCalledWith(bridge.appUrl);
         expect(mocks.installFlightRecorder).toHaveBeenCalledOnce();
         expect(mocks.initializeDeepTraceRecorder).toHaveBeenCalledOnce();

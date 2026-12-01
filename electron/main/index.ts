@@ -31,7 +31,6 @@ import {
   setQuitting,
   showMainWindow,
 } from './mainWindow';
-import { installMediaAuth } from './mediaAuth';
 import { buildMenuTemplate, toggleWindowDevTools } from './menu';
 import { createQuickCapture, type QuickCaptureHandle } from './quickCapture';
 import {
@@ -69,13 +68,8 @@ if (refusedUnsandboxed) {
 }
 
 if (!refusedUnsandboxed) {
-  // Prevent dedicated worker fetches from inheriting their creator's main frame in webRequest.
-  app.commandLine.appendSwitch(
-    'disable-features',
-    [app.commandLine.getSwitchValue('disable-features'), 'UseAncestorRenderFrameForWorker']
-      .filter(Boolean)
-      .join(',')
-  );
+  // Keep opaque sandboxed frames out of the main frame's HTTP cache.
+  app.commandLine.appendSwitch('enable-features', 'SplitCacheByNetworkIsolationKey');
 
   registerBundleScheme();
 
@@ -233,6 +227,7 @@ const initializeApp = (): void => {
           : undefined,
     preload: path.join(__dirname, 'preload.cjs'),
     isQuitting,
+    onBeforeRelaunch: prepareForQuit,
     getMainWindow,
     resolution: desktopHelperResolution,
     isTestHelper: Boolean(desktopHelperOverride),
@@ -532,18 +527,12 @@ const initializeApp = (): void => {
       return { ok: true, value: undefined };
     }
   );
-  const forgetMedia = installMediaAuth(session.defaultSession, appWindows);
   app.on('web-contents-created', (_e, wc) => {
-    const forget = () => forgetMedia(wc.id);
     const clearMainBadge = () => {
       if (wc === getMainWindow()?.webContents) setAppBadge(0);
     };
-    wc.once('destroyed', forget);
     wc.on('did-navigate', clearMainBadge);
-    wc.on('render-process-gone', () => {
-      forget();
-      clearMainBadge();
-    });
+    wc.on('render-process-gone', clearMainBadge);
     // Sensitive desktop actions start only after a click or key press in an authorized window.
     wc.on('input-event', (_event, { type }) => {
       const gesture = type === 'mouseUp' || type === 'keyDown' || type === 'rawKeyDown';

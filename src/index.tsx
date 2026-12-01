@@ -34,7 +34,7 @@ import {
   readSnapshot,
   subscribeToSessionStore,
 } from './app/matrix/session/sessions';
-import { forgetAvatars } from './sw/avatarCache';
+import { forgetAvatars, forgetLegacyAvatars } from './sw/avatarCache';
 import {
   answerServiceWorkerSessionRequests,
   pushSessionToSW,
@@ -52,7 +52,6 @@ import { installErrorCapture } from './app/bug-reports/error-reporting/errorRepo
 import { leavePage } from './boot/inviteFragment';
 import { markPageStartup } from './app/lib/startupTimeline';
 import { desktopBridge, isDesktopApp, markDesktopShell } from './app/lib/nativeShell';
-import { startDesktopMediaAuth } from './app/native/desktopMediaAuth';
 import { walkHistoryOnMouseButtons } from './app/native/desktopHistoryButtons';
 
 markPageStartup('js.entry');
@@ -122,6 +121,7 @@ const prepareDocument = (): void => {
     migratePrefetchSettingsStorage();
   });
   runSafely('plugin storage of removed accounts', deletePluginStorageOfRemovedAccounts);
+  void forgetLegacyAvatars();
   // An avatar that finished loading as the last account signed out could keep the avatar cache.
   // A registry this build cannot read fully may still hold accounts, so it keeps them.
   runSafely('kept avatars without an account', () => {
@@ -140,7 +140,7 @@ const prepareDocument = (): void => {
 
 const pushActiveSession = (): void => {
   const session = getActiveSession();
-  pushSessionToSW(session?.baseUrl, session?.accessToken);
+  pushSessionToSW(session?.baseUrl, session?.accessToken, session?.userId);
 };
 
 /** The app's active service worker, if it has one. */
@@ -296,11 +296,6 @@ runSafely('app update watch', () => {
 runSafely('recovery marker', () => {
   // Reading sessionStorage throws where site data is blocked; startup must go on.
   if (window.sessionStorage.getItem(SW_CONTROL_RELOAD_KEY) === '1') clearRecoveryMarker();
-});
-
-// Before the first render, so main holds the session before any media request.
-runSafely('desktop media auth', () => {
-  startDesktopMediaAuth(getActiveSession, subscribeToSessionStore);
 });
 
 const rootElement = document.getElementById('root');

@@ -16,6 +16,7 @@ type Source = 'direct' | 'fetching' | 'fetched' | 'none';
 // `failedAt` is the client's reconnect count when the picture failed to load.
 type ImageState = {
   src: string | undefined;
+  mx: AvatarMediaClient | undefined;
   source: Source;
   objectUrl?: string;
   failedAt?: number;
@@ -78,11 +79,11 @@ const startFor = (
   mx: AvatarMediaClient | undefined,
   versions: ReturnType<typeof useSpecVersions>
 ): ImageState => {
-  if (!src) return { src, source: 'none' };
-  if (!mx) return { src, source: 'direct' };
+  if (!src) return { src, mx, source: 'none' };
+  if (!mx) return { src, mx, source: 'direct' };
   const objectUrl = peekFetchedAvatar(mx, src);
-  if (objectUrl) return { src, source: 'fetched', objectUrl };
-  return { src, source: avatarNeedsFetch(mx, src, versions) ? 'fetching' : 'direct' };
+  if (objectUrl) return { src, mx, source: 'fetched', objectUrl };
+  return { src, mx, source: avatarNeedsFetch(mx, src, versions) ? 'fetching' : 'direct' };
 };
 
 export type AvatarImage = {
@@ -97,7 +98,7 @@ export type AvatarImage = {
 /**
  * The picture for an avatar whose image is at `src`. When the page cannot load homeserver media
  * by itself, or the image fails, it is fetched with the account's access token instead. A new
- * `src` starts over, even one that failed before: media URLs change once authenticated media is
+ * account client or `src` starts over: media URLs change once authenticated media is
  * available, and may change back. A picture that failed is tried again when the client's sync
  * recovers, since the homeserver may only have been out of reach.
  */
@@ -116,7 +117,7 @@ export function useAvatarImage(
   let current = state;
   const failedBeforeReconnect =
     state.source === 'none' && state.failedAt !== undefined && state.failedAt < reconnectCount;
-  if (state.src !== src || failedBeforeReconnect) {
+  if (state.src !== src || state.mx !== mx || failedBeforeReconnect) {
     current = startFor(src, mx, versions);
     setState(current);
   }
@@ -128,10 +129,10 @@ export function useAvatarImage(
     void fetchAvatar(mx, src).then((objectUrl) => {
       if (!mounted) return;
       setState((prev) => {
-        if (prev.src !== src) return prev;
+        if (prev.src !== src || prev.mx !== mx) return prev;
         return objectUrl
-          ? { src, source: 'fetched', objectUrl }
-          : { src, source: 'none', failedAt: reconnectRef.current };
+          ? { src, mx, source: 'fetched', objectUrl }
+          : { src, mx, source: 'none', failedAt: reconnectRef.current };
       });
     });
     return () => {
@@ -141,14 +142,12 @@ export function useAvatarImage(
 
   const onImageError = () =>
     setState((prev) => {
-      if (prev.src !== src || prev.source !== 'direct') {
-        return prev.src === src ? { src, source: 'none', failedAt: reconnectRef.current } : prev;
-      }
+      if (prev.src !== src || prev.mx !== mx) return prev;
       // The direct load failed; homeserver media gets one more try with the token.
-      const retry = !!src && !!mx && canFetchAvatar(mx, src);
+      const retry = prev.source === 'direct' && !!src && !!mx && canFetchAvatar(mx, src);
       return retry
-        ? { src, source: 'fetching' }
-        : { src, source: 'none', failedAt: reconnectRef.current };
+        ? { src, mx, source: 'fetching' }
+        : { src, mx, source: 'none', failedAt: reconnectRef.current };
     });
 
   let imageSrc: string | undefined;

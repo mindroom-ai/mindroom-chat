@@ -1,7 +1,7 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { authenticatedMediaRequestInit, supportsAuthenticatedMedia } from '../matrix/mediaUrl';
 import { getBlobSafeMimeType } from '../lib/mimeTypes';
-import { isCapacitorMediaShell, isDesktopApp } from '../lib/nativeShell';
+import { isNativeMediaShell } from '../lib/nativeShell';
 import { forgetAvatars, recallAvatar, rememberAvatar } from '../../sw/avatarCache';
 import { registerMemoryGauge } from '../diagnostics/memorySampler';
 
@@ -67,19 +67,17 @@ export const toAuthenticatedAvatarUrl = (
 const pageHasServiceWorkerControl = (): boolean =>
   typeof navigator !== 'undefined' && !!navigator.serviceWorker?.controller;
 
-// A page without a controlling service worker or the Electron desktop webRequest interceptor
-// (Capacitor native shells, or a browser tab whose service worker has not taken control yet) is
-// known to fail direct `<img>` loads for authenticated media; elsewhere the `<img>` tries first
-// and the fetch only runs once it reports an error.
+// Native shells and web pages still waiting for service worker control cannot load authenticated
+// media from an `<img>`; elsewhere the `<img>` tries first and fetch follows on error.
 const pageLacksServiceWorkerControl = (): boolean => {
-  if (isDesktopApp() || pageHasServiceWorkerControl()) return false;
-  if (isCapacitorMediaShell()) return true;
+  if (pageHasServiceWorkerControl()) return false;
+  if (isNativeMediaShell()) return true;
   return typeof navigator !== 'undefined' && !!navigator.serviceWorker;
 };
 
 /**
  * Whether loading `src` in an `<img>` is bound to fail, so the avatar should fetch it at once:
- * an authenticated media URL, or a legacy one on a server with authenticated media, on a Capacitor
+ * an authenticated media URL, or a legacy one on a server with authenticated media, in a native
  * shell or a page that no service worker controls.
  */
 export const avatarNeedsFetch = (
@@ -132,15 +130,15 @@ const fetchedAvatars = new Map<string, CachedAvatar>();
 registerMemoryGauge('avatar_cache_entries', () => fetchedAvatars.size);
 
 // Each account has its own entries, so one account never reuses what another fetched.
-const cacheKey = (mx: AvatarMediaClient, target: string): string => {
-  let owner: string;
+const ownerOf = (mx: AvatarMediaClient): string => {
   try {
-    owner = mx.getUserId?.() ?? '';
+    return mx.getUserId?.() || '';
   } catch {
-    owner = '';
+    return '';
   }
-  return `${owner}\n${target}`;
 };
+
+const cacheKey = (owner: string, target: string): string => `${owner}\n${target}`;
 
 const touch = (key: string, entry: CachedAvatar) => {
   fetchedAvatars.delete(key);
@@ -156,7 +154,7 @@ const touch = (key: string, entry: CachedAvatar) => {
 export const peekFetchedAvatar = (mx: AvatarMediaClient, src: string): string | undefined => {
   const target = toAuthenticatedAvatarUrl(mx, src);
   if (!target) return undefined;
-  const key = cacheKey(mx, target);
+  const key = cacheKey(ownerOf(mx), target);
   const entry = fetchedAvatars.get(key);
   if (!entry?.objectUrl) return undefined;
   touch(key, entry);
@@ -165,17 +163,15 @@ export const peekFetchedAvatar = (mx: AvatarMediaClient, src: string): string | 
 
 // The object URL belongs to the app's origin, where "Open image in new tab" would run an SVG or
 // HTML body's script, so the blob gets one of the safe image types or a plain download type.
-// An avatar loaded is kept for offline starts, and a kept one answers when the network fails.
-const download = async (target: string, init: RequestInit): Promise<string | undefined> => {
-  let response: Response;
-  try {
-    response = await fetch(target, init);
-    if (response.ok) void rememberAvatar(target, response.clone());
-  } catch (error) {
-    const kept = await recallAvatar(target);
-    if (!kept) throw error;
-    response = kept;
-  }
+// Prefer the account's saved thumbnail, including on an offline start.
+const download = async (
+  target: string,
+  init: RequestInit,
+  owner: string
+): Promise<string | undefined> => {
+  const cached = owner ? await recallAvatar(target, owner) : undefined;
+  const response = cached ?? (await fetch(target, init));
+  if (!cached && response.ok && owner) void rememberAvatar(target, response.clone(), owner);
   if (!response.ok) return undefined;
   const blob = await response.blob();
   if (blob.size === 0) return undefined;
@@ -194,7 +190,8 @@ export const fetchAvatar = (mx: AvatarMediaClient, src: string): Promise<string 
   }
   const { url: target, init } = request;
 
-  const key = cacheKey(mx, target);
+  const owner = ownerOf(mx);
+  const key = cacheKey(owner, target);
   const cached = fetchedAvatars.get(key);
   if (cached) {
     touch(key, cached);
@@ -202,7 +199,7 @@ export const fetchAvatar = (mx: AvatarMediaClient, src: string): Promise<string 
   }
 
   const entry: CachedAvatar = {};
-  entry.pending = download(target, init)
+  entry.pending = download(target, init, owner)
     .catch(() => undefined)
     .then((objectUrl) => {
       entry.pending = undefined;
@@ -232,6 +229,5 @@ export const clearFetchedAvatars = (userId?: string): Promise<void> => {
     entry.cleared = true;
     if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl);
   });
-  // The kept pictures belong to no one account; any sign-out deletes them.
-  return forgetAvatars();
+  return forgetAvatars(userId);
 };

@@ -21,6 +21,12 @@ vi.mock('workbox-routing', () => ({
   registerRoute: vi.fn(),
 }));
 
+const avatarCache = vi.hoisted(() => ({
+  rememberAvatar: vi.fn(),
+  recallAvatar: vi.fn(),
+}));
+vi.mock('./avatarCache', () => avatarCache);
+
 const APP_ORIGIN = 'https://app.example';
 const HOMESERVER = 'https://matrix.example';
 const MEDIA_URL = `${HOMESERVER}/_matrix/client/v1/media/download/example.org/media-id`;
@@ -96,6 +102,8 @@ describe('service worker session handshake', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     fetchMock.mockClear();
+    avatarCache.rememberAvatar.mockReset();
+    avatarCache.recallAvatar.mockReset();
     vi.stubGlobal('fetch', fetchMock);
   });
 
@@ -122,6 +130,40 @@ describe('service worker session handshake', () => {
     expect(client.postMessage).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]).toHaveLength(1);
+  });
+
+  it('uses only the current known account’s offline avatar bucket', async () => {
+    const { dispatchFetch, dispatchMessage } = await loadServiceWorker();
+    const avatarUrl = `${HOMESERVER}/_matrix/client/v1/media/thumbnail/example.org/face?width=96&height=96`;
+    const setSession = (userId?: string, accessToken = 'token') =>
+      dispatchMessage({ type: 'setSession', accessToken, baseUrl: HOMESERVER, userId });
+    const alice = '@alice:example.org';
+    const bob = '@bob:example.org';
+    setSession(alice);
+    await dispatchFetch(avatarUrl);
+    expect(avatarCache.rememberAvatar).toHaveBeenCalledWith(avatarUrl, expect.any(Response), alice);
+    avatarCache.recallAvatar.mockImplementation(async (_url: string, owner: string) =>
+      owner === alice ? new Response('alice avatar') : undefined
+    );
+
+    const offline = new TypeError('offline');
+    fetchMock.mockRejectedValueOnce(offline);
+    expect(await (await dispatchFetch(avatarUrl)).text()).toBe('alice avatar');
+    setSession(bob);
+    fetchMock.mockRejectedValueOnce(offline);
+    await expect(dispatchFetch(avatarUrl)).rejects.toThrow('offline');
+    expect(avatarCache.recallAvatar).toHaveBeenLastCalledWith(avatarUrl, bob);
+
+    avatarCache.recallAvatar.mockClear();
+    setSession();
+    fetchMock.mockRejectedValueOnce(offline);
+    await expect(dispatchFetch(avatarUrl)).rejects.toThrow('offline');
+    setSession(undefined, '');
+    fetchMock.mockRejectedValueOnce(offline);
+    const signedOutFetch = expect(dispatchFetch(avatarUrl)).rejects.toThrow('offline');
+    await vi.advanceTimersByTimeAsync(3_000);
+    await signedOutFetch;
+    expect(avatarCache.recallAvatar).not.toHaveBeenCalled();
   });
 
   it('ignores cross-origin updates and resolves pending requests after invalidation', async () => {

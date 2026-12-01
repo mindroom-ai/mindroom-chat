@@ -218,7 +218,7 @@ if (precachesAppShell) {
   );
 }
 
-type MediaSession = { accessToken: string; baseUrl: string };
+type MediaSession = { accessToken: string; baseUrl: string; userId?: string };
 
 const SESSION_REQUEST_TIMEOUT_MS = 3_000;
 const sessions = new Map<string, MediaSession>();
@@ -272,7 +272,11 @@ self.addEventListener('message', (event) => {
   if (message.type !== 'setSession') return;
 
   if (isUsableSession(message)) {
-    const session = { accessToken: message.accessToken, baseUrl: message.baseUrl };
+    const session = {
+      accessToken: message.accessToken,
+      baseUrl: message.baseUrl,
+      userId: typeof message.userId === 'string' ? message.userId : undefined,
+    };
     sessions.set(source.id, session);
     resolvePendingSession(source.id, session);
   } else {
@@ -314,20 +318,16 @@ const requestSession = (clientId: string): Promise<MediaSession | undefined> =>
 
 const fetchMedia = async (clientId: string, request: Request): Promise<Response> => {
   const session = sessions.get(clientId) ?? (clientId ? await requestSession(clientId) : undefined);
-  // An avatar loaded is kept for offline starts, and a kept one answers when the network fails,
-  // also before an offline page has told the worker its session.
+  if (!session || !validMediaRequest(request.url, session.baseUrl)) return fetch(request);
+
+  // Only a known account can keep an avatar or fall back to it when offline.
+  const { accessToken, userId } = session;
   try {
-    if (session && validMediaRequest(request.url, session.baseUrl)) {
-      const response = await fetch(
-        request,
-        buildAuthenticatedMediaRequestInit(request, session.accessToken)
-      );
-      if (response.ok) void rememberAvatar(request.url, response.clone());
-      return response;
-    }
-    return await fetch(request);
+    const response = await fetch(request, buildAuthenticatedMediaRequestInit(request, accessToken));
+    if (response.ok && userId) void rememberAvatar(request.url, response.clone(), userId);
+    return response;
   } catch (error) {
-    const kept = await recallAvatar(request.url);
+    const kept = userId ? await recallAvatar(request.url, userId) : undefined;
     if (kept) return kept;
     throw error;
   }
