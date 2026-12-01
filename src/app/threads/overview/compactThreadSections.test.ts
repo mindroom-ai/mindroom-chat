@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ThreadRecord, ThreadStatusSnapshot } from '../../event-store/threads/types';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../cross-room/threadSignals';
-import { buildCompactThreadSections } from './compactThreadSections';
+import {
+  buildCompactThreadSections,
+  isNeedsYouEmptyFiltered,
+  KEEP_EMPTY_NEEDS_YOU,
+  shouldKeepEmptyNeedsYou,
+} from './compactThreadSections';
 
 const NOW = 1_000;
 
@@ -71,6 +77,27 @@ describe('buildCompactThreadSections', () => {
     expect(build({ threadRootIds: ['$read'], records: everyKind })).toEqual([
       ['needsYou', ['$read']],
     ]);
+  });
+
+  it('keeps requested empty sections in saved order only alongside listed records', () => {
+    const sections = (threadRootIds: string[]) =>
+      buildCompactThreadSections({
+        threadRootIds,
+        recordMap: everyKind,
+        entryOf: () => undefined,
+        signalsOf: () => undefined,
+        pinnedRootIds: [],
+        now: NOW,
+        sectionOrder: ['working', 'needsYou'],
+        keepEmpty: KEEP_EMPTY_NEEDS_YOU,
+      }).sections;
+    expect(sections(['$job', '$resolved'])).toEqual([
+      { id: 'working', rootIds: ['$job'] },
+      { id: 'needsYou', rootIds: [] },
+      { id: 'done', rootIds: ['$resolved'] },
+    ]);
+    expect(sections([])).toEqual([]);
+    expect(sections(['$unknown'])).toEqual([]);
   });
 
   it('moves a thread out of Working once its record carries no live job', () => {
@@ -326,4 +353,21 @@ describe('buildCompactThreadSections', () => {
     });
     expect(custom.sections.map(({ id }) => id)).toEqual(['done', 'working', 'needsYou', 'later']);
   });
+});
+
+it('keeps empty Needs you unless every allowed status is in other sections', () => {
+  const defaults = createDefaultRoomThreadFilterState('compact');
+  const resolved = { ...defaults, resolved: 'include', unread: 'include' } as const;
+  expect(shouldKeepEmptyNeedsYou(undefined)).toBe(true);
+  expect(shouldKeepEmptyNeedsYou({ ...defaults, statusMode: 'or' })).toBe(true);
+  expect(shouldKeepEmptyNeedsYou(resolved)).toBe(false);
+  expect(shouldKeepEmptyNeedsYou({ ...resolved, statusMode: 'or' })).toBe(true);
+  expect(shouldKeepEmptyNeedsYou({ ...resolved, statusMode: 'or', unread: 'any' })).toBe(false);
+});
+
+it('uses filtered empty copy only for restrictions applied to grouped cards', () => {
+  const defaults = createDefaultRoomThreadFilterState('compact');
+  expect(isNeedsYouEmptyFiltered(undefined)).toBe(false);
+  expect(isNeedsYouEmptyFiltered(defaults)).toBe(false);
+  expect(isNeedsYouEmptyFiltered({ ...defaults, freeText: 'notes' })).toBe(true);
 });
