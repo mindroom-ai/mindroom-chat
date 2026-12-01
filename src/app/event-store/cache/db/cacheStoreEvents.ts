@@ -2061,14 +2061,13 @@ export const loadCachedStandaloneRootsForRoom = async ({
     });
     if (signal?.aborted) return undefined;
     hasGap = !!page.meta?.tailDiscontinuity;
-    let i = 0;
-    for (; i < page.events.length && events.length < maxRoots; i += 1) {
-      const raw = page.events[i]!;
-      if (isRawStandaloneRootCandidate(raw, roomId)) events.push(raw);
-    }
-    const last = page.events[i - 1];
+    const candidates = page.events.filter((raw) => isRawStandaloneRootCandidate(raw, roomId));
+    const available = maxRoots - events.length;
+    events.push(...candidates.slice(0, available));
+    const capped = candidates.length > available;
+    const last = capped ? candidates[available - 1] : page.events.at(-1);
     nextBefore =
-      last && (page.hasMoreBefore || i < page.events.length)
+      last && (page.hasMoreBefore || capped)
         ? { ts: last.origin_server_ts, eventId: last.event_id }
         : undefined;
     if (!nextBefore || events.length >= maxRoots) break;

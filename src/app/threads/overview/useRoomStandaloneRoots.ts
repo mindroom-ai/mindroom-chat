@@ -29,7 +29,6 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
     const controller = new AbortController();
     const options = {
       room,
-      mx,
       signal: controller.signal,
       offline: engine?.offline,
       sessionId: engine?.sessionId ?? createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()),
