@@ -282,7 +282,7 @@ describe('summarizeThreadConversationCost', () => {
     });
   });
 
-  it('does not make an explicit unpriced final run uncertain when its placeholder is unreadable', () => {
+  it('keeps a text-corrected unpriced final exact before and after its placeholder decrypts', () => {
     const original = message('$placeholder', AGENT, '5');
     const placeholder = new MatrixEvent({
       ...original.event,
@@ -291,6 +291,7 @@ describe('summarizeThreadConversationCost', () => {
     });
     const finish = new MatrixEvent({
       ...edit('$finish', '$placeholder', '0').event,
+      origin_server_ts: 2,
       content: {
         'm.relates_to': { rel_type: RelationType.Replace, event_id: '$placeholder' },
         'm.new_content': {
@@ -300,19 +301,28 @@ describe('summarizeThreadConversationCost', () => {
         },
       },
     });
+    const correction = new MatrixEvent({
+      ...finish.event,
+      event_id: '$correction',
+      origin_server_ts: 3,
+      content: {
+        ...finish.event.content,
+        'm.new_content': { msgtype: 'm.text', body: 'Corrected' },
+      },
+    });
     const later = message('$later', AGENT, undefined, {
-      'io.mindroom.ai_run': { version: 1, cost: { usd: 1 }, usage: { input_tokens: 10 } },
+      'io.mindroom.ai_run': { version: 1, cost: { usd: 2 }, usage: { input_tokens: 10 } },
     });
     const summarize = () =>
       summarizeThreadConversationCost([placeholder, later], {
         historyComplete: true,
         isTrustedSender,
-        getEdits: (row) => (row === placeholder ? [finish] : []),
+        getEdits: (row) => (row === placeholder ? [finish, correction] : []),
       });
     const unreadable = summarize();
     expect(unreadable?.complete).toBe(true);
     expect(unreadable?.byEventId.get('$later')).toEqual({
-      usd: 1,
+      usd: 2,
       replyCount: 1,
       hasUnknownCost: false,
     });

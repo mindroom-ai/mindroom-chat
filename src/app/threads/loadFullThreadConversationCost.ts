@@ -17,9 +17,12 @@ import { isUnreadableYet } from '../matrix/decryptionWaits';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import {
   getAiRunInfo,
+  getAiRunTokenCounts,
   readOwnStreamStatus,
   TERMINAL_STREAM_STATUSES,
+  type AiRunInfo,
 } from '../matrix/protocol/aiRun';
+import { resolveMessageEdits } from '../matrix/room';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 
 type CostArgs = Omit<ThreadHistorySources, 'signal' | 'onThread' | 'redactions'> & {
@@ -27,6 +30,11 @@ type CostArgs = Omit<ThreadHistorySources, 'signal' | 'onThread' | 'redactions'>
   viewerId?: string;
   ignoredUserIds: ReadonlySet<string>;
 };
+
+const hasAmounts = (run: AiRunInfo) =>
+  run.costUsd !== undefined ||
+  run.subagentsCostUsd !== undefined ||
+  Object.keys(getAiRunTokenCounts(run)).length > 0;
 
 export const watchConversationCost = (
   { threadId, mx, room, viewerId, ignoredUserIds, ...sources }: CostArgs,
@@ -138,13 +146,14 @@ export const watchConversationCost = (
       const run = getAiRunInfo(content);
       const edits = editsByTarget.get(id);
       const target = (held ?? displayed?.rows)?.get(id);
+      const prior = target && getAiRunInfo(resolveMessageEdits(target, edits ?? []).content);
       if (
         TERMINAL_STREAM_STATUSES.has(readOwnStreamStatus(content) ?? '') ||
         run?.status !== undefined ||
         run?.costUnknown !== undefined ||
         edits?.some(isUnreadableYet) ||
-        (target &&
-          (isUnreadableYet(event) || (!edits && !run && getAiRunInfo(target.getOriginalContent()))))
+        (target && isUnreadableYet(event)) ||
+        (prior && (run ? hasAmounts(prior) && !hasAmounts(run) : !edits))
       )
         touch(id);
     } else if ([...ids].some((id) => isThreadHistoryEvent(event, id))) {
@@ -169,10 +178,14 @@ export const watchConversationCost = (
     if (roomId !== room.roomId && (threads.has(roomId) || displayed?.rooms.has(roomId)))
       refresh({ clear: !isJoinedRoom(changedRoom) });
   };
+  const onDeleteRoom = (id: string) => {
+    if (threads.has(id) || displayed?.rooms.has(id)) refresh({ clear: true });
+  };
   mx.on(ClientEvent.Event, onEvent);
   mx.on(RoomEvent.Redaction, onEvent);
   mx.on(RoomEvent.TimelineReset, onReset);
   mx.on(ClientEvent.Room, onMembership);
+  mx.on(ClientEvent.DeleteRoom, onDeleteRoom);
   mx.on(RoomEvent.MyMembership, onMembership);
   mx.on(MatrixEventEvent.Decrypted, onDecrypted);
   signal.addEventListener(
@@ -183,6 +196,7 @@ export const watchConversationCost = (
       mx.off(RoomEvent.Redaction, onEvent);
       mx.off(RoomEvent.TimelineReset, onReset);
       mx.off(ClientEvent.Room, onMembership);
+      mx.off(ClientEvent.DeleteRoom, onDeleteRoom);
       mx.off(RoomEvent.MyMembership, onMembership);
       mx.off(MatrixEventEvent.Decrypted, onDecrypted);
     },

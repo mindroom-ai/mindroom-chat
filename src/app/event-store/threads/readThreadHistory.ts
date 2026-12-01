@@ -17,7 +17,7 @@ import {
   createIsKnownRedacted,
   withoutRawReplacement,
 } from '../../matrix/eventRevision';
-import { collectMessageEdits } from '../../matrix/room';
+import { collectMessageEdits, isEventOrderedAfter, resolveMessageEdits } from '../../matrix/room';
 import { applyCachedRedactions } from '../cache/eventCacheEditUtils';
 import { decryptWithoutCacheWriteThrough } from '../cache/eventRepository';
 import { enqueueThreadBackfillJob, type BackfillScheduler } from '../engine';
@@ -107,10 +107,14 @@ const readHop = async (
   const fetchedRoot = rawRoot && mapEvent(rawRoot);
   const rootVerified = !!fetchedRoot && inRoom(fetchedRoot) && fetchedRoot.getId() === threadId;
   const thread = !exhausted || !rootVerified ? room.getThread(threadId) : undefined;
-  const fallbackEdits = new Map<string, MatrixEvent[]>();
+  const fallbackEdits = new Map<string, Map<string, MatrixEvent>>();
   const mapFallback = (row: MatrixEvent, id: string) => {
     const timeline = (id !== threadId && thread?.timelineSet) || room.getUnfilteredTimelineSet();
-    fallbackEdits.set(id, collectMessageEdits(id, row, timeline, getSyncedEdit(id)));
+    const known = fallbackEdits.get(id) ?? new Map<string, MatrixEvent>();
+    collectMessageEdits(id, row, timeline, getSyncedEdit(id)).forEach((edit) => {
+      known.set(edit.getId() ?? '', edit);
+    });
+    if (known.size) fallbackEdits.set(id, known);
     return mapEvent(withoutRawReplacement(row.event));
   };
   const liveRoot = rootVerified ? undefined : (thread?.rootEvent ?? room.findEventById(threadId));
@@ -176,11 +180,6 @@ const readHop = async (
     )
       editsById.set(id, edit);
   }
-  const supersedableIds = new Set<string>();
-  for (const [id, candidates] of fallbackEdits) {
-    if (candidates.some((edit) => !editsById.has(edit.getId() ?? '') && !isKnownRedacted(edit)))
-      supersedableIds.add(id);
-  }
   applyCachedRedactions(room, batch);
   const events = cut.filter((row) => row.isRedacted() || !isKnownRedacted(row));
   const edits = [...editsById.values()];
@@ -191,6 +190,18 @@ const readHop = async (
   if (copies.length) releaseDetachedDecryptionsOnAbort(mx, copies, signal);
   await Promise.all(decryptions);
   if (signal.aborted) return emptyHistory();
+  const supersedableIds = new Set<string>();
+  for (const [id, candidates] of fallbackEdits) {
+    const row = targets.get(id);
+    const missing = [...candidates].filter(
+      ([key, edit]) => !editsById.has(key) && !isKnownRedacted(edit)
+    );
+    if (!row || !missing.length) continue;
+    const serverCandidates = edits.filter((edit) => edit.getRelation()?.event_id === id);
+    const { aiRunSource } = resolveMessageEdits(row, serverCandidates);
+    if (missing.some(([, edit]) => !aiRunSource || isEventOrderedAfter(edit, aiRunSource)))
+      supersedableIds.add(id);
+  }
   const complete = exhausted && !!root && page.includesNestedRelations && rootVerified;
   return { events, edits, complete, supersedableIds };
 };

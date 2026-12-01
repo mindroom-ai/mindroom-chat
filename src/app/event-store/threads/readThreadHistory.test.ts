@@ -209,6 +209,42 @@ it.each([true, false])(
   }
 );
 
+it('retains missing edit evidence across rendered and SDK fallback copies', async () => {
+  const {
+    sources: { room },
+    root,
+    fetch,
+    read,
+  } = fixture();
+  const one = reply('$one', 2, 5);
+  const rendered = new MatrixEvent(structuredClone(one));
+  rendered.makeReplaced(new MatrixEvent(edit('$correction', 3, '$one', run(1))));
+  const thread = room.createThread('$root', new MatrixEvent(root), [], false);
+  vi.spyOn(thread, 'events', 'get').mockReturnValue([new MatrixEvent(one)]);
+  fetch.mockRejectedValue(new HTTPError('upstream', 503));
+  const subtotal = cost(
+    await read({ liveEvents: [rendered, new MatrixEvent(reply('$two', 4, 2))] })
+  );
+  expect(subtotal?.historyComplete).toBe(false);
+  expect(subtotal?.byEventId.get('$two')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: true });
+});
+
+it('keeps a newer server-verified price when an older local checkpoint is missing', async () => {
+  const { fetch, read } = fixture();
+  const one = reply('$one', 2);
+  const live = new MatrixEvent(structuredClone(one));
+  live.makeReplaced(new MatrixEvent(edit('$checkpoint', 3, '$one', run(1))));
+  const finish = edit('$finish', 4, '$one', {
+    'io.mindroom.ai_run': { ...run(5)['io.mindroom.ai_run'], status: 'completed' },
+  });
+  fetch
+    .mockResolvedValueOnce({ ...nested(one, finish, reply('$two', 5, 2)), next_batch: 'older' })
+    .mockRejectedValueOnce(new HTTPError('upstream', 503));
+  const subtotal = cost(await read({ liveEvents: [live] }));
+  expect(subtotal?.historyComplete).toBe(false);
+  expect(subtotal?.byEventId.get('$two')).toEqual({ usd: 7, replyCount: 2, hasUnknownCost: false });
+});
+
 it('trusts the fetched tombstone over a held priced root and requires a verified root', async () => {
   const {
     sources: { room },
