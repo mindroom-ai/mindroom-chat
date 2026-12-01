@@ -21,6 +21,7 @@ vi.mock('../lib/nativeShell', () => ({
 }));
 
 import { ShellApprovalView, escapeShellDisplay } from './ShellApprovalView';
+import { countShellCommandSize, escapeShellAscii } from './desktopAccessHelpers';
 
 const makeSnapshot = (pending: DesktopAccessShellPending | null): DesktopAccessSnapshot => ({
   availability: 'available',
@@ -101,6 +102,14 @@ const installBridge = (pending: DesktopAccessShellPending | null) => {
   };
 };
 
+const renderPending = async (pending: Partial<DesktopAccessShellPending>) => {
+  installBridge({ command_id: 'cmd-demo', command: 'echo demo', cwd: '/tmp/demo', ...pending });
+  render(<ShellApprovalView />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+};
+
 beforeEach(() => {
   vi.useFakeTimers();
   mocks.bridge = undefined;
@@ -115,35 +124,87 @@ afterEach(() => {
 });
 
 describe('ShellApprovalView', () => {
-  it('visibly escapes backslashes, control characters, soft hyphens, zero-width chars, bidi controls, and Unicode tag characters', async () => {
-    expect(escapeShellDisplay('printf "\\n"\nnext')).toBe('printf "\\\\n"\\nnext');
-
-    installBridge({
-      command_id: 'cmd-escape',
-      command: 'echo ok\\nlit\rrm -rf /\n\t\x1b[31mhi\u00ad\u200b\u202e\u{e0061}',
+  it('keeps command line breaks while visibly escaping backslashes, controls, and invisible text', async () => {
+    await renderPending({
+      command: 'echo ok\\nlit\rnext\n\t\x1b[31mhi\u00ad\u200b\u202e\u{e0061}',
       cwd: '/tmp/dir\nfake\u00ad',
-      agent_name: 'code',
-      requester_id: '@alice:example.org',
     });
 
-    render(<ShellApprovalView />);
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    const commandEl = screen.getByTestId('shell-approval-command');
-    expect(commandEl.textContent).toBe(
-      'echo ok\\\\nlit\\rrm -rf /\\n\\t\\x1b[31mhi\\xad\\u200b\\u202e\\u{e0061}'
+    expect(screen.getByTestId('shell-approval-command').textContent).toBe(
+      'echo ok\\\\nlit\\rnext\n\\t\\x1b[31mhi\\xad\\u200b\\u202e\\u{e0061}'
     );
-    expect(commandEl.textContent).not.toContain('\n');
-    expect(commandEl.textContent).not.toContain('\r');
-    expect(commandEl.textContent).not.toContain('\x1b');
-    expect(commandEl.textContent).not.toContain('\u00ad');
-    expect(commandEl.textContent).not.toContain('\u200b');
-    expect(commandEl.textContent).not.toContain('\u{e0061}');
+    expect(screen.getByTestId('shell-approval-cwd').textContent).toBe('/tmp/dir\\nfake\\xad');
+  });
 
-    const cwdEl = screen.getByTestId('shell-approval-cwd');
-    expect(cwdEl.textContent).toBe('/tmp/dir\\nfake\\xad');
+  it('renders the full 8192-character script and its size before either approval button', async () => {
+    const line = `echo ${'x'.repeat(58)}\n`;
+    const tail = `echo tail-${'z'.repeat(54)}`;
+    const command = line.repeat(127) + tail;
+    await renderPending({ command });
+
+    const preview = screen.getByTestId('shell-approval-command');
+    const notice = screen.getByTestId('shell-approval-size');
+    expect(preview.textContent).toBe(command);
+    expect(notice.textContent).toBe(
+      'The command is 8192 characters on 128 lines; read all of it before answering.'
+    );
+    expect(preview.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const name of [/Approve once/i, /Auto-approve 15 min/i]) {
+      expect(notice.compareDocumentPosition(screen.getByRole('button', { name }))).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING
+      );
+    }
+  });
+
+  it('shows the ASCII-escaped form of each field with a non-ASCII look-alike', async () => {
+    await renderPending({
+      command: 'echo demo\necho ex\u0430mple.org',
+      cwd: '/tmp/d\u0430ta',
+      agent_name: 'pl\u0430nner',
+      requester_id: '@s\u0430m:example.org',
+    });
+
+    const ascii = screen.getByTestId('shell-approval-ascii-fields');
+    expect(screen.getByTestId('shell-approval-warning').textContent).toContain(
+      'This request contains non-ASCII characters that can look like ASCII.'
+    );
+    expect(ascii.textContent).toBe(
+      'Command: echo demo\necho ex\\u0430mple.org\nWorking directory: /tmp/d\\u0430ta\nAgent: pl\\u0430nner\nRequester: @s\\u0430m:example.org'
+    );
+    for (const field of ['command', 'cwd', 'actor', 'ascii-fields']) {
+      expect(screen.getByTestId(`shell-approval-${field}`).getAttribute('dir')).toBe('ltr');
+    }
+  });
+
+  it('escapes non-ASCII spaces, blank symbols, and default-ignorable characters and warns about both', async () => {
+    await renderPending({ command: 'echo \u00a0\u3000\u3164\u2800\u034f\u{1d159}\ufe0f' });
+
+    const escaped = 'echo \\xa0\\u3000\\u3164\\u2800\\u034f\\u{1d159}\\ufe0f';
+    expect(screen.getByTestId('shell-approval-command').textContent).toBe(escaped);
+    expect(screen.getByTestId('shell-approval-ascii-fields').textContent).toBe(
+      `Command: ${escaped}`
+    );
+    expect(screen.getByTestId('shell-approval-warning').textContent).toContain(
+      'Some characters are shown escaped above. This request also contains non-ASCII characters'
+    );
+  });
+
+  it('warns about escaped ASCII in an actor field even when the command needs no escapes', async () => {
+    await renderPending({ requester_id: '@demo:\nexample.org' });
+
+    expect(screen.getByTestId('shell-approval-actor').textContent).toBe('@demo:\\nexample.org');
+    expect(screen.getByTestId('shell-approval-warning').textContent).toContain('shown escaped.');
+    expect(screen.queryByTestId('shell-approval-ascii-fields')).toBeNull();
+  });
+
+  it('uses singular units and shows no warning for clean ASCII', async () => {
+    await renderPending({ command: ':' });
+
+    expect(screen.getByTestId('shell-approval-size').textContent).toBe(
+      'The command is 1 character on 1 line; read all of it before answering.'
+    );
+    expect(screen.queryByTestId('shell-approval-warning')).toBeNull();
+    expect(screen.queryByTestId('shell-approval-ascii-fields')).toBeNull();
   });
 
   it('disables Approve buttons during the 1 s arming delay while Deny works immediately, and re-locks immediately when switching from an armed command A to command B', async () => {
@@ -259,4 +320,13 @@ describe('ShellApprovalView', () => {
       autoApproveSeconds: 900,
     });
   });
+});
+
+it('keeps real newlines distinct from escaped text and counts Unicode code points, not UTF-16 units', () => {
+  expect(escapeShellDisplay('printf "\\n"\nnext')).toBe('printf "\\\\n"\\nnext');
+  expect(escapeShellDisplay('\u0378\u2028\u2029\ue000\ud800')).toBe(
+    '\\u0378\\u2028\\u2029\\ue000\\ud800'
+  );
+  expect(escapeShellAscii('\u00e9\u{1f680}')).toBe('\\xe9\\u{1f680}');
+  expect(countShellCommandSize('x\u{1f680}\n')).toEqual({ characters: 3, lines: 2 });
 });

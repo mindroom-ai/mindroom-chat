@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
+import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { useTranslation } from 'react-i18next';
 import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
 import { unwrapDesktopResult } from './desktopAccessController';
-import { escapeShellDisplay, useDesktopT } from './desktopAccessHelpers';
+import {
+  countShellCommandSize,
+  escapeShellAscii,
+  escapeShellDisplay,
+  hasNonAsciiChars,
+} from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
 
 export { escapeShellDisplay };
@@ -21,7 +28,9 @@ type ArmingState = {
 
 /** Floating non-focus-stealing window view for approving or denying a pending shell command. */
 export function ShellApprovalView() {
-  const dt = useDesktopT();
+  const { t } = useTranslation('translation', {
+    keyPrefix: 'featureUi.desktopAccess.shellApproval',
+  });
   const [snapshot, setSnapshot] = useState<DesktopAccessSnapshot | null>(null);
   const [arming, setArming] = useState<ArmingState>({
     commandId: null,
@@ -107,29 +116,45 @@ export function ShellApprovalView() {
     }
   };
 
-  const actor = pending
-    ? [pending.agent_name, pending.requester_id]
-        .filter((part): part is string => Boolean(part))
-        .map(escapeShellDisplay)
-        .join(' · ')
-    : '';
+  const command = pending?.command ?? '';
+  const cwd = pending?.cwd ?? '';
+  const agent = pending?.agent_name ?? '';
+  const requester = pending?.requester_id ?? '';
+  const displayCommand = escapeShellDisplay(command, { preserveNewlines: true });
+  const displayCwd = escapeShellDisplay(cwd);
+  const displayAgent = escapeShellDisplay(agent);
+  const displayRequester = escapeShellDisplay(requester);
+  const actor = [displayAgent, displayRequester].filter(Boolean).join(' · ');
+  const fields = [
+    [t('commandLabel'), command, displayCommand, true],
+    [t('cwdLabel'), cwd, displayCwd, false],
+    [t('agentLabel'), agent, displayAgent, false],
+    [t('requesterLabel'), requester, displayRequester, false],
+  ] as const;
+  const hasEscaped = fields.some(([, raw, display]) => raw !== display);
+  const nonAsciiFields = fields.flatMap(([label, raw, , preserveNewlines]) =>
+    hasNonAsciiChars(raw) ? [[label, raw, preserveNewlines] as const] : []
+  );
+  const hasNonAscii = nonAsciiFields.length > 0;
+  const { characters, lines } = countShellCommandSize(command);
 
+  // A new request starts at the top, even if the previous one was scrolled to its buttons.
   return (
-    <div className={css.ShellApprovalRoot}>
+    <div key={commandId} className={css.ShellApprovalRoot}>
       <div className={css.ShellApprovalCard} role="main">
         <div className={css.ShellApprovalHeader}>
           <Box alignItems="Center" gap="200" style={{ minWidth: 0 }}>
             <Icon size="200" src={Icons.Terminal} />
             <Text as="h1" size="H5">
-              {dt('featureUi.desktopAccess.shellApproval.title', 'Approve shell command?')}
+              {t('title')}
             </Text>
           </Box>
           {actor && (
             <Text
               size="T200"
               priority="300"
-              truncate
-              className={css.ShellApprovalSubtitle}
+              dir="ltr"
+              className={css.ShellIsolatedText}
               data-testid="shell-approval-actor"
             >
               {actor}
@@ -140,26 +165,65 @@ export function ShellApprovalView() {
         {!pending ? (
           <Box grow="Yes" alignItems="Center" justifyContent="Center">
             <Text size="T300" priority="300">
-              {dt(
-                'featureUi.desktopAccess.shellApproval.empty',
-                'No shell command is waiting for approval.'
-              )}
+              {t('empty')}
             </Text>
           </Box>
         ) : (
           <>
-            <Box direction="Column" gap="100" grow="Yes" style={{ minHeight: 0 }}>
+            <Box direction="Column" gap="100" grow="Yes">
               <Text size="T200" priority="300">
-                {dt('featureUi.desktopAccess.shellApproval.cwdLabel', 'Working directory')}
+                {t('cwdLabel')}
                 {': '}
-                <code className={css.MonospaceText} data-testid="shell-approval-cwd">
-                  {escapeShellDisplay(pending.cwd)}
+                <code
+                  dir="ltr"
+                  className={classNames(css.MonospaceText, css.ShellIsolatedText)}
+                  data-testid="shell-approval-cwd"
+                >
+                  {displayCwd}
                 </code>
               </Text>
-              <pre className={css.ShellCommandBox} data-testid="shell-approval-command">
-                <code>{escapeShellDisplay(pending.command)}</code>
+              <pre dir="ltr" className={css.ShellCommandBox} data-testid="shell-approval-command">
+                {displayCommand}
               </pre>
             </Box>
+
+            <Text size="T200" priority="300" data-testid="shell-approval-size">
+              {t('sizeNotice', {
+                characters: t('characters', { count: characters }),
+                lines: t('lines', { count: lines }),
+              })}
+            </Text>
+            {(hasEscaped || hasNonAscii) && (
+              <div
+                className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
+                data-testid="shell-approval-warning"
+              >
+                <Icon size="100" src={Icons.Warning} />
+                <Text size="T200">
+                  {t(
+                    hasEscaped
+                      ? hasNonAscii
+                        ? 'warningBoth'
+                        : 'warningEscaped'
+                      : 'warningNonAscii'
+                  )}
+                </Text>
+              </div>
+            )}
+            {hasNonAscii && (
+              <pre
+                dir="ltr"
+                className={css.ShellCommandBox}
+                data-testid="shell-approval-ascii-fields"
+              >
+                {nonAsciiFields
+                  .map(
+                    ([label, raw, preserveNewlines]) =>
+                      `${label}: ${escapeShellAscii(raw, { preserveNewlines })}`
+                  )
+                  .join('\n')}
+              </pre>
+            )}
 
             {error && (
               <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
@@ -177,7 +241,7 @@ export function ShellApprovalView() {
                 disabled={submitting}
                 onClick={() => void decide(false)}
               >
-                <Text size="B300">{dt('featureUi.desktopAccess.shellApproval.deny', 'Deny')}</Text>
+                <Text size="B300">{t('deny')}</Text>
               </Button>
               <Button
                 type="button"
@@ -190,15 +254,8 @@ export function ShellApprovalView() {
               >
                 <Text size="B300">
                   {isArmed
-                    ? dt(
-                        'featureUi.desktopAccess.shellApproval.autoApprove15m',
-                        'Auto-approve 15 min'
-                      )
-                    : dt(
-                        'featureUi.desktopAccess.shellApproval.autoApprove15mCountdown',
-                        'Auto-approve 15 min ({{seconds}})',
-                        { seconds: countdownText }
-                      )}
+                    ? t('autoApprove15m')
+                    : t('autoApprove15mCountdown', { seconds: countdownText })}
                 </Text>
               </Button>
               <Button
@@ -213,12 +270,8 @@ export function ShellApprovalView() {
               >
                 <Text size="B300">
                   {isArmed
-                    ? dt('featureUi.desktopAccess.shellApproval.approveOnce', 'Approve once')
-                    : dt(
-                        'featureUi.desktopAccess.shellApproval.approveOnceCountdown',
-                        'Approve once ({{seconds}})',
-                        { seconds: countdownText }
-                      )}
+                    ? t('approveOnce')
+                    : t('approveOnceCountdown', { seconds: countdownText })}
                 </Text>
               </Button>
             </Box>
