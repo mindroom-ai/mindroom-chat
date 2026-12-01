@@ -114,3 +114,11 @@ On desktop WebKit, synchronous `scrollTop` corrections during wheel input can fi
 +    this.scrollOffset = this._toLayoutOffset(live) + clampShortfall
 +  }
 ```
+
+## PR 6: Preserve the end anchor across same-edge estimate rebuilds
+
+`getMeasurements()` invalidates its estimates when `getItemKey` changes identity, even when the count and edge keys are stable. Capture and resolve the old viewport anchor on that transition too. Only a count or edge-key change should reset `pendingMin`, bump the size cache version, or trigger append-following. At a shared start, advance past zero-height rows before choosing the anchor so folding or unfolding them keeps the first drawn row stable.
+
+Save the anchor's original start. If that start does not move, leave the offset alone rather than clamping it to zero. Clamping an unchanged negative iOS overscroll or held layout offset manufactures a jump.
+
+Extend PR 2's live-offset check to anchor capture in `setOptions()`. When the compositor moves `scrollTop` from `500` to `460` before the scroll event, a `100px` prepend should land at `560`, not `600`. Ignore known writes, holds, outstanding clamps, and commands awaiting readback. Do not repeat the check in `_willUpdate()`: by then the new DOM may have clamped `scrollTop` on shrink, or a mount ref may already have applied a measurement correction.

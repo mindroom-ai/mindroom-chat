@@ -88,6 +88,9 @@ type VirtualizerInternals = {
   itemSizeCacheVersion?: number;
   _holdOffset?: number;
   _canWriteScroll?: () => boolean;
+  _lastElementOffset?: number | null;
+  _clampedAdjustment?: unknown;
+  pendingWrite?: { target: number } | null;
   applyScrollAdjustment?: (delta: number) => boolean;
   pendingScrollAnchor?: unknown;
   scrollState?: { phase?: string } | null;
@@ -99,6 +102,9 @@ const asInternals = (virtualizer: unknown): VirtualizerInternals | undefined =>
 
 export const readVirtualizerHoldOffset = (virtualizer: unknown): number =>
   asInternals(virtualizer)?._holdOffset ?? 0;
+
+export const canWriteScroll = (virtualizer: unknown): boolean =>
+  asInternals(virtualizer)?._canWriteScroll?.() !== false;
 
 export const hasPendingVirtualizerAnchor = (virtualizer: unknown): boolean =>
   Boolean(asInternals(virtualizer)?.pendingScrollAnchor);
@@ -439,7 +445,25 @@ export const useTimelineScrollLedgerController = ({
     }
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
       if (widthUnreportedRef.current !== undefined) unrenderedInRowReportRef.current = true;
-      const offset = instance.scrollOffset ?? 0;
+      const internal = asInternals(instance);
+      const holdOffset = readVirtualizerHoldOffset(instance);
+      let offset = instance.scrollOffset ?? 0;
+      // The compositor can bring a row into view before the scroll event updates the cache.
+      if (
+        holdOffset === 0 &&
+        !hasPendingVirtualizerAnchor(instance) &&
+        internal?._clampedAdjustment == null &&
+        internal?._lastElementOffset != null &&
+        instance.scrollElement != null
+      ) {
+        const live = instance.scrollElement.scrollTop;
+        if (
+          live !== internal._lastElementOffset &&
+          (internal.pendingWrite == null || Math.abs(live - internal.pendingWrite.target) >= 1.5)
+        ) {
+          offset = live;
+        }
+      }
       const above = instance.itemSizeCache?.has(item.key)
         ? item.end <= offset
         : item.start < offset;
@@ -448,17 +472,13 @@ export const useTimelineScrollLedgerController = ({
       if (rewrapped) unrenderedRewrapRef.current = true;
       if (above) {
         if (delta < 0) measurementCorrectionPxRef.current += delta;
-        if (readVirtualizerHoldOffset(instance) === 0) unrenderedRowMovesPxRef.current += delta;
+        if (holdOffset === 0) unrenderedRowMovesPxRef.current += delta;
         renderRowMoveBeforePaint();
         return true;
       }
       let endCorrection = 0;
       let shownPx: number | undefined;
-      if (
-        delta < 0 &&
-        asInternals(instance)?._canWriteScroll?.() !== false &&
-        readVirtualizerHoldOffset(instance) === 0
-      ) {
+      if (delta < 0 && canWriteScroll(instance) && holdOffset === 0) {
         shownPx =
           item.index !== undefined
             ? listShrinkAfterResize(
