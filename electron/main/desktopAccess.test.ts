@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -67,7 +68,7 @@ import {
   registerDesktopAccessHandlers,
   type DesktopBridgeClient,
 } from './desktopAccess';
-import { loadConsent, setControllerFullAccess } from './desktopAccessConsent';
+import { bindingFromStatus, loadConsent, setControllerFullAccess } from './desktopAccessConsent';
 import { parseBrowserConfigRequest } from './desktopAccessIpc';
 import { DesktopHelperError } from './desktopBridgeProcess';
 import {
@@ -159,6 +160,17 @@ const makeBaseStatus = (
   },
 });
 
+const seedFullConsent = (
+  userDataDir: string,
+  status: DesktopAccessHelperStatus,
+  controllerKey: string,
+  agentName: string
+): void => {
+  const binding = bindingFromStatus(status, controllerKey);
+  if (!binding) throw new Error(`Test status does not have a binding for ${controllerKey}.`);
+  setControllerFullAccess(userDataDir, controllerKey, { binding, agentName });
+};
+
 const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
   let running = false;
   let status = structuredClone(initialStatus);
@@ -196,6 +208,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           ...status.config.controllers.filter((c) => c.controller_key !== controllerKey),
           {
             controller_key: controllerKey,
+            pairing_id: randomUUID(),
             user_id: ctrl.user_id,
             device_id: ctrl.device_id,
             ed25519: ctrl.ed25519,
@@ -428,10 +441,194 @@ afterEach(() => {
 });
 
 describe('desktopAccess', () => {
+  const grantFullAccess = async () => {
+    const userDataDir = makeTempDir();
+    const storagePath = makeTempDir();
+    const fake = createFakeBridgeClient(makeBaseStatus());
+    const tray = makeFakeTrayInstance();
+    electronMocks.Tray.mockImplementation(function () {
+      return tray;
+    });
+    electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: false });
+    let now = 1_000_000;
+    const makeAccess = () =>
+      createDesktopAccess({
+        platform: 'darwin',
+        arch: 'arm64',
+        userDataDir,
+        storagePath,
+        preload: '/app/preload.cjs',
+        isQuitting: () => false,
+        enableLoginItem: true,
+        now: () => now,
+        resolution: { availability: 'available', binaryPath: '/fake/helper' },
+        createBridgeProcess: ({ onStatus }) => {
+          fake.setOnStatus(onStatus);
+          return fake.client;
+        },
+        onStatusChange: vi.fn(),
+        onOpenMainWindow: vi.fn(),
+        onOpenSettings: vi.fn(),
+      });
+    const access = makeAccess();
+    const pairReq = {
+      controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
+      allowedRequesterIds: ['@requester:example.test'],
+      allowedAgentNames: ['general'],
+      code: 'PAIR-CODE',
+    };
+    await access.start();
+    expect(fake.client.start).not.toHaveBeenCalled();
+    access.noteGesture();
+    const paired = await access.pair(pairReq);
+    if (!paired.ok) throw new Error(`Pairing failed: ${paired.code}`);
+    const { controllerKey } = paired.value;
+    expect(
+      await access.finishSetup({ controllerKey, mode: 'full', agentName: 'General' })
+    ).toMatchObject({ ok: true });
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Full Access (General)');
+    expect(loadConsent(userDataDir).managedLoginItem).toBe(true);
+
+    const goOffline = async () => {
+      await access.stop();
+      fake.setOnStatus(() => {});
+    };
+    const expectNoConsentOnRelaunch = async () => {
+      // A saved helper config still boots the helper even if Chat already cleared consent.
+      const configDir = path.join(storagePath, 'desktop_bridge');
+      fs.mkdirSync(configDir, { recursive: true });
+      fs.writeFileSync(path.join(configDir, 'native_config.json'), '{}');
+      fake.calls.length = 0;
+      tray.setToolTip.mockClear();
+      const relaunched = makeAccess();
+      await relaunched.start();
+      const actions = fake.calls.map(({ action }) => action);
+      expect(actions).toContain('status');
+      expect(actions).not.toContain('grant_control');
+      expect(actions).not.toContain('grant_shell');
+      expect(loadConsent(userDataDir)).toMatchObject({ controllers: {}, managedLoginItem: false });
+      expect(tray.setToolTip).not.toHaveBeenCalledWith(expect.stringContaining('Full Access'));
+      expect(electronMocks.app.setLoginItemSettings).toHaveBeenLastCalledWith({
+        openAtLogin: false,
+      });
+      await relaunched.stop();
+    };
+    return {
+      access,
+      fake,
+      tray,
+      pairReq,
+      controllerKey,
+      userDataDir,
+      goOffline,
+      expectNoConsentOnRelaunch,
+      expireSetup: () => {
+        now += 180_001;
+      },
+    };
+  };
+
+  it.each(['removed', 're-added'] as const)(
+    'prunes consent on launch when a controller was %s externally',
+    async (change) => {
+      const h = await grantFullAccess();
+      await h.goOffline();
+      const { config } = h.fake.currentStatus();
+      await h.fake.client.request('remove_controller', {
+        expected_revision: config.revision,
+        controller_key: h.controllerKey,
+      });
+      if (change === 're-added') {
+        const ctrl = config.controllers[0]!;
+        await h.fake.client.request('upsert_controller', {
+          controller: ctrl,
+          allowed_requester_ids: ctrl.allowed_requester_ids,
+          allowed_agent_names: ctrl.allowed_agent_names,
+        });
+        const readded = h.fake.currentStatus().config.controllers[0];
+        expect(readded).toEqual({ ...ctrl, pairing_id: expect.any(String) });
+        expect(readded?.pairing_id).not.toBe(ctrl.pairing_id);
+      }
+      await h.expectNoConsentOnRelaunch();
+    }
+  );
+
+  it.each([
+    { field: 'requesters', controller: { allowed_requester_ids: ['@other:example.test'] } },
+    { field: 'agents', controller: { allowed_agent_names: ['other'] } },
+    { field: 'homeserver', pairing: { homeserver: 'https://other.example.test' } },
+    { field: 'user ID', pairing: { user_id: '@other:example.test' } },
+    { field: 'device ID', pairing: { device_id: 'HELPERDEV2' } },
+  ])('does not regrant access after $field changed externally', async ({ controller, pairing }) => {
+    const h = await grantFullAccess();
+    await h.goOffline();
+    const status = h.fake.currentStatus();
+    h.fake.pushStatus({
+      config: {
+        ...status.config,
+        controllers: status.config.controllers.map((ctrl) => ({ ...ctrl, ...controller })),
+      },
+      pairing: { ...status.pairing, ...pairing },
+    });
+    await h.expectNoConsentOnRelaunch();
+  });
+
+  it.each(['fails', 'is aborted', 'expires'] as const)(
+    'clears old consent when re-pairing %s before setup finishes',
+    async (outcome) => {
+      const h = await grantFullAccess();
+      // Exercise the explicit clear even when upsert only returns status and sends no notification.
+      h.fake.setOnStatus(() => {});
+      const request = vi.mocked(h.fake.client.request);
+      const original = request.getMockImplementation()!;
+      request.mockImplementation(async (action, params) => {
+        if (action === 'pair') {
+          expect(loadConsent(h.userDataDir).controllers).toEqual({});
+          if (outcome === 'fails')
+            throw new DesktopHelperError('invalid_code', 'Pairing code expired.');
+        }
+        return original(action, params);
+      });
+      h.access.noteGesture();
+      expect(await h.access.pair(h.pairReq)).toMatchObject(
+        outcome === 'fails' ? { ok: false, code: 'invalid_code' } : { ok: true }
+      );
+      if (outcome === 'is aborted')
+        expect(await h.access.abortSetup(h.controllerKey)).toMatchObject({ ok: true });
+      if (outcome === 'expires') {
+        h.expireSetup();
+        expect(
+          await h.access.finishSetup({ controllerKey: h.controllerKey, mode: 'full' })
+        ).toMatchObject({ ok: false, code: 'NO_USER_GESTURE' });
+      }
+      await h.goOffline();
+      await h.expectNoConsentOnRelaunch();
+    }
+  );
+
+  it('clears consent and restores the login item only after replacement login succeeds', async () => {
+    const h = await grantFullAccess();
+    const req = { homeserver: 'https://example.test', method: 'sso', replace: true } as const;
+    const request = vi.mocked(h.fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, params) => {
+      if (action === 'login') throw new DesktopHelperError('login_failed', 'Sign-in failed.');
+      return original(action, params);
+    });
+    h.access.noteGesture();
+    expect(await h.access.login(req)).toMatchObject({ ok: false, code: 'login_failed' });
+    expect(loadConsent(h.userDataDir).controllers).toHaveProperty([h.controllerKey]);
+    request.mockImplementation(original);
+    h.access.noteGesture();
+    expect(await h.access.login(req)).toMatchObject({ ok: true, value: { consent: {} } });
+    expect(loadConsent(h.userDataDir)).toMatchObject({ controllers: {}, managedLoginItem: false });
+    expect(electronMocks.app.setLoginItemSettings).toHaveBeenLastCalledWith({ openAtLogin: false });
+    await h.access.stop();
+  });
+
   it('auto-boots when configured and re-applies grants ONLY for consented controller keys', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-full', { agentName: 'General' });
 
     const initial = makeBaseStatus({
       config: {
@@ -461,6 +658,7 @@ describe('desktopAccess', () => {
         shell_enabled: true,
       },
     });
+    seedFullConsent(userDataDir, initial, 'ctrl-full', 'General');
     const fake = createFakeBridgeClient(initial);
     const trayInstance = makeFakeTrayInstance();
     electronMocks.Tray.mockImplementation(function () {
@@ -512,9 +710,6 @@ describe('desktopAccess', () => {
   it('pairs a 2nd agent live without stopping or restarting an already-running bridge', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, '@mindroom_general:mindroom.chat:DEV1', {
-      agentName: 'General',
-    });
 
     const initial = makeBaseStatus({
       config: {
@@ -547,6 +742,7 @@ describe('desktopAccess', () => {
         controllers: {},
       },
     });
+    seedFullConsent(userDataDir, initial, '@mindroom_general:mindroom.chat:DEV1', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
@@ -620,56 +816,8 @@ describe('desktopAccess', () => {
   });
 
   it('configures capabilities, starts bridge, manages login item, and revokes cleanly on revokeAll', async () => {
-    const userDataDir = makeTempDir();
-    const storagePath = makeTempDir();
-    const fake = createFakeBridgeClient(makeBaseStatus());
-    const trayInstance = makeFakeTrayInstance();
-    electronMocks.Tray.mockImplementation(function () {
-      return trayInstance;
-    });
-    electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: false });
-
-    const access = createDesktopAccess({
-      platform: 'darwin',
-      arch: 'arm64',
-      userDataDir,
-      storagePath,
-      preload: '/app/preload.cjs',
-      isQuitting: () => false,
-      enableLoginItem: true,
-      resolution: { availability: 'available', binaryPath: '/fake/helper' },
-      createBridgeProcess: ({ onStatus }) => {
-        fake.setOnStatus(onStatus);
-        return fake.client;
-      },
-      onStatusChange: vi.fn(),
-      onOpenMainWindow: vi.fn(),
-      onOpenSettings: vi.fn(),
-    });
-
-    // No saved config/consent: auto-boot does not spawn helper.
-    await access.start();
-    expect(fake.client.start).not.toHaveBeenCalled();
-
-    access.noteGesture();
-    const paired = await access.pair({
-      controller: { userId: '@agent:mindroom.chat', deviceId: 'AG1', ed25519: 'ed1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
-      allowedAgentNames: ['general'],
-      code: 'C1',
-    });
-    expect(paired.ok).toBe(true);
-    if (!paired.ok) return;
-
-    access.noteGesture();
-    const finished = await access.finishSetup({
-      controllerKey: paired.value.controllerKey,
-      agentName: 'General',
-      mode: 'full',
-    });
-    expect(finished.ok).toBe(true);
+    const { access, fake, tray, controllerKey, userDataDir } = await grantFullAccess();
     expect(electronMocks.app.setLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: true });
-    expect(loadConsent(userDataDir).managedLoginItem).toBe(true);
     expect(electronMocks.Tray).toHaveBeenCalledTimes(1);
 
     fake.calls.length = 0;
@@ -684,13 +832,13 @@ describe('desktopAccess', () => {
         action: 'remove_controller',
         parameters: {
           expected_revision: 5,
-          controller_key: paired.value.controllerKey,
+          controller_key: controllerKey,
         },
       },
     ]);
     expect(loadConsent(userDataDir).controllers).toEqual({});
     expect(electronMocks.app.setLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: false });
-    expect(trayInstance.destroy).toHaveBeenCalledTimes(1);
+    expect(tray.destroy).toHaveBeenCalledTimes(1);
   });
 
   it('enforces gesture gating, gesture consumption, and IPC owner isolation across all handlers', async () => {
@@ -1285,7 +1433,6 @@ describe('desktopAccess', () => {
   it('revokes live grants when downgrading a Full Access controller to restricted in finishSetup and never enables Login Item if consent write fails', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-full', { agentName: 'General' });
 
     const initial = makeBaseStatus({
       config: {
@@ -1308,6 +1455,7 @@ describe('desktopAccess', () => {
       },
       bridge: { state: 'control', active_action: null, last_error: null },
     });
+    seedFullConsent(userDataDir, initial, 'ctrl-full', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
@@ -1695,7 +1843,6 @@ describe('desktopAccess', () => {
   it('honors explicit restricted Choose limits choices for a 2nd agent instead of unioning or OR-merging', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-first', { agentName: 'General' });
 
     const initial = makeBaseStatus({
       config: {
@@ -1718,6 +1865,7 @@ describe('desktopAccess', () => {
       },
       bridge: { state: 'control', active_action: null, last_error: null },
     });
+    seedFullConsent(userDataDir, initial, 'ctrl-first', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
@@ -2066,7 +2214,6 @@ describe('desktopAccess', () => {
   it('skips grant_control on a shell-only bridge and restores or applies grant_shell cleanly', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-shell-only', { agentName: 'ShellBot' });
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
     });
@@ -2102,6 +2249,7 @@ describe('desktopAccess', () => {
         controllers: {},
       },
     });
+    seedFullConsent(userDataDir, shellOnlyStatus, 'ctrl-shell-only', 'ShellBot');
     const fake = createFakeBridgeClient(shellOnlyStatus);
     const baseRequest = fake.client.request;
     fake.client.request = vi.fn(async (action: string, params?: Record<string, unknown>) => {
@@ -2250,9 +2398,6 @@ describe('desktopAccess', () => {
     let axTrusted = opts?.axTrusted ?? false;
     const openExternal = vi.fn(async () => undefined);
     const userDataDir = makeTempDir();
-    if (opts?.fullConsent) {
-      setControllerFullAccess(userDataDir, 'ctrl-demo', { agentName: 'Demo' });
-    }
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
     });
@@ -2284,6 +2429,9 @@ describe('desktopAccess', () => {
         },
       })
     );
+    if (opts?.fullConsent) {
+      seedFullConsent(userDataDir, fake.currentStatus(), 'ctrl-demo', 'Demo');
+    }
     const access = createDesktopAccess({
       platform: opts?.platform ?? 'darwin',
       arch: 'arm64',
@@ -2583,7 +2731,6 @@ describe('desktop browser config IPC and policy', () => {
 
   it('serializes set_browser_config with stop/restart/reapply when bridge is running, plus browser_connect and browser_disconnect', async () => {
     const userDataDir = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-browser', { agentName: 'code' });
 
     const initial = makeBaseStatus({
       config: {
@@ -2629,6 +2776,7 @@ describe('desktop browser config IPC and policy', () => {
         extensionPeer: null,
       },
     });
+    seedFullConsent(userDataDir, initial, 'ctrl-browser', 'code');
     const fake = createFakeBridgeClient(initial);
     const access = createDesktopAccess({
       platform: 'darwin',
@@ -3304,7 +3452,6 @@ describe('desktop control HUD integration', () => {
   it('stays hidden when Full Access is idle, lingers across rapid actions, stops active control cleanly, and cancels linger on stop()', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-hud', { agentName: 'General' });
 
     const initial = makeBaseStatus({
       config: {
@@ -3333,6 +3480,7 @@ describe('desktop control HUD integration', () => {
         controllers: {},
       },
     });
+    seedFullConsent(userDataDir, initial, 'ctrl-hud', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();

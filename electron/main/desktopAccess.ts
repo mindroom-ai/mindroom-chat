@@ -30,12 +30,15 @@ import {
   scanInstalledMacApps,
 } from './desktopAccessApps';
 import {
+  bindingFromStatus,
   clearAllConsent,
   clearControllerConsent,
-  isControllerFullAccess,
+  isControllerFullAccessForStatus,
   loadConsent,
+  pruneStaleConsent,
   setControllerFullAccess,
   setManagedLoginItem,
+  toPublicConsentMap,
 } from './desktopAccessConsent';
 import { registerDesktopAccessHandlers, type DesktopAccessOperations } from './desktopAccessIpc';
 import {
@@ -303,7 +306,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
               : {}),
           }
         : null,
-      consent: consent.controllers,
+      consent: toPublicConsentMap(consent, latestStatus),
       permissions,
       relaunchRequired,
       browserExtension: syncBrowserExtension(forceExtensionSync),
@@ -323,6 +326,12 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     onStatus: (next: DesktopAccessHelperStatus) => {
       latestStatus = next;
       helperError = null;
+      try {
+        pruneConsentForStatus(next);
+      } catch (error) {
+        // A disk write failure must not interrupt delivery of the helper's status or RPC response.
+        helperError = error instanceof Error ? error.message : String(error);
+      }
       syncUi();
       maybeAutoAdvanceScreenRecording();
     },
@@ -512,7 +521,19 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     setManagedLoginItem(options.userDataDir, false);
   };
 
-  const saveFullConsent = (controllerKey: string, agentName?: string): void => {
+  const pruneConsentForStatus = (status: DesktopAccessHelperStatus): void => {
+    const { pruned, wasManaged } = pruneStaleConsent(options.userDataDir, status);
+    if (pruned) restoreLoginItemIfUnused(wasManaged);
+  };
+
+  const saveFullConsent: PolicyContext['saveFullConsent'] = (controllerKey, status, agentName) => {
+    const binding = bindingFromStatus(status, controllerKey);
+    if (!binding) {
+      throw new DesktopHelperError(
+        'CONSENT_BINDING_MISSING',
+        'Cannot persist Full Access consent without an active paired controller and Matrix session.'
+      );
+    }
     const current = loadConsent(options.userDataDir);
     let shouldEnableLoginItem = false;
     if (enableLoginItem && platform === 'darwin' && !current.managedLoginItem) {
@@ -523,6 +544,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       }
     }
     setControllerFullAccess(options.userDataDir, controllerKey, {
+      binding,
       agentName,
       managedLoginItem: current.managedLoginItem,
     });
@@ -669,6 +691,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       try {
         await bridge.start();
         const status = await fetchStatus(bridge);
+        pruneConsentForStatus(status);
         if (
           status.config.enabled &&
           status.config.controllers.length > 0 &&
@@ -702,7 +725,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       if (bridge && !bridge.isRunning() && hasSavedState()) {
         try {
           await bridge.start();
-          await fetchStatus(bridge);
+          pruneConsentForStatus(await fetchStatus(bridge));
         } catch (error) {
           helperError = error instanceof Error ? error.message : String(error);
         }
@@ -736,6 +759,10 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           },
           LOGIN_TIMEOUT_MS
         );
+        if (req.replace) {
+          const { previous } = clearAllConsent(options.userDataDir);
+          restoreLoginItemIfUnused(previous.managedLoginItem);
+        }
         setupAuth = { expiresAt: now() + SETUP_AUTH_TTL_MS, stage: 'pair_only' };
         return syncUi();
       }),
@@ -771,6 +798,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         );
         if (!matched)
           throw new DesktopHelperError('controller_missing', 'Upserted controller not found.');
+        clearConsent(matched.controller_key);
         let res: {
           device_id?: string;
           device_ed25519?: string;
@@ -865,7 +893,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         const hadNoGuiAppsBefore = before.config.allowed_app_ids.length === 0;
         const wasControllerFullBefore =
           req.controllerKey !== undefined &&
-          isControllerFullAccess(loadConsent(options.userDataDir), req.controllerKey);
+          isControllerFullAccessForStatus(
+            loadConsent(options.userDataDir),
+            before,
+            req.controllerKey
+          );
         const shouldAutoRequest =
           hadNoGuiAppsBefore || (req.mode === 'full' && !wasControllerFullBefore);
         if (shouldAutoRequest) autoScreenRecordingUntil = -Infinity;

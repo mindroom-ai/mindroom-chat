@@ -4,7 +4,10 @@ import type {
   DesktopAccessSetBrowserConfigRequest,
   DesktopAccessUpdateLimitsRequest,
 } from '../../src/app/lib/desktopBridge';
-import { isControllerFullAccess, type DesktopAccessConsentStore } from './desktopAccessConsent';
+import {
+  isControllerFullAccessForStatus,
+  type DesktopAccessConsentStore,
+} from './desktopAccessConsent';
 import { DesktopHelperError } from './desktopBridgeProcess';
 
 export type DesktopBridgeClient = {
@@ -24,7 +27,11 @@ export type PolicyContext = {
   getStatus: () => Promise<DesktopAccessHelperStatus>;
   getLatest: () => DesktopAccessHelperStatus | null;
   loadConsent: () => DesktopAccessConsentStore;
-  saveFullConsent: (controllerKey: string, agentName?: string) => void;
+  saveFullConsent: (
+    controllerKey: string,
+    status: DesktopAccessHelperStatus,
+    agentName?: string
+  ) => void;
   clearConsent: (controllerKey: string) => void;
 };
 
@@ -61,7 +68,7 @@ export const reapplyConsentedGrants = async (
 ): Promise<void> => {
   const hasGuiApps = status.config.allowed_app_ids.length > 0;
   for (const ctrl of status.config.controllers) {
-    if (isControllerFullAccess(consent, ctrl.controller_key)) {
+    if (isControllerFullAccessForStatus(consent, status, ctrl.controller_key)) {
       if (hasGuiApps) {
         await client.request('grant_control', {
           until_revoked: true,
@@ -189,7 +196,7 @@ export const applyFinishSetup = async (
       sameSet(roots, current.config.file_roots);
     if (satisfied) {
       await grantFullForController(ctx.client, req.controllerKey);
-      ctx.saveFullConsent(req.controllerKey, req.agentName);
+      ctx.saveFullConsent(req.controllerKey, current, req.agentName);
       return;
     }
     const started = await configureAndStart(ctx, {
@@ -199,7 +206,7 @@ export const applyFinishSetup = async (
       finish: true,
       start: true,
     });
-    ctx.saveFullConsent(req.controllerKey, req.agentName);
+    ctx.saveFullConsent(req.controllerKey, started, req.agentName);
     await reapplyConsentedGrants(ctx.client, started, ctx.loadConsent());
     return;
   }
@@ -271,7 +278,7 @@ export const applyUpdateLimits = async (
       start: wasRunning,
     });
     if (req.controllerKey && req.mode === 'full')
-      ctx.saveFullConsent(req.controllerKey, req.agentName);
+      ctx.saveFullConsent(req.controllerKey, updated, req.agentName);
     if (isBridgeRunning(updated))
       await reapplyConsentedGrants(ctx.client, updated, ctx.loadConsent());
     const latest = ctx.getLatest() ?? updated;
@@ -294,7 +301,7 @@ export const applyUpdateLimits = async (
   const latest = ctx.getLatest() ?? current;
   if (req.controllerKey && req.mode === 'full') {
     if (isBridgeRunning(latest)) await grantFullForController(ctx.client, req.controllerKey);
-    ctx.saveFullConsent(req.controllerKey, req.agentName);
+    ctx.saveFullConsent(req.controllerKey, latest, req.agentName);
   } else if (req.controllerKey && isBridgeRunning(latest)) {
     const shellActive = latest.shell.enabled;
     const hasGuiApps = latest.config.allowed_app_ids.length > 0;
