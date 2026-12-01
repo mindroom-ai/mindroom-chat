@@ -117,10 +117,10 @@ export function findWidthReflowRow(
 }
 
 /** Read DOM geometry only before a width change and only within the one tall reading row. */
-export function findVisibleBlockInRow(rowEl: Element, scrollEl: HTMLElement, topInset: number) {
+export function findVisibleBlockInRow(rowEl: Element, scrollEl: HTMLElement, headerInset: number) {
   const viewport = scrollEl.getBoundingClientRect();
   const row = rowEl.getBoundingClientRect();
-  const line = Math.max(viewport.top + topInset, row.top);
+  const line = Math.max(viewport.top + headerInset, row.top);
   const rowBottom = Math.min(viewport.bottom, row.bottom);
   let intersecting: { element: Element; viewportY: number } | undefined;
   for (const element of rowEl.querySelectorAll(
@@ -156,7 +156,7 @@ export function captureWidthReflowSession({
     clientHeight: preClientHeight,
   }),
   listTop,
-  topInset,
+  headerInset,
 }: ScrollGeometry & {
   measurements: readonly RowMeasurement[];
   pendingClickAnchor?: PendingClickAnchor;
@@ -165,7 +165,7 @@ export function captureWidthReflowSession({
   wasNearBottom?: boolean;
   latestAtTop: boolean;
   listTop: number;
-  topInset: number;
+  headerInset: number;
 }): WidthReflowSession | undefined {
   const row = ({ key, index }: RowMeasurement, offsetInRow: number, anchorY: number) =>
     ({ kind: 'row', key, index, offsetInRow, anchorY, settled: false }) as const;
@@ -196,8 +196,8 @@ export function captureWidthReflowSession({
   const logicalTop = preScrollTop + holdOffset;
   const readingRow = findWidthReflowRow(
     measurements,
-    logicalTop + topInset - listTop,
-    preClientHeight - topInset
+    logicalTop + headerInset - listTop,
+    preClientHeight - headerInset
   );
   if (!readingRow) return undefined;
   const { item, offsetInRow } = readingRow;

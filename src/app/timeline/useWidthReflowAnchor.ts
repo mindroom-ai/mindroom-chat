@@ -154,11 +154,11 @@ export const useWidthReflowAnchor = ({
         clampedBelow(scroll, previous.scrollTop)
       )
         return;
-      const topInset = readTopInset(scroll);
+      const headerInset = readTopInset(scroll);
       const readingRow = findWidthReflowRow(
         v.measurementsCache,
-        scrollTop + readVirtualizerHoldOffset(v) + topInset - committedListTopRef.current,
-        clientHeight - topInset
+        scrollTop + readVirtualizerHoldOffset(v) + headerInset - committedListTopRef.current,
+        clientHeight - headerInset
       );
       if (!readingRow?.offsetInRow || scroll.getBoundingClientRect().width !== previous.viewWidth)
         return;
@@ -169,7 +169,7 @@ export const useWidthReflowAnchor = ({
           ? cached
           : previous.inner.querySelector(`[data-index="${index}"]`);
       if (!row) return;
-      const block = findVisibleBlockInRow(row, scroll, topInset);
+      const block = findVisibleBlockInRow(row, scroll, headerInset);
       if (block) visibleBlock.current = { ...block, rowKey: key, rowSize: size, scrollTop };
     },
     [virtualizerRef]
@@ -222,7 +222,7 @@ export const useWidthReflowAnchor = ({
           holdOffset: readVirtualizerHoldOffset(v),
           wasNearBottom: control?.readWasNearBottom?.() ?? isScrollNearBottom(previous),
           listTop: committedListTopRef.current,
-          topInset: readTopInset(scroll),
+          headerInset: readTopInset(scroll),
         });
         clearClick();
         clearBlock();

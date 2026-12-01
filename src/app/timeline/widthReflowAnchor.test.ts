@@ -22,7 +22,7 @@ const capture = (options: Partial<Parameters<typeof captureWidthReflowSession>[0
     scrollHeight: 1500,
     clientHeight: 500,
     listTop: 30,
-    topInset: 20,
+    headerInset: 20,
     latestAtTop: false,
     ...options,
   });
