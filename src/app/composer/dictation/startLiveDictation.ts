@@ -195,22 +195,23 @@ const offerRecoveredDictation = async (
   // Preserve the original originApiUrl even when no recovery client was bound so lazy room-level
   // client attachment never silently uploads leftover audio to a different room's server.
   const sessionOriginApiUrl = originApiUrl ?? meta.originApiUrl;
+  const recoveredState = {
+    startedAt: meta.startedAt,
+    elapsedMs: prepared.effectiveElapsedMs,
+    originApiUrl: sessionOriginApiUrl,
+    originRoomId: roomId,
+    records: prepared.records,
+    groups: prepared.groups,
+    initialSegmentIndex: prepared.initialSegmentIndex,
+    initialFramePos: prepared.initialFramePos,
+  };
 
   const session = createSession({
     client,
     roomId,
     originApiUrl: sessionOriginApiUrl,
     journal,
-    recovered: {
-      startedAt: meta.startedAt,
-      elapsedMs: prepared.effectiveElapsedMs,
-      originApiUrl: sessionOriginApiUrl,
-      originRoomId: roomId,
-      records: prepared.records,
-      groups: prepared.groups,
-      initialSegmentIndex: prepared.initialSegmentIndex,
-      initialFramePos: prepared.initialFramePos,
-    },
+    recovered: recoveredState,
   });
 
   if (!restoreLiveCapture(store, { kind: 'dictation', session })) {
@@ -220,14 +221,7 @@ const offerRecoveredDictation = async (
 
   persistRecoveredTail(
     journal,
-    {
-      startedAt: meta.startedAt,
-      elapsedMs: prepared.effectiveElapsedMs,
-      originApiUrl: sessionOriginApiUrl,
-      originRoomId: roomId,
-      records: prepared.records,
-      groups: prepared.groups,
-    },
+    recoveredState,
     prepared.tailSegments,
     tailChunks.length,
     meta.consumedThroughFramePos !== undefined

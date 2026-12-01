@@ -13,6 +13,7 @@ import {
 } from '../capture/captureJournal';
 import type { ClientSessions } from '../../computer/clientSessions';
 import {
+  NativeIOSAudioError,
   shouldUseNativeIOSMicrophone,
   startNativeIOSDictationCapture,
 } from '../../native/nativeAudio';
@@ -30,9 +31,8 @@ import {
   type DictationTranscriber,
 } from './dictationSession';
 
-import { DictationTranscriberError } from './nativeIOSDictationTranscriber';
-
-vi.mock('../../native/nativeAudio', () => ({
+vi.mock('../../native/nativeAudio', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/nativeAudio')>()),
   shouldUseNativeIOSMicrophone: vi.fn(() => false),
   startNativeIOSDictationCapture: vi.fn(),
 }));
@@ -139,13 +139,16 @@ describe('createDictationSession', () => {
     expect(rateBudget.uploadHistory).toHaveLength(0);
   });
 
-  it.each([false, true])(
-    'uses the local transcriber error retryable flag (%s)',
-    async (retryable) => {
+  it.each([
+    ['INVALID_AUDIO', false],
+    ['ASSET_DOWNLOAD_FAILED', true],
+  ] as const)(
+    'applies the native speech retry policy for %s',
+    async (code, retryable) => {
       const rig = createFakeCaptureRig();
       const transcribe = vi
         .fn<DictationTranscriber['transcribe']>()
-        .mockRejectedValueOnce(new DictationTranscriberError('Speech failed', { retryable }))
+        .mockRejectedValueOnce(new NativeIOSAudioError('Speech failed', code))
         .mockResolvedValueOnce({ text: 'Recovered speech.', seconds: 1 });
       const session = createDictationSession({
         client: { transcribe, refine: false },

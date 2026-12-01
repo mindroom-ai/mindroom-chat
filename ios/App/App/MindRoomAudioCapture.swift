@@ -11,7 +11,7 @@ final class MindRoomAudioCapture {
     let engine = AVAudioEngine()
     let voice: VoiceWriter?
     var finishing = false
-    var paused = false
+    var paused: Bool { converter == nil }
     private let queue: DispatchQueue
     private let emit: (String, [String: Any]) -> Void
     private let onTapFailure: () -> Void
@@ -40,7 +40,7 @@ final class MindRoomAudioCapture {
             // The input node may reuse its storage after the tap callback returns.
             guard buffer.frameLength > 0, let copy = Self.copyBuffer(buffer) else { return }
             self?.queue.async { [weak self] in
-                guard let self, self.converter === converter, !self.paused else { return }
+                guard let self, self.converter === converter else { return }
                 do { try self.convert(with: converter, input: copy) }
                 catch { self.onTapFailure() }
             }

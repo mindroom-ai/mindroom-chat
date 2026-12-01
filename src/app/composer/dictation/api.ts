@@ -117,7 +117,6 @@ export class DictationClient {
 export type DictationAvailabilityReason = 'enabled' | 'unconfigured' | 'forbidden' | 'transient';
 
 type StatusCacheEntry = {
-  value?: boolean;
   expiresAt: number;
   reason?: DictationAvailabilityReason;
   transientFailures?: number;
@@ -153,8 +152,9 @@ export const readCachedDictationAvailability = (
   now = Date.now()
 ): boolean | undefined => {
   const entry = statusCache.get(sessions)?.get(roomId ?? '');
-  if (!entry || entry.value === undefined || entry.expiresAt <= now) return undefined;
-  return entry.value;
+  return entry?.reason !== undefined && entry.expiresAt > now
+    ? entry.reason === 'enabled'
+    : undefined;
 };
 
 /** Transient failures remain recorded through backoff expiry and in-flight retries. */
@@ -211,8 +211,8 @@ export const probeDictationAvailability = (
   const existing = map.get(key);
   const currentTime = now();
 
-  if (existing && existing.value !== undefined && existing.expiresAt > currentTime) {
-    return Promise.resolve(existing.value);
+  if (existing?.reason !== undefined && existing.expiresAt > currentTime) {
+    return Promise.resolve(existing.reason === 'enabled');
   }
   if (existing?.pending) {
     return untilAborted(existing.pending, signal);
@@ -223,7 +223,6 @@ export const probeDictationAvailability = (
     (status) => {
       const value = status.enabled;
       map.set(key, {
-        value,
         expiresAt: now() + DICTATION_STATUS_CACHE_TTL_MS,
         reason: value ? 'enabled' : 'unconfigured',
       });
@@ -233,7 +232,6 @@ export const probeDictationAvailability = (
       const status = error instanceof MindroomServerError ? error.status : undefined;
       if (status === 403 || status === 404) {
         map.set(key, {
-          value: false,
           expiresAt: now() + DICTATION_STATUS_CACHE_TTL_MS,
           reason: status === 403 ? 'forbidden' : 'unconfigured',
         });
@@ -245,7 +243,6 @@ export const probeDictationAvailability = (
         DICTATION_STATUS_CACHE_TTL_MS
       );
       map.set(key, {
-        value: false,
         expiresAt: now() + ttl,
         reason: 'transient',
         transientFailures,
@@ -255,7 +252,6 @@ export const probeDictationAvailability = (
   );
 
   map.set(key, {
-    value: existing?.value,
     expiresAt: existing?.expiresAt ?? 0,
     reason: existing?.reason,
     transientFailures: existing?.transientFailures,

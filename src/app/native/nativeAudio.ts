@@ -139,10 +139,14 @@ class CaptureEvents {
   private handles: PluginListenerHandle[] = [];
   private buffered: ((id: string) => void)[] | undefined = [];
   private id: string | undefined;
-  private closed = false;
+  private isClosed = false;
 
   constructor() {
     nativeCaptures.add(this);
+  }
+
+  get closed() {
+    return this.isClosed;
   }
 
   releaseCapture() {
@@ -177,7 +181,7 @@ class CaptureEvents {
 
   close() {
     this.releaseCapture();
-    this.closed = true;
+    this.isClosed = true;
     this.buffered = undefined;
     for (const handle of this.handles.splice(0)) discard(handle.remove());
   }
@@ -195,9 +199,7 @@ export const startNativeIOSDictationCapture = async ({
   const events = new CaptureEvents();
   let capture: CaptureId | undefined;
   let level = 0;
-  let closed = false;
   const close = () => {
-    closed = true;
     events.close();
     signal?.removeEventListener('abort', dispose);
   };
@@ -226,7 +228,7 @@ export const startNativeIOSDictationCapture = async ({
     if (signal?.aborted) throw abortError();
     const handle = await plugin().startDictationCapture(captureOptions());
     capture = handle;
-    if (signal?.aborted || closed) {
+    if (signal?.aborted || events.closed) {
       dispose();
       throw abortError();
     }
@@ -249,7 +251,7 @@ export const startNativeIOSDictationCapture = async ({
     try {
       const result = await plugin().stopDictationCapture(active);
       events.open(active.id);
-      if (!closed && result?.tailPcm16) deliver(result.tailPcm16);
+      if (!events.closed && result?.tailPcm16) deliver(result.tailPcm16);
     } catch (error) {
       dispose();
       throw microphoneError(error);

@@ -1,6 +1,7 @@
 import { MindroomServerError } from '../../computer/clientSessions';
 import { VOICE_WAVEFORM_SAMPLE_INTERVAL_MS } from '../../lib/audioWaveform';
 import { pauseAllMediaElements } from '../../lib/dom';
+import { NativeIOSAudioError } from '../../native/nativeAudio';
 import type { DictationJournalHandle } from '../capture/captureJournal';
 import { DictationApiError, type DictationTranscribeResult } from './api';
 import {
@@ -43,10 +44,7 @@ import {
   hasUsableDictationWav,
   type DictationVoiceAudio,
 } from './dictationVoiceAudio';
-import {
-  DictationTranscriberError,
-  NATIVE_IOS_DICTATION_ORIGIN,
-} from './nativeIOSDictationTranscriber';
+import { NATIVE_IOS_DICTATION_ORIGIN } from './nativeIOSDictationTranscriber';
 import { loadSileroVad, type SileroVadInstance } from './sileroVad';
 
 export type {
@@ -190,7 +188,7 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> => {
 };
 
 const isTransientUploadError = (error: unknown): boolean =>
-  error instanceof DictationTranscriberError
+  error instanceof NativeIOSAudioError
     ? error.retryable
     : !(error instanceof MindroomServerError) || TRANSIENT_STATUSES.has(error.status);
 

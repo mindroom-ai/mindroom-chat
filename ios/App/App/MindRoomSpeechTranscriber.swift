@@ -46,12 +46,6 @@ actor MindRoomSpeechTranscriber {
         let seconds: Double
     }
 
-    private struct Request {
-        let task: Task<Transcript, Error>
-        var analyzer: SpeechAnalyzer?
-    }
-
-    private var active: [String: Request] = [:]
     private var installations: [Locale: Task<Void, Error>] = [:]
     private var reservation: Task<AssetInstallationRequest?, Error>?
 
@@ -116,26 +110,8 @@ actor MindRoomSpeechTranscriber {
         try await task.value
     }
 
-    func transcribe(requestId: String, wavData: Data, locale: String?) async throws -> Transcript {
+    func transcribe(wavData: Data, locale: String?) async throws -> Transcript {
         try Task.checkCancellation()
-        let task = Task { try await analyze(requestId: requestId, wavData: wavData, locale: locale) }
-        active[requestId] = Request(task: task)
-        defer { active[requestId] = nil }
-        return try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            task.cancel()
-            Task { await self.cancel(requestId: requestId) }
-        }
-    }
-
-    func cancel(requestId: String) async {
-        guard let request = active[requestId] else { return }
-        request.task.cancel()
-        await request.analyzer?.cancelAndFinishNow()
-    }
-
-    private func analyze(requestId: String, wavData: Data, locale: String?) async throws -> Transcript {
         guard let model = await model(for: locale) else { throw Failure.unsupported }
         try Task.checkCancellation()
         try await ensureInstalled(model)
@@ -147,19 +123,22 @@ actor MindRoomSpeechTranscriber {
             throw Failure.invalidAudio
         }
         let analyzer = SpeechAnalyzer(modules: model.modules, options: .init(priority: .userInitiated, modelRetention: .lingering))
-        active[requestId]?.analyzer = analyzer
-        async let finalText = model.readFinalText()
-        do {
-            try Task.checkCancellation()
-            guard let lastSample = try await analyzer.analyzeSequence(from: file) else { throw Failure.invalidAudio }
-            // The file sequence has ended. Finalize through the last sample, not a future input sequence.
-            try await analyzer.finalizeAndFinish(through: lastSample)
-            let text = try await finalText
-            try Task.checkCancellation()
-            return Transcript(text: text, seconds: Double(file.length) / file.fileFormat.sampleRate)
-        } catch {
-            await analyzer.cancelAndFinishNow()
-            throw error
+        return try await withTaskCancellationHandler {
+            async let finalText = model.readFinalText()
+            do {
+                try Task.checkCancellation()
+                guard let lastSample = try await analyzer.analyzeSequence(from: file) else { throw Failure.invalidAudio }
+                // The file sequence has ended. Finalize through the last sample, not a future input sequence.
+                try await analyzer.finalizeAndFinish(through: lastSample)
+                let text = try await finalText
+                try Task.checkCancellation()
+                return Transcript(text: text, seconds: Double(file.length) / file.fileFormat.sampleRate)
+            } catch {
+                await analyzer.cancelAndFinishNow()
+                throw error
+            }
+        } onCancel: {
+            Task { await analyzer.cancelAndFinishNow() }
         }
     }
 }
@@ -210,7 +189,7 @@ extension MindRoomAudioPlugin {
                     let result: Result<MindRoomSpeechTranscriber.Transcript, Error>
                     do {
                         result = .success(try await self.speech.transcribe(
-                            requestId: id, wavData: data, locale: call.getString("locale")
+                            wavData: data, locale: call.getString("locale")
                         ))
                     } catch { result = .failure(error) }
                     self.audioQueue.async {

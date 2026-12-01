@@ -42,16 +42,12 @@ describe('MindRoomAudio iOS contract', () => {
   it('releases the engine, tap and audio session on pause without finalizing the writer', () => {
     const pause = section(plugin, /func pauseVoiceRecording([\s\S]*?)func resumeVoiceRecording/);
     expect(pause).toMatch(
-      /removeTap\(drain: true\)[\s\S]*?capture\.paused = true\s*self\.audioSession\.releaseAudioSession\(\)/
+      /removeTap\(drain: true\)\s*self\.audioSession\.releaseAudioSession\(\)/
     );
     expect(pause).not.toMatch(/finishVoice|finishWriting|cancelWriting|samplesWritten/);
+    expect(capture).toMatch(/var paused: Bool \{ converter == nil \}/);
     expect(capture).toMatch(
-      /engine\.stop\(\)\s*engine\.inputNode\.removeTap\(onBus: 0\)\s*if drain \{ try convert\(/
-    );
-
-    const resume = section(plugin, /func resumeVoiceRecording([\s\S]*?)func stopVoiceRecording/);
-    expect(resume).toMatch(
-      /acquireBuiltIn\(\)\s*try capture\.startTap\(\)\s*capture\.paused = false/
+      /self\.converter = nil\s*engine\.stop\(\)\s*engine\.inputNode\.removeTap\(onBus: 0\)\s*if drain \{ try convert\(/
     );
     expect(plugin).toMatch(
       /observe\(\.AVAudioEngineConfigurationChange\)[\s\S]*?!capture\.paused[\s\S]*?else \{ return \}[\s\S]*?try capture\.startTap\(\)/
@@ -63,10 +59,13 @@ describe('MindRoomAudio iOS contract', () => {
     );
   });
 
-  it('finishes buffered audio on resume failure and emits an interruption rather than rejecting', () => {
+  it('reacquires the built-in mic on resume and emits an interruption if it fails', () => {
     const resume = section(plugin, /func resumeVoiceRecording([\s\S]*?)func stopVoiceRecording/);
     expect(resume).toMatch(
-      /catch \{[^}]*?self\.interruptCapture\(drain: false\)\s*call\.resolve\(\)/
+      /if capture\.paused \{\s*try self\.audioSession\.acquireBuiltIn\(\)\s*try capture\.startTap\(\)/
+    );
+    expect(resume).toMatch(
+      /catch \{[^}]*?self\.interruptCapture\(drain: false\)\s*\}\s*call\.resolve\(\)/
     );
     expect(resume).not.toMatch(/rejectCapture|cancel/);
     expect(plugin).toContain('if capture.voice != nil { finishVoice(capture, drain: drain) }');
@@ -99,7 +98,6 @@ describe('MindRoomAudio iOS contract', () => {
     expect(plugin).toContain(
       'onTapFailure: { [weak self] in self?.interruptCapture(drain: false) }'
     );
-    expect(plugin).toContain('self.emit("voiceInterrupted"');
   });
 
   it('can cancel a finishing writer without its old completion clearing a newer slot', () => {
@@ -132,13 +130,12 @@ describe('MindRoomAudio iOS contract', () => {
   });
 
   it('invalidates old microphone starts and transcription work when the WebView exits', () => {
-    for (const event of [
-      'capacitorWebViewNavigationStarted',
-      'capacitorWebViewTerminated',
-      'willTerminateNotification',
-    ]) {
-      expect(plugin).toMatch(new RegExp(`${event}[\\s\\S]*?plugin\\.navigationStarted\\(\\)`));
-    }
+    expect(plugin).toMatch(
+      /for name in \[Notification\.Name\.capacitorWebViewNavigationStarted, \.capacitorWebViewTerminated\] \{\s*observe\(name\) \{ plugin, note in\s*if note\.object as AnyObject\? === plugin\.webView \{\s*plugin\.navigationStarted\(\)\s*\}\s*\}\s*\}/
+    );
+    expect(plugin).toMatch(
+      /observe\(UIApplication\.willTerminateNotification\) \{ plugin, _ in\s*plugin\.navigationStarted\(\)\s*\}/
+    );
     expect(plugin).toMatch(
       /navigationEpoch \+= 1\s*interruptCapture\(\)\s*transcriptions\.values\.forEach \{ \$0\.cancel\(\) \}/
     );

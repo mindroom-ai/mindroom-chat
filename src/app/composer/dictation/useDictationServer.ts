@@ -8,10 +8,14 @@ import {
 import {
   getNativeIOSSpeechAvailability,
   isNativeIOSAudioAvailable,
+  shouldUseNativeIOSMicrophone,
   type NativeIOSSpeechAvailability,
 } from '../../native/nativeAudio';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { dictationAvailabilityStorageKey } from '../../preferences/accountStorageKeys';
+import type { IosMicrophonePriority } from '../../preferences/iosMicrophonePriority';
+import { settingsAtom } from '../../preferences/settings';
+import { useSettingValue } from '../../preferences/useSettingValue';
 import { clientSessions, type ClientSessions } from '../../computer/clientSessions';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
@@ -36,13 +40,13 @@ export type DictationServerInfo = {
 };
 
 /** Dictation can capture through native iOS audio or the browser's AudioWorklet. */
-export const isDictationSupported = (): boolean =>
+export const isDictationSupported = (microphonePriority?: IosMicrophonePriority): boolean =>
   (typeof navigator !== 'undefined' &&
     typeof navigator.mediaDevices?.getUserMedia === 'function' &&
     (typeof AudioContext !== 'undefined' ||
       typeof (globalThis as { webkitAudioContext?: unknown }).webkitAudioContext !== 'undefined') &&
     typeof AudioWorkletNode !== 'undefined') ||
-  isNativeIOSAudioAvailable();
+  shouldUseNativeIOSMicrophone(microphonePriority);
 
 const MAX_PERSISTED_ROOMS = 128;
 
@@ -107,7 +111,8 @@ const writePersistedDictationAvailability = (
 export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const mx = useMatrixClient();
   const userId = mx.getUserId() || undefined;
-  const supported = isDictationSupported();
+  const microphonePriority = useSettingValue(settingsAtom, 'iosMicrophonePriority');
+  const supported = isDictationSupported(microphonePriority);
   const roomServer = useRoomMindroomServer(mx, roomId ?? '');
   const computerUrls = useComputerApiUrls();
   const apiUrl =
@@ -264,6 +269,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
       : false);
   const reason = sessions && (readCachedDictationReason(sessions, roomId) ?? matchedProbed?.reason);
   const canProbeNative =
+    supported &&
     !roomServer.pending &&
     (sessions === undefined || (settled === false && reason === 'unconfigured')) &&
     isNativeIOSAudioAvailable();

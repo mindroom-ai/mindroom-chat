@@ -166,30 +166,27 @@ public final class MindRoomAudioPlugin: CAPPlugin, CAPBridgedPlugin, AVAssetWrit
         withCapture(call, voice: true) { capture in
             do {
                 try capture.removeTap(drain: true)
-                capture.paused = true
                 self.audioSession.releaseAudioSession()
-                call.resolve()
             } catch {
                 // Finalize accepted audio as an interruption, not a clean stop.
                 self.interruptCapture(drain: false)
-                call.resolve()
             }
+            call.resolve()
         }
     }
 
     @objc func resumeVoiceRecording(_ call: CAPPluginCall) {
         withCapture(call, voice: true) { capture in
-            guard capture.paused else { return call.resolve() }
             do {
-                try self.audioSession.acquireBuiltIn()
-                try capture.startTap()
-                capture.paused = false
-                call.resolve()
+                if capture.paused {
+                    try self.audioSession.acquireBuiltIn()
+                    try capture.startTap()
+                }
             } catch {
                 // The paused writer can still hold audio that has not reached the bridge.
                 self.interruptCapture(drain: false)
-                call.resolve()
             }
+            call.resolve()
         }
     }
 

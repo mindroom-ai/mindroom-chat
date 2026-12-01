@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Provider, createStore } from 'jotai';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createClient, MatrixEvent, MemoryStore, Room, type MatrixClient } from 'matrix-js-sdk';
@@ -10,10 +11,8 @@ import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import type { ClientSessions } from '../../computer/clientSessions';
 import { computerServicePreferenceAtom } from '../../computer/computerServiceSettings';
 import { dictationAvailabilityStorageKey } from '../../preferences/accountStorageKeys';
-import {
-  getNativeIOSSpeechAvailability,
-  isNativeIOSAudioAvailable,
-} from '../../native/nativeAudio';
+import { settingsAtom } from '../../preferences/settings';
+import { getNativeIOSSpeechAvailability } from '../../native/nativeAudio';
 import { DICTATION_STATUS_CACHE_TTL_MS } from './api';
 import { isDictationSupported, useDictationServer } from './useDictationServer';
 
@@ -35,8 +34,8 @@ const state = vi.hoisted(
   })
 );
 
-vi.mock('../../native/nativeAudio', () => ({
-  isNativeIOSAudioAvailable: vi.fn(),
+vi.mock('../../native/nativeAudio', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/nativeAudio')>()),
   getNativeIOSSpeechAvailability: vi.fn(),
 }));
 
@@ -129,6 +128,12 @@ const installMediaCapabilities = (enabled: boolean) => {
   });
 };
 
+const installNativeIOSAudio = () => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isPluginAvailable').mockImplementation((name) => name === 'MindRoomAudio');
+};
+
 const flushEffects = async () => {
   await act(async () => {
     await Promise.resolve();
@@ -166,7 +171,6 @@ beforeEach(() => {
   );
   state.sessionCache = new Map();
   installMediaCapabilities(true);
-  vi.mocked(isNativeIOSAudioAvailable).mockReset().mockReturnValue(false);
   vi.mocked(getNativeIOSSpeechAvailability)
     .mockReset()
     .mockResolvedValue({ available: true, locale: 'fr-FR' });
@@ -230,7 +234,7 @@ describe('useDictationServer', () => {
   ] as const)(
     'uses %s status to select the provider without flashing native dictation',
     async (status, mode) => {
-      vi.mocked(isNativeIOSAudioAvailable).mockReturnValue(true);
+      installNativeIOSAudio();
       let resolveStatus!: (response: Response) => void;
       const pending = new Promise<Response>((resolve) => {
         resolveStatus = resolve;
@@ -257,11 +261,18 @@ describe('useDictationServer', () => {
     }
   );
 
-  it('supports native dictation without browser capture or a MindRoom server', async () => {
+  it('shows Dictate only with Built-in mic priority when iOS has no browser capture or server', async () => {
     installMediaCapabilities(false);
-    vi.mocked(isNativeIOSAudioAvailable).mockReturnValue(true);
-    const { result } = renderServerHook(createTestClient());
-    expect(result.current.mode).toBeUndefined();
+    installNativeIOSAudio();
+    const store = createStore();
+    const { result } = renderServerHook(createTestClient(), { store });
+    await flushEffects();
+    expect(result.current).toMatchObject({ available: false, confirmed: false });
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+
+    act(() => {
+      store.set(settingsAtom, { ...store.get(settingsAtom), iosMicrophonePriority: 'builtIn' });
+    });
     await flushEffects();
     expect(result.current).toMatchObject({
       available: true,
@@ -271,6 +282,11 @@ describe('useDictationServer', () => {
       apiUrl: undefined,
       sessions: undefined,
     });
+
+    act(() => {
+      store.set(settingsAtom, { ...store.get(settingsAtom), iosMicrophonePriority: 'system' });
+    });
+    expect(result.current).toMatchObject({ available: false, confirmed: false });
     expect(state.send).not.toHaveBeenCalled();
   });
 
