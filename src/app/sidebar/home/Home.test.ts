@@ -16,7 +16,6 @@ import {
   makeClosedNavCategoriesAtom,
 } from '../../ui/nav/closedNavCategories';
 import { clearExpandedHomeDirectSectionsStore } from '../../ui/nav/homeExpandedDirectSections';
-import { NavCategory } from '../../ui/nav/NavItem';
 import * as searchFieldCss from '../../ui/SearchField.css';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
 import * as homeSectionsCss from './HomeSections.css';
@@ -1378,25 +1377,27 @@ describe('Home', () => {
     // Account with only a DM (no rooms or spaces) renders populated Home, not NavEmptyLayout.
     homeState.directTabShown = true;
     homeState.directRooms = [makeDm('!dm-liam:example.org', '@liam:example.org')];
-    const { renderer: dmOnly } = renderHome([]);
+    const { renderer: dmOnly, store: dmStore } = renderHome([]);
     expect(dmOnly.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(0);
     expect(
       dmOnly.root.findAll(
         (n) => typeof n.type === 'string' && n.props['data-testid'] === 'home-direct-section'
       )
     ).toHaveLength(1);
-    expect(dmOnly.root.findAllByProps({ 'data-sortable-group': 'true' })).toHaveLength(0);
+    const group = dmOnly.root.findByProps({ 'data-sortable-group': 'true' });
     const [dmAddRooms] = homeActions(dmOnly, 'add');
     const [dmNewSpace] = homeActions(dmOnly, 'new-space');
-    expect(
-      dmOnly.root
-        .findAllByType(NavCategory)
-        .some(
-          (category) =>
-            category.findAll((node) => node === dmAddRooms || node === dmNewSpace).length === 2
-        )
-    ).toBe(true);
+    expect(group.findAll((node) => node === dmAddRooms || node === dmNewSpace)).toEqual([
+      dmAddRooms,
+      dmNewSpace,
+    ]);
     expectPopulatedAddRoomsMenuWorks(dmOnly);
+
+    // Syncing the first Space inserts a section above the actions without replacing either opener.
+    act(() => dmStore.set(allRoomsAtom, { type: 'INITIALIZE', rooms: ['!work:example.org'] }));
+    expect(group.findByProps({ 'data-space-section': '!work:example.org' })).toBeDefined();
+    expect(homeActions(dmOnly, 'add')[0]).toBe(dmAddRooms);
+    expect(homeActions(dmOnly, 'new-space')[0]).toBe(dmNewSpace);
     act(() => dmOnly.unmount());
 
     // Account with only an agent DM and Direct rail shown still shows Direct messages so New direct message is reachable.

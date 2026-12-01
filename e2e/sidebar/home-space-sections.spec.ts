@@ -7,7 +7,13 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { addRoomToSpace, joinRoom, listedRooms, sendRoomMessage } from '../helpers/matrix';
+import {
+  addRoomToSpace,
+  joinRoom,
+  listedRooms,
+  sendRoomMessage,
+  setDirectAccountData,
+} from '../helpers/matrix';
 
 // Home groups rooms outside spaces under Rooms first, then renders a nested space tree in rail
 // order. Multi-space or mixed Home starts spaces collapsed with subtree unread roll-up; a lone
@@ -392,4 +398,31 @@ test('moves keyboard focus to the first Space when the empty Home opener disappe
   await newSpace.press('Enter');
   await dialog.getByRole('button', { name: 'Close', exact: true }).press('Escape');
   await expect(newSpace).toBeFocused();
+});
+
+test('returns keyboard focus to New Space after creating the first Space on DM-only Home', async ({
+  page,
+}) => {
+  const account = await registerDisposableUser(`hss_dm_${RUN}`, PASSWORD);
+  const dm = await createRoom(HOMESERVER, account.accessToken, { name: 'Notes to myself' });
+  await setDirectAccountData(HOMESERVER, account.accessToken, account.userId, account.userId, dm);
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
+
+  const home = homeNav(page);
+  await expect(
+    home
+      .getByTestId('home-direct-section')
+      .locator(`a[href*="${encodeURIComponent(dm)}"], a[href*="${dm}"]`)
+  ).toBeVisible();
+  await expect.poll(() => homeSectionLabels(page)).toEqual([]);
+  const opener = home.getByRole('button', { name: 'New Space', exact: true });
+  await opener.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Create Space' });
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('First Studio');
+  await dialog.getByRole('button', { name: 'Create', exact: true }).press('Enter');
+
+  await expect(dialog).toBeHidden();
+  await expect(home.getByRole('button', { name: 'First Studio', exact: true })).toBeVisible();
+  await expect(opener).toBeFocused();
+  await expect(page).toHaveURL(/\/home\/?$/);
 });

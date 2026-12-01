@@ -73,7 +73,6 @@ import {
 } from './homeDirectSections';
 import {
   HomeActionRowContent,
-  HomeAddRoomsRow,
   HomeEmptyRoomAction,
   HomeNewSpaceRow,
   useHomeAddRoomsMenu,
@@ -307,12 +306,7 @@ export function Home() {
 
   const roomActions = (!hasUnspacedRooms || canCreateSpace) && (
     <NavCategory>
-      {!hasUnspacedRooms &&
-        (hasRoomSections ? (
-          <HomeEmptyRoomsDropZone addRoomsMenu={addRoomsMenu} />
-        ) : (
-          <HomeAddRoomsRow addRoomsMenu={addRoomsMenu} />
-        ))}
+      {!hasUnspacedRooms && <HomeEmptyRoomsDropZone addRoomsMenu={addRoomsMenu} />}
       {canCreateSpace && <HomeNewSpaceRow onCreateSpace={handleCreateSpace} />}
     </NavCategory>
   );
@@ -397,8 +391,9 @@ export function Home() {
                 </NavLink>
               </NavItem>
             </NavCategory>
-            {hasRoomSections ? (
-              <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
+            {/* Keep the action rows mounted when the first space appears above them. */}
+            <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
+              {hasRoomSections && (
                 <div className={spaceSectionCss.SpaceSectionStack}>
                   {hasUnspacedRooms && (
                     <HomeUnspacedRoomsSection
@@ -433,11 +428,9 @@ export function Home() {
                     />
                   ))}
                 </div>
-                {roomActions}
-              </SortableRoomGroup>
-            ) : (
-              roomActions
-            )}
+              )}
+              {roomActions}
+            </SortableRoomGroup>
             <div
               className={classNames(
                 spaceSectionCss.SpaceSectionStack,
