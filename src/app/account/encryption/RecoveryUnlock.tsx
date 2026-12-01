@@ -1,4 +1,12 @@
-import { FormEventHandler, ReactNode, useCallback, useId, useRef, useState } from 'react';
+import {
+  FormEventHandler,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Spinner, Text, color } from 'folds';
 import type { UIAuthCallback } from 'matrix-js-sdk';
@@ -53,7 +61,11 @@ type RecoveryUnlockProps = {
  * One field for the recovery password or the recovery key. Unlocking verifies this device and
  * then restores the backed up room keys; a restore that fails leaves the device unlocked.
  */
-export function RecoveryUnlock({
+export function RecoveryUnlock(props: RecoveryUnlockProps) {
+  return <RecoveryUnlockForKey key={props.secretStorageKey.keyId} {...props} />;
+}
+
+function RecoveryUnlockForKey({
   secretStorageKey,
   onSetPassword,
   onUnlockStarted,
@@ -67,8 +79,14 @@ export function RecoveryUnlock({
   const inputId = useId();
   const [restore, setRestore] = useState<Restore>();
   const describeFailure = useRecoveryFailureText();
-  // The key the last attempt derived: a repair works with it, without asking for it again.
+  // Keep a key only for a verified mismatch. Replacing the key ID unmounts this form.
   const derivedKey = useRef<Uint8Array>(undefined);
+  useEffect(
+    () => () => {
+      derivedKey.current = undefined;
+    },
+    []
+  );
   // Publishing a new identity asks for the account password (or SSO) when the server wants it.
   const { run, prompt } = useAuthenticatedAction();
   const authUploadDeviceSigningKeys = useCallback<UIAuthCallback<void>>(
@@ -95,11 +113,16 @@ export function RecoveryUnlock({
   const [unlockState, unlock] = useAsyncCallback(
     useCallback(
       async (input: string) => {
+        derivedKey.current = undefined;
         const key = await keyFromRecoveryInput(client, input, keyContent);
-        derivedKey.current = key;
-        await unlockWithRecoveryKey(client, keyId, key);
+        try {
+          await unlockWithRecoveryKey(client, keyId, key);
+        } catch (error) {
+          if (isCrossSigningMismatch(error) && alive()) derivedKey.current = key;
+          throw error;
+        }
       },
-      [client, keyId, keyContent]
+      [client, keyId, keyContent, alive]
     )
   );
 
@@ -108,6 +131,7 @@ export function RecoveryUnlock({
       const key = derivedKey.current;
       if (!key) throw new Error('No recovery key to repair with');
       await repairCrossSigning(client, keyId, key, authUploadDeviceSigningKeys);
+      derivedKey.current = undefined;
     }, [client, keyId, authUploadDeviceSigningKeys])
   );
 

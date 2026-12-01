@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixClient } from 'matrix-js-sdk';
+import {
+  describeSecretStorageKey,
+  makeSecretStorage,
+  RECOVERY_KEY as KEY,
+} from '../../matrix/client/secretStorageKeys.test.shared';
+import { UNTRUSTED_SECRET_STORAGE_KEY } from './recoveryInput';
 import { BACKUP_ALREADY_EXISTS, BACKUP_NOT_IN_USE, turnOnKeyBackup } from './turnOnKeyBackup';
 
 const mocks = vi.hoisted(() => ({ storePrivateKey: vi.fn(), fetchKeyBackupVersion: vi.fn() }));
@@ -7,8 +12,6 @@ vi.mock('../../matrix/client/secretStorageKeys', () => ({
   storePrivateKey: mocks.storePrivateKey,
 }));
 vi.mock('./keyBackupVersion', () => ({ fetchKeyBackupVersion: mocks.fetchKeyBackupVersion }));
-
-const KEY = new Uint8Array([4, 2]);
 
 type FakeCrypto = Record<string, ReturnType<typeof vi.fn>>;
 
@@ -36,8 +39,10 @@ const makeCrypto = (calls: string[]): FakeCrypto => {
   };
 };
 
-const clientWith = (crypto: FakeCrypto | undefined) =>
-  ({ getCrypto: () => crypto, http: {} }) as unknown as Pick<MatrixClient, 'getCrypto' | 'http'>;
+const clientWith = (crypto: FakeCrypto | undefined, secretStorage = makeSecretStorage()) =>
+  ({ getCrypto: () => crypto, http: {}, secretStorage }) as unknown as Parameters<
+    typeof turnOnKeyBackup
+  >[0];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -75,6 +80,27 @@ describe('turnOnKeyBackup', () => {
       BACKUP_NOT_IN_USE
     );
   });
+
+  it.each(['a missing MAC', 'a different key ID'])(
+    'refuses to cache a key or create a backup with %s',
+    async (change) => {
+      const secretStorage = makeSecretStorage();
+      const description = await describeSecretStorageKey();
+      secretStorage.getKey.mockResolvedValue(
+        change === 'a missing MAC'
+          ? ['key1', { ...description, mac: undefined }]
+          : ['key2', description]
+      );
+      const crypto = makeCrypto([]);
+
+      await expect(turnOnKeyBackup(clientWith(crypto, secretStorage), 'key1', KEY)).rejects.toThrow(
+        UNTRUSTED_SECRET_STORAGE_KEY
+      );
+      expect(secretStorage.getKey).toHaveBeenCalledWith('key1');
+      expect(mocks.storePrivateKey).not.toHaveBeenCalled();
+      expect(crypto.resetKeyBackup).not.toHaveBeenCalled();
+    }
+  );
 
   it('never replaces a backup the account already has', async () => {
     mocks.fetchKeyBackupVersion.mockReset();

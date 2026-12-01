@@ -1,4 +1,4 @@
-import type { MatrixClient } from 'matrix-js-sdk';
+import { ConnectionError, MatrixError, type MatrixClient } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { storePrivateKey } from '../../matrix/client/secretStorageKeys';
 import { fetchKeyBackupVersion } from './keyBackupVersion';
@@ -7,6 +7,13 @@ import { fetchKeyBackupVersion } from './keyBackupVersion';
 export const CRYPTO_NOT_FOUND = 'Unexpected Error! Crypto object not found.';
 export const NO_CROSS_SIGNING_KEYS_IN_SECRET_STORAGE =
   'Secret storage holds no cross-signing keys to verify this session with.';
+
+export class CrossSigningMismatchError extends Error {
+  override readonly name = 'CrossSigningMismatchError';
+}
+
+const IMPORT_MISMATCH =
+  /The public key of the imported private key doesn't match the public key that was uploaded to the server/;
 
 type IdentityClient = Pick<MatrixClient, 'getCrypto' | 'getSafeUserId'>;
 
@@ -63,6 +70,25 @@ export async function unlockWithRecoveryKey(
   const backup = await fetchKeyBackupVersion(client);
   storePrivateKey(keyId, recoveryKey);
   if (backup) await loadBackupKeyFromSecretStorage(crypto);
-  await crypto.bootstrapCrossSigning({});
+  try {
+    await crypto.bootstrapCrossSigning({});
+  } catch (error) {
+    // Only the local import can justify repair, not server or transport errors with the same text.
+    if (
+      error instanceof Error &&
+      !(error instanceof MatrixError) &&
+      !(error instanceof ConnectionError) &&
+      !('httpStatus' in error) &&
+      !('errcode' in error) &&
+      IMPORT_MISMATCH.test(error.message)
+    ) {
+      const status = await crypto.getCrossSigningStatus().catch(() => undefined);
+      const held = status?.privateKeysCachedLocally;
+      if (!(held?.masterKey && held.selfSigningKey && held.userSigningKey)) {
+        throw new CrossSigningMismatchError(error.message);
+      }
+    }
+    throw error;
+  }
   await crypto.checkKeyBackupAndEnable();
 }

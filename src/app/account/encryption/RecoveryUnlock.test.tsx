@@ -2,10 +2,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImportRoomKeyStage } from 'matrix-js-sdk/lib/crypto-api';
-import { ConnectionError } from 'matrix-js-sdk';
+import { ConnectionError, MatrixError } from 'matrix-js-sdk';
 import { RecoveryUnlock } from './RecoveryUnlock';
-import { INVALID_RECOVERY_INPUT } from './recoveryInput';
+import { INVALID_RECOVERY_INPUT, UNTRUSTED_SECRET_STORAGE_KEY } from './recoveryInput';
 import {
+  CrossSigningMismatchError,
   NO_CROSS_SIGNING_KEYS_IN_SECRET_STORAGE,
   unlockWithRecoveryKey,
 } from './unlockWithRecoveryKey';
@@ -41,7 +42,7 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => ({
 
 const KEY: DefaultSecretStorageKey = { keyId: 'key1', keyContent: {}, hasPassphrase: true };
 const KEY_ONLY: DefaultSecretStorageKey = { ...KEY, hasPassphrase: false };
-const DERIVED = new Uint8Array([1, 2, 3]);
+const DERIVED = new Uint8Array(32).fill(3);
 
 const unlock = vi.mocked(unlockWithRecoveryKey);
 
@@ -54,10 +55,9 @@ const submit = async (text: string) => {
   });
 };
 
-/** What the Rust crypto stack throws when secret storage holds an identity never published. */
-const MISMATCH = new Error(
-  "Error while importing m.cross_signing.master: The public key of the imported private key doesn't match the public key that was uploaded to the server"
-);
+const MISMATCH_TEXT =
+  "The public key of the imported private key doesn't match the public key that was uploaded to the server";
+const MISMATCH = new CrossSigningMismatchError(MISMATCH_TEXT);
 
 beforeEach(() => {
   mocks.repairCrossSigning.mockResolvedValue(undefined);
@@ -103,6 +103,33 @@ describe('RecoveryUnlock repair', () => {
     expect(mocks.restoreKeyBackup).toHaveBeenCalledTimes(1);
     expect(screen.getByText('This device is verified.')).toBeTruthy();
     expect(screen.getByText('Encryption repaired. Verify your other devices again.')).toBeTruthy();
+  });
+
+  it.each([403, 500])('drops the repair opportunity after an HTTP %i retry error', async (status) => {
+    unlock
+      .mockRejectedValueOnce(MISMATCH)
+      .mockRejectedValueOnce(new MatrixError({ error: MISMATCH_TEXT }, status));
+    render(<RecoveryUnlock secretStorageKey={KEY} />);
+    await submit('my long password');
+    expect(screen.getByRole('button', { name: 'Repair encryption' })).toBeTruthy();
+
+    await submit('my long password');
+
+    expect(screen.getByRole('alert').textContent).toContain(MISMATCH_TEXT);
+    expect(screen.queryByRole('button', { name: 'Repair encryption' })).toBeNull();
+    expect(mocks.repairCrossSigning).not.toHaveBeenCalled();
+  });
+
+  it('drops a pending repair when the secret storage key ID changes', async () => {
+    unlock.mockRejectedValueOnce(MISMATCH);
+    const { rerender } = render(<RecoveryUnlock secretStorageKey={KEY} />);
+    await submit('my long password');
+    expect(screen.getByRole('button', { name: 'Repair encryption' })).toBeTruthy();
+
+    rerender(<RecoveryUnlock secretStorageKey={{ ...KEY, keyId: 'key2' }} />);
+
+    expect(screen.queryByRole('button', { name: 'Repair encryption' })).toBeNull();
+    expect(mocks.repairCrossSigning).not.toHaveBeenCalled();
   });
 
   it('says a closed account confirmation in words and lets the person try again', async () => {
@@ -170,6 +197,17 @@ describe('RecoveryUnlock', () => {
     expect(screen.getByText('That recovery password or key is not right.')).toBeTruthy();
     expect(unlock).not.toHaveBeenCalled();
     expect(mocks.restoreKeyBackup).not.toHaveBeenCalled();
+  });
+
+  it('reports an untrusted server key description without trying to unlock', async () => {
+    mocks.keyFromRecoveryInput.mockRejectedValue(new Error(UNTRUSTED_SECRET_STORAGE_KEY));
+    render(<RecoveryUnlock secretStorageKey={KEY} />);
+    await submit('my long password');
+
+    expect(screen.getByRole('alert').textContent).toBe(
+      'The server encryption key description cannot be verified.'
+    );
+    expect(unlock).not.toHaveBeenCalled();
   });
 
   it('keeps the no cross-signing keys error', async () => {

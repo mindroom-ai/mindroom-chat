@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { MatrixError } from 'matrix-js-sdk';
+import {
+  describeSecretStorageKey,
+  makeSecretStorage,
+  RECOVERY_KEY as KEY,
+} from '../../matrix/client/secretStorageKeys.test.shared';
+import { UNTRUSTED_SECRET_STORAGE_KEY } from './recoveryInput';
 import { isCrossSigningMismatch, repairCrossSigning } from './repairCrossSigning';
+import { CrossSigningMismatchError } from './unlockWithRecoveryKey';
 
 const mocks = vi.hoisted(() => ({ storePrivateKey: vi.fn() }));
 vi.mock('../../matrix/client/secretStorageKeys', () => ({
@@ -8,9 +15,8 @@ vi.mock('../../matrix/client/secretStorageKeys', () => ({
 }));
 
 /** The error the Rust crypto stack throws when secret storage holds another identity. */
-const MISMATCH_ERROR = new Error(
-  "Error while importing m.cross_signing.master: The public key of the imported private key doesn't match the public key that was uploaded to the server"
-);
+const MISMATCH =
+  "The public key of the imported private key doesn't match the public key that was uploaded to the server";
 
 const makeCrypto = () => ({
   userHasCrossSigningKeys: vi.fn().mockResolvedValue(true),
@@ -21,13 +27,16 @@ const makeCrypto = () => ({
   resetKeyBackup: vi.fn(),
 });
 
-const clientWith = (crypto: ReturnType<typeof makeCrypto> | undefined) =>
-  ({ getCrypto: () => crypto, getSafeUserId: () => '@me:example.org' }) as unknown as Pick<
-    MatrixClient,
-    'getCrypto' | 'getSafeUserId'
-  >;
+const clientWith = (
+  crypto: ReturnType<typeof makeCrypto> | undefined,
+  secretStorage = makeSecretStorage()
+) =>
+  ({
+    getCrypto: () => crypto,
+    getSafeUserId: () => '@me:example.org',
+    secretStorage,
+  }) as unknown as Parameters<typeof repairCrossSigning>[0];
 
-const KEY = new Uint8Array([7, 7, 7]);
 const auth = vi.fn();
 
 beforeEach(() => {
@@ -35,8 +44,10 @@ beforeEach(() => {
 });
 
 describe('isCrossSigningMismatch', () => {
-  it('recognizes the SDK error for an identity the server never published', () => {
-    expect(isCrossSigningMismatch(MISMATCH_ERROR)).toBe(true);
+  it('recognizes the verified mismatch, not the wording of an arbitrary error', () => {
+    expect(isCrossSigningMismatch(new CrossSigningMismatchError(MISMATCH))).toBe(true);
+    expect(isCrossSigningMismatch(new Error(MISMATCH))).toBe(false);
+    expect(isCrossSigningMismatch(new MatrixError({ error: MISMATCH }, 500))).toBe(false);
   });
 
   it('leaves other errors alone', () => {
@@ -80,6 +91,20 @@ describe('repairCrossSigning', () => {
 
     expect(crypto.bootstrapCrossSigning).toHaveBeenCalledTimes(1);
     expect(crypto.checkKeyBackupAndEnable).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses to cache or replace keys when the current description has a different MAC', async () => {
+    const secretStorage = makeSecretStorage();
+    const replacement = await describeSecretStorageKey(new Uint8Array(32));
+    secretStorage.getKey.mockResolvedValue(['key1', replacement]);
+    const crypto = makeCrypto();
+
+    await expect(
+      repairCrossSigning(clientWith(crypto, secretStorage), 'key1', KEY, auth)
+    ).rejects.toThrow(UNTRUSTED_SECRET_STORAGE_KEY);
+    expect(secretStorage.getKey).toHaveBeenCalledWith('key1');
+    expect(mocks.storePrivateKey).not.toHaveBeenCalled();
+    expect(crypto.bootstrapCrossSigning).not.toHaveBeenCalled();
   });
 
   it('fails when publishing the new identity fails', async () => {
