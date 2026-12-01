@@ -1,4 +1,8 @@
 import type { IEvent, MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  collectKnownRedactedEventIds,
+  stripRedactedRelationsFromRawEvent,
+} from '../../matrix/eventRevision';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { createPreferLiveEventMapper, decryptWithoutCacheWriteThrough } from './eventRepository';
 
@@ -7,7 +11,11 @@ export const createPreferLiveHydrator = (room: Room, onMapped?: (event: MatrixEv
   const { client } = room;
   const map = createPreferLiveEventMapper(room, client.getEventMapper({ decrypt: false }));
   return async (raw: Partial<IEvent>) => {
-    const event = map({ ...raw, room_id: room.roomId });
+    const sanitized = stripRedactedRelationsFromRawEvent(
+      raw,
+      collectKnownRedactedEventIds(room, [raw])
+    );
+    const event = map({ ...sanitized, room_id: room.roomId });
     onMapped?.(event);
     await decryptWithoutCacheWriteThrough(client, event);
     const edit = getAppliedEdit(event);

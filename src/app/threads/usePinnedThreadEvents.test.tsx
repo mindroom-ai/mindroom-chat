@@ -180,6 +180,25 @@ it('does not show a stale bundled edit redacted while a cached pin revalidates',
   expect(f.room.redactedBundledEdits.has('$forward-edit')).toBe(true);
 });
 
+it('drops a redacted timeline edit bundled without room_id on a cold pin lookup', async () => {
+  const f = setup();
+  const rawEdit = pinEdit('$withdrawn', 120, 'Withdrawn edit');
+  const liveEdit = new MatrixEvent(rawEdit);
+  await f.room.addLiveEvents([liveEdit], { addToState: false });
+  await f.room.addLiveEvents([new MatrixEvent(redaction(rawEdit.event_id))], { addToState: false });
+  expect(f.room.getUnfilteredTimelineSet().findEventById(rawEdit.event_id)).toBe(liveEdit);
+  expect(liveEdit.isRedacted()).toBe(true);
+  expect(f.room.findEventById(root.event_id)).toBeUndefined();
+
+  const { room_id: _roomId, ...bundledEdit } = rawEdit;
+  const pins = mount(f);
+  await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+  await pins.finish(withEdit(bundledEdit));
+  expect(pins.read()).toBe(pins.known());
+  expect(pins.read()?.getContent().body).toBe(root.content.body);
+  expect(getAppliedEdit(pins.known()!)).toBeNull();
+});
+
 it('renders the timeline instance if the pin is placed before /event settles', async () => {
   const f = setup();
   const pins = mount(f);
