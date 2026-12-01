@@ -38,26 +38,27 @@ export const hasSmoothScroll = (virtualizer: unknown) =>
 export const readVirtualizerHoldOffset = (virtualizer: unknown): number =>
   asInternals(virtualizer)?._holdOffset ?? 0;
 
-export type VisibleBlockAnchor = {
+type ElementAnchor = {
   element: Element;
   rowKey: VirtualItemKey;
   viewportY: number;
   scrollTop: number;
 };
 
-export type PendingClickAnchor = VisibleBlockAnchor & { rowIndex: number; scrollHeight: number };
+export type VisibleBlockAnchor = ElementAnchor & { rowSize: number };
+export type PendingClickAnchor = ElementAnchor & { rowIndex: number; scrollHeight: number };
 
-const isVisibleBlockAnchorValid = (
-  anchor: VisibleBlockAnchor | undefined,
+const isElementAnchorValid = (
+  anchor: ElementAnchor | undefined,
   preScrollTop: number
-): anchor is VisibleBlockAnchor =>
+): anchor is ElementAnchor =>
   !!anchor?.element.isConnected && Math.abs(anchor.scrollTop - preScrollTop) <= 1;
 
 export const isPendingClickAnchorValid = (
   anchor: PendingClickAnchor | undefined,
   geometry: ScrollGeometry
 ): anchor is PendingClickAnchor =>
-  isVisibleBlockAnchorValid(anchor, geometry.scrollTop) &&
+  isElementAnchorValid(anchor, geometry.scrollTop) &&
   Math.abs(anchor.scrollHeight - geometry.scrollHeight) <= 1 &&
   anchor.viewportY >= 0 &&
   anchor.viewportY <= geometry.clientHeight;
@@ -168,7 +169,7 @@ export function captureWidthReflowSession({
 }): WidthReflowSession | undefined {
   const row = ({ key, index }: RowMeasurement, offsetInRow: number, anchorY: number) =>
     ({ kind: 'row', key, index, offsetInRow, anchorY, settled: false }) as const;
-  const elementRow = (item: RowMeasurement, anchor: VisibleBlockAnchor) => ({
+  const elementRow = (item: RowMeasurement, anchor: ElementAnchor) => ({
     ...row(
       item,
       anchor.scrollTop + holdOffset + anchor.viewportY - listTop - item.start,
@@ -203,7 +204,8 @@ export function captureWidthReflowSession({
   if (
     offsetInRow > 0 &&
     visibleBlockAnchor?.rowKey === item.key &&
-    isVisibleBlockAnchorValid(visibleBlockAnchor, preScrollTop)
+    Math.abs(visibleBlockAnchor.rowSize - item.size) <= 1 &&
+    isElementAnchorValid(visibleBlockAnchor, preScrollTop)
   )
     return elementRow(item, visibleBlockAnchor);
   return row(item, offsetInRow, listTop + item.start + offsetInRow - logicalTop);

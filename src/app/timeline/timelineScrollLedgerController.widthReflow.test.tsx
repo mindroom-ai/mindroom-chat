@@ -367,6 +367,23 @@ it('follows the live end when a fitting thread starts scrolling during the panel
   }
 });
 
+it('records the new width during a smooth scroll without restoring the old offset', () => {
+  const timeline = mount({ initialTop: 1000 });
+  try {
+    const { virtualizer } = timeline.ledger;
+    Object.assign(virtualizer, { scrollState: { phase: 'smooth' } });
+    timeline.layout.width = 850;
+    timeline.commit();
+    timeline.scroll.scrollTop = 2500;
+    timeline.scroll.dispatchEvent(new Event('scroll'));
+    Object.assign(virtualizer, { scrollState: null });
+    timeline.commit();
+    expect(timeline.scroll.scrollTop).toBe(2500);
+  } finally {
+    timeline.unmount();
+  }
+});
+
 it.each(['bare', 'below', 'above'] as const)(
   'keeps the reading line inside a spanning row when growth is %s',
   async (tallGrowth) => {
@@ -438,6 +455,32 @@ it.each(['last reply rewraps', 'new reply arrives', 'next resize after settling'
     }
   }
 );
+
+it('discards the old block position if its own row grew before a width change', () => {
+  const timeline = mount({ tallGrowth: 'below', itemCount: 3, initialTop: 500 });
+  const { scroll, layout, ledger } = timeline;
+  try {
+    const measuredHeight = 1199;
+    flushSync(() => ledger.virtualizer.resizeItem(1, measuredHeight));
+    const line = scroll.querySelector('li')!;
+    let growth = 0;
+    line.getBoundingClientRect = () => new DOMRect(0, 555 + growth - scroll.scrollTop, 80, 22);
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(line.getBoundingClientRect().top).toBe(55);
+
+    // Opening a disclosure above the checklist moves it without scrolling or changing width.
+    growth = 1200;
+    flushSync(() => ledger.virtualizer.resizeItem(1, measuredHeight + growth));
+    expect(line.getBoundingClientRect().top).toBe(1255);
+    expect(scroll.scrollTop).toBe(500);
+
+    layout.width = 510;
+    timeline.commit();
+    expect(scroll.scrollTop).toBe(500);
+  } finally {
+    timeline.unmount();
+  }
+});
 
 it('keeps a measured row mounted when it shrinks past the old block offset', () => {
   const timeline = mount({ tallGrowth: 'shrink' });

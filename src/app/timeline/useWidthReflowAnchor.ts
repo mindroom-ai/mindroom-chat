@@ -162,7 +162,7 @@ export const useWidthReflowAnchor = ({
       );
       if (!readingRow?.offsetInRow || scroll.getBoundingClientRect().width !== previous.viewWidth)
         return;
-      const { index, key } = readingRow.item;
+      const { index, key, size } = readingRow.item;
       const cached = v.elementsCache.get(key);
       const row =
         cached && previous.inner.contains(cached)
@@ -170,7 +170,7 @@ export const useWidthReflowAnchor = ({
           : previous.inner.querySelector(`[data-index="${index}"]`);
       if (!row) return;
       const block = findVisibleBlockInRow(row, scroll, topInset);
-      if (block) visibleBlock.current = { ...block, rowKey: key, scrollTop };
+      if (block) visibleBlock.current = { ...block, rowKey: key, rowSize: size, scrollTop };
     },
     [virtualizerRef]
   );
@@ -305,6 +305,7 @@ export const useWidthReflowAnchor = ({
     if (
       !resettingView &&
       !sessionRef.current &&
+      !hasSmoothScroll(v) &&
       previous?.scroll === scroll &&
       widthChangedFrom(previous.clientWidth, committedWidth)
     )
