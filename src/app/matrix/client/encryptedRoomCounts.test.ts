@@ -378,10 +378,11 @@ describe('unread counts of an encrypted room', () => {
     expect(f.totalCount()).toBe(1);
   });
 
-  it.each([AGENT, '@mindroom_helper:remote.example'])(
-    'counts the encrypted reply from %s once, even before decryption',
+  it.each([AGENT, '@mindroom_bot:other.example'])(
+    'counts the finish from %s after reading its encrypted placeholder, including after decryption',
     async (sender) => {
       const f = await fixture(true);
+      const unread = () => [f.threadCount(), f.totalCount()];
       const pending = encrypted(REPLY, sender, 2, inThread);
       pending.content['io.mindroom.stream_status'] = 'pending';
       const done = encrypted('$done', sender, 5, editsReply);
@@ -390,11 +391,30 @@ describe('unread counts of an encrypted room', () => {
         type: 'm.receipt',
         content: { $elsewhere: { 'm.read': { [ME]: { ts: 1, thread_id: '$other' } } } },
       };
-      await f.deliver([encrypted(ROOT, ME, 1), pending, done], [readElsewhere]);
+      await f.deliver([encrypted(ROOT, ME, 1), pending], [readElsewhere]);
       await f.decrypt(f.find(ROOT), clear[ROOT]);
+      const afterPlaceholder = unread();
+      await f.deliver([], [readUpToReply]);
+      const afterReceipt = unread();
+      await f.deliver([done]);
+      const afterFinish = unread();
 
-      expect(f.threadCount()).toBe(1);
-      expect(f.totalCount()).toBe(1);
+      await f.decrypt(f.find(REPLY), { ...clear[REPLY], 'io.mindroom.stream_status': 'pending' });
+      const afterPlaceholderDecrypted = unread();
+      await f.decrypt(f.find('$done'), editContent('completed'));
+      expect([
+        afterPlaceholder,
+        afterReceipt,
+        afterFinish,
+        afterPlaceholderDecrypted,
+        unread(),
+      ]).toEqual([
+        [0, 0],
+        [0, 0],
+        [1, 1],
+        [1, 1],
+        [1, 1],
+      ]);
     }
   );
 

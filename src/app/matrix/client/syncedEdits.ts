@@ -10,6 +10,7 @@ import {
   hasTerminalStreamMetadata,
   readOwnReplyPhase,
   readReplyPhase,
+  TERMINAL_STREAM_STATUSES,
   type ReplyPhase,
 } from '../protocol/aiRun';
 import { isEventOrderedAfter } from '../editEvent';
@@ -68,7 +69,8 @@ const newestEdits = new Map<string, MatrixEvent>();
 const finishingEdits = new Map<string, MatrixEvent>();
 // Keep a finish even after the edit is redacted. A wrong-sender edit must not overwrite it.
 const finishKey = (messageId: string, sender: string) => `${messageId}\0${sender}`;
-const finishes = new Map<string, MatrixEvent>();
+type EventOrderKey = { ts: number; id: string };
+const finishes = new Map<string, EventOrderKey>();
 let client: MatrixClient | undefined;
 
 /**
@@ -80,27 +82,27 @@ const isRedactedBundledEdit = (edit: MatrixEvent): boolean => {
   return !!editId && !!client?.getRoom(edit.getRoomId())?.redactedBundledEdits.has(editId);
 };
 
-/** Read decoded content through the guard; encrypted envelopes are a trusted fallback only. */
+/** For presentation, read through the guard; encrypted envelopes are a trusted fallback only. */
 const readSynced = <T>(
   event: MatrixEvent,
-  read: (content: Record<string, unknown>) => T | undefined,
-  source: 'shown' | 'original' = 'shown'
+  read: (content: Record<string, unknown>) => T | undefined
 ): T | undefined =>
-  (isReadable(event)
-    ? read(source === 'original' ? event.getOriginalContent() : event.getContent())
-    : undefined) ??
+  (isReadable(event) ? read(event.getContent()) : undefined) ??
   (event.isEncrypted?.() && canReadAgentWireMetadata(event.getSender())
     ? read(event.getWireContent())
     : undefined);
 
-/** The original reply's status, not the status of its applied edit. */
-export const getOriginalSyncedStreamStatus = (event: MatrixEvent): string | undefined =>
-  readSynced(event, getStreamStatusFromContent, 'original');
-
-/** A finishing edit requires the durable wire status or recognized terminal metadata. */
-const isFinishingEdit = (edit: MatrixEvent): boolean =>
-  readSynced(edit, readOwnReplyPhase) === 'ended' &&
-  !!readSynced(edit, (content) => hasTerminalStreamMetadata(content) || undefined);
+/** Unread accounting follows the server's wire status regardless of the sender's UI trust. */
+const isFinishingEdit = (edit: MatrixEvent): boolean => {
+  const wire = edit.getWireContent?.() ?? {};
+  const status = getStreamStatusFromContent(wire);
+  if (status) {
+    return TERMINAL_STREAM_STATUSES.has(status) && readOwnReplyPhase(wire) === 'ended';
+  }
+  if (edit.isDecryptionFailure?.()) return false;
+  const content = edit.getContent();
+  return hasTerminalStreamMetadata(content) && readOwnReplyPhase(content) === 'ended';
+};
 
 /** Lifecycle evidence from the decoded revision, then the trusted encrypted envelope. */
 export const getSyncedReplyPhase = (event: MatrixEvent): ReplyPhase | undefined =>
@@ -188,7 +190,12 @@ export const hasStreamEnded = (reply: MatrixEvent, latest = latestRevision(reply
 
 const finishedAtOrAfter = (replyId: string, sender: string, revision?: MatrixEvent): boolean => {
   const finish = finishes.get(finishKey(replyId, sender));
-  return !!finish && (!revision || !isEventOrderedAfter(revision, finish));
+  return !!finish && (!revision || !isOrderedAfterKey(revision, finish));
+};
+
+const isOrderedAfterKey = (event: MatrixEvent, key: EventOrderKey): boolean => {
+  const ts = event.getTs();
+  return ts === key.ts ? (event.getId() ?? '') > key.id : ts > key.ts;
 };
 
 /** A synced finish by this client and sender, even if the original reply is off-page. */
@@ -226,7 +233,7 @@ export const keepSyncedEdits = (mx: MatrixClient): (() => void) => {
     keepNewest(
       finishes,
       finishKey(relation.event_id, sender),
-      event,
+      { ts: event.getTs(), id: event.getId() ?? '' },
       (key) => key.split('\0')[0] ?? key
     );
   };
