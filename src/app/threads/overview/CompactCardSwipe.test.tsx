@@ -442,6 +442,7 @@ describe('CompactCardSwipe', () => {
   });
 
   it('shows the action tray on a fresh swipe after Activity hides a parked card', () => {
+    vi.unstubAllGlobals(); // The DOM role query needs real computed styles.
     const onSwipe = vi.fn();
     const view = (mode: 'hidden' | 'visible') => (
       <Activity mode={mode}>
