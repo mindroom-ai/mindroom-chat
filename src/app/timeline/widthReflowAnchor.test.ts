@@ -46,7 +46,14 @@ it('prioritizes a connected in-view click over the live end, using the row key',
         scrollHeight: 1500,
       },
     })
-  ).toMatchObject({ kind: 'row', key: 'ferry-2', index: 2, fraction: 1, anchorY: 100, element });
+  ).toMatchObject({
+    kind: 'row',
+    key: 'ferry-2',
+    index: 2,
+    offsetInRow: 900,
+    anchorY: 100,
+    element,
+  });
   expect(
     capture({
       scrollTop: 930,
@@ -66,10 +73,10 @@ it.each([
   [10, 'ferry-0', 0, 20],
   [110, 'ferry-2', 0, 20], // At the boundary, skipping the hidden row.
   [112, 'ferry-2', 0, 18], // Just inside the row, still hold its start.
-  [560, 'ferry-2', 0.5, 20],
+  [560, 'ferry-2', 450, 20],
   [810, 'ferry-3', 0, 220], // The next row starts in the readable upper half.
-])('picks the right history anchor at scrollTop %d', (scrollTop, key, fraction, anchorY) => {
-  expect(capture({ scrollTop })).toMatchObject({ kind: 'row', key, fraction, anchorY });
+])('picks the right history anchor at scrollTop %d', (scrollTop, key, offsetInRow, anchorY) => {
+  expect(capture({ scrollTop })).toMatchObject({ kind: 'row', key, offsetInRow, anchorY });
 });
 
 it('uses the physical scroll gap while a history correction is held', () => {
@@ -84,7 +91,7 @@ it('solves for a moved key after prepends and does nothing if it was deleted', (
   const session = capture({ scrollTop: 560 });
   if (session?.kind !== 'row') throw new Error('Expected a ferry log anchor');
   const moved = [{ ...row(0, 0, 1300), key: session.key }];
-  expect(solveWidthReflowOffset(session, moved, 40)).toBe(670);
+  expect(solveWidthReflowOffset(session, moved, 40)).toBe(470);
   expect(solveWidthReflowOffset(session, [row(0, 0, 1300)], 40)).toBeUndefined();
 });
 

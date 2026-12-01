@@ -50,7 +50,7 @@ export type TimelineScrollLedgerControllerOptions = {
   getItemKey: (index: number) => VirtualItemKey;
   getScrollElement: () => HTMLDivElement | null;
   itemCount: number;
-  widthReflowRef?: MutableRefObject<WidthReflowControl>;
+  widthReflowRef?: RefObject<WidthReflowControl>;
   /** Whether the room's newest row sits at index 0 (Threads view sorted newest-first). */
   latestAtTop?: boolean;
   roomId: string;
@@ -234,8 +234,8 @@ export const useTimelineScrollLedgerController = ({
               rowRewrappedRef.current = true;
             });
             rowRewrappedRef.current = false;
-            // An inline link can move within a row whose measured height didn't change.
-            if (reflow.hasClickRow()) {
+            // A block or inline link can move even when its row's measured height didn't.
+            if (!unrenderedRowMoveRef.current && reflow.elementNeedsCorrection(scrollElement)) {
               unrenderedRewrapRef.current = true;
               renderRowMoveBeforePaint();
             }

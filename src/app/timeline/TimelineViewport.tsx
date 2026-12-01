@@ -67,7 +67,6 @@ import { TimelineMinimap } from './TimelineMinimap';
 import { notifyTimelineRowsChanged } from './typing/RoomViewTyping';
 import type { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useFooterBottomPin } from './useFooterBottomPin';
-import { isPendingClickAnchorValid } from './widthReflowAnchor';
 import {
   useFlickStop,
   useGestureBottomPins,
@@ -256,27 +255,7 @@ export const useTimelineScrollSetup = ({
     scrollToBottomRef.current = { count: scrollToBottomRef.current.count + 1, smooth: false };
   }, [latestAtTopRef, scrollToBottomRef]);
   const widthReflowRef = useRef<WidthReflowControl>({});
-  const widthReflow = useMemo(
-    () => ({
-      isActive: () => !!widthReflowRef.current.session,
-      hasClickAnchor: () => {
-        const { session, pendingClick } = widthReflowRef.current;
-        if (session) return session.kind === 'row' && !!session.element?.isConnected;
-        const element = scroll.getScrollElement();
-        return !!element && isPendingClickAnchorValid(pendingClick, element);
-      },
-      onWidthChange: () => widthReflowRef.current.onWidthChange?.(),
-      noteWrite: (scrollTop: number) => widthReflowRef.current.noteWrite?.(scrollTop),
-      setReadWasNearBottom: (reader: WidthReflowControl['readWasNearBottom']) => {
-        widthReflowRef.current.readWasNearBottom = reader;
-      },
-      setOnSettled: (handler: WidthReflowControl['onSettled']) => {
-        widthReflowRef.current.onSettled = handler;
-      },
-    }),
-    [scroll.getScrollElement]
-  );
-  useFooterBottomPin(scroll.scrollElement, footerProbeRef, followLatestRows, widthReflow);
+  useFooterBottomPin(scroll.scrollElement, footerProbeRef, followLatestRows, widthReflowRef);
   return {
     ...scroll,
     footerProbeRef,

@@ -3,6 +3,7 @@ import { createRef } from 'react';
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useFooterBottomPin } from './useFooterBottomPin';
+import type { WidthReflowControl } from './useWidthReflowAnchor';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -12,7 +13,8 @@ afterEach(() => {
  * The pin on a scroll area 600 px tall over 3000 px of rows, with the reader at the bottom.
  * `resize` is one report of its ResizeObserver; `wheelTo` is the reader's own scroll.
  */
-const mount = (widthReflow?: Parameters<typeof useFooterBottomPin>[3]) => {
+const mount = (reflow?: WidthReflowControl) => {
+  const widthReflow = reflow ? { current: reflow } : undefined;
   const reports: (() => void)[] = [];
   vi.stubGlobal(
     'ResizeObserver',
@@ -95,22 +97,16 @@ it('does not promote a history reader when widening shrinks the tail in successi
 });
 
 it('does not follow or cover the footer during a link-owned rewrap at the live end', () => {
-  let clickOwns = true;
-  let settleClick: ((clickOwned: boolean) => void) | undefined;
-  const { followLatestRows, layout, resize, scroll } = mount({
-    isActive: () => clickOwns,
-    hasClickAnchor: () => clickOwns,
-    setOnSettled: (settled) => {
-      settleClick = settled;
-    },
-  });
+  let active = true;
+  const reflow: WidthReflowControl = { isActive: () => active, onWidthChange: () => false };
+  const { followLatestRows, layout, resize, scroll } = mount(reflow);
   layout.width = 640;
   scroll.clientHeight = 550;
   resize();
   expect(followLatestRows).not.toHaveBeenCalled();
   expect(scroll.scrollTop).toBe(2400);
-  clickOwns = false;
-  settleClick?.(true);
+  active = false;
+  reflow.onSettled?.(true);
   scroll.clientHeight = 500;
   resize();
   expect(scroll.scrollTop).toBe(2450);

@@ -5,12 +5,14 @@ import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils'
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { onNextFrame } from '../lib/nextPaint';
 import { readTopInset } from '../ui/styles/threadHeaderInset';
-import { READER_INTENT_EVENTS } from './scrollQuiescence';
+import { READER_INTENT_EVENTS, SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiescence';
 import {
   asInternals,
   bottomOffset,
   captureWidthReflowSession,
   evictOffscreenItemSizes,
+  findVisibleBlockInRow,
+  findWidthReflowRow,
   hasSmoothScroll,
   isPendingClickAnchorValid,
   pinsTop,
@@ -19,16 +21,16 @@ import {
   TOP_EDGE_TOLERANCE_PX,
   widthChangedFrom,
   type PendingClickAnchor,
+  type VisibleBlockAnchor,
   type WidthReflowSession,
 } from './widthReflowAnchor';
 
 /** Shared by the width anchor and footer, whichever sees the resize first. */
 export type WidthReflowControl = {
-  session?: WidthReflowSession;
-  pendingClick?: PendingClickAnchor;
-  readWasNearBottom?: () => boolean;
+  isActive?: () => boolean;
   onWidthChange?: () => boolean | undefined;
   noteWrite?: (scrollTop: number) => void;
+  readWasNearBottom?: () => boolean;
   onSettled?: (clickOwned: boolean) => void;
 };
 
@@ -44,6 +46,12 @@ type Options = {
 };
 
 const SCROLL_READBACK_TOLERANCE_PX = 1.5;
+
+const clampedBelow = (scroll: HTMLElement, previousTop: number) => {
+  if (scroll.scrollTop >= previousTop) return false;
+  const bottom = bottomOffset(scroll);
+  return previousTop > bottom && scroll.scrollTop >= bottom - 1;
+};
 
 const afterTwoFrames = (run: () => void) => {
   let cancel = onNextFrame(() => {
@@ -61,8 +69,11 @@ export const useWidthReflowAnchor = ({
   widthReflowRef,
   requestCommit,
 }: Options) => {
-  const local = useRef<WidthReflowControl>({});
-  const control = (widthReflowRef ?? local).current;
+  const control = widthReflowRef?.current;
+  const sessionRef = useRef<WidthReflowSession>(undefined);
+  const pendingClick = useRef<PendingClickAnchor>(undefined);
+  const visibleBlock = useRef<VisibleBlockAnchor>(undefined);
+  const snapshotTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const latestAtTopRef = useLatestRef(latestAtTop);
   const cancelSettle = useRef<() => void>(undefined);
   const cancelClickExpiry = useRef<() => void>(undefined);
@@ -70,25 +81,29 @@ export const useWidthReflowAnchor = ({
     scroll: HTMLDivElement;
     inner: HTMLDivElement;
     clientWidth: number;
+    viewWidth: number;
     clientHeight: number;
     scrollHeight: number;
+    scrollTop: number;
     outsideListHeight: number;
     beforeList: Element | null;
   }>(undefined);
   const committedListTopRef = useRef(0);
-  const captureScrollTopRef = useRef(0);
-  const lastWrittenScrollTopRef = useRef<number>(undefined);
-  const getKind = useCallback(() => control.session?.kind, [control]);
+  const expectedScrollTop = useRef(0);
+  const getKind = useCallback(() => sessionRef.current?.kind, []);
   const ownsOffset = useCallback(
-    () => control.session?.kind === 'row' || pinsTop(control.session, latestAtTopRef.current),
-    [control, latestAtTopRef]
+    () => sessionRef.current?.kind === 'row' || pinsTop(sessionRef.current, latestAtTopRef.current),
+    [latestAtTopRef]
   );
-  const hasClickRow = useCallback(
-    () => control.session?.kind === 'row' && !!control.session.element,
-    [control]
-  );
+  const elementNeedsCorrection = useCallback((scroll: HTMLElement) => {
+    const session = sessionRef.current;
+    if (session?.kind !== 'row' || !session.element?.isConnected) return false;
+    // This is the live, post-wrap position, never the pre-resize snapshot.
+    const y = session.element.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+    return Math.abs(y - session.anchorY) > 0.5;
+  }, []);
   const noteWrite = useCallback((scrollTop: number) => {
-    lastWrittenScrollTopRef.current = scrollTop;
+    expectedScrollTop.current = scrollTop;
   }, []);
   const writeTop = useCallback(
     (scroll: HTMLElement, target: number) => {
@@ -114,20 +129,72 @@ export const useWidthReflowAnchor = ({
   const clearClick = useCallback(() => {
     cancelClickExpiry.current?.();
     cancelClickExpiry.current = undefined;
-    control.pendingClick = undefined;
-  }, [control]);
+    pendingClick.current = undefined;
+  }, []);
+  const clearBlock = useCallback(() => {
+    clearTimeout(snapshotTimer.current);
+    snapshotTimer.current = undefined;
+    visibleBlock.current = undefined;
+  }, []);
+  const snapshotBlock = useCallback(
+    (scroll: HTMLDivElement) => {
+      if (sessionRef.current) return;
+      visibleBlock.current = undefined;
+      const previous = committed.current;
+      const v = virtualizerRef.current;
+      const { scrollTop, scrollHeight, clientWidth, clientHeight } = scroll;
+      if (
+        previous?.scroll !== scroll ||
+        !previous.inner.isConnected ||
+        clientWidth !== previous.clientWidth ||
+        scrollTop <= 0 ||
+        hasSmoothScroll(v) ||
+        clampedBelow(scroll, previous.scrollTop)
+      )
+        return;
+      const topInset = readTopInset(scroll);
+      const readingRow = findWidthReflowRow(
+        v.measurementsCache,
+        scrollTop + readVirtualizerHoldOffset(v) + topInset - committedListTopRef.current,
+        clientHeight - topInset
+      );
+      if (!readingRow?.offsetInRow || scroll.getBoundingClientRect().width !== previous.viewWidth)
+        return;
+      const { index, key } = readingRow.item;
+      const cached = v.elementsCache.get(key);
+      const row =
+        cached && previous.inner.contains(cached)
+          ? cached
+          : previous.inner.querySelector(`[data-index="${index}"]`);
+      if (!row) return;
+      const block = findVisibleBlockInRow(row, scroll, topInset);
+      if (block) visibleBlock.current = { ...block, rowKey: key, scrollTop, scrollHeight };
+    },
+    [virtualizerRef]
+  );
+  const snapshotAtRest = useCallback(
+    (scroll: HTMLDivElement) => {
+      clearTimeout(snapshotTimer.current);
+      snapshotTimer.current = setTimeout(() => snapshotBlock(scroll), SCROLL_QUIESCENCE_IDLE_MS);
+    },
+    [snapshotBlock]
+  );
   const reset = useCallback(() => {
     cancelSettle.current?.();
     cancelSettle.current = undefined;
-    control.session = undefined;
-    lastWrittenScrollTopRef.current = undefined;
+    sessionRef.current = undefined;
     clearClick();
-  }, [clearClick, control]);
-  const finish = useCallback(() => {
-    const clickOwned = hasClickRow();
-    reset();
-    control.onSettled?.(clickOwned);
-  }, [control, hasClickRow, reset]);
+  }, [clearClick]);
+  const finish = useCallback(
+    (scroll: HTMLDivElement) => {
+      const session = sessionRef.current;
+      const clickOwned = session?.kind === 'row' && session.clickOwned === true;
+      reset();
+      control?.onSettled?.(clickOwned);
+      snapshotAtRest(scroll);
+    },
+    [control, reset, snapshotAtRest]
+  );
 
   const ensure = useCallback(
     (scroll: HTMLDivElement) => {
@@ -138,37 +205,36 @@ export const useWidthReflowAnchor = ({
         reset();
         return;
       }
-      if (!control.session) {
+      if (!sessionRef.current) {
         const { scrollTop, scrollHeight, clientHeight } = scroll;
-        control.session = captureWidthReflowSession({
+        const preScrollTop = previous.scrollTop;
+        const block = visibleBlock.current;
+        sessionRef.current = captureWidthReflowSession({
           measurements: v.measurementsCache,
-          pendingClickAnchor: control.pendingClick,
+          pendingClickAnchor: pendingClick.current,
+          visibleBlockAnchor: block && previous.inner.contains(block.element) ? block : undefined,
           latestAtTop: latestAtTopRef.current,
           scrollTop,
+          preScrollTop,
           holdOffset: readVirtualizerHoldOffset(v),
           scrollHeight,
           clientHeight,
-          wasNearBottom:
-            control.readWasNearBottom?.() ??
-            isScrollNearBottom({
-              scrollTop,
-              scrollHeight: previous.scrollHeight,
-              clientHeight: previous.clientHeight,
-            }),
-          wasScrollable: previous.scrollHeight > previous.clientHeight,
+          preClientHeight: previous.clientHeight,
+          wasNearBottom: control?.readWasNearBottom?.() ?? isScrollNearBottom(previous),
+          wasAtStart: preScrollTop <= 0 && previous.scrollHeight > previous.clientHeight,
           listTop: committedListTopRef.current,
           topInset: readTopInset(scroll),
         });
         clearClick();
-        captureScrollTopRef.current = scrollTop;
-        lastWrittenScrollTopRef.current = undefined;
+        clearBlock();
+        expectedScrollTop.current = scrollTop;
       }
-      if (!control.session) return;
+      if (!sessionRef.current) return;
       cancelSettle.current?.();
       // Eviction can change list height even if no mounted row changed. Keep it out of RO.
       cancelSettle.current = afterTwoFrames(() => {
         cancelSettle.current = undefined;
-        const session = control.session;
+        const session = sessionRef.current;
         if (!session || scroll.clientWidth <= 0 || hasSmoothScroll(v)) {
           reset();
           return;
@@ -188,10 +254,10 @@ export const useWidthReflowAnchor = ({
             (pinnedTop ? scroll.scrollTop !== 0 : bottomOffset(scroll) - scroll.scrollTop > 1))
         ) {
           flushSync(requestCommit);
-        } else finish();
+        } else finish(scroll);
       });
     },
-    [clearClick, control, finish, latestAtTopRef, requestCommit, reset, virtualizerRef]
+    [clearBlock, clearClick, control, finish, latestAtTopRef, requestCommit, reset, virtualizerRef]
   );
 
   const scroll = getScrollElement();
@@ -200,28 +266,26 @@ export const useWidthReflowAnchor = ({
   const widthChangedInRender =
     previous?.scroll === scroll && widthChangedFrom(previous?.clientWidth ?? 0, clientWidth);
   // Capture before setOptions can re-estimate unmeasured rows at the new width.
-  if (resettingView || hasSmoothScroll(virtualizerRef.current)) reset();
-  else if (scroll && widthChangedInRender) ensure(scroll);
+  if (resettingView || hasSmoothScroll(virtualizerRef.current)) {
+    reset();
+    clearBlock();
+  } else if (scroll && widthChangedInRender) ensure(scroll);
 
   const plan = (v: TimelineVirtualizer, canResizeList: boolean): WidthReflowSession | undefined => {
-    const { session } = control;
+    const session = sessionRef.current;
     if (!session || !scroll) return undefined;
-    const internal = asInternals(v)!;
-    if (session.kind === 'row' || session.kind === 'start') {
-      const offset =
-        session.kind === 'start'
-          ? 0
-          : solveWidthReflowOffset(
-              session,
-              internal.getMeasurements?.() ?? v.measurementsCache,
-              committedListTopRef.current
-            );
+    if (pinsTop(session, latestAtTop)) v.scrollOffset = 0;
+    else if (session.kind === 'row') {
+      const internal = asInternals(v)!;
+      const offset = solveWidthReflowOffset(
+        session,
+        internal.getMeasurements?.() ?? v.measurementsCache,
+        committedListTopRef.current
+      );
       if (offset !== undefined) {
         v.scrollOffset = offset;
         internal.pendingScrollAnchor = null;
       }
-    } else if (latestAtTop) {
-      v.scrollOffset = 0;
     } else if (session.settled || (widthChangedInRender && canResizeList)) {
       v.scrollOffset =
         Math.max(0, committedListTopRef.current + v.getTotalSize() - scroll.clientHeight) +
@@ -234,6 +298,7 @@ export const useWidthReflowAnchor = ({
     const inner = virtualInnerRef.current;
     if (!scroll || !inner || !clientWidth) {
       committed.current = undefined;
+      clearBlock();
       return;
     }
     const { clientHeight, scrollHeight } = scroll;
@@ -243,28 +308,41 @@ export const useWidthReflowAnchor = ({
       scrollHeight - (Number.parseFloat(inner.style?.height ?? '') || 0)
     );
     const beforeList = inner.previousElementSibling;
-    const click = session?.kind === 'row' ? session.element : undefined;
+    const element = session?.kind === 'row' ? session.element : undefined;
     const syncGeometry =
       resettingView ||
       widthChangedInRender ||
-      control.session ||
+      sessionRef.current ||
       !previous ||
       previous.scroll !== scroll ||
       previous.inner !== inner ||
       previous.outsideListHeight !== outsideListHeight ||
       previous.beforeList !== beforeList;
-    const viewTop = syncGeometry ? scroll.getBoundingClientRect().top : 0;
-    if (syncGeometry) syncListTop(scroll, viewTop);
+    const earlyClamp = previous?.scroll === scroll && clampedBelow(scroll, previous.scrollTop);
+    const view = syncGeometry || earlyClamp ? scroll.getBoundingClientRect() : undefined;
+    // A fractional width change can clamp the DOM before the observer reports it.
+    if (earlyClamp && !resettingView && !sessionRef.current && view?.width !== previous.viewWidth)
+      return;
+    if (syncGeometry) syncListTop(scroll, view?.top);
     committed.current = {
       scroll,
       inner,
       clientWidth,
+      viewWidth: view?.width ?? previous?.viewWidth ?? clientWidth,
       clientHeight,
       scrollHeight,
+      scrollTop: scroll.scrollTop,
       outsideListHeight,
       beforeList,
     };
-    if (!session || session !== control.session) return;
+    if (!session || session !== sessionRef.current) {
+      if (!sessionRef.current && (resettingView || previous?.inner !== inner)) {
+        snapshotBlock(scroll);
+        // The initial virtual range may not have mounted the reading row yet.
+        if (!visibleBlock.current && scroll.scrollTop > 0) snapshotAtRest(scroll);
+      }
+      return;
+    }
     // The new row positions and list height are in the DOM; don't clamp to the old sizer.
     const held = readVirtualizerHoldOffset(v);
     const before = scroll.scrollTop;
@@ -272,8 +350,11 @@ export const useWidthReflowAnchor = ({
     const pinnedTop = pinsTop(session, latestAtTop);
     const target =
       session.kind === 'row'
-        ? click?.isConnected && inner.contains(click)
-          ? Math.max(0, logicalTop + click.getBoundingClientRect().top - viewTop - session.anchorY)
+        ? element?.isConnected && inner.contains(element)
+          ? Math.max(
+              0,
+              logicalTop + element.getBoundingClientRect().top - (view?.top ?? 0) - session.anchorY
+            )
           : solveWidthReflowOffset(session, v.measurementsCache, committedListTopRef.current)
         : (pinnedTop ? 0 : bottomOffset(scroll)) + held;
     if (target !== undefined) {
@@ -291,19 +372,22 @@ export const useWidthReflowAnchor = ({
         v.scrollOffset = writeTop(scroll, Math.max(0, target - held)) + held;
       }
     }
-    if (session.settled) finish();
+    committed.current.scrollTop = scroll.scrollTop;
+    if (session.settled) finish(scroll);
   };
 
   useLayoutEffect(() => {
     const scroll = getScrollElement();
     if (!scroll) return undefined;
-    control.onWidthChange = () => {
-      ensure(scroll);
-      return control.session
-        ? control.session.kind === 'live-end' && !latestAtTopRef.current
-        : undefined;
-    };
-    control.noteWrite = noteWrite;
+    if (control) {
+      control.isActive = () => !!sessionRef.current;
+      control.onWidthChange = () => {
+        ensure(scroll);
+        const session = sessionRef.current;
+        return session && session.kind === 'live-end' && !latestAtTopRef.current;
+      };
+      control.noteWrite = noteWrite;
+    }
     const onClick = (event: MouseEvent) => {
       const inner = virtualInnerRef.current;
       if (!(event.target instanceof Element) || !inner?.contains(event.target)) return;
@@ -314,7 +398,7 @@ export const useWidthReflowAnchor = ({
       const rowKey = virtualizerRef.current.options.getItemKey(rowIndex);
       const viewportY = element.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
       clearClick();
-      control.pendingClick = {
+      pendingClick.current = {
         element,
         rowKey,
         rowIndex,
@@ -324,29 +408,45 @@ export const useWidthReflowAnchor = ({
       };
       cancelClickExpiry.current = afterTwoFrames(() => {
         cancelClickExpiry.current = undefined;
-        control.pendingClick = undefined;
+        pendingClick.current = undefined;
       });
     };
-    const onScroll = () => {
-      if (control.pendingClick && !isPendingClickAnchorValid(control.pendingClick, scroll))
-        clearClick();
-      if (!control.session) return;
-      const top = scroll.scrollTop;
-      const expected = lastWrittenScrollTopRef.current ?? captureScrollTopRef.current;
-      if (Math.abs(top - expected) <= SCROLL_READBACK_TOLERANCE_PX) return;
-      // A live-end pin can write after this ledger's layout effect.
-      if (pinsTop(control.session, latestAtTopRef.current)) {
-        if (Math.abs(top) <= TOP_EDGE_TOLERANCE_PX) return;
-      } else if (
-        control.session.kind === 'live-end' &&
-        Math.abs(top - bottomOffset(scroll)) <= SCROLL_READBACK_TOLERANCE_PX
+    const onPointerDown = () => {
+      snapshotBlock(scroll);
+      clearClick();
+    };
+    const onScroll = (event: Event) => {
+      const previous = committed.current;
+      if (
+        event.target !== scroll ||
+        previous?.scroll !== scroll ||
+        scroll.clientWidth !== previous.clientWidth ||
+        clampedBelow(scroll, previous.scrollTop)
       )
         return;
-      reset();
+      if (pendingClick.current && !isPendingClickAnchorValid(pendingClick.current, scroll))
+        clearClick();
+      const top = scroll.scrollTop;
+      const session = sessionRef.current;
+      if (session) {
+        if (Math.abs(top - expectedScrollTop.current) <= SCROLL_READBACK_TOLERANCE_PX) return;
+        // A live-end pin can write after this ledger's layout effect.
+        if (pinsTop(session, latestAtTopRef.current)) {
+          if (Math.abs(top) <= TOP_EDGE_TOLERANCE_PX) return;
+        } else if (
+          session.kind === 'live-end' &&
+          Math.abs(top - bottomOffset(scroll)) <= SCROLL_READBACK_TOLERANCE_PX
+        )
+          return;
+        reset();
+      }
+      if (Math.abs(top - previous.scrollTop) > 1) visibleBlock.current = undefined;
+      previous.scrollTop = top;
+      snapshotAtRest(scroll);
     };
     scroll.addEventListener('click', onClick, true);
     scroll.addEventListener('scroll', onScroll, { passive: true, capture: true });
-    scroll.ownerDocument?.addEventListener('pointerdown', clearClick, true);
+    scroll.ownerDocument?.addEventListener('pointerdown', onPointerDown, true);
     scroll.ownerDocument?.addEventListener('keydown', clearClick, true);
     READER_INTENT_EVENTS.forEach((name) =>
       scroll.addEventListener(name, reset, { passive: true, capture: true })
@@ -354,14 +454,19 @@ export const useWidthReflowAnchor = ({
     return () => {
       scroll.removeEventListener('click', onClick, true);
       scroll.removeEventListener('scroll', onScroll, true);
-      scroll.ownerDocument?.removeEventListener('pointerdown', clearClick, true);
+      scroll.ownerDocument?.removeEventListener('pointerdown', onPointerDown, true);
       scroll.ownerDocument?.removeEventListener('keydown', clearClick, true);
       READER_INTENT_EVENTS.forEach((name) => scroll.removeEventListener(name, reset, true));
-      control.onWidthChange = undefined;
-      control.noteWrite = undefined;
+      if (control) {
+        control.isActive = undefined;
+        control.onWidthChange = undefined;
+        control.noteWrite = undefined;
+      }
       reset();
+      clearBlock();
     };
   }, [
+    clearBlock,
     clearClick,
     control,
     ensure,
@@ -369,6 +474,8 @@ export const useWidthReflowAnchor = ({
     latestAtTopRef,
     noteWrite,
     reset,
+    snapshotAtRest,
+    snapshotBlock,
     virtualInnerRef,
     virtualizerRef,
   ]);
@@ -378,13 +485,13 @@ export const useWidthReflowAnchor = ({
       ensure,
       reset,
       getKind,
-      hasClickRow,
+      elementNeedsCorrection,
       ownsOffset,
       writeTop,
       syncListTop,
       committedListTopRef,
     }),
-    [ensure, getKind, hasClickRow, ownsOffset, reset, syncListTop, writeTop]
+    [ensure, getKind, elementNeedsCorrection, ownsOffset, reset, syncListTop, writeTop]
   );
   return { reflow, plan, commit };
 };
