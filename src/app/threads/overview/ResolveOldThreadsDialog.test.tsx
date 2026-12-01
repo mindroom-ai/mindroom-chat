@@ -98,9 +98,9 @@ function record(id: string, title: string, ageDays: number): ThreadRecord {
 function setup() {
   const onClose = vi.fn();
   const records = [
-    record('$first', 'Kitchen updates', 52),
+    record('$first', 'Kitchen updates', 45),
     record('$second', 'Budget draft', 41),
-    record('$third', 'Travel plans', 18),
+    record('$third', 'Travel plans', 20),
     record('$protected', 'Reference notes', 45),
   ];
   const pinnedIds = new Set(['$protected']);
@@ -152,7 +152,7 @@ it('reviews old threads with every row selected and lets the reader change the s
   expect(button('Resolve 2 threads').disabled).toBe(false);
 });
 
-it('resets selection on cutoff changes and explains automatically skipped threads', () => {
+it('keeps manual unchecks across cutoffs and explains automatically skipped threads', () => {
   setup();
   fireEvent.click(checkbox('Kitchen updates'));
   const summary = screen.getByText('Skipped automatically (1)').closest('summary')!;
@@ -166,14 +166,16 @@ it('resets selection on cutoff changes and explains automatically skipped thread
   expect(screen.getByText('No threads are eligible at this cutoff.')).toBeDefined();
   expect(screen.queryByText('Skipped automatically (1)')).toBeNull();
   fireEvent.click(button('14 days'));
-  expect(checkbox('Kitchen updates').checked).toBe(true);
+  expect(checkbox('Kitchen updates').checked).toBe(false);
   expect(checkbox('Travel plans').checked).toBe(true);
-  expect(screen.getByRole('status').textContent).toBe('3 of 3 selected');
+  expect(screen.getByRole('status').textContent).toBe('2 of 3 selected');
 
   fireEvent.click(checkbox('Travel plans'));
   fireEvent.click(button('30 days'));
+  fireEvent.click(button('Select all'));
   fireEvent.click(button('14 days'));
-  expect(checkbox('Travel plans').checked).toBe(true);
+  expect(checkbox('Kitchen updates').checked).toBe(true);
+  expect(checkbox('Travel plans').checked).toBe(false);
 });
 
 it('leaves newly arrived eligible threads unchecked in an open review', async () => {
@@ -185,6 +187,12 @@ it('leaves newly arrived eligible threads unchecked in an open review', async ()
   rerenderWithRecord(record('$late-root', 'Tool inventory', 35));
   expect(checkbox('Tool inventory').checked).toBe(false);
   expect(screen.getByRole('status').textContent).toBe('1 of 3 selected');
+
+  fireEvent.click(button('14 days'));
+  expect(checkbox('Tool inventory').checked).toBe(false);
+  expect(checkbox('Travel plans').checked).toBe(true);
+  fireEvent.click(checkbox('Travel plans'));
+  expect(screen.getByRole('status').textContent).toBe('1 of 4 selected');
   fireEvent.click(button('Resolve 1 thread'));
   expect(resolveThreadsBatch).toHaveBeenCalledExactlyOnceWith(
     mx,

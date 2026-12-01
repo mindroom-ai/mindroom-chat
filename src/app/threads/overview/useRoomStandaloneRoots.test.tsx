@@ -9,6 +9,7 @@ import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStore
 import {
   loadCachedThreadRootsForRoom,
   loadLatestCachedRoomEvents,
+  MAX_STANDALONE_ROOTS,
 } from '../../event-store/cache/eventRepository';
 import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
 import { createRoomOfflineController } from '../../event-store/engine/roomOffline';
@@ -54,6 +55,44 @@ it('resumes the committed offline cursor, uses a wire filter, and does not persi
   expect(room.getLiveTimeline().getEvents()).toEqual([]);
 });
 
+it.each(['cache', 'network'])('finds all ordinary roots behind notices via %s', async (source) => {
+  const { mx, room, options, request } = setup();
+  const notice = { msgtype: 'm.notice', body: 'Sample status' };
+  const notices = messages(600).map((event, index) =>
+    index % 2 === 0
+      ? { ...event, content: notice }
+      : { ...event, type: 'm.room.encrypted', content: { ciphertext: 'sample' } }
+  );
+  // Encrypted notices push raw candidates over the first cache read, not the active root limit.
+  const roots = messages(MAX_STANDALONE_ROOTS - 1, notices.length);
+  const events = [...notices, ...roots];
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    event['setClearData']({ clearEvent: { type: 'm.room.message', content: notice } });
+  });
+  if (source === 'cache') {
+    await saveRoomEventsToCache(sessionId, roomId, events, null);
+    await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  } else {
+    room.getLiveTimeline().setPaginationToken('0', Direction.Backward);
+    request.mockImplementation(async (_roomId, from, limit = 200) => {
+      const offset = Number(from);
+      const end = offset + limit;
+      return {
+        start: String(offset),
+        ...(end < events.length ? { end: String(end) } : {}),
+        chunk: events.slice(offset, end),
+      };
+    });
+  }
+
+  await loadRoomStandaloneRoots(options);
+  expect(getRoomStandaloneRoots(room).map((event) => event.getId())).toEqual(
+    roots.map((event) => event.event_id)
+  );
+  expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+  if (source === 'cache') expect(request).not.toHaveBeenCalled();
+});
+
 it('owns its filtered continuation across a cache gap, ignoring the offline cursor', async () => {
   const { room, options, request } = setup();
   const cached = text('$cached', 20);
@@ -79,6 +118,38 @@ it('owns its filtered continuation across a cache gap, ignoring the offline curs
     '$old',
   ]);
 });
+
+it.each([
+  ['remains', 1, 0],
+  ['is exhausted', 0, 2],
+] as const)(
+  'stops at the active root cap across a cache gap when the cache cursor %s',
+  async (_cursor, extraRoots, noticeCount) => {
+    const { room, options, request } = setup();
+    // A person's marked notice passes the raw filter but is not a conversation after mapping.
+    const notices = messages(noticeCount).map((event) => ({
+      ...event,
+      content: { ...event.content, msgtype: 'm.notice', 'io.mindroom.conversation': true },
+    }));
+    const roots = messages(MAX_STANDALONE_ROOTS + extraRoots, notices.length);
+    await saveRoomEventsToCache(sessionId, roomId, [...notices, ...roots], 'edge');
+    await markRoomTailDiscontinuity(sessionId, roomId, {
+      markedAt: 31_000,
+      overlapEventIds: ['$question0'],
+    });
+    room.getLiveTimeline().setPaginationToken('live-edge', Direction.Backward);
+    request.mockResolvedValue({ start: 'live-edge', chunk: [] });
+
+    await loadRoomStandaloneRoots(options);
+    expect(getRoomStandaloneRoots(room)).toHaveLength(MAX_STANDALONE_ROOTS);
+    expect(getRoomStandaloneRootsStatus(room)).toBe('partial');
+    expect(request).not.toHaveBeenCalled();
+
+    await loadRoomStandaloneRoots(options, true);
+    expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
+    expect(request.mock.calls.map(([, from]) => from)).toEqual(['live-edge']);
+  }
+);
 
 it('scans from the live edge even when a disconnected cached page reached the room start', async () => {
   const { room, options, request } = setup();

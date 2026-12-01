@@ -2,7 +2,10 @@ import 'fake-indexeddb/auto';
 import type { IEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveRoomEventsToCache, saveThreadEventsToCache } from '..';
-import { loadCachedStandaloneRootsForRoom } from '../cacheStoreEvents';
+import {
+  isRawStandaloneRootCandidate,
+  loadCachedStandaloneRootsForRoom,
+} from '../cacheStoreEvents';
 import { clearRoomTailDiscontinuity, markRoomTailDiscontinuity } from '../cacheStoreDiscontinuity';
 import { updateRoomOfflineProgress } from '../cacheStoreMeta';
 
@@ -20,6 +23,29 @@ const message = (id: string, ts: number): IEvent => ({
 
 afterEach(async () => {
   await deleteCacheStoreDb(sessionId);
+});
+
+it('skips unmarked plaintext notices before mapping, using bundled edit content', () => {
+  const root = message('$root', 1);
+  const notice = { body: 'Sample status', msgtype: 'm.notice' };
+  const edited = (content: IEvent['content'], newContent?: IEvent['content']): IEvent => ({
+    ...root,
+    content,
+    unsigned: {
+      'm.relations': {
+        'm.replace': { ...message('$edit', 2), content: { 'm.new_content': newContent } },
+      },
+    },
+  });
+  const candidate = (event: IEvent) => isRawStandaloneRootCandidate(event, roomId);
+  expect(candidate({ ...root, content: notice })).toBe(false);
+  expect(candidate(edited(root.content, notice))).toBe(false);
+  expect(candidate(edited(notice))).toBe(false);
+  expect(candidate(edited(notice, root.content))).toBe(true);
+  expect(candidate(edited(notice, { ...notice, 'io.mindroom.conversation': true }))).toBe(true);
+  const call = { ...notice, 'io.mindroom.call': { call_id: 'sample' } };
+  expect(candidate({ ...root, content: call })).toBe(true);
+  expect(candidate({ ...root, type: 'm.room.encrypted', content: {} })).toBe(true);
 });
 
 it('scans bounded room-scope chunks, with durable progress independent of room pagination', async () => {

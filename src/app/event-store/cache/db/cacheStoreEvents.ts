@@ -1,4 +1,7 @@
 import type { IEvent } from 'matrix-js-sdk';
+import { isRecord } from '../../../lib/isRecord';
+import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
+import { CALL_ROW_KEY } from '../../../matrix/protocol/callRow';
 import { countCacheProbe } from '../cacheProbe';
 import { notifyThreadCacheChanged } from '../threadCacheChanges';
 import {
@@ -2032,8 +2035,14 @@ export const isRawStandaloneRootCandidate = (
   roomId: string
 ): raw is Partial<IEvent> & Pick<IEvent, 'event_id'> => {
   const relation = raw.content?.['m.relates_to']?.rel_type;
+  const replacement = getSameSenderBundledEdit(raw)?.content?.['m.new_content'];
+  const content = isRecord(replacement) ? replacement : raw.content;
+  const unmarkedNotice =
+    content?.msgtype === 'm.notice' &&
+    content['io.mindroom.conversation'] !== true &&
+    !content[CALL_ROW_KEY];
   return (
-    (raw.type === 'm.room.message' || raw.type === 'm.room.encrypted') &&
+    ((raw.type === 'm.room.message' && !unmarkedNotice) || raw.type === 'm.room.encrypted') &&
     !raw.unsigned?.redacted_because &&
     !hasBundledThreadReplies(raw.unsigned) &&
     relation !== 'm.thread' &&

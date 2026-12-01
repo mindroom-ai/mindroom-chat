@@ -180,8 +180,10 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     await hydrateStandaloneRoots(room, events, catalog, signal, cached);
     if (current() && events.length) changed(room, catalog);
   };
-  const before = more ? catalog.cache?.nextBefore : undefined;
-  if (catalog.cache === undefined || before) {
+  for (let page = 0; page < (more ? 1 : MAX_REMOTE_PAGES); page += 1) {
+    const before = catalog.cache?.nextBefore;
+    if (catalog.cache !== undefined && (!before || (!more && atActiveRootLimit(catalog.roots))))
+      break;
     const result = await loadCachedStandaloneRootsForRoom({
       sessionId,
       roomId,
@@ -212,7 +214,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     }
   }
   const cache = catalog.cache;
-  if (cache?.nextBefore && (!cache.hasGap || more || catalog.status === 'complete')) {
+  if (cache?.nextBefore) {
     catalog.status = 'partial';
     return;
   }
@@ -224,11 +226,14 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     first.getPaginationToken(direction);
   if (from === null) {
     // An empty pre-sync timeline has a null token too. Wait for its live edge.
-    if (cache?.nextBefore) catalog.status = 'partial';
-    else if (!cache?.hasGap && first.getEvents().length > 0) catalog.status = 'complete';
+    if (!cache?.hasGap && first.getEvents().length > 0) catalog.status = 'complete';
     return;
   }
   catalog.nextToken = from;
+  if (!more && atActiveRootLimit(catalog.roots)) {
+    catalog.status = 'partial';
+    return;
+  }
   const filter = Filter.fromJson(mx.getUserId() ?? '', '', {
     room: { timeline: { types: ['m.room.message', 'm.room.encrypted'] } },
   });
@@ -270,7 +275,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
     if (!current()) return;
     if (!response.end || response.end === token) {
       delete catalog.nextToken;
-      catalog.status = cache?.nextBefore ? 'partial' : 'complete';
+      catalog.status = 'complete';
       return;
     }
     catalog.nextToken = response.end;
