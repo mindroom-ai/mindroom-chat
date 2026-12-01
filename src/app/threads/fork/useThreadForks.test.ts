@@ -13,9 +13,7 @@ import {
 } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  findRoomStandaloneRootEvent,
   loadRoomStandaloneRoots,
-  reconcileRoomStandaloneRootEvent,
   reopenStandaloneRootScan,
 } from '../../event-store/threads/roomStandaloneRoots';
 import { useThreadTitle } from './ThreadForkDivider';
@@ -321,20 +319,20 @@ it('names a detached parent, updates its title on edit, and finds its detached f
   expect(title.result.current).toBe('Thread started');
   request.mockResolvedValueOnce({ start: 'edge', chunk: [parent] });
   await act(async () => loadRoomStandaloneRoots(options));
-  expect(room.findEventById('$parent')).toBeUndefined();
+  expect(room.getTimelineForEvent('$parent')).toBeNull();
   await waitFor(() => expect(title.result.current).toBe('Sample parent title'));
 
-  const standalone = findRoomStandaloneRootEvent(room, '$parent');
+  const standalone = room.findEventById('$parent');
   const editedTitle = 'Edited parent title';
-  act(() => {
+  await act(async () => {
     const edit = root('$edit', 15, undefined, {
       body: `* ${editedTitle}`,
       'm.new_content': { msgtype: 'm.text', body: editedTitle },
       'm.relates_to': { rel_type: 'm.replace', event_id: '$parent' },
     });
-    reconcileRoomStandaloneRootEvent(room, edit, true);
+    await room.addLiveEvents([edit], { addToState: false });
   });
-  expect(findRoomStandaloneRootEvent(room, '$parent')).toBe(standalone);
+  expect(room.findEventById('$parent')).toBe(standalone);
   expect(standalone?.getContent().body).toBe(editedTitle);
   await waitFor(() => expect(title.result.current).toBe(editedTitle));
   title.unmount();
@@ -346,7 +344,8 @@ it('names a detached parent, updates its title on edit, and finds its detached f
     reopenStandaloneRootScan(room);
     await loadRoomStandaloneRoots(options);
   });
-  expect(room.findEventById('$fork')).toBeUndefined();
+  expect(room.getTimelineForEvent('$fork')).toBeNull();
+  expect(room.findEventById('$fork')?.getId()).toBe('$fork');
   await waitFor(
     () => expect(result.current.get('$point')).toEqual([{ threadId: '$fork', ts: 10 }]),
     { timeout: 3_000 }

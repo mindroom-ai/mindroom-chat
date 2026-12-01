@@ -8,14 +8,21 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
-import { hydrateLoadedEvent, useFetchRoomEvent } from '../event-store/cache/useRoomEvent';
+import { useFetchRoomEvent } from '../event-store/cache/useRoomEvent';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { isZeroReplyStandaloneThreadRootEvent } from '../event-store/threads/compactThreadRootData';
-import { reconcileRoomStandaloneRootEvent } from '../event-store/threads/roomStandaloneRoots';
+import {
+  createPreferLiveEventMapper,
+  decryptWithoutCacheWriteThrough,
+} from '../event-store/cache/eventRepository';
+import { noteRoomKnownEvent } from '../matrix/receiptReadTs';
 import { hydrateCachedEvents } from '../event-store/cache/eventCacheEditUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSyncState } from '../matrix/hooks/useSyncState';
+
+const findPlacedEvent = (room: Room, id: string) =>
+  (room.findTimelineEventById ?? room.findEventById).call(room, id);
 
 const collectEvents = (results: UseQueryResult<MatrixEvent>[]) =>
   results.map((result) => result.data);
@@ -49,7 +56,7 @@ export const usePinnedThreadEvents = (
     queries: pinnedEventIds.map((eventId) => ({
       queryKey: [room.roomId, eventId, undefined],
       queryFn: () => fetchEvent(eventId),
-      enabled: enabled && !room.findEventById(eventId),
+      enabled: enabled && !findPlacedEvent(room, eventId),
       staleTime: Infinity,
       gcTime: 60 * 60 * 1000,
       retry: (failureCount: number, error: unknown) =>
@@ -61,7 +68,7 @@ export const usePinnedThreadEvents = (
     if (!enabled) return undefined;
     let cancelled = false;
     const refresh = async (eventId: string) => {
-      if (room.findEventById(eventId)) return;
+      if (findPlacedEvent(room, eventId)) return;
       const queryKey = [room.roomId, eventId, undefined];
       try {
         // Publish the cached copy first; detached roots also need an authoritative refresh.
@@ -70,22 +77,31 @@ export const usePinnedThreadEvents = (
           queryFn: () => fetchEvent(eventId),
           staleTime: Infinity,
         });
-        if (cancelled || room.findEventById(eventId)) return;
+        if (cancelled || findPlacedEvent(room, eventId)) return;
         const beforeContent = before.getContent();
-        const fresh = await hydrateLoadedEvent(mx, await mx.fetchRoomEvent(room.roomId, eventId));
-        if (cancelled || room.findEventById(eventId)) return;
+        const map = createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false }));
+        const raw = await mx.fetchRoomEvent(room.roomId, eventId);
+        if (cancelled || findPlacedEvent(room, eventId)) return;
         const current = queryClient.getQueryData<MatrixEvent>(queryKey);
         // Preserve edits/deletions delivered while the request was in flight.
         if (
-          fresh.isRedacted() ||
-          (!fresh.isDecryptionFailure() &&
-            current === before &&
-            !current.isRedacted() &&
-            current.getContent() === beforeContent)
-        ) {
-          reconcileRoomStandaloneRootEvent(room, fresh);
-          queryClient.setQueryData(queryKey, fresh);
-        }
+          !raw.unsigned?.redacted_because &&
+          (current !== before || current.isRedacted() || current.getContent() !== beforeContent)
+        )
+          return;
+        const fresh = map({ ...raw, room_id: room.roomId });
+        await decryptWithoutCacheWriteThrough(mx, fresh);
+        const edit = fresh.replacingEvent();
+        if (edit) await decryptWithoutCacheWriteThrough(mx, edit);
+        if (cancelled || findPlacedEvent(room, eventId)) return;
+        if (fresh.isRedacted()) {
+          room.addKnownEvent(fresh);
+          noteRoomKnownEvent(room, eventId);
+        } else if (fresh.isDecryptionFailure()) return;
+        if (queryClient.getQueryData<MatrixEvent>(queryKey) !== current && !fresh.isRedacted())
+          return;
+        queryClient.setQueryData(queryKey, fresh);
+        refreshRelations();
       } catch {
         // Offline pins keep their cached content and refresh when sync resumes.
       }
@@ -96,7 +112,7 @@ export const usePinnedThreadEvents = (
     return () => {
       cancelled = true;
     };
-  }, [enabled, pinnedEventIds, room, mx, queryClient, fetchEvent, revalidation]);
+  }, [enabled, pinnedEventIds, room, mx, queryClient, fetchEvent, revalidation, refreshRelations]);
   useEffect(() => {
     if (!enabled) return undefined;
     const roots = pinnedEventIds

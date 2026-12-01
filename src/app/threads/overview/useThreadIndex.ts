@@ -65,7 +65,8 @@ import { usePinnedEventIds } from '../../event-store/threads/useThreadPinning';
 import { usePinnedThreadEvents } from '../usePinnedThreadEvents';
 import { mergeThreadWriterIds, useThreadWriters } from '../../event-store/threads/threadWriters';
 import { useRoomThreadList } from './useRoomThreadList';
-import { isRoomStandaloneRootRedacted } from '../../event-store/threads/roomStandaloneRoots';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { isDeletedThreadStandaloneRoot } from '../../event-store/threads/roomStandaloneRoots';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import type { RoomOverviewReuse } from './roomOverviewReuse';
 import {
@@ -249,7 +250,7 @@ export const withStandaloneThreadRoots = (
   const detached: TimelineEventEntry[] = [];
   [...pins, ...roots].forEach((root, rank) => {
     const id = root.getId();
-    if (!id || seen.has(id) || isRoomStandaloneRootRedacted(room, id)) return;
+    if (!id || seen.has(id) || isKnownRedactedEventId(room, id)) return;
     seen.add(id);
     const event = room.findEventById(id) ?? root;
     if (isShown(event)) detached.push({ event, absoluteIndex: -(rank + 1) });
@@ -749,6 +750,7 @@ export const useThreadIndex = ({
         fallbackSummaryMap: threadSummaryInfoMap,
         fallbackReplyCountMap: threadReplyCountMap,
         cachedMetadata,
+        ignoreReplyFallback: (id) => isDeletedThreadStandaloneRoot(room, id),
         fallbackParticipantMap: threadParticipantMap,
         threadResolutionMap,
         currentUserId,

@@ -36,6 +36,7 @@ import {
   compareCachedPaginationAnchors,
 } from './eventCacheTokenUtils';
 import { hydrateCachedEvents, serializeEventsForCache } from './eventCacheEditUtils';
+import { subscribeCacheStoreWriteRevocation } from './db/cacheStoreDb';
 import { readRoomOfflineProgress, type RoomOfflineProgressPatch } from './db/cacheStoreMeta';
 import { collectEventAttachments } from '../../matrix/protocol/eventAttachments';
 import {
@@ -46,7 +47,7 @@ import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../matrix/
 import { getLatestEdit } from '../../matrix/room';
 import { isThreadOnlyRoomActivity } from '../threads/threadRenderUtils';
 import { buildThreadReplyCountMap } from '../threads/threadUtils';
-import { getKnownThreadReplyCount } from '../threads/threadReplyCount';
+import { getKnownThreadReplyCount } from '../threads/threadRecord';
 import {
   getRoomDerivedThreadSnapshotState,
   mergeThreadBackfillEvents,
@@ -85,11 +86,9 @@ export {
   isRawStandaloneRootCandidate,
 } from './db/cacheStoreEvents';
 
-/** A read-side catalog must be discarded when its room cache is cleared. */
-export const captureRoomCacheLease = (sessionId: string, roomId: string): (() => boolean) => {
-  const lease = captureCacheStoreWriteLease(sessionId, roomId);
-  return () => isCacheStoreWriteLeaseCurrent(lease);
-};
+/** Run catalog cleanup as soon as writes to its room cache are revoked. */
+export const onRoomCacheRevoked = (sessionId: string, roomId: string, discard: () => void) =>
+  subscribeCacheStoreWriteRevocation(captureCacheStoreWriteLease(sessionId, roomId), discard);
 
 export {
   deleteRoomEventsFromCache,
@@ -801,7 +800,8 @@ export const collectStateTargetEvents = (room: Room, events: MatrixEvent[]): Mat
       mEvent.getRelation()?.rel_type === RelationType.Replace || mEvent.isRedaction()
         ? mEvent.getAssociatedId()
         : undefined;
-    if (!targetEventId || eventsById.has(targetEventId)) return;
+    if (!targetEventId || eventsById.has(targetEventId) || room.getKnownEvent?.(targetEventId))
+      return;
 
     const targetEvent = room.findEventById(targetEventId);
     if (!targetEvent?.getId()) return;
@@ -1410,7 +1410,9 @@ export const persistRoomChunkWithPreferLive = async ({
     await Promise.all(
       missing.map(async (id) => {
         const raw = cached.get(id);
-        const event = raw ? preferLive({ ...raw, room_id: room.roomId }) : room.findEventById(id);
+        const event = raw
+          ? preferLive({ ...raw, room_id: room.roomId })
+          : (room.findTimelineEventById ?? room.findEventById).call(room, id);
         if (!event) return;
         await decrypt(event);
         remember(event);

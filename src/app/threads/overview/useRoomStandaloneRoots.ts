@@ -1,13 +1,11 @@
-import { MatrixEventEvent, RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { RoomEvent, type Room } from 'matrix-js-sdk';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
-import { listenRoomThreadListChanges } from '../../event-store/threads/roomThreadList';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
   getRoomStandaloneRoots,
   getRoomStandaloneRootsStatus,
   loadRoomStandaloneRoots,
-  reconcileRoomStandaloneRootEvent,
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
 
@@ -37,27 +35,16 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
     const wake = () => {
       void loadRoomStandaloneRoots(options);
     };
-    const reconcile = (event: MatrixEvent) => {
-      reconcileRoomStandaloneRootEvent(room, event);
-    };
-    const onTimeline = (event: MatrixEvent) => {
-      if (!engine) reconcile(event);
+    const onTimeline = () => {
       if (getRoomStandaloneRootsStatus(room) === 'loading') wake();
     };
     const cleanup = [
-      listenRoomThreadListChanges(room, (id) => {
-        if (id) reconcileRoomStandaloneRootEvent(room, id);
-      }),
       subscribeRoomStandaloneRoots(room, (invalidated) => {
         if (invalidated) wake();
       }),
       engine?.offline?.subscribe?.(room.roomId, wake),
     ];
     room.on(RoomEvent.Timeline, onTimeline);
-    if (!engine) {
-      room.on(RoomEvent.Redaction, reconcile);
-      mx.on(MatrixEventEvent.Decrypted, reconcile);
-    }
     window.addEventListener('online', wake);
     wake();
     return () => {
@@ -65,10 +52,6 @@ export const useRoomStandaloneRoots = (room: Room, enabled: boolean) => {
       controller.abort();
       cleanup.forEach((stop) => stop?.());
       room.removeListener(RoomEvent.Timeline, onTimeline);
-      if (!engine) {
-        room.removeListener(RoomEvent.Redaction, reconcile);
-        mx.removeListener(MatrixEventEvent.Decrypted, reconcile);
-      }
       window.removeEventListener('online', wake);
     };
   }, [enabled, engine, room, mx]);

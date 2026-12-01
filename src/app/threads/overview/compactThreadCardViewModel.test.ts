@@ -218,7 +218,8 @@ describe('buildCompactThreadCardViewModelFromRecord', () => {
     await loadRoomStandaloneRoots({ room, sessionId, signal: new AbortController().signal });
 
     expect(room.getThread(threadRootId)).toBeNull();
-    expect(room.findEventById(threadRootId)).toBeUndefined();
+    expect(room.getTimelineForEvent(threadRootId)).toBeNull();
+    expect(room.findEventById(threadRootId)?.getId()).toBe(threadRootId);
     expect(getForkedFrom(room, threadRootId)).toEqual(forkRef);
   });
 

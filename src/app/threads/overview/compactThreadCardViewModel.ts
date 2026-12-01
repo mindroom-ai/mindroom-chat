@@ -22,7 +22,6 @@ import {
   type ThreadWorkflowStatus,
 } from '../../event-store/threads/threadWorkflow';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
-import { findKnownThreadRootEvent } from '../../event-store/threads/roomStandaloneRoots';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import {
   localizeThreadPreview,
@@ -186,7 +185,7 @@ const getCompactThreadParticipants = ({
 
 /** The thread a fork was made from, read from its root when the room holds it. */
 export const getForkedFrom = (room: Room, threadRootId: string): ThreadForkRef | undefined => {
-  const rootEvent = findKnownThreadRootEvent(room, threadRootId);
+  const rootEvent = room.getThread(threadRootId)?.rootEvent ?? room.findEventById(threadRootId);
   return rootEvent ? parseThreadForkRef(rootEvent.getOriginalContent()) : undefined;
 };
 
@@ -238,7 +237,9 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   // Without a known reply the card previews the root, so it names the root's sender.
   const previewsRoot = !replyPreviewText && !!rootPreviewText && !!lastSenderId;
   const previewSenderId = previewsRoot
-    ? findKnownThreadRootEvent(room, record.threadRootId)?.getSender()
+    ? (
+        room.getThread(record.threadRootId)?.rootEvent ?? room.findEventById(record.threadRootId)
+      )?.getSender()
     : lastSenderId;
   const lastSenderName =
     (previewSenderId ? getMemberDisplayName(room, previewSenderId) : undefined) ??

@@ -147,7 +147,8 @@ export const createEngineWriteThrough = (
     targetEventId: string,
     replaceEvent: MatrixEvent,
     room: Room,
-    persistEvents: (events: MatrixEvent[]) => void
+    persistEvents: (events: MatrixEvent[]) => void,
+    roomScope = false
   ): boolean => {
     const knownTarget = room.findEventById(targetEventId);
     if (knownTarget && knownTarget.getSender() !== replaceEvent.getSender()) {
@@ -167,7 +168,7 @@ export const createEngineWriteThrough = (
       if (!isCacheStoreWriteLeaseCurrent(lease)) return;
       const targetEvent = room.findEventById(targetEventId);
       countCacheProbe('editCompactions');
-      if (!targetEvent) {
+      if (!targetEvent || (roomScope && room.getKnownEvent?.(targetEventId))) {
         countCacheProbe('editCompactionTargetMisses');
         persistEvents([pendingReplace]);
         return;
@@ -300,7 +301,8 @@ export const createEngineWriteThrough = (
         relationTargetId,
         event,
         room,
-        (events) => persistRoom(room, events)
+        (events) => persistRoom(room, events),
+        true
       );
       if (scheduled) return;
     }

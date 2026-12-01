@@ -9,7 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
-import { findRoomStandaloneRootEvent, loadRoomStandaloneRoots } from './roomStandaloneRoots';
+import { loadRoomStandaloneRoots } from './roomStandaloneRoots';
 import {
   computeThreadIgnoreWatermarkTs,
   eventDirectlyMentionsUser,
@@ -149,8 +149,8 @@ it('wakes a detached standalone thread for a bundled root edit that adds a menti
     signal: new AbortController().signal,
   });
 
-  expect(findRoomStandaloneRootEvent(room, detachedId)?.getId()).toBe(detachedId);
-  expect(room.findEventById(detachedId)).toBeUndefined();
+  expect(room.findEventById(detachedId)?.getId()).toBe(detachedId);
+  expect(room.getTimelineForEvent(detachedId)).toBeNull();
   expect(room.getThread(detachedId)).toBeNull();
   expect(isThreadCurrentlyIgnored({ ...scope, threadRootId: detachedId })).toBe(false);
 });

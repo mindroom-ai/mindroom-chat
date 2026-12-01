@@ -104,7 +104,8 @@ it.each(['remote-only', 'cached'])(
       signal: new AbortController().signal,
     });
     expect(request).toHaveBeenCalledTimes(source === 'cached' ? 0 : 1);
-    expect(room.findEventById(raw.event_id)).toBeUndefined();
+    expect(room.getTimelineForEvent(raw.event_id)).toBeNull();
+    expect(room.findEventById(raw.event_id)?.getId()).toBe(raw.event_id);
     const [root] = getRoomStandaloneRoots(room);
     expect(root?.getId()).toBe(raw.event_id);
     const completed = { msgtype: 'm.text', body: 'Sample completed result' };

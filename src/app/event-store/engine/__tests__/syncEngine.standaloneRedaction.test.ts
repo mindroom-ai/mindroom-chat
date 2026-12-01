@@ -1,14 +1,25 @@
 import 'fake-indexeddb/auto';
-import { ClientEvent, createClient, MatrixEvent, Room, RoomEvent, SyncState } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  Direction,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  SyncState,
+} from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
   deleteCacheStoreDb,
+  loadCachedRoomEvent,
   loadLatestCachedRoomEvents,
+  revokeRoomCacheStoreWrites,
   openCacheStore,
   resetCacheStoreForTesting,
   saveRoomEventsToCache,
 } from '../../cache/db';
 import { getRoomStandaloneRoots, loadRoomStandaloneRoots } from '../../threads/roomStandaloneRoots';
+import { receiptEventsVersion, receiptReadTs } from '../../../matrix/receiptReadTs';
 import { createSyncEngine } from '../syncEngine';
 
 const roomId = '!room:example.org';
@@ -59,8 +70,9 @@ it.each(['ClientEvent.Event', 'RoomEvent.Timeline'])(
       ]);
       await loadRoots(room);
       expect(rootBodies(room)).toEqual(['Remove this root', 'Keep this root']);
-      expect(room.findEventById('$keep')).toBeUndefined();
-      expect(room.findEventById('$remove')).toBeUndefined();
+      expect(room.getTimelineForEvent('$keep')).toBeNull();
+      expect(room.getTimelineForEvent('$remove')).toBeNull();
+      expect(room.findEventById('$keep')).toBe(room.getKnownEvent('$keep'));
 
       room.currentState.setStateEvents([
         new MatrixEvent({
@@ -84,17 +96,16 @@ it.each(['ClientEvent.Event', 'RoomEvent.Timeline'])(
       mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
       const denied = redaction('$denied', '$keep', visitor, 102);
       const allowed = redaction('$allowed', '$remove', author, 103);
-      // The SDK keeps redactions of unknown targets off its timeline when threads are enabled.
+      // An unauthorized redaction loses its target before cache write-through.
       vi.spyOn(mx, 'supportsThreads').mockReturnValue(route === 'ClientEvent.Event');
-      mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+      mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.Redaction]);
       await room.addLiveEvents([denied, allowed], { addToState: false });
       if (route === 'ClientEvent.Event') {
-        expect(room.findEventById('$denied')).toBeUndefined();
-        expect(room.findEventById('$allowed')).toBeUndefined();
         mx.emit(ClientEvent.Event, denied);
         mx.emit(ClientEvent.Event, allowed);
       }
       const liveBodies = rootBodies(room);
+      expect(room.findEventById('$remove')?.isRedacted()).toBe(true);
 
       // The allowed write drains after the denied event would have been queued.
       await vi.waitFor(async () => {
@@ -116,3 +127,90 @@ it.each(['ClientEvent.Event', 'RoomEvent.Timeline'])(
     }
   }
 );
+
+it('persists revisions at the live edge without inserting an uncached standalone root into room history', async () => {
+  const { mx, room } = makeRoom();
+  const engine = createSyncEngine({
+    mx,
+    getPrefetchConfig: () => ({ scope: 'current-room-only' }),
+  });
+  const { sessionId } = engine;
+  const rows = Array.from({ length: 200 }, (_, i) => text(`$row-${i}`, 'cached', 801 + i));
+  const remote = text('$remote', 'remote-only', 100);
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  vi.spyOn(mx, 'createMessagesRequest').mockResolvedValueOnce({ start: 'edge', chunk: [remote] });
+  try {
+    await saveRoomEventsToCache(sessionId, roomId, rows, 'edge');
+    await loadRoomStandaloneRoots({ room, sessionId, signal: new AbortController().signal });
+    expect(room.getKnownEvent('$remote')).toBeDefined();
+    expect(room.getKnownEvent('$row-0')).toBeDefined();
+    mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.Redaction]);
+    engine.start();
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+    const edit = (target: string) =>
+      new MatrixEvent({
+        ...text(`$edit-${target}`, '* revised', 1001),
+        content: {
+          msgtype: 'm.text',
+          body: '* revised',
+          'm.new_content': { msgtype: 'm.text', body: 'revised' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: target },
+        },
+      });
+    const edits = [edit('$remote'), edit('$row-0')];
+    await room.addLiveEvents(edits, { addToState: false });
+    edits.forEach((event) => mx.emit(ClientEvent.Event, event));
+    const load = (id: string) => loadCachedRoomEvent(sessionId, roomId, id);
+    await vi.waitFor(
+      async () => {
+        expect((await load('$edit-$remote'))?.origin_server_ts).toBe(1001);
+        expect((await load('$row-0'))?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(
+          '$edit-$row-0'
+        );
+      },
+      { timeout: 5000 }
+    );
+    const deletions = [
+      redaction('$delete-remote', '$remote', author, 1001),
+      redaction('$delete-cached', '$row-0', author, 1001),
+    ];
+    await room.addLiveEvents(deletions, { addToState: false });
+    await vi.waitFor(async () => {
+      expect((await load('$delete-remote'))?.origin_server_ts).toBe(1001);
+      expect((await load('$row-0'))?.unsigned?.redacted_because?.event_id).toBe('$delete-cached');
+    });
+    expect(await load('$remote')).toBeUndefined();
+    const { events } = await loadLatestCachedRoomEvents(sessionId, roomId, 220);
+    expect(events[0]?.origin_server_ts).toBe(801);
+  } finally {
+    engine.stop();
+    await deleteCacheStoreDb(sessionId);
+  }
+});
+
+it('invalidates an asked-for receipt target when a catalog gains or loses it with no mounted reader', async () => {
+  const { room } = makeRoom();
+  const sessionId = 'known-root-receipt';
+  const read = () => receiptReadTs(room, room, '$past', 200);
+  try {
+    expect(read()).toBe(200);
+    const before = receiptEventsVersion(room);
+    await saveRoomEventsToCache(
+      sessionId,
+      roomId,
+      [text('$past', 'past', 100), text('$unasked', 'other', 101)],
+      null
+    );
+    await loadRoomStandaloneRoots({ room, sessionId, signal: new AbortController().signal });
+    expect(receiptEventsVersion(room)).toBe(before + 1);
+    expect(read()).toBe(100);
+    revokeRoomCacheStoreWrites(sessionId, roomId);
+    expect(room.getKnownEvent('$past')).toBeUndefined();
+    expect(room.getKnownEvent('$unasked')).toBeUndefined();
+    expect(getRoomStandaloneRoots(room)).toEqual([]);
+    expect(receiptEventsVersion(room)).toBe(before + 2);
+    expect(read()).toBe(200);
+  } finally {
+    await deleteCacheStoreDb(sessionId);
+  }
+});

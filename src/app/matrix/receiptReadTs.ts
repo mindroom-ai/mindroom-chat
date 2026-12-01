@@ -88,6 +88,14 @@ const namedEvents = new WeakMap<Room, NamedEvents>();
  */
 export const receiptEventsVersion = (room: Room): number => namedEvents.get(room)?.version ?? 0;
 
+export const noteRoomKnownEvent = (room: Room, eventId: string): void => {
+  const kept = namedEvents.get(room);
+  if (!kept?.asked.has(eventId)) return;
+  kept.version += 1;
+  if (room.findEventById(eventId)) kept.held.add(eventId);
+  else kept.held.delete(eventId);
+};
+
 /** Whether the room looks events up in `timelineSet`: not in its lists of threads. */
 const holdsEvents = (room: Room, timelineSet: EventTimelineSet): boolean =>
   !(room.threadsTimelineSets as readonly EventTimelineSet[]).includes(timelineSet);
@@ -213,7 +221,8 @@ export const unthreadedReceiptReadTs = (
 ): number | undefined => {
   const receipt = room?.getLastUnthreadedReceiptFor?.(userId);
   return maxOf(
-    receipt && receiptReadTs(room, context, unthreadedReceiptEvents.get(receipt), receipt.ts, lookup),
+    receipt &&
+      receiptReadTs(room, context, unthreadedReceiptEvents.get(receipt), receipt.ts, lookup),
     seenReceiptReadTs(room, userId, context, '', lookup)
   );
 };

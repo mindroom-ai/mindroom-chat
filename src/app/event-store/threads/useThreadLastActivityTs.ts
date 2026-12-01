@@ -4,7 +4,6 @@ import { isVisibleThreadReplyEvent, isVisibleThreadReplyEventType } from './thre
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isRecord } from '../../lib/isRecord';
-import { findKnownThreadRootEvent } from './roomStandaloneRoots';
 
 const getEventActivityTs = (mEvent: MatrixEvent | null | undefined): number | undefined => {
   if (!mEvent) return undefined;
@@ -54,12 +53,11 @@ const getBundledThreadLatestEventTs = (rootEvent: MatrixEvent | undefined): numb
 
 export const getThreadLastActivityTs = (
   room: Room | undefined,
-  threadRootId: string | undefined,
-  fallbackRootEvent?: MatrixEvent
+  threadRootId: string | undefined
 ): number | undefined => {
   if (!room || !threadRootId) return undefined;
   const thread = room.getThread(threadRootId);
-  const rootEvent = findKnownThreadRootEvent(room, threadRootId) ?? fallbackRootEvent;
+  const rootEvent = thread?.rootEvent ?? room.findEventById(threadRootId);
   // The replies of the loaded tail, the newest one the thread knows and the one its summary names.
   const replies = [
     ...getThreadTailEvents(thread, DEFAULT_THREAD_TAIL_EVENT_COUNT),

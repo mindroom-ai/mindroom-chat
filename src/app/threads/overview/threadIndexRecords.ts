@@ -36,6 +36,7 @@ export type BuildThreadIndexRecordMapsOptions = {
     | 'lastActivityTsMap'
     | 'coverageMap'
   >;
+  ignoreReplyFallback?: (id: string) => boolean;
   fallbackParticipantMap: ReadonlyMap<string, string[]>;
   threadResolutionMap: ReadonlyMap<string, ThreadResolutionLike>;
   currentUserId: string | undefined;
@@ -64,6 +65,7 @@ export const buildThreadIndexRecordMaps = ({
   fallbackSummaryMap,
   fallbackReplyCountMap,
   cachedMetadata,
+  ignoreReplyFallback,
   fallbackParticipantMap,
   threadResolutionMap,
   currentUserId,
@@ -85,6 +87,7 @@ export const buildThreadIndexRecordMaps = ({
     summaryMap,
     fallbackSummaryMap,
     fallbackReplyCountMap,
+    ignoreReplyFallback,
     fallbackLatestReplyPreviewMap: cachedMetadata.latestReplyPreviewMap,
     fallbackLatestReplyTsMap: cachedMetadata.latestReplyTsMap,
     fallbackLastSenderIdMap: cachedMetadata.lastSenderIdMap,

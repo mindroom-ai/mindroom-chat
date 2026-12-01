@@ -315,7 +315,8 @@ it('finds an active call whose root is known only from standalone history', asyn
     sessionId: 'detached-call-test',
     signal: new AbortController().signal,
   });
-  expect(room.findEventById('$older-call')).toBeUndefined();
+  expect(room.getTimelineForEvent('$older-call')).toBeNull();
+  expect(room.findEventById('$older-call')).toBe(getRoomStandaloneRoots(room)[0]);
   const { result, unmount } = renderHook(() => useThreadRootLiveCallRow(room, '$older-call'));
   expect(result.current).toEqual({
     mEvent: getRoomStandaloneRoots(room)[0],

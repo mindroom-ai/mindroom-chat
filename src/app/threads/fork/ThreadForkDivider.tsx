@@ -1,11 +1,9 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, Text } from 'folds';
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import {
-  findRoomStandaloneRootEvent,
-  subscribeRoomStandaloneRoots,
-} from '../../event-store/threads/roomStandaloneRoots';
+import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { subscribeRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
@@ -20,8 +18,6 @@ import { ForkIcon } from '../../messages/ForkIcon';
 import { revealDirectionControls } from '../../ui/directional';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import * as css from './ThreadForkDivider.css';
-
-const noopSubscribe = () => () => undefined;
 
 /**
  * Resolves the parent room for a fork reference: `fallbackRoom` for same-room forks, the joined
@@ -51,20 +47,22 @@ export const useThreadTitle = (
 ): string => {
   const { t } = useTranslation();
   const thread = room.getThread(threadId);
-  const immediateRoot = thread?.rootEvent ?? room.findEventById(threadId) ?? root;
-  const subscribe = useCallback(
-    (notify: () => void) => subscribeRoomStandaloneRoots(room, notify),
-    [room]
-  );
-  const readKey = useCallback(() => {
-    const standalone = immediateRoot ? undefined : findRoomStandaloneRootEvent(room, threadId);
-    if (!standalone) return undefined;
-    const body: unknown = standalone.getContent().body;
-    return `${standalone.getId()}:${standalone.replacingEvent()?.getId() ?? ''}:${typeof body === 'string' ? body : ''}`;
-  }, [immediateRoot, room, threadId]);
-  const rootKey = useSyncExternalStore(immediateRoot ? noopSubscribe : subscribe, readKey, readKey);
-  const knownRoot =
-    rootKey === undefined ? immediateRoot : findRoomStandaloneRootEvent(room, threadId);
+  const knownRoot = thread?.rootEvent ?? room.findEventById(threadId) ?? root;
+  const [, refresh] = useForceUpdate();
+  useEffect(() => {
+    if (!knownRoot) {
+      if (room.findEventById(threadId)) refresh();
+      return subscribeRoomStandaloneRoots(room, refresh);
+    }
+    knownRoot.on(MatrixEventEvent.Replaced, refresh);
+    knownRoot.on(MatrixEventEvent.Decrypted, refresh);
+    knownRoot.on(MatrixEventEvent.BeforeRedaction, refresh);
+    return () => {
+      knownRoot.removeListener(MatrixEventEvent.Replaced, refresh);
+      knownRoot.removeListener(MatrixEventEvent.Decrypted, refresh);
+      knownRoot.removeListener(MatrixEventEvent.BeforeRedaction, refresh);
+    };
+  }, [knownRoot, room, threadId, refresh]);
   const cachedRoot = useCachedThreadRoot(room, threadId, knownRoot);
   const presentation = resolveThreadPresentationSnapshot({
     room,

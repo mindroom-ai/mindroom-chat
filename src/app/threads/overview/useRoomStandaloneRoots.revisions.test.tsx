@@ -22,13 +22,11 @@ import { createBackfillScheduler } from '../../event-store/engine/backfillSchedu
 import { createGapFillExecutor } from '../../event-store/engine/gapFillExecutor';
 import { buildCompactZeroReplyRootData } from '../../event-store/threads/compactThreadRootData';
 import {
-  findRoomStandaloneRootEvent,
   getRoomStandaloneRoots,
   getRoomStandaloneRootsStatus,
-  isRoomStandaloneRootRedacted,
+  isDeletedThreadStandaloneRoot,
   loadRoomStandaloneRoots,
   notifyStandaloneRootRecovery,
-  reconcileRoomStandaloneRootEvent,
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
 import {
@@ -66,13 +64,12 @@ it('notifies mounted readers when the room lease is already revoked', async () =
   const onThreadDelete = on.mock.calls.filter(([name]) => name === ThreadEvent.Delete).at(-1)?.[1];
   const listener = vi.fn();
   const unsubscribe = subscribeRoomStandaloneRoots(room, listener);
-  revokeRoomCacheStoreWrites(sessionId, roomId);
+  act(() => revokeRoomCacheStoreWrites(sessionId, roomId));
   await clearRoomCachedContent(sessionId, roomId);
-  expect(findRoomStandaloneRootEvent(room, '$past')).toBeUndefined();
-  act(() => notifyStandaloneRootRecovery(room));
+  expect(room.getKnownEvent('$past')).toBeUndefined();
   expect(onThreadDelete).toBeDefined();
   expect(removeListener).toHaveBeenCalledWith(ThreadEvent.Delete, onThreadDelete);
-  expect(listener).toHaveBeenCalledWith(true);
+  expect(listener).toHaveBeenCalledOnce();
   expect(result.current.standaloneRoots).toEqual([]);
   unsubscribe();
   expect(request).not.toHaveBeenCalled();
@@ -111,7 +108,7 @@ it('merges a remote edit and drops held roots on tombstones or thread summaries'
       chunk: [{ ...root, unsigned: { 'm.relations': { 'm.replace': edit('$root', 'Edited') } } }],
     })
     .mockImplementationOnce(async () => {
-      bodyBeforeTombstone = findRoomStandaloneRootEvent(room, '$root')?.getContent().body;
+      bodyBeforeTombstone = room.getKnownEvent('$root')?.getContent().body;
       return {
         start: 'tombstone',
         chunk: [
@@ -145,6 +142,8 @@ it('reconciles edits and redactions in committed gap pages for a remote-only roo
     reservePage: () => ({ limit: 200, settle: () => undefined }),
     onRoomRecovered: (_roomId, events) => commit(events),
   });
+  const roomRedaction = vi.fn();
+  room.on(RoomEvent.Redaction, roomRedaction);
   const recover = (token: string, event: IEvent) => {
     request.mockResolvedValueOnce({ start: token, chunk: [event] });
     executor.enqueue({
@@ -157,13 +156,13 @@ it('reconciles edits and redactions in committed gap pages for a remote-only roo
   try {
     recover('edit-gap', edit('$detached', 'Recovered edit'));
     await waitFor(() =>
-      expect(findRoomStandaloneRootEvent(room, '$detached')?.getContent().body).toBe(
-        'Recovered edit'
-      )
+      expect(room.getKnownEvent('$detached')?.getContent().body).toBe('Recovered edit')
     );
     recover('redaction-gap', redaction('$detached'));
     await waitFor(() => expect(getRoomStandaloneRoots(room)).toEqual([]));
-    expect(room.findEventById('$detached')).toBeUndefined();
+    expect(room.findEventById('$detached')?.isRedacted()).toBe(true);
+    expect(room.getTimelineForEvent('$detached')).toBeNull();
+    expect(roomRedaction).not.toHaveBeenCalled();
   } finally {
     executor.stop();
   }
@@ -206,8 +205,9 @@ it('reconciles SDK edits, detached redactions, and thread replies without a moun
     room.getLiveTimeline().setPaginationToken('live-edge', Direction.Backward);
     request.mockResolvedValueOnce({ start: 'live-edge', chunk: [target, deleted] });
     await loadRoomStandaloneRoots(options);
-    expect(room.findEventById('$deleted')).toBeUndefined();
-    expect(findRoomStandaloneRootEvent(room, '$deleted')).toBeDefined();
+    expect(room.getTimelineForEvent('$deleted')).toBeNull();
+    expect(room.findEventById('$deleted')).toBe(room.getKnownEvent('$deleted'));
+    expect(room.getKnownEvent('$deleted')).toBeDefined();
 
     const roomRedaction = vi.fn();
     room.on(RoomEvent.Redaction, roomRedaction);
@@ -235,16 +235,16 @@ it('reconciles SDK edits, detached redactions, and thread replies without a moun
     const unauthorized = new MatrixEvent(redaction('$deleted', other));
     await deliver(unauthorized);
     expect(unauthorized.getAssociatedId()).toBeUndefined();
-    expect(findRoomStandaloneRootEvent(room, '$deleted')).toBeDefined();
+    expect(room.getKnownEvent('$deleted')).toBeDefined();
     const pin = new MatrixEvent(structuredClone(deleted));
     const pinnedEntries = () => withStandaloneThreadRoots([], room, [pin], [], () => true);
     expect(pinnedEntries().map(({ event }) => event.getId())).toEqual(['$deleted']);
     await deliver(new MatrixEvent(redaction('$deleted')));
     expect(pin.isRedacted()).toBe(false);
     expect(pinnedEntries()).toEqual([]);
-    expect(roomRedaction).not.toHaveBeenCalled();
+    expect(roomRedaction).toHaveBeenCalledOnce();
     expect(getRoomStandaloneRoots(room).map((event) => event.getId())).toEqual(['$target']);
-    expect(findRoomStandaloneRootEvent(room, '$deleted')).toBeUndefined();
+    expect(room.getKnownEvent('$deleted')?.isRedacted()).toBe(true);
 
     vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(target);
     const content = { msgtype: 'm.text', body: 'Revised sample' };
@@ -258,7 +258,7 @@ it('reconciles SDK edits, detached redactions, and thread replies without a moun
         },
       })
     );
-    expect(findRoomStandaloneRootEvent(room, '$target')?.getContent().body).toBe('Revised sample');
+    expect(room.getKnownEvent('$target')?.getContent().body).toBe('Revised sample');
     await deliver(
       new MatrixEvent({
         ...text('$reply', 130),
@@ -349,7 +349,7 @@ it('does not rediscover a stale cached root after its pinned refresh returned a 
   const catalog = renderHook(() => useRoomStandaloneRoots(room, true), { wrapper });
   await waitFor(() => expect(catalog.result.current.hasMore).toBe(true));
   expect(catalog.result.current.standaloneRoots).toHaveLength(MAX_STANDALONE_ROOTS);
-  expect(findRoomStandaloneRootEvent(room, root.event_id)).toBeUndefined();
+  expect(room.getKnownEvent(root.event_id)).toBeUndefined();
   room.currentState.setStateEvents([
     new MatrixEvent({
       ...text('$pin-state', 120),
@@ -381,7 +381,7 @@ it('does not rediscover a stale cached root after its pinned refresh returned a 
     expect(catalog.result.current.hasMore).toBe(false);
     expect(catalog.result.current.standaloneRoots).toHaveLength(MAX_STANDALONE_ROOTS + 1);
     expect(catalog.result.current.standaloneRoots.at(-1)?.getId()).toBe(older.event_id);
-    expect(findRoomStandaloneRootEvent(room, root.event_id)).toBeUndefined();
+    expect(room.getKnownEvent(root.event_id)?.isRedacted()).toBe(true);
     expect(pins.result.current).toEqual([]);
     expect(request).not.toHaveBeenCalled();
   } finally {
@@ -396,19 +396,14 @@ it('keeps a tombstone received by an empty catalog without spending the active r
   await saveRoomEventsToCache(sessionId, roomId, messages(MAX_STANDALONE_ROOTS - 1), 'edge');
   room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
   request
-    .mockResolvedValueOnce({ start: 'edge', end: 'last', chunk: [] })
-    .mockResolvedValueOnce({ start: 'last', chunk: [root, text('$undiscovered', 5)] });
-  const loading = loadRoomStandaloneRoots(options);
-  reconcileRoomStandaloneRootEvent(
-    room,
-    new MatrixEvent({
-      ...root,
-      content: {},
-      unsigned: { redacted_because: redaction(root.event_id) },
+    .mockResolvedValueOnce({
+      start: 'edge',
+      end: 'last',
+      chunk: [{ ...root, content: {}, unsigned: { redacted_because: redaction(root.event_id) } }],
     })
-  );
-  await loading;
-  expect(isRoomStandaloneRootRedacted(room, root.event_id)).toBe(true);
+    .mockResolvedValueOnce({ start: 'last', chunk: [root, text('$undiscovered', 5)] });
+  await loadRoomStandaloneRoots(options);
+  expect(room.getKnownEvent(root.event_id)?.isRedacted()).toBe(true);
   expect(getRoomStandaloneRootsStatus(room)).toBe('complete');
   expect(getRoomStandaloneRoots(room)).toHaveLength(MAX_STANDALONE_ROOTS);
   expect(getRoomStandaloneRoots(room).at(-1)?.getId()).toBe('$undiscovered');
@@ -445,6 +440,7 @@ const buildStandaloneIndexRecord = (
     currentUserId: undefined,
     scheduledStatusMap: new Map(),
     changes: createThreadRecordChanges(),
+    ignoreReplyFallback: (id) => isDeletedThreadStandaloneRoot(room, id),
     ...options,
   }).compactThreadRecordMap.get(rootId);
 };
@@ -651,7 +647,7 @@ it('discards a stranded preview from a zero-count cached thread bundle on cold l
     null
   );
   await loadRoomStandaloneRoots(options);
-  const root = findRoomStandaloneRootEvent(room, rootId);
+  const root = room.getKnownEvent(rootId);
   expect(root?.getId()).toBe(rootId);
   expect(root?.getUnsigned()['m.relations']?.['m.thread']).toBeUndefined();
   const record = buildThreadRecord({ room, threadRootId: rootId, threadRootEvent: root! });

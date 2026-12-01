@@ -12,7 +12,6 @@ import {
 } from '../../event-store/threads/threadEditBackfill';
 import { getLiveTimeline } from '../../event-store/timeline/timelinePagination';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
-import { findKnownThreadRootEvent } from '../../event-store/threads/roomStandaloneRoots';
 import { eventBelongsToThread, findThreadRootEvent } from '../../event-store/threads/threadUtils';
 import { reactionOrEditEvent } from '../../matrix/room';
 import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
@@ -244,9 +243,8 @@ export const getCompactRootEventsNeedingBackfill = ({
   return threadRootIds.flatMap((threadRootId) => {
     const copies = [
       surface.get(threadRootId),
-      // A timeline copy can differ from the root on the Thread model.
       findThreadRootEvent(room, threadRootId),
-      findKnownThreadRootEvent(room, threadRootId),
+      room.getThread(threadRootId)?.rootEvent,
       listed.get(threadRootId),
     ];
     const events = copies.filter((event, index): event is MatrixEvent => {

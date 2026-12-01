@@ -127,11 +127,14 @@ export const useRoomPaginationCommandController = ({
       const cachedEvents = cachedPaginationSnapshot.events;
       if (
         cachedPaginationSnapshot.status === 'cache-hit' &&
-        cachedEvents.some(
-          (mEvent) =>
-            !room.findEventById(mEvent.getId() ?? '') &&
-            room.eventShouldLiveIn(mEvent, cachedEvents).shouldLiveInRoom
-        )
+        cachedEvents.some((mEvent) => {
+          const id = mEvent.getId() ?? '';
+          const timelineSet = room.getUnfilteredTimelineSet?.();
+          const placed = timelineSet?.findEventById
+            ? timelineSet.findEventById(id)
+            : (room.findTimelineEventById ?? room.findEventById).call(room, id);
+          return !placed && room.eventShouldLiveIn(mEvent, cachedEvents).shouldLiveInRoom;
+        })
       ) {
         await prependCachedRoomTimeline({
           mx,

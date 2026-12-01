@@ -1,5 +1,14 @@
-import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import {
+  createClient,
+  EventStatus,
+  MatrixEvent,
+  PendingEventOrdering,
+  RelationType,
+  Room,
+  RoomEvent,
+  type IEvent,
+} from 'matrix-js-sdk';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 // Only a redaction its sender may make removes anything (Matrix specification, "Redactions"): the
 // target's own sender, or a member with redaction power where the redaction is in the timeline.
@@ -57,7 +66,7 @@ const state = (
  * A room where the moderator alone may redact other members' events, with `initial` in it, and
  * how a sync batch reaches it: after the state that follows it (MSC4222 state_after).
  */
-const moderatedRoom = async (initial = message()) => {
+const moderatedRoom = async (initial = message(), known = false) => {
   const room = new Room(ROOM, client, AUTHOR, { timelineSupport: true });
   room.currentState.setStateEvents([
     state('m.room.create', '', { creator: AUTHOR, room_version: '10' }),
@@ -66,7 +75,8 @@ const moderatedRoom = async (initial = message()) => {
     ),
     state('m.room.power_levels', '', POWER_LEVELS),
   ]);
-  await room.addLiveEvents([initial], { addToState: false });
+  if (known) room.addKnownEvent(initial);
+  else await room.addLiveEvents([initial], { addToState: false });
   const add = async (...batch: MatrixEvent[]) => {
     room.currentState.setStateEvents(batch.filter((e) => e.isState()));
     await room.addLiveEvents(batch, { addToState: false });
@@ -235,4 +245,75 @@ describe('SDK redactions by someone who may not redact the event', () => {
       expect(room.redactedBundledEdits.has('$edit')).toBe(true);
     });
   });
+});
+
+describe.each([true, false])(
+  'SDK redactions of known-only events (threads: %s)',
+  (supportsThreads) => {
+    it.each(['root', 'bundled edit', 'applied edit', 'timeline edit'])(
+      'uses batch-time membership and power for a %s',
+      async (kind) => {
+        const threads = vi.spyOn(client, 'supportsThreads').mockReturnValue(supportsThreads);
+        onTestFinished(() => {
+          threads.mockRestore();
+        });
+        const root = message();
+        const { room, add } = await moderatedRoom(root, true);
+        const edit = event({
+          ...message('$edit').event,
+          origin_server_ts: 2,
+          content: {
+            body: '* updated',
+            'm.new_content': { msgtype: 'm.text', body: 'updated' },
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$message' },
+          },
+        });
+        if (kind === 'bundled edit' || kind === 'timeline edit') {
+          root.setUnsigned({ 'm.relations': { [RelationType.Replace]: edit.event } });
+          root.makeReplaced(edit);
+        }
+        if (kind === 'applied edit')
+          await room.relations.aggregateChildEvent(edit, room.getUnfilteredTimelineSet(), root);
+        if (kind === 'timeline edit') await add(edit);
+        const target = kind === 'root' ? '$message' : '$edit';
+        const rejected = redaction(target, OTHER);
+        const promoted = { ...POWER_LEVELS, users: { ...POWER_LEVELS.users, [OTHER]: 50 } };
+        await add(rejected, state('m.room.power_levels', '', promoted, POWER_LEVELS));
+        expect(rejected.getAssociatedId()).toBeUndefined();
+        expect(root.isRedacted()).toBe(false);
+        if (kind !== 'root') expect(root.replacingEvent()).toBe(edit);
+
+        const observed = vi.fn();
+        room.on(RoomEvent.Redaction, observed);
+        await add(
+          redaction(target, MODERATOR),
+          state('m.room.member', MODERATOR, { membership: 'leave' }, { membership: 'join' })
+        );
+        if (kind === 'root') {
+          expect(root.isRedacted()).toBe(true);
+          expect(observed).toHaveBeenCalledOnce();
+        } else {
+          await vi.waitFor(() => expect(root.replacingEvent()).toBeNull());
+          expect(root.getServerAggregatedRelation(RelationType.Replace)).toBeUndefined();
+          if (kind === 'timeline edit') expect(edit.isRedacted()).toBe(true);
+          else expect(room.redactedBundledEdits.has('$edit')).toBe(true);
+        }
+        expect(room.getTimelineForEvent('$message')).toBeNull();
+      }
+    );
+  }
+);
+
+it('unmarks a known event when its pending redaction is cancelled', () => {
+  const room = new Room(ROOM, client, AUTHOR, {
+    pendingEventOrdering: PendingEventOrdering.Detached,
+  });
+  const root = room.addKnownEvent(message());
+  const pending = redaction('$message', AUTHOR);
+  pending.setStatus(EventStatus.NOT_SENT);
+  room.addPendingEvent(pending, 'redact');
+  expect(root.localRedactionEvent()).toBe(pending);
+  room.updatePendingEvent(pending, EventStatus.CANCELLED);
+  expect(root.localRedactionEvent()).toBeNull();
+  expect(room.getKnownEvent('$message')).toBe(root);
 });

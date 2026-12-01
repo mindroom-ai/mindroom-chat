@@ -9,7 +9,6 @@ import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { getLatestEdit, trimReplyFromBody } from '../../matrix/room';
 import type { IgnoredThreadEntry } from '../../preferences/roamingIgnoredThreads';
 import { getPendingThreadEvents } from '../cache/pendingThreadEvents';
-import { findKnownThreadRootEvent } from './roomStandaloneRoots';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
 import type { ThreadRecord } from './types';
 
@@ -95,7 +94,7 @@ const knownEdits = (room: Room, target: MatrixEvent, received?: MatrixEvent): Ma
 
 const threadEvents = (room: Room, threadRootId: string) => {
   const thread = room.getThread(threadRootId);
-  const root = findKnownThreadRootEvent(room, threadRootId);
+  const root = thread?.rootEvent ?? room.findEventById(threadRootId);
   const bundle = getBundledThreadPreviews(room, root);
   return {
     root,

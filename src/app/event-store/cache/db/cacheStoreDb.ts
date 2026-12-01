@@ -257,6 +257,21 @@ export type CacheStoreWriteLease = {
 };
 
 const writeGenerationByRoom = new Map<string, number>();
+const leaseRevocations = new Set<() => void>();
+
+/** Drop read-side catalogs synchronously when their cache lease is revoked. */
+export const subscribeCacheStoreWriteRevocation = (
+  lease: CacheStoreWriteLease,
+  discard: () => void
+) => {
+  const check = () => {
+    if (isCacheStoreWriteLeaseCurrent(lease)) return;
+    leaseRevocations.delete(check);
+    discard();
+  };
+  leaseRevocations.add(check);
+  return () => leaseRevocations.delete(check);
+};
 const roomLeaseKey = (sessionId: string, roomId: string): string =>
   JSON.stringify([sessionId, roomId]);
 
@@ -285,16 +300,19 @@ export const isCacheStoreWriteLeaseCurrent = (lease: CacheStoreWriteLease): bool
 export const revokeRoomCacheStoreWrites = (sessionId: string, roomId: string): void => {
   const key = roomLeaseKey(sessionId, roomId);
   writeGenerationByRoom.set(key, (writeGenerationByRoom.get(key) ?? 0) + 1);
+  leaseRevocations.forEach((check) => check());
 };
 
 export const revokeCacheStoreWrites = (sessionId: string): void => {
   writeGenerationBySession.set(sessionId, (writeGenerationBySession.get(sessionId) ?? 0) + 1);
+  leaseRevocations.forEach((check) => check());
 };
 
 export const revokeAllCacheStoreWrites = (): void => {
   writeGenerationBySession.forEach((generation, sessionId) => {
     writeGenerationBySession.set(sessionId, generation + 1);
   });
+  leaseRevocations.forEach((check) => check());
 };
 
 /**
@@ -302,6 +320,8 @@ export const revokeAllCacheStoreWrites = (): void => {
  * `openCacheStore` re-opens against a fresh `IDBFactory`.
  */
 export const resetCacheStoreForTesting = (): void => {
+  revokeAllCacheStoreWrites();
+  leaseRevocations.clear();
   dbPromiseByName.clear();
   writeGenerationBySession.clear();
   writeGenerationByRoom.clear();

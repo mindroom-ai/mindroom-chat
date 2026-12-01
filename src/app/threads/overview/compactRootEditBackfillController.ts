@@ -11,10 +11,7 @@ import { afterNextPaint } from '../../lib/nextPaint';
 import type { PersistRoomEventCache } from '../../event-store/engine/enginePersistFacade';
 import { getLatestEdit } from '../../matrix/room';
 import { logEditDebug } from '../../matrix/protocol/editDebug';
-import {
-  findRoomStandaloneRootEvent,
-  isRoomStandaloneRootCached,
-} from '../../event-store/threads/roomStandaloneRoots';
+import { isRoomStandaloneRootCached } from '../../event-store/threads/roomStandaloneRoots';
 import { markThreadEditBackfillAttempted } from '../../event-store/threads/threadEditBackfill';
 import { getCompactRootEventsNeedingBackfill } from '../open/threadBootstrap';
 
@@ -167,12 +164,7 @@ export const useCompactRootEditBackfillController = ({
         // Repair existing room cache rows, but don't persist roots from filtered history alone.
         const cacheableEvents = updatedEvents.filter((event) => {
           const id = event.getId();
-          return (
-            !id ||
-            room.findEventById(id) ||
-            findRoomStandaloneRootEvent(room, id) !== event ||
-            isRoomStandaloneRootCached(room, id)
-          );
+          return !id || !room.getKnownEvent?.(id) || isRoomStandaloneRootCached(room, id);
         });
         if (cacheableEvents.length) persistRoomEventCache(cacheableEvents);
         setOverviewRefreshCounter((value) => value + 1);

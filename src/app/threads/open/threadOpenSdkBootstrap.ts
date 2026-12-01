@@ -1,4 +1,3 @@
-import { findRoomStandaloneRootEvent } from '../../event-store/threads/roomStandaloneRoots';
 import {
   Direction,
   type EventTimeline,
@@ -21,13 +20,17 @@ import {
   getThreadTimelineEvents,
 } from '../../event-store/timeline/linkedTimelines';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
-import { getThreadCursorAnchor } from '../../event-store/cache/eventRepository';
+import {
+  getThreadCursorAnchor,
+  hasBundledThreadReplies,
+} from '../../event-store/cache/eventRepository';
 import { isThreadNotFoundError } from './threadBootstrap';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 import {
   appendThreadBootstrapRelations,
   createInitializedThreadForRoot,
   fetchThreadBootstrapRelations,
+  hasLoadedFirstThreadPage,
 } from '../../event-store/sdk/threadBootstrapSdk';
 
 type PersistThreadEventCache = (
@@ -93,11 +96,17 @@ export const runThreadOpenSdkBootstrap = async ({
   }
 
   let threadModel = room.getThread(threadId);
-  const catalogRoot = findRoomStandaloneRootEvent(room, threadId);
-  const root = threadModel ? undefined : (room.findEventById(threadId) ?? catalogRoot);
-  const newStandaloneRoot = root && isZeroReplyStandaloneThreadRootEvent(root) ? root : undefined;
-  if (newStandaloneRoot) threadModel = createInitializedThreadForRoot(room, newStandaloneRoot);
-  if (catalogRoot || newStandaloneRoot) {
+  const root = threadModel?.rootEvent ?? room.findEventById(threadId);
+  const knownEmptyRoot = () =>
+    root &&
+    (!threadModel || hasLoadedFirstThreadPage(threadModel) || room.getKnownEvent?.(threadId)) &&
+    isZeroReplyStandaloneThreadRootEvent(root) &&
+    !hasBundledThreadReplies(root.getUnsigned()) &&
+    !threadModel?.length &&
+    !threadModel?.replyToEvent;
+  const newRoot = !threadModel && isZeroReplyStandaloneThreadRootEvent(root) ? root : undefined;
+  if (newRoot) threadModel = createInitializedThreadForRoot(room, newRoot);
+  if (newRoot || knownEmptyRoot()) {
     onBootstrap({ kind: 'root-ready' });
     logTimelineDebug(debugTraceId, 'thread-open-zero-reply-root', {
       threadId,
@@ -219,13 +228,7 @@ export const runThreadOpenSdkBootstrap = async ({
       return false;
     }
     if (relErr) {
-      const knownEmpty =
-        findRoomStandaloneRootEvent(room, threadId) ||
-        (newStandaloneRoot &&
-          !newStandaloneRoot.getUnsigned()['m.relations']?.['m.thread'] &&
-          !threadModel.length &&
-          !threadModel.replyToEvent);
-      if (!knownEmpty) onBootstrap({ kind: 'load-error' });
+      if (!knownEmptyRoot()) onBootstrap({ kind: 'load-error' });
       return false;
     }
     if (relData?.chunk) {

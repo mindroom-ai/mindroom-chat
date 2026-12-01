@@ -117,7 +117,8 @@ it('discovers 614 resolved roots and one older open root from IDB with no networ
   const rootId = tag.state_key!;
   const stateKey = buildPerTagStateKey(rootId, RESOLVED_TAG);
   const send = vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$unresolved' });
-  expect(room.findEventById(rootId)).toBeUndefined();
+  expect(room.getTimelineForEvent(rootId)).toBeNull();
+  expect(room.findEventById(rootId)?.getId()).toBe(rootId);
   await act(async () => {
     await setThreadResolved(mx, room, rootId, false);
     room.currentState.setStateEvents([
@@ -322,7 +323,8 @@ it('opens the same detached zero-reply root twice offline, but reports missing k
       shouldScrollToLatestOnOpen: false,
       onBootstrap,
     });
-  expect(room.findEventById(threadId)).toBeUndefined();
+  expect(room.getTimelineForEvent(threadId)).toBeNull();
+  expect(room.findEventById(threadId)?.getId()).toBe(threadId);
   expect(room.getThread(threadId)).toBeNull();
   await open();
   const thread = room.getThread(threadId)!;
@@ -368,7 +370,8 @@ it('keeps an old detached root in Today after a recent edit', async () => {
   await loadRoomStandaloneRoots(options);
   const [detached] = getRoomStandaloneRoots(room);
   expect(detached?.getId()).toBe(root.event_id);
-  expect(room.findEventById(root.event_id)).toBeUndefined();
+  expect(room.getTimelineForEvent(root.event_id)).toBeNull();
+  expect(room.findEventById(root.event_id)?.getId()).toBe(root.event_id);
   const ids = [root.event_id];
   const records = buildThreadRecordMap({
     room,
