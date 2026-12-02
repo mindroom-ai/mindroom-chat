@@ -5,12 +5,9 @@ import { Text } from 'folds';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { ProviderModelIcon } from '../../ui/ProviderModelIcon';
 import { IconTooltip } from '../../ui/IconTooltip';
-import {
-  unknownRunAmounts,
-  type ThreadConversationCost,
-} from '../../event-store/threads/threadConversationCost';
+import type { ThreadConversationCost } from '../../event-store/threads/threadConversationCost';
 import { useThreadConversationCost } from '../../event-store/threads/useThreadConversationCost';
-import { MICROS_PER_USD, type AiRunInfo } from '../../matrix/protocol/aiRun';
+import type { AiRunInfo } from '../../matrix/protocol/aiRun';
 import {
   formatAiRunCompactNumber,
   formatAiRunNumber,
@@ -209,32 +206,18 @@ function CostCard({
   eventId,
   threadCost,
   loading,
-  historyFailed,
   retry,
 }: {
   info: AiRunInfo;
   eventId?: string;
   threadCost?: ThreadConversationCost;
   loading: boolean;
-  historyFailed?: boolean;
   retry?: ReactNode;
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const { costUsd, subagentsCostUsd } = info;
-  const throughReply =
-    (eventId ? threadCost?.byEventId.get(eventId) : undefined) ??
-    (historyFailed && !threadCost
-      ? {
-          usd:
-            [costUsd, subagentsCostUsd].reduce<number>(
-              (sum, usd) => sum + Math.round((usd ?? 0) * MICROS_PER_USD),
-              0
-            ) / MICROS_PER_USD,
-          replyCount: 1,
-          hasUnknownCost: unknownRunAmounts(info, {}).cost,
-        }
-      : undefined);
+  const throughReply = eventId ? threadCost?.byEventId.get(eventId) : undefined;
   const index =
     threadCost && eventId ? threadCost.replies.findIndex((reply) => reply.eventId === eventId) : -1;
   const historyComplete = threadCost?.historyComplete === true;
@@ -280,13 +263,15 @@ function CostCard({
             ) : (
               <>
                 {conversationCost && <span className={css.CostValue}>{conversationCost}</span>}
-                <span className={css.CostNote}>
-                  {throughReply?.hasUnknownCost
-                    ? t('mindroomUi.messages.mindroomReplyDetails.someSpendUnknown', {
-                        replies: replyCount,
-                      })
-                    : replyCount}
-                </span>
+                {throughReply && (
+                  <span className={css.CostNote}>
+                    {throughReply.hasUnknownCost
+                      ? t('mindroomUi.messages.mindroomReplyDetails.someSpendUnknown', {
+                          replies: replyCount,
+                        })
+                      : replyCount}
+                  </span>
+                )}
                 {retry}
               </>
             )}
@@ -480,7 +465,6 @@ export function ReplyDetails({ info, eventId }: { info: AiRunInfo; eventId?: str
           eventId={eventId}
           threadCost={threadCost}
           loading={loading}
-          historyFailed={historyStatus === 'failed' || historyStatus === 'unavailable'}
           retry={retry}
         />
       ) : loading ? (

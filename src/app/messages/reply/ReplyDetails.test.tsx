@@ -199,31 +199,47 @@ describe('ReplyDetails', () => {
     expect(text()).not.toContain('Retry');
   });
 
-  it('preserves cents when adding reply and subagent cost for the unavailable fallback', () => {
-    render({ ...reply, costUsd: 0.1, subagentsCostUsd: 0.7 }, '$r1', undefined, {
-      status: 'unavailable',
-    });
-    expect(costCard()?.textContent).toContain('≥ $0.80');
-    expect(text()).not.toContain('some spend unknown');
+  it('shows only the reply price when conversation history is inaccessible', () => {
+    const read = vi.fn<ReadConversationCost>();
+    render({ costUsd: 5 }, '$r1', undefined, { read });
+    act(() => read.mock.calls[0]![1]({ status: 'unavailable' }));
+    expect(costCard()?.textContent).toBe('This reply$5.00');
   });
 
-  it.each([
-    {
-      label: 'explicit unknown spend',
-      info: { costUnknown: true, subagentsCostUsd: 0.42 },
-      unknown: true,
-    },
-    {
-      label: 'cancelled without own spend',
-      info: { status: 'cancelled', subagentsCostUsd: 0.42 },
-      unknown: true,
-    },
-    { label: 'ordinary priced reply', info: { costUsd: 0.42 }, unknown: false },
-  ])('labels the failed history fallback for $label', ({ info, unknown }) => {
-    render(info, '$r1', undefined, { status: 'failed' });
-    expect(costCard()?.textContent).toContain('1 loaded reply');
-    if (unknown) expect(costCard()?.textContent).toContain('some spend unknown');
-    else expect(costCard()?.textContent).not.toContain('some spend unknown');
+  it('keeps the stale price out of the subtotal when a shallow read finds an unpriced replacement', () => {
+    const sender = '@mindroom_agent:example.org';
+    const priced = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: '$r1',
+      sender,
+      origin_server_ts: 1,
+      content: {
+        msgtype: 'm.text',
+        body: 'Reply',
+        'io.mindroom.ai_run': { version: 1, cost: { usd: 5 } },
+      },
+    });
+    const unpriced = new MatrixEvent({
+      ...priced.event,
+      event_id: '$unpriced',
+      origin_server_ts: 2,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$r1' },
+        'm.new_content': { msgtype: 'm.text', body: 'Unpriced reply' },
+      },
+    });
+    const cost = summarizeThreadConversationCost([priced], {
+      historyComplete: false,
+      isTrustedSender: (id) => id === sender,
+      getEdits: () => [unpriced],
+    });
+    expect(cost).toBeUndefined();
+
+    const read = vi.fn<ReadConversationCost>();
+    render({ costUsd: 5 }, '$r1', undefined, { read });
+    act(() => read.mock.calls[0]![1]({ status: 'failed', cost }));
+    expect(costCard()?.textContent).toBe('This reply$5.00Conversation so farRetry');
+    expect(costCard()?.querySelector('button')?.textContent).toBe('Retry');
   });
 
   it('requests history and shows the loading, retry, and exact states from its owner', () => {
