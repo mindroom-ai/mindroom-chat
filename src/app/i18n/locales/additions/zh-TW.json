@@ -1260,6 +1260,8 @@
         "empty": "目前沒有等待核准的 Shell 指令。",
         "lines_other": "{{count}} 行",
         "requesterLabel": "請求者",
+        "controllerLabel": "控制器的 Matrix ID",
+        "unidentifiedController": "無法辨識提出請求的控制器。你可以拒絕這個指令，但無法核准。",
         "sizeNotice": "這個指令有 {{characters}}，共 {{lines}}；請在作出決定前完整閱讀。",
         "title": "要核准 Shell 指令嗎？",
         "warningBoth": "上方部分字元已跳脫。此請求也包含外觀可能類似 ASCII 字元的非 ASCII 字元；下方列出相關欄位，其中這些字元已跳脫。",

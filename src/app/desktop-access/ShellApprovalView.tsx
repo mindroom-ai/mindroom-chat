@@ -2,7 +2,11 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
+import type {
+  DesktopAccessControllerConfig,
+  DesktopAccessShellPending,
+  DesktopAccessSnapshot,
+} from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
 import { unwrapDesktopResult } from './desktopAccessController';
@@ -21,9 +25,26 @@ const COUNTDOWN_TICK_MS = 100;
 const AUTO_APPROVE_15_MIN_SECONDS = 900;
 
 type ArmingState = {
-  commandId: string | null;
+  approvalKey: string | null;
   remainingMs: number;
-  armedCommandId: string | null;
+  armedApprovalKey: string | null;
+};
+
+const resolveControllerUserId = (
+  { controller_key, agent_name, requester_id }: DesktopAccessShellPending,
+  controllers: readonly DesktopAccessControllerConfig[]
+): string | undefined => {
+  if (controller_key !== undefined)
+    return controllers.find((controller) => controller.controller_key === controller_key)?.user_id;
+  // Legacy helpers omit controller_key. Never choose between multiple matching installations.
+  if (controllers.length === 1) return controllers[0]?.user_id;
+  if (!agent_name || !requester_id) return undefined;
+  const matches = controllers.filter(
+    (controller) =>
+      controller.allowed_agent_names.includes(agent_name) &&
+      controller.allowed_requester_ids.includes(requester_id)
+  );
+  return matches.length === 1 ? matches[0]?.user_id : undefined;
 };
 
 const getShellWarningKey = (hasEscaped: boolean, hasNonAscii: boolean) => {
@@ -67,9 +88,9 @@ export function ShellApprovalView() {
   });
   const [snapshot, setSnapshot] = useState<DesktopAccessSnapshot | null>(null);
   const [arming, setArming] = useState<ArmingState>({
-    commandId: null,
+    approvalKey: null,
     remainingMs: ARMING_DELAY_MS,
-    armedCommandId: null,
+    armedApprovalKey: null,
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,31 +116,37 @@ export function ShellApprovalView() {
 
   const pending = snapshot?.status?.shell.pending ?? null;
   const controllers = snapshot?.status?.config.controllers ?? [];
-  const controllerUserId =
-    pending?.controller_key !== undefined
-      ? controllers.find(({ controller_key }) => controller_key === pending.controller_key)?.user_id
-      : pending && controllers.length === 1
-        ? controllers[0]?.user_id
-        : undefined;
-  const commandId = pending?.command_id ?? null;
+  const controllerUserId = pending ? resolveControllerUserId(pending, controllers) : undefined;
+  const approvalKey = pending
+    ? pending.approval_id ||
+      JSON.stringify([
+        pending.controller_key ?? '',
+        pending.command_id,
+        pending.command,
+        pending.cwd,
+        pending.requester_id ?? '',
+        pending.agent_name ?? '',
+        pending.expires_at_ms !== undefined ? String(pending.expires_at_ms) : '',
+      ])
+    : null;
 
   useEffect(() => {
-    if (commandId === null) {
-      setArming({ commandId: null, remainingMs: ARMING_DELAY_MS, armedCommandId: null });
+    if (approvalKey === null) {
+      setArming({ approvalKey: null, remainingMs: ARMING_DELAY_MS, armedApprovalKey: null });
       return undefined;
     }
     const deadline = Date.now() + ARMING_DELAY_MS;
-    setArming({ commandId, remainingMs: ARMING_DELAY_MS, armedCommandId: null });
+    setArming({ approvalKey, remainingMs: ARMING_DELAY_MS, armedApprovalKey: null });
     setError(null);
 
     const interval = setInterval(() => {
       const remaining = Math.max(0, deadline - Date.now());
       setArming((prev) =>
-        prev.commandId === commandId ? { ...prev, remainingMs: remaining } : prev
+        prev.approvalKey === approvalKey ? { ...prev, remainingMs: remaining } : prev
       );
     }, COUNTDOWN_TICK_MS);
     const done = setTimeout(() => {
-      setArming({ commandId, remainingMs: 0, armedCommandId: commandId });
+      setArming({ approvalKey, remainingMs: 0, armedApprovalKey: approvalKey });
       clearInterval(interval);
     }, ARMING_DELAY_MS);
 
@@ -127,13 +154,15 @@ export function ShellApprovalView() {
       clearInterval(interval);
       clearTimeout(done);
     };
-  }, [commandId]);
+  }, [approvalKey]);
 
   const isArmed =
-    commandId !== null && arming.armedCommandId === commandId && arming.remainingMs === 0;
+    approvalKey !== null && arming.armedApprovalKey === approvalKey && arming.remainingMs === 0;
   const canApprove = Boolean(controllerUserId) && isArmed;
   const effectiveRemainingMs =
-    commandId !== null && arming.commandId === commandId ? arming.remainingMs : ARMING_DELAY_MS;
+    approvalKey !== null && arming.approvalKey === approvalKey
+      ? arming.remainingMs
+      : ARMING_DELAY_MS;
   const countdownText = `${(effectiveRemainingMs / 1000).toFixed(1)}s`;
 
   const decide = async (approved: boolean, autoApproveSeconds?: number) => {
@@ -146,6 +175,7 @@ export function ShellApprovalView() {
       const next = unwrapDesktopResult(
         await approval.decideShell({
           commandId: pending.command_id,
+          ...(pending.approval_id ? { approvalId: pending.approval_id } : {}),
           approved,
           ...(autoApproveSeconds !== undefined ? { autoApproveSeconds } : {}),
         })
@@ -186,7 +216,7 @@ export function ShellApprovalView() {
 
   // A new request starts at the top, even if the previous one was scrolled to its buttons.
   return (
-    <div key={commandId} className={css.ShellApprovalRoot}>
+    <div key={approvalKey} className={css.ShellApprovalRoot}>
       <div className={css.ShellApprovalCard} role="main">
         <div className={css.ShellApprovalHeader}>
           <Box alignItems="Center" gap="200" style={{ minWidth: 0 }}>

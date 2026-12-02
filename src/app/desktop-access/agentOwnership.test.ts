@@ -107,14 +107,14 @@ describe('desktop agent ownership', () => {
     }
   );
 
-  it('checks ambiguous exempt names with OpenID and never probes simple exempt names', async () => {
+  it('checks every exempt name with OpenID and denies a plain name the backend does not own', async () => {
     listing = () => connections({ namespace: '' });
-    for (const name of ['code', 'code_ui']) {
-      await expect(
-        requireOwnedAgent(hosted, `@mindroom_${name}:mindroom.chat`, force)
-      ).resolves.toMatchObject({ source: 'exempt' });
-    }
-    expect(checkCalls()).toHaveLength(0);
+    await expect(
+      requireOwnedAgent(hosted, '@mindroom_general:mindroom.chat', force)
+    ).rejects.toThrow(/does not belong/);
+    expect(checkCalls().map(([, init]) => init?.body)).toEqual([
+      '{"usernames":["mindroom_general"]}',
+    ]);
     check = () => Response.json({ owned_usernames: [3, 'MINDROOM_CODE_AB12CD34'] });
     await expect(requireOwnedAgent(hosted, code, force)).resolves.toMatchObject({
       source: 'exempt',
@@ -142,6 +142,9 @@ describe('desktop agent ownership', () => {
   it('falls back only on 404, excluding both known namespace formats', async () => {
     listing = () => connections({ namespace: '' });
     check = () => new Response(null, { status: 404 });
+    await expect(
+      requireOwnedAgent(hosted, '@mindroom_general:mindroom.chat', force)
+    ).resolves.toMatchObject({ source: 'exempt' });
     for (const user of [code, '@mindroom_code_qrstuvwx:mindroom.chat']) {
       await expect(requireOwnedAgent(hosted, user, force)).rejects.toThrow(/does not belong/);
     }
@@ -243,22 +246,29 @@ describe('desktop agent ownership', () => {
     ]);
   });
 
-  it('accepts only an implicit self-hosted provisioning 404 and caches it for the session', async () => {
+  it('caches the optional self-hosted fallback for five minutes, not for the whole session', async () => {
     listing = () => new Response(null, { status: 404 });
     await expect(requireOwnedAgent(selfHosted, safe)).resolves.toMatchObject({
       source: 'unmanaged',
     });
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
+    const now = vi.spyOn(Date, 'now');
+    const expires = Date.now() + 5 * 60_000;
+    now.mockReturnValue(expires - 100);
     await expect(requireOwnedAgent(selfHosted, safe)).resolves.toMatchObject({
       source: 'unmanaged',
     });
     expect(listingCalls()).toHaveLength(1);
+    now.mockReturnValue(expires + 100);
+    await expect(requireOwnedAgent(selfHosted, safe)).resolves.toMatchObject({
+      source: 'unmanaged',
+    });
+    expect(listingCalls()).toHaveLength(2);
     await expect(requireOwnedAgent(hosted, code, force)).rejects.toMatchObject({ status: 404 });
     vi.mocked(getClientConfig).mockReturnValue({
       sidebar: { mindRoomProvisioningUrl: 'https://example.org/path' },
     });
-    await expect(requireOwnedAgent(selfHosted, safe)).rejects.toThrow(/could not verify/iu);
-    expect(listingCalls()).toHaveLength(3);
+    await expect(requireOwnedAgent(selfHosted, safe)).rejects.toMatchObject({ status: 404 });
+    expect(listingCalls()).toHaveLength(4);
   });
 
   it.each([201, 401, 403, 429, 500])(
@@ -314,17 +324,16 @@ describe('desktop agent ownership', () => {
     expect(listingCalls()).toHaveLength(5);
   });
 
-  it('backs off for passive errors, retries from the modal, and updates mounted readers on invalidation', async () => {
+  it('does not cache failed policies and updates mounted readers on Retry', async () => {
     const candidates = [{ userId: code }];
     listing = () => new Response(null, { status: 500 });
     const passive = renderHook(() => useAgentOwnership(hosted, candidates));
     await waitFor(() => expect(passive.result.current.kind).toBe('error'));
-    await expect(requireOwnedAgent(hosted, code)).rejects.toThrow();
     expect(listingCalls()).toHaveLength(1);
     listing = () => connections(ownInstall);
-    const modal = renderHook(() =>
-      useAgentOwnership(hosted, candidates, { maxAgeMs: 30_000, retryErrors: true })
-    );
+    await expect(requireOwnedAgent(hosted, code)).resolves.toMatchObject({ source: 'namespace' });
+    expect(listingCalls()).toHaveLength(2);
+    const modal = renderHook(() => useAgentOwnership(hosted, candidates, { maxAgeMs: 30_000 }));
     await waitFor(() => expect(modal.result.current.owned?.has(code)).toBe(true));
     listing = () => connections();
     act(() => modal.result.current.retry());
@@ -333,19 +342,20 @@ describe('desktop agent ownership', () => {
   });
 
   it.each([3, 65])(
-    'batches %i ambiguous usernames with one SDK-issued OpenID token',
+    'batches %i usernames including plain exempt names with one SDK-issued OpenID token',
     async (count) => {
       listing = () => connections({ namespace: '' }, ownInstall);
-      const usernames = Array.from({ length: count }, (_, index) => `mindroom_code_helper${index}`);
+      const usernames = [
+        'mindroom_code',
+        ...Array.from({ length: count - 1 }, (_, index) => `mindroom_code_helper${index}`),
+      ];
       const ids = usernames.map((name) => `@${name}:mindroom.chat`);
-      const exempt = '@mindroom_code:mindroom.chat';
-      const candidates = [code, exempt, ...ids].map((userId) => ({ userId }));
+      const candidates = [code, ...ids].map((userId) => ({ userId }));
       check = () =>
         Response.json({ owned_usernames: [usernames[0]?.toUpperCase(), usernames.at(-1)] });
       const { result } = renderHook(() => useAgentOwnership(hosted, candidates));
       await waitFor(() => expect(result.current.kind).toBe('ready'));
       expect(result.current.owned?.get(code)?.source).toBe('namespace');
-      expect(result.current.owned?.get(exempt)?.source).toBe('exempt');
       expect(result.current.owned?.get(ids[0]!)?.source).toBe('exempt');
       expect(result.current.owned?.get(ids.at(-1)!)?.source).toBe('exempt');
       expect(result.current.owned?.has(ids[1]!)).toBe(false);
@@ -359,7 +369,7 @@ describe('desktop agent ownership', () => {
     }
   );
 
-  it('does not reload ambiguous ownership when candidates are reordered or display names change', async () => {
+  it('does not reload exempt ownership when candidates are reordered or display names change', async () => {
     listing = () => connections({ namespace: '' });
     check = () => Response.json({ owned_usernames: ['mindroom_code_ab12cd34'] });
     const other = '@mindroom_code_helper:mindroom.chat';

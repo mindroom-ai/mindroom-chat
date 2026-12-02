@@ -1308,6 +1308,8 @@
         "lines_one": "{{count}} riga",
         "lines_other": "{{count}} righe",
         "requesterLabel": "Richiedente",
+        "controllerLabel": "ID Matrix del controller",
+        "unidentifiedController": "Non è stato possibile identificare il controller che ha inviato la richiesta. Puoi rifiutare questo comando, ma non approvarlo.",
         "sizeNotice": "Il comando contiene {{characters}} su {{lines}}; leggilo per intero prima di rispondere.",
         "title": "Approvare il comando shell?",
         "warningBoth": "Alcuni caratteri qui sopra sono mostrati come sequenze di escape. La richiesta contiene anche caratteri non ASCII che possono sembrare ASCII; i campi interessati sono mostrati sotto con quei caratteri sotto forma di sequenze di escape.",

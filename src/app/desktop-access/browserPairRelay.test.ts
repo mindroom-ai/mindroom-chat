@@ -341,7 +341,11 @@ beforeEach(() => {
   activeConnections = [{ namespace: '' }, { namespace: 'ab12', client_name: 'Studio Mac' }];
   provision
     .mockReset()
-    .mockImplementation(async () => Response.json({ connections: activeConnections }));
+    .mockImplementation(async (url) =>
+      String(url).endsWith('/check-agents')
+        ? Response.json({ owned_usernames: ['mindroom_general'] })
+        : Response.json({ connections: activeConnections })
+    );
   vi.stubGlobal('fetch', provision);
   vi.clearAllMocks();
   bridgeState.current = undefined;

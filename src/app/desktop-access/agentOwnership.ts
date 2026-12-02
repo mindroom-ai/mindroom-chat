@@ -19,7 +19,6 @@ import { isDesktopAgentCandidate, type AgentNameBinding } from './desktopAccessH
 const NAMESPACE_RE = /^[a-z0-9]{4,32}$/;
 const PROVISIONED_NAMESPACE_RE = /^(?:[abcdefghjkmnpqrstuvwxyz23456789]{8}|[0-9a-f]{8})$/;
 const POLICY_TTL = 5 * 60_000;
-const ERROR_TTL = 15_000;
 // Leave time inside Electron's 10-second GESTURE_WINDOW_MS for beginSetup.
 const OWNERSHIP_TIMEOUT_MS = 8_000;
 const CHECK_AGENTS_BATCH_SIZE = 64;
@@ -27,8 +26,7 @@ const UNOWNED = 'This agent does not belong to your linked Local MindRoom instal
 
 type Policy =
   | { kind: 'enforced'; namespaces: Map<string, string>; hasExemptConnection: boolean }
-  | { kind: 'unmanaged' }
-  | { kind: 'error'; error: unknown };
+  | { kind: 'unmanaged' };
 
 type OwnedAgent = {
   owned: true;
@@ -41,8 +39,6 @@ export const ownedAgentNameBinding = (ownership: OwnedAgent): AgentNameBinding =
   expectedNamespace: ownership.source === 'namespace' ? ownership.matchedNamespace : undefined,
   allowAnyNamespaceSuffix: ownership.source === 'unmanaged',
 });
-
-type ReadOptions = { maxAgeMs?: number; retryErrors?: boolean };
 
 const requestContext = (mx: MatrixClient) => {
   const userId = mx.getUserId();
@@ -149,7 +145,7 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
 type CacheEntry = {
   required: boolean;
   pending: Promise<Policy>;
-  settled?: { policy: Policy; at: number };
+  at?: number;
 };
 const cache = new Map<string, CacheEntry>();
 const listeners = new Set<(userId?: string) => void>();
@@ -162,36 +158,29 @@ export const invalidateAgentOwnershipCache = (userId?: string): void => {
 export const clearAgentOwnershipCache = (): void => cache.clear();
 onLocalMindroomConnectionsChanged(invalidateAgentOwnershipCache);
 
-const readPolicy = (
-  context: Context,
-  { maxAgeMs = POLICY_TTL, retryErrors }: ReadOptions
-): Promise<Policy> => {
+const readPolicy = (context: Context, maxAgeMs = POLICY_TTL): Promise<Policy> => {
+  if (maxAgeMs === 0) return withDeadline((signal) => loadPolicy(context, signal));
   const cached = cache.get(context.key);
-  if (maxAgeMs !== 0 && cached?.required === context.required) {
-    const settled = cached.settled;
-    if (!settled) return cached.pending;
-    const { policy, at } = settled;
-    const ttl =
-      policy.kind === 'unmanaged'
-        ? Infinity
-        : policy.kind === 'error'
-          ? retryErrors
-            ? 0
-            : ERROR_TTL
-          : Math.min(maxAgeMs, POLICY_TTL);
-    if (Date.now() - at < ttl) return cached.pending;
-  }
-  const pending = withDeadline((signal) => loadPolicy(context, signal)).catch(
-    (error: unknown): Policy => ({ kind: 'error', error })
+  if (
+    cached?.required === context.required &&
+    (cached.at === undefined || Date.now() - cached.at < Math.min(maxAgeMs, POLICY_TTL))
+  )
+    return cached.pending;
+
+  const entry: CacheEntry = {
+    required: context.required,
+    pending: withDeadline((signal) => loadPolicy(context, signal)),
+  };
+  cache.set(context.key, entry);
+  void entry.pending.then(
+    () => {
+      entry.at = Date.now();
+    },
+    () => {
+      if (cache.get(context.key) === entry) cache.delete(context.key);
+    }
   );
-  if (maxAgeMs !== 0) {
-    const entry: CacheEntry = { required: context.required, pending };
-    cache.set(context.key, entry);
-    void pending.then((policy) => {
-      entry.settled = { policy, at: Date.now() };
-    });
-  }
-  return pending;
+  return entry.pending;
 };
 
 const resolveCandidateOwnership = async (
@@ -201,12 +190,9 @@ const resolveCandidateOwnership = async (
   signal: AbortSignal
 ): Promise<ReadonlyMap<string, OwnedAgent>> => {
   signal.throwIfAborted();
-  if (policy.kind === 'error')
-    throw new Error('Could not verify agent ownership.', { cause: policy.error });
-
   const owned = new Map<string, OwnedAgent>();
   const exempt = { owned: true, source: 'exempt' } as const;
-  const ambiguous: { userId: string; localpart: string; tail: string }[] = [];
+  const exemptCandidates: { userId: string; localpart: string; suffix: string }[] = [];
   for (const userId of userIds) {
     const localpart = getMxIdLocalPart(userId)?.toLowerCase();
     if (!localpart || !isDesktopAgentCandidate(userId, context.userId)) continue;
@@ -226,16 +212,15 @@ const resolveCandidateOwnership = async (
         installName: installName || undefined,
       });
     } else if (policy.hasExemptConnection) {
-      if (separator < 0 || !NAMESPACE_RE.test(tail)) owned.set(userId, exempt);
-      else ambiguous.push({ userId, localpart, tail });
+      exemptCandidates.push({ userId, localpart, suffix: separator >= 0 ? tail : '' });
     }
   }
 
-  if (ambiguous.length === 0) return owned;
+  if (exemptCandidates.length === 0) return owned;
   // Reuse the listing's token on a fresh read; a cached policy never stores tokens.
   const token = await context.openId(signal);
-  for (let i = 0; i < ambiguous.length; i += CHECK_AGENTS_BATCH_SIZE) {
-    const batch = ambiguous.slice(i, i + CHECK_AGENTS_BATCH_SIZE);
+  for (let i = 0; i < exemptCandidates.length; i += CHECK_AGENTS_BATCH_SIZE) {
+    const batch = exemptCandidates.slice(i, i + CHECK_AGENTS_BATCH_SIZE);
     try {
       const res = await checkLocalMindroomAgents(
         batch.map(({ localpart }) => localpart),
@@ -253,8 +238,8 @@ const resolveCandidateOwnership = async (
         if (usernames.has(localpart)) owned.set(userId, exempt);
     } catch (cause) {
       if (!hasStatus(cause, signal, 404)) throw cause;
-      for (const { userId, tail } of batch)
-        if (!PROVISIONED_NAMESPACE_RE.test(tail)) owned.set(userId, exempt);
+      for (const { userId, suffix } of batch)
+        if (!PROVISIONED_NAMESPACE_RE.test(suffix)) owned.set(userId, exempt);
     }
   }
   return owned;
@@ -268,7 +253,7 @@ export const requireOwnedAgent = async (
   const context = requestContext(mx);
   if (!isDesktopAgentCandidate(agentUserId, context.userId)) throw new Error(UNOWNED);
   return withDeadline(async (signal) => {
-    const policy = forceRefresh ? await loadPolicy(context, signal) : await readPolicy(context, {});
+    const policy = forceRefresh ? await loadPolicy(context, signal) : await readPolicy(context);
     const owned = await resolveCandidateOwnership(context, policy, [agentUserId], signal);
     const result = owned.get(agentUserId);
     if (!result) throw new Error(UNOWNED);
@@ -284,11 +269,7 @@ type OwnershipView =
 export function useAgentOwnership(
   mx: MatrixClient,
   candidates: readonly Candidate[],
-  {
-    enabled = true,
-    maxAgeMs = POLICY_TTL,
-    retryErrors = false,
-  }: ReadOptions & { enabled?: boolean } = {}
+  { enabled = true, maxAgeMs = POLICY_TTL }: { enabled?: boolean; maxAgeMs?: number } = {}
 ): OwnershipView & { retry: () => void } {
   const candidateKey = [...new Set(candidates.map(({ userId }) => userId))].sort().join('\0');
   const [result, setResult] = useState<{
@@ -313,7 +294,7 @@ export function useAgentOwnership(
           .split('\0')
           .filter((userId) => isDesktopAgentCandidate(userId, context.userId));
         if (eligible.length === 0) return new Map<string, OwnedAgent>();
-        const policy = await readPolicy(context, { maxAgeMs, retryErrors });
+        const policy = await readPolicy(context, maxAgeMs);
         return resolveCandidateOwnership(context, policy, eligible, signal);
       }, controller.signal).then(
         (owned) => publish({ kind: 'ready', owned }),
@@ -329,7 +310,7 @@ export function useAgentOwnership(
       current.abort();
       listeners.delete(refresh);
     };
-  }, [candidateKey, enabled, maxAgeMs, mx, retryErrors]);
+  }, [candidateKey, enabled, maxAgeMs, mx]);
   const view =
     enabled && result?.mx === mx && result.candidateKey === candidateKey
       ? result.view

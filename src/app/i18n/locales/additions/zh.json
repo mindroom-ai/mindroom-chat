@@ -1260,6 +1260,8 @@
         "empty": "当前没有等待批准的 Shell 命令。",
         "lines_other": "{{count}} 行",
         "requesterLabel": "请求者",
+        "controllerLabel": "控制器的 Matrix ID",
+        "unidentifiedController": "无法识别发出请求的控制器。你可以拒绝此命令，但不能批准它。",
         "sizeNotice": "该命令有 {{characters}}，共 {{lines}}；请在作出决定前完整阅读。",
         "title": "批准 Shell 命令？",
         "warningBoth": "上方部分字符已转义。此请求还包含可能与 ASCII 字符相似的非 ASCII 字符；下方列出了相关字段，其中这些字符已转义。",

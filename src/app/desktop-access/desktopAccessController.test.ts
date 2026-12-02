@@ -201,8 +201,10 @@ const provision = vi.fn<typeof fetch>();
 beforeEach(() => {
   provision
     .mockReset()
-    .mockImplementation(async () =>
-      Response.json({ connections: [{ namespace: '' }, { namespace: 'ab12' }] })
+    .mockImplementation(async (url) =>
+      String(url).endsWith('/check-agents')
+        ? Response.json({ owned_usernames: ['mindroom_general'] })
+        : Response.json({ connections: [{ namespace: '' }, { namespace: 'ab12' }] })
     );
   vi.stubGlobal('fetch', provision);
   vi.clearAllMocks();

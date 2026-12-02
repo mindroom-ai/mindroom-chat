@@ -1260,6 +1260,8 @@
         "empty": "승인을 기다리는 셸 명령이 없습니다.",
         "lines_other": "{{count}}줄",
         "requesterLabel": "요청자",
+        "controllerLabel": "컨트롤러의 Matrix ID",
+        "unidentifiedController": "요청을 보낸 컨트롤러를 식별할 수 없습니다. 이 명령을 거부할 수는 있지만 승인할 수는 없습니다.",
         "sizeNotice": "명령은 {{lines}}, {{characters}}입니다. 응답하기 전에 전체를 읽으세요.",
         "title": "셸 명령을 승인할까요?",
         "warningBoth": "위의 일부 문자는 이스케이프 표기로 표시됩니다. 이 요청에는 ASCII 문자와 비슷하게 보일 수 있는 비 ASCII 문자도 있습니다. 아래에서 해당 필드의 문자를 이스케이프 표기로 확인할 수 있습니다.",

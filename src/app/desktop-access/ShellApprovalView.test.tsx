@@ -321,6 +321,30 @@ describe('ShellApprovalView', () => {
     );
   });
 
+  it('identifies a legacy controller by exact agent and requester when several are paired', async () => {
+    const expected = pairedController('code');
+    const otherAgent = { ...pairedController('calendar'), allowed_agent_names: ['calendar'] };
+    const otherRequester = {
+      ...pairedController('other'),
+      allowed_requester_ids: ['@bob:example.org'],
+    };
+    await renderPending({ agent_name: 'code', requester_id: '@alice:example.org' }, [
+      otherAgent,
+      otherRequester,
+      expected,
+    ]);
+    expect(screen.getByTestId('shell-approval-controller-id').textContent).toBe(expected.user_id);
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    const approve = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/i });
+    expect(approve.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(approve);
+    });
+    expect(mocks.decideShell).toHaveBeenCalledWith({ commandId: 'cmd-demo', approved: true });
+  });
+
   it.each([
     { controllerKey: undefined, suffixes: ['one', 'two'] },
     { controllerKey: 'not-present', suffixes: ['one'] },
@@ -328,7 +352,7 @@ describe('ShellApprovalView', () => {
     'blocks approval but permits denial for an unidentified controller ($controllerKey)',
     async ({ controllerKey, suffixes }) => {
       await renderPending(
-        { agent_name: 'code', controller_key: controllerKey },
+        { agent_name: 'code', requester_id: '@alice:example.org', controller_key: controllerKey },
         suffixes.map(pairedController)
       );
       await act(async () => {
@@ -471,6 +495,76 @@ describe('ShellApprovalView', () => {
       commandId: 'cmd-C',
       approved: true,
       autoApproveSeconds: 900,
+    });
+  });
+
+  it.each([
+    {
+      field: 'approval ID',
+      first: { approval_id: 'approval-1', controller_key: 'controller-1' },
+      next: { approval_id: 'approval-2', controller_key: 'controller-2' },
+    },
+    { field: 'legacy command', next: { command: 'git status --short' } },
+    { field: 'legacy cwd', next: { cwd: '/tmp/other' } },
+    {
+      field: 'legacy controller',
+      first: { controller_key: 'controller-1' },
+      next: { controller_key: 'controller-2' },
+    },
+    { field: 'legacy requester', next: { requester_id: '@bob:example.org' } },
+    { field: 'legacy agent', next: { agent_name: 'calendar' } },
+    { field: 'legacy expiration', next: { expires_at_ms: 1_760_000_001_000 } },
+  ])('re-arms for a changed $field even when request_id is unchanged', async ({ first, next }) => {
+    // Keep the command_id alias stable to test the arming key independently of normalization.
+    const pending = {
+      command_id: 'request-1',
+      request_id: 'request-1',
+      command: 'git status',
+      cwd: '/tmp',
+      requester_id: '@alice:example.org',
+      agent_name: 'code',
+      expires_at_ms: 1_760_000_000_000,
+    };
+    const controllers = first?.controller_key ? ['1', '2'].map(pairedController) : undefined;
+    installBridge({ ...pending, ...first }, controllers);
+    await act(async () => {
+      render(<ShellApprovalView />);
+    });
+    const approve = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/ });
+    const autoApprove = screen.getByRole<HTMLButtonElement>('button', { name: /Auto-approve/ });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect([approve.disabled, autoApprove.disabled]).toEqual([false, false]);
+
+    mocks.status.mockResolvedValue({
+      ok: true,
+      value: makeSnapshot({ ...pending, ...next }, controllers),
+    });
+    await act(async () => {
+      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
+    });
+    const nextApprove = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/ });
+    const nextAutoApprove = screen.getByRole<HTMLButtonElement>('button', {
+      name: /Auto-approve/,
+    });
+    expect([nextApprove.disabled, nextAutoApprove.disabled]).toEqual([true, true]);
+    act(() => {
+      vi.advanceTimersByTime(999);
+    });
+    expect([nextApprove.disabled, nextAutoApprove.disabled]).toEqual([true, true]);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect([nextApprove.disabled, nextAutoApprove.disabled]).toEqual([false, false]);
+
+    await act(async () => {
+      fireEvent.click(nextApprove);
+    });
+    expect(mocks.decideShell).toHaveBeenCalledWith({
+      commandId: 'request-1',
+      ...(next.approval_id ? { approvalId: next.approval_id } : {}),
+      approved: true,
     });
   });
 });

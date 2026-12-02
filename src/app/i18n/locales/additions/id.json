@@ -1260,6 +1260,8 @@
         "empty": "Tidak ada perintah shell yang menunggu persetujuan.",
         "lines_other": "{{count}} baris",
         "requesterLabel": "Pemohon",
+        "controllerLabel": "ID Matrix pengontrol",
+        "unidentifiedController": "Pengontrol yang mengirim permintaan tidak dapat diidentifikasi. Anda dapat menolak perintah ini, tetapi tidak dapat menyetujuinya.",
         "sizeNotice": "Perintah ini berisi {{characters}} dalam {{lines}}; baca semuanya sebelum menjawab.",
         "title": "Setujui perintah shell?",
         "warningBoth": "Beberapa karakter di atas ditampilkan sebagai urutan escape. Permintaan ini juga berisi karakter non-ASCII yang dapat terlihat seperti karakter ASCII; kolom terkait ditampilkan di bawah dengan karakter tersebut dalam bentuk urutan escape.",

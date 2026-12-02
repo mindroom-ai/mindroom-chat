@@ -1284,6 +1284,8 @@
         "lines_one": "{{count}} satır",
         "lines_other": "{{count}} satır",
         "requesterLabel": "İstekte bulunan",
+        "controllerLabel": "Denetleyicinin Matrix kimliği",
+        "unidentifiedController": "İsteği gönderen denetleyici belirlenemedi. Bu komutu reddedebilirsiniz ancak onaylayamazsınız.",
         "sizeNotice": "Komut {{lines}} üzerinde {{characters}} içeriyor. Yanıtlamadan önce tamamını okuyun.",
         "title": "Kabuk komutu onaylansın mı?",
         "warningBoth": "Yukarıdaki bazı karakterler kaçış dizileriyle gösterilmiştir. Bu istek, ASCII karakterlerine benzeyebilen ASCII dışı karakterler de içeriyor. İlgili alanlar aşağıda bu karakterler kaçış dizileriyle gösterilerek verilmiştir.",

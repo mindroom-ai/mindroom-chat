@@ -1308,6 +1308,8 @@
         "lines_one": "{{count}} ligne",
         "lines_other": "{{count}} lignes",
         "requesterLabel": "Demandeur",
+        "controllerLabel": "Identifiant Matrix du contrôleur",
+        "unidentifiedController": "Impossible d’identifier le contrôleur à l’origine de la demande. Vous pouvez refuser cette commande, mais pas l’approuver.",
         "sizeNotice": "La commande contient {{characters}} sur {{lines}} ; lisez-la en entier avant de répondre.",
         "title": "Approuver la commande shell ?",
         "warningBoth": "Certains caractères ci-dessus sont affichés sous forme de séquences d’échappement. Cette demande contient aussi des caractères non ASCII qui peuvent ressembler à des caractères ASCII ; les champs concernés sont affichés ci-dessous avec ces caractères sous forme de séquences d’échappement.",

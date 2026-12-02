@@ -89,7 +89,7 @@ export function DesktopAccessModal({
 
   const snapshot = snapshotOverride ?? liveSnapshot;
   const requesterId = mx.getUserId() ?? undefined;
-  const ownership = useAgentOwnership(mx, agents, { maxAgeMs: 30_000, retryErrors: true });
+  const ownership = useAgentOwnership(mx, agents, { maxAgeMs: 30_000 });
   const ownedAgent = selectedAgent && ownership.owned?.get(selectedAgent.userId);
   const availableAgents = agents.filter(
     ({ userId }) =>

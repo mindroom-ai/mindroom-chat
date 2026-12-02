@@ -1260,6 +1260,8 @@
         "empty": "承認待ちのシェルコマンドはありません。",
         "lines_other": "{{count}}行",
         "requesterLabel": "リクエスト元",
+        "controllerLabel": "コントローラーの Matrix ID",
+        "unidentifiedController": "要求元のコントローラーを特定できませんでした。このコマンドは拒否できますが、承認はできません。",
         "sizeNotice": "コマンドは {{lines}}、{{characters}}です。回答する前に全文を読んでください。",
         "title": "シェルコマンドを承認しますか？",
         "warningBoth": "上では一部の文字をエスケープ表記で表示しています。このリクエストには、ASCII 文字に見えることがある非 ASCII 文字も含まれています。該当する項目を、これらの文字をエスケープして下に表示します。",

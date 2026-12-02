@@ -1284,6 +1284,8 @@
         "lines_one": "{{count}} Zeile",
         "lines_other": "{{count}} Zeilen",
         "requesterLabel": "Anfragende Person",
+        "controllerLabel": "Matrix-ID des Controllers",
+        "unidentifiedController": "Der anfragende Controller konnte nicht identifiziert werden. Du kannst diesen Befehl ablehnen, aber nicht genehmigen.",
         "sizeNotice": "Der Befehl umfasst {{characters}} auf {{lines}}. Lies ihn vollständig, bevor du entscheidest.",
         "title": "Shell-Befehl erlauben?",
         "warningBoth": "Einige Zeichen oben werden als Escape-Sequenzen angezeigt. Die Anfrage enthält außerdem Nicht-ASCII-Zeichen, die wie ASCII-Zeichen aussehen können. Unten stehen die betroffenen Felder mit diesen Zeichen als Escape-Sequenzen.",
