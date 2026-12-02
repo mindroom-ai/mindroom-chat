@@ -22,14 +22,17 @@
  */
 
 import {
+  anySignal,
   Direction,
   HTTPError,
   MatrixError,
+  RelationType,
   type IEvent,
   type MatrixClient,
   type MatrixEvent,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
+import type { BackfillScheduler } from './backfillScheduler';
 
 export const MAX_THREAD_FETCH_EVENTS = 5000;
 export const MAX_THREAD_FETCH_ITERATIONS = 50;
@@ -76,11 +79,13 @@ export async function fetchAllThreadRelations(
     failOnUnavailable = false,
     mapEvent,
     signal,
+    relation = null,
   }: {
     drainToStart?: boolean;
     failOnUnavailable?: boolean;
     mapEvent?: (raw: IEvent) => MatrixEvent;
     signal?: AbortSignal;
+    relation?: RelationType.Thread | RelationType.Replace | null;
   } = {}
 ): Promise<ThreadRelationPageResult | null> {
   const mapper = mapEvent ?? mx.getEventMapper();
@@ -88,7 +93,7 @@ export async function fetchAllThreadRelations(
   let nextBatchToken: string | undefined;
   const visitedTokens = new Set<string>();
   let totalEventCount = 0;
-  let includesNestedRelations = true;
+  let includesNestedRelations = relation === null;
 
   const maxPages = drainToStart ? 2000 : MAX_THREAD_FETCH_ITERATIONS;
   const cancelled = () => signal?.aborted || isAborted();
@@ -99,10 +104,10 @@ export async function fetchAllThreadRelations(
     }
     // eslint-disable-next-line no-await-in-loop
     const [err, relData] = await to(
-      mx.fetchRelations(roomId, threadId, null, null, {
+      mx.fetchRelations(roomId, threadId, relation, null, {
         dir: Direction.Backward,
         limit: batchSize,
-        recurse: true,
+        recurse: relation === null,
         abortSignal: signal,
         ...(nextBatchToken ? { from: nextBatchToken } : {}),
       })
@@ -144,3 +149,38 @@ export async function fetchAllThreadRelations(
 
   return { events, nextBatchToken, includesNestedRelations };
 }
+
+type CostRelationsArgs = {
+  mx: MatrixClient;
+  scheduler: BackfillScheduler;
+  roomId: string;
+  eventId: string;
+  mapEvent: (raw: IEvent) => MatrixEvent;
+  signal: AbortSignal;
+};
+
+/** Interactive reads share engine shutdown, but not the background backfill slots. */
+const fetchCostRelations = async (
+  { mx, scheduler, roomId, eventId, mapEvent, signal: dialog }: CostRelationsArgs,
+  relation: RelationType.Thread | RelationType.Replace | null
+) => {
+  const { signal, cleanup } = anySignal([dialog, scheduler.abortSignal()]);
+  try {
+    return await fetchAllThreadRelations(mx, roomId, eventId, 200, () => false, {
+      drainToStart: true,
+      failOnUnavailable: true,
+      mapEvent,
+      signal,
+      relation,
+    });
+  } finally {
+    cleanup();
+  }
+};
+
+export const fetchThreadRepliesForCost = (args: CostRelationsArgs) =>
+  fetchCostRelations(args, RelationType.Thread);
+export const fetchReplacementsForCost = (args: CostRelationsArgs) =>
+  fetchCostRelations(args, RelationType.Replace);
+export const fetchThreadRelationsRecursiveForCost = (args: CostRelationsArgs) =>
+  fetchCostRelations(args, null);

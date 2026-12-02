@@ -44,6 +44,11 @@ const edit = (id: string, ts: number, target: string, content: IEvent['content']
     'm.new_content': { msgtype: 'm.text', body: id, ...content },
   });
 const nested = (...chunk: IEvent[]) => ({ chunk, recursion_depth: 2 });
+const encrypted = (event: IEvent): IEvent => ({
+  ...event,
+  type: EventType.RoomMessageEncrypted,
+  content: { ciphertext: 'opaque', 'm.relates_to': event.content['m.relates_to'] },
+});
 const fixture = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
   const room = new Room(ROOM, mx, VIEWER);
@@ -64,6 +69,146 @@ const cost = (history: ThreadHistory) =>
     isTrustedSender: (sender) => sender === AGENT,
     getEdits: (row) => history.edits.filter((edit) => edit.getRelation()?.event_id === row.getId()),
   });
+
+const bundle = (target: IEvent, replacement: IEvent): IEvent => ({
+  ...target,
+  unsigned: { 'm.relations': { [RelationType.Replace]: replacement } },
+});
+
+it('reads bundled thread replies through the direct endpoint without using a backfill slot', async () => {
+  const { sources, root, fetch, fetchRoot, read } = fixture();
+  fetchRoot.mockResolvedValue(encrypted({ ...root, sender: VIEWER }));
+  for (const threadId of ['$busy-a', '$busy-b']) {
+    void sources.scheduler.enqueue({
+      roomId: ROOM,
+      threadId,
+      kind: 'thread-backfill',
+      priority: 0,
+      execute: (signal) =>
+        new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve())),
+    });
+  }
+  const human = encrypted({ ...reply('$human', 3), sender: VIEWER });
+  const decrypt = vi.spyOn(sources.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    event['setClearData']({ clearEvent: { type: root.type, content: root.content } });
+  });
+  fetch.mockResolvedValue({
+    chunk: [human, bundle(encrypted(reply('$one', 2)), edit('$end', 4, '$one', run(2)))],
+  });
+  const closing = new AbortController();
+  const reading = read({ signal: closing.signal, isTrustedSender: (sender) => sender === AGENT });
+  try {
+    await vi.waitFor(() =>
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        ROOM,
+        '$root',
+        RelationType.Thread,
+        null,
+        expect.objectContaining({ recurse: false, limit: 200 })
+      )
+    );
+    const history = await reading;
+    expect(history.events.map((row) => row.getId())).toEqual(['$root', '$one', '$human']);
+    expect(cost(history)).toMatchObject({ complete: true, replies: [{ eventId: '$one', usd: 2 }] });
+    expect(decrypt).toHaveBeenCalledExactlyOnceWith(history.events[0]);
+    expect(history.unreadableEvents).toEqual([]);
+  } finally {
+    closing.abort();
+    sources.scheduler.abortAll();
+    await reading;
+  }
+});
+
+it.each(['missing run', 'ambiguous stream status', 'redacted bundle'] as const)(
+  'reads only the replacements for a target with a %s',
+  async (kind) => {
+    const { sources, fetch, fetchRoot, root, read } = fixture();
+    fetchRoot.mockResolvedValue({ ...root, sender: VIEWER });
+    const latest = edit(
+      '$latest',
+      7,
+      '$two',
+      kind === 'ambiguous stream status'
+        ? { 'io.mindroom.ai_run': { version: 1, cost: { usd: 2 } } }
+        : {}
+    );
+    if (kind === 'redacted bundle') sources.room.redactedBundledEdits.add(latest.event_id);
+    const older = edit('$older', 6, '$two', {
+      ...run(2),
+      'io.mindroom.stream_status': 'cancelled',
+    });
+    const one = bundle(reply('$one', 2), edit('$end', 4, '$one', run(1)));
+    const two = bundle(reply('$two', 3), latest);
+    fetch
+      .mockResolvedValueOnce({ chunk: [two, one] })
+      .mockResolvedValueOnce({ chunk: [latest, older] });
+    const history = await read({ isTrustedSender: (sender) => sender === AGENT });
+    expect(fetch.mock.calls.map(([, id, relation]) => [id, relation])).toEqual([
+      ['$root', RelationType.Thread],
+      ['$two', RelationType.Replace],
+    ]);
+    expect(cost(history)).toMatchObject({
+      complete: true,
+      replies: [
+        { eventId: '$one', usd: 1 },
+        { eventId: '$two', usd: 2 },
+      ],
+    });
+    if (kind === 'ambiguous stream status') {
+      const resolved = resolveMessageEdits(
+        history.events.at(-1)!,
+        history.edits.filter((edit) => edit.getRelation()?.event_id === '$two')
+      );
+      expect(resolved.content['io.mindroom.stream_status']).toBe('cancelled');
+    }
+  }
+);
+
+it.each([403, 404, 503])(
+  'does not certify a targeted replacement request that returns %i',
+  async (status) => {
+    const { fetch, read } = fixture();
+    const one = bundle(reply('$one', 2), edit('$end', 4, '$one', run(2)));
+    fetch
+      .mockResolvedValueOnce({ chunk: [one] })
+      .mockRejectedValueOnce(new HTTPError('lookup failed', status));
+    const history = await read();
+    if (status === 503) {
+      expect(history.complete).toBe(false);
+      expect(history.supersedableIds).toEqual(new Set(['$root']));
+    } else expect(history.unavailable).toBe(true);
+  }
+);
+
+it('does not look for older edits while the newest bundle is unreadable', async () => {
+  const { sources, fetch, fetchRoot, root, read } = fixture();
+  fetchRoot.mockResolvedValue({ ...root, sender: VIEWER });
+  const one = bundle(encrypted(reply('$one', 2)), encrypted(edit('$end', 3, '$one', run(2))));
+  fetch.mockResolvedValue({ chunk: [one] });
+  const decrypt = vi.spyOn(sources.mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+  const history = await read({ isTrustedSender: (sender) => sender === AGENT });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(history.unreadableEvents?.map((event) => event.getId())).toEqual(['$end']);
+  expect(decrypt).toHaveBeenCalledExactlyOnceWith(history.edits[0]);
+  expect(cost(history)?.byEventId.get('$one')).toEqual({
+    usd: 0,
+    replyCount: 0,
+    hasUnknownCost: true,
+  });
+});
+
+it('falls back to recursive relations when the server returns no bundles', async () => {
+  const { fetch, read } = fixture();
+  const one = reply('$one', 2);
+  fetch
+    .mockResolvedValueOnce({ chunk: [one] })
+    .mockResolvedValueOnce(nested(one, edit('$finish', 3, '$one', run(2))));
+  expect(cost(await read())?.replies).toEqual([{ eventId: '$one', usd: 2 }]);
+  expect(fetch.mock.calls.map(([, , relation, , opts]) => [relation, opts?.recurse])).toEqual([
+    [RelationType.Thread, false],
+    [null, true],
+  ]);
+});
 
 it('decrypts server ciphertext without leaking borrowed cost or reasoning from a redacted donor', async () => {
   const {
@@ -127,7 +272,10 @@ it('never certifies a shallow response or an offline fallback', async () => {
   const { fetch, read } = fixture();
   const loaded = new MatrixEvent(reply('$loaded', 2, 1));
   const page = { chunk: [reply('$server', 3, 2)], recursion_depth: 1 };
-  fetch.mockResolvedValueOnce(page).mockRejectedValueOnce(new HTTPError('upstream', 503));
+  fetch
+    .mockResolvedValueOnce(page)
+    .mockResolvedValueOnce(page)
+    .mockRejectedValue(new HTTPError('upstream', 503));
   const shallow = await read({ liveEvents: [loaded] });
   expect(cost(shallow)).toMatchObject({
     historyComplete: false,
@@ -433,7 +581,12 @@ it('uses the same detached drain for a fork draft and cuts rows and edit targets
       { eventId: '$cut', usd: 2 },
     ],
   });
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls.map(([, , relation]) => relation)).toEqual([
+    RelationType.Thread,
+    null,
+    RelationType.Thread,
+    null,
+  ]);
 });
 
 it('rejects the parent segment when its cutoff is known redacted', async () => {

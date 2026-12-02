@@ -102,6 +102,8 @@ import {
 } from './TimelineViewport';
 import type { RoomTimelineProps } from './RoomTimeline';
 
+let loadedCostModule: typeof import('../threads/loadFullThreadConversationCost') | undefined;
+
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 const NOOP_SEED_PORT: ThreadSeedOpenPort = { waitForExistingOrQueued: () => undefined };
 
@@ -386,33 +388,40 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const costRows = useLatestRef(readThreadEvents);
   const threadConversationCost = useMemo(() => {
-    const read: ReadConversationCost = (signal, publish) => {
-      const { signal: lifetime } = anySignal([signal, engine.scheduler.abortSignal()]);
-      if (lifetime.aborted) return;
-      publish({ status: 'loading' });
-      void import('../threads/loadFullThreadConversationCost')
-        .then(({ watchConversationCost }) => {
-          if (lifetime.aborted) return;
-          watchConversationCost(
-            {
-              mx,
-              room,
-              threadId,
-              cutoffEventId: forkAt,
-              liveEvents: costRows.current,
-              scheduler: engine.scheduler,
-              viewerId,
-              ignoredUserIds: ignoredUsersSet,
-            },
+    const args = {
+      mx,
+      room,
+      threadId,
+      cutoffEventId: forkAt,
+      scheduler: engine.scheduler,
+      viewerId,
+      ignoredUserIds: ignoredUsersSet,
+    };
+    const read: ReadConversationCost = (signal, publish, options) => {
+      const { signal: lifetime, cleanup } = anySignal([signal, engine.scheduler.abortSignal()]);
+      if (lifetime.aborted) return cleanup();
+      lifetime.addEventListener('abort', cleanup, { once: true });
+      const start = (module: NonNullable<typeof loadedCostModule>) => {
+        loadedCostModule = module;
+        if (!lifetime.aborted)
+          module.watchConversationCost(
+            { ...args, liveEvents: costRows.current },
             lifetime,
-            publish
+            publish,
+            options
           );
-        })
-        .catch(() => {
+      };
+      if (loadedCostModule) start(loadedCostModule);
+      else {
+        publish({ status: 'loading' });
+        void import('../threads/loadFullThreadConversationCost').then(start).catch(() => {
+          lifetime.removeEventListener('abort', cleanup);
+          cleanup();
           if (!lifetime.aborted) publish({ status: 'failed' });
         });
+      }
     };
-    return { read };
+    return { read, peek: () => loadedCostModule?.peekCachedConversationCost(args) };
   }, [costRows, engine.scheduler, forkAt, ignoredUsersSet, mx, room, threadId, viewerId]);
   const approvalTimeline = useThreadApprovalTimeline(
     ownThreadEvents,
