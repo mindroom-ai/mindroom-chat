@@ -11,7 +11,6 @@ import { getSpacePath, withSearchParam } from '../routes/pathUtils';
 const readMention = (pill: HTMLElement) => ({
   id: pill.getAttribute('data-mention-id'),
   eventId: pill.getAttribute('data-mention-event-id') ?? undefined,
-  threadId: pill.getAttribute('data-mention-thread-id'),
   viaServers: pill.getAttribute('data-mention-via')?.split(',').filter(Boolean),
 });
 
@@ -25,18 +24,16 @@ const resolveMentionedRoom = (client: MatrixClient, mentionId: string): string |
  * The click handler for mention pills, which carry the mentioned ID in `data-mention-id` (with an
  * optional event in `data-mention-event-id` and routing servers in `data-mention-via`): a user
  * opens their profile in `roomId`; a joined room opens directly (at the event when given, or on
- * its lobby for a space without an event). A summarized thread pill carries its resolved root in
- * `data-mention-thread-id` and opens that thread directly in a joined room. A room that is not
- * joined opens its room route (using the known room ID when the client already has it, else the
- * mentioned ID or alias) with `viaServers` intact so `RoomRoute` can show the join preview.
+ * its lobby for a space without an event); and an unjoined or non-joined room navigates to its
+ * room route (using the known room ID when the client already has it, else the mentioned ID or
+ * alias) with `viaServers` intact so `RoomRoute` can resolve the alias and show the join preview.
  * That route is in the section `roomPath` picks, so a room of the selected space stays beside the
  * space's rooms; a space the client holds, such as one it is invited to, opens on its own space
  * route when no event is linked.
  */
 export const useMentionClickHandler = (roomId: string): MouseEventHandler<HTMLElement> => {
   const client = useMatrixClient();
-  const { navigatePath, navigateRoom, navigateRoomThread, navigateSpace, roomPath } =
-    useRoomNavigate();
+  const { navigatePath, navigateRoom, navigateSpace, roomPath } = useRoomNavigate();
   const openProfile = useOpenUserRoomProfile();
   const spaceRoomId = useSpaceOptionally()?.roomId;
 
@@ -64,14 +61,6 @@ export const useMentionClickHandler = (roomId: string): MouseEventHandler<HTMLEl
           navigateSpace(knownRoom.roomId);
           return;
         }
-        if (mention.threadId && !knownRoom.isSpaceRoom()) {
-          navigateRoomThread(
-            knownRoom.roomId,
-            mention.threadId,
-            mention.eventId === mention.threadId ? undefined : mention.eventId
-          );
-          return;
-        }
         navigateRoom(knownRoom.roomId, mention.eventId);
         return;
       }
@@ -90,16 +79,6 @@ export const useMentionClickHandler = (roomId: string): MouseEventHandler<HTMLEl
         })
       );
     },
-    [
-      client,
-      navigatePath,
-      navigateRoom,
-      navigateRoomThread,
-      navigateSpace,
-      openProfile,
-      roomId,
-      roomPath,
-      spaceRoomId,
-    ]
+    [client, navigatePath, navigateRoom, navigateSpace, openProfile, roomId, roomPath, spaceRoomId]
   );
 };

@@ -25,10 +25,11 @@ import {
 // A link to a message (a matrix.to permalink, or the app's own link) whose text is the link
 // itself reads as a pill. Thread pills show an icon and the summary (plus the room name across
 // rooms), or "Thread in #room" without a summary. Other pills name the room as before, and a link
-// with text of its own keeps it. Only the summary truncates; the pill opens the thread in the
-// same tab. In a plain room (messages sent through the API) and an encrypted one (sent from the
-// browser), on a desktop (1280 by 800) and a phone (390 by 844, touch), in Chromium and, when
-// PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit. The reader has 26 rooms.
+// with text of its own keeps it. The room name stays whole when the summary truncates, and the
+// pill opens its room at the linked message in the same tab. The cases cover plain and encrypted
+// source rooms (messages sent through the API and browser, respectively), desktop (1280 by 800),
+// phone (390 by 844, touch), and Chromium and WebKit (with PLAYWRIGHT_WEBKIT_EXECUTABLE).
+// The reader has 26 rooms.
 // Set MESSAGE_LINK_SHOTS=<directory> to save a screenshot of each room.
 const PASSWORD = 'message-link-pills-spec-password';
 const RUN = Date.now().toString(36);
@@ -44,7 +45,8 @@ const TARGET_ROOM = 'Harbor operations';
 const SHORT_TITLE = 'Crane repair plan';
 const LONG_TITLE =
   'Crane repair plan for the next shift: inspect the hoist, replace the worn pulley, check the boom and brakes, schedule a load test and write up the results before reopening the berth';
-const ROOM_SUFFIX = `· #${TARGET_ROOM}`;
+const ROOM_LABEL = `#${TARGET_ROOM}`;
+const ROOM_SUFFIX = `· ${ROOM_LABEL}`;
 const SAME_ROOM_ROOT = 'Do we have the crane repair schedule?';
 const AFTER_LINK = 'for details.';
 const THREAD_ROOT = 'Crane maintenance plan for next week, details in this thread.';
@@ -165,7 +167,7 @@ const postings = (seeded: Seeded, origin: string, sameRoomRoot: string) =>
     {
       before: 'Next shift:',
       href: matrixTo(seeded.targetRoomId, seeded.untitled),
-      reads: `Thread in #${TARGET_ROOM}`,
+      reads: `Thread in ${ROOM_LABEL}`,
       thread: true,
     },
     {
@@ -174,7 +176,7 @@ const postings = (seeded: Seeded, origin: string, sameRoomRoot: string) =>
       href: `${origin}/${encodeURIComponent(seeded.targetRoomId)}/${encodeURIComponent(
         seeded.notice
       )}?via=localhost`,
-      reads: `Message in #${TARGET_ROOM}`,
+      reads: `Message in ${ROOM_LABEL}`,
     },
     {
       before: 'Someone else wrote:',
@@ -210,9 +212,12 @@ const measure = (link: Locator) =>
     const title = anchor.querySelector('bdi');
     const titleStyle = title && getComputedStyle(title);
     const suffix = title?.nextElementSibling;
+    const suffixBox = suffix?.getBoundingClientRect();
+    // A visible suffix can still clip its text at its own width cap.
     const range = document.createRange();
     if (suffix) range.selectNodeContents(suffix);
     const suffixText = range.getBoundingClientRect();
+    const labelElement = title ?? anchor;
     // Neighbors may wrap. Compare glyph centers on the same line, not the pill's border to text.
     const middle = (rect: DOMRect) => (rect.top + rect.bottom) / 2;
     const offsets = first
@@ -237,11 +242,12 @@ const measure = (link: Locator) =>
         title.scrollWidth > title.clientWidth &&
         titleStyle?.textOverflow === 'ellipsis' &&
         ['hidden', 'clip'].includes(titleStyle.overflowX),
-      suffixFits:
-        !!title &&
-        suffixText.width > 0 &&
-        suffixText.left >= title.getBoundingClientRect().right - 1 &&
-        suffixText.right <= box.right + 1,
+      roomFits:
+        title && suffixBox
+          ? suffixText.width > 0 &&
+            suffixText.left >= title.getBoundingClientRect().right - 1 &&
+            suffixText.right <= Math.min(suffixBox.right, box.right) + 1
+          : labelElement.scrollWidth <= labelElement.clientWidth + 1,
     };
   });
 
@@ -309,10 +315,12 @@ const checkPill = async (page: Page, post: ReturnType<typeof postings>[number], 
   } else {
     await expect(link.locator('svg')).toHaveCount(0);
   }
+  if (post.reads.endsWith(ROOM_LABEL)) {
+    if (summary) await expect(link.getByText(ROOM_LABEL, { exact: true })).toBeVisible();
+    expect(box.roomFits, `the room name stays unclipped: ${where}`).toBe(true);
+  }
   if (summary === LONG_TITLE) {
-    await expect(link.getByText(ROOM_SUFFIX, { exact: true })).toBeVisible();
     expect(box.titleClipped, `the long title has an ellipsis: ${where}`).toBe(true);
-    expect(box.suffixFits, `the divider and room stay within the pill: ${where}`).toBe(true);
   }
 };
 
@@ -378,22 +386,20 @@ const check = async (
   }
   await shoot(page, testInfo, `${engine}-${form}-${kind}`);
 
-  // Even in the default chronological room, the summarized pill opens the thread in the same tab.
+  // The thread link opens its room at the thread's first message, in the same tab.
   const threadLink = messageRow(page, posts[0].before).locator('a[data-mention-event-id]');
-  await expect(threadLink).toHaveAttribute('data-mention-thread-id', seeded.root);
   if (form === 'phone') await threadLink.tap();
   else await threadLink.click();
-  await expect
-    .poll(() => new URL(page.url()).searchParams.get('threadId'), { timeout: 30_000 })
-    .toBe(seeded.root);
-  expect(decodeURIComponent(new URL(page.url()).pathname)).toBe(`/home/${seeded.targetRoomId}`);
-  const threadColumn = page.getByTestId('thread-column');
-  await expect(threadColumn.locator('[data-thread-context-summary]')).toHaveText(SHORT_TITLE, {
+  await expect(page).toHaveURL(
+    (url) => {
+      const path = decodeURIComponent(url.pathname);
+      return path.includes(seeded.targetRoomId) && path.includes(seeded.root);
+    },
+    { timeout: 30_000 }
+  );
+  await expect(page.locator(`[data-message-id="${seeded.root}"]`)).toBeVisible({
     timeout: 30_000,
   });
-  await expect(
-    threadColumn.locator(`[data-message-id="${seeded.root}"]`).filter({ visible: true })
-  ).toBeVisible({ timeout: 30_000 });
   expect(page.context().pages()).toHaveLength(1);
 };
 

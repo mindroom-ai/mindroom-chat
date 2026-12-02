@@ -243,27 +243,6 @@ describe('cache work of a redaction', () => {
     expect([...summaries.keys()]).toEqual(['$b']);
   });
 
-  it('does not reload a summary revision after its edit is redacted', async () => {
-    const editedTitle = {
-      summaryText: 'Revised plan',
-      eventId: '$notice',
-      replacingEventId: '$title-edit',
-    };
-    await saveCachedThreadSummary(SESSION_ID, ROOM_ID, '$root', editedTitle);
-    expect((await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).get('$root')).toMatchObject(
-      editedTitle
-    );
-
-    expect(await redact('$title-edit')).toBeLessThanOrEqual(FEW);
-    expect((await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).has('$root')).toBe(false);
-
-    const original = { summaryText: 'Original plan', eventId: '$notice' };
-    await saveCachedThreadSummary(SESSION_ID, ROOM_ID, '$root', original);
-    expect((await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).get('$root')).toMatchObject(
-      original
-    );
-  });
-
   it('lists a row under the events it embeds now, not those it embedded', async () => {
     await saveRoomEventsToCache(SESSION_ID, ROOM_ID, [edited('$target', 3000, '$edit-1')]);
     await saveRoomEventsToCache(SESSION_ID, ROOM_ID, [edited('$target', 3000, '$edit-2')]);

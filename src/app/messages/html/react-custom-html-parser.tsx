@@ -18,7 +18,7 @@ import {
 } from 'html-react-parser';
 import { isTag, isText } from 'domhandler';
 import type { ChildNode, Element } from 'domhandler';
-import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import type { IntermediateRepresentation, Opts as LinkifyOpts } from 'linkifyjs';
 import { Icon, Icons, Text } from 'folds';
 import * as css from '../../rich-text/CustomHtml.css';
@@ -45,10 +45,9 @@ import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { EMOJI_PATTERN, createInsideUrlTest, isExplicitWebUrl } from '../../lib/regex';
 import { useMemberDisplayName } from '../../matrix/hooks/useMemberDisplayName';
 import { WithKatex } from '../../rich-text/lazyKatex';
-import { findReply } from '../../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import {
-  getLatestThreadSummaryInfoFromEventSources,
+  getNoticeTitle,
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
@@ -199,6 +198,26 @@ const unredactedSummary = (room: Room | null, info: ThreadSummaryInfo | undefine
   return info;
 };
 
+const getSdkNoticeTitle = (
+  room: Room,
+  rootId: string,
+  thread: Thread | null | undefined,
+  rootEvent: MatrixEvent | undefined
+) => {
+  const infos: ThreadSummaryInfo[] = [];
+  const collect = (event: MatrixEvent) => {
+    const info = getNoticeTitle(room, rootId, event, true);
+    if (info) infos.push(info);
+  };
+  const events = thread?.events;
+  const timeline = thread?.timeline;
+  if (events !== timeline) events?.forEach(collect);
+  timeline?.forEach(collect);
+  const bundledTitle = rootEvent && getBundledThreadPreviews(room, rootEvent).title;
+  if (bundledTitle) collect(bundledTitle);
+  return pickLatestThreadSummaryInfo(...infos);
+};
+
 /** An auto-labeled link names the thread if known, or the message's destination otherwise. */
 function MessageLinkPill({
   client,
@@ -226,38 +245,15 @@ function MessageLinkPill({
   });
   const rootThread = room?.getThread(eventId);
   const indexedEvent = rootThread?.rootEvent ?? room?.findEventById(eventId);
-  const detachedThread =
-    room && !rootThread && !indexedEvent
-      ? room
-          .getThreads?.()
-          .find(
-            (thread) =>
-              findReply(thread, eventId) ||
-              getBundledThreadPreviews(room, thread.rootEvent).reply?.getId() === eventId
-          )
-      : undefined;
-  const threadRootId = rootThread ? eventId : (indexedEvent?.threadRootId ?? detachedThread?.id);
-  const sharedSummary = room ? summaryMap.get(threadRootId ?? eventId) : undefined;
-  const liveThread =
-    rootThread ?? detachedThread ?? (threadRootId ? room?.getThread(threadRootId) : undefined);
+  const threadRootId = rootThread ? eventId : indexedEvent?.threadRootId;
+  const rootId = threadRootId ?? eventId;
+  const sharedSummary = summaryMap.get(rootId);
+  const liveThread = rootThread ?? (threadRootId ? room?.getThread(threadRootId) : undefined);
   const rootEvent =
-    liveThread?.rootEvent ??
-    (threadRootId ? room?.findEventById(threadRootId) : undefined) ??
-    indexedEvent;
-  const bundledTitle =
-    room && rootEvent ? getBundledThreadPreviews(room, rootEvent).title : undefined;
-  const canCarrySummary = (event: MatrixEvent) =>
-    !event.isRedacted() && !event.isRelation(RelationType.Replace);
-  const events = liveThread?.events;
-  const timeline = liveThread?.timeline;
-  const sdkSummary = getLatestThreadSummaryInfoFromEventSources(
-    events === timeline ? undefined : events?.filter(canCarrySummary),
-    timeline?.filter(canCarrySummary),
-    bundledTitle ? [bundledTitle] : undefined
-  );
+    liveThread?.rootEvent ?? (rootId === eventId ? indexedEvent : room?.findEventById(rootId));
   const title = pickLatestThreadSummaryInfo(
     unredactedSummary(room, sharedSummary),
-    unredactedSummary(room, sdkSummary)
+    room ? getSdkNoticeTitle(room, rootId, liveThread, rootEvent) : undefined
   )?.summaryText;
   const summaryText = title ? revealDirectionControls(title.trim()) : undefined;
   const place = room?.name
@@ -279,7 +275,6 @@ function MessageLinkPill({
         anchorProps.className
       )}
       title={summaryText ? `${summaryText}\n${href}` : href}
-      data-mention-thread-id={summaryText ? (threadRootId ?? eventId) : undefined}
     >
       {threadLabel ? (
         <>
@@ -289,7 +284,7 @@ function MessageLinkPill({
           </bdi>
           {summaryText && place && roomId !== viewedRoomId && (
             <span className={css.ThreadMessageLinkRoom}>
-              {' · '}
+              {'\u00a0·\u00a0'}
               <bdi dir="auto">{place}</bdi>
             </span>
           )}

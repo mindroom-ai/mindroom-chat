@@ -23,8 +23,6 @@ import {
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveCachedThreadSummaries } from '../../event-store/cache/db';
-import { createEngineWriteThrough } from '../../event-store/engine/engineWriteThrough';
-import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import * as threadSummaryState from '../../event-store/threads/threadSummaryState';
 import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
@@ -365,63 +363,18 @@ describe('thread titles a device did not see arrive', () => {
     expect(f.title()).toBe(TITLE);
   });
 
-  it('publishes a title learned from a background thread list and hides its stale bundle after redaction', async () => {
+  it('learns the bundled title from a background thread list with a newer ordinary reply', async () => {
     const f = fixture(() => []);
     await f.start();
     await f.deliver([]);
-    await ensureThreadSummaryStateLoaded(sessionId, roomId);
-    const titles: Array<string | undefined> = [];
-    const stop = subscribeToThreadSummaryState(sessionId, roomId, () => {
-      titles.push(stored()?.summaryText);
-    });
-    stops.push(stop);
     const room = f.room();
     const map = f.mx.getEventMapper({ decrypt: false });
-    const raw = listedRoot(laterQuestion(), 3, titleNotice());
-    const staleRoot = map(raw);
-    room.processListedThreadRoots([staleRoot], true);
+    room.processListedThreadRoots([map(listedRoot(laterQuestion(), 3, titleNotice()))], true);
     await settle();
     const thread = defined(room.getThread(rootId), 'the listed thread');
     expect(thread.replyToEvent?.getId()).toBe('$later');
     expect(room.findEventById('$title')).toBeUndefined();
-    expect(titles).toEqual([TITLE]);
-
-    const denied = map({
-      ...message('$denied', 700, {}, '@outsider:elsewhere.example'),
-      type: 'm.room.redaction',
-      redacts: '$title',
-    });
-    room.tryApplyRedaction(denied, [denied]);
-    expect(denied.getAssociatedId()).toBeUndefined();
-    expect(getBundledThreadPreviews(room, staleRoot).title?.getId()).toBe('$title');
-
-    const redaction = map({
-      ...message('$redaction', 800, {}),
-      type: 'm.room.redaction',
-      redacts: '$title',
-    });
-    const pending = map(structuredClone(redaction.event));
-    pending.setStatus(EventStatus.SENDING);
-    room.tryApplyRedaction(pending);
-    expect(getBundledThreadPreviews(room, staleRoot).title?.getId()).toBe('$title');
-
-    room.tryApplyRedaction(redaction, [redaction]);
-    const writer = createEngineWriteThrough({ sessionId, persist: () => {} });
-    writer.handleLiveEvent(redaction, room, {
-      kind: 'timeline',
-      roomId,
-      liveEvent: true,
-      toStartOfTimeline: false,
-    });
-    await Promise.resolve();
-    expect(titles).toEqual([TITLE, undefined]);
-    expect(getBundledThreadPreviews(room, staleRoot).title).toBeUndefined();
-    expect(f.title()).not.toBe(TITLE);
-
-    room.processListedThreadRoots([map(structuredClone(raw))], true);
-    await settle();
-    expect(titles).toEqual([TITLE, undefined]);
-    expect(f.title()).not.toBe(TITLE);
+    expect(stored()?.summaryText).toBe(TITLE);
   });
 
   it('keeps the title a loaded page held', async () => {
@@ -595,19 +548,6 @@ describe('thread titles a device did not see arrive', () => {
     expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(1);
     f.mx.emit(ClientEvent.DeleteRoom, roomId);
     expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
-  });
-
-  it('does not publish a detached latest title decrypted after its redaction', async () => {
-    const f = await loadedThread();
-    const title = titleNotice();
-    const detached = new MatrixEvent(encrypted(title));
-    vi.spyOn(f.thread, 'replyToEvent', 'get').mockReturnValue(detached);
-    f.watch();
-    expect(f.room().findEventById('$title')).toBeUndefined();
-
-    f.redact('$title');
-    await decrypt(detached, title);
-    expect(stored()).toBeUndefined();
   });
 
   it('does not republish a redacted title from its detached overview copy', async () => {

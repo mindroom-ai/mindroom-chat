@@ -9,13 +9,12 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { watchRoomThreads } from '../../matrix/watchRoomThreads';
 import {
-  getThreadSummaryEventInfo,
+  getNoticeTitle,
   getThreadSummaryInfo,
   hasThreadSummary,
-  isThreadSummaryEvent,
+  isUndecrypted,
   THREAD_SUMMARY_METADATA_KEY,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
@@ -32,10 +31,6 @@ import {
 // A device can learn a title from room state, a loaded notice, or a server bundle, including
 // the latest-event wrapper. Persist it so a later reply or reload doesn't lose it.
 // Encrypted rooms publish titles through encrypted notices only.
-
-const isUndecrypted = (event: MatrixEvent): boolean =>
-  event.isEncrypted() &&
-  (event.isBeingDecrypted() || event.isDecryptionFailure() || event.getClearContent() === null);
 
 const getThreadRootId = (event: MatrixEvent): string | undefined => {
   if (event.threadRootId) return event.threadRootId;
@@ -68,31 +63,6 @@ const findAppliedEditTarget = (room: Room, edit: MatrixEvent): MatrixEvent | und
     }
   }
   return undefined;
-};
-
-const getNoticeTitle = (room: Room, rootId: string, event: MatrixEvent, checkCanonical = false) => {
-  if (
-    event.status !== null ||
-    isUndecrypted(event) ||
-    event.isRedacted() ||
-    event.isRelation(RelationType.Replace) ||
-    !isThreadSummaryEvent(event)
-  )
-    return undefined;
-  // The content guard hides failed edits, but the SDK still exposes their timestamp.
-  const edit = getAppliedEdit(event);
-  if (edit && (isUndecrypted(edit) || edit.isRedacted())) return undefined;
-  const id = event.getId();
-  const editId = edit?.getId() ?? event.replacingEventId();
-  if (!id || id === rootId || (editId && room.redactedBundledEdits.has(editId))) return undefined;
-  // Only detached copies need a separate check against the room's redaction evidence.
-  if (
-    checkCanonical &&
-    (isKnownRedactedEventId(room, id) || (editId && isKnownRedactedEventId(room, editId)))
-  )
-    return undefined;
-  const info = getThreadSummaryEventInfo(event);
-  return info?.summaryText && info.eventTs !== undefined ? info : undefined;
 };
 
 const isExcludedRevision = (info: ThreadSummaryInfo, excluded?: ThreadSummaryInfo): boolean => {
@@ -192,8 +162,7 @@ const keepStateTitles = (sessionId: string, room: Room): (() => void) => {
     if (event.getType() !== THREAD_SUMMARY_METADATA_KEY || !threadRootId?.startsWith('$')) return;
     if (room.hasEncryptionStateEvent()) return;
     const info = getStateTitle(event);
-    if (info && (!info.eventId || !isKnownRedactedEventId(room, info.eventId)))
-      storeThreadSummaryInState(sessionId, room.roomId, threadRootId, info);
+    if (info) storeThreadSummaryInState(sessionId, room.roomId, threadRootId, info);
   };
   room.currentState.getStateEvents(THREAD_SUMMARY_METADATA_KEY).forEach(save);
   room.on(RoomStateEvent.Events, save);

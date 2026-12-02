@@ -227,7 +227,6 @@ export type CachedRoomLedgerRecord = {
 export type CachedThreadSummaryRecord = {
   eventTs?: number;
   eventId?: string;
-  replacingEventId?: string;
   isManual?: boolean;
   cacheKey: string;
   roomId: string;

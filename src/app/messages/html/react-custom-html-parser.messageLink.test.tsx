@@ -1,14 +1,17 @@
 import parse from 'html-react-parser';
 import { Icon, Icons } from 'folds';
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   clearThreadSummarySharedState,
   forgetRedactedThreadSummaries,
   storeThreadSummaryInState,
 } from '../../event-store/threads/threadSummaryState';
 import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
+import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import {
   LINKIFY_OPTS,
   factoryRenderLinkifyWithMention,
@@ -53,8 +56,9 @@ const LINK = (room: string, event: string) => `https://matrix.to/#/${room}/${eve
 const TITLE = 'Prepare the launch checklist';
 const TITLE_ID = '$notice';
 let sessionId: string | undefined;
-let thread: { events?: MatrixEvent[]; timeline?: MatrixEvent[]; replyToEvent?: MatrixEvent } | null = {};
+let thread: { events?: MatrixEvent[]; timeline?: MatrixEvent[] } | null = {};
 let rootEvent: MatrixEvent | undefined;
+let encryptedRoom = false;
 
 const reply = new MatrixEvent({
   event_id: REPLY_ID,
@@ -64,9 +68,9 @@ const reply = new MatrixEvent({
   origin_server_ts: 900,
   content: { msgtype: 'm.text', 'm.relates_to': { rel_type: 'm.thread', event_id: ROOT_ID } },
 });
-const titleEvent = (body = TITLE, eventTs = 1000) =>
+const titleEvent = (body = TITLE, eventTs = 1000, eventId = TITLE_ID) =>
   new MatrixEvent({
-    event_id: TITLE_ID,
+    event_id: eventId,
     room_id: ROOM_ID,
     sender: '@writer:example.org',
     type: 'm.room.message',
@@ -85,7 +89,7 @@ const storeTitle = (event = titleEvent()) => {
 
 const getThread = (eventId: string) =>
   eventId === ROOT_ID && thread
-    ? { ...thread, id: ROOT_ID, rootEvent, findEventById: () => undefined }
+    ? { ...thread, rootEvent, findEventById: () => undefined }
     : null;
 
 /** A client in one room, "Harbor operations", whose thread `$root` holds `$reply`. */
@@ -96,12 +100,9 @@ const client = {
           roomId,
           name: 'Harbor operations',
           getThread,
-          getThreads: () => {
-            const current = getThread(ROOT_ID);
-            return current ? [current] : [];
-          },
+          hasEncryptionStateEvent: () => encryptedRoom,
           findEventById: (eventId: string) => {
-            if (eventId === REPLY_ID) return thread?.replyToEvent ? undefined : reply;
+            if (eventId === REPLY_ID) return reply;
             if (eventId === ROOT_ID) return rootEvent;
             return thread?.events?.find((event) => event.getId() === eventId);
           },
@@ -122,6 +123,7 @@ afterEach(() => {
   sessionId = undefined;
   thread = {};
   rootEvent = undefined;
+  encryptedRoom = false;
 });
 
 const render = (node: React.ReactNode) => {
@@ -152,6 +154,8 @@ const mention = (href: string, content?: React.ReactNode) =>
   renderMatrixMention(client, ROOM_ID, href, makeMentionCustomProps(), content);
 
 describe('links to messages', () => {
+  beforeAll(installEventContentGuard);
+
   it('name the room and keep the URL as their title instead of showing it', () => {
     const href = LINK(ROOM_ID, PLAIN_ID);
     const root = render(mention(href));
@@ -160,7 +164,6 @@ describe('links to messages', () => {
     expect(linkOf(root).props.className).toBe('Mention MessageLinkPill');
     expect(linkOf(root).props['data-mention-id']).toBe(ROOM_ID);
     expect(linkOf(root).props['data-mention-event-id']).toBe(PLAIN_ID);
-    expect(linkOf(root).props['data-mention-thread-id']).toBeUndefined();
   });
 
   it('renders canonical Universal Links as MessageLinkPill even on another origin', () => {
@@ -258,7 +261,6 @@ describe('links to messages', () => {
       const root = render(mention(href));
       expect(textOf(root)).toBe('Thread in #Harbor operations');
       expect(linkOf(root).props.title).toBe(href);
-      expect(linkOf(root).props['data-mention-thread-id']).toBeUndefined();
       expect(linkOf(root).findByType(Icon).props).toMatchObject({
         src: Icons.Thread,
         'aria-hidden': true,
@@ -267,9 +269,9 @@ describe('links to messages', () => {
   });
 
   it.each([
-    [OTHER_ROOM_ID, ROOM_ID, ROOT_ID, ' · #Harbor operations'],
+    [OTHER_ROOM_ID, ROOM_ID, ROOT_ID, '\u00a0·\u00a0#Harbor operations'],
     [ROOM_ID, ALIAS, ROOT_ID, ''],
-    [OTHER_ROOM_ID, ROOM_ID, REPLY_ID, ' · #Harbor operations'],
+    [OTHER_ROOM_ID, ROOM_ID, REPLY_ID, '\u00a0·\u00a0#Harbor operations'],
   ])(
     'labels an event in %s linking to %s/%s with its thread title',
     (viewed, room, event, suffix) => {
@@ -288,37 +290,46 @@ describe('links to messages', () => {
     expect(textOf(render(mention(LINK(ROOM_ID, ROOT_ID))))).toBe('Revised checklist');
   });
 
-  it('resolves the latest reply of an unopened thread before its timeline is loaded', () => {
-    thread = { replyToEvent: reply };
-    storeTitle();
-    const href = LINK(ROOM_ID, REPLY_ID);
-    const root = render(mention(href));
-    expect(textOf(root)).toBe(TITLE);
-    expect(linkOf(root).props['data-mention-event-id']).toBe(REPLY_ID);
-    expect(linkOf(root).props['data-mention-thread-id']).toBe(ROOT_ID);
-  });
-
-  it('resolves the bundled conversational reply when the latest event is the title', () => {
-    const title = titleEvent();
-    thread = { replyToEvent: title };
-    rootEvent = new MatrixEvent({
-      event_id: ROOT_ID,
+  it('ignores the misleading timestamp from an unreadable edit in an encrypted room', async () => {
+    encryptedRoom = true;
+    const older = titleEvent('Title A', 1000);
+    const newer = titleEvent('Title B', 2000, '$newer');
+    const edit = new MatrixEvent({
+      event_id: '$edit',
       room_id: ROOM_ID,
-      type: 'm.room.message',
-      unsigned: {
-        'm.relations': {
-          'm.thread': {
-            latest_event: title.event,
-            'io.mindroom.title': title.event,
-            'io.mindroom.latest_reply': reply.event,
-          },
-        },
-      },
+      sender: older.getSender(),
+      type: 'm.room.encrypted',
+      origin_server_ts: 3000,
+      content: { 'm.relates_to': { rel_type: 'm.replace', event_id: TITLE_ID } },
     });
-    const root = render(mention(LINK(ROOM_ID, REPLY_ID)));
-    expect(textOf(root)).toBe(TITLE);
-    expect(linkOf(root).props['data-mention-event-id']).toBe(REPLY_ID);
-    expect(linkOf(root).props['data-mention-thread-id']).toBe(ROOT_ID);
+    const decrypt = async (notice: MatrixEvent, replacement?: MatrixEvent) => {
+      const event = new MatrixEvent({
+        ...notice.event,
+        type: 'm.room.encrypted',
+        content: { 'm.relates_to': notice.getOriginalContent()['m.relates_to'] },
+        unsigned: replacement ? { 'm.relations': { 'm.replace': replacement.event } } : {},
+      });
+      await event.attemptDecryption({
+        decryptEvent: async () => ({ clearEvent: notice.event }),
+      } as never);
+      if (replacement) event.makeReplaced(replacement);
+      return event;
+    };
+    const a = await decrypt(older, edit);
+    const b = await decrypt(newer);
+    await edit.attemptDecryption({
+      decryptEvent: () =>
+        Promise.reject(
+          new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'withheld')
+        ),
+    } as never);
+    expect(edit.isDecryptionFailure()).toBe(true);
+    expect(a.replacingEvent()).toBeNull();
+    expect(getAppliedEdit(a)).toBe(edit);
+    // Without the shared acceptance check, the SDK's bundled timestamp puts A ahead of B.
+    expect(getThreadSummaryEventInfo(a)).toMatchObject({ summaryText: 'Title A', eventTs: 3000 });
+    thread = { events: [a, b] };
+    expect(textOf(render(mention(LINK(ROOM_ID, ROOT_ID))))).toBe('Title B');
   });
 
   it('does not use a standalone replacement as a title without its base notice', () => {
