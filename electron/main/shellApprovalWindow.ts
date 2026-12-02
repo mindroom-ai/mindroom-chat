@@ -4,15 +4,47 @@ import { APP_ORIGIN } from './bundleProtocol';
 import { guardWebContents, isShellApprovalUrl } from './security';
 
 const WINDOW_WIDTH = 640;
-const WINDOW_HEIGHT = 520;
 const MIN_WINDOW_WIDTH = 460;
-const MIN_WINDOW_HEIGHT = 360;
+const COMPACT_WINDOW_HEIGHT = 340;
+const MAX_WINDOW_HEIGHT = 540;
+const MIN_WINDOW_HEIGHT = 300;
 const EDGE_MARGIN = 20;
 
 const fitWindowDimension = (available: number, preferred: number, minimum: number) => {
   const min = Math.min(minimum, available);
   const size = Math.max(min, Math.min(preferred, available - 2 * EDGE_MARGIN));
   return { size, min, margin: Math.min(EDGE_MARGIN, (available - size) / 2) };
+};
+
+export const computeShellApprovalWindowBounds = (
+  workArea: Electron.Rectangle,
+  pending: DesktopAccessShellPending | null
+) => {
+  const command = pending?.command ?? '';
+  const visualLines = command
+    .split('\n')
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 72)), 0);
+  // Command bodies show interior tabs and newlines without a warning; metadata is single-line.
+  // eslint-disable-next-line no-control-regex -- detect control characters for the height estimate.
+  const commandNeedsExtra = /[^\x09\x0a\x20-\x7e]|[ \t](?:\n|$)/.test(command);
+  const metadataNeedsExtra = [pending?.cwd, pending?.agent_name, pending?.requester_id].some(
+    (field) => field && (/[^ -~]/.test(field) || field.endsWith(' '))
+  );
+  const extraHeight = commandNeedsExtra || metadataNeedsExtra ? 90 : 0;
+  const preferredHeight = Math.min(
+    MAX_WINDOW_HEIGHT,
+    Math.max(COMPACT_WINDOW_HEIGHT, 240 + visualLines * 19 + extraHeight)
+  );
+  const width = fitWindowDimension(workArea.width, WINDOW_WIDTH, MIN_WINDOW_WIDTH);
+  const height = fitWindowDimension(workArea.height, preferredHeight, MIN_WINDOW_HEIGHT);
+  return {
+    x: Math.round(workArea.x + workArea.width - width.size - width.margin),
+    y: Math.round(workArea.y + height.margin),
+    width: width.size,
+    height: height.size,
+    minWidth: width.min,
+    minHeight: height.min,
+  };
 };
 
 export type ShellApprovalWindowOptions = {
@@ -58,18 +90,9 @@ export const createShellApprovalWindow = (
     if (panel.isVisible()) panel.hide();
   };
 
-  const createWindow = (): BrowserWindow => {
-    const workArea = screen.getPrimaryDisplay().workArea;
-    const width = fitWindowDimension(workArea.width, WINDOW_WIDTH, MIN_WINDOW_WIDTH);
-    const height = fitWindowDimension(workArea.height, WINDOW_HEIGHT, MIN_WINDOW_HEIGHT);
-
+  const createWindow = (pending: DesktopAccessShellPending): BrowserWindow => {
     const panel = new BrowserWindow({
-      x: Math.round(workArea.x + workArea.width - width.size - width.margin),
-      y: Math.round(workArea.y + height.margin),
-      width: width.size,
-      height: height.size,
-      minWidth: width.min,
-      minHeight: height.min,
+      ...computeShellApprovalWindowBounds(screen.getPrimaryDisplay().workArea, pending),
       resizable: true,
       minimizable: false,
       maximizable: false,
@@ -77,6 +100,8 @@ export const createShellApprovalWindow = (
       frame: false,
       backgroundColor: '#1A1A1A',
       show: false,
+      // Keep the renderer's visibility state hidden until the window is presented.
+      paintWhenInitiallyHidden: false,
       webPreferences: {
         preload: options.preload,
         additionalArguments: ['--mindroom-shell-approval=1'],
@@ -101,11 +126,12 @@ export const createShellApprovalWindow = (
       }
     });
 
-    panel.once('ready-to-show', () => {
+    panel.webContents.once('did-finish-load', () => {
       ready = true;
       if (pendingShow && !panel.isDestroyed()) {
         pendingShow = false;
         presentInactive(panel);
+        notifyStatus();
       }
     });
     panel.on('close', (event) => {
@@ -126,20 +152,27 @@ export const createShellApprovalWindow = (
     return panel;
   };
 
-  const showInactive = (): void => {
+  const showInactive = (pending: DesktopAccessShellPending): void => {
     const existing = getWindow();
     if (!existing) {
       pendingShow = true;
-      createWindow();
+      createWindow(pending);
       return;
     }
+    if (existing.isVisible()) return;
+    const { minWidth, minHeight, ...bounds } = computeShellApprovalWindowBounds(
+      screen.getPrimaryDisplay().workArea,
+      pending
+    );
+    existing.setMinimumSize(minWidth, minHeight);
+    existing.setBounds(bounds);
     if (ready) presentInactive(existing);
     else pendingShow = true;
   };
 
   const syncPending = (pending: DesktopAccessShellPending | null): void => {
     if (pending) {
-      showInactive();
+      showInactive(pending);
       notifyStatus();
     } else {
       hide();

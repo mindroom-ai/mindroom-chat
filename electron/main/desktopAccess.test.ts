@@ -450,6 +450,7 @@ const makeFakeBrowserWindow = () => {
       visible = false;
       emitter.emit('closed');
     }),
+    setMinimumSize: vi.fn(),
     setBounds: vi.fn(),
     setAlwaysOnTop: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
@@ -1106,7 +1107,7 @@ describe('desktopAccess', () => {
         controllers: {},
       },
     });
-    panel.emit('ready-to-show');
+    panel.webContents.emit('did-finish-load');
     expect(panel.showInactive).toHaveBeenCalledTimes(1);
     expect(panel.show).not.toHaveBeenCalled();
     expect(panel.focus).not.toHaveBeenCalled();
