@@ -18,7 +18,9 @@ html[data-shell='desktop'][data-custom-titlebar][data-fullscreen] {
   --app-inset-top: 0px;
 }
 
-html[data-shell='desktop'][data-custom-titlebar][data-fullscreen][data-titlebar-controls] {
+html[data-shell='desktop'][data-custom-titlebar][data-fullscreen]:has(
+    #root [data-titlebar-controls]
+  ) {
   --app-inset-top: 36px;
 }
 

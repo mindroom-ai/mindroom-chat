@@ -189,11 +189,14 @@ export const installDesktopHistorySwipe = (
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)
       return reset(IGNORED);
     if (gesture?.kind === 'ignored') return;
-    const path = pathOf(e);
-    // The controls also mark <html> to reserve their inset, but only the strip blocks gestures.
-    if (path.some((el) => el.matches('[data-titlebar-drag], [data-titlebar-controls]:not(html)')))
-      return reset(IGNORED);
     if ((e as WheelEvent & { momentum?: boolean }).momentum) return finish(IGNORED);
+    const path = pathOf(e);
+    if (
+      path.some(
+        (el) => el.hasAttribute('data-titlebar-drag') || el.hasAttribute('data-titlebar-controls')
+      )
+    )
+      return reset(IGNORED);
     if (e.deltaX === 0 && e.deltaY === 0) return;
     if (gesture?.kind === 'claimed') {
       gesture.x += Math.abs(e.deltaX);

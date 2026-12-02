@@ -83,7 +83,6 @@ afterEach(() => {
   Reflect.deleteProperty(window, 'mindroomDesktop');
   Reflect.deleteProperty(window, 'navigation');
   document.documentElement.dir = '';
-  document.documentElement.removeAttribute('data-titlebar-controls');
   document.body.innerHTML = '';
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -239,8 +238,7 @@ describe('installDesktopHistorySwipe', () => {
     expect(backSpy).not.toHaveBeenCalled();
   });
 
-  it('ignores wheel swipes over titlebar buttons but not elsewhere when controls are mounted', () => {
-    document.documentElement.setAttribute('data-titlebar-controls', '');
+  it('ignores wheel swipes over titlebar buttons without cancelling an armed content swipe', () => {
     const controls = addEl('div', { 'data-titlebar-controls': '' });
     const button = addEl('button', {}, controls);
     install();
@@ -250,7 +248,8 @@ describe('installDesktopHistorySwipe', () => {
     expect(counts()).toEqual([0, 0]);
     expect(pill()).toBeNull();
 
-    swipe(BACK);
+    swipe(BACK, document.body, false);
+    wheel({ deltaX: -10, momentum: true }, button);
     expect(backSpy).toHaveBeenCalledOnce();
   });
 

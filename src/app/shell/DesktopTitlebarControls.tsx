@@ -88,11 +88,6 @@ function MacTitlebarControls() {
   const { canCollapse, collapsed, setCollapsed } = useDesktopPageNav();
   const fillsWindow = Boolean(usePluginPage()?.page.fillsWindow);
   const { canGoBack, canGoForward } = useHistoryAvailability();
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.setAttribute('data-titlebar-controls', '');
-    return () => root.removeAttribute('data-titlebar-controls');
-  }, []);
 
   return (
     <div className={css.Controls} data-titlebar-controls="">

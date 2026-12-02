@@ -18,7 +18,7 @@ vi.mock('../plugins/registry', () => ({
 
 const COLLAPSE = 'Collapse navigation panel';
 const EXPAND = 'Expand navigation panel';
-const CONTROLS = 'data-titlebar-controls';
+const CONTROLS = '[data-titlebar-controls]';
 
 const setCustomTitlebar = (customTitlebar: boolean) =>
   vi.stubGlobal('mindroomDesktop', { customTitlebar } satisfies Partial<DesktopBridge>);
@@ -59,19 +59,17 @@ describe('DesktopTitlebarControls', () => {
     setCustomTitlebar(false);
     const { container } = render(<DesktopTitlebarControls />);
     expect(container.childElementCount).toBe(0);
-    expect(document.documentElement.hasAttribute(CONTROLS)).toBe(false);
   });
 
-  it('renders the three controls and reserves the titlebar inset only while mounted', () => {
-    const { unmount } = render(frame());
-    expect(screen.getAllByRole('button')).toHaveLength(3);
+  it('marks the mounted strip for the fullscreen inset and renders three directional icons', () => {
+    const { container, unmount } = render(frame());
+    expect(container.querySelector(CONTROLS)?.querySelectorAll('button')).toHaveLength(3);
     for (const name of [COLLAPSE, 'Back', 'Forward']) {
       const icon = screen.getByRole('button', { name }).querySelector('svg[data-directional]');
       expect(icon).not.toBeNull();
     }
-    expect(document.documentElement.getAttribute(CONTROLS)).toBe('');
     unmount();
-    expect(document.documentElement.hasAttribute(CONTROLS)).toBe(false);
+    expect(container.querySelector(CONTROLS)).toBeNull();
   });
 
   it('toggles the sidebar, labels each state, and hides the toggle on narrow windows', () => {

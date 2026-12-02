@@ -575,8 +575,11 @@ test.describe('Electron desktop shell', () => {
 
   test('@homeserver keeps the signed-in macOS titlebar controls usable in windowed mode and fullscreen', async () => {
     test.skip(process.platform !== 'darwin', 'macOS custom titlebar only');
+    const homeserver = process.env.E2E_HOMESERVER_URL ?? DISPOSABLE_HOMESERVER;
     const suffix = crypto.randomBytes(8).toString('hex');
-    const user = await registerDisposableUser(`titlebar_${suffix}`, `Pass_${suffix}`);
+    const user = await registerDisposableUser(`titlebar_${suffix}`, `Pass_${suffix}`, {
+      homeserver,
+    });
     const session = await launchDesktop();
     const { app, page } = session;
     try {
@@ -585,7 +588,7 @@ test.describe('Electron desktop shell', () => {
         setup.getByRole('button', { name: 'Not now' }).click()
       );
       await loginWithPassword(page, {
-        homeserver: DISPOSABLE_HOMESERVER,
+        homeserver,
         username: user.username,
         password: user.password,
         baseUrl: APP_ORIGIN,
