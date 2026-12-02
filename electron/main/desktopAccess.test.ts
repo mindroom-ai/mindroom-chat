@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -67,7 +68,13 @@ import {
   registerDesktopAccessHandlers,
   type DesktopBridgeClient,
 } from './desktopAccess';
-import { loadConsent, setControllerFullAccess } from './desktopAccessConsent';
+import {
+  bindingFromStatus,
+  consentFilePath,
+  emptyConsent,
+  loadConsent,
+  setControllerFullAccess,
+} from './desktopAccessConsent';
 import { parseBrowserConfigRequest, parseDecideShellRequest } from './desktopAccessIpc';
 import { DesktopHelperError } from './desktopBridgeProcess';
 import {
@@ -147,6 +154,7 @@ const makeBaseStatus = (
     configured: false,
     mode: 'profile',
     cdp_url: null,
+    allow_loopback: null,
     executable_path: null,
     user_data_dir: null,
     runtime: 'available',
@@ -158,6 +166,17 @@ const makeBaseStatus = (
     ...overrides?.browser,
   },
 });
+
+const seedFullConsent = (
+  userDataDir: string,
+  status: DesktopAccessHelperStatus,
+  controllerKey: string,
+  agentName: string
+): void => {
+  const binding = bindingFromStatus(status, controllerKey);
+  if (!binding) throw new Error(`Test status does not have a binding for ${controllerKey}.`);
+  setControllerFullAccess(userDataDir, controllerKey, { binding, agentName });
+};
 
 const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
   let running = false;
@@ -196,6 +215,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           ...status.config.controllers.filter((c) => c.controller_key !== controllerKey),
           {
             controller_key: controllerKey,
+            pairing_id: randomUUID(),
             user_id: ctrl.user_id,
             device_id: ctrl.device_id,
             ed25519: ctrl.ed25519,
@@ -243,6 +263,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           enabled: boolean;
           mode?: 'profile' | 'cdp' | 'extension';
           cdp_url?: string | null;
+          allow_loopback?: boolean;
           executable_path?: string | null;
           user_data_dir?: string | null;
         };
@@ -251,6 +272,7 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           configured: false,
           mode: null,
           cdp_url: null,
+          allow_loopback: null,
           executable_path: null,
           user_data_dir: null,
           runtime: 'available' as const,
@@ -265,6 +287,10 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
           configured: browser.enabled,
           mode: 'mode' in browser ? (browser.mode ?? prev.mode) : prev.mode,
           cdp_url: 'cdp_url' in browser ? (browser.cdp_url ?? null) : prev.cdp_url,
+          allow_loopback:
+            'allow_loopback' in browser && typeof browser.allow_loopback === 'boolean'
+              ? browser.allow_loopback
+              : prev.allow_loopback,
           executable_path: browser.executable_path ?? null,
           user_data_dir: browser.user_data_dir ?? null,
           extension: browser.enabled ? 'disconnected' : 'disabled',
@@ -335,6 +361,18 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         if (!status.shell.enabled) {
           throw new DesktopHelperError('shell_denied', 'Shell access is disabled.');
         }
+        const key = parameters.controller_key;
+        if (typeof key === 'string') {
+          if (action === 'grant_shell') {
+            status.shell.controllers[key] = {
+              auto_approve_remaining_seconds: 0,
+              auto_approve_until_revoked: parameters.until_revoked === true,
+            };
+          } else delete status.shell.controllers[key];
+        } else if (action === 'revoke_shell') status.shell.controllers = {};
+        status.shell.auto_approve_until_revoked = Object.values(status.shell.controllers).some(
+          (entry) => entry.auto_approve_until_revoked
+        );
         emitStatus();
         return { status: structuredClone(status) };
       }
@@ -428,10 +466,353 @@ afterEach(() => {
 });
 
 describe('desktopAccess', () => {
+  const makeConsentHarness = () => {
+    const userDataDir = makeTempDir();
+    const storagePath = makeTempDir();
+    const fake = createFakeBridgeClient(makeBaseStatus());
+    const tray = makeFakeTrayInstance();
+    electronMocks.Tray.mockImplementation(function () {
+      return tray;
+    });
+    electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: false });
+    let now = 1_000_000;
+    const makeAccess = () =>
+      createDesktopAccess({
+        platform: 'darwin',
+        arch: 'arm64',
+        userDataDir,
+        storagePath,
+        preload: '/app/preload.cjs',
+        isQuitting: () => false,
+        enableLoginItem: true,
+        now: () => now,
+        resolution: { availability: 'available', binaryPath: '/fake/helper' },
+        createBridgeProcess: ({ onStatus }) => {
+          fake.setOnStatus(onStatus);
+          return fake.client;
+        },
+        onStatusChange: vi.fn(),
+        onOpenMainWindow: vi.fn(),
+        onOpenSettings: vi.fn(),
+      });
+    const access = makeAccess();
+    return {
+      access,
+      fake,
+      tray,
+      userDataDir,
+      storagePath,
+      makeAccess,
+      expireSetup: () => {
+        now += 180_001;
+      },
+    };
+  };
+
+  const grantFullAccess = async () => {
+    const h = makeConsentHarness();
+    const { access, fake, tray, userDataDir, storagePath, makeAccess } = h;
+    const pairReq = {
+      controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
+      allowedRequesterIds: ['@requester:example.test'],
+      allowedAgentNames: ['general'],
+      code: 'PAIR-CODE',
+    };
+    await access.start();
+    expect(fake.client.start).not.toHaveBeenCalled();
+    access.noteGesture();
+    const paired = await access.pair(pairReq);
+    if (!paired.ok) throw new Error(`Pairing failed: ${paired.code}`);
+    const { controllerKey } = paired.value;
+    expect(
+      await access.finishSetup({ controllerKey, mode: 'full', agentName: 'General' })
+    ).toMatchObject({ ok: true });
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Full Access (General)');
+    expect(loadConsent(userDataDir).managedLoginItem).toBe(true);
+
+    const goOffline = async () => {
+      await access.stop();
+      fake.setOnStatus(() => {});
+    };
+    const expectNoConsentOnRelaunch = async ({ responseOnly = false } = {}) => {
+      // A saved helper config still boots the helper even if Chat already cleared consent.
+      const configDir = path.join(storagePath, 'desktop_bridge');
+      fs.mkdirSync(configDir, { recursive: true });
+      fs.writeFileSync(path.join(configDir, 'native_config.json'), '{}');
+      fake.calls.length = 0;
+      tray.setToolTip.mockClear();
+      const relaunched = makeAccess();
+      if (responseOnly) fake.setOnStatus(() => {});
+      await relaunched.start();
+      const actions = fake.calls.map(({ action }) => action);
+      expect(actions).toContain('status');
+      expect(actions).not.toContain('grant_control');
+      expect(actions).not.toContain('grant_shell');
+      expect(loadConsent(userDataDir)).toMatchObject({ controllers: {}, managedLoginItem: false });
+      expect(tray.setToolTip).not.toHaveBeenCalledWith(expect.stringContaining('Full Access'));
+      expect(electronMocks.app.setLoginItemSettings).toHaveBeenLastCalledWith({
+        openAtLogin: false,
+      });
+      await relaunched.stop();
+    };
+    return {
+      ...h,
+      pairReq,
+      controllerKey,
+      goOffline,
+      expectNoConsentOnRelaunch,
+    };
+  };
+
+  it.each([true, false])(
+    'drops v1 consent with managedLoginItem=%s before booting the helper',
+    async (managedLoginItem) => {
+      const { access, fake, userDataDir } = makeConsentHarness();
+      const file = consentFilePath(userDataDir);
+      const legacy = JSON.stringify({
+        v: 1,
+        managedLoginItem,
+        controllers: { legacy: { mode: 'full', grantedAt: 123 } },
+      });
+      fs.writeFileSync(file, legacy);
+      electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: true });
+      await access.start();
+      expect(fake.client.start).not.toHaveBeenCalled();
+      expect(loadConsent(userDataDir)).toEqual(emptyConsent());
+      if (managedLoginItem) {
+        expect(electronMocks.app.setLoginItemSettings).toHaveBeenCalledExactlyOnceWith({
+          openAtLogin: false,
+        });
+        expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(emptyConsent());
+      } else {
+        expect(electronMocks.app.setLoginItemSettings).not.toHaveBeenCalled();
+        expect(fs.readFileSync(file, 'utf8')).toBe(legacy);
+      }
+    }
+  );
+
+  it('boots the helper even when restoring the legacy login item cannot rewrite consent', async () => {
+    const { access, fake, storagePath, userDataDir } = makeConsentHarness();
+    fs.writeFileSync(
+      consentFilePath(userDataDir),
+      JSON.stringify({ v: 1, managedLoginItem: true, controllers: {} })
+    );
+    const configDir = path.join(storagePath, 'desktop_bridge');
+    fs.mkdirSync(configDir);
+    fs.writeFileSync(path.join(configDir, 'native_config.json'), '{}');
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw new Error('Cannot rewrite consent');
+    });
+    try {
+      await access.start();
+      expect(rename).toHaveBeenCalledTimes(1);
+      expect(fake.calls.map(({ action }) => action)).toEqual(['status']);
+    } finally {
+      rename.mockRestore();
+      await access.stop();
+    }
+  });
+
+  it.each(['removed', 're-added'] as const)(
+    'prunes consent on launch when a controller was %s externally',
+    async (change) => {
+      const h = await grantFullAccess();
+      await h.goOffline();
+      const { config } = h.fake.currentStatus();
+      await h.fake.client.request('remove_controller', {
+        expected_revision: config.revision,
+        controller_key: h.controllerKey,
+      });
+      if (change === 're-added') {
+        const ctrl = config.controllers[0]!;
+        await h.fake.client.request('upsert_controller', {
+          controller: ctrl,
+          allowed_requester_ids: ctrl.allowed_requester_ids,
+          allowed_agent_names: ctrl.allowed_agent_names,
+        });
+        const readded = h.fake.currentStatus().config.controllers[0];
+        expect(readded).toEqual({ ...ctrl, pairing_id: expect.any(String) });
+        expect(readded?.pairing_id).not.toBe(ctrl.pairing_id);
+      }
+      await h.expectNoConsentOnRelaunch({ responseOnly: change === 'removed' });
+    }
+  );
+
+  it.each([
+    { field: 'pairing ID', controller: { pairing_id: null } },
+    { field: 'requesters', controller: { allowed_requester_ids: ['@other:example.test'] } },
+    { field: 'agents', controller: { allowed_agent_names: ['other'] } },
+    { field: 'homeserver', pairing: { homeserver: 'https://other.example.test' } },
+    { field: 'user ID', pairing: { user_id: '@other:example.test' } },
+    { field: 'device ID', pairing: { device_id: 'HELPERDEV2' } },
+  ])('does not regrant access after $field changed externally', async ({ controller, pairing }) => {
+    const h = await grantFullAccess();
+    await h.goOffline();
+    const status = h.fake.currentStatus();
+    h.fake.pushStatus({
+      config: {
+        ...status.config,
+        controllers: status.config.controllers.map((ctrl) => ({ ...ctrl, ...controller })),
+      },
+      pairing: { ...status.pairing, ...pairing },
+    });
+    await h.expectNoConsentOnRelaunch();
+  });
+
+  it('revokes live grants on a status mismatch and refuses to grant Full Access without a pairing ID', async () => {
+    const { access, fake, controllerKey, userDataDir } = await grantFullAccess();
+    const { config, authority, shell } = fake.currentStatus();
+    expect(authority.control_available).toBe(true);
+    expect(shell.auto_approve_until_revoked).toBe(true);
+
+    fake.calls.length = 0;
+    fake.pushStatus({
+      config: {
+        ...config,
+        controllers: config.controllers.map((ctrl) => ({ ...ctrl, pairing_id: null })),
+      },
+    });
+    expect(fake.calls).toEqual([
+      { action: 'revoke_control', parameters: { controller_key: controllerKey } },
+      { action: 'revoke_shell', parameters: { controller_key: controllerKey } },
+    ]);
+    expect(fake.currentStatus().authority.control_available).toBe(false);
+    expect(fake.currentStatus().shell.auto_approve_until_revoked).toBe(false);
+
+    fake.calls.length = 0;
+    const missing = {
+      ok: false,
+      code: 'CONSENT_BINDING_MISSING',
+      message: 'Reconnect this agent to enable persistent Full Access.',
+    };
+    access.noteGesture();
+    expect(await access.finishSetup({ controllerKey, mode: 'full' })).toEqual(missing);
+    access.noteGesture();
+    expect(
+      await access.updateLimits({ controllerKey, mode: 'full', fileRoots: ['/demo'] })
+    ).toEqual(missing);
+    expect(fake.calls).toEqual([]);
+    expect(loadConsent(userDataDir)).toEqual(emptyConsent());
+    await access.stop();
+  });
+
+  it.each([
+    { method: 'finishSetup', changedOn: 'stop', actions: ['stop'] },
+    { method: 'updateLimits', changedOn: 'stop', actions: ['stop'] },
+    {
+      method: 'updateLimits',
+      changedOn: 'set_local_access',
+      actions: ['stop', 'set_allowed_apps', 'set_local_access'],
+    },
+    {
+      method: 'updateLimits',
+      changedOn: 'start',
+      actions: [
+        'stop',
+        'set_allowed_apps',
+        'set_local_access',
+        'start',
+        'revoke_control',
+        'revoke_shell',
+      ],
+    },
+  ] as const)(
+    '$method rejects Full Access when $changedOn reveals a replacement Matrix session',
+    async ({ method, changedOn, actions }) => {
+      const { access, fake, controllerKey, userDataDir } = await grantFullAccess();
+      const request = vi.mocked(fake.client.request);
+      const original = request.getMockImplementation()!;
+      request.mockImplementation(async (action, params) => {
+        const response = await original(action, params);
+        if (action === changedOn) {
+          const { config, pairing } = fake.currentStatus();
+          fake.pushStatus({
+            pairing: { ...pairing, device_id: 'HELPERDEV2' },
+            ...(method === 'finishSetup' ? { config: { ...config, enabled: false } } : {}),
+          });
+        }
+        return response;
+      });
+      fake.calls.length = 0;
+      access.noteGesture();
+      expect(
+        await access[method]({
+          controllerKey,
+          mode: 'full',
+          allowedAppIds: ['com.example.New'],
+          fileRoots: ['/demo'],
+        })
+      ).toMatchObject({ ok: false, code: 'CONSENT_BINDING_CHANGED' });
+      expect(fake.calls.map(({ action }) => action)).toEqual(actions);
+      expect(loadConsent(userDataDir)).toEqual(emptyConsent());
+      await access.stop();
+    }
+  );
+
+  it.each(['fails', 'is aborted', 'expires'] as const)(
+    'clears old consent when re-pairing %s before setup finishes',
+    async (outcome) => {
+      const h = await grantFullAccess();
+      // Exercise the explicit clear even when upsert only returns status and sends no notification.
+      h.fake.setOnStatus(() => {});
+      h.fake.calls.length = 0;
+      const request = vi.mocked(h.fake.client.request);
+      const original = request.getMockImplementation()!;
+      request.mockImplementation(async (action, params) => {
+        if (action === 'pair') {
+          expect(loadConsent(h.userDataDir).controllers).toEqual({});
+          expect(h.fake.calls.map(({ action }) => action)).toEqual([
+            'upsert_controller',
+            'revoke_control',
+            'revoke_shell',
+          ]);
+          expect(h.fake.currentStatus().authority.control_available).toBe(false);
+          expect(h.fake.currentStatus().shell.auto_approve_until_revoked).toBe(false);
+          if (outcome === 'fails')
+            throw new DesktopHelperError('invalid_code', 'Pairing code expired.');
+        }
+        return original(action, params);
+      });
+      h.access.noteGesture();
+      expect(await h.access.pair(h.pairReq)).toMatchObject(
+        outcome === 'fails' ? { ok: false, code: 'invalid_code' } : { ok: true }
+      );
+      if (outcome === 'is aborted')
+        expect(await h.access.abortSetup(h.controllerKey)).toMatchObject({ ok: true });
+      if (outcome === 'expires') {
+        h.expireSetup();
+        expect(
+          await h.access.finishSetup({ controllerKey: h.controllerKey, mode: 'full' })
+        ).toMatchObject({ ok: false, code: 'NO_USER_GESTURE' });
+      }
+      await h.goOffline();
+      await h.expectNoConsentOnRelaunch();
+    }
+  );
+
+  it('clears consent and restores the login item only after replacement login succeeds', async () => {
+    const h = await grantFullAccess();
+    const req = { homeserver: 'https://example.test', method: 'sso', replace: true } as const;
+    const request = vi.mocked(h.fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, params) => {
+      if (action === 'login') throw new DesktopHelperError('login_failed', 'Sign-in failed.');
+      return original(action, params);
+    });
+    h.access.noteGesture();
+    expect(await h.access.login(req)).toMatchObject({ ok: false, code: 'login_failed' });
+    expect(loadConsent(h.userDataDir).controllers).toHaveProperty([h.controllerKey]);
+    request.mockImplementation(original);
+    h.access.noteGesture();
+    expect(await h.access.login(req)).toMatchObject({ ok: true, value: { consent: {} } });
+    expect(loadConsent(h.userDataDir)).toMatchObject({ controllers: {}, managedLoginItem: false });
+    expect(electronMocks.app.setLoginItemSettings).toHaveBeenLastCalledWith({ openAtLogin: false });
+    await h.access.stop();
+  });
+
   it('auto-boots when configured and re-applies grants ONLY for consented controller keys', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-full', { agentName: 'General' });
 
     const initial = makeBaseStatus({
       config: {
@@ -441,6 +822,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-full',
+            pairing_id: 'pair-ctrl-full',
             user_id: '@mindroom_general:mindroom.chat',
             device_id: 'DEV1',
             ed25519: 'key1',
@@ -461,6 +843,7 @@ describe('desktopAccess', () => {
         shell_enabled: true,
       },
     });
+    seedFullConsent(userDataDir, initial, 'ctrl-full', 'General');
     const fake = createFakeBridgeClient(initial);
     const trayInstance = makeFakeTrayInstance();
     electronMocks.Tray.mockImplementation(function () {
@@ -512,9 +895,6 @@ describe('desktopAccess', () => {
   it('pairs a 2nd agent live without stopping or restarting an already-running bridge', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, '@mindroom_general:mindroom.chat:DEV1', {
-      agentName: 'General',
-    });
 
     const initial = makeBaseStatus({
       config: {
@@ -524,6 +904,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: '@mindroom_general:mindroom.chat:DEV1',
+            pairing_id: 'pair-@mindroom_general:mindroom.chat:DEV1',
             user_id: '@mindroom_general:mindroom.chat',
             device_id: 'DEV1',
             ed25519: 'key1',
@@ -547,6 +928,7 @@ describe('desktopAccess', () => {
         controllers: {},
       },
     });
+    seedFullConsent(userDataDir, initial, '@mindroom_general:mindroom.chat:DEV1', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
@@ -620,56 +1002,8 @@ describe('desktopAccess', () => {
   });
 
   it('configures capabilities, starts bridge, manages login item, and revokes cleanly on revokeAll', async () => {
-    const userDataDir = makeTempDir();
-    const storagePath = makeTempDir();
-    const fake = createFakeBridgeClient(makeBaseStatus());
-    const trayInstance = makeFakeTrayInstance();
-    electronMocks.Tray.mockImplementation(function () {
-      return trayInstance;
-    });
-    electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: false });
-
-    const access = createDesktopAccess({
-      platform: 'darwin',
-      arch: 'arm64',
-      userDataDir,
-      storagePath,
-      preload: '/app/preload.cjs',
-      isQuitting: () => false,
-      enableLoginItem: true,
-      resolution: { availability: 'available', binaryPath: '/fake/helper' },
-      createBridgeProcess: ({ onStatus }) => {
-        fake.setOnStatus(onStatus);
-        return fake.client;
-      },
-      onStatusChange: vi.fn(),
-      onOpenMainWindow: vi.fn(),
-      onOpenSettings: vi.fn(),
-    });
-
-    // No saved config/consent: auto-boot does not spawn helper.
-    await access.start();
-    expect(fake.client.start).not.toHaveBeenCalled();
-
-    access.noteGesture();
-    const paired = await access.pair({
-      controller: { userId: '@agent:mindroom.chat', deviceId: 'AG1', ed25519: 'ed1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
-      allowedAgentNames: ['general'],
-      code: 'C1',
-    });
-    expect(paired.ok).toBe(true);
-    if (!paired.ok) return;
-
-    access.noteGesture();
-    const finished = await access.finishSetup({
-      controllerKey: paired.value.controllerKey,
-      agentName: 'General',
-      mode: 'full',
-    });
-    expect(finished.ok).toBe(true);
+    const { access, fake, tray, controllerKey, userDataDir } = await grantFullAccess();
     expect(electronMocks.app.setLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: true });
-    expect(loadConsent(userDataDir).managedLoginItem).toBe(true);
     expect(electronMocks.Tray).toHaveBeenCalledTimes(1);
 
     fake.calls.length = 0;
@@ -684,13 +1018,13 @@ describe('desktopAccess', () => {
         action: 'remove_controller',
         parameters: {
           expected_revision: 5,
-          controller_key: paired.value.controllerKey,
+          controller_key: controllerKey,
         },
       },
     ]);
     expect(loadConsent(userDataDir).controllers).toEqual({});
     expect(electronMocks.app.setLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: false });
-    expect(trayInstance.destroy).toHaveBeenCalledTimes(1);
+    expect(tray.destroy).toHaveBeenCalledTimes(1);
   });
 
   it('enforces gesture gating, gesture consumption, and IPC owner isolation across all handlers', async () => {
@@ -880,6 +1214,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-a',
+            pairing_id: 'pair-ctrl-a',
             user_id: '@agent_a:mindroom.chat',
             device_id: 'A1',
             ed25519: 'ka',
@@ -1306,7 +1641,6 @@ describe('desktopAccess', () => {
   it('revokes live grants when downgrading a Full Access controller to restricted in finishSetup and never enables Login Item if consent write fails', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-full', { agentName: 'General' });
 
     const initial = makeBaseStatus({
       config: {
@@ -1316,6 +1650,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-full',
+            pairing_id: 'pair-ctrl-full',
             user_id: '@agent:mindroom.chat',
             device_id: 'D1',
             ed25519: 'k1',
@@ -1329,6 +1664,7 @@ describe('desktopAccess', () => {
       },
       bridge: { state: 'control', active_action: null, last_error: null },
     });
+    seedFullConsent(userDataDir, initial, 'ctrl-full', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
@@ -1732,7 +2068,6 @@ describe('desktopAccess', () => {
   it('honors explicit restricted Choose limits choices for a 2nd agent instead of unioning or OR-merging', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-first', { agentName: 'General' });
 
     const initial = makeBaseStatus({
       config: {
@@ -1742,6 +2077,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-first',
+            pairing_id: 'pair-ctrl-first',
             user_id: '@mindroom_general:mindroom.chat',
             device_id: 'DEV1',
             ed25519: 'key1',
@@ -1755,6 +2091,7 @@ describe('desktopAccess', () => {
       },
       bridge: { state: 'control', active_action: null, last_error: null },
     });
+    seedFullConsent(userDataDir, initial, 'ctrl-first', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
@@ -2103,7 +2440,6 @@ describe('desktopAccess', () => {
   it('skips grant_control on a shell-only bridge and restores or applies grant_shell cleanly', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-shell-only', { agentName: 'ShellBot' });
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
     });
@@ -2116,6 +2452,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-shell-only',
+            pairing_id: 'pair-ctrl-shell-only',
             user_id: '@agent:mindroom.chat',
             device_id: 'DEV_SH',
             ed25519: 'ed_sh',
@@ -2139,6 +2476,7 @@ describe('desktopAccess', () => {
         controllers: {},
       },
     });
+    seedFullConsent(userDataDir, shellOnlyStatus, 'ctrl-shell-only', 'ShellBot');
     const fake = createFakeBridgeClient(shellOnlyStatus);
     const baseRequest = fake.client.request;
     fake.client.request = vi.fn(async (action: string, params?: Record<string, unknown>) => {
@@ -2193,7 +2531,7 @@ describe('desktopAccess', () => {
     ]);
   });
 
-  it('respects explicit fileRoots in finishSetup even when mode is full and preserves them when omitted', async () => {
+  it('preserves omitted app IDs and roots and replaces explicit ones in full finishSetup', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
     electronMocks.Tray.mockImplementation(function () {
@@ -2208,6 +2546,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-full-roots',
+            pairing_id: 'pair-ctrl-full-roots',
             user_id: '@agent:mindroom.chat',
             device_id: 'DEV_R',
             ed25519: 'ed_r',
@@ -2215,7 +2554,7 @@ describe('desktopAccess', () => {
             allowed_agent_names: ['code'],
           },
         ],
-        allowed_app_ids: ['primary-screen'],
+        allowed_app_ids: ['com.apple.Safari'],
         file_roots: ['/Users/demo/old'],
         shell_enabled: true,
       },
@@ -2252,18 +2591,7 @@ describe('desktopAccess', () => {
     await access.start();
     fake.calls.length = 0;
 
-    // Explicit fileRoots replaces existing roots instead of unioning.
-    access.noteGesture();
-    const replaced = await access.finishSetup({
-      controllerKey: 'ctrl-full-roots',
-      agentName: 'Code',
-      mode: 'full',
-      fileRoots: ['/Users/demo/new'],
-    });
-    expect(replaced.ok).toBe(true);
-    expect(fake.currentStatus().config.file_roots).toEqual(['/Users/demo/new']);
-
-    // Omitting fileRoots preserves the existing roots.
+    // Manage leaves the current apps and roots intact while enabling full-screen access.
     access.noteGesture();
     const preserved = await access.finishSetup({
       controllerKey: 'ctrl-full-roots',
@@ -2271,6 +2599,23 @@ describe('desktopAccess', () => {
       mode: 'full',
     });
     expect(preserved.ok).toBe(true);
+    expect(fake.currentStatus().config.allowed_app_ids).toEqual([
+      'com.apple.Safari',
+      'primary-screen',
+    ]);
+    expect(fake.currentStatus().config.file_roots).toEqual(['/Users/demo/old']);
+
+    // Edit limits replaces both lists instead of unioning with the old ones.
+    access.noteGesture();
+    const replaced = await access.finishSetup({
+      controllerKey: 'ctrl-full-roots',
+      agentName: 'Code',
+      mode: 'full',
+      allowedAppIds: ['primary-screen'],
+      fileRoots: ['/Users/demo/new'],
+    });
+    expect(replaced.ok).toBe(true);
+    expect(fake.currentStatus().config.allowed_app_ids).toEqual(['primary-screen']);
     expect(fake.currentStatus().config.file_roots).toEqual(['/Users/demo/new']);
   });
 
@@ -2287,9 +2632,6 @@ describe('desktopAccess', () => {
     let axTrusted = opts?.axTrusted ?? false;
     const openExternal = vi.fn(async () => undefined);
     const userDataDir = makeTempDir();
-    if (opts?.fullConsent) {
-      setControllerFullAccess(userDataDir, 'ctrl-demo', { agentName: 'Demo' });
-    }
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
     });
@@ -2302,6 +2644,7 @@ describe('desktopAccess', () => {
           controllers: [
             {
               controller_key: 'ctrl-demo',
+              pairing_id: 'pair-ctrl-demo',
               user_id: '@demo_agent:example.test',
               device_id: 'DEMO1',
               ed25519: 'demo-key',
@@ -2321,6 +2664,9 @@ describe('desktopAccess', () => {
         },
       })
     );
+    if (opts?.fullConsent) {
+      seedFullConsent(userDataDir, fake.currentStatus(), 'ctrl-demo', 'Demo');
+    }
     const access = createDesktopAccess({
       platform: opts?.platform ?? 'darwin',
       arch: 'arm64',
@@ -2606,11 +2952,17 @@ describe('desktop browser config IPC and policy', () => {
         enabled: false,
         mode: 'profile',
         cdpUrl: null,
+        allowLoopback: false,
       })
     ).toEqual({
       enabled: false,
       mode: 'profile',
       cdpUrl: null,
+      allowLoopback: false,
+    });
+    expect(parseBrowserConfigRequest({ enabled: true, allowLoopback: true })).toEqual({
+      enabled: true,
+      allowLoopback: true,
     });
 
     for (const invalid of [
@@ -2618,6 +2970,9 @@ describe('desktop browser config IPC and policy', () => {
       {},
       { enabled: 'yes' },
       { enabled: true, mode: 'unknown' },
+      { enabled: true, allowLoopback: null },
+      { enabled: true, allowLoopback: 'true' },
+      { enabled: true, allowLoopback: 1 },
       { enabled: true, mode: 'cdp', cdpUrl: 'file:///etc/passwd' },
       { enabled: true, mode: 'cdp', cdpUrl: 'http://example.com:9222' },
       { enabled: true, mode: 'cdp', cdpUrl: 'http://0.0.0.0:9222' },
@@ -2635,7 +2990,6 @@ describe('desktop browser config IPC and policy', () => {
 
   it('serializes set_browser_config with stop/restart/reapply when bridge is running, plus browser_connect and browser_disconnect', async () => {
     const userDataDir = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-browser', { agentName: 'code' });
 
     const initial = makeBaseStatus({
       config: {
@@ -2645,6 +2999,7 @@ describe('desktop browser config IPC and policy', () => {
         controllers: [
           {
             controller_key: 'ctrl-browser',
+            pairing_id: 'pair-ctrl-browser',
             user_id: '@mindroom_code:mindroom.chat',
             device_id: 'DEV1',
             ed25519: 'ed1',
@@ -2671,6 +3026,7 @@ describe('desktop browser config IPC and policy', () => {
         configured: false,
         mode: 'profile',
         cdp_url: null,
+        allow_loopback: null,
         executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
         user_data_dir: null,
         runtime: 'available',
@@ -2681,6 +3037,7 @@ describe('desktop browser config IPC and policy', () => {
         extensionPeer: null,
       },
     });
+    seedFullConsent(userDataDir, initial, 'ctrl-browser', 'code');
     const fake = createFakeBridgeClient(initial);
     const access = createDesktopAccess({
       platform: 'darwin',
@@ -2801,6 +3158,7 @@ describe('desktop browser config IPC and policy', () => {
         configured: false,
         mode: 'profile',
         cdp_url: null,
+        allow_loopback: null,
         executable_path: null,
         user_data_dir: null,
         runtime: 'available',
@@ -2916,6 +3274,7 @@ describe('desktop browser config IPC and policy', () => {
         configured: false,
         mode: null,
         cdp_url: null,
+        allow_loopback: null,
         executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
         user_data_dir: '/Users/alice/Profile',
         runtime: 'available',
@@ -2959,6 +3318,288 @@ describe('desktop browser config IPC and policy', () => {
         },
       },
     ]);
+  });
+
+  const setupBrowserAccess = (
+    revision: number,
+    browserOverrides: Partial<NonNullable<DesktopAccessHelperStatus['browser']>>
+  ) => {
+    const initial = makeBaseStatus({
+      config: {
+        state: 'ready',
+        revision,
+        enabled: true,
+        controllers: [],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: false,
+      },
+      browser: { ...makeBaseStatus().browser!, ...browserOverrides },
+    });
+    const fake = createFakeBridgeClient(initial);
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir: makeTempDir(),
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+    return { fake, access };
+  };
+
+  it('sends allow_loopback, preserves it across partial updates, and rejects invalid IPC values', async () => {
+    const { fake, access } = setupBrowserAccess(5, {
+      configured: true,
+      mode: 'cdp',
+      cdp_url: 'http://127.0.0.1:9222',
+      allow_loopback: false,
+      extension: 'disconnected',
+    });
+    const mainFrame = { url: `${APP_ORIGIN}/`, origin: APP_ORIGIN };
+    const mainWc = { mainFrame, isDestroyed: () => false } as unknown as Electron.WebContents;
+    const mainEvent = { sender: mainWc, senderFrame: mainFrame };
+    registerDesktopAccessHandlers(
+      () => [mainWc],
+      () => [],
+      access
+    );
+    const setHandler = electronMocks.ipcHandlers.get('desktop:access-set-browser-config');
+
+    // Invalid non-boolean allowLoopback fails IPC parsing without consuming gesture.
+    access.noteGesture();
+    expect(await setHandler?.(mainEvent, { enabled: true, allowLoopback: 'yes' })).toEqual({
+      ok: false,
+      code: 'BAD_ARGUMENTS',
+    });
+
+    const enabledRes = (await setHandler?.(mainEvent, {
+      enabled: true,
+      allowLoopback: true,
+    })) as { ok: true; value: { status: DesktopAccessHelperStatus } };
+    expect(enabledRes.ok).toBe(true);
+    expect(enabledRes.value.status.browser).toMatchObject({
+      mode: 'cdp',
+      cdp_url: 'http://127.0.0.1:9222',
+      allow_loopback: true,
+    });
+
+    // Partial update preserves allow_loopback: true.
+    access.noteGesture();
+    const switchedRes = (await setHandler?.(mainEvent, {
+      enabled: true,
+      mode: 'extension',
+      cdpUrl: null,
+    })) as { ok: true; value: { status: DesktopAccessHelperStatus } };
+    expect(switchedRes.ok).toBe(true);
+    expect(switchedRes.value.status.browser).toMatchObject({
+      mode: 'extension',
+      cdp_url: null,
+      allow_loopback: true,
+    });
+
+    expect(fake.calls.map((c) => c.parameters)).toEqual([
+      {
+        expected_revision: 5,
+        browser: {
+          enabled: true,
+          executable_path: null,
+          user_data_dir: null,
+          mode: 'cdp',
+          cdp_url: 'http://127.0.0.1:9222',
+          allow_loopback: true,
+        },
+      },
+      {
+        expected_revision: 6,
+        browser: {
+          enabled: true,
+          executable_path: null,
+          user_data_dir: null,
+          mode: 'extension',
+          cdp_url: null,
+          allow_loopback: true,
+        },
+      },
+    ]);
+  });
+
+  it('rejects explicit allowLoopback updates when helper does not advertise allow_loopback and omits it on non-loopback updates', async () => {
+    const initial = makeBaseStatus({
+      config: {
+        state: 'ready',
+        revision: 3,
+        enabled: true,
+        controllers: [],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: false,
+      },
+      bridge: { state: 'control', active_action: null, last_error: null },
+      browser: {
+        ...makeBaseStatus().browser!,
+        configured: true,
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: null,
+        extension: 'disconnected',
+      },
+    });
+    const fake = createFakeBridgeClient(initial);
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir: makeTempDir(),
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    // Stale explicit allowLoopback request fails before stopping the running bridge.
+    access.noteGesture();
+    const rejected = await access.setBrowserConfig({ enabled: true, allowLoopback: true });
+    expect(rejected).toEqual({
+      ok: false,
+      code: 'UNSUPPORTED',
+      message: 'Update MindRoom Desktop Helper to configure localhost and loopback browser access.',
+    });
+    expect(fake.calls).toEqual([]);
+
+    // Non-loopback update still succeeds without sending allow_loopback.
+    access.noteGesture();
+    const nextRes = await access.setBrowserConfig({ enabled: true, mode: 'profile', cdpUrl: null });
+    expect(nextRes.ok).toBe(true);
+    if (nextRes.ok) {
+      expect(nextRes.value.status?.browser).toMatchObject({
+        mode: 'profile',
+        cdp_url: null,
+        allow_loopback: null,
+      });
+    }
+    expect(fake.calls.map((c) => c.action)).toEqual(['stop', 'set_browser_config', 'start']);
+    expect(fake.calls[1]?.parameters).toEqual({
+      expected_revision: 3,
+      browser: {
+        enabled: true,
+        executable_path: null,
+        user_data_dir: null,
+        mode: 'profile',
+        cdp_url: null,
+      },
+    });
+  });
+
+  it('restarts a running bridge and reapplies active consent when toggling allowLoopback', async () => {
+    const userDataDir = makeTempDir();
+
+    const initial = makeBaseStatus({
+      config: {
+        state: 'ready',
+        revision: 8,
+        enabled: true,
+        controllers: [
+          {
+            controller_key: 'ctrl-loopback',
+            pairing_id: 'pair-ctrl-loopback',
+            user_id: '@mindroom_code:mindroom.chat',
+            device_id: 'DEV1',
+            ed25519: 'ed1',
+            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_agent_names: ['code'],
+          },
+        ],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: true,
+      },
+      bridge: { state: 'control', active_action: null, last_error: null },
+      shell: {
+        enabled: true,
+        ready: true,
+        pending: null,
+        auto_approve_remaining_seconds: 0,
+        auto_approve_until_revoked: true,
+        active_request_id: null,
+        handles: [],
+        controllers: {},
+      },
+      browser: {
+        ...makeBaseStatus().browser!,
+        configured: true,
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: false,
+        executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        extension: 'disconnected',
+      },
+    });
+    seedFullConsent(userDataDir, initial, 'ctrl-loopback', 'code');
+    const fake = createFakeBridgeClient(initial);
+    const access = createDesktopAccess({
+      platform: 'darwin',
+      arch: 'arm64',
+      userDataDir,
+      preload: '/fake/preload.js',
+      isQuitting: () => false,
+      resolution: { availability: 'available', binaryPath: '/fake/helper' },
+      createBridgeProcess: ({ onStatus }) => {
+        fake.setOnStatus(onStatus);
+        return fake.client;
+      },
+      onStatusChange: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+
+    access.noteGesture();
+    const res = await access.setBrowserConfig({ enabled: true, allowLoopback: true });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.status?.bridge.state).toBe('control');
+      expect(res.value.status?.browser).toMatchObject({
+        configured: true,
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: true,
+        executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        extension: 'disconnected',
+      });
+    }
+
+    expect(fake.calls.map((c) => c.action)).toEqual([
+      'stop',
+      'set_browser_config',
+      'start',
+      'grant_control',
+      'grant_shell',
+    ]);
+    expect(fake.calls[1]?.parameters).toEqual({
+      expected_revision: 8,
+      browser: {
+        enabled: true,
+        executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        user_data_dir: null,
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: true,
+      },
+    });
+    expect(fake.calls[3]?.parameters).toMatchObject({ controller_key: 'ctrl-loopback' });
+    expect(fake.calls[4]?.parameters).toMatchObject({ controller_key: 'ctrl-loopback' });
   });
 
   it('keeps extension sync opt-in until extension mode is enabled or desktop:access-open-extension-dir is invoked', async () => {
@@ -3356,7 +3997,6 @@ describe('desktop control HUD integration', () => {
   it('stays hidden when Full Access is idle, lingers across rapid actions, stops active control cleanly, and cancels linger on stop()', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    setControllerFullAccess(userDataDir, 'ctrl-hud', { agentName: 'General' });
 
     const initial = makeBaseStatus({
       config: {
@@ -3366,6 +4006,7 @@ describe('desktop control HUD integration', () => {
         controllers: [
           {
             controller_key: 'ctrl-hud',
+            pairing_id: 'pair-ctrl-hud',
             user_id: '@mindroom_general:mindroom.chat',
             device_id: 'DEV1',
             ed25519: 'key1',
@@ -3385,6 +4026,7 @@ describe('desktop control HUD integration', () => {
         controllers: {},
       },
     });
+    seedFullConsent(userDataDir, initial, 'ctrl-hud', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();

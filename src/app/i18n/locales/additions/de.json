@@ -1098,6 +1098,7 @@
         "disconnect": "Trennen",
         "done": "Fertig",
         "editLimits": "Grenzen bearbeiten...",
+        "reconnectForFull": "Für Vollzugriff neu verbinden",
         "switchToFull": "Zu Vollzugriff wechseln",
         "tryAgain": "Erneut versuchen"
       },
@@ -1121,6 +1122,8 @@
         "waitingOnMac": "Warte auf Bestätigung auf {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Erlaubt gekoppelten Agenten, Adressen unter localhost, 127.0.0.1 und ::1 im gesteuerten Browser zu öffnen.",
+        "allowLoopbackTitle": "Localhost- und Loopback-Websites erlauben",
         "cdpUrlDescription": "Erforderlich für den Modus Lokales CDP. Gib einen Loopback-Debugging-Endpunkt wie http://127.0.0.1:9222 ein und klicke auf Speichern.",
         "cdpUrlInvalid": "Gib eine gültige Loopback-URL mit http://, https://, ws:// oder wss:// (localhost, 127.0.0.1 oder ::1) ohne Zugangsdaten ein.",
         "cdpUrlRequired": "Gib eine lokale Loopback-CDP-URL (z. B. http://127.0.0.1:9222) ein, um den Modus Lokales CDP zu verwenden.",
@@ -1160,7 +1163,7 @@
         "extensionPeerWaiting": "Warte auf Erweiterung",
         "extensionTitle": "MindRoom-Browsererweiterung",
         "extensionUpdateHelperNote": "Aktualisiere MindRoom, um die Browsererweiterung zu erhalten.",
-        "keywords": "browser, browsersteuerung, cdp, erweiterung, eigenes profil, mac, desktop",
+        "keywords": "browser, browsersteuerung, cdp, erweiterung, eigenes profil, localhost, loopback, mac, desktop",
         "legacyHelperNote": "Diese Version des Desktop-Helfers unterstützt nur einfache Browsersteuerung. Aktualisiere MindRoom Desktop Helper, um einen Browsermodus zu wählen.",
         "modeCdp": "Lokales CDP",
         "modeCdpDescription": "Verbindet sich mit einem lokalen Chromium-Browser mit aktiviertem Remote-Debugging.",
@@ -1181,6 +1184,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} kann deinen Bildschirm sehen, jede App steuern und Shell-Befehle als dein macOS-Benutzer ohne Rückfrage ausführen, auch nach einem Neustart. Jederzeit über die Menüleiste stoppbar.",
+        "reconnectDescription": "Diese Verbindung wurde mit einer älteren Version von MindRoom eingerichtet. Verbinde {{agent}} einmal neu, um den dauerhaften Vollzugriff wieder zu aktivieren.",
+        "reconnectHeading": "Für Vollzugriff ist eine neue Verbindung nötig",
         "upgradeHeading": "Wechsel zu Vollzugriff"
       },
       "empty": {
@@ -1198,6 +1203,7 @@
         "allowShellOnMac": "Shell-Befehle auf diesem Mac erlauben",
         "foldersLabel": "Schreibgeschützte Ordner",
         "fullNote": "Vollzugriff bis zum Widerruf aktiviert Vollbildsteuerung und automatisch genehmigte Shell-Befehle bis zum Widerruf.",
+        "fullReconnectNote": "Diese Verbindung muss einmal neu hergestellt werden, bevor dauerhafter Vollzugriff möglich ist (Steuerung des gesamten Bildschirms und automatische Genehmigung von Shell-Befehlen bis zum Widerruf).",
         "fullScreen": "Vollbild (primary-screen)",
         "gui15m": "Steuerung für 15 Min. erlauben",
         "gui1h": "Steuerung für 1 Stunde erlauben",
@@ -1257,6 +1263,7 @@
         "helperVersion": "Helper-Version",
         "keywords": "mac, computerzugriff, desktop-steuerung, shell, bedienungshilfen, bildschirmaufnahme, berechtigungen",
         "lastError": "Letzter Fehler",
+        "legacyPairingDescription": "{{userId}} · Unter „Verwalten“ neu verbinden, um Vollzugriff zu aktivieren",
         "manage": "Verwalten",
         "noPairedAgentsDescription": "Öffne einen Raum mit einem Agenten und wähle Mac-Zugriff geben, um ihn zu verbinden.",
         "noPairedAgentsTitle": "Noch keine Agenten gekoppelt",
@@ -1552,6 +1559,9 @@
         "nameChose": "Gewählt von {{name}}"
       },
       "mindroomReplyDetails": {
+        "calculating": "Wird berechnet…",
+        "someSpendUnknown": "{{replies}} · Kosten teilweise unbekannt",
+        "retryHistory": "Erneut versuchen",
         "subagents": "Sub-Agenten",
         "writtenToCache": "In den Cache geschrieben",
         "notCached": "Nicht im Cache",

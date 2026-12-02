@@ -1118,6 +1118,7 @@
         "disconnect": "Desconectar",
         "done": "Concluído",
         "editLimits": "Editar limites...",
+        "reconnectForFull": "Voltar a ligar para ativar o acesso total",
         "switchToFull": "Mudar para acesso total",
         "tryAgain": "Tentar novamente"
       },
@@ -1141,6 +1142,8 @@
         "waitingOnMac": "Aguardando confirmação em {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Permita que agentes pareados abram endereços localhost, 127.0.0.1 e ::1 no navegador controlado.",
+        "allowLoopbackTitle": "Permitir sites de localhost e loopback",
         "cdpUrlDescription": "Obrigatório para o modo CDP local. Informe um endpoint de depuração de loopback como http://127.0.0.1:9222 e clique em Salvar.",
         "cdpUrlInvalid": "Informe uma URL de loopback http://, https://, ws:// ou wss:// válida (localhost, 127.0.0.1 ou ::1) sem credenciais.",
         "cdpUrlRequired": "Informe uma URL CDP de loopback local (por exemplo http://127.0.0.1:9222) para usar o modo CDP local.",
@@ -1182,7 +1185,7 @@
         "extensionPeerWaiting": "Aguardando extensão",
         "extensionTitle": "Extensão de navegador MindRoom",
         "extensionUpdateHelperNote": "Atualize o MindRoom para obter a extensão de navegador.",
-        "keywords": "navegador, controle do navegador, cdp, extensão, perfil dedicado, mac, desktop",
+        "keywords": "navegador, controle do navegador, cdp, extensão, perfil dedicado, localhost, loopback, mac, desktop",
         "legacyHelperNote": "Esta versão do Desktop Helper suporta apenas controle básico do navegador. Atualize o MindRoom Desktop Helper para escolher um modo.",
         "modeCdp": "CDP local",
         "modeCdpDescription": "Conecta-se a um navegador Chromium local com depuração remota ativada.",
@@ -1203,6 +1206,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} pode ver o seu ecrã, controlar qualquer app e executar comandos shell como o seu utilizador macOS sem perguntar, incluindo após reiniciar. Pare a qualquer momento pela barra de menus.",
+        "reconnectDescription": "Esta ligação foi configurada com uma versão anterior do MindRoom. Volte a ligar {{agent}} uma vez para reativar o acesso total persistente.",
+        "reconnectHeading": "É necessário voltar a ligar para ativar o acesso total",
         "upgradeHeading": "A mudar para acesso total"
       },
       "empty": {
@@ -1220,6 +1225,7 @@
         "allowShellOnMac": "Permitir comandos shell neste Mac",
         "foldersLabel": "Pastas só de leitura",
         "fullNote": "O acesso total até revogação ativa o controlo de ecrã inteiro e a shell aprovada automaticamente até ser revogado.",
+        "fullReconnectNote": "É necessário voltar a ligar uma vez antes de ativar o acesso total persistente (controlo de todo o ecrã e aprovação automática de comandos de shell até à revogação).",
         "fullScreen": "Ecrã inteiro (primary-screen)",
         "gui15m": "Permitir controlo por 15 min",
         "gui1h": "Permitir controlo por 1 hora",
@@ -1279,6 +1285,7 @@
         "helperVersion": "Versão do auxiliar",
         "keywords": "mac, acesso ao computador, controlo de ambiente de trabalho, shell, acessibilidade, gravação de ecrã, permissões",
         "lastError": "Último erro",
+        "legacyPairingDescription": "{{userId}} · Volte a ligar em «Gerir» para ativar o acesso total",
         "manage": "Gerir",
         "noPairedAgentsDescription": "Abra uma sala com um agente e escolha Dar acesso ao Mac para o ligar.",
         "noPairedAgentsTitle": "Ainda não há agentes emparelhados",
@@ -1593,6 +1600,9 @@
         "nameChose": "{{name}} escolheu"
       },
       "mindroomReplyDetails": {
+        "calculating": "Calculando…",
+        "someSpendUnknown": "{{replies}} · parte do custo é desconhecida",
+        "retryHistory": "Tentar novamente",
         "subagents": "Subagentes",
         "writtenToCache": "Gravados na cache",
         "notCached": "Fora da cache",

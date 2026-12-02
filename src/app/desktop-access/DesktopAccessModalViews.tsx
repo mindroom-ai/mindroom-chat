@@ -2,71 +2,45 @@ import type { ComponentProps } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
-import { DialogCloseButton } from '../ui/DialogChrome';
 import type { DesktopPairingStep } from './desktopAccessController';
 import {
   findPairedController,
   isControllerFullAccess,
   useDesktopT,
+  type DesktopT,
   type RoomMindroomAgent,
 } from './desktopAccessHelpers';
 import { PermissionsRow } from './PermissionsRow';
 import * as css from './desktopAccess.css';
 
-export function DesktopAccessModalHeader({
-  title,
-  agentUserId,
-  deviceId,
-  installName,
-  onClose,
-}: {
-  title: string;
-  agentUserId?: string;
-  deviceId?: string;
-  installName?: string;
-  onClose: () => void;
-}) {
-  const dt = useDesktopT();
-  return (
-    <div className={css.ModalHeader}>
-      <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
-        <Text as="h2" size="H4" data-dialog-title="">
-          {title}
-        </Text>
-        {agentUserId && (
-          <Text
-            size="T200"
-            priority="300"
-            className={css.MonospaceText}
-            dir="ltr"
-            data-testid="desktop-access-agent-id"
-          >
-            {agentUserId}
-          </Text>
-        )}
-        {deviceId && (
-          <Text size="T200" priority="300" className={css.MonospaceText}>
-            {dt('featureUi.desktopAccess.incoming.controllerDevice', 'Device: {{device}}', {
-              device: deviceId,
-            })}
-          </Text>
-        )}
-        {installName && (
-          <Text size="T200" priority="300">
-            {dt('featureUi.desktopAccess.ownership.installation', 'Local MindRoom: {{name}}', {
-              name: installName,
-            })}
-          </Text>
-        )}
-      </Box>
-      <DialogCloseButton
-        label={dt('featureUi.desktopAccess.actions.close', 'Close')}
-        iconSize="100"
-        onClick={onClose}
-      />
-    </div>
+export const desktopAccessProgressText = (
+  dt: DesktopT,
+  step: DesktopPairingStep,
+  agent: string
+): string => {
+  const labels: Record<DesktopPairingStep, string> = {
+    requesting_offer: dt(
+      'featureUi.desktopAccess.steps.requestingOffer',
+      'Contacting {{agent}}...',
+      { agent }
+    ),
+    signing_in: dt('featureUi.desktopAccess.steps.signingIn', 'Signing in on this Mac...'),
+    pairing: dt('featureUi.desktopAccess.steps.pairing', 'Pairing with {{agent}}...', { agent }),
+    confirming: dt('featureUi.desktopAccess.steps.confirming', 'Confirming pairing...'),
+    finishing: dt('featureUi.desktopAccess.steps.finishing', 'Activating access...'),
+  };
+  return labels[step];
+};
+
+const Progress = ({ message }: { message: string | null }) =>
+  message && (
+    <Box alignItems="Center" gap="200" role="status">
+      <Spinner size="100" />
+      <Text size="T200" priority="300">
+        {message}
+      </Text>
+    </Box>
   );
-}
 
 type ActionProps = Pick<ComponentProps<typeof Button>, 'variant' | 'fill'> & {
   label: string;
@@ -259,14 +233,34 @@ export function DesktopAccessAgentPicker({
   );
 }
 
-const FullAccessDisclosure = ({ agent, upgrade }: { agent: string; upgrade?: boolean }) => {
+const FullAccessDisclosure = ({
+  agent,
+  upgrade,
+}: {
+  agent: string;
+  upgrade?: 'switch' | 'reconnect';
+}) => {
   const dt = useDesktopT();
   return (
     <div className={css.DisclosureBox}>
       <Box direction="Column" gap="100">
         {upgrade && (
           <Text size="T200" style={{ fontWeight: 600 }}>
-            {dt('featureUi.desktopAccess.consent.upgradeHeading', 'Switching to Full Access')}
+            {upgrade === 'reconnect'
+              ? dt(
+                  'featureUi.desktopAccess.consent.reconnectHeading',
+                  'Reconnect required for Full Access'
+                )
+              : dt('featureUi.desktopAccess.consent.upgradeHeading', 'Switching to Full Access')}
+          </Text>
+        )}
+        {upgrade === 'reconnect' && (
+          <Text size="T300">
+            {dt(
+              'featureUi.desktopAccess.consent.reconnectDescription',
+              'This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.',
+              { agent }
+            )}
           </Text>
         )}
         <Text size="T300">
@@ -287,6 +281,8 @@ export function DesktopAccessManage({
   snapshot,
   onSnapshot,
   restriction,
+  needsReconnectForFull,
+  progressText,
   onRetry,
   justPaired,
   busyAction,
@@ -301,6 +297,8 @@ export function DesktopAccessManage({
   snapshot: DesktopAccessSnapshot;
   onSnapshot: (snapshot: DesktopAccessSnapshot) => void;
   restriction?: string;
+  needsReconnectForFull: boolean;
+  progressText: string | null;
   onRetry?: () => void;
   justPaired: boolean;
   busyAction: 'pair' | 'update' | 'disconnect' | null;
@@ -315,6 +313,8 @@ export function DesktopAccessManage({
   const guiReady = snapshot.permissions.gui_permissions_ready;
   const shellReady = Boolean(snapshot.status?.shell.ready);
   const canEdit = !restriction && !justPaired;
+  // The helper can publish a new pairing ID before the Full Access handshake finishes.
+  const showReconnectForFull = needsReconnectForFull || busyAction === 'pair';
   const busy = busyAction !== null;
   return (
     <>
@@ -367,7 +367,13 @@ export function DesktopAccessManage({
         ) : (
           <PermissionsRow snapshot={snapshot} onSnapshot={onSnapshot} />
         )}
-        {canEdit && !isFullAccess && <FullAccessDisclosure agent={agent} upgrade />}
+        {canEdit && !isFullAccess && (
+          <FullAccessDisclosure
+            agent={agent}
+            upgrade={needsReconnectForFull ? 'reconnect' : 'switch'}
+          />
+        )}
+        <Progress message={progressText} />
         <Failure message={error} />
       </div>
       <div className={css.ModalFooter}>
@@ -392,9 +398,16 @@ export function DesktopAccessManage({
           <Action
             variant="Primary"
             disabled={busy}
-            pending={busyAction === 'update'}
+            pending={busyAction === (showReconnectForFull ? 'pair' : 'update')}
             onClick={onUpgrade}
-            label={dt('featureUi.desktopAccess.actions.switchToFull', 'Switch to Full Access')}
+            label={
+              showReconnectForFull
+                ? dt(
+                    'featureUi.desktopAccess.actions.reconnectForFull',
+                    'Reconnect for Full Access'
+                  )
+                : dt('featureUi.desktopAccess.actions.switchToFull', 'Switch to Full Access')
+            }
           />
         )}
         <Action
@@ -412,7 +425,7 @@ export function DesktopAccessManage({
 export function DesktopAccessConsent({
   agent,
   busy,
-  step,
+  progressText,
   error,
   onPair,
   onLimits,
@@ -420,36 +433,18 @@ export function DesktopAccessConsent({
 }: {
   agent: string;
   busy: boolean;
-  step: DesktopPairingStep | null;
+  progressText: string | null;
   error: string | null;
   onPair: () => void;
   onLimits: () => void;
   onClose: () => void;
 }) {
   const dt = useDesktopT();
-  const labels: Record<DesktopPairingStep, string> = {
-    requesting_offer: dt(
-      'featureUi.desktopAccess.steps.requestingOffer',
-      'Contacting {{agent}}...',
-      { agent }
-    ),
-    signing_in: dt('featureUi.desktopAccess.steps.signingIn', 'Signing in on this Mac...'),
-    pairing: dt('featureUi.desktopAccess.steps.pairing', 'Pairing with {{agent}}...', { agent }),
-    confirming: dt('featureUi.desktopAccess.steps.confirming', 'Confirming pairing...'),
-    finishing: dt('featureUi.desktopAccess.steps.finishing', 'Activating access...'),
-  };
   return (
     <>
       <div className={css.ModalBody}>
         <FullAccessDisclosure agent={agent} />
-        {step && (
-          <Box alignItems="Center" gap="200">
-            <Spinner size="100" />
-            <Text size="T200" priority="300">
-              {labels[step]}
-            </Text>
-          </Box>
-        )}
+        <Progress message={progressText} />
         <Failure message={error} />
       </div>
       <div className={css.ModalFooter}>

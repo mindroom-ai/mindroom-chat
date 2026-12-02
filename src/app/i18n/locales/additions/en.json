@@ -1098,6 +1098,7 @@
         "disconnect": "Disconnect",
         "done": "Done",
         "editLimits": "Edit limits...",
+        "reconnectForFull": "Reconnect for Full Access",
         "switchToFull": "Switch to Full Access",
         "tryAgain": "Try again"
       },
@@ -1121,6 +1122,8 @@
         "waitingOnMac": "Waiting for confirmation on {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Let paired agents open localhost, 127.0.0.1, and ::1 addresses in the controlled browser.",
+        "allowLoopbackTitle": "Allow localhost and loopback sites",
         "cdpUrlDescription": "Required for Local CDP mode. Enter a loopback debugging endpoint such as http://127.0.0.1:9222, then click Save.",
         "cdpUrlInvalid": "Enter a valid loopback http://, https://, ws://, or wss:// URL (localhost, 127.0.0.1, or ::1) without credentials.",
         "cdpUrlRequired": "Enter a local loopback CDP URL (for example http://127.0.0.1:9222) to use Local CDP mode.",
@@ -1160,7 +1163,7 @@
         "extensionPeerWaiting": "Waiting for extension",
         "extensionTitle": "MindRoom browser extension",
         "extensionUpdateHelperNote": "Update MindRoom to get the browser extension.",
-        "keywords": "browser, browser control, cdp, playwright, extension, dedicated profile, mac, desktop",
+        "keywords": "browser, browser control, cdp, playwright, extension, dedicated profile, localhost, loopback, mac, desktop",
         "legacyHelperNote": "This Desktop Helper version supports basic browser control only. Update MindRoom Desktop Helper to choose a browser mode.",
         "modeCdp": "Local CDP",
         "modeCdpDescription": "Connects to a local Chromium browser with remote debugging enabled.",
@@ -1181,6 +1184,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.",
+        "reconnectDescription": "This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.",
+        "reconnectHeading": "Reconnect required for Full Access",
         "upgradeHeading": "Switching to Full Access"
       },
       "empty": {
@@ -1198,6 +1203,7 @@
         "allowShellOnMac": "Allow shell commands on this Mac",
         "foldersLabel": "Read-only folders",
         "fullNote": "Full Access until revoked enables full-screen control and auto-approved shell until revoked.",
+        "fullReconnectNote": "This connection needs a one-time reconnect before enabling persistent Full Access (full-screen control and auto-approved shell until revoked).",
         "fullScreen": "Full screen (primary-screen)",
         "gui15m": "Allow control for 15 min",
         "gui1h": "Allow control for 1 hour",
@@ -1257,6 +1263,7 @@
         "helperVersion": "Helper version",
         "keywords": "mac, computer access, desktop control, shell, accessibility, screen recording, permissions",
         "lastError": "Last error",
+        "legacyPairingDescription": "{{userId}} · Reconnect in Manage to enable Full Access",
         "manage": "Manage",
         "noPairedAgentsDescription": "Open a room with an agent and choose Give Mac Access to connect it.",
         "noPairedAgentsTitle": "No agents paired yet",
@@ -1552,6 +1559,9 @@
         "nameChose": "{{name}} chose"
       },
       "mindroomReplyDetails": {
+        "calculating": "Calculating…",
+        "someSpendUnknown": "{{replies}} · some spend unknown",
+        "retryHistory": "Retry",
         "subagents": "Sub-agents",
         "writtenToCache": "Written to cache",
         "notCached": "Not cached",

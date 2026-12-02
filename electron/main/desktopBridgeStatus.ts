@@ -135,6 +135,7 @@ const parseBrowserStatus = (raw: Record<string, unknown>): DesktopAccessBrowserS
     configured,
     mode: parseBrowserMode(raw.mode),
     cdp_url: asNullableString(raw.cdp_url),
+    allow_loopback: typeof raw.allow_loopback === 'boolean' ? raw.allow_loopback : null,
     executable_path: asNullableString(raw.executable_path),
     user_data_dir: asNullableString(raw.user_data_dir),
     runtime: parseBrowserRuntime(raw.runtime),
@@ -160,6 +161,7 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
   const controllers: DesktopAccessControllerConfig[] = Array.isArray(cfg.controllers)
     ? cfg.controllers.filter(isRecord).map((entry) => ({
         controller_key: asString(entry.controller_key),
+        pairing_id: asNonEmptyNullableString(entry.pairing_id),
         user_id: asString(entry.user_id),
         device_id: asString(entry.device_id),
         ed25519: asString(entry.ed25519),

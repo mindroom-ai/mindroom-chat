@@ -13,7 +13,7 @@ import { Modal500 } from '../ui/Modal500';
 import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import { useDesktopAccessSnapshot, type DesktopAccessLimits } from './desktopAccessController';
 import { useDesktopT } from './desktopAccessHelpers';
-import { DesktopAccessModalHeader } from './DesktopAccessModalViews';
+import { DesktopAccessModalHeader } from './DesktopAccessModalHeader';
 import {
   approveIncomingPairInvite,
   declineIncomingPairInvite,

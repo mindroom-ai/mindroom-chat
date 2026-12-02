@@ -25,6 +25,7 @@ import {
   type DesktopPairingStep,
 } from './desktopAccessController';
 import {
+  controllerNeedsReconnectForFullAccess,
   extractAgentName,
   findPairedController,
   getRoomMindroomAgents,
@@ -32,11 +33,12 @@ import {
   useDesktopT,
   type RoomMindroomAgent,
 } from './desktopAccessHelpers';
+import { DesktopAccessModalHeader } from './DesktopAccessModalHeader';
 import {
+  desktopAccessProgressText,
   DesktopAccessAgentPicker,
   DesktopAccessBlocked,
   DesktopAccessConsent,
-  DesktopAccessModalHeader,
   DesktopAccessManage,
 } from './DesktopAccessModalViews';
 import * as css from './desktopAccess.css';
@@ -98,6 +100,8 @@ export function DesktopAccessModal({
   const pairedController = activeAgent
     ? findPairedController(snapshot, activeAgent.userId, requesterId)
     : undefined;
+  const needsReconnectForFull =
+    !!pairedController && controllerNeedsReconnectForFullAccess(pairedController);
   const unavailable =
     snapshot && snapshot.availability !== 'available'
       ? snapshot.helperError ||
@@ -201,7 +205,7 @@ export function DesktopAccessModal({
 
   const handleSaveLimits = (result: ChooseLimitsResult) => {
     if (!activeAgent || !ownedAgent || unavailable) return;
-    if (!pairedController) {
+    if (!pairedController || (result.mode === 'full' && needsReconnectForFull)) {
       void runPair(result.mode, result.limits);
       return;
     }
@@ -318,6 +322,7 @@ export function DesktopAccessModal({
       return <DesktopAccessBlocked message={unavailable} warning onClose={handleClose} />;
     }
 
+    const progressText = step ? desktopAccessProgressText(dt, step, activeAgent.displayName) : null;
     if (limitsOpen) {
       return (
         <ChooseLimitsForm
@@ -325,6 +330,8 @@ export function DesktopAccessModal({
           agentUserId={activeAgent.userId}
           snapshot={snapshot}
           controllerKey={pairedController?.controller_key}
+          needsReconnectForFull={needsReconnectForFull}
+          progressText={progressText}
           busy={busy}
           error={error}
           submitLabel={
@@ -358,13 +365,18 @@ export function DesktopAccessModal({
           snapshot={snapshot}
           onSnapshot={setSnapshotOverride}
           restriction={restriction}
+          needsReconnectForFull={needsReconnectForFull}
+          progressText={progressText}
           onRetry={!unavailable && ownership.kind === 'error' ? ownership.retry : undefined}
           justPaired={justPaired}
           busyAction={busyAction}
           error={error}
           onClose={handleClose}
           onEdit={openLimits}
-          onUpgrade={() => updateLimits('full')}
+          onUpgrade={() => {
+            if (needsReconnectForFull) void runPair('full');
+            else updateLimits('full');
+          }}
           onDisconnect={() =>
             void runMutation(
               'disconnect',
@@ -386,7 +398,7 @@ export function DesktopAccessModal({
       <DesktopAccessConsent
         agent={activeAgent.displayName}
         busy={busy}
-        step={step}
+        progressText={progressText}
         error={error}
         onPair={() => void runPair('full')}
         onLimits={openLimits}

@@ -1118,6 +1118,7 @@
         "disconnect": "Déconnecter",
         "done": "Terminé",
         "editLimits": "Modifier les limites...",
+        "reconnectForFull": "Reconnecter pour activer l’accès complet",
         "switchToFull": "Passer en accès complet",
         "tryAgain": "Réessayer"
       },
@@ -1141,6 +1142,8 @@
         "waitingOnMac": "En attente de confirmation sur {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Autorise les agents associés à ouvrir les adresses localhost, 127.0.0.1 et ::1 dans le navigateur contrôlé.",
+        "allowLoopbackTitle": "Autoriser les sites localhost et loopback",
         "cdpUrlDescription": "Requis pour le mode CDP local. Saisissez un point de débogage local tel que http://127.0.0.1:9222, puis cliquez sur Enregistrer.",
         "cdpUrlInvalid": "Saisissez une URL locale http://, https://, ws:// ou wss:// valide (localhost, 127.0.0.1 ou ::1) sans identifiants.",
         "cdpUrlRequired": "Saisissez une URL CDP locale (par exemple http://127.0.0.1:9222) pour utiliser le mode CDP local.",
@@ -1182,7 +1185,7 @@
         "extensionPeerWaiting": "En attente de l’extension",
         "extensionTitle": "Extension navigateur MindRoom",
         "extensionUpdateHelperNote": "Mettez à jour MindRoom pour obtenir l’extension navigateur.",
-        "keywords": "navigateur, contrôle du navigateur, cdp, extension, profil dédié, mac, bureau",
+        "keywords": "navigateur, contrôle du navigateur, cdp, extension, profil dédié, localhost, loopback, mac, bureau",
         "legacyHelperNote": "Cette version de l’assistant de bureau ne prend en charge que le contrôle de base du navigateur. Mettez à jour MindRoom Desktop Helper pour choisir un mode.",
         "modeCdp": "CDP local",
         "modeCdpDescription": "Se connecte à un navigateur Chromium local avec le débogage à distance activé.",
@@ -1203,6 +1206,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} peut voir votre écran, contrôler chaque application et exécuter des commandes shell en tant que votre utilisateur macOS sans demander, y compris après redémarrage. Arrêtez à tout moment depuis la barre des menus.",
+        "reconnectDescription": "Cette connexion a été configurée avec une ancienne version de MindRoom. Reconnectez {{agent}} une fois pour réactiver l’accès complet persistant.",
+        "reconnectHeading": "Reconnexion requise pour l’accès complet",
         "upgradeHeading": "Passage en accès complet"
       },
       "empty": {
@@ -1220,6 +1225,7 @@
         "allowShellOnMac": "Autoriser les commandes shell sur ce Mac",
         "foldersLabel": "Dossiers en lecture seule",
         "fullNote": "L'accès complet jusqu'à révocation active le contrôle plein écran et le shell auto-approuvé jusqu'à révocation.",
+        "fullReconnectNote": "Cette connexion doit être rétablie une fois avant d’activer l’accès complet persistant (contrôle de tout l’écran et approbation automatique des commandes shell jusqu’à révocation).",
         "fullScreen": "Plein écran (primary-screen)",
         "gui15m": "Autoriser le contrôle pendant 15 min",
         "gui1h": "Autoriser le contrôle pendant 1 heure",
@@ -1279,6 +1285,7 @@
         "helperVersion": "Version de l'assistant",
         "keywords": "mac, accès ordinateur, contrôle bureau, shell, accessibilité, enregistrement écran, autorisations",
         "lastError": "Dernière erreur",
+        "legacyPairingDescription": "{{userId}} · Reconnectez l’agent depuis « Gérer » pour activer l’accès complet",
         "manage": "Gérer",
         "noPairedAgentsDescription": "Ouvrez un salon avec un agent et choisissez Donner accès au Mac pour le connecter.",
         "noPairedAgentsTitle": "Aucun agent associé pour l'instant",
@@ -1593,6 +1600,9 @@
         "nameChose": "Choix de {{name}}"
       },
       "mindroomReplyDetails": {
+        "calculating": "Calcul en cours…",
+        "someSpendUnknown": "{{replies}} · une partie du coût est inconnue",
+        "retryHistory": "Réessayer",
         "subagents": "Sous-agents",
         "writtenToCache": "Écrits dans le cache",
         "notCached": "Hors cache",

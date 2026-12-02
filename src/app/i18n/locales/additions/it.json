@@ -1118,6 +1118,7 @@
         "disconnect": "Disconnetti",
         "done": "Fine",
         "editLimits": "Modifica limiti...",
+        "reconnectForFull": "Riconnetti per attivare l’accesso completo",
         "switchToFull": "Passa ad accesso completo",
         "tryAgain": "Riprova"
       },
@@ -1141,6 +1142,8 @@
         "waitingOnMac": "In attesa di conferma su {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Consenti agli agenti associati di aprire indirizzi localhost, 127.0.0.1 e ::1 nel browser controllato.",
+        "allowLoopbackTitle": "Consenti siti localhost e loopback",
         "cdpUrlDescription": "Obbligatorio per la modalità CDP locale. Inserisci un endpoint di debug di loopback come http://127.0.0.1:9222, quindi fai clic su Salva.",
         "cdpUrlInvalid": "Inserisci un URL di loopback http://, https://, ws:// o wss:// valido (localhost, 127.0.0.1 o ::1) senza credenziali.",
         "cdpUrlRequired": "Inserisci un URL CDP di loopback locale (ad esempio http://127.0.0.1:9222) per usare la modalità CDP locale.",
@@ -1182,7 +1185,7 @@
         "extensionPeerWaiting": "In attesa dell’estensione",
         "extensionTitle": "Estensione browser MindRoom",
         "extensionUpdateHelperNote": "Aggiorna MindRoom per ottenere l’estensione browser.",
-        "keywords": "browser, controllo browser, cdp, estensione, profilo dedicato, mac, desktop",
+        "keywords": "browser, controllo browser, cdp, estensione, profilo dedicato, localhost, loopback, mac, desktop",
         "legacyHelperNote": "Questa versione di Desktop Helper supporta solo il controllo browser di base. Aggiorna MindRoom Desktop Helper per scegliere una modalità browser.",
         "modeCdp": "CDP locale",
         "modeCdpDescription": "Si connette a un browser Chromium locale con debug remoto abilitato.",
@@ -1203,6 +1206,8 @@
       },
       "consent": {
         "fullDisclosure": "{{agent}} può vedere il tuo schermo, controllare ogni app ed eseguire comandi shell come il tuo utente macOS senza chiedere, anche dopo il riavvio. Interrompi in qualsiasi momento dalla barra dei menu.",
+        "reconnectDescription": "Questa connessione è stata configurata con una versione precedente di MindRoom. Riconnetti {{agent}} una volta per riattivare l’accesso completo persistente.",
+        "reconnectHeading": "Per l’accesso completo serve una riconnessione",
         "upgradeHeading": "Passaggio ad accesso completo"
       },
       "empty": {
@@ -1220,6 +1225,7 @@
         "allowShellOnMac": "Consenti comandi shell su questo Mac",
         "foldersLabel": "Cartelle in sola lettura",
         "fullNote": "L'accesso completo fino alla revoca abilita il controllo a schermo intero e la shell approvata automaticamente fino alla revoca.",
+        "fullReconnectNote": "Prima di attivare l’accesso completo persistente, riconnetti l’agente una volta (controllo dell’intero schermo e approvazione automatica dei comandi shell fino alla revoca).",
         "fullScreen": "Schermo intero (primary-screen)",
         "gui15m": "Consenti controllo per 15 min",
         "gui1h": "Consenti controllo per 1 ora",
@@ -1279,6 +1285,7 @@
         "helperVersion": "Versione helper",
         "keywords": "mac, accesso computer, controllo desktop, shell, accessibilità, registrazione schermo, autorizzazioni",
         "lastError": "Ultimo errore",
+        "legacyPairingDescription": "{{userId}} · Riconnetti da «Gestisci» per attivare l’accesso completo",
         "manage": "Gestisci",
         "noPairedAgentsDescription": "Apri una stanza con un agente e scegli Dai accesso al Mac per connetterlo.",
         "noPairedAgentsTitle": "Nessun agente associato",
@@ -1593,6 +1600,9 @@
         "nameChose": "Scelta di {{name}}"
       },
       "mindroomReplyDetails": {
+        "calculating": "Calcolo in corso…",
+        "someSpendUnknown": "{{replies}} · parte della spesa è sconosciuta",
+        "retryHistory": "Riprova",
         "subagents": "Sottoagenti",
         "writtenToCache": "Scritti nella cache",
         "notCached": "Non in cache",
