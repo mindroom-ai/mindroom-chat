@@ -7,6 +7,14 @@ import { DesktopPageNavContext, type DesktopPageNav } from '../sidebar/desktopPa
 import { DesktopTitlebarControls } from './DesktopTitlebarControls';
 
 vi.mock('./DesktopTitlebarControls.css', () => ({ Controls: 'controls', Button: 'button' }));
+vi.mock('../plugins/registry', () => ({
+  registeredPlugins: [
+    {
+      id: 'example',
+      pages: [{ path: 'window', Component: () => null, fillsWindow: true }],
+    },
+  ],
+}));
 
 const COLLAPSE = 'Collapse navigation panel';
 const EXPAND = 'Expand navigation panel';
@@ -15,7 +23,7 @@ const CONTROLS = 'data-titlebar-controls';
 const setCustomTitlebar = (customTitlebar: boolean) =>
   vi.stubGlobal('mindroomDesktop', { customTitlebar } satisfies Partial<DesktopBridge>);
 
-const frame = (pageNav: Partial<DesktopPageNav> = {}) => (
+const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next') => (
   <BrowserRouter>
     <DesktopPageNavContext
       value={{
@@ -28,7 +36,7 @@ const frame = (pageNav: Partial<DesktopPageNav> = {}) => (
       }}
     >
       <DesktopTitlebarControls />
-      <Link to="/next">Next page</Link>
+      <Link to={next}>Next page</Link>
     </DesktopPageNavContext>
   </BrowserRouter>
 );
@@ -57,9 +65,10 @@ describe('DesktopTitlebarControls', () => {
   it('renders the three controls and reserves the titlebar inset only while mounted', () => {
     const { unmount } = render(frame());
     expect(screen.getAllByRole('button')).toHaveLength(3);
-    expect(screen.getByRole('button', { name: COLLAPSE })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Forward' })).toBeTruthy();
+    for (const name of [COLLAPSE, 'Back', 'Forward']) {
+      const icon = screen.getByRole('button', { name }).querySelector('svg[data-directional]');
+      expect(icon).not.toBeNull();
+    }
     expect(document.documentElement.getAttribute(CONTROLS)).toBe('');
     unmount();
     expect(document.documentElement.hasAttribute(CONTROLS)).toBe(false);
@@ -85,9 +94,20 @@ describe('DesktopTitlebarControls', () => {
     expect(screen.getAllByRole('button')).toHaveLength(2);
   });
 
+  it('keeps only Back and Forward on full-window plugin pages', () => {
+    render(frame({}, '/p/example/window'));
+    expect(screen.getByRole('button', { name: COLLAPSE })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Next page' }));
+    expect(screen.queryByRole('button', { name: /navigation panel/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Forward' })).toBeTruthy();
+  });
+
   it('tracks Navigation API entry changes and calls history only for enabled buttons', () => {
     const nav = Object.assign(new EventTarget(), { canGoBack: false, canGoForward: true });
     vi.stubGlobal('navigation', nav);
+    const listen = vi.spyOn(nav, 'addEventListener');
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
     const forward = vi.spyOn(window.history, 'forward').mockImplementation(() => undefined);
     render(frame());
@@ -112,6 +132,9 @@ describe('DesktopTitlebarControls', () => {
     fireEvent.click(forwardButton);
     expect(back).toHaveBeenCalledOnce();
     expect(forward).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Next page' }));
+    expect(listen).toHaveBeenCalledOnce();
   });
 
   it('uses the router index without the Navigation API and re-syncs on pushes and popstate', () => {

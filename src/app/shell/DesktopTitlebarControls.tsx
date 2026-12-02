@@ -1,10 +1,17 @@
-import { type ComponentPropsWithoutRef, useLayoutEffect, useState } from 'react';
+import {
+  type ComponentPropsWithoutRef,
+  type Dispatch,
+  type SetStateAction,
+  useLayoutEffect,
+  useState,
+} from 'react';
 import { IconArrowLeft, IconArrowRight, IconLayoutSidebar } from '@tabler/icons-react';
 import { Tooltip } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { hasCustomTitlebar } from '../lib/nativeShell';
 import type { NavWindow } from '../navigation/desktopHistorySwipe';
+import { usePluginPage } from '../plugins/PluginPageRoute';
 import { ShortcutLabel, shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import { useDesktopPageNav } from '../sidebar/desktopPageNavState';
@@ -18,20 +25,32 @@ const readHistoryAvailability = () => {
   return { canGoBack: typeof idx === 'number' && idx > 0, canGoForward: false };
 };
 
+type HistoryAvailability = ReturnType<typeof readHistoryAvailability>;
+
+function syncHistoryAvailability(setAvailability: Dispatch<SetStateAction<HistoryAvailability>>) {
+  const next = readHistoryAvailability();
+  setAvailability((current) =>
+    current.canGoBack === next.canGoBack && current.canGoForward === next.canGoForward
+      ? current
+      : next
+  );
+}
+
 function useHistoryAvailability() {
   const { key } = useLocation();
   const [availability, setAvailability] = useState(readHistoryAvailability);
   useLayoutEffect(() => {
     const nav = (window as NavWindow).navigation;
-    const update = () => setAvailability(readHistoryAvailability());
-    nav?.addEventListener('currententrychange', update);
+    const update = () => syncHistoryAvailability(setAvailability);
+    nav?.addEventListener?.('currententrychange', update);
     window.addEventListener('popstate', update);
-    update();
     return () => {
-      nav?.removeEventListener('currententrychange', update);
+      nav?.removeEventListener?.('currententrychange', update);
       window.removeEventListener('popstate', update);
     };
-  }, [key]); // Also catch router pushes and replacements without a Navigation API event.
+  }, []);
+  // Also catch router pushes and replacements without a Navigation API event.
+  useLayoutEffect(() => syncHistoryAvailability(setAvailability), [key]);
   return availability;
 }
 
@@ -67,6 +86,7 @@ function TitlebarButton({
 function MacTitlebarControls() {
   const { t } = useTranslation();
   const { canCollapse, collapsed, setCollapsed } = useDesktopPageNav();
+  const fillsWindow = Boolean(usePluginPage()?.page.fillsWindow);
   const { canGoBack, canGoForward } = useHistoryAvailability();
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -76,7 +96,7 @@ function MacTitlebarControls() {
 
   return (
     <div className={css.Controls} data-titlebar-controls="">
-      {canCollapse && (
+      {canCollapse && !fillsWindow && (
         <TitlebarButton
           label={
             collapsed
@@ -87,7 +107,7 @@ function MacTitlebarControls() {
           shortcut="roomList"
           onClick={() => setCollapsed(!collapsed)}
         >
-          <IconLayoutSidebar size={17} stroke={1.75} aria-hidden="true" />
+          <IconLayoutSidebar size={17} stroke={1.75} aria-hidden="true" data-directional="" />
         </TitlebarButton>
       )}
       <TitlebarButton
@@ -95,14 +115,14 @@ function MacTitlebarControls() {
         disabled={!canGoBack}
         onClick={() => window.history.back()}
       >
-        <IconArrowLeft size={17} stroke={1.85} aria-hidden="true" />
+        <IconArrowLeft size={17} stroke={1.85} aria-hidden="true" data-directional="" />
       </TitlebarButton>
       <TitlebarButton
         label={t('mindroomUi.titlebar.forward')}
         disabled={!canGoForward}
         onClick={() => window.history.forward()}
       >
-        <IconArrowRight size={17} stroke={1.85} aria-hidden="true" />
+        <IconArrowRight size={17} stroke={1.85} aria-hidden="true" data-directional="" />
       </TitlebarButton>
     </div>
   );

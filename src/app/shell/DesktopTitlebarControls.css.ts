@@ -10,7 +10,6 @@ export const Controls = style({
   display: 'flex',
   alignItems: 'center',
   gap: 4,
-  direction: 'ltr',
   zIndex: 1,
   selectors: {
     'html[data-fullscreen] &': {

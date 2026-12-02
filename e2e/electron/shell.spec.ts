@@ -573,7 +573,7 @@ test.describe('Electron desktop shell', () => {
     }
   });
 
-  test('@homeserver keeps the signed-in macOS titlebar controls usable in fullscreen', async () => {
+  test('@homeserver keeps the signed-in macOS titlebar controls usable in windowed mode and fullscreen', async () => {
     test.skip(process.platform !== 'darwin', 'macOS custom titlebar only');
     const suffix = crypto.randomBytes(8).toString('hex');
     const user = await registerDisposableUser(`titlebar_${suffix}`, `Pass_${suffix}`);
@@ -597,28 +597,38 @@ test.describe('Electron desktop shell', () => {
       const expand = controls.getByRole('button', { name: 'Expand navigation panel' });
       const back = controls.getByRole('button', { name: 'Back', exact: true });
       const forward = controls.getByRole('button', { name: 'Forward', exact: true });
+      const exerciseControls = async (section: string, from: string, to: string) => {
+        await collapse.click();
+        await expect(expand).toHaveAttribute('aria-expanded', 'false');
+        await expand.click();
+        await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+
+        await page.getByRole('button', { name: section, exact: true }).click();
+        await expect(page).toHaveURL(`${APP_ORIGIN}${to}`);
+        await back.click();
+        await expect(page).toHaveURL(`${APP_ORIGIN}${from}`);
+        await forward.click();
+        await expect(page).toHaveURL(`${APP_ORIGIN}${to}`);
+        await expect(forward).toBeDisabled();
+      };
+
       await expect(controls).toHaveCSS('left', '78px');
       await expect(collapse).toHaveCSS('-webkit-app-region', 'no-drag');
       await expect(page.getByRole('button', { name: 'Collapse navigation panel' })).toHaveCount(1);
       await expect(forward).toBeDisabled();
+      await exerciseControls('Direct Messages', '/home/', '/direct/');
 
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0]?.setFullScreen(true)
       );
       await expect(controls).toHaveCSS('left', '12px');
       await expect(page.locator('#root')).toHaveCSS('padding-top', '36px');
-      await collapse.click();
-      await expect(expand).toHaveAttribute('aria-expanded', 'false');
-      await expand.click();
-      await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+      await exerciseControls('Home', '/direct/', '/home/');
 
-      await page.getByRole('button', { name: 'Direct Messages', exact: true }).click();
-      await expect(page).toHaveURL(`${APP_ORIGIN}/direct/`);
-      await back.click();
-      await expect(page).toHaveURL(`${APP_ORIGIN}/home/`);
-      await forward.click();
-      await expect(page).toHaveURL(`${APP_ORIGIN}/direct/`);
-      await expect(forward).toBeDisabled();
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]?.setFullScreen(false)
+      );
+      await expect(controls).toHaveCSS('left', '78px');
     } finally {
       await session.close();
     }
