@@ -250,20 +250,20 @@ Modified dependencies
   folds 2.7.3 (Apache-2.0), patches/folds+2.7.3.patch modifies:
     dist/index.js, dist/style.css.
 
-  @capacitor/android 8.6.2 (MIT), patches/@capacitor+android+8.6.2.patch
+  @capacitor/android 8.6.3 (MIT), patches/@capacitor+android+8.6.3.patch
   modifies, under capacitor/src/main/java/com/getcapacitor/:
-    MessageHandler.java, plugin/CapacitorCookies.java,
-    plugin/CapacitorHttp.java.
+    MessageHandler.java, WebViewLocalServer.java,
+    plugin/CapacitorCookies.java, plugin/CapacitorHttp.java.
 
-  @capacitor/ios 8.6.2 (MIT), patches/@capacitor+ios+8.6.2.patch modifies,
+  @capacitor/ios 8.6.3 (MIT), patches/@capacitor+ios+8.6.3.patch modifies,
   under Capacitor/Capacitor/:
-    WebViewAssetHandler.swift, CAPNotifications.swift,
-    WebViewDelegationHandler.swift.
+    CAPNotifications.swift, CapacitorBridge.swift,
+    WebViewAssetHandler.swift, WebViewDelegationHandler.swift.
 
   scheduler 0.28.0 (MIT), patches/scheduler+0.28.0.patch modifies:
     cjs/scheduler.development.js, cjs/scheduler.production.js, and adds
     cjs/mindroom-wakeup.js.
 
-  @tanstack/virtual-core 3.17.3 (MIT),
-  patches/@tanstack+virtual-core+3.17.3.patch modifies:
-    dist/cjs/index.cjs, dist/esm/index.js.
+  @tanstack/virtual-core 3.19.16 (MIT),
+  patches/@tanstack+virtual-core+3.19.16.patch modifies:
+    dist/cjs/index.cjs, dist/cjs/index.d.cts, dist/esm/index.js, dist/esm/index.d.ts.
