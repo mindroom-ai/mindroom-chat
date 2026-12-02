@@ -449,6 +449,8 @@ export const ShellIsolatedText = style({
   overflowWrap: 'anywhere',
 });
 
+const shellLineHeight = 1.45;
+
 export const ShellCommandBox = style([
   MonospaceText,
   ShellIsolatedText,
@@ -459,10 +461,34 @@ export const ShellCommandBox = style([
     backgroundColor: color.Background.Container,
     border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
     fontSize: toRem(12),
-    lineHeight: 1.45,
+    lineHeight: shellLineHeight,
     userSelect: 'text',
   },
 ]);
+
+export const ShellNumberedCommandBox = style([
+  ShellCommandBox,
+  {
+    display: 'grid',
+    gridTemplateColumns: 'max-content minmax(0, 1fr)',
+    columnGap: config.space.S200,
+    alignItems: 'start',
+  },
+]);
+
+export const ShellLineNumber = style({
+  color: color.Background.OnContainer,
+  opacity: 0.85,
+  fontVariantNumeric: 'tabular-nums',
+  textAlign: 'end',
+  userSelect: 'none',
+  selectors: { '&::before': { content: 'attr(data-line)' } },
+});
+
+export const ShellLineContent = style({
+  minWidth: 0,
+  minHeight: `${shellLineHeight}em`,
+});
 
 export const ExtensionPanelBody = style({
   display: 'flex',

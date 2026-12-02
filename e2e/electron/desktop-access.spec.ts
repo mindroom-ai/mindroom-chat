@@ -345,7 +345,8 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
       await page.locator('input[name="serverInput"]').focus();
 
       const commandId = 'cmd-demo-escape-1';
-      const scriptHead = 'echo hello\n'.repeat(39);
+      const comment = `# ${'demo '.repeat(25)}comment`;
+      const scriptHead = `${comment}\n${'echo hello\n'.repeat(38)}`;
       const rawCommand = `${scriptHead}printf '\u001b[31mDemo Mac\u001b[0m'\t# check`;
       const expectedEscapedCommand = `${scriptHead}printf '\\x1b[31mDemo Mac\\x1b[0m'\\t# check`;
       const cwd = path.join(storageDir, 'demo  dir');
@@ -392,6 +393,19 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
 
       // Keep real line breaks and escape controls. The whole command scrolls with the window.
       await expect.poll(() => preview.textContent()).toBe(expectedEscapedCommand);
+      const gutter = preview.locator('[data-line]');
+      expect(
+        await gutter.evaluateAll((cells) => cells.map((cell) => cell.getAttribute('data-line')))
+      ).toEqual(Array.from({ length: 40 }, (_, index) => String(index + 1)));
+      // The first logical line wraps below its number, then line 2 gets a new number.
+      const rowHeight = (line: number) =>
+        preview
+          .locator(`[data-line="${line}"] + span`)
+          .evaluate((cell) => cell.getBoundingClientRect().height);
+      expect(await rowHeight(1)).toBeGreaterThan((await rowHeight(2)) * 1.5);
+      expect(
+        await gutter.first().evaluate((cell) => getComputedStyle(cell, '::before').content)
+      ).toBe('"1"');
       expect(await preview.evaluate((el) => el.scrollHeight)).toBe(
         await preview.evaluate((el) => el.clientHeight)
       );
@@ -399,7 +413,7 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
         approvalPage.getByRole('button', { name: /Approve once/i })
       ).not.toBeInViewport();
       await expect(approvalPage.getByTestId('shell-approval-size')).toHaveText(
-        'The command is 463 characters on 40 lines; read all of it before answering.'
+        'The command is 587 characters on 40 lines; read all of it before answering.'
       );
       await expect(approvalPage.getByTestId('shell-approval-warning')).toContainText(
         'shown escaped.'

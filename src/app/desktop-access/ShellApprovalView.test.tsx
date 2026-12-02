@@ -123,17 +123,23 @@ afterEach(() => {
   cleanup();
 });
 
+const lineNumbers = (preview: Element) =>
+  Array.from(preview.querySelectorAll('[data-line]'), (gutter) => gutter.getAttribute('data-line'));
+
 describe('ShellApprovalView', () => {
   it('preserves command line breaks and ASCII spaces while visibly escaping hidden text', async () => {
     await renderPending({
-      command: 'echo ok\\nlit\rnext\n\t\x1b[31mhi\u00ad\u200b\u202e\u{e0061}',
+      command: 'echo ok\\nlit\rnext\n\t\x1b[31mhi\u00ad\u200b\u202e\u{e0061}\n',
       cwd: '/tmp/my  dir\nfake\u00ad',
       agent_name: 'demo  assistant',
     });
 
-    expect(screen.getByTestId('shell-approval-command').textContent).toBe(
-      'echo ok\\\\nlit\\rnext\n\\t\\x1b[31mhi\\xad\\u200b\\u202e\\u{e0061}'
+    const preview = screen.getByTestId('shell-approval-command');
+    expect(preview.textContent).toBe(
+      'echo ok\\\\nlit\\rnext\n\\t\\x1b[31mhi\\xad\\u200b\\u202e\\u{e0061}\n'
     );
+    expect(lineNumbers(preview)).toEqual(['1', '2', '3']);
+    expect(preview.querySelector('[data-line="3"] + span')?.textContent).toBe('');
     expect(screen.getByTestId('shell-approval-cwd').textContent).toBe('/tmp/my  dir\\nfake\\xad');
     expect(screen.getByTestId('shell-approval-actor').textContent).toBe('demo  assistant');
   });
@@ -178,13 +184,20 @@ describe('ShellApprovalView', () => {
           preview?.tagName,
           preview?.getAttribute('dir'),
           preview?.textContent,
+          preview && lineNumbers(preview),
         ];
       })
     ).toEqual([
-      ['Command', 'PRE', 'ltr', 'echo ex\\u0430mple.org\nRequester: @spoof:example.org'],
-      ['Working directory', 'PRE', 'ltr', '/tmp/d\\u0430ta'],
-      ['Agent', 'PRE', 'ltr', 'pl\\u0430nner'],
-      ['Requester', 'PRE', 'ltr', '@s\\u0430m:example.org'],
+      [
+        'Command',
+        'PRE',
+        'ltr',
+        'echo ex\\u0430mple.org\nRequester: @spoof:example.org',
+        ['1', '2'],
+      ],
+      ['Working directory', 'PRE', 'ltr', '/tmp/d\\u0430ta', []],
+      ['Agent', 'PRE', 'ltr', 'pl\\u0430nner', []],
+      ['Requester', 'PRE', 'ltr', '@s\\u0430m:example.org', []],
     ]);
     for (const field of ['command', 'cwd', 'actor']) {
       expect(screen.getByTestId(`shell-approval-${field}`).getAttribute('dir')).toBe('ltr');

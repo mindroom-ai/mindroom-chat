@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +31,34 @@ const getShellWarningKey = (hasEscaped: boolean, hasNonAscii: boolean) => {
   if (hasEscaped) return 'warningEscaped';
   return hasNonAscii ? 'warningNonAscii' : undefined;
 };
+
+function ShellCodePreview({
+  text,
+  numbered = true,
+  testId,
+}: {
+  text: string;
+  numbered?: boolean;
+  testId?: string;
+}) {
+  const lines = numbered ? text.split('\n') : undefined;
+  return (
+    <pre
+      dir="ltr"
+      className={numbered ? css.ShellNumberedCommandBox : css.ShellCommandBox}
+      data-testid={testId}
+    >
+      {lines?.map((line, index) => (
+        <Fragment key={index}>
+          <span className={css.ShellLineNumber} aria-hidden="true" data-line={index + 1} />
+          <span className={css.ShellLineContent}>
+            {index < lines.length - 1 ? `${line}\n` : line}
+          </span>
+        </Fragment>
+      )) ?? text}
+    </pre>
+  );
+}
 
 /** Floating non-focus-stealing window view for approving or denying a pending shell command. */
 export function ShellApprovalView() {
@@ -189,9 +217,7 @@ export function ShellApprovalView() {
                   {displayCwd}
                 </code>
               </Text>
-              <pre dir="ltr" className={css.ShellCommandBox} data-testid="shell-approval-command">
-                {displayCommand}
-              </pre>
+              <ShellCodePreview text={displayCommand} testId="shell-approval-command" />
             </Box>
 
             <Text size="T200" priority="300" data-testid="shell-approval-size">
@@ -216,9 +242,10 @@ export function ShellApprovalView() {
                     <Text size="T200" priority="300">
                       {t(label)}
                     </Text>
-                    <pre dir="ltr" className={css.ShellCommandBox}>
-                      {escapeShellAscii(raw, { preserveNewlines })}
-                    </pre>
+                    <ShellCodePreview
+                      text={escapeShellAscii(raw, { preserveNewlines })}
+                      numbered={preserveNewlines}
+                    />
                   </Box>
                 ))}
               </Box>
