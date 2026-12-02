@@ -3920,23 +3920,49 @@ index 974ac3f..6963196 100644
       * Process data returned from a sync response and propagate it
       * into the model objects
 diff --git a/node_modules/matrix-js-sdk/lib/sync-accumulator.js b/node_modules/matrix-js-sdk/lib/sync-accumulator.js
-index 10477ca13..2fd9d07bc 100644
+index 10477ca13..23871db75 100644
 --- a/node_modules/matrix-js-sdk/lib/sync-accumulator.js
 +++ b/node_modules/matrix-js-sdk/lib/sync-accumulator.js
-@@ -21,7 +21,7 @@ limitations under the License.
+@@ -21,8 +21,9 @@ limitations under the License.
   */
  
  import { logger } from "./logger.js";
 -import { deepCopy } from "./utils.js";
 +import { deepCopy, unsafeProp } from "./utils.js";
  import { isValidStickyDuration, isValidStickyTtl, MAX_STICKY_DURATION_MS } from "./models/event.js";
++import { EventType } from "./@types/event.js";
  import { UNREAD_THREAD_NOTIFICATIONS } from "./@types/sync.js";
  import { ReceiptAccumulator } from "./receipt-accumulator.js";
-@@ -136,6 +136,36 @@ function isStickyEvent(event) {
+ 
+@@ -136,6 +137,49 @@ function isStickyEvent(event) {
    return stickyKey === undefined || typeof stickyKey === "string";
  }
  
 +const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
++
++function normalizeStrippedEvent(event, keepUnsigned = true) {
++  if (!isRecord(event) || typeof event.type !== "string" || typeof event.state_key !== "string") {
++    return false;
++  }
++  // RoomState uses a plain object for members. Require the sigil, not a modern localpart.
++  if (event.type === EventType.RoomMember && !event.state_key.startsWith("@")) return false;
++
++  // A valid self-membership still makes the room declinable without an inviter.
++  if (typeof event.sender !== "string") delete event.sender;
++  if (typeof event.event_id !== "string") delete event.event_id;
++  if (!Number.isFinite(event.origin_server_ts)) delete event.origin_server_ts;
++  if (!isRecord(event.content)) event.content = {};
++
++  const unsigned = event.unsigned;
++  if (!keepUnsigned || !isRecord(unsigned)) {
++    delete event.unsigned;
++  } else if (Array.isArray(unsigned.invite_room_state)) {
++    unsigned.invite_room_state = unsigned.invite_room_state.filter(nested => normalizeStrippedEvent(nested, false));
++  } else if ("invite_room_state" in unsigned) {
++    delete unsigned.invite_room_state;
++  }
++  return true;
++}
 +
 +/** Normalize stripped state before the SDK maps events or merges saved entries. */
 +export function normalizeStrippedState(rooms) {
@@ -3950,18 +3976,7 @@ index 10477ca13..2fd9d07bc 100644
 +        delete group[roomId];
 +        continue;
 +      }
-+      state.events = state.events.filter(event => {
-+        if (!isRecord(event) || typeof event.type !== "string" || typeof event.state_key !== "string") {
-+          return false;
-+        }
-+        // A valid self-membership still makes the room declinable without an inviter.
-+        if (typeof event.sender !== "string") delete event.sender;
-+        if (typeof event.event_id !== "string") delete event.event_id;
-+        if (!Number.isFinite(event.origin_server_ts)) delete event.origin_server_ts;
-+        if (!isRecord(event.unsigned)) delete event.unsigned;
-+        if (!isRecord(event.content)) event.content = {};
-+        return true;
-+      });
++      state.events = state.events.filter(event => normalizeStrippedEvent(event));
 +    }
 +  }
 +}
@@ -3969,7 +3984,7 @@ index 10477ca13..2fd9d07bc 100644
  /**
   * The purpose of this class is to accumulate /sync responses such that a
   * complete "initial" JSON response can be returned which accurately represents
-@@ -164,6 +194,7 @@ export class SyncAccumulator {
+@@ -164,6 +208,7 @@ export class SyncAccumulator {
      this.opts.maxTimelineEntries = this.opts.maxTimelineEntries || 50;
    }
    accumulate(syncResponse, fromDatabase = false) {
@@ -7881,7 +7896,7 @@ index ac58e61..09fa29c 100644
                  this.emitter.emit("degraded", e as Error);
                  try {
 diff --git a/node_modules/matrix-js-sdk/src/sync-accumulator.ts b/node_modules/matrix-js-sdk/src/sync-accumulator.ts
-index 8870bed4a..aff9cc180 100644
+index 8870bed4a..da9b4f18d 100644
 --- a/node_modules/matrix-js-sdk/src/sync-accumulator.ts
 +++ b/node_modules/matrix-js-sdk/src/sync-accumulator.ts
 @@ -19,7 +19,7 @@ limitations under the License.
@@ -7893,12 +7908,47 @@ index 8870bed4a..aff9cc180 100644
  import {
      isValidStickyDuration,
      isValidStickyTtl,
-@@ -342,6 +342,37 @@ function isStickyEvent<T extends IRoomEvent>(event: T): event is T & StickyEvent
+@@ -28,7 +28,7 @@ import {
+     type IUnsigned,
+ } from "./models/event.ts";
+ import { type IRoomSummary } from "./models/room-summary.ts";
+-import { type EventType } from "./@types/event.ts";
++import { EventType } from "./@types/event.ts";
+ import { UNREAD_THREAD_NOTIFICATIONS } from "./@types/sync.ts";
+ import { ReceiptAccumulator } from "./receipt-accumulator.ts";
+ import { type OlmEncryptionInfo } from "./crypto-api/index.ts";
+@@ -342,6 +342,52 @@ function isStickyEvent<T extends IRoomEvent>(event: T): event is T & StickyEvent
      return stickyKey === undefined || typeof stickyKey === "string";
  }
  
 +const isRecord = (value: unknown): value is Record<string, unknown> =>
 +    value !== null && typeof value === "object" && !Array.isArray(value);
++
++function normalizeStrippedEvent(event: unknown, keepUnsigned = true): boolean {
++    if (!isRecord(event) || typeof event.type !== "string" || typeof event.state_key !== "string") {
++        return false;
++    }
++    // RoomState uses a plain object for members. Require the sigil, not a modern localpart.
++    if (event.type === EventType.RoomMember && !event.state_key.startsWith("@")) return false;
++
++    // A valid self-membership still makes the room declinable without an inviter.
++    if (typeof event.sender !== "string") delete event.sender;
++    if (typeof event.event_id !== "string") delete event.event_id;
++    if (!Number.isFinite(event.origin_server_ts)) delete event.origin_server_ts;
++    if (!isRecord(event.content)) event.content = {};
++
++    const unsigned = event.unsigned;
++    if (!keepUnsigned || !isRecord(unsigned)) {
++        delete event.unsigned;
++    } else if (Array.isArray(unsigned.invite_room_state)) {
++        unsigned.invite_room_state = unsigned.invite_room_state.filter((nested: unknown) =>
++            normalizeStrippedEvent(nested, false),
++        );
++    } else if ("invite_room_state" in unsigned) {
++        delete unsigned.invite_room_state;
++    }
++    return true;
++}
 +
 +/** Normalize stripped state before the SDK maps events or merges saved entries. */
 +export function normalizeStrippedState(rooms: IRooms | undefined): void {
@@ -7912,18 +7962,7 @@ index 8870bed4a..aff9cc180 100644
 +                delete group[roomId];
 +                continue;
 +            }
-+            state.events = state.events.filter((event: unknown) => {
-+                if (!isRecord(event) || typeof event.type !== "string" || typeof event.state_key !== "string") {
-+                    return false;
-+                }
-+                // A valid self-membership still makes the room declinable without an inviter.
-+                if (typeof event.sender !== "string") delete event.sender;
-+                if (typeof event.event_id !== "string") delete event.event_id;
-+                if (!Number.isFinite(event.origin_server_ts)) delete event.origin_server_ts;
-+                if (!isRecord(event.unsigned)) delete event.unsigned;
-+                if (!isRecord(event.content)) event.content = {};
-+                return true;
-+            });
++            state.events = state.events.filter((event: unknown) => normalizeStrippedEvent(event));
 +        }
 +    }
 +}
@@ -7931,7 +7970,7 @@ index 8870bed4a..aff9cc180 100644
  /**
   * The purpose of this class is to accumulate /sync responses such that a
   * complete "initial" JSON response can be returned which accurately represents
-@@ -368,6 +399,7 @@ export class SyncAccumulator {
+@@ -368,6 +414,7 @@ export class SyncAccumulator {
      }
  
      public accumulate(syncResponse: ISyncResponse, fromDatabase = false): void {

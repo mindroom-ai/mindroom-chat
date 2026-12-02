@@ -64,7 +64,6 @@ export const isMindroomResponderForViewer = (
 ): boolean =>
   typeof userId === 'string' &&
   !!userId &&
-  typeof viewerId === 'string' &&
   !isMindroomOwnerUserId(userId) &&
   (trustedAccountIds.has(userId) || isMindroomAgentUserIdForViewer(userId, viewerId));
 

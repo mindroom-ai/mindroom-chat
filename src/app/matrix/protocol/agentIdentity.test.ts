@@ -14,7 +14,12 @@ it('rejects malformed agent and viewer IDs', () => {
   expect(isMindroomAgentUserId([agent])).toBe(false);
   expect(isMindroomOwnerUserId(['@mindroom_router:example.org'])).toBe(false);
   expect(isMindroomAgentUserIdForViewer(agent, [viewer])).toBe(false);
-  expect(isMindroomResponderForViewer(agent, [viewer], new Set([agent]))).toBe(false);
+  expect(isMindroomResponderForViewer(agent, [viewer], new Set())).toBe(false);
+});
+
+it('recognizes an explicitly trusted responder without a viewer ID', () => {
+  const agent = '@mindroom_helper:example.org';
+  expect(isMindroomResponderForViewer(agent, undefined, new Set([agent]))).toBe(true);
 });
 
 describe('hasActiveMindroomAgent', () => {
