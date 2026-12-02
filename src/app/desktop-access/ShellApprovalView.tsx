@@ -51,6 +51,11 @@ export function ShellApprovalView() {
   }, [refresh]);
 
   const pending = snapshot?.status?.shell.pending ?? null;
+  const controllerUserId = pending?.controller_key
+    ? snapshot?.status?.config.controllers.find(
+        ({ controller_key }) => controller_key === pending.controller_key
+      )?.user_id
+    : undefined;
   const commandId = pending?.command_id ?? null;
 
   useEffect(() => {
@@ -133,6 +138,16 @@ export function ShellApprovalView() {
               data-testid="shell-approval-actor"
             >
               {actor}
+            </Text>
+          )}
+          {controllerUserId && (
+            <Text
+              size="T200"
+              priority="300"
+              className={css.MonospaceText}
+              data-testid="shell-approval-controller-id"
+            >
+              {escapeShellDisplay(controllerUserId)}
             </Text>
           )}
         </div>

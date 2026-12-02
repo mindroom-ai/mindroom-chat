@@ -7,12 +7,20 @@ import { notifyLocalMindroomConnectionsChanged } from '../local-mindroom/provisi
 import { clearAgentOwnershipCache, requireOwnedAgent, useAgentOwnership } from './agentOwnership';
 
 vi.mock('../config/useClientConfig', () => ({ getClientConfig: vi.fn() }));
+const mintToken = vi.fn<MatrixClient['getOpenIdToken']>();
+const openIdToken: Awaited<ReturnType<MatrixClient['getOpenIdToken']>> = {
+  access_token: 'openid',
+  token_type: 'Bearer',
+  matrix_server_name: 'mindroom.chat',
+  expires_in: 3600,
+};
 const client = (server = 'mindroom.chat', user = 'alice', token: string | null = 'matrix-token') =>
   ({
     getUserId: () => `@${user}:${server}`,
     getHomeserverUrl: () => `https://${server}`,
     getAccessToken: () => token,
-  }) as MatrixClient;
+    getOpenIdToken: mintToken,
+  }) as unknown as MatrixClient;
 const hosted = client();
 const selfHosted = client('example.org');
 const code = '@mindroom_code_ab12cd34:mindroom.chat';
@@ -22,7 +30,6 @@ const ownInstall = { namespace: ' AB12CD34 ', client_name: ' Studio Mac ' };
 const request = vi.fn<typeof fetch>();
 let listing: () => Response;
 let check: () => Response;
-let token: () => Response;
 const listingCalls = () =>
   request.mock.calls.filter(([url]) => String(url).endsWith('/connections'));
 const checkCalls = () =>
@@ -33,11 +40,11 @@ beforeEach(() => {
   vi.mocked(getClientConfig).mockReset();
   listing = () => connections(ownInstall);
   check = () => Response.json({ owned_usernames: [] });
-  token = () => Response.json({ access_token: 'openid' });
+  mintToken.mockReset().mockResolvedValue(openIdToken);
   request.mockReset().mockImplementation(async (url) => {
     if (String(url).endsWith('/connections')) return listing();
     if (String(url).endsWith('/check-agents')) return check();
-    return token();
+    throw new Error(`Unexpected provisioning URL: ${String(url)}`);
   });
   vi.stubGlobal('fetch', request);
 });
@@ -45,6 +52,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const force = { forceRefresh: true };
@@ -140,17 +148,44 @@ describe('desktop agent ownership', () => {
     }
   });
 
-  it.each([{ showMindRoom: false }, { mindRoomProvisioningUrl: 'https://mindroom.chat' }])(
-    'makes no self-hosted requests for %j, but always verifies hosted ownership',
-    async (sidebar) => {
-      vi.mocked(getClientConfig).mockReturnValue({ sidebar });
-      await expect(requireOwnedAgent(selfHosted, safe, force)).resolves.toMatchObject({
-        source: 'unmanaged',
+  it('skips self-hosted verification only when Local MindRoom is disabled, not on hosted accounts', async () => {
+    vi.mocked(getClientConfig).mockReturnValue({ sidebar: { showMindRoom: false } });
+    await expect(requireOwnedAgent(selfHosted, safe, force)).resolves.toMatchObject({
+      source: 'unmanaged',
+    });
+    expect(mintToken).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    await expect(requireOwnedAgent(hosted, code, force)).resolves.toMatchObject({
+      source: 'namespace',
+    });
+  });
+
+  it.each([200, 404, 405, 500])(
+    'probes the custom homeserver rather than a foreign bundled override (HTTP %s)',
+    async (status) => {
+      vi.mocked(getClientConfig).mockReturnValue({
+        sidebar: { mindRoomProvisioningUrl: 'https://mindroom.chat' },
       });
-      expect(request).not.toHaveBeenCalled();
-      await expect(requireOwnedAgent(hosted, code, force)).resolves.toMatchObject({
-        source: 'namespace',
-      });
+      const custom = client('matrix.acme.com');
+      const user = '@mindroom_code_ab12cd34:matrix.acme.com';
+      listing = () => (status === 200 ? connections(ownInstall) : new Response(null, { status }));
+      const decision = requireOwnedAgent(custom, user, force);
+      if (status === 200) {
+        await expect(decision).resolves.toMatchObject({ source: 'namespace' });
+        await expect(
+          requireOwnedAgent(custom, '@mindroom_code_other:matrix.acme.com', force)
+        ).rejects.toThrow(/does not belong/);
+      } else if (status === 500) {
+        await expect(decision).rejects.toMatchObject({ status });
+      } else {
+        await expect(decision).resolves.toMatchObject({ source: 'unmanaged' });
+      }
+      expect(mintToken).toHaveBeenCalledTimes(status === 200 ? 2 : 1);
+      expect(request.mock.calls.map(([url]) => String(url))).toEqual(
+        Array<string>(status === 200 ? 2 : 1).fill(
+          'https://matrix.acme.com/v1/local-mindroom/connections'
+        )
+      );
     }
   );
 
@@ -160,7 +195,6 @@ describe('desktop agent ownership', () => {
     });
     await expect(requireOwnedAgent(hosted, code, force)).resolves.toMatchObject({ owned: true });
     expect(request.mock.calls.map(([url]) => new URL(String(url)).origin)).toEqual([
-      'https://mindroom.chat',
       'https://mindroom.chat',
     ]);
   });
@@ -203,8 +237,12 @@ describe('desktop agent ownership', () => {
       listing = bad;
       await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toThrow();
     }
-    token = () => new Response(null, { status: 404 });
+    mintToken.mockRejectedValueOnce(
+      Object.assign(new Error('OpenID unsupported'), { status: 404 })
+    );
     await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toMatchObject({ status: 404 });
+    mintToken.mockResolvedValueOnce({ ...openIdToken, access_token: '' });
+    await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toThrow(/no OpenID token/);
     request.mockClear();
     await expect(
       requireOwnedAgent(client('example.org', 'alice', null), safe, force)
@@ -250,18 +288,59 @@ describe('desktop agent ownership', () => {
     expect(listingCalls()).toHaveLength(3);
   });
 
-  it('enforces an eight-second deadline combined with caller cancellation, even for a stalled transport', async () => {
-    const timeout = new AbortController();
-    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
-    request.mockImplementation(() => new Promise(() => {}));
-    const first = requireOwnedAgent(hosted, code, force);
-    timeout.abort(new Error('deadline'));
-    await expect(first).rejects.toThrow('deadline');
-    expect(timeoutSpy).toHaveBeenCalledWith(8_000);
-    timeoutSpy.mockRestore();
+  it.each([3, 65])(
+    'batches %i ambiguous usernames with one SDK-issued OpenID token',
+    async (count) => {
+      listing = () => connections({ namespace: '' }, ownInstall);
+      const usernames = Array.from({ length: count }, (_, index) => `mindroom_code_helper${index}`);
+      const ids = usernames.map((name) => `@${name}:mindroom.chat`);
+      const exempt = '@mindroom_code:mindroom.chat';
+      const candidates = [code, exempt, ...ids].map((userId) => ({ userId }));
+      check = () =>
+        Response.json({ owned_usernames: [usernames[0]?.toUpperCase(), usernames.at(-1)] });
+      const { result } = renderHook(() => useAgentOwnership(hosted, candidates));
+      await waitFor(() => expect(result.current.kind).toBe('ready'));
+      expect(result.current.owned?.get(code)?.source).toBe('namespace');
+      expect(result.current.owned?.get(exempt)?.source).toBe('exempt');
+      expect(result.current.owned?.get(ids[0]!)?.source).toBe('exempt');
+      expect(result.current.owned?.get(ids.at(-1)!)?.source).toBe('exempt');
+      expect(result.current.owned?.has(ids[1]!)).toBe(false);
+      expect(mintToken).toHaveBeenCalledTimes(1);
+      expect(listingCalls()).toHaveLength(1);
+      expect(checkCalls().map(([, init]) => init?.body)).toEqual([
+        JSON.stringify({ usernames: usernames.slice(0, 64) }),
+        ...(count > 64 ? [JSON.stringify({ usernames: usernames.slice(64) })] : []),
+      ]);
+    }
+  );
+
+  it('enforces the eight-second deadline and never sends a token returned after cancellation', async () => {
+    vi.useFakeTimers();
+    let resolveToken!: (value: Awaited<ReturnType<MatrixClient['getOpenIdToken']>>) => void;
+    mintToken.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveToken = resolve;
+        })
+    );
+    const timeout = expect(requireOwnedAgent(hosted, code, force)).rejects.toThrow(/timed out/);
+    await vi.advanceTimersByTimeAsync(8_000);
+    await timeout;
+    resolveToken(openIdToken);
+    await Promise.resolve();
+    expect(request).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+
     const caller = new AbortController();
-    const second = requireOwnedAgent(hosted, code, { ...force, signal: caller.signal });
+    const cancelled = expect(
+      requireOwnedAgent(hosted, code, { ...force, signal: caller.signal })
+    ).rejects.toThrow('closed');
     caller.abort(new Error('closed'));
-    await expect(second).rejects.toThrow('closed');
+    await cancelled;
+    expect(vi.getTimerCount()).toBe(0);
+    await expect(
+      requireOwnedAgent(hosted, code, { ...force, signal: caller.signal })
+    ).rejects.toThrow('closed');
+    expect(mintToken).toHaveBeenCalledTimes(2);
   });
 });

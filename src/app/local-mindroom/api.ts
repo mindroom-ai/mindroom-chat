@@ -219,8 +219,7 @@ export type MatrixOpenIdSession = {
 // Provisioning requests carry only this token, never the access token.
 export const requestMatrixOpenIdToken = async (
   { baseUrl, userId, accessToken }: MatrixOpenIdSession,
-  request?: typeof fetch,
-  signal?: AbortSignal
+  request?: typeof fetch
 ): Promise<string> => {
   const url = `${baseUrl.replace(/\/+$/, '')}/_matrix/client/v3/user/${encodeURIComponent(
     userId
@@ -236,8 +235,7 @@ export const requestMatrixOpenIdToken = async (
         Authorization: `Bearer ${accessToken}`,
       },
       body: '{}',
-    },
-    signal
+    }
   );
   if (typeof openIdToken !== 'string' || !openIdToken) {
     throw new LocalMindroomApiError('Homeserver returned no OpenID token', 502);

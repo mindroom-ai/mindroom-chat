@@ -238,6 +238,7 @@ const makeRoomClient = (
   return {
     getUserId: () => viewerUserId,
     getAccessToken: () => 'matrix-token',
+    getOpenIdToken: async () => ({ access_token: 'openid' }),
     getHomeserverUrl: () => 'https://matrix.example.org',
     getRoom: (roomId: string) =>
       roomId === targetRoomId
@@ -267,11 +268,7 @@ let listing: () => Response;
 beforeEach(() => {
   clearAgentOwnershipCache();
   listing = () => new Response(null, { status: 404 });
-  provision
-    .mockReset()
-    .mockImplementation(async (url) =>
-      String(url).endsWith('/connections') ? listing() : Response.json({ access_token: 'openid' })
-    );
+  provision.mockReset().mockImplementation(async () => listing());
   vi.stubGlobal('fetch', provision);
   mocks.bridge = undefined;
   mocks.shellListeners.clear();
@@ -1217,7 +1214,48 @@ describe('DesktopAccessModal ownership', () => {
     expect(screen.queryByRole('button', { name: 'Choose limits...' })).toBeNull();
   });
 
-  it.each(['revoked', 'outage'])(
+  it('offers a retry above the paired-only list when verification fails', async () => {
+    makeDesktopAccessMock(
+      makeSnapshot({
+        controllers: [
+          {
+            controller_key: 'ctrl:code',
+            user_id: agentUserId,
+            device_id: 'DEV1',
+            ed25519: 'KEY1',
+            allowed_requester_ids: [viewerUserId],
+            allowed_agent_names: ['code'],
+          },
+        ],
+      })
+    );
+    listing = () => new Response(null, { status: 503 });
+    const other = '@mindroom_code_ef12cd34:mindroom.chat';
+    mocks.mx = makeRoomClient(
+      [
+        { userId: agentUserId, name: 'Code' },
+        { userId: other, name: 'Code' },
+      ],
+      { viewerUserId }
+    );
+    const store = createStore();
+    store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Could not verify agent ownership.'
+    );
+    const paired = screen.getByRole('button', { name: new RegExp(agentUserId) });
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    expect(retry.compareDocumentPosition(paired) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(other)).toBeNull();
+    listing = () =>
+      Response.json({ connections: [{ namespace: 'ab12cd34' }, { namespace: 'ef12cd34' }] });
+    fireEvent.click(retry);
+    expect(await screen.findByText(other)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each(['revoked', 'outage', 'unavailable helper'])(
     'preserves Disconnect but blocks changes after %s',
     async (problem) => {
       const controller = {
@@ -1228,7 +1266,8 @@ describe('DesktopAccessModal ownership', () => {
         allowed_requester_ids: [viewerUserId],
         allowed_agent_names: ['code'],
       };
-      const access = makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
+      const snapshot = makeSnapshot({ controllers: [controller] });
+      const access = makeDesktopAccessMock(snapshot);
       mocks.disconnectAgentFromThisMac.mockResolvedValueOnce(makeSnapshot());
       listing = () =>
         Response.json({ connections: [{ namespace: 'ab12cd34', client_name: 'Studio Mac' }] });
@@ -1238,18 +1277,28 @@ describe('DesktopAccessModal ownership', () => {
       expect(screen.getByRole('button', { name: 'Switch to Full Access' })).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Edit limits...' }));
       expect(screen.getByRole('button', { name: 'Save limits' })).toBeTruthy();
-      listing = () =>
-        problem === 'outage'
-          ? new Response(null, { status: 503 })
-          : Response.json({ connections: [{ namespace: 'ab12cd34', revoked_at: '2026-11-01' }] });
-      act(() => notifyLocalMindroomConnectionsChanged(viewerUserId));
-      expect(
-        await screen.findByText(
+      let warning: string;
+      if (problem === 'unavailable helper') {
+        warning = 'The helper is unavailable.';
+        vi.mocked(access.status).mockResolvedValue({
+          ok: true,
+          value: { ...snapshot, availability: 'helper_missing', helperError: warning },
+        });
+        act(() =>
+          mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }))
+        );
+      } else {
+        warning =
           problem === 'outage'
             ? 'Could not verify agent ownership.'
-            : 'This agent does not belong to your linked Local MindRoom installations.'
-        )
-      ).toBeTruthy();
+            : 'This agent does not belong to your linked Local MindRoom installations.';
+        listing = () =>
+          problem === 'outage'
+            ? new Response(null, { status: 503 })
+            : Response.json({ connections: [{ namespace: 'ab12cd34', revoked_at: '2026-11-01' }] });
+        act(() => notifyLocalMindroomConnectionsChanged(viewerUserId));
+      }
+      expect(await screen.findByText(warning)).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Save limits' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Edit limits...' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Switch to Full Access' })).toBeNull();

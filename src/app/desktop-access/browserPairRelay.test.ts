@@ -163,6 +163,7 @@ const createRelayNetwork = (devices: DeviceSpec[]) => {
     const mx = {
       getUserId: () => self.userId,
       getAccessToken: () => 'matrix-token',
+      getOpenIdToken: async () => ({ access_token: 'openid' }),
       getDeviceId: () => self.deviceId,
       getHomeserverUrl: () => 'https://mindroom.chat',
       getCrypto: () => crypto,
@@ -340,13 +341,7 @@ beforeEach(() => {
   activeConnections = [{ namespace: '' }, { namespace: 'ab12', client_name: 'Studio Mac' }];
   provision
     .mockReset()
-    .mockImplementation(async (url) =>
-      Response.json(
-        String(url).endsWith('/connections')
-          ? { connections: activeConnections }
-          : { access_token: 'openid' }
-      )
-    );
+    .mockImplementation(async () => Response.json({ connections: activeConnections }));
   vi.stubGlobal('fetch', provision);
   vi.clearAllMocks();
   bridgeState.current = undefined;

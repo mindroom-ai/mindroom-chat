@@ -171,6 +171,7 @@ const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
 const mockMx = {
   getUserId: () => '@bas:mindroom.chat',
   getAccessToken: () => 'matrix-token',
+  getOpenIdToken: async () => ({ access_token: 'openid' }),
   getHomeserverUrl: () => 'https://mindroom.chat',
 } as unknown as MatrixClient;
 
@@ -200,12 +201,8 @@ const provision = vi.fn<typeof fetch>();
 beforeEach(() => {
   provision
     .mockReset()
-    .mockImplementation(async (url) =>
-      Response.json(
-        String(url).endsWith('/connections')
-          ? { connections: [{ namespace: '' }, { namespace: 'ab12' }] }
-          : { access_token: 'openid' }
-      )
+    .mockImplementation(async () =>
+      Response.json({ connections: [{ namespace: '' }, { namespace: 'ab12' }] })
     );
   vi.stubGlobal('fetch', provision);
   vi.clearAllMocks();
@@ -588,8 +585,7 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
     'denies %s provisioning before any setup side effects',
     async (result) => {
       const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'missing' }));
-      provision.mockImplementation(async (url) => {
-        if (!String(url).endsWith('/connections')) return Response.json({ access_token: 'openid' });
+      provision.mockImplementation(async () => {
         return result === 'outage'
           ? new Response(null, { status: 503 })
           : Response.json({ connections: [{ namespace: 'mine' }] });

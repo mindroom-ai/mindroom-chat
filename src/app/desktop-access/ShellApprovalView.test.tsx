@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  DesktopAccessControllerConfig,
   DesktopAccessShellPending,
   DesktopAccessSnapshot,
   DesktopBridge,
@@ -22,7 +23,10 @@ vi.mock('../lib/nativeShell', () => ({
 
 import { ShellApprovalView, escapeShellDisplay } from './ShellApprovalView';
 
-const makeSnapshot = (pending: DesktopAccessShellPending | null): DesktopAccessSnapshot => ({
+const makeSnapshot = (
+  pending: DesktopAccessShellPending | null,
+  controllers: DesktopAccessControllerConfig[] = []
+): DesktopAccessSnapshot => ({
   availability: 'available',
   helperRunning: true,
   helperError: null,
@@ -31,7 +35,7 @@ const makeSnapshot = (pending: DesktopAccessShellPending | null): DesktopAccessS
       state: 'ready',
       revision: 1,
       enabled: true,
-      controllers: [],
+      controllers,
       allowed_app_ids: ['primary-screen'],
       file_roots: [],
       shell_enabled: true,
@@ -77,8 +81,11 @@ const makeSnapshot = (pending: DesktopAccessShellPending | null): DesktopAccessS
   browserExtension: null,
 });
 
-const installBridge = (pending: DesktopAccessShellPending | null) => {
-  const snapshot = makeSnapshot(pending);
+const installBridge = (
+  pending: DesktopAccessShellPending | null,
+  controllers?: DesktopAccessControllerConfig[]
+) => {
+  const snapshot = makeSnapshot(pending, controllers);
   mocks.status.mockResolvedValue({ ok: true, value: snapshot });
   mocks.decideShell.mockResolvedValue({ ok: true, value: makeSnapshot(null) });
   mocks.bridge = {
@@ -144,6 +151,45 @@ describe('ShellApprovalView', () => {
 
     const cwdEl = screen.getByTestId('shell-approval-cwd');
     expect(cwdEl.textContent).toBe('/tmp/dir\\nfake\\xad');
+  });
+
+  it('shows the controller Matrix ID for same-named agents before auto-approval', async () => {
+    const controller = (suffix: string): DesktopAccessControllerConfig => ({
+      controller_key: `controller-${suffix}`,
+      user_id: `@mindroom_code_${'a'.repeat(64)}_${suffix}:example.org`,
+      device_id: 'DEV',
+      ed25519: 'key',
+      allowed_requester_ids: ['@alice:example.org'],
+      allowed_agent_names: ['code'],
+    });
+    const other = controller('abcd2345');
+    const expected = controller('qrst6789');
+    installBridge(
+      {
+        command_id: 'cmd-identity',
+        command: 'pwd',
+        cwd: '/tmp',
+        agent_name: 'code',
+        requester_id: '@alice:example.org',
+        controller_key: expected.controller_key,
+      },
+      [other, expected]
+    );
+    render(<ShellApprovalView />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const identity = screen.getByTestId('shell-approval-controller-id');
+    expect(identity.textContent).toBe(expected.user_id);
+    expect(screen.queryByText(other.user_id)).toBeNull();
+    const autoApprove = screen.getByRole<HTMLButtonElement>('button', {
+      name: /Auto-approve 15 min/i,
+    });
+    expect(autoApprove.disabled).toBe(true);
+    expect(
+      identity.compareDocumentPosition(autoApprove) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it('disables Approve buttons during the 1 s arming delay while Deny works immediately, and re-locks immediately when switching from an armed command A to command B', async () => {

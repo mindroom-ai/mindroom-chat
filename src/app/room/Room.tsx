@@ -338,7 +338,7 @@ function RoomContent() {
   });
   const macAccessSupported =
     desktopAccessAvailable || registeredMacDevices.length > 0 || offersMacApp;
-  const { owned } = useAgentOwnership(client, candidateRoomAgents, {
+  const { owned, kind: ownershipKind } = useAgentOwnership(client, candidateRoomAgents, {
     enabled: candidateRoomAgents.length > 0 && macAccessSupported,
   });
   const roomAgents = useMemo(
@@ -349,7 +349,10 @@ function RoomContent() {
       ),
     [candidateRoomAgents, desktopAccessSnapshot, ownUserId, owned]
   );
-  const canGiveMacAccess = roomAgents.length > 0 && macAccessSupported;
+  // On an outage the sheet remains reachable and retries, with no consent controls until verified.
+  const canGiveMacAccess =
+    macAccessSupported &&
+    (roomAgents.length > 0 || (candidateRoomAgents.length > 0 && ownershipKind === 'error'));
   const macAccessActive = useMemo(() => {
     if (!desktopAccessAvailable || !desktopAccessSnapshot) return false;
     const bridgeState = desktopAccessSnapshot.status?.bridge.state;
