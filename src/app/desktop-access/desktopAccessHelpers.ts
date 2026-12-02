@@ -150,6 +150,10 @@ export const isControllerFullAccess = (
   controllerKey: string
 ): boolean => snapshot?.consent[controllerKey]?.mode === 'full';
 
+export const controllerNeedsReconnectForFullAccess = (
+  controller: Pick<DesktopAccessControllerConfig, 'pairing_id'>
+): boolean => !controller.pairing_id?.trim();
+
 const INVISIBLE_OR_CONTROL_RE =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}\p{Cn}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}]/u;
 
