@@ -1118,7 +1118,8 @@
         "disconnect": "Disconnetti",
         "done": "Fine",
         "editLimits": "Modifica limiti...",
-        "switchToFull": "Passa ad accesso completo"
+        "switchToFull": "Passa ad accesso completo",
+        "tryAgain": "Riprova"
       },
       "banner": {
         "restrictedActive": "Accesso limitato attivo su questo Mac.",
@@ -1208,6 +1209,7 @@
         "noAgents": "Nessun agente MindRoom trovato in questa stanza."
       },
       "incoming": {
+        "controllerDevice": "Dispositivo: {{device}}",
         "decline": "Rifiuta",
         "failedTitle": "Impossibile associare {{agent}}",
         "sasHint": "Assicurati che questo codice a 6 cifre corrisponda a {{requester}} prima di approvare.",
@@ -1254,6 +1256,13 @@
         "screenRecordingGrantedHint": "Visualizzazione dello schermo consentita.",
         "screenRecordingMissingHint": "Consente agli agenti associati di vedere il tuo schermo.",
         "screenRecordingRelaunchHint": "Riavvia MindRoom Chat una volta affinché macOS attivi la Registrazione schermo."
+      },
+      "ownership": {
+        "loading": "Verifica dell’appartenenza dell’agente…",
+        "error": "Impossibile verificare a chi appartiene l’agente.",
+        "unowned": "Questo agente non appartiene a nessuna delle tue installazioni Local MindRoom collegate.",
+        "noneOwned": "Nessuno degli agenti MindRoom in questa stanza appartiene alle tue installazioni Local MindRoom collegate.",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "Scegli quale agente in questa stanza deve connettersi a questo Mac."

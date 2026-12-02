@@ -16,11 +16,13 @@ import * as css from './desktopAccess.css';
 export function DesktopAccessModalHeader({
   title,
   agentUserId,
+  deviceId,
   installName,
   onClose,
 }: {
   title: string;
   agentUserId?: string;
+  deviceId?: string;
   installName?: string;
   onClose: () => void;
 }) {
@@ -39,6 +41,13 @@ export function DesktopAccessModalHeader({
             data-testid="desktop-access-agent-id"
           >
             {agentUserId}
+          </Text>
+        )}
+        {deviceId && (
+          <Text size="T200" priority="300" className={css.MonospaceText}>
+            {dt('featureUi.desktopAccess.incoming.controllerDevice', 'Device: {{device}}', {
+              device: deviceId,
+            })}
           </Text>
         )}
         {installName && (

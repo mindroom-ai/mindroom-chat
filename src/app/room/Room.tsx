@@ -32,7 +32,7 @@ import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useOffersMacApp } from '../native/macApp';
 import { isMobileTouchPlatform } from '../native/nativeSso';
-import { useAgentOwnership } from '../desktop-access/agentOwnership';
+import { accessibleAgents, useAgentOwnership } from '../desktop-access/agentOwnership';
 import { useRegisteredMacDevices } from '../desktop-access/browserPairRelay';
 import { useDesktopAccessSnapshot } from '../desktop-access/desktopAccessController';
 import { findPairedController, resolveRoomAgents } from '../desktop-access/desktopAccessHelpers';
@@ -342,11 +342,7 @@ function RoomContent() {
     enabled: candidateRoomAgents.length > 0 && macAccessSupported,
   });
   const roomAgents = useMemo(
-    () =>
-      candidateRoomAgents.filter(
-        ({ userId }) =>
-          owned?.has(userId) || findPairedController(desktopAccessSnapshot, userId, ownUserId)
-      ),
+    () => accessibleAgents(candidateRoomAgents, owned, desktopAccessSnapshot, ownUserId),
     [candidateRoomAgents, desktopAccessSnapshot, ownUserId, owned]
   );
   // On an outage the sheet remains reachable and retries, with no consent controls until verified.

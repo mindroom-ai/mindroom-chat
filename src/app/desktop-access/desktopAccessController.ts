@@ -15,7 +15,6 @@ import type {
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
 import { ownedAgentNameBinding, requireOwnedAgent } from './agentOwnership';
-import { isValidAgentNameForUserId } from './desktopAccessHelpers';
 import {
   confirmAgentPairing,
   disconnectAgentPairing,
@@ -248,15 +247,12 @@ export const pairAgentOnThisMac = async (
     mx,
     agentUserId,
     agentName,
-    signal,
-    undefined,
-    ownedAgentNameBinding(ownership)
+    ownedAgentNameBinding(ownership),
+    signal
   );
   if (!offer.eligible) throw new Error(offer.error);
   requireOwnAccount(mx, offer.homeserver, offer.user_id);
   const resolvedAgentName = offer.agent_name;
-  if (!isValidAgentNameForUserId(resolvedAgentName, agentUserId, ownedAgentNameBinding(ownership)))
-    throw new Error('The pairing offer name does not match the agent’s Matrix ID.');
   const target: HelperPairingTarget = {
     controller,
     agentName: resolvedAgentName,

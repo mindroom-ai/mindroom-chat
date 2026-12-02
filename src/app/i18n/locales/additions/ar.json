@@ -1178,7 +1178,8 @@
         "disconnect": "قطع الاتصال",
         "done": "تم",
         "editLimits": "تعديل الحدود...",
-        "switchToFull": "التبديل إلى الوصول الكامل"
+        "switchToFull": "التبديل إلى الوصول الكامل",
+        "tryAgain": "إعادة المحاولة"
       },
       "banner": {
         "restrictedActive": "الوصول المقيّد نشط على جهاز Mac هذا.",
@@ -1274,6 +1275,7 @@
         "noAgents": "لم يتم العثور على وكلاء MindRoom في هذه الغرفة."
       },
       "incoming": {
+        "controllerDevice": "الجهاز: ⁨{{device}}⁩",
         "decline": "رفض",
         "failedTitle": "تعذّر إقران ⁨{{agent}}⁩",
         "sasHint": "تأكّد من تطابق هذا الرمز المكوّن من 6 أرقام مع ⁨{{requester}}⁩ قبل الموافقة.",
@@ -1320,6 +1322,13 @@
         "screenRecordingGrantedHint": "عرض الشاشة مسموح به.",
         "screenRecordingMissingHint": "يسمح للوكلاء المقترنين برؤية شاشتك.",
         "screenRecordingRelaunchHint": "أعد تشغيل MindRoom Chat مرة واحدة حتى يُفعّل macOS تسجيل الشاشة."
+      },
+      "ownership": {
+        "loading": "جارٍ التحقق من ملكية الوكيل...",
+        "error": "تعذّر التحقق من ملكية الوكيل.",
+        "unowned": "لا ينتمي هذا الوكيل إلى أيٍّ من تثبيتات Local MindRoom المرتبطة بحسابك.",
+        "noneOwned": "لا ينتمي أيٌّ من وكلاء MindRoom في هذه الغرفة إلى تثبيتات Local MindRoom المرتبطة بحسابك.",
+        "installation": "Local MindRoom: ⁨{{name}}⁩"
       },
       "picker": {
         "subtitle": "اختر الوكيل في هذه الغرفة الذي يجب أن يتصل بجهاز Mac هذا."

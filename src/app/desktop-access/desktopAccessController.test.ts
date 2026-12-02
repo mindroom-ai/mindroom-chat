@@ -611,7 +611,7 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
     }
   );
 
-  it('rejects an exempt agent offer claiming a different shorter name before helper login or pairing', async () => {
+  it('passes the exact-name exempt binding and stops when offer verification rejects', async () => {
     const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'missing' }));
     const agentUserId = '@mindroom_code_helper:mindroom.chat';
     provision.mockImplementation(async (url) =>
@@ -619,14 +619,20 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
         ? Response.json({ owned_usernames: ['mindroom_code_helper'] })
         : Response.json({ connections: [{ namespace: '' }] })
     );
-    olmMocks.requestAgentSetupOffer.mockResolvedValue({
-      ...ELIGIBLE_OFFER,
-      offer: { ...ELIGIBLE_OFFER.offer, agent_name: 'code' },
-      controller: { ...ELIGIBLE_OFFER.controller, user_id: agentUserId },
-    });
+    olmMocks.requestAgentSetupOffer.mockRejectedValueOnce(
+      new Error('The offer does not match the Matrix ID.')
+    );
     await expect(
       pairAgentOnThisMac(mockMx, { ...params, agentUserId, agentName: 'code_helper' }, directRunUia)
     ).rejects.toThrow(/Matrix ID/);
+    expect(olmMocks.requestAgentSetupOffer).toHaveBeenCalledWith(
+      mockMx,
+      agentUserId,
+      'code_helper',
+      { allowAnyNamespaceSuffix: false, expectedNamespace: undefined },
+      undefined
+    );
+    expect(desktopAccess.status).not.toHaveBeenCalled();
     expect(desktopAccess.login).not.toHaveBeenCalled();
     expect(desktopAccess.pair).not.toHaveBeenCalled();
     expect(desktopAccess.finishSetup).not.toHaveBeenCalled();
@@ -660,7 +666,6 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
   it.each([
     ['another homeserver', { homeserver: 'https://evil.example' }, /homeserver/i],
     ['another account', { user_id: '@mallory:mindroom.chat' }, /account/i],
-    ['an unrelated agent name', { agent_name: 'other' }, /Matrix ID/],
   ])(
     'rejects a setup offer that names %s before it touches the helper session',
     async (_label, forged, message) => {

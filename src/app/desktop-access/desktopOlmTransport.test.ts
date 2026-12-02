@@ -184,7 +184,7 @@ describe('desktopOlmTransport', () => {
       });
     });
 
-    const result = await requestAgentSetupOffer(env.mx, AGENT_USER, 'general');
+    const result = await requestAgentSetupOffer(env.mx, AGENT_USER, 'general', {});
 
     expect(env.sent).toHaveLength(1);
     expect(env.sent[0]?.eventType).toBe(DESKTOP_SETUP_REQUEST_EVENT);
@@ -305,7 +305,7 @@ describe('desktopOlmTransport', () => {
       }, 5);
     });
 
-    const result = await requestAgentSetupOffer(env.mx, AGENT_USER, 'general', undefined, 500);
+    const result = await requestAgentSetupOffer(env.mx, AGENT_USER, 'general', {}, undefined, 500);
     expect(result.offer.eligible).toBe(true);
     if (result.offer.eligible) {
       expect(result.offer.code).toBe('good-code');
@@ -453,7 +453,7 @@ describe('desktopOlmTransport', () => {
   it('aborts cleanly and removes listener on signal abort', async () => {
     const env = createMockMatrix([AGENT_DEVICE]);
     const ac = new AbortController();
-    const promise = requestAgentSetupOffer(env.mx, AGENT_USER, 'general', ac.signal, 5_000);
+    const promise = requestAgentSetupOffer(env.mx, AGENT_USER, 'general', {}, ac.signal, 5_000);
     ac.abort();
     await expect(promise).rejects.toThrow(/abort/i);
     expect(env.listenerCount()).toBe(0);
@@ -463,6 +463,15 @@ describe('desktopOlmTransport', () => {
     { guessed: 'writer_ab12', first: 'writer', second: 'writer', count: 2 },
     { guessed: 'code_helper_ab12cd34', first: 'code_helper', second: 'code_helper', count: 2 },
     { guessed: 'code_helper_ab12cd34', first: 'code', second: null, count: 1 },
+    {
+      guessed: 'code_helper',
+      first: 'code',
+      initiallyEligible: true,
+      second: null,
+      count: 1,
+      error: /Matrix ID/,
+      exempt: true,
+    },
     { guessed: 'writer_ab12', first: 'other', second: null, count: 1 },
     {
       guessed: 'writer_ab12',
@@ -481,7 +490,7 @@ describe('desktopOlmTransport', () => {
     },
   ])(
     'binds setup offers to the Matrix ID ($guessed, $first, $second)',
-    async ({ guessed, first, initiallyEligible, second, count, error }) => {
+    async ({ guessed, first, initiallyEligible, second, count, error, exempt }) => {
       const userId = `@mindroom_${guessed}:example.test`;
       const device: MockDevice = {
         userId,
@@ -519,7 +528,14 @@ describe('desktopOlmTransport', () => {
           },
         });
       });
-      const offer = requestAgentSetupOffer(matrix.mx, userId, guessed, undefined, 500);
+      const offer = requestAgentSetupOffer(
+        matrix.mx,
+        userId,
+        guessed,
+        { allowAnyNamespaceSuffix: !exempt },
+        undefined,
+        500
+      );
       if (error) await expect(offer).rejects.toThrow(error);
       else
         await expect(offer).resolves.toMatchObject({

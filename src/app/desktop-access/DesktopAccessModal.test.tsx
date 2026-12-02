@@ -1350,7 +1350,7 @@ describe('IncomingPairInviteModal', () => {
     installName: 'Studio Mac',
   };
   const expectIdentity = () => {
-    expect(screen.getByTestId('incoming-invite-agent-id').textContent).toBe(
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(
       sampleIncoming.invite.agent_user_id
     );
     expect(screen.getByText('Device: AGENTDEV')).toBeTruthy();

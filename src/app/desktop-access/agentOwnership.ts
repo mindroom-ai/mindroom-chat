@@ -1,22 +1,27 @@
 import { useEffect, useState } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { getClientConfig } from '../config/useClientConfig';
+import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
 import {
   BrowserProvisioningNetworkError,
   checkLocalMindroomAgents,
   getLocalMindroomConnections,
-  isCrossOriginWebProvisioning,
   LocalMindroomApiError,
 } from '../local-mindroom/api';
 import {
+  notifyLocalMindroomConnectionsChanged,
   onLocalMindroomConnectionsChanged,
   resolveProvisioningRequest,
 } from '../local-mindroom/provisioning';
 import { getMxIdLocalPart, getMxIdServer } from '../matrix/matrix';
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
-import { isDesktopAgentCandidate, type AgentNameBinding } from './desktopAccessHelpers';
+import {
+  AGENT_NAMESPACE_RE,
+  findPairedController,
+  isDesktopAgentCandidate,
+  type AgentNameBinding,
+} from './desktopAccessHelpers';
 
-const NAMESPACE_RE = /^[a-z0-9]{4,32}$/;
 const PROVISIONED_NAMESPACE_RE = /^(?:[abcdefghjkmnpqrstuvwxyz23456789]{8}|[0-9a-f]{8})$/;
 const POLICY_TTL = 5 * 60_000;
 // Leave time inside Electron's 10-second GESTURE_WINDOW_MS for beginSetup.
@@ -26,13 +31,14 @@ const UNOWNED = 'This agent does not belong to your linked Local MindRoom instal
 
 type Policy =
   | { kind: 'enforced'; namespaces: Map<string, string>; hasExemptConnection: boolean }
-  | { kind: 'unmanaged' };
+  | { kind: 'unmanaged'; unverifiedCrossOriginBrowser?: true };
 
 type OwnedAgent = {
   owned: true;
   source: 'namespace' | 'exempt' | 'unmanaged';
   matchedNamespace?: string;
   installName?: string;
+  unverifiedCrossOriginBrowser?: true;
 };
 
 export const ownedAgentNameBinding = (ownership: OwnedAgent): AgentNameBinding => ({
@@ -59,7 +65,7 @@ const requestContext = (mx: MatrixClient) => {
   const authenticatedProvisioning = canAuthenticate ? provisioningBaseUrl : undefined;
   const provisioning = authenticatedProvisioning ?? sessionOrigin;
   const required = hosted || Boolean(override && authenticatedProvisioning);
-  const key = `${userId}\0${sessionOrigin}\0${provisioning}`;
+  const key = `${userId}\0${sessionOrigin}\0${provisioning}\0${required}`;
   let tokenRequest: Promise<string> | undefined;
   const openId = async (signal: AbortSignal): Promise<string> => {
     signal.throwIfAborted();
@@ -115,14 +121,11 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
   try {
     response = await getLocalMindroomConnections(token, context.provisioning, undefined, signal);
   } catch (cause) {
-    if (
-      !context.required &&
-      !signal.aborted &&
-      (hasStatus(cause, signal, 404, 405) ||
-        (cause instanceof BrowserProvisioningNetworkError &&
-          isCrossOriginWebProvisioning(context.provisioning)))
-    )
-      return { kind: 'unmanaged' };
+    if (!context.required && !signal.aborted) {
+      if (cause instanceof BrowserProvisioningNetworkError)
+        return { kind: 'unmanaged', unverifiedCrossOriginBrowser: true };
+      if (hasStatus(cause, signal, 404, 405)) return { kind: 'unmanaged' };
+    }
     throw cause;
   }
   if (!Array.isArray(response?.connections)) throw new Error('Invalid Local MindRoom connections.');
@@ -136,39 +139,34 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
       continue;
     }
     const ns = typeof namespace === 'string' ? namespace.trim().toLowerCase() : '';
-    if (!NAMESPACE_RE.test(ns)) throw new Error('Invalid Local MindRoom namespace.');
+    if (!AGENT_NAMESPACE_RE.test(ns)) throw new Error('Invalid Local MindRoom namespace.');
     namespaces.set(ns, typeof name === 'string' ? name.trim() : '');
   }
   return { kind: 'enforced', namespaces, hasExemptConnection };
 };
 
 type CacheEntry = {
-  required: boolean;
   pending: Promise<Policy>;
   at?: number;
 };
 const cache = new Map<string, CacheEntry>();
-const listeners = new Set<(userId?: string) => void>();
 
-export const invalidateAgentOwnershipCache = (userId?: string): void => {
+const invalidateAgentOwnershipCache = (userId?: string): void => {
   if (userId === undefined) cache.clear();
   else for (const key of cache.keys()) if (key.startsWith(`${userId}\0`)) cache.delete(key);
-  listeners.forEach((listener) => listener(userId));
 };
 export const clearAgentOwnershipCache = (): void => cache.clear();
 onLocalMindroomConnectionsChanged(invalidateAgentOwnershipCache);
 
 const readPolicy = (context: Context, maxAgeMs = POLICY_TTL): Promise<Policy> => {
-  if (maxAgeMs === 0) return withDeadline((signal) => loadPolicy(context, signal));
   const cached = cache.get(context.key);
   if (
-    cached?.required === context.required &&
+    cached &&
     (cached.at === undefined || Date.now() - cached.at < Math.min(maxAgeMs, POLICY_TTL))
   )
     return cached.pending;
 
   const entry: CacheEntry = {
-    required: context.required,
     pending: withDeadline((signal) => loadPolicy(context, signal)),
   };
   cache.set(context.key, entry);
@@ -197,7 +195,11 @@ const resolveCandidateOwnership = async (
     const localpart = getMxIdLocalPart(userId)?.toLowerCase();
     if (!localpart || !isDesktopAgentCandidate(userId, context.userId)) continue;
     if (policy.kind === 'unmanaged') {
-      owned.set(userId, { owned: true, source: 'unmanaged' });
+      owned.set(userId, {
+        owned: true,
+        source: 'unmanaged',
+        unverifiedCrossOriginBrowser: policy.unverifiedCrossOriginBrowser,
+      });
       continue;
     }
     const rest = localpart.slice(AGENT_USERNAME_PREFIX.length);
@@ -262,6 +264,16 @@ export const requireOwnedAgent = async (
 };
 
 type Candidate = { userId: string };
+export const accessibleAgents = <T extends Candidate>(
+  candidates: readonly T[],
+  owned: ReadonlyMap<string, OwnedAgent> | undefined,
+  snapshot: DesktopAccessSnapshot | null,
+  requesterId?: string
+): T[] =>
+  candidates.filter(
+    ({ userId }) => owned?.has(userId) || findPairedController(snapshot, userId, requesterId)
+  );
+
 type OwnershipView =
   | { kind: 'loading' | 'error'; owned?: undefined }
   | { kind: 'ready'; owned: ReadonlyMap<string, OwnedAgent> };
@@ -304,16 +316,19 @@ export function useAgentOwnership(
     const refresh = (userId?: string) => {
       if (userId === undefined || userId === mx.getUserId()) load();
     };
-    listeners.add(refresh);
+    const unsubscribe = onLocalMindroomConnectionsChanged(refresh);
     load();
     return () => {
       current.abort();
-      listeners.delete(refresh);
+      unsubscribe();
     };
   }, [candidateKey, enabled, maxAgeMs, mx]);
   const view =
     enabled && result?.mx === mx && result.candidateKey === candidateKey
       ? result.view
       : { kind: 'loading' as const };
-  return { ...view, retry: () => invalidateAgentOwnershipCache(mx.getUserId() ?? undefined) };
+  return {
+    ...view,
+    retry: () => notifyLocalMindroomConnectionsChanged(mx.getUserId() ?? undefined),
+  };
 }

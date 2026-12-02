@@ -3,11 +3,7 @@ import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator
 import { deviceSignedByOwner } from '../matrix/matrix-crypto';
 import { signedModelDevices } from '../matrix/runtimeDeviceTrust';
 import { sendEncryptedToDeviceRequest } from '../matrix/runtimeToDeviceTransport';
-import {
-  isValidAgentNameForUserId,
-  UNVERIFIED_AGENT_NAME,
-  type AgentNameBinding,
-} from './desktopAccessHelpers';
+import { isValidAgentNameForUserId, type AgentNameBinding } from './desktopAccessHelpers';
 import {
   DESKTOP_DISCONNECT_CONFIRMED_EVENT,
   DESKTOP_DISCONNECT_REQUEST_EVENT,
@@ -166,9 +162,9 @@ export const requestAgentSetupOffer = async (
   mx: MatrixClient,
   agentUserId: string,
   guessedAgentName: string,
+  binding: AgentNameBinding,
   signal?: AbortSignal,
-  timeoutMs?: number,
-  binding: AgentNameBinding = UNVERIFIED_AGENT_NAME
+  timeoutMs?: number
 ): Promise<AgentSetupOfferResult> => {
   const ask = async (requestedName: string): Promise<AgentSetupOfferResult> => {
     const content = { v: 1, nonce: createPairingNonce(), agent_name: requestedName };
@@ -193,11 +189,7 @@ export const requestAgentSetupOffer = async (
     throw new Error('The pairing offer name does not match the agent’s Matrix ID.');
   if (!first.offer.eligible && first.offer.agent_name !== guessedAgentName && validName) {
     const second = await ask(first.offer.agent_name);
-    if (
-      second.offer.eligible &&
-      (second.offer.agent_name !== first.offer.agent_name ||
-        !isValidAgentNameForUserId(second.offer.agent_name, agentUserId, binding))
-    )
+    if (second.offer.eligible && second.offer.agent_name !== first.offer.agent_name)
       throw new Error('The pairing offer changed the agent name.');
     return second;
   }

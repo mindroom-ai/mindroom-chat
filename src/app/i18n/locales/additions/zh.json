@@ -1078,7 +1078,8 @@
         "disconnect": "断开连接",
         "done": "完成",
         "editLimits": "编辑限制...",
-        "switchToFull": "切换到完全访问"
+        "switchToFull": "切换到完全访问",
+        "tryAgain": "重试"
       },
       "banner": {
         "restrictedActive": "此 Mac 已启用受限访问。",
@@ -1164,6 +1165,7 @@
         "noAgents": "此房间中未找到 MindRoom 智能体。"
       },
       "incoming": {
+        "controllerDevice": "设备：{{device}}",
         "decline": "拒绝",
         "failedTitle": "无法配对 {{agent}}",
         "sasHint": "批准前请确保此 6 位验证码与 {{requester}} 一致。",
@@ -1210,6 +1212,13 @@
         "screenRecordingGrantedHint": "已允许查看屏幕。",
         "screenRecordingMissingHint": "允许已配对的智能体查看你的屏幕。",
         "screenRecordingRelaunchHint": "请重新启动一次 MindRoom Chat，让 macOS 激活屏幕录制权限。"
+      },
+      "ownership": {
+        "loading": "正在验证代理的归属…",
+        "error": "无法验证代理的归属。",
+        "unowned": "此代理不属于你关联的任何 Local MindRoom 安装实例。",
+        "noneOwned": "此房间内没有 MindRoom 代理属于你关联的 Local MindRoom 安装实例。",
+        "installation": "Local MindRoom：{{name}}"
       },
       "picker": {
         "subtitle": "选择此房间中要连接到此 Mac 的智能体。"

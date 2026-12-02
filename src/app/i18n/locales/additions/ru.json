@@ -1138,7 +1138,8 @@
         "disconnect": "Отключить",
         "done": "Готово",
         "editLimits": "Изменить ограничения...",
-        "switchToFull": "Перейти на полный доступ"
+        "switchToFull": "Перейти на полный доступ",
+        "tryAgain": "Повторить попытку"
       },
       "banner": {
         "restrictedActive": "На этом Mac активен ограниченный доступ.",
@@ -1230,6 +1231,7 @@
         "noAgents": "В этой комнате не найдено агентов MindRoom."
       },
       "incoming": {
+        "controllerDevice": "Устройство: {{device}}",
         "decline": "Отклонить",
         "failedTitle": "Не удалось связать {{agent}}",
         "sasHint": "Перед одобрением убедитесь, что этот 6-значный код совпадает с кодом на {{requester}}.",
@@ -1276,6 +1278,13 @@
         "screenRecordingGrantedHint": "Просмотр экрана разрешён.",
         "screenRecordingMissingHint": "Позволяет связанным агентам видеть ваш экран.",
         "screenRecordingRelaunchHint": "Перезапустите MindRoom Chat один раз, чтобы macOS активировала запись экрана."
+      },
+      "ownership": {
+        "loading": "Проверяем, кому принадлежит агент…",
+        "error": "Не удалось проверить, кому принадлежит агент.",
+        "unowned": "Этот агент не относится ни к одной из ваших подключённых установок Local MindRoom.",
+        "noneOwned": "Ни один агент MindRoom в этой комнате не относится к вашим подключённым установкам Local MindRoom.",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "Выберите, какой агент в этой комнате должен подключиться к этому Mac."

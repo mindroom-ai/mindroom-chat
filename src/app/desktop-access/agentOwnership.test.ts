@@ -175,6 +175,7 @@ describe('desktop agent ownership', () => {
     request.mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(requireOwnedAgent(selfHosted, safe, force)).resolves.toMatchObject({
       source: 'unmanaged',
+      unverifiedCrossOriginBrowser: true,
     });
     await expect(requireOwnedAgent(hosted, code, force)).rejects.toMatchObject({ status: 0 });
     vi.mocked(getClientConfig).mockReturnValue({

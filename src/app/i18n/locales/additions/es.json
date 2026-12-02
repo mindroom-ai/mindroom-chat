@@ -1118,7 +1118,8 @@
         "disconnect": "Desconectar",
         "done": "Listo",
         "editLimits": "Editar límites...",
-        "switchToFull": "Cambiar a acceso completo"
+        "switchToFull": "Cambiar a acceso completo",
+        "tryAgain": "Volver a intentar"
       },
       "banner": {
         "restrictedActive": "Acceso restringido activo en este Mac.",
@@ -1208,6 +1209,7 @@
         "noAgents": "No se encontraron agentes de MindRoom en esta sala."
       },
       "incoming": {
+        "controllerDevice": "Dispositivo: {{device}}",
         "decline": "Rechazar",
         "failedTitle": "No se pudo emparejar a {{agent}}",
         "sasHint": "Asegúrate de que este código de 6 dígitos coincida con {{requester}} antes de aprobar.",
@@ -1254,6 +1256,13 @@
         "screenRecordingGrantedHint": "Visualización de pantalla permitida.",
         "screenRecordingMissingHint": "Permite a los agentes emparejados ver tu pantalla.",
         "screenRecordingRelaunchHint": "Reinicia MindRoom Chat una vez para que macOS active la Grabación de pantalla."
+      },
+      "ownership": {
+        "loading": "Comprobando a quién pertenece el agente…",
+        "error": "No se pudo comprobar a quién pertenece el agente.",
+        "unowned": "Este agente no pertenece a ninguna de tus instalaciones vinculadas de Local MindRoom.",
+        "noneOwned": "Ningún agente de MindRoom en esta sala pertenece a tus instalaciones vinculadas de Local MindRoom.",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "Elige qué agente de esta sala debe conectarse a este Mac."

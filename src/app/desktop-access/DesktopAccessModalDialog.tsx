@@ -13,7 +13,7 @@ import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { Modal500 } from '../ui/Modal500';
-import { requireOwnedAgent, useAgentOwnership } from './agentOwnership';
+import { accessibleAgents, requireOwnedAgent, useAgentOwnership } from './agentOwnership';
 import { BrowserPairSection } from './BrowserPairSection';
 import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import {
@@ -91,10 +91,7 @@ export function DesktopAccessModal({
   const requesterId = mx.getUserId() ?? undefined;
   const ownership = useAgentOwnership(mx, agents, { maxAgeMs: 30_000 });
   const ownedAgent = selectedAgent && ownership.owned?.get(selectedAgent.userId);
-  const availableAgents = agents.filter(
-    ({ userId }) =>
-      ownership.owned?.has(userId) || findPairedController(snapshot, userId, requesterId)
-  );
+  const availableAgents = accessibleAgents(agents, ownership.owned, snapshot, requesterId);
   const pairedController = selectedAgent
     ? findPairedController(snapshot, selectedAgent.userId, requesterId)
     : undefined;

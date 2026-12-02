@@ -1098,7 +1098,8 @@
         "disconnect": "বিচ্ছিন্ন করুন",
         "done": "সম্পন্ন",
         "editLimits": "সীমা সম্পাদনা করুন...",
-        "switchToFull": "সম্পূর্ণ অ্যাক্সেসে পরিবর্তন করুন"
+        "switchToFull": "সম্পূর্ণ অ্যাক্সেসে পরিবর্তন করুন",
+        "tryAgain": "আবার চেষ্টা করুন"
       },
       "banner": {
         "restrictedActive": "এই Mac-এ সীমিত অ্যাক্সেস সক্রিয় আছে।",
@@ -1186,6 +1187,7 @@
         "noAgents": "এই রুমে কোনো MindRoom এজেন্ট পাওয়া যায়নি।"
       },
       "incoming": {
+        "controllerDevice": "ডিভাইস: {{device}}",
         "decline": "প্রত্যাখ্যান করুন",
         "failedTitle": "{{agent}} পেয়ার করা যায়নি",
         "sasHint": "অনুমোদন করার আগে নিশ্চিত করুন যে এই ৬-অঙ্কের কোডটি {{requester}}-এর সাথে মেলে।",
@@ -1232,6 +1234,13 @@
         "screenRecordingGrantedHint": "স্ক্রিন দেখার অনুমতি দেওয়া হয়েছে।",
         "screenRecordingMissingHint": "পেয়ার করা এজেন্টদের আপনার স্ক্রিন দেখার অনুমতি দেয়।",
         "screenRecordingRelaunchHint": "macOS যাতে স্ক্রিন রেকর্ডিং সক্রিয় করতে পারে, সেজন্য MindRoom Chat একবার পুনরায় চালু করুন।"
+      },
+      "ownership": {
+        "loading": "এজেন্টের মালিকানা যাচাই করা হচ্ছে...",
+        "error": "এজেন্টের মালিকানা যাচাই করা যায়নি।",
+        "unowned": "এই এজেন্টটি আপনার লিঙ্ক করা কোনো Local MindRoom ইনস্টলেশনের অন্তর্ভুক্ত নয়।",
+        "noneOwned": "এই রুমের কোনো MindRoom এজেন্ট আপনার লিঙ্ক করা Local MindRoom ইনস্টলেশনগুলোর অন্তর্ভুক্ত নয়।",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "এই রুমের কোন এজেন্ট এই Mac-এর সাথে সংযুক্ত হবে তা বেছে নিন।"

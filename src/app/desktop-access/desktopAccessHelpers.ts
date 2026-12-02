@@ -48,6 +48,8 @@ export const extractAgentName = (userId: string): string => {
 export const isDesktopAgentCandidate = (agentUserId: string, viewerUserId: string): boolean =>
   isMindroomAgentUserIdForViewer(agentUserId, viewerUserId) && !isMindroomOwnerUserId(agentUserId);
 
+export const AGENT_NAMESPACE_RE = /^[a-z0-9]{4,32}$/;
+
 export type AgentNameBinding = {
   expectedNamespace?: string;
   allowAnyNamespaceSuffix?: boolean;
@@ -72,7 +74,7 @@ export const isValidAgentNameForUserId = (
   return (
     allowAnyNamespaceSuffix &&
     rest.startsWith(`${name}_`) &&
-    /^[a-z0-9]{4,32}$/.test(rest.slice(name.length + 1))
+    AGENT_NAMESPACE_RE.test(rest.slice(name.length + 1))
   );
 };
 

@@ -1098,7 +1098,8 @@
         "disconnect": "Loskoppelen",
         "done": "Klaar",
         "editLimits": "Grenzen bewerken...",
-        "switchToFull": "Overschakelen naar volledige toegang"
+        "switchToFull": "Overschakelen naar volledige toegang",
+        "tryAgain": "Opnieuw proberen"
       },
       "banner": {
         "restrictedActive": "Beperkte toegang actief op deze Mac.",
@@ -1186,6 +1187,7 @@
         "noAgents": "Geen MindRoom-agents gevonden in deze ruimte."
       },
       "incoming": {
+        "controllerDevice": "Apparaat: {{device}}",
         "decline": "Weigeren",
         "failedTitle": "Kan {{agent}} niet koppelen",
         "sasHint": "Controleer voor goedkeuring of deze 6-cijferige code overeenkomt met {{requester}}.",
@@ -1232,6 +1234,13 @@
         "screenRecordingGrantedHint": "Schermweergave toegestaan.",
         "screenRecordingMissingHint": "Staat gekoppelde agents toe om je scherm te zien.",
         "screenRecordingRelaunchHint": "Herstart MindRoom Chat één keer zodat macOS Schermopname activeert."
+      },
+      "ownership": {
+        "loading": "Controleren van wie de agent is…",
+        "error": "Kan niet controleren van wie de agent is.",
+        "unowned": "Deze agent hoort niet bij een van je gekoppelde Local MindRoom-installaties.",
+        "noneOwned": "Geen van de MindRoom-agents in deze kamer hoort bij je gekoppelde Local MindRoom-installaties.",
+        "installation": "Local MindRoom: {{name}}"
       },
       "picker": {
         "subtitle": "Kies welke agent in deze ruimte verbinding mag maken met deze Mac."

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Button, Icon, Icons, Spinner, Text, color } from 'folds';
 import { useAtomValue } from 'jotai';
 import {
   AuthenticationCancelled,
@@ -9,11 +9,11 @@ import {
 import type { DesktopAccessMode, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { DialogCloseButton } from '../ui/DialogChrome';
 import { Modal500 } from '../ui/Modal500';
 import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import { useDesktopAccessSnapshot, type DesktopAccessLimits } from './desktopAccessController';
 import { useDesktopT } from './desktopAccessHelpers';
+import { DesktopAccessModalHeader } from './DesktopAccessModalViews';
 import {
   approveIncomingPairInvite,
   declineIncomingPairInvite,
@@ -319,40 +319,13 @@ export function IncomingPairInviteModalDialog({ onDismiss }: { onDismiss: () => 
         narrow={!showLimits}
         className={classNames(css.ModalDialog, showLimits && css.ModalDialogLimits)}
       >
-        <div className={css.ModalHeader}>
-          <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
-            <Text as="h2" size="H4" data-dialog-title="">
-              {title}
-            </Text>
-            <Text
-              size="T200"
-              priority="300"
-              className={css.MonospaceText}
-              data-testid="incoming-invite-agent-id"
-            >
-              {identity?.agentUserId}
-            </Text>
-            {identity?.controllerDeviceId && (
-              <Text size="T200" priority="300" className={css.MonospaceText}>
-                {dt('featureUi.desktopAccess.incoming.controllerDevice', 'Device: {{device}}', {
-                  device: identity.controllerDeviceId,
-                })}
-              </Text>
-            )}
-            {identity?.installName && (
-              <Text size="T200" priority="300">
-                {dt('featureUi.desktopAccess.ownership.installation', 'Local MindRoom: {{name}}', {
-                  name: identity.installName,
-                })}
-              </Text>
-            )}
-          </Box>
-          <DialogCloseButton
-            label={dt('featureUi.desktopAccess.actions.close', 'Close')}
-            iconSize="100"
-            onClick={handleClose}
-          />
-        </div>
+        <DesktopAccessModalHeader
+          title={title}
+          agentUserId={identity?.agentUserId}
+          deviceId={identity?.controllerDeviceId}
+          installName={identity?.installName}
+          onClose={handleClose}
+        />
         {renderContent()}
       </Modal500>
       {uiaPrompt}

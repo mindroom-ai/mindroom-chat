@@ -9,7 +9,6 @@ import { errorMessage } from '../lib/errorMessage';
 import { signedModelDevices } from '../matrix/runtimeDeviceTrust';
 import { ownedAgentNameBinding, requireOwnedAgent } from './agentOwnership';
 import { requireOwnAccount } from './desktopAccessController';
-import { isValidAgentNameForUserId } from './desktopAccessHelpers';
 import {
   confirmAgentPairing,
   exchangeOverOlm,
@@ -124,19 +123,17 @@ export const relayPairToMac = async (
     mx,
     agentUserId,
     agentName,
-    signal,
-    undefined,
-    ownedAgentNameBinding(ownership)
+    ownedAgentNameBinding(ownership),
+    signal
   );
   if (!offer.eligible) throw new Error(offer.error);
-  if (!isValidAgentNameForUserId(offer.agent_name, agentUserId, ownedAgentNameBinding(ownership)))
-    throw new Error('The pairing offer name does not match the agent’s Matrix ID.');
   // The Mac would refuse it too; the invite never leaves with a server or account that is not ours.
   requireOwnAccount(mx, offer.homeserver, offer.user_id);
   const nonce = createPairingNonce();
   const sasCode = await derivePairInviteSas(nonce, offer.code, ownDeviceId);
   const invite: DesktopPairInvite = {
-    v: 1,
+    // Older Macs cannot independently verify a browser whose provisioning probe was blocked.
+    v: ownership.unverifiedCrossOriginBrowser ? 2 : 1,
     nonce,
     agent_name: offer.agent_name,
     agent_user_id: agentUserId,
