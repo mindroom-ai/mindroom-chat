@@ -18,23 +18,12 @@ html[data-shell='desktop'][data-custom-titlebar][data-fullscreen] {
   --app-inset-top: 0px;
 }
 
-html[data-shell='desktop'][data-custom-titlebar][data-fullscreen]:has(
-    #root [data-titlebar-controls]
-  ) {
-  --app-inset-top: 36px;
-}
-
 html[data-shell='desktop'][data-custom-titlebar] [data-titlebar-drag] {
   position: fixed;
   inset-block-start: 0;
   inset-inline: 0;
   height: var(--app-inset-top, 0px);
   -webkit-app-region: drag;
-}
-
-#root [data-titlebar-controls],
-#root [data-titlebar-controls] * {
-  -webkit-app-region: no-drag;
 }
 
 html[data-shell='desktop'][data-custom-titlebar] #portalContainer {

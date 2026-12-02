@@ -1,5 +1,14 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style, type GlobalStyleRule } from '@vanilla-extract/css';
 import { color } from 'folds';
+
+// Keep the inset override and click targets in the lazy stylesheet with the signed-in controls.
+globalStyle(
+  "html[data-shell='desktop'][data-custom-titlebar][data-fullscreen]:has(#root [data-titlebar-controls])",
+  { vars: { '--app-inset-top': '36px' } }
+);
+globalStyle('#root [data-titlebar-controls], #root [data-titlebar-controls] *', {
+  WebkitAppRegion: 'no-drag',
+} as unknown as GlobalStyleRule);
 
 export const Controls = style({
   position: 'fixed',
