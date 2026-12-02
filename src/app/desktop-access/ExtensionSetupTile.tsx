@@ -194,13 +194,13 @@ export function ExtensionSetupTile({
       <Text priority="300" size="T200">
         {description}
       </Text>
-      {extensionOutdated && (
+      {extensionOutdated && (installed || !syncError) && (
         <div className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)} role="alert">
           <Icon size="100" src={Icons.Warning} />
           <Text size="T200">
             <Trans
               i18nKey={
-                runningVersion && bundledVersion
+                runningVersion && bundledVersion && runningVersion !== bundledVersion
                   ? 'featureUi.desktopAccess.browserControl.extensionOutdatedWithVersions'
                   : 'featureUi.desktopAccess.browserControl.extensionOutdated'
               }

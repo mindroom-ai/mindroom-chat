@@ -51,7 +51,8 @@ const DARWIN_BROWSER_TARGETS: readonly BrowserTargetSpec[] = [
 const LINUX_BROWSER_TARGETS: readonly BrowserTargetSpec[] = [
   ['Chrome', ['google-chrome']],
   ['Chrome Beta', ['google-chrome-beta']],
-  ['Chrome Canary', ['google-chrome-unstable']],
+  ['Chrome Dev', ['google-chrome-unstable']],
+  ['Chrome Canary', ['google-chrome-canary']],
   ['Chromium', ['chromium']],
   ['Brave', ['BraveSoftware', 'Brave-Browser']],
   ['Microsoft Edge', ['microsoft-edge']],

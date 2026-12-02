@@ -910,17 +910,37 @@ describe('ThisMacSettingsPage', () => {
     scenario: string;
     peer?: Partial<DesktopAccessExtensionPeer>;
     bundledVersion?: string;
+    installed?: boolean;
+    syncError?: string;
     expected?: string;
   }>([
     {
-      scenario: 'honors the helper’s outdated flag and prefers its bundled version',
+      scenario: 'prefers the bundled version reported by the helper',
+      peer: { bundledExtensionVersion: '1.11', outdated: true },
+      bundledVersion: '1.10',
+      expected: 'Extension out of date (v1.9 running, v1.11 available).',
+    },
+    {
+      scenario: 'honors the helper’s outdated flag but omits identical versions from the warning',
       peer: { bundledExtensionVersion: '1.9', outdated: true },
       bundledVersion: '1.10',
-      expected: 'Extension out of date (v1.9 running, v1.9 available).',
+      expected: 'Extension out of date.',
     },
     {
       scenario: 'compares numeric segments against the installed bundle for older helpers',
       bundledVersion: '1.10',
+      expected: 'Extension out of date (v1.9 running, v1.10 available).',
+    },
+    {
+      scenario: 'shows only the copy error when the newer bundle could not be copied',
+      bundledVersion: '1.10',
+      installed: false,
+      syncError: 'EACCES: cannot write browser-extension directory',
+    },
+    {
+      scenario: 'shows the reload warning alongside a partial native manifest error',
+      bundledVersion: '1.10',
+      syncError: 'Chrome: EACCES permission denied',
       expected: 'Extension out of date (v1.9 running, v1.10 available).',
     },
     {
@@ -936,7 +956,8 @@ describe('ThisMacSettingsPage', () => {
       peer: { outdated: false },
     },
     { scenario: 'does not warn when the bundled version is invalid', bundledVersion: '1.10-beta' },
-  ])('$scenario', async ({ peer, bundledVersion, expected }) => {
+  ])('$scenario', async (testCase) => {
+    const { peer, bundledVersion, installed = true, syncError = null, expected } = testCase;
     const { status } = makeSnapshot();
     if (!status?.browser) throw new Error('Expected browser status in the test fixture');
     installDesktopAccess(
@@ -962,9 +983,9 @@ describe('ThisMacSettingsPage', () => {
         browserExtension: {
           extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
           extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
-          installed: true,
-          installedManifestBrowsers: ['Brave'],
-          syncError: null,
+          installed,
+          installedManifestBrowsers: installed ? ['Brave'] : [],
+          syncError,
           bundledVersion,
         },
       })
@@ -979,6 +1000,11 @@ describe('ThisMacSettingsPage', () => {
     );
 
     expect((await screen.findByRole('status')).textContent).toBe('Extension connected (Brave)');
+    if (!installed) {
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([syncError]);
+      return;
+    }
+    if (syncError) expect(screen.getByRole('note').textContent).toBe(syncError);
     if (!expected) {
       expect(screen.queryByRole('alert')).toBeNull();
       return;

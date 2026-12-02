@@ -286,6 +286,7 @@ describe('browserExtensionInstall', () => {
       'google-chrome',
       'google-chrome-beta',
       'google-chrome-unstable',
+      'google-chrome-canary',
       'vivaldi',
     ];
     for (const dir of chromeFamilyAndVivaldi) {
@@ -310,6 +311,7 @@ describe('browserExtensionInstall', () => {
     expect(result.installedManifestBrowsers).toEqual([
       'Chrome',
       'Chrome Beta',
+      'Chrome Dev',
       'Chrome Canary',
       'Brave',
       'Microsoft Edge',
