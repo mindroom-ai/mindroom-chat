@@ -218,6 +218,35 @@ describe('renderAgentMessageContent', () => {
     }
   );
 
+  it.each(['m.notice', 'm.file'])(
+    'renders trigger health from a hydrated %s sidecar',
+    async (msgType) => {
+      const url = 'mxc://example.org/health';
+      const health = { status: 'failed', trigger_id: 'daily-check' };
+      resolvedLongText.set(url, {
+        msgtype: 'm.notice',
+        body: 'Full failure details',
+        'io.mindroom.trigger_health': health,
+      });
+      const renderer = await renderNode({
+        fromMindroomAgent: true,
+        msgType,
+        content: {
+          msgtype: msgType,
+          body: 'Failure preview',
+          url,
+          'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+          'io.mindroom.trigger_health': health,
+        },
+      });
+      resolvedLongText.delete(url);
+
+      expect(renderer.root.findAllByProps({ 'data-trigger-health': 'failed' })).toHaveLength(1);
+      expect(JSON.stringify(renderer.toJSON())).toContain('Full failure details');
+      renderer.unmount();
+    }
+  );
+
   it('renders only the marked router transcription placeholder as an animated status', async () => {
     const placeholder = await renderNode({
       msgType: 'm.text',

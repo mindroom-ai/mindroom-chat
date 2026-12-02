@@ -291,8 +291,8 @@ const namesUser = (content: Record<string, unknown>, userId: string): boolean =>
  * Reads one thread's newest messages (`SIGNAL_EVENT_LIMIT`) for what it has for `userId`, each as
  * its newest edit shows it. Only MindRoom agents of the person's own homeserver can ask, need
  * approval or run. The root is never a reply. A resolved thread (`resolvedTs` is set) has no
- * pending question and only keeps approvals asked after the resolve. A counted message from
- * anyone clears a pending question if it was sent after the question was asked.
+ * pending question and only keeps approvals asked after the resolve. A conversational message
+ * from anyone clears a pending question if it was sent after the question was asked.
  */
 export const readThreadSignals = (
   room: Room,
@@ -368,7 +368,12 @@ export const readThreadSignals = (
       record.sender !== userId && canSubmitApprovalDecision(record, userId, undefined, now)
   );
 
-  const newestAgentReply = otherCounted.findLast(({ event }) => isAgent(event.getSender()));
+  // Trigger failures are news, but do not answer a question or replace a run's outcome.
+  const conversation = counted.filter(({ content }) => content.msgtype !== 'm.notice');
+  const newestAgentReply = conversation.findLast(({ event }) => {
+    const sender = event.getSender();
+    return sender !== userId && isAgent(sender);
+  });
   const question = newestAgentReply && readQuestion(newestAgentReply);
   // A streamed reply asks once its last edit adds the question.
   const askedAt = newestAgentReply
@@ -378,7 +383,9 @@ export const readThreadSignals = (
     newestAgentReply &&
     question &&
     // Clock skew can timestamp an edit before its original, so skip the question itself.
-    !counted.some(({ event }) => event !== newestAgentReply.event && event.getTs() > askedAt) &&
+    !conversation.some(
+      ({ event }) => event !== newestAgentReply.event && event.getTs() > askedAt
+    ) &&
     // One answer per question: anyone's answer closes it, as the question card shows.
     !readRoomQuestionAnswer(room, question.eventId, question, userId)
       ? question
@@ -407,7 +414,7 @@ export const readThreadSignals = (
   const mentionedBy = mention?.event.getSender();
 
   const automation =
-    isAgent(root?.getSender()) && !counted.some(({ event }) => !isAgent(event.getSender()));
+    isAgent(root?.getSender()) && !conversation.some(({ event }) => !isAgent(event.getSender()));
 
   // A summary notice or an edit of an approval card is no news; a new message or card is.
   const approvalTs = pendingApproval

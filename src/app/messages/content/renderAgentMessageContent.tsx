@@ -484,7 +484,7 @@ function AgentTextMessage({
 
   if (!options.highlightRegex && fromMindroomAgent && kind !== 'emote') {
     const roomId = options.roomId ?? mEvent?.getRoomId();
-    const triggerHealth = longTextSource && readTriggerHealth(resolved.content);
+    const triggerHealth = readTriggerHealth(resolved.content);
     if (triggerHealth) return <TriggerHealthNotice health={triggerHealth} roomId={roomId} />;
     const triggerWake = readTriggerWake(resolved.content);
     if (triggerWake) {
@@ -623,12 +623,6 @@ export const renderAgentMessageContent = (
   if (notice) return notice;
 
   const roomId = options.roomId ?? mEvent?.getRoomId();
-  // Let a long-text file through to AgentTextMessage to resolve the full notice.
-  const triggerHealth =
-    fromMindroomAgent && !options.highlightRegex && !isFileMessage
-      ? readTriggerHealth(content)
-      : null;
-  if (triggerHealth) return <TriggerHealthNotice health={triggerHealth} roomId={roomId} />;
 
   if (fromMindroomAgent && roomId) {
     const common = {
