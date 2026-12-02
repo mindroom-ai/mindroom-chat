@@ -31,6 +31,7 @@ import {
   type InteractiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
 import { isThinkingPlaceholderBody } from '../../matrix/protocol/thinkingPlaceholder';
+import { readTriggerHealth } from '../../matrix/protocol/triggerHealth';
 import {
   collectThreadApprovals,
   isPendingApproval,
@@ -174,10 +175,15 @@ export const threadRootPluginEvent = (
   return root ? threadMessagePluginEvent(room, root, thread) : undefined;
 };
 
-const countsAsNews = ({ event, content }: Shown): boolean => {
+const countsAsNews = (
+  { event, content }: Shown,
+  isAgent: (senderId: string | undefined) => boolean
+): boolean => {
   if (event.getType() !== 'm.room.message' || !isFirstOrder(event)) return false;
   if (event.isRedacted() || event.isDecryptionFailure()) return false;
-  if (content.msgtype === 'm.notice') return false;
+  if (content.msgtype === 'm.notice') {
+    return isAgent(event.getSender()) && readTriggerHealth(content)?.status === 'failed';
+  }
   return (
     !isThreadSummaryEvent(event) && !isCallRowEvent(event) && !isThinkingPlaceholderBody(content)
   );
@@ -303,7 +309,7 @@ export const readThreadSignals = (
     isAgent(event.getSender()) && typeof content[ORIGINAL_SENDER_KEY] === 'string';
   const counted = replies
     .map((event) => shownOf(event, thread))
-    .filter((shown) => countsAsNews(shown) && !isRelay(shown));
+    .filter((shown) => countsAsNews(shown, isAgent) && !isRelay(shown));
   // A receipt can name a reply's edit that the server bundled with it, outside the thread's
   // timeline (after a reload, on another device): it reads up to that edit, and so the replies
   // before it too.

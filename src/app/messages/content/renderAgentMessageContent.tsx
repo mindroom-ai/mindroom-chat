@@ -56,6 +56,8 @@ import {
 import { WorkflowQuestionCard } from '../workflow-run/WorkflowQuestionCard';
 import { WorkflowRunCard } from '../workflow-run/WorkflowRunCard';
 import { readAgentNoticeMarker } from '../agentNoticeMarker';
+import { readTriggerHealth } from '../../matrix/protocol/triggerHealth';
+import { TriggerHealthNotice } from '../TriggerHealthNotice';
 import { readTriggerWake } from '../../matrix/protocol/triggerWake';
 import { readTodoPoke } from '../../matrix/protocol/todoPoke';
 import { TriggerWakeMarker } from '../TriggerWakeMarker';
@@ -481,14 +483,13 @@ function AgentTextMessage({
   }
 
   if (!options.highlightRegex && fromMindroomAgent && kind !== 'emote') {
+    const roomId = options.roomId ?? mEvent?.getRoomId();
+    const triggerHealth = longTextSource && readTriggerHealth(resolved.content);
+    if (triggerHealth) return <TriggerHealthNotice health={triggerHealth} roomId={roomId} />;
     const triggerWake = readTriggerWake(resolved.content);
     if (triggerWake) {
       return (
-        <TriggerWakeMarker
-          wake={triggerWake}
-          ts={options.ts ?? mEvent?.getTs()}
-          roomId={options.roomId ?? mEvent?.getRoomId()}
-        />
+        <TriggerWakeMarker wake={triggerWake} ts={options.ts ?? mEvent?.getTs()} roomId={roomId} />
       );
     }
     const todoPoke = readTodoPoke(resolved.content);
@@ -621,10 +622,17 @@ export const renderAgentMessageContent = (
       : null;
   if (notice) return notice;
 
-  const workflowRoomId = options.roomId ?? mEvent?.getRoomId();
-  if (fromMindroomAgent && workflowRoomId) {
+  const roomId = options.roomId ?? mEvent?.getRoomId();
+  // Let a long-text file through to AgentTextMessage to resolve the full notice.
+  const triggerHealth =
+    fromMindroomAgent && !options.highlightRegex && !isFileMessage
+      ? readTriggerHealth(content)
+      : null;
+  if (triggerHealth) return <TriggerHealthNotice health={triggerHealth} roomId={roomId} />;
+
+  if (fromMindroomAgent && roomId) {
     const common = {
-      roomId: workflowRoomId,
+      roomId,
       threadId: options.threadId ?? mEvent?.threadRootId ?? null,
       eventId: options.eventId ?? mEvent?.getId(),
       readOnly: options.readOnly,
@@ -645,13 +653,12 @@ export const renderAgentMessageContent = (
   }
 
   const secretRequest = fromMindroomAgent ? parseSecretRequestContent(content) : null;
-  const secretRequestRoomId = options.roomId ?? mEvent?.getRoomId();
   const secretRequestSender = mEvent?.getSender();
-  if (secretRequest && secretRequestRoomId && secretRequestSender) {
+  if (secretRequest && roomId && secretRequestSender) {
     return (
       <SecretRequestCard
         request={secretRequest}
-        roomId={secretRequestRoomId}
+        roomId={roomId}
         agentUserId={secretRequestSender}
         eventId={options.eventId ?? mEvent?.getId()}
         readOnly={options.readOnly}

@@ -198,6 +198,37 @@ describe('readThreadSignals', () => {
     expect(signals.newsTs).toBe(2000);
   });
 
+  it.each([
+    [AGENT, 'failed', true],
+    [AGENT, 'recovered', false],
+    [BOB, 'failed', false],
+  ])(
+    'counts %s trigger health %s as news only for agent failures',
+    async (sender, status, counts) => {
+      const { room } = await setup(ME, [
+        event({ id: '$read', ts: 2000 }),
+        event({
+          id: '$health',
+          ts: 3000,
+          sender,
+          content: {
+            msgtype: 'm.notice',
+            body: `Trigger ${status}`,
+            'com.mindroom.source_kind': 'trigger_health',
+            'io.mindroom.trigger_health': { status, trigger_id: 'daily-check' },
+          },
+        }),
+      ]);
+      readUpTo(room, '$read', 2000);
+      expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+        newCount: counts ? 1 : 0,
+        lastReply: { eventId: counts ? '$health' : '$read' },
+        newsTs: counts ? 3000 : 2000,
+        otherNewsTs: counts ? 3000 : 2000,
+      });
+    }
+  );
+
   it("keeps other people's newest message apart from agents' and the reader's own", async () => {
     const { room } = await setup(ME, [
       event({ id: '$person', ts: 1000, sender: '@other:example.org', content: { body: 'hi' } }),
