@@ -460,13 +460,17 @@ export const ShellApprovalFooter = style({
   display: 'flex',
   flexDirection: 'column',
   flexShrink: 0,
-  gap: config.space.S200,
   borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   paddingBlockStart: config.space.S200,
 });
 
+export const ShellApprovalScrollHint = style({
+  paddingBlockEnd: config.space.S200,
+});
+
 export const ShellFooterError = style({
   color: color.Critical.Main,
+  marginBlockEnd: config.space.S200,
   maxHeight: toRem(72),
   overflowY: 'auto',
   overflowWrap: 'anywhere',
@@ -503,7 +507,6 @@ export const ShellNonAsciiChar = style({
   color: color.Warning.OnContainer,
   borderBlockEnd: `1.5px dotted ${color.Warning.Main}`,
   borderRadius: toRem(2),
-  paddingInline: toRem(1),
 });
 
 export const ShellIsolatedText = style({

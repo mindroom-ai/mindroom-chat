@@ -504,25 +504,32 @@ test('floating shell approval keeps Deny visible and requires both arming and sc
         })
       );
 
-      // The same panel shrinks for a one-line request and fits even with a long controller ID.
-      requestShell('cmd-demo-compact', 'pwd');
-      await expect(preview).toHaveText('pwd');
-      await expect(body.getByTestId('shell-approval-controller-id')).toHaveText(DEMO_AGENT_USER_ID);
-      expect(
-        await app.evaluate(
-          ({ BrowserWindow }) =>
-            BrowserWindow.getAllWindows()
-              .find((win) => win.webContents.getURL().includes('/shell-approval'))
-              ?.getBounds().height
-        )
-      ).toBe(340);
-      expect(await body.evaluate((el) => el.scrollHeight <= el.clientHeight + 2)).toBe(true);
-      await expect(scrollHint).toHaveCount(0);
-      await expect(armedApproveBtn).toBeEnabled();
-      await expect(armedAutoBtn).toBeEnabled();
-      await expect(deny).toBeInViewport({ ratio: 1 });
-      await deny.click();
-      await expect.poll(() => shellApprovalWindowState(app)).toMatchObject({ visible: false });
+      // Short commands fit without scrolling, even with a long controller ID.
+      for (const { command, height } of [
+        { command: 'pwd', height: 340 },
+        { command: 'echo one\necho two\necho three\necho four', height: 380 },
+      ]) {
+        requestShell(`cmd-demo-${height}`, command);
+        await expect.poll(() => preview.textContent()).toBe(command);
+        await expect(body.getByTestId('shell-approval-controller-id')).toHaveText(
+          DEMO_AGENT_USER_ID
+        );
+        expect(
+          await app.evaluate(
+            ({ BrowserWindow }) =>
+              BrowserWindow.getAllWindows()
+                .find((win) => win.webContents.getURL().includes('/shell-approval'))
+                ?.getBounds().height
+          )
+        ).toBe(height);
+        await expect(scrollHint).toHaveCount(0);
+        expect(await body.evaluate((el) => el.scrollHeight <= el.clientHeight + 2)).toBe(true);
+        await expect(armedApproveBtn).toBeEnabled();
+        await expect(armedAutoBtn).toBeEnabled();
+        await expect(deny).toBeInViewport({ ratio: 1 });
+        await deny.click();
+        await expect.poll(() => shellApprovalWindowState(app)).toMatchObject({ visible: false });
+      }
     } finally {
       await session.close();
     }

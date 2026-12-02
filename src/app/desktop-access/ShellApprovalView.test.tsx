@@ -22,12 +22,7 @@ vi.mock('../lib/nativeShell', () => ({
 }));
 
 import { ShellApprovalView } from './ShellApprovalView';
-import {
-  countShellCommandSize,
-  escapeShellAscii,
-  escapeShellDisplay,
-  tokenizeShellDisplay,
-} from './desktopAccessHelpers';
+import { countShellCommandSize, tokenizeShellDisplay } from './desktopAccessHelpers';
 
 const pairedController = (suffix: string): DesktopAccessControllerConfig => ({
   controller_key: `controller-${suffix}`,
@@ -176,9 +171,10 @@ describe('ShellApprovalView', () => {
     const separate = 'echo \\ \nprintf demo';
     await renderPending({ command: separate, cwd: '/tmp/demo ' });
 
-    expect(escapeShellDisplay(continued, { preserveNewlines: true })).toBe(
-      `${String.raw`echo \\`}\nprintf demo`
-    );
+    expect(tokenizeShellDisplay(continued, { preserveNewlines: true })).toEqual({
+      tokens: [{ kind: 'text', text: continued }],
+      hasWarningEscape: false,
+    });
     expect(screen.getByTestId('shell-approval-command').textContent).toBe(
       `${String.raw`echo \\x20`}\nprintf demo`
     );
@@ -189,8 +185,9 @@ describe('ShellApprovalView', () => {
     expect(screen.getByTestId('shell-approval-warning').textContent).toContain(
       'highlighted as escapes.'
     );
-    expect(escapeShellDisplay(String.raw`echo \x20`)).toBe(String.raw`echo \\x20`);
-    expect(escapeShellAscii('\u0430  \n')).toBe('\\u0430\\x20\\x20\\n');
+    expect(
+      screen.getByTestId('shell-approval-command').querySelector('[title="U+0020"]')?.textContent
+    ).toBe('\\x20');
   });
 
   it('renders the full 8192-character script and its size before either approval button', async () => {
@@ -295,7 +292,7 @@ describe('ShellApprovalView', () => {
 
     const preview = screen.getByTestId('shell-approval-command');
     expect(preview.textContent).toBe(`cat <<-EOF\n\\t${literal}\nEOF`);
-    expect(preview.querySelector('[data-shell-tab]')?.getAttribute('title')).toBe('Tab (U+0009)');
+    expect(preview.querySelector('[data-shell-tab]')?.getAttribute('title')).toBe('U+0009');
     expect(preview.querySelector('[data-shell-escape]')).toBeNull();
     expect(screen.queryByTestId('shell-approval-warning')).toBeNull();
   });
@@ -634,6 +631,37 @@ describe('ShellApprovalView', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Deny' }).disabled).toBe(false);
   });
 
+  it('only counts the scroll hint toward fitting when the full body would fit without it', async () => {
+    await renderPending({});
+    const body = screen.getByTestId('shell-approval-body');
+    const hint = () => screen.queryByTestId('shell-approval-scroll-hint');
+    const approve = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/ });
+    let contentHeight = 127;
+    Object.defineProperties(body, {
+      clientHeight: { get: () => (hint() ? 100 : 124) },
+      scrollHeight: { get: () => Math.max(body.clientHeight, contentHeight) },
+    });
+    fireEvent.resize(window);
+    Object.defineProperty(screen.getByTestId('shell-approval-scroll-hint'), 'offsetHeight', {
+      value: 24,
+    });
+    fireEvent.resize(window);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(approve.disabled).toBe(true);
+
+    contentHeight = 124;
+    fireEvent.resize(window);
+    expect(hint()).toBeNull();
+    expect(approve.disabled).toBe(false);
+
+    contentHeight = 127;
+    fireEvent.resize(window);
+    expect(hint()).toBeTruthy();
+    expect(approve.disabled).toBe(true);
+  });
+
   it('does not arm or credit scrolling in a hidden window', async () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     await renderPending({});
@@ -658,6 +686,33 @@ describe('ShellApprovalView', () => {
     act(() => {
       vi.advanceTimersByTime(1);
     });
+    expect(approve.disabled).toBe(false);
+  });
+
+  it('restarts an unfinished arming delay when the hidden window becomes visible again', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    await renderPending({});
+    const approve = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/ });
+    const advance = (ms: number) =>
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+    const changeVisibility = (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state);
+      fireEvent(document, new Event('visibilitychange'));
+    };
+    advance(200);
+    expect(approve.textContent).toContain('0.8s');
+    changeVisibility('hidden');
+    advance(2000);
+    expect(approve.textContent).toContain('1.0s');
+    expect(approve.disabled).toBe(true);
+
+    changeVisibility('visible');
+    advance(999);
+    expect(approve.disabled).toBe(true);
+    advance(1);
+    expect(approve.textContent).toBe('Approve once');
     expect(approve.disabled).toBe(false);
   });
 
@@ -750,10 +805,20 @@ it('marks every character of a trailing space/tab run, before both LF and EOF', 
 });
 
 it('keeps real newlines distinct from escaped text and counts Unicode code points, not UTF-16 units', () => {
-  expect(escapeShellDisplay('printf "\\n"\nnext')).toBe('printf "\\\\n"\\nnext');
-  expect(escapeShellDisplay('\u0378\u2028\u2029\ue000\ud800')).toBe(
-    '\\u0378\\u2028\\u2029\\ue000\\ud800'
-  );
-  expect(escapeShellAscii('\u00e9\u{1f680}')).toBe('\\xe9\\u{1f680}');
+  expect(tokenizeShellDisplay('printf "\\n"\nnext').tokens).toEqual([
+    { kind: 'text', text: String.raw`printf "\n"` },
+    { kind: 'escaped', text: '\\n', codePoint: 'U+000A' },
+    { kind: 'text', text: 'next' },
+  ]);
+  expect(
+    tokenizeShellDisplay('\u0378\u2028\u2029\ue000\ud800').tokens.map(({ text }) => text)
+  ).toEqual(['\\u0378', '\\u2028', '\\u2029', '\\ue000', '\\ud800']);
+  expect(tokenizeShellDisplay('é\u{1f680}  \n', { asciiOnly: true }).tokens).toEqual([
+    { kind: 'escaped', text: '\\xe9', codePoint: 'U+00E9' },
+    { kind: 'escaped', text: '\\u{1f680}', codePoint: 'U+1F680' },
+    { kind: 'escaped', text: '\\x20', codePoint: 'U+0020' },
+    { kind: 'escaped', text: '\\x20', codePoint: 'U+0020' },
+    { kind: 'escaped', text: '\\n', codePoint: 'U+000A' },
+  ]);
   expect(countShellCommandSize('x\u{1f680}\n')).toEqual({ characters: 3, lines: 2 });
 });

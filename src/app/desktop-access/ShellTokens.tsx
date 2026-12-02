@@ -11,8 +11,7 @@ export function ShellTokens({ tokens }: { tokens: ShellDisplayToken[] }) {
             key={index}
             className={css.ShellTabToken}
             data-shell-tab="true"
-            title="Tab (U+0009)"
-            aria-label="escaped tab U+0009"
+            title={token.codePoint}
           >
             {token.text}
           </span>
@@ -24,7 +23,6 @@ export function ShellTokens({ tokens }: { tokens: ShellDisplayToken[] }) {
             className={css.ShellEscapeToken}
             data-shell-escape="true"
             title={token.codePoint}
-            aria-label={`escaped ${token.codePoint}`}
           >
             {token.text}
           </span>

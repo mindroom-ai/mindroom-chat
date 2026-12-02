@@ -199,6 +199,7 @@ function ShellApprovalPending({
   const t = useShellApprovalT();
   const bodyRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const scrollHintRef = useRef<HTMLDivElement>(null);
   const [fitsWithoutScroll, setFitsWithoutScroll] = useState(false);
   const [scrolledToBottom, setScrolledToBottom] = useState(false);
   const [remainingMs, setRemainingMs] = useState(ARMING_DELAY_MS);
@@ -256,8 +257,11 @@ function ShellApprovalPending({
         setFitsWithoutScroll(false);
         return;
       }
-      const hasLayout = el.clientHeight > 0 || el.scrollHeight === 0;
-      setFitsWithoutScroll(hasLayout && el.scrollHeight <= el.clientHeight + 2);
+      const { clientHeight, scrollHeight } = el;
+      const hasLayout = clientHeight > 0 || scrollHeight === 0;
+      // The hint includes its own bottom spacing. It must not create the overflow it warns about.
+      const hintHeight = scrollHintRef.current?.offsetHeight ?? 0;
+      setFitsWithoutScroll(hasLayout && scrollHeight <= clientHeight + hintHeight + 2);
     };
     measureScroll();
     const observer =
@@ -274,27 +278,40 @@ function ShellApprovalPending({
   }, []);
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const startArming = () => {
-      if (document.visibilityState === 'hidden' || timeout !== undefined) return;
+    let armed = false;
+    let stopArming: (() => void) | undefined;
+    const syncArming = () => {
+      if (armed) return;
+      if (document.visibilityState === 'hidden') {
+        stopArming?.();
+        stopArming = undefined;
+        setRemainingMs(ARMING_DELAY_MS);
+        return;
+      }
+      if (stopArming) return;
       const deadline = Date.now() + ARMING_DELAY_MS;
-      interval = setInterval(
+      const interval = setInterval(
         () => setRemainingMs(Math.max(0, deadline - Date.now())),
         COUNTDOWN_TICK_MS
       );
-      timeout = setTimeout(() => {
-        setIsArmed(true);
-        setRemainingMs(0);
+      const timeout = setTimeout(() => {
         clearInterval(interval);
+        stopArming = undefined;
+        // The timeout and a queued visibilitychange event can arrive in either order.
+        armed = document.visibilityState !== 'hidden';
+        setIsArmed(armed);
+        setRemainingMs(armed ? 0 : ARMING_DELAY_MS);
       }, ARMING_DELAY_MS);
+      stopArming = () => {
+        clearInterval(interval);
+        clearTimeout(timeout);
+      };
     };
-    document.addEventListener('visibilitychange', startArming);
-    startArming();
+    document.addEventListener('visibilitychange', syncArming);
+    syncArming();
     return () => {
-      document.removeEventListener('visibilitychange', startArming);
-      clearInterval(interval);
-      clearTimeout(timeout);
+      document.removeEventListener('visibilitychange', syncArming);
+      stopArming?.();
     };
   }, []);
 
@@ -417,7 +434,13 @@ function ShellApprovalPending({
           </Text>
         )}
         {!hasReviewedTail && (
-          <Box alignItems="Center" gap="200" data-testid="shell-approval-scroll-hint">
+          <Box
+            alignItems="Center"
+            gap="200"
+            className={css.ShellApprovalScrollHint}
+            ref={scrollHintRef}
+            data-testid="shell-approval-scroll-hint"
+          >
             <Icon size="100" src={Icons.Warning} />
             <Text size="T200">{t('scrollToApprove')}</Text>
           </Box>

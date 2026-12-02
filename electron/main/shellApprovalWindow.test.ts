@@ -4,7 +4,7 @@ import { computeShellApprovalWindowBounds, createShellApprovalWindow } from './s
 
 const electronMocks = vi.hoisted(() => ({
   BrowserWindow: vi.fn(),
-  screen: { getPrimaryDisplay: vi.fn() },
+  screen: { getPrimaryDisplay: vi.fn(), getDisplayMatching: vi.fn() },
   protocol: {},
 }));
 
@@ -25,6 +25,7 @@ const mockPanel = () => {
     isVisible: vi.fn(() => false),
     loadURL: vi.fn(async () => undefined),
     on: vi.fn(),
+    getBounds: vi.fn(),
     setMinimumSize: vi.fn(),
     setBounds: vi.fn(),
     setAlwaysOnTop: vi.fn(),
@@ -39,12 +40,15 @@ const mockPanel = () => {
 };
 
 it.each([
+  [{ command: 'pwd' }, 340],
   [{ command: 'echo\tdemo\n' }, 340],
-  [{ command: 'a'.repeat(7 * 72) }, 373],
-  [{ command: 'echo \t\nnext' }, 368],
-  [{ cwd: '/Users/demo/café' }, 349],
-  [{ requester_id: '@alice:example.org ' }, 349],
-  [{ agent_name: 'demo\tassistant' }, 349],
+  [{ command: 'echo one\necho two\necho three\necho four' }, 380],
+  [{ command: 'a'.repeat(7 * 72) }, 440],
+  [{ command: 'echo \t\nnext' }, 480],
+  [{ cwd: '/Users/demo/café' }, 460],
+  [{ requester_id: '@alice:example.org ' }, 460],
+  [{ agent_name: 'demo\tassistant' }, 460],
+  [{ command: 'echo café\x1b\n' + ':\n'.repeat(4) + ':' }, 540],
   [{ command: 'echo demo\n'.repeat(40) }, 540],
 ] as const)('estimates preview height for %j', (overrides, height) => {
   expect(computeShellApprovalWindowBounds(area, { ...demo, ...overrides }).height).toBe(height);
@@ -87,38 +91,51 @@ describe('createShellApprovalWindow', () => {
     );
   });
 
-  it('resizes a reused hidden panel before showing and notifying, but leaves visible bounds alone', () => {
-    electronMocks.screen.getPrimaryDisplay.mockReturnValue({ workArea: area });
-    const panel = mockPanel();
-    const handle = createShellApprovalWindow({
-      preload: '/demo/preload.cjs',
-      isQuitting: () => false,
-    });
-    handle.syncPending(demo);
-    expect(panel.showInactive).not.toHaveBeenCalled();
-    panel.webContents.emit('did-finish-load');
-    panel.isVisible.mockReturnValue(true);
-    handle.syncPending({ ...demo, command: 'echo next' });
-    expect(panel.setBounds).not.toHaveBeenCalled();
+  it.each([
+    {
+      workArea: { x: -1600, y: -100, width: 1600, height: 900 },
+      current: { x: -1370, y: 120, width: 950, height: 340 },
+      next: { x: -1370, y: 120, width: 950, height: 540 },
+    },
+    {
+      workArea: { x: -800, y: 50, width: 800, height: 500 },
+      current: { x: -810, y: 120, width: 950, height: 340 },
+      next: { x: -800, y: 50, width: 800, height: 500 },
+    },
+  ])(
+    'adapts hidden bounds on the matching display ($workArea), but never resizes a visible panel',
+    ({ workArea, current, next }) => {
+      electronMocks.screen.getPrimaryDisplay.mockReturnValue({ workArea: area });
+      electronMocks.screen.getDisplayMatching.mockReturnValue({ workArea });
+      const panel = mockPanel();
+      panel.getBounds.mockReturnValue(current);
+      const handle = createShellApprovalWindow({
+        preload: '/demo/preload.cjs',
+        isQuitting: () => false,
+      });
+      handle.syncPending(demo);
+      expect(panel.showInactive).not.toHaveBeenCalled();
+      panel.webContents.emit('did-finish-load');
+      panel.isVisible.mockReturnValue(true);
+      handle.syncPending({ ...demo, command: 'echo next' });
+      expect(panel.setBounds).not.toHaveBeenCalled();
+      expect(electronMocks.screen.getDisplayMatching).not.toHaveBeenCalled();
 
-    handle.syncPending(null);
-    panel.isVisible.mockReturnValue(false);
-    handle.syncPending({ ...demo, command: 'echo demo\n'.repeat(40) });
-    expect(panel.setMinimumSize).toHaveBeenCalledExactlyOnceWith(460, 300);
-    expect(panel.setBounds).toHaveBeenCalledExactlyOnceWith({
-      x: 780,
-      y: 20,
-      width: 640,
-      height: 540,
-    });
-    expect(panel.setMinimumSize.mock.invocationCallOrder[0]).toBeLessThan(
-      panel.setBounds.mock.invocationCallOrder[0]!
-    );
-    expect(panel.setBounds.mock.invocationCallOrder[0]).toBeLessThan(
-      panel.showInactive.mock.invocationCallOrder.at(-1)!
-    );
-    expect(panel.showInactive.mock.invocationCallOrder.at(-1)).toBeLessThan(
-      panel.webContents.send.mock.invocationCallOrder.at(-1)!
-    );
-  });
+      handle.syncPending(null);
+      panel.isVisible.mockReturnValue(false);
+      handle.syncPending({ ...demo, command: 'echo demo\n'.repeat(40) });
+      expect(panel.setMinimumSize).toHaveBeenCalledExactlyOnceWith(460, 300);
+      expect(electronMocks.screen.getDisplayMatching).toHaveBeenCalledExactlyOnceWith(current);
+      expect(panel.setBounds).toHaveBeenCalledExactlyOnceWith(next);
+      expect(panel.setMinimumSize.mock.invocationCallOrder[0]).toBeLessThan(
+        panel.setBounds.mock.invocationCallOrder[0]!
+      );
+      expect(panel.setBounds.mock.invocationCallOrder[0]).toBeLessThan(
+        panel.showInactive.mock.invocationCallOrder.at(-1)!
+      );
+      expect(panel.showInactive.mock.invocationCallOrder.at(-1)).toBeLessThan(
+        panel.webContents.send.mock.invocationCallOrder.at(-1)!
+      );
+    }
+  );
 });

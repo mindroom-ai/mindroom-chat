@@ -18,7 +18,8 @@ const fitWindowDimension = (available: number, preferred: number, minimum: numbe
 
 export const computeShellApprovalWindowBounds = (
   workArea: Electron.Rectangle,
-  pending: DesktopAccessShellPending | null
+  pending: DesktopAccessShellPending | null,
+  currentBounds?: Electron.Rectangle
 ) => {
   const command = pending?.command ?? '';
   const visualLines = command
@@ -30,11 +31,23 @@ export const computeShellApprovalWindowBounds = (
   const metadataNeedsExtra = [pending?.cwd, pending?.agent_name, pending?.requester_id].some(
     (field) => field && (/[^ -~]/.test(field) || field.endsWith(' '))
   );
-  const extraHeight = commandNeedsExtra || metadataNeedsExtra ? 90 : 0;
+  const extraHeight = commandNeedsExtra || metadataNeedsExtra ? 140 : 0;
   const preferredHeight = Math.min(
     MAX_WINDOW_HEIGHT,
-    Math.max(COMPACT_WINDOW_HEIGHT, 240 + visualLines * 19 + extraHeight)
+    Math.max(COMPACT_WINDOW_HEIGHT, 300 + visualLines * 20 + extraHeight)
   );
+  if (currentBounds) {
+    const width = Math.min(currentBounds.width, workArea.width);
+    const height = Math.min(preferredHeight, workArea.height);
+    return {
+      x: Math.max(workArea.x, Math.min(currentBounds.x, workArea.x + workArea.width - width)),
+      y: Math.max(workArea.y, Math.min(currentBounds.y, workArea.y + workArea.height - height)),
+      width,
+      height,
+      minWidth: Math.min(MIN_WINDOW_WIDTH, width),
+      minHeight: Math.min(MIN_WINDOW_HEIGHT, height),
+    };
+  }
   const width = fitWindowDimension(workArea.width, WINDOW_WIDTH, MIN_WINDOW_WIDTH);
   const height = fitWindowDimension(workArea.height, preferredHeight, MIN_WINDOW_HEIGHT);
   return {
@@ -160,9 +173,11 @@ export const createShellApprovalWindow = (
       return;
     }
     if (existing.isVisible()) return;
+    const currentBounds = existing.getBounds();
     const { minWidth, minHeight, ...bounds } = computeShellApprovalWindowBounds(
-      screen.getPrimaryDisplay().workArea,
-      pending
+      screen.getDisplayMatching(currentBounds).workArea,
+      pending,
+      currentBounds
     );
     existing.setMinimumSize(minWidth, minHeight);
     existing.setBounds(bounds);

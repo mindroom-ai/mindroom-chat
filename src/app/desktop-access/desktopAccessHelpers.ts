@@ -195,9 +195,7 @@ export const controllerNeedsReconnectForFullAccess = (
 const INVISIBLE_OR_CONTROL_RE =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}\p{Cn}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}]/u;
 
-type ShellEscapeOptions = { preserveNewlines?: boolean };
-
-type ShellDisplayOptions = ShellEscapeOptions & { asciiOnly?: boolean };
+type ShellDisplayOptions = { preserveNewlines?: boolean; asciiOnly?: boolean };
 
 export type ShellDisplayToken =
   | { kind: 'text'; text: string }
@@ -264,21 +262,6 @@ export const tokenizeShellDisplay = (
   flushWhitespace(true);
   return { tokens, hasWarningEscape };
 };
-
-const escapeShellText = (value: string, options: ShellDisplayOptions): string =>
-  tokenizeShellDisplay(value, options)
-    .tokens.map((token) =>
-      token.kind === 'text' ? token.text.replaceAll('\\', '\\\\') : token.text
-    )
-    .join('');
-
-/** Shows hidden characters and literal backslashes as escapes, without hiding visible Unicode. */
-export const escapeShellDisplay = (value: string, options: ShellEscapeOptions = {}): string =>
-  escapeShellText(value, options);
-
-/** Also escapes visible non-ASCII characters so ASCII look-alikes are easy to identify. */
-export const escapeShellAscii = (value: string, options: ShellEscapeOptions = {}): string =>
-  escapeShellText(value, { ...options, asciiOnly: true });
 
 // eslint-disable-next-line no-control-regex -- the ASCII range includes control characters.
 export const hasNonAsciiChars = (value: string): boolean => /[^\x00-\x7f]/u.test(value);
