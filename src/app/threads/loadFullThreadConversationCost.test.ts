@@ -127,6 +127,42 @@ it('publishes exact cost synchronously on reopen, then refreshes for a new edit'
   }
 });
 
+it('fetches fresh cost after a blocked agent edits and is then unblocked', async () => {
+  const { args, mx, scheduler, controller, fetch, start, total, reads, publish } = fixture();
+  const two = reply('$two', 2, 5);
+  fetch.mockResolvedValue(nested(two));
+  start();
+  await vi.waitFor(() => expect(total()).toBe(5));
+  controller.abort();
+  expect(peekCachedConversationCost(args)?.cost?.complete).toBe(true);
+
+  const changeBlock = (blocked: boolean) =>
+    mx.emit(
+      ClientEvent.AccountData,
+      new MatrixEvent({
+        type: EventType.IgnoredUserList,
+        content: { ignored_users: blocked ? { [AGENT]: {} } : {} },
+      }),
+      undefined
+    );
+  const reopen = new AbortController();
+  try {
+    changeBlock(true);
+    expect(peekCachedConversationCost(args)).toBeUndefined();
+    // The edit reaches history but was suppressed in sync while the agent was blocked.
+    fetch.mockResolvedValue(nested(two, edit('$correction', 3, 2, 'completed', '$two')));
+    changeBlock(false);
+    watchConversationCost(args, reopen.signal, publish);
+    expect(publish.mock.lastCall?.[0]).toEqual({ status: 'loading' });
+    await vi.waitFor(() => expect(total()).toBe(2));
+    expect(peekCachedConversationCost(args)?.cost?.complete).toBe(true);
+    expect(reads()).toBe(2);
+  } finally {
+    reopen.abort();
+    scheduler.abortAll();
+  }
+});
+
 it.each([
   'reply',
   'encrypted edit',
@@ -342,6 +378,40 @@ it('ignores provisional plaintext and encrypted edits but refreshes on decrypted
     ).toEqual(['loading', 3, 6, 7]);
   } finally {
     controller.abort();
+  }
+});
+
+it('does not reload or evict twice for an ordinary encrypted reply', async () => {
+  const { args, mx, fetch, controller, start, total, reads, scheduler } = fixture();
+  const two = reply('$two', 3, 2);
+  const clear = reply('$one', 2, 1);
+  const wire = new MatrixEvent(encrypted(clear));
+  const page = nested(two, clear);
+  fetch.mockResolvedValue(nested(two));
+  try {
+    start();
+    await vi.waitFor(() => expect(total()).toBe(2));
+    let finish!: (result: typeof page) => void;
+    fetch
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      )
+      .mockResolvedValue(page);
+    mx.emit(ClientEvent.Event, wire);
+    await vi.waitFor(() => expect(reads()).toBe(2));
+    wire['setClearData']({ clearEvent: { type: clear.type, content: clear.content } });
+    mx.emit(MatrixEventEvent.Decrypted, wire);
+    finish(page);
+    await vi.waitFor(() => expect(total()).toBe(3));
+    expect(reads()).toBe(2);
+    controller.abort();
+    mx.emit(MatrixEventEvent.Decrypted, wire);
+    expect(peekCachedConversationCost(args)?.cost?.complete).toBe(true);
+  } finally {
+    controller.abort();
+    scheduler.abortAll();
   }
 });
 

@@ -411,14 +411,20 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             options
           );
       };
-      if (loadedCostModule) start(loadedCostModule);
-      else {
+      const onError = () => {
+        lifetime.removeEventListener('abort', cleanup);
+        cleanup();
+        if (!lifetime.aborted) publish({ status: 'failed' });
+      };
+      if (loadedCostModule) {
+        try {
+          start(loadedCostModule);
+        } catch {
+          onError();
+        }
+      } else {
         publish({ status: 'loading' });
-        void import('../threads/loadFullThreadConversationCost').then(start).catch(() => {
-          lifetime.removeEventListener('abort', cleanup);
-          cleanup();
-          if (!lifetime.aborted) publish({ status: 'failed' });
-        });
+        void import('../threads/loadFullThreadConversationCost').then(start).catch(onError);
       }
     };
     return { read, peek: () => loadedCostModule?.peekCachedConversationCost(args) };

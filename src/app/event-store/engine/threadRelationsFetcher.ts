@@ -1,25 +1,4 @@
-/**
- * ISSUE-207 P5.1 Commit 2: engine-owned `/relations` fetcher.
- *
- * Migrated from `threads/open/threadBootstrap.ts`. Every non-reconciler
- * `/relations` backfill path — the P4.4 overview-resume job and the
- * new `'thread-backfill'` scheduler job — now imports this from the
- * engine barrel. Two direct consequences:
- *
- *   - The arch guard for `/relations` boundary tightens: after this
- *     commit, `fetchAllThreadRelations` is DEFINED in engine/ and
- *     IMPORTED only within engine/**. A third caller in `threads/`
- *     trips the guard.
- *
- *   - The two remaining raw `mx.fetchRelations` call sites in
- *     `threads/` (the two limit-50 fallback SDK bootstraps in
- *     `threadOpenSdkBootstrap.ts`) are the ONLY non-engine
- *     `fetchRelations` calls; a separate guard asserts that file's
- *     count is exactly 2. `notifications/readReceipts.ts` uses
- *     `mx.fetchRelations` for a `RelationType.Thread` limit-1 receipt
- *     probe — receipts-domain, not thread-history backfill — and is
- *     explicitly excluded from that guard (see comment there).
- */
+/** Engine-owned `/relations` paging for backfill and detached cost reads. */
 
 import {
   anySignal,
@@ -75,14 +54,12 @@ export async function fetchAllThreadRelations(
   batchSize: number,
   isAborted: () => boolean,
   {
-    drainToStart = false,
-    failOnUnavailable = false,
+    exact = false,
     mapEvent,
     signal,
     relation = null,
   }: {
-    drainToStart?: boolean;
-    failOnUnavailable?: boolean;
+    exact?: boolean;
     mapEvent?: (raw: IEvent) => MatrixEvent;
     signal?: AbortSignal;
     relation?: RelationType.Thread | RelationType.Replace | null;
@@ -95,7 +72,7 @@ export async function fetchAllThreadRelations(
   let totalEventCount = 0;
   let includesNestedRelations = relation === null;
 
-  const maxPages = drainToStart ? 2000 : MAX_THREAD_FETCH_ITERATIONS;
+  const maxPages = exact ? 2000 : MAX_THREAD_FETCH_ITERATIONS;
   const cancelled = () => signal?.aborted || isAborted();
   for (let iteration = 0; iteration < maxPages && !cancelled(); iteration += 1) {
     if (nextBatchToken) {
@@ -114,12 +91,12 @@ export async function fetchAllThreadRelations(
     );
     if (cancelled()) return null;
     if (err && isThreadHistoryUnavailable(err)) {
-      if (failOnUnavailable) throw err;
+      if (exact) throw err;
       return null;
     }
     if (err || !relData) {
       if (iteration === 0) {
-        if (err && drainToStart) throw err;
+        if (err && exact) throw err;
         return null;
       }
       break;
@@ -140,7 +117,7 @@ export async function fetchAllThreadRelations(
     totalEventCount += batchEvents.length;
     nextBatchToken = relData.next_batch ?? undefined;
 
-    if (!nextBatchToken || (!drainToStart && totalEventCount >= MAX_THREAD_FETCH_EVENTS)) break;
+    if (!nextBatchToken || (!exact && totalEventCount >= MAX_THREAD_FETCH_EVENTS)) break;
   }
 
   if (cancelled()) return null;
@@ -160,15 +137,14 @@ type CostRelationsArgs = {
 };
 
 /** Interactive reads share engine shutdown, but not the background backfill slots. */
-const fetchCostRelations = async (
+export const fetchCostRelations = async (
   { mx, scheduler, roomId, eventId, mapEvent, signal: dialog }: CostRelationsArgs,
   relation: RelationType.Thread | RelationType.Replace | null
 ) => {
   const { signal, cleanup } = anySignal([dialog, scheduler.abortSignal()]);
   try {
     return await fetchAllThreadRelations(mx, roomId, eventId, 200, () => false, {
-      drainToStart: true,
-      failOnUnavailable: true,
+      exact: true,
       mapEvent,
       signal,
       relation,
@@ -177,10 +153,3 @@ const fetchCostRelations = async (
     cleanup();
   }
 };
-
-export const fetchThreadRepliesForCost = (args: CostRelationsArgs) =>
-  fetchCostRelations(args, RelationType.Thread);
-export const fetchReplacementsForCost = (args: CostRelationsArgs) =>
-  fetchCostRelations(args, RelationType.Replace);
-export const fetchThreadRelationsRecursiveForCost = (args: CostRelationsArgs) =>
-  fetchCostRelations(args, null);

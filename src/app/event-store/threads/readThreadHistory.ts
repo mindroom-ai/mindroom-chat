@@ -22,13 +22,7 @@ import { getAiRunInfo, getStreamStatusFromContent } from '../../matrix/protocol/
 import { collectMessageEdits, isEventOrderedAfter, resolveMessageEdits } from '../../matrix/room';
 import { applyCachedRedactions } from '../cache/eventCacheEditUtils';
 import { decryptWithoutCacheWriteThrough } from '../cache/eventRepository';
-import {
-  fetchReplacementsForCost,
-  fetchThreadRelationsRecursiveForCost,
-  fetchThreadRepliesForCost,
-  isThreadHistoryUnavailable,
-  type BackfillScheduler,
-} from '../engine';
+import { fetchCostRelations, isThreadHistoryUnavailable, type BackfillScheduler } from '../engine';
 import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import {
   MAX_FORK_DEPTH,
@@ -65,6 +59,8 @@ export type ThreadHistorySources = {
 
 const emptyHistory = (): ThreadHistory => ({ events: [], edits: [], complete: false });
 const unavailableHistory = (): ThreadHistory => ({ ...emptyHistory(), unavailable: true });
+const MAX_TARGETED_EDIT_LOOKUPS = 24;
+const EDIT_LOOKUP_CONCURRENCY = 6;
 
 const hasFinalBundle = (row: MatrixEvent, bundle: MatrixEvent): boolean => {
   if (isUnreadableYet(bundle)) return true;
@@ -102,12 +98,14 @@ const readHop = async (
     new MatrixEvent(
       cloneRawEvent(withBundledEditRoom({ ...raw, room_id: raw.room_id ?? room.roomId }))
     );
-  const fetchRelations = (read: typeof fetchThreadRepliesForCost, eventId = threadId) =>
-    to(read({ mx, scheduler, roomId: room.roomId, eventId, mapEvent, signal }));
+  const fetchRelations = (relation: Parameters<typeof fetchCostRelations>[1], eventId = threadId) =>
+    to(
+      fetchCostRelations({ mx, scheduler, roomId: room.roomId, eventId, mapEvent, signal }, relation)
+    );
   // /relations doesn't contain the root. Read it in parallel and cancel on close or shutdown.
   const initial = await whileReading(
     Promise.all([
-      fetchRelations(fetchThreadRepliesForCost),
+      fetchRelations(RelationType.Thread),
       to(
         mx.http?.authedRequest
           ? mx.http.authedRequest<Partial<IEvent>>(
@@ -226,35 +224,37 @@ const readHop = async (
     })
     .map(([id]) => id);
   const supersedableIds = new Set<string>();
-  const canVerifyEdits = exhausted && rootVerified;
-  let complete = canVerifyEdits && !needsEditLookup.length;
+  let complete = exhausted && rootVerified;
   let fetchedEdits: MatrixEvent[] = [];
-  if (canVerifyEdits && needsEditLookup.length) {
-    if (bundles.size && needsEditLookup.length <= 6) {
-      const results = await whileReading(
-        Promise.all(needsEditLookup.map((id) => fetchRelations(fetchReplacementsForCost, id)))
-      );
-      if (!results || signal.aborted) return emptyHistory();
-      if (results.some(([err]) => isThreadHistoryUnavailable(err))) return unavailableHistory();
-      complete = true;
-      fetchedEdits = results.flatMap(([, result], index) => {
-        const id = needsEditLookup[index]!;
-        if (!result || result.nextBatchToken) {
-          complete = false;
-          supersedableIds.add(id);
-        }
-        return (
-          result?.events.filter(
-            (event) => targetOf(event) === id || event.isRedaction() || event.isRedacted()
-          ) ?? []
+  // A missing root keeps the total inexact, but the fetched replies still need their edits.
+  if (exhausted && needsEditLookup.length) {
+    if (bundles.size && needsEditLookup.length <= MAX_TARGETED_EDIT_LOOKUPS) {
+      for (let offset = 0; offset < needsEditLookup.length; offset += EDIT_LOOKUP_CONCURRENCY) {
+        const ids = needsEditLookup.slice(offset, offset + EDIT_LOOKUP_CONCURRENCY);
+        // eslint-disable-next-line no-await-in-loop
+        const results = await whileReading(
+          Promise.all(ids.map((id) => fetchRelations(RelationType.Replace, id)))
         );
-      });
+        if (!results || signal.aborted) return emptyHistory();
+        for (const [index, [err, result]] of results.entries()) {
+          if (isThreadHistoryUnavailable(err)) return unavailableHistory();
+          const id = ids[index]!;
+          if (!result || result.nextBatchToken) {
+            complete = false;
+            supersedableIds.add(id);
+          }
+          for (const event of result?.events ?? []) {
+            if (targetOf(event) === id || event.isRedaction() || event.isRedacted())
+              fetchedEdits.push(event);
+          }
+        }
+      }
     } else {
-      const recursive = await whileReading(fetchRelations(fetchThreadRelationsRecursiveForCost));
+      const recursive = await whileReading(fetchRelations(null));
       if (!recursive || signal.aborted) return emptyHistory();
       const [err, result] = recursive;
       if (isThreadHistoryUnavailable(err)) return unavailableHistory();
-      complete = !!result && !result.nextBatchToken && result.includesNestedRelations;
+      complete &&= !!result && !result.nextBatchToken && result.includesNestedRelations;
       fetchedEdits = result?.events ?? [];
     }
   }

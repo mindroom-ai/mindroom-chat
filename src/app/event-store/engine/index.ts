@@ -60,9 +60,7 @@ export type { HistoryPage } from './deepHistoryJob';
 export { scheduleReconcile } from './reconciler';
 export type { ReconcileResult, ScheduleReconcileArgs } from './reconciler';
 export {
-  fetchReplacementsForCost,
-  fetchThreadRelationsRecursiveForCost,
-  fetchThreadRepliesForCost,
+  fetchCostRelations,
   isThreadHistoryUnavailable,
   MAX_THREAD_FETCH_ITERATIONS,
 } from './threadRelationsFetcher';

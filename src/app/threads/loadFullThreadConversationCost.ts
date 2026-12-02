@@ -1,5 +1,6 @@
 import {
   ClientEvent,
+  EventType,
   MatrixEventEvent,
   RelationType,
   RoomEvent,
@@ -41,7 +42,6 @@ type CostArgs = Omit<
 type CostScope = {
   threads: Map<string, Set<string>>;
   eventIds: Set<string>;
-  trustedTargetIds: Set<string>;
 };
 type CacheEntry = CostScope & Pick<CostRead, 'cost'>;
 type CacheArgs = Omit<CostArgs, 'liveEvents'>;
@@ -52,9 +52,13 @@ const costCaches = new WeakMap<
 const cacheKey = ({ room, threadId, cutoffEventId, viewerId, ignoredUserIds }: CacheArgs) =>
   JSON.stringify([room.roomId, threadId, cutoffEventId, viewerId, [...ignoredUserIds].sort()]);
 
-const redactedId = (event: MatrixEvent) => {
-  const redacts: unknown = event.getContent().redacts;
-  return event.getAssociatedId() ?? (typeof redacts === 'string' ? redacts : undefined);
+const revisionTarget = (event: MatrixEvent) => {
+  if (event.isRedaction()) {
+    const redacts: unknown = event.getContent().redacts;
+    return event.getAssociatedId() ?? (typeof redacts === 'string' ? redacts : undefined);
+  }
+  const relation = event.getRelation();
+  return relation?.rel_type === RelationType.Replace ? relation.event_id : undefined;
 };
 
 // A scope has at most one leaf and MAX_FORK_DEPTH ancestors.
@@ -129,15 +133,9 @@ const costCache = (mx: MatrixClient, shutdown: AbortSignal) => {
   const onEvent = (event: MatrixEvent) => {
     const roomId = event.getRoomId();
     if (!roomId) return;
-    if (event.isRedaction()) {
-      const redacts = redactedId(event);
-      return evict((entry) => (redacts ? entry.eventIds.has(redacts) : entry.threads.has(roomId)));
-    }
-    const relation = event.getRelation();
-    if (relation?.rel_type === RelationType.Replace && relation.event_id) {
-      const target = relation.event_id;
-      return evict((entry) => entry.trustedTargetIds.has(target) || entry.eventIds.has(target));
-    }
+    const target = revisionTarget(event);
+    if (target) return evict((entry) => entry.eventIds.has(target));
+    if (event.isRedaction()) return onDeleteRoom(roomId);
     return evict((entry) => matchesThread(event, entry.threads.get(roomId)));
   };
   const onDeleteRoom = (id: string) => evict((entry) => entry.threads.has(id));
@@ -146,17 +144,25 @@ const costCache = (mx: MatrixClient, shutdown: AbortSignal) => {
   };
   const unsubscribe = subscribe(mx, {
     onEvent,
-    onDecrypted: onEvent,
+    onDecrypted: (event) => {
+      if (event.isRelation(RelationType.Replace)) onEvent(event);
+    },
     onReset: onRoom,
     onMembership: onRoom,
     onDeleteRoom,
   });
+  const onAccountData = (event: MatrixEvent) => {
+    // Sync may have suppressed edits from a blocked sender since the snapshot was read.
+    if (event.getType() === (EventType.IgnoredUserList as string)) dispose();
+  };
   function dispose() {
     entries.clear();
     unsubscribe();
+    mx.off(ClientEvent.AccountData, onAccountData);
     shutdown.removeEventListener('abort', dispose);
     costCaches.delete(mx);
   }
+  mx.on(ClientEvent.AccountData, onAccountData);
   shutdown.addEventListener('abort', dispose, { once: true });
   costCaches.set(mx, { entries, dispose });
   return entries;
@@ -271,15 +277,6 @@ export const watchConversationCost = (
     scope = {
       threads,
       eventIds: new Set([...held.keys()].filter((id): id is string => !!id)),
-      trustedTargetIds: new Set(
-        events.flatMap((event) => {
-          const id = event.getId();
-          const sender = event.getSender() ?? '';
-          return id && !event.isRedacted() && !ignoredUserIds.has(sender) && isTrustedSender(sender)
-            ? [id]
-            : [];
-        })
-      ),
     };
     displayed = { ...scope, rows: held };
     const cost = summarizeThreadConversationCost(events, {
@@ -309,9 +306,9 @@ export const watchConversationCost = (
     const roomId = event.getRoomId();
     if (!roomId) return;
     const ids = threads.get(roomId) ?? displayed?.threads.get(roomId);
+    if (!ids) return;
+    const id = revisionTarget(event);
     if (event.isRedaction()) {
-      if (!ids) return;
-      const id = redactedId(event);
       if (!id) return refresh({ clear: true });
       if (redactions.has(id)) return;
       const relevant = scope?.eventIds.has(id) || displayed?.eventIds.has(id);
@@ -320,10 +317,7 @@ export const watchConversationCost = (
       if (relevant) refresh({ clear: true });
       return;
     }
-    if (!ids) return;
-    const relation = event.getRelation();
-    if (relation?.rel_type === RelationType.Replace && relation.event_id) {
-      const id = relation.event_id;
+    if (id) {
       if (!scope) editsDuringRead.add(id);
       const content = event.getOriginalContent();
       const run = getAiRunInfo(content);
@@ -356,7 +350,7 @@ export const watchConversationCost = (
     const copy = held?.get(event.getId());
     if (copy && pendingDecryption.has(copy)) {
       if (!isUnreadableYet(event)) refresh();
-    } else if (!copy || event.isRelation(RelationType.Replace)) onRevision(event);
+    } else if (event.isRelation(RelationType.Replace)) onRevision(event);
   };
   const onReset = (changedRoom: Room | undefined) => {
     const id = changedRoom?.roomId;

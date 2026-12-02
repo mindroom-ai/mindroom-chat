@@ -210,6 +210,46 @@ it('falls back to recursive relations when the server returns no bundles', async
   ]);
 });
 
+it('uses the edited offscreen price for the lower bound when the root fetch fails', async () => {
+  const { fetch, fetchRoot, read } = fixture();
+  const one = reply('$one', 2, 5);
+  const two = reply('$two', 4, 2);
+  fetchRoot.mockRejectedValue(new HTTPError('upstream', 503));
+  fetch
+    .mockResolvedValueOnce({ chunk: [two, one] })
+    .mockResolvedValueOnce(nested(two, edit('$correction', 3, '$one', run(1)), one));
+
+  const subtotal = cost(await read());
+  expect(subtotal).toMatchObject({ historyComplete: false, complete: false });
+  expect(subtotal?.byEventId.get('$two')).toEqual({ usd: 3, replyCount: 2, hasUnknownCost: false });
+});
+
+it.each([24, 25])(
+  'bounds edit lookup concurrency and switches to recursion above 24 (%i)',
+  async (count) => {
+    const { fetch, fetchRoot, root, read } = fixture();
+    fetchRoot.mockResolvedValue({ ...root, sender: VIEWER });
+    const streamed = bundle(reply('$streamed', 2), edit('$end', 3, '$streamed', run(1)));
+    const replies = Array.from({ length: count }, (_, i) => reply(`$reply-${i}`, i + 4, 1));
+    let inFlight = 0;
+    let peak = 0;
+    fetch.mockImplementation(async (_room, _id, relation) => {
+      if (relation === RelationType.Thread) return { chunk: [streamed, ...replies] };
+      if (relation === null) return nested(streamed, ...replies);
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await Promise.resolve();
+      inFlight -= 1;
+      return { chunk: [] };
+    });
+    expect((await read({ isTrustedSender: (sender) => sender === AGENT })).complete).toBe(true);
+    expect(fetch.mock.calls.slice(1).map(([, , relation]) => relation)).toEqual(
+      count === 24 ? replies.map(() => RelationType.Replace) : [null]
+    );
+    expect(peak).toBe(count === 24 ? 6 : 0);
+  }
+);
+
 it('decrypts server ciphertext without leaking borrowed cost or reasoning from a redacted donor', async () => {
   const {
     sources: { mx, room },
