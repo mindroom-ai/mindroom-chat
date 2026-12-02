@@ -2,11 +2,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImportRoomKeyStage } from 'matrix-js-sdk/lib/crypto-api';
+import { CrossSigningKeyMismatchError } from 'matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity';
 import { ConnectionError, MatrixError } from 'matrix-js-sdk';
 import { RecoveryUnlock } from './RecoveryUnlock';
 import { INVALID_RECOVERY_INPUT, UNTRUSTED_SECRET_STORAGE_KEY } from './recoveryInput';
 import {
-  CrossSigningMismatchError,
   NO_CROSS_SIGNING_KEYS_IN_SECRET_STORAGE,
   unlockWithRecoveryKey,
 } from './unlockWithRecoveryKey';
@@ -57,7 +57,7 @@ const submit = async (text: string) => {
 
 const MISMATCH_TEXT =
   "The public key of the imported private key doesn't match the public key that was uploaded to the server";
-const MISMATCH = new CrossSigningMismatchError(MISMATCH_TEXT);
+const MISMATCH = new CrossSigningKeyMismatchError(MISMATCH_TEXT);
 
 beforeEach(() => {
   mocks.repairCrossSigning.mockResolvedValue(undefined);
@@ -129,6 +129,7 @@ describe('RecoveryUnlock repair', () => {
     rerender(<RecoveryUnlock secretStorageKey={{ ...KEY, keyId: 'key2' }} />);
 
     expect(screen.queryByRole('button', { name: 'Repair encryption' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(mocks.repairCrossSigning).not.toHaveBeenCalled();
   });
 

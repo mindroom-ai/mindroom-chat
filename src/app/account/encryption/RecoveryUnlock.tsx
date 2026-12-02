@@ -131,10 +131,9 @@ export function RecoveryUnlock({
   const loading =
     unlockState.status === AsyncStatus.Loading || repairState.status === AsyncStatus.Loading;
   const repaired = repairState.status === AsyncStatus.Success;
-  const mismatch =
-    unlockState.status === AsyncStatus.Error &&
-    isCrossSigningMismatch(unlockState.error) &&
-    repairKey.current?.keyId === keyId;
+  const mismatchError =
+    unlockState.status === AsyncStatus.Error && isCrossSigningMismatch(unlockState.error);
+  const mismatch = mismatchError && repairKey.current?.keyId === keyId;
 
   /** After an unlock or a repair: the parent learns it, and the history is restored. */
   const finishUnlock = () => {
@@ -193,7 +192,7 @@ export function RecoveryUnlock({
   }
 
   const failure =
-    unlockState.status === AsyncStatus.Error && !mismatch
+    unlockState.status === AsyncStatus.Error && !mismatchError
       ? describeFailure(unlockState.error)
       : undefined;
   const repairFailure =

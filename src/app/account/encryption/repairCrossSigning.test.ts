@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatrixError } from 'matrix-js-sdk';
+import { MatrixError, TokenRefreshError, TokenRefreshLogoutError } from 'matrix-js-sdk';
+import {
+  CrossSigningIdentity,
+  CrossSigningKeyMismatchError,
+} from 'matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity';
 import {
   DEFAULT_KEY_PATH,
   describeSecretStorageKey,
@@ -9,7 +13,6 @@ import {
 } from '../../matrix/client/secretStorageKeys.test.shared';
 import { UNTRUSTED_SECRET_STORAGE_KEY } from './recoveryInput';
 import { isCrossSigningMismatch, repairCrossSigning } from './repairCrossSigning';
-import { CrossSigningMismatchError } from './unlockWithRecoveryKey';
 
 const mocks = vi.hoisted(() => ({ storePrivateKey: vi.fn() }));
 vi.mock('../../matrix/client/secretStorageKeys', () => ({
@@ -44,16 +47,73 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe('isCrossSigningMismatch', () => {
-  it('recognizes the verified mismatch, not the wording of an arbitrary error', () => {
-    expect(isCrossSigningMismatch(new CrossSigningMismatchError(MISMATCH))).toBe(true);
-    expect(isCrossSigningMismatch(new Error(MISMATCH))).toBe(false);
-    expect(isCrossSigningMismatch(new MatrixError({ error: MISMATCH }, 500))).toBe(false);
+describe('SDK cross-signing mismatch classification', () => {
+  const makeIdentity = () => {
+    const imported = { hasMaster: true, hasSelfSigning: true, hasUserSigning: true };
+    const get = vi.fn().mockResolvedValue('stored key');
+    const importCrossSigningKeys = vi.fn().mockResolvedValue(imported);
+    const device = { verify: vi.fn().mockResolvedValue({}), free: vi.fn() };
+    const makeOutgoingRequest = vi.fn().mockResolvedValue(undefined);
+    const olmMachine = {
+      crossSigningStatus: vi.fn().mockResolvedValue({
+        hasMaster: false,
+        hasSelfSigning: false,
+        hasUserSigning: false,
+      }),
+      importCrossSigningKeys,
+      getDevice: vi.fn().mockResolvedValue(device),
+    };
+    const identity = new CrossSigningIdentity(
+      { debug: vi.fn() } as never,
+      olmMachine as never,
+      { makeOutgoingRequest } as never,
+      { get } as never
+    );
+    return { identity, get, importCrossSigningKeys, makeOutgoingRequest };
+  };
+
+  it('marks a mismatch thrown by the local Rust import', async () => {
+    const { identity, importCrossSigningKeys, makeOutgoingRequest } = makeIdentity();
+    importCrossSigningKeys.mockRejectedValue(new Error(MISMATCH));
+
+    const error = await identity.bootstrapCrossSigning({}).catch((error: unknown) => error);
+
+    expect(error).toBeInstanceOf(CrossSigningKeyMismatchError);
+    expect(isCrossSigningMismatch(error)).toBe(true);
+    expect(makeOutgoingRequest).not.toHaveBeenCalled();
   });
 
-  it('leaves other errors alone', () => {
-    expect(isCrossSigningMismatch(new Error('Invalid recovery password or key.'))).toBe(false);
-    expect(isCrossSigningMismatch('doesn’t match')).toBe(false);
+  it('passes through an unrelated local import error', async () => {
+    const { identity, importCrossSigningKeys } = makeIdentity();
+    const error = new Error('Could not import invalid key data');
+    importCrossSigningKeys.mockRejectedValue(error);
+
+    await expect(identity.bootstrapCrossSigning({})).rejects.toBe(error);
+    expect(isCrossSigningMismatch(error)).toBe(false);
+  });
+
+  const serverError = new MatrixError({ error: MISMATCH }, 500);
+  const forged = [serverError, new TokenRefreshError(serverError), new Error(MISMATCH)];
+
+  it.each([...forged, new TokenRefreshLogoutError(serverError)])(
+    'passes through %s from reading secret storage',
+    async (error) => {
+      const { identity, get, importCrossSigningKeys } = makeIdentity();
+      get.mockRejectedValueOnce(error);
+
+      await expect(identity.bootstrapCrossSigning({})).rejects.toBe(error);
+      expect(importCrossSigningKeys).not.toHaveBeenCalled();
+      expect(isCrossSigningMismatch(error)).toBe(false);
+    }
+  );
+
+  it.each(forged)('passes through %s from uploading the device signature', async (error) => {
+    const { identity, importCrossSigningKeys, makeOutgoingRequest } = makeIdentity();
+    makeOutgoingRequest.mockRejectedValueOnce(error);
+
+    await expect(identity.bootstrapCrossSigning({})).rejects.toBe(error);
+    expect(importCrossSigningKeys).toHaveBeenCalledTimes(1);
+    expect(isCrossSigningMismatch(error)).toBe(false);
   });
 });
 

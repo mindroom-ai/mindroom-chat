@@ -1,9 +1,9 @@
 import type { MatrixClient, UIAuthCallback } from 'matrix-js-sdk';
+import { CrossSigningKeyMismatchError } from 'matrix-js-sdk/lib/rust-crypto/CrossSigningIdentity';
 import { storePrivateKey } from '../../matrix/client/secretStorageKeys';
 import { assertVerifiedSecretStorageKey } from './recoveryInput';
 import {
   CRYPTO_NOT_FOUND,
-  CrossSigningMismatchError,
   loadBackupKeyFromSecretStorage,
   refreshOwnIdentity,
 } from './unlockWithRecoveryKey';
@@ -15,7 +15,7 @@ import {
  * leaves the recovery password opening keys nobody knows.
  */
 export const isCrossSigningMismatch = (error: unknown): boolean =>
-  error instanceof CrossSigningMismatchError;
+  error instanceof CrossSigningKeyMismatchError;
 
 /**
  * Gives the account a new identity in place of the one secret storage holds and the server never

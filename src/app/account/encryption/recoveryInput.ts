@@ -66,11 +66,7 @@ export const assertVerifiedSecretStorageKey = async (
 ): Promise<void> => {
   const userId = client.getSafeUserId();
   const defaultKey = await fetchAccountData(client.http, userId, 'm.secret_storage.default_key');
-  if (!isRecord(defaultKey) || !Object.hasOwn(defaultKey, 'key') || defaultKey.key !== keyId) {
-    throw new Error(UNTRUSTED_SECRET_STORAGE_KEY);
-  }
-  const prototype = Object.getPrototypeOf(defaultKey);
-  if (prototype !== Object.prototype && prototype !== null) {
+  if (!isRecord(defaultKey) || defaultKey.key !== keyId) {
     throw new Error(UNTRUSTED_SECRET_STORAGE_KEY);
   }
   const description = await fetchAccountData(client.http, userId, `m.secret_storage.key.${keyId}`);
