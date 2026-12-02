@@ -535,11 +535,26 @@ describe('desktopOlmTransport', () => {
 
 it('validates the entire agent name and the expected namespace', () => {
   const user = '@mindroom_code_helper_ab12cd34:example.test';
-  expect(isValidAgentNameForUserId('CODE_HELPER', user, 'AB12CD34')).toBe(true);
-  expect(isValidAgentNameForUserId('code_helper_ab12cd34', user, 'ab12cd34')).toBe(true);
-  expect(isValidAgentNameForUserId('code_helper', user, 'other')).toBe(false);
+  expect(isValidAgentNameForUserId('CODE_HELPER', user, { expectedNamespace: 'AB12CD34' })).toBe(
+    true
+  );
+  expect(
+    isValidAgentNameForUserId('code_helper_ab12cd34', user, { expectedNamespace: 'ab12cd34' })
+  ).toBe(true);
+  expect(isValidAgentNameForUserId('code_helper', user, { expectedNamespace: 'other' })).toBe(
+    false
+  );
   for (const name of ['code', 'code-helper', 'code_helper\n', '', 'a'.repeat(129)]) {
     expect(isValidAgentNameForUserId(name, user)).toBe(false);
   }
   expect(isValidAgentNameForUserId('router', '@mindroom_router:example.test')).toBe(false);
+});
+
+it('does not let a verified exempt agent claim a shorter agent name', () => {
+  const user = '@mindroom_code_helper:example.test';
+  expect(isValidAgentNameForUserId('code_helper', user)).toBe(true);
+  expect(isValidAgentNameForUserId('code', user)).toBe(false);
+  expect(isValidAgentNameForUserId('code', user, { allowAnyNamespaceSuffix: true })).toBe(true);
+  expect(isValidAgentNameForUserId('code', user, { expectedNamespace: 'helper' })).toBe(true);
+  expect(isValidAgentNameForUserId('code', user, { expectedNamespace: 'ab12' })).toBe(false);
 });

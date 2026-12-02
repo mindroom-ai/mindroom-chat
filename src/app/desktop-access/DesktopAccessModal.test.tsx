@@ -1298,6 +1298,15 @@ describe('DesktopAccessModal ownership', () => {
         act(() => notifyLocalMindroomConnectionsChanged(viewerUserId));
       }
       expect(await screen.findByText(warning)).toBeTruthy();
+      if (problem === 'outage') {
+        const retry = screen.getByRole('button', { name: 'Try again' });
+        const requestsBeforeRetry = provision.mock.calls.length;
+        fireEvent.click(retry);
+        await waitFor(() =>
+          expect(provision.mock.calls.length).toBeGreaterThan(requestsBeforeRetry)
+        );
+        expect(await screen.findByText(warning)).toBeTruthy();
+      }
       expect(screen.queryByRole('button', { name: 'Save limits' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Edit limits...' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Switch to Full Access' })).toBeNull();

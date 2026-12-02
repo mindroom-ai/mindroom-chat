@@ -348,6 +348,7 @@ export function DesktopAccessModal({
           snapshot={snapshot}
           onSnapshot={setSnapshotOverride}
           restriction={restriction}
+          onRetry={!unavailable && ownership.kind === 'error' ? ownership.retry : undefined}
           justPaired={justPaired}
           busyAction={busyAction}
           error={error}

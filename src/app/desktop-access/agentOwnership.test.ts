@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getClientConfig } from '../config/useClientConfig';
 import { notifyLocalMindroomConnectionsChanged } from '../local-mindroom/provisioning';
 import { clearAgentOwnershipCache, requireOwnedAgent, useAgentOwnership } from './agentOwnership';
 
+vi.mock('@capacitor/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@capacitor/core')>();
+  return {
+    ...actual,
+    Capacitor: { ...actual.Capacitor, isNativePlatform: vi.fn(() => false) },
+    CapacitorHttp: { request: vi.fn() },
+  };
+});
 vi.mock('../config/useClientConfig', () => ({ getClientConfig: vi.fn() }));
 const mintToken = vi.fn<MatrixClient['getOpenIdToken']>();
 const openIdToken: Awaited<ReturnType<MatrixClient['getOpenIdToken']>> = {
@@ -37,6 +46,8 @@ const checkCalls = () =>
 
 beforeEach(() => {
   clearAgentOwnershipCache();
+  vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+  vi.mocked(CapacitorHttp.request).mockReset();
   vi.mocked(getClientConfig).mockReset();
   listing = () => connections(ownInstall);
   check = () => Response.json({ owned_usernames: [] });
@@ -148,16 +159,49 @@ describe('desktop agent ownership', () => {
     }
   });
 
-  it('skips self-hosted verification only when Local MindRoom is disabled, not on hosted accounts', async () => {
+  it('checks ownership on a managed custom homeserver even with the sidebar item hidden', async () => {
     vi.mocked(getClientConfig).mockReturnValue({ sidebar: { showMindRoom: false } });
+    await expect(
+      requireOwnedAgent(selfHosted, '@mindroom_code_ab12cd34:example.org', force)
+    ).resolves.toMatchObject({ source: 'namespace' });
+    await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toThrow(/does not belong/);
+    expect(listingCalls()).toHaveLength(2);
+  });
+
+  it('tolerates a browser network/CORS failure only for an optional cross-origin listing', async () => {
+    request.mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(requireOwnedAgent(selfHosted, safe, force)).resolves.toMatchObject({
       source: 'unmanaged',
     });
-    expect(mintToken).not.toHaveBeenCalled();
-    expect(request).not.toHaveBeenCalled();
-    await expect(requireOwnedAgent(hosted, code, force)).resolves.toMatchObject({
-      source: 'namespace',
+    await expect(requireOwnedAgent(hosted, code, force)).rejects.toMatchObject({ status: 0 });
+    vi.mocked(getClientConfig).mockReturnValue({
+      sidebar: { mindRoomProvisioningUrl: 'https://example.org' },
     });
+    await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toMatchObject({ status: 0 });
+    vi.mocked(getClientConfig).mockReturnValue(undefined);
+    const here = client(globalThis.location.host);
+    vi.spyOn(here, 'getHomeserverUrl').mockReturnValue(globalThis.location.origin);
+    await expect(
+      requireOwnedAgent(here, `@mindroom_code:${globalThis.location.host}`, force)
+    ).rejects.toMatchObject({ status: 0 });
+    expect(mintToken).toHaveBeenCalledTimes(4);
+  });
+
+  it('fails closed when Electron or Capacitor cannot reach optional provisioning', async () => {
+    const provisioningRequest = vi
+      .fn()
+      .mockResolvedValue({ ok: false, code: 'PROVISIONING_REQUEST_FAILED' });
+    vi.stubGlobal('mindroomDesktop', { provisioningRequest });
+    await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toMatchObject({ status: 0 });
+    expect(provisioningRequest).toHaveBeenCalledOnce();
+    vi.stubGlobal('mindroomDesktop', undefined);
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    const nativeRequest = vi
+      .mocked(CapacitorHttp.request)
+      .mockRejectedValue(new TypeError('offline'));
+    await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toMatchObject({ status: 0 });
+    expect(nativeRequest).toHaveBeenCalledOnce();
+    expect(request).not.toHaveBeenCalled();
   });
 
   it.each([200, 404, 405, 500])(
@@ -231,7 +275,7 @@ describe('desktop agent ownership', () => {
       () => Response.json({ connections: {} }),
       () => new Response('<html>'),
       () => {
-        throw new TypeError('offline');
+        throw new Error('Unexpected transport failure');
       },
     ]) {
       listing = bad;
@@ -307,12 +351,33 @@ describe('desktop agent ownership', () => {
       expect(result.current.owned?.has(ids[1]!)).toBe(false);
       expect(mintToken).toHaveBeenCalledTimes(1);
       expect(listingCalls()).toHaveLength(1);
-      expect(checkCalls().map(([, init]) => init?.body)).toEqual([
-        JSON.stringify({ usernames: usernames.slice(0, 64) }),
-        ...(count > 64 ? [JSON.stringify({ usernames: usernames.slice(64) })] : []),
-      ]);
+      const batches = checkCalls().map(
+        ([, init]) => (JSON.parse(String(init?.body)) as { usernames: string[] }).usernames
+      );
+      expect(batches.map((batch) => batch.length)).toEqual(count > 64 ? [64, 1] : [count]);
+      expect(batches.flat().sort()).toEqual([...usernames].sort());
     }
   );
+
+  it('does not reload ambiguous ownership when candidates are reordered or display names change', async () => {
+    listing = () => connections({ namespace: '' });
+    check = () => Response.json({ owned_usernames: ['mindroom_code_ab12cd34'] });
+    const other = '@mindroom_code_helper:mindroom.chat';
+    const initial = [
+      { userId: code, name: 'Code' },
+      { userId: other, name: 'Helper' },
+    ];
+    const { result, rerender } = renderHook((candidates) => useAgentOwnership(hosted, candidates), {
+      initialProps: initial,
+    });
+    await waitFor(() => expect(result.current.kind).toBe('ready'));
+    rerender([
+      { userId: other, name: 'Renamed' },
+      { userId: code, name: 'Code' },
+    ]);
+    expect(result.current.kind).toBe('ready');
+    expect(checkCalls()).toHaveLength(1);
+  });
 
   it('enforces the eight-second deadline and never sends a token returned after cancellation', async () => {
     vi.useFakeTimers();

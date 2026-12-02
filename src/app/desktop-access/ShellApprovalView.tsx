@@ -94,11 +94,13 @@ export function ShellApprovalView() {
   }, [refresh]);
 
   const pending = snapshot?.status?.shell.pending ?? null;
-  const controllerUserId = pending?.controller_key
-    ? snapshot?.status?.config.controllers.find(
-        ({ controller_key }) => controller_key === pending.controller_key
-      )?.user_id
-    : undefined;
+  const controllers = snapshot?.status?.config.controllers ?? [];
+  const controllerUserId =
+    pending?.controller_key !== undefined
+      ? controllers.find(({ controller_key }) => controller_key === pending.controller_key)?.user_id
+      : pending && controllers.length === 1
+        ? controllers[0]?.user_id
+        : undefined;
   const commandId = pending?.command_id ?? null;
 
   useEffect(() => {
@@ -129,6 +131,7 @@ export function ShellApprovalView() {
 
   const isArmed =
     commandId !== null && arming.armedCommandId === commandId && arming.remainingMs === 0;
+  const canApprove = Boolean(controllerUserId) && isArmed;
   const effectiveRemainingMs =
     commandId !== null && arming.commandId === commandId ? arming.remainingMs : ARMING_DELAY_MS;
   const countdownText = `${(effectiveRemainingMs / 1000).toFixed(1)}s`;
@@ -136,7 +139,7 @@ export function ShellApprovalView() {
   const decide = async (approved: boolean, autoApproveSeconds?: number) => {
     const approval = desktopBridge()?.shellApproval;
     if (!approval || !pending || submitting) return;
-    if (approved && !isArmed) return;
+    if (approved && !canApprove) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -159,6 +162,8 @@ export function ShellApprovalView() {
   const cwd = pending?.cwd ?? '';
   const agent = pending?.agent_name ?? '';
   const requester = pending?.requester_id ?? '';
+  const controller = controllerUserId ?? '';
+  const displayController = escapeShellDisplay(controller);
   const displayCommand = escapeShellDisplay(command, { preserveNewlines: true });
   const displayCwd = escapeShellDisplay(cwd);
   const displayAgent = escapeShellDisplay(agent);
@@ -169,6 +174,7 @@ export function ShellApprovalView() {
     ['cwdLabel', cwd, displayCwd, false],
     ['agentLabel', agent, displayAgent, false],
     ['requesterLabel', requester, displayRequester, false],
+    ['controllerLabel', controller, displayController, false],
   ] as const;
   const hasEscaped = fields.some(([, raw, display]) => raw !== display);
   const nonAsciiFields = fields.flatMap(([label, raw, , preserveNewlines]) =>
@@ -204,10 +210,11 @@ export function ShellApprovalView() {
             <Text
               size="T200"
               priority="300"
-              className={css.MonospaceText}
+              dir="ltr"
+              className={classNames(css.MonospaceText, css.ShellIsolatedText)}
               data-testid="shell-approval-controller-id"
             >
-              {escapeShellDisplay(controllerUserId)}
+              {displayController}
             </Text>
           )}
         </div>
@@ -241,6 +248,15 @@ export function ShellApprovalView() {
                 lines: t('lines', { count: lines }),
               })}
             </Text>
+            {!controllerUserId && (
+              <div
+                className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
+                role="alert"
+              >
+                <Icon size="100" src={Icons.Warning} />
+                <Text size="T200">{t('unidentifiedController')}</Text>
+              </div>
+            )}
             {warningKey && (
               <div
                 className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
@@ -290,7 +306,7 @@ export function ShellApprovalView() {
                 radii="300"
                 variant="Secondary"
                 fill="Soft"
-                disabled={!isArmed || submitting}
+                disabled={!canApprove || submitting}
                 onClick={() => void decide(true, AUTO_APPROVE_15_MIN_SECONDS)}
               >
                 <Text size="B300">
@@ -305,7 +321,7 @@ export function ShellApprovalView() {
                 radii="300"
                 variant="Primary"
                 fill="Solid"
-                disabled={!isArmed || submitting}
+                disabled={!canApprove || submitting}
                 before={submitting ? <Spinner size="100" /> : undefined}
                 onClick={() => void decide(true)}
               >

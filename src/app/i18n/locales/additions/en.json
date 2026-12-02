@@ -1284,6 +1284,8 @@
         "lines_one": "{{count}} line",
         "lines_other": "{{count}} lines",
         "requesterLabel": "Requester",
+        "controllerLabel": "Controller Matrix ID",
+        "unidentifiedController": "The requesting controller could not be identified. You can deny this command, but you cannot approve it.",
         "sizeNotice": "The command is {{characters}} on {{lines}}; read all of it before answering.",
         "title": "Approve shell command?",
         "warningBoth": "Some characters are shown escaped above. This request also contains non-ASCII characters that can look like ASCII; the affected fields are shown with those characters escaped below.",

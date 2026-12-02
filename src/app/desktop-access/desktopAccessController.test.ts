@@ -609,6 +609,27 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
     }
   );
 
+  it('rejects an exempt agent offer claiming a different shorter name before helper login or pairing', async () => {
+    const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'missing' }));
+    const agentUserId = '@mindroom_code_helper:mindroom.chat';
+    provision.mockImplementation(async (url) =>
+      String(url).endsWith('/check-agents')
+        ? Response.json({ owned_usernames: ['mindroom_code_helper'] })
+        : Response.json({ connections: [{ namespace: '' }] })
+    );
+    olmMocks.requestAgentSetupOffer.mockResolvedValue({
+      ...ELIGIBLE_OFFER,
+      offer: { ...ELIGIBLE_OFFER.offer, agent_name: 'code' },
+      controller: { ...ELIGIBLE_OFFER.controller, user_id: agentUserId },
+    });
+    await expect(
+      pairAgentOnThisMac(mockMx, { ...params, agentUserId, agentName: 'code_helper' }, directRunUia)
+    ).rejects.toThrow(/Matrix ID/);
+    expect(desktopAccess.login).not.toHaveBeenCalled();
+    expect(desktopAccess.pair).not.toHaveBeenCalled();
+    expect(desktopAccess.finishSetup).not.toHaveBeenCalled();
+  });
+
   it('opens the setup authorization with beginSetup before it waits for the setup offer', async () => {
     const mock = createMockBridge(makeSnapshot({ sessionState: 'ready' }));
 

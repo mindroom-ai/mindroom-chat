@@ -1,5 +1,8 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
-import type { HttpHeaders, HttpOptions, HttpResponse } from '@capacitor/core';
+import type { HttpHeaders, HttpOptions } from '@capacitor/core';
+import type { DesktopProvisioningRequest } from '../lib/desktopBridge';
+import { desktopBridge } from '../lib/nativeShell';
+import { getCloudflareAccessToken } from '../native/cloudflareAccess';
 
 export type LocalMindroomConnection = {
   id?: string;
@@ -44,21 +47,6 @@ export class HomeserverSignedOutError extends LocalMindroomApiError {
     this.name = 'HomeserverSignedOutError';
   }
 }
-
-const toErrorMessage = async (response: Response): Promise<string> => {
-  try {
-    const payload = (await response.json()) as unknown;
-    if (payload && typeof payload === 'object') {
-      if ('message' in payload && typeof payload.message === 'string') return payload.message;
-      if ('error' in payload && typeof payload.error === 'string') return payload.error;
-      if ('detail' in payload && typeof payload.detail === 'string') return payload.detail;
-    }
-  } catch {
-    // Ignore JSON parse failures and fallback to status-based message.
-  }
-
-  return `Request failed (${response.status})`;
-};
 
 const toPayloadErrorMessage = (payload: unknown, status: number): string => {
   if (payload && typeof payload === 'object') {
@@ -106,105 +94,128 @@ const toNativeHttpOptions = (url: string, init: RequestInit): HttpOptions => ({
   ...(init.redirect === 'error' ? { disableRedirects: true } : {}),
 });
 
-const parseNativeJson = <T>(response: HttpResponse): T => {
-  const { data } = response;
-  if (typeof data === 'string') {
-    try {
-      return JSON.parse(data) as T;
-    } catch {
-      throw new LocalMindroomApiError(
-        'Provisioning API returned invalid JSON. Verify provisioning URL/proxy configuration.',
-        response.status
-      );
-    }
-  }
+const parseJson = (data: unknown): unknown => (typeof data === 'string' ? JSON.parse(data) : data);
 
-  return data as T;
+type TransportResponse = { status: number; readPayload: () => Promise<unknown> | unknown };
+type ProvisioningAuth = { method: DesktopProvisioningRequest['method']; openIdToken: string };
+
+const resolveRequestUrl = (url: string) => {
+  try {
+    return new URL(url, globalThis.location?.href);
+  } catch {
+    return undefined;
+  }
 };
 
-const wrapTransportError = (error: unknown): LocalMindroomApiError => {
-  if (error instanceof LocalMindroomApiError) return error;
-  return new LocalMindroomApiError(LOCAL_MINDROOM_TRANSPORT_ERROR, 0);
+export const isCrossOriginWebProvisioning = (url: string): boolean =>
+  !desktopBridge()?.provisioningRequest &&
+  !Capacitor.isNativePlatform() &&
+  Boolean(
+    globalThis.location?.origin && resolveRequestUrl(url)?.origin !== globalThis.location.origin
+  );
+
+// A browser rejects CORS and ordinary network failures alike. Keep this distinct from
+// native transport failures, JSON errors and aborts so only optional browser probes can fall back.
+export class BrowserProvisioningNetworkError extends LocalMindroomApiError {
+  constructor() {
+    super(LOCAL_MINDROOM_TRANSPORT_ERROR, 0);
+  }
+}
+
+const requestResponse = async (
+  request: typeof fetch | undefined,
+  url: string,
+  init: RequestInit,
+  auth?: ProvisioningAuth,
+  signal?: AbortSignal
+): Promise<TransportResponse> => {
+  try {
+    signal?.throwIfAborted();
+    const desktopRequest = request === undefined && auth && desktopBridge()?.provisioningRequest;
+    if (desktopRequest && auth) {
+      const response = await desktopRequest({
+        url,
+        ...auth,
+        ...(typeof init.body === 'string' ? { body: init.body } : {}),
+      });
+      signal?.throwIfAborted();
+      if (!response.ok) throw new LocalMindroomApiError(LOCAL_MINDROOM_TRANSPORT_ERROR, 0);
+      const { status, text } = response.value;
+      return { status, readPayload: () => parseJson(text) };
+    }
+
+    const resolvedUrl = auth && resolveRequestUrl(url);
+    const cfToken = resolvedUrl ? getCloudflareAccessToken(resolvedUrl) : undefined;
+    const options: RequestInit = auth
+      ? {
+          ...init,
+          redirect: 'error',
+          cache: 'no-store',
+          headers: cfToken
+            ? { ...toHttpHeaders(init.headers), 'cf-access-token': cfToken }
+            : init.headers,
+        }
+      : init;
+    if (shouldUseNativeHttp(request)) {
+      const { status, data } = await CapacitorHttp.request(toNativeHttpOptions(url, options));
+      signal?.throwIfAborted();
+      return { status, readPayload: () => parseJson(data) };
+    }
+
+    try {
+      const response = await (request ?? fetch)(url, {
+        credentials:
+          resolvedUrl && resolvedUrl.origin === globalThis.location?.origin ? 'include' : 'omit',
+        ...options,
+        ...(signal ? { signal } : {}),
+      });
+      return { status: response.status, readPayload: () => response.json() };
+    } catch (error) {
+      if (auth && !signal?.aborted && error instanceof TypeError)
+        throw new BrowserProvisioningNetworkError();
+      throw error;
+    }
+  } catch (error) {
+    if (error instanceof LocalMindroomApiError) throw error;
+    throw new LocalMindroomApiError(LOCAL_MINDROOM_TRANSPORT_ERROR, 0);
+  }
+};
+
+const requestOk = async (
+  request: typeof fetch | undefined,
+  url: string,
+  init: RequestInit,
+  auth?: ProvisioningAuth,
+  signal?: AbortSignal,
+  strict = false
+): Promise<TransportResponse> => {
+  const response = await requestResponse(request, url, init, auth, signal);
+  const { status } = response;
+  if (strict ? status !== 200 : status < 200 || status >= 300) {
+    const payload = await Promise.resolve()
+      .then(response.readPayload)
+      .catch(() => undefined);
+    throw new LocalMindroomApiError(toPayloadErrorMessage(payload, status), status);
+  }
+  return response;
 };
 
 const requestJson = async <T>(
   request: typeof fetch | undefined,
   url: string,
   init: RequestInit,
+  auth?: ProvisioningAuth,
   signal?: AbortSignal,
   strict = signal !== undefined
 ): Promise<T> => {
-  const protection = strict ? ({ redirect: 'error', cache: 'no-store' } as const) : {};
+  const response = await requestOk(request, url, init, auth, signal, strict);
   try {
-    signal?.throwIfAborted();
-    if (shouldUseNativeHttp(request)) {
-      const response = await CapacitorHttp.request(
-        toNativeHttpOptions(url, { ...init, ...protection })
-      );
-      signal?.throwIfAborted();
-      if (strict ? response.status !== 200 : response.status < 200 || response.status >= 300) {
-        throw new LocalMindroomApiError(
-          toPayloadErrorMessage(response.data, response.status),
-          response.status
-        );
-      }
-
-      return parseNativeJson<T>(response);
-    }
-
-    const requestFn = request ?? fetch;
-    const response = await requestFn(url, {
-      credentials: 'omit',
-      ...init,
-      ...protection,
-      ...(signal ? { signal } : {}),
-    });
-
-    if (strict ? response.status !== 200 : !response.ok) {
-      throw new LocalMindroomApiError(await toErrorMessage(response), response.status);
-    }
-
-    try {
-      return (await response.json()) as T;
-    } catch {
-      throw new LocalMindroomApiError(
-        'Provisioning API returned invalid JSON. Verify provisioning URL/proxy configuration.',
-        response.status
-      );
-    }
-  } catch (error) {
-    throw wrapTransportError(error);
-  }
-};
-
-const requestNoContent = async (
-  request: typeof fetch | undefined,
-  url: string,
-  init: RequestInit
-) => {
-  try {
-    if (shouldUseNativeHttp(request)) {
-      const response = await CapacitorHttp.request(toNativeHttpOptions(url, init));
-      if (response.status < 200 || response.status >= 300) {
-        throw new LocalMindroomApiError(
-          toPayloadErrorMessage(response.data, response.status),
-          response.status
-        );
-      }
-      return;
-    }
-
-    const requestFn = request ?? fetch;
-    const response = await requestFn(url, {
-      credentials: 'omit',
-      ...init,
-    });
-
-    if (!response.ok) {
-      throw new LocalMindroomApiError(await toErrorMessage(response), response.status);
-    }
-  } catch (error) {
-    throw wrapTransportError(error);
+    return (await response.readPayload()) as T;
+  } catch {
+    throw new LocalMindroomApiError(
+      'Provisioning API returned invalid JSON. Verify provisioning URL/proxy configuration.',
+      response.status
+    );
   }
 };
 
@@ -262,7 +273,8 @@ const pairDeviceRequest = (
       method: 'POST',
       headers: { ...browserAuthHeaders(openIdToken), 'Content-Type': 'application/json' },
       body: JSON.stringify({ pair_code: pairCode }),
-    }
+    },
+    { method: 'POST', openIdToken }
   );
 
 export const inspectLocalMindroomPairCode = (
@@ -294,6 +306,7 @@ export const getLocalMindroomConnections = async (
       method: 'GET',
       headers: browserAuthHeaders(openIdToken),
     },
+    { method: 'GET', openIdToken },
     signal
   );
 
@@ -312,6 +325,7 @@ export const checkLocalMindroomAgents = (
       headers: { ...browserAuthHeaders(openIdToken), 'Content-Type': 'application/json' },
       body: JSON.stringify({ usernames }),
     },
+    { method: 'POST', openIdToken },
     signal,
     true
   );
@@ -321,15 +335,14 @@ export const revokeLocalMindroomConnection = async (
   openIdToken: string,
   provisioningBaseUrl?: string,
   request?: typeof fetch
-): Promise<void> =>
-  requestNoContent(
+): Promise<void> => {
+  await requestOk(
     request,
     `${getApiBaseUrl(provisioningBaseUrl)}/connections/${encodeURIComponent(connectionId)}`,
-    {
-      method: 'DELETE',
-      headers: browserAuthHeaders(openIdToken),
-    }
+    { method: 'DELETE', headers: browserAuthHeaders(openIdToken) },
+    { method: 'DELETE', openIdToken }
   );
+};
 
 export const getLocalMindroomErrorMessage = (
   error: unknown,

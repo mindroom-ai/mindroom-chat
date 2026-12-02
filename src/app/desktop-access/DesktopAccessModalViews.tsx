@@ -277,6 +277,7 @@ export function DesktopAccessManage({
   snapshot,
   onSnapshot,
   restriction,
+  onRetry,
   justPaired,
   busyAction,
   error,
@@ -290,6 +291,7 @@ export function DesktopAccessManage({
   snapshot: DesktopAccessSnapshot;
   onSnapshot: (snapshot: DesktopAccessSnapshot) => void;
   restriction?: string;
+  onRetry?: () => void;
   justPaired: boolean;
   busyAction: 'pair' | 'update' | 'disconnect' | null;
   error: string | null;
@@ -348,7 +350,10 @@ export function DesktopAccessManage({
           </>
         )}
         {restriction ? (
-          <Warning message={restriction} />
+          <Box direction="Column" alignItems="Start" gap="200">
+            <Warning message={restriction} />
+            {onRetry && <TryAgain onClick={onRetry} />}
+          </Box>
         ) : (
           <PermissionsRow snapshot={snapshot} onSnapshot={onSnapshot} />
         )}

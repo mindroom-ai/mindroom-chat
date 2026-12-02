@@ -7,7 +7,7 @@ import {
 } from 'matrix-js-sdk';
 import { errorMessage } from '../lib/errorMessage';
 import { signedModelDevices } from '../matrix/runtimeDeviceTrust';
-import { requireOwnedAgent } from './agentOwnership';
+import { ownedAgentNameBinding, requireOwnedAgent } from './agentOwnership';
 import { requireOwnAccount } from './desktopAccessController';
 import { isValidAgentNameForUserId } from './desktopAccessHelpers';
 import {
@@ -120,9 +120,16 @@ export const relayPairToMac = async (
   const { userId, deviceId: ownDeviceId, name } = await thisDevice(mx);
   const mac: OlmTarget = { userId, deviceId: targetMacDevice.device_id };
   onState?.({ phase: 'requesting_offer' });
-  const { offer, controller } = await requestAgentSetupOffer(mx, agentUserId, agentName, signal);
+  const { offer, controller } = await requestAgentSetupOffer(
+    mx,
+    agentUserId,
+    agentName,
+    signal,
+    undefined,
+    ownedAgentNameBinding(ownership)
+  );
   if (!offer.eligible) throw new Error(offer.error);
-  if (!isValidAgentNameForUserId(offer.agent_name, agentUserId, ownership.matchedNamespace))
+  if (!isValidAgentNameForUserId(offer.agent_name, agentUserId, ownedAgentNameBinding(ownership)))
     throw new Error('The pairing offer name does not match the agent’s Matrix ID.');
   // The Mac would refuse it too; the invite never leaves with a server or account that is not ours.
   requireOwnAccount(mx, offer.homeserver, offer.user_id);

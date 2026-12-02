@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { getClientConfig } from '../config/useClientConfig';
 import {
+  BrowserProvisioningNetworkError,
   checkLocalMindroomAgents,
   getLocalMindroomConnections,
+  isCrossOriginWebProvisioning,
   LocalMindroomApiError,
 } from '../local-mindroom/api';
 import {
@@ -12,7 +14,7 @@ import {
 } from '../local-mindroom/provisioning';
 import { getMxIdLocalPart, getMxIdServer } from '../matrix/matrix';
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
-import { isDesktopAgentCandidate } from './desktopAccessHelpers';
+import { isDesktopAgentCandidate, type AgentNameBinding } from './desktopAccessHelpers';
 
 const NAMESPACE_RE = /^[a-z0-9]{4,32}$/;
 const PROVISIONED_NAMESPACE_RE = /^(?:[abcdefghjkmnpqrstuvwxyz23456789]{8}|[0-9a-f]{8})$/;
@@ -35,6 +37,11 @@ type OwnedAgent = {
   installName?: string;
 };
 
+export const ownedAgentNameBinding = (ownership: OwnedAgent): AgentNameBinding => ({
+  expectedNamespace: ownership.source === 'namespace' ? ownership.matchedNamespace : undefined,
+  allowAnyNamespaceSuffix: ownership.source === 'unmanaged',
+});
+
 type ReadOptions = { maxAgeMs?: number; retryErrors?: boolean };
 
 const requestContext = (mx: MatrixClient) => {
@@ -52,21 +59,11 @@ const requestContext = (mx: MatrixClient) => {
     provisioningOverrideUrl: override,
     accessToken,
   });
-  let provisioning: string | undefined;
-  let required = false;
-  if (hosted) {
-    required = true;
-    provisioning = (canAuthenticate && provisioningBaseUrl) || sessionOrigin;
-  } else if (sidebar?.showMindRoom !== false) {
-    if (canAuthenticate && provisioningBaseUrl) {
-      provisioning = provisioningBaseUrl;
-      required = Boolean(override);
-    } else {
-      // An official-app override must not bypass ownership on a custom homeserver.
-      provisioning = sessionOrigin;
-    }
-  }
-  const key = `${userId}\0${sessionOrigin}\0${provisioning ?? ''}`;
+  // An official-app override must not bypass ownership on a custom homeserver.
+  const authenticatedProvisioning = canAuthenticate ? provisioningBaseUrl : undefined;
+  const provisioning = authenticatedProvisioning ?? sessionOrigin;
+  const required = hosted || Boolean(override && authenticatedProvisioning);
+  const key = `${userId}\0${sessionOrigin}\0${provisioning}`;
   let tokenRequest: Promise<string> | undefined;
   const openId = async (signal: AbortSignal): Promise<string> => {
     signal.throwIfAborted();
@@ -117,13 +114,19 @@ const withDeadline = async <T>(work: (signal: AbortSignal) => Promise<T>, caller
 };
 
 const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy> => {
-  if (!context.provisioning) return { kind: 'unmanaged' };
   const token = await context.openId(signal);
   let response;
   try {
     response = await getLocalMindroomConnections(token, context.provisioning, undefined, signal);
   } catch (cause) {
-    if (!context.required && hasStatus(cause, signal, 404, 405)) return { kind: 'unmanaged' };
+    if (
+      !context.required &&
+      !signal.aborted &&
+      (hasStatus(cause, signal, 404, 405) ||
+        (cause instanceof BrowserProvisioningNetworkError &&
+          isCrossOriginWebProvisioning(context.provisioning)))
+    )
+      return { kind: 'unmanaged' };
     throw cause;
   }
   if (!Array.isArray(response?.connections)) throw new Error('Invalid Local MindRoom connections.');
@@ -287,26 +290,27 @@ export function useAgentOwnership(
     retryErrors = false,
   }: ReadOptions & { enabled?: boolean } = {}
 ): OwnershipView & { retry: () => void } {
+  const candidateKey = [...new Set(candidates.map(({ userId }) => userId))].sort().join('\0');
   const [result, setResult] = useState<{
     mx: MatrixClient;
-    candidates: readonly Candidate[];
+    candidateKey: string;
     view: OwnershipView;
   }>();
   useEffect(() => {
-    if (!enabled || candidates.length === 0) return undefined;
+    if (!enabled || !candidateKey) return undefined;
     let current: AbortController;
     const load = () => {
       current?.abort();
       const controller = new AbortController();
       current = controller;
       const publish = (view: OwnershipView) => {
-        if (!controller.signal.aborted) setResult({ mx, candidates, view });
+        if (!controller.signal.aborted) setResult({ mx, candidateKey, view });
       };
       publish({ kind: 'loading' });
       void withDeadline(async (signal) => {
         const context = requestContext(mx);
-        const eligible = candidates
-          .map(({ userId }) => userId)
+        const eligible = candidateKey
+          .split('\0')
           .filter((userId) => isDesktopAgentCandidate(userId, context.userId));
         if (eligible.length === 0) return new Map<string, OwnedAgent>();
         const policy = await readPolicy(context, { maxAgeMs, retryErrors });
@@ -325,9 +329,9 @@ export function useAgentOwnership(
       current.abort();
       listeners.delete(refresh);
     };
-  }, [candidates, enabled, maxAgeMs, mx, retryErrors]);
+  }, [candidateKey, enabled, maxAgeMs, mx, retryErrors]);
   const view =
-    enabled && result?.mx === mx && result.candidates === candidates
+    enabled && result?.mx === mx && result.candidateKey === candidateKey
       ? result.view
       : { kind: 'loading' as const };
   return { ...view, retry: () => invalidateAgentOwnershipCache(mx.getUserId() ?? undefined) };
