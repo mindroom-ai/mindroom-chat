@@ -54,9 +54,12 @@ const TYPED_MODEL_COMMAND = /^[!/]model[^\S\n]+(\S[^\n]*)$/i;
 const RESET_ARGUMENTS = new Set(['reset', 'clear']);
 const LIST_ARGUMENTS = new Set(['list', 'show']);
 const argumentOf = (content: Record<string, unknown>) =>
-  typeof content.body === 'string'
+  content.msgtype === 'm.text' && typeof content.body === 'string'
     ? TYPED_MODEL_COMMAND.exec(content.body.trim())?.[1]?.trim()
     : undefined;
+
+// The SDK keeps the local event object when it substitutes the server ID and local timestamp.
+const pendingExpiries = new WeakMap<MatrixEvent, number>();
 
 type CommandSelection = {
   operation?: unknown;
@@ -161,7 +164,7 @@ export const planModelChanges = ({
   now?: number;
 }): ModelChangePlan => {
   if (trustedAccountIds.size === 0) return NO_MODEL_CHANGES;
-  const pending = new Map<string, ModelChange>();
+  const pending = new Map<string, { change: ModelChange; expiresAt: number }>();
   if (
     viewerId &&
     !ignored.has(viewerId) &&
@@ -174,7 +177,6 @@ export const planModelChanges = ({
         !id ||
         command.getSender() !== viewerId ||
         !command.getTxnId() ||
-        command.localTimestamp + MODEL_TIMEOUT <= now ||
         command.getType() !== 'm.room.message' ||
         command.isRedacted() ||
         command.status === EventStatus.NOT_SENT ||
@@ -182,8 +184,14 @@ export const planModelChanges = ({
         keeps(id)
       )
         continue;
+      const existingExpiry = pendingExpiries.get(command);
+      if (existingExpiry === undefined && !command.status) continue;
+      const expiresAt = existingExpiry ?? now + MODEL_TIMEOUT;
+      if (expiresAt <= now) continue;
       const change = pendingChange(command, viewerId, getContent(command));
-      if (change) pending.set(id, change);
+      if (!change) continue;
+      if (existingExpiry === undefined) pendingExpiries.set(command, expiresAt);
+      pending.set(id, { change, expiresAt });
     }
   }
   // Every version of an acknowledgement carries the result, so the cheap read of the first finds them.
@@ -204,7 +212,7 @@ export const planModelChanges = ({
   acks.forEach((ack) => {
     if (!(MODEL_RESULT in ack.getOriginalContent())) {
       const replyId = ack.replyEventId;
-      const change = replyId ? pending.get(replyId) : undefined;
+      const change = replyId ? pending.get(replyId)?.change : undefined;
       if (
         replyId &&
         change &&
@@ -262,10 +270,9 @@ export const planModelChanges = ({
     });
   });
   let nextExpiry: number | undefined;
-  for (const [id, change] of pending) {
+  for (const [id, { change, expiresAt }] of pending) {
     byMarkerId.set(id, change);
-    const expiry = change.command.localTimestamp + MODEL_TIMEOUT;
-    nextExpiry = Math.min(expiry, nextExpiry ?? expiry);
+    nextExpiry = Math.min(expiresAt, nextExpiry ?? expiresAt);
   }
   return byMarkerId.size === 0 ? NO_MODEL_CHANGES : { hiddenEventIds, byMarkerId, nextExpiry };
 };
@@ -301,8 +308,16 @@ export const useModelChangePlan = (
     return last.current;
   }, [input, clockTick]);
   useEffect(() => {
-    if (plan.nextExpiry === undefined) return undefined;
-    const timer = setTimeout(tick, Math.max(0, plan.nextExpiry - Date.now()));
+    const deadline = plan.nextExpiry;
+    if (deadline === undefined) return undefined;
+    let timer = setTimeout(
+      function wake() {
+        const remaining = deadline - Date.now();
+        if (remaining > 0) timer = setTimeout(wake, remaining);
+        else tick();
+      },
+      Math.max(0, deadline - Date.now())
+    );
     return () => clearTimeout(timer);
   }, [plan.nextExpiry, tick]);
   return plan;

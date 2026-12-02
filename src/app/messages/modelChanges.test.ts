@@ -1,6 +1,13 @@
+// @vitest-environment jsdom
 import { EventStatus, MatrixEvent } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
-import { NO_MODEL_CHANGES, planModelChanges, sameModelChangePlan } from './modelChanges';
+import { act, renderHook } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  NO_MODEL_CHANGES,
+  planModelChanges,
+  sameModelChangePlan,
+  useModelChangePlan,
+} from './modelChanges';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { MODEL_TIMEOUT } from '../models/modelProtocol';
 
@@ -89,7 +96,7 @@ const replaceWith = (event: MatrixEvent, newContent: Record<string, unknown>) =>
   return event;
 };
 
-const plan = (
+const inputFor = (
   events: MatrixEvent[],
   options: {
     ignored?: ReadonlySet<string>;
@@ -99,17 +106,18 @@ const plan = (
     viewerId?: string;
     now?: number;
   } = {}
-) =>
-  planModelChanges({
-    events,
-    // As the timeline reads a row: the latest replacement by the event's own sender.
-    getContent: (event) =>
-      getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, undefined)),
-    trustedAccountIds: new Set([ROUTER]),
-    ignored: new Set<string>(),
-    keeps: (eventId) => !!options.kept?.includes(eventId),
-    ...options,
-  });
+) => ({
+  events,
+  // As the timeline reads a row: the latest replacement by the event's own sender.
+  getContent: (event: MatrixEvent) =>
+    getLatestMessageContent(event, getEditedEvent(event.getId() ?? '', event, undefined)),
+  trustedAccountIds: new Set([ROUTER]),
+  ignored: new Set<string>(),
+  keeps: (eventId: string) => !!options.kept?.includes(eventId),
+  ...options,
+});
+
+const plan = (...args: Parameters<typeof inputFor>) => planModelChanges(inputFor(...args));
 
 const localEcho = (event: MatrixEvent) => {
   event.setTxnId('local-txn');
@@ -126,13 +134,19 @@ describe('pending model changes', () => {
     ['typed /model', () => typed('/model fast', '~command')],
   ] as const)('shows a single marker from %s send through acknowledgement', (_source, make) => {
     const command = localEcho(make());
-    const initial = plan([command], own);
+    const now = Date.now() - 50;
+    const initial = plan([command], { ...own, now });
+    expect([...initial.byMarkerId.keys()]).toEqual(['~command']);
     expect(initial.byMarkerId.get('~command')).toMatchObject({ pending: true, model: 'fast' });
     expect(initial.hiddenEventIds.size).toBe(0);
 
     // The SDK reuses the local echo object and transaction ID for the server's echo.
     command.handleRemoteEcho({ ...command.event, event_id: '$command', unsigned: { age: 0 } });
-    expect(plan([command], own).byMarkerId.get('$command')).toMatchObject({ pending: true });
+    const confirmed = plan([command], own);
+    expect([...confirmed.byMarkerId.keys()]).toEqual(['$command']);
+    expect(confirmed.byMarkerId.get('$command')).toMatchObject({ pending: true });
+    expect(confirmed.hiddenEventIds.size).toBe(0);
+    expect(confirmed.nextExpiry).toBe(now + MODEL_TIMEOUT);
 
     const applied = plan([command, ack()], own);
     expect([...applied.byMarkerId.keys()]).toEqual(['$ack']);
@@ -178,11 +192,62 @@ describe('pending model changes', () => {
 
   it('restores the original row on transport failure or when the result times out', () => {
     const command = localEcho(typed('!model fast'));
-    const deadline = command.localTimestamp + MODEL_TIMEOUT;
-    expect(plan([command], { ...own, now: deadline - 1 }).nextExpiry).toBe(deadline);
-    expect(plan([command], { ...own, now: deadline })).toBe(NO_MODEL_CHANGES);
+    const now = Date.now();
+    expect(plan([command], { ...own, now }).nextExpiry).toBe(now + MODEL_TIMEOUT);
+    expect(plan([command], { ...own, now: now + MODEL_TIMEOUT })).toBe(NO_MODEL_CHANGES);
     command.setStatus(EventStatus.NOT_SENT);
     expect(plan([command], own)).toBe(NO_MODEL_CHANGES);
+  });
+
+  it('does not bring an expired marker back when the SDK receives the remote echo', () => {
+    const command = localEcho(typed('!model fast', '~command'));
+    const deadline = Date.now() - 1;
+    command.localTimestamp = deadline - MODEL_TIMEOUT;
+    expect(plan([command], { ...own, now: deadline - MODEL_TIMEOUT }).nextExpiry).toBe(deadline);
+    expect(plan([command], { ...own, now: deadline })).toBe(NO_MODEL_CHANGES);
+
+    command.handleRemoteEcho({ ...command.event, event_id: '$command', unsigned: { age: 0 } });
+    expect(command.localTimestamp).toBeGreaterThan(deadline);
+    expect(plan([command], own)).toBe(NO_MODEL_CHANGES);
+  });
+
+  it('wakes again if the expiry timer fires before the deadline', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const startedAt = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(startedAt);
+    try {
+      const input = inputFor([localEcho(typed('!model fast'))], own);
+      const { result: rendered, unmount } = renderHook(() => useModelChangePlan(input));
+      act(() => {
+        clock.mockReturnValue(startedAt + MODEL_TIMEOUT - 3);
+        vi.advanceTimersByTime(MODEL_TIMEOUT);
+      });
+      expect(rendered.current.byMarkerId.size).toBe(1);
+      act(() => {
+        clock.mockReturnValue(startedAt + MODEL_TIMEOUT);
+        vi.advanceTimersByTime(3);
+      });
+      expect(rendered.current).toBe(NO_MODEL_CHANGES);
+      unmount();
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps an attachment named like a model command visible, even with a matching result', () => {
+    const file = localEcho(
+      message('$command', {
+        ...inThread(),
+        msgtype: 'm.file',
+        body: '!model notes.pdf',
+        url: 'mxc://example.org/notes',
+      })
+    );
+    expect(plan([file], own)).toBe(NO_MODEL_CHANGES);
+    expect(plan([file, ack(result({ model: 'notes.pdf', override: 'notes.pdf' }))], own)).toBe(
+      NO_MODEL_CHANGES
+    );
   });
 
   it('does not treat history or a room command as a pending thread change', () => {
