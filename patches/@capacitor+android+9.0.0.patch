@@ -14,13 +14,13 @@ index 33bc271..a4acf7e 100644
 +            Logger.error("Native bridge disabled: frame-aware WebMessageListener is required");
          }
      }
-
+ 
 diff --git a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/plugin/CapacitorCookies.java b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/plugin/CapacitorCookies.java
 index 6ba4605..f398de4 100644
 --- a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/plugin/CapacitorCookies.java
 +++ b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/plugin/CapacitorCookies.java
 @@ -20,7 +20,8 @@ public class CapacitorCookies extends Plugin {
-
+ 
      @Override
      public void load() {
 -        this.bridge.getWebView().addJavascriptInterface(this, "CapacitorCookiesAndroidInterface");
@@ -34,7 +34,7 @@ index 46bc174..dfb0840 100644
 --- a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/plugin/CapacitorHttp.java
 +++ b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/plugin/CapacitorHttp.java
 @@ -29,7 +29,8 @@ public class CapacitorHttp extends Plugin {
-
+ 
      @Override
      public void load() {
 -        this.bridge.getWebView().addJavascriptInterface(this, "CapacitorHttpAndroidInterface");
@@ -42,13 +42,13 @@ index 46bc174..dfb0840 100644
 +        // Synchronous JavaScript interfaces cannot identify the calling frame.
          super.load();
      }
-
+ 
 diff --git a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java
 index 74a463f..5dd6a59 100755
 --- a/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java
 +++ b/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/WebViewLocalServer.java
 @@ -532,7 +532,17 @@ public class WebViewLocalServer {
-
+ 
          int periodIndex = path.lastIndexOf(".");
          if (periodIndex >= 0) {
 -            String ext = path.substring(path.lastIndexOf("."));
@@ -63,13 +63,13 @@ index 74a463f..5dd6a59 100755
 +
 +            int resolvedPeriodIndex = resolvedPath.lastIndexOf(".");
 +            String ext = resolvedPeriodIndex >= 0 ? resolvedPath.substring(resolvedPeriodIndex) : "";
-
+ 
              InputStream responseStream = new LollipopLazyInputStream(handler, request);
-
+ 
 @@ -541,7 +551,7 @@ public class WebViewLocalServer {
                  responseStream = jsInjector.getInjectedStream(responseStream);
              }
-
+ 
 -            String mimeType = getMimeType(path, responseStream);
 +            String mimeType = getMimeType(resolvedPath, responseStream);
              int statusCode = getStatusCode(responseStream, handler.getStatusCode());

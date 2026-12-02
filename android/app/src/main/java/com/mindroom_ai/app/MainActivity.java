@@ -1,12 +1,11 @@
 package com.mindroom_ai.app;
 
-import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
-import androidx.activity.EdgeToEdge;
+import androidx.core.view.WindowCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.Logger;
 import com.getcapacitor.ProcessedRoute;
@@ -37,7 +36,7 @@ public class MainActivity extends BridgeActivity {
         bridgeBuilder.addWebViewListener(new WebViewListener() {
             @Override
             public boolean onRenderProcessGone(WebView webView, RenderProcessGoneDetail detail) {
-                boolean didCrash = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail != null && detail.didCrash();
+                boolean didCrash = detail != null && detail.didCrash();
                 if (isFinishing() || isDestroyed()) return true;
                 if (!recordRenderProcessRecovery(SystemClock.elapsedRealtime())) {
                     Logger.error("WebView render process exited repeatedly (didCrash=" + didCrash + "); terminating");
@@ -52,8 +51,8 @@ public class MainActivity extends BridgeActivity {
             }
         });
         super.onCreate(savedInstanceState);
-        // Apply edge-to-edge after StatusBar has set its legacy layout flags.
-        EdgeToEdge.enable(this);
+        // Set layout after StatusBar loads, without resetting SystemBars icon contrast on rotation.
+        WindowCompat.enableEdgeToEdge(getWindow());
         MindRoomNotificationChannels.ensureCreated(this);
     }
 

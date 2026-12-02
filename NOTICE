@@ -34,8 +34,8 @@ and stream-buffers, under @capacitor/cli). It accepts six packages by name:
 require-like and khroma (MIT license text, no license field; khroma is part of
 Mermaid), elkjs (see below), caniuse-lite (CC-BY-4.0
 browser data, build tooling only, not in the bundle), jsonify (public domain,
-development only, under patch-package), and truncate-utf8-bytes (WTFPL, development only, under
-electron-builder, never shipped).
+development only, under patch-package), and truncate-utf8-bytes (WTFPL,
+development only, under electron-builder, never shipped).
 
 matrix-rust-sdk (Apple Watch app)
   matrix-sdk-ffi and the other crates of matrix-rust-sdk, Copyright The
