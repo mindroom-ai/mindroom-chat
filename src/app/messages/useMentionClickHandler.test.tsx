@@ -19,6 +19,7 @@ import { useMentionClickHandler } from './useMentionClickHandler';
 const mocks = vi.hoisted(() => ({
   navigatePath: vi.fn(),
   navigateRoom: vi.fn(),
+  navigateRoomThread: vi.fn(),
   navigateSpace: vi.fn(),
   openProfile: vi.fn(),
   // The path `useRoomNavigate` picks for a room: Home here, unless a test puts it in a space.
@@ -29,6 +30,7 @@ vi.mock('../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({
     navigatePath: mocks.navigatePath,
     navigateRoom: mocks.navigateRoom,
+    navigateRoomThread: mocks.navigateRoomThread,
     navigateSpace: mocks.navigateSpace,
     roomPath: mocks.roomPath,
   }),
@@ -70,21 +72,21 @@ const makeClient = (rooms: Room[]): MatrixClient =>
     getRooms: () => rooms,
   }) as unknown as MatrixClient;
 
-function MentionPill({
-  mentionId,
-  eventId,
-  via,
-}: {
+type MentionPillProps = {
   mentionId?: string;
   eventId?: string;
+  threadId?: string;
   via?: string;
-}) {
+};
+
+function MentionPill({ mentionId, eventId, threadId, via }: MentionPillProps) {
   const onClick = useMentionClickHandler(CURRENT_ROOM_ID);
   return (
     <a
       href="#placeholder"
       data-mention-id={mentionId}
       data-mention-event-id={eventId}
+      data-mention-thread-id={threadId}
       data-mention-via={via}
       onClick={onClick}
     >
@@ -103,6 +105,7 @@ describe('useMentionClickHandler', () => {
     root = createRoot(container);
     mocks.navigatePath.mockReset();
     mocks.navigateRoom.mockReset();
+    mocks.navigateRoomThread.mockReset();
     mocks.navigateSpace.mockReset();
     mocks.openProfile.mockReset();
     mocks.roomPath.mockReset();
@@ -116,7 +119,7 @@ describe('useMentionClickHandler', () => {
 
   const renderAndClick = (
     client: MatrixClient,
-    props: { mentionId?: string; eventId?: string; via?: string },
+    props: MentionPillProps,
     space: Room | null = null
   ) => {
     act(() => {
@@ -171,9 +174,27 @@ describe('useMentionClickHandler', () => {
       const { event } = renderAndClick(client, { mentionId, eventId });
       expect(event.defaultPrevented).toBe(true);
       expect(mocks.navigateRoom).toHaveBeenCalledWith('!dockyard:example.org', eventId);
+      expect(mocks.navigateRoomThread).not.toHaveBeenCalled();
       expect(mocks.navigatePath).not.toHaveBeenCalled();
       expect(mocks.navigateSpace).not.toHaveBeenCalled();
     }
+  });
+
+  it.each([
+    ['root', '$repair-root', undefined],
+    ['reply', '$repair-reply', '$repair-reply'],
+  ])('opens a summarized thread pill linked at its %s', (_target, eventId, focus) => {
+    const roomId = '!dockyard:example.org';
+    const client = makeClient([makeRoom({ roomId })]);
+    const { event } = renderAndClick(client, {
+      mentionId: roomId,
+      eventId,
+      threadId: '$repair-root',
+    });
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(mocks.navigateRoomThread).toHaveBeenCalledWith(roomId, '$repair-root', focus);
+    expect(mocks.navigateRoom).not.toHaveBeenCalled();
   });
 
   it('ignores data-mention-via and calls navigateRoom for a joined room', () => {

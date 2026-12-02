@@ -18,7 +18,7 @@ export type ThreadSummaryInfo = {
   eventTs?: number;
   /** Accepted Matrix event carrying the summary, so its redaction can clear cached copies. */
   eventId?: string;
-  /** Accepted m.replace edit currently providing the summary text (in-memory only). */
+  /** Accepted m.replace edit providing the summary text, so its redaction can clear cached copies. */
   replacingEventId?: string;
   generatedTs?: number;
   messageCount?: number;

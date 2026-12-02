@@ -18,9 +18,9 @@ import {
 } from 'html-react-parser';
 import { isTag, isText } from 'domhandler';
 import type { ChildNode, Element } from 'domhandler';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { IntermediateRepresentation, Opts as LinkifyOpts } from 'linkifyjs';
-import { Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import * as css from '../../rich-text/CustomHtml.css';
 import * as footnoteCss from '../../rich-text/Footnote.css';
 import * as taskListCss from '../../rich-text/TaskList.css';
@@ -45,6 +45,16 @@ import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { EMOJI_PATTERN, createInsideUrlTest, isExplicitWebUrl } from '../../lib/regex';
 import { useMemberDisplayName } from '../../matrix/hooks/useMemberDisplayName';
 import { WithKatex } from '../../rich-text/lazyKatex';
+import { findReply } from '../../matrix/client/unopenedThreadEdits';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import {
+  getLatestThreadSummaryInfoFromEventSources,
+  pickLatestThreadSummaryInfo,
+  type ThreadSummaryInfo,
+} from '../../matrix/protocol/threadSummary';
+import { useActiveSession } from '../../matrix/session/useSessionStore';
+import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
+import { useThreadSummaryStateMap } from '../../event-store/threads/threadSummaryState';
 import {
   parseMatrixToRoom,
   parseMatrixToRoomEvent,
@@ -179,44 +189,124 @@ function UserMentionName({
   return <>{name ? `@${name}` : revealDirectionControls(userId)}</>;
 }
 
-/**
- * What a link to a message says instead of its URL: the room it is in (`#room name`, or the
- * alias for a room this account is not in), and whether it is a thread's message as far as the
- * client knows.
- */
-function MessageLinkLabel({
+const unredactedSummary = (room: Room | null, info: ThreadSummaryInfo | undefined) => {
+  if (!room || !info) return undefined;
+  if (
+    (info.eventId && isKnownRedactedEventId(room, info.eventId)) ||
+    (info.replacingEventId && isKnownRedactedEventId(room, info.replacingEventId))
+  )
+    return undefined;
+  return info;
+};
+
+/** An auto-labeled link names the thread if known, or the message's destination otherwise. */
+function MessageLinkPill({
   client,
+  viewedRoomId,
   roomIdOrAlias,
   eventId,
+  href,
+  anchorProps,
 }: {
   client: MatrixClient;
+  viewedRoomId: string | undefined;
   roomIdOrAlias: string;
   eventId: string;
+  href: string;
+  anchorProps: ComponentPropsWithoutRef<'a'>;
 }) {
   const { t } = useTranslation();
+  const sessionId = useActiveSession()?.sessionId;
   const isAlias = roomIdOrAlias.startsWith('#');
   const roomId = isAlias ? getCanonicalAliasRoomId(client, roomIdOrAlias) : roomIdOrAlias;
   const room = roomId ? client.getRoom(roomId) : null;
+  const summaryMap = useThreadSummaryStateMap({
+    roomId: roomId ?? '',
+    sessionId: room ? sessionId : undefined,
+  });
+  const rootThread = room?.getThread(eventId);
+  const indexedEvent = rootThread?.rootEvent ?? room?.findEventById(eventId);
+  const detachedThread =
+    room && !rootThread && !indexedEvent
+      ? room
+          .getThreads?.()
+          .find(
+            (thread) =>
+              findReply(thread, eventId) ||
+              getBundledThreadPreviews(room, thread.rootEvent).reply?.getId() === eventId
+          )
+      : undefined;
+  const threadRootId = rootThread ? eventId : (indexedEvent?.threadRootId ?? detachedThread?.id);
+  const sharedSummary = room ? summaryMap.get(threadRootId ?? eventId) : undefined;
+  const liveThread =
+    rootThread ?? detachedThread ?? (threadRootId ? room?.getThread(threadRootId) : undefined);
+  const rootEvent =
+    liveThread?.rootEvent ??
+    (threadRootId ? room?.findEventById(threadRootId) : undefined) ??
+    indexedEvent;
+  const bundledTitle =
+    room && rootEvent ? getBundledThreadPreviews(room, rootEvent).title : undefined;
+  const canCarrySummary = (event: MatrixEvent) =>
+    !event.isRedacted() && !event.isRelation(RelationType.Replace);
+  const events = liveThread?.events;
+  const timeline = liveThread?.timeline;
+  const sdkSummary = getLatestThreadSummaryInfoFromEventSources(
+    events === timeline ? undefined : events?.filter(canCarrySummary),
+    timeline?.filter(canCarrySummary),
+    bundledTitle ? [bundledTitle] : undefined
+  );
+  const title = pickLatestThreadSummaryInfo(
+    unredactedSummary(room, sharedSummary),
+    unredactedSummary(room, sdkSummary)
+  )?.summaryText;
+  const summaryText = title ? revealDirectionControls(title.trim()) : undefined;
   const place = room?.name
     ? `#${revealDirectionControls(room.name)}`
     : isAlias
       ? revealDirectionControls(roomIdOrAlias)
       : undefined;
-  if (!place) return <>{t('sharedUi.messageLink.messageElsewhere')}</>;
-  const inThread = !!room?.getThread(eventId) || !!room?.findEventById(eventId)?.threadRootId;
+  const threadLabel =
+    summaryText ??
+    (threadRootId && place ? t('sharedUi.messageLink.threadIn', { room: place }) : undefined);
   return (
-    <>
-      {inThread
-        ? t('sharedUi.messageLink.threadIn', { room: place })
-        : t('sharedUi.messageLink.messageIn', { room: place })}
-    </>
+    <a
+      href={href}
+      {...anchorProps}
+      className={classNames(
+        css.Mention({ highlight: false }),
+        css.MessageLinkPill,
+        threadLabel && css.ThreadMessageLinkPill,
+        anchorProps.className
+      )}
+      title={summaryText ? `${summaryText}\n${href}` : href}
+      data-mention-thread-id={summaryText ? (threadRootId ?? eventId) : undefined}
+    >
+      {threadLabel ? (
+        <>
+          <Icon size="50" src={Icons.Thread} aria-hidden className={css.ThreadMessageLinkIcon} />
+          <bdi className={css.ThreadMessageLinkLabel} dir="auto">
+            {threadLabel}
+          </bdi>
+          {summaryText && place && roomId !== viewedRoomId && (
+            <span className={css.ThreadMessageLinkRoom}>
+              {' · '}
+              <bdi dir="auto">{place}</bdi>
+            </span>
+          )}
+        </>
+      ) : place ? (
+        t('sharedUi.messageLink.messageIn', { room: place })
+      ) : (
+        t('sharedUi.messageLink.messageElsewhere')
+      )}
+    </a>
   );
 }
 
 /**
  * A Matrix permalink as a mention: a user as `@display name` (the name in `viewedRoomId`), a
  * room as `#room name`, and a link to an event as a link that keeps its text (`content`) but
- * opens the event; without text of its own (a URL in plain text) it names the room it leads to.
+ * opens the event; without text of its own (a URL in plain text) it names the thread or room.
  * With `keepRoomLabel`, a link to a room keeps its text in the same way and still opens the room:
  * for a label its author wrote, or one that hides a spoiler, which the room's name would replace.
  * Mentions carry the ID in `data-mention-id`, an optional event in `data-mention-event-id`, and
@@ -253,31 +343,24 @@ export const renderMatrixMention = (
 
   const eventLink = parseMatrixToRoomEvent(href);
   if (eventLink) {
-    return (
-      <a
+    const anchorProps = {
+      ...customProps,
+      'data-mention-id': eventLink.roomIdOrAlias,
+      'data-mention-event-id': eventLink.eventId,
+      'data-mention-via': eventLink.viaServers?.join(',') || undefined,
+    };
+    return content === undefined ? (
+      <MessageLinkPill
+        client={client}
+        viewedRoomId={viewedRoomId}
+        roomIdOrAlias={eventLink.roomIdOrAlias}
+        eventId={eventLink.eventId}
         href={href}
-        {...customProps}
-        className={
-          content === undefined
-            ? classNames(
-                css.Mention({ highlight: false }),
-                css.MessageLinkPill,
-                customProps.className
-              )
-            : customProps.className
-        }
-        title={content === undefined ? href : customProps.title}
-        data-mention-id={eventLink.roomIdOrAlias}
-        data-mention-event-id={eventLink.eventId}
-        data-mention-via={eventLink.viaServers?.join(',') || undefined}
-      >
-        {content ?? (
-          <MessageLinkLabel
-            client={client}
-            roomIdOrAlias={eventLink.roomIdOrAlias}
-            eventId={eventLink.eventId}
-          />
-        )}
+        anchorProps={anchorProps}
+      />
+    ) : (
+      <a href={href} {...anchorProps}>
+        {content}
       </a>
     );
   }
