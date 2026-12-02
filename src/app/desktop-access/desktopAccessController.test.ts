@@ -170,6 +170,7 @@ const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
 
 const mockMx = {
   getUserId: () => '@bas:mindroom.chat',
+  getAccessToken: () => 'matrix-token',
   getHomeserverUrl: () => 'https://mindroom.chat',
 } as unknown as MatrixClient;
 
@@ -194,7 +195,19 @@ const ELIGIBLE_OFFER: AgentSetupOfferResult = {
   },
 };
 
+const provision = vi.fn<typeof fetch>();
+
 beforeEach(() => {
+  provision
+    .mockReset()
+    .mockImplementation(async (url) =>
+      Response.json(
+        String(url).endsWith('/connections')
+          ? { connections: [{ namespace: '' }, { namespace: 'ab12' }] }
+          : { access_token: 'openid' }
+      )
+    );
+  vi.stubGlobal('fetch', provision);
   vi.clearAllMocks();
   bridgeState.current = undefined;
   olmMocks.requestAgentSetupOffer.mockResolvedValue(ELIGIBLE_OFFER);
@@ -221,6 +234,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('useDesktopAccessSnapshot', () => {
@@ -570,6 +584,35 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
     mode: 'full' as const,
   };
 
+  it.each(['unowned', 'outage'])(
+    'denies %s provisioning before any setup side effects',
+    async (result) => {
+      const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'missing' }));
+      provision.mockImplementation(async (url) => {
+        if (!String(url).endsWith('/connections')) return Response.json({ access_token: 'openid' });
+        return result === 'outage'
+          ? new Response(null, { status: 503 })
+          : Response.json({ connections: [{ namespace: 'mine' }] });
+      });
+      await expect(
+        pairAgentOnThisMac(
+          mockMx,
+          { ...params, agentUserId: '@mindroom_general_other:mindroom.chat' },
+          directRunUia
+        )
+      ).rejects.toThrow(result === 'outage' ? /503/ : /does not belong/);
+      expect(olmMocks.requestAgentSetupOffer).not.toHaveBeenCalled();
+      for (const call of [
+        desktopAccess.beginSetup,
+        desktopAccess.login,
+        desktopAccess.pair,
+        desktopAccess.finishSetup,
+      ]) {
+        expect(call).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   it('opens the setup authorization with beginSetup before it waits for the setup offer', async () => {
     const mock = createMockBridge(makeSnapshot({ sessionState: 'ready' }));
 
@@ -598,6 +641,7 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
   it.each([
     ['another homeserver', { homeserver: 'https://evil.example' }, /homeserver/i],
     ['another account', { user_id: '@mallory:mindroom.chat' }, /account/i],
+    ['an unrelated agent name', { agent_name: 'other' }, /Matrix ID/],
   ])(
     'rejects a setup offer that names %s before it touches the helper session',
     async (_label, forged, message) => {

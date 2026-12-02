@@ -14,6 +14,8 @@ import type {
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MAC_APP_BREW_COMMAND, MAC_APP_RELEASES_URL } from '../native/macApp';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
+import { notifyLocalMindroomConnectionsChanged } from '../local-mindroom/provisioning';
+import { clearAgentOwnershipCache } from './agentOwnership';
 import type { MacDeviceEntry } from './desktopPairingProtocol';
 import type { RelayPairState } from './browserPairRelay';
 import type { IncomingPairInvite } from './macPairInvite';
@@ -235,6 +237,7 @@ const makeRoomClient = (
   const targetRoomId = options?.roomId ?? '!room:example.org';
   return {
     getUserId: () => viewerUserId,
+    getAccessToken: () => 'matrix-token',
     getHomeserverUrl: () => 'https://matrix.example.org',
     getRoom: (roomId: string) =>
       roomId === targetRoomId
@@ -258,7 +261,18 @@ const renderWithStore = (node: React.ReactNode, store = createStore()) =>
     </Provider>
   );
 
+const provision = vi.fn<typeof fetch>();
+let listing: () => Response;
+
 beforeEach(() => {
+  clearAgentOwnershipCache();
+  listing = () => new Response(null, { status: 404 });
+  provision
+    .mockReset()
+    .mockImplementation(async (url) =>
+      String(url).endsWith('/connections') ? listing() : Response.json({ access_token: 'openid' })
+    );
+  vi.stubGlobal('fetch', provision);
   mocks.bridge = undefined;
   mocks.shellListeners.clear();
   mocks.pairAgentOnThisMac.mockReset();
@@ -273,6 +287,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe('DesktopAccessModal', () => {
@@ -289,7 +304,12 @@ describe('DesktopAccessModal', () => {
     store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
     renderWithStore(<DesktopAccessModalRenderer />, store);
 
-    expect(await screen.findByText('Allow Code full access to this Mac?')).toBeTruthy();
+    expect(
+      await screen.findByText('Allow Code full access to this Mac?', {}, { timeout: 5_000 })
+    ).toBeTruthy();
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(
+      '@mindroom_code:example.org'
+    );
     expect(
       screen.getByText(
         'Code can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.'
@@ -322,21 +342,31 @@ describe('DesktopAccessModal', () => {
     mocks.mx = makeRoomClient([
       { userId: '@alice:example.org', name: 'Alice' },
       { userId: '@mindroom_code:example.org', name: 'Code' },
-      { userId: '@mindroom_research:example.org', name: 'Research' },
+      { userId: '@mindroom_code_ab12:example.org', name: 'Code' },
     ]);
 
     const store = createStore();
     store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
     renderWithStore(<DesktopAccessModalRenderer />, store);
 
-    const codeButton = await screen.findByRole('button', { name: /code/i });
-    const researchButton = screen.getByRole('button', { name: /research/i });
+    const codeButton = await screen.findByRole('button', { name: /@mindroom_code:example.org/ });
+    const researchButton = screen.getByRole('button', { name: /@mindroom_code_ab12:example.org/ });
     expect(codeButton.textContent).toContain('Full Access active');
-    expect(researchButton).toBeTruthy();
+    expect(
+      within(researchButton)
+        .getByText('@mindroom_code_ab12:example.org')
+        .classList.contains(css.MonospaceText)
+    ).toBe(true);
 
     fireEvent.click(researchButton);
 
-    expect(await screen.findByText('Allow Research full access to this Mac?')).toBeTruthy();
+    expect(await screen.findByText('Allow Code full access to this Mac?')).toBeTruthy();
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(
+      '@mindroom_code_ab12:example.org'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
+    const perAgent = screen.getByTestId('limits-per-agent-section');
+    expect(within(perAgent).getByText('@mindroom_code_ab12:example.org')).toBeTruthy();
   });
 
   it('runs pairAgentOnThisMac on Allow Full Access and shows Shell-ready banner, live Accessibility row, and Screen Recording relaunch button', async () => {
@@ -680,7 +710,7 @@ describe('DesktopAccessModal', () => {
       )
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to Full Access' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to Full Access' }));
     await waitFor(() => {
       expect(access.updateLimits).toHaveBeenCalledWith({
         controllerKey: 'ctrl:code',
@@ -731,6 +761,9 @@ describe('DesktopAccessModal', () => {
     fireEvent.click(sendBtn);
 
     expect(await screen.findByText('482913')).toBeTruthy();
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(
+      '@mindroom_code:example.org'
+    );
     expect(
       screen.getByText("Confirm this code on Bas's MacBook Pro to approve access.")
     ).toBeTruthy();
@@ -1157,6 +1190,84 @@ describe('DesktopAccessModal', () => {
   });
 });
 
+describe('DesktopAccessModal ownership', () => {
+  const agentUserId = '@mindroom_code_ab12cd34:mindroom.chat';
+  const viewerUserId = '@alice:mindroom.chat';
+  const open = () => {
+    mocks.mx = makeRoomClient([{ userId: agentUserId, name: 'Code' }], { viewerUserId });
+    const store = createStore();
+    store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+  };
+
+  it('blocks an unowned agent, fails closed during outages, and can retry', async () => {
+    makeDesktopAccessMock(makeSnapshot());
+    listing = () => new Response(null, { status: 503 });
+    open();
+    expect(screen.getByText('Verifying agent ownership...')).toBeTruthy();
+    expect(await screen.findByText('Could not verify agent ownership.')).toBeTruthy();
+    listing = () => Response.json({ connections: [{ namespace: 'other' }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(
+      await screen.findByText(
+        'This agent does not belong to your linked Local MindRoom installations.'
+      )
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Allow Full Access' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Choose limits...' })).toBeNull();
+  });
+
+  it.each(['revoked', 'outage'])(
+    'preserves Disconnect but blocks changes after %s',
+    async (problem) => {
+      const controller = {
+        controller_key: 'ctrl:code',
+        user_id: agentUserId,
+        device_id: 'DEV1',
+        ed25519: 'KEY1',
+        allowed_requester_ids: [viewerUserId],
+        allowed_agent_names: ['code'],
+      };
+      const access = makeDesktopAccessMock(makeSnapshot({ controllers: [controller] }));
+      mocks.disconnectAgentFromThisMac.mockResolvedValueOnce(makeSnapshot());
+      listing = () =>
+        Response.json({ connections: [{ namespace: 'ab12cd34', client_name: 'Studio Mac' }] });
+      open();
+      expect(await screen.findByText('Local MindRoom: Studio Mac')).toBeTruthy();
+      expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(agentUserId);
+      expect(screen.getByRole('button', { name: 'Switch to Full Access' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Edit limits...' }));
+      expect(screen.getByRole('button', { name: 'Save limits' })).toBeTruthy();
+      listing = () =>
+        problem === 'outage'
+          ? new Response(null, { status: 503 })
+          : Response.json({ connections: [{ namespace: 'ab12cd34', revoked_at: '2026-11-01' }] });
+      act(() => notifyLocalMindroomConnectionsChanged(viewerUserId));
+      expect(
+        await screen.findByText(
+          problem === 'outage'
+            ? 'Could not verify agent ownership.'
+            : 'This agent does not belong to your linked Local MindRoom installations.'
+        )
+      ).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Save limits' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Edit limits...' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Switch to Full Access' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+      await waitFor(() =>
+        expect(mocks.disconnectAgentFromThisMac).toHaveBeenCalledWith(
+          mocks.mx,
+          controller.controller_key,
+          agentUserId,
+          'code'
+        )
+      );
+      expect(access.updateLimits).not.toHaveBeenCalled();
+    }
+  );
+});
+
 describe('IncomingPairInviteModal', () => {
   const sampleIncoming: IncomingPairInvite = {
     invite: {
@@ -1179,6 +1290,14 @@ describe('IncomingPairInviteModal', () => {
     senderDeviceId: 'BROWSER1',
     senderEd25519: 'BROWSERKEY',
     receivedAt: 1000,
+    installName: 'Studio Mac',
+  };
+  const expectIdentity = () => {
+    expect(screen.getByTestId('incoming-invite-agent-id').textContent).toBe(
+      sampleIncoming.invite.agent_user_id
+    );
+    expect(screen.getByText('Device: AGENTDEV')).toBeTruthy();
+    expect(screen.getByText('Local MindRoom: Studio Mac')).toBeTruthy();
   };
 
   it('renders requester, 6-digit SAS code, Full Access disclosure, and handles decline', async () => {
@@ -1191,6 +1310,7 @@ describe('IncomingPairInviteModal', () => {
 
     expect(await screen.findByText('Pair code from Chrome on Mac?')).toBeTruthy();
     expect(screen.getByText('654321')).toBeTruthy();
+    expectIdentity();
     expect(
       screen.getByText(
         'code can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.'
@@ -1227,6 +1347,21 @@ describe('IncomingPairInviteModal', () => {
     expect(
       await screen.findByText('Shell ready - Waiting for macOS screen & input permissions')
     ).toBeTruthy();
+    expectIdentity();
+  });
+
+  it('discloses the identity when approval fails', async () => {
+    makeDesktopAccessMock(makeSnapshot());
+    mocks.mx = makeRoomClient([]);
+    mocks.approveIncomingPairInvite.mockRejectedValueOnce(
+      new Error('Ownership could not be verified.')
+    );
+    const store = createStore();
+    store.set(incomingPairInviteAtom, sampleIncoming);
+    renderWithStore(<IncomingPairInviteModal />, store);
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow Full Access' }));
+    expect(await screen.findByText('Could not pair code')).toBeTruthy();
+    expectIdentity();
   });
 
   it('renders Choose limits with a separate scrollable body, pinned footer, and plain label app rows', async () => {
@@ -1241,6 +1376,8 @@ describe('IncomingPairInviteModal', () => {
     const perAgentSection = await screen.findByTestId('limits-per-agent-section');
     const sharedSection = screen.getByTestId('limits-shared-section');
     await within(sharedSection).findByRole('checkbox', { name: 'Safari' });
+    expectIdentity();
+    expect(within(perAgentSection).getByText(sampleIncoming.invite.agent_user_id)).toBeTruthy();
 
     const dialog = screen.getByRole('dialog');
     expect(dialog.classList.contains(css.ModalDialogLimits)).toBe(true);

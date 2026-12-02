@@ -6,6 +6,8 @@ export type LocalMindroomConnection = {
   client_name?: string;
   created_at?: string;
   last_seen_at?: string;
+  namespace?: string;
+  revoked_at?: string | null;
   [key: string]: unknown;
 };
 
@@ -101,6 +103,7 @@ const toNativeHttpOptions = (url: string, init: RequestInit): HttpOptions => ({
   headers: toHttpHeaders(init.headers),
   ...(typeof init.body === 'string' ? { data: init.body } : {}),
   responseType: 'json',
+  ...(init.redirect === 'error' ? { disableRedirects: true } : {}),
 });
 
 const parseNativeJson = <T>(response: HttpResponse): T => {
@@ -127,12 +130,19 @@ const wrapTransportError = (error: unknown): LocalMindroomApiError => {
 const requestJson = async <T>(
   request: typeof fetch | undefined,
   url: string,
-  init: RequestInit
+  init: RequestInit,
+  signal?: AbortSignal,
+  strict = signal !== undefined
 ): Promise<T> => {
+  const protection = strict ? ({ redirect: 'error', cache: 'no-store' } as const) : {};
   try {
+    signal?.throwIfAborted();
     if (shouldUseNativeHttp(request)) {
-      const response = await CapacitorHttp.request(toNativeHttpOptions(url, init));
-      if (response.status < 200 || response.status >= 300) {
+      const response = await CapacitorHttp.request(
+        toNativeHttpOptions(url, { ...init, ...protection })
+      );
+      signal?.throwIfAborted();
+      if (strict ? response.status !== 200 : response.status < 200 || response.status >= 300) {
         throw new LocalMindroomApiError(
           toPayloadErrorMessage(response.data, response.status),
           response.status
@@ -146,9 +156,11 @@ const requestJson = async <T>(
     const response = await requestFn(url, {
       credentials: 'omit',
       ...init,
+      ...protection,
+      ...(signal ? { signal } : {}),
     });
 
-    if (!response.ok) {
+    if (strict ? response.status !== 200 : !response.ok) {
       throw new LocalMindroomApiError(await toErrorMessage(response), response.status);
     }
 
@@ -207,7 +219,8 @@ export type MatrixOpenIdSession = {
 // Provisioning requests carry only this token, never the access token.
 export const requestMatrixOpenIdToken = async (
   { baseUrl, userId, accessToken }: MatrixOpenIdSession,
-  request?: typeof fetch
+  request?: typeof fetch,
+  signal?: AbortSignal
 ): Promise<string> => {
   const url = `${baseUrl.replace(/\/+$/, '')}/_matrix/client/v3/user/${encodeURIComponent(
     userId
@@ -223,7 +236,8 @@ export const requestMatrixOpenIdToken = async (
         Authorization: `Bearer ${accessToken}`,
       },
       body: '{}',
-    }
+    },
+    signal
   );
   if (typeof openIdToken !== 'string' || !openIdToken) {
     throw new LocalMindroomApiError('Homeserver returned no OpenID token', 502);
@@ -272,7 +286,8 @@ export const approveLocalMindroomPairCode = (
 export const getLocalMindroomConnections = async (
   openIdToken: string,
   provisioningBaseUrl?: string,
-  request?: typeof fetch
+  request?: typeof fetch,
+  signal?: AbortSignal
 ): Promise<LocalMindroomConnectionsResponse> =>
   requestJson<LocalMindroomConnectionsResponse>(
     request,
@@ -280,7 +295,27 @@ export const getLocalMindroomConnections = async (
     {
       method: 'GET',
       headers: browserAuthHeaders(openIdToken),
-    }
+    },
+    signal
+  );
+
+export const checkLocalMindroomAgents = (
+  usernames: string[],
+  openIdToken: string,
+  provisioningBaseUrl?: string,
+  request?: typeof fetch,
+  signal?: AbortSignal
+): Promise<{ owned_usernames: string[] }> =>
+  requestJson(
+    request,
+    `${getApiBaseUrl(provisioningBaseUrl)}/check-agents`,
+    {
+      method: 'POST',
+      headers: { ...browserAuthHeaders(openIdToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ usernames }),
+    },
+    signal,
+    true
   );
 
 export const revokeLocalMindroomConnection = async (
