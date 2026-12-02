@@ -116,12 +116,10 @@ describe('desktopAccessConsent', () => {
     expect(bindingFromStatus(incomplete, 'ctrl-1')).toBeNull();
 
     const legacyStatus = structuredClone(status);
-    delete legacyStatus.config.controllers[0]!.pairing_id;
-    const legacyBinding = { ...binding, pairingId: null };
-    expect(bindingFromStatus(legacyStatus, 'ctrl-1')).toEqual(legacyBinding);
-    const saved = setControllerFullAccess(makeTempDir(), 'ctrl-1', { binding: legacyBinding });
-    expect(isControllerFullAccessForStatus(saved, legacyStatus, 'ctrl-1')).toBe(true);
-    expect(isControllerFullAccessForStatus(saved, status, 'ctrl-1')).toBe(false);
+    legacyStatus.config.controllers[0]!.pairing_id = null;
+    expect(bindingFromStatus(legacyStatus, 'ctrl-1')).toBeNull();
+    const saved = setControllerFullAccess(makeTempDir(), 'ctrl-1', { binding });
+    expect(isControllerFullAccessForStatus(saved, legacyStatus, 'ctrl-1')).toBe(false);
   });
 
   it('prunes only mismatches, clears missing configurations, and leaves invalid ones untouched', () => {
@@ -131,19 +129,24 @@ describe('desktopAccessConsent', () => {
       binding: { ...binding, pairingId: 'old' },
     });
     const invalid = { ...status, config: { ...status.config, state: 'invalid' as const } };
-    expect(pruneStaleConsent(dir, invalid)).toEqual({
-      store: saved,
-      pruned: false,
-      wasManaged: true,
-    });
+    const invalidSession = { ...status, pairing: { ...status.pairing, session_state: 'invalid' } };
+    for (const unreadable of [invalid, invalidSession]) {
+      expect(pruneStaleConsent(dir, unreadable)).toEqual({
+        store: saved,
+        pruned: false,
+        wasManaged: true,
+        prunedKeys: [],
+      });
+      expect(toPublicConsentMap(saved, unreadable)).toEqual({});
+    }
     expect(loadConsent(dir)).toEqual(saved);
-    expect(toPublicConsentMap(saved, invalid)).toEqual({});
     expect(Object.keys(toPublicConsentMap(saved, status))).toEqual(['ctrl-1']);
     const ready = pruneStaleConsent(dir, status);
     expect(ready).toEqual({
       store: { ...saved, controllers: { 'ctrl-1': saved.controllers['ctrl-1'] } },
       pruned: true,
       wasManaged: true,
+      prunedKeys: ['ctrl-2'],
     });
     expect(loadConsent(dir)).toEqual(ready.store);
 
@@ -152,6 +155,7 @@ describe('desktopAccessConsent', () => {
       store: { ...saved, controllers: {} },
       pruned: true,
       wasManaged: true,
+      prunedKeys: ['ctrl-1'],
     });
     expect(loadConsent(dir)).toEqual({ ...saved, controllers: {} });
     expect(pruneStaleConsent(dir, missing).pruned).toBe(false);
@@ -162,17 +166,6 @@ describe('desktopAccessConsent', () => {
     const target = consentFilePath(dir);
 
     fs.writeFileSync(target, '{not json', 'utf8');
-    expect(loadConsent(dir)).toEqual(emptyConsent());
-
-    fs.writeFileSync(
-      target,
-      JSON.stringify({
-        v: 1,
-        managedLoginItem: true,
-        controllers: { 'ctrl-1': { mode: 'full', grantedAt: 123 } },
-      }),
-      'utf8'
-    );
     expect(loadConsent(dir)).toEqual(emptyConsent());
 
     fs.writeFileSync(
@@ -193,8 +186,22 @@ describe('desktopAccessConsent', () => {
     expect(loadConsent(dir)).toEqual(emptyConsent());
   });
 
+  it('discards v1 grants but preserves login-item ownership', () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(
+      consentFilePath(dir),
+      JSON.stringify({
+        v: 1,
+        managedLoginItem: true,
+        controllers: { 'ctrl-1': { mode: 'full', grantedAt: 123 } },
+      })
+    );
+    expect(loadConsent(dir)).toEqual({ ...emptyConsent(), managedLoginItem: true });
+  });
+
   it.each([
     undefined,
+    { ...binding, pairingId: null },
     { ...binding, pairingId: ' padded ' },
     { ...binding, pairingId: '' },
     { ...binding, session: { ...binding.session, homeserver: ' https://example.test' } },

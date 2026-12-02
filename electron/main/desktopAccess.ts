@@ -30,7 +30,6 @@ import {
   scanInstalledMacApps,
 } from './desktopAccessApps';
 import {
-  bindingFromStatus,
   clearAllConsent,
   clearControllerConsent,
   isControllerFullAccessForStatus,
@@ -48,6 +47,7 @@ import {
   hasLocalCapability,
   isBridgeRunning,
   reapplyConsentedGrants,
+  requireConsentBinding,
   type DesktopBridgeClient,
   type PolicyContext,
 } from './desktopAccessPolicy';
@@ -521,19 +521,30 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     setManagedLoginItem(options.userDataDir, false);
   };
 
+  const revokeControllerGrants = async (
+    client: DesktopBridgeClient,
+    controllerKey: string,
+    shellEnabled: boolean
+  ): Promise<void> => {
+    const params = { controller_key: controllerKey };
+    // Queue both RPCs together so a status callback cannot defer one past the next operation.
+    await Promise.all([
+      client.request('revoke_control', params).catch(() => undefined),
+      ...(shellEnabled ? [client.request('revoke_shell', params).catch(() => undefined)] : []),
+    ]);
+  };
+
   const pruneConsentForStatus = (status: DesktopAccessHelperStatus): void => {
-    const { pruned, wasManaged } = pruneStaleConsent(options.userDataDir, status);
+    const { pruned, wasManaged, prunedKeys } = pruneStaleConsent(options.userDataDir, status);
+    if (bridge && isBridgeRunning(status)) {
+      // The records are already gone, so status notifications from revoke cannot prune them twice.
+      for (const key of prunedKeys) void revokeControllerGrants(bridge, key, status.shell.enabled);
+    }
     if (pruned) restoreLoginItemIfUnused(wasManaged);
   };
 
   const saveFullConsent: PolicyContext['saveFullConsent'] = (controllerKey, status, agentName) => {
-    const binding = bindingFromStatus(status, controllerKey);
-    if (!binding) {
-      throw new DesktopHelperError(
-        'CONSENT_BINDING_MISSING',
-        'Cannot persist Full Access consent without an active paired controller and Matrix session.'
-      );
-    }
+    const binding = requireConsentBinding(status, controllerKey);
     const current = loadConsent(options.userDataDir);
     let shouldEnableLoginItem = false;
     if (enableLoginItem && platform === 'darwin' && !current.managedLoginItem) {
@@ -682,13 +693,14 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async start(): Promise<void> {
       syncBrowserExtension(false);
-      if (!bridge || !hasSavedState()) {
-        const snapshot = buildSnapshot();
-        tray.sync(snapshot);
-        syncControlHud(snapshot);
-        return;
-      }
       try {
+        restoreLoginItemIfUnused(loadConsent(options.userDataDir).managedLoginItem);
+        if (!bridge || !hasSavedState()) {
+          const snapshot = buildSnapshot();
+          tray.sync(snapshot);
+          syncControlHud(snapshot);
+          return;
+        }
         await bridge.start();
         const status = await fetchStatus(bridge);
         pruneConsentForStatus(status);
@@ -799,6 +811,13 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         if (!matched)
           throw new DesktopHelperError('controller_missing', 'Upserted controller not found.');
         clearConsent(matched.controller_key);
+        if (existedBefore && (isBridgeRunning(after) || isBridgeRunning(current))) {
+          await revokeControllerGrants(
+            client,
+            matched.controller_key,
+            after.shell.enabled || current.shell.enabled
+          );
+        }
         let res: {
           device_id?: string;
           device_ed25519?: string;
@@ -825,8 +844,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
               })
               .catch(() => undefined);
             if (removeRes?.status) latestStatus = removeRes.status;
-            syncUi();
           }
+          syncUi();
           throw error;
         }
         setupAuth = {
@@ -915,14 +934,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       runBridge(consumeGesture, async (client) => {
         clearConsent(controllerKey);
         if (isBridgeRunning(latestStatus)) {
-          await client
-            .request('revoke_control', { controller_key: controllerKey })
-            .catch(() => undefined);
-          if (latestStatus?.shell.enabled) {
-            await client
-              .request('revoke_shell', { controller_key: controllerKey })
-              .catch(() => undefined);
-          }
+          await revokeControllerGrants(client, controllerKey, latestStatus?.shell.enabled === true);
         }
         const current = latestStatus ?? (await fetchStatus(client));
         const res = await client.request<{ status?: DesktopAccessHelperStatus }>(

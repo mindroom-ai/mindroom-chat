@@ -68,7 +68,13 @@ import {
   registerDesktopAccessHandlers,
   type DesktopBridgeClient,
 } from './desktopAccess';
-import { bindingFromStatus, loadConsent, setControllerFullAccess } from './desktopAccessConsent';
+import {
+  bindingFromStatus,
+  consentFilePath,
+  emptyConsent,
+  loadConsent,
+  setControllerFullAccess,
+} from './desktopAccessConsent';
 import { parseBrowserConfigRequest } from './desktopAccessIpc';
 import { DesktopHelperError } from './desktopBridgeProcess';
 import {
@@ -348,6 +354,18 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         if (!status.shell.enabled) {
           throw new DesktopHelperError('shell_denied', 'Shell access is disabled.');
         }
+        const key = parameters.controller_key;
+        if (typeof key === 'string') {
+          if (action === 'grant_shell') {
+            status.shell.controllers[key] = {
+              auto_approve_remaining_seconds: 0,
+              auto_approve_until_revoked: parameters.until_revoked === true,
+            };
+          } else delete status.shell.controllers[key];
+        } else if (action === 'revoke_shell') status.shell.controllers = {};
+        status.shell.auto_approve_until_revoked = Object.values(status.shell.controllers).some(
+          (entry) => entry.auto_approve_until_revoked
+        );
         emitStatus();
         return { status: structuredClone(status) };
       }
@@ -441,7 +459,7 @@ afterEach(() => {
 });
 
 describe('desktopAccess', () => {
-  const grantFullAccess = async () => {
+  const makeConsentHarness = () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
     const fake = createFakeBridgeClient(makeBaseStatus());
@@ -471,6 +489,22 @@ describe('desktopAccess', () => {
         onOpenSettings: vi.fn(),
       });
     const access = makeAccess();
+    return {
+      access,
+      fake,
+      tray,
+      userDataDir,
+      storagePath,
+      makeAccess,
+      expireSetup: () => {
+        now += 180_001;
+      },
+    };
+  };
+
+  const grantFullAccess = async () => {
+    const h = makeConsentHarness();
+    const { access, fake, tray, userDataDir, storagePath, makeAccess } = h;
     const pairReq = {
       controller: { userId: '@agent:example.test', deviceId: 'AGENT1', ed25519: 'key1' },
       allowedRequesterIds: ['@requester:example.test'],
@@ -514,19 +548,40 @@ describe('desktopAccess', () => {
       await relaunched.stop();
     };
     return {
-      access,
-      fake,
-      tray,
+      ...h,
       pairReq,
       controllerKey,
-      userDataDir,
       goOffline,
       expectNoConsentOnRelaunch,
-      expireSetup: () => {
-        now += 180_001;
-      },
     };
   };
+
+  it.each([true, false])(
+    'drops v1 consent with managedLoginItem=%s before booting the helper',
+    async (managedLoginItem) => {
+      const { access, fake, userDataDir } = makeConsentHarness();
+      const file = consentFilePath(userDataDir);
+      const legacy = JSON.stringify({
+        v: 1,
+        managedLoginItem,
+        controllers: { legacy: { mode: 'full', grantedAt: 123 } },
+      });
+      fs.writeFileSync(file, legacy);
+      electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: true });
+      await access.start();
+      expect(fake.client.start).not.toHaveBeenCalled();
+      expect(loadConsent(userDataDir)).toEqual(emptyConsent());
+      if (managedLoginItem) {
+        expect(electronMocks.app.setLoginItemSettings).toHaveBeenCalledExactlyOnceWith({
+          openAtLogin: false,
+        });
+        expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(emptyConsent());
+      } else {
+        expect(electronMocks.app.setLoginItemSettings).not.toHaveBeenCalled();
+        expect(fs.readFileSync(file, 'utf8')).toBe(legacy);
+      }
+    }
+  );
 
   it.each(['removed', 're-added'] as const)(
     'prunes consent on launch when a controller was %s externally',
@@ -554,6 +609,7 @@ describe('desktopAccess', () => {
   );
 
   it.each([
+    { field: 'pairing ID', controller: { pairing_id: null } },
     { field: 'requesters', controller: { allowed_requester_ids: ['@other:example.test'] } },
     { field: 'agents', controller: { allowed_agent_names: ['other'] } },
     { field: 'homeserver', pairing: { homeserver: 'https://other.example.test' } },
@@ -573,17 +629,82 @@ describe('desktopAccess', () => {
     await h.expectNoConsentOnRelaunch();
   });
 
+  it('revokes live grants on a status mismatch and refuses to grant Full Access without a pairing ID', async () => {
+    const { access, fake, controllerKey, userDataDir } = await grantFullAccess();
+    const { config, authority, shell } = fake.currentStatus();
+    expect(authority.control_available).toBe(true);
+    expect(shell.auto_approve_until_revoked).toBe(true);
+
+    fake.calls.length = 0;
+    fake.pushStatus({
+      config: {
+        ...config,
+        controllers: config.controllers.map((ctrl) => ({ ...ctrl, pairing_id: null })),
+      },
+    });
+    expect(fake.calls).toEqual([
+      { action: 'revoke_control', parameters: { controller_key: controllerKey } },
+      { action: 'revoke_shell', parameters: { controller_key: controllerKey } },
+    ]);
+    expect(fake.currentStatus().authority.control_available).toBe(false);
+    expect(fake.currentStatus().shell.auto_approve_until_revoked).toBe(false);
+
+    fake.calls.length = 0;
+    const missing = {
+      ok: false,
+      code: 'CONSENT_BINDING_MISSING',
+      message: 'Reconnect this agent to enable persistent Full Access.',
+    };
+    access.noteGesture();
+    expect(await access.finishSetup({ controllerKey, mode: 'full' })).toEqual(missing);
+    access.noteGesture();
+    expect(
+      await access.updateLimits({ controllerKey, mode: 'full', fileRoots: ['/demo'] })
+    ).toEqual(missing);
+    expect(fake.calls).toEqual([]);
+    expect(loadConsent(userDataDir)).toEqual(emptyConsent());
+    await access.stop();
+  });
+
+  it('does not grant or persist Full Access if the helper Matrix session changes during restart', async () => {
+    const { access, fake, controllerKey, userDataDir } = await grantFullAccess();
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, params) => {
+      if (action === 'start') {
+        fake.pushStatus({ pairing: { ...fake.currentStatus().pairing, device_id: 'HELPERDEV2' } });
+      }
+      return original(action, params);
+    });
+    fake.calls.length = 0;
+    access.noteGesture();
+    expect(
+      await access.updateLimits({ controllerKey, mode: 'full', fileRoots: ['/demo'] })
+    ).toMatchObject({ ok: false, code: 'CONSENT_BINDING_CHANGED' });
+    expect(fake.calls.map(({ action }) => action)).toEqual(['stop', 'set_local_access', 'start']);
+    expect(loadConsent(userDataDir)).toEqual(emptyConsent());
+    await access.stop();
+  });
+
   it.each(['fails', 'is aborted', 'expires'] as const)(
     'clears old consent when re-pairing %s before setup finishes',
     async (outcome) => {
       const h = await grantFullAccess();
       // Exercise the explicit clear even when upsert only returns status and sends no notification.
       h.fake.setOnStatus(() => {});
+      h.fake.calls.length = 0;
       const request = vi.mocked(h.fake.client.request);
       const original = request.getMockImplementation()!;
       request.mockImplementation(async (action, params) => {
         if (action === 'pair') {
           expect(loadConsent(h.userDataDir).controllers).toEqual({});
+          expect(h.fake.calls.map(({ action }) => action)).toEqual([
+            'upsert_controller',
+            'revoke_control',
+            'revoke_shell',
+          ]);
+          expect(h.fake.currentStatus().authority.control_available).toBe(false);
+          expect(h.fake.currentStatus().shell.auto_approve_until_revoked).toBe(false);
           if (outcome === 'fails')
             throw new DesktopHelperError('invalid_code', 'Pairing code expired.');
         }
@@ -638,6 +759,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-full',
+            pairing_id: 'pair-ctrl-full',
             user_id: '@mindroom_general:mindroom.chat',
             device_id: 'DEV1',
             ed25519: 'key1',
@@ -719,6 +841,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: '@mindroom_general:mindroom.chat:DEV1',
+            pairing_id: 'pair-@mindroom_general:mindroom.chat:DEV1',
             user_id: '@mindroom_general:mindroom.chat',
             device_id: 'DEV1',
             ed25519: 'key1',
@@ -1024,6 +1147,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-a',
+            pairing_id: 'pair-ctrl-a',
             user_id: '@agent_a:mindroom.chat',
             device_id: 'A1',
             ed25519: 'ka',
@@ -1442,6 +1566,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-full',
+            pairing_id: 'pair-ctrl-full',
             user_id: '@agent:mindroom.chat',
             device_id: 'D1',
             ed25519: 'k1',
@@ -1852,6 +1977,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-first',
+            pairing_id: 'pair-ctrl-first',
             user_id: '@mindroom_general:mindroom.chat',
             device_id: 'DEV1',
             ed25519: 'key1',
@@ -2226,6 +2352,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-shell-only',
+            pairing_id: 'pair-ctrl-shell-only',
             user_id: '@agent:mindroom.chat',
             device_id: 'DEV_SH',
             ed25519: 'ed_sh',
@@ -2319,6 +2446,7 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-full-roots',
+            pairing_id: 'pair-ctrl-full-roots',
             user_id: '@agent:mindroom.chat',
             device_id: 'DEV_R',
             ed25519: 'ed_r',
@@ -2410,6 +2538,7 @@ describe('desktopAccess', () => {
           controllers: [
             {
               controller_key: 'ctrl-demo',
+              pairing_id: 'pair-ctrl-demo',
               user_id: '@demo_agent:example.test',
               device_id: 'DEMO1',
               ed25519: 'demo-key',
@@ -2740,6 +2869,7 @@ describe('desktop browser config IPC and policy', () => {
         controllers: [
           {
             controller_key: 'ctrl-browser',
+            pairing_id: 'pair-ctrl-browser',
             user_id: '@mindroom_code:mindroom.chat',
             device_id: 'DEV1',
             ed25519: 'ed1',
@@ -3461,6 +3591,7 @@ describe('desktop control HUD integration', () => {
         controllers: [
           {
             controller_key: 'ctrl-hud',
+            pairing_id: 'pair-ctrl-hud',
             user_id: '@mindroom_general:mindroom.chat',
             device_id: 'DEV1',
             ed25519: 'key1',
