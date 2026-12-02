@@ -413,6 +413,7 @@
       "unlockIntro": "Inserisci la password di recupero per leggere i tuoi messaggi cifrati su questo dispositivo.",
       "keyLabel": "Chiave di recupero",
       "unlock": "Sblocca",
+      "untrustedKey": "Impossibile verificare la descrizione della chiave di cifratura fornita dal server.",
       "wrongInput": "Questa password o chiave di recupero non è corretta.",
       "deviceVerified": "Questo dispositivo è verificato.",
       "restoring": "Ripristino dei messaggi… {{progress}}%",
@@ -1139,6 +1140,8 @@
         "waitingOnMac": "In attesa di conferma su {{mac}}..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "Consenti agli agenti associati di aprire indirizzi localhost, 127.0.0.1 e ::1 nel browser controllato.",
+        "allowLoopbackTitle": "Consenti siti localhost e loopback",
         "cdpUrlDescription": "Obbligatorio per la modalità CDP locale. Inserisci un endpoint di debug di loopback come http://127.0.0.1:9222, quindi fai clic su Salva.",
         "cdpUrlInvalid": "Inserisci un URL di loopback http://, https://, ws:// o wss:// valido (localhost, 127.0.0.1 o ::1) senza credenziali.",
         "cdpUrlRequired": "Inserisci un URL CDP di loopback locale (ad esempio http://127.0.0.1:9222) per usare la modalità CDP locale.",
@@ -1180,7 +1183,7 @@
         "extensionPeerWaiting": "In attesa dell’estensione",
         "extensionTitle": "Estensione browser MindRoom",
         "extensionUpdateHelperNote": "Aggiorna MindRoom per ottenere l’estensione browser.",
-        "keywords": "browser, controllo browser, cdp, estensione, profilo dedicato, mac, desktop",
+        "keywords": "browser, controllo browser, cdp, estensione, profilo dedicato, localhost, loopback, mac, desktop",
         "legacyHelperNote": "Questa versione di Desktop Helper supporta solo il controllo browser di base. Aggiorna MindRoom Desktop Helper per scegliere una modalità browser.",
         "modeCdp": "CDP locale",
         "modeCdpDescription": "Si connette a un browser Chromium locale con debug remoto abilitato.",
@@ -1291,14 +1294,27 @@
         "unknown": "Sconosciuto"
       },
       "shellApproval": {
+        "agentLabel": "Agente",
         "approveOnce": "Approva una volta",
         "approveOnceCountdown": "Approva una volta ({{seconds}})",
         "autoApprove15m": "Approva auto 15 min",
         "autoApprove15mCountdown": "Approva auto 15 min ({{seconds}})",
+        "characters_many": "{{count}} caratteri",
+        "characters_one": "{{count}} carattere",
+        "characters_other": "{{count}} caratteri",
+        "commandLabel": "Comando",
         "cwdLabel": "Directory di lavoro",
         "deny": "Nega",
         "empty": "Nessun comando shell in attesa di approvazione.",
-        "title": "Approvare il comando shell?"
+        "lines_many": "{{count}} righe",
+        "lines_one": "{{count}} riga",
+        "lines_other": "{{count}} righe",
+        "requesterLabel": "Richiedente",
+        "sizeNotice": "Il comando contiene {{characters}} su {{lines}}; leggilo per intero prima di rispondere.",
+        "title": "Approvare il comando shell?",
+        "warningBoth": "Alcuni caratteri qui sopra sono mostrati come sequenze di escape. La richiesta contiene anche caratteri non ASCII che possono sembrare ASCII; i campi interessati sono mostrati sotto con quei caratteri sotto forma di sequenze di escape.",
+        "warningEscaped": "I caratteri di controllo, di formattazione e invisibili, gli spazi non ASCII e le barre inverse sono mostrati come sequenze di escape.",
+        "warningNonAscii": "Questa richiesta contiene caratteri non ASCII che possono sembrare ASCII. I campi interessati sono mostrati sotto con quei caratteri sotto forma di sequenze di escape."
       },
       "status": {
         "fullAccess": "Accesso completo",

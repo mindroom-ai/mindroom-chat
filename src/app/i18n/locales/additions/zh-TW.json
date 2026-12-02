@@ -393,6 +393,7 @@
       "unlockIntro": "輸入復原密碼，即可在此裝置上閱讀加密訊息。",
       "keyLabel": "復原金鑰",
       "unlock": "解鎖",
+      "untrustedKey": "無法驗證伺服器提供的加密金鑰描述。",
       "wrongInput": "該復原密碼或金鑰不正確。",
       "deviceVerified": "此裝置已驗證。",
       "restoring": "正在還原您的訊息… {{progress}}%",
@@ -1099,6 +1100,8 @@
         "waitingOnMac": "正在等待 {{mac}} 確認..."
       },
       "browserControl": {
+        "allowLoopbackDescription": "允許已配對的代理在受控瀏覽器中開啟 localhost、127.0.0.1 與 ::1 位址。",
+        "allowLoopbackTitle": "允許 localhost 與迴路網站",
         "cdpUrlDescription": "本機 CDP 模式必填。請輸入迴路除錯端點（例如 http://127.0.0.1:9222），然後點擊「儲存」。",
         "cdpUrlInvalid": "請輸入不含憑證的有效迴路 http://、https://、ws:// 或 wss:// URL（localhost、127.0.0.1 或 ::1）。",
         "cdpUrlRequired": "請輸入本機迴路 CDP URL（例如 http://127.0.0.1:9222）以使用本機 CDP 模式。",
@@ -1136,7 +1139,7 @@
         "extensionPeerWaiting": "等待擴充功能連線",
         "extensionTitle": "MindRoom 瀏覽器擴充功能",
         "extensionUpdateHelperNote": "更新 MindRoom 以取得瀏覽器擴充功能。",
-        "keywords": "瀏覽器, 瀏覽器控制, cdp, 擴充功能, 專用設定檔, mac, 桌面",
+        "keywords": "瀏覽器, 瀏覽器控制, cdp, 擴充功能, 專用設定檔, localhost, loopback, 迴路, mac, 桌面",
         "legacyHelperNote": "此版本的 Desktop Helper 僅支援基本瀏覽器控制。請更新 MindRoom Desktop Helper 以選擇瀏覽器模式。",
         "modeCdp": "本機 CDP",
         "modeCdpDescription": "連線至已啟用遠端除錯的本機 Chromium 瀏覽器。",
@@ -1247,14 +1250,23 @@
         "unknown": "未知"
       },
       "shellApproval": {
+        "agentLabel": "代理程式",
         "approveOnce": "核准一次",
         "approveOnceCountdown": "核准一次 ({{seconds}})",
         "autoApprove15m": "15 分鐘自動核准",
         "autoApprove15mCountdown": "15 分鐘自動核准 ({{seconds}})",
+        "characters_other": "{{count}} 個字元",
+        "commandLabel": "指令",
         "cwdLabel": "工作目錄",
         "deny": "拒絕",
         "empty": "目前沒有等待核准的 Shell 指令。",
-        "title": "要核准 Shell 指令嗎？"
+        "lines_other": "{{count}} 行",
+        "requesterLabel": "請求者",
+        "sizeNotice": "這個指令有 {{characters}}，共 {{lines}}；請在作出決定前完整閱讀。",
+        "title": "要核准 Shell 指令嗎？",
+        "warningBoth": "上方部分字元已跳脫。此請求也包含外觀可能類似 ASCII 字元的非 ASCII 字元；下方列出相關欄位，其中這些字元已跳脫。",
+        "warningEscaped": "控制字元、格式字元、不可見字元、非 ASCII 空格與反斜線均以跳脫形式顯示。",
+        "warningNonAscii": "此請求包含外觀可能類似 ASCII 字元的非 ASCII 字元。下方列出相關欄位，其中這些字元已跳脫。"
       },
       "status": {
         "fullAccess": "完整存取",
