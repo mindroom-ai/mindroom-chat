@@ -161,13 +161,21 @@ const escapeShellText = (
   asciiOnly: boolean
 ): string => {
   let out = '';
+  let spaces = 0;
   for (const ch of value) {
+    if (ch === ' ') {
+      spaces += 1;
+      continue;
+    }
+    // Check the raw line boundary even if the newline will be escaped in the preview.
+    out += (ch === '\n' ? '\\x20' : ' ').repeat(spaces);
+    spaces = 0;
     const cp = ch.codePointAt(0) ?? 0;
     if (ch === '\\') out += '\\\\';
     else if (ch === '\n') out += preserveNewlines ? '\n' : '\\n';
     else if (ch === '\r') out += '\\r';
     else if (ch === '\t') out += '\\t';
-    else if ((asciiOnly && cp > 0x7f) || (ch !== ' ' && INVISIBLE_OR_CONTROL_RE.test(ch))) {
+    else if ((asciiOnly && cp > 0x7f) || INVISIBLE_OR_CONTROL_RE.test(ch)) {
       if (cp <= 0xff) out += `\\x${cp.toString(16).padStart(2, '0')}`;
       else if (cp <= 0xffff) out += `\\u${cp.toString(16).padStart(4, '0')}`;
       else out += `\\u{${cp.toString(16)}}`;
@@ -175,7 +183,7 @@ const escapeShellText = (
       out += ch;
     }
   }
-  return out;
+  return out + '\\x20'.repeat(spaces);
 };
 
 /** Shows hidden characters and literal backslashes as escapes, without hiding visible Unicode. */

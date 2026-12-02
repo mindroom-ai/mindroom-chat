@@ -144,6 +144,26 @@ describe('ShellApprovalView', () => {
     expect(screen.getByTestId('shell-approval-actor').textContent).toBe('demo  assistant');
   });
 
+  it('makes trailing spaces visible so an escaped space cannot look like a line continuation', async () => {
+    const continued = 'echo \\\nprintf demo';
+    const separate = 'echo \\ \nprintf demo';
+    await renderPending({ command: separate, cwd: '/tmp/demo ' });
+
+    expect(escapeShellDisplay(continued, { preserveNewlines: true })).toBe(
+      `${String.raw`echo \\`}\nprintf demo`
+    );
+    expect(screen.getByTestId('shell-approval-command').textContent).toBe(
+      `${String.raw`echo \\\x20`}\nprintf demo`
+    );
+    expect(screen.getByTestId('shell-approval-cwd').textContent).toBe('/tmp/demo\\x20');
+    expect(screen.getByTestId('shell-approval-size').textContent).toBe(
+      'The command is 19 characters on 2 lines; read all of it before answering.'
+    );
+    expect(screen.getByTestId('shell-approval-warning').textContent).toContain('shown escaped.');
+    expect(escapeShellDisplay(String.raw`echo \x20`)).toBe(String.raw`echo \\x20`);
+    expect(escapeShellAscii('\u0430  \n')).toBe('\\u0430\\x20\\x20\\n');
+  });
+
   it('renders the full 8192-character script and its size before either approval button', async () => {
     const line = `echo ${'x'.repeat(58)}\n`;
     const tail = `echo tail-${'z'.repeat(54)}`;
