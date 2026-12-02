@@ -147,6 +147,7 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
 
 type CacheEntry = {
   pending: Promise<Policy>;
+  decisions: Map<string, OwnedAgent | null>;
   at?: number;
 };
 const cache = new Map<string, CacheEntry>();
@@ -158,16 +159,19 @@ const invalidateAgentOwnershipCache = (userId?: string): void => {
 export const clearAgentOwnershipCache = (): void => cache.clear();
 onLocalMindroomConnectionsChanged(invalidateAgentOwnershipCache);
 
-const readPolicy = (context: Context, maxAgeMs = POLICY_TTL): Promise<Policy> => {
-  const cached = cache.get(context.key);
-  if (
-    cached &&
-    (cached.at === undefined || Date.now() - cached.at < Math.min(maxAgeMs, POLICY_TTL))
-  )
-    return cached.pending;
+const freshPolicy = (key: string) => {
+  const cached = cache.get(key);
+  return cached && (cached.at === undefined || Date.now() - cached.at < POLICY_TTL)
+    ? cached
+    : undefined;
+};
 
+const readPolicy = (context: Context): CacheEntry => {
+  const cached = freshPolicy(context.key);
+  if (cached) return cached;
   const entry: CacheEntry = {
     pending: withDeadline((signal) => loadPolicy(context, signal)),
+    decisions: new Map(),
   };
   cache.set(context.key, entry);
   void entry.pending.then(
@@ -178,7 +182,7 @@ const readPolicy = (context: Context, maxAgeMs = POLICY_TTL): Promise<Policy> =>
       if (cache.get(context.key) === entry) cache.delete(context.key);
     }
   );
-  return entry.pending;
+  return entry;
 };
 
 const resolveCandidateOwnership = async (
@@ -247,6 +251,26 @@ const resolveCandidateOwnership = async (
   return owned;
 };
 
+const readDecisions = (entry: CacheEntry, userIds: readonly string[]) => {
+  const owned = new Map<string, OwnedAgent>();
+  for (const userId of userIds) {
+    const decision = entry.decisions.get(userId);
+    if (decision) owned.set(userId, decision);
+  }
+  return owned;
+};
+
+const readOwnership = async (context: Context, userIds: readonly string[], signal: AbortSignal) => {
+  const entry = readPolicy(context);
+  const unchecked = userIds.filter((userId) => !entry.decisions.has(userId));
+  if (unchecked.length) {
+    const owned = await resolveCandidateOwnership(context, await entry.pending, unchecked, signal);
+    signal.throwIfAborted();
+    for (const userId of unchecked) entry.decisions.set(userId, owned.get(userId) ?? null);
+  }
+  return readDecisions(entry, userIds);
+};
+
 export const requireOwnedAgent = async (
   mx: MatrixClient,
   agentUserId: string,
@@ -255,8 +279,14 @@ export const requireOwnedAgent = async (
   const context = requestContext(mx);
   if (!isDesktopAgentCandidate(agentUserId, context.userId)) throw new Error(UNOWNED);
   return withDeadline(async (signal) => {
-    const policy = forceRefresh ? await loadPolicy(context, signal) : await readPolicy(context);
-    const owned = await resolveCandidateOwnership(context, policy, [agentUserId], signal);
+    const owned = forceRefresh
+      ? await resolveCandidateOwnership(
+          context,
+          await loadPolicy(context, signal),
+          [agentUserId],
+          signal
+        )
+      : await readOwnership(context, [agentUserId], signal);
     const result = owned.get(agentUserId);
     if (!result) throw new Error(UNOWNED);
     return result;
@@ -278,10 +308,23 @@ type OwnershipView =
   | { kind: 'loading' | 'error'; owned?: undefined }
   | { kind: 'ready'; owned: ReadonlyMap<string, OwnedAgent> };
 
+const cachedView = (mx: MatrixClient, candidateKey: string): OwnershipView | undefined => {
+  try {
+    const entry = freshPolicy(requestContext(mx).key);
+    const userIds = candidateKey.split('\0');
+    if (entry && userIds.every((userId) => entry.decisions.has(userId)))
+      return { kind: 'ready', owned: readDecisions(entry, userIds) };
+    return undefined;
+  } catch {
+    // Let the async check surface a missing or invalid session as an error.
+    return undefined;
+  }
+};
+
 export function useAgentOwnership(
   mx: MatrixClient,
   candidates: readonly Candidate[],
-  { enabled = true, maxAgeMs = POLICY_TTL }: { enabled?: boolean; maxAgeMs?: number } = {}
+  { enabled = true }: { enabled?: boolean } = {}
 ): OwnershipView & { retry: () => void } {
   const candidateKey = [...new Set(candidates.map(({ userId }) => userId))].sort().join('\0');
   const [result, setResult] = useState<{
@@ -299,15 +342,18 @@ export function useAgentOwnership(
       const publish = (view: OwnershipView) => {
         if (!controller.signal.aborted) setResult({ mx, candidateKey, view });
       };
+      const cached = cachedView(mx, candidateKey);
+      if (cached) {
+        publish(cached);
+        return;
+      }
       publish({ kind: 'loading' });
       void withDeadline(async (signal) => {
         const context = requestContext(mx);
-        const eligible = candidateKey
-          .split('\0')
-          .filter((userId) => isDesktopAgentCandidate(userId, context.userId));
-        if (eligible.length === 0) return new Map<string, OwnedAgent>();
-        const policy = await readPolicy(context, maxAgeMs);
-        return resolveCandidateOwnership(context, policy, eligible, signal);
+        const candidates = candidateKey.split('\0');
+        if (!candidates.some((userId) => isDesktopAgentCandidate(userId, context.userId)))
+          return new Map<string, OwnedAgent>();
+        return readOwnership(context, candidates, signal);
       }, controller.signal).then(
         (owned) => publish({ kind: 'ready', owned }),
         () => publish({ kind: 'error' })
@@ -322,11 +368,13 @@ export function useAgentOwnership(
       current.abort();
       unsubscribe();
     };
-  }, [candidateKey, enabled, maxAgeMs, mx]);
+  }, [candidateKey, enabled, mx]);
   const view =
     enabled && result?.mx === mx && result.candidateKey === candidateKey
       ? result.view
-      : { kind: 'loading' as const };
+      : ((enabled && candidateKey ? cachedView(mx, candidateKey) : undefined) ?? {
+          kind: 'loading' as const,
+        });
   return {
     ...view,
     retry: () => notifyLocalMindroomConnectionsChanged(mx.getUserId() ?? undefined),

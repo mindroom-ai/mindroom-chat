@@ -284,6 +284,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('DesktopAccessModal', () => {
@@ -303,9 +304,9 @@ describe('DesktopAccessModal', () => {
     expect(
       await screen.findByText('Allow Code full access to this Mac?', {}, { timeout: 5_000 })
     ).toBeTruthy();
-    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(
-      '@mindroom_code:example.org'
-    );
+    const id = screen.getByTestId('desktop-access-agent-id');
+    expect(id.textContent).toBe('@mindroom_code:example.org');
+    expect(id.getAttribute('dir')).toBe('ltr');
     expect(
       screen.getByText(
         'Code can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.'
@@ -348,11 +349,9 @@ describe('DesktopAccessModal', () => {
     const codeButton = await screen.findByRole('button', { name: /@mindroom_code:example.org/ });
     const researchButton = screen.getByRole('button', { name: /@mindroom_code_ab12:example.org/ });
     expect(codeButton.textContent).toContain('Full Access active');
-    expect(
-      within(researchButton)
-        .getByText('@mindroom_code_ab12:example.org')
-        .classList.contains(css.MonospaceText)
-    ).toBe(true);
+    const pickerId = within(researchButton).getByText('@mindroom_code_ab12:example.org');
+    expect(pickerId.classList.contains(css.MonospaceText)).toBe(true);
+    expect(pickerId.getAttribute('dir')).toBe('ltr');
 
     fireEvent.click(researchButton);
 
@@ -362,7 +361,9 @@ describe('DesktopAccessModal', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
     const perAgent = screen.getByTestId('limits-per-agent-section');
-    expect(within(perAgent).getByText('@mindroom_code_ab12:example.org')).toBeTruthy();
+    expect(within(perAgent).getByText('@mindroom_code_ab12:example.org').getAttribute('dir')).toBe(
+      'ltr'
+    );
   });
 
   it('runs pairAgentOnThisMac on Allow Full Access and shows Shell-ready banner, live Accessibility row, and Screen Recording relaunch button', async () => {
@@ -1189,12 +1190,60 @@ describe('DesktopAccessModal', () => {
 describe('DesktopAccessModal ownership', () => {
   const agentUserId = '@mindroom_code_ab12cd34:mindroom.chat';
   const viewerUserId = '@alice:mindroom.chat';
-  const open = () => {
-    mocks.mx = makeRoomClient([{ userId: agentUserId, name: 'Code' }], { viewerUserId });
+  const room = { roomId: '!room:example.org' };
+  const open = (members = [{ userId: agentUserId, name: 'Code' }]) => {
+    mocks.mx = makeRoomClient(members, { viewerUserId });
     const store = createStore();
-    store.set(desktopAccessModalAtom, { roomId: '!room:example.org' });
+    store.set(desktopAccessModalAtom, room);
     renderWithStore(<DesktopAccessModalRenderer />, store);
+    return store;
   };
+
+  it('opens consent directly for the only owned agent in a mixed room', async () => {
+    makeDesktopAccessMock(makeSnapshot());
+    listing = () => Response.json({ connections: [{ namespace: 'ab12cd34' }] });
+    const other = '@mindroom_code_ef12cd34:mindroom.chat';
+    open([
+      { userId: other, name: 'Code' },
+      { userId: agentUserId, name: 'Code' },
+    ]);
+    expect(await screen.findByText('Allow Code full access to this Mac?')).toBeTruthy();
+    expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(agentUserId);
+    expect(screen.queryByText(other)).toBeNull();
+    expect(
+      screen.queryByText('Choose which agent in this room should connect to this Mac.')
+    ).toBeNull();
+  });
+
+  it('reopens from the five-minute cache without loading, but refreshes on Allow', async () => {
+    const start = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const access = makeDesktopAccessMock(makeSnapshot());
+    const { pairAgentOnThisMac } = await vi.importActual<
+      typeof import('./desktopAccessController')
+    >('./desktopAccessController');
+    mocks.pairAgentOnThisMac.mockImplementationOnce(pairAgentOnThisMac);
+    listing = () => Response.json({ connections: [{ namespace: 'ab12cd34' }] });
+    const store = open();
+    await screen.findByRole('button', { name: 'Allow Full Access' });
+    expect(provision).toHaveBeenCalledTimes(1);
+    act(() => store.set(desktopAccessModalAtom, null));
+
+    now.mockReturnValue(start + 60_000);
+    listing = () => Response.json({ connections: [] });
+    act(() => store.set(desktopAccessModalAtom, room));
+    const allow = screen.getByRole('button', { name: 'Allow Full Access' });
+    expect(screen.queryByText('Verifying agent ownership...')).toBeNull();
+    expect(provision).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(allow);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(provision).toHaveBeenCalledTimes(2);
+    expect(provision.mock.calls.map(([url]) => String(url))).toEqual(
+      Array<string>(2).fill('https://matrix.example.org/v1/local-mindroom/connections')
+    );
+    expect(access.beginSetup).not.toHaveBeenCalled();
+  });
 
   it('blocks an unowned agent, fails closed during outages, and can retry', async () => {
     makeDesktopAccessMock(makeSnapshot());

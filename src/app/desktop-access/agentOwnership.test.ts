@@ -334,7 +334,7 @@ describe('desktop agent ownership', () => {
     listing = () => connections(ownInstall);
     await expect(requireOwnedAgent(hosted, code)).resolves.toMatchObject({ source: 'namespace' });
     expect(listingCalls()).toHaveLength(2);
-    const modal = renderHook(() => useAgentOwnership(hosted, candidates, { maxAgeMs: 30_000 }));
+    const modal = renderHook(() => useAgentOwnership(hosted, candidates));
     await waitFor(() => expect(modal.result.current.owned?.has(code)).toBe(true));
     listing = () => connections();
     act(() => modal.result.current.retry());

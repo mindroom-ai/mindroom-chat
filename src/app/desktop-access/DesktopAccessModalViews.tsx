@@ -38,6 +38,7 @@ export function DesktopAccessModalHeader({
             size="T200"
             priority="300"
             className={css.MonospaceText}
+            dir="ltr"
             data-testid="desktop-access-agent-id"
           >
             {agentUserId}
@@ -213,7 +214,7 @@ export function DesktopAccessAgentPicker({
                     <Text size="T300" style={{ fontWeight: 600 }} truncate>
                       {agent.displayName}
                     </Text>
-                    <Text size="T200" priority="300" className={css.MonospaceText}>
+                    <Text size="T200" priority="300" className={css.MonospaceText} dir="ltr">
                       {agent.userId}
                     </Text>
                   </Box>

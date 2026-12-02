@@ -338,7 +338,7 @@ export function ChooseLimitsForm({
               { agent: agentName }
             )}
           </Text>
-          <Text size="T200" priority="300" className={css.MonospaceText}>
+          <Text size="T200" priority="300" className={css.MonospaceText} dir="ltr">
             {agentUserId}
           </Text>
           <ChoiceGroup

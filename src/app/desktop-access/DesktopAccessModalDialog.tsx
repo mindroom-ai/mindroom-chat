@@ -89,11 +89,14 @@ export function DesktopAccessModal({
 
   const snapshot = snapshotOverride ?? liveSnapshot;
   const requesterId = mx.getUserId() ?? undefined;
-  const ownership = useAgentOwnership(mx, agents, { maxAgeMs: 30_000 });
-  const ownedAgent = selectedAgent && ownership.owned?.get(selectedAgent.userId);
+  const ownership = useAgentOwnership(mx, agents);
   const availableAgents = accessibleAgents(agents, ownership.owned, snapshot, requesterId);
-  const pairedController = selectedAgent
-    ? findPairedController(snapshot, selectedAgent.userId, requesterId)
+  const activeAgent =
+    selectedAgent ??
+    (ownership.kind === 'ready' && availableAgents.length === 1 ? availableAgents[0] : undefined);
+  const ownedAgent = activeAgent && ownership.owned?.get(activeAgent.userId);
+  const pairedController = activeAgent
+    ? findPairedController(snapshot, activeAgent.userId, requesterId)
     : undefined;
   const unavailable =
     snapshot && snapshot.availability !== 'available'
@@ -117,7 +120,8 @@ export function DesktopAccessModal({
   };
 
   const runPair = async (mode: 'full' | 'restricted', limits?: ChooseLimitsResult['limits']) => {
-    if (!selectedAgent || !ownedAgent || unavailable) return;
+    if (!activeAgent || !ownedAgent || unavailable) return;
+    setSelectedAgent(activeAgent);
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -128,8 +132,8 @@ export function DesktopAccessModal({
       const next = await pairAgentOnThisMac(
         mx,
         {
-          agentUserId: selectedAgent.userId,
-          agentName: selectedAgent.agentName,
+          agentUserId: activeAgent.userId,
+          agentName: activeAgent.agentName,
           mode,
           ...(limits ? { limits } : {}),
         },
@@ -172,11 +176,11 @@ export function DesktopAccessModal({
     limits?: ChooseLimitsResult['limits'],
     onSuccess?: () => void
   ) => {
-    if (!selectedAgent || !ownedAgent || !pairedController || unavailable) return;
+    if (!activeAgent || !ownedAgent || !pairedController || unavailable) return;
     void runMutation(
       'update',
       async () => {
-        await requireOwnedAgent(mx, selectedAgent.userId, { forceRefresh: true }).catch(
+        await requireOwnedAgent(mx, activeAgent.userId, { forceRefresh: true }).catch(
           (cause: unknown) => {
             ownership.retry();
             throw cause;
@@ -185,7 +189,7 @@ export function DesktopAccessModal({
         return unwrapDesktopResult(
           await requireDesktopAccess().updateLimits({
             controllerKey: pairedController.controller_key,
-            agentName: pairedController.allowed_agent_names[0] ?? selectedAgent.agentName,
+            agentName: pairedController.allowed_agent_names[0] ?? activeAgent.agentName,
             mode,
             ...limits,
           })
@@ -196,7 +200,7 @@ export function DesktopAccessModal({
   };
 
   const handleSaveLimits = (result: ChooseLimitsResult) => {
-    if (!selectedAgent || !ownedAgent || unavailable) return;
+    if (!activeAgent || !ownedAgent || unavailable) return;
     if (!pairedController) {
       void runPair(result.mode, result.limits);
       return;
@@ -217,41 +221,43 @@ export function DesktopAccessModal({
     'This agent does not belong to your linked Local MindRoom installations.'
   );
   const openLimits = () => {
+    if (!activeAgent) return;
+    setSelectedAgent(activeAgent);
     setShowLimits(true);
     setError(null);
   };
 
   const title =
-    agents.length === 0 || (selectedAgent && !ownedAgent && !pairedController)
+    agents.length === 0 || (activeAgent && !ownedAgent && !pairedController)
       ? dt('featureUi.desktopAccess.title.default', 'Mac Computer Access')
-      : !selectedAgent
+      : !activeAgent
         ? dt('featureUi.desktopAccess.title.pickAgent', 'Give an agent access to this Mac')
         : !desktopAvailable
           ? dt('featureUi.desktopAccess.title.browserPair', 'Give {{agent}} access to your Mac', {
-              agent: selectedAgent.displayName,
+              agent: activeAgent.displayName,
             })
           : limitsOpen
             ? pairedController
               ? dt('featureUi.desktopAccess.title.editLimits', 'Edit limits for {{agent}}', {
-                  agent: selectedAgent.displayName,
+                  agent: activeAgent.displayName,
                 })
               : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
-                  agent: selectedAgent.displayName,
+                  agent: activeAgent.displayName,
                 })
             : pairedController
               ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', {
-                  agent: selectedAgent.displayName,
+                  agent: activeAgent.displayName,
                 })
               : dt(
                   'featureUi.desktopAccess.title.allowFull',
                   'Allow {{agent}} full access to this Mac?',
-                  { agent: selectedAgent.displayName }
+                  { agent: activeAgent.displayName }
                 );
 
   const renderContent = () => {
     if (
       agents.length === 0 ||
-      (selectedAgent ? !ownedAgent && !pairedController : availableAgents.length === 0)
+      (activeAgent ? !ownedAgent && !pairedController : availableAgents.length === 0)
     ) {
       const loading = agents.length > 0 && ownership.kind === 'loading';
       const failed = agents.length > 0 && ownership.kind === 'error';
@@ -261,7 +267,7 @@ export function DesktopAccessModal({
           ? ownershipError
           : agents.length === 0
             ? dt('featureUi.desktopAccess.empty.noAgents', 'No MindRoom agents found in this room.')
-            : selectedAgent
+            : activeAgent
               ? unownedAgent
               : dt(
                   'featureUi.desktopAccess.ownership.noneOwned',
@@ -278,7 +284,7 @@ export function DesktopAccessModal({
       );
     }
 
-    if (!selectedAgent) {
+    if (!activeAgent) {
       return (
         <DesktopAccessAgentPicker
           agents={availableAgents}
@@ -298,7 +304,14 @@ export function DesktopAccessModal({
     }
 
     if (!desktopAvailable) {
-      return <BrowserPairSection mx={mx} agent={selectedAgent} onClose={handleClose} />;
+      return (
+        <BrowserPairSection
+          key={activeAgent.userId}
+          mx={mx}
+          agent={activeAgent}
+          onClose={handleClose}
+        />
+      );
     }
 
     if (unavailable && !pairedController) {
@@ -308,8 +321,8 @@ export function DesktopAccessModal({
     if (limitsOpen) {
       return (
         <ChooseLimitsForm
-          agentName={selectedAgent.displayName}
-          agentUserId={selectedAgent.userId}
+          agentName={activeAgent.displayName}
+          agentUserId={activeAgent.userId}
           snapshot={snapshot}
           controllerKey={pairedController?.controller_key}
           busy={busy}
@@ -340,7 +353,7 @@ export function DesktopAccessModal({
               : unownedAgent);
       return (
         <DesktopAccessManage
-          agent={selectedAgent.displayName}
+          agent={activeAgent.displayName}
           controllerKey={pairedController.controller_key}
           snapshot={snapshot}
           onSnapshot={setSnapshotOverride}
@@ -359,8 +372,8 @@ export function DesktopAccessModal({
                 disconnectAgentFromThisMac(
                   mx,
                   pairedController.controller_key,
-                  selectedAgent.userId,
-                  pairedController.allowed_agent_names[0] ?? selectedAgent.agentName
+                  activeAgent.userId,
+                  pairedController.allowed_agent_names[0] ?? activeAgent.agentName
                 ),
               () => setJustPaired(false)
             )
@@ -371,7 +384,7 @@ export function DesktopAccessModal({
 
     return (
       <DesktopAccessConsent
-        agent={selectedAgent.displayName}
+        agent={activeAgent.displayName}
         busy={busy}
         step={step}
         error={error}
@@ -386,7 +399,7 @@ export function DesktopAccessModal({
     <>
       <DesktopAccessModalHeader
         title={title}
-        agentUserId={selectedAgent?.userId}
+        agentUserId={activeAgent?.userId}
         installName={ownedAgent ? ownedAgent.installName : undefined}
         onClose={handleClose}
       />
