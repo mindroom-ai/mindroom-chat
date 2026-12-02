@@ -74,24 +74,22 @@ export const setupHud = (
     drag.moved = true;
     ipc.send('desktop-hud:drag-move', { dx, dy });
   });
-  const endDrag = (e: PointerEvent): void => {
-    if (drag?.start.pointerId !== e.pointerId) return;
-    drag = undefined;
-    pill.classList.remove('dragging');
-    ipc.send('desktop-hud:drag-end');
-    updateInteractive(inside(e.clientX, e.clientY));
-  };
-  window.addEventListener('pointerup', endDrag);
-  window.addEventListener('pointercancel', endDrag);
-  pill.addEventListener('lostpointercapture', endDrag);
-  document.addEventListener('mouseleave', () => updateInteractive(false));
-  document.addEventListener('visibilitychange', () => {
-    interactive = undefined;
-    if (!document.hidden || !drag) return;
+  const finishDrag = (e?: PointerEvent): void => {
+    if (!drag || (e && drag.start.pointerId !== e.pointerId)) return;
     const { pointerId } = drag.start;
     drag = undefined;
     pill.classList.remove('dragging');
-    if (pill.hasPointerCapture(pointerId)) pill.releasePointerCapture(pointerId);
+    ipc.send('desktop-hud:drag-end');
+    if (!e && pill.hasPointerCapture(pointerId)) pill.releasePointerCapture(pointerId);
+    updateInteractive(e !== undefined && inside(e.clientX, e.clientY));
+  };
+  window.addEventListener('pointerup', finishDrag);
+  window.addEventListener('pointercancel', finishDrag);
+  pill.addEventListener('lostpointercapture', finishDrag);
+  document.addEventListener('mouseleave', () => updateInteractive(false));
+  document.addEventListener('visibilitychange', () => {
+    interactive = undefined;
+    if (document.hidden) finishDrag();
   });
   new ResizeObserver(measure).observe(pill);
   window.addEventListener('resize', () => {

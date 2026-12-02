@@ -11,6 +11,7 @@ import {
 vi.mock('electron', () => ({ ipcRenderer: { send: vi.fn() } }));
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
@@ -150,4 +151,35 @@ it('reports changes to intrinsic size and hit-testing, and captures only primary
   expect(pill.classList.contains('no-hint')).toBe(true);
   expect(pill.hasAttribute('title')).toBe(false);
   expect(pill.querySelector('.stop-mini')?.getAttribute('title')).toBe('Stop');
+});
+
+it('finishes a captured drag once when the HUD document becomes hidden', () => {
+  const pill = document.createElement('div');
+  document.body.append(pill);
+  vi.spyOn(pill, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 8, 90, 34));
+  pill.setPointerCapture = vi.fn();
+  pill.hasPointerCapture = vi.fn(() => true);
+  pill.releasePointerCapture = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+    }
+  );
+  vi.stubGlobal('requestAnimationFrame', vi.fn());
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const send = vi.fn();
+  setupHud(pill, { send, onState: vi.fn() }, true);
+  const pointer = { pointerId: 1, clientX: 40, clientY: 25, bubbles: true };
+  pill.dispatchEvent(new PointerEvent('pointerdown', pointer));
+  expect(pill.classList.contains('dragging')).toBe(true);
+  send.mockClear();
+
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(pill.classList.contains('dragging')).toBe(false);
+  expect(pill.releasePointerCapture).toHaveBeenCalledExactlyOnceWith(1);
+  pill.dispatchEvent(new PointerEvent('pointerup', pointer));
+  pill.dispatchEvent(new PointerEvent('lostpointercapture', pointer));
+  expect(send.mock.calls).toEqual([['desktop-hud:drag-end'], ['desktop-hud:interactive', false]]);
 });

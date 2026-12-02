@@ -37,6 +37,7 @@ export type DesktopControlHudWindow = {
       event: 'will-navigate',
       listener: (event: { preventDefault(): void; url?: string }, url: string) => void
     ): unknown;
+    on(event: 'render-process-gone', listener: () => void): unknown;
   };
   isDestroyed(): boolean;
   isVisible(): boolean;
@@ -205,6 +206,13 @@ export const createDesktopControlHud = ({
     dragOriginBounds = undefined;
   };
 
+  const failPanel = (panel: DesktopControlHudWindow): void => {
+    if (win !== panel) return;
+    resetWindowState();
+    hideAndRelease();
+    if (!panel.isDestroyed()) panel.destroy();
+  };
+
   const scheduleLingerHide = (): void => {
     if (lingerTimer !== undefined || lingerExpired) return;
     const expire = () => {
@@ -345,6 +353,7 @@ export const createDesktopControlHud = ({
       event.preventDefault();
       handleNavigation(typeof url === 'string' ? url : (event.url ?? ''));
     });
+    panel.webContents.on('render-process-gone', () => failPanel(panel));
     panel.on('closed', () => {
       if (win !== panel) return;
       resetWindowState();
@@ -353,9 +362,7 @@ export const createDesktopControlHud = ({
     const onLoadFailure = (error: unknown): void => {
       if (win !== panel || (preload && windowReady)) return;
       console.warn('[desktop control HUD] Could not load:', error);
-      resetWindowState();
-      hideAndRelease();
-      if (!panel.isDestroyed()) panel.destroy();
+      failPanel(panel);
     };
     try {
       const html = buildDesktopControlHudHtml(label, stopHint, collapsed, platform);
@@ -447,7 +454,7 @@ export const createDesktopControlHud = ({
     showIfReady(panel);
   });
   listen('drag-start', (panel, value) => {
-    if (dragOriginBounds || !value || typeof value !== 'object') return;
+    if (!value || typeof value !== 'object') return;
     const { screenX, screenY } = value as { screenX?: unknown; screenY?: unknown };
     if (!isCoordinate(screenX) || !isCoordinate(screenY)) return;
     dragOriginBounds = panel.getBounds();

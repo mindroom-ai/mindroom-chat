@@ -203,7 +203,7 @@ const makeFakeHudWindow = (): FakeHudWindow => {
       setWindowOpenHandler: vi.fn((handler: (details: { url: string }) => { action: 'deny' }) => {
         windowOpenHandler = handler;
       }),
-      on: (event, listener) => webContentsEmitter.on(event, listener),
+      on: webContentsEmitter.on.bind(webContentsEmitter),
     },
     isDestroyed: () => destroyed,
     isVisible: () => visible,
@@ -884,6 +884,18 @@ describe('createDesktopControlHud', () => {
     expect(ipc.eventNames()).toEqual([]);
   });
 
+  it('uses the current bounds when a new drag starts after a stale capture', () => {
+    const { hud, panel, send } = makeInteractiveHud();
+    send('size', { width: 200, height: 34 });
+    send('drag-start', { screenX: 720, screenY: 52 });
+    send('drag-move', { dx: 100, dy: 50 });
+    const moved = panel.getBounds();
+    send('drag-start', { screenX: 820, screenY: 102 });
+    send('drag-move', { dx: 20, dy: 10 });
+    expect(panel.getBounds()).toEqual({ ...moved, x: moved.x + 20, y: moved.y + 10 });
+    hud.dispose();
+  });
+
   it('handles hit-testing, input IPC, and linger when Electron reports a shown panel as occluded', () => {
     const { hud, panel, send, cursor, timers, navigate } = makeInteractiveHud();
     vi.spyOn(panel, 'isVisible').mockReturnValue(false);
@@ -1157,6 +1169,43 @@ describe('createDesktopControlHud', () => {
       }
     }
   );
+
+  it('destroys the panel after renderer loss and shows a fresh one on the next active update', () => {
+    const dead = makeFakeHudWindow();
+    const replacement = makeFakeHudWindow();
+    const createWindow = vi.fn(() => replacement).mockReturnValueOnce(dead);
+    const unregisterStopShortcut = vi.fn();
+    const ipc = new EventEmitter();
+    const hud = createDesktopControlHud({
+      onStop: vi.fn(),
+      createWindow,
+      platform: 'darwin',
+      registerStopShortcut: () => true,
+      unregisterStopShortcut,
+      preload: '/app/hudPreload.cjs',
+      ipcMain: ipc,
+    });
+    const action = makeActiveSnapshot();
+    const measure = (panel: DesktopControlHudWindow) =>
+      ipc.emit('desktop-hud:size', { sender: panel.webContents }, { width: 200, height: 34 });
+    hud.update(action);
+    measure(dead);
+    expect(dead.showInactive).toHaveBeenCalledOnce();
+    dead.webContentsEmitter.emit('render-process-gone');
+    expect(dead.destroy).toHaveBeenCalledOnce();
+    expect(unregisterStopShortcut).toHaveBeenCalledOnce();
+    expect(hud.isVisible()).toBe(false);
+
+    hud.update(action);
+    expect(createWindow).toHaveBeenCalledTimes(2);
+    expect(replacement.loadURL).toHaveBeenCalledOnce();
+    measure(replacement);
+    dead.webContentsEmitter.emit('render-process-gone');
+    expect(replacement.destroy).not.toHaveBeenCalled();
+    expect(replacement.showInactive).toHaveBeenCalledOnce();
+    expect(hud.isVisible()).toBe(true);
+    hud.dispose();
+  });
 
   it('logs and swallows window creation failures while releasing the stop shortcut', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
