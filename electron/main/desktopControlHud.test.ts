@@ -884,6 +884,29 @@ describe('createDesktopControlHud', () => {
     expect(ipc.eventNames()).toEqual([]);
   });
 
+  it('handles hit-testing, input IPC, and linger when Electron reports a shown panel as occluded', () => {
+    const { hud, panel, send, cursor, timers, navigate } = makeInteractiveHud();
+    vi.spyOn(panel, 'isVisible').mockReturnValue(false);
+    Object.assign(cursor, { x: 798, y: 58 });
+    send('size', { width: 200, height: 34 });
+    expect(panel.showInactive).toHaveBeenCalledOnce();
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    navigate(HUD_TOGGLE_COLLAPSE_URL);
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+    cursor.x = 716;
+    send('interactive', true);
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+    hud.update(makeActiveSnapshot({ label: 'Safari' }));
+    expect(panel.showInactive).toHaveBeenCalledOnce();
+
+    hud.update(makeSnapshot());
+    timers.advanceBy(HUD_DEFAULT_LINGER_MS);
+    expect(panel.hide).toHaveBeenCalledOnce();
+    expect(hud.isVisible()).toBe(false);
+    hud.dispose();
+  });
+
   it('keeps Stop clickable for a stationary cursor when the compact target changes', () => {
     const { hud, panel, send, cursor, navigate, expectState } = makeInteractiveHud();
     Object.assign(cursor, { x: 716, y: 58 }); // Over compact Stop after minimizing.
@@ -1071,6 +1094,69 @@ describe('createDesktopControlHud', () => {
     expect(onStop).toHaveBeenCalledTimes(1);
     expect(unregisterStopShortcut).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [`${'a'.repeat(36)}📱abcd`, `${'a'.repeat(36)}📱...`],
+    ['Bad\uD800 name\uDC00', 'Bad� name�'],
+  ])('loads a valid HUD data URL for a target named %s', (label, expected) => {
+    const panel = makeFakeHudWindow();
+    const hud = createDesktopControlHud({
+      onStop: vi.fn(),
+      createWindow: () => panel,
+      platform: 'darwin',
+    });
+    hud.update(makeActiveSnapshot({ label }));
+    const html = decodeDataUrlHtml(panel.loadURL.mock.lastCall?.[0] ?? '');
+    expect(html).toContain(`>Controlling ${expected}</span>`);
+    hud.dispose();
+  });
+
+  it.each(['reject', 'throw'] as const)(
+    'recreates the HUD when initial loadURL fails (%s)',
+    async (mode) => {
+      const failed = makeFakeHudWindow();
+      const recovery = makeFakeHudWindow();
+      const ipc = new EventEmitter();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const error = new Error('HUD load failed');
+      failed.loadURL.mockImplementationOnce(() => {
+        if (mode === 'throw') throw error;
+        return Promise.reject(error);
+      });
+      const createWindow = vi.fn(() => recovery).mockReturnValueOnce(failed);
+      const registerStopShortcut = vi.fn(() => true);
+      const unregisterStopShortcut = vi.fn();
+      const hud = createDesktopControlHud({
+        onStop: vi.fn(),
+        createWindow,
+        ipcMain: ipc,
+        preload: '/app/hudPreload.cjs',
+        platform: 'darwin',
+        registerStopShortcut,
+        unregisterStopShortcut,
+      });
+      try {
+        const action = makeActiveSnapshot();
+        hud.update(action);
+        await vi.waitFor(() => expect(failed.destroy).toHaveBeenCalledOnce());
+        expect(failed.showInactive).not.toHaveBeenCalled();
+        expect(unregisterStopShortcut).toHaveBeenCalledOnce();
+        expect(hud.isVisible()).toBe(false);
+        expect(warn).toHaveBeenCalledWith('[desktop control HUD] Could not load:', error);
+
+        hud.update(action);
+        ipc.emit('desktop-hud:size', { sender: recovery.webContents }, { width: 200, height: 34 });
+        expect(createWindow).toHaveBeenCalledTimes(2);
+        expect(registerStopShortcut).toHaveBeenCalledTimes(2);
+        expect(recovery.loadURL).toHaveBeenCalledOnce();
+        expect(recovery.showInactive).toHaveBeenCalledOnce();
+        expect(hud.isVisible()).toBe(true);
+      } finally {
+        hud.dispose();
+        warn.mockRestore();
+      }
+    }
+  );
 
   it('logs and swallows window creation failures while releasing the stop shortcut', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

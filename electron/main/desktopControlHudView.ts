@@ -25,8 +25,17 @@ const HTML_ESCAPE: Readonly<Record<string, string>> = {
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (ch) => HTML_ESCAPE[ch] ?? ch);
 
-const clampName = (name: string): string =>
-  name.length > MAX_APP_LENGTH ? `${name.slice(0, MAX_APP_LENGTH - 3).trimEnd()}...` : name;
+const clampName = (name: string): string => {
+  // With the Unicode flag, only lone surrogates match; valid emoji pairs are one code point.
+  const safeName = name.replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
+  const codePoints = Array.from(safeName);
+  if (codePoints.length <= MAX_APP_LENGTH) return safeName;
+  const prefix = codePoints
+    .slice(0, MAX_APP_LENGTH - 3)
+    .join('')
+    .trimEnd();
+  return `${prefix}...`;
+};
 
 const formatAppTargetName = (
   appId: string,

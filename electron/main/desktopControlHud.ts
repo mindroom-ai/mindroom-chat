@@ -125,6 +125,8 @@ export const createDesktopControlHud = ({
   let label = '';
   let stopHint = '';
   let windowReady = false;
+  // macOS can report a drawn floating panel as occluded, so track our own show/hide calls.
+  let panelShown = false;
   let publishedState: HudViewState | undefined;
   let visible = false;
   let shortcutRegistered = false;
@@ -138,6 +140,7 @@ export const createDesktopControlHud = ({
   const resetWindowState = (): void => {
     win = undefined;
     windowReady = false;
+    panelShown = false;
     publishedState = undefined;
     lastBoundsKey = '';
     interactive = undefined;
@@ -173,7 +176,7 @@ export const createDesktopControlHud = ({
   };
 
   const syncCursorInteractive = (panel: DesktopControlHudWindow): void => {
-    if (platform !== 'darwin' || !panel.isVisible()) return;
+    if (platform !== 'darwin' || !panelShown) return;
     const { x, y } = panel.getBounds();
     const pointerInside = isPointInsidePill(getCursorScreenPoint(), {
       x: x + pad.left,
@@ -184,8 +187,9 @@ export const createDesktopControlHud = ({
   };
 
   const showIfReady = (panel: DesktopControlHudWindow): void => {
-    if (!visible || !windowReady || panel.isVisible()) return;
+    if (!visible || !windowReady || panelShown) return;
     panel.showInactive();
+    panelShown = true;
     syncCursorInteractive(panel);
   };
 
@@ -194,7 +198,9 @@ export const createDesktopControlHud = ({
     visible = false;
     releaseStopShortcut();
     const panel = getWindow();
-    if (panel?.isVisible()) panel.hide();
+    const wasShown = panelShown;
+    panelShown = false;
+    if (panel && (wasShown || panel.isVisible())) panel.hide();
     if (panel) setInteractive(panel, false);
     dragOriginBounds = undefined;
   };
@@ -283,7 +289,7 @@ export const createDesktopControlHud = ({
     syncCursorInteractive(panel);
   };
 
-  const createPanel = (bounds: DesktopControlHudBounds): DesktopControlHudWindow => {
+  const createPanel = (bounds: DesktopControlHudBounds): DesktopControlHudWindow | undefined => {
     const panel = createWindow({
       ...bounds,
       frame: false,
@@ -344,11 +350,23 @@ export const createDesktopControlHud = ({
       resetWindowState();
       if (visible || lingerTimer !== undefined) hideAndRelease();
     });
-    const html = buildDesktopControlHudHtml(label, stopHint, collapsed, platform);
-    void Promise.resolve(
-      panel.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
-    ).catch(() => undefined);
-    return panel;
+    const onLoadFailure = (error: unknown): void => {
+      if (win !== panel || (preload && windowReady)) return;
+      console.warn('[desktop control HUD] Could not load:', error);
+      resetWindowState();
+      hideAndRelease();
+      if (!panel.isDestroyed()) panel.destroy();
+    };
+    try {
+      const html = buildDesktopControlHudHtml(label, stopHint, collapsed, platform);
+      void Promise.resolve(
+        panel.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+      ).catch(onLoadFailure);
+      return panel;
+    } catch (error) {
+      onLoadFailure(error);
+      return undefined;
+    }
   };
 
   const update = (snapshot: DesktopAccessSnapshot): void => {
@@ -379,9 +397,9 @@ export const createDesktopControlHud = ({
       if (existing) {
         if (!wasVisible) resizePill(collapsed ? collapsedSize : expandedSize);
         // Reset the preload's pointer deduplication when re-showing the same state.
-        publish(panel, !wasVisible);
+        publish(existing, !wasVisible);
       }
-      showIfReady(panel);
+      if (panel) showIfReady(panel);
     } catch (error) {
       console.warn('[desktop control HUD] Could not display:', error);
       hideAndRelease();
@@ -396,7 +414,7 @@ export const createDesktopControlHud = ({
     if (!enabled) return;
     const listener: HudIpcListener = (event, payload) => {
       const panel = getWindow();
-      if (panel && event.sender === panel.webContents && (channel === 'size' || panel.isVisible()))
+      if (panel && event.sender === panel.webContents && (channel === 'size' || panelShown))
         handle(panel, payload);
     };
     ipc.on(`desktop-hud:${channel}`, listener);
