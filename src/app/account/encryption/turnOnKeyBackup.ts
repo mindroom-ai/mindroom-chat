@@ -18,7 +18,7 @@ export const BACKUP_NOT_IN_USE = 'The new key backup is not in use.';
  * opens the server's backup.
  */
 export async function turnOnKeyBackup(
-  client: Pick<MatrixClient, 'getCrypto' | 'http' | 'secretStorage'>,
+  client: Pick<MatrixClient, 'getCrypto' | 'http' | 'getSafeUserId'>,
   keyId: string,
   secretStorageKey: Uint8Array
 ): Promise<void> {

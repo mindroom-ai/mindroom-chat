@@ -25,7 +25,7 @@ export const isCrossSigningMismatch = (error: unknown): boolean =>
  * sessions of the account have to verify again afterwards.
  */
 export async function repairCrossSigning(
-  client: Pick<MatrixClient, 'getCrypto' | 'getSafeUserId' | 'secretStorage'>,
+  client: Pick<MatrixClient, 'getCrypto' | 'http' | 'getSafeUserId'>,
   keyId: string,
   secretStorageKey: Uint8Array,
   authUploadDeviceSigningKeys: UIAuthCallback<void>

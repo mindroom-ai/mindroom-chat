@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ClientPrefix, Method } from 'matrix-js-sdk';
 import {
+  DEFAULT_KEY_PATH,
   describeSecretStorageKey,
-  makeSecretStorage,
+  KEY1_PATH,
+  makeSecretStorageHttp,
   RECOVERY_KEY as KEY,
 } from '../../matrix/client/secretStorageKeys.test.shared';
 import { UNTRUSTED_SECRET_STORAGE_KEY } from './recoveryInput';
@@ -39,8 +42,8 @@ const makeCrypto = (calls: string[]): FakeCrypto => {
   };
 };
 
-const clientWith = (crypto: FakeCrypto | undefined, secretStorage = makeSecretStorage()) =>
-  ({ getCrypto: () => crypto, http: {}, secretStorage }) as unknown as Parameters<
+const clientWith = (crypto: FakeCrypto | undefined, server = makeSecretStorageHttp()) =>
+  ({ getCrypto: () => crypto, ...server }) as unknown as Parameters<
     typeof turnOnKeyBackup
   >[0];
 
@@ -81,22 +84,31 @@ describe('turnOnKeyBackup', () => {
     );
   });
 
-  it.each(['a missing MAC', 'a different key ID'])(
+  it.each(['a missing MAC', 'a rotated default key'])(
     'refuses to cache a key or create a backup with %s',
     async (change) => {
-      const secretStorage = makeSecretStorage();
+      const rotated = change === 'a rotated default key';
       const description = await describeSecretStorageKey();
-      secretStorage.getKey.mockResolvedValue(
-        change === 'a missing MAC'
-          ? ['key1', { ...description, mac: undefined }]
-          : ['key2', description]
+      const server = makeSecretStorageHttp(
+        rotated ? 'key2' : 'key1',
+        rotated ? description : { ...description, mac: undefined }
       );
       const crypto = makeCrypto([]);
 
-      await expect(turnOnKeyBackup(clientWith(crypto, secretStorage), 'key1', KEY)).rejects.toThrow(
+      await expect(turnOnKeyBackup(clientWith(crypto, server), 'key1', KEY)).rejects.toThrow(
         UNTRUSTED_SECRET_STORAGE_KEY
       );
-      expect(secretStorage.getKey).toHaveBeenCalledWith('key1');
+      expect(server.http.authedRequest).toHaveBeenNthCalledWith(
+        1,
+        Method.Get,
+        DEFAULT_KEY_PATH,
+        undefined,
+        undefined,
+        { prefix: ClientPrefix.V3 }
+      );
+      expect(server.http.authedRequest.mock.calls.map(([, path]) => path)).toEqual(
+        rotated ? [DEFAULT_KEY_PATH] : [DEFAULT_KEY_PATH, KEY1_PATH]
+      );
       expect(mocks.storePrivateKey).not.toHaveBeenCalled();
       expect(crypto.resetKeyBackup).not.toHaveBeenCalled();
     }

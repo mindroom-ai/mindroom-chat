@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixError } from 'matrix-js-sdk';
 import {
+  DEFAULT_KEY_PATH,
   describeSecretStorageKey,
-  makeSecretStorage,
+  KEY1_PATH,
+  makeSecretStorageHttp,
   RECOVERY_KEY as KEY,
 } from '../../matrix/client/secretStorageKeys.test.shared';
 import { UNTRUSTED_SECRET_STORAGE_KEY } from './recoveryInput';
@@ -29,12 +31,11 @@ const makeCrypto = () => ({
 
 const clientWith = (
   crypto: ReturnType<typeof makeCrypto> | undefined,
-  secretStorage = makeSecretStorage()
+  server = makeSecretStorageHttp()
 ) =>
   ({
     getCrypto: () => crypto,
-    getSafeUserId: () => '@me:example.org',
-    secretStorage,
+    ...server,
   }) as unknown as Parameters<typeof repairCrossSigning>[0];
 
 const auth = vi.fn();
@@ -93,19 +94,24 @@ describe('repairCrossSigning', () => {
     expect(crypto.checkKeyBackupAndEnable).toHaveBeenCalledTimes(2);
   });
 
-  it('refuses to cache or replace keys when the current description has a different MAC', async () => {
-    const secretStorage = makeSecretStorage();
-    const replacement = await describeSecretStorageKey(new Uint8Array(32));
-    secretStorage.getKey.mockResolvedValue(['key1', replacement]);
-    const crypto = makeCrypto();
+  it.each(['a tampered MAC', 'a rotated default key'])(
+    'refuses to cache or replace keys with %s',
+    async (change) => {
+      const rotated = change === 'a rotated default key';
+      const description = await describeSecretStorageKey(rotated ? KEY : new Uint8Array(32));
+      const server = makeSecretStorageHttp(rotated ? 'key2' : 'key1', description);
+      const crypto = makeCrypto();
 
-    await expect(
-      repairCrossSigning(clientWith(crypto, secretStorage), 'key1', KEY, auth)
-    ).rejects.toThrow(UNTRUSTED_SECRET_STORAGE_KEY);
-    expect(secretStorage.getKey).toHaveBeenCalledWith('key1');
-    expect(mocks.storePrivateKey).not.toHaveBeenCalled();
-    expect(crypto.bootstrapCrossSigning).not.toHaveBeenCalled();
-  });
+      await expect(
+        repairCrossSigning(clientWith(crypto, server), 'key1', KEY, auth)
+      ).rejects.toThrow(UNTRUSTED_SECRET_STORAGE_KEY);
+      expect(server.http.authedRequest.mock.calls.map(([, path]) => path)).toEqual(
+        rotated ? [DEFAULT_KEY_PATH] : [DEFAULT_KEY_PATH, KEY1_PATH]
+      );
+      expect(mocks.storePrivateKey).not.toHaveBeenCalled();
+      expect(crypto.bootstrapCrossSigning).not.toHaveBeenCalled();
+    }
+  );
 
   it('fails when publishing the new identity fails', async () => {
     const crypto = makeCrypto();

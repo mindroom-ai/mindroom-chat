@@ -4,6 +4,7 @@ import {
   SECRET_STORAGE_ALGORITHM_V1_AES,
   trimTrailingEquals,
 } from 'matrix-js-sdk/lib/secret-storage';
+import { isRecord } from '../../lib/isRecord';
 
 export const SECRET_STORAGE_KEY_BYTES = 32;
 const SECRET_STORAGE_IV_BYTES = 16;
@@ -14,7 +15,7 @@ const MIN_PBKDF2_ITERATIONS = 100_000;
 const MAX_PBKDF2_ITERATIONS = 10_000_000;
 const MIN_PBKDF2_SALT_LENGTH = 8;
 
-export type ValidatedSecretStorageKeyDescription = {
+type ValidatedSecretStorageKeyDescription = {
   algorithm: typeof SECRET_STORAGE_ALGORITHM_V1_AES;
   iv: string;
   mac: string;
@@ -27,9 +28,6 @@ type ValidatedSecretStoragePassphrase = {
   iterations: number;
   bits?: typeof PBKDF2_BITS;
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isValidBase64Bytes = (value: unknown, expectedBytes: number): value is string => {
   if (

@@ -1,5 +1,7 @@
-import { ConnectionError, MatrixError, type MatrixClient } from 'matrix-js-sdk';
+import { ClientPrefix, Method, type IDownloadKeyResult, type MatrixClient } from 'matrix-js-sdk';
+import { decodeBase64 } from 'matrix-js-sdk/lib/base64';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
+import { isRecord } from '../../lib/isRecord';
 import { storePrivateKey } from '../../matrix/client/secretStorageKeys';
 import { fetchKeyBackupVersion } from './keyBackupVersion';
 
@@ -12,10 +14,85 @@ export class CrossSigningMismatchError extends Error {
   override readonly name = 'CrossSigningMismatchError';
 }
 
-const IMPORT_MISMATCH =
-  /The public key of the imported private key doesn't match the public key that was uploaded to the server/;
-
 type IdentityClient = Pick<MatrixClient, 'getCrypto' | 'getSafeUserId'>;
+type UnlockClient = IdentityClient & Pick<MatrixClient, 'http' | 'secretStorage'>;
+
+const CROSS_SIGNING_ROLES = [
+  ['m.cross_signing.master', 'master_keys'],
+  ['m.cross_signing.self_signing', 'self_signing_keys'],
+  ['m.cross_signing.user_signing', 'user_signing_keys'],
+] as const;
+
+type CrossSigningQuery = Pick<IDownloadKeyResult, (typeof CROSS_SIGNING_ROLES)[number][1]>;
+
+// RFC 8410 PrivateKeyInfo header for a raw 32-byte Ed25519 seed.
+const ED25519_PKCS8_PREFIX = new Uint8Array([
+  0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
+]);
+const ED25519_BYTES = 32;
+
+const decodeEd25519Key = (key: unknown): Uint8Array<ArrayBuffer> => {
+  if (typeof key !== 'string' || !key) throw new Error('Missing Ed25519 key');
+  const bytes = decodeBase64(key);
+  if (bytes.byteLength !== ED25519_BYTES) throw new Error('Invalid Ed25519 key length');
+  return bytes;
+};
+
+const matchesPublishedKey = async (
+  seed: Uint8Array<ArrayBuffer>,
+  published: Uint8Array<ArrayBuffer>
+): Promise<boolean> => {
+  const pkcs8 = new Uint8Array(ED25519_PKCS8_PREFIX.length + ED25519_BYTES);
+  pkcs8.set(ED25519_PKCS8_PREFIX);
+  pkcs8.set(seed, ED25519_PKCS8_PREFIX.length);
+  const { subtle } = globalThis.crypto;
+  const signingKey = await subtle.importKey('pkcs8', pkcs8, 'Ed25519', false, ['sign']);
+  const publicKey = await subtle.importKey('raw', published, 'Ed25519', false, ['verify']);
+  const probe = new Uint8Array([1]);
+  const signature = await subtle.sign('Ed25519', signingKey, probe);
+  return subtle.verify('Ed25519', publicKey, signature, probe);
+};
+
+/** A bootstrap error alone is not evidence that repair is needed. Check all three keys locally. */
+const hasCrossSigningKeyMismatch = async (
+  client: UnlockClient,
+  crypto: CryptoApi
+): Promise<boolean> => {
+  try {
+    const { privateKeysCachedLocally: held } = await crypto.getCrossSigningStatus();
+    if (held.masterKey && held.selfSigningKey && held.userSigningKey) return false;
+
+    const secrets = await Promise.all(
+      CROSS_SIGNING_ROLES.map(async ([name, field]) => ({
+        field,
+        seed: decodeEd25519Key(await client.secretStorage.get(name)),
+      }))
+    );
+    const userId = client.getSafeUserId();
+    const published = await client.http.authedRequest<CrossSigningQuery>(
+      Method.Post,
+      '/keys/query',
+      undefined,
+      { device_keys: { [userId]: [] } },
+      { prefix: ClientPrefix.V3 }
+    );
+    const matches = await Promise.all(
+      secrets.map(async ({ field, seed }) => {
+        const keys: unknown = published[field]?.[userId]?.keys;
+        const entries = isRecord(keys) ? Object.entries(keys) : [];
+        const [entry] = entries;
+        if (entries.length !== 1 || !entry?.[0].startsWith('ed25519:')) {
+          throw new Error('Missing or ambiguous cross-signing public key');
+        }
+        return matchesPublishedKey(seed, decodeEd25519Key(entry[1]));
+      })
+    );
+    return matches.some((match) => !match);
+  } catch {
+    // Missing keys or unavailable crypto/network cannot justify replacing the identity.
+    return false;
+  }
+};
 
 /**
  * Asks the server for the account's own cross-signing identity again. A publish that failed leaves
@@ -52,7 +129,7 @@ export const loadBackupKeyFromSecretStorage = async (crypto: CryptoApi): Promise
  * recovery key would stop verifying every other session.
  */
 export async function unlockWithRecoveryKey(
-  client: IdentityClient & Pick<MatrixClient, 'http'>,
+  client: UnlockClient,
   keyId: string,
   recoveryKey: Uint8Array
 ): Promise<void> {
@@ -73,20 +150,12 @@ export async function unlockWithRecoveryKey(
   try {
     await crypto.bootstrapCrossSigning({});
   } catch (error) {
-    // Only the local import can justify repair, not server or transport errors with the same text.
-    if (
-      error instanceof Error &&
-      !(error instanceof MatrixError) &&
-      !(error instanceof ConnectionError) &&
-      !('httpStatus' in error) &&
-      !('errcode' in error) &&
-      IMPORT_MISMATCH.test(error.message)
-    ) {
-      const status = await crypto.getCrossSigningStatus().catch(() => undefined);
-      const held = status?.privateKeysCachedLocally;
-      if (!(held?.masterKey && held.selfSigningKey && held.userSigningKey)) {
-        throw new CrossSigningMismatchError(error.message);
-      }
+    if (await hasCrossSigningKeyMismatch(client, crypto)) {
+      throw new CrossSigningMismatchError(
+        error instanceof Error
+          ? error.message
+          : 'Cross-signing keys in secret storage do not match the server identity.'
+      );
     }
     throw error;
   }

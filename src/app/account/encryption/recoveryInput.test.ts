@@ -1,17 +1,18 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { MatrixError } from 'matrix-js-sdk';
 import { deriveRecoveryKeyFromPassphrase, encodeRecoveryKey } from 'matrix-js-sdk/lib/crypto-api';
 import {
   describeSecretStorageKey,
+  makeSecretStorageHttp,
   RECOVERY_KEY,
-  secretStorage,
 } from '../../matrix/client/secretStorageKeys.test.shared';
 import {
   INVALID_RECOVERY_INPUT,
   UNTRUSTED_SECRET_STORAGE_KEY,
+  assertVerifiedSecretStorageKey,
   keyFromRecoveryInput,
 } from './recoveryInput';
 
-const client = { secretStorage };
 const encoded = encodeRecoveryKey(RECOVERY_KEY) ?? '';
 const password = 'correct horse battery';
 const passphrase = { algorithm: 'm.pbkdf2', salt: 'test recovery salt', iterations: 100_000 };
@@ -28,18 +29,44 @@ beforeAll(async () => {
   derivedDescription = await describeSecretStorageKey(derived);
 });
 
+describe('assertVerifiedSecretStorageKey', () => {
+  it.each([
+    ['default key', new MatrixError({}, 404)],
+    ['key description', new MatrixError({ errcode: 'M_NOT_FOUND' })],
+  ] as const)('refuses a missing %s', async (resource, failure) => {
+    const client = makeSecretStorageHttp();
+    const request = client.http.authedRequest;
+    if (resource === 'key description') request.mockResolvedValueOnce({ key: 'key1' });
+    request.mockRejectedValueOnce(failure);
+
+    await expect(
+      assertVerifiedSecretStorageKey(client as never, 'key1', RECOVERY_KEY)
+    ).rejects.toThrow(UNTRUSTED_SECRET_STORAGE_KEY);
+  });
+
+  it('preserves other HTTP failures from account data reads', async () => {
+    const client = makeSecretStorageHttp();
+    const failure = new MatrixError({ errcode: 'M_LIMIT_EXCEEDED' }, 429);
+    client.http.authedRequest.mockRejectedValueOnce(failure);
+
+    await expect(
+      assertVerifiedSecretStorageKey(client as never, 'key1', RECOVERY_KEY)
+    ).rejects.toBe(failure);
+  });
+});
+
 describe('keyFromRecoveryInput', () => {
   it('decodes a recovery key with whitespace and no passphrase block', async () => {
     const typed = `  ${encoded.replace(/(.{4})/g, '$1 \n ')}  `;
-    await expect(keyFromRecoveryInput(client, typed, description)).resolves.toEqual(RECOVERY_KEY);
+    await expect(keyFromRecoveryInput(typed, description)).resolves.toEqual(RECOVERY_KEY);
   });
 
   it('derives a 256-bit key from the trimmed password and verifies its MAC', async () => {
     const keyContent = { ...derivedDescription, passphrase };
-    await expect(keyFromRecoveryInput(client, `  ${password}  `, keyContent)).resolves.toEqual(
+    await expect(keyFromRecoveryInput(`  ${password}  `, keyContent)).resolves.toEqual(
       derived
     );
-    await expect(keyFromRecoveryInput(client, 'wrong password', keyContent)).rejects.toThrow(
+    await expect(keyFromRecoveryInput('wrong password', keyContent)).rejects.toThrow(
       INVALID_RECOVERY_INPUT
     );
   });
@@ -47,13 +74,13 @@ describe('keyFromRecoveryInput', () => {
   it('derives the key from a password that reads as another recovery key', async () => {
     const passwordKey = await derive(encoded);
     const keyContent = { ...(await describeSecretStorageKey(passwordKey)), passphrase };
-    await expect(keyFromRecoveryInput(client, encoded, keyContent)).resolves.toEqual(passwordKey);
+    await expect(keyFromRecoveryInput(encoded, keyContent)).resolves.toEqual(passwordKey);
   });
 
   it.each([' \n ', password, encodeRecoveryKey(new Uint8Array(32)) ?? ''])(
     'rejects invalid input for a key-only description: %j',
     async (input) => {
-      await expect(keyFromRecoveryInput(client, input, description)).rejects.toThrow(
+      await expect(keyFromRecoveryInput(input, description)).rejects.toThrow(
         INVALID_RECOVERY_INPUT
       );
     }
@@ -61,7 +88,7 @@ describe('keyFromRecoveryInput', () => {
 
   it('rejects a MAC-less description with a one-byte, one-iteration passphrase', async () => {
     await expect(
-      keyFromRecoveryInput(client, password, {
+      keyFromRecoveryInput(password, {
         ...description,
         mac: undefined,
         passphrase: { ...passphrase, iterations: 1, bits: 8 },
@@ -81,7 +108,7 @@ describe('keyFromRecoveryInput', () => {
     { mac: 'AA==' },
   ])('rejects an invalid key description even for base58 input: %j', async (invalid) => {
     await expect(
-      keyFromRecoveryInput(client, encoded, { ...description, ...invalid })
+      keyFromRecoveryInput(encoded, { ...description, ...invalid })
     ).rejects.toThrow(UNTRUSTED_SECRET_STORAGE_KEY);
   });
 
@@ -101,7 +128,7 @@ describe('keyFromRecoveryInput', () => {
     { iterations: 100_000.5 },
   ])('rejects unsafe passphrase settings despite a valid MAC: %j', async (invalid) => {
     const keyContent = { ...derivedDescription, passphrase: { ...passphrase, ...invalid } };
-    await expect(keyFromRecoveryInput(client, password, keyContent)).rejects.toThrow(
+    await expect(keyFromRecoveryInput(password, keyContent)).rejects.toThrow(
       UNTRUSTED_SECRET_STORAGE_KEY
     );
   });

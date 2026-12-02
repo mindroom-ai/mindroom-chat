@@ -1,4 +1,4 @@
-import { createClient } from 'matrix-js-sdk';
+import { Method } from 'matrix-js-sdk';
 import { calculateKeyCheck, SECRET_STORAGE_ALGORITHM_V1_AES } from 'matrix-js-sdk/lib/secret-storage';
 import { vi } from 'vitest';
 
@@ -9,13 +9,20 @@ export const describeSecretStorageKey = async (key: Uint8Array<ArrayBuffer> = RE
   return { algorithm: SECRET_STORAGE_ALGORITHM_V1_AES, iv, mac };
 };
 
-// Exercise the SDK's real MAC check without starting sync or contacting a homeserver.
-export const { secretStorage } = createClient({ baseUrl: 'https://example.org' });
+const USER_ID = '@me:example.org';
+const ACCOUNT_DATA_PATH = `/user/${encodeURIComponent(USER_ID)}/account_data`;
+export const DEFAULT_KEY_PATH = `${ACCOUNT_DATA_PATH}/m.secret_storage.default_key`;
+export const KEY1_PATH = `${ACCOUNT_DATA_PATH}/m.secret_storage.key.key1`;
 
-export const makeSecretStorage = () => ({
-  getKey: vi.fn<(keyId: string) => Promise<[string, unknown] | null>>(async (keyId) => [
-    keyId,
-    await describeSecretStorageKey(),
-  ]),
-  checkKey: secretStorage.checkKey.bind(secretStorage),
+export const makeSecretStorageHttp = (defaultKey = 'key1', key1?: unknown) => ({
+  getSafeUserId: () => USER_ID,
+  http: {
+    authedRequest: vi.fn(async (method: Method, path: string): Promise<unknown> => {
+      if (method === Method.Get && path === DEFAULT_KEY_PATH) return { key: defaultKey };
+      if (method === Method.Get && path === KEY1_PATH) {
+        return key1 === undefined ? describeSecretStorageKey() : key1;
+      }
+      throw new Error(`Unexpected request: ${method} ${path}`);
+    }),
+  },
 });

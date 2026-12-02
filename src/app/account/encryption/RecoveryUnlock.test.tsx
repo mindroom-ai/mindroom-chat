@@ -157,11 +157,7 @@ describe('RecoveryUnlock', () => {
     render(<RecoveryUnlock secretStorageKey={KEY} />);
     await submit('  my long password  ');
 
-    expect(mocks.keyFromRecoveryInput).toHaveBeenCalledWith(
-      expect.anything(),
-      'my long password',
-      KEY.keyContent
-    );
+    expect(mocks.keyFromRecoveryInput).toHaveBeenCalledWith('my long password', KEY.keyContent);
     expect(unlock).toHaveBeenCalledWith(expect.anything(), 'key1', DERIVED);
     expect(mocks.restoreKeyBackup).toHaveBeenCalledTimes(1);
     expect(unlock.mock.invocationCallOrder[0]).toBeLessThan(
@@ -169,6 +165,18 @@ describe('RecoveryUnlock', () => {
     );
     expect(screen.getByText('This device is verified.')).toBeTruthy();
     expect(screen.getByText('Your messages are restored.')).toBeTruthy();
+  });
+
+  it('keeps the verified screen when the default storage key changes', async () => {
+    const { rerender } = render(<RecoveryUnlock secretStorageKey={KEY} />);
+    await submit('my long password');
+
+    rerender(<RecoveryUnlock secretStorageKey={{ ...KEY, keyId: 'key2' }} />);
+
+    expect(screen.getByText('This device is verified.')).toBeTruthy();
+    expect(screen.getByText('Your messages are restored.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Unlock' })).toBeNull();
+    expect(unlock).toHaveBeenCalledTimes(1);
   });
 
   it('shows restore progress while it runs', async () => {

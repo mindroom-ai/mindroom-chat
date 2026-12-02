@@ -146,7 +146,6 @@ describe('KeyBackupTile without a backup', () => {
     });
 
     expect(storage.keyFromInput).toHaveBeenCalledWith(
-      expect.anything(),
       'my recovery password',
       expect.objectContaining({ passphrase: expect.anything() })
     );

@@ -1,12 +1,11 @@
-import type { MatrixClient } from 'matrix-js-sdk';
-import type { SecretStorageKeyDescriptionAesV1 } from 'matrix-js-sdk/lib/secret-storage';
+import { ClientPrefix, MatrixError, Method, type MatrixClient } from 'matrix-js-sdk';
 import { decodeRecoveryKey, deriveRecoveryKeyFromPassphrase } from 'matrix-js-sdk/lib/crypto-api';
+import { isRecord } from '../../lib/isRecord';
 import {
   PBKDF2_BITS,
-  SECRET_STORAGE_KEY_BYTES,
   validateSecretStorageKeyDescription,
   validateSecretStoragePassphrase,
-  type ValidatedSecretStorageKeyDescription,
+  verifySecretStorageKey,
 } from '../../matrix/client/secretStorageKeyValidation';
 
 /** `m.secret_storage.key.*` passphrase info (PBKDF2 settings). */
@@ -35,34 +34,47 @@ export const INVALID_RECOVERY_INPUT = 'Invalid recovery password or key.';
 export const UNTRUSTED_SECRET_STORAGE_KEY =
   'The server encryption key description cannot be verified.';
 
-type SecretStorageClient = Pick<MatrixClient, 'secretStorage'>;
+const fetchAccountData = async (
+  http: MatrixClient['http'],
+  userId: string,
+  eventType: string
+): Promise<unknown> => {
+  try {
+    return await http.authedRequest<unknown>(
+      Method.Get,
+      `/user/${encodeURIComponent(userId)}/account_data/${encodeURIComponent(eventType)}`,
+      undefined,
+      undefined,
+      { prefix: ClientPrefix.V3 }
+    );
+  } catch (error) {
+    if (
+      error instanceof MatrixError &&
+      (error.httpStatus === 404 || error.errcode === 'M_NOT_FOUND')
+    ) {
+      return null;
+    }
+    throw error;
+  }
+};
 
-const checkKey = (
-  client: SecretStorageClient,
-  key: Uint8Array,
-  description: ValidatedSecretStorageKeyDescription
-): Promise<boolean> =>
-  // The SDK type also requires name and passphrase, but checkKey only reads algorithm, IV and MAC.
-  client.secretStorage.checkKey(key, description as SecretStorageKeyDescriptionAesV1);
-
-/** Re-read the description before using a recovery key to write any secrets. */
+/** Check which key the server currently uses for secret storage without relying on sync. */
 export const assertVerifiedSecretStorageKey = async (
-  client: SecretStorageClient,
+  client: Pick<MatrixClient, 'http' | 'getSafeUserId'>,
   keyId: string,
   secretStorageKey: Uint8Array
 ): Promise<void> => {
-  if (
-    !(secretStorageKey instanceof Uint8Array) ||
-    secretStorageKey.byteLength !== SECRET_STORAGE_KEY_BYTES
-  ) {
+  const userId = client.getSafeUserId();
+  const defaultKey = await fetchAccountData(client.http, userId, 'm.secret_storage.default_key');
+  if (!isRecord(defaultKey) || !Object.hasOwn(defaultKey, 'key') || defaultKey.key !== keyId) {
     throw new Error(UNTRUSTED_SECRET_STORAGE_KEY);
   }
-  const [resolvedId, description] = (await client.secretStorage.getKey(keyId)) ?? [];
-  if (
-    resolvedId !== keyId ||
-    !validateSecretStorageKeyDescription(description) ||
-    !(await checkKey(client, secretStorageKey, description))
-  ) {
+  const prototype = Object.getPrototypeOf(defaultKey);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new Error(UNTRUSTED_SECRET_STORAGE_KEY);
+  }
+  const description = await fetchAccountData(client.http, userId, `m.secret_storage.key.${keyId}`);
+  if (!(await verifySecretStorageKey(secretStorageKey, description))) {
     throw new Error(UNTRUSTED_SECRET_STORAGE_KEY);
   }
 };
@@ -84,7 +96,6 @@ const decodeKey = (text: string): Uint8Array | null => {
  * `INVALID_RECOVERY_INPUT`, while untrusted settings reject with `UNTRUSTED_SECRET_STORAGE_KEY`.
  */
 export const keyFromRecoveryInput = async (
-  client: SecretStorageClient,
   input: string,
   keyContent: unknown
 ): Promise<Uint8Array> => {
@@ -94,12 +105,7 @@ export const keyFromRecoveryInput = async (
     throw new Error(UNTRUSTED_SECRET_STORAGE_KEY);
   }
   const decoded = decodeKey(trimmed);
-  if (
-    decoded?.byteLength === SECRET_STORAGE_KEY_BYTES &&
-    (await checkKey(client, decoded, keyContent))
-  ) {
-    return decoded;
-  }
+  if (decoded && (await verifySecretStorageKey(decoded, keyContent))) return decoded;
   const { passphrase } = keyContent;
   if (passphrase !== undefined) {
     if (!validateSecretStoragePassphrase(passphrase)) {
@@ -107,12 +113,7 @@ export const keyFromRecoveryInput = async (
     }
     const { salt, iterations } = passphrase;
     const derived = await deriveRecoveryKeyFromPassphrase(trimmed, salt, iterations, PBKDF2_BITS);
-    if (
-      derived.byteLength === SECRET_STORAGE_KEY_BYTES &&
-      (await checkKey(client, derived, keyContent))
-    ) {
-      return derived;
-    }
+    if (await verifySecretStorageKey(derived, keyContent)) return derived;
   }
   throw new Error(INVALID_RECOVERY_INPUT);
 };
