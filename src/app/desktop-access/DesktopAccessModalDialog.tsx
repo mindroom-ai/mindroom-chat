@@ -412,6 +412,7 @@ export function DesktopAccessModal({
     }
 
     if (pairedController && snapshot) {
+      const showReconnectForFull = needsReconnectForFull || busyAction === 'pair';
       return (
         <>
           <div className={css.ModalBody}>
@@ -549,7 +550,7 @@ export function DesktopAccessModal({
                     fill="Soft"
                     disabled={busy}
                     before={
-                      busyAction === (needsReconnectForFull ? 'pair' : 'update') ? (
+                      busyAction === (showReconnectForFull ? 'pair' : 'update') ? (
                         <Spinner size="100" />
                       ) : undefined
                     }
@@ -570,7 +571,7 @@ export function DesktopAccessModal({
                     }}
                   >
                     <Text size="B400">
-                      {needsReconnectForFull
+                      {showReconnectForFull
                         ? dt(
                             'featureUi.desktopAccess.actions.reconnectForFull',
                             'Reconnect for Full Access'

@@ -220,11 +220,8 @@ export const applyFinishSetup = async (
   const current = ctx.getLatest() ?? (await ctx.getStatus());
   if (req.mode === 'full') {
     const expectedBinding = requireConsentBinding(current, req.controllerKey);
-    const apps = unique([
-      ...current.config.allowed_app_ids,
-      'primary-screen',
-      ...(req.allowedAppIds ?? []),
-    ]);
+    const baseApps = req.allowedAppIds ?? current.config.allowed_app_ids;
+    const apps = unique([...baseApps, 'primary-screen']);
     const roots = unique(req.fileRoots ?? current.config.file_roots);
     const satisfied =
       isBridgeRunning(current) &&

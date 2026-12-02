@@ -770,6 +770,26 @@ describe('DesktopAccessModal', () => {
         expect.any(AbortSignal)
       );
 
+      if (view === 'Manage') {
+        // The helper can publish the new pairing ID before Full Access is granted.
+        vi.mocked(access.status).mockResolvedValueOnce({
+          ok: true,
+          value: makeSnapshot({
+            controllers: [controller],
+            accessibility: 'granted',
+            screenRecording: 'granted',
+          }),
+        });
+        await act(async () => {
+          mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
+        });
+        expect(screen.getByText('Restricted access active on this Mac.')).toBeTruthy();
+        expect(
+          screen.getByRole<HTMLButtonElement>('button', { name: 'Reconnect for Full Access' })
+            .disabled
+        ).toBe(true);
+      }
+
       completePairing(
         makeSnapshot({
           controllers: [controller],
@@ -873,6 +893,43 @@ describe('DesktopAccessModal', () => {
       findPairedController(snapshot, '@mindroom_assistant:server-a.test', '@alice:server-a.test')
         ?.controller_key
     ).toBe('ctrl:server-a');
+  });
+
+  it('prefers Full Access, then a modern pairing, over an older pairing for the same agent and requester', () => {
+    const legacy = {
+      controller_key: 'ctrl:legacy',
+      pairing_id: null,
+      user_id: '@mindroom_code:example.org',
+      device_id: 'DEV1',
+      ed25519: 'KEY1',
+      allowed_requester_ids: ['@alice:example.org'],
+      allowed_agent_names: ['code'],
+    };
+    const modern = {
+      ...legacy,
+      controller_key: 'ctrl:modern',
+      pairing_id: 'pair-2',
+      device_id: 'DEV2',
+    };
+    const full = {
+      ...modern,
+      controller_key: 'ctrl:full',
+      pairing_id: 'pair-3',
+      device_id: 'DEV3',
+    };
+    const match = (snapshot: DesktopAccessSnapshot) =>
+      findPairedController(snapshot, legacy.user_id, '@alice:example.org')?.controller_key;
+    const controllers = [legacy, modern, full];
+    expect(match(makeSnapshot({ controllers: [legacy] }))).toBe(legacy.controller_key);
+    expect(match(makeSnapshot({ controllers }))).toBe(modern.controller_key);
+    expect(
+      match(
+        makeSnapshot({
+          controllers,
+          consent: { [full.controller_key]: { mode: 'full', grantedAt: 2000 } },
+        })
+      )
+    ).toBe(full.controller_key);
   });
 
   it('keeps Full screen off when reopening a shell-only config and drops GUI control to Observe only when turning Full screen off with no apps', async () => {

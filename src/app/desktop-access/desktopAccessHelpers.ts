@@ -129,7 +129,7 @@ export const getRoomMindroomAgents = (mx: MatrixClient, roomId: string): RoomMin
 
 /**
  * Finds the paired controller entry for an agent by exact Matrix user ID and, when provided,
- * matching allowed requester ID.
+ * matching allowed requester ID. Prefer active consent, then a modern pairing.
  */
 export const findPairedController = (
   snapshot: DesktopAccessSnapshot | null,
@@ -137,10 +137,15 @@ export const findPairedController = (
   requesterId?: string
 ): DesktopAccessControllerConfig | undefined => {
   const controllers = snapshot?.status?.config.controllers ?? [];
-  return controllers.find(
+  const matches = controllers.filter(
     (ctrl) =>
       ctrl.user_id === agentUserId &&
       (requesterId === undefined || ctrl.allowed_requester_ids.includes(requesterId))
+  );
+  return (
+    matches.find((ctrl) => isControllerFullAccess(snapshot, ctrl.controller_key)) ??
+    matches.find((ctrl) => !controllerNeedsReconnectForFullAccess(ctrl)) ??
+    matches[0]
   );
 };
 

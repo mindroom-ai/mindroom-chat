@@ -2531,7 +2531,7 @@ describe('desktopAccess', () => {
     ]);
   });
 
-  it('respects explicit fileRoots in finishSetup even when mode is full and preserves them when omitted', async () => {
+  it('preserves omitted app IDs and roots and replaces explicit ones in full finishSetup', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
     electronMocks.Tray.mockImplementation(function () {
@@ -2554,7 +2554,7 @@ describe('desktopAccess', () => {
             allowed_agent_names: ['code'],
           },
         ],
-        allowed_app_ids: ['primary-screen'],
+        allowed_app_ids: ['com.apple.Safari'],
         file_roots: ['/Users/demo/old'],
         shell_enabled: true,
       },
@@ -2591,18 +2591,7 @@ describe('desktopAccess', () => {
     await access.start();
     fake.calls.length = 0;
 
-    // Explicit fileRoots replaces existing roots instead of unioning.
-    access.noteGesture();
-    const replaced = await access.finishSetup({
-      controllerKey: 'ctrl-full-roots',
-      agentName: 'Code',
-      mode: 'full',
-      fileRoots: ['/Users/demo/new'],
-    });
-    expect(replaced.ok).toBe(true);
-    expect(fake.currentStatus().config.file_roots).toEqual(['/Users/demo/new']);
-
-    // Omitting fileRoots preserves the existing roots.
+    // Manage leaves the current apps and roots intact while enabling full-screen access.
     access.noteGesture();
     const preserved = await access.finishSetup({
       controllerKey: 'ctrl-full-roots',
@@ -2610,6 +2599,23 @@ describe('desktopAccess', () => {
       mode: 'full',
     });
     expect(preserved.ok).toBe(true);
+    expect(fake.currentStatus().config.allowed_app_ids).toEqual([
+      'com.apple.Safari',
+      'primary-screen',
+    ]);
+    expect(fake.currentStatus().config.file_roots).toEqual(['/Users/demo/old']);
+
+    // Edit limits replaces both lists instead of unioning with the old ones.
+    access.noteGesture();
+    const replaced = await access.finishSetup({
+      controllerKey: 'ctrl-full-roots',
+      agentName: 'Code',
+      mode: 'full',
+      allowedAppIds: ['primary-screen'],
+      fileRoots: ['/Users/demo/new'],
+    });
+    expect(replaced.ok).toBe(true);
+    expect(fake.currentStatus().config.allowed_app_ids).toEqual(['primary-screen']);
     expect(fake.currentStatus().config.file_roots).toEqual(['/Users/demo/new']);
   });
 
