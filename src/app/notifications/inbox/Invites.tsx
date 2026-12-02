@@ -106,6 +106,8 @@ type InviteTraits = {
   isPublic: boolean;
   /** The inviter's `mxc://` avatar, which a direct chat shows as its own. */
   senderAvatar?: string;
+  /** Fallback metadata is not complete enough for bulk acceptance. */
+  incomplete?: true;
 };
 
 /** One pending invite, read from the stripped state the server sent with it. */
@@ -162,10 +164,18 @@ export const safeMakeInviteData = (mx: MatrixClient, room: Room): InviteData => 
   try {
     return makeInviteData(mx, room, room.isSpaceRoom());
   } catch {
+    let roomName = room.roomId;
+    try {
+      const name = room.name;
+      if (typeof name === 'string' && name) roomName = name;
+    } catch {
+      // If the name cannot be read either, keep the room ID.
+    }
     return {
       room,
       roomId: room.roomId,
-      roomName: room.roomId,
+      roomName,
+      incomplete: true,
       isSpace: false,
       isDirect: false,
       isEncrypted: false,
@@ -447,6 +457,9 @@ export function Invites() {
   const category =
     pickedCategory ?? INVITE_CATEGORIES.find((candidate) => counts[candidate] > 0) ?? 'primary';
   const shownInvites = invites.filter((_, index) => categories[index] === category);
+  const bulkAcceptable = shownInvites.filter(
+    (invite) => !invite.incomplete && !hasBadWords(invite)
+  );
 
   // A direct chat opens under Direct Messages before sync reports the m.direct entry for it.
   const handleNavigate = (roomId: string, isSpace: boolean, isDirect?: boolean) => {
@@ -460,14 +473,14 @@ export function Invites() {
     try {
       await acceptInvites(
         client,
-        shownInvites.filter((invite) => !hasBadWords(invite)).map((invite) => invite.room)
+        bulkAcceptable.map((invite) => invite.room)
       );
     } finally {
       setAcceptingAll(false);
     }
   };
 
-  const acceptAllShown = category !== 'spam' && shownInvites.length > 1;
+  const acceptAllShown = category !== 'spam' && bulkAcceptable.length > 1;
   const header = (
     <PageHeader balance>
       <PhoneBackButton to={ACTIVITY_PATH} />
