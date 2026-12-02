@@ -52,6 +52,7 @@ public class MainActivity extends BridgeActivity {
             }
         });
         super.onCreate(savedInstanceState);
+        // Apply edge-to-edge after StatusBar has set its legacy layout flags.
         EdgeToEdge.enable(this);
         MindRoomNotificationChannels.ensureCreated(this);
     }

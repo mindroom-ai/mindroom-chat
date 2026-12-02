@@ -24,8 +24,6 @@ end
 
 target 'App' do
   capacitor_pods
-  # Keep the iOS Cordova pod outside the block that cap sync regenerates.
-  pod 'CapacitorCordova', :path => '../../node_modules/@capacitor/ios'
 end
 
 post_install do |installer|

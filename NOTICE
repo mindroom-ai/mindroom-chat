@@ -143,7 +143,7 @@ Capacitor native project templates
     android/app/proguard-rules.pro, android/gradle.properties,
     android/gradle/wrapper/gradle-wrapper.properties, android/gradlew,
     android/gradlew.bat, android/gradle/wrapper/gradle-wrapper.jar,
-    android/settings.gradle, android/variables.gradle,
+    android/settings.gradle,
     and under android/app/src/main/res/: layout/activity_main.xml,
     mipmap-anydpi-v26/ic_launcher.xml,
     mipmap-anydpi-v26/ic_launcher_round.xml, values/styles.xml,
@@ -151,7 +151,7 @@ Capacitor native project templates
     App.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist,
     App/Assets.xcassets/Contents.json.
   Changed from the templates, keeping template lines:
-    android/build.gradle, android/app/build.gradle,
+    android/build.gradle, android/app/build.gradle, android/variables.gradle,
     android/app/src/main/AndroidManifest.xml,
     android/app/src/main/res/values/ic_launcher_background.xml,
     android/app/src/main/res/values/strings.xml, and under ios/App/:
