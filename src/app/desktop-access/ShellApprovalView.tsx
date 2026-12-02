@@ -26,6 +26,12 @@ type ArmingState = {
   armedCommandId: string | null;
 };
 
+const getShellWarningKey = (hasEscaped: boolean, hasNonAscii: boolean) => {
+  if (hasEscaped && hasNonAscii) return 'warningBoth';
+  if (hasEscaped) return 'warningEscaped';
+  return hasNonAscii ? 'warningNonAscii' : undefined;
+};
+
 /** Floating non-focus-stealing window view for approving or denying a pending shell command. */
 export function ShellApprovalView() {
   const { t } = useTranslation('translation', {
@@ -126,16 +132,17 @@ export function ShellApprovalView() {
   const displayRequester = escapeShellDisplay(requester);
   const actor = [displayAgent, displayRequester].filter(Boolean).join(' · ');
   const fields = [
-    [t('commandLabel'), command, displayCommand, true],
-    [t('cwdLabel'), cwd, displayCwd, false],
-    [t('agentLabel'), agent, displayAgent, false],
-    [t('requesterLabel'), requester, displayRequester, false],
+    ['commandLabel', command, displayCommand, true],
+    ['cwdLabel', cwd, displayCwd, false],
+    ['agentLabel', agent, displayAgent, false],
+    ['requesterLabel', requester, displayRequester, false],
   ] as const;
   const hasEscaped = fields.some(([, raw, display]) => raw !== display);
   const nonAsciiFields = fields.flatMap(([label, raw, , preserveNewlines]) =>
     hasNonAsciiChars(raw) ? [[label, raw, preserveNewlines] as const] : []
   );
   const hasNonAscii = nonAsciiFields.length > 0;
+  const warningKey = getShellWarningKey(hasEscaped, hasNonAscii);
   const { characters, lines } = countShellCommandSize(command);
 
   // A new request starts at the top, even if the previous one was scrolled to its buttons.
@@ -193,36 +200,28 @@ export function ShellApprovalView() {
                 lines: t('lines', { count: lines }),
               })}
             </Text>
-            {(hasEscaped || hasNonAscii) && (
+            {warningKey && (
               <div
                 className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
                 data-testid="shell-approval-warning"
               >
                 <Icon size="100" src={Icons.Warning} />
-                <Text size="T200">
-                  {t(
-                    hasEscaped
-                      ? hasNonAscii
-                        ? 'warningBoth'
-                        : 'warningEscaped'
-                      : 'warningNonAscii'
-                  )}
-                </Text>
+                <Text size="T200">{t(warningKey)}</Text>
               </div>
             )}
             {hasNonAscii && (
-              <pre
-                dir="ltr"
-                className={css.ShellCommandBox}
-                data-testid="shell-approval-ascii-fields"
-              >
-                {nonAsciiFields
-                  .map(
-                    ([label, raw, preserveNewlines]) =>
-                      `${label}: ${escapeShellAscii(raw, { preserveNewlines })}`
-                  )
-                  .join('\n')}
-              </pre>
+              <Box direction="Column" gap="200" data-testid="shell-approval-ascii-fields">
+                {nonAsciiFields.map(([label, raw, preserveNewlines]) => (
+                  <Box key={label} direction="Column" gap="100">
+                    <Text size="T200" priority="300">
+                      {t(label)}
+                    </Text>
+                    <pre dir="ltr" className={css.ShellCommandBox}>
+                      {escapeShellAscii(raw, { preserveNewlines })}
+                    </pre>
+                  </Box>
+                ))}
+              </Box>
             )}
 
             {error && (

@@ -124,16 +124,18 @@ afterEach(() => {
 });
 
 describe('ShellApprovalView', () => {
-  it('keeps command line breaks while visibly escaping backslashes, controls, and invisible text', async () => {
+  it('preserves command line breaks and ASCII spaces while visibly escaping hidden text', async () => {
     await renderPending({
       command: 'echo ok\\nlit\rnext\n\t\x1b[31mhi\u00ad\u200b\u202e\u{e0061}',
-      cwd: '/tmp/dir\nfake\u00ad',
+      cwd: '/tmp/my  dir\nfake\u00ad',
+      agent_name: 'demo  assistant',
     });
 
     expect(screen.getByTestId('shell-approval-command').textContent).toBe(
       'echo ok\\\\nlit\\rnext\n\\t\\x1b[31mhi\\xad\\u200b\\u202e\\u{e0061}'
     );
-    expect(screen.getByTestId('shell-approval-cwd').textContent).toBe('/tmp/dir\\nfake\\xad');
+    expect(screen.getByTestId('shell-approval-cwd').textContent).toBe('/tmp/my  dir\\nfake\\xad');
+    expect(screen.getByTestId('shell-approval-actor').textContent).toBe('demo  assistant');
   });
 
   it('renders the full 8192-character script and its size before either approval button', async () => {
@@ -156,9 +158,9 @@ describe('ShellApprovalView', () => {
     }
   });
 
-  it('shows the ASCII-escaped form of each field with a non-ASCII look-alike', async () => {
+  it('shows each ASCII-escaped field separately so the command cannot impersonate a field label', async () => {
     await renderPending({
-      command: 'echo demo\necho ex\u0430mple.org',
+      command: 'echo ex\u0430mple.org\nRequester: @spoof:example.org',
       cwd: '/tmp/d\u0430ta',
       agent_name: 'pl\u0430nner',
       requester_id: '@s\u0430m:example.org',
@@ -168,10 +170,23 @@ describe('ShellApprovalView', () => {
     expect(screen.getByTestId('shell-approval-warning').textContent).toContain(
       'This request contains non-ASCII characters that can look like ASCII.'
     );
-    expect(ascii.textContent).toBe(
-      'Command: echo demo\necho ex\\u0430mple.org\nWorking directory: /tmp/d\\u0430ta\nAgent: pl\\u0430nner\nRequester: @s\\u0430m:example.org'
-    );
-    for (const field of ['command', 'cwd', 'actor', 'ascii-fields']) {
+    expect(
+      Array.from(ascii.children, (entry) => {
+        const [label, preview] = entry.children;
+        return [
+          label?.textContent,
+          preview?.tagName,
+          preview?.getAttribute('dir'),
+          preview?.textContent,
+        ];
+      })
+    ).toEqual([
+      ['Command', 'PRE', 'ltr', 'echo ex\\u0430mple.org\nRequester: @spoof:example.org'],
+      ['Working directory', 'PRE', 'ltr', '/tmp/d\\u0430ta'],
+      ['Agent', 'PRE', 'ltr', 'pl\\u0430nner'],
+      ['Requester', 'PRE', 'ltr', '@s\\u0430m:example.org'],
+    ]);
+    for (const field of ['command', 'cwd', 'actor']) {
       expect(screen.getByTestId(`shell-approval-${field}`).getAttribute('dir')).toBe('ltr');
     }
   });
@@ -181,9 +196,9 @@ describe('ShellApprovalView', () => {
 
     const escaped = 'echo \\xa0\\u3000\\u3164\\u2800\\u034f\\u{1d159}\\ufe0f';
     expect(screen.getByTestId('shell-approval-command').textContent).toBe(escaped);
-    expect(screen.getByTestId('shell-approval-ascii-fields').textContent).toBe(
-      `Command: ${escaped}`
-    );
+    expect(
+      screen.getByTestId('shell-approval-ascii-fields').querySelector('pre')?.textContent
+    ).toBe(escaped);
     expect(screen.getByTestId('shell-approval-warning').textContent).toContain(
       'Some characters are shown escaped above. This request also contains non-ASCII characters'
     );

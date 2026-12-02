@@ -445,6 +445,7 @@ export const ShellApprovalHeader = style({
 export const ShellIsolatedText = style({
   unicodeBidi: 'isolate',
   textAlign: 'start',
+  whiteSpace: 'pre-wrap',
   overflowWrap: 'anywhere',
 });
 
@@ -459,7 +460,6 @@ export const ShellCommandBox = style([
     border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
     fontSize: toRem(12),
     lineHeight: 1.45,
-    whiteSpace: 'pre-wrap',
     userSelect: 'text',
   },
 ]);

@@ -348,6 +348,8 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
       const scriptHead = 'echo hello\n'.repeat(39);
       const rawCommand = `${scriptHead}printf '\u001b[31mDemo Mac\u001b[0m'\t# check`;
       const expectedEscapedCommand = `${scriptHead}printf '\\x1b[31mDemo Mac\\x1b[0m'\\t# check`;
+      const cwd = path.join(storageDir, 'demo  dir');
+      fs.mkdirSync(cwd);
 
       const approvalWinPromise = app.waitForEvent('window');
       writeJsonAtomic(path.join(storageDir, 'pending-shell.json'), {
@@ -355,7 +357,7 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
         requester_id: DEMO_USER_ID,
         agent_name: DEMO_AGENT_NAME,
         command: rawCommand,
-        cwd: DEMO_PROJECT_ROOT,
+        cwd,
         expires_at_ms: Date.now() + 60_000,
         controller_key: setup.controllerKey,
       });
@@ -402,7 +404,7 @@ test('pending shell command opens floating /shell-approval/ window with escaped 
       await expect(approvalPage.getByTestId('shell-approval-warning')).toContainText(
         'shown escaped.'
       );
-      await expect(approvalPage.getByTestId('shell-approval-cwd')).toHaveText(DEMO_PROJECT_ROOT);
+      expect(await approvalPage.getByTestId('shell-approval-cwd').innerText()).toBe(cwd);
       await expect(approvalPage.getByTestId('shell-approval-actor')).toContainText(DEMO_AGENT_NAME);
 
       // The floating approval window shows without stealing focus.
