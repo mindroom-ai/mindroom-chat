@@ -1,30 +1,27 @@
 import { ipcRenderer } from 'electron';
 
-type PillRect = Pick<DOMRect, 'x' | 'y' | 'width' | 'height'>;
-
-export const isPointInsidePill = (x: number, y: number, rect: PillRect): boolean => {
-  const r = Math.min(rect.width, rect.height) / 2;
-  const cx = Math.max(rect.x + r, Math.min(x, rect.x + rect.width - r));
-  const cy = Math.max(rect.y + r, Math.min(y, rect.y + rect.height - r));
-  return r > 0 && (x - cx) ** 2 + (y - cy) ** 2 <= r ** 2;
-};
+import { isPointInsidePill } from './hudGeometry';
+import type { HudViewState } from './main/desktopControlHudView';
 
 export const setupHud = (
   pill: HTMLElement,
-  send: (channel: string, payload?: unknown) => void,
+  ipc: {
+    send(channel: string, payload?: unknown): void;
+    onState(listener: (state: HudViewState) => void): void;
+  },
   clickThrough: boolean
 ): void => {
-  let interactive = false;
-  let pointer: PointerEvent | undefined;
+  let interactive: boolean | undefined;
   let drag: { start: PointerEvent; moved: boolean } | undefined;
   let lastWidth = 0;
   let lastHeight = 0;
-  const inside = (x: number, y: number) => isPointInsidePill(x, y, pill.getBoundingClientRect());
+  const inside = (x: number, y: number) =>
+    isPointInsidePill({ x, y }, pill.getBoundingClientRect());
   const updateInteractive = (hit: boolean): void => {
     const next = Boolean(drag) || hit;
     if (!clickThrough || next === interactive) return;
     interactive = next;
-    send('desktop-hud:interactive', next);
+    ipc.send('desktop-hud:interactive', next);
   };
   const measure = (): void => {
     const rect = pill.getBoundingClientRect();
@@ -33,14 +30,27 @@ export const setupHud = (
     if (width !== lastWidth || height !== lastHeight) {
       lastWidth = width;
       lastHeight = height;
-      send('desktop-hud:size', { width, height });
+      interactive = undefined;
+      ipc.send('desktop-hud:size', { width, height });
     }
-    // Window bounds may have shifted while the mouse stayed still.
-    updateInteractive(
-      pointer !== undefined &&
-        inside(pointer.screenX - window.screenX, pointer.screenY - window.screenY)
-    );
   };
+  const label = pill.querySelector('.label');
+  const hint = pill.querySelector('.hint');
+  const stop = pill.querySelector('.stop-mini');
+  ipc.onState((state) => {
+    pill.classList.toggle('collapsed', state.collapsed);
+    pill.classList.toggle('no-hint', !state.stopHint);
+    pill.setAttribute('aria-label', state.ariaLabel);
+    if (state.tooltip) pill.title = state.tooltip;
+    else pill.removeAttribute('title');
+    if (label) label.textContent = state.label;
+    if (hint) hint.textContent = state.stopHint;
+    stop?.setAttribute('title', state.stopHint ? `Stop (${state.stopHint})` : 'Stop');
+    // Main refreshes the hit test using the system cursor after state or bounds changes.
+    // The next real pointer event must send its hit even if it matched the old state.
+    interactive = undefined;
+    measure();
+  });
 
   pill.addEventListener('pointerdown', (e) => {
     if (drag || e.button !== 0 || !inside(e.clientX, e.clientY)) return;
@@ -50,11 +60,10 @@ export const setupHud = (
     pill.classList.add('dragging');
     drag = { start: e, moved: false };
     updateInteractive(true);
-    send('desktop-hud:drag-start', { screenX: e.screenX, screenY: e.screenY });
+    ipc.send('desktop-hud:drag-start', { screenX: e.screenX, screenY: e.screenY });
   });
   window.addEventListener('pointermove', (e) => {
     if (drag && e.pointerId !== drag.start.pointerId) return;
-    pointer = e;
     if (!drag) {
       updateInteractive(inside(e.clientX, e.clientY));
       return;
@@ -63,25 +72,31 @@ export const setupHud = (
     const dy = e.screenY - drag.start.screenY;
     if (!drag.moved && Math.hypot(dx, dy) <= 3) return;
     drag.moved = true;
-    send('desktop-hud:drag-move', { dx, dy });
+    ipc.send('desktop-hud:drag-move', { dx, dy });
   });
   const endDrag = (e: PointerEvent): void => {
     if (drag?.start.pointerId !== e.pointerId) return;
     drag = undefined;
-    pointer = e;
     pill.classList.remove('dragging');
-    send('desktop-hud:drag-end');
+    ipc.send('desktop-hud:drag-end');
     updateInteractive(inside(e.clientX, e.clientY));
   };
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
   pill.addEventListener('lostpointercapture', endDrag);
-  document.addEventListener('mouseleave', () => {
-    pointer = undefined;
-    updateInteractive(false);
+  document.addEventListener('mouseleave', () => updateInteractive(false));
+  document.addEventListener('visibilitychange', () => {
+    interactive = undefined;
+    if (!document.hidden || !drag) return;
+    const { pointerId } = drag.start;
+    drag = undefined;
+    pill.classList.remove('dragging');
+    if (pill.hasPointerCapture(pointerId)) pill.releasePointerCapture(pointerId);
   });
   new ResizeObserver(measure).observe(pill);
-  window.addEventListener('resize', measure);
+  window.addEventListener('resize', () => {
+    interactive = undefined;
+  });
   measure();
   window.requestAnimationFrame(measure);
 };
@@ -93,7 +108,12 @@ document.addEventListener(
     if (pill)
       setupHud(
         pill,
-        (channel, payload) => ipcRenderer.send(channel, payload),
+        {
+          send: (channel, payload) => ipcRenderer.send(channel, payload),
+          onState: (listener) => {
+            ipcRenderer.on('desktop-hud:state', (_event, state: HudViewState) => listener(state));
+          },
+        },
         process.platform === 'darwin'
       );
   },

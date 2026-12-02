@@ -39,6 +39,7 @@ const electronMocks = vi.hoisted(() => {
       createFromBuffer: vi.fn(() => ({ setTemplateImage: vi.fn() })),
     },
     screen: {
+      getCursorScreenPoint: () => ({ x: -1, y: -1 }),
       getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
       getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
     },
@@ -4147,7 +4148,7 @@ describe('desktop control HUD integration', () => {
     expect(hudWindow.showInactive).toHaveBeenCalledTimes(1);
     const loadedUrl = hudWindow.loadURL.mock.calls[0]?.[0] as string;
     expect(decodeURIComponent(loadedUrl)).toContain('Controlling Slack');
-    expect(decodeURIComponent(loadedUrl)).toContain('class="hint">⌘⇧Esc</span>');
+    expect(decodeURIComponent(loadedUrl)).toContain('class="hint expanded-only">⌘⇧Esc</span>');
 
     // Clearing active_action lingers smoothly across rapid back-to-back actions, then hides after lingerMs.
     pushControl(null);
@@ -4160,8 +4161,11 @@ describe('desktop control HUD integration', () => {
     expect(pendingTimers.size).toBe(0);
     expect(hudWindow.hide).not.toHaveBeenCalled();
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
-    const safariUrl = hudWindow.loadURL.mock.calls[1]?.[0] as string;
-    expect(decodeURIComponent(safariUrl)).toContain('Controlling Safari');
+    expect(hudWindow.webContents.send).toHaveBeenLastCalledWith(
+      'desktop-hud:state',
+      expect.objectContaining({ label: 'Controlling Safari' })
+    );
+    expect(hudWindow.loadURL).toHaveBeenCalledOnce();
 
     pushControl(null);
     advanceTimers(HUD_DEFAULT_LINGER_MS - 1);

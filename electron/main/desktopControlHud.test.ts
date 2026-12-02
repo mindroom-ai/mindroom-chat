@@ -14,6 +14,7 @@ const electronMocks = vi.hoisted(() => ({
     unregister: vi.fn(),
   },
   screen: {
+    getCursorScreenPoint: () => ({ x: -1, y: -1 }),
     getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
   },
 }));
@@ -21,18 +22,21 @@ const electronMocks = vi.hoisted(() => ({
 vi.mock('electron', () => electronMocks);
 
 import {
-  HUD_CSP,
   HUD_DEFAULT_LINGER_MS,
   HUD_STOP_ACCELERATOR,
-  HUD_STOP_URL,
-  HUD_TOGGLE_COLLAPSE_URL,
-  buildDesktopControlHudHtml,
   createDesktopControlHud,
-  deriveDesktopControlHudState,
   type DesktopControlHudBounds,
   type DesktopControlHudTimer,
   type DesktopControlHudWindow,
 } from './desktopControlHud';
+import {
+  HUD_CSP,
+  HUD_STOP_URL,
+  HUD_TOGGLE_COLLAPSE_URL,
+  buildDesktopControlHudHtml,
+  deriveDesktopControlHudState,
+  type HudViewState,
+} from './desktopControlHudView';
 
 type StatusPatch = Partial<{
   config: Partial<DesktopAccessHelperStatus['config']>;
@@ -195,6 +199,7 @@ const makeFakeHudWindow = (): FakeHudWindow => {
       return windowOpenHandler;
     },
     webContents: {
+      send: vi.fn(),
       setWindowOpenHandler: vi.fn((handler: (details: { url: string }) => { action: 'deny' }) => {
         windowOpenHandler = handler;
       }),
@@ -434,9 +439,11 @@ describe('buildDesktopControlHudHtml', () => {
     expect(html).toContain(
       'aria-label="MindRoom is controlling &lt;App &amp; &quot;Test&quot;&gt;"'
     );
-    expect(html).toContain('class="label">Controlling &lt;App &amp; &quot;Test&quot;&gt;');
-    expect(html).toContain('class="hint">⌘⇧Esc');
-    expect(html).toContain(`class="stop" href="${HUD_STOP_URL}"`);
+    expect(html).toContain(
+      'class="label expanded-only">Controlling &lt;App &amp; &quot;Test&quot;&gt;'
+    );
+    expect(html).toContain('class="hint expanded-only">⌘⇧Esc');
+    expect(html).toContain(`class="stop expanded-only" href="${HUD_STOP_URL}"`);
     expect(html).toContain('aria-label="Minimize control pill"');
     expect(html).toContain('class="mr-mark" viewBox="152 112 720 720"');
     expect(html).toContain('<g class="mr-cube">');
@@ -450,16 +457,16 @@ describe('buildDesktopControlHudHtml', () => {
     expect(html).toContain('@media (prefers-color-scheme: light)');
   });
 
-  it('renders only compact controls with descriptive tooltips in micro mode', () => {
+  it('shows only compact controls with descriptive tooltips in micro mode', () => {
     const html = buildDesktopControlHudHtml('Controlling Safari', 'Ctrl+Shift+Esc', true, 'linux');
     expect(html).toContain('class="pill collapsed"');
     expect(html).toContain('title="MindRoom is controlling Safari · Ctrl+Shift+Esc"');
-    expect(html).toContain(`class="stop-mini" href="${HUD_STOP_URL}"`);
+    expect(html).toContain(`class="stop-mini compact-only" href="${HUD_STOP_URL}"`);
     expect(html).toContain('aria-label="Stop MindRoom control" title="Stop (Ctrl+Shift+Esc)"');
     expect(html).toContain(`href="${HUD_TOGGLE_COLLAPSE_URL}"`);
     expect(html).toContain('aria-label="Expand control pill"');
-    expect(html).not.toContain('class="label"');
-    expect(html).not.toContain('class="grip"');
+    expect(html).toContain('.pill.collapsed .expanded-only');
+    expect(html).toContain('.pill.collapsed .compact-only{display:inline-flex}');
     expect(html).not.toContain('<script');
     expect(html).toContain('body{padding:0px 0px 0px 0px}');
   });
@@ -577,9 +584,11 @@ describe('createDesktopControlHud', () => {
     hud.update(makeActiveSnapshot('screenshot'));
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
     expect(fakeWin.setBounds).not.toHaveBeenCalled();
-    expect(fakeWin.loadURL).toHaveBeenCalledTimes(2);
-    const updatedHtml = decodeDataUrlHtml(fakeWin.loadURL.mock.calls[1]?.[0] as string);
-    expect(updatedHtml).toContain('Controlling your Mac');
+    expect(fakeWin.loadURL).toHaveBeenCalledOnce();
+    expect(fakeWin.webContents.send).toHaveBeenLastCalledWith(
+      'desktop-hud:state',
+      expect.objectContaining({ label: 'Controlling your Mac' })
+    );
 
     // Revoking control hides the window and unregisters the shortcut immediately (0ms).
     hud.update(
@@ -644,8 +653,10 @@ describe('createDesktopControlHud', () => {
     expect(hud.isVisible()).toBe(true);
     expect(fakeWin.hide).not.toHaveBeenCalled();
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
-    const notesHtml = decodeDataUrlHtml(fakeWin.loadURL.mock.calls[1]?.[0] as string);
-    expect(notesHtml).toContain('Controlling Notes');
+    expect(fakeWin.webContents.send).toHaveBeenLastCalledWith(
+      'desktop-hud:state',
+      expect.objectContaining({ label: 'Controlling Notes' })
+    );
 
     // Action 2 completes -> fresh linger starts; stays visible until full lingerMs elapses.
     hud.update(idleControl);
@@ -786,6 +797,7 @@ describe('createDesktopControlHud', () => {
     const onStop = vi.fn();
     const secondary = { x: 1440, y: -100, width: 1100, height: 800 };
     const nearest = vi.fn((p: Electron.Point) => (p.x >= secondary.x ? secondary : workArea));
+    const cursor = { x: -1, y: -1 };
     const createWindow = vi.fn((_options: Electron.BrowserWindowConstructorOptions) => panel);
     const hud = createDesktopControlHud({
       onStop,
@@ -797,24 +809,42 @@ describe('createDesktopControlHud', () => {
       unregisterStopShortcut: vi.fn(),
       getPrimaryDisplayWorkArea: () => workArea,
       getDisplayWorkAreaForPoint: nearest,
+      getCursorScreenPoint: () => cursor,
       setTimeout: timers.setTimeout,
       clearTimeout: timers.clearTimeout,
     });
     const send = (name: string, payload?: unknown, sender: unknown = panel.webContents) => {
       ipc.emit(`desktop-hud:${name}`, { sender }, payload);
     };
-    const rendered = () => decodeDataUrlHtml(panel.loadURL.mock.lastCall?.[0] ?? '');
+    const expectState = (state: Partial<HudViewState>) => {
+      expect(panel.webContents.send).toHaveBeenLastCalledWith(
+        'desktop-hud:state',
+        expect.objectContaining(state)
+      );
+    };
     const navigate = (url: string) => {
       const event = { preventDefault: vi.fn() };
       panel.webContentsEmitter.emit('will-navigate', event, url);
       expect(event.preventDefault).toHaveBeenCalledOnce();
     };
     hud.update(makeActiveSnapshot());
-    return { hud, panel, ipc, timers, onStop, nearest, createWindow, send, rendered, navigate };
+    return {
+      hud,
+      panel,
+      ipc,
+      timers,
+      onStop,
+      nearest,
+      createWindow,
+      send,
+      expectState,
+      navigate,
+      cursor,
+    };
   };
 
   it('trusts only HUD IPC with valid payloads and stays interactive only over the pill or during capture', () => {
-    const { hud, panel, ipc, createWindow, send } = makeInteractiveHud();
+    const { hud, panel, ipc, createWindow, send, cursor } = makeInteractiveHud();
     const start = { screenX: 720, screenY: 52 };
     expect(createWindow.mock.lastCall?.[0].webPreferences?.preload).toBe('/app/hudPreload.cjs');
     expect(panel.setIgnoreMouseEvents.mock.calls).toEqual([[true, { forward: true }]]);
@@ -825,6 +855,7 @@ describe('createDesktopControlHud', () => {
     send('size', { width: 200, height: 34 });
     expect(panel.getBounds()).toEqual({ x: 608, y: 35, width: 224, height: 56 });
     expect(panel.showInactive).toHaveBeenCalledOnce();
+    Object.assign(cursor, { x: 720, y: 52 });
     send('interactive', true, {});
     send('interactive', 'true');
     send('drag-start', start, {});
@@ -835,6 +866,7 @@ describe('createDesktopControlHud', () => {
 
     send('interactive', true);
     send('drag-start', start);
+    cursor.y = 10;
     send('interactive', false);
     send('drag-move', { dx: 30, dy: 60 }, {});
     send('drag-move', { dx: Infinity, dy: 60 });
@@ -852,6 +884,49 @@ describe('createDesktopControlHud', () => {
     expect(ipc.eventNames()).toEqual([]);
   });
 
+  it('keeps Stop clickable for a stationary cursor when the compact target changes', () => {
+    const { hud, panel, send, cursor, navigate, expectState } = makeInteractiveHud();
+    Object.assign(cursor, { x: 716, y: 58 }); // Over compact Stop after minimizing.
+    send('size', { width: 200, height: 34 });
+    navigate(HUD_TOGGLE_COLLAPSE_URL);
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+    panel.setIgnoreMouseEvents.mockClear();
+
+    hud.update(makeActiveSnapshot({ label: 'Safari' }));
+    expectState({ label: 'Controlling Safari', collapsed: true });
+    expect(panel.setIgnoreMouseEvents).not.toHaveBeenCalled();
+    expect(panel.loadURL).toHaveBeenCalledOnce();
+    hud.dispose();
+  });
+
+  it('passes clicks through immediately when collapsing moves the pill away from a stationary cursor', () => {
+    const { hud, panel, send, cursor, navigate } = makeInteractiveHud();
+    Object.assign(cursor, { x: 798, y: 58 }); // Over expanded Stop but beyond the compact edge.
+    send('size', { width: 200, height: 34 });
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+    navigate(HUD_TOGGLE_COLLAPSE_URL);
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+    expect(panel.loadURL).toHaveBeenCalledOnce();
+    hud.dispose();
+  });
+
+  it('flushes the latest target once measured and re-shows the same app without another size report', () => {
+    const { hud, panel, send, timers, expectState } = makeInteractiveHud();
+    const action = makeActiveSnapshot({ label: 'Safari' });
+    hud.update(action);
+    expect(panel.webContents.send).not.toHaveBeenCalled();
+    send('size', { width: 200, height: 34 });
+    expectState({ label: 'Controlling Safari' });
+    expect(panel.showInactive).toHaveBeenCalledOnce();
+    hud.update(makeSnapshot());
+    timers.advanceBy(HUD_DEFAULT_LINGER_MS);
+    expect(panel.isVisible()).toBe(false);
+    hud.update(action);
+    expect(panel.showInactive).toHaveBeenCalledTimes(2);
+    expect(panel.loadURL).toHaveBeenCalledOnce();
+    hud.dispose();
+  });
+
   it('sizes the Linux window to exactly the measured pill without using ignore-mouse-events', () => {
     const { hud, panel, send } = makeInteractiveHud('linux');
     send('size', { width: 245, height: 34 });
@@ -862,14 +937,15 @@ describe('createDesktopControlHud', () => {
   });
 
   it('clamps only the visible pill across displays, finishes the drag before hiding, and reclamps on show', () => {
-    const { hud, panel, timers, nearest, send } = makeInteractiveHud();
+    const { hud, panel, timers, nearest, send, expectState } = makeInteractiveHud();
     send('size', { width: 200, height: 34 });
     send('drag-start', { screenX: 720, screenY: 52 });
     send('drag-move', { dx: 1900, dy: 950 });
     expect(nearest).toHaveBeenLastCalledWith({ x: 2620, y: 1010 });
     expect(panel.getBounds()).toEqual({ x: 2328, y: 658, width: 224, height: 56 });
     hud.update(makeActiveSnapshot({ label: 'Safari' }));
-    expect(panel.loadURL).toHaveBeenCalledOnce(); // The captured pointer outlives action changes.
+    expectState({ label: 'Controlling Safari' }); // The update is sent while capture is still active.
+    expect(panel.loadURL).toHaveBeenCalledOnce();
     hud.update(makeSnapshot());
     timers.advanceBy(HUD_DEFAULT_LINGER_MS);
     expect(hud.isVisible()).toBe(true);
@@ -916,27 +992,27 @@ describe('createDesktopControlHud', () => {
   );
 
   it('remembers micro mode during linger and between actions, but resets it on Stop and revocation', () => {
-    const { hud, timers, onStop, send, rendered, navigate } = makeInteractiveHud();
+    const { hud, timers, onStop, send, expectState, navigate } = makeInteractiveHud();
     const active = makeActiveSnapshot();
     send('size', { width: 200, height: 34 });
     hud.update(makeSnapshot());
     navigate(HUD_TOGGLE_COLLAPSE_URL);
-    expect(rendered()).toContain('class="pill collapsed"');
+    expectState({ collapsed: true });
     hud.update(makeActiveSnapshot({ label: 'Safari' }));
-    expect(rendered()).toContain('title="MindRoom is controlling Safari · ⌘⇧Esc"');
+    expectState({ tooltip: 'MindRoom is controlling Safari · ⌘⇧Esc' });
     hud.update(makeSnapshot());
     timers.advanceBy(HUD_DEFAULT_LINGER_MS);
     hud.update(active);
     send('size', { width: 90, height: 30 });
-    expect(rendered()).toContain('class="pill collapsed"');
+    expectState({ collapsed: true });
     navigate(HUD_STOP_URL);
     expect(onStop).toHaveBeenCalledOnce();
     hud.update(active);
-    expect(rendered()).not.toContain('class="pill collapsed"');
+    expectState({ collapsed: false });
     navigate(HUD_TOGGLE_COLLAPSE_URL);
     hud.update(makeSnapshot({ helperRunning: false }));
     hud.update(active);
-    expect(rendered()).not.toContain('class="pill collapsed"');
+    expectState({ collapsed: false });
     hud.dispose();
   });
 
