@@ -24,6 +24,8 @@ const electronMocks = vi.hoisted(() => {
       showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: ['/Users/test/Projects'] })),
     },
     ipcMain: {
+      on: vi.fn(),
+      removeListener: vi.fn(),
       handle: vi.fn(
         (channel: string, listener: (event: unknown, ...args: unknown[]) => Promise<unknown>) => {
           ipcHandlers.set(channel, listener);
@@ -455,6 +457,7 @@ const makeFakeBrowserWindow = () => {
     setMinimumSize: vi.fn(),
     setBounds: vi.fn(),
     setAlwaysOnTop: vi.fn(),
+    setIgnoreMouseEvents: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
     loadURL: vi.fn((_url?: string) => Promise.resolve()),
   });
@@ -4143,8 +4146,8 @@ describe('desktop control HUD integration', () => {
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
     expect(hudWindow.showInactive).toHaveBeenCalledTimes(1);
     const loadedUrl = hudWindow.loadURL.mock.calls[0]?.[0] as string;
-    expect(decodeURIComponent(loadedUrl)).toContain('MindRoom is controlling Slack');
-    expect(decodeURIComponent(loadedUrl)).toContain('⌘⇧Esc to stop');
+    expect(decodeURIComponent(loadedUrl)).toContain('Controlling Slack');
+    expect(decodeURIComponent(loadedUrl)).toContain('class="hint">⌘⇧Esc</span>');
 
     // Clearing active_action lingers smoothly across rapid back-to-back actions, then hides after lingerMs.
     pushControl(null);
@@ -4158,7 +4161,7 @@ describe('desktop control HUD integration', () => {
     expect(hudWindow.hide).not.toHaveBeenCalled();
     expect(registerStopShortcut).toHaveBeenCalledTimes(1);
     const safariUrl = hudWindow.loadURL.mock.calls[1]?.[0] as string;
-    expect(decodeURIComponent(safariUrl)).toContain('MindRoom is controlling Safari');
+    expect(decodeURIComponent(safariUrl)).toContain('Controlling Safari');
 
     pushControl(null);
     advanceTimers(HUD_DEFAULT_LINGER_MS - 1);
