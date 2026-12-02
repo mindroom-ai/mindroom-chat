@@ -49,6 +49,13 @@ const costCaches = new WeakMap<
   MatrixClient,
   { entries: Map<string, CacheEntry>; dispose: () => void }
 >();
+const activeCacheDisposers = new Set<() => void>();
+
+export const disposeConversationCostCaches = () => {
+  for (const dispose of activeCacheDisposers) dispose();
+};
+import.meta.hot?.dispose(disposeConversationCostCaches);
+
 const cacheKey = ({ room, threadId, cutoffEventId, viewerId, ignoredUserIds }: CacheArgs) =>
   JSON.stringify([room.roomId, threadId, cutoffEventId, viewerId, [...ignoredUserIds].sort()]);
 
@@ -161,10 +168,12 @@ const costCache = (mx: MatrixClient, shutdown: AbortSignal) => {
     mx.off(ClientEvent.AccountData, onAccountData);
     shutdown.removeEventListener('abort', dispose);
     costCaches.delete(mx);
+    activeCacheDisposers.delete(dispose);
   }
   mx.on(ClientEvent.AccountData, onAccountData);
   shutdown.addEventListener('abort', dispose, { once: true });
   costCaches.set(mx, { entries, dispose });
+  activeCacheDisposers.add(dispose);
   return entries;
 };
 

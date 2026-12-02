@@ -254,7 +254,10 @@ const readHop = async (
       if (!recursive || signal.aborted) return emptyHistory();
       const [err, result] = recursive;
       if (isThreadHistoryUnavailable(err)) return unavailableHistory();
-      complete &&= !!result && !result.nextBatchToken && result.includesNestedRelations;
+      if (!result || result.nextBatchToken || !result.includesNestedRelations) {
+        complete = false;
+        for (const id of needsEditLookup) supersedableIds.add(id);
+      }
       fetchedEdits = result?.events ?? [];
     }
   }

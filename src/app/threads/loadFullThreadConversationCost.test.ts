@@ -17,6 +17,7 @@ import { createBackfillScheduler } from '../event-store/engine/backfillScheduler
 import { threadForkContent } from '../event-store/threads/threadFork';
 import type { CostRead } from '../event-store/threads/useThreadConversationCost';
 import {
+  disposeConversationCostCaches,
   peekCachedConversationCost,
   watchConversationCost,
 } from './loadFullThreadConversationCost';
@@ -208,6 +209,27 @@ it.each([
   expect(peekCachedConversationCost(args)).toBeUndefined();
   expect(mx.listenerCount(ClientEvent.Event)).toBe(listeners);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it('clears the cost cache and detaches its client listeners on hot disposal', async () => {
+  const { args, mx, scheduler, controller, fetch, start, total } = fixture();
+  const listeners = mx.listenerCount(ClientEvent.Event);
+  fetch.mockResolvedValue(nested(reply('$two', 2, 3)));
+  try {
+    start();
+    await vi.waitFor(() => expect(total()).toBe(3));
+    controller.abort();
+    expect(peekCachedConversationCost(args)?.cost?.complete).toBe(true);
+    expect(mx.listenerCount(ClientEvent.Event)).toBe(listeners + 1);
+
+    disposeConversationCostCaches();
+
+    expect(peekCachedConversationCost(args)).toBeUndefined();
+    expect(mx.listenerCount(ClientEvent.Event)).toBe(listeners);
+  } finally {
+    controller.abort();
+    scheduler.abortAll();
+  }
 });
 
 it.each(['incomplete', 'failed', 'unreadable'] as const)(

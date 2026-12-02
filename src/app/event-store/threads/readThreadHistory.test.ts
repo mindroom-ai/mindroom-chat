@@ -320,7 +320,7 @@ it('never certifies a shallow response or an offline fallback', async () => {
   expect(cost(shallow)).toMatchObject({
     historyComplete: false,
     complete: false,
-    replies: [{ eventId: '$server', usd: 2 }],
+    replies: [],
   });
   const offline = await read({ liveEvents: [loaded] });
   expect(cost(offline)).toMatchObject({
@@ -330,19 +330,37 @@ it('never certifies a shallow response or an offline fallback', async () => {
   });
 });
 
-it('excludes supersedable spend even after an exhausted shallow response', async () => {
-  const { fetch, read } = fixture();
-  const one = reply('$one', 2, 5);
-  const live = new MatrixEvent(structuredClone(one));
-  live.makeReplaced(new MatrixEvent(edit('$correction', 3, '$one', run(1))));
-  const page = { chunk: [one, reply('$two', 4, 2)], recursion_depth: 0 };
-  fetch.mockResolvedValue(page);
-  const subtotal = cost(await read({ liveEvents: [live] }));
-  expect(subtotal?.historyComplete).toBe(false);
-  expect(subtotal?.byEventId.get('$two')).toEqual({ usd: 2, replyCount: 1, hasUnknownCost: true });
-});
+it.each(['failed', 'shallow', 'partial'] as const)(
+  'withholds unverified offscreen prices after a %s recursive lookup',
+  async (outcome) => {
+    const { fetch, read } = fixture();
+    const chunk = [reply('$two', 4, 2), reply('$one', 2, 5)];
+    fetch.mockResolvedValueOnce({ chunk });
+    if (outcome === 'shallow') {
+      const page = { chunk, recursion_depth: 1 };
+      fetch.mockResolvedValueOnce(page);
+    } else {
+      if (outcome === 'partial')
+        fetch.mockResolvedValueOnce({ ...nested(...chunk), next_batch: 'older' });
+      fetch.mockRejectedValueOnce(new HTTPError('upstream', 503));
+    }
 
-it('excludes an offscreen reply superseded by a synced edit on an exhausted shallow read', async () => {
+    const history = await read();
+    expect(history.complete).toBe(false);
+    expect(history.supersedableIds).toEqual(new Set(['$root', '$one', '$two']));
+    expect(cost(history)?.byEventId.get('$two')).toEqual({
+      usd: 0,
+      replyCount: 0,
+      hasUnknownCost: true,
+    });
+
+    const correction = edit('$correction', 3, '$one', run(1));
+    fetch.mockResolvedValueOnce({ chunk }).mockResolvedValueOnce(nested(...chunk, correction));
+    expect(cost(await read())?.byEventId.get('$two')?.usd).toBe(3);
+  }
+);
+
+it('excludes an offscreen reply superseded by a synced edit on a partial read', async () => {
   const {
     sources: { mx },
     fetch,
@@ -351,8 +369,10 @@ it('excludes an offscreen reply superseded by a synced edit on an exhausted shal
   const stop = keepSyncedEdits(mx);
   try {
     mx.emit(ClientEvent.Event, new MatrixEvent(edit('$correction', 3, '$one', run(1))));
-    const page = { chunk: [reply('$one', 2, 5), reply('$two', 4, 2)], recursion_depth: 0 };
-    fetch.mockResolvedValue(page);
+    const chunk = [reply('$one', 2, 5), reply('$two', 4, 2)];
+    fetch
+      .mockResolvedValueOnce({ chunk, next_batch: 'older' })
+      .mockRejectedValueOnce(new HTTPError('upstream', 503));
     const subtotal = cost(await read());
     expect(subtotal?.historyComplete).toBe(false);
     expect(subtotal?.byEventId.get('$two')).toEqual({
@@ -693,7 +713,7 @@ it('settles on abort with a pending page and root without cancelling another Det
           request?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
         })
     )
-    .mockResolvedValueOnce(nested(reply('$two', 2, 2)));
+    .mockResolvedValue(nested(reply('$two', 2, 2)));
   const first = read({ scheduler, signal: closing.signal });
   await vi.waitFor(() => expect(request).toBeDefined());
   const second = read({ scheduler });
