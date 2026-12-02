@@ -1,5 +1,7 @@
 package com.mindroom_ai.app;
 
+import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.ViewGroup;
@@ -53,7 +55,25 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         // Set layout after StatusBar loads, without resetting SystemBars icon contrast on rotation.
         WindowCompat.enableEdgeToEdge(getWindow());
+        updateNavigationBarContrast(getResources().getConfiguration().uiMode);
         MindRoomNotificationChannels.ensureCreated(this);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        updateNavigationBarContrast(newConfig.uiMode);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void updateNavigationBarContrast(int uiMode) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getWindow().setNavigationBarContrastEnforced(true);
+        } else {
+            // Match AndroidX's legacy scrims without changing icon contrast.
+            boolean dark = (uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+            getWindow().setNavigationBarColor(dark ? 0x801B1B1B : 0xE6FFFFFF);
+        }
     }
 
     static boolean recordRenderProcessRecovery(long nowMs) {
