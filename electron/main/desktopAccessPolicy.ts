@@ -160,12 +160,16 @@ const configureAndStart = async (
     shellEnabled: boolean;
     finish: boolean;
     start: boolean;
-  }
+  },
+  expectedBinding?: { controllerKey: string; binding: DesktopAccessConsentBinding }
 ): Promise<DesktopAccessHelperStatus> => {
   let status = ctx.getLatest() ?? (await ctx.getStatus());
   if (isBridgeRunning(status)) {
     await ctx.client.request('stop', {});
     status = ctx.getLatest() ?? (await ctx.getStatus());
+  }
+  if (expectedBinding) {
+    assertConsentBindingUnchanged(expectedBinding.binding, status, expectedBinding.controllerKey);
   }
   if (!sameSet(desired.apps, status.config.allowed_app_ids)) {
     await ctx.client.request('set_allowed_apps', {
@@ -200,6 +204,9 @@ const configureAndStart = async (
     status = ctx.getLatest() ?? (await ctx.getStatus());
   }
   if (desired.start && status.config.enabled && hasLocalCapability(status.config)) {
+    if (expectedBinding) {
+      assertConsentBindingUnchanged(expectedBinding.binding, status, expectedBinding.controllerKey);
+    }
     await ctx.client.request('start', {});
     status = ctx.getLatest() ?? (await ctx.getStatus());
   }
@@ -230,13 +237,11 @@ export const applyFinishSetup = async (
       ctx.saveFullConsent(req.controllerKey, current, req.agentName);
       return;
     }
-    const started = await configureAndStart(ctx, {
-      apps,
-      roots,
-      shellEnabled: true,
-      finish: true,
-      start: true,
-    });
+    const started = await configureAndStart(
+      ctx,
+      { apps, roots, shellEnabled: true, finish: true, start: true },
+      { controllerKey: req.controllerKey, binding: expectedBinding }
+    );
     assertConsentBindingUnchanged(expectedBinding, started, req.controllerKey);
     ctx.saveFullConsent(req.controllerKey, started, req.agentName);
     await reapplyConsentedGrants(ctx.client, started, ctx.loadConsent());
@@ -305,13 +310,11 @@ export const applyUpdateLimits = async (
 
   if (req.controllerKey && req.mode === 'restricted') ctx.clearConsent(req.controllerKey);
   if (configChanged) {
-    const updated = await configureAndStart(ctx, {
-      apps,
-      roots,
-      shellEnabled,
-      finish: false,
-      start: wasRunning,
-    });
+    const updated = await configureAndStart(
+      ctx,
+      { apps, roots, shellEnabled, finish: false, start: wasRunning },
+      expectedBinding ? { controllerKey, binding: expectedBinding } : undefined
+    );
     if (expectedBinding) {
       assertConsentBindingUnchanged(expectedBinding, updated, controllerKey);
       ctx.saveFullConsent(controllerKey, updated, req.agentName);

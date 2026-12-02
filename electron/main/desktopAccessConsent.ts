@@ -40,9 +40,7 @@ const isTrimmedString = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value === value.trim();
 
 const isNonEmptyAllowlist = (value: unknown): value is string[] =>
-  Array.isArray(value) &&
-  value.length > 0 &&
-  value.every((entry) => typeof entry === 'string' && entry.trim().length > 0);
+  Array.isArray(value) && value.length > 0 && value.every(isTrimmedString);
 
 const sortedUnique = (list: string[]): string[] => [...new Set(list)].sort();
 

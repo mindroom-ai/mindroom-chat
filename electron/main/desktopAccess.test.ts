@@ -527,7 +527,7 @@ describe('desktopAccess', () => {
       await access.stop();
       fake.setOnStatus(() => {});
     };
-    const expectNoConsentOnRelaunch = async () => {
+    const expectNoConsentOnRelaunch = async ({ responseOnly = false } = {}) => {
       // A saved helper config still boots the helper even if Chat already cleared consent.
       const configDir = path.join(storagePath, 'desktop_bridge');
       fs.mkdirSync(configDir, { recursive: true });
@@ -535,6 +535,7 @@ describe('desktopAccess', () => {
       fake.calls.length = 0;
       tray.setToolTip.mockClear();
       const relaunched = makeAccess();
+      if (responseOnly) fake.setOnStatus(() => {});
       await relaunched.start();
       const actions = fake.calls.map(({ action }) => action);
       expect(actions).toContain('status');
@@ -583,6 +584,28 @@ describe('desktopAccess', () => {
     }
   );
 
+  it('boots the helper even when restoring the legacy login item cannot rewrite consent', async () => {
+    const { access, fake, storagePath, userDataDir } = makeConsentHarness();
+    fs.writeFileSync(
+      consentFilePath(userDataDir),
+      JSON.stringify({ v: 1, managedLoginItem: true, controllers: {} })
+    );
+    const configDir = path.join(storagePath, 'desktop_bridge');
+    fs.mkdirSync(configDir);
+    fs.writeFileSync(path.join(configDir, 'native_config.json'), '{}');
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw new Error('Cannot rewrite consent');
+    });
+    try {
+      await access.start();
+      expect(rename).toHaveBeenCalledTimes(1);
+      expect(fake.calls.map(({ action }) => action)).toEqual(['status']);
+    } finally {
+      rename.mockRestore();
+      await access.stop();
+    }
+  });
+
   it.each(['removed', 're-added'] as const)(
     'prunes consent on launch when a controller was %s externally',
     async (change) => {
@@ -604,7 +627,7 @@ describe('desktopAccess', () => {
         expect(readded).toEqual({ ...ctrl, pairing_id: expect.any(String) });
         expect(readded?.pairing_id).not.toBe(ctrl.pairing_id);
       }
-      await h.expectNoConsentOnRelaunch();
+      await h.expectNoConsentOnRelaunch({ responseOnly: change === 'removed' });
     }
   );
 
@@ -666,25 +689,58 @@ describe('desktopAccess', () => {
     await access.stop();
   });
 
-  it('does not grant or persist Full Access if the helper Matrix session changes during restart', async () => {
-    const { access, fake, controllerKey, userDataDir } = await grantFullAccess();
-    const request = vi.mocked(fake.client.request);
-    const original = request.getMockImplementation()!;
-    request.mockImplementation(async (action, params) => {
-      if (action === 'start') {
-        fake.pushStatus({ pairing: { ...fake.currentStatus().pairing, device_id: 'HELPERDEV2' } });
-      }
-      return original(action, params);
-    });
-    fake.calls.length = 0;
-    access.noteGesture();
-    expect(
-      await access.updateLimits({ controllerKey, mode: 'full', fileRoots: ['/demo'] })
-    ).toMatchObject({ ok: false, code: 'CONSENT_BINDING_CHANGED' });
-    expect(fake.calls.map(({ action }) => action)).toEqual(['stop', 'set_local_access', 'start']);
-    expect(loadConsent(userDataDir)).toEqual(emptyConsent());
-    await access.stop();
-  });
+  it.each([
+    { method: 'finishSetup', changedOn: 'stop', actions: ['stop'] },
+    { method: 'updateLimits', changedOn: 'stop', actions: ['stop'] },
+    {
+      method: 'updateLimits',
+      changedOn: 'set_local_access',
+      actions: ['stop', 'set_allowed_apps', 'set_local_access'],
+    },
+    {
+      method: 'updateLimits',
+      changedOn: 'start',
+      actions: [
+        'stop',
+        'set_allowed_apps',
+        'set_local_access',
+        'start',
+        'revoke_control',
+        'revoke_shell',
+      ],
+    },
+  ] as const)(
+    '$method rejects Full Access when $changedOn reveals a replacement Matrix session',
+    async ({ method, changedOn, actions }) => {
+      const { access, fake, controllerKey, userDataDir } = await grantFullAccess();
+      const request = vi.mocked(fake.client.request);
+      const original = request.getMockImplementation()!;
+      request.mockImplementation(async (action, params) => {
+        const response = await original(action, params);
+        if (action === changedOn) {
+          const { config, pairing } = fake.currentStatus();
+          fake.pushStatus({
+            pairing: { ...pairing, device_id: 'HELPERDEV2' },
+            ...(method === 'finishSetup' ? { config: { ...config, enabled: false } } : {}),
+          });
+        }
+        return response;
+      });
+      fake.calls.length = 0;
+      access.noteGesture();
+      expect(
+        await access[method]({
+          controllerKey,
+          mode: 'full',
+          allowedAppIds: ['com.example.New'],
+          fileRoots: ['/demo'],
+        })
+      ).toMatchObject({ ok: false, code: 'CONSENT_BINDING_CHANGED' });
+      expect(fake.calls.map(({ action }) => action)).toEqual(actions);
+      expect(loadConsent(userDataDir)).toEqual(emptyConsent());
+      await access.stop();
+    }
+  );
 
   it.each(['fails', 'is aborted', 'expires'] as const)(
     'clears old consent when re-pairing %s before setup finishes',

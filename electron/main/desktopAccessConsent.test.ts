@@ -207,6 +207,7 @@ describe('desktopAccessConsent', () => {
     { ...binding, session: { ...binding.session, homeserver: ' https://example.test' } },
     { ...binding, session: { ...binding.session, deviceId: '' } },
     { ...binding, allowedRequesterIds: [] },
+    { ...binding, allowedAgentNames: ['general', ' code '] },
     { ...binding, allowedAgentNames: ['general', ''] },
   ])('fails closed on invalid v2 binding %#', (invalidBinding) => {
     const dir = makeTempDir();

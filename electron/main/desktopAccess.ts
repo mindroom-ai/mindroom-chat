@@ -322,16 +322,21 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return snapshot;
   };
 
+  const acceptStatus = (next: DesktopAccessHelperStatus): void => {
+    if (latestStatus === next) return;
+    latestStatus = next;
+    helperError = null;
+    try {
+      pruneConsentForStatus(next);
+    } catch (error) {
+      // A disk write failure must not interrupt delivery of the helper's status or RPC response.
+      helperError = error instanceof Error ? error.message : String(error);
+    }
+  };
+
   const bridgeCallbacks = {
     onStatus: (next: DesktopAccessHelperStatus) => {
-      latestStatus = next;
-      helperError = null;
-      try {
-        pruneConsentForStatus(next);
-      } catch (error) {
-        // A disk write failure must not interrupt delivery of the helper's status or RPC response.
-        helperError = error instanceof Error ? error.message : String(error);
-      }
+      acceptStatus(next);
       syncUi();
       maybeAutoAdvanceScreenRecording();
     },
@@ -423,7 +428,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     const res = await client.request<{ status?: DesktopAccessHelperStatus }>('status', {});
     const next = res.status ?? client.lastStatus();
     if (!next) throw new DesktopHelperError('invalid_status', 'Helper returned no status.');
-    latestStatus = next;
+    acceptStatus(next);
     return next;
   };
 
@@ -695,6 +700,10 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       syncBrowserExtension(false);
       try {
         restoreLoginItemIfUnused(loadConsent(options.userDataDir).managedLoginItem);
+      } catch (error) {
+        helperError = error instanceof Error ? error.message : String(error);
+      }
+      try {
         if (!bridge || !hasSavedState()) {
           const snapshot = buildSnapshot();
           tray.sync(snapshot);
@@ -703,7 +712,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         }
         await bridge.start();
         const status = await fetchStatus(bridge);
-        pruneConsentForStatus(status);
         if (
           status.config.enabled &&
           status.config.controllers.length > 0 &&
@@ -737,7 +745,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       if (bridge && !bridge.isRunning() && hasSavedState()) {
         try {
           await bridge.start();
-          pruneConsentForStatus(await fetchStatus(bridge));
+          await fetchStatus(bridge);
         } catch (error) {
           helperError = error instanceof Error ? error.message : String(error);
         }
