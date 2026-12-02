@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import {
   anySignal,
   MatrixEventEvent,
@@ -54,7 +62,10 @@ import { useVoiceTranscriptPlan } from '../messages/voiceTranscripts';
 import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
-import { useDrawnSecretRequestIds } from '../messages/inlineSecretRequests';
+import {
+  inlineSecretRequestCardIds,
+  useDrawnSecretRequestIds,
+} from '../messages/inlineSecretRequests';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
@@ -154,6 +165,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEvents,
     ownThreadEvents,
     forkPointIndex,
+    ownThreadEventIndexMapRef,
     threadEventIndexMapRef,
     threadInitialRenderMode,
   } = threadState;
@@ -522,7 +534,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     events: threadEvents,
     getContent: getRowContent,
     isHidden: isHiddenWithoutPastes,
-    hiddenCaptionIds: secretRequestTimeline.hiddenEventIds,
     keepFile: pasteFileOwnsRow({
       pinnedIds: pinnedRowIds,
       forksByPoint,
@@ -531,10 +542,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
 
   const isTitleRowHidden = useMemo(() => {
-    const inlineCardIds = new Set<string>();
-    secretRequestPlan.byReply.forEach((calls) =>
-      calls.forEach((c) => inlineCardIds.add(c.eventId))
-    );
+    const inlineCardIds = inlineSecretRequestCardIds(secretRequestPlan.byReply);
     return (event: MatrixEvent) =>
       isHiddenBeforeFolding(event) || inlineCardIds.has(event.getId() ?? '');
   }, [isHiddenBeforeFolding, secretRequestPlan.byReply]);
@@ -577,7 +585,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     pinnedIds: pinnedRowIds,
     backgroundState,
   });
-
   const timelineAtLiveEnd = isTimelineAtLiveEnd({
     threadId,
     liveTimelineLinked: true,
@@ -615,6 +622,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     pluginHiddenThreadIds,
     turnFolds.view,
   ]);
+  useLayoutEffect(() => {
+    if (secretRequestPlan.byReply.size === 0 || drawnSecretRequestIds.size === 0) return;
+    const staleCardIds: string[] = [];
+    for (const [replyId, calls] of secretRequestPlan.byReply) {
+      if (threadHiddenIds.has(replyId) || turnFolds.view.breaks.get(replyId)?.open === false) {
+        calls.forEach(({ eventId: id }) => staleCardIds.push(id));
+      }
+    }
+    secretRequestPlan.drawn.reconcile(staleCardIds);
+  }, [secretRequestPlan, drawnSecretRequestIds, threadHiddenIds, turnFolds.view.breaks]);
+
   const [showToolCalls] = useToolCallsShown(room.roomId, threadId);
   const coarsePointer =
     phone || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches);
@@ -879,7 +897,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     observeLiveTail,
     notifyThreadEventsChanged: notifyEventsChanged,
     setTimeline: forceDataRender,
-    threadEventIndexMapRef,
+    threadEventIndexMapRef: ownThreadEventIndexMapRef,
     threadId,
     timelineAtLiveEnd,
   });

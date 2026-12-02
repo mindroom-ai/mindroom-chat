@@ -122,10 +122,11 @@ describe('createDrawnSecretRequests', () => {
 
     expect(drawn.take('$card', line)).toBe(true);
     expect([...drawn.getIds()]).toEqual(['$card']);
-    expect(drawn.drawerOf('$card')).toBe(line);
+    expect(drawn.claimOf('$card')).toEqual({ drawer: line, hidden: false });
     expect(none.size).toBe(0);
 
     drawn.release('$card', line);
+    expect(drawn.claimOf('$card')).toBeUndefined();
     expect(drawn.getIds().size).toBe(0);
     expect(changes).toHaveBeenCalledTimes(2);
   });
@@ -138,12 +139,14 @@ describe('createDrawnSecretRequests', () => {
     const changes = vi.fn();
     drawn.subscribe(changes);
     const ids = drawn.getIds();
+    const claim = drawn.claimOf('$card');
+    expect(claim?.drawer).toBe(first);
 
     expect(drawn.take('$card', second)).toBe(false);
     drawn.release('$card', second);
     expect(drawn.take('$card', first)).toBe(true);
 
-    expect(drawn.drawerOf('$card')).toBe(first);
+    expect(drawn.claimOf('$card')).toBe(claim);
     expect(drawn.getIds()).toBe(ids);
     expect(changes).not.toHaveBeenCalled();
   });
@@ -153,12 +156,75 @@ describe('createDrawnSecretRequests', () => {
     const hidden = {};
     const shown = {};
     expect(drawn.take('$card', hidden, true)).toBe(true);
-    expect(drawn.shows('$card')).toBe(false);
+    expect(drawn.claimOf('$card')).toEqual({ drawer: hidden, hidden: true });
     expect(drawn.take('$card', shown)).toBe(true);
-    expect(drawn.drawerOf('$card')).toBe(shown);
-    expect(drawn.shows('$card')).toBe(true);
+    expect(drawn.claimOf('$card')?.drawer).toBe(shown);
+    expect(drawn.claimOf('$card')?.hidden).toBe(false);
     expect(drawn.take('$card', hidden, true)).toBe(false);
     expect([...drawn.getIds()]).toEqual(['$card']);
+  });
+
+  it('detaches the drawer without changing the claimed card snapshot', () => {
+    const drawn = createDrawnSecretRequests();
+    const drawer = {};
+    drawn.take('$card', drawer);
+    const ids = drawn.getIds();
+    const changed = vi.fn();
+    drawn.subscribe(changed);
+
+    drawn.detach('$card', drawer);
+
+    expect(drawn.claimOf('$card')).toBeUndefined();
+    expect(drawn.getIds()).toBe(ids);
+    expect(ids.has('$card')).toBe(true);
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('reconciles detached claims without releasing an active drawer', () => {
+    const drawn = createDrawnSecretRequests();
+    const drawer = {};
+    drawn.take('$detached', drawer);
+    drawn.detach('$detached', drawer);
+    drawn.take('$active', drawer);
+
+    drawn.reconcile(['$detached', '$active', '$unknown']);
+
+    expect(drawn.getIds()).toEqual(new Set(['$active']));
+    expect(drawn.claimOf('$detached')).toBeUndefined();
+    expect(drawn.claimOf('$active')).toEqual({ drawer, hidden: false });
+  });
+
+  it('prunes disallowed claims, with or without a drawer', () => {
+    const drawn = createDrawnSecretRequests();
+    const drawer = {};
+    drawn.take('$detached', drawer);
+    drawn.detach('$detached', drawer);
+    drawn.take('$active', drawer, true);
+    drawn.take('$kept', drawer);
+
+    drawn.prune(new Set(['$kept']));
+
+    expect(drawn.getIds()).toEqual(new Set(['$kept']));
+    expect(drawn.claimOf('$active')).toBeUndefined();
+    expect(drawn.claimOf('$detached')).toBeUndefined();
+    expect(drawn.claimOf('$kept')).toEqual({ drawer, hidden: false });
+  });
+
+  it('updates a drawer snapshot on visibility changes without changing the claimed IDs', () => {
+    const drawn = createDrawnSecretRequests();
+    const drawer = {};
+    drawn.take('$card', drawer);
+    const ids = drawn.getIds();
+    const shown = drawn.claimOf('$card');
+    expect(drawn.take('$card', drawer, true)).toBe(true);
+    const hidden = drawn.claimOf('$card');
+    expect(hidden).toEqual({ drawer, hidden: true });
+    expect(hidden).not.toBe(shown);
+    expect(shown?.hidden).toBe(false);
+    expect(drawn.getIds()).toBe(ids);
+    expect(drawn.take('$card', drawer, false)).toBe(true);
+    expect(drawn.claimOf('$card')).toEqual({ drawer, hidden: false });
+    expect(drawn.getIds()).toBe(ids);
   });
 
   it('tells no one who stopped listening', () => {
