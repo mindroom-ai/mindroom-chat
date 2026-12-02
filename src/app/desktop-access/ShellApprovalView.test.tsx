@@ -410,18 +410,22 @@ describe('ShellApprovalView', () => {
     await act(async () => {
       mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
     });
-    expect([approve.disabled, autoApprove.disabled]).toEqual([true, true]);
+    const nextApprove = screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/ });
+    const nextAutoApprove = screen.getByRole<HTMLButtonElement>('button', {
+      name: /Auto-approve/,
+    });
+    expect([nextApprove.disabled, nextAutoApprove.disabled]).toEqual([true, true]);
     act(() => {
       vi.advanceTimersByTime(999);
     });
-    expect([approve.disabled, autoApprove.disabled]).toEqual([true, true]);
+    expect([nextApprove.disabled, nextAutoApprove.disabled]).toEqual([true, true]);
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect([approve.disabled, autoApprove.disabled]).toEqual([false, false]);
+    expect([nextApprove.disabled, nextAutoApprove.disabled]).toEqual([false, false]);
 
     await act(async () => {
-      fireEvent.click(approve);
+      fireEvent.click(nextApprove);
     });
     expect(mocks.decideShell).toHaveBeenCalledWith({
       commandId: 'request-1',
