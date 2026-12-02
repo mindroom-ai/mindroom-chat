@@ -1655,6 +1655,7 @@ describe('desktopAccess', () => {
       onOpenSettings: vi.fn(),
     });
 
+    const expiresAtMs = Date.now() + 60_000;
     const storageDir = path.join(userDataDir, 'desktop-bridge-test', 'mindroom_data');
     fs.mkdirSync(storageDir, { recursive: true });
     fs.writeFileSync(
@@ -1667,7 +1668,7 @@ describe('desktopAccess', () => {
         agent_name: 'calendar',
         command: 'ls -la',
         cwd: '/tmp',
-        expires_at_ms: Date.now() + 60_000,
+        expires_at_ms: expiresAtMs,
         handles: [
           {
             handle: 'sh_9',
@@ -1699,6 +1700,7 @@ describe('desktopAccess', () => {
       cwd: '/tmp',
       requester_id: '@demo:example.test',
       agent_name: 'calendar',
+      expires_at_ms: expiresAtMs,
     });
     expect(loginRes.value.status?.shell.handles).toEqual([
       {

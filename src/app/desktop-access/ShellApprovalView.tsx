@@ -53,7 +53,15 @@ export function ShellApprovalView() {
   const pending = snapshot?.status?.shell.pending ?? null;
   const approvalKey = pending
     ? pending.approval_id ||
-      [pending.controller_key ?? '', pending.command_id, pending.command, pending.cwd].join('\0')
+      JSON.stringify([
+        pending.controller_key ?? '',
+        pending.command_id,
+        pending.command,
+        pending.cwd,
+        pending.requester_id ?? '',
+        pending.agent_name ?? '',
+        pending.expires_at_ms !== undefined ? String(pending.expires_at_ms) : '',
+      ])
     : null;
 
   useEffect(() => {

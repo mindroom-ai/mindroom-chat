@@ -418,14 +418,15 @@ describe('normalizeHelperStatus', () => {
     });
 
     expect(normalized?.shell.pending).toEqual({
-      command_id: 'approval-99',
-      approval_id: 'approval-99',
-      request_id: 'req-shell-99',
+      command_id: ' approval-99 ',
+      approval_id: ' approval-99 ',
+      request_id: ' req-shell-99 ',
       controller_key: 'controller-1',
       command: 'git status --short',
       cwd: '/Users/demo/project',
       requester_id: '@demo:example.test',
       agent_name: 'calendar',
+      expires_at_ms: 1_760_000_000_000,
     });
     expect(normalized?.shell.handles).toEqual([
       {
@@ -442,27 +443,36 @@ describe('normalizeHelperStatus', () => {
     ]);
   });
 
-  it('falls back to request_id or legacy command_id when no approval ID is available', () => {
+  it('preserves padded legacy IDs and rejects whitespace-only IDs', () => {
     const pending = { command: 'ls', cwd: '/tmp' };
     const prefersRequestId = normalizeHelperStatus({
       shell: {
-        pending: { ...pending, request_id: 'req-primary', command_id: 'cmd-legacy' },
+        pending: { ...pending, request_id: ' demo ', command_id: 'cmd-legacy' },
       },
     });
     expect(prefersRequestId?.shell.pending).toEqual({
       ...pending,
-      command_id: 'req-primary',
-      request_id: 'req-primary',
+      command_id: ' demo ',
+      request_id: ' demo ',
     });
     expect(
       normalizeHelperStatus({
         shell: { pending: { ...pending, request_id: '   ', command_id: ' cmd-legacy ' } },
       })?.shell.pending
-    ).toEqual({ ...pending, command_id: 'cmd-legacy' });
+    ).toEqual({ ...pending, command_id: ' cmd-legacy ' });
     const missingId = normalizeHelperStatus({
-      shell: { pending: { ...pending, request_id: '   ' } },
+      shell: { pending: { ...pending, approval_id: ' ', request_id: '   ', command_id: '\t' } },
     });
     expect(missingId?.shell.pending).toBeNull();
+  });
+
+  it('omits non-finite pending shell expiration timestamps', () => {
+    const normalized = normalizeHelperStatus({
+      shell: {
+        pending: { request_id: 'demo', command: 'ls', cwd: '/tmp', expires_at_ms: Infinity },
+      },
+    });
+    expect(normalized?.shell.pending).not.toHaveProperty('expires_at_ms');
   });
 
   it('normalizes both WS-6 mode-aware and legacy browser status payloads', () => {

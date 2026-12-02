@@ -262,12 +262,19 @@ describe('ShellApprovalView', () => {
   it.each([
     {
       field: 'approval ID',
-      first: { approval_id: 'approval-1' },
+      first: { approval_id: 'approval-1', controller_key: 'controller-1' },
       next: { approval_id: 'approval-2', controller_key: 'controller-2' },
     },
     { field: 'legacy command', next: { command: 'git status --short' } },
     { field: 'legacy cwd', next: { cwd: '/tmp/other' } },
-    { field: 'legacy controller', next: { controller_key: 'controller-2' } },
+    {
+      field: 'legacy controller',
+      first: { controller_key: 'controller-1' },
+      next: { controller_key: 'controller-2' },
+    },
+    { field: 'legacy requester', next: { requester_id: '@bob:example.org' } },
+    { field: 'legacy agent', next: { agent_name: 'calendar' } },
+    { field: 'legacy expiration', next: { expires_at_ms: 1_760_000_001_000 } },
   ])('re-arms for a changed $field even when request_id is unchanged', async ({ first, next }) => {
     // Keep the command_id alias stable to test the arming key independently of normalization.
     const pending = {
@@ -275,7 +282,9 @@ describe('ShellApprovalView', () => {
       request_id: 'request-1',
       command: 'git status',
       cwd: '/tmp',
-      controller_key: 'controller-1',
+      requester_id: '@alice:example.org',
+      agent_name: 'code',
+      expires_at_ms: 1_760_000_000_000,
     };
     installBridge({ ...pending, ...first });
     await act(async () => {

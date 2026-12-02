@@ -100,6 +100,7 @@ export type DesktopAccessShellPending = {
   requester_id?: string;
   agent_name?: string;
   controller_key?: string;
+  expires_at_ms?: number;
 };
 
 export type DesktopAccessShellHandle = {
