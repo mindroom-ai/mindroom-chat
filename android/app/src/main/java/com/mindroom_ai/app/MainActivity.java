@@ -6,12 +6,13 @@ import android.os.SystemClock;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
+import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.Logger;
 import com.getcapacitor.ProcessedRoute;
 import com.getcapacitor.WebViewListener;
 
-// Capacitor 8.6's SystemBars plugin handles viewport insets itself on onPageCommitVisible.
+// SystemBars reads viewport settings on onPageCommitVisible.
 public class MainActivity extends BridgeActivity {
 
     private static final long RENDER_CRASH_WINDOW_MS = 15_000L;
@@ -51,6 +52,7 @@ public class MainActivity extends BridgeActivity {
             }
         });
         super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
         MindRoomNotificationChannels.ensureCreated(this);
     }
 
