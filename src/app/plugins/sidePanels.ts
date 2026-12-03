@@ -137,7 +137,12 @@ export const usePluginSidePanels = (
 };
 
 /** A one-shot panel request handed from SDK navigation to the destination room. */
-export type PendingPluginPanel = { roomId: string; id: string; request?: unknown };
+export type PendingPluginPanel = {
+  roomId: string;
+  threadId?: string;
+  id: string;
+  request?: unknown;
+};
 export const pendingPluginPanelAtom = atom<PendingPluginPanel | undefined>(undefined);
 
 /** What the open room lets plugin code do with its plugins' panels, and the thread it shows. */

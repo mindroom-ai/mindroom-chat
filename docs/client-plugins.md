@@ -58,7 +58,8 @@ It scans the room's tag state, so call it once per room snapshot rather than onc
 #### Thread status
 
 `useThreadStatus(roomId, threadId)` (since version 75) reads the app's live thread index by room ID and root event ID, even outside the room's page. It returns `undefined` when the thread is not indexed, such as before the index loads.
-`useThreadStatuses([{ roomId, threadId }, …])` uses one subscription for a list and returns results in input order, including `undefined` for missing entries.
+`useThreadStatuses([{ roomId, threadId }, …])` uses one thread-index subscription for a list and returns results in input order, including `undefined` for missing entries.
+Pass a memoized `threads` array to keep room signal subscriptions stable across renders.
 
 Each `ThreadStatus` has a `state` (`working`, `needsYou`, `later`, `done`, or `idle`, which corresponds to Quiet in the app), `isActive` (streaming or running a background job independently of `state`), `isUnread`, `isResolved`, `hasAttention`, and `replyCount`.
 When available it also has `lastActivityTs`, `lastSenderDisplayName`, and `preview` (the latest reply's text, falling back to the root's text).

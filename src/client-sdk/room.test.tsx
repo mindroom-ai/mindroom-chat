@@ -234,7 +234,12 @@ describe('useRoomNavigate', () => {
       })
     );
     expect(result.current.location.search).toBe('?threadId=%24root%3Aexample.org');
-    expect(store.get(pendingPluginPanelAtom)?.request).toBe(THREAD);
+    expect(store.get(pendingPluginPanelAtom)).toEqual({
+      roomId: ROOM,
+      threadId: THREAD,
+      id: 'example/notes',
+      request: THREAD,
+    });
     act(() => result.current.navigateRoom(ROOM, { sidePanel: { ...sidePanel, panelId: '' } }));
     expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
     act(() => result.current.navigateRoom(ROOM, { sidePanel }));

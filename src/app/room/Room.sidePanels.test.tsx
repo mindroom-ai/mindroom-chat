@@ -62,8 +62,13 @@ const { mx, room, state } = vi.hoisted(() => {
     { membership: 'join', userId: '@mindroom_helper:example.org', name: 'Helper' },
     { membership: 'join', userId: '@alice:example.org', name: 'Alice' },
   ];
+  const route: { roomId: string; threadId: string | null } = {
+    roomId: '!room:example.org',
+    threadId: '$thread',
+  };
   return {
     state: {
+      ...route,
       listeners,
       members,
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
@@ -80,7 +85,6 @@ const { mx, room, state } = vi.hoisted(() => {
       mounts: 0,
       computer: undefined as { expanded?: boolean; onToggleExpanded?: () => void } | undefined,
       canvas: undefined as { expanded?: boolean; onToggleExpanded?: () => void } | undefined,
-      roomId: '!room:example.org',
     },
     mx: {
       getSafeUserId: () => state.userId,
@@ -97,7 +101,9 @@ const { mx, room, state } = vi.hoisted(() => {
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
       findEventById: (eventId: string) =>
-        eventId === '$thread' ? { getId: () => '$thread', isSending: () => false } : undefined,
+        ['$thread', '$other'].includes(eventId)
+          ? { getId: () => eventId, isSending: () => false }
+          : undefined,
       on: () => undefined,
       removeListener: () => undefined,
     },
@@ -114,7 +120,7 @@ vi.mock('react-router-dom', () => ({
   useNavigationType: () => 'POP',
   useLocation: () => ({}),
   useParams: () => ({}),
-  useSearchParams: () => [new URLSearchParams('threadId=%24thread')],
+  useSearchParams: () => [new URLSearchParams(state.threadId ? { threadId: state.threadId } : {})],
 }));
 vi.mock('./RoomView', async () => {
   const { useState } = await vi.importActual<typeof import('react')>('react');
@@ -418,9 +424,10 @@ const renderRoom = async (size: ScreenSize = ScreenSize.Desktop) => {
       wrapper: ({ children }) => <ScreenSizeProvider value={size}>{children}</ScreenSizeProvider>,
     })
   );
-  /** Shows another room in the same place, as a link from one room to another does. */
-  return async (roomId: string) => {
+  /** Shows a room or thread in the same place, as a link does. */
+  return async (roomId: string, threadId = state.threadId) => {
     state.roomId = roomId;
+    state.threadId = threadId;
     await act(async () => rerender(<Room />));
   };
 };
@@ -473,6 +480,7 @@ describe('the side panels of a room', () => {
     state.computer = undefined;
     state.canvas = undefined;
     state.roomId = room.roomId;
+    state.threadId = '$thread';
     sketchSeen.frame = undefined;
     sketchSeen.fillFromEffect = false;
     sketchSeen.fills = 0;
@@ -758,6 +766,39 @@ describe('the side panels of a room', () => {
     cleanup();
     await renderRoom();
     expect(notes()).toBeNull();
+  });
+
+  it('keeps the explicit request when same-room navigation shows a thread with an auto-opening root', async () => {
+    function RootCard() {
+      const thread = useContext(PluginPanelControlsContext)?.thread;
+      const openBeside = useRoomSidePanel('notes', 'panel')?.openBesideThread;
+      useEffect(() => {
+        if (thread) openBeside?.(thread, `root of ${thread}`);
+      }, [openBeside, thread]);
+      return null;
+    }
+
+    state.inView = <RootCard />;
+    state.threadId = null;
+    const showRoom = await renderRoom();
+    act(() =>
+      store.set(pendingPluginPanelAtom, {
+        roomId: room.roomId,
+        threadId: '$thread',
+        id: 'notes/panel',
+        request: 'explicit',
+      })
+    );
+    // `navigateRoomThread` sends the request synchronously before the route commits.
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    await showRoom(room.roomId, '$thread');
+    expect(notes()?.textContent).toContain('Notes request "explicit"');
+
+    await showRoom(room.roomId, '$other');
+    expect(notes()?.textContent).toContain('Notes request "root of $other"');
+    await showRoom(room.roomId, null);
+    await showRoom(room.roomId, '$thread');
+    expect(notes()?.textContent).toContain('Notes request "root of $thread"');
   });
 
   it.each(['notes/panel', 'notes/board'])(

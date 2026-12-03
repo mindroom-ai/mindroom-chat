@@ -103,7 +103,11 @@ export const useRoomNavigate = (): RoomNavigate => {
   const { navigateRoom, navigateRoomThread } = useAppRoomNavigate();
   const store = useStore();
   return useMemo(() => {
-    const requestPanel = (roomId: string, sidePanel: RoomNavigateOptions['sidePanel']) => {
+    const requestPanel = (
+      roomId: string,
+      sidePanel: RoomNavigateOptions['sidePanel'],
+      threadId?: string
+    ) => {
       const { pluginId, panelId, request } = sidePanel ?? {};
       store.set(
         pendingPluginPanelAtom,
@@ -111,7 +115,7 @@ export const useRoomNavigate = (): RoomNavigate => {
           pluginId !== '' &&
           typeof panelId === 'string' &&
           panelId !== ''
-          ? { roomId, id: `${pluginId}/${panelId}`, request }
+          ? { roomId, threadId, id: `${pluginId}/${panelId}`, request }
           : undefined
       );
     };
@@ -121,7 +125,7 @@ export const useRoomNavigate = (): RoomNavigate => {
         navigateRoom(roomId, ...appArguments(options));
       },
       navigateRoomThread: (roomId: string, threadId: string, options?: RoomNavigateOptions) => {
-        requestPanel(roomId, options?.sidePanel);
+        requestPanel(roomId, options?.sidePanel, threadId);
         navigateRoomThread(roomId, threadId, ...appArguments(options));
       },
     };
