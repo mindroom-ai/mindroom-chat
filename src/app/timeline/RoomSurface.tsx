@@ -14,6 +14,7 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { useThreadListGapReady } from '../matrix/client/threadListGaps';
 import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
+import { isRestrictedTriState } from '../event-store/threads/threadCrossRoomFilters';
 import type { ThreadSortFreezeState } from '../event-store/threads/roomThreadOverviewModel';
 import { RoomThreadOverview } from '../threads/overview/RoomThreadOverview';
 import { useThreadSortFreezeController } from '../threads/overview/threadSortFreezeController';
@@ -511,7 +512,10 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         ? threadIndex.compactThreadRecordMap
         : threadIndex.normalThreadRecordMap,
     fetchMissing:
-      !paused && (peopleListOpened === room.roomId || (threadFilterState.people?.length ?? 0) > 0),
+      !paused &&
+      (peopleListOpened === room.roomId ||
+        (threadFilterState.people?.length ?? 0) > 0 ||
+        (hasMindroomAgents && isRestrictedTriState(viewState.requestedThreadFilterState.agent))),
     onApplyThreadRelations: applyThreadRelations,
     onStoreThreadSummary: props.onStoreThreadSummary,
     beginThreadCacheWrite,

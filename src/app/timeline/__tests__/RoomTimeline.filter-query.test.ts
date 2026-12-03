@@ -22,6 +22,7 @@ import {
   threadStreamingStateMock,
   wrapWithSyncEngine,
 } from '../test-utils/RoomTimeline.test.shared';
+import { useThreadWritersBackfill } from '../../threads/overview/useThreadWritersBackfill';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
 const { scheduledEventsByType } = vi.hoisted(() => ({
@@ -37,6 +38,10 @@ vi.mock('../../schedules/useScheduledTaskEvents', () => ({
 }));
 vi.mock('../../event-store/threads/useThreadLastActivityTs', () => ({
   getThreadLastActivityTs: () => 0,
+}));
+
+vi.mock('../../threads/overview/useThreadWritersBackfill', () => ({
+  useThreadWritersBackfill: vi.fn(),
 }));
 
 const makeThreadRoom = () => {
@@ -81,7 +86,7 @@ const makeThreadRoom = () => {
   };
 };
 
-const setup = async () => {
+const setup = async (hasMindroomAgents = true) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const onToggleForMe = vi.fn();
   const Harness = ({ room }: { room: ReturnType<typeof makeRoom> }) => {
@@ -108,7 +113,8 @@ const setup = async () => {
           setThreadFilterState((prev) =>
             applyParsedThreadFilterQuery(prev, parseThreadFilterQuery(searchQuery))
           ),
-        viewMode: 'threaded',
+        hasMindroomAgents,
+        viewMode: hasMindroomAgents ? 'threaded' : 'compact',
         editor: {} as never,
       })
     );
@@ -159,6 +165,29 @@ describe('RoomTimeline filter query wiring', () => {
       act(() => renderer.unmount());
     }
   });
+
+  it.each([
+    ['include', true],
+    ['exclude', true],
+    ['include', false],
+  ] as const)(
+    'backfills missing writers for %s without opening People only when agents are present (%s)',
+    async (agent, hasMindroomAgents) => {
+      const { renderer, update } = await setup(hasMindroomAgents);
+      const backfill = vi.mocked(useThreadWritersBackfill);
+      try {
+        expect(backfill).toHaveBeenLastCalledWith(expect.objectContaining({ fetchMissing: false }));
+        await update((prev) => ({ ...prev, agent }));
+        expect(backfill).toHaveBeenLastCalledWith(
+          expect.objectContaining({ fetchMissing: hasMindroomAgents })
+        );
+        await update((prev) => ({ ...prev, agent: undefined }));
+        expect(backfill).toHaveBeenLastCalledWith(expect.objectContaining({ fetchMissing: false }));
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
 
   it('applies structured DSL filters immediately without a second parse pass', async () => {
     const { overview, renderer, streamingId, scheduledId, plainId, type, settle } = await setup();

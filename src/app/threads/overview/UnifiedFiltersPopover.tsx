@@ -21,6 +21,7 @@ import { TagFilterPanel, type ThreadTagFilterProps } from './ThreadTagFilter';
 import {
   FILTER_FACET_LABELS,
   isLiftedVisibility,
+  isPopoverOwnedAgentFilter,
   visibilityLabels,
   visibilityRows,
   type FilterFacetId,
@@ -196,13 +197,9 @@ export function UnifiedFiltersPopover({
     hasAgentsOnlyToggle,
   });
   const savedName = matchedSavedView && revealDirectionControls(matchedSavedView.name);
-  const toolbarOwnsAgent = (agent: ThreadFilterState['agent']) =>
-    hasAgentsOnlyToggle && agent === 'include';
-  const presetCount = [
-    state.waiting,
-    state.dm,
-    toolbarOwnsAgent(state.agent) ? undefined : state.agent,
-  ].filter(isRestrictedTriState).length;
+  const presetCount =
+    [state.waiting, state.dm].filter(isRestrictedTriState).length +
+    Number(isPopoverOwnedAgentFilter(state.agent, hasAgentsOnlyToggle));
   const count = facets.reduce((sum, facet) => sum + facet.count, 0) + presetCount;
   const canClear = isIgnoredFilterActive(state) || count > (orQuery ? visibilityFacetCount : 0);
   const clearFacets = () => {
@@ -215,7 +212,9 @@ export function UnifiedFiltersPopover({
         ignored: 'exclude',
         waiting: defaults.waiting,
         dm: defaults.dm,
-        agent: toolbarOwnsAgent(prev.agent) ? prev.agent : defaults.agent,
+        agent: isPopoverOwnedAgentFilter(prev.agent, hasAgentsOnlyToggle)
+          ? defaults.agent
+          : prev.agent,
       };
       if (prev.statusMode !== 'or') {
         rows.forEach(({ key }) => {

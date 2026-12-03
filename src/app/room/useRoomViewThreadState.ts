@@ -61,6 +61,7 @@ import {
   cycleSortMode,
   projectThreadFilterState,
   removeTagFilter,
+  toggleAgentsOnlyFilter,
   type ThreadFilterState,
   type ThreadSortFreezeState,
 } from '../event-store/threads/roomThreadOverviewModel';
@@ -558,10 +559,7 @@ export const useRoomViewThreadState = ({
   }, [handleUpdateFilters]);
 
   const handleToggleAgentsOnly = useCallback(() => {
-    handleUpdateFilters((prev) => ({
-      ...prev,
-      agent: prev.agent === 'include' ? undefined : 'include',
-    }));
+    handleUpdateFilters(toggleAgentsOnlyFilter);
   }, [handleUpdateFilters]);
 
   // The People filter: checks or unchecks one person.

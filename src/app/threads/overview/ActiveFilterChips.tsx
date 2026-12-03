@@ -23,6 +23,7 @@ import { useThreadTimeLabels } from './ThreadTimeFilter';
 import {
   FILTER_FACET_LABELS,
   isLiftedVisibility,
+  isPopoverOwnedAgentFilter,
   visibilityChipLabel,
   type FilterFacetId,
   type RoomsFacet,
@@ -119,7 +120,7 @@ export function useActiveFilterChips({
     const label = t(labelKey);
     addReset(key, value === 'include' ? label : t('allThreads.scope.exclude', { name: label }));
   }
-  if (isRestrictedTriState(state.agent) && !(hasAgentsOnlyToggle && state.agent === 'include')) {
+  if (isPopoverOwnedAgentFilter(state.agent, hasAgentsOnlyToggle)) {
     addReset(
       'agent',
       t(state.agent === 'include' ? 'allThreads.views.agentsOnly' : 'allThreads.views.humansOnly')
