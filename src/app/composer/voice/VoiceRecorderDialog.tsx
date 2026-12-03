@@ -127,6 +127,8 @@ export function VoiceRecorderComposer({
 
   const discardCapture = async () => {
     setDiscardConfirmationOpen(false);
+    // Don't defer a later recording's failure if this recorder stays mounted for the delete.
+    setDeferredErrorMessage(undefined);
     if (!hasPendingSend) return discard();
     // The first discard clears the draft synchronously, before waiting for the disk delete.
     if (store.get(pendingVoiceSendDraftAtom)) await trackCaptureDiscard(store, discardPending);

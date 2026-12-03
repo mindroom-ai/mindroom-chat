@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useEffect } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
@@ -14,6 +15,7 @@ import { createSessionId } from '../matrix/session/sessions';
 import { dictationRestoresAtom } from './dictation/startLiveDictation';
 import { voiceDraftRestoresAtom } from './voice/savedVoiceDraft';
 import type { VoiceCaptureSession, VoiceCaptureSnapshot } from './voice/voiceCaptureSession';
+import { createVoiceHold, VOICE_HOLD_MS } from '../shortcuts/voiceHold';
 
 // A composer's own Discard, through the real recorder and question: confirmed, the recording ends
 // at once, and the composer keeps the question up until the disk copy is gone too.
@@ -35,7 +37,9 @@ const mx = {
   getRoom: () => room,
 } as unknown as MatrixClient;
 
-function Composer() {
+type VoiceKey = ReturnType<typeof useRoomInputVoice>['voiceKey'];
+
+function Composer({ onVoiceKey }: { onVoiceKey?: (key: VoiceKey) => void }) {
   const voice = useRoomInputVoice({
     mx,
     composer: {
@@ -56,6 +60,7 @@ function Composer() {
     sessions: {} as never,
     stagedList: {} as never,
   });
+  useEffect(() => onVoiceKey?.(voice.voiceKey), [onVoiceKey, voice.voiceKey]);
   return (
     <>
       {voice.renderRecorder(vi.fn())}
@@ -65,6 +70,23 @@ function Composer() {
 }
 
 const question = () => screen.queryByRole('dialog', { name: 'Discard voice recording?' });
+
+const recordingSession = (elapsedMs: number, discard = () => Promise.resolve()) => {
+  const snapshot: VoiceCaptureSnapshot = {
+    phase: 'recording',
+    elapsedMs,
+    waveform: [0, 512, 1024],
+    sampleCount: 3,
+    canPause: true,
+    errorMessage: undefined,
+  };
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => undefined,
+    canStop: () => true,
+    discard,
+  } as unknown as VoiceCaptureSession;
+};
 
 afterEach(() => {
   cleanup();
@@ -82,14 +104,6 @@ it.each([9_999, 10_000])(
     ) {
       return (this.isConnected ? [{}] : []) as unknown as DOMRectList;
     });
-    const snapshot: VoiceCaptureSnapshot = {
-      phase: 'recording',
-      elapsedMs,
-      waveform: [0, 512, 1024],
-      sampleCount: 3,
-      canPause: true,
-      errorMessage: undefined,
-    };
     let removed!: () => void;
     const discard = vi.fn(
       () =>
@@ -100,12 +114,7 @@ it.each([9_999, 10_000])(
     const store = createStore();
     store.set(liveCaptureAtom, {
       kind: 'voice',
-      session: {
-        getSnapshot: () => snapshot,
-        subscribe: () => () => undefined,
-        canStop: () => true,
-        discard,
-      } as unknown as VoiceCaptureSession,
+      session: recordingSession(elapsedMs, discard),
     });
     render(
       <Provider store={store}>
@@ -136,6 +145,58 @@ it.each([9_999, 10_000])(
     expect(composersHoldUnsavedWork(store)).toBe(false);
   }
 );
+
+it('starts a new recording with the voice key while a short discard deletes from disk', async () => {
+  const store = createStore();
+  store.set(voiceDraftRestoresAtom, new Map([[mx.getUserId()!, null]]));
+  let finishDelete!: () => void;
+  const deletion = new Promise<void>((resolve) => {
+    finishDelete = resolve;
+  });
+  store.set(liveCaptureAtom, { kind: 'voice', session: recordingSession(9_999, () => deletion) });
+  const next = recordingSession(0);
+  const start = vi.spyOn(liveVoice, 'startLiveVoiceRecording').mockImplementation((targetStore) => {
+    targetStore.set(liveCaptureAtom, { kind: 'voice', session: next });
+    return Promise.resolve(true);
+  });
+  let voiceKey!: VoiceKey;
+  render(
+    <Provider store={store}>
+      <Composer
+        onVoiceKey={(key) => {
+          voiceKey = key;
+        }}
+      />
+    </Provider>
+  );
+
+  const discardButton = { name: 'Discard voice recording' };
+  fireEvent.click(screen.getByRole('button', discardButton));
+  expect(question()).toBeNull();
+  expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+  expect(voiceKey.active()).toBe(false);
+  expect(voiceKey.phase()).toBe('none');
+
+  const hold = createVoiceHold({
+    delayMs: VOICE_HOLD_MS,
+    schedule: () => () => undefined,
+    resolve: () => ({ ...voiceKey, hasContent: () => false, send: vi.fn(), focus: vi.fn() }),
+    sendPending: () => false,
+  });
+  act(() => {
+    hold.keyDown(false);
+    expect(hold.keyUp()).toBe(true);
+  });
+  expect(start).toHaveBeenCalledOnce();
+  expect(voiceKey.active()).toBe(true);
+  expect(voiceKey.phase()).toBe('recording');
+  expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+
+  await act(async () => finishDelete());
+  expect(store.get(captureDiscardsInFlightAtom)).toBe(0);
+  expect(store.get(liveCaptureAtom)?.session).toBe(next);
+  expect(screen.queryByRole('button', discardButton)).not.toBeNull();
+});
 
 it('keeps voice microphone disabled while dictationRestoresAtom is still in flight', () => {
   const store = createStore();

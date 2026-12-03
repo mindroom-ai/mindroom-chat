@@ -111,6 +111,27 @@ const voiceEvents = async (world: Awaited<ReturnType<typeof seed>>) => {
 const voiceMessages = async (world: Awaited<ReturnType<typeof seed>>) =>
   (await voiceEvents(world)).length;
 
+const captureJournalCount = (page: Page) =>
+  page.evaluate(async () => {
+    // Don't create the database before the app can initialize its schema.
+    const name = 'mindroom-voice-journal';
+    if (!(await indexedDB.databases()).some((db) => db.name === name)) return 0;
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(name);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise<number>((resolve, reject) => {
+        const count = db.transaction('recordings').objectStore('recordings').count();
+        count.onsuccess = () => resolve(count.result);
+        count.onerror = () => reject(count.error);
+      });
+    } finally {
+      db.close();
+    }
+  });
+
 const press = async (page: Page, layout: Layout, name: string) => {
   const button = page.getByRole('button', { name, exact: true });
   if (layout.name === 'phone') await button.tap();
@@ -288,7 +309,8 @@ for (const confirm of [false, true]) {
     try {
       const page = await openVoiceRoom(context, world);
       await press(page, desktop, 'Record voice message');
-      const timer = page.getByText(confirm ? /^0:[1-5]\d$/ : '0:02', { exact: true });
+      await expect.poll(() => captureJournalCount(page)).toBe(1);
+      const timer = page.getByText(confirm ? /^0:[1-5]\d$/ : /^0:0[2-9]$/);
       await expect(timer).toBeVisible({ timeout: 30_000 });
       const prompt = page.getByRole('dialog', { name: 'Discard voice recording?' });
       await press(page, desktop, 'Discard voice recording');
@@ -311,6 +333,7 @@ for (const confirm of [false, true]) {
       await expect(prompt).toHaveCount(0);
       const mic = page.getByRole('button', { name: 'Record voice message' });
       await expect(mic).toBeEnabled();
+      await expect.poll(() => captureJournalCount(page)).toBe(0);
       await page.reload();
       await expect(mic).toBeEnabled({ timeout: 60_000 });
       await expect(page.getByText(/Recovered recording/)).toHaveCount(0);

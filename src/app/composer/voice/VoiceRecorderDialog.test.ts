@@ -450,13 +450,14 @@ describe('VoiceRecorderComposer', () => {
           finishDelete = resolve;
         })
       );
-      store.set(pendingVoiceSendDraftAtom, {
+      const draft = {
         file: new File(['voice'], 'voice.ogg', { type: 'audio/ogg' }),
         duration: 9_999,
         recordingId: 'short-voice',
         context: createTestSendContext(),
-        ...(failureDialog && { errorMessage: 'Upload failed' }),
-      });
+        errorMessage: 'Upload failed',
+      };
+      store.set(pendingVoiceSendDraftAtom, draft);
       let renderer!: ReactTestRenderer;
       await act(async () => {
         renderer = create(
@@ -470,6 +471,14 @@ describe('VoiceRecorderComposer', () => {
           )
         );
       });
+      if (!failureDialog) {
+        expect(JSON.stringify(renderer.toJSON())).toContain('Voice send failed');
+        const clickOutside = focusTrapState.latest?.clickOutsideDeactivates;
+        await act(async () => {
+          if (typeof clickOutside === 'function') clickOutside({} as MouseEvent);
+        });
+        expect(JSON.stringify(renderer.toJSON())).not.toContain('Voice send failed');
+      }
       const click = renderer.root
         .findAllByType('button')
         .find(
@@ -486,6 +495,11 @@ describe('VoiceRecorderComposer', () => {
         /Discard voice recording\?|Voice send failed|Capsule/
       );
       expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+      // A fresh send can fail with the same error while the old draft's delete keeps us mounted.
+      await act(async () =>
+        store.set(pendingVoiceSendDraftAtom, { ...draft, recordingId: 'next-voice' })
+      );
+      expect(JSON.stringify(renderer.toJSON())).toContain('Voice send failed');
       await act(async () => finishDelete());
       expect(store.get(captureDiscardsInFlightAtom)).toBe(0);
       renderer.unmount();

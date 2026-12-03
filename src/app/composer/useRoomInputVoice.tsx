@@ -699,11 +699,8 @@ export const useRoomInputVoice = ({
   // mounted until the delete settles so a confirmation can stay busy, if there was one.
   const discarding = useAtomValue(captureDiscardsInFlightAtom) > 0;
   const recorderWasShown = useRef(false);
-  const recorderShown =
-    liveRecording ||
-    sendingHere ||
-    ownsPendingVoiceDraft ||
-    (discarding && recorderWasShown.current);
+  const hasVoiceWork = liveRecording || sendingHere || ownsPendingVoiceDraft;
+  const recorderShown = hasVoiceWork || (discarding && recorderWasShown.current);
   recorderWasShown.current = recorderShown;
   const hasVoice = (liveRecording || ownsPendingVoiceDraft) && !voiceAutoSendPending;
   const renderRecorder = (onRetryRequest: () => void): React.ReactNode =>
@@ -758,10 +755,10 @@ export const useRoomInputVoice = ({
     ? 'voiceRecord'
     : undefined;
   const voiceKey: VoiceFeature['voiceKey'] = {
-    active: () => recorderShown,
+    active: () => hasVoiceWork,
     offersFailed: () => ownsPendingVoiceDraft,
     phase: () => {
-      const phase = recorderShown ? voiceRecorderRef.current?.phase() : 'none';
+      const phase = hasVoiceWork ? voiceRecorderRef.current?.phase() : 'none';
       return phase === 'none' ||
         phase === 'requesting' ||
         phase === 'recording' ||
