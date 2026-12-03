@@ -316,6 +316,36 @@ test('unified Compact toolbar controls the list, workflow layouts and filter chi
     await shot(page, 'list');
   });
 
+  await test.step('the neutral pill sits flush with every segment in either direction', async () => {
+    const layouts = toolbar.getByRole('group', { name: 'Thread layout' });
+    for (const direction of ['ltr', 'rtl']) {
+      await layouts.evaluate((el, dir) => el.setAttribute('dir', dir), direction);
+      for (const layout of ['list', 'group', 'columns'] as const) {
+        await selectThreadLayout(toolbar, layout);
+        await expect
+          .poll(() =>
+            layouts.evaluate((track) => {
+              const pill = track.querySelector('[aria-hidden=true]')!;
+              const pressed = track.querySelector('[aria-pressed=true]')!;
+              const { x, y, width, height } = pill.getBoundingClientRect();
+              const button = pressed.getBoundingClientRect();
+              const rail = track.getBoundingClientRect();
+              return {
+                offset: Math.abs(x - button.x) < 1 && Math.abs(width - button.width) < 1,
+                fullHeight: y === rail.y && height === 32 && height === rail.height,
+                neutral:
+                  getComputedStyle(pill).backgroundColor !==
+                  getComputedStyle(track).backgroundColor,
+              };
+            })
+          )
+          .toEqual({ offset: true, fullHeight: true, neutral: true });
+      }
+    }
+    await layouts.evaluate((el) => el.removeAttribute('dir'));
+    await selectThreadLayout(toolbar, 'list');
+  });
+
   await test.step('Group and Columns show folded Done without changing List filters', async () => {
     await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
     await sort.click();
@@ -460,7 +490,7 @@ test('Compact List keeps collapsed Search on one row with counted and saved filt
   const { overview, toolbar } = await openRoom(page);
   const trigger = toolbar.locator('[data-filters-button]');
   const search = toolbar.locator('[data-search-toggle]');
-  const expectSearchOnRow = async (minWidth: number, maxWidth: number) => {
+  const expectSearchOnRow = async (minWidth: number, maxWidth: number, controlHeight = 28) => {
     await expect(search).toBeVisible();
     await expect(search).toHaveAttribute('aria-expanded', 'false');
     await expect
@@ -478,7 +508,7 @@ test('Compact List keeps collapsed Search on one row with counted and saved filt
           [minWidth, maxWidth] as const
         )
       )
-      .toEqual({ height: 32, searchOffset: 0, inWidthRange: true });
+      .toEqual({ height: controlHeight, searchOffset: 0, inWidthRange: true });
   };
   await expectSearchOnRow(480, 550);
 
@@ -522,11 +552,11 @@ test('Compact List keeps collapsed Search on one row with counted and saved filt
 
   // With room navigation visible, this viewport leaves about 726 px for the toolbar.
   await page.setViewportSize({ width: 1100, height: 800 });
-  await expectSearchOnRow(716, 736);
+  await expectSearchOnRow(716, 736, 32);
   const constrainedWidth = (await trigger.locator('..').boundingBox())!.width;
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await expectSearchOnRow(850, 1280);
+  await expectSearchOnRow(850, 1280, 32);
   const { width, controlsWidth } = await trigger.evaluate((button) => {
     const pill = button.parentElement!;
     const clear = pill.querySelector('[data-filters-clear]')!;
@@ -570,15 +600,19 @@ test.describe('375 px', () => {
         overflow: bar.scrollWidth - bar.clientWidth,
         documentWidth: document.documentElement.scrollWidth,
       }));
-      expect(
-        dimensions.height,
-        `control widths: ${dimensions.widths.join(', ')}`
-      ).toBeLessThanOrEqual(32);
+      expect(dimensions.height, `control widths: ${dimensions.widths.join(', ')}`).toBe(28);
       expect(dimensions.overflow).toBeLessThanOrEqual(0);
       expect(dimensions.documentWidth).toBeLessThanOrEqual(375);
       expect((await overview.boundingBox())!.height).toBe(barHeight);
     };
     await expectSingleRow();
+    const barY = (await toolbar.boundingBox())!.y;
+    for (const name of ['For me', 'Agents only', 'Time', 'Search threads', 'List', 'Group']) {
+      const button = toolbar.getByRole('button', { name, exact: true });
+      const box = await button.boundingBox();
+      expect(box, name).toMatchObject({ y: barY, width: 28, height: 28 });
+      await expect(button.locator('svg:visible')).toHaveCSS('width', '14px');
+    }
     await toolbar.locator('[data-thread-count]').click();
     await expectInsideViewport(toolbar.locator('[data-info-popover]'));
     await page.keyboard.press('Escape');

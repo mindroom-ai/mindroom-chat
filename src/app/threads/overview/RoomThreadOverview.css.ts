@@ -18,6 +18,10 @@ export const Overview = style([
   glassScrollPanel,
   {
     margin: `${config.space.S200} ${config.space.S300}`,
+    // Leave room for the quick toggles and split Clear without shrinking their touch targets.
+    '@media': {
+      '(max-width: 26rem)': { marginInline: config.space.S100, paddingInline: config.space.S100 },
+    },
     position: 'relative',
     minWidth: 0,
     borderRadius: config.radii.R500,
@@ -28,7 +32,7 @@ export const Overview = style([
 
 /** At this toolbar width, layout options and toggles fold to their icons. */
 export const NARROW_BAR = '(max-width: 40rem)';
-const TIGHT_BAR = '(max-width: 36rem)';
+export const TIGHT_BAR = '(max-width: 36rem)';
 const toolbarGap = createVar();
 
 export const ToolbarHeader = style({
@@ -78,12 +82,13 @@ export const CompactCountValue = style({
   },
 });
 
-const TOGGLE_SIZE = toRem(32);
-const TIGHT_CONTROL_WIDTH = toRem(28);
+export const TOOLBAR_CONTROL_SIZE = toRem(32);
+export const TIGHT_CONTROL_SIZE = toRem(28);
 const TOOLBAR_HALF_GAP = `calc(${fallbackVar(toolbarGap, config.space.S200)} / 2)`;
 // The hit layer starts at the padding box: allow half the gap plus the button's border.
 const TOOLBAR_INLINE_REACH = `calc(${TOOLBAR_HALF_GAP} + ${config.borderWidth.B300})`;
-const TOOLBAR_BLOCK_REACH = `calc(${toRem(6)} + ${config.borderWidth.B300})`;
+// The touch layer clamps to 44px, using 6px beyond a 32px control or 8px beyond a 28px one.
+const TOOLBAR_BLOCK_REACH = `calc(${toRem(8)} + ${config.borderWidth.B300})`;
 
 // Extend the controls’ hit areas into the gaps between them.
 export const ToggleButton = style([
@@ -92,9 +97,9 @@ export const ToggleButton = style([
     position: 'relative',
     display: 'inline-grid',
     placeItems: 'center',
-    width: TOGGLE_SIZE,
-    height: TOGGLE_SIZE,
-    minWidth: TOGGLE_SIZE,
+    width: TOOLBAR_CONTROL_SIZE,
+    height: TOOLBAR_CONTROL_SIZE,
+    minWidth: TOOLBAR_CONTROL_SIZE,
     padding: 0,
     boxSizing: 'border-box',
     borderRadius: config.radii.R400,
@@ -106,7 +111,13 @@ export const ToggleButton = style([
     font: 'inherit',
     transition: transition(['background-color', 'border-color', 'opacity'], motion.duration.Normal),
 
-    '@container': { [TIGHT_BAR]: { width: TIGHT_CONTROL_WIDTH, minWidth: TIGHT_CONTROL_WIDTH } },
+    '@container': {
+      [TIGHT_BAR]: {
+        width: TIGHT_CONTROL_SIZE,
+        minWidth: TIGHT_CONTROL_SIZE,
+        height: TIGHT_CONTROL_SIZE,
+      },
+    },
 
     // Only a pointer that can hover tints the button: a touch screen keeps :hover on the
     // button tapped last, so a toggle tapped off still looked on.
@@ -131,7 +142,7 @@ export const SortButton = style([
     columnGap: config.space.S100,
     placeItems: 'center',
     flexShrink: 0,
-    height: TOGGLE_SIZE,
+    height: TOOLBAR_CONTROL_SIZE,
     paddingInlineStart: config.space.S200,
     paddingInlineEnd: config.space.S200,
     boxSizing: 'border-box',
@@ -145,8 +156,9 @@ export const SortButton = style([
 
     '@container': {
       [TIGHT_BAR]: {
+        height: TIGHT_CONTROL_SIZE,
         paddingInline: config.space.S100,
-        minWidth: TIGHT_CONTROL_WIDTH,
+        minWidth: TIGHT_CONTROL_SIZE,
         justifyContent: 'center',
       },
     },
@@ -214,7 +226,7 @@ export const FilterButtonBase = style({
   display: 'inline-flex',
   columnGap: config.space.S100,
   placeItems: 'center',
-  height: TOGGLE_SIZE,
+  height: TOOLBAR_CONTROL_SIZE,
   paddingInlineStart: config.space.S200,
   paddingInlineEnd: config.space.S200,
   boxSizing: 'border-box',
@@ -228,11 +240,12 @@ export const FilterButtonBase = style({
   transition: transition(['background-color', 'border-color'], motion.duration.Normal),
   '@container': {
     [TIGHT_BAR]: {
+      height: TIGHT_CONTROL_SIZE,
       selectors: {
-        '&:is([data-thread-count], [data-time-filter-button], [data-layout-option])': {
+        '&:is([data-thread-count], [data-time-filter-button])': {
           paddingInline: config.space.S100,
         },
-        '&[data-time-filter-button]': { minWidth: TIGHT_CONTROL_WIDTH, justifyContent: 'center' },
+        '&[data-time-filter-button]': { minWidth: TIGHT_CONTROL_SIZE, justifyContent: 'center' },
       },
     },
   },
@@ -273,7 +286,7 @@ export const SplitFilterButton = style([
   FilterButtonBase,
   touchTarget('0px', '', { blockReach: TOOLBAR_BLOCK_REACH }),
   {
-    height: `calc(${TOGGLE_SIZE} - 2 * ${config.borderWidth.B300})`,
+    height: `calc(${TOOLBAR_CONTROL_SIZE} - 2 * ${config.borderWidth.B300})`,
     border: 'none',
     borderStartEndRadius: 0,
     borderEndEndRadius: 0,
@@ -281,7 +294,14 @@ export const SplitFilterButton = style([
     color: 'inherit',
     minInlineSize: 0,
     overflow: 'hidden',
-    '@container': { [TIGHT_BAR]: { paddingInline: config.space.S100 } },
+    '@container': {
+      [TIGHT_BAR]: {
+        paddingInline: config.space.S100,
+        selectors: {
+          '&&': { height: `calc(${TIGHT_CONTROL_SIZE} - 2 * ${config.borderWidth.B300})` },
+        },
+      },
+    },
     '@media': {
       // Clip horizontally without losing the extended vertical touch target.
       '(pointer: coarse)': { overflowX: 'clip', overflowY: 'visible' },
@@ -314,15 +334,15 @@ export const BoundedPopover = style({
 });
 
 export const InfoButton = style([
-  touchTarget('0px', '', { blockReach: toRem(6) }),
-  touchTarget(toRem(6), '[aria-expanded="false"]', { blockReach: toRem(6) }),
+  touchTarget('0px', '', { blockReach: toRem(8) }),
+  touchTarget(toRem(6), '[aria-expanded="false"]', { blockReach: toRem(8) }),
   {
     display: 'inline-grid',
     placeItems: 'center',
     boxSizing: 'border-box',
-    width: TOGGLE_SIZE,
-    height: TOGGLE_SIZE,
-    minWidth: TOGGLE_SIZE,
+    width: TOOLBAR_CONTROL_SIZE,
+    height: TOOLBAR_CONTROL_SIZE,
+    minWidth: TOOLBAR_CONTROL_SIZE,
     border: 'none',
     borderRadius: config.radii.R400,
     background: 'none',
@@ -333,8 +353,9 @@ export const InfoButton = style([
     transition: transition(['background-color'], motion.duration.Normal),
     '@container': {
       [TIGHT_BAR]: {
-        width: TIGHT_CONTROL_WIDTH,
-        minWidth: TIGHT_CONTROL_WIDTH,
+        width: TIGHT_CONTROL_SIZE,
+        height: TIGHT_CONTROL_SIZE,
+        minWidth: TIGHT_CONTROL_SIZE,
         selectors: {
           '&&[aria-expanded="false"]::after': { insetInline: `calc(-1 * ${TOOLBAR_HALF_GAP})` },
         },
@@ -411,8 +432,10 @@ export const SearchInput = style({
   width: toRem(140),
   maxWidth: toRem(200),
   padding: `0 ${config.space.S200}`,
-  height: TOGGLE_SIZE,
+  height: TOOLBAR_CONTROL_SIZE,
   borderBottom: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+  boxSizing: 'border-box',
+  '@container': { [TIGHT_BAR]: { height: TIGHT_CONTROL_SIZE } },
   selectors: {
     '&::placeholder': {
       color: color.SurfaceVariant.OnContainer,

@@ -37,6 +37,7 @@ export function UnifiedFiltersPopover({
   view,
   grouped,
   hasMindroomAgents = true,
+  hasAgentsOnlyToggle = false,
   ignoredCount,
   roomsFacet,
   peopleFacet,
@@ -50,6 +51,7 @@ export function UnifiedFiltersPopover({
   view: ThreadFilterView;
   grouped: boolean;
   hasMindroomAgents?: boolean;
+  hasAgentsOnlyToggle?: boolean;
   ignoredCount: number;
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
@@ -191,9 +193,16 @@ export function UnifiedFiltersPopover({
     roomsFacet,
     personLabels,
     matchedSavedView,
+    hasAgentsOnlyToggle,
   });
   const savedName = matchedSavedView && revealDirectionControls(matchedSavedView.name);
-  const presetCount = [state.waiting, state.dm, state.agent].filter(isRestrictedTriState).length;
+  const toolbarOwnsAgent = (agent: ThreadFilterState['agent']) =>
+    hasAgentsOnlyToggle && agent === 'include';
+  const presetCount = [
+    state.waiting,
+    state.dm,
+    toolbarOwnsAgent(state.agent) ? undefined : state.agent,
+  ].filter(isRestrictedTriState).length;
   const count = facets.reduce((sum, facet) => sum + facet.count, 0) + presetCount;
   const canClear = isIgnoredFilterActive(state) || count > (orQuery ? visibilityFacetCount : 0);
   const clearFacets = () => {
@@ -206,7 +215,7 @@ export function UnifiedFiltersPopover({
         ignored: 'exclude',
         waiting: defaults.waiting,
         dm: defaults.dm,
-        agent: defaults.agent,
+        agent: toolbarOwnsAgent(prev.agent) ? prev.agent : defaults.agent,
       };
       if (prev.statusMode !== 'or') {
         rows.forEach(({ key }) => {
@@ -277,7 +286,7 @@ export function UnifiedFiltersPopover({
       trigger={
         savedName ? (
           <>
-            <IconStarFilled style={iconSizeStyle(13)} aria-hidden="true" />
+            <IconStarFilled style={iconSizeStyle(14)} aria-hidden="true" />
             <span className={css.VisuallyHidden}>{label}</span>{' '}
             <Text
               as="span"

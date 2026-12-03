@@ -157,6 +157,15 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
                 )
               }
               onToggleForMe={() => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe }))}
+              onToggleAgentsOnly={
+                hasMindroomAgents
+                  ? () =>
+                      updateFilter((prev) => ({
+                        ...prev,
+                        agent: prev.agent === 'include' ? undefined : 'include',
+                      }))
+                  : undefined
+              }
               onReset={resetFilters}
               onAddTag={(tag) => updateFilter((prev) => addTagFilter(prev, tag))}
               onRemoveTag={(tag) => updateFilter((prev) => removeTagFilter(prev, tag))}

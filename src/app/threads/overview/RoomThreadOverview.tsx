@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Box, Icon, Icons, type IconSrc, Text, Tooltip, toRem } from 'folds';
+import { Box, Text, Tooltip, toRem } from 'folds';
 import { TooltipProvider } from '../../ui/directional';
 import { useTranslation } from 'react-i18next';
-import { IconLock, IconLockOpen } from '@tabler/icons-react';
+import {
+  IconCheck,
+  IconLock,
+  IconLockOpen,
+  IconRobot,
+  IconUser,
+  type Icon,
+} from '@tabler/icons-react';
 import classNames from 'classnames';
 import { useLiquidGlass } from '../../ui/glass/liquid/useLiquidGlass';
 import { iconSizeStyle } from '../../ui/iconSize';
@@ -61,6 +68,7 @@ export type RoomThreadOverviewProps = {
   onSortDirectionChange: () => void;
   onToggleThreadSortFreeze: () => void;
   onToggleForMe?: () => void;
+  onToggleAgentsOnly?: (() => void) | undefined;
   onReset: () => void;
   onUpdateFilters?: UpdateThreadFilters;
   onAddTag: (tag: string) => void;
@@ -88,13 +96,13 @@ const searchDraftKey = (query: string, time: ThreadFilterState['time'], resetKey
 function ThreadBarToggle({
   label,
   hint,
-  icon,
+  icon: Glyph,
   on,
   onToggle,
 }: {
   label: string;
   hint: string;
-  icon: IconSrc;
+  icon: Icon;
   on: boolean;
   onToggle: () => void;
 }) {
@@ -117,7 +125,7 @@ function ThreadBarToggle({
           onClick={onToggle}
           aria-label={label}
         >
-          <Icon size="100" src={icon} aria-hidden="true" />
+          <Glyph style={iconSizeStyle(14)} stroke={1.8} aria-hidden="true" />
           <Text size="T200" className={css.BarToggleLabel}>
             {label}
           </Text>
@@ -143,6 +151,7 @@ export function RoomThreadOverview({
   onSortDirectionChange,
   onToggleThreadSortFreeze,
   onToggleForMe,
+  onToggleAgentsOnly,
   onReset,
   onUpdateFilters = noop,
   onAddTag,
@@ -304,9 +313,20 @@ export function RoomThreadOverview({
     <ThreadBarToggle
       label={t('threadNav.forMe')}
       hint={t('threadNav.roomForMeHint')}
-      icon={Icons.User}
+      icon={IconUser}
       on={state.forMe === true}
       onToggle={onToggleForMe}
+    />
+  );
+
+  const agentsOnlyLabel = t('allThreads.views.agentsOnly');
+  const agentsOnlySwitch = hasMindroomAgents && onToggleAgentsOnly && (
+    <ThreadBarToggle
+      label={agentsOnlyLabel}
+      hint={agentsOnlyLabel}
+      icon={IconRobot}
+      on={state.agent === 'include'}
+      onToggle={onToggleAgentsOnly}
     />
   );
 
@@ -369,6 +389,7 @@ export function RoomThreadOverview({
           </TooltipProvider>
         )}
         {forMeSwitch}
+        {agentsOnlySwitch}
         <ThreadTimeFilter
           value={state.time}
           onChange={(time) => onUpdateFilters((prev) => ({ ...prev, time }))}
@@ -376,6 +397,7 @@ export function RoomThreadOverview({
         <UnifiedFiltersPopover
           ignoredCount={ignoredCount}
           hasMindroomAgents={hasMindroomAgents}
+          hasAgentsOnlyToggle={Boolean(agentsOnlySwitch)}
           state={state}
           view={view}
           grouped={grouped}
@@ -417,7 +439,12 @@ export function RoomThreadOverview({
                 data-stale-cleanup-trigger="toolbar"
                 onClick={(event) => staleCleanup.onOpen(event.currentTarget)}
               >
-                <Icon size="100" src={Icons.Check} className={css.CleanUpIcon} aria-hidden="true" />
+                <IconCheck
+                  style={iconSizeStyle(14)}
+                  stroke={1.8}
+                  className={css.CleanUpIcon}
+                  aria-hidden="true"
+                />
                 <Text size="T200" className={css.CleanUpLabel}>
                   {t('staleThreads.cleanUp')} ·
                 </Text>

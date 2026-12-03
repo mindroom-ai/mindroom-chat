@@ -561,14 +561,36 @@ describe('useRoomViewThreadState', () => {
     expect(current().threadFilterState.forMe).toBe(false);
   });
 
+  it.each(['compact', 'threaded'] as const)(
+    'toggles Agents only in %s without clearing For me',
+    (mode) => {
+      viewMode.current = mode;
+      const { current } = mountThreadState();
+      act(() => current().handleToggleForMe());
+      act(() => current().handleToggleAgentsOnly());
+      expect(current().threadFilterState).toMatchObject({ forMe: true, agent: 'include' });
+      act(() => current().handleToggleAgentsOnly());
+      expect(current().threadFilterState.agent).toBeUndefined();
+    }
+  );
+
   it('keeps agent filters stored but inactive in a room without agents', () => {
-    storeFilter({ ...createDefaultThreadFilterState(), streaming: 'include', sortBy: 'natural' });
+    storeFilter({
+      ...createDefaultThreadFilterState(),
+      agent: 'include',
+      streaming: 'include',
+      sortBy: 'natural',
+    });
 
     const { store, current } = mountThreadState({ hasMindroomAgents: false });
 
     expect(current().threadFilterState.streaming).toBe('any');
+    expect(current().threadFilterState.agent).toBeUndefined();
     expect(current().threadFilterState.sortBy).toBe('natural');
-    expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))?.streaming).toBe('include');
+    expect(store.get(roomThreadFilterAtomFamily(USER_ID, ROOM_ID))).toMatchObject({
+      agent: 'include',
+      streaming: 'include',
+    });
   });
 
   it('locks and unlocks the sort order, and forgets the lock when the sort turns natural', () => {

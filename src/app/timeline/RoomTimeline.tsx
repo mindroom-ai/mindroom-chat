@@ -44,6 +44,7 @@ export type RoomTimelineProps = {
   onToggleThreadSortFreeze?: () => void;
   onUpdateFilters?: UpdateThreadFilters;
   onToggleForMe?: () => void;
+  onToggleAgentsOnly?: (() => void) | undefined;
   onTogglePerson?: (userId: string) => void;
   onReset?: () => void;
   onAddTag?: (tag: string) => void;

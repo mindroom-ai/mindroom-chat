@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { RoomThreadOverview, type RoomThreadOverviewProps } from './RoomThreadOverview';
@@ -87,4 +88,62 @@ it('offers cleanup before search only when there are eligible threads', () => {
   ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   fireEvent.click(button);
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(button);
+});
+
+it('shows the robot only with agents and a toggle owner', () => {
+  const onToggleAgentsOnly = vi.fn();
+  const { rerender } = render(<RoomThreadOverview {...props} />);
+  expect(screen.queryByRole('button', { name: 'Agents only' })).toBeNull();
+  rerender(
+    <RoomThreadOverview
+      {...props}
+      hasMindroomAgents={false}
+      onToggleAgentsOnly={onToggleAgentsOnly}
+    />
+  );
+  expect(screen.queryByRole('button', { name: 'Agents only' })).toBeNull();
+});
+
+it('keeps the robot, saved presets, chips, and split Clear in sync', () => {
+  function Toolbar() {
+    const [state, setState] = useState(props.state);
+    return (
+      <RoomThreadOverview
+        {...props}
+        state={state}
+        onToggleForMe={() => setState((prev) => ({ ...prev, forMe: !prev.forMe }))}
+        onToggleAgentsOnly={() =>
+          setState((prev) => ({ ...prev, agent: prev.agent === 'include' ? undefined : 'include' }))
+        }
+        onUpdateFilters={setState}
+        savedViewsControls={{ onApplyView: setState, getCurrentViewState: () => state }}
+      />
+    );
+  }
+  render(<Toolbar />);
+  const robot = screen.getByRole('button', { name: 'Agents only', pressed: false });
+  expect(robot.previousElementSibling).toBe(screen.getByRole('button', { name: 'For me' }));
+  const clear = () => screen.getByRole('button', { name: 'Clear facet filters' });
+  const openSaved = (label = 'Filters') => {
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Saved' }));
+    return within(screen.getByRole('tabpanel'));
+  };
+  fireEvent.click(openSaved().getByRole('button', { name: 'Agents only', pressed: false }));
+  expect(robot.getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByRole('button', { name: 'Clear facet filters' })).toBeNull();
+  expect(openSaved().getByRole('button', { name: 'Agents only', pressed: true })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Remove filter: Agents only' })).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: 'Visibility' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Unread' }));
+  expect(screen.getByRole('button', { name: 'Filters 1' })).toBeTruthy();
+  fireEvent.click(clear());
+  expect(robot.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(robot);
+  expect(robot.getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(openSaved().getByRole('button', { name: 'Humans only' }));
+  openSaved('Filters 1');
+  expect(screen.getByRole('button', { name: 'Remove filter: Humans only' })).toBeTruthy();
+  fireEvent.click(clear());
+  expect(openSaved().getByRole('button', { name: 'Humans only', pressed: false })).toBeTruthy();
 });

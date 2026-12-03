@@ -650,6 +650,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         onToggleThreadSortFreeze={props.onToggleThreadSortFreeze ?? NOOP}
         onUpdateFilters={props.onUpdateFilters}
         onToggleForMe={props.onToggleForMe}
+        onToggleAgentsOnly={props.onToggleAgentsOnly}
         onReset={props.onReset ?? NOOP}
         onAddTag={props.onAddTag ?? NOOP}
         onRemoveTag={props.onRemoveTag ?? NOOP}

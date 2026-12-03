@@ -684,6 +684,7 @@ export function RoomView(props: RoomViewProps) {
     onToggleThreadSortFreeze: threadState.handleToggleThreadSortFreeze,
     onUpdateFilters: threadState.handleUpdateFilters,
     onToggleForMe: threadState.handleToggleForMe,
+    onToggleAgentsOnly: hasMindroomAgents ? threadState.handleToggleAgentsOnly : undefined,
     onTogglePerson: threadState.handleTogglePerson,
     onReset: threadState.handleReset,
     onAddTag: threadState.handleAddTag,
