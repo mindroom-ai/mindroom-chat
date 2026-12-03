@@ -8,6 +8,7 @@ import {
   clearComputerServicePreferenceStore,
   getComputerServicePreferenceAtom,
   loadComputerServicePreference,
+  migrateLegacyComputerServicePreference,
   resolveComputerServiceUrl,
 } from './computerServiceSettings';
 
@@ -38,21 +39,68 @@ describe('account computer service preference', () => {
     expect(loadComputerServicePreference(ALICE)).toBeNull();
   });
 
-  it('honors the legacy key for a single session until the account writes its own value', () => {
+  it.each([
+    ['" https://example.org/ "', 'https://example.org'],
+    ['""', ''],
+  ] as const)("migrates the sole account's legacy preference %s when read", (raw, preference) => {
     addSession(ALICE, 'https://one.example');
-    localStorage.setItem(COMPUTER_SERVICE_STORAGE_KEY, '"https://example.org"');
-    const store = createStore();
-    const preference = getComputerServicePreferenceAtom(ALICE);
-    expect(store.get(preference)).toBe('https://example.org');
+    localStorage.setItem(COMPUTER_SERVICE_STORAGE_KEY, raw);
 
-    expect(store.set(preference, null)).toBe(true);
-    expect(localStorage.getItem(aliceKey)).toBe('null');
-    expect(loadComputerServicePreference(ALICE)).toBeNull();
-    localStorage.setItem(aliceKey, '""');
-    expect(loadComputerServicePreference(ALICE)).toBe('');
-    localStorage.setItem(aliceKey, '');
-    expect(loadComputerServicePreference(ALICE)).toBeNull();
+    expect(loadComputerServicePreference(ALICE)).toBe(preference);
+    expect(localStorage.getItem(aliceKey)).toBe(JSON.stringify(preference));
+    expect(localStorage.getItem(COMPUTER_SERVICE_STORAGE_KEY)).toBeNull();
   });
+
+  it.each([
+    ['null', null],
+    ['""', ''],
+    ['', null],
+  ] as const)(
+    'never replaces a present scoped value %j with the legacy value',
+    (raw, preference) => {
+      addSession(ALICE, 'https://one.example');
+      localStorage.setItem(COMPUTER_SERVICE_STORAGE_KEY, '"https://example.org"');
+      localStorage.setItem(aliceKey, raw);
+
+      expect(loadComputerServicePreference(ALICE)).toBe(preference);
+      migrateLegacyComputerServicePreference();
+      expect(localStorage.getItem(aliceKey)).toBe(raw);
+      expect(localStorage.getItem(COMPUTER_SERVICE_STORAGE_KEY)).toBeNull();
+    }
+  );
+
+  it('does not inherit the legacy preference when signed out or reading for another account', () => {
+    localStorage.setItem(COMPUTER_SERVICE_STORAGE_KEY, '"https://example.org"');
+    expect(loadComputerServicePreference(ALICE)).toBeNull();
+    addSession(ALICE, 'https://one.example');
+    expect(loadComputerServicePreference(BOB)).toBeNull();
+    expect(loadComputerServicePreference(ALICE)).toBe('https://example.org');
+  });
+
+  it('keeps the legacy preference if the scoped write is refused', () => {
+    addSession(ALICE, 'https://one.example');
+    const legacy = '"https://example.org"';
+    localStorage.setItem(COMPUTER_SERVICE_STORAGE_KEY, legacy);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+
+    migrateLegacyComputerServicePreference();
+    expect(loadComputerServicePreference(ALICE)).toBe('https://example.org');
+    expect(localStorage.getItem(aliceKey)).toBeNull();
+    expect(localStorage.getItem(COMPUTER_SERVICE_STORAGE_KEY)).toBe(legacy);
+  });
+
+  it.each(['null', 'garbage', '"https://example.org/path"'])(
+    'discards an invalid or unset legacy value %s without writing a scoped value',
+    (raw) => {
+      addSession(ALICE, 'https://one.example');
+      localStorage.setItem(COMPUTER_SERVICE_STORAGE_KEY, raw);
+      migrateLegacyComputerServicePreference();
+      expect(localStorage.getItem(aliceKey)).toBeNull();
+      expect(localStorage.getItem(COMPUTER_SERVICE_STORAGE_KEY)).toBeNull();
+    }
+  );
 
   it('ignores the ambiguous legacy key with multiple sessions and saves separate overrides', () => {
     addSession(ALICE, 'https://one.example');
@@ -63,6 +111,10 @@ describe('account computer service preference', () => {
     const store = createStore();
     expect(store.get(alice)).toBeNull();
     expect(store.get(bob)).toBeNull();
+    migrateLegacyComputerServicePreference();
+    expect(localStorage.getItem(COMPUTER_SERVICE_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(aliceKey)).toBeNull();
+    expect(localStorage.getItem(computerServiceStorageKey(BOB))).toBeNull();
 
     store.set(alice, 'https://one.example');
     store.set(bob, 'https://two.example');

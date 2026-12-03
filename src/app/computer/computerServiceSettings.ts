@@ -12,12 +12,58 @@ import { listSessions } from '../matrix/session/sessions';
 import { computerServiceStorageKey } from '../preferences/accountStorageKeys';
 import { resolveComputerApiUrl } from './api';
 
-/** Legacy device-wide key, read only on single-account installs. */
+/** Legacy device-wide key, migrated only to the sole stored account. */
 export const COMPUTER_SERVICE_STORAGE_KEY = 'mindroomComputerService.v1';
 
 // null follows the deployment, or the server agents publish, an empty string disables computers, and an
 // origin overrides it. Keep each account's preference on this device, not in Matrix account data.
 export type ComputerServicePreference = string | null;
+
+const parsePreference = (raw: string): ComputerServicePreference => {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (value === '') return '';
+    return typeof value === 'string' ? (resolveComputerApiUrl(value) ?? null) : null;
+  } catch {
+    return null;
+  }
+};
+
+const getSoleSessionUserId = (storage: Storage | undefined): string | undefined => {
+  const sessions = listSessions(storage);
+  return sessions.length === 1 ? sessions[0]?.userId : undefined;
+};
+
+const moveLegacyPreference = (
+  storage: Storage | undefined,
+  key: string,
+  raw: string
+): ComputerServicePreference => {
+  const value = parsePreference(raw);
+  if (value === null || setStorageItemSafe(storage, key, JSON.stringify(value))) {
+    removeStorageItemSafe(storage, COMPUTER_SERVICE_STORAGE_KEY);
+  }
+  return value;
+};
+
+/** Resolve the legacy value against the existing sessions before storing a login. */
+export const migrateLegacyComputerServicePreference = (
+  storage: Storage | undefined = getSafeLocalStorage()
+): void => {
+  const legacy = getStorageItemSafe(storage, COMPUTER_SERVICE_STORAGE_KEY);
+  if (legacy === null) return;
+
+  const userId = getSoleSessionUserId(storage);
+  if (userId) {
+    const key = computerServiceStorageKey(userId);
+    if (getStorageItemSafe(storage, key) === null) {
+      moveLegacyPreference(storage, key, legacy);
+      return;
+    }
+  }
+  // There is no unambiguous owner, or the sole account already has a scoped value.
+  removeStorageItemSafe(storage, COMPUTER_SERVICE_STORAGE_KEY);
+};
 
 export const loadComputerServicePreference = (
   userId: string,
@@ -25,19 +71,13 @@ export const loadComputerServicePreference = (
 ): ComputerServicePreference => {
   if (!userId) return null;
 
-  const scoped = getStorageItemSafe(storage, computerServiceStorageKey(userId));
-  const raw =
-    scoped ??
-    (listSessions(storage).length <= 1
-      ? getStorageItemSafe(storage, COMPUTER_SERVICE_STORAGE_KEY)
-      : null);
-  try {
-    const value: unknown = JSON.parse(raw ?? 'null');
-    if (value === '') return '';
-    return typeof value === 'string' ? (resolveComputerApiUrl(value) ?? null) : null;
-  } catch {
-    return null;
-  }
+  const key = computerServiceStorageKey(userId);
+  const scoped = getStorageItemSafe(storage, key);
+  if (scoped !== null) return parsePreference(scoped);
+
+  const legacy = getStorageItemSafe(storage, COMPUTER_SERVICE_STORAGE_KEY);
+  if (legacy === null || getSoleSessionUserId(storage) !== userId) return null;
+  return moveLegacyPreference(storage, key, legacy);
 };
 
 export const resolveComputerServiceUrl = (
