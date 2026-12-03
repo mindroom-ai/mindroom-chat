@@ -114,7 +114,7 @@ export const PlayBadge = style({
   insetBlockEnd: config.space.S200,
   insetInlineStart: config.space.S200,
   padding: `${config.space.S100} ${config.space.S200}`,
-  borderRadius: config.radii.R200,
+  borderRadius: config.radii.R300,
   background: color.Surface.Container,
   color: color.Surface.OnContainer,
   pointerEvents: 'none',

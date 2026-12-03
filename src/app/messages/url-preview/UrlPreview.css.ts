@@ -57,21 +57,21 @@ export const Avatar = style({
   width: '2rem',
   height: '2rem',
   overflow: 'hidden',
-  borderRadius: config.radii.RPill,
+  borderRadius: config.radii.Pill,
   background: color.Secondary.Container,
   color: color.Secondary.OnContainer,
 });
 export const SmallAvatar = style({ width: '1.5rem', height: '1.5rem' });
 export const Badge = style({
   flex: 'none',
-  borderRadius: config.radii.RPill,
+  borderRadius: config.radii.Pill,
   background: color.Secondary.Container,
   color: color.Secondary.OnContainer,
   padding: `${config.space.S100} ${config.space.S200}`,
 });
 export const Quote = style({
   minInlineSize: 0,
-  border: `1px solid ${color.SurfaceVariant.Line}`,
+  border: `1px solid ${color.SurfaceVariant.ContainerLine}`,
   borderRadius: config.radii.R300,
   background: color.SurfaceVariant.ContainerHover,
   padding: config.space.S200,
@@ -83,5 +83,5 @@ export const QuoteThumb = style({
   position: 'relative',
   flexShrink: 0,
   overflow: 'hidden',
-  borderRadius: config.radii.R200,
+  borderRadius: config.radii.R300,
 });

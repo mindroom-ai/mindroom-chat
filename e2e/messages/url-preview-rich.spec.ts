@@ -1,0 +1,137 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const fixture = '/e2e/fixtures/url-preview-rich.html';
+const mxc = (id: string) => `mxc://media.example/${id}`;
+const post = {
+  'io.mindroom.preview': {
+    version: 1,
+    kind: 'post',
+    platform: 'x',
+    text: 'We followed the creek after the first rain. Two views from the footbridge, where the current wraps around the ridge.',
+    author: {
+      name: 'Sample Naturalist',
+      handle: '@sample.test',
+      avatar: mxc('avatar'),
+      verified: true,
+    },
+    created_at: '2026-06-01T12:00:00Z',
+    media: [
+      { kind: 'image', url: mxc('bend'), alt: 'Creek bend' },
+      { kind: 'image', url: mxc('ridge'), alt: 'Ridge at dawn' },
+    ],
+    quote: {
+      author: { name: 'Sample Scout', handle: 'scout.test' },
+      url: 'https://social.example/notes/1',
+      text: 'The footbridge trail is open again. Follow the blue markers past the old mill.',
+      media_thumbnail: mxc('ridge'),
+    },
+  },
+};
+const film = {
+  'og:title': 'Where the creek meets the ridge',
+  'og:site_name': 'YouTube · Sample Field Club',
+  'og:description': 'A short walk from the footbridge to the old mill after a rainstorm.',
+  'og:image': mxc('ridge'),
+};
+const article = {
+  'og:title': 'A pocket guide to the reserve',
+  'og:site_name': 'Sample Journal',
+  'og:image': mxc('bend'),
+  'og:image:width': 960,
+  'og:image:height': 420,
+  'og:description': 'A map of the footpath and notes on the local wildlife.',
+};
+
+async function mockHomeserver(page: Page) {
+  const previews: string[] = [];
+  await page.route('**/_matrix/**/preview_url?*', async (route) => {
+    const url = new URL(route.request().url()).searchParams.get('url') ?? '';
+    previews.push(url);
+    await route.fulfill({
+      json: url.includes('youtu.be') ? film : url.includes('x.com') ? post : article,
+    });
+  });
+  await page.route('**/_matrix/**/media/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/preview_url')) {
+      await route.fallback();
+      return;
+    }
+    const warm = path.endsWith('/ridge');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+      <rect width="960" height="540" fill="${warm ? '#cad9eb' : '#a9dfd0'}"/>
+      <circle cx="680" cy="185" r="93" fill="${warm ? '#ffcf70' : '#f4f0bf'}"/>
+      <path d="M0 390 220 170 395 350 522 235 850 420 960 350V540H0Z" fill="${warm ? '#8d536c' : '#307a79'}"/>
+      <path d="M0 460 210 395 460 474 760 340 960 473V540H0Z" fill="${warm ? '#473f68' : '#22465a'}"/>
+    </svg>`;
+    await route.fulfill({ body: svg, contentType: 'image/svg+xml' });
+  });
+  return previews;
+}
+
+for (const [theme, width] of [
+  ['dark', 1080],
+  ['light', 1080],
+  ['light', 390],
+] as const) {
+  test(`${theme} theme, ${width}px: lays out rich previews and plays or zooms only when clicked`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockHomeserver(page);
+    const embeds: string[] = [];
+    // The request is intercepted, so nothing contacts YouTube in this test.
+    await page.route('https://www.youtube-nocookie.com/**', async (route) => {
+      embeds.push(route.request().url());
+      await route.fulfill({ contentType: 'text/html', body: '<p>Sample player</p>' });
+    });
+    await page.goto(`${fixture}?theme=${theme}`);
+    const social = page.getByRole('region', { name: 'Field notes from the reserve' });
+    const player = page.getByRole('region', { name: 'A closer look at the stream' });
+    const zoom = social.getByRole('button', { name: 'Creek bend' });
+    await expect(zoom.getByRole('img')).toBeVisible();
+    await expect(
+      social.getByRole('link', { name: /The footbridge trail is open again/ })
+    ).toBeVisible();
+    await expect(player.getByRole('link', { name: film['og:title'] })).toBeVisible();
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(embeds).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const multi = page.getByRole('region', { name: 'Two ways to explore the reserve' });
+    await expect(multi.getByRole('button', { name: 'Ridge at dawn' })).toHaveCount(0);
+    if (process.env.URL_PREVIEW_SHOTS) {
+      await page.screenshot({
+        path: `${process.env.URL_PREVIEW_SHOTS}/${theme}-${width}.png`,
+        fullPage: true,
+      });
+    }
+
+    await zoom.click();
+    const dialog = page.getByRole('dialog', { name: 'Creek bend' });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(embeds).toEqual([]);
+
+    await player.getByRole('button', { name: 'Play video' }).click();
+    const src = 'https://www.youtube-nocookie.com/embed/ExAmplE_0-1?autoplay=1&rel=0&start=90';
+    await expect(player.locator('iframe')).toHaveAttribute('src', src);
+    await expect.poll(() => embeds).toEqual([src]);
+    await expect(player.frameLocator('iframe').getByText('Sample player')).toBeVisible();
+  });
+}
+
+test('does not send preview_url requests for links in an encrypted room with previews off', async ({
+  page,
+}) => {
+  const previews = await mockHomeserver(page);
+  await page.goto(`${fixture}?encrypted`);
+  await expect(
+    page
+      .getByRole('link', { name: 'https://x.com/fixture-naturalist/status/123', exact: true })
+      .first()
+  ).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open post' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Play video' })).toHaveCount(0);
+  expect(previews).toEqual([]);
+});

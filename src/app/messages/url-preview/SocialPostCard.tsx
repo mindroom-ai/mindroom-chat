@@ -131,9 +131,9 @@ export function SocialPostCard({
         )}
         {!compact && long && (
           <Button
-            variant="SurfaceVariant"
+            variant="Secondary"
             fill="None"
-            size="200"
+            size="300"
             style={{ alignSelf: 'start' }}
             aria-expanded={expanded}
             aria-controls={textId}
