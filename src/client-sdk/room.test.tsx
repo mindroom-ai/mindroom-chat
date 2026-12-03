@@ -423,7 +423,9 @@ describe('thread status hooks', () => {
     expect(batch[4]).toMatchObject({ state: 'idle', replyCount: 2 });
     expect(result.current.snoozed?.state).toBe('later');
 
-    act(() => vi.advanceTimersByTime(500));
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
     expect(result.current.snoozed?.state).toBe('needsYou');
     expect(result.current.batch[2]).toEqual(result.current.snoozed);
   });
