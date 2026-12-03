@@ -44,6 +44,9 @@ const article = {
 
 async function mockHomeserver(page: Page) {
   const previews: string[] = [];
+  await page.route('**/_matrix/client/versions', (route) =>
+    route.fulfill({ json: { versions: ['v1.11'] } })
+  );
   await page.route('**/_matrix/**/preview_url?*', async (route) => {
     const url = new URL(route.request().url()).searchParams.get('url') ?? '';
     previews.push(url);
