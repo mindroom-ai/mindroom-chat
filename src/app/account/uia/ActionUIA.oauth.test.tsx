@@ -32,7 +32,7 @@ it.each([
     initialLabel: 'Continue with SSO',
     initialDescription: 'To perform this action you need to authenticate yourself by SSO login.',
     reopenLabel: 'Open SSO again',
-    returnDescription: 'Finish signing in in your browser, then click Continue.',
+    returnDescription: 'Sign in using your browser, then return here and click Continue.',
   },
   {
     stage: AuthType.OAuth,

@@ -438,7 +438,7 @@
       "backupExists": "Another device turned on a backup in the meantime. It is in use now."
     },
     "sSOStage": {
-      "returnDescription": "Finish signing in in your browser, then click Continue.",
+      "returnDescription": "Sign in using your browser, then return here and click Continue.",
       "reopen": "Open SSO again"
     },
     "oauthStage": {
