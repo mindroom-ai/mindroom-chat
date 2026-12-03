@@ -46,14 +46,13 @@ export const usePluginPanel = (
     overMembers?: boolean;
   }>();
   const [lookedUpIn, setLookedUpIn] = useState<string>();
-  if (lookedUpIn !== roomId) {
-    // Before the room's first render, so the panel shows with it.
+  const enteringRoom = lookedUpIn !== roomId;
+  const pending = enteringRoom ? store.get(pendingPluginPanelAtom) : undefined;
+  // Room applies explicit requests through normal panel arbitration. Do not mount an old
+  // panel first, including one left in this hook's state from a previous visit.
+  const willOpen = pending?.roomId === roomId && panels.some(({ id }) => id === pending.id);
+  if (enteringRoom) {
     setLookedUpIn(roomId);
-    const pending = store.get(pendingPluginPanelAtom);
-    const willOpen = pending?.roomId === roomId && panels.some(({ id }) => id === pending.id);
-    // Room applies explicit requests through its normal panel arbitration. Do not mount an
-    // old panel first, including one left in this hook's state from a previous visit.
-    if (willOpen && open?.roomId === roomId) setOpen(undefined);
     const entry = othersOpen || willOpen ? undefined : parse(remembered.getItem(key));
     if (isRecord(entry)) {
       const panel = panels.find(
@@ -69,7 +68,7 @@ export const usePluginPanel = (
   }
   // Close cleanly if the open panel disappears (for example, when its plugin is disabled).
   const activeOpen =
-    open && panels.some((candidate) => candidate.id === open.id) ? open : undefined;
+    !willOpen && open && panels.some((candidate) => candidate.id === open.id) ? open : undefined;
   if (open && !activeOpen) {
     setOpen(undefined);
   }

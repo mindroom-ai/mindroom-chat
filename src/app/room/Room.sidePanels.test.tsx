@@ -734,9 +734,16 @@ describe('the side panels of a room', () => {
     const other = '!other:example.org';
     const requestPanel = (roomId: string, request: unknown) =>
       act(() => store.set(pendingPluginPanelAtom, { roomId, id: 'notes/panel', request }));
+    await open('members');
     requestPanel(room.roomId, 'same room');
+    expect(isOpen('members')).toBe(false);
     expect(notes()?.textContent).toContain('Notes request "same room"');
     expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fold Notes to the edge' }));
+    expect(screen.queryByRole('button', { name: 'Unfold Notes' })).not.toBeNull();
+    requestPanel(room.roomId, 'same room');
+    expect(screen.queryByRole('button', { name: 'Unfold Notes' })).toBeNull();
 
     requestPanel(other, 'other room');
     expect(notes()?.textContent).toContain('Notes request "same room"');
@@ -756,14 +763,16 @@ describe('the side panels of a room', () => {
   it.each(['notes/panel', 'notes/board'])(
     'opens explicit %s without mounting a remembered panel or request first',
     async (id) => {
-      const showRoom = await renderRoom();
+      signIn();
+      await renderRoom();
       await act(async () => state.view?.onPanelToggle?.('notes/board'));
       expect(boardMounted).toHaveBeenCalledWith(undefined);
-      await showRoom('!other:example.org');
+      expect(Object.keys(localStorage).some((key) => key.includes(':side-panel/'))).toBe(true);
+      cleanup();
       boardMounted.mockClear();
 
-      act(() => store.set(pendingPluginPanelAtom, { roomId: room.roomId, id, request: 'new' }));
-      await showRoom(room.roomId);
+      store.set(pendingPluginPanelAtom, { roomId: room.roomId, id, request: 'new' });
+      await renderRoom();
       expect(state.view?.shownPanel).toBe(id);
       expect(boardMounted.mock.calls).toEqual(id === 'notes/board' ? [['new']] : []);
     }
