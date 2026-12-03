@@ -41,6 +41,8 @@ import { RenderMessageContent } from '../../messages/content/RenderMessageConten
 import { shouldShowSteeredSeam } from '../../messages/agent-run/steeredSeamVisibility';
 import { SteeredSeam } from '../../messages/agent-run/SteeredSeam';
 import { hasTextFilePreview } from '../../messages/content/MsgTypeRenderers';
+import { getBodyUrls } from '../../messages/content/bodyUrls';
+import { readCanvasResponse } from '../../messages/canvas/canvasMessages';
 import { VoiceTranscript, VoiceTranscriptPending } from '../../messages/content/VoiceTranscript';
 import { ReplyCards } from '../../messages/content/ReplyCards';
 import { ModelChangeMarker } from '../../messages/ModelChangeMarker';
@@ -62,9 +64,12 @@ import {
   getLatestMessageContent,
   getPendingEdits,
   hasUndecryptedNewerEdit,
+  trimReplyFromBody,
 } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
+import { CHAT_UI_ACTION_KEY } from '../../matrix/protocol/chatUiProtocol';
+import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
 import { getReplyTiming } from '../../messages/replyTiming';
@@ -746,13 +751,19 @@ export const useTimelineMessageFeature = ({
         htmlReactParserOptions: rowHtmlReactParserOptions,
         openSenderProfile,
       } = getRoomRenderers(eventRoom);
-      // Put the fold on ordinary text itself, not on the separate URL preview row. A long-text
-      // sidecar still uses the outer fold to hydrate its full body only when needed.
+      // Only split the fold for text with previews. Agent and summary cards are always expanded;
+      // receipts and action notices use the outer fold, as do lazily hydrated long-text sidecars.
       const foldTextBody =
         eventShowUrlPreview &&
         collapseMode !== 'always-expanded' &&
+        kind === 'message' &&
         TEXT_MSGTYPES.has(msgType) &&
-        !getLongTextMxcUri(content);
+        typeof content.body === 'string' &&
+        !getLongTextMxcUri(content) &&
+        (msgType !== 'm.text' ||
+          (!readCanvasResponse(content) && !isTranscribingPlaceholder(content))) &&
+        (msgType !== 'm.notice' || !content[CHAT_UI_ACTION_KEY]) &&
+        getBodyUrls(trimReplyFromBody(content.body)).length > 0;
       const contentProps = {
         mEvent: event,
         eventId,

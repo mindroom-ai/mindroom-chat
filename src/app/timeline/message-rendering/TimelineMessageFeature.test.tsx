@@ -35,6 +35,7 @@ import { MessageEvent } from '../../matrix/types/room';
 import * as roomEdits from '../../matrix/room';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
+import { buildCanvasResponseContent } from '../../messages/canvas/canvasMessages';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import type { TimelineMessageData, TimelineMessageRow } from './types';
@@ -302,6 +303,10 @@ importBeforeTests(async () => {
   vi.doUnmock('../../messages/content/FallbackContent');
   vi.doUnmock('../../messages/layout/layout');
   vi.doUnmock('../../rich-text/CustomHtml.css');
+  // Distinguish the chosen summary card from the shared harness's other passthroughs.
+  vi.doMock('../../messages/thread-summary/ThreadSummaryCard', () => ({
+    ThreadSummaryCard: () => null,
+  }));
   await import('../RoomTimeline');
   ({ RenderMessageContent: ReplyBody } = await vi.importActual<
     typeof import('../../messages/content/RenderMessageContent')
@@ -341,6 +346,63 @@ it('folds long thread text without clipping the YouTube preview or its Play butt
   const play = { 'aria-label': 'Play video' };
   expect(renderer.root.findAllByProps(play).some((node) => node.type === 'button')).toBe(true);
   expect(text.findAllByProps(play)).toHaveLength(0);
+});
+
+it.each([
+  {
+    name: 'a ThreadSummaryCard',
+    content: {
+      msgtype: 'm.notice',
+      body: 'Field notes at https://journal.example/guide',
+      'io.mindroom.thread_summary': { version: 1 },
+    },
+    mode: 'always-expanded',
+  },
+  {
+    name: 'a canvas receipt whose data contains a URL',
+    content: buildCanvasResponseContent(
+      {
+        eventId: '$canvas',
+        revisionEventId: '$canvas',
+        agentUserId: '@mindroom_helper:example.org',
+        agentName: 'Helper',
+      },
+      { data: { page: 'https://journal.example/guide' } }
+    ),
+    mode: 'default',
+  },
+  {
+    name: 'ordinary text without a previewable URL',
+    content: { msgtype: 'm.text', body: 'These field notes mention journal.example.' },
+    mode: 'default',
+  },
+])('retains the outer fold for $name with URL previews enabled', async ({ content, mode }) => {
+  const { CollapsibleMessage } = await import('../CollapsibleMessage');
+  settingsState.urlPreview = true;
+  if (mode === 'always-expanded') {
+    messageContentMock.render = (_, props) => (
+      <ClientConfigProvider value={{}}>
+        <ReplyBody {...props} />
+      </ClientConfigProvider>
+    );
+  }
+  const event = makeEvent('$preview-less', {
+    sender: '@reader:example.org',
+    threadRootId: '$thread',
+    content,
+  }) as unknown as MatrixEvent;
+  const { renderer } = await mountFeature([rowFor(event)], '$thread');
+
+  const fold = renderer.root.findByType(CollapsibleMessage);
+  expect(fold.props.collapseMode).toBe(mode);
+  expect(fold.findByType(RenderMessageContent).props).toMatchObject({
+    urlPreview: true,
+    wrapTextBody: undefined,
+  });
+  if (mode === 'always-expanded') {
+    const { ThreadSummaryCard } = await import('../../messages/thread-summary/ThreadSummaryCard');
+    expect(fold.findAllByType(ThreadSummaryCard)).toHaveLength(1);
+  }
 });
 
 describe('steered reply seam', () => {

@@ -241,7 +241,7 @@ function CoreMessageContent({
     />
   );
 
-  const renderCaption = () => {
+  const renderCaption = (wrapBody?: typeof wrapFileCaption) => {
     const caption = getCaption(content);
     if (!caption) return null;
     return (
@@ -251,6 +251,7 @@ function CoreMessageContent({
         renderBody={renderBody}
         renderStateSuffix={renderStateSuffix}
         renderUrlsPreview={renderUrlsPreview}
+        wrapBody={wrapBody}
       />
     );
   };
@@ -312,15 +313,12 @@ function CoreMessageContent({
     />
   );
 
-  const withCaption = (media: ReactNode, wrapCaption?: typeof wrapFileCaption) => {
-    const caption = renderCaption();
-    return (
-      <Box direction="Column" gap="200">
-        {media}
-        {caption && (wrapCaption ? wrapCaption(caption) : caption)}
-      </Box>
-    );
-  };
+  const withCaption = (media: ReactNode, wrapCaption?: typeof wrapFileCaption) => (
+    <Box direction="Column" gap="200">
+      {media}
+      {renderCaption(wrapCaption)}
+    </Box>
+  );
 
   if (eventType === MessageEvent.Sticker) {
     return <MSticker content={content} renderImageContent={renderImageContent} />;

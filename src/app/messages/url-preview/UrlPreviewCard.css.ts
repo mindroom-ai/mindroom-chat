@@ -82,6 +82,7 @@ export const Grid = recipe({
     gap: config.space.S100,
     overflow: 'hidden',
     borderRadius: config.radii.R300,
+    selectors: { '&:empty': { display: 'none' } },
   },
   variants: {
     count: {

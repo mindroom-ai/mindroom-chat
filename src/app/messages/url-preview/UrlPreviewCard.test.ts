@@ -399,6 +399,18 @@ describe('UrlPreviewCard', () => {
     }
   );
 
+  it('leaves the gallery grid empty when every thumbnail fails', async () => {
+    await render({ 'io.mindroom.preview': { ...post, media: pictures(2) } });
+    const grid = container.querySelector(withClasses(Grid({ count: 2 })))!;
+    const photos = Array.from(grid.querySelectorAll('img'));
+    expect(photos).toHaveLength(2);
+    await act(async () => photos[0]?.dispatchEvent(new Event('error')));
+    expect(grid.matches(':empty')).toBe(false);
+    await act(async () => photos[1]?.dispatchEvent(new Event('error')));
+    expect(grid.matches(':empty')).toBe(true);
+    expect(container.textContent).toContain(post.text);
+  });
+
   it.each([false, true])(
     'renders a quote-only post with its real host (compact: %s)',
     async (compact) => {
