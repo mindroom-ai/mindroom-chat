@@ -106,4 +106,21 @@ describe('a thread title notice as the reply preview', () => {
 
     expect(present([title]).lastSenderId).toBeUndefined();
   });
+
+  it('keeps a real reply and its sender ahead of a pending manual title', () => {
+    const alice = '@alice:example.org';
+    const reply = threadEvent(
+      '$alice-reply',
+      2,
+      { msgtype: 'm.text', body: 'Ready to launch.' },
+      alice
+    );
+    const title = titleNotice(true);
+    title.status = EventStatus.SENDING;
+
+    expect(present([reply, title])).toMatchObject({
+      latestReplyPreviewText: 'Ready to launch.',
+      lastSenderId: alice,
+    });
+  });
 });

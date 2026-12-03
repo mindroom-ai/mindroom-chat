@@ -127,7 +127,12 @@ const resolveRenderableReplyPreview = (
   event: MatrixEvent | undefined,
   viewerUserId: string | undefined
 ): ThreadPreview | undefined => {
-  if (!event || isThreadSummaryEvent(event) || isFoldedSecretRequestEvent(event, viewerUserId)) {
+  if (
+    !event ||
+    !getThreadParticipantSenderId(event) ||
+    isThreadSummaryEvent(event) ||
+    isFoldedSecretRequestEvent(event, viewerUserId)
+  ) {
     return undefined;
   }
   const preview = resolveThreadPreview(getEventPreviewContent(event));

@@ -186,7 +186,10 @@ export const getVisibleThreadMessageCount = (
   return Math.max(replyEvents.length, thread?.length ?? 0, fallbackMessageCount ?? 0);
 };
 
-/** A summary notice posted as a reply does not make its sender a participant. */
+/**
+ * A summary notice posted as a reply does not make its sender a participant.
+ * Read original content so an edit can neither add nor remove the marker, as on the server.
+ */
 export const getThreadParticipantSenderId = (
   event: Pick<ThreadEventLike, 'getContent' | 'getOriginalContent' | 'getSender'> | undefined
 ): string | undefined =>
