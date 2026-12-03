@@ -1,9 +1,16 @@
-import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  calculateRetryBackoff,
+  ClientEvent,
+  ConnectionError,
+  HTTPError,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
+import { abortableDelay } from '../lib/waitForScheduledWork';
 import { deviceSignedByOwner } from '../matrix/matrix-crypto';
 import { signedModelDevices } from '../matrix/runtimeDeviceTrust';
 import {
-  sendEncryptedToDeviceBatch,
+  sendEncryptedToDeviceChunk,
   sendEncryptedToDeviceRequest,
 } from '../matrix/runtimeToDeviceTransport';
 import { isValidAgentNameForUserId, type AgentNameBinding } from './desktopAccessHelpers';
@@ -24,6 +31,8 @@ import {
 } from './desktopPairingProtocol';
 
 const REPLY_TIMEOUT_MS = 30_000;
+const MAX_SEND_ATTEMPTS = 3;
+const MAX_RETRY_DELAY_MS = 5000;
 
 /** A device to reach: its owner and ID, and its signing key when the caller pinned one. */
 export type OlmTarget = { userId: string; deviceId: string; ed25519?: string };
@@ -61,9 +70,9 @@ export const sendEncryptedToSingleDevice = async (
   eventType: string,
   { userId, deviceId, ed25519 }: OlmTarget,
   content: Record<string, unknown>,
-  signal?: AbortSignal
+  signal = new AbortController().signal
 ): Promise<void> => {
-  if (signal?.aborted) return;
+  if (signal.aborted) return;
   const crypto = mx.getCrypto();
   if (!crypto) throw new Error('Encryption is not available.');
   const device = (await crypto.getUserDeviceInfo([userId], true)).get(userId)?.get(deviceId);
@@ -79,10 +88,27 @@ export const sendEncryptedToSingleDevice = async (
   const message = encrypted.batch.find((m) => m.userId === userId && m.deviceId === deviceId);
   if (encrypted.eventType !== 'm.room.encrypted' || !message)
     throw new Error('Could not encrypt the message for the target device.');
-  const { sent, error } = await sendEncryptedToDeviceBatch(mx, [message], signal);
-  if (!sent.size && !signal?.aborted) {
-    if (error instanceof Error) throw error;
-    throw new Error('Could not send the encrypted message.', { cause: error });
+  if (signal.aborted) return;
+
+  // A lost HTTP response does not mean the homeserver lost the message. Retry the same PUT.
+  const txnId = mx.makeTxnId();
+  for (let attempt = 1; !signal.aborted; attempt += 1) {
+    try {
+      await sendEncryptedToDeviceChunk(mx, [message], txnId);
+      return;
+    } catch (error) {
+      if (signal.aborted) return;
+      const status = error instanceof HTTPError ? (error.httpStatus ?? 0) : 0;
+      const retryable =
+        error instanceof ConnectionError || status === 429 || (status >= 500 && status < 600);
+      const delay =
+        retryable && attempt < MAX_SEND_ATTEMPTS ? calculateRetryBackoff(error, attempt, true) : -1;
+      if (delay < 0) {
+        if (error instanceof Error) throw error;
+        throw new Error('Could not send the encrypted message.', { cause: error });
+      }
+      await abortableDelay(Math.min(delay, MAX_RETRY_DELAY_MS), signal);
+    }
   }
 };
 

@@ -1,4 +1,10 @@
-import { ClientEvent, type MatrixClient, type ReceivedToDeviceMessage } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  ConnectionError,
+  MatrixError,
+  type MatrixClient,
+  type ReceivedToDeviceMessage,
+} from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { isValidAgentNameForUserId } from './desktopAccessHelpers';
 import {
@@ -85,6 +91,7 @@ const createMockMatrix = (devices: MockDevice[]) => {
     removeListener: vi.fn((event: string, listener: (payload: ReceivedToDeviceMessage) => void) => {
       listeners.get(event)?.delete(listener);
     }),
+    makeTxnId: vi.fn(() => 'test-transaction'),
     queueToDevice: vi.fn(),
     sendToDevice: vi.fn(
       async (
@@ -402,7 +409,8 @@ describe('desktopOlmTransport', () => {
             ],
           ]),
         ],
-      ])
+      ]),
+      'test-transaction'
     );
     expect(env.mx.queueToDevice).not.toHaveBeenCalled();
     expect(env.sent[0]?.payload).toMatchObject({
@@ -469,6 +477,69 @@ describe('desktopOlmTransport', () => {
       )
     ).rejects.toThrow(/encrypt/i);
     expect(env.sent).toHaveLength(0);
+  });
+
+  const sendToAgent = (mx: MatrixClient, signal?: AbortSignal) =>
+    sendEncryptedToSingleDevice(mx, DESKTOP_PAIRING_CONFIRM_EVENT, AGENT_DEVICE, { v: 1 }, signal);
+
+  it.each([
+    ['503', new MatrixError({}, 503), 2000],
+    ['network failure', new ConnectionError('offline'), 2000],
+    ['429', new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 3000 }, 429), 3000],
+    [
+      'long 429',
+      new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 30_000 }, 429),
+      5000,
+    ],
+  ])(
+    'retries a single-device send after %s with the same ciphertext and txnId',
+    async (_label, error, delay) => {
+      vi.useFakeTimers();
+      try {
+        const { mx, crypto } = createMockMatrix([AGENT_DEVICE]);
+        const send = vi.mocked(mx.sendToDevice).mockRejectedValueOnce(error);
+        const sending = sendToAgent(mx).catch((cause: unknown) => cause);
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(send).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(sending).resolves.toBeUndefined();
+        expect(send).toHaveBeenCalledTimes(2);
+        const [type, messages, txnId] = send.mock.calls[0]!;
+        expect(txnId).toBe('test-transaction');
+        expect(send).toHaveBeenLastCalledWith(type, messages, txnId);
+        expect(crypto.encryptToDeviceMessages).toHaveBeenCalledTimes(1);
+        expect(mx.makeTxnId).toHaveBeenCalledTimes(1);
+        expect(mx.queueToDevice).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it('fails a single-device send on a permanent 403 without retrying', async () => {
+    const { mx } = createMockMatrix([AGENT_DEVICE]);
+    const denied = new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);
+    const send = vi.mocked(mx.sendToDevice).mockRejectedValueOnce(denied);
+    await expect(sendToAgent(mx)).rejects.toBe(denied);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts a single-device send during the retry delay', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mx } = createMockMatrix([AGENT_DEVICE]);
+      const send = vi.mocked(mx.sendToDevice).mockRejectedValueOnce(new MatrixError({}, 503));
+      const ac = new AbortController();
+      const sending = sendToAgent(mx, ac.signal).catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      ac.abort();
+      await expect(sending).resolves.toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('aborts cleanly and removes listener on signal abort', async () => {

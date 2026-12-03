@@ -244,7 +244,7 @@ export class ProviderUsageController {
     this.publish();
     const finish = () => this.stopRuns((r) => r === run, true);
 
-    const cohorts = new Map<string, { room: Room; users: string[] }>();
+    const cohorts = new Map<string, { room: Room; users: string[]; membersLoaded: boolean }>();
     let sawUnloaded = false;
     for (let i = 0; i < rooms.length && cohorts.size < MAX_PROBE_PLANS; i += HYDRATE_CONCURRENCY) {
       const batch = rooms.slice(i, i + HYDRATE_CONCURRENCY);
@@ -264,7 +264,7 @@ export class ProviderUsageController {
           continue;
         }
         const key = [...users].sort().join('\0');
-        if (!cohorts.has(key)) cohorts.set(key, { room, users });
+        if (!cohorts.has(key)) cohorts.set(key, { room, users, membersLoaded: loaded });
         if (cohorts.size >= MAX_PROBE_PLANS) break;
       }
     }
@@ -281,7 +281,7 @@ export class ProviderUsageController {
     }
 
     let inWave = 0;
-    for (const { room, users } of cohorts.values()) {
+    for (const { room, users, membersLoaded } of cohorts.values()) {
       const devices = users.flatMap((u) => byUser.get(u) ?? []);
       if (!devices.length) continue;
       if (inWave === PROBE_WAVE_SIZE) {
@@ -289,7 +289,7 @@ export class ProviderUsageController {
         if (!this.isLive(run)) return;
         inWave = 0;
       }
-      if (hasLoadedMembers(room)) this.probedRooms.add(room.roomId);
+      if (membersLoaded) this.probedRooms.add(room.roomId);
       if (!refreshing && devices.every((d) => this.runtimes.has(runtimeKeyOf(d)))) continue;
       inWave += 1;
       this.probedDevices = true;

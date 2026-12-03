@@ -359,6 +359,33 @@ describe('ProviderUsageController', () => {
     expect(trustMocks.sentRequests).toHaveLength(3);
   });
 
+  it('can probe new room candidates after members load during a startup wave gap', async () => {
+    const [a, b, visible, lazy] = [
+      agent('a', 'A'),
+      agent('b', 'B'),
+      agent('visible', 'V'),
+      agent('lazy', 'L'),
+    ];
+    const room = makeRoom('!lazy:example.org', [visible.userId], [lazy.userId]);
+    const { load, reply, accountsFor } = mountController(
+      [makeRoom('!a:example.org', [a.userId]), makeRoom('!b:example.org', [b.userId]), room],
+      SyncState.Syncing
+    );
+    await flushMicrotasks();
+    expect(sentRoomIds()).toEqual(['!a:example.org', '!b:example.org']);
+    await room.loadMembersIfNeeded();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(trustMocks.sentRequests.at(-1)?.devices).toEqual([visible]);
+
+    // Once the startup query expires, the old candidate snapshot must not block a room probe.
+    await vi.advanceTimersByTimeAsync(USAGE_TIMEOUT);
+    await load(room.roomId);
+    expect(trustMocks.sentRequests).toHaveLength(4);
+    expect(trustMocks.sentRequests.at(-1)?.devices).toEqual([visible, lazy]);
+    await reply(lazy);
+    expect(accountsFor(lazy)).toBeDefined();
+  });
+
   it('sends room-addressed requests to all room candidates for per-room responder election while deduplicating device lookups', async () => {
     const [router, dev, writer] = [
       agent('router', 'RT1'),

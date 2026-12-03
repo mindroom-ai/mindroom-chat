@@ -186,6 +186,7 @@ const createRelayNetwork = (devices: DeviceSpec[]) => {
         if (event === ClientEvent.ReceivedToDeviceMessage) toDeviceListeners.delete(listener);
         if (event === ClientEvent.AccountData) accountDataListeners.delete(listener);
       }),
+      makeTxnId: () => 'test-transaction',
       sendToDevice: vi.fn(
         async (
           _eventType: string,

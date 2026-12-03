@@ -9,31 +9,38 @@ const MAX_BATCH_SIZE = 20;
 const recipientKey = (r: { userId: string; deviceId: string }): string =>
   JSON.stringify([r.userId, r.deviceId]);
 
-/** Send ephemeral ciphertext directly; report which recipients were accepted by the homeserver. */
-export const sendEncryptedToDeviceBatch = async (
+/** Send one chunk of ephemeral ciphertext without persisting it in the SDK queue. */
+export const sendEncryptedToDeviceChunk = (
+  mx: MatrixClient,
+  chunk: readonly ToDeviceMessage[],
+  txnId?: string
+): ReturnType<MatrixClient['sendToDevice']> => {
+  const messages = new Map<string, Map<string, Record<string, unknown>>>();
+  for (const { userId, deviceId, payload } of chunk) {
+    let devices = messages.get(userId);
+    if (!devices) messages.set(userId, (devices = new Map()));
+    devices.set(deviceId, payload);
+  }
+  return mx.sendToDevice('m.room.encrypted', messages, txnId);
+};
+
+const sendEncryptedToDeviceBatch = async (
   mx: MatrixClient,
   recipients: readonly ToDeviceMessage[],
-  signal?: AbortSignal
-): Promise<{ sent: Set<string>; error: unknown }> => {
+  signal: AbortSignal
+): Promise<Set<string>> => {
   const sent = new Set<string>();
-  let error: unknown;
   for (let i = 0; i < recipients.length; i += MAX_BATCH_SIZE) {
-    if (signal?.aborted) break;
+    if (signal.aborted) break;
     const chunk = recipients.slice(i, i + MAX_BATCH_SIZE);
-    const messages = new Map<string, Map<string, Record<string, unknown>>>();
-    for (const { userId, deviceId, payload } of chunk) {
-      let devices = messages.get(userId);
-      if (!devices) messages.set(userId, (devices = new Map()));
-      devices.set(deviceId, payload);
-    }
     try {
-      await mx.sendToDevice('m.room.encrypted', messages);
+      await sendEncryptedToDeviceChunk(mx, chunk);
       for (const recipient of chunk) sent.add(recipientKey(recipient));
-    } catch (cause) {
-      error = cause;
+    } catch {
+      // Keep this chunk eligible for retry without blocking later chunks.
     }
   }
-  return { sent, error };
+  return sent;
 };
 
 /** Retry only missing recipients; never queue plaintext or broaden an encrypted batch. */
@@ -71,7 +78,7 @@ const sendBatch = async (
           }
         })
       );
-      const { sent } = await sendEncryptedToDeviceBatch(
+      const sent = await sendEncryptedToDeviceBatch(
         mx,
         recipients.filter((recipient) => recipient !== undefined),
         signal
