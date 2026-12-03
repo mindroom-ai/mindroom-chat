@@ -15,6 +15,10 @@ final class CallAudioEngine {
     private let lostAudio: (String) -> Void
 
     private var segment: CallPlayoutSegment?
+    private var muted = true
+    private var stopped = false
+    private var tapGeneration = 0
+    private var reconfiguring = false
 
     init(playout: @escaping (CallClientMessage) -> Void, lostAudio: @escaping (String) -> Void) {
         (microphone, continuation) = CallMicrophoneBuffer.makeTapStream(of: CallMicFrame.self)
@@ -23,6 +27,28 @@ final class CallAudioEngine {
     }
 
     func start(muted: Bool) throws {
+        self.muted = muted
+        try configureAndStart()
+        observeAudioSession()
+    }
+
+    private func configureAndStart() throws {
+        // Close the segment before stopping the player can fire unplayed buffer callbacks.
+        let interrupted = segment?.interrupt()
+        segment = nil
+        // Sending can synchronously end the call, so finish changing the graph first.
+        defer { if let interrupted { playout(interrupted) } }
+
+        if input != nil {
+            engine.inputNode.removeTap(onBus: 0)
+            input = nil
+        }
+        if player.engine != nil {
+            player.stop()
+            player.reset()
+        }
+        engine.stop()
+
         let node = engine.inputNode
         #if targetEnvironment(simulator)
         try? node.setVoiceProcessingEnabled(true)
@@ -30,25 +56,32 @@ final class CallAudioEngine {
         try node.setVoiceProcessingEnabled(true)
         #endif
         let hardware = node.outputFormat(forBus: 0)
+        tapGeneration += 1
         guard hardware.sampleRate > 0, hardware.channelCount > 0,
-              let input = CallMicInput(hardware: hardware, frames: continuation, muted: muted) else {
+              let input = CallMicInput(hardware: hardware, frames: continuation, muted: muted,
+                                       tapGeneration: tapGeneration) else {
             throw CallConnectionError.invalidAudio
         }
         self.input = input
-        engine.attach(player)
+        if player.engine == nil { engine.attach(player) }
         engine.connect(player, to: engine.mainMixerNode, format: outputFormat)
         let tapSize = AVAudioFrameCount(hardware.sampleRate * Double(CallAudioFormat.frameMs) / 1_000)
         node.installTap(onBus: 0, bufferSize: tapSize, format: hardware) { buffer, _ in input.convert(buffer) }
         try engine.start()
         player.play()
-        observeAudioSession()
     }
 
-    func setMuted(_ muted: Bool) { input?.setMuted(muted) }
+    func setMuted(_ muted: Bool) {
+        self.muted = muted
+        input?.setMuted(muted)
+    }
 
-    func accepts(_ frame: CallMicFrame) -> Bool { input?.accepts(frame) == true }
+    func accepts(_ frame: CallMicFrame) -> Bool {
+        frame.tapGeneration == tapGeneration && input?.accepts(frame) == true
+    }
 
     func stop() {
+        stopped = true
         observers.removeAll()
         continuation.finish()
         segment?.interrupt()
@@ -64,7 +97,10 @@ final class CallAudioEngine {
             guard segment.id != id else { return }
             clearOutput(segmentId: segment.id)
         }
-        guard engine.isRunning else { return }
+        guard engine.isRunning else {
+            playout(.playout(segmentId: id, event: .interrupted, playedSamples: 0))
+            return
+        }
         let segment = CallPlayoutSegment(id: id)
         self.segment = segment
         // One consumer per segment, not a main-actor task per PCM buffer completion.
@@ -123,19 +159,42 @@ final class CallAudioEngine {
         for message in messages { playout(message) }
     }
 
+    private func recoverAudioRoute() async {
+        reconfiguring = true
+        defer { reconfiguring = false }
+
+        do {
+            try configureAndStart()
+            return
+        } catch {
+            // The new hardware route may need a moment to settle.
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+
+        guard !stopped, !engine.isRunning else { return }
+        do {
+            try configureAndStart()
+        } catch {
+            if !stopped { lostAudio(String(localized: "The call’s audio route changed.")) }
+        }
+    }
+
     private func observeAudioSession() {
         let center = NotificationCenter.default
         center.publisher(for: AVAudioSession.interruptionNotification)
             .sink { [weak self] notification in
                 guard notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue else { return }
-                Task { @MainActor in self?.lostAudio(String(localized: "Call audio was interrupted.")) }
+                Task { @MainActor in
+                    guard let self, !self.stopped else { return }
+                    self.lostAudio(String(localized: "Call audio was interrupted."))
+                }
             }.store(in: &observers)
         center.publisher(for: .AVAudioEngineConfigurationChange, object: engine)
             .merge(with: center.publisher(for: AVAudioSession.routeChangeNotification))
             .sink { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, !self.engine.isRunning else { return }
-                    self.lostAudio(String(localized: "The call’s audio route changed."))
+                    guard let self, !self.stopped, !self.engine.isRunning, !self.reconfiguring else { return }
+                    await self.recoverAudioRoute()
                 }
             }.store(in: &observers)
     }
@@ -144,7 +203,8 @@ final class CallAudioEngine {
 struct CallMicFrame: Sendable {
     let data: Data
     let level: Double
-    let generation: Int
+    let muteGeneration: Int
+    let tapGeneration: Int
 }
 
 /// The tap and mute switch share only this converter state, never the AVAudioEngine or a UI object.
@@ -153,11 +213,12 @@ private final class CallMicInput: @unchecked Sendable {
     private let converter: AVAudioConverter
     private let format: AVAudioFormat
     private let frames: AsyncStream<CallMicFrame>.Continuation
+    private let tapGeneration: Int
     private var accumulator = PCMFrameAccumulator()
     private var muted: Bool
-    private var generation = 0
+    private var muteGeneration = 0
 
-    init?(hardware: AVAudioFormat, frames: AsyncStream<CallMicFrame>.Continuation, muted: Bool) {
+    init?(hardware: AVAudioFormat, frames: AsyncStream<CallMicFrame>.Continuation, muted: Bool, tapGeneration: Int) {
         guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(CallAudioFormat.sampleRate),
                                          channels: 1, interleaved: true),
               let converter = AVAudioConverter(from: hardware, to: format) else { return nil }
@@ -165,20 +226,21 @@ private final class CallMicInput: @unchecked Sendable {
         self.converter = converter
         self.frames = frames
         self.muted = muted
+        self.tapGeneration = tapGeneration
     }
 
     func setMuted(_ muted: Bool) {
         lock.withLock {
             guard self.muted != muted else { return }
             self.muted = muted
-            generation += 1
+            muteGeneration += 1
             accumulator.reset()
             converter.reset()
         }
     }
 
     func accepts(_ frame: CallMicFrame) -> Bool {
-        lock.withLock { !muted && generation == frame.generation }
+        lock.withLock { !muted && muteGeneration == frame.muteGeneration }
     }
 
     func convert(_ buffer: AVAudioPCMBuffer) {
@@ -198,7 +260,8 @@ private final class CallMicInput: @unchecked Sendable {
             let samples = UnsafeBufferPointer(start: channel, count: Int(output.frameLength))
             let level = PCMFrameAccumulator.rmsLevel(samples)
             for frame in accumulator.append(samples) {
-                frames.yield(CallMicFrame(data: frame, level: level, generation: generation))
+                frames.yield(CallMicFrame(data: frame, level: level, muteGeneration: muteGeneration,
+                                          tapGeneration: tapGeneration))
             }
         }
     }
