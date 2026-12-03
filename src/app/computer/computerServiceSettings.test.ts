@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { createStore } from 'jotai';
+import { renderHook } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import type { MatrixClient } from 'matrix-js-sdk';
+import { createElement, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { putSession } from '../matrix/session/sessions';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { putSession, removeSession } from '../matrix/session/sessions';
 import { computerServiceStorageKey } from '../preferences/accountStorageKeys';
 import {
   COMPUTER_SERVICE_STORAGE_KEY,
@@ -10,6 +14,7 @@ import {
   loadComputerServicePreference,
   migrateLegacyComputerServicePreference,
   resolveComputerServiceUrl,
+  useComputerServicePreference,
 } from './computerServiceSettings';
 
 const ALICE = '@alice:one.example';
@@ -87,6 +92,7 @@ describe('account computer service preference', () => {
 
     migrateLegacyComputerServicePreference();
     expect(loadComputerServicePreference(ALICE)).toBe('https://example.org');
+    expect(createStore().get(getComputerServicePreferenceAtom(ALICE))).toBe('https://example.org');
     expect(localStorage.getItem(aliceKey)).toBeNull();
     expect(localStorage.getItem(COMPUTER_SERVICE_STORAGE_KEY)).toBe(legacy);
   });
@@ -173,15 +179,86 @@ describe('account computer service preference', () => {
     expect(localStorage.getItem(aliceKey)).toBeNull();
   });
 
+  it("forgets an inactive account's cached preference when another tab signs it out", async () => {
+    const alice = addSession(ALICE, 'https://one.example');
+    addSession(BOB, 'https://two.example');
+    localStorage.setItem(aliceKey, '"https://example.org"');
+    const inactiveTab = createStore();
+    const cachedAtom = getComputerServicePreferenceAtom(ALICE);
+    expect(inactiveTab.get(cachedAtom)).toBe('https://example.org');
+
+    // A second module instance has its own registry but reads the same localStorage.
+    vi.resetModules();
+    const signingOutTab = await import('./computerServiceSettings');
+    const activeTab = createStore();
+    expect(activeTab.get(signingOutTab.getComputerServicePreferenceAtom(ALICE))).toBe(
+      'https://example.org'
+    );
+    removeSession(alice.sessionId);
+    signingOutTab.clearComputerServicePreferenceStore(ALICE);
+    addSession(ALICE, 'https://one.example');
+
+    // Same-document storage writes send no event. The first imperative read must still be fresh.
+    expect(inactiveTab.get(getComputerServicePreferenceAtom(ALICE))).toBeNull();
+    const stop = inactiveTab.sub(cachedAtom, () => undefined);
+    try {
+      expect(inactiveTab.get(cachedAtom)).toBeNull();
+    } finally {
+      stop();
+    }
+    const mx = { getUserId: () => ALICE } as MatrixClient;
+    const { result, unmount } = renderHook(useComputerServicePreference, {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(
+          Provider,
+          { store: inactiveTab },
+          createElement(MatrixClientProvider, { value: mx }, children)
+        ),
+    });
+    try {
+      expect(result.current[0]).toBeNull();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("updates a mounted consumer for other tabs' writes, removals, and storage clears", () => {
+    const store = createStore();
+    const preference = getComputerServicePreferenceAtom(ALICE);
+    const changed = vi.fn(() => store.get(preference));
+    const stop = store.sub(preference, changed);
+    const notify = (key: string | null) =>
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    try {
+      localStorage.setItem(aliceKey, '"https://one.example"');
+      notify(aliceKey);
+      localStorage.removeItem(aliceKey);
+      notify(aliceKey);
+      localStorage.setItem(aliceKey, '""');
+      notify(aliceKey);
+      localStorage.clear();
+      notify(null);
+      expect(changed.mock.results.map((result) => result.value)).toEqual([
+        'https://one.example',
+        null,
+        '',
+        null,
+      ]);
+    } finally {
+      stop();
+    }
+  });
+
   it('reports unavailable storage and keeps the current endpoint', () => {
     const store = createStore();
+    const preference = getComputerServicePreferenceAtom(ALICE);
+    store.set(preference, 'https://one.example');
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('blocked');
     });
-    expect(store.set(getComputerServicePreferenceAtom(ALICE), 'https://custom.example')).toBe(
-      false
-    );
-    expect(store.get(getComputerServicePreferenceAtom(ALICE))).toBeNull();
+    expect(store.set(preference, 'https://two.example')).toBe(false);
+    expect(store.get(preference)).toBe('https://one.example');
+    expect(localStorage.getItem(aliceKey)).toBe('"https://one.example"');
   });
 
   it('loads safely when reading storage is blocked', () => {

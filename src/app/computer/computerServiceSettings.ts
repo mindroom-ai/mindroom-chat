@@ -85,35 +85,68 @@ export const resolveComputerServiceUrl = (
   deploymentUrl?: string
 ): string | undefined => resolveComputerApiUrl(preference ?? deploymentUrl);
 
-const registry = createUserScopedAtomRegistry({
-  create: (userId) => {
-    const preferenceAtom = atom<ComputerServicePreference>(loadComputerServicePreference(userId));
-    return atom(
-      (get) => get(preferenceAtom),
-      (_get, set, value: ComputerServicePreference): boolean => {
-        if (!userId) return false;
-        let next: ComputerServicePreference | undefined = value;
-        if (value !== null) next = value.trim() === '' ? '' : resolveComputerApiUrl(value);
+type PreferenceSnapshot = { raw: string | null; value: ComputerServicePreference };
+
+const createPreferenceStore = (userId: string) => {
+  const key = userId ? computerServiceStorageKey(userId) : '';
+  const readStored = () => (key ? getStorageItemSafe(getSafeLocalStorage(), key) : null);
+  const value = loadComputerServicePreference(userId);
+  let checkedRaw = readStored();
+  const preferenceAtom = atom<PreferenceSnapshot>({ raw: checkedRaw, value });
+
+  const readCurrent = (cached: PreferenceSnapshot): PreferenceSnapshot => {
+    const raw = readStored();
+    return raw === cached.raw ? cached : { raw, value: raw === null ? null : parsePreference(raw) };
+  };
+
+  if (key) {
+    preferenceAtom.onMount = (setValue) => {
+      setValue(readCurrent);
+      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+      const handleStorage = (event: StorageEvent) => {
+        if (event.key === null || event.key === key) setValue(readCurrent);
+      };
+      window.addEventListener('storage', handleStorage);
+      return () => window.removeEventListener('storage', handleStorage);
+    };
+  }
+
+  const makeAtom = () =>
+    atom(
+      (get) => readCurrent(get(preferenceAtom)).value,
+      (_get, set, nextValue: ComputerServicePreference): boolean => {
+        if (!key) return false;
+        let next: ComputerServicePreference | undefined = nextValue;
+        if (nextValue !== null)
+          next = nextValue.trim() === '' ? '' : resolveComputerApiUrl(nextValue);
         if (next === undefined) return false;
-        if (
-          !setStorageItemSafe(
-            getSafeLocalStorage(),
-            computerServiceStorageKey(userId),
-            JSON.stringify(next)
-          )
-        ) {
-          return false;
-        }
-        set(preferenceAtom, next);
+        if (!setStorageItemSafe(getSafeLocalStorage(), key, JSON.stringify(next))) return false;
+        checkedRaw = readStored();
+        set(preferenceAtom, { raw: checkedRaw, value: next });
         return true;
       }
     );
-  },
+
+  let currentAtom = makeAtom();
+  return () => {
+    const raw = readStored();
+    // Jotai can reuse an unmounted atom's cached read. Replace that wrapper on external changes,
+    // keeping the shared preference atom that mounted consumers subscribe to.
+    if (raw !== checkedRaw) {
+      checkedRaw = raw;
+      currentAtom = makeAtom();
+    }
+    return currentAtom;
+  };
+};
+
+const registry = createUserScopedAtomRegistry({
+  create: createPreferenceStore,
   getStorageKey: computerServiceStorageKey,
   cacheEmptyUserId: false,
 });
 
-export const getComputerServicePreferenceAtom = registry.getOrCreate;
+export const getComputerServicePreferenceAtom = (userId: string) => registry.getOrCreate(userId)();
 
 /** The active account's preference. Keep the unpersisted no-account atom stable across renders. */
 export const useComputerServicePreference = () => {
