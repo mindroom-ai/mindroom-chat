@@ -33,7 +33,7 @@ final class MatrixSession: ObservableObject {
     private var syncChange = 0
     private var callIsActive = false
     private var callObserver: AnyCancellable?
-    private var callRevalidation: Task<Void, Never>?
+    private var callRevalidation: (id: UUID, task: Task<Void, Never>)?
     /// The last session change queued: connecting, restoring, applying config and signing out run one at a
     /// time, so two clients never open the one store and a sign-out never misses a client still starting.
     private var lastChange: Task<Void, Never>?
@@ -272,18 +272,31 @@ final class MatrixSession: ObservableObject {
     /// The call's audio keeps the app running when the wrist is down, but Matrix sync is paused.
     private func updateCallRevalidation() {
         guard !inFront, syncPaused, callIsActive, let credential else {
-            callRevalidation?.cancel()
-            callRevalidation = nil
+            cancelCallRevalidation()
             return
         }
         guard callRevalidation == nil else { return }
-        callRevalidation = Task { [weak self] in
-            await MatrixDeviceRevalidation.watch(homeserver: credential.homeserverUrl, accessToken: credential.accessToken) { request in
+        let id = UUID()
+        let task = Task { [weak self] in
+            let reason = await MatrixDeviceRevalidation.watch(homeserver: credential.homeserverUrl,
+                                                              accessToken: credential.accessToken) { request in
                 try await CallNetwork.session.data(for: request)
-            } onRevoked: {
-                await self?.revoked(deviceId: credential.deviceId)
+            }
+            guard let self, let reason, !Task.isCancelled else { return }
+            defer { if self.callRevalidation?.id == id { self.callRevalidation = nil } }
+            switch reason {
+            case .authRevoked:
+                await self.revoked(deviceId: credential.deviceId, accessToken: credential.accessToken)
+            case .verificationUnavailable:
+                AgentCallController.shared.sessionVerificationFailed()
             }
         }
+        callRevalidation = (id, task)
+    }
+
+    private func cancelCallRevalidation() {
+        callRevalidation?.task.cancel()
+        callRevalidation = nil
     }
 
     private func start(_ session: Session, serverConfig: WatchServerConfig? = nil) async throws {
@@ -331,18 +344,20 @@ final class MatrixSession: ObservableObject {
     }
 
     /// The server no longer knows the token (signed out elsewhere, device deleted).
-    private func revoked(deviceId: String) async {
+    private func revoked(deviceId: String, accessToken: String? = nil) async {
         await serially {
             // An error from a client that "Connect again" already replaced does not sign the new one out.
             guard self.credential?.deviceId == deviceId else { return }
+            // A confirmed rejection still applies when the wrist comes up before this runs.
+            // It must not sign out a replacement token on the same device.
+            if let accessToken, self.credential?.accessToken != accessToken { return }
             log.notice("session revoked")
             await self.endSession(logOut: false)
         }
     }
 
     private func tearDown() {
-        callRevalidation?.cancel()
-        callRevalidation = nil
+        cancelCallRevalidation()
         handles.forEach { $0.cancel() }
         handles = []
         syncService = nil

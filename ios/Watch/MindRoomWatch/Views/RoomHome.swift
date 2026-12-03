@@ -120,7 +120,6 @@ struct RoomHome: View {
             model.foregrounded()
             while !Task.isCancelled {
                 model.scheduleRefresh()
-                if showsRoom { model.refreshCallAgents(ifDue: true) }
                 try? await Task.sleep(for: .seconds(30))
             }
         }

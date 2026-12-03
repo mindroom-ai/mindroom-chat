@@ -13,6 +13,7 @@ public struct AgentCallStateMachine: Equatable, Sendable {
     public private(set) var agentDisplayName = ""
     public private(set) var muted = false
     public private(set) var lastTranscript: CallTranscript?
+    public private(set) var notice: String?
 
     public init() {}
 
@@ -31,6 +32,7 @@ public struct AgentCallStateMachine: Equatable, Sendable {
     public mutating func beginEnding() {
         guard phase == .starting || isActive else { return }
         phase = .ending
+        notice = nil
     }
 
     /// Return true only on the first accepted ready message.
@@ -45,12 +47,17 @@ public struct AgentCallStateMachine: Equatable, Sendable {
             return true
         case let .state(turn) where isActive:
             phase = .active(turn)
-        case let .transcript(transcript) where callId != nil && transcript.isFinal:
-            lastTranscript = transcript
+            if turn == .speaking { notice = nil }
+        case let .transcript(transcript) where callId != nil:
+            if transcript.isFinal { lastTranscript = transcript }
+            if transcript.role == .assistant { notice = nil }
         case let .error(_, message, true):
             fail(message)
+        case let .error(_, message, false) where phase == .starting || isActive:
+            notice = message
         case let .ended(reason, willWriteback):
             phase = .ended(reason: reason, willWriteback: willWriteback)
+            notice = nil
         default:
             break
         }
@@ -60,6 +67,7 @@ public struct AgentCallStateMachine: Equatable, Sendable {
     public mutating func fail(_ message: String) {
         guard isInCall else { return }
         phase = .failed(message)
+        notice = nil
     }
 
     public mutating func reset() {
@@ -68,6 +76,7 @@ public struct AgentCallStateMachine: Equatable, Sendable {
         agentDisplayName = ""
         muted = false
         lastTranscript = nil
+        notice = nil
     }
 
     private var isActive: Bool {

@@ -14,13 +14,16 @@ final class CallSocket {
 
     init(request: URLRequest, onLocalFailure: @escaping (Error) -> Void) {
         task = CallNetwork.session.webSocketTask(with: request)
-        task.maximumMessageSize = 16_384 // v1 control-frame limit (also above the 6,400-byte media limit).
+        task.maximumMessageSize = 64 * 1024 // Server transcript frames can exceed the client control-frame limit.
         self.onLocalFailure = onLocalFailure
         task.resume()
     }
 
+    private var httpStatus: Int? { (task.response as? HTTPURLResponse)?.statusCode }
+    var upgradeRejection: CallConnectionError? { .rejectedUpgrade(httpStatus: httpStatus) }
+
     func authorizationRejection(receivedReady: Bool, retryAvailable: Bool) -> CallAuthorizationRejection? {
-        CallAuthorizationRejection(httpStatus: (task.response as? HTTPURLResponse)?.statusCode,
+        CallAuthorizationRejection(httpStatus: httpStatus,
                                    closeCode: task.closeCode.rawValue, receivedReady: receivedReady,
                                    retryAvailable: retryAvailable)
     }

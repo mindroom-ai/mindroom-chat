@@ -17,10 +17,11 @@ struct WatchCallFixtureView: View {
         switch fixture {
         case .home: home.fullScreenCover(isPresented: $showPicker) { picker }
         case .picker: picker
-        case .preview:
-            AgentCallContent(name: "Atlas", phase: .active(.speaking), connectedAt: .now,
+        case .preview, .notice:
+            AgentCallContent(name: "Atlas", phase: .active(fixture == .notice ? .listening : .speaking), connectedAt: .now,
                              level: 0.13, muted: false, micDenied: false,
                              transcript: "I can explain\nthe next step.",
+                             notice: fixture == .notice ? "Could you rephrase\nthat request?" : nil,
                              mute: {}, end: {}, redial: {}, close: {}, elapsedOverride: .seconds(42))
         }
     }

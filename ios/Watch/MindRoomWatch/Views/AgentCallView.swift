@@ -9,15 +9,26 @@ struct AgentCallView: View {
     @ObservedObject private var controller = AgentCallController.shared
     @State private var owner = UUID()
     @State private var busy = false
+    @State private var didAttemptInitialDial = false
 
     var body: some View {
-        AgentCallContent(name: controller.state.agentDisplayName.isEmpty || busy ? agent.displayName : controller.state.agentDisplayName,
-                         phase: busy ? .failed(String(localized: "Another call is already in progress.")) : controller.state.phase,
-                         connectedAt: controller.connectedAt, level: controller.level, muted: controller.state.muted,
-                         micDenied: !busy && controller.micDenied, transcript: busy ? nil : controller.state.lastTranscript?.text,
-                         mute: controller.toggleMute, end: controller.hangUp, redial: dial, close: { dismiss() })
-            .task { dial() }
-            .onDisappear { controller.stop(owner: owner) }
+        let state = controller.state
+        let name = busy || state.agentDisplayName.isEmpty ? agent.displayName : state.agentDisplayName
+        // Keep dialing and teardown attached to the presentation, not its changing phase layout.
+        ZStack {
+            AgentCallContent(name: name,
+                             phase: busy ? .failed(String(localized: "Another call is already in progress.")) : state.phase,
+                             connectedAt: controller.connectedAt, level: controller.level, muted: state.muted,
+                             micDenied: !busy && controller.micDenied, transcript: busy ? nil : state.lastTranscript?.text,
+                             notice: busy ? nil : state.notice,
+                             mute: controller.toggleMute, end: controller.hangUp, redial: dial, close: { dismiss() })
+        }
+        .task {
+            guard !Task.isCancelled, !didAttemptInitialDial else { return }
+            didAttemptInitialDial = true
+            dial()
+        }
+        .onDisappear { controller.stop(owner: owner) }
     }
 
     private func dial() { busy = !controller.start(owner: owner, target: target, agent: agent, session: session) }
@@ -31,6 +42,7 @@ struct AgentCallContent: View {
     let muted: Bool
     let micDenied: Bool
     let transcript: String?
+    var notice: String? = nil
     let mute: () -> Void
     let end: () -> Void
     let redial: () -> Void
@@ -83,9 +95,11 @@ struct AgentCallContent: View {
                 orb
             }
             statusRow
-            if let transcript, !transcript.isEmpty {
-                Text(transcript)
-                    .font(.caption2).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
+            if let caption = notice ?? transcript, !caption.isEmpty {
+                Text(caption)
+                    .font(.caption2)
+                    .foregroundStyle(notice == nil ? .white.opacity(0.85) : WatchTheme.amberWarm)
+                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 6).padding(.vertical, 4)
                     .frame(maxWidth: .infinity)

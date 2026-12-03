@@ -23,6 +23,7 @@ final class AgentCallController: ObservableObject {
     private lazy var callKit = CallKitCoordinator()
     private var audio: CallAudioEngine?
     private var socket: CallSocket?
+    private var callLease: (MindRoomAPISession, MindRoomAPISession.CallSession)?
     private var workflow: Task<Void, Never>?
     private var microphone: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -85,6 +86,11 @@ final class AgentCallController: ObservableObject {
         if isInCall { after(.seconds(3)) { $0.finishHangUp() } }
     }
 
+    func sessionVerificationFailed() {
+        guard case .active = state.phase else { return }
+        fail(String(localized: "Couldn’t verify your session. Try calling again."))
+    }
+
     /// Sign-out/revocation and dismiss force immediate teardown, even during permission or auth.
     func stop(owner: UUID? = nil) {
         if let current = self.owner, let owner, current != owner { return }
@@ -121,10 +127,11 @@ final class AgentCallController: ObservableObject {
     private func stream(_ target: AgentCallTarget, agent: CallAgent, api: MindRoomAPISession, matrix: MatrixRustSDK.Session) async {
         do {
             for attempt in 0...1 {
-                let request = try await api.authorizedWebSocketRequest(server: target.server, roomId: target.roomId,
-                                                                       agentUserId: agent.id, matrix: matrix)
-                try Task.checkCancellation()
-                let socket = CallSocket(request: request) { [weak self] error in
+                let lease = try await api.mintCallSession(server: target.server, roomId: target.roomId,
+                                                          agentUserId: agent.id, matrix: matrix.callCredentials)
+                guard !Task.isCancelled else { await api.revokeCallSession(lease); return }
+                callLease = (api, lease)
+                let socket = CallSocket(request: lease.request) { [weak self] error in
                     // Only local write failures come here. The receive loop handles transport closure.
                     guard let self, state.callId != nil else { return }
                     if state.phase == .ending { finishHangUp() }
@@ -140,17 +147,20 @@ final class AgentCallController: ObservableObject {
                     }
                     return
                 } catch {
-                    guard let rejection = socket.authorizationRejection(receivedReady: state.callId != nil,
-                                                                         retryAvailable: attempt == 0) else { throw error }
-                    let bearerPrefix = "Bearer "
-                    if let bearer = request.value(forHTTPHeaderField: "Authorization"), bearer.hasPrefix(bearerPrefix) {
-                        let token = String(bearer.dropFirst(bearerPrefix.count))
-                        await api.invalidate(server: target.server, userId: target.userId, token: token)
-                    }
                     try Task.checkCancellation()
-                    guard rejection == .invalidateAndRetry else { throw CallConnectionError.response(401) }
-                    socket.close()
-                    self.socket = nil
+                    if let rejection = socket.authorizationRejection(receivedReady: state.callId != nil,
+                                                                        retryAvailable: attempt == 0) {
+                        // A pre-ready rejection gets one new dedicated lease. After ready, teardown
+                        // retires the rejected bearer without reconnecting the ended call.
+                        guard rejection == .invalidateAndRetry else { throw CallConnectionError.response(401) }
+                        socket.close()
+                        self.socket = nil
+                        releaseCallSession()
+                    } else if let rejection = socket.upgradeRejection {
+                        throw rejection
+                    } else {
+                        throw error
+                    }
                 }
             }
         } catch {
@@ -231,6 +241,12 @@ final class AgentCallController: ObservableObject {
         level = 0
     }
 
+    private func releaseCallSession() {
+        guard let (api, lease) = callLease else { return }
+        callLease = nil
+        Task { await api.revokeCallSession(lease) }
+    }
+
     private func tearDown() {
         owner = nil
         deadline?.cancel()
@@ -240,6 +256,7 @@ final class AgentCallController: ObservableObject {
         stopAudio()
         socket?.close()
         socket = nil
+        releaseCallSession()
         callKit.end()
         callKit.onActivate = nil
         callKit.onEnd = nil

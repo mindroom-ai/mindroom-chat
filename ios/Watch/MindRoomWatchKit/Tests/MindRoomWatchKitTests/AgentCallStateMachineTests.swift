@@ -36,6 +36,53 @@ final class AgentCallStateMachineTests: XCTestCase {
         XCTAssertEqual(call.lastTranscript, final)
     }
 
+    func testRecoverableErrorPreservesTranscriptUntilSpeaking() {
+        var call = activeCall()
+        call.receive(.state(.listening))
+        let final = CallTranscript(role: .user, text: "Hello", isFinal: true)
+        call.receive(.transcript(final))
+        call.receive(.error(code: "warning", message: "Try again.", fatal: false))
+        XCTAssertEqual(call.phase, .active(.listening))
+        XCTAssertEqual(call.notice, "Try again.")
+        XCTAssertEqual(call.lastTranscript, final)
+
+        call.receive(.state(.thinking))
+        XCTAssertEqual(call.notice, "Try again.")
+        call.receive(.state(.speaking))
+        XCTAssertNil(call.notice)
+        XCTAssertEqual(call.lastTranscript, final)
+    }
+
+    func testAssistantTranscriptClearsNoticeEvenWhenPartial() {
+        var call = activeCall()
+        call.receive(.error(code: "warning", message: "Try again.", fatal: false))
+        let final = CallTranscript(role: .user, text: "Hello", isFinal: true)
+        call.receive(.transcript(final))
+        XCTAssertEqual(call.notice, "Try again.")
+
+        call.receive(.transcript(CallTranscript(role: .assistant, text: "Hi", isFinal: false)))
+        XCTAssertNil(call.notice)
+        XCTAssertEqual(call.lastTranscript, final)
+    }
+
+    func testRecoverableErrorCanShowDuringStartButNotDuringHangup() {
+        var call = AgentCallStateMachine()
+        let warning = CallServerMessage.error(code: "warning", message: "Try again.", fatal: false)
+        call.receive(warning)
+        XCTAssertNil(call.notice)
+        call.start(agentDisplayName: "Dev")
+        call.receive(warning)
+        XCTAssertEqual(call.phase, .starting)
+        XCTAssertEqual(call.notice, "Try again.")
+
+        call.receive(.ready(callId: "c1", agentDisplayName: "Dev"))
+        XCTAssertEqual(call.notice, "Try again.")
+        call.beginEnding()
+        XCTAssertNil(call.notice)
+        call.receive(warning)
+        XCTAssertNil(call.notice)
+    }
+
     func testOutputSegmentEventsDoNotChangeCallState() {
         var call = activeCall()
         call.receive(.state(.speaking))
@@ -70,6 +117,7 @@ final class AgentCallStateMachineTests: XCTestCase {
         XCTAssertEqual(call.phase, .active(.connecting))
         call.receive(.error(code: "provider_error", message: "Unavailable", fatal: true))
         XCTAssertEqual(call.phase, .failed("Unavailable"))
+        XCTAssertNil(call.notice)
         call.receive(.ended(reason: "error", willWriteback: false))
         XCTAssertEqual(call.phase, .failed("Unavailable"))
         call.reset()

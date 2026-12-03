@@ -111,8 +111,8 @@ final class RoomModel: ObservableObject {
         await callDiscovery.watch(using: fetchCallAgents)
     }
 
-    func refreshCallAgents(ifDue: Bool = false) {
-        callDiscovery.refresh(ifDue: ifDue, using: fetchCallAgents)
+    func refreshCallAgents() {
+        callDiscovery.refresh(using: fetchCallAgents)
     }
 
     private var canAccessRoom: Bool { !gone && room.membership() == .joined && room.successorRoom() == nil }
@@ -134,7 +134,7 @@ final class RoomModel: ObservableObject {
         { [weak self] server in
             guard let self, canAccessRoom, let session = MatrixSession.shared, session.client === client,
                   let matrix = try? client.session(), matrix.userId == userId else { throw CancellationError() }
-            return try await session.apiSession.fetchCallAgents(server: server, roomId: room.id(), matrix: matrix)
+            return try await session.apiSession.fetchCallAgents(server: server, roomId: room.id(), matrix: matrix.callCredentials)
         }
     }
 

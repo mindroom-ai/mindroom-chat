@@ -34,7 +34,7 @@ enum E2EHooks {
         #endif
     }
     static var openCall: String? { environment["MINDROOM_WATCH_E2E_OPEN_CALL"] }
-    enum CallFixture: String { case home, picker, preview }
+    enum CallFixture: String { case home, picker, preview, notice }
     static let callFixture: CallFixture? = {
         let args = ProcessInfo.processInfo.arguments
         if let flag = args.firstIndex(of: "--call-fixture") {
