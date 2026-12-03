@@ -2,8 +2,9 @@
 """Watch simulator UI/performance audit. Requires Xcode, ruby's xcodeproj gem, and the cached Watch SDK.
 
 Uses a disposable Docker Tuwunel unless --homeserver points to an existing local test server with open
-registration. The latter is left running with the synthetic rooms/accounts. Use a dedicated simulator:
-the run reinstalls the Watch app, including on runs with --app, but does not reset the Keychain.
+registration. The latter is left running with the synthetic rooms/accounts. By default only a simulator named
+"MindRoom Watch UI Test" is selected. Pass --simulator explicitly to use a different test device. The run
+reinstalls the Watch app, including on runs with --app, but does not reset the Keychain.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import json
 import queue
 import re
 import secrets
+import signal
 import subprocess
 import tempfile
 import threading
@@ -29,6 +31,7 @@ from e2e import BUNDLE, Homeserver
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "MindRoomWatch"
 TESTS = "MindRoomWatchUITests"
+DEDICATED_SIMULATOR = "MindRoom Watch UI Test"
 IMAGE = "ghcr.io/mindroom-ai/mindroom-tuwunel:v1.9.4-mindroom.47"
 API = "/_matrix/client/v3"
 TAGS = "com.mindroom.thread.tags"
@@ -176,7 +179,7 @@ class Audit:
         self.control = f"/__watch_ui/{secrets.token_hex(12)}/"
         self.phase = "setup"
         self.phases = {self.phase: time.monotonic()}
-        self.offline = self.fail_done = self.finished = False
+        self.offline = self.fail_done = self.redirect_done = self.finished = False
         self.records, self.checks, self.settled, self.errors = [], [], [], []
         self.lock = threading.Lock()
         self.actions = queue.Queue()
@@ -201,6 +204,7 @@ class Audit:
         elif command == "fault":
             with self.lock:
                 self.offline, self.fail_done = data.get("offline", False), data.get("done", False)
+                self.redirect_done = data.get("redirectDone", False)
         elif command == "check":
             self.checks.append(data)
         elif command == "shot" and self.screenshots:
@@ -248,7 +252,9 @@ class Audit:
                         audit.errors.append(f"control API: {exc}")
                         self.send_bytes(500, [], b"{}")
                     return
-                path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+                redirect = "/__watch_ui_state_redirect"
+                target = self.path.removeprefix(redirect)
+                path = urllib.parse.unquote(urllib.parse.urlsplit(target).path)
                 room_match = re.search(r"/rooms/([^/]+)/([^/]+)(?:/([^/]+))?", path)
                 room, endpoint, root = room_match.groups() if room_match else (None, "sync" if path.endswith("/sync") else "other", None)
                 tag_write = self.command == "PUT" and f"/state/{TAGS}/" in path
@@ -258,16 +264,20 @@ class Audit:
                     thread = "long" if root == audit.fixture.long else "approval" if root == audit.fixture.approval_root else None
                 with audit.lock:
                     status = 503 if audit.offline else 500 if audit.fail_done and tag_write else 0
+                    if not status and audit.redirect_done and long_tag and target == self.path:
+                        status = 307
                     record = {"phase": audit.phase, "endpoint": endpoint, "status": None, "sent": len(body),
                               "received": 0, "long_tag": long_tag, "thread": thread}
                     audit.records.append(record)
                 time.sleep(audit.rtt / 1000)
                 headers = [("Content-Type", "application/json")]
                 payload = b'{"errcode":"M_UNKNOWN","error":"Simulated Watch UI test fault"}'
-                if not status:
+                if status == 307:
+                    headers, payload = [("Location", redirect + target)], b""
+                elif not status:
                     conn = connection(upstream.hostname, upstream.port, timeout=60)
                     try:
-                        conn.request(self.command, upstream.path + self.path, body=body or None,
+                        conn.request(self.command, upstream.path + target, body=body or None,
                                      headers={k: v for k, v in self.headers.items() if k.lower() not in hidden})
                         response = conn.getresponse()
                         status, headers, payload = response.status, response.getheaders(), response.read()
@@ -330,9 +340,9 @@ class Audit:
                             "sent_bytes": sum(row["sent"] for row in rows),
                             "received_bytes": sum(row["received"] for row in rows),
                             "pending": sum(row["status"] is None for row in rows)}
-        # The minute budget allows two ~15 KB first pages plus active-card reads and sliding sync,
-        # but not paging through historical roots or rehydrating idle threads.
-        for name, duration, requests, budget in (("home_idle_10s", 10, 4, 16_000), ("home_idle_60s", 60, 12, 42_000)):
+        # The minute allows one full list pass (~40 KB) plus active-card reads and sliding sync,
+        # not a second pass or a sweep of idle snapshots.
+        for name, duration, requests, budget in (("home_idle_10s", 10, 4, 16_000), ("home_idle_60s", 60, 12, 52_000)):
             phase = phases.get(name, {})
             total = phase.get("sent_bytes", 0) + phase.get("received_bytes", 0)
             check(name, phase["seconds"] >= duration and phase["requests"] <= requests and total <= budget if phase else None,
@@ -348,6 +358,8 @@ class Audit:
         done = [row for row in records if row["long_tag"]]
         check("done_http500", any(row["phase"] == "done_500" and row["status"] == 500 for row in done),
               "expected injected 500 on the long thread's resolved tag")
+        check("done_redirect", any(row["phase"] == "done_retry" and row["status"] == 307 for row in done),
+              "expected a same-origin redirect on retry before the authenticated write")
         check("done_persisted", any(row["phase"] == "done_retry" and row["status"] == 200 for row in done)
               and any(e.get("type") == TAGS and e.get("state_key") == tag(self.fixture.long) and e.get("content")
                       for e in self.fixture.state(self.fixture.general)), "expected successful retry and Matrix state")
@@ -374,9 +386,11 @@ def simulator(selector: str | None) -> tuple[str, str]:
     entries = json.loads(run("xcrun", "simctl", "list", "devices", "available", "--json"))["devices"]
     candidates = [(tuple(map(int, runtime.split("watchOS-")[1].split("-"))), dev)
                   for runtime, devices in entries.items() if "watchOS-" in runtime for dev in devices
-                  if selector is None or selector in (dev["name"], dev["udid"])]
+                  if (selector or DEDICATED_SIMULATOR) in (dev["name"], dev["udid"])]
     if not candidates:
-        raise RuntimeError(f"no available watchOS simulator: {selector or 'install a watchOS runtime'}")
+        if selector:
+            raise RuntimeError(f"no available watchOS simulator: {selector}")
+        raise RuntimeError(f"create a watchOS simulator named {DEDICATED_SIMULATOR!r} or explicitly pass --simulator")
     version, device = max(candidates, key=lambda candidate: (candidate[1]["state"] == "Booted", candidate[0]))
     sdk = tuple(map(int, run("xcrun", "--sdk", "watchsimulator", "--show-sdk-version").split(".")))
     return device["udid"], ".".join(map(str, min(version, sdk)))
@@ -385,7 +399,7 @@ def simulator(selector: str | None) -> tuple[str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--homeserver", help="existing local test server URL with open registration")
-    parser.add_argument("--simulator", help="Watch simulator name or UUID (default: prefer booted, newest runtime)")
+    parser.add_argument("--simulator", help=f"test simulator name or UUID (default: {DEDICATED_SIMULATOR})")
     parser.add_argument("--rtt-ms", type=int, default=150, help="added delay per HTTP request (default: 150 ms)")
     parser.add_argument("--app", type=Path, help="reuse a DEBUG MindRoomWatch.app (e.g. a historical build)")
     parser.add_argument("--out", type=Path, help="new directory for logs, JSON, and .xcresult (default: unique /tmp directory)")
@@ -394,7 +408,10 @@ def main() -> int:
     args = parser.parse_args()
     if args.rtt_ms < 0:
         parser.error("--rtt-ms must be nonnegative")
-    udid, version = simulator(args.simulator)
+    try:
+        udid, version = simulator(args.simulator)
+    except RuntimeError as exc:
+        parser.error(str(exc))
     out = args.out.resolve() if args.out else Path(tempfile.mkdtemp(prefix="mindroom-watch-ui-"))
     if args.out:
         out.mkdir(parents=True, exist_ok=False)
@@ -437,5 +454,10 @@ def main() -> int:
             return 0 if passed or (args.report_only and audit.finished and not audit.errors) else 1
 
 
+def terminate(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     raise SystemExit(main())

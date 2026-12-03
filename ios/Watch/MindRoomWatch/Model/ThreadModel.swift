@@ -29,6 +29,8 @@ final class ThreadModel: ObservableObject {
     private var read: ThreadRead?
     private var setupTask: Task<Void, Never>?
     private var fetchTask: Task<Void, Never>?
+    private var feedTask: Task<Void, Never>?
+    private var lastFetchStarted: ContinuousClock.Instant?
     private var pollTask: Task<Void, Never>?
     private var burstTask: Task<Void, Never>?
     private var trustTask: Task<Void, Never>?
@@ -59,6 +61,7 @@ final class ThreadModel: ObservableObject {
         trustChanged()
         roomModel?.readStateIfDue()
         updatePolling()
+        requestFetch()
         setupTask = Task { [weak self, room, rootId, feed] in
             do {
                 let timeline = try await mindroomTimeline(room, focus: .thread(rootEventId: rootId))
@@ -67,7 +70,7 @@ final class ThreadModel: ObservableObject {
                 let handle = await timeline.addListener(listener: feed)
                 guard !Task.isCancelled, self?.stopped == false else { handle.cancel(); return }
                 self?.handle = handle
-                // Coalesce listener replay and pagination into the first full fetch.
+                // Coalesce listener replay. The first authoritative read does not wait for pagination.
                 _ = try? await timeline.paginateBackwards(numEvents: 50)
             } catch {
                 log.error("thread timeline failed: \(String(describing: type(of: error)), privacy: .public)")
@@ -87,6 +90,7 @@ final class ThreadModel: ObservableObject {
         stopped = true
         setupTask?.cancel()
         fetchTask?.cancel()
+        feedTask?.cancel()
         pollTask?.cancel()
         burstTask?.cancel()
         trustTask?.cancel()
@@ -94,6 +98,8 @@ final class ThreadModel: ObservableObject {
         trustChanges?.cancel()
         setupTask = nil
         fetchTask = nil
+        feedTask = nil
+        lastFetchStarted = nil
         pollTask = nil
         handle = nil
         timeline = nil
@@ -105,6 +111,7 @@ final class ThreadModel: ObservableObject {
     deinit {
         setupTask?.cancel()
         fetchTask?.cancel()
+        feedTask?.cancel()
         pollTask?.cancel()
         burstTask?.cancel()
         trustTask?.cancel()
@@ -112,7 +119,7 @@ final class ThreadModel: ObservableObject {
     }
 
     private func updatePolling() {
-        let active = snapshot?.pendingApproval != nil || snapshot?.openQuestion != nil
+        let active = snapshot == nil || snapshot?.pendingApproval != nil || snapshot?.openQuestion != nil
             || snapshot?.reply?.run == .streaming || !answered.isEmpty
         let interval: Duration? = stopped || !foreground ? nil : .seconds(active ? 5 : 60)
         guard interval != pollInterval else { return }
@@ -136,7 +143,19 @@ final class ThreadModel: ObservableObject {
                   case let .transactionId(transactionId) = item.eventOrTransactionId else { return nil }
             return transactionId
         }
-        if setupTask == nil { requestFetch() }
+        guard setupTask == nil, feedTask == nil else { return }
+        feedTask = Task { [weak self] in
+            let clock = ContinuousClock()
+            try? await clock.sleep(for: .milliseconds(150))
+            // Fast startup, poll and post-action reads can advance this deadline while it sleeps.
+            while !Task.isCancelled, let last = self?.lastFetchStarted,
+                  clock.now < last.advanced(by: .seconds(1)) {
+                try? await clock.sleep(until: last.advanced(by: .seconds(1)))
+            }
+            guard !Task.isCancelled, let self, !stopped else { return }
+            feedTask = nil
+            requestFetch()
+        }
     }
 
     /// The timeline signals changes; the JSON read is authoritative for edits and cards.
@@ -149,10 +168,10 @@ final class ThreadModel: ObservableObject {
         }
         let task = Task { [weak self, room, rootId, userId] in
             repeat {
-                try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled, let self, !stopped else { return }
                 fetchAgain = false
                 fetching = true
+                lastFetchStarted = .now
                 let accounts = trust.accounts
                 let next = await ThreadRead.fetch(room: room, rootId: rootId, userId: userId, accounts: accounts)
                 guard !Task.isCancelled, !stopped else { return }
@@ -161,7 +180,7 @@ final class ThreadModel: ObservableObject {
                     if accounts == trust.accounts {
                         read = next
                         show(next.snapshot)
-                        roomModel?.accept(next)
+                        roomModel?.acceptDetail(next)
                     } else {
                         fetchAgain = true
                     }

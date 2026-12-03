@@ -11,6 +11,7 @@ struct ThreadView: View {
     @State private var isResolving = false
     @State private var resolveError: String?
     @State private var expandedWork: Set<String> = []
+    @State private var scroll = ScrollPosition(edge: .top)
     @StateObject private var speaker = Speaker()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -23,77 +24,73 @@ struct ThreadView: View {
     }
 
     var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
-                    if let snapshot = model.snapshot {
-                        if let heading = snapshot.heading {
-                            Text(heading)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(WatchTheme.tealBright.opacity(0.92))
-                                .padding(.horizontal, 4)
-                                .accessibilityAddTraits(.isHeader)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                if let snapshot = model.snapshot {
+                    // Put the current actions before the history. Opening a tall card starts at its
+                    // heading without guessing its position beyond a long, unmeasured lazy list.
+                    if let card = snapshot.pendingApproval { approvalView(card) }
+                    if let question = snapshot.openQuestion {
+                        QuestionView(question: question, busy: model.answered.contains(question.eventId)) { key in
+                            Task { await model.answer(question, key: key) }
                         }
-                        ForEach(snapshot.entries) { entry in
-                            switch entry {
-                            case let .message(message): messageView(message, in: snapshot)
-                            case let .approval(card):
-                                if card.eventId != snapshot.pendingApproval?.eventId { approvalView(card) }
-                            }
-                        }
-                        // Give actions their own lazy scroll targets. Keep the pending approval last:
-                        // it takes focus when a thread has both an approval and a question.
-                        if let question = snapshot.openQuestion {
-                            QuestionView(question: question, busy: model.answered.contains(question.eventId)) { key in
-                                Task { await model.answer(question, key: key) }
-                            }
-                            .id(actionTarget(question.eventId))
-                        }
-                        if let card = snapshot.pendingApproval {
-                            approvalView(card).id(actionTarget(card.eventId))
-                        }
-                        if snapshot.reply == nil {
-                            Text("Sent")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
-                        }
-                    } else {
-                        ProgressView()
-                            .tint(WatchTheme.tealBright)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.top, 16)
                     }
-                    if let error = model.error {
-                        Text(error)
+                    if let heading = snapshot.heading {
+                        Text(heading)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(WatchTheme.tealBright.opacity(0.92))
+                            .padding(.horizontal, 4)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(snapshot.entries) { entry in
+                        switch entry {
+                        case let .message(message): messageView(message, in: snapshot)
+                        case let .approval(card):
+                            if card.eventId != snapshot.pendingApproval?.eventId { approvalView(card) }
+                        }
+                    }
+                    if snapshot.reply == nil {
+                        Text("Sent")
                             .font(.footnote)
-                            .foregroundStyle(WatchTheme.coral)
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
                     }
-                    ForEach(model.failedReplies, id: \.self) { transactionId in
-                        HStack {
-                            Text("Not sent").font(.footnote).foregroundStyle(WatchTheme.coral)
-                            Spacer()
-                            Button("Delete", role: .destructive) { Task { await model.discard(transactionId) } }
-                                .fixedSize()
-                        }
-                        .padding(8)
-                        .background(
-                            GlassCardBackground(
-                                tint: WatchTheme.coral.opacity(0.12),
-                                border: WatchTheme.coral.opacity(0.32),
-                                cornerRadius: 12
-                            )
-                        )
-                    }
+                } else {
+                    ProgressView()
+                        .tint(WatchTheme.tealBright)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 16)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 76)
+                if let error = model.error {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(WatchTheme.coral)
+                        .padding(.horizontal, 4)
+                }
+                ForEach(model.failedReplies, id: \.self) { transactionId in
+                    HStack {
+                        Text("Not sent").font(.footnote).foregroundStyle(WatchTheme.coral)
+                        Spacer()
+                        Button("Delete", role: .destructive) { Task { await model.discard(transactionId) } }
+                            .fixedSize()
+                    }
+                    .padding(8)
+                    .background(
+                        GlassCardBackground(
+                            tint: WatchTheme.coral.opacity(0.12),
+                            border: WatchTheme.coral.opacity(0.32),
+                            cornerRadius: 12
+                        )
+                    )
+                }
             }
-            // Opens at the top of what waits (so an approval card's tool name is always read first) or the newest answer.
-            .onChange(of: focus, initial: true) { _, focus in
-                if let focus { scroll.scrollTo(focus, anchor: .top) }
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentMargins(.top, 10, for: .scrollContent)
+        .contentMargins(.bottom, 60, for: .scrollContent)
+        .scrollPosition($scroll)
+        .onChange(of: model.snapshot?.focusId, initial: true) { _, focus in
+            if focus != nil { scroll.scrollTo(edge: hasAction ? .top : .bottom) }
         }
         .containerBackground(for: .navigation) {
             WatchTheme.threadBackground
@@ -161,6 +158,8 @@ struct ThreadView: View {
         #endif
     }
 
+    private var hasAction: Bool { model.snapshot?.pendingApproval != nil || model.snapshot?.openQuestion != nil }
+
     /// Everyone the thread's messages are from or name.
     private func people(_ snapshot: ThreadSnapshot) -> [String] {
         snapshot.entries.flatMap { entry -> [String] in
@@ -168,16 +167,6 @@ struct ThreadView: View {
             return [message.sender] + PlainText.mentionedUserIds(message.text)
         }
     }
-
-    private var focus: String? {
-        guard let snapshot = model.snapshot else { return nil }
-        if let action = snapshot.pendingApproval?.eventId ?? snapshot.openQuestion?.eventId {
-            return actionTarget(action)
-        }
-        return snapshot.focusId
-    }
-
-    private func actionTarget(_ eventId: String) -> String { "action:\(eventId)" }
 
     @ViewBuilder
     private func messageView(_ message: ThreadSnapshot.Message, in snapshot: ThreadSnapshot) -> some View {

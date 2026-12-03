@@ -44,7 +44,7 @@ final class MindRoomWatchUITests: XCTestCase {
         control("check", ["name": name, "status": status, "detail": detail])
         print("WATCH_UI \(status) \(name) \(detail)")
         if passed == false && ["streaming_open", "approval_open", "question_open", "switch_ops",
-                               "switch_general", "offline_relaunch", "work_fold", "long_question", "long_approval"].contains(name) {
+                               "switch_general", "offline_relaunch", "long_rendered", "work_fold", "approval_clearance", "question_clearance", "long_question", "long_approval"].contains(name) {
             print("WATCH_UI hierarchy for \(name)\n\(app.debugDescription)")
         }
         return passed == true
@@ -215,13 +215,13 @@ final class MindRoomWatchUITests: XCTestCase {
         let backToAnswer = reveal(latestAnswer, drags: 3) != nil
         check("long_scroll", earlier && backToAnswer, "older reply and newest answer after opposite drags")
         let work = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Worked' OR label == '2 tools'"))
-        for _ in 0..<3 where hit(work) == nil {
-            // The fold can be just under Back while the answer is already visible. Avoid flinging past it.
+        for _ in 0..<3 where !clearsBars([work]) {
+            // XCTest may call the fold hittable while Back or the navigation bar still intercepts taps.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52)).press(
                 forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.71)),
                 withVelocity: .slow, thenHoldForDuration: 0.25)
         }
-        if let fold = hit(work) {
+        if clearsBars([work]), let fold = hit(work) {
             fold.tap()
             check("work_fold", wait(3) { self.text("run_benchmarks").firstMatch.exists }, "expand the two tools")
             shot("work-fold")
@@ -240,23 +240,36 @@ final class MindRoomWatchUITests: XCTestCase {
         [hit(done), hit(reply)].compactMap { $0?.frame.minY }.min() ?? app.frame.maxY
     }
 
-    private func clearsToolbar(_ queries: [XCUIElementQuery]) -> Bool {
-        let top = toolbarTop
+    private var approvalControls: [XCUIElementQuery] {
+        [app.staticTexts.matching(identifier: "approval-heading").matching(label("DevAgent asks to run", contains: true)),
+         button("Approve"), button("Deny")]
+    }
+
+    private var questionControls: [XCUIElementQuery] {
+        [app.staticTexts.matching(identifier: "question-heading").matching(label("Which fixture should I use?")),
+         button("Green fixture", contains: true)]
+    }
+
+    private func clearsBars(_ queries: [XCUIElementQuery]) -> Bool {
+        let navigation = app.navigationBars.firstMatch
+        let back = app.buttons["BackButton"].firstMatch
+        guard navigation.exists, back.exists, let done = hit(done), let reply = hit(reply) else { return false }
+        let upper = max(navigation.frame.maxY, back.frame.maxY)
+        let lower = min(done.frame.minY, reply.frame.minY)
         return queries.allSatisfy {
             guard let item = hit($0) else { return false }
-            return item.isEnabled && app.frame.contains(item.frame) && item.frame.maxY <= top
+            return item.isEnabled && item.frame.minY >= upper && item.frame.maxY <= lower
         }
     }
 
     private func longActions() {
         // Add cards after the idle budgets: active threads are intentionally read more often.
-        for (name, controls) in [("long_question", [button("Green fixture", contains: true), button("Blue fixture", contains: true)]),
-                                 ("long_approval", [button("Approve"), button("Deny")])] {
+        for (name, controls) in [("long_question", questionControls), ("long_approval", approvalControls)] {
             phase(name)
             control(name)
-            let arrived = wait(7) { controls[0].firstMatch.exists }
+            let arrived = wait(7) { controls[1].firstMatch.exists }
             let reopened = arrived && open("Long architecture thread")
-            check(name, reopened && clearsToolbar(controls), "hittable above the toolbar after reopening a 100-reply thread; no drag")
+            check(name, reopened && clearsBars(controls), "heading and controls clear both bars after reopening 100 replies; no drag")
             shot(name.replacingOccurrences(of: "_", with: "-"))
         }
     }
@@ -275,7 +288,7 @@ final class MindRoomWatchUITests: XCTestCase {
         check("done_error_stays", hit(error) != nil && !onHome(general), "error shown; thread stays open")
         shot("done-500")
         phase("done_recovery")
-        control("fault")
+        control("fault", ["redirectDone": true])
         // An old build may have dismissed the thread after the 500. Reopen it and measure the retry anyway.
         // On watchOS this dialog can be exposed as a Button without an Alert ancestor.
         hit(button("OK"))?.tap()
@@ -307,9 +320,8 @@ final class MindRoomWatchUITests: XCTestCase {
             check("approval_clearance", nil); check("approval_settle", nil); return
         }
         let approve = button("Approve")
-        let deny = button("Deny")
         _ = wait(4) { approve.firstMatch.exists }
-        check("approval_clearance", clearsToolbar([approve, deny]), "Approve and Deny initially hittable and above the toolbar")
+        check("approval_clearance", clearsBars(approvalControls), "heading, Approve and Deny clear both bars on open")
         shot("approval")
         // Still measure the action on older layouts if a drag can expose Approve.
         guard let yes = hit(approve) ?? reveal(approve, drags: 3) else { check("approval_settle", nil); return }
@@ -328,9 +340,12 @@ final class MindRoomWatchUITests: XCTestCase {
 
     private func question() {
         phase("question_open")
-        guard check("question_open", open("Choose a sample")) else { check("question_settle", nil); return }
+        guard check("question_open", open("Choose a sample")) else {
+            check("question_clearance", nil); check("question_settle", nil); return
+        }
         let option = button("Green fixture", contains: true)
         _ = wait(4) { option.firstMatch.exists }
+        check("question_clearance", clearsBars(questionControls), "heading and first option clear both bars on open")
         guard let choice = reveal(option, drags: 3) else {
             check("question_settle", false, "no hittable Green fixture option")
             return

@@ -280,11 +280,11 @@ private struct RoomHome: View {
             try? await Task.sleep(for: .seconds(30))
             if !Task.isCancelled { following = nil }
         }
-        // Roots not in the room's timeline can change without a diff. Poll only after 30 s on Home.
+        // The timeline drives updates. A minute poll also finds changes outside the loaded timeline.
         .task(id: scenePhase == .active && path.isEmpty) {
             guard scenePhase == .active, path.isEmpty else { return }
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(60))
                 guard !Task.isCancelled else { return }
                 model.scheduleRefresh()
             }

@@ -59,9 +59,7 @@ final class RoomModel: ObservableObject {
     private var refreshAgain = false
     private var snapshots: [String: ThreadRead] = [:]
     /// The key from the most recent list hydration, not inferred from a read in ThreadView.
-    private var listKeys: [String: String] = [:]
-    private var listTail: (head: [ThreadListEntry], token: String, entries: [ThreadListEntry],
-                           resolved: Set<String>, accounts: Set<String>, at: Date)?
+    private var listKeys: [String: ThreadListEntry.CacheKey] = [:]
     /// The room's trusted accounts and resolved threads, of one read of its state: an open thread and a
     /// notification read the same object, and any of them may have asked for the read.
     let trust: RoomTrust
@@ -185,7 +183,7 @@ final class RoomModel: ObservableObject {
             request.httpMethod = "PUT"
             request.httpBody = data
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let (_, response) = try await URLSession.shared.data(for: request)
+            let (_, response) = try await URLSessionTransport.shared.data(for: request)
             guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
                 throw URLError(.badServerResponse)
             }
@@ -208,7 +206,7 @@ final class RoomModel: ObservableObject {
 
     /// The open screen reads the same data. Do not overwrite a later read, or make an unlisted root a list row.
     @discardableResult
-    func accept(_ read: ThreadRead) -> Bool {
+    private func accept(_ read: ThreadRead) -> Bool {
         let rootId = read.snapshot.rootId
         guard !stopped, !Task.isCancelled, threadRows[rootId] != nil, !resolved.roots.contains(rootId),
               read.accounts == trust.accounts, snapshots[rootId].map({ $0.startedAt <= read.startedAt }) ?? true else { return false }
@@ -216,20 +214,21 @@ final class RoomModel: ObservableObject {
         unread[rootId] = nil
         threadRows[rootId] = row(read.snapshot)
         show()
-        if refreshTask == nil { publishWidgetSnapshot() }
         return true
+    }
+
+    func acceptDetail(_ read: ThreadRead) {
+        if accept(read), refreshTask == nil { publishWidgetSnapshot() }
     }
 
     /// Remove resolved rows immediately. Only snapshots with voice echoes need to be rebuilt for changed trust.
     private func stateChanged() {
         guard !stopped else { return }
-        let before = threadRows
         threadRows = threadRows.filter { !resolved.roots.contains($0.key) }
         for (rootId, root) in unread where threadRows[rootId] != nil {
             if let entry = ThreadListEntry.parse(root, ownUserId: userId, trustedAccounts: trust.accounts) { threadRows[rootId] = row(entry) }
         }
         show()
-        if refreshTask == nil, threadRows != before { publishWidgetSnapshot() }
         trustTask?.cancel()
         let accounts = trust.accounts
         let reads = snapshots.values.filter { $0.echoJSON != nil && $0.accounts != accounts }
@@ -275,25 +274,33 @@ final class RoomModel: ObservableObject {
         }
     }
 
-    private func beginRefresh() {
+    @discardableResult
+    private func beginRefresh(background: Bool = false) -> Task<Void, Never> {
         refreshAgain = false
-        refreshTask = Task { [weak self] in
+        let task = Task { [weak self] in
             guard let self, !Task.isCancelled, !stopped else { return }
+            // Nobody is waiting for first paint during background refresh. List against current state.
+            if background { await readStateIfDue()?.value }
+            guard !Task.isCancelled, !stopped else { return }
             let settled = await refresh()
             guard !Task.isCancelled, !stopped else { return }
+            if background, !settled || refreshAgain { _ = await refresh() }
+            guard !Task.isCancelled, !stopped else { return }
             refreshTask = nil
-            if !settled || refreshAgain { scheduleRefresh() }
+            if !background, !settled || refreshAgain { scheduleRefresh() }
         }
+        refreshTask = task
+        return task
     }
 
     func setSuspended(_ suspended: Bool) {
         guard self.suspended != suspended, !stopped else { return }
         self.suspended = suspended
-        if suspended, debounceTask != nil {
+        if suspended {
             debounceTask?.cancel()
             debounceTask = nil
-            refreshAgain = true
-        } else if !suspended, refreshAgain {
+        } else {
+            // A reply may have landed outside the Home timeline. Always reconcile on Back.
             scheduleRefresh()
         }
     }
@@ -304,12 +311,10 @@ final class RoomModel: ObservableObject {
         scheduleRefresh()
     }
 
-    /// Background refresh reads the room's state first: nobody is waiting for rows.
-    func refreshNow() async {
-        defer { stop() }
-        await readStateIfDue()?.value
+    func refreshInBackground() async {
         guard !Task.isCancelled, !stopped else { return }
-        if await !refresh(), !Task.isCancelled, !stopped { await refresh() }
+        let task = refreshTask ?? beginRefresh(background: true)
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     /// The state read is shared with ThreadView and notifications by RoomTrust.
@@ -352,8 +357,6 @@ final class RoomModel: ObservableObject {
         var listed = Set<String>()
         var from: String?
         var complete = true
-        var head: ([ThreadListEntry], String)?
-        let accountsAtHead = trust.accounts
         var stateRead: Task<Void, Never>?
         let open = { entries.filter { !self.resolved.roots.contains($0.rootId) } }
         // Resolved threads do not count: read a few more pages while they fill the first one.
@@ -388,21 +391,7 @@ final class RoomModel: ObservableObject {
                 // Not before the first rows show.
                 hasLoaded = true
                 isOffline = false
-                let stateDue = resolved.isDue(now: Date())
                 stateRead = readStateIfDue()
-                if let token = result.nextBatch {
-                    // A stable first page and cursor need not reread the old pages on every 30s poll.
-                    // Always walk them again on a changed frontier or state, or after two minutes.
-                    if !stateDue, let tail = listTail, tail.head == entries, tail.token == token,
-                       tail.resolved == resolved.roots, tail.accounts == accountsAtHead,
-                       Date().timeIntervalSince(tail.at) < 120 {
-                        entries += tail.entries
-                        break
-                    }
-                    head = (entries, token)
-                } else {
-                    listTail = nil
-                }
             }
             from = result.nextBatch
             if from == nil || open().count >= Self.pageSize { break }
@@ -424,31 +413,30 @@ final class RoomModel: ObservableObject {
         listKeys = listKeys.filter { roots.contains($0.key) }
         unread = unread.filter { roots.contains($0.key) }
         show()
-        await hydrate(items)
+        let accounts = trust.accounts
+        await hydrate(items, accounts: accounts)
         guard !Task.isCancelled, !stopped else { return true }
         // The complications count the rows shown, as main; after a failed later page those are the pages read plus
         // this model's rows of before (none in a room just opened).
-        let settled = chosenAgainst.allSatisfy { $0 == resolved.roots }
-        if settled {
-            if complete, let (first, token) = head, accountsAtHead == trust.accounts {
-                listTail = (first, token, Array(entries.dropFirst(first.count)), resolved.roots, trust.accounts, Date())
-            }
-            publishWidgetSnapshot()
-        }
+        let settled = accounts == trust.accounts && chosenAgainst.allSatisfy { $0 == resolved.roots }
+        if settled { publishWidgetSnapshot() }
         #if DEBUG
         E2EHooks.trace("refresh done rows=\(rows.count)")
         #endif
         return settled
     }
 
-    private func hydrate(_ items: [ThreadListEntry]) async {
+    private func hydrate(_ items: [ThreadListEntry], accounts: Set<String>) async {
         let now = Date()
-        let accounts = trust.accounts
         let stale = items.sorted { $0.latestTs > $1.latestTs }.filter { item in
-            guard let read = snapshots[item.rootId], listKeys[item.rootId] == item.key,
-                  case .idle = read.snapshot.rowState else { return true }
+            guard let read = snapshots[item.rootId], listKeys[item.rootId] == item.key else { return true }
             let age = now.timeIntervalSince1970 - Double(read.snapshot.latestTs) / 1000
-            let lifetime: TimeInterval = read.undecrypted || age < 60 ? 60 : 300
+            let lifetime: TimeInterval
+            if case .idle = read.snapshot.rowState, !read.undecrypted, age >= 60 {
+                lifetime = 120
+            } else {
+                lifetime = 60
+            }
             return now.timeIntervalSince(read.startedAt) >= lifetime
         }
         await withTaskGroup(of: (ThreadListEntry, ThreadRead?).self) { group in
@@ -590,7 +578,7 @@ func roomState(_ client: Client, roomId: String) async -> [JSON]? {
     #if DEBUG
     E2EHooks.trace("http GET \(url.path)")
     #endif
-    guard let (data, response) = try? await URLSession.shared.data(for: request) else { return nil }
+    guard let (data, response) = try? await URLSessionTransport.shared.data(for: request) else { return nil }
     #if DEBUG
     E2EHooks.trace("http done \(url.path) \(data.count)")
     #endif
