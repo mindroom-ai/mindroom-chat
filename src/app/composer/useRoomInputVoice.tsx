@@ -695,8 +695,8 @@ export const useRoomInputVoice = ({
     ]
   );
 
-  // A confirmed Discard ends the recording at once and deletes its disk copy after: a recorder
-  // that showed stays, with its busy question, until the copy is gone.
+  // A Discard ends the recording at once and deletes its disk copy after. Keep the recorder
+  // mounted until the delete settles so a confirmation can stay busy, if there was one.
   const discarding = useAtomValue(captureDiscardsInFlightAtom) > 0;
   const recorderWasShown = useRef(false);
   const recorderShown =

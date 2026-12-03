@@ -9,7 +9,7 @@ import { hasActiveNativeIOSCapture, shouldUseNativeIOSMicrophone } from '../nati
 import * as liveVoice from './voice/startLiveVoiceRecording';
 import { composersHoldUnsavedWork } from './roomInputDrafts';
 import { useRoomInputVoice } from './useRoomInputVoice';
-import { liveCaptureAtom } from './capture/liveCapture';
+import { captureDiscardsInFlightAtom, liveCaptureAtom } from './capture/liveCapture';
 import { createSessionId } from '../matrix/session/sessions';
 import { dictationRestoresAtom } from './dictation/startLiveDictation';
 import { voiceDraftRestoresAtom } from './voice/savedVoiceDraft';
@@ -73,61 +73,69 @@ afterEach(() => {
   vi.mocked(hasActiveNativeIOSCapture).mockReset().mockReturnValue(false);
 });
 
-it('keeps its Discard question up, busy, until the disk copy is gone', async () => {
-  // Treats attached elements as laid out, so the real focus trap finds its controls in jsdom.
-  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function rects(
-    this: HTMLElement
-  ) {
-    return (this.isConnected ? [{}] : []) as unknown as DOMRectList;
-  });
-  const snapshot: VoiceCaptureSnapshot = {
-    phase: 'recording',
-    elapsedMs: 32_000,
-    waveform: [0, 512, 1024],
-    sampleCount: 3,
-    canPause: true,
-    errorMessage: undefined,
-  };
-  let removed!: () => void;
-  const discard = vi.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        removed = resolve;
-      })
-  );
-  const store = createStore();
-  store.set(liveCaptureAtom, {
-    kind: 'voice',
-    session: {
-      getSnapshot: () => snapshot,
-      subscribe: () => () => undefined,
-      canStop: () => true,
-      discard,
-    } as unknown as VoiceCaptureSession,
-  });
-  render(
-    <Provider store={store}>
-      <Composer />
-    </Provider>
-  );
+it.each([9_999, 10_000])(
+  'discards a %i ms recording without losing reload protection',
+  async (elapsedMs) => {
+    // Treats attached elements as laid out, so the real focus trap finds its controls in jsdom.
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function rects(
+      this: HTMLElement
+    ) {
+      return (this.isConnected ? [{}] : []) as unknown as DOMRectList;
+    });
+    const snapshot: VoiceCaptureSnapshot = {
+      phase: 'recording',
+      elapsedMs,
+      waveform: [0, 512, 1024],
+      sampleCount: 3,
+      canPause: true,
+      errorMessage: undefined,
+    };
+    let removed!: () => void;
+    const discard = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          removed = resolve;
+        })
+    );
+    const store = createStore();
+    store.set(liveCaptureAtom, {
+      kind: 'voice',
+      session: {
+        getSnapshot: () => snapshot,
+        subscribe: () => () => undefined,
+        canStop: () => true,
+        discard,
+      } as unknown as VoiceCaptureSession,
+    });
+    render(
+      <Provider store={store}>
+        <Composer />
+      </Provider>
+    );
 
-  fireEvent.click(screen.getByRole('button', { name: 'Discard voice recording' }));
-  await waitFor(() => expect(question()?.contains(document.activeElement)).toBe(true));
-  fireEvent.click(within(question()!).getByRole('button', { name: 'Discard' }));
-  expect(discard).toHaveBeenCalledOnce();
-  expect(store.get(liveCaptureAtom)).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard voice recording' }));
+    if (elapsedMs === 10_000) {
+      expect(discard).not.toHaveBeenCalled();
+      await waitFor(() => expect(question()?.contains(document.activeElement)).toBe(true));
+      fireEvent.click(within(question()!).getByRole('button', { name: 'Discard' }));
+    }
+    expect(discard).toHaveBeenCalledOnce();
+    expect(store.get(liveCaptureAtom)).toBeUndefined();
 
-  // The recording is gone from the account; its disk copy is not yet. A reload would offer it
-  // again, so the question stays and the app still holds unsaved work.
-  await act(async () => undefined);
-  expect(question()).not.toBeNull();
-  expect(composersHoldUnsavedWork(store)).toBe(true);
+    // The recording is gone from the account; its disk copy is not yet. A reload would offer it
+    // again, so the question stays and the app still holds unsaved work.
+    await act(async () => undefined);
+    expect(question() !== null).toBe(elapsedMs === 10_000);
+    expect(screen.queryByRole('button', { name: 'Discard voice recording' })).toBeNull();
+    expect(store.get(captureDiscardsInFlightAtom)).toBe(1);
+    expect(composersHoldUnsavedWork(store)).toBe(true);
 
-  await act(async () => removed());
-  expect(question()).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Discard voice recording' })).toBeNull();
-  expect(composersHoldUnsavedWork(store)).toBe(false);
-});
+    await act(async () => removed());
+    expect(question()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discard voice recording' })).toBeNull();
+    expect(composersHoldUnsavedWork(store)).toBe(false);
+  }
+);
 
 it('keeps voice microphone disabled while dictationRestoresAtom is still in flight', () => {
   const store = createStore();
