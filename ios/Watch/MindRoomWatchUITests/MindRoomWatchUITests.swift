@@ -378,6 +378,9 @@ final class MindRoomWatchUITests: XCTestCase {
         phase("switch_ops")
         guard home() else { check("switch_ops", false, "could not return to General"); check("switch_general", nil); return }
         _ = reveal(talk, drags: 6, up: false)
+        let live = button("Live sample check", contains: true)
+        let wasPresent = live.firstMatch.exists || findRow(live) != nil
+        _ = reveal(talk, drags: 6, up: false)
         guard let current = hit(general) else {
             check("switch_ops", false, "General room pill not hittable"); check("switch_general", nil); return
         }
@@ -391,13 +394,18 @@ final class MindRoomWatchUITests: XCTestCase {
             check("switch_general", nil); return
         }
         shot("ops")
+        control("remote_resolve")
         phase("switch_general")
         hit(ops)?.tap()
         let destination = button("General", contains: true)
         _ = wait(5) { self.hit(destination) != nil }
         hit(destination)?.tap()
-        check("switch_general", wait(10) { self.onHome(self.general) && self.talk.firstMatch.exists
+        let returned = check("switch_general", wait(10) { self.onHome(self.general) && self.talk.firstMatch.exists
             && !self.text("Rooms").firstMatch.exists }, "General pill and Talk, picker dismissed")
+        let stableRow = button("Choose a sample", contains: true)
+        check("switch_general_remote_resolve", wasPresent && returned && wait(5) {
+            stableRow.firstMatch.exists && !live.firstMatch.exists
+        }, "a General thread resolved by another client while in Ops is absent on return")
     }
 
     private func offline() {
@@ -409,7 +417,7 @@ final class MindRoomWatchUITests: XCTestCase {
         app.launch()
         let offlineOrEmpty = wait(12) {
             self.dismissNotificationPrompt()
-            return self.text("No connection").firstMatch.exists || self.text("No rooms").firstMatch.exists
+            return self.text("No connection").firstMatch.exists || self.text("No joined rooms").firstMatch.exists
                 || self.hit(self.talk)?.value as? String == "No connection"
         }
         check("offline_relaunch", offlineOrEmpty && !app.progressIndicators.allElementsBoundByIndex.contains { $0.isHittable },

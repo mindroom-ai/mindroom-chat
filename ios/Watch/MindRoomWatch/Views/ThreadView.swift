@@ -9,7 +9,7 @@ struct ThreadView: View {
     @StateObject private var model: ThreadModel
     @State private var recording = false
     @State private var isResolving = false
-    @State private var resolveError: String?
+    @State private var resolveFailed = false
     @State private var expandedWork: Set<String> = []
     @State private var scroll = ScrollPosition(edge: .top)
     @StateObject private var speaker = Speaker()
@@ -114,7 +114,7 @@ struct ThreadView: View {
                     Task {
                         let ok = await roomModel.resolve(rootId)
                         isResolving = false
-                        if ok { dismiss() } else { resolveError = roomModel.resolveError; roomModel.resolveError = nil }
+                        if ok { dismiss() } else { resolveFailed = true }
                     }
                 } label: {
                     if isResolving {
@@ -143,9 +143,9 @@ struct ThreadView: View {
         .task(id: model.snapshot.map(people)) {
             if let snapshot = model.snapshot { await roomModel.learnNames(people(snapshot)) }
         }
-        .alert(Text(resolveError ?? model.actionError ?? ""), isPresented: Binding(
-            get: { resolveError != nil || model.actionError != nil },
-            set: { if !$0 { resolveError = nil; model.actionError = nil } }
+        .alert(Text(resolveFailed ? RoomModel.resolveFailureMessage : model.actionError ?? ""), isPresented: Binding(
+            get: { resolveFailed || model.actionError != nil },
+            set: { if !$0 { resolveFailed = false; model.actionError = nil } }
         )) { Button("OK", role: .cancel) {} }
         .onDisappear { model.stop(); speaker.stop() }
         .fullScreenCover(isPresented: $recording) {

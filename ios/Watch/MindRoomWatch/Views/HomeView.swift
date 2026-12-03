@@ -123,6 +123,7 @@ struct HomeView: View {
         let model = RoomModel(room: room, userId: userId, client: client, persistsResolved: true)
         model.updateRoomName(rooms.rooms.first { $0.id == roomId }?.name)
         self.model = model
+        model.trust.expire()
         model.start()
     }
 }
@@ -142,6 +143,7 @@ struct ThreadTarget: Hashable {
 
 private struct RoomHome: View {
     @ObservedObject var model: RoomModel
+    @State private var resolveFailed = false
     @Binding var path: [ThreadTarget]
     let pick: () -> Void
     let roomGone: () -> Void
@@ -295,8 +297,8 @@ private struct RoomHome: View {
         .onChange(of: session.isSyncUnavailable) { wasOffline, isOffline in
             if wasOffline && !isOffline { model.scheduleRefresh() }
         }
-        .alert(Text(model.resolveError ?? ""), isPresented: Binding(
-            get: { path.isEmpty && model.resolveError != nil }, set: { if !$0 { model.resolveError = nil } }
+        .alert(Text(RoomModel.resolveFailureMessage), isPresented: Binding(
+            get: { path.isEmpty && resolveFailed }, set: { if !$0 { resolveFailed = false } }
         )) { Button("OK", role: .cancel) {} }
         .onAppear { takeRequest() }
         .onChange(of: request.pending) { _, _ in takeRequest() }
@@ -465,7 +467,9 @@ private struct RoomHome: View {
         .listRowInsets(EdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 2))
         .swipeActions {
             if let rootId = row.rootId {
-                Button { Task { _ = await model.resolve(rootId) } } label: {
+                Button {
+                    Task { if await !model.resolve(rootId) { resolveFailed = true } }
+                } label: {
                     Label("Done", systemImage: "checkmark")
                 }
                 .tint(.green)

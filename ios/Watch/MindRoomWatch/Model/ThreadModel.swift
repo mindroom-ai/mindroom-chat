@@ -36,7 +36,6 @@ final class ThreadModel: ObservableObject {
     private var burstTask: Task<Void, Never>?
     private var trustTask: Task<Void, Never>?
     private var fetchAgain = false
-    private var fetching = false
     private var stopped = true
     private var foreground = false
     private var pollInterval: Duration?
@@ -89,6 +88,21 @@ final class ThreadModel: ObservableObject {
 
     func stop() {
         stopped = true
+        cancelWork()
+        setupTask = nil
+        fetchTask = nil
+        feedTask = nil
+        lastFetchStarted = nil
+        pollTask = nil
+        handle = nil
+        pollInterval = nil
+        fetchAgain = false
+        // The recording cover still needs the focused timeline to send its voice reply.
+    }
+
+    isolated deinit { cancelWork() }
+
+    private func cancelWork() {
         setupTask?.cancel()
         fetchTask?.cancel()
         feedTask?.cancel()
@@ -97,26 +111,6 @@ final class ThreadModel: ObservableObject {
         trustTask?.cancel()
         handle?.cancel()
         trustChanges?.cancel()
-        setupTask = nil
-        fetchTask = nil
-        feedTask = nil
-        lastFetchStarted = nil
-        pollTask = nil
-        handle = nil
-        timeline = nil
-        pollInterval = nil
-        fetching = false
-        fetchAgain = false
-    }
-
-    deinit {
-        setupTask?.cancel()
-        fetchTask?.cancel()
-        feedTask?.cancel()
-        pollTask?.cancel()
-        burstTask?.cancel()
-        trustTask?.cancel()
-        handle?.cancel()
     }
 
     private func updatePolling() {
@@ -164,19 +158,17 @@ final class ThreadModel: ObservableObject {
     private func requestFetch() -> Task<Void, Never>? {
         guard !stopped else { return nil }
         if let fetchTask {
-            if fetching { fetchAgain = true }
+            fetchAgain = true
             return fetchTask
         }
         let task = Task { [weak self, room, rootId, userId] in
             repeat {
                 guard !Task.isCancelled, let self, !stopped else { return }
                 fetchAgain = false
-                fetching = true
                 lastFetchStarted = .now
                 let accounts = trust.accounts
                 let next = await ThreadRead.fetch(room: room, rootId: rootId, userId: userId, accounts: accounts)
                 guard !Task.isCancelled, !stopped else { return }
-                fetching = false
                 if let next {
                     if accounts == trust.accounts {
                         read = next

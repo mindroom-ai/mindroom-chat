@@ -122,8 +122,8 @@ class Fixture(Homeserver):
                        {"tool_name": "read_file", "body_line": 0}, {"tool_name": "run_benchmarks", "body_line": 1}]}})
         self.send_event(self.general, "m.room.message", {"msgtype": "m.text", "body": "Thanks for the sample report.",
                         **self.relation(self.long)}, self.token)
-        live = self.text(self.general, "Live sample check")
-        self.reply(self.general, live, "Checking sample results…", **{STREAM: "streaming"})
+        self.live = self.text(self.general, "Live sample check")
+        self.reply(self.general, self.live, "Checking sample results…", **{STREAM: "streaming"})
         self.question = self.text(self.general, "Choose a sample")
         self.ask = self.ask_question(self.question)
         approval = self.approval_root = self.text(self.general, "Sample approval")
@@ -222,6 +222,9 @@ class Audit:
         elif command == "long_approval":
             f = self.fixture
             f.send_event(f.general, APPROVAL, {**f.card, **f.relation(f.long), "thread_id": f.long}, f.agent)
+        elif command == "remote_resolve":
+            f = self.fixture
+            f.put_state(f.general, TAGS, tag(f.live), {"set_by": f.me, "set_at": datetime.datetime.now(datetime.timezone.utc).isoformat()})
         elif command == "finish":
             self.finished = True
         return {}
@@ -275,7 +278,8 @@ class Audit:
                     if not status and audit.redirect_done and long_tag and target == self.path:
                         status = 307
                     record = {"phase": audit.phase, "endpoint": endpoint, "status": None, "sent": len(body),
-                              "received": 0, "long_tag": long_tag, "thread": thread}
+                              "received": 0, "long_tag": long_tag, "thread": thread,
+                              "general_state": self.command == "GET" and room == audit.fixture.general and endpoint == "state"}
                     audit.records.append(record)
                 time.sleep(audit.rtt / 1000)
                 headers = [("Content-Type", "application/json")]
@@ -373,6 +377,8 @@ class Audit:
         check("done_persisted", any(row["phase"] == "done_retry" and row["status"] == 200 for row in done)
               and any(e.get("type") == TAGS and e.get("state_key") == tag(self.fixture.long) and e.get("content")
                       for e in self.fixture.state(self.fixture.general)), "expected successful retry and Matrix state")
+        check("switch_general_state_read", any(row["phase"] == "switch_general" and row["general_state"] and row["status"] == 200
+                                              for row in records), "switching back refreshes General state")
         check("matrix_responder", sorted(self.settled) == ["approval", "question"], f"settled: {', '.join(self.settled)}")
         check("offline_503", any(row["phase"] == "offline_relaunch" and row["status"] == 503 for row in records),
               "expected real offline traffic after relaunch")
