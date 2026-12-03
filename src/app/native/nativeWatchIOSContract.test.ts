@@ -35,6 +35,12 @@ describe('MindRoomWatchPlugin native contract', () => {
     );
   });
 
+  it('reports activation so the web feature can retry its initial config sync', () => {
+    expect(pluginSource).toContain('activationDidCompleteWith activationState');
+    expect(pluginSource).toContain('if activationState == .activated { notifyStatusChanged() }');
+    expect(pluginSource).toContain('notifyListeners("watchStatusChanged", data: nil)');
+  });
+
   it('speaks the watch app’s link messages', () => {
     ['credentials', 'signedIn', 'secrets', 'serverConfig', 'signOut'].forEach((kind) => {
       expect(pluginSource).toContain(`"${kind}"`);

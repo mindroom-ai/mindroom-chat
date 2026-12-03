@@ -5,6 +5,7 @@ import {
   isNativeWatchAvailable,
   onWatchOpenThread,
   onWatchSignedIn,
+  onWatchStatusChanged,
   sendWatchCredentials,
   sendWatchSecrets,
   sendWatchServerConfig,
@@ -116,6 +117,21 @@ describe('native watch plugin', () => {
     const config = { userId: credentials.userId, trustedApiOrigins: [] };
     await sendWatchServerConfig(config);
     expect(plugin.sendServerConfig).toHaveBeenCalledWith({ ...config, v: 1, kind: 'serverConfig' });
+  });
+
+  it('passes WatchConnectivity status changes to the listener and removes it', async () => {
+    setAvailable(true);
+    const remove = vi.fn();
+    plugin.addListener.mockImplementation(async (_event: string, callback: () => void) => {
+      callback();
+      return { remove };
+    });
+    const listener = vi.fn();
+    const stop = await onWatchStatusChanged(listener);
+    expect(plugin.addListener).toHaveBeenCalledWith('watchStatusChanged', listener);
+    expect(listener).toHaveBeenCalledOnce();
+    stop();
+    expect(remove).toHaveBeenCalledOnce();
   });
 
   it('passes threads the watch hands off to the listener', async () => {

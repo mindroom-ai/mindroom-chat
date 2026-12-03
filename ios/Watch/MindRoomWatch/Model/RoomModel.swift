@@ -40,7 +40,9 @@ final class RoomModel: ObservableObject {
         }
     }
     @Published private(set) var gone = false
-    @Published private(set) var callServer: ResolvedCallServer?
+    @Published private(set) var callDirectory: CallDiscovery.State
+    private let callDiscovery: CallDiscovery
+    private var openedCallDiscovery = false
     /// Display names of the room's members met so far.
     @Published private(set) var names: [String: String] = [:]
     private var timeline: Timeline?
@@ -79,6 +81,9 @@ final class RoomModel: ObservableObject {
     /// read. The default room's model, which the app shows, asks for that, until another takes its place. The
     /// background refresh's own model and the model of a room a notification opened only read the cache.
     init(room: Room, userId: String, client: Client, persistsResolved: Bool = false) {
+        let discovery = CallDiscovery()
+        callDiscovery = discovery
+        callDirectory = discovery.state
         self.room = room
         self.userId = userId
         self.client = client
@@ -91,23 +96,45 @@ final class RoomModel: ObservableObject {
         feed = TimelineFeed { model?.scheduleRefresh() }
         stateChanges = trust.changed.sink { model?.stateChanged() }
         model = self
+        callDiscovery.$state.assign(to: &$callDirectory)
         if let session = MatrixSession.shared {
             callChanges = session.$serverConfig.combineLatest(trust.callStateRead.prepend(()))
-                .sink { [weak self] config, _ in self?.resolveCallServer(config: config) }
+                .sink { [weak self] config, _ in
+                    guard let self, self.openedCallDiscovery else { return }
+                    self.refreshCallAgents(config: config, restart: true)
+                }
         }
     }
 
-    private func resolveCallServer(config: WatchServerConfig?) {
-        #if DEBUG
-        let next = E2EHooks.callServer ?? CallServerResolver.resolve(state: trust.callState, userId: userId, config: config)
-        #else
-        let next = CallServerResolver.resolve(state: trust.callState, userId: userId, config: config)
-        #endif
-        if callServer != next { callServer = next }
+    func refreshCallAgents() {
+        openedCallDiscovery = true
+        refreshCallAgents(config: MatrixSession.shared?.serverConfig, restart: false)
     }
 
+    private var canAccessRoom: Bool { !gone && room.membership() == .joined && room.successorRoom() == nil }
+
+    private func refreshCallAgents(config: WatchServerConfig?, restart: Bool) {
+        guard canAccessRoom, let session = MatrixSession.shared, session.client === client,
+              let matrix = try? client.session(), matrix.userId == userId else {
+            callDiscovery.useServer(nil)
+            return
+        }
+        let resolved = CallServerResolver.resolve(state: trust.callState, userId: userId, config: config)
+        #if DEBUG
+        callDiscovery.useServer(E2EHooks.callServer ?? resolved)
+        #else
+        callDiscovery.useServer(resolved)
+        #endif
+        let roomId = room.id()
+        callDiscovery.refresh(restart: restart) { [api = session.apiSession] server in
+            try await api.fetchCallAgents(server: server, roomId: roomId, matrix: matrix)
+        }
+    }
+
+    var hasVoiceAgents: Bool { callDirectory.response?.hasVoiceAgents == true && callTarget() != nil }
+
     func callTarget(threadId: String? = nil) -> AgentCallTarget? {
-        guard !gone, let callServer else { return nil }
+        guard let callServer = callDirectory.server, canAccessRoom else { return nil }
         return AgentCallTarget(server: callServer, userId: userId, roomId: room.id(), threadId: threadId)
     }
 
@@ -248,7 +275,7 @@ final class RoomModel: ObservableObject {
     @discardableResult
     private func refresh() async -> Bool {
         // Left, or replaced by a new version of the room: the person picks another.
-        if room.membership() != .joined || room.successorRoom() != nil { gone = true; return true }
+        if !canAccessRoom { gone = true; callDiscovery.useServer(nil); return true }
         // The resolved threads each page's rows were chosen against.
         var chosenAgainst: [Set<String>] = []
         var entries: [ThreadListEntry] = []

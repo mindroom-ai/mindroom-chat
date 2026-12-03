@@ -6,34 +6,49 @@ import UserNotifications
 struct MindRoomWatchApp: App {
     @StateObject private var session: MatrixSession
     @Environment(\.scenePhase) private var scenePhase
-    private let link: WatchLink
+    private let link: WatchLink?
     private let notificationDelegate = NotificationDelegate()
 
     init() {
         #if DEBUG
+        if E2EHooks.callFixture != nil {
+            _session = StateObject(wrappedValue: MatrixSession())
+            link = nil
+            return
+        }
         E2EHooks.setUpTracing()
         #endif
         let session = MatrixSession()
-        MatrixSession.shared = session
         _session = StateObject(wrappedValue: session)
+        MatrixSession.shared = session
         link = WatchLink(session: session)
         UNUserNotificationCenter.current().delegate = notificationDelegate
     }
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                #if DEBUG
-                if E2EHooks.openCall == "preview" {
-                    AgentCallContent(name: "Atlas", phase: .active(.speaking), connectedAt: Date().addingTimeInterval(-48),
-                                     level: 0.13, muted: false, micDenied: false,
-                                     transcript: "I can walk you through the next step.",
-                                     mute: {}, end: {}, redial: {}, close: {})
-                } else { signedInContent }
-                #else
-                signedInContent
-                #endif
-            }
+            #if DEBUG
+            if let fixture = E2EHooks.callFixture { WatchCallFixtureView(fixture: fixture) }
+            else { liveContent }
+            #else
+            liveContent
+            #endif
+        }
+        // From the start: credentials that came before the app was in front wait for this.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            guard link != nil else { return }
+            Task { await session.sceneChanged(inFront: phase == .active) }
+            if phase == .background { BackgroundRefresh.schedule() }
+        }
+        WKNotificationScene(controller: NotificationController.self, category: PushedEvent.category)
+        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
+            guard link != nil else { return }
+            await BackgroundRefresh.run(session)
+        }
+    }
+
+    private var liveContent: some View {
+        signedInContent
             .environmentObject(session)
             .task { await start() }
             .onOpenURL { url in
@@ -41,16 +56,6 @@ struct MindRoomWatchApp: App {
                 // the URL comes before the session is restored, so before the home screen is there.
                 if url.host == "record" { RecordRequest.shared.pending = true }
             }
-        }
-        // From the start: credentials that came before the app was in front wait for this.
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            Task { await session.sceneChanged(inFront: phase == .active) }
-            if phase == .background { BackgroundRefresh.schedule() }
-        }
-        WKNotificationScene(controller: NotificationController.self, category: PushedEvent.category)
-        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
-            await BackgroundRefresh.run(session)
-        }
     }
 
     @ViewBuilder private var signedInContent: some View {
@@ -63,7 +68,6 @@ struct MindRoomWatchApp: App {
 
     private func start() async {
         #if DEBUG
-        if E2EHooks.openCall == "preview" { return }
         // The simulator e2e run hands the credentials over in the launch environment; they replace any session.
         if let json = ProcessInfo.processInfo.environment["MINDROOM_WATCH_E2E_CREDENTIALS"],
            let dictionary = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],

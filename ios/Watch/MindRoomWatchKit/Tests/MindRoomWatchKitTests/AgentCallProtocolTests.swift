@@ -78,6 +78,19 @@ final class AgentCallProtocolTests: XCTestCase {
         }
     }
 
+    func testAuthorizationRejectionOnlyRetriesBeforeReadyAndOnlyOnce() {
+        XCTAssertEqual(CallAuthorizationRejection(httpStatus: 401, closeCode: 0, receivedReady: false, retryAvailable: true),
+                       .invalidateAndRetry)
+        XCTAssertEqual(CallAuthorizationRejection(httpStatus: 101, closeCode: 4401, receivedReady: false, retryAvailable: true),
+                       .invalidateAndRetry)
+        XCTAssertEqual(CallAuthorizationRejection(httpStatus: nil, closeCode: 4401, receivedReady: true, retryAvailable: true),
+                       .invalidate)
+        XCTAssertEqual(CallAuthorizationRejection(httpStatus: 401, closeCode: 0, receivedReady: false, retryAvailable: false),
+                       .invalidate)
+        XCTAssertNil(CallAuthorizationRejection(httpStatus: 403, closeCode: 0, receivedReady: false, retryAvailable: true))
+        XCTAssertNil(CallAuthorizationRejection(httpStatus: 101, closeCode: 1008, receivedReady: true, retryAvailable: true))
+    }
+
     func testBuildsActualAPIURLsAndEscapesIDsAsOnePathComponent() {
         let room = "!room:matrix.example"
         let agent = "@mindroom_dev:matrix.example"

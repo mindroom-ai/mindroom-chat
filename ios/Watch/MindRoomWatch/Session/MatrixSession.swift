@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import MatrixRustSDK
 import MindRoomWatchKit
@@ -26,7 +27,13 @@ final class MatrixSession: ObservableObject {
     @Published private(set) var serverConfig: WatchServerConfig?
     private(set) var apiSession = MindRoomAPISession()
     private(set) var syncService: SyncService?
+    private var credential: Session?
     private var handles: [TaskHandle] = []
+    private var syncPaused = false
+    private var syncChange = 0
+    private var callIsActive = false
+    private var callObserver: AnyCancellable?
+    private var callRevalidation: Task<Void, Never>?
     /// The last session change queued: connecting, restoring, applying config and signing out run one at a
     /// time, so two clients never open the one store and a sign-out never misses a client still starting.
     private var lastChange: Task<Void, Never>?
@@ -37,6 +44,17 @@ final class MatrixSession: ObservableObject {
     var client: Client? {
         if case let .signedIn(client) = state { return client }
         return nil
+    }
+
+    init() {
+        callObserver = AgentCallController.shared.$state.map { state in
+            // `starting` includes microphone permission, before CallKit has given us audio time.
+            if case .active = state.phase { return true }
+            return false
+        }.removeDuplicates().sink { [weak self] active in
+            self?.callIsActive = active
+            self?.updateCallRevalidation()
+        }
     }
 
     private func serially(_ change: @escaping @MainActor () async -> Void) async {
@@ -70,6 +88,7 @@ final class MatrixSession: ObservableObject {
     /// The app's scene came to the front or left it: sync follows, and credentials that waited sign in.
     func sceneChanged(inFront: Bool) async {
         self.inFront = inFront
+        updateCallRevalidation()
         await setActive(inFront)
         if self.inFront, !waiting.isEmpty { await serially { await self.connectWaiting() } }
     }
@@ -89,7 +108,7 @@ final class MatrixSession: ObservableObject {
             let result = try TokenLoginRequest.parse(data: data, status: (response as? HTTPURLResponse)?.statusCode ?? 0, userId: userId)
             // Connecting again replaces the old device, which is logged out on the server: its client is
             // opened first when the credentials came before the app restored it.
-            if SessionStore.load() != nil {
+            if client != nil || SessionStore.load() != nil {
                 if client == nil { await restoreNow() }
                 await endSession(logOut: true)
             }
@@ -105,7 +124,6 @@ final class MatrixSession: ObservableObject {
                 // A session the Keychain did not keep could not be opened again: the sign-in is undone
                 // (its device logged out) before the iPhone hears of it.
                 await endSession(logOut: true)
-                SessionStore.removeStore(session)
                 throw error
             }
             if let config = pending.serverConfig { applyServerConfig(config) }
@@ -138,8 +156,7 @@ final class MatrixSession: ObservableObject {
         // the watch is signed out, and Disconnect on the iPhone deletes the device.
         guard SessionStore.hasStore(session) else {
             log.notice("the saved session has no store: signed out")
-            ServerConfigStore.clear(userId: session.userId)
-            SessionStore.clear()
+            await endSession(logOut: false)
             return
         }
         state = .connecting
@@ -156,7 +173,7 @@ final class MatrixSession: ObservableObject {
         error is URLError ? error.localizedDescription : String(describing: error)
     }
 
-    /// Logs the device out on the server when it can, then forgets everything on the watch.
+    /// Forgets the device on the watch and logs it out on the server when it can.
     func signOut() async {
         await serially {
             // In its turn: a sign-in still under way puts its credentials back when the network fails it.
@@ -166,20 +183,31 @@ final class MatrixSession: ObservableObject {
     }
 
     private func endSession(logOut: Bool) async {
-        let client = client
-        if let userId = (try? client?.userId()) ?? SessionStore.load()?.userId {
-            ServerConfigStore.clear(userId: userId)
-        }
-        serverConfig = nil
-        state = .signedOut
-        AgentCallController.shared.stop()
+        let endingClient = client
+        let endingCredential = credential ?? SessionStore.load()
+        let endingSync = syncService
         let endingAPI = apiSession
+        let endState: State
+        do {
+            try SessionStore.forget()
+            endState = .signedOut
+        } catch {
+            // Still end the revoked/abandoned call and try cleanup, but don't claim a durable sign-out.
+            log.error("could not prevent session restore: \(String(describing: error), privacy: .public)")
+            endState = .failed(String(localized: "Could not clear the saved session. Try disconnecting again."))
+        }
+        if let endingCredential { ServerConfigStore.clear(userId: endingCredential.userId) }
+        credential = nil
+        serverConfig = nil
         apiSession = MindRoomAPISession()
-        await endingAPI.revoke()
-        await syncService?.stop()
-        if logOut, let client { try? await client.logout() }
         tearDown()
-        SessionStore.clear()
+        state = endState
+        AgentCallController.shared.stop()
+        await endingSync?.stop()
+        async let revoke: Void = endingAPI.revoke()
+        if logOut, let endingClient { try? await endingClient.logout() }
+        if let endingCredential { SessionStore.removeStore(endingCredential) }
+        await revoke
     }
 
     func receiveServerConfig(_ config: WatchServerConfig) async {
@@ -224,12 +252,37 @@ final class MatrixSession: ObservableObject {
 
     /// Starts or stops sync as the app comes forward or goes to the background.
     func setActive(_ active: Bool) async {
-        guard let syncService else { return }
+        guard let syncService, let client else { return }
+        syncChange += 1
+        let change = syncChange
         if active {
+            syncPaused = false
+            updateCallRevalidation()
             await syncService.start()
-            await client?.enableAllSendQueues(enable: true)
+            if syncChange == change, self.client === client { await client.enableAllSendQueues(enable: true) }
         } else {
             await syncService.stop()
+            // A newer scene change or a temporary background sync can supersede this pause.
+            guard syncChange == change, self.client === client else { return }
+            syncPaused = true
+            updateCallRevalidation()
+        }
+    }
+
+    /// The call's audio keeps the app running when the wrist is down, but Matrix sync is paused.
+    private func updateCallRevalidation() {
+        guard !inFront, syncPaused, callIsActive, let credential else {
+            callRevalidation?.cancel()
+            callRevalidation = nil
+            return
+        }
+        guard callRevalidation == nil else { return }
+        callRevalidation = Task { [weak self] in
+            await MatrixDeviceRevalidation.watch(homeserver: credential.homeserverUrl, accessToken: credential.accessToken) { request in
+                try await CallNetwork.session.data(for: request)
+            } onRevoked: {
+                await self?.revoked(deviceId: credential.deviceId)
+            }
         }
     }
 
@@ -263,12 +316,14 @@ final class MatrixSession: ObservableObject {
         handles.append(syncService.state(listener: SyncStateListener { [weak self] state in
             log.notice("sync \(String(describing: state), privacy: .public)")
             Task { @MainActor in
-                self?.syncState = state
+                guard let self, self.credential?.deviceId == deviceId else { return }
+                self.syncState = state
                 // A send that failed for want of a network stops the room's queue until it is turned on again.
                 if state == .running { await client.enableAllSendQueues(enable: true) }
             }
         }))
         self.syncService = syncService
+        credential = session
         self.serverConfig = serverConfig
         state = .signedIn(client)
         log.notice("signed in as device \(session.deviceId, privacy: .public)")
@@ -279,16 +334,20 @@ final class MatrixSession: ObservableObject {
     private func revoked(deviceId: String) async {
         await serially {
             // An error from a client that "Connect again" already replaced does not sign the new one out.
-            guard SessionStore.load()?.deviceId == deviceId else { return }
+            guard self.credential?.deviceId == deviceId else { return }
             log.notice("session revoked")
             await self.endSession(logOut: false)
         }
     }
 
     private func tearDown() {
+        callRevalidation?.cancel()
+        callRevalidation = nil
         handles.forEach { $0.cancel() }
         handles = []
         syncService = nil
+        syncPaused = false
+        syncState = .idle
     }
 }
 

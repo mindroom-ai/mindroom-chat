@@ -28,6 +28,9 @@ public class MindRoomWatchPlugin: CAPPlugin, CAPBridgedPlugin {
         WatchLink.shared.onSignedIn = { [weak self] device in
             self?.notifyListeners("watchSignedIn", data: device, retainUntilConsumed: true)
         }
+        WatchLink.shared.onStatusChanged = { [weak self] in
+            self?.notifyListeners("watchStatusChanged", data: nil)
+        }
         WatchLink.shared.activate()
         handoffObserver = NotificationCenter.default.addObserver(
             forName: WatchHandoff.notification, object: nil, queue: .main
@@ -126,6 +129,7 @@ enum WatchHandoff {
 final class WatchLink: NSObject {
     static let shared = WatchLink()
     var onSignedIn: (([String: Any]) -> Void)?
+    var onStatusChanged: (() -> Void)?
 
     func activate() {
 #if canImport(WatchConnectivity)
@@ -137,12 +141,12 @@ final class WatchLink: NSObject {
 
     func status() -> [String: Any] {
 #if canImport(WatchConnectivity)
-        guard WCSession.isSupported() else { return ["paired": false, "installed": false, "reachable": false] }
-        let session = WCSession.default
-        return ["paired": session.isPaired, "installed": session.isWatchAppInstalled, "reachable": session.isReachable]
-#else
-        return ["paired": false, "installed": false, "reachable": false]
+        if WCSession.isSupported(), WCSession.default.activationState == .activated {
+            let session = WCSession.default
+            return ["paired": session.isPaired, "installed": session.isWatchAppInstalled, "reachable": session.isReachable]
+        }
 #endif
+        return ["paired": false, "installed": false, "reachable": false]
     }
 
     /// Queues the message for the watch app, which gets it once, in order, as soon as it runs; false without one.
@@ -169,7 +173,15 @@ final class WatchLink: NSObject {
 
 #if canImport(WatchConnectivity)
 extension WatchLink: WCSessionDelegate {
-    func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {}
+    func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+        if activationState == .activated { notifyStatusChanged() }
+    }
+
+    func sessionWatchStateDidChange(_ session: WCSession) { notifyStatusChanged() }
+
+    private func notifyStatusChanged() {
+        DispatchQueue.main.async { self.onStatusChanged?() }
+    }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) { receive(userInfo) }
 

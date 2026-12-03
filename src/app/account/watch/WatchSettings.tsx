@@ -11,6 +11,7 @@ import {
   getWatchStatus,
   isNativeWatchAvailable,
   onWatchSignedIn,
+  onWatchStatusChanged,
   sendWatchCredentials,
   sendWatchSecrets,
   sendWatchServerConfig,
@@ -74,13 +75,24 @@ function WatchSettingsSection() {
 
   useEffect(() => {
     mounted.current = true;
-    void refresh();
+    let alive = true;
+    let stop: (() => void) | undefined;
+    const checkStatus = () => {
+      if (alive) void refresh().catch(() => undefined);
+    };
+    void onWatchStatusChanged(checkStatus).then((remove) => {
+      if (alive) stop = remove;
+      else remove();
+      checkStatus();
+    }, checkStatus);
     // The person may have installed the watch app, or paired a watch, while the app was in the back.
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void refresh();
+      if (document.visibilityState === 'visible') checkStatus();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
+      alive = false;
+      stop?.();
       mounted.current = false;
       document.removeEventListener('visibilitychange', onVisible);
     };

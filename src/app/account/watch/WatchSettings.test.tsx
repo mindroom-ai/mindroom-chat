@@ -18,6 +18,7 @@ const native = vi.hoisted(() => ({
 vi.mock('../../native/nativeWatch', () => ({
   isNativeWatchAvailable: () => native.available,
   getWatchStatus: async () => native.status,
+  onWatchStatusChanged: async () => () => undefined,
   sendWatchCredentials: native.send,
   sendWatchSecrets: native.sendSecrets,
   sendWatchServerConfig: native.sendConfig,

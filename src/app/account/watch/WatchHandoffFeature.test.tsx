@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
 }));
 const native = vi.hoisted(() => ({
   available: false,
+  statusChanged: undefined as (() => void) | undefined,
   status: vi.fn<() => Promise<WatchStatus>>(),
   send: vi.fn<(config: WatchServerConfig) => Promise<void>>(),
 }));
@@ -21,6 +22,12 @@ vi.mock('../../native/nativeWatch', () => ({
   isNativeWatchAvailable: () => native.available,
   getWatchStatus: native.status,
   sendWatchServerConfig: native.send,
+  onWatchStatusChanged: async (listener: () => void) => {
+    native.statusChanged = listener;
+    return () => {
+      if (native.statusChanged === listener) native.statusChanged = undefined;
+    };
+  },
   onWatchOpenThread: async (listener: (thread: WatchThread) => void) => {
     state.listener = listener;
     return () => {
@@ -140,6 +147,22 @@ describe('WatchHandoffFeature', () => {
     });
   });
 
+  it('syncs when WatchConnectivity activates after the initial status check', async () => {
+    native.available = true;
+    native.status.mockResolvedValueOnce({ ...signedIn, paired: false, installed: false });
+    const view = render(configured('https://example.org'));
+    await act(async () => undefined);
+    expect(native.send).not.toHaveBeenCalled();
+    await act(async () => native.statusChanged?.());
+    expect(native.send).toHaveBeenCalledExactlyOnceWith({
+      userId: '@bas:x',
+      defaultApiUrl: 'https://example.org',
+      trustedApiOrigins: ['https://example.org'],
+    });
+    view.unmount();
+    expect(native.statusChanged).toBeUndefined();
+  });
+
   it('does not send stale config when an older watch status check finishes last', async () => {
     native.available = true;
     let resolveOlder!: (status: WatchStatus) => void;
@@ -150,6 +173,7 @@ describe('WatchHandoffFeature', () => {
         })
     );
     const view = render(configured('https://example.org'));
+    await act(async () => undefined);
     view.rerender(configured('https://other.example.org'));
     await act(async () => {
       resolveOlder(signedIn);

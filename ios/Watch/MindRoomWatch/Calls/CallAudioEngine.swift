@@ -24,8 +24,7 @@ final class CallAudioEngine {
     private var segment: Segment?
 
     init(playout: @escaping (CallClientMessage) -> Void, lostAudio: @escaping (String) -> Void) {
-        // Bound the hop from the audio tap to the main actor independently of the WebSocket queue.
-        (microphone, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(2))
+        (microphone, continuation) = CallMicrophoneBuffer.makeTapStream(of: CallMicFrame.self)
         self.playout = playout
         self.lostAudio = lostAudio
     }
@@ -105,13 +104,15 @@ final class CallAudioEngine {
         finishIfDrained()
     }
 
-    func clearOutput(segmentId: Int) {
-        guard let segment, segment.id == segmentId else { return }
+    @discardableResult
+    func clearOutput(segmentId: Int) -> Bool {
+        guard let segment, segment.id == segmentId else { return false }
         self.segment = nil // Invalidate completion callbacks before stopping the player.
         player.stop()
         player.reset()
         player.play()
         playout(.playout(segmentId: segmentId, event: .interrupted, playedSamples: segment.played))
+        return true
     }
 
     private func didPlay(_ count: Int, segmentId: Int) {

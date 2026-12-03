@@ -38,58 +38,99 @@ struct AgentCallContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    AgentMonogram(name: name)
-                        .scaleEffect(1.35)
-                        .padding(.horizontal, 3)
-                    Text(name).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                }
-                .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 7) {
-                    StatusPill(text: status, foreground: tint, background: tint.opacity(0.14), showSpinner: phase == .starting)
-                    if let connectedAt, case .active = phase {
-                        Text(connectedAt, style: .timer).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                            .fixedSize()
+        Group {
+            switch phase {
+            case .failed, .ended:
+                ScrollView {
+                    VStack(spacing: 6) {
+                        header(compact: false)
+                        outcome
                     }
+                    .frame(maxWidth: .infinity)
                 }
-                switch phase {
-                case let .failed(message):
-                    Text(message).font(.footnote).foregroundStyle(WatchTheme.coral).padding(.vertical, 4)
-                    if !micDenied { Button("Redial", action: redial) }
-                    Button("Close", action: close).buttonStyle(.plain)
-                case let .ended(reason, willWriteback):
-                    if willWriteback {
-                        Text("The transcript will appear in the conversation.").font(.footnote).foregroundStyle(.secondary)
-                    } else if reason == "revoked" {
-                        Text("You no longer have access to this call.").font(.footnote).foregroundStyle(.secondary)
-                    } else if reason != "hangup" {
-                        Button("Redial", action: redial)
+                .defaultScrollAnchor(.center, for: .alignment)
+            default:
+                ViewThatFits(in: .vertical) {
+                    VStack(spacing: 5) {
+                        header(compact: false)
+                        orb
+                        footer
                     }
-                    Button("Done", action: close)
-                default:
-                    orb
-                    controls
-                    if let transcript, !transcript.isEmpty {
-                        Text(transcript)
-                            .font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(2)
-                            .padding(.horizontal, 6).padding(.vertical, 4)
-                            .background(GlassCardBackground(cornerRadius: 8))
+                    VStack(spacing: 5) {
+                        header(compact: true)
+                        footer
+                    }
+                    // Large accessibility text can still scroll without hiding either button.
+                    VStack(spacing: 5) {
+                        ScrollView { header(compact: true).frame(maxWidth: .infinity) }
+                        footer.layoutPriority(1)
                     }
                 }
             }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8)
         }
-        .defaultScrollAnchor(.center, for: .alignment)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
         .background {
             RadialGradient(colors: [tint.opacity(0.27), WatchTheme.tealDeep.opacity(0.36), .black],
                            center: .init(x: 0.5, y: 0.36), startRadius: 1, endRadius: 124)
                 .ignoresSafeArea()
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: tint)
+    }
+
+    private func header(compact: Bool) -> some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                AgentMonogram(name: name)
+                    .scaleEffect(1.35)
+                    .padding(.horizontal, 3)
+                Text(name).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                if compact { orb }
+            }
+            .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 7) {
+                StatusPill(text: status, foreground: tint, background: tint.opacity(0.14), showSpinner: phase == .starting)
+                if let connectedAt, case .active = phase {
+                    Text(connectedAt, style: .timer).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+            }
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 5) {
+            if let transcript, !transcript.isEmpty {
+                Text(transcript)
+                    .font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .frame(maxWidth: .infinity)
+                    .background(GlassCardBackground(cornerRadius: 8))
+            }
+            controls
+        }
+    }
+
+    @ViewBuilder private var outcome: some View {
+        switch phase {
+        case let .failed(message):
+            Text(message).font(.footnote).foregroundStyle(WatchTheme.coral).padding(.vertical, 4)
+            if !micDenied { Button("Redial", action: redial) }
+            Button("Close", action: close).buttonStyle(.plain)
+        case let .ended(reason, willWriteback):
+            if willWriteback {
+                Text("The transcript will appear in the conversation.").font(.footnote).foregroundStyle(.secondary)
+            } else if reason == "revoked" {
+                Text("You no longer have access to this call.").font(.footnote).foregroundStyle(.secondary)
+            } else if reason != "hangup" {
+                Button("Redial", action: redial)
+            }
+            Button("Done", action: close)
+        default: EmptyView()
+        }
     }
 
     private var orb: some View {

@@ -7,6 +7,7 @@ public struct CallAgent: Decodable, Equatable, Identifiable, Sendable {
     public let voiceAvailable: Bool
     public let busy: Bool
     public var id: String { userId }
+    public var canCall: Bool { voiceAvailable && !busy }
 
     public init(agentName: String, userId: String, displayName: String, voiceAvailable: Bool, busy: Bool) {
         self.agentName = agentName
@@ -25,6 +26,7 @@ public struct CallAgent: Decodable, Equatable, Identifiable, Sendable {
 public struct CallAgentsResponse: Decodable, Equatable, Sendable {
     public let callsEnabled: Bool
     public let agents: [CallAgent]
+    public var hasVoiceAgents: Bool { callsEnabled && agents.contains(where: \.voiceAvailable) }
 
     public init(callsEnabled: Bool, agents: [CallAgent]) {
         self.callsEnabled = callsEnabled
@@ -43,6 +45,17 @@ public enum CallAudioFormat {
     public static let frameMs = 20
     public static let frameSamples = sampleRate * frameMs / 1_000
     public static let frameBytes = frameSamples * channels * MemoryLayout<Int16>.size
+}
+
+public enum CallAuthorizationRejection: Equatable, Sendable {
+    case invalidateAndRetry
+    case invalidate
+
+    /// A rejected bearer may be refreshed for an unconnected call, never for an active one.
+    public init?(httpStatus: Int?, closeCode: Int, receivedReady: Bool, retryAvailable: Bool) {
+        guard httpStatus == 401 || closeCode == 4401 else { return nil }
+        self = !receivedReady && retryAvailable ? .invalidateAndRetry : .invalidate
+    }
 }
 
 public enum CallPlayoutEvent: String, Encodable, Sendable {
@@ -189,6 +202,10 @@ public enum CallURLs {
 
     public static func versionsURL(homeserver: String) -> URL? {
         matrixEndpoint(homeserver: homeserver, path: "/_matrix/client/versions")
+    }
+
+    static func whoAmIURL(homeserver: String) -> URL? {
+        matrixEndpoint(homeserver: homeserver, path: "/_matrix/client/v3/account/whoami")
     }
 
     private static func agentsPath(roomId: String) -> String? {

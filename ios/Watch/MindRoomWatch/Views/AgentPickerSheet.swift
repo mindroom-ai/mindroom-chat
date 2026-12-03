@@ -2,48 +2,41 @@ import MindRoomWatchKit
 import SwiftUI
 
 struct AgentPickerSheet: View {
-    let target: AgentCallTarget
+    let response: CallAgentsResponse?
+    var error: String? = nil
     var participants: Set<String> = []
-    var requestedAgent: String? = nil
-    var showPicker = false
+    var refresh: (() -> Void)? = nil
+    let select: (CallAgent) -> Void
 
-    @EnvironmentObject private var session: MatrixSession
     @Environment(\.dismiss) private var dismiss
-    @State private var selected: CallAgent?
-    @State private var response: CallAgentsResponse?
-    @State private var error: String?
 
     var body: some View {
-        if let selected {
-            AgentCallView(target: target, agent: selected)
-        } else {
-            NavigationStack {
-                List {
-                    if let error {
-                        Text(error).foregroundStyle(WatchTheme.coral)
-                        Button("Retry") { Task { await load() } }
-                    } else if let response {
-                        if !response.callsEnabled || response.agents.isEmpty {
-                            Text("No voice agents are available in this room.").foregroundStyle(.secondary)
-                        } else {
-                            ForEach(prioritized(response.agents)) { agent in agentRow(agent) }
-                        }
+        NavigationStack {
+            List {
+                if let error {
+                    Text(error).foregroundStyle(WatchTheme.coral)
+                    if let refresh { Button("Retry", action: refresh) }
+                } else if let response {
+                    if response.hasVoiceAgents {
+                        ForEach(prioritized(response.agents)) { agent in agentRow(agent) }
                     } else {
-                        ProgressView("Finding agents…").tint(WatchTheme.tealBright)
+                        Text("No voice agents are available in this room.").foregroundStyle(.secondary)
                     }
-                }
-                .navigationTitle("Call an agent")
-                .containerBackground(for: .navigation) { WatchTheme.threadBackground }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    if let refresh { Button("Refresh", action: refresh) }
+                } else {
+                    ProgressView("Finding agents…").tint(WatchTheme.tealBright)
                 }
             }
-            .task { await load() }
+            .navigationTitle("Call an agent")
+            .containerBackground(for: .navigation) { WatchTheme.threadBackground }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
         }
     }
 
     private func agentRow(_ agent: CallAgent) -> some View {
-        Button { selected = agent } label: {
+        Button { select(agent) } label: {
             HStack(spacing: 7) {
                 AgentMonogram(name: agent.displayName)
                 VStack(alignment: .leading, spacing: 3) {
@@ -54,42 +47,50 @@ struct AgentPickerSheet: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if canCall(agent) { Image(systemName: "phone.fill").foregroundStyle(WatchTheme.tealBright) }
+                if agent.canCall { Image(systemName: "phone.fill").foregroundStyle(WatchTheme.tealBright) }
             }
         }
-        .disabled(!canCall(agent))
+        .disabled(!agent.canCall)
     }
-
-    private func canCall(_ agent: CallAgent) -> Bool { agent.voiceAvailable && !agent.busy }
 
     private func prioritized(_ agents: [CallAgent]) -> [CallAgent] {
         agents.sorted { first, second in
-            if canCall(first) != canCall(second) { return canCall(first) }
+            if first.canCall != second.canCall { return first.canCall }
             if participants.contains(first.id) != participants.contains(second.id) { return participants.contains(first.id) }
             return first.displayName.localizedStandardCompare(second.displayName) == .orderedAscending
         }
     }
+}
 
-    private func load() async {
-        error = nil
-        response = nil
-        guard let matrix = try? session.client?.session(), matrix.userId == target.userId else {
-            error = String(localized: "Sign in again to make calls.")
-            return
-        }
-        do {
-            let result = try await session.apiSession.fetchCallAgents(server: target.server, roomId: target.roomId, matrix: matrix)
-            try Task.checkCancellation()
-            let callable = result.callsEnabled ? result.agents.filter(canCall) : []
-            if let requestedAgent, let agent = callable.first(where: { $0.id == requestedAgent }) {
-                selected = agent
-            } else if !showPicker, requestedAgent == nil, callable.count == 1 {
-                selected = callable[0]
-            } else {
-                response = result
-            }
-        } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+private struct AgentCallPresentation: View {
+    let target: AgentCallTarget
+    @ObservedObject var model: RoomModel
+    let participants: Set<String>
+    var requestedAgent: String? = nil
+    var showPicker = false
+    @State private var selected: CallAgent?
+    @State private var checkedInitialResponse = false
+
+    var body: some View {
+        if let selected {
+            AgentCallView(target: target, agent: selected)
+        } else {
+            let directory = model.callDirectory
+            let matchesTarget = directory.server == target.server
+            let response = matchesTarget ? directory.response : nil
+            AgentPickerSheet(response: response, error: matchesTarget ? directory.error : nil, participants: participants,
+                             refresh: { model.refreshCallAgents() }, select: { selected = $0 })
+                .onChange(of: response, initial: true) { _, response in
+                    guard !checkedInitialResponse, let response else { return }
+                    checkedInitialResponse = true
+                    guard response.callsEnabled, !showPicker else { return }
+                    let callable = response.agents.filter(\.canCall)
+                    if let requestedAgent {
+                        selected = callable.first { $0.id == requestedAgent }
+                    } else if callable.count == 1 {
+                        selected = callable[0]
+                    }
+                }
         }
     }
 }
@@ -123,11 +124,11 @@ extension View {
         })) {
             if let call = target.wrappedValue {
                 #if DEBUG
-                AgentPickerSheet(target: call, participants: participants,
-                                 requestedAgent: launchHook ? E2EHooks.callAgent : nil,
-                                 showPicker: launchHook && E2EHooks.openCall == "picker")
+                AgentCallPresentation(target: call, model: model, participants: participants,
+                                      requestedAgent: launchHook ? E2EHooks.callAgent : nil,
+                                      showPicker: launchHook && E2EHooks.openCall == "picker")
                 #else
-                AgentPickerSheet(target: call, participants: participants)
+                AgentCallPresentation(target: call, model: model, participants: participants)
                 #endif
             }
         }

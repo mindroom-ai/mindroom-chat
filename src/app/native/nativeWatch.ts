@@ -56,6 +56,7 @@ type MindRoomWatchPlugin = {
     event: 'watchSignedIn',
     callback: (device: WatchDevice) => void
   ): Promise<{ remove: () => void }>;
+  addListener(event: 'watchStatusChanged', callback: () => void): Promise<{ remove: () => void }>;
   addListener(
     event: 'openThread',
     callback: (thread: WatchThread) => void
@@ -106,6 +107,13 @@ export const onWatchSignedIn = async (
 ): Promise<() => void> => {
   if (!isNativeWatchAvailable()) return () => undefined;
   const handle = await getWatchPlugin().addListener('watchSignedIn', listener);
+  return () => handle.remove();
+};
+
+/** Refresh status after WatchConnectivity activates or the paired Watch changes. */
+export const onWatchStatusChanged = async (listener: () => void): Promise<() => void> => {
+  if (!isNativeWatchAvailable()) return () => undefined;
+  const handle = await getWatchPlugin().addListener('watchStatusChanged', listener);
   return () => handle.remove();
 };
 

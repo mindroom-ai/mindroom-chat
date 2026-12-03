@@ -125,7 +125,7 @@ final class AgentCallController: ObservableObject {
                                                                        agentUserId: agent.id, matrix: matrix)
                 try Task.checkCancellation()
                 let socket = CallSocket(request: request) { [weak self] error in
-                    // Before `ready`, the receive side identifies an unauthorized upgrade for retry.
+                    // Only local write failures come here. The receive loop handles transport closure.
                     guard let self, state.callId != nil else { return }
                     if state.phase == .ending { finishHangUp() }
                     else { fail(error.localizedDescription) }
@@ -139,18 +139,23 @@ final class AgentCallController: ObservableObject {
                         try receive(message)
                     }
                     return
-                } catch where !Task.isCancelled && attempt == 0 && state.callId == nil && socket.authorizationRejected {
+                } catch {
+                    guard let rejection = socket.authorizationRejection(receivedReady: state.callId != nil,
+                                                                         retryAvailable: attempt == 0) else { throw error }
+                    let bearerPrefix = "Bearer "
+                    if let bearer = request.value(forHTTPHeaderField: "Authorization"), bearer.hasPrefix(bearerPrefix) {
+                        let token = String(bearer.dropFirst(bearerPrefix.count))
+                        await api.invalidate(server: target.server, userId: target.userId, token: token)
+                    }
+                    try Task.checkCancellation()
+                    guard rejection == .invalidateAndRetry else { throw CallConnectionError.response(401) }
                     socket.close()
                     self.socket = nil
-                    if let bearer = request.value(forHTTPHeaderField: "Authorization") {
-                        await api.invalidate(server: target.server, userId: target.userId, token: String(bearer.dropFirst("Bearer ".count)))
-                    }
                 }
             }
         } catch {
             guard !Task.isCancelled else { return }
             if state.phase == .ending { finishHangUp() }
-            else if socket?.authorizationRejected == true { fail(CallConnectionError.response(401).localizedDescription) }
             else if error is DecodingError { fail(String(localized: "The call server sent an unsupported message.")) }
             else if state.callId != nil, error is URLError { fail(CallConnectionError.disconnected.localizedDescription) }
             else { fail(error.localizedDescription) }
@@ -163,27 +168,25 @@ final class AgentCallController: ObservableObject {
             if case .active = state.phase, let audio { level = try audio.play(data) }
         case let .string(text):
             let event = try JSONDecoder().decode(CallServerMessage.self, from: Data(text.utf8))
-            let commands = state.receive(event)
+            let connected = state.receive(event)
             switch state.phase {
             case .ended, .failed: tearDown(); return
             default: break
             }
-            for command in commands {
-                switch command {
-                case .reportConnected:
-                    deadline?.cancel()
-                    connectedAt = Date()
-                    callKit.reportConnected()
-                    if state.muted { socket?.send(.mute(muted: true)) }
-                    audio?.setMuted(state.muted)
-                case let .flushOutput(id):
-                    level = 0
-                    audio?.clearOutput(segmentId: id)
-                }
+            if connected {
+                deadline?.cancel()
+                connectedAt = Date()
+                callKit.reportConnected()
+                if state.muted { socket?.send(.mute(muted: true)) }
+                audio?.setMuted(state.muted)
             }
+            guard case .active = state.phase else { return }
             switch event {
-            case let .outputSegment(id, .start) where state.activeSegmentId == id: audio?.startSegment(id)
+            case let .outputSegment(id, .start): audio?.startSegment(id)
+            // A flush marks the end of the segment; scheduled samples must still play.
             case let .outputSegment(id, .flush): audio?.finishSegment(id)
+            case let .clearOutput(id):
+                if audio?.clearOutput(segmentId: id) == true { level = 0 }
             case .state: level = 0
             default: break
             }

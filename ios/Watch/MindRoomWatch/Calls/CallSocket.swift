@@ -8,37 +8,40 @@ final class CallSocket {
     private let task: URLSessionWebSocketTask
     private var writer: Task<Void, Never>?
     private var controls: [URLSessionWebSocketTask.Message] = []
-    private var microphone: [Data] = []
-    private let queuedFrames = 100 / CallAudioFormat.frameMs
-    private let onFailure: (Error) -> Void
+    private var microphone = CallMicrophoneBuffer()
+    private var writeFailed = false
+    private let onLocalFailure: (Error) -> Void
 
-    init(request: URLRequest, onFailure: @escaping (Error) -> Void) {
+    init(request: URLRequest, onLocalFailure: @escaping (Error) -> Void) {
         task = CallNetwork.session.webSocketTask(with: request)
         task.maximumMessageSize = 16_384 // v1 control-frame limit (also above the 6,400-byte media limit).
-        self.onFailure = onFailure
+        self.onLocalFailure = onLocalFailure
         task.resume()
     }
 
-    var authorizationRejected: Bool {
-        task.closeCode.rawValue == 4401 || (task.response as? HTTPURLResponse)?.statusCode == 401
+    func authorizationRejection(receivedReady: Bool, retryAvailable: Bool) -> CallAuthorizationRejection? {
+        CallAuthorizationRejection(httpStatus: (task.response as? HTTPURLResponse)?.statusCode,
+                                   closeCode: task.closeCode.rawValue, receivedReady: receivedReady,
+                                   retryAvailable: retryAvailable)
     }
 
     func receive() async throws -> URLSessionWebSocketTask.Message { try await task.receive() }
 
     func send(_ message: CallClientMessage) {
-        guard controls.count < 16 else { onFailure(CallConnectionError.disconnected); return }
+        guard !writeFailed else { return }
+        guard controls.count < 16 else { onLocalFailure(CallConnectionError.disconnected); return }
         do { controls.append(.string(try message.encodedText())) }
-        catch { onFailure(error); return }
+        catch { onLocalFailure(error); return }
         write()
     }
 
     func sendAudio(_ frame: Data) {
-        if microphone.count == queuedFrames { microphone.removeFirst() }
+        guard !writeFailed else { return }
         microphone.append(frame)
         write()
     }
 
-    func dropMicrophone() { microphone.removeAll(keepingCapacity: true) }
+    func dropMicrophone() { microphone.removeAll() }
 
     func close() {
         writer?.cancel()
@@ -55,11 +58,16 @@ final class CallSocket {
             do {
                 while !Task.isCancelled {
                     if !controls.isEmpty { try await task.send(controls.removeFirst()) }
-                    else if !microphone.isEmpty { try await task.send(.data(microphone.removeFirst())) }
+                    else if let frame = microphone.popFirst() { try await task.send(.data(frame)) }
                     else { return }
                 }
             } catch {
-                if !Task.isCancelled { onFailure(error) }
+                guard !Task.isCancelled else { return }
+                // The reader owns transport termination. A send can fail before it sees the peer's
+                // close code; canceling the socket here would hide a 4401 from the reader.
+                writeFailed = true
+                controls.removeAll()
+                dropMicrophone()
             }
         }
     }

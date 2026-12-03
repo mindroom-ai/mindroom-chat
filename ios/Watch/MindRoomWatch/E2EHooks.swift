@@ -21,6 +21,7 @@ import os
 ///   MINDROOM_WATCH_E2E_SECRETS      the account's secrets bundle as JSON, imported after a restored session
 ///   MINDROOM_WATCH_E2E_LOG_CRYPTO   `1`: log the device's verification, backup and recovery state every 5 s,
 ///                                   and the SDK's own crypto and backup tracing to stdout
+///   --call-fixture home|picker|preview  launch argument for offline screenshots using synthetic data
 enum E2EHooks {
     static let environment = ProcessInfo.processInfo.environment
     static var callServer: ResolvedCallServer? {
@@ -33,6 +34,14 @@ enum E2EHooks {
         #endif
     }
     static var openCall: String? { environment["MINDROOM_WATCH_E2E_OPEN_CALL"] }
+    enum CallFixture: String { case home, picker, preview }
+    static let callFixture: CallFixture? = {
+        let args = ProcessInfo.processInfo.arguments
+        if let flag = args.firstIndex(of: "--call-fixture") {
+            return args.dropFirst(flag + 1).first.flatMap(CallFixture.init(rawValue:)) ?? .home
+        }
+        return openCall == "preview" ? .preview : nil
+    }()
     static var callAgent: String? { openCall.flatMap { $0.first == "@" ? $0 : nil } }
     private static var openedCall = false
     static func takeCallRequest() -> Bool {

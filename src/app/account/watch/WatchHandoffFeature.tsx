@@ -9,6 +9,7 @@ import {
   getWatchStatus,
   isNativeWatchAvailable,
   onWatchOpenThread,
+  onWatchStatusChanged,
   sendWatchServerConfig,
   type WatchThread,
 } from '../../native/nativeWatch';
@@ -52,14 +53,27 @@ export function WatchHandoffFeature() {
         if (lastSync.current === key) lastSync.current = undefined;
       }
     };
-    const refresh = () => void sync().catch(() => undefined);
+    const refresh = () => {
+      if (alive) void sync().catch(() => undefined);
+    };
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh();
     };
-    refresh();
+    // Subscribe first, then read: activation before the subscription is visible in the read;
+    // activation after it triggers another read, even if the app never leaves the foreground.
+    let stop: (() => void) | undefined;
+    void onWatchStatusChanged(refresh).then((remove) => {
+      if (!alive) {
+        remove();
+        return;
+      }
+      stop = remove;
+      refresh();
+    }, refresh);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       alive = false;
+      stop?.();
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [config]);
