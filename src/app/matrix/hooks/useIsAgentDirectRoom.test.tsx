@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { ClientEvent, createClient, MatrixEvent, Room, RoomStateEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  RoomStateEvent,
+} from 'matrix-js-sdk';
 import type { PropsWithChildren } from 'react';
 import { expect, it } from 'vitest';
 import {
@@ -102,4 +109,30 @@ it('tracks live custom-agent trust, membership, and m.direct, and releases the r
   const otherListeners = other.listenerCount(RoomStateEvent.Events);
   unmount();
   expect(other.listenerCount(RoomStateEvent.Events)).toBe(otherListeners - 1);
+});
+
+it('reclassifies on summary-only member counts and removes the summary listener', () => {
+  const viewer = '@alice:example.org';
+  const partner = '@mindroom_helper:example.org';
+  const mx = createClient({ baseUrl: 'http://localhost:1', userId: viewer, timelineSupport: true });
+  const room = new Room('!dm:example.org', mx, viewer, { timelineSupport: true });
+  mx.store.storeAccountDataEvents([
+    new MatrixEvent({ type: 'm.direct', content: { [partner]: [room.roomId] } }),
+  ]);
+  const summary = {
+    'm.heroes': [partner],
+    'm.joined_member_count': 2,
+    'm.invited_member_count': 0,
+  };
+  room.setSummary(summary);
+  const listeners = room.listenerCount(RoomEvent.Summary);
+  const { result, unmount } = renderHook(() => useIsAgentDirectRoom(room), {
+    wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
+  });
+  expect(result.current).toBe(true);
+  expect(room.listenerCount(RoomEvent.Summary)).toBe(listeners + 1);
+  act(() => room.setSummary({ ...summary, 'm.joined_member_count': 3 }));
+  expect(result.current).toBe(false);
+  unmount();
+  expect(room.listenerCount(RoomEvent.Summary)).toBe(listeners);
 });

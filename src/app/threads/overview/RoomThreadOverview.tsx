@@ -352,6 +352,7 @@ export function RoomThreadOverview({
           tagCounts={tagCounts}
           threadCount={threadCount}
           totalThreadCount={totalThreadCount}
+          staleCleanup={cleanup}
         />
         {onSelectLayout && (
           <ThreadLayoutPill layout={layout} showColumns={showColumns} onSelect={onSelectLayout} />

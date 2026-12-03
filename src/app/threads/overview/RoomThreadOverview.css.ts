@@ -204,7 +204,7 @@ export const CleanUpLabel = style({
 
 // A toolbar chip whose check carries the accent: an offer, not a filter that is on.
 export const CleanUpButton = style({ fontVariantNumeric: 'tabular-nums' });
-// Compact List and Group keep their in-list cleanup actions on phones.
+// PHONE_BAR sizes outer spacing by viewport and hides this control by container; ThreadInfoPopover keeps cleanup reachable regardless of sort or filters.
 export const CompactCleanUpButton = style({
   '@container': { [PHONE_BAR]: { display: 'none' } },
 });
@@ -415,6 +415,29 @@ export const InfoStatRow = style({
   justifyContent: 'space-between',
   padding: `${toRem(2)} 0`,
 });
+
+export const InfoCleanupAction = style([
+  InfoStatRow,
+  {
+    inlineSize: '100%',
+    gap: config.space.S100,
+    padding: config.space.S100,
+    border: 0,
+    borderRadius: config.radii.R300,
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    textAlign: 'start',
+    cursor: 'pointer',
+    '@media': {
+      '(hover: hover)': {
+        selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
+      },
+    },
+    selectors: {
+      '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: '-2px' },
+    },
+  },
+]);
 
 export const InfoSectionDivider = style({
   height: config.borderWidth.B300,

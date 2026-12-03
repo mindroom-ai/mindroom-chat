@@ -90,6 +90,24 @@ it('offers cleanup before search only when there are eligible threads', () => {
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(button);
 });
 
+it('opens room-wide cleanup from statistics using the count button as the return focus target', () => {
+  const onOpen = vi.fn();
+  const { rerender } = render(
+    <RoomThreadOverview {...props} staleCleanup={{ count: 0, days: 30, onOpen }} />
+  );
+  const count = screen.getByRole('button', { name: 'Thread statistics: 3 threads' });
+  fireEvent.click(count);
+  const stats = screen.getByRole('dialog');
+  expect(within(stats).queryByRole('button', { name: /Clean up/ })).toBeNull();
+  rerender(<RoomThreadOverview {...props} staleCleanup={{ count: 4, days: 30, onOpen }} />);
+  const action = within(stats).getByRole('button', { name: 'Clean up 4' });
+  expect(action.dataset.staleCleanupTrigger).toBe('info-popover');
+  fireEvent.click(action);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(count);
+  expect(document.activeElement).toBe(count);
+});
+
 it('shows the robot only with agents and a toggle owner', () => {
   const onToggleAgentsOnly = vi.fn();
   const { rerender } = render(<RoomThreadOverview {...props} />);

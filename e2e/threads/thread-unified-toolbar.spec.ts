@@ -668,6 +668,26 @@ test.describe('375 px', () => {
     ).toBeChecked();
     await cleanupDialog.getByRole('button', { name: 'Close' }).tap();
     await expect(cleanupDialog).toBeHidden();
+    const sort = toolbar.locator('[data-sort-by]');
+    await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
+    await sort.tap();
+    await expect(sort).toHaveAttribute('data-sort-direction', 'asc');
+    await expect(review).toHaveCount(0);
+    await expectSingleRow();
+    const threadCount = toolbar.locator('[data-thread-count]');
+    await threadCount.tap();
+    const info = toolbar.locator('[data-info-popover]');
+    await expectInsideViewport(info);
+    await info.locator('[data-stale-cleanup-trigger="info-popover"]').tap();
+    await expect(info).toHaveCount(0);
+    await expect(
+      cleanupDialog.getByRole('checkbox', { name: 'Draft a planting guide' })
+    ).toBeChecked();
+    await cleanupDialog.getByRole('button', { name: 'Close' }).tap();
+    await expect(cleanupDialog).toBeHidden();
+    await expect(threadCount).toBeFocused();
+    await sort.tap();
+    await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
     await robot.tap();
     await expect(robot).toHaveAttribute('aria-pressed', 'false');
     await expectSingleRow();
