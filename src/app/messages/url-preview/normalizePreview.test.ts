@@ -73,7 +73,8 @@ describe('normalizePreview', () => {
       normalizeWire({ 'og:url': youtube, 'og:title': 'Field guide' }, article)
     ).toMatchObject({
       url: article,
-      siteName: 'journal.example',
+      host: 'journal.example',
+      siteName: undefined,
       variant: 'text',
       isEmpty: false,
     });
@@ -197,6 +198,7 @@ describe('normalizePreview', () => {
       quote: {
         author: { name: 'quoted.test', handle: 'quoted.test' },
         url: article,
+        host: 'journal.example',
         thumbnail: image,
       },
     });
@@ -235,6 +237,32 @@ describe('normalizePreview', () => {
     expect(result?.media).toMatchObject([{ url: image, thumbnail: undefined }]);
   });
 
+  it.each(['', undefined])('keeps a quote-only post when the parent text is %j', (parentText) => {
+    const quote = { author, text: 'The first edition.', url: 'https://quoted.example:8443/notes' };
+    const preview = normalizeWire(
+      { 'io.mindroom.preview': { ...post, text: parentText, media: [], quote } },
+      article
+    );
+    expect(preview.isEmpty).toBe(false);
+    expect(preview.post).toMatchObject({ text: '', quote: { ...quote, host: 'quoted.example:8443' } });
+  });
+
+  it.each([
+    null,
+    'not an object',
+    { author: {}, text: 'Quote' },
+    { author, text: ' ' },
+    { author, text: 'Quote', url: 'javascript:alert(1)' },
+  ])('drops optional malformed quote %j but keeps a renderable parent', (quote) => {
+    expect(normalizeWire({ 'io.mindroom.preview': { ...post, quote } }, article).post).toMatchObject({
+      text: post.text,
+      quote: undefined,
+    });
+    expect(
+      normalizeWire({ 'io.mindroom.preview': { ...post, text: '', quote } }, article).isEmpty
+    ).toBe(true);
+  });
+
   it.each([
     null,
     'serialised not structured',
@@ -247,7 +275,6 @@ describe('normalizePreview', () => {
     { ...post, text: ' ', media: [{ ...photo, url: 'https://elsewhere.example/photo' }] },
     { ...post, media: {} },
     { ...post, media: [{ ...photo, kind: 'file' }] },
-    { ...post, quote: { author, text: 'Quote', url: 'javascript:alert(1)' } },
   ])('falls back to a card for malformed social data %j', (invalid) => {
     expect(
       normalizeWire({ 'io.mindroom.preview': invalid, 'og:title': 'Fallback' }, article)

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Icon, IconButton, Icons, Spinner, Text } from 'folds';
+import { IconButton, Spinner, Text } from 'folds';
 import { useAvatarImage } from '../../avatars/useAvatarImage';
 import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
 import { getBlobSafeMimeType } from '../../lib/mimeTypes';
+import { isNativeMediaShell } from '../../lib/nativeShell';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -58,9 +59,14 @@ export function PreviewPicture({
 function FullImage({ mxc, alt, close }: { mxc: string; alt: string; close: () => void }) {
   const mx = useMatrixClient();
   const authenticated = useMediaAuthentication();
-  const { imageSrc, downloadBlob, loading } = useAvatarImage(
+  const { imageSrc, downloadBlob, loading, onImageError } = useAvatarImage(
     mxcUrlToHttp(mx, mxc, authenticated) ?? undefined
   );
+  // When no image remains after fetching or decoding, dismiss the overlay and re-arm the zoom
+  // button. The next click mounts a fresh loader, rather than keeping an invisible viewer open.
+  useEffect(() => {
+    if (!loading && !imageSrc) close();
+  }, [close, imageSrc, loading]);
   return (
     <ImageOverlay
       src={imageSrc}
@@ -68,6 +74,7 @@ function FullImage({ mxc, alt, close }: { mxc: string; alt: string; close: () =>
       alt={alt}
       requestClose={close}
       openWhileLoading={loading}
+      onImageError={onImageError}
     />
   );
 }
@@ -87,24 +94,36 @@ export function PreviewImage({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const { imageSrc, onImageError } = usePreviewPicture(mxc, size);
   const label = alt || t('sharedUi.urlPreview.openImage');
+  const shownLabel = revealDirectionControls(label);
   return (
     <div className={className} style={{ aspectRatio: ratio }}>
-      <button
-        type="button"
-        className={css.Zoom}
-        aria-label={revealDirectionControls(label)}
-        onClick={() => setOpen(true)}
-      >
-        <PreviewPicture mxc={mxc} size={size} alt={label} />
-      </button>
-      {open && <FullImage mxc={mxc} alt={label} close={() => setOpen(false)} />}
+      {imageSrc && (
+        <button
+          type="button"
+          className={css.Zoom}
+          aria-label={shownLabel}
+          onClick={() => setOpen(true)}
+        >
+          <img className={css.Picture} src={imageSrc} alt={shownLabel} onError={onImageError} />
+        </button>
+      )}
+      {open && <FullImage mxc={mxc} alt={label} close={close} />}
     </div>
   );
 }
 
-type Player = { embed: string } | { mxc: string; mimeType?: string };
-const isEmbed = (player: Player): player is { embed: string } => 'embed' in player;
+function PlayTriangle({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M8 5v14l11-7z" fill="currentColor" />
+    </svg>
+  );
+}
+
+type Player = { embed: string; url: string } | { mxc: string; mimeType?: string };
 
 /** Mount only after a click. The attachment repository authenticates and aborts the download. */
 function MxcPlayer({
@@ -126,7 +145,7 @@ function MxcPlayer({
     void downloadCachedAttachment(mx, { mxcUri: mxc, mimeType }, { signal: load.signal })
       .then((blob) => {
         if (load.signal.aborted) return;
-        objectUrl = URL.createObjectURL(new Blob([blob], { type: getBlobSafeMimeType(blob.type) }));
+        objectUrl = URL.createObjectURL(blob.slice(0, blob.size, getBlobSafeMimeType(blob.type)));
         setSrc(objectUrl);
       })
       .catch(() => {
@@ -169,16 +188,25 @@ export function PreviewPlayer({
 }) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<'ready' | 'playing' | 'error'>('ready');
+  const youtube = 'embed' in player ? player : undefined;
+  // YouTube requires an HTTP referrer, and native WebViews may hand iframe navigation to the OS.
+  const externalPlayer = youtube && isNativeMediaShell();
   const play = status === 'playing';
   const caption = revealDirectionControls(title);
-  // Keep the callback stable while the shared attachment download is in flight.
-  const [retry] = useState(() => () => setStatus('error'));
+  const failed = useCallback(() => setStatus('error'), []);
+  const buttonProps = {
+    className: css.PlayButton,
+    variant: 'Secondary',
+    outlined: true,
+    size: small ? '400' : '500',
+    radii: 'Pill',
+  } as const;
   return (
     <div className={className}>
-      {play && isEmbed(player) ? (
+      {play && youtube && !externalPlayer ? (
         <iframe
           className={css.Player}
-          src={player.embed}
+          src={youtube.embed}
           title={caption}
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
           allowFullScreen
@@ -187,24 +215,30 @@ export function PreviewPlayer({
       ) : (
         <>
           <PreviewPicture mxc={poster} size={small ? 'tile' : 'hero'} />
-          {play && !isEmbed(player) ? (
-            <MxcPlayer {...player} title={caption} retry={retry} />
+          {externalPlayer ? (
+            <IconButton
+              as="a"
+              href={youtube.url}
+              {...external}
+              {...buttonProps}
+              aria-label={t('sharedUi.urlPreview.openYouTube')}
+            >
+              <PlayTriangle />
+            </IconButton>
+          ) : play && 'mxc' in player ? (
+            <MxcPlayer {...player} title={caption} retry={failed} />
           ) : (
             <IconButton
-              className={css.PlayButton}
-              variant="Secondary"
-              outlined
-              size={small ? '400' : '500'}
-              radii="Pill"
+              {...buttonProps}
               aria-label={t(
                 status === 'error' ? 'sharedUi.videoContent.retry' : 'sharedUi.urlPreview.play'
               )}
               onClick={() => setStatus('playing')}
             >
-              <Icon size="300" src={Icons.Play} filled />
+              <PlayTriangle />
             </IconButton>
           )}
-          {isEmbed(player) && (
+          {youtube && (
             <Text size="B300" className={css.PlayBadge}>
               YouTube
             </Text>
@@ -225,7 +259,9 @@ export function CompactYouTube({ url, poster }: { url: string; poster?: string }
       aria-label={t('sharedUi.urlPreview.openYouTube')}
     >
       <PreviewPicture mxc={poster} size="square" />
-      <Icon className={css.PlayBadge} size="200" src={Icons.Play} filled />
+      <span className={css.PlayBadge}>
+        <PlayTriangle size={14} />
+      </span>
     </a>
   );
 }

@@ -2,27 +2,33 @@
 import { act, createElement, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Capacitor } from '@capacitor/core';
+import { createClient, type MatrixClient } from 'matrix-js-sdk';
+import type { JSDOM } from 'jsdom';
 import { UrlPreviewCard } from './UrlPreviewCard';
 import { ImageOverlay } from '../content/ImageOverlay';
 import { Rich, Clamp } from './UrlPreview.css';
-import { Grid, TallTile } from './UrlPreviewCard.css';
+import { Grid, PlayButton, TallTile } from './UrlPreviewCard.css';
 import type { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
+import type { FetchedAvatar } from '../../avatars/avatarMedia';
 
-const { mx, download, overlay, originalSvg, createUrl, revokeUrl } = vi.hoisted(() => ({
-  mx: {
-    getUrlPreview: vi.fn(),
-    getHomeserverUrl: () => 'https://media.example',
-    mxcUrlToHttp: vi.fn(
-      (mxc: string, width?: number) =>
-        mxc.replace('mxc://', 'https://') + (width ? `?width=${width}` : '')
-    ),
-  },
-  download: vi.fn<typeof downloadCachedAttachment>(),
-  overlay: vi.fn<(_props: ComponentProps<typeof ImageOverlay>) => null>(() => null),
-  originalSvg: new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], { type: 'image/svg+xml' }),
-  createUrl: vi.fn(() => 'blob:preview-video'),
-  revokeUrl: vi.fn(),
-}));
+declare const jsdom: JSDOM;
+
+const { mx, download, overlay, avatarNeedsFetch, fetchAvatar, peekFetchedAvatar, createUrl, revokeUrl } =
+  vi.hoisted(() => ({
+    mx: {
+      getUrlPreview: vi.fn(),
+      getHomeserverUrl: () => 'https://media.example',
+      mxcUrlToHttp: vi.fn<MatrixClient['mxcUrlToHttp']>(),
+    },
+    download: vi.fn<typeof downloadCachedAttachment>(),
+    overlay: vi.fn<(_props: ComponentProps<typeof ImageOverlay>) => unknown>(),
+    avatarNeedsFetch: vi.fn<(_mx: unknown, src: string) => boolean>(() => false),
+    fetchAvatar: vi.fn<(_mx: unknown, src: string) => Promise<FetchedAvatar | undefined>>(),
+    peekFetchedAvatar: vi.fn<(_mx: unknown, src: string) => FetchedAvatar | undefined>(),
+    createUrl: vi.fn(() => 'blob:preview-video'),
+    revokeUrl: vi.fn(),
+  }));
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
@@ -32,13 +38,15 @@ vi.mock('../../event-store/cache/attachmentRepository', () => ({
   downloadCachedAttachment: download,
 }));
 vi.mock('../content/ImageOverlay', () => ({ ImageOverlay: overlay }));
-vi.mock('../../avatars/useAvatarImage', () => ({
-  useAvatarImage: (src?: string) =>
-    src?.endsWith('/original.svg')
-      ? { imageSrc: 'blob:rasterized', downloadBlob: originalSvg }
-      : { imageSrc: src, onImageError: () => undefined },
+vi.mock('../../avatars/avatarMedia', () => ({
+  avatarNeedsFetch,
+  canFetchAvatar: () => false,
+  fetchAvatar,
+  peekFetchedAvatar,
 }));
 
+const sdk = createClient({ baseUrl: mx.getHomeserverUrl() });
+const originalSvg = new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], { type: 'image/svg+xml' });
 const article = 'https://journal.example/guide';
 const film = 'https://youtu.be/ExAmplE_0-1?t=1m30s';
 const mxc = (id: string) => `mxc://media.example/${id}`;
@@ -52,7 +60,7 @@ const post = {
     avatar: mxc('avatar'),
     verified: true,
   },
-  created_at: '2026-06-01T12:00:00.000Z',
+  created_at: '2026-06-01T14:00:00+02:00',
   text: 'Field notes\nFrom a small reserve.',
 };
 const pictures = (count: number) =>
@@ -71,12 +79,22 @@ const render = async (data: unknown, url = article, compact = false) => {
 // Vanilla Extract recipes return several space-separated classes.
 const withClasses = (classes: string) => `.${classes.split(' ').join('.')}`;
 const click = async (selector: string) => {
-  const button = container.querySelector<HTMLButtonElement>(selector);
-  expect(button).not.toBeNull();
-  await act(async () => button?.click());
+  const control = container.querySelector<HTMLElement>(selector);
+  expect(control).not.toBeNull();
+  await act(async () => control?.click());
 };
 
 beforeEach(() => {
+  jsdom.reconfigure({ url: 'https://chat.example/' });
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(false);
+  mx.mxcUrlToHttp.mockImplementation(sdk.mxcUrlToHttp.bind(sdk));
+  overlay.mockImplementation(({ src, onImageError }) =>
+    createElement(
+      'div',
+      { 'data-overlay': true },
+      src && createElement('img', { src, onError: onImageError })
+    )
+  );
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -93,6 +111,7 @@ afterEach(() => {
   container.remove();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe('UrlPreviewCard', () => {
@@ -118,9 +137,14 @@ describe('UrlPreviewCard', () => {
   ] as const)(
     'uses a square or large banner for %s width and lazily loads the original',
     async (width, size) => {
+      peekFetchedAvatar.mockImplementation((_mx, src) =>
+        new URL(src).pathname.endsWith('/original')
+          ? { objectUrl: 'blob:rasterized', downloadBlob: originalSvg }
+          : undefined
+      );
       await render({
         'og:title': 'Guide',
-        'og:image': mxc('original.svg'),
+        'og:image': mxc('original'),
         'og:image:width': width,
         'og:image:height': 360,
         'og:image:alt': 'Hand-drawn map',
@@ -128,7 +152,7 @@ describe('UrlPreviewCard', () => {
       expect(container.firstElementChild?.matches(withClasses(Rich))).toBe(size === 960);
       expect(container.querySelector('img')?.getAttribute('src')).toContain(`?width=${size}`);
       expect(mx.mxcUrlToHttp).not.toHaveBeenCalledWith(
-        mxc('original.svg'),
+        mxc('original'),
         undefined,
         undefined,
         undefined,
@@ -146,6 +170,42 @@ describe('UrlPreviewCard', () => {
     }
   );
 
+  it('can reopen and fetch the original again after a failed download', async () => {
+    avatarNeedsFetch.mockImplementation((_mx, src) => src.includes('/download/'));
+    fetchAvatar
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ objectUrl: 'blob:reopened' });
+    await render({ 'og:image': mxc('reopen') });
+    expect(fetchAvatar).not.toHaveBeenCalled();
+    await click('button');
+    expect(container.querySelector('[data-overlay]')).toBeNull();
+    await click('button');
+    expect(container.querySelector('[data-overlay] img')?.getAttribute('src')).toBe('blob:reopened');
+    expect(fetchAvatar).toHaveBeenCalledTimes(2);
+  });
+
+  it('dismisses a full-size decode failure without disabling thumbnail zoom', async () => {
+    await render({ 'og:image': mxc('decode') });
+    await click('button');
+    await act(async () =>
+      container.querySelector('[data-overlay] img')?.dispatchEvent(new Event('error'))
+    );
+    expect(container.querySelector('[data-overlay]')).toBeNull();
+    await click('button');
+    expect(container.querySelector('[data-overlay] img')).not.toBeNull();
+  });
+
+  it('does not offer zoom for a failed or unavailable thumbnail', async () => {
+    await render({ 'og:image': mxc('broken') });
+    expect(container.querySelector('button')).not.toBeNull();
+    await act(async () => container.querySelector('img')?.dispatchEvent(new Event('error')));
+    expect(container.querySelector('button')).toBeNull();
+    mx.mxcUrlToHttp.mockReturnValueOnce(null);
+    await render({ 'og:image': mxc('unavailable') }, 'https://picture.example/');
+    expect(container.querySelector('button')).toBeNull();
+    expect(overlay).not.toHaveBeenCalled();
+  });
+
   it('renders a text-only card and displays direction controls rather than obeying them', async () => {
     await render({
       'og:site_name': 'Ledger \u202eLabel',
@@ -160,16 +220,25 @@ describe('UrlPreviewCard', () => {
       rel: 'noreferrer noopener',
     });
     expect(container.textContent).toContain(
-      'Ledger <U+202E>LabelAtlas<U+202E>TextNotes<U+2067> for a trip<U+2069>.'
+      'journal.example · Ledger <U+202E>LabelAtlas<U+202E>TextNotes<U+2067> for a trip<U+2069>.'
     );
+    expect(container.textContent).not.toContain('spoof.example');
     expect(container.querySelector(`p${withClasses(Clamp({ lines: 4 }))}`)?.textContent).toBe(
       'Notes<U+2067> for a trip<U+2069>.'
     );
   });
 
-  it('does not mount YouTube until an explicit Play, and never embeds in compact mode', async () => {
+  it('shows the actual host once when the publisher label already matches it', async () => {
+    await render({ 'og:title': 'Atlas', 'og:site_name': '  JOURNAL.EXAMPLE  ' });
+    expect(container.textContent).toBe('journal.exampleAtlas');
+  });
+
+  it.each(['http', 'https'])('embeds YouTube only after Play on a %s web origin', async (scheme) => {
+    jsdom.reconfigure({ url: `${scheme}://chat.example/` });
     await render({ 'og:title': 'Sample film', 'og:image': mxc('poster') }, film);
     expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('button svg')?.children).toHaveLength(1);
+    expect(container.querySelector('button svg')?.firstElementChild?.localName).toBe('path');
     await click('button[aria-label="Play video"]');
     const frame = container.querySelector('iframe');
     expect(frame?.src).toBe(
@@ -178,9 +247,29 @@ describe('UrlPreviewCard', () => {
     expect(frame?.title).toBe('Sample film');
     expect(frame?.hasAttribute('allowfullscreen')).toBe(true);
     expect(frame?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin');
-    await act(async () =>
-      root.render(createElement(UrlPreviewCard, { url: film, ts: 1, compact: true }))
-    );
+  });
+
+  it.each([
+    ['capacitor://localhost/', false],
+    ['https://localhost/', true],
+  ] as const)(
+    'links Play to the original YouTube video on %s (native: %s)',
+    async (url, native) => {
+      jsdom.reconfigure({ url });
+      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(native);
+      await render({ 'og:title': 'Sample film', 'og:url': 'https://spoof.example/' }, film);
+      const selector = `a${withClasses(PlayButton)}`;
+      const play = container.querySelector<HTMLAnchorElement>(selector);
+      expect(play).toMatchObject({ href: film, target: '_blank', rel: 'noreferrer noopener' });
+      expect(play?.getAttribute('aria-label')).toBe('Open on YouTube');
+      play?.addEventListener('click', (event) => event.preventDefault(), { once: true });
+      await click(selector);
+      expect(container.querySelector('iframe')).toBeNull();
+    }
+  );
+
+  it('never embeds YouTube in compact mode', async () => {
+    await render({ 'og:title': 'Sample film', 'og:image': mxc('poster') }, film, true);
     expect(container.querySelector('iframe')).toBeNull();
     expect(container.querySelector('a[aria-label="Open on YouTube"]')).toMatchObject({
       href: film,
@@ -246,10 +335,36 @@ describe('UrlPreviewCard', () => {
       if (count !== 1) expect(container.querySelector(withClasses(Grid({ count })))).not.toBeNull();
       expect(Boolean(container.querySelector(`.${TallTile}`))).toBe(count === 3);
       expect(container.querySelector<HTMLImageElement>('img[alt=""]')?.src).toContain('width=96');
-      expect(container.querySelector('time')?.getAttribute('datetime')).toBe(post.created_at);
+      expect(container.querySelector('time')?.getAttribute('datetime')).toBe('2026-06-01T12:00:00.000Z');
       expect(container.querySelector('[aria-label="Verified"]')).not.toBeNull();
       await click('button[aria-label="Field photo 0"]');
-      expect(overlay.mock.lastCall?.[0]).toMatchObject({ src: 'https://media.example/photo-0' });
+      expect(overlay.mock.lastCall?.[0]?.src).toContain(
+        '/_matrix/client/v1/media/download/media.example/photo-0'
+      );
+    }
+  );
+
+  it.each([false, true])(
+    'renders a quote-only post with its real host (compact: %s)',
+    async (compact) => {
+      const quoteUrl = 'https://quoted.example/guide';
+      await render(
+        {
+          'io.mindroom.preview': {
+            ...post,
+            text: undefined,
+            quote: { author: { name: 'Quoted Author' }, text: 'Quoted notes', url: quoteUrl },
+          },
+        },
+        'https://social.example/posts/1',
+        compact
+      );
+      expect(container.textContent).toContain('social.example');
+      expect(container.textContent).toContain('Quoted notes');
+      if (!compact)
+        expect(container.querySelector(`a[href="${quoteUrl}"]`)?.textContent).toContain(
+          'quoted.example'
+        );
     }
   );
 
@@ -273,7 +388,7 @@ describe('UrlPreviewCard', () => {
     expect(container.querySelector('a')?.textContent).toBe('Bluesky');
     expect(container.textContent).toContain('Post<U+202E>');
     expect(container.querySelector(`a[href="${quoteUrl}"]`)?.textContent).toContain(
-      'Quote<U+2067>nameReply<U+2069>'
+      'Quote<U+2067>nameReply<U+2069>quoted.example'
     );
     expect(container.querySelector(`a[href="${quoteUrl}"] img`)?.getAttribute('src')).toContain(
       'width=256'

@@ -28,9 +28,10 @@ export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(
     if (state.status !== AsyncStatus.Success || state.data.url !== url || state.data.ts !== ts)
       return null;
     const preview = normalizePreview(state.data.raw, url, { compact });
-    if (preview.isEmpty || !preview.url) return null;
+    if (preview.isEmpty || !preview.url || !preview.host) return null;
     const {
       url: destination,
+      host,
       post,
       variant,
       title,
@@ -56,7 +57,7 @@ export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(
     return (
       <UrlPreview key={destination} ref={ref} {...props} rich={rich}>
         {post ? (
-          <SocialPostCard post={post} url={destination} compact={compact} />
+          <SocialPostCard post={post} url={destination} host={host} compact={compact} />
         ) : (
           <>
             {embedUrl &&
@@ -64,7 +65,7 @@ export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(
                 <CompactYouTube url={destination} poster={imageMxc} />
               ) : (
                 <PreviewPlayer
-                  player={{ embed: embedUrl }}
+                  player={{ embed: embedUrl, url: destination }}
                   poster={imageMxc}
                   title={heading}
                   className={holderCss.Media}
@@ -89,8 +90,14 @@ export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(
               />
             )}
             <Box className={css.Body} direction="Column" gap="100" justifyContent="Center">
-              <Text truncate size="B300" priority="300">
-                {revealDirectionControls(siteName || destination)}
+              <Text size="B300" priority="300" className={css.Destination}>
+                <bdi>{revealDirectionControls(host)}</bdi>
+                {siteName && siteName.toLowerCase() !== host.toLowerCase() && (
+                  <span className={css.Publisher}>
+                    {' · '}
+                    <bdi>{revealDirectionControls(siteName)}</bdi>
+                  </span>
+                )}
               </Text>
               <Text
                 as="a"

@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+test.use({ locale: 'en-US', timezoneId: 'UTC' });
+
 const fixture = '/e2e/fixtures/url-preview-rich.html';
 const mxc = (id: string) => `mxc://media.example/${id}`;
 const post = {
@@ -14,7 +16,7 @@ const post = {
       avatar: mxc('avatar'),
       verified: true,
     },
-    created_at: '2026-06-01T12:00:00Z',
+  created_at: '2026-06-01T14:00:00+02:00',
     media: [
       { kind: 'image', url: mxc('bend'), alt: 'Creek bend' },
       { kind: 'image', url: mxc('ridge'), alt: 'Ridge at dawn' },
@@ -98,13 +100,18 @@ for (const [theme, width] of [
     expect((await photo.boundingBox())?.height).toBeGreaterThan(100);
     await expect(
       social.getByRole('link', { name: /The footbridge trail is open again/ })
-    ).toBeVisible();
+    ).toContainText('social.example');
+    await expect(social.locator('time')).toHaveAttribute('datetime', '2026-06-01T12:00:00.000Z');
+    await expect(social.locator('time')).toHaveText('Jun 1, 2026');
+    await expect(social.getByText('x.com', { exact: true })).toBeVisible();
+    await expect(player.getByText('youtu.be', { exact: true })).toBeVisible();
     await expect(player.getByRole('link', { name: film['og:title'] })).toBeVisible();
     await expect(page.locator('iframe')).toHaveCount(0);
     expect(embeds).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const multi = page.getByRole('region', { name: 'Two ways to explore the reserve' });
     await expect(multi.getByRole('button', { name: 'Ridge at dawn' })).toHaveCount(0);
+    await expect(multi.getByText('x.com', { exact: true })).toBeVisible();
     if (process.env.URL_PREVIEW_SHOTS) {
       await page.screenshot({
         path: `${process.env.URL_PREVIEW_SHOTS}/${theme}-${width}.png`,
@@ -120,6 +127,8 @@ for (const [theme, width] of [
     expect(embeds).toEqual([]);
 
     const play = player.getByRole('button', { name: 'Play video' });
+    await expect(play.locator('svg > *')).toHaveCount(1);
+    await expect(play.locator('svg > path')).toHaveCount(1);
     const playBox = await play.boundingBox();
     expect(playBox?.width).toBeCloseTo(playBox?.height ?? 0, 0);
     await play.click();

@@ -71,6 +71,11 @@ function Quote({ quote }: { quote: PreviewQuote }) {
         <Text size="T200" priority="300" className={`${css.PostText} ${css.Clamp({ lines: 4 })}`}>
           {revealDirectionControls(quote.text)}
         </Text>
+        {quote.host && (
+          <Text size="B300" priority="300" className={css.Destination}>
+            <bdi>{revealDirectionControls(quote.host)}</bdi>
+          </Text>
+        )}
       </Box>
       {quote.thumbnail && (
         <span className={css.QuoteThumb}>
@@ -84,16 +89,19 @@ function Quote({ quote }: { quote: PreviewQuote }) {
 export function SocialPostCard({
   post,
   url,
+  host,
   compact,
 }: {
   post: PreviewPost;
   url: string;
+  host: string;
   compact: boolean;
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const textId = useId();
   const platform = post.platform === 'x' ? 'X' : 'Bluesky';
+  const body = post.text || (compact ? post.quote?.text : undefined);
   const long = post.text.length > 380 || post.text.split('\n', 9).length > 8;
   const lines = compact ? 3 : long && !expanded ? 8 : undefined;
   const thumb = compact
@@ -119,14 +127,14 @@ export function SocialPostCard({
             {platform}
           </Text>
         </Box>
-        {post.text && (
+        {body && (
           <Text
             as="p"
             size="T300"
             id={textId}
             className={`${css.PostText} ${lines ? css.Clamp({ lines }) : ''}`}
           >
-            {revealDirectionControls(post.text)}
+            {revealDirectionControls(body)}
           </Text>
         )}
         {!compact && long && (
@@ -146,11 +154,11 @@ export function SocialPostCard({
         )}
         {!compact && <PostMedia media={post.media} title={platform} />}
         {!compact && post.quote && <Quote quote={post.quote} />}
-        {!compact && (
-          <Box justifyContent="SpaceBetween" gap="200">
-            <Text size="B300" priority="300" truncate>
-              {revealDirectionControls(url.replace(/^https?:\/\//, ''))}
-            </Text>
+        <Box justifyContent="SpaceBetween" gap="200" style={{ minInlineSize: 0 }}>
+          <Text size="B300" priority="300" className={css.Destination}>
+            <bdi>{revealDirectionControls(host)}</bdi>
+          </Text>
+          {!compact && (
             <Text
               as="a"
               href={url}
@@ -162,8 +170,8 @@ export function SocialPostCard({
             >
               {t('sharedUi.urlPreview.openPost')}
             </Text>
-          </Box>
-        )}
+          )}
+        </Box>
       </Box>
     </>
   );

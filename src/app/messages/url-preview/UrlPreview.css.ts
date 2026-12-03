@@ -49,6 +49,15 @@ export const Link = style({
   },
 });
 export const Title = style({ fontWeight: config.fontWeight.W600 });
+export const Destination = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
+export const Publisher = style({
+  display: 'inline-block',
+  maxInlineSize: '100%',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  verticalAlign: 'bottom',
+});
 export const PostText = style({ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' });
 export const Avatar = style({
   flex: 'none',

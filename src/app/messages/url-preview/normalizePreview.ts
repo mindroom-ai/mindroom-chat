@@ -16,9 +16,10 @@ export type PreviewQuote = {
   text: string;
   createdAt?: string;
   url?: string;
+  host?: string;
   thumbnail?: string;
 };
-export type PreviewPost = Omit<PreviewQuote, 'url' | 'thumbnail'> & {
+export type PreviewPost = Omit<PreviewQuote, 'url' | 'host' | 'thumbnail'> & {
   platform: 'x' | 'bluesky';
   media: PreviewMedia[];
   quote?: PreviewQuote;
@@ -76,7 +77,12 @@ export function extractYouTubeEmbed(originalUrl: string): string | undefined {
 }
 
 const postBody = (raw: unknown) => {
-  if (!isRecord(raw) || !isRecord(raw.author) || typeof raw.text !== 'string') return undefined;
+  if (
+    !isRecord(raw) ||
+    !isRecord(raw.author) ||
+    (raw.text !== undefined && typeof raw.text !== 'string')
+  )
+    return undefined;
   const handle = text(raw.author.handle)?.trim().replace(/^@+/, '') || undefined;
   const name = text(raw.author.name) ?? handle;
   if (!name) return undefined;
@@ -87,9 +93,19 @@ const postBody = (raw: unknown) => {
       avatar: mxc(raw.author.avatar),
       verified: raw.author.verified === true,
     },
-    text: raw.text,
+    text: text(raw.text) ?? '',
     createdAt: text(raw.created_at),
   };
+};
+
+const readQuote = (raw: unknown): PreviewQuote | undefined => {
+  if (!isRecord(raw)) return undefined;
+  const body = postBody(raw);
+  const url = httpUrl(raw.url);
+  const thumbnail = mxc(raw.media_thumbnail);
+  if (!body || (!body.text && !thumbnail) || (raw.url !== undefined && !url)) return undefined;
+  // Copy only the wire fields for a quote, never recursively parse another post.
+  return { ...body, url: url?.href, host: url?.host, thumbnail };
 };
 
 const readPost = (raw: unknown): PreviewPost | undefined => {
@@ -123,20 +139,8 @@ const readPost = (raw: unknown): PreviewPost | undefined => {
         mimeType: text(item.mime_type),
       });
   }
-  if (!text(body.text) && media.length === 0) return undefined;
-
-  let quote: PreviewQuote | undefined;
-  if (raw.quote !== undefined) {
-    if (!isRecord(raw.quote)) return undefined;
-    const quoted = postBody(raw.quote);
-    const url = httpUrl(raw.quote.url)?.href;
-    const thumbnail = mxc(raw.quote.media_thumbnail);
-    if (!quoted || (!text(quoted.text) && !thumbnail) || (raw.quote.url !== undefined && !url)) {
-      return undefined;
-    }
-    // Copy only wire fields for a quote, never recursively parse or render another post.
-    quote = { ...quoted, url, thumbnail };
-  }
+  const quote = readQuote(raw.quote);
+  if (!body.text && media.length === 0 && !quote) return undefined;
   return { ...body, platform: raw.platform, media, quote };
 };
 
@@ -179,13 +183,14 @@ export function normalizePreview(
     (!!imageWidth && !!imageHeight && imageWidth >= 400 && imageWidth / imageHeight >= 1.25);
   return {
     url,
+    host: original?.host,
     post,
     title,
     description,
     imageMxc,
     imageWidth,
     imageHeight,
-    siteName: text(data['og:site_name']) ?? original?.hostname,
+    siteName: text(data['og:site_name'])?.trim(),
     imageAlt: text(data['og:image:alt']),
     videoMxc,
     videoType,

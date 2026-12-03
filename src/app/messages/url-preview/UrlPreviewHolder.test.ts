@@ -223,6 +223,8 @@ describe('UrlPreviewHolder', () => {
       'https://media.example/poster',
     ]);
     expect(container.textContent).not.toContain('A new route');
+    expect(container.textContent).toContain('social.example');
+    expect(container.textContent).toContain('youtu.be');
     expect(container.querySelector('iframe')).toBeNull();
   });
 
