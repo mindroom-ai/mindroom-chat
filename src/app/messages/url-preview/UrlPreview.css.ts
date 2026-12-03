@@ -20,7 +20,8 @@ export const Card = style([
 export const Rich = style({ width: '100%', maxWidth: '30rem', flexDirection: 'column' });
 export const Body = style({
   minInlineSize: 0,
-  flex: '1 1 0',
+  // A rich card stacks this body vertically; its media keeps its intrinsic height.
+  flex: '1 1 auto',
   padding: `${config.space.S200} ${config.space.S300}`,
 });
 export const Clamp = recipe({

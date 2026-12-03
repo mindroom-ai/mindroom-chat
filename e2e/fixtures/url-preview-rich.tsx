@@ -16,6 +16,9 @@ import { RenderMessageContent } from '../../src/app/messages/content/RenderMessa
 
 const params = new URLSearchParams(window.location.search);
 applyThemeToDom(params.get('theme') === 'dark' ? DarkTheme : LightTheme);
+// Unlike the app shell, this fixture has no timeline scroll container.
+document.documentElement.style.overflow = 'auto';
+document.body.style.overflow = 'visible';
 const userId = '@fixture:example.test';
 const roomId = '!previews:example.test';
 const client = createClient({
@@ -60,6 +63,7 @@ function Fixture() {
         style={{
           padding: config.space.S400,
           minHeight: '100vh',
+          flex: 'none',
           background: color.Surface.Container,
           color: color.Surface.OnContainer,
           display: 'grid',

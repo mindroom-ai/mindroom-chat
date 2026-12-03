@@ -92,7 +92,10 @@ for (const [theme, width] of [
     const social = page.getByRole('region', { name: 'Field notes from the reserve' });
     const player = page.getByRole('region', { name: 'A closer look at the stream' });
     const zoom = social.getByRole('button', { name: 'Creek bend' });
-    await expect(zoom.getByRole('img')).toBeVisible();
+    const photo = zoom.getByRole('img');
+    await expect(photo).toBeVisible();
+    await expect.poll(() => photo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(960);
+    expect((await photo.boundingBox())?.height).toBeGreaterThan(100);
     await expect(
       social.getByRole('link', { name: /The footbridge trail is open again/ })
     ).toBeVisible();
