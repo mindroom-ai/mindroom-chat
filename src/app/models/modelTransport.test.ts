@@ -1,5 +1,5 @@
 import * as rust from '@matrix-org/matrix-sdk-crypto-wasm';
-import { createClient, Device } from 'matrix-js-sdk';
+import { createClient, Device, MatrixError } from 'matrix-js-sdk';
 import { DeviceVerificationStatus, type CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { KeyClaimManager } from 'matrix-js-sdk/lib/rust-crypto/KeyClaimManager';
 import { RustCrypto } from 'matrix-js-sdk/lib/rust-crypto/rust-crypto';
@@ -131,52 +131,66 @@ it('delivers discovery to a healthy device when another signed device has no Olm
   }
 });
 
+const mockEncryptedClient = async (
+  userIds: string[],
+  deviceCount: number,
+  fetchFn?: typeof fetch
+) => {
+  const mx = createClient({ baseUrl: 'https://example.org', accessToken: 'test', fetchFn });
+  const devices = new Map(
+    userIds.map((userId) => [
+      userId,
+      new Map(
+        Array.from({ length: deviceCount }, (_, i) => {
+          const deviceId = `D${i}`;
+          return [
+            deviceId,
+            new Device({
+              userId,
+              deviceId,
+              algorithms: ['m.olm.v1.curve25519-aes-sha2'],
+              keys: new Map([[`curve25519:${deviceId}`, `key-${i}`]]),
+            }),
+          ];
+        })
+      ),
+    ])
+  );
+  const crypto = {
+    getUserDeviceInfo: async () => devices,
+    getDeviceVerificationStatus: async () => new DeviceVerificationStatus({ signedByOwner: true }),
+    encryptToDeviceMessages: vi.fn<CryptoApi['encryptToDeviceMessages']>(
+      async (_type, recipients) => ({
+        eventType: 'm.room.encrypted',
+        batch: recipients.map((r) => ({ ...r, payload: { ciphertext: `cipher-${r.deviceId}` } })),
+      })
+    ),
+  } satisfies Pick<
+    CryptoApi,
+    'getUserDeviceInfo' | 'getDeviceVerificationStatus' | 'encryptToDeviceMessages'
+  >;
+  vi.spyOn(mx, 'getCrypto').mockReturnValue(crypto as unknown as CryptoApi);
+  return {
+    mx,
+    recipients: await signedModelDevices(mx, userIds),
+    encrypt: crypto.encryptToDeviceMessages,
+  };
+};
+
 it.each([false, true])(
   'sends Olm batches of 20 directly (retry failed chunk: %s)',
   async (retry) => {
     vi.useFakeTimers();
     const fetchFn = vi.fn<typeof fetch>(async () => Response.json({}));
     if (retry) fetchFn.mockResolvedValueOnce(Response.json({}, { status: 503 }));
-    const mx = createClient({ baseUrl: 'https://example.org', accessToken: 'test', fetchFn });
+    const userIds = ['@mindroom_one:example.org', '@mindroom_two:example.org'];
+    const { mx, recipients } = await mockEncryptedClient(userIds, 11, fetchFn);
     const queue = vi.spyOn(mx, 'queueToDevice').mockResolvedValue();
     const send = vi.spyOn(mx, 'sendToDevice');
-    const userIds = ['@mindroom_one:example.org', '@mindroom_two:example.org'];
-    const devices = new Map(
-      userIds.map((userId) => [
-        userId,
-        new Map(
-          Array.from({ length: 11 }, (_, i) => {
-            const deviceId = `D${i}`;
-            return [
-              deviceId,
-              new Device({
-                userId,
-                deviceId,
-                algorithms: ['m.olm.v1.curve25519-aes-sha2'],
-                keys: new Map([[`curve25519:${deviceId}`, `key-${i}`]]),
-              }),
-            ];
-          })
-        ),
-      ])
-    );
-    const crypto = {
-      getUserDeviceInfo: async () => devices,
-      getDeviceVerificationStatus: async () =>
-        new DeviceVerificationStatus({ signedByOwner: true }),
-      encryptToDeviceMessages: async (_type, recipients) => ({
-        eventType: 'm.room.encrypted',
-        batch: recipients.map((r) => ({ ...r, payload: { ciphertext: `cipher-${r.deviceId}` } })),
-      }),
-    } satisfies Pick<
-      CryptoApi,
-      'getUserDeviceInfo' | 'getDeviceVerificationStatus' | 'encryptToDeviceMessages'
-    >;
-    vi.spyOn(mx, 'getCrypto').mockReturnValue(crypto as unknown as CryptoApi);
     const controller = new AbortController();
     const sending = sendModelRequest(
       mx,
-      await signedModelDevices(mx, userIds),
+      recipients,
       { request_id: 'discovery' },
       controller.signal,
       () => false
@@ -217,3 +231,83 @@ it.each([false, true])(
     }
   }
 );
+
+it.each([false, true])('honors the 10s homeserver rate-limit delay (abort: %s)', async (abort) => {
+  vi.useFakeTimers();
+  const { mx, recipients } = await mockEncryptedClient(['@mindroom_router:example.org'], 1);
+  let answered = false;
+  const send = vi
+    .spyOn(mx, 'sendToDevice')
+    .mockRejectedValueOnce(
+      new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 10_000 }, 429)
+    )
+    .mockImplementation(async () => {
+      answered = true;
+      return {};
+    });
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 30_000);
+  const sending = sendModelRequest(
+    mx,
+    recipients,
+    { request_id: 'discovery' },
+    controller.signal,
+    () => answered
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(send).toHaveBeenCalledTimes(1);
+    if (abort) {
+      controller.abort();
+      await sending;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(send).toHaveBeenCalledTimes(1);
+    } else {
+      await vi.advanceTimersByTimeAsync(1);
+      expect(send).toHaveBeenCalledTimes(2);
+      await sending;
+    }
+  } finally {
+    clearTimeout(deadline);
+    controller.abort();
+    await sending;
+  }
+});
+
+it('sends ready ciphertext immediately and aborts without waiting for a hung device', async () => {
+  vi.useFakeTimers();
+  const userId = '@mindroom_router:example.org';
+  const { mx, recipients, encrypt } = await mockEncryptedClient([userId], 2);
+  let finishSlow: () => void = () => undefined;
+  const slow = new Promise<void>((resolve) => {
+    finishSlow = resolve;
+  });
+  const encryptNormally = encrypt.getMockImplementation()!;
+  encrypt.mockImplementation(async (...args) => {
+    if (args[1][0]?.deviceId === 'D1') await slow;
+    return encryptNormally(...args);
+  });
+  const send = vi.spyOn(mx, 'sendToDevice').mockResolvedValue({});
+  const controller = new AbortController();
+  const sending = sendModelRequest(
+    mx,
+    recipients,
+    { request_id: 'discovery' },
+    controller.signal,
+    () => false
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect([...send.mock.calls[0]![1].get(userId)!.keys()]).toEqual(['D0']);
+    controller.abort();
+    await sending;
+    finishSlow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    controller.abort();
+    finishSlow();
+    await sending;
+  }
+});

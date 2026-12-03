@@ -488,8 +488,8 @@ describe('desktopOlmTransport', () => {
     ['429', new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 3000 }, 429), 3000],
     [
       'long 429',
-      new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 30_000 }, 429),
-      5000,
+      new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 10_000 }, 429),
+      10_000,
     ],
   ])(
     'retries a single-device send after %s with the same ciphertext and txnId',

@@ -1,4 +1,5 @@
-import { MatrixClient } from 'matrix-js-sdk';
+import { HTTPError, MatrixClient, safeGetRetryAfterMs } from 'matrix-js-sdk';
+import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import type { ToDeviceMessage } from 'matrix-js-sdk/lib/models/ToDeviceMessage';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { ModelRuntime, signedModelDevices } from './runtimeDeviceTrust';
@@ -24,23 +25,69 @@ export const sendEncryptedToDeviceChunk = (
   return mx.sendToDevice('m.room.encrypted', messages, txnId);
 };
 
-const sendEncryptedToDeviceBatch = async (
+/** The positive delay requested by the homeserver, if any. The caller owns the deadline. */
+export const toDeviceRateLimitDelay = (error: unknown): number | undefined => {
+  if (!(error instanceof HTTPError) || error.httpStatus !== 429) return undefined;
+  const delay = safeGetRetryAfterMs(error, 0);
+  // Avoid overflow in setTimeout, including for delay suggestions beyond the caller's deadline.
+  return delay > 0 ? Math.min(delay, 2 ** 31 - 1) : undefined;
+};
+
+const encryptAndSendDevices = async (
   mx: MatrixClient,
-  recipients: readonly ToDeviceMessage[],
+  crypto: CryptoApi,
+  eventType: string,
+  devices: ModelRuntime[],
+  content: Record<string, unknown>,
   signal: AbortSignal
 ): Promise<Set<string>> => {
+  const ready: ToDeviceMessage[] = [];
   const sent = new Set<string>();
-  for (let i = 0; i < recipients.length; i += MAX_BATCH_SIZE) {
-    if (signal.aborted) break;
-    const chunk = recipients.slice(i, i + MAX_BATCH_SIZE);
-    try {
-      await sendEncryptedToDeviceChunk(mx, chunk);
-      for (const recipient of chunk) sent.add(recipientKey(recipient));
-    } catch {
-      // Keep this chunk eligible for retry without blocking later chunks.
+  let flushing: Promise<void> | undefined;
+  const flush = async () => {
+    // Coalesce encryptions that settle together without waiting on any unfinished key claims.
+    await Promise.resolve();
+    while (ready.length && !signal.aborted) {
+      const chunk = ready.splice(0, MAX_BATCH_SIZE);
+      try {
+        await sendEncryptedToDeviceChunk(mx, chunk);
+        for (const recipient of chunk) sent.add(recipientKey(recipient));
+      } catch (error) {
+        const delay = toDeviceRateLimitDelay(error);
+        if (delay === undefined || signal.aborted) continue;
+        await abortableDelay(delay, signal);
+        if (!signal.aborted) ready.unshift(...chunk);
+      }
     }
+    flushing = undefined;
+  };
+
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<void>((resolve) => {
+    onAbort = resolve;
+  });
+  if (signal.aborted) return sent;
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    // Encrypt separately: the SDK rejects a whole encryption batch if one device has no session.
+    const encrypting = Promise.allSettled(
+      devices.map(async (device) => {
+        const encrypted = await crypto.encryptToDeviceMessages(eventType, [device], content);
+        if (signal.aborted || encrypted.eventType !== 'm.room.encrypted') return;
+        const recipient = encrypted.batch.find(
+          (item) => item.userId === device.userId && item.deviceId === device.deviceId
+        );
+        if (!recipient) return;
+        ready.push(recipient);
+        flushing ??= flush();
+      })
+    );
+    await Promise.race([encrypting.then(() => flushing), aborted]);
+    return sent;
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    if (signal.aborted) ready.length = 0;
   }
-  return sent;
 };
 
 /** Retry only missing recipients; never queue plaintext or broaden an encrypted batch. */
@@ -63,26 +110,7 @@ const sendBatch = async (
       if (signal.aborted) return;
       remaining = remaining.filter((d) => current.some((known) => known.id === d.id));
       if (!remaining.length) return;
-      // The SDK rejects a whole encryption batch if any device has no Olm session.
-      // Encrypt separately, then batch the successful recipients for sending.
-      const recipients = await Promise.all(
-        remaining.map(async (device) => {
-          try {
-            const encrypted = await crypto.encryptToDeviceMessages(eventType, [device], content);
-            if (encrypted.eventType !== 'm.room.encrypted') return undefined;
-            return encrypted.batch.find(
-              (item) => item.userId === device.userId && item.deviceId === device.deviceId
-            );
-          } catch {
-            return undefined;
-          }
-        })
-      );
-      const sent = await sendEncryptedToDeviceBatch(
-        mx,
-        recipients.filter((recipient) => recipient !== undefined),
-        signal
-      );
+      const sent = await encryptAndSendDevices(mx, crypto, eventType, remaining, content, signal);
       remaining = remaining.filter((device) => !sent.has(recipientKey(device)));
     } catch {
       // Olm session creation or transport may race device discovery. The deadline owns failure.

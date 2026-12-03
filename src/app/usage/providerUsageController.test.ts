@@ -365,6 +365,33 @@ describe('ProviderUsageController', () => {
     expect(trustMocks.sentRequests).toHaveLength(3);
   });
 
+  it('resumes incomplete full discovery after release during a wave gap', async () => {
+    const [a, b, c] = [agent('a', 'A'), agent('b', 'B'), agent('c', 'C')];
+    const { controller, load, release, reply, snap } = mountController([
+      makeRoom('!a:example.org', [a.userId]),
+      makeRoom('!b:example.org', [b.userId]),
+      makeRoom('!c:example.org', [c.userId]),
+    ]);
+    await load();
+    expect(snap().loading).toBe(true);
+    expect(sentRoomIds()).toEqual(['!a:example.org', '!b:example.org']);
+
+    release();
+    expect.soft(snap().loading).toBe(false);
+    cleanups.push(controller.retain());
+    await load();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(sentRoomIds()).toEqual([
+      '!a:example.org',
+      '!b:example.org',
+      '!a:example.org',
+      '!b:example.org',
+      '!c:example.org',
+    ]);
+    await reply(c);
+    expect(snap()).toMatchObject({ status: 'ready', loading: false, available: true });
+  });
+
   it('can probe new room candidates after members load during a startup wave gap', async () => {
     const [a, b, visible, lazy] = [
       agent('a', 'A'),

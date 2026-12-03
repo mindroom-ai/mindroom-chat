@@ -276,9 +276,6 @@ export class ProviderUsageController {
     }
     const byUser = await signedDevicesByUser(this.mx, uniqueUsers);
     if (!this.isLive(run)) return;
-    if (byUser.size && (kind === 'full' || (kind === 'startup' && !sawUnloaded))) {
-      this.discovery = 'full';
-    }
 
     let inWave = 0;
     for (const { room, users } of cohorts.values()) {
@@ -314,6 +311,9 @@ export class ProviderUsageController {
         run.abort.signal,
         () => query.answered
       );
+    }
+    if (byUser.size && (kind === 'full' || (kind === 'startup' && !sawUnloaded))) {
+      this.discovery = 'full';
     }
     if (run.timer === undefined) finish();
   }
@@ -414,6 +414,7 @@ export class ProviderUsageController {
     this.startupScheduled = false;
     this.stopRuns();
     this.bindEvents(false);
+    this.publish();
   };
 }
 
