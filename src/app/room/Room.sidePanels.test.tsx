@@ -47,7 +47,10 @@ import { makeUiEvent } from '../ui-actions/testUtils';
 // elsewhere, the call controls' Transcript and a call row's Transcript set, the jobs bar's sub-agent
 // rows, and a plugin's code in the room (a card in the conversation).
 
-const reportBoundaryError = vi.hoisted(() => vi.fn());
+const { reportBoundaryError, boardMounted } = vi.hoisted(() => ({
+  reportBoundaryError: vi.fn(),
+  boardMounted: vi.fn(),
+}));
 vi.mock('../bug-reports/error-reporting/errorReporting', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   reportBoundaryError,
@@ -276,12 +279,17 @@ vi.mock('../plugins/pluginEntries', () => ({
             id: 'board',
             label: 'Board',
             remember: true,
-            Component: ({ roomId, request }: { roomId: string; request?: unknown }) => (
-              <>
-                <p>Board of {roomId}</p>
-                {request !== undefined && <p>Board request {JSON.stringify(request)}</p>}
-              </>
-            ),
+            Component: ({ roomId, request }: { roomId: string; request?: unknown }) => {
+              useLayoutEffect(() => {
+                boardMounted(request);
+              }, [request]);
+              return (
+                <>
+                  <p>Board of {roomId}</p>
+                  {request !== undefined && <p>Board request {JSON.stringify(request)}</p>}
+                </>
+              );
+            },
           },
           { id: 'sketch', label: 'Sketch', frame: 'own', Component: Sketch },
         ],
@@ -471,6 +479,7 @@ describe('the side panels of a room', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     reportBoundaryError.mockClear();
+    boardMounted.mockClear();
   });
 
   it.each(
@@ -743,6 +752,22 @@ describe('the side panels of a room', () => {
     await renderRoom();
     expect(notes()).toBeNull();
   });
+
+  it.each(['notes/panel', 'notes/board'])(
+    'opens explicit %s without mounting a remembered panel or request first',
+    async (id) => {
+      const showRoom = await renderRoom();
+      await act(async () => state.view?.onPanelToggle?.('notes/board'));
+      expect(boardMounted).toHaveBeenCalledWith(undefined);
+      await showRoom('!other:example.org');
+      boardMounted.mockClear();
+
+      act(() => store.set(pendingPluginPanelAtom, { roomId: room.roomId, id, request: 'new' }));
+      await showRoom(room.roomId);
+      expect(state.view?.shownPanel).toBe(id);
+      expect(boardMounted.mock.calls).toEqual(id === 'notes/board' ? [['new']] : []);
+    }
+  );
 
   it('drops unmatched, unknown and disabled panel requests without opening a panel', async () => {
     const other = '!other:example.org';

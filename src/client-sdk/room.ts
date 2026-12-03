@@ -21,8 +21,8 @@ import {
   isThreadResolved,
   MINDROOM_THREAD_TAGS_EVENT,
 } from '../app/event-store/threads/threadTags';
-import { classifyThreadWorkflow, isQuietThread } from '../app/event-store/threads/threadWorkflow';
-import { useMatrixClient } from '../app/matrix/hooks/useMatrixClient';
+import { nextThreadQuietTs } from '../app/event-store/threads/threadWorkflow';
+import { useMatrixClient, useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { getStateEvent } from '../app/matrix/room';
 import { useActiveSession } from '../app/matrix/session/useSessionStore';
 import { StateEvent } from '../app/matrix/types/room';
@@ -42,6 +42,11 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../app/threads/cross-room/crossRoomThreadIndex';
+import { readIndexedThreadWorkflow } from '../app/threads/cross-room/indexedThreadWorkflow';
+import { getThreadSignalsReader } from '../app/threads/cross-room/threadSignalsReader';
+import { makeThreadSidebarPreferencesAtom } from '../app/threads/cross-room/threadSidebarPreferences';
+import { useRoomSignalsVersion } from '../app/threads/cross-room/useWaitingSignals';
+import { useWorkflowDeadline } from '../app/threads/cross-room/useWorkflowDeadline';
 import { useThreadTitle as useAppThreadTitle } from '../app/threads/fork/ThreadForkDivider';
 import {
   getPendingThreadTagRootIds,
@@ -157,14 +162,11 @@ export type ThreadStatus = {
   lastSenderDisplayName?: string;
 };
 
-const toThreadStatus = (entry: CrossRoomThreadIndexEntry | undefined, now: number) => {
-  if (!entry) return undefined;
+const toThreadStatus = (
+  entry: CrossRoomThreadIndexEntry,
+  state: ThreadWorkflowState
+): ThreadStatus => {
   const { status, presentation } = entry.threadRecord;
-  const bucket = classifyThreadWorkflow(status, now);
-  const state =
-    bucket === 'needsYou' && isQuietThread({ ...status, isUnread: entry.isUnread }, now)
-      ? 'idle'
-      : bucket;
   return {
     state,
     isActive: Boolean(status.isStreaming || status.hasBackgroundJob),
@@ -176,13 +178,13 @@ const toThreadStatus = (entry: CrossRoomThreadIndexEntry | undefined, now: numbe
       presentation.latestReplyPreviewText?.trim() || entry.rootPreviewText.trim() || undefined,
     replyCount: status.replyCount,
     lastSenderDisplayName: presentation.lastSenderDisplayName,
-  } satisfies ThreadStatus;
+  };
 };
 
 /** Reads the thread's live status, or undefined if it is not in the app's thread index. */
 export const useThreadStatus = (roomId: string, threadId: string): ThreadStatus | undefined => {
-  const { entries } = useAtomValue(crossRoomThreadIndexAtom);
-  return toThreadStatus(entries.get(getCrossRoomThreadIndexKey(roomId, threadId)), Date.now());
+  const threads = useMemo(() => [{ roomId, threadId }], [roomId, threadId]);
+  return useThreadStatuses(threads)[0];
 };
 
 /** Reads many threads with one subscription, in the same order as the caller's input. */
@@ -190,10 +192,40 @@ export const useThreadStatuses = (
   threads: readonly { roomId: string; threadId: string }[]
 ): readonly (ThreadStatus | undefined)[] => {
   const { entries } = useAtomValue(crossRoomThreadIndexAtom);
+  const mx = useOptionalMatrixClient();
+  const userId = mx?.getUserId() ?? '';
+  const { pinnedThreadKeys } = useAtomValue(makeThreadSidebarPreferencesAtom(userId));
+  const pinned = useMemo(() => new Set(pinnedThreadKeys), [pinnedThreadKeys]);
+  const roomIds = useMemo(() => [...new Set(threads.map(({ roomId }) => roomId))], [threads]);
+  const { refresh } = useRoomSignalsVersion(mx, roomIds, {
+    enabled: !!userId && roomIds.length > 0 && typeof mx?.on === 'function',
+  });
   const now = Date.now();
-  return threads.map(({ roomId, threadId }) =>
-    toThreadStatus(entries.get(getCrossRoomThreadIndexKey(roomId, threadId)), now)
-  );
+  let deadline: number | undefined;
+  const wakeAt = (ts: number | undefined) => {
+    if (ts !== undefined && ts > now) deadline = Math.min(deadline ?? Infinity, ts);
+  };
+  const statuses = threads.map(({ roomId, threadId }) => {
+    const entry = entries.get(getCrossRoomThreadIndexKey(roomId, threadId));
+    if (!entry) return undefined;
+    wakeAt(entry.threadRecord.status.snoozedUntilTs);
+    const { bucket, quietInput } = readIndexedThreadWorkflow(
+      entry,
+      now,
+      pinned.has(entry.key),
+      (candidate) => {
+        const room = mx?.getRoom(roomId);
+        if (!mx || !room || !userId) return undefined;
+        const signals = getThreadSignalsReader(mx).read(room, candidate, userId, now);
+        wakeAt(signals.waitsUntil);
+        return signals;
+      }
+    );
+    if (quietInput) wakeAt(nextThreadQuietTs(quietInput, now));
+    return toThreadStatus(entry, bucket === 'quiet' ? 'idle' : bucket);
+  });
+  useWorkflowDeadline(refresh, deadline);
+  return statuses;
 };
 
 /** A thread's AI summary, root message preview, or fallback, as Chat names it. */

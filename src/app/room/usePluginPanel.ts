@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useStore } from 'jotai';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isRecord } from '../lib/isRecord';
 import { usePluginStorage } from '../plugins/pluginStorage';
-import type { RoomSidePanel } from '../plugins/sidePanels';
+import { pendingPluginPanelAtom, type RoomSidePanel } from '../plugins/sidePanels';
 
 /**
  * Where the panels that `remember` are kept, by room: beside the plugins' own storage of the
@@ -33,6 +34,7 @@ export const usePluginPanel = (
   othersOpen: boolean,
   members: { beside: boolean; close: () => void }
 ) => {
+  const store = useStore();
   const remembered = usePluginStorage(REMEMBERED);
   const key = encodeURIComponent(roomId);
   // A plugin's panel open in a room, what it was asked to show, and whether it opened again over
@@ -47,7 +49,12 @@ export const usePluginPanel = (
   if (lookedUpIn !== roomId) {
     // Before the room's first render, so the panel shows with it.
     setLookedUpIn(roomId);
-    const entry = othersOpen ? undefined : parse(remembered.getItem(key));
+    const pending = store.get(pendingPluginPanelAtom);
+    const willOpen = pending?.roomId === roomId && panels.some(({ id }) => id === pending.id);
+    // Room applies explicit requests through its normal panel arbitration. Do not mount an
+    // old panel first, including one left in this hook's state from a previous visit.
+    if (willOpen && open?.roomId === roomId) setOpen(undefined);
+    const entry = othersOpen || willOpen ? undefined : parse(remembered.getItem(key));
     if (isRecord(entry)) {
       const panel = panels.find(
         (candidate) =>

@@ -32,7 +32,7 @@ export const isPluginRailTab = (value: unknown): value is PluginRailTab =>
   typeof value.id === 'string' &&
   value.id !== '' &&
   typeof value.label === 'string' &&
-  (typeof value.icon === 'function' || isRecord(value.icon)) &&
+  (typeof value.icon === 'function' || (isRecord(value.icon) && '$$typeof' in value.icon)) &&
   (value.path === undefined || typeof value.path === 'string') &&
   (value.useState === undefined || typeof value.useState === 'function');
 

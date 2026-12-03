@@ -90,7 +90,12 @@ const entries = vi.hoisted(() => {
           messageRenderers: [renderer, null, { Component }],
           messageBodyFormatters: formatters,
           pages: [page, null, { path: 'other' }, { path: 7, Component: (): null => null }],
-          railTabs: [tab, { ...tab, id: '' }, { ...tab, useState: true }],
+          railTabs: [
+            tab,
+            { ...tab, label: 'Duplicate' },
+            { ...tab, id: '' },
+            { ...tab, useState: true },
+          ],
           sidePanels: [
             panel,
             null,

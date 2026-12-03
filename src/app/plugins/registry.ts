@@ -94,6 +94,16 @@ const formatPluginId = (id: string): string =>
 export const isMessageBodyFormatter = (value: unknown): value is MessageBodyFormatter =>
   isRecord(value) && typeof value.format === 'function';
 
+const registerRailTabs = (value: unknown): readonly PluginRailTab[] => {
+  const tabs = new Map<string, PluginRailTab>();
+  if (Array.isArray(value)) {
+    for (const tab of value) {
+      if (isPluginRailTab(tab) && !tabs.has(tab.id)) tabs.set(tab.id, Object.freeze({ ...tab }));
+    }
+  }
+  return Object.freeze([...tabs.values()]);
+};
+
 const register = ({
   id,
   version,
@@ -142,9 +152,7 @@ const register = ({
         : []
     ),
     // Keep each mounted tab's hook fixed, even if the plugin mutates its contribution.
-    railTabs: Object.freeze(
-      Array.isArray(tabs) ? tabs.filter(isPluginRailTab).map((tab) => Object.freeze({ ...tab })) : []
-    ),
+    railTabs: registerRailTabs(tabs),
     forgetAccount:
       isRecord(plugin) && typeof plugin.forgetAccount === 'function'
         ? (plugin.forgetAccount.bind(plugin) as ClientPlugin['forgetAccount'])

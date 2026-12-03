@@ -307,16 +307,24 @@ describe('useRoomNavigate', () => {
 });
 
 describe('thread status hooks', () => {
-  it('tracks the index and projects the same states for single and batched lookups', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('tracks the index, keeps read replies eligible for Quiet, and wakes an expired snooze', () => {
+    vi.useFakeTimers();
     const store = createStore();
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <StoreProvider store={store}>{children}</StoreProvider>
-    );
     const userId = '@ada:example.org';
     const account = createClient({ baseUrl: 'https://example.org', userId });
+    const room = new Room(ROOM, account, userId);
+    account.store.storeRoom(room);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <MatrixClientProvider value={account}>
+        <StoreProvider store={store}>{children}</StoreProvider>
+      </MatrixClientProvider>
+    );
     const ts = Date.now() - QUIET_AFTER_MS - 1;
+    const snoozedUntilTs = Date.now() + 500;
     const entry = buildCrossRoomThreadIndexEntry({
-      room: new Room(ROOM, account, userId),
+      room,
       threadRootId: THREAD,
       threadRootEvent: new MatrixEvent({
         type: 'm.room.message',
@@ -331,9 +339,9 @@ describe('thread status hooks', () => {
     const cases: [string, Partial<ThreadStatusSnapshot>][] = [
       ['working', { hasBackgroundJob: true, replyCount: 2 }],
       ['needsYou', {}],
-      ['later', { scheduledTaskCount: 1 }],
+      ['later', { snoozedUntilTs }],
       ['done', { isResolved: true, isStreaming: true }],
-      ['idle', {}],
+      ['idle', { replyCount: 2 }],
     ];
     const threads = [
       ...cases.map(([state]) => ({ roomId: ROOM, threadId: `$${state}` })),
@@ -342,6 +350,7 @@ describe('thread status hooks', () => {
     const { result } = renderHook(
       () => ({
         single: useThreadStatus(ROOM, '$working'),
+        snoozed: useThreadStatus(ROOM, '$later'),
         batch: useThreadStatuses(threads),
       }),
       { wrapper }
@@ -364,6 +373,7 @@ describe('thread status hooks', () => {
             rootPreviewText: ' Start here ',
             isUnread: state === 'needsYou', // Even when the record itself is read, this is not Quiet.
             isResolved: status.isResolved ?? false,
+            snoozedUntilTs: status.snoozedUntilTs,
             hasAttention: working,
             threadRecord: {
               ...entry.threadRecord,
@@ -410,6 +420,12 @@ describe('thread status hooks', () => {
       preview: 'Start here',
     });
     expect(batch[3]).toMatchObject({ isActive: true, isResolved: true });
+    expect(batch[4]).toMatchObject({ state: 'idle', replyCount: 2 });
+    expect(result.current.snoozed?.state).toBe('later');
+
+    act(() => vi.advanceTimersByTime(500));
+    expect(result.current.snoozed?.state).toBe('needsYou');
+    expect(result.current.batch[2]).toEqual(result.current.snoozed);
   });
 });
 

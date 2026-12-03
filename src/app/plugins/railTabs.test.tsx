@@ -47,6 +47,7 @@ describe('plugin rail tab contributions', () => {
       { ...tab, id: '' },
       { ...tab, label: 1 },
       { ...tab, icon: 'x' },
+      { ...tab, icon: {} },
       { ...tab, path: 1 },
       { ...tab, useState: true },
     ]) {
