@@ -191,7 +191,7 @@ export function PreviewPlayer({
             <MxcPlayer {...player} title={caption} retry={retry} />
           ) : (
             <IconButton
-              className={css.PlayControl}
+              className={css.PlayButton}
               variant="Secondary"
               outlined
               size={small ? '400' : '500'}

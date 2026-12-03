@@ -119,7 +119,10 @@ for (const [theme, width] of [
     await expect(dialog).toHaveCount(0);
     expect(embeds).toEqual([]);
 
-    await player.getByRole('button', { name: 'Play video' }).click();
+    const play = player.getByRole('button', { name: 'Play video' });
+    const playBox = await play.boundingBox();
+    expect(playBox?.width).toBeCloseTo(playBox?.height ?? 0, 0);
+    await play.click();
     const src = 'https://www.youtube-nocookie.com/embed/ExAmplE_0-1?autoplay=1&rel=0&start=90';
     await expect(player.locator('iframe')).toHaveAttribute('src', src);
     await expect.poll(() => embeds).toEqual([src]);

@@ -66,7 +66,13 @@ const mediaLayout = {
 } as const;
 export const Media = style({ ...mediaLayout, aspectRatio: '16 / 9' });
 export const Tile = style({ ...mediaLayout, alignSelf: 'stretch' });
-export const Square = style({ ...mediaLayout, flex: 'none', width: '6rem', height: '6rem' });
+export const Square = style({
+  ...mediaLayout,
+  alignSelf: 'stretch',
+  flex: 'none',
+  width: '6rem',
+  minHeight: '6rem',
+});
 export const Single = style({ maxHeight: '20rem', borderRadius: config.radii.R300 });
 export const Grid = recipe({
   base: {
@@ -127,3 +133,4 @@ export const PlayControl = style({
   marginInline: 'auto',
   translate: '0 -50%',
 });
+export const PlayButton = style([PlayControl, { inlineSize: 'fit-content', aspectRatio: '1' }]);
