@@ -13,7 +13,11 @@ import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { Modal500 } from '../ui/Modal500';
-import { accessibleAgents, requireOwnedAgent, useAgentOwnership } from './agentOwnership';
+import {
+  accessibleAgents,
+  requireOwnedPairedController,
+  useAgentOwnership,
+} from './agentOwnership';
 import { BrowserPairSection } from './BrowserPairSection';
 import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import {
@@ -190,7 +194,7 @@ export function DesktopAccessModal({
     void runMutation(
       'update',
       async () => {
-        await requireOwnedAgent(mx, activeAgent.userId, { forceRefresh: true }).catch(
+        await requireOwnedPairedController(mx, snapshot, pairedController).catch(
           (cause: unknown) => {
             ownership.retry();
             throw cause;

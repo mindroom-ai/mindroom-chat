@@ -5,6 +5,7 @@ import { useSetAtom } from 'jotai';
 import {
   FULL_ACCESS_REVIEW_REQUIRED,
   fullAccessControlState,
+  hasActiveControlAuthority,
   hasSharedFullAccessCapabilities,
 } from '../lib/desktopAccessStatus';
 import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
@@ -16,6 +17,7 @@ import { SettingTile } from '../ui/SettingTile';
 import { AdvancedFold } from '../ui/settings/AdvancedFold';
 import { SettingsPageFrame, type SettingsPageProps } from '../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../ui/settings/SettingsSection';
+import { requireOwnedPairedController } from './agentOwnership';
 import {
   disconnectAgentFromThisMac,
   requireDesktopAccess,
@@ -88,7 +90,7 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
           label: dt('featureUi.desktopAccess.status.fullAccessActive', 'Full Access active'),
           tone: 'active',
         }
-      : fullControl.includes('paused')
+      : fullControl.includes('paused') && !hasActiveControlAuthority(snapshot)
         ? { label: pausedLabel, tone: 'waiting' }
         : bridgeActive
           ? {
@@ -120,11 +122,12 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
         agentName: primaryName,
         resumeControllerKey: controllerKey,
       });
-    if (!hasSharedFullAccessCapabilities(snapshot?.status?.config)) {
-      review();
-      return;
-    }
     void runAction(`resume:${controllerKey}`, async () => {
+      await requireOwnedPairedController(mx, snapshot, ctrl);
+      if (!hasSharedFullAccessCapabilities(snapshot?.status?.config)) {
+        review();
+        return null;
+      }
       const result = await requireDesktopAccess().updateLimits({
         controllerKey,
         mode: 'full',

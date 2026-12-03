@@ -579,8 +579,11 @@ if (!refusedUnsandboxed) {
             console.warn('[desktop access] Could not stop helper:', error);
           })
           .then(() => {
-            desktopShutdown = 'done';
-            app.quit();
+            // Let the native will-quit veto unwind, even when stop() resolves immediately.
+            setImmediate(() => {
+              desktopShutdown = 'done';
+              app.quit();
+            });
           });
       }
       return;

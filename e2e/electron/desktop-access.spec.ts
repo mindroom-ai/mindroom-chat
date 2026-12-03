@@ -190,6 +190,27 @@ test('confirmed app quit waits for the desktop helper to exit', async () => {
   }
 });
 
+test('confirmed app quit exits when the available desktop helper was never started', async () => {
+  const session = await launchDesktop({ offline: true, desktopHelperBin: FAKE_HELPER_BIN });
+  try {
+    const { app, page } = session;
+    await waitForLoginScreen(page);
+    const snapshot = await page.evaluate(() => window.mindroomDesktop?.desktopAccess?.status());
+    expect(snapshot).toMatchObject({
+      ok: true,
+      value: { availability: 'available', helperRunning: false, helperError: null, status: null },
+    });
+
+    const child = app.process();
+    await app.evaluate(({ app: electronApp }) => {
+      setImmediate(() => electronApp.quit());
+    });
+    await expect.poll(() => child.exitCode).toBe(0);
+  } finally {
+    await session.close();
+  }
+});
+
 test('desktopAccess IPC rejects sensitive actions without a user gesture and consumes gestures once', async () => {
   const session = await launchDesktop({
     offline: true,

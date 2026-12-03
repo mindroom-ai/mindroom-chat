@@ -652,6 +652,29 @@ describe('desktopAccess', () => {
     });
   });
 
+  it('reports Active in the tray while a restricted agent has a live lease and Full Access is paused', async () => {
+    const { access, fake, tray, pairReq } = await grantFullAccess();
+    access.noteGesture();
+    const paired = await access.pair({
+      ...pairReq,
+      controller: { userId: '@other:example.test', deviceId: 'OTHER', ed25519: 'key2' },
+    });
+    if (!paired.ok) throw new Error(paired.code);
+    const params = { controller_key: paired.value.controllerKey };
+    await access.stopActiveControl();
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Control paused');
+
+    await fake.client.request('grant_control', {
+      ...params,
+      duration_seconds: 900,
+      scope: 'saved_apps',
+    });
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Active');
+
+    await fake.client.request('revoke_control', params);
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Control paused');
+  });
+
   it('keeps paused Full Access agents paused across restarts unless explicitly resumed', async () => {
     const { access, fake, controllerKey, pairReq } = await grantFullAccess();
     access.noteGesture();

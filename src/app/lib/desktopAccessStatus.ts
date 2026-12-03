@@ -7,6 +7,22 @@ export const hasSharedFullAccessCapabilities = (
   config: DesktopAccessHelperStatus['config'] | undefined
 ): boolean => Boolean(config?.shell_enabled && config.allowed_app_ids.includes(PRIMARY_SCREEN));
 
+export const hasActiveControlAuthority = (snapshot: DesktopAccessSnapshot | null): boolean => {
+  const status = snapshot?.status;
+  if (
+    snapshot?.availability !== 'available' ||
+    !snapshot.helperRunning ||
+    !status?.config.enabled ||
+    status.bridge.state !== 'control'
+  ) {
+    return false;
+  }
+  return (
+    status.authority.control_available ||
+    Object.values(status.authority.controllers).some((entry) => entry.control_available)
+  );
+};
+
 /** Saved Full Access consent is not a live grant. Only the paired controller's lease counts. */
 export const fullAccessControlState = (
   snapshot: DesktopAccessSnapshot | null,

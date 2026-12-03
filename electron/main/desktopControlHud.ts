@@ -1,12 +1,12 @@
 import { BrowserWindow, globalShortcut, ipcMain, screen } from 'electron';
 import type { DesktopAccessSnapshot } from '../../src/app/lib/desktopBridge';
+import { hasActiveControlAuthority } from '../../src/app/lib/desktopAccessStatus';
 import { isPointInsidePill, shadowPadding } from '../hudGeometry';
 import {
   HUD_STOP_URL,
   HUD_TOGGLE_COLLAPSE_URL,
   buildDesktopControlHudHtml,
   deriveDesktopControlHudState,
-  hasActiveControlAuthority,
   makeHudViewState,
   type HudViewState,
 } from './desktopControlHudView';

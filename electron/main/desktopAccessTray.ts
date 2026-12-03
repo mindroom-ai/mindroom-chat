@@ -1,5 +1,8 @@
 import { Menu, Tray, nativeImage } from 'electron';
-import { fullAccessControlState } from '../../src/app/lib/desktopAccessStatus';
+import {
+  fullAccessControlState,
+  hasActiveControlAuthority,
+} from '../../src/app/lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../../src/app/lib/desktopBridge';
 
 // 16x16 monochrome monitor silhouette PNG (opaque black on transparent for macOS template rendering).
@@ -61,7 +64,9 @@ export const formatTrayStatusLabel = (snapshot: DesktopAccessSnapshot): string =
       ? `MindRoom · Full Access (${names.join(', ')})`
       : 'MindRoom · Full Access';
   }
-  if (fullControl.includes('paused')) return 'MindRoom · Control paused';
+  if (fullControl.includes('paused') && !hasActiveControlAuthority(snapshot)) {
+    return 'MindRoom · Control paused';
+  }
   return 'MindRoom · Active';
 };
 
