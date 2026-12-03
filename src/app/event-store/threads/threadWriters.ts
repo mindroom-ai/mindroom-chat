@@ -81,7 +81,10 @@ export const readRawThreadReplies = (
   for (const { content, sender } of replies) {
     if (sender && !isThreadSummaryContent(content ?? {})) writerIds.add(sender);
   }
-  return { replyCount: new Set(replies.map((event) => event.event_id)).size, writerIds: [...writerIds] };
+  return {
+    replyCount: new Set(replies.map((event) => event.event_id)).size,
+    writerIds: [...writerIds],
+  };
 };
 
 const sameIds = (a: readonly string[], b: readonly string[]) =>

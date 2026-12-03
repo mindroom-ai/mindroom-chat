@@ -13,7 +13,10 @@ import { resolveThreadInvolvement } from '../../event-store/threads/threadInvolv
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
-import { getPreferredVisibleThreadReplyEvents, getThreadParticipantSenderId } from '../../event-store/threads/threadUtils';
+import {
+  getPreferredVisibleThreadReplyEvents,
+  getThreadParticipantSenderId,
+} from '../../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { isThreadResolved } from '../../event-store/threads/threadTags';
