@@ -268,7 +268,7 @@ export const resolveThreadPresentationSnapshot = ({
             (event) => getThreadParticipantSenderId(event) && !isFolded(event)
           )));
   const lastSenderId =
-    getThreadParticipantSenderId(lastEvent) ??
+    lastEvent?.getSender?.() ??
     cachedFallback?.lastSenderId ??
     fallbackParticipantIds?.find((candidateId) => !!candidateId);
   let resolvedMemberDisplayName: string | undefined;

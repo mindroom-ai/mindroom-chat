@@ -19,7 +19,12 @@ const root = new MatrixEvent({
   type: 'm.room.message',
 });
 
-const threadEvent = (eventId: string, ts: number, content: Record<string, unknown>) =>
+const threadEvent = (
+  eventId: string,
+  ts: number,
+  content: Record<string, unknown>,
+  sender = '@mindroom_helper:example.org'
+) =>
   ({
     getContent: () => ({
       ...content,
@@ -27,7 +32,7 @@ const threadEvent = (eventId: string, ts: number, content: Record<string, unknow
     }),
     getId: () => eventId,
     getRelation: () => ({ event_id: ROOT, rel_type: RelationType.Thread }),
-    getSender: () => '@mindroom_helper:example.org',
+    getSender: () => sender,
     getTs: () => ts,
     getType: () => 'm.room.message',
     isRedacted: () => false,
@@ -77,5 +82,14 @@ describe('a thread title notice as the reply preview', () => {
     expect(presentation.latestReplyPreviewText).toBe(
       'The load test passed; only the security review is still open.'
     );
+  });
+
+  it('attributes a non-previewable reply to its sender, not the later title author', () => {
+    const replier = '@replier:example.org';
+    const emptyReply = threadEvent('$empty', 2, { msgtype: 'm.text', body: '' }, replier);
+    const presentation = present([emptyReply, titleNotice(true)]);
+
+    expect(presentation.latestReplyPreviewText).toBeUndefined();
+    expect(presentation.lastSenderId).toBe(replier);
   });
 });

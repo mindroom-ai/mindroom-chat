@@ -503,7 +503,7 @@ export const buildThreadRecord = ({
   if (stats) stats.presentation_ms += performance.now() - presentationStartedAt;
   // The newest reply's sender (the server's bundled reply counts), the loaded repliers, the
   // other known writers, then the root's sender.
-  const rootSenderId = getThreadParticipantSenderId(resolvedThreadRootEvent);
+  const rootSenderId = resolvedThreadRootEvent?.getSender();
   const participantIds = collectThreadPeopleIds(undefined, [
     presentation.lastSenderId,
     ...getVisibleThreadParticipantIds(
@@ -600,6 +600,7 @@ export const buildThreadRecord = ({
         ...visibleReplyEvents.map(getThreadParticipantSenderId),
         ...(fallbackParticipantIds ?? []),
         presentation.lastSenderId,
+        // The server's flag also counts the user's own title notice.
         currentUserId &&
         currentUserTookPart(resolvedThreadRootEvent) &&
         !hasLoadedEveryThreadReply(thread)

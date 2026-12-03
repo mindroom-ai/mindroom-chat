@@ -492,6 +492,17 @@ describe('thread involvement and agent attribution with SDK events', () => {
     expect([before.isForUser, index().isForUser]).toEqual([false, false]);
   });
 
+  it('keeps the sender of a root even if its content has the summary marker', () => {
+    const root = new MatrixEvent(
+      message('$root', { msgtype: 'm.notice', 'io.mindroom.thread_summary': true })
+    );
+    const thread = createThread(root);
+    const entry = buildCrossRoomThreadIndexEntry({ room: thread.room, threadRootId: thread.id });
+
+    expect(entry?.rootSenderId).toBe(otherId);
+    expect(entry?.threadRecord.presentation.participantIds).toEqual([otherId]);
+  });
+
   it('does not count a bundled or loaded summary notice as participation', () => {
     const router = '@mindroom_router:example.org';
     const summary = { ...title, sender: router };
@@ -519,7 +530,9 @@ describe('thread involvement and agent attribution with SDK events', () => {
       expect(humansOnly(entry)).toBe(true);
       expect(fromRouter(entry)).toBe(false);
       expect(matchesThreadPeopleFilter(entry.threadRecord, [router])).toBe(false);
+      expect(entry.threadRecord.status.replyCount).toBe(1);
       expect(entry.threadRecord.presentation).toMatchObject({
+        messageCount: 1,
         summaryText: 'Example title',
         participantIds: [otherId],
         replyParticipantIds: [],
@@ -531,6 +544,8 @@ describe('thread involvement and agent attribution with SDK events', () => {
     const withReply = index();
     expect(agentsOnly(withReply)).toBe(true);
     expect(fromRouter(withReply)).toBe(true);
+    expect(withReply.threadRecord.presentation.participantIds).toContain(router);
+    expect(withReply.threadRecord.presentation.lastSenderId).toBe(router);
   });
 
   it('uses complete reply history over the server participation flag for People', () => {

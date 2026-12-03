@@ -58,7 +58,7 @@ describe('a compact card without a known reply', () => {
       rootEvent: root,
       events: [],
       timeline: [],
-      length: 2,
+      length: 1,
       lastReply: () => null,
       replyToEvent: title,
       getUnfilteredTimelineSet: () => ({
@@ -86,7 +86,6 @@ describe('a compact card without a known reply', () => {
       threadRootId: '$root',
       threadRootEvent: root,
       currentUserId: READER,
-      fallbackParticipantIds: [AGENT, READER],
     });
 
     const model = buildCompactThreadCardViewModelFromRecord({

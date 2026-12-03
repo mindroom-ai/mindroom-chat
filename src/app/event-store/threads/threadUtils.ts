@@ -185,7 +185,7 @@ export const getVisibleThreadMessageCount = (
   return Math.max(replyEvents.length, thread?.length ?? 0, fallbackMessageCount ?? 0);
 };
 
-/** A summary notice can title a thread without making its sender a participant. */
+/** A summary notice posted as a reply does not make its sender a participant. */
 export const getThreadParticipantSenderId = (
   event: Pick<ThreadEventLike, 'getContent' | 'getSender'> | undefined
 ): string | undefined =>
@@ -208,7 +208,7 @@ export const getVisibleThreadParticipantIds = (
     participantIds.push(senderId);
   }
 
-  const rootSenderId = getThreadParticipantSenderId(threadRootEvent);
+  const rootSenderId = threadRootEvent?.getSender?.();
   if (
     participantIds.length < maxParticipants &&
     rootSenderId &&
