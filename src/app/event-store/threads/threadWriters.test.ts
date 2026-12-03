@@ -86,6 +86,18 @@ describe('readRawThreadReplies', () => {
   });
 });
 
+it('does not record the summary writer from SDK events or raw backfill', () => {
+  const events = [
+    reply(ADA),
+    reply(CY, ROOT, { msgtype: 'm.notice', 'io.mindroom.thread_summary': true }),
+  ];
+  expect(readRawThreadReplies(events.map(({ event }) => event), ROOT)).toEqual({
+    replyCount: 2,
+    writerIds: [ADA],
+  });
+  expect(collectThreadWriterIds(events, ROOT)).toEqual([ADA]);
+});
+
 describe('recordThreadWriters', () => {
   beforeEach(() => {
     vi.useFakeTimers();

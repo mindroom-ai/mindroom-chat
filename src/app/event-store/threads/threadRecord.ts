@@ -22,6 +22,8 @@ import {
   buildVisibleThreadParticipantMap,
   buildVisibleThreadReplyCountMap,
   getPreferredVisibleThreadReplyEvents,
+  getThreadParticipantSenderId,
+  hasLoadedEveryThreadReply,
   getVisibleThreadMessageCount,
   getVisibleThreadParticipantIds,
 } from './threadUtils';
@@ -501,6 +503,7 @@ export const buildThreadRecord = ({
   if (stats) stats.presentation_ms += performance.now() - presentationStartedAt;
   // The newest reply's sender (the server's bundled reply counts), the loaded repliers, the
   // other known writers, then the root's sender.
+  const rootSenderId = getThreadParticipantSenderId(resolvedThreadRootEvent);
   const participantIds = collectThreadPeopleIds(undefined, [
     presentation.lastSenderId,
     ...getVisibleThreadParticipantIds(
@@ -510,7 +513,7 @@ export const buildThreadRecord = ({
       visibleReplyEvents
     ),
     ...(fallbackParticipantIds ?? []),
-    resolvedThreadRootEvent?.getSender(),
+    rootSenderId,
   ]).slice(0, THREAD_PARTICIPANT_LIMIT);
   const resolvedScheduledTaskCount = scheduledStatus.scheduledTaskCount;
   const resolvedNextScheduledTs =
@@ -593,11 +596,15 @@ export const buildThreadRecord = ({
         }),
       participantIds,
       replyParticipantIds,
-      peopleIds: collectThreadPeopleIds(resolvedThreadRootEvent?.getSender(), [
-        ...visibleReplyEvents.map((event) => event.getSender()),
+      peopleIds: collectThreadPeopleIds(rootSenderId, [
+        ...visibleReplyEvents.map(getThreadParticipantSenderId),
         ...(fallbackParticipantIds ?? []),
         presentation.lastSenderId,
-        currentUserId && currentUserTookPart(resolvedThreadRootEvent) ? currentUserId : undefined,
+        currentUserId &&
+        currentUserTookPart(resolvedThreadRootEvent) &&
+        !hasLoadedEveryThreadReply(thread)
+          ? currentUserId
+          : undefined,
       ]),
     },
     status: {

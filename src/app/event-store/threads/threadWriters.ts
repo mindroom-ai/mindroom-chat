@@ -10,6 +10,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import type { IEvent } from 'matrix-js-sdk';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { buildVisibleThreadParticipantMap, isVisibleThreadReplyEventType } from './threadUtils';
 
 export type ThreadWriters = {
@@ -75,8 +76,12 @@ export const readRawThreadReplies = (
       );
     })
     .sort((a, b) => (b.origin_server_ts ?? 0) - (a.origin_server_ts ?? 0));
-  const writerIds = [...new Set(replies.flatMap((event) => (event.sender ? [event.sender] : [])))];
-  return { replyCount: new Set(replies.map((event) => event.event_id)).size, writerIds };
+  // Keep title notices in the count used to track backfill completeness, but not as writers.
+  const writerIds = new Set<string>();
+  for (const { content, sender } of replies) {
+    if (sender && !isThreadSummaryContent(content ?? {})) writerIds.add(sender);
+  }
+  return { replyCount: new Set(replies.map((event) => event.event_id)).size, writerIds: [...writerIds] };
 };
 
 const sameIds = (a: readonly string[], b: readonly string[]) =>

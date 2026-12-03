@@ -35,7 +35,8 @@ import {
 import { buildThreadRecord } from '../../../event-store/threads/threadRecord';
 import { filterThreadRecordRootIds } from '../../../event-store/threads/threadRecordOverview';
 import { createDefaultThreadFilterState } from '../../../event-store/threads/roomThreadOverviewModel';
-
+import { matchesThreadPeopleFilter } from '../../../event-store/threads/threadPeopleFilter';
+import { createCrossRoomThreadMatcher } from '../../all/crossRoomThreadMatch';
 import { resolveThreadIndexSnapshot } from '../../overview/useThreadIndex';
 
 const upsert = (snapshot: CrossRoomThreadIndexSnapshot, entry: CrossRoomThreadIndexEntry) =>
@@ -489,6 +490,62 @@ describe('thread involvement and agent attribution with SDK events', () => {
     expect(hasLoadedEveryThreadReply(thread)).toBe(true);
     expect(hasAttribution()).toBe(false);
     expect([before.isForUser, index().isForUser]).toEqual([false, false]);
+  });
+
+  it('does not count a bundled or loaded summary notice as participation', () => {
+    const router = '@mindroom_router:example.org';
+    const summary = { ...title, sender: router };
+    const root = bundledRoot(1, false, summary);
+    const thread = createThread(root);
+    const { room } = thread;
+    const index = () =>
+      buildCrossRoomThreadIndexEntry({ room, threadRootId: thread.id, currentUserId: userId })!;
+    const matches = (filter: Partial<ReturnType<typeof createDefaultThreadFilterState>>) =>
+      createCrossRoomThreadMatcher({
+        state: { ...createDefaultThreadFilterState(), ...filter },
+        now: 0,
+        roomsById: new Map(),
+        viewerUserId: userId,
+      }).matches;
+    const agentsOnly = matches({ agent: 'include' });
+    const humansOnly = matches({ agent: 'exclude' });
+    const fromRouter = matches({ fromTerms: [{ state: 'include', value: router }] });
+
+    expect(thread.replyToEvent?.getId()).toBe('$title');
+    const bundled = index();
+    thread.addEventsAsHistory([root, new MatrixEvent(summary)]);
+    for (const entry of [bundled, index()]) {
+      expect(agentsOnly(entry)).toBe(false);
+      expect(humansOnly(entry)).toBe(true);
+      expect(fromRouter(entry)).toBe(false);
+      expect(matchesThreadPeopleFilter(entry.threadRecord, [router])).toBe(false);
+      expect(entry.threadRecord.presentation).toMatchObject({
+        summaryText: 'Example title',
+        participantIds: [otherId],
+        replyParticipantIds: [],
+        lastSenderId: undefined,
+      });
+    }
+
+    thread.addEventsAsHistory([new MatrixEvent({ ...reply({}, router), origin_server_ts: 3 })]);
+    const withReply = index();
+    expect(agentsOnly(withReply)).toBe(true);
+    expect(fromRouter(withReply)).toBe(true);
+  });
+
+  it('uses complete reply history over the server participation flag for People', () => {
+    const summary = { ...title, sender: userId };
+    const root = bundledRoot(1, true, summary);
+    const thread = createThread(root);
+    thread.addEventsAsHistory([root, new MatrixEvent(summary)]);
+    expect(hasLoadedEveryThreadReply(thread)).toBe(true);
+
+    const record = buildThreadRecord({
+      room: thread.room,
+      threadRootId: thread.id,
+      currentUserId: userId,
+    });
+    expect(matchesThreadPeopleFilter(record, [userId])).toBe(false);
   });
 
   it('counts bundled participation for the SDK account only in For me', () => {
