@@ -429,14 +429,11 @@ final class RoomModel: ObservableObject {
     private func hydrate(_ items: [ThreadListEntry], accounts: Set<String>) async {
         let now = Date()
         let stale = items.sorted { $0.latestTs > $1.latestTs }.filter { item in
-            guard let read = snapshots[item.rootId], listKeys[item.rootId] == item.key else { return true }
+            // An answer reaction can settle a card without changing the /threads bundle.
+            guard let read = snapshots[item.rootId], listKeys[item.rootId] == item.key,
+                  case .idle = read.snapshot.rowState else { return true }
             let age = now.timeIntervalSince1970 - Double(read.snapshot.latestTs) / 1000
-            let lifetime: TimeInterval
-            if case .idle = read.snapshot.rowState, !read.undecrypted, age >= 60 {
-                lifetime = 120
-            } else {
-                lifetime = 60
-            }
+            let lifetime: TimeInterval = read.undecrypted || age < 60 ? 60 : 120
             return now.timeIntervalSince(read.startedAt) >= lifetime
         }
         await withTaskGroup(of: (ThreadListEntry, ThreadRead?).self) { group in

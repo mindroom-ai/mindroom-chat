@@ -201,20 +201,20 @@ final class MindRoomWatchUITests: XCTestCase {
         print(String(format: "WATCH_UI long XCTest tap wall time %.3fs", tapTime))
         let appeared = wait(8) { self.latestAnswer.firstMatch.exists }
         time("long_cached_open", since: start, limit: 0.8, found: appeared)
+        let work = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Worked' OR label == '2 tools'"))
         let rendered = wait(3) {
-            guard let answer = self.hit(self.latestAnswer) else { return false }
-            return self.app.frame.contains(answer.frame) && answer.frame.maxY <= self.toolbarTop - 8
+            self.latestAnswer.firstMatch.exists && self.clearsBars([work])
+                && self.latestAnswer.firstMatch.frame.minY <= self.toolbarTop - 30
         }
         shot("long-thread")
-        guard check("long_rendered", rendered, "newest answer visible with at least 8 pt above the toolbar") || hit(done) != nil else {
+        guard check("long_rendered", rendered, "newest multi-screen answer starts above the toolbar with its work fold, despite a later user reply") || hit(done) != nil else {
             for name in ["long_scroll", "work_fold", "done_error_stays", "done_retry_ui"] { check(name, nil) }
             return
         }
         drag(up: false)
         let earlier = reveal(text("Sample history step 09", contains: true), drags: 2, up: false) != nil
-        let backToAnswer = reveal(latestAnswer, drags: 3) != nil
+        let backToAnswer = reveal(work, drags: 3) != nil || hit(latestAnswer) != nil
         check("long_scroll", earlier && backToAnswer, "older reply and newest answer after opposite drags")
-        let work = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Worked' OR label == '2 tools'"))
         for _ in 0..<3 where !clearsBars([work]) {
             // XCTest may call the fold hittable while Back or the navigation bar still intercepts taps.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52)).press(
@@ -271,6 +271,22 @@ final class MindRoomWatchUITests: XCTestCase {
             let reopened = arrived && open("Long architecture thread")
             check(name, reopened && clearsBars(controls), "heading and controls clear both bars after reopening 100 replies; no drag")
             shot(name.replacingOccurrences(of: "_", with: "-"))
+            let failure = name + "_send_failure"
+            guard reopened, let action = hit(controls[1]) else { check(failure, nil); continue }
+            phase(failure)
+            control("fault", ["action": true])
+            action.tap()
+            let error = text("Could not send your response. Try again.")
+            let ok = button("OK")
+            let shown = wait(5) { self.hit(error) != nil && self.hit(ok) != nil }
+            if shown {
+                // watchOS exposes alert text before the presentation animation has drawn it.
+                Thread.sleep(forTimeInterval: 0.5)
+                shot(failure.replacingOccurrences(of: "_", with: "-"))
+            }
+            hit(ok)?.tap()
+            control("fault")
+            check(failure, shown && clearsBars(controls), "error visible without a drag; action remains available after dismissal")
         }
     }
 

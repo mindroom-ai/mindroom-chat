@@ -115,9 +115,13 @@ class Fixture(Homeserver):
         self.long = self.text(self.general, "Long architecture thread")
         for i in range(1, 100):
             self.reply(self.general, self.long, f"Sample history step {i:03d}.")
-        self.reply(self.general, self.long, "Checking fixtures.\nRunning benchmarks.\nAll sample benchmarks passed.",
+        answer = "Checking fixtures.\nRunning benchmarks.\nAll sample benchmarks passed.\n\n" + "\n".join(
+            f"Sample benchmark {i} matched the expected results." for i in range(1, 7))
+        self.reply(self.general, self.long, answer,
                    **{STREAM: "completed", "io.mindroom.tool_trace": {"version": 3, "events": [
                        {"tool_name": "read_file", "body_line": 0}, {"tool_name": "run_benchmarks", "body_line": 1}]}})
+        self.send_event(self.general, "m.room.message", {"msgtype": "m.text", "body": "Thanks for the sample report.",
+                        **self.relation(self.long)}, self.token)
         live = self.text(self.general, "Live sample check")
         self.reply(self.general, live, "Checking sample results…", **{STREAM: "streaming"})
         self.question = self.text(self.general, "Choose a sample")
@@ -179,7 +183,7 @@ class Audit:
         self.control = f"/__watch_ui/{secrets.token_hex(12)}/"
         self.phase = "setup"
         self.phases = {self.phase: time.monotonic()}
-        self.offline = self.fail_done = self.redirect_done = self.finished = False
+        self.offline = self.fail_done = self.fail_action = self.redirect_done = self.finished = False
         self.records, self.checks, self.settled, self.errors = [], [], [], []
         self.lock = threading.Lock()
         self.actions = queue.Queue()
@@ -205,6 +209,7 @@ class Audit:
             with self.lock:
                 self.offline, self.fail_done = data.get("offline", False), data.get("done", False)
                 self.redirect_done = data.get("redirectDone", False)
+                self.fail_action = data.get("action", False)
         elif command == "check":
             self.checks.append(data)
         elif command == "shot" and self.screenshots:
@@ -264,6 +269,9 @@ class Audit:
                     thread = "long" if root == audit.fixture.long else "approval" if root == audit.fixture.approval_root else None
                 with audit.lock:
                     status = 503 if audit.offline else 500 if audit.fail_done and tag_write else 0
+                    if not status and audit.fail_action and self.command == "PUT" and room == audit.fixture.general:
+                        if endpoint == "send" and root in (f"{APPROVAL}_response", "m.reaction"):
+                            status = 403
                     if not status and audit.redirect_done and long_tag and target == self.path:
                         status = 307
                     record = {"phase": audit.phase, "endpoint": endpoint, "status": None, "sent": len(body),
@@ -272,7 +280,9 @@ class Audit:
                 time.sleep(audit.rtt / 1000)
                 headers = [("Content-Type", "application/json")]
                 payload = b'{"errcode":"M_UNKNOWN","error":"Simulated Watch UI test fault"}'
-                if status == 307:
+                if status == 403:
+                    payload = b'{"errcode":"M_FORBIDDEN","error":"Simulated Watch action rejection"}'
+                elif status == 307:
                     headers, payload = [("Location", redirect + target)], b""
                 elif not status:
                     conn = connection(upstream.hostname, upstream.port, timeout=60)

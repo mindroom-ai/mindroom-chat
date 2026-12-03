@@ -17,6 +17,11 @@ struct ThreadView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private enum Focus: Equatable {
+        case action(String)
+        case history(String)
+    }
+
     init(roomModel: RoomModel, rootId: String) {
         self.roomModel = roomModel
         self.rootId = rootId
@@ -84,13 +89,19 @@ struct ThreadView: View {
                     )
                 }
             }
+            .scrollTargetLayout()
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .contentMargins(.top, 10, for: .scrollContent)
+        // An ID-aligned history row needs clearance under watchOS's floating Back button.
+        .contentMargins(.top, historyTopMargin, for: .scrollContent)
         .contentMargins(.bottom, 60, for: .scrollContent)
         .scrollPosition($scroll)
-        .onChange(of: model.snapshot?.focusId, initial: true) { _, focus in
-            if focus != nil { scroll.scrollTo(edge: hasAction ? .top : .bottom) }
+        .onChange(of: focus, initial: true) { _, focus in
+            switch focus {
+            case .action: scroll.scrollTo(edge: .top)
+            case .history(let id): scroll.scrollTo(id: id, anchor: .top)
+            case nil: break
+            }
         }
         .containerBackground(for: .navigation) {
             WatchTheme.threadBackground
@@ -132,8 +143,9 @@ struct ThreadView: View {
         .task(id: model.snapshot.map(people)) {
             if let snapshot = model.snapshot { await roomModel.learnNames(people(snapshot)) }
         }
-        .alert(Text(resolveError ?? ""), isPresented: Binding(
-            get: { resolveError != nil }, set: { if !$0 { resolveError = nil } }
+        .alert(Text(resolveError ?? model.actionError ?? ""), isPresented: Binding(
+            get: { resolveError != nil || model.actionError != nil },
+            set: { if !$0 { resolveError = nil; model.actionError = nil } }
         )) { Button("OK", role: .cancel) {} }
         .onDisappear { model.stop(); speaker.stop() }
         .fullScreenCover(isPresented: $recording) {
@@ -158,7 +170,15 @@ struct ThreadView: View {
         #endif
     }
 
-    private var hasAction: Bool { model.snapshot?.pendingApproval != nil || model.snapshot?.openQuestion != nil }
+    private var focus: Focus? {
+        guard let snapshot = model.snapshot, let id = snapshot.focusId else { return nil }
+        return snapshot.pendingApproval != nil || snapshot.openQuestion != nil ? .action(id) : .history(id)
+    }
+
+    private var historyTopMargin: CGFloat {
+        if case .history = focus { return 54 }
+        return 10
+    }
 
     /// Everyone the thread's messages are from or name.
     private func people(_ snapshot: ThreadSnapshot) -> [String] {

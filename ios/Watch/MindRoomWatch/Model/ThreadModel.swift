@@ -14,7 +14,8 @@ final class ThreadModel: ObservableObject {
     let rootId: String
     let userId: String
     @Published private(set) var snapshot: ThreadSnapshot?
-    @Published var error: String?
+    @Published private(set) var error: String?
+    @Published var actionError: String?
     /// Cards and questions answered from this watch, until the thread shows the outcome.
     @Published private(set) var answered: Set<String> = [] { didSet { updatePolling() } }
     /// The transaction ids of this person's replies the server refused: they hold up the room's queue
@@ -243,7 +244,7 @@ final class ThreadModel: ObservableObject {
         snapshot = snapshot?.at(Date())
         guard snapshot?.pendingApproval?.eventId == card.eventId, !answered.contains(card.eventId),
               card.approvable || !yes else { return }
-        error = nil
+        actionError = nil
         answered.insert(card.eventId)
         let content = approvalResponseContent(cardId: card.eventId, threadId: card.threadId, approve: yes)
         do {
@@ -254,7 +255,7 @@ final class ThreadModel: ObservableObject {
         } catch {
             guard !Task.isCancelled, !stopped else { return }
             answered.remove(card.eventId)
-            self.error = String(localized: "Not sent")
+            actionError = String(localized: "Could not send your response. Try again.")
             log.error("approval failed: \(String(describing: error), privacy: .public)")
         }
     }
@@ -262,7 +263,7 @@ final class ThreadModel: ObservableObject {
     /// Answers an agent's question with the option's reaction, as the web client does.
     func answer(_ question: Question, key: String) async {
         guard !stopped, snapshot?.openQuestion?.eventId == question.eventId, !answered.contains(question.eventId) else { return }
-        error = nil
+        actionError = nil
         answered.insert(question.eventId)
         let content: [String: Any] = ["m.relates_to": ["rel_type": "m.annotation", "event_id": question.eventId, "key": key]]
         do {
@@ -273,7 +274,7 @@ final class ThreadModel: ObservableObject {
         } catch {
             guard !Task.isCancelled, !stopped else { return }
             answered.remove(question.eventId)
-            self.error = String(localized: "Not sent")
+            actionError = String(localized: "Could not send your response. Try again.")
             log.error("answer failed: \(String(describing: error), privacy: .public)")
         }
     }
