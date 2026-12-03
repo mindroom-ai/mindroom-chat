@@ -405,7 +405,7 @@ final class RoomModel: ObservableObject {
         // The complications count the rows shown, as main; after a failed later page those are the pages read plus
         // this model's rows of before (none in a room just opened).
         let settled = accounts == trust.accounts && chosenAgainst.allSatisfy { $0 == resolved.roots }
-        if settled, !suspended { publishWidgetSnapshot() }
+        if settled { publishWidgetSnapshot() }
         #if DEBUG
         E2EHooks.trace("refresh done rows=\(rows.count)")
         #endif
@@ -425,7 +425,7 @@ final class RoomModel: ObservableObject {
         await withTaskGroup(of: (ThreadListEntry, ThreadRead?).self) { group in
             var pending = stale.makeIterator()
             @MainActor func enqueue() {
-                guard !Task.isCancelled, !stopped, !suspended, let item = pending.next() else { return }
+                guard !Task.isCancelled, !stopped, let item = pending.next() else { return }
                 group.addTask { [room, userId] in
                     let read = await ThreadRead.fetch(room: room, rootId: item.rootId, userId: userId, accounts: accounts)
                     return (item, read)
