@@ -162,7 +162,9 @@ describe('UrlPreviewCard', () => {
     expect(container.textContent).toContain(
       'Ledger <U+202E>LabelAtlas<U+202E>TextNotes<U+2067> for a trip<U+2069>.'
     );
-    expect(container.querySelector('p')?.matches(withClasses(Clamp({ lines: 4 })))).toBe(true);
+    expect(container.querySelector(`p${withClasses(Clamp({ lines: 4 }))}`)?.textContent).toBe(
+      'Notes<U+2067> for a trip<U+2069>.'
+    );
   });
 
   it('does not mount YouTube until an explicit Play, and never embeds in compact mode', async () => {

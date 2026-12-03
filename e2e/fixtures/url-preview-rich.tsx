@@ -6,6 +6,7 @@ import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
 import '../../src/app/i18n/i18n';
+import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { DarkTheme, LightTheme } from '../../src/app/theme/useTheme';
@@ -97,9 +98,11 @@ function Fixture() {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <MemoryRouter>
-    <MatrixClientProvider value={client}>
-      <Fixture />
-    </MatrixClientProvider>
-  </MemoryRouter>
+  <ClientConfigProvider value={{}}>
+    <MemoryRouter>
+      <MatrixClientProvider value={client}>
+        <Fixture />
+      </MatrixClientProvider>
+    </MemoryRouter>
+  </ClientConfigProvider>
 );
