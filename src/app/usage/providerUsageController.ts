@@ -121,6 +121,7 @@ export class ProviderUsageController {
   private phase: 'idle' | 'active' | 'disposed' = 'idle';
   private discovery: 'idle' | 'partial' | 'full' = 'idle';
   private probedDevices = false;
+  private membershipVersion = 0;
   private startupScheduled = false;
   private lastAnsweringRoomId?: string;
   private selectedRuntimeId?: string;
@@ -233,6 +234,7 @@ export class ProviderUsageController {
   }
 
   private async probe(kind: ProbeRun['kind'], rooms: readonly Room[], force?: boolean) {
+    const membershipVersion = this.membershipVersion;
     const refreshing = force !== undefined && this.runtimes.size > 0;
     const run: ProbeRun = {
       kind,
@@ -271,7 +273,9 @@ export class ProviderUsageController {
 
     const uniqueUsers = [...new Set([...cohorts.values()].flatMap((c) => c.users))];
     if (!uniqueUsers.length) {
-      if (kind === 'full' && rooms.length) this.discovery = 'full';
+      if (kind === 'full' && rooms.length && this.membershipVersion === membershipVersion) {
+        this.discovery = 'full';
+      }
       return finish();
     }
     const byUser = await signedDevicesByUser(this.mx, uniqueUsers);
@@ -295,8 +299,6 @@ export class ProviderUsageController {
       }
       if (!refreshing && devices.every((d) => this.runtimes.has(runtimeKeyOf(d)))) continue;
       inWave += 1;
-      this.probedDevices = true;
-      if (this.discovery === 'idle') this.discovery = 'partial';
       // Later waves still get the full reply window.
       clearTimeout(run.timer);
       run.timer = setTimeout(finish, USAGE_TIMEOUT);
@@ -312,10 +314,17 @@ export class ProviderUsageController {
         () => query.answered
       );
     }
-    if (byUser.size && (kind === 'full' || (kind === 'startup' && !sawUnloaded))) {
+    if (
+      this.membershipVersion === membershipVersion &&
+      byUser.size &&
+      (kind === 'full' || (kind === 'startup' && !sawUnloaded))
+    ) {
       this.discovery = 'full';
     }
-    if (run.timer === undefined) finish();
+    // Only a completed dispatch with at least one request suppresses another startup probe.
+    if (run.timer === undefined) return finish();
+    this.probedDevices = true;
+    if (this.discovery === 'idle') this.discovery = 'partial';
   }
 
   private onResponse = ({ message, encryptionInfo }: ReceivedToDeviceMessage): void => {
@@ -377,6 +386,7 @@ export class ProviderUsageController {
       return;
     const room = this.mx.getRoom?.(member.roomId);
     if (!room || !isJoinedRoom(room, this.userId)) return;
+    this.membershipVersion += 1;
     this.probedRooms.delete(room.roomId);
     if (this.discovery === 'full') this.discovery = this.probedDevices ? 'partial' : 'idle';
     if (this.canAutoProbe()) void this.probe('startup', this.orderedJoinedRooms(room.roomId));

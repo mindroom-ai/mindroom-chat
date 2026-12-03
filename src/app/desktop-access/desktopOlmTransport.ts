@@ -64,6 +64,21 @@ export const signedDeviceOfKey = async (
   return null;
 };
 
+const raceWithSignal = async (put: Promise<unknown>, signal: AbortSignal): Promise<void> => {
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    // The SDK does not take a signal. The race also observes a late rejection after abort.
+    await Promise.race([aborted, put]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+};
+
 /** Sends one Olm-encrypted event to one cross-signed device, never in plain text. */
 export const sendEncryptedToSingleDevice = async (
   mx: MatrixClient,
@@ -95,7 +110,7 @@ export const sendEncryptedToSingleDevice = async (
   const txnId = mx.makeTxnId();
   for (let attempt = 1; !sendSignal.aborted; attempt += 1) {
     try {
-      await sendEncryptedToDeviceChunk(mx, [message], txnId);
+      await raceWithSignal(sendEncryptedToDeviceChunk(mx, [message], txnId), sendSignal);
       return;
     } catch (error) {
       if (sendSignal.aborted) break;
@@ -113,7 +128,10 @@ export const sendEncryptedToSingleDevice = async (
       await abortableDelay(delay, sendSignal);
     }
   }
-  if (!signal) sendSignal.throwIfAborted();
+  if (!signal)
+    throw new Error('Timed out sending the encrypted message; delivery status is unknown.', {
+      cause: sendSignal.reason,
+    });
 };
 
 export type OlmExchange<T> = {

@@ -542,6 +542,54 @@ describe('desktopOlmTransport', () => {
     }
   });
 
+  it.each([false, true])(
+    'times out a stalled standalone send and ignores the late PUT result (rejects: %s)',
+    async (lateFailure) => {
+      vi.useFakeTimers();
+      const cause = new DOMException('deadline', 'TimeoutError');
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+        const ac = new AbortController();
+        setTimeout(() => ac.abort(cause), ms);
+        return ac.signal;
+      });
+      let finishPut: () => void = () => undefined;
+      const stalled = new Promise<void>((resolve, reject) => {
+        finishPut = () => (lateFailure ? reject(new ConnectionError('offline')) : resolve());
+      });
+      try {
+        const { mx } = createMockMatrix([AGENT_DEVICE]);
+        const send = vi.mocked(mx.sendToDevice).mockImplementationOnce(async () => {
+          await stalled;
+          return {};
+        });
+        const resolved = vi.fn();
+        const rejected = vi.fn();
+        const sending = sendToAgent(mx).then(resolved, rejected);
+        await vi.advanceTimersByTimeAsync(29_999);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(resolved).not.toHaveBeenCalled();
+        expect(rejected).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(rejected).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            message: expect.stringMatching(/delivery status is unknown/i),
+            cause,
+          })
+        );
+
+        finishPut();
+        await sending;
+        await vi.runAllTimersAsync();
+        expect(resolved).not.toHaveBeenCalled();
+        expect(send).toHaveBeenCalledTimes(1);
+      } finally {
+        finishPut();
+        timeout.mockRestore();
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it('aborts cleanly and removes listener on signal abort', async () => {
     const env = createMockMatrix([AGENT_DEVICE]);
     const ac = new AbortController();
