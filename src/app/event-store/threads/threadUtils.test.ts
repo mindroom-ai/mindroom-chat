@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createClient, type MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -421,6 +421,34 @@ describe('getVisibleThreadParticipantIds', () => {
         makeEvent('$root', undefined, undefined, '@carol:example.org')
       )
     ).toEqual(['@bob:example.org', '@alice:example.org', '@carol:example.org']);
+  });
+
+  it('excludes a summary author even if an edit removes the summary marker', () => {
+    const sender = '@mindroom_router:example.org';
+    const title = new MatrixEvent({
+      event_id: '$title',
+      sender,
+      type: 'm.room.message',
+      content: {
+        msgtype: 'm.notice',
+        body: 'Old title',
+        'io.mindroom.thread_summary': true,
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      },
+    });
+    title.makeReplaced(
+      new MatrixEvent({
+        event_id: '$edit',
+        sender,
+        type: 'm.room.message',
+        content: {
+          'm.new_content': { msgtype: 'm.notice', body: 'New title' },
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$title' },
+        },
+      })
+    );
+
+    expect(getVisibleThreadParticipantIds({ events: [title] }, undefined)).toEqual([]);
   });
 });
 

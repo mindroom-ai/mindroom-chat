@@ -1,4 +1,4 @@
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { EventStatus, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { describe, expect, it } from 'vitest';
 import { resolveThreadPresentationSnapshot } from './threadPresentation';
@@ -91,5 +91,19 @@ describe('a thread title notice as the reply preview', () => {
 
     expect(presentation.latestReplyPreviewText).toBeUndefined();
     expect(presentation.lastSenderId).toBe(replier);
+  });
+
+  it('does not attribute a pending local title notice to its author', () => {
+    const title = new MatrixEvent({
+      event_id: '~local-title',
+      room_id: root.getRoomId(),
+      sender: '@reader:example.org',
+      origin_server_ts: 3,
+      type: 'm.room.message',
+      content: titleNotice(true).getContent(),
+    });
+    title.setStatus(EventStatus.SENDING);
+
+    expect(present([title]).lastSenderId).toBeUndefined();
   });
 });

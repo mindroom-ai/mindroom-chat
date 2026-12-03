@@ -15,6 +15,7 @@ type ThreadEventLike = {
   threadRootId?: string;
   getSender?(): string | undefined;
   getContent?(): Record<string, unknown>;
+  getOriginalContent?(): Record<string, unknown>;
   getRelation?(): { rel_type?: string } | null | undefined;
 };
 
@@ -187,9 +188,11 @@ export const getVisibleThreadMessageCount = (
 
 /** A summary notice posted as a reply does not make its sender a participant. */
 export const getThreadParticipantSenderId = (
-  event: Pick<ThreadEventLike, 'getContent' | 'getSender'> | undefined
+  event: Pick<ThreadEventLike, 'getContent' | 'getOriginalContent' | 'getSender'> | undefined
 ): string | undefined =>
-  isThreadSummaryContent(event?.getContent?.() ?? {}) ? undefined : event?.getSender?.();
+  isThreadSummaryContent(event?.getOriginalContent?.() ?? event?.getContent?.() ?? {})
+    ? undefined
+    : event?.getSender?.();
 
 export const getVisibleThreadParticipantIds = (
   thread: VisibleThreadEventCollectionLike | null | undefined,

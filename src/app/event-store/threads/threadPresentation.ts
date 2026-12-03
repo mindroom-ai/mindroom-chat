@@ -265,10 +265,10 @@ export const resolveThreadPresentationSnapshot = ({
       (cachedFallback?.previewText
         ? undefined
         : replyEvents.findLast(
-            (event) => getThreadParticipantSenderId(event) && !isFolded(event)
+            (event) => !!getThreadParticipantSenderId(event) && !isFolded(event)
           )));
   const lastSenderId =
-    lastEvent?.getSender?.() ??
+    getThreadParticipantSenderId(lastEvent) ??
     cachedFallback?.lastSenderId ??
     fallbackParticipantIds?.find((candidateId) => !!candidateId);
   let resolvedMemberDisplayName: string | undefined;
