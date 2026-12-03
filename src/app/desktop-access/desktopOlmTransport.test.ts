@@ -516,6 +516,45 @@ describe('desktopOlmTransport', () => {
     }
   );
 
+  it.each([true, false])(
+    'retries a single-device send beyond 6s until success or the deadline (recovers: %s)',
+    async (recovers) => {
+      vi.useFakeTimers();
+      const ac = new AbortController();
+      const deadline = setTimeout(() => ac.abort(), 30_000);
+      try {
+        const { mx, crypto } = createMockMatrix([AGENT_DEVICE]);
+        const started = Date.now();
+        const send = vi.mocked(mx.sendToDevice).mockImplementation(async () => {
+          if (!recovers || Date.now() - started < 10_000) throw new MatrixError({}, 503);
+          return {};
+        });
+        const result = vi.fn();
+        const sending = sendToAgent(mx, ac.signal).then(result, result);
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(send).toHaveBeenCalledTimes(3);
+        expect(result).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(8_000);
+        expect(send).toHaveBeenCalledTimes(4);
+        expect(crypto.encryptToDeviceMessages).toHaveBeenCalledTimes(1);
+        expect(mx.makeTxnId).toHaveBeenCalledTimes(1);
+        for (const call of send.mock.calls) expect(call).toEqual(send.mock.calls[0]);
+        if (!recovers) {
+          expect(result).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(16_000);
+          await vi.runAllTimersAsync();
+          expect(send).toHaveBeenCalledTimes(4);
+        }
+        await sending;
+        expect(result).toHaveBeenCalledExactlyOnceWith(undefined);
+      } finally {
+        ac.abort();
+        clearTimeout(deadline);
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it('fails a single-device send on a permanent 403 without retrying', async () => {
     const { mx } = createMockMatrix([AGENT_DEVICE]);
     const denied = new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);

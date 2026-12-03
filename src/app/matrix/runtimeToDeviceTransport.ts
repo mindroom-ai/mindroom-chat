@@ -1,4 +1,4 @@
-import { HTTPError, MatrixClient, safeGetRetryAfterMs } from 'matrix-js-sdk';
+import { calculateRetryBackoff, HTTPError, MatrixClient, safeGetRetryAfterMs } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import type { ToDeviceMessage } from 'matrix-js-sdk/lib/models/ToDeviceMessage';
 import { abortableDelay } from '../lib/waitForScheduledWork';
@@ -25,10 +25,17 @@ export const sendEncryptedToDeviceChunk = (
   return mx.sendToDevice('m.room.encrypted', messages, txnId);
 };
 
-/** The positive delay requested by the homeserver, if any. The caller owns the deadline. */
-export const toDeviceRateLimitDelay = (error: unknown): number | undefined => {
+// The SDK gives up after step 4. Keep its last delay if the caller's deadline allows more retries.
+const MAX_SDK_BACKOFF_STEP = 4;
+export const toDeviceRetryBackoff = (error: Error, attempt: number): number =>
+  calculateRetryBackoff(error, Math.min(attempt, MAX_SDK_BACKOFF_STEP), true);
+
+/** Honor a positive homeserver delay on a 429; otherwise use the SDK backoff. */
+export const toDeviceRateLimitDelay = (error: unknown, attempt = 1): number | undefined => {
   if (!(error instanceof HTTPError) || error.httpStatus !== 429) return undefined;
-  const delay = safeGetRetryAfterMs(error, 0);
+  const hint = safeGetRetryAfterMs(error, 0);
+  // Don't hand the original hint to the SDK again: a zero or expired hint would bypass backoff.
+  const delay = hint > 0 ? hint : toDeviceRetryBackoff(new HTTPError(error.message, 429), attempt);
   // Avoid overflow in setTimeout, including for delay suggestions beyond the caller's deadline.
   return delay > 0 ? Math.min(delay, 2 ** 31 - 1) : undefined;
 };
@@ -47,14 +54,17 @@ const encryptAndSendDevices = async (
   const flush = async () => {
     // Coalesce encryptions that settle together without waiting on any unfinished key claims.
     await Promise.resolve();
+    let rateLimitAttempt = 0;
     while (ready.length && !signal.aborted) {
       const chunk = ready.splice(0, MAX_BATCH_SIZE);
       try {
         await sendEncryptedToDeviceChunk(mx, chunk);
+        rateLimitAttempt = 0;
         for (const recipient of chunk) sent.add(recipientKey(recipient));
       } catch (error) {
-        const delay = toDeviceRateLimitDelay(error);
+        const delay = toDeviceRateLimitDelay(error, rateLimitAttempt + 1);
         if (delay === undefined || signal.aborted) continue;
+        rateLimitAttempt += 1;
         await abortableDelay(delay, signal);
         if (!signal.aborted) ready.unshift(...chunk);
       }

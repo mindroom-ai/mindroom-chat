@@ -1,10 +1,4 @@
-import {
-  calculateRetryBackoff,
-  ClientEvent,
-  ConnectionError,
-  HTTPError,
-  type MatrixClient,
-} from 'matrix-js-sdk';
+import { ClientEvent, ConnectionError, HTTPError, type MatrixClient } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { deviceSignedByOwner } from '../matrix/matrix-crypto';
@@ -13,6 +7,7 @@ import {
   sendEncryptedToDeviceChunk,
   sendEncryptedToDeviceRequest,
   toDeviceRateLimitDelay,
+  toDeviceRetryBackoff,
 } from '../matrix/runtimeToDeviceTransport';
 import { isValidAgentNameForUserId, type AgentNameBinding } from './desktopAccessHelpers';
 import {
@@ -32,7 +27,6 @@ import {
 } from './desktopPairingProtocol';
 
 const REPLY_TIMEOUT_MS = 30_000;
-const MAX_SEND_ATTEMPTS = 3;
 
 /** A device to reach: its owner and ID, and its signing key when the caller pinned one. */
 export type OlmTarget = { userId: string; deviceId: string; ed25519?: string };
@@ -114,13 +108,13 @@ export const sendEncryptedToSingleDevice = async (
       return;
     } catch (error) {
       if (sendSignal.aborted) break;
-      const status = error instanceof HTTPError ? (error.httpStatus ?? 0) : 0;
       const retryable =
-        error instanceof ConnectionError || status === 429 || (status >= 500 && status < 600);
-      const delay =
-        retryable && attempt < MAX_SEND_ATTEMPTS
-          ? (toDeviceRateLimitDelay(error) ?? calculateRetryBackoff(error, attempt, true))
-          : -1;
+        error instanceof ConnectionError ||
+        (error instanceof HTTPError &&
+          (error.httpStatus === 429 || Math.floor((error.httpStatus ?? 0) / 100) === 5));
+      const delay = retryable
+        ? (toDeviceRateLimitDelay(error, attempt) ?? toDeviceRetryBackoff(error, attempt))
+        : -1;
       if (delay < 0) {
         if (error instanceof Error) throw error;
         throw new Error('Could not send the encrypted message.', { cause: error });

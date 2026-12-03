@@ -274,6 +274,45 @@ it.each([false, true])('honors the 10s homeserver rate-limit delay (abort: %s)',
   }
 });
 
+it.each([undefined, 0])('backs off during a 10s cooldown with retry_after_ms=%s', async (hint) => {
+  vi.useFakeTimers();
+  const { mx, recipients } = await mockEncryptedClient(['@mindroom_router:example.org'], 1);
+  const started = Date.now();
+  const attempts: number[] = [];
+  let answered = false;
+  vi.spyOn(mx, 'sendToDevice').mockImplementation(async () => {
+    const elapsed = Date.now() - started;
+    attempts.push(elapsed);
+    if (elapsed < 10_000) {
+      const retryAfter = hint === undefined ? {} : { retry_after_ms: hint };
+      throw new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', ...retryAfter }, 429);
+    }
+    answered = true;
+    return {};
+  });
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 20_000);
+  const sending = sendModelRequest(
+    mx,
+    recipients,
+    { request_id: 'discovery' },
+    controller.signal,
+    () => answered
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(attempts).toEqual([0, 2_000, 6_000]);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(attempts).toEqual([0, 2_000, 6_000, 14_000]);
+    expect(answered).toBe(true);
+    await sending;
+  } finally {
+    clearTimeout(deadline);
+    controller.abort();
+    await sending;
+  }
+});
+
 it('sends ready ciphertext immediately and aborts without waiting for a hung device', async () => {
   vi.useFakeTimers();
   const userId = '@mindroom_router:example.org';
