@@ -14,13 +14,14 @@ import { SIDEBAR_SWITCH_SETTINGS } from '../../preferences/settingsRegistry';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { type RegisteredRailTab, usePluginRailTabs } from '../../plugins/railTabs';
 import { registeredPlugins } from '../../plugins/registry';
+import { pluginRailTabSettingId } from '../settingsSearchIndex';
 
 type AgentInterfaceSettingsProps = {
   className?: string;
 };
 
 type SidebarSettingSwitchProps = {
-  focusId?: string;
+  focusId: string;
   title: string;
   description: string;
 };
@@ -60,6 +61,7 @@ function PluginSettingSwitch({ tab }: { tab: RegisteredRailTab }) {
   const { t } = useTranslation();
   return (
     <SidebarSettingSwitch
+      focusId={pluginRailTabSettingId(tab.key)}
       title={tab.label}
       description={tab.description || t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}
       toggle={usePluginRailTabToggle(tab.key)}

@@ -78,11 +78,13 @@ vi.mock('../../ui/SequenceCard', () => ({
 }));
 vi.mock('../../ui/SettingTile', () => ({
   SettingTile: ({
+    focusId,
     title,
     description,
     after,
     children,
   }: {
+    focusId?: string;
     title: string;
     description: string;
     after: React.ReactNode;
@@ -90,7 +92,7 @@ vi.mock('../../ui/SettingTile', () => ({
   }) =>
     React.createElement(
       'div',
-      { 'data-title': title, 'data-description': description },
+      { 'data-setting-id': focusId, 'data-title': title, 'data-description': description },
       after,
       children
     ),
@@ -232,6 +234,7 @@ describe('Settings > Sidebar', () => {
     const renderer = render();
     const reviews = tile(renderer, 'Reviews');
     const toggle = reviews.findByType('button');
+    expect(reviews.props['data-setting-id']).toBe('plugin-rail-tab:example/reviews');
     expect(reviews.props['data-description']).toBe('Review requests');
     expect(tile(renderer, 'Builds').props['data-description']).toBe('Show in sidebar');
     expect(toggle.props['aria-checked']).toBe(false);
