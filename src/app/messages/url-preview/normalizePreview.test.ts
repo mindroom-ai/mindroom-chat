@@ -69,9 +69,7 @@ describe('extractYouTubeEmbed', () => {
 
 describe('normalizePreview', () => {
   it('uses the original destination and hostname even when a publisher spoofs og:url', () => {
-    expect(
-      normalizeWire({ 'og:url': youtube, 'og:title': 'Field guide' }, article)
-    ).toMatchObject({
+    expect(normalizeWire({ 'og:url': youtube, 'og:title': 'Field guide' }, article)).toMatchObject({
       url: article,
       host: 'journal.example',
       siteName: undefined,
@@ -244,7 +242,10 @@ describe('normalizePreview', () => {
       article
     );
     expect(preview.isEmpty).toBe(false);
-    expect(preview.post).toMatchObject({ text: '', quote: { ...quote, host: 'quoted.example:8443' } });
+    expect(preview.post).toMatchObject({
+      text: '',
+      quote: { ...quote, host: 'quoted.example:8443' },
+    });
   });
 
   it.each([
@@ -254,7 +255,9 @@ describe('normalizePreview', () => {
     { author, text: ' ' },
     { author, text: 'Quote', url: 'javascript:alert(1)' },
   ])('drops optional malformed quote %j but keeps a renderable parent', (quote) => {
-    expect(normalizeWire({ 'io.mindroom.preview': { ...post, quote } }, article).post).toMatchObject({
+    expect(
+      normalizeWire({ 'io.mindroom.preview': { ...post, quote } }, article).post
+    ).toMatchObject({
       text: post.text,
       quote: undefined,
     });

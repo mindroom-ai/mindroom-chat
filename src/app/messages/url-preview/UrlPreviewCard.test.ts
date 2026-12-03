@@ -14,21 +14,29 @@ import type { FetchedAvatar } from '../../avatars/avatarMedia';
 
 declare const jsdom: JSDOM;
 
-const { mx, download, overlay, avatarNeedsFetch, fetchAvatar, peekFetchedAvatar, createUrl, revokeUrl } =
-  vi.hoisted(() => ({
-    mx: {
-      getUrlPreview: vi.fn(),
-      getHomeserverUrl: () => 'https://media.example',
-      mxcUrlToHttp: vi.fn<MatrixClient['mxcUrlToHttp']>(),
-    },
-    download: vi.fn<typeof downloadCachedAttachment>(),
-    overlay: vi.fn<(_props: ComponentProps<typeof ImageOverlay>) => unknown>(),
-    avatarNeedsFetch: vi.fn<(_mx: unknown, src: string) => boolean>(() => false),
-    fetchAvatar: vi.fn<(_mx: unknown, src: string) => Promise<FetchedAvatar | undefined>>(),
-    peekFetchedAvatar: vi.fn<(_mx: unknown, src: string) => FetchedAvatar | undefined>(),
-    createUrl: vi.fn(() => 'blob:preview-video'),
-    revokeUrl: vi.fn(),
-  }));
+const {
+  mx,
+  download,
+  overlay,
+  avatarNeedsFetch,
+  fetchAvatar,
+  peekFetchedAvatar,
+  createUrl,
+  revokeUrl,
+} = vi.hoisted(() => ({
+  mx: {
+    getUrlPreview: vi.fn(),
+    getHomeserverUrl: () => 'https://media.example',
+    mxcUrlToHttp: vi.fn<MatrixClient['mxcUrlToHttp']>(),
+  },
+  download: vi.fn<typeof downloadCachedAttachment>(),
+  overlay: vi.fn<(_props: ComponentProps<typeof ImageOverlay>) => unknown>(),
+  avatarNeedsFetch: vi.fn<(_mx: unknown, src: string) => boolean>(() => false),
+  fetchAvatar: vi.fn<(_mx: unknown, src: string) => Promise<FetchedAvatar | undefined>>(),
+  peekFetchedAvatar: vi.fn<(_mx: unknown, src: string) => FetchedAvatar | undefined>(),
+  createUrl: vi.fn(() => 'blob:preview-video'),
+  revokeUrl: vi.fn(),
+}));
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
@@ -46,7 +54,9 @@ vi.mock('../../avatars/avatarMedia', () => ({
 }));
 
 const sdk = createClient({ baseUrl: mx.getHomeserverUrl() });
-const originalSvg = new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], { type: 'image/svg+xml' });
+const originalSvg = new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], {
+  type: 'image/svg+xml',
+});
 const article = 'https://journal.example/guide';
 const film = 'https://youtu.be/ExAmplE_0-1?t=1m30s';
 const mxc = (id: string) => `mxc://media.example/${id}`;
@@ -138,7 +148,7 @@ describe('UrlPreviewCard', () => {
     'uses a square or large banner for %s width and lazily loads the original',
     async (width, size) => {
       peekFetchedAvatar.mockImplementation((_mx, src) =>
-        new URL(src).pathname.endsWith('/original')
+        new URL(src).pathname.endsWith('/download/media.example/original')
           ? { objectUrl: 'blob:rasterized', downloadBlob: originalSvg }
           : undefined
       );
@@ -150,7 +160,7 @@ describe('UrlPreviewCard', () => {
         'og:image:alt': 'Hand-drawn map',
       });
       expect(container.firstElementChild?.matches(withClasses(Rich))).toBe(size === 960);
-      expect(container.querySelector('img')?.getAttribute('src')).toContain(`?width=${size}`);
+      expect(container.querySelector('img')?.getAttribute('src')).toContain(`width=${size}`);
       expect(mx.mxcUrlToHttp).not.toHaveBeenCalledWith(
         mxc('original'),
         undefined,
@@ -180,7 +190,9 @@ describe('UrlPreviewCard', () => {
     await click('button');
     expect(container.querySelector('[data-overlay]')).toBeNull();
     await click('button');
-    expect(container.querySelector('[data-overlay] img')?.getAttribute('src')).toBe('blob:reopened');
+    expect(container.querySelector('[data-overlay] img')?.getAttribute('src')).toBe(
+      'blob:reopened'
+    );
     expect(fetchAvatar).toHaveBeenCalledTimes(2);
   });
 
@@ -233,21 +245,24 @@ describe('UrlPreviewCard', () => {
     expect(container.textContent).toBe('journal.exampleAtlas');
   });
 
-  it.each(['http', 'https'])('embeds YouTube only after Play on a %s web origin', async (scheme) => {
-    jsdom.reconfigure({ url: `${scheme}://chat.example/` });
-    await render({ 'og:title': 'Sample film', 'og:image': mxc('poster') }, film);
-    expect(container.querySelector('iframe')).toBeNull();
-    expect(container.querySelector('button svg')?.children).toHaveLength(1);
-    expect(container.querySelector('button svg')?.firstElementChild?.localName).toBe('path');
-    await click('button[aria-label="Play video"]');
-    const frame = container.querySelector('iframe');
-    expect(frame?.src).toBe(
-      'https://www.youtube-nocookie.com/embed/ExAmplE_0-1?autoplay=1&rel=0&start=90'
-    );
-    expect(frame?.title).toBe('Sample film');
-    expect(frame?.hasAttribute('allowfullscreen')).toBe(true);
-    expect(frame?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin');
-  });
+  it.each(['http', 'https'])(
+    'embeds YouTube only after Play on a %s web origin',
+    async (scheme) => {
+      jsdom.reconfigure({ url: `${scheme}://chat.example/` });
+      await render({ 'og:title': 'Sample film', 'og:image': mxc('poster') }, film);
+      expect(container.querySelector('iframe')).toBeNull();
+      expect(container.querySelector('button svg')?.children).toHaveLength(1);
+      expect(container.querySelector('button svg')?.firstElementChild?.localName).toBe('path');
+      await click('button[aria-label="Play video"]');
+      const frame = container.querySelector('iframe');
+      expect(frame?.src).toBe(
+        'https://www.youtube-nocookie.com/embed/ExAmplE_0-1?autoplay=1&rel=0&start=90'
+      );
+      expect(frame?.title).toBe('Sample film');
+      expect(frame?.hasAttribute('allowfullscreen')).toBe(true);
+      expect(frame?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin');
+    }
+  );
 
   it.each([
     ['capacitor://localhost/', false],
@@ -335,7 +350,9 @@ describe('UrlPreviewCard', () => {
       if (count !== 1) expect(container.querySelector(withClasses(Grid({ count })))).not.toBeNull();
       expect(Boolean(container.querySelector(`.${TallTile}`))).toBe(count === 3);
       expect(container.querySelector<HTMLImageElement>('img[alt=""]')?.src).toContain('width=96');
-      expect(container.querySelector('time')?.getAttribute('datetime')).toBe('2026-06-01T12:00:00.000Z');
+      expect(container.querySelector('time')?.getAttribute('datetime')).toBe(
+        '2026-06-01T12:00:00.000Z'
+      );
       expect(container.querySelector('[aria-label="Verified"]')).not.toBeNull();
       await click('button[aria-label="Field photo 0"]');
       expect(overlay.mock.lastCall?.[0]?.src).toContain(

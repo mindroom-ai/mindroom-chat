@@ -16,7 +16,7 @@ const post = {
       avatar: mxc('avatar'),
       verified: true,
     },
-  created_at: '2026-06-01T14:00:00+02:00',
+    created_at: '2026-06-01T14:00:00+02:00',
     media: [
       { kind: 'image', url: mxc('bend'), alt: 'Creek bend' },
       { kind: 'image', url: mxc('ridge'), alt: 'Ridge at dawn' },

@@ -53,6 +53,8 @@ vi.mock('./UrlPreview.css', () => ({
   Link: 'link',
   Body: 'body',
   Title: 'title',
+  Destination: 'destination',
+  Publisher: 'publisher',
   PostText: 'post-text',
   Avatar: 'avatar',
   SmallAvatar: 'small-avatar',
