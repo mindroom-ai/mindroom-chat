@@ -306,6 +306,58 @@ afterEach(() => {
 });
 
 describe('ThisMacSettingsPage', () => {
+  it.each(['observe_only', 'control'] as const)(
+    'reports paused Full Access in %s and resumes the selected agent without pairing',
+    async (state) => {
+      const paused = makeSnapshot({
+        permissions: {
+          accessibility: 'granted',
+          screen_recording: 'granted',
+          gui_permissions_ready: true,
+        },
+      });
+      const status = paused.status!;
+      status.bridge.state = state;
+      status.authority.control_available = state === 'control';
+      if (state === 'control') {
+        status.authority.controllers['ctrl:research'] = {
+          control_available: true,
+          lease_remaining_seconds: 900,
+          control_scope: 'saved_apps',
+        };
+      }
+      const access = installDesktopAccess(paused);
+      const active = structuredClone(paused);
+      active.status!.bridge.state = 'control';
+      active.status!.authority.controllers['ctrl:code'] = {
+        control_available: true,
+        lease_remaining_seconds: 0,
+        control_scope: 'computer',
+      };
+      vi.mocked(access.updateLimits).mockResolvedValueOnce({ ok: true, value: active });
+
+      render(
+        <Provider store={createStore()}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <ThisMacSettingsPage requestClose={vi.fn()} />
+          </ScreenSizeProvider>
+        </Provider>
+      );
+
+      expect(await screen.findAllByText('Control paused')).toHaveLength(2);
+      expect(screen.queryByText('Full Access active')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Resume Control' }));
+      expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith({
+        controllerKey: 'ctrl:code',
+        agentName: 'code',
+        mode: 'full',
+      });
+      expect(access.pair).not.toHaveBeenCalled();
+      expect(await screen.findByText('Full Access active')).toBeTruthy();
+      expect(screen.queryByText('Control paused')).toBeNull();
+    }
+  );
+
   it('renders paired agents with Full Access and Restricted badges, permissions row, running shell handles with Stop, and Revoke All Access', async () => {
     const snapshot = makeSnapshot();
     const access = installDesktopAccess(snapshot);

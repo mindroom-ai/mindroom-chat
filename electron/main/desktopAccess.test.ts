@@ -340,6 +340,14 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         return { status: structuredClone(status) };
       }
       if (action === 'grant_control') {
+        const key = parameters.controller_key;
+        if (typeof key === 'string') {
+          status.authority.controllers[key] = {
+            control_available: true,
+            lease_remaining_seconds: Number(parameters.duration_seconds ?? 0),
+            control_scope: parameters.scope === 'computer' ? 'computer' : 'saved_apps',
+          };
+        }
         status.bridge.state = 'control';
         status.authority.control_available = true;
         emitStatus();
@@ -476,13 +484,22 @@ describe('desktopAccess', () => {
   const makeConsentHarness = () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    const fake = createFakeBridgeClient(makeBaseStatus());
+    const fake = createFakeBridgeClient(
+      makeBaseStatus({
+        permissions: {
+          accessibility: 'granted',
+          screen_recording: 'granted',
+          gui_permissions_ready: true,
+        },
+      })
+    );
     const tray = makeFakeTrayInstance();
     electronMocks.Tray.mockImplementation(function () {
       return tray;
     });
     electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: false });
     let now = 1_000_000;
+    let onCrash: (() => void) | undefined;
     const makeAccess = () =>
       createDesktopAccess({
         platform: 'darwin',
@@ -491,11 +508,13 @@ describe('desktopAccess', () => {
         storagePath,
         preload: '/app/preload.cjs',
         isQuitting: () => false,
+        isTrustedAccessibilityClient: () => true,
         enableLoginItem: true,
         now: () => now,
         resolution: { availability: 'available', binaryPath: '/fake/helper' },
-        createBridgeProcess: ({ onStatus }) => {
+        createBridgeProcess: ({ onStatus, onExit }) => {
           fake.setOnStatus(onStatus);
+          onCrash = () => onExit({ code: 1, signal: null, unexpected: true });
           return fake.client;
         },
         onStatusChange: vi.fn(),
@@ -510,6 +529,10 @@ describe('desktopAccess', () => {
       userDataDir,
       storagePath,
       makeAccess,
+      crash: async () => {
+        await fake.client.stop();
+        onCrash?.();
+      },
       expireSetup: () => {
         now += 180_001;
       },
@@ -570,6 +593,89 @@ describe('desktopAccess', () => {
       expectNoConsentOnRelaunch,
     };
   };
+
+  it('stops both runtime grants, reports pause in the tray, and re-grants only the chosen controller', async () => {
+    const { access, fake, tray, controllerKey, userDataDir } = await grantFullAccess();
+    const paused = await access.stopActiveControl();
+    expect(paused.status?.bridge.state).toBe('observe_only');
+    expect(paused.status?.shell.auto_approve_until_revoked).toBe(false);
+    expect(paused.consent[controllerKey]?.mode).toBe('full');
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Control paused');
+
+    fake.calls.length = 0;
+    access.noteGesture();
+    expect(
+      await access.updateLimits({ controllerKey, mode: 'full', agentName: 'General' })
+    ).toMatchObject({
+      ok: true,
+      value: {
+        status: { bridge: { state: 'control' }, shell: { auto_approve_until_revoked: true } },
+      },
+    });
+    expect(fake.calls).toEqual([
+      {
+        action: 'grant_control',
+        parameters: { controller_key: controllerKey, until_revoked: true, scope: 'computer' },
+      },
+      { action: 'grant_shell', parameters: { controller_key: controllerKey, until_revoked: true } },
+    ]);
+    expect(loadConsent(userDataDir).controllers[controllerKey]?.mode).toBe('full');
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Full Access (General)');
+  });
+
+  it('dismisses pending shell approval and drops the active snapshot when the helper crashes', async () => {
+    const { access, fake, tray, crash } = await grantFullAccess();
+    const panel = makeFakeBrowserWindow();
+    electronMocks.BrowserWindow.mockImplementation(function () {
+      return panel;
+    });
+    fake.pushStatus({
+      shell: {
+        ...fake.currentStatus().shell,
+        pending: { command_id: 'id', command: 'pwd', cwd: '/' },
+      },
+    });
+    panel.webContents.emit('did-finish-load');
+    expect(panel.isVisible()).toBe(true);
+
+    await crash();
+    vi.mocked(fake.client.start).mockRejectedValueOnce(new Error('Helper unavailable.'));
+    expect(panel.isVisible()).toBe(false);
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Stopped');
+    expect(await access.getStatus()).toMatchObject({
+      ok: true,
+      value: { helperRunning: false, status: null },
+    });
+  });
+
+  it.each(['finishSetup', 'updateLimits'] as const)(
+    'preserves another controller’s Full Access when saving Restricted via %s',
+    async (method) => {
+      const { access, fake, controllerKey, pairReq } = await grantFullAccess();
+      access.noteGesture();
+      const paired = await access.pair({
+        ...pairReq,
+        controller: { userId: '@other:example.test', deviceId: 'OTHER', ed25519: 'key2' },
+      });
+      if (!paired.ok) throw new Error(paired.code);
+      fake.calls.length = 0;
+      access.noteGesture();
+      expect(
+        await access[method]({
+          controllerKey: paired.value.controllerKey,
+          mode: 'restricted',
+          allowedAppIds: [],
+          shellEnabled: false,
+        })
+      ).toMatchObject({ ok: true });
+      expect(fake.calls.map(({ action }) => action)).toEqual(['revoke_control', 'revoke_shell']);
+      expect(fake.currentStatus()).toMatchObject({
+        config: { allowed_app_ids: ['primary-screen'], shell_enabled: true },
+        authority: { controllers: { [controllerKey]: { control_available: true } } },
+        shell: { controllers: { [controllerKey]: { auto_approve_until_revoked: true } } },
+      });
+    }
+  );
 
   it.each([true, false])(
     'drops v1 consent with managedLoginItem=%s before booting the helper',
@@ -1293,12 +1399,12 @@ describe('desktopAccess', () => {
     });
     expect(loadConsent(userDataDir).managedLoginItem).toBe(false);
 
-    // Tray shows Full Access label and clicking Revoke All Access works without a renderer gesture.
+    // Full GUI access is not active yet; Tray revoke still works without a renderer gesture.
     const lastMenuCall = electronMocks.Menu.buildFromTemplate.mock.calls.at(-1)?.[0] as Array<{
       label?: string;
       click?: () => void;
     }>;
-    expect(lastMenuCall?.[0]?.label).toBe('MindRoom · Full Access (Alpha)');
+    expect(lastMenuCall?.[0]?.label).toBe('MindRoom · Active');
     expect(lastMenuCall?.[1]?.label).toBe('Revoke All Access');
 
     // Downgrade ctrl-a back to restricted with timed control lease.
@@ -2072,7 +2178,7 @@ describe('desktopAccess', () => {
     expect(decision).not.toHaveProperty('command_id');
   });
 
-  it('honors explicit restricted Choose limits choices for a 2nd agent instead of unioning or OR-merging', async () => {
+  it('honors shared capability changes when no other controller has Full Access', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
 
@@ -2098,7 +2204,6 @@ describe('desktopAccess', () => {
       },
       bridge: { state: 'control', active_action: null, last_error: null },
     });
-    seedFullConsent(userDataDir, initial, 'ctrl-first', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
@@ -2121,7 +2226,7 @@ describe('desktopAccess', () => {
       onOpenSettings: vi.fn(),
     });
 
-    await access.start();
+    await fake.client.start();
     fake.calls.length = 0;
 
     access.noteGesture();
@@ -4181,6 +4286,14 @@ describe('desktop control HUD integration', () => {
     // Pressing the stop shortcut during linger cancels the timer immediately and revokes control/shell without wiping pairing or consent.
     pushControl({ action: 'click', app_id: 'com.tinyspeck.slackmacgap' });
     expect(registerStopShortcut).toHaveBeenCalledTimes(2);
+
+    vi.mocked(fake.client.request).mockRejectedValueOnce(new Error('Control revoke failed.'));
+    await expect(access.stopActiveControl()).rejects.toThrow('Control revoke failed.');
+    expect(fake.calls.map((c) => c.action)).toEqual(['revoke_shell']);
+    expect(hudWindow.isVisible()).toBe(true);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
+    fake.calls.length = 0;
+
     pushControl(null);
     expect(pendingTimers.size).toBe(1);
     stopShortcutHandler?.();
@@ -4232,6 +4345,10 @@ describe('desktop control HUD integration', () => {
     expect(pendingTimers.size).toBe(0);
     expect(hudWindow.destroy).toHaveBeenCalledTimes(1);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(4);
+    expect(await access.getStatus()).toMatchObject({
+      ok: true,
+      value: { status: null, helperRunning: false },
+    });
   });
 
   it('swallows HUD update failures so syncUi and onStatus remain resilient', async () => {

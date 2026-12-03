@@ -242,8 +242,6 @@ export const createDesktopControlHud = ({
 
   const handleStopTrigger = (): void => {
     if (disposed || !visible) return;
-    collapsed = false;
-    hideAndRelease();
     onStop();
   };
 

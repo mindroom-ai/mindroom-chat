@@ -169,7 +169,6 @@ const prepareForQuit = (): void => {
   setQuitting(true);
   flushMainWindowState();
   quickCapture?.flushState();
-  void desktopAccess?.stop();
 };
 
 if (!refusedUnsandboxed) {
@@ -572,6 +571,7 @@ if (!refusedUnsandboxed) {
     globalShortcut.unregisterAll();
     updater?.stop();
     authCallback.close();
+    // before-quit and before-quit-for-update can still be cancelled by a renderer.
     void desktopAccess?.stop();
   });
   app.on('activate', () => {

@@ -45,11 +45,42 @@ export const hasLocalCapability = (config: DesktopAccessHelperStatus['config']):
   config.allowed_app_ids.length > 0 || config.file_roots.length > 0 || config.shell_enabled;
 
 const unique = (items: readonly string[]): string[] => [...new Set(items)];
+const PRIMARY_SCREEN = 'primary-screen';
 
 const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
   const sA = new Set(a);
   const sB = new Set(b);
   return sA.size === sB.size && [...sA].every((item) => sB.has(item));
+};
+
+const sharedCapabilities = (
+  ctx: PolicyContext,
+  status: DesktopAccessHelperStatus,
+  req: DesktopAccessUpdateLimitsRequest
+) => {
+  const config = status.config;
+  const apps = req.allowedAppIds ?? config.allowed_app_ids;
+  if (req.mode === 'full') {
+    return { apps: unique([...apps, PRIMARY_SCREEN]), shellEnabled: true };
+  }
+
+  const consent = ctx.loadConsent();
+  const locked = config.controllers.some(
+    (ctrl) =>
+      ctrl.controller_key !== req.controllerKey &&
+      isControllerFullAccessForStatus(consent, status, ctrl.controller_key)
+  );
+  const screenEnabled = config.allowed_app_ids.includes(PRIMARY_SCREEN);
+  return {
+    apps: unique(
+      !locked
+        ? apps
+        : screenEnabled
+          ? [...apps, PRIMARY_SCREEN]
+          : apps.filter((id) => id !== PRIMARY_SCREEN)
+    ),
+    shellEnabled: locked ? config.shell_enabled : (req.shellEnabled ?? config.shell_enabled),
+  };
 };
 
 export const requireConsentBinding = (
@@ -218,11 +249,10 @@ export const applyFinishSetup = async (
   req: DesktopAccessFinishSetupRequest
 ): Promise<void> => {
   const current = ctx.getLatest() ?? (await ctx.getStatus());
+  const { apps, shellEnabled } = sharedCapabilities(ctx, current, req);
+  const roots = unique(req.fileRoots ?? current.config.file_roots);
   if (req.mode === 'full') {
     const expectedBinding = requireConsentBinding(current, req.controllerKey);
-    const baseApps = req.allowedAppIds ?? current.config.allowed_app_ids;
-    const apps = unique([...baseApps, 'primary-screen']);
-    const roots = unique(req.fileRoots ?? current.config.file_roots);
     const satisfied =
       isBridgeRunning(current) &&
       current.config.enabled &&
@@ -246,9 +276,6 @@ export const applyFinishSetup = async (
   }
 
   ctx.clearConsent(req.controllerKey);
-  const apps = unique(req.allowedAppIds ?? current.config.allowed_app_ids);
-  const roots = unique(req.fileRoots ?? current.config.file_roots);
-  const shellEnabled = req.shellEnabled ?? current.config.shell_enabled;
   const satisfied =
     isBridgeRunning(current) &&
     current.config.enabled &&
@@ -295,11 +322,8 @@ export const applyUpdateLimits = async (
   const expectedBinding =
     req.mode === 'full' ? requireConsentBinding(current, controllerKey) : null;
   const wasRunning = isBridgeRunning(current);
-  const baseApps = req.allowedAppIds ?? current.config.allowed_app_ids;
-  const apps = req.mode === 'full' ? unique([...baseApps, 'primary-screen']) : unique(baseApps);
+  const { apps, shellEnabled } = sharedCapabilities(ctx, current, req);
   const roots = unique(req.fileRoots ?? current.config.file_roots);
-  const shellEnabled =
-    req.mode === 'full' ? true : (req.shellEnabled ?? current.config.shell_enabled);
   const configChanged =
     !sameSet(apps, current.config.allowed_app_ids) ||
     !sameSet(roots, current.config.file_roots) ||

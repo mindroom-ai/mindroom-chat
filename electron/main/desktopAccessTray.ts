@@ -1,4 +1,5 @@
 import { Menu, Tray, nativeImage } from 'electron';
+import { fullAccessControlState } from '../../src/app/lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../../src/app/lib/desktopBridge';
 
 // 16x16 monochrome monitor silhouette PNG (opaque black on transparent for macOS template rendering).
@@ -18,7 +19,10 @@ export type DesktopAccessTrayHandle = {
 
 const isBridgeActive = (snapshot: DesktopAccessSnapshot): boolean => {
   const state = snapshot.status?.bridge.state;
-  return state === 'observe_only' || state === 'control' || state === 'stopping';
+  return (
+    snapshot.helperRunning &&
+    (state === 'observe_only' || state === 'control' || state === 'stopping')
+  );
 };
 
 const fullAccessAgentNames = (snapshot: DesktopAccessSnapshot): string[] => {
@@ -32,7 +36,7 @@ const fullAccessAgentNames = (snapshot: DesktopAccessSnapshot): string[] => {
   };
   const controllers = snapshot.status?.config.controllers ?? [];
   for (const [key, consent] of Object.entries(snapshot.consent)) {
-    if (consent.mode !== 'full') continue;
+    if (fullAccessControlState(snapshot, key) !== 'active') continue;
     if (consent.agentName) {
       add(consent.agentName);
       continue;
@@ -46,13 +50,18 @@ const fullAccessAgentNames = (snapshot: DesktopAccessSnapshot): string[] => {
 };
 
 export const formatTrayStatusLabel = (snapshot: DesktopAccessSnapshot): string => {
-  const consentedKeys = Object.keys(snapshot.consent);
-  if (consentedKeys.length > 0) {
+  if (!isBridgeActive(snapshot)) return 'MindRoom · Stopped';
+  if (snapshot.status?.bridge.state === 'stopping') return 'MindRoom · Stopping';
+  const fullControl = Object.keys(snapshot.consent).map((key) =>
+    fullAccessControlState(snapshot, key)
+  );
+  if (fullControl.includes('active')) {
     const names = fullAccessAgentNames(snapshot);
     return names.length > 0
       ? `MindRoom · Full Access (${names.join(', ')})`
       : 'MindRoom · Full Access';
   }
+  if (fullControl.includes('paused')) return 'MindRoom · Control paused';
   return 'MindRoom · Active';
 };
 

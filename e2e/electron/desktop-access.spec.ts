@@ -126,6 +126,45 @@ const runSingleClickSetup = async (
 
 test.afterEach(assertNoUnexpectedViolations);
 
+test('cancelling app quit leaves existing desktop control and shell grants running', async () => {
+  test.skip(process.platform !== 'darwin', 'macOS quit cancellation');
+  const session = await launchDesktop({ offline: true, desktopHelperBin: FAKE_HELPER_BIN });
+  try {
+    const { app, page } = session;
+    await waitForLoginScreen(page);
+    const { finishResult } = await runSingleClickSetup(page, 'full');
+    expect(finishResult).toMatchObject({
+      ok: true,
+      value: { status: { bridge: { state: 'control' } } },
+    });
+
+    page.on('dialog', () => undefined);
+    await page.evaluate(() => {
+      window.addEventListener(
+        'beforeunload',
+        (event) => {
+          document.body.dataset.quitCancelled = 'true';
+          event.preventDefault();
+          event.returnValue = '';
+        },
+        { once: true }
+      );
+    });
+    await app.evaluate(({ app: electronApp }) => electronApp.quit());
+    await expect(page.locator('body')).toHaveAttribute('data-quit-cancelled', 'true');
+
+    const snapshot = await page.evaluate(() => window.mindroomDesktop?.desktopAccess?.status());
+    expect(snapshot).toMatchObject({
+      ok: true,
+      value: {
+        status: { bridge: { state: 'control' }, shell: { auto_approve_until_revoked: true } },
+      },
+    });
+  } finally {
+    await session.close();
+  }
+});
+
 test('desktopAccess IPC rejects sensitive actions without a user gesture and consumes gestures once', async () => {
   const session = await launchDesktop({
     offline: true,

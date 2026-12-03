@@ -192,14 +192,21 @@ export function ChooseLimitsForm({
   const [shellApproval, setShellApproval] = useState<ShellApprovalChoice>(() =>
     initialShellApproval(snapshot, controllerKey)
   );
-  const [shellEnabled, setShellEnabled] = useState<boolean>(
+  const [draftShellEnabled, setShellEnabled] = useState<boolean>(
     () => snapshot?.status?.config.shell_enabled ?? true
   );
-  const [fullScreen, setFullScreen] = useState<boolean>(() =>
+  const [draftFullScreen, setFullScreen] = useState<boolean>(() =>
     savedApps.length > 0
       ? savedApps.includes(PRIMARY_SCREEN)
       : config?.state !== 'ready' || !config.enabled
   );
+  const sharedCapabilitiesLocked = otherHasFullAccess && guiChoice !== 'full';
+  const shellEnabled = sharedCapabilitiesLocked
+    ? (config?.shell_enabled ?? false)
+    : draftShellEnabled;
+  const fullScreen = sharedCapabilitiesLocked
+    ? savedApps.includes(PRIMARY_SCREEN)
+    : draftFullScreen;
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>(() =>
     savedApps.filter((id) => id !== PRIMARY_SCREEN)
   );
@@ -393,10 +400,15 @@ export function ChooseLimitsForm({
             </Text>
             {otherHasFullAccess && (
               <Text size="T200" priority="400">
-                {dt(
-                  'featureUi.desktopAccess.limits.sharedWithOthersHint',
-                  'Shared with other paired agents on this Mac'
-                )}
+                {sharedCapabilitiesLocked
+                  ? dt(
+                      'featureUi.desktopAccess.limits.sharedFullAccessLock',
+                      'Shell and full-screen settings stay unchanged because another paired agent has Full Access. You can still set control and shell approval for this agent.'
+                    )
+                  : dt(
+                      'featureUi.desktopAccess.limits.sharedWithOthersHint',
+                      'Shared with other paired agents on this Mac'
+                    )}
               </Text>
             )}
           </Box>
@@ -413,7 +425,7 @@ export function ChooseLimitsForm({
                 variant="Primary"
                 aria-labelledby={shellEnabledLabelId}
                 value={shellEnabled}
-                disabled={busy}
+                disabled={busy || sharedCapabilitiesLocked}
                 onChange={handleShellEnabledChange}
               />
             </div>
@@ -426,7 +438,7 @@ export function ChooseLimitsForm({
                 variant="Primary"
                 aria-labelledby={fullScreenLabelId}
                 value={fullScreen}
-                disabled={busy}
+                disabled={busy || sharedCapabilitiesLocked}
                 onChange={handleFullScreenChange}
               />
             </div>

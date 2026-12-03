@@ -514,7 +514,7 @@ describe('DesktopAccessModal', () => {
     expect(access.status).toHaveBeenCalledTimes(4);
   });
 
-  it('places the Mac-wide shell toggle in the shared section and keeps per-agent approval separate in Choose limits...', async () => {
+  it('locks shared shell and screen settings when another agent has Full Access, but lets Restricted limits be edited', async () => {
     const initial = makeSnapshot({
       allowedAppIds: ['primary-screen'],
       fileRoots: [],
@@ -563,12 +563,15 @@ describe('DesktopAccessModal', () => {
       )
     ).toBeTruthy();
     expect(
-      within(sharedSection).getByText('Shared with other paired agents on this Mac')
+      within(sharedSection).getByText(/shell and full-screen settings stay unchanged/i)
     ).toBeTruthy();
     const shellToggle = within(sharedSection).getByRole('switch', {
       name: 'Allow shell commands on this Mac',
     });
-    expect(shellToggle).toBeTruthy();
+    expect(shellToggle).toHaveProperty('disabled', true);
+    expect(
+      within(sharedSection).getByRole('switch', { name: 'Full screen (primary-screen)' })
+    ).toHaveProperty('disabled', true);
 
     expect(await within(sharedSection).findByText('Safari')).toBeTruthy();
     fireEvent.click(within(sharedSection).getByLabelText('Safari'));
