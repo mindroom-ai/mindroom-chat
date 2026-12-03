@@ -101,10 +101,17 @@ const createPreferenceStore = (userId: string) => {
 
   if (key) {
     preferenceAtom.onMount = (setValue) => {
-      setValue(readCurrent);
+      const refresh = () => {
+        setValue((cached) => {
+          const next = readCurrent(cached);
+          checkedRaw = next.raw;
+          return next;
+        });
+      };
+      refresh();
       if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
       const handleStorage = (event: StorageEvent) => {
-        if (event.key === null || event.key === key) setValue(readCurrent);
+        if (event.key === null || event.key === key) refresh();
       };
       window.addEventListener('storage', handleStorage);
       return () => window.removeEventListener('storage', handleStorage);

@@ -249,6 +249,23 @@ describe('account computer service preference', () => {
     }
   });
 
+  it('does not reuse an externally saved preference removed while the account was inactive', () => {
+    const store = createStore();
+    const preference = getComputerServicePreferenceAtom(ALICE);
+    const stop = store.sub(preference, () => undefined);
+    try {
+      expect(store.get(preference)).toBeNull();
+      localStorage.setItem(aliceKey, '"https://one.example"');
+      window.dispatchEvent(new StorageEvent('storage', { key: aliceKey }));
+      expect(store.get(preference)).toBe('https://one.example');
+    } finally {
+      stop();
+    }
+
+    localStorage.removeItem(aliceKey);
+    expect(store.get(getComputerServicePreferenceAtom(ALICE))).toBeNull();
+  });
+
   it('reports unavailable storage and keeps the current endpoint', () => {
     const store = createStore();
     const preference = getComputerServicePreferenceAtom(ALICE);
