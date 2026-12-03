@@ -515,7 +515,9 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       !paused &&
       (peopleListOpened === room.roomId ||
         (threadFilterState.people?.length ?? 0) > 0 ||
-        (hasMindroomAgents && isRestrictedTriState(viewState.requestedThreadFilterState.agent))),
+        (hasMindroomAgents &&
+          !threadIndex.isAgentDm &&
+          isRestrictedTriState(viewState.requestedThreadFilterState.agent))),
     onApplyThreadRelations: applyThreadRelations,
     onStoreThreadSummary: props.onStoreThreadSummary,
     beginThreadCacheWrite,

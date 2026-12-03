@@ -5,6 +5,7 @@ import {
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { useIsAgentDirectRoom } from '../../matrix/hooks/useIsAgentDirectRoom';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import {
   applyParsedThreadFilterQuery,
@@ -39,6 +40,8 @@ vi.mock('../../schedules/useScheduledTaskEvents', () => ({
 vi.mock('../../event-store/threads/useThreadLastActivityTs', () => ({
   getThreadLastActivityTs: () => 0,
 }));
+
+vi.mock('../../matrix/hooks/useIsAgentDirectRoom', () => ({ useIsAgentDirectRoom: vi.fn() }));
 
 vi.mock('../../threads/overview/useThreadWritersBackfill', () => ({
   useThreadWritersBackfill: vi.fn(),
@@ -149,6 +152,7 @@ importBeforeTests(() => import('../RoomTimeline'));
 describe('RoomTimeline filter query wiring', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.mocked(useIsAgentDirectRoom).mockReturnValue(false);
     scheduledEventsByType.clear();
     threadStreamingStateMock.clear();
     stateEventsByTypeMock.clear();
@@ -188,6 +192,20 @@ describe('RoomTimeline filter query wiring', () => {
       }
     }
   );
+
+  it('skips agent-triggered writer backfill in agent DMs but still fetches for People', async () => {
+    vi.mocked(useIsAgentDirectRoom).mockReturnValue(true);
+    const { renderer, update } = await setup();
+    const backfill = vi.mocked(useThreadWritersBackfill);
+    try {
+      await update((prev) => ({ ...prev, agent: 'include' }));
+      expect(backfill).toHaveBeenLastCalledWith(expect.objectContaining({ fetchMissing: false }));
+      await update((prev) => ({ ...prev, people: ['@alice:example.org'] }));
+      expect(backfill).toHaveBeenLastCalledWith(expect.objectContaining({ fetchMissing: true }));
+    } finally {
+      act(() => renderer.unmount());
+    }
+  });
 
   it('applies structured DSL filters immediately without a second parse pass', async () => {
     const { overview, renderer, streamingId, scheduledId, plainId, type, settle } = await setup();

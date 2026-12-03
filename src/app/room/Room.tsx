@@ -49,8 +49,7 @@ import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { MembersDrawer } from '../members/MembersDrawer';
 import { ensureActiveRunsPowerLevel } from '../matrix/createRoom';
 import { hasActiveMindroomAgent } from '../matrix/protocol/agentIdentity';
-import { isAgentDirectRoom } from '../matrix/protocol/agentDirectRoom';
-import { useMDirectContent } from '../matrix/state/mDirectList';
+import { useIsAgentDirectRoom } from '../matrix/hooks/useIsAgentDirectRoom';
 import { useMembersDrawer } from '../members/useMembersDrawer';
 import { ResizableMembersPanel } from '../members/ResizableMembersPanel';
 import { PanelRow, useMembersOverlay } from '../members/PanelRow';
@@ -274,10 +273,10 @@ function RoomContent() {
   const clientConfig = useClientConfig();
   const [membersOpen, setMembersOpen] = useMembersDrawer();
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
-  const mDirect = useMDirectContent();
+  const isAgentDm = useIsAgentDirectRoom(room);
   const hasMindroomAgents = useMemo(
-    () => hasActiveMindroomAgent(members) || isAgentDirectRoom(room, mDirect),
-    [members, room, mDirect]
+    () => isAgentDm || hasActiveMindroomAgent(members),
+    [isAgentDm, members]
   );
   const {
     viewMode: chosenViewMode,

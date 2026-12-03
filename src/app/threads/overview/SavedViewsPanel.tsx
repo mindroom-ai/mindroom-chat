@@ -243,6 +243,7 @@ export function SavedViewsPanel({
           applyButton(
             t(label),
             {
+              // Keep room defaults so the Agents only preset matches the toolbar robot.
               ...('agent' in filter ? defaults : createDefaultThreadFilterState()),
               sortBy: defaults.sortBy,
               sortDirection: defaults.sortDirection,

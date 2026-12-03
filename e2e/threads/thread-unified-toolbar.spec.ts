@@ -73,7 +73,7 @@ const setFixtureTime = async (page: Page, now: Date, timestamps: Map<string, num
   });
 };
 
-const openRoom = async (page: Page) => {
+const openRoom = async (page: Page, cleanupEligible = false) => {
   const reader = await registerDisposableUser(
     `toolbar_${randomUUID().slice(0, 8)}`,
     'toolbar-spec-password'
@@ -146,8 +146,9 @@ const openRoom = async (page: Page) => {
   const older = await seed(
     'Draft a planting guide',
     'The seed list is ready to check.',
-    8 * DAY_MS,
-    'planning'
+    (cleanupEligible ? 35 : 8) * DAY_MS,
+    'planning',
+    cleanupEligible ? 'read' : undefined
   );
   const done = await seed(
     'Order new garden labels',
@@ -635,7 +636,7 @@ test.describe('375 px', () => {
 
   test('the phone toolbar stays on one row while chips wrap inside Filters', async ({ page }) => {
     await seedSettings(page, { useSystemTheme: false, themeId: 'light-theme' });
-    const { overview, toolbar } = await openRoom(page);
+    const { overview, toolbar, compact } = await openRoom(page, true);
     await expect(page.locator('body')).toHaveClass(/\blight-theme\b/);
     const barHeight = (await overview.boundingBox())!.height;
     const expectSingleRow = async () => {
@@ -651,6 +652,24 @@ test.describe('375 px', () => {
       expect(dimensions.documentWidth).toBeLessThanOrEqual(375);
       expect((await overview.boundingBox())!.height).toBe(barHeight);
     };
+    const robot = toolbar.getByRole('button', { name: 'Agents only' });
+    await robot.tap();
+    await expect(robot).toHaveAttribute('aria-pressed', 'true');
+    const toolbarCleanup = toolbar.locator('[data-stale-cleanup-trigger="toolbar"]');
+    await expect(toolbarCleanup).toHaveCount(1);
+    await expect(toolbarCleanup).toBeHidden();
+    await expectSingleRow();
+    const review = compact.locator('[data-stale-cleanup-trigger="divider"]');
+    await expect(review).toBeVisible();
+    await review.tap();
+    const cleanupDialog = page.getByRole('dialog', { name: 'Resolve inactive threads' });
+    await expect(
+      cleanupDialog.getByRole('checkbox', { name: 'Draft a planting guide' })
+    ).toBeChecked();
+    await cleanupDialog.getByRole('button', { name: 'Close' }).tap();
+    await expect(cleanupDialog).toBeHidden();
+    await robot.tap();
+    await expect(robot).toHaveAttribute('aria-pressed', 'false');
     await expectSingleRow();
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
     const barY = (await toolbar.boundingBox())!.y;

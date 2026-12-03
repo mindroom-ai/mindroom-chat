@@ -11,6 +11,8 @@ import {
 } from '../../ui/styles/Glass.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
+const PHONE_BAR = '(max-width: 26rem)';
+
 export const Overview = style([
   glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
   glassFloating,
@@ -20,7 +22,7 @@ export const Overview = style([
     margin: `${config.space.S200} ${config.space.S300}`,
     // Leave room for the quick toggles and split Clear without shrinking their touch targets.
     '@media': {
-      '(max-width: 26rem)': { marginInline: config.space.S100, paddingInline: config.space.S100 },
+      [PHONE_BAR]: { marginInline: config.space.S100, paddingInline: config.space.S100 },
     },
     position: 'relative',
     minWidth: 0,
@@ -33,6 +35,8 @@ export const Overview = style([
 /** At this toolbar width, layout options and toggles fold to their icons. */
 export const NARROW_BAR = '(max-width: 40rem)';
 export const TIGHT_BAR = '(max-width: 36rem)';
+// Fold quick filters and cleanup copy when the desktop members drawer crowds the toolbar.
+const COMPACT_LABEL_BAR = '(max-width: 50rem)';
 const toolbarGap = createVar();
 
 export const ToolbarHeader = style({
@@ -49,13 +53,19 @@ export const ToolbarHeader = style({
   columnGap: toolbarGap,
   rowGap: config.space.S100,
   '@media': {
-    '(max-width: 26rem)': { vars: { [toolbarGap]: toRem(2) } },
+    [PHONE_BAR]: { vars: { [toolbarGap]: toRem(2) } },
     '(pointer: coarse)': { rowGap: config.space.S300 },
   },
 });
 
+export const ToolbarWithCleanup = style({});
 export const BarToggleLabel = style({
-  '@container': { [NARROW_BAR]: { display: 'none' } },
+  '@container': {
+    [NARROW_BAR]: { display: 'none' },
+    [COMPACT_LABEL_BAR]: {
+      selectors: { [`${ToolbarWithCleanup} &`]: { display: 'none' } },
+    },
+  },
 });
 
 export const TightTriggerLabel = style({
@@ -188,17 +198,16 @@ export const SortButtonActive = style({
   },
 });
 
-/**
- * Below this toolbar width the cleanup pill keeps only its check and count (List with the
- * members panel open at 1440 px), so Search stays on the toolbar's single row.
- */
-const CLEAN_UP_BAR = '(max-width: 50rem)';
 export const CleanUpLabel = style({
-  '@container': { [CLEAN_UP_BAR]: { display: 'none' } },
+  '@container': { [COMPACT_LABEL_BAR]: { display: 'none' } },
 });
 
 // A toolbar chip whose check carries the accent: an offer, not a filter that is on.
 export const CleanUpButton = style({ fontVariantNumeric: 'tabular-nums' });
+// Compact List and Group keep their in-list cleanup actions on phones.
+export const CompactCleanUpButton = style({
+  '@container': { [PHONE_BAR]: { display: 'none' } },
+});
 export const CleanUpIcon = style({ color: color.Primary.Main });
 
 export const PauseButtonActive = style({

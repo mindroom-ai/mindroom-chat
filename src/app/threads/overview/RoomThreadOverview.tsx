@@ -319,6 +319,7 @@ export function RoomThreadOverview({
     />
   );
 
+  const cleanup = staleCleanup && staleCleanup.count > 0 ? staleCleanup : undefined;
   const agentsOnlyLabel = t('allThreads.views.agentsOnly');
   const agentsOnlySwitch = hasMindroomAgents && onToggleAgentsOnly && (
     <ThreadBarToggle
@@ -341,7 +342,7 @@ export function RoomThreadOverview({
       {liveRegion}
       {/* Single-line toolbar */}
       <div
-        className={css.ToolbarHeader}
+        className={classNames(css.ToolbarHeader, cleanup && css.ToolbarWithCleanup)}
         role="toolbar"
         aria-label={t('mindroomUi.threads.roomThreadOverview.threadFilters')}
       >
@@ -415,7 +416,7 @@ export function RoomThreadOverview({
           onUpdate={onUpdateFilters}
           onClear={onReset}
         />
-        {staleCleanup && staleCleanup.count > 0 && (
+        {cleanup && (
           <TooltipProvider
             position="Bottom"
             align="Center"
@@ -423,8 +424,8 @@ export function RoomThreadOverview({
               <Tooltip style={{ maxWidth: toRem(220) }}>
                 <Text size="T200">
                   {t('staleThreads.cleanUpHint', {
-                    count: staleCleanup.count,
-                    days: staleCleanup.days,
+                    count: cleanup.count,
+                    days: cleanup.days,
                   })}
                 </Text>
               </Tooltip>
@@ -434,10 +435,14 @@ export function RoomThreadOverview({
               <button
                 ref={triggerRef}
                 type="button"
-                className={classNames(css.SortButton, css.CleanUpButton)}
-                aria-label={`${t('staleThreads.cleanUp')} · ${new Intl.NumberFormat(i18n.language).format(staleCleanup.count)}`}
+                className={classNames(
+                  css.SortButton,
+                  css.CleanUpButton,
+                  view === 'compact' && css.CompactCleanUpButton
+                )}
+                aria-label={`${t('staleThreads.cleanUp')} · ${new Intl.NumberFormat(i18n.language).format(cleanup.count)}`}
                 data-stale-cleanup-trigger="toolbar"
-                onClick={(event) => staleCleanup.onOpen(event.currentTarget)}
+                onClick={(event) => cleanup.onOpen(event.currentTarget)}
               >
                 <IconCheck
                   style={iconSizeStyle(14)}
@@ -449,7 +454,7 @@ export function RoomThreadOverview({
                   {t('staleThreads.cleanUp')} ·
                 </Text>
                 <Text size="T200">
-                  {new Intl.NumberFormat(i18n.language).format(staleCleanup.count)}
+                  {new Intl.NumberFormat(i18n.language).format(cleanup.count)}
                 </Text>
               </button>
             )}

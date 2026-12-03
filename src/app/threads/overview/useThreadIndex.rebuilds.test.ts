@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createElement, type PropsWithChildren } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import {
   createClient,
@@ -15,6 +16,7 @@ import {
 } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 
 const state = vi.hoisted(() => ({
@@ -75,6 +77,8 @@ import { useThreadOverviewRefreshCounter } from './threadOverviewRefreshCounter'
 
 let mx: MatrixClient;
 let room: Room;
+const wrapper = ({ children }: PropsWithChildren) =>
+  createElement(MatrixClientProvider, { value: mx }, children);
 
 const root = (eventId: string, sender = '@alice:server') =>
   new MatrixEvent({
@@ -129,7 +133,7 @@ describe('useThreadIndex record builds', () => {
     expect(state.pinnedIds.map((id) => room.getThread(id))).toEqual([null, null]);
 
     const fixed = options();
-    const { result, rerender } = renderHook(useThreadIndex, { initialProps: fixed });
+    const { result, rerender } = renderHook(useThreadIndex, { initialProps: fixed, wrapper });
     expect(result.current.compactOverviewOrdering.displayOrderedIds).toEqual(['$other', '$mine']);
 
     rerender({
@@ -141,7 +145,7 @@ describe('useThreadIndex record builds', () => {
 
   it('builds no record again when only the thread list stops loading', () => {
     const fixed = options();
-    const { result, rerender } = renderHook(useThreadIndex, { initialProps: fixed });
+    const { result, rerender } = renderHook(useThreadIndex, { initialProps: fixed, wrapper });
     expect(result.current.compactThreadRootData.ids).toEqual(['$root']);
     expect(result.current.threadListSettled).toBe(false);
     const builds = vi.mocked(buildThreadIndexRecordMaps).mock.calls.length;
@@ -157,7 +161,7 @@ describe('useThreadIndex record builds', () => {
 
   it('counts are not settled on the render that turns the thread list off', () => {
     state.list = { ...state.list, loading: false, loadedSuccessfully: true };
-    const { result, rerender } = renderHook(useThreadIndex, { initialProps: options() });
+    const { result, rerender } = renderHook(useThreadIndex, { initialProps: options(), wrapper });
     expect(result.current.threadListSettled).toBe(true);
     // The unfiltered Threads view lists no thread list. Its first render still reads the list's
     // last load, which the list resets only after that render.
@@ -167,7 +171,7 @@ describe('useThreadIndex record builds', () => {
 
   it('keeps no record from before a thread was open', () => {
     const fixed = options();
-    const { result, rerender } = renderHook(useThreadIndex, { initialProps: fixed });
+    const { result, rerender } = renderHook(useThreadIndex, { initialProps: fixed, wrapper });
     const before = result.current.compactThreadRecordMap.get('$root');
     expect(before).toBeDefined();
 
@@ -184,15 +188,18 @@ describe('useThreadIndex record builds', () => {
     state.pinnedEvents = [root('$a'), root('$b')];
     const fixed = options();
     let first: ReadonlyMap<string, unknown> | undefined;
-    const hook = renderHook(() => {
-      const { overviewRefreshCounter, overviewChanges } = useThreadOverviewRefreshCounter(
-        room,
-        undefined
-      );
-      const index = useThreadIndex({ ...fixed, overviewRefreshCounter, overviewChanges });
-      first ??= index.compactThreadRecordMap;
-      return index;
-    });
+    const hook = renderHook(
+      () => {
+        const { overviewRefreshCounter, overviewChanges } = useThreadOverviewRefreshCounter(
+          room,
+          undefined
+        );
+        const index = useThreadIndex({ ...fixed, overviewRefreshCounter, overviewChanges });
+        first ??= index.compactThreadRecordMap;
+        return index;
+      },
+      { wrapper }
+    );
     const records = () => hook.result.current.compactThreadRecordMap;
     expect([...records().keys()]).toEqual(['$b', '$a']);
     // The listeners count once when they start, which builds every record again: the room may

@@ -29,7 +29,9 @@ export const SplitClear = style([
   SplitFilterButton,
   {
     inlineSize: `calc(${TOOLBAR_CONTROL_SIZE} - 2 * ${config.borderWidth.B300})`,
-    '@container': { [TIGHT_BAR]: { inlineSize: TIGHT_CONTROL_SIZE } },
+    '@container': {
+      [TIGHT_BAR]: { inlineSize: `calc(${TIGHT_CONTROL_SIZE} - 2 * ${config.borderWidth.B300})` },
+    },
     flexShrink: 0,
     justifyContent: 'center',
     selectors: { '&&': { paddingInline: 0 } },

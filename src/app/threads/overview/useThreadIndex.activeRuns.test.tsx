@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
 import { classifyThreadWorkflow } from '../../event-store/threads/threadWorkflow';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
 import { buildThreadIndexRecordMaps } from './threadIndexRecords';
 import { useThreadIndex } from './useThreadIndex';
@@ -188,7 +189,11 @@ describe('useThreadIndex active_runs', () => {
     // Start with active_runs already active so base records are built with isStreaming: true.
     await room.addLiveEvents([activeRuns([{ thread_id: '$root' }])], { addToState: true });
     act(() => {
-      renderer = create(<Probe />);
+      renderer = create(
+        <MatrixClientProvider value={client}>
+          <Probe />
+        </MatrixClientProvider>
+      );
     });
     expect(latest.normalThreadRecordMap.get('$root')?.status.isStreaming).toBe(true);
     expect(latest.compactThreadRecordMap.get('$root')?.status.isStreaming).toBe(true);
