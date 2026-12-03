@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { Box, Button, Icon, Icons, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { revealDirectionControls } from '../../ui/directional';
+import { ownDirectionBlock, revealDirectionControls } from '../../ui/directional';
 import type { PreviewAuthor, PreviewPost, PreviewQuote } from './normalizePreview';
 import { external } from './UrlPreview';
 import { PostMedia, PreviewImage, PreviewPicture } from './UrlPreviewMedia';
@@ -41,7 +41,7 @@ function Author({
             />
           )}
         </Box>
-        <Text truncate size="B300" priority="300">
+        <Text truncate size="B300" priority="400">
           {author.handle && `@${revealDirectionControls(author.handle)}`}
           {date && Number.isFinite(date.getTime()) && (
             <>
@@ -68,20 +68,21 @@ function Quote({ quote }: { quote: PreviewQuote }) {
     >
       <Box direction="Column" gap="100" style={{ minInlineSize: 0 }}>
         <Author author={quote.author} createdAt={quote.createdAt} small />
-        <Text size="T200" priority="300" className={`${css.PostText} ${css.Clamp({ lines: 4 })}`}>
+        <Text
+          size="T200"
+          priority="400"
+          className={`${css.PostText} ${css.Clamp({ lines: 4 })}`}
+          {...ownDirectionBlock}
+        >
           {revealDirectionControls(quote.text)}
         </Text>
         {quote.host && (
-          <Text size="B300" priority="300" className={css.Destination}>
+          <Text size="B300" priority="400" className={css.Destination}>
             <bdi>{revealDirectionControls(quote.host)}</bdi>
           </Text>
         )}
       </Box>
-      {quote.thumbnail && (
-        <span className={css.QuoteThumb}>
-          <PreviewPicture mxc={quote.thumbnail} size="square" />
-        </span>
-      )}
+      <PreviewPicture mxc={quote.thumbnail} size="square" wrapperClassName={css.QuoteThumb} />
     </Box>
   );
 }
@@ -101,7 +102,9 @@ export function SocialPostCard({
   const [expanded, setExpanded] = useState(false);
   const textId = useId();
   const platform = post.platform === 'x' ? 'X' : 'Bluesky';
-  const body = post.text || (compact ? post.quote?.text : undefined);
+  const compactQuote = compact && !post.text ? post.quote : undefined;
+  const body = post.text || compactQuote?.text;
+  const quotedAuthor = compactQuote?.author;
   const long = post.text.length > 380 || post.text.split('\n', 9).length > 8;
   const lines = compact ? 3 : long && !expanded ? 8 : undefined;
   const thumb = compact
@@ -113,12 +116,7 @@ export function SocialPostCard({
       {thumb?.kind === 'image' ? (
         <PreviewImage mxc={thumb.url} alt={thumb.alt} size="square" className={mediaCss.Square} />
       ) : (
-        compact &&
-        poster && (
-          <div className={mediaCss.Square}>
-            <PreviewPicture mxc={poster} size="square" />
-          </div>
-        )
+        compact && <PreviewPicture mxc={poster} size="square" wrapperClassName={mediaCss.Square} />
       )}
       <Box className={css.Body} direction="Column" gap={compact ? '100' : '200'}>
         <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
@@ -127,14 +125,27 @@ export function SocialPostCard({
             {platform}
           </Text>
         </Box>
-        {body && (
+        {(body || quotedAuthor) && (
           <Text
             as="p"
             size="T300"
+            priority="400"
             id={textId}
             className={`${css.PostText} ${lines ? css.Clamp({ lines }) : ''}`}
+            {...ownDirectionBlock}
           >
-            {revealDirectionControls(body)}
+            {quotedAuthor && (
+              <>
+                <bdi>
+                  {revealDirectionControls(
+                    quotedAuthor.handle ? `@${quotedAuthor.handle}` : quotedAuthor.name
+                  )}
+                  {body ? ':' : ''}
+                </bdi>
+                {body ? ' ' : ''}
+              </>
+            )}
+            {body && revealDirectionControls(body)}
           </Text>
         )}
         {!compact && long && (
@@ -155,7 +166,7 @@ export function SocialPostCard({
         {!compact && <PostMedia media={post.media} title={platform} />}
         {!compact && post.quote && <Quote quote={post.quote} />}
         <Box justifyContent="SpaceBetween" gap="200" style={{ minInlineSize: 0 }}>
-          <Text size="B300" priority="300" className={css.Destination}>
+          <Text size="B300" priority="400" className={css.Destination}>
             <bdi>{revealDirectionControls(host)}</bdi>
           </Text>
           {!compact && (
@@ -164,7 +175,7 @@ export function SocialPostCard({
               href={url}
               {...external}
               size="B300"
-              priority="300"
+              priority="400"
               className={css.Link}
               style={{ flexShrink: 0 }}
             >

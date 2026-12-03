@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRef } from 'react';
+import { createRef, type ReactNode } from 'react';
 import {
   EventStatus,
   MatrixEvent,
@@ -87,6 +87,11 @@ const openRoomSettings = vi.hoisted(() => vi.fn());
 // The shared harness already bypasses plugin renderers; exercise the agent's body without booting plugins.
 vi.mock('../../plugins/messageBodyFormatters', () => ({
   useMessageBodyFormatter: () => undefined,
+}));
+vi.mock('../../messages/url-preview/UrlPreviewCard', () => ({
+  UrlPreviewCard: ({ url }: { url: string }) =>
+    url.startsWith('https://youtu.be/') ? <button type="button" aria-label="Play video" /> : null,
+  UrlPreviewHolder: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 // Its own test draws it; here only which row shows it counts.
 vi.mock('../../messages/ModelChangeMarker', () => ({ ModelChangeMarker: () => null }));
@@ -301,6 +306,41 @@ importBeforeTests(async () => {
   ({ RenderMessageContent: ReplyBody } = await vi.importActual<
     typeof import('../../messages/content/RenderMessageContent')
   >('../../messages/content/RenderMessageContent'));
+});
+
+it('folds long thread text without clipping the YouTube preview or its Play button', async () => {
+  messageContentMock.render = (_, props) => (
+    <ClientConfigProvider value={{}}>
+      <ReplyBody {...props} />
+    </ClientConfigProvider>
+  );
+  settingsState.urlPreview = true;
+  const url = 'https://youtu.be/ExAmplE_0-1';
+  const body = `Field notes\n${'A line of text for the trail guide.\n'.repeat(40)}${url}`;
+  const event = makeEvent('$with-video', {
+    sender: '@reader:example.org',
+    threadRootId: '$thread',
+    content: {
+      msgtype: 'm.text',
+      body,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p>Field notes</p><p>${'A line of text for the trail guide.<br>'.repeat(40)}${url}</p>`,
+    },
+  }) as unknown as MatrixEvent;
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    ({ renderer } = await mountFeature([rowFor(event)], '$thread'));
+  });
+
+  const text = renderer.root.findByProps({ 'data-expanded': false });
+  expect(text.props.style).toMatchObject({ maxHeight: '11em', overflow: 'hidden' });
+  expect(text.findAllByType('p').some((node) => node.children.includes('Field notes'))).toBe(true);
+  expect(renderer.root.findByProps({ 'aria-controls': text.props.id }).props['aria-expanded']).toBe(
+    false
+  );
+  const play = { 'aria-label': 'Play video' };
+  expect(renderer.root.findAllByProps(play).some((node) => node.type === 'button')).toBe(true);
+  expect(text.findAllByProps(play)).toHaveLength(0);
 });
 
 describe('steered reply seam', () => {

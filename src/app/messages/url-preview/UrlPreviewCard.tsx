@@ -55,7 +55,7 @@ export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(
         : undefined;
     const lines = compact || variant === 'compact' ? 2 : 4;
     return (
-      <UrlPreview key={destination} ref={ref} {...props} rich={rich}>
+      <UrlPreview ref={ref} {...props} rich={rich}>
         {post ? (
           <SocialPostCard post={post} url={destination} host={host} compact={compact} />
         ) : (
@@ -93,10 +93,13 @@ export const UrlPreviewCard = as<'div', UrlPreviewCardProps>(
               <Text size="B300" priority="300" className={css.Destination}>
                 <bdi>{revealDirectionControls(host)}</bdi>
                 {siteName && siteName.toLowerCase() !== host.toLowerCase() && (
-                  <span className={css.Publisher}>
-                    {' · '}
-                    <bdi>{revealDirectionControls(siteName)}</bdi>
-                  </span>
+                  <>
+                    {' '}
+                    <span className={css.Publisher}>
+                      {'· '}
+                      <bdi>{revealDirectionControls(siteName)}</bdi>
+                    </span>
+                  </>
                 )}
               </Text>
               <Text
@@ -228,6 +231,7 @@ export const UrlPreviewHolder = as<'div'>(({ children, style, ...props }, ref) =
       direction="Column"
       style={{
         position: 'relative',
+        maxInlineSize: '100%',
         marginTop: overflow.hasCards ? config.space.S200 : '0px',
         ...style,
       }}

@@ -8,7 +8,7 @@ import type { JSDOM } from 'jsdom';
 import { UrlPreviewCard } from './UrlPreviewCard';
 import { ImageOverlay } from '../content/ImageOverlay';
 import { Rich, Clamp } from './UrlPreview.css';
-import { Grid, PlayButton, TallTile } from './UrlPreviewCard.css';
+import { Grid, Media, PlayButton, Square, TallTile } from './UrlPreviewCard.css';
 import type { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
 import type { FetchedAvatar } from '../../avatars/avatarMedia';
 
@@ -142,11 +142,11 @@ describe('UrlPreviewCard', () => {
   });
 
   it.each([
-    ['unknown', 256],
-    [640, 960],
+    ['unknown', 256, 256],
+    [640, 800, 600],
   ] as const)(
     'uses a square or large banner for %s width and lazily loads the original',
-    async (width, size) => {
+    async (width, thumbnailWidth, thumbnailHeight) => {
       peekFetchedAvatar.mockImplementation((_mx, src) =>
         new URL(src).pathname.endsWith('/download/media.example/original')
           ? { objectUrl: 'blob:rasterized', downloadBlob: originalSvg }
@@ -159,8 +159,11 @@ describe('UrlPreviewCard', () => {
         'og:image:height': 360,
         'og:image:alt': 'Hand-drawn map',
       });
-      expect(container.firstElementChild?.matches(withClasses(Rich))).toBe(size === 960);
-      expect(container.querySelector('img')?.getAttribute('src')).toContain(`width=${size}`);
+      expect(container.firstElementChild?.matches(withClasses(Rich))).toBe(width === 640);
+      const src = new URL(container.querySelector('img')!.src);
+      expect(src.pathname).toContain('/thumbnail/');
+      expect(src.searchParams.get('width')).toBe(String(thumbnailWidth));
+      expect(src.searchParams.get('height')).toBe(String(thumbnailHeight));
       expect(mx.mxcUrlToHttp).not.toHaveBeenCalledWith(
         mxc('original'),
         undefined,
@@ -207,15 +210,45 @@ describe('UrlPreviewCard', () => {
     expect(container.querySelector('[data-overlay] img')).not.toBeNull();
   });
 
-  it('does not offer zoom for a failed or unavailable thumbnail', async () => {
-    await render({ 'og:image': mxc('broken') });
-    expect(container.querySelector('button')).not.toBeNull();
-    await act(async () => container.querySelector('img')?.dispatchEvent(new Event('error')));
+  it.each([false, true])(
+    'removes unavailable media but keeps the text (compact: %s)',
+    async (compact) => {
+      const wrapper = withClasses(compact ? Square : Media);
+      const data = {
+        'og:title': 'Guide',
+        'og:image': mxc('broken'),
+        'twitter:card': 'summary_large_image',
+      };
+      await render(data, article, compact);
+      expect(container.querySelector(`${wrapper} button`)).not.toBeNull();
+      await act(async () => container.querySelector('img')?.dispatchEvent(new Event('error')));
+      expect(container.querySelector(wrapper)).toBeNull();
+      expect(container.textContent).toContain('Guide');
+      mx.mxcUrlToHttp.mockReturnValue(null);
+      await render(
+        { ...data, 'og:title': 'No thumbnail', 'og:image': mxc('unavailable') },
+        'https://picture.example/',
+        compact
+      );
+      expect(container.querySelector(wrapper)).toBeNull();
+      expect(container.textContent).toContain('No thumbnail');
+      expect(overlay).not.toHaveBeenCalled();
+    }
+  );
+
+  it('reserves thumbnail space until an authenticated fetch fails', async () => {
+    let finish!: (image: undefined) => void;
+    avatarNeedsFetch.mockReturnValue(true);
+    fetchAvatar.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    await render({ 'og:image': mxc('pending'), 'og:title': 'Guide' });
+    expect(container.querySelector(withClasses(Square))).not.toBeNull();
     expect(container.querySelector('button')).toBeNull();
-    mx.mxcUrlToHttp.mockReturnValueOnce(null);
-    await render({ 'og:image': mxc('unavailable') }, 'https://picture.example/');
-    expect(container.querySelector('button')).toBeNull();
-    expect(overlay).not.toHaveBeenCalled();
+    await act(async () => finish(undefined));
+    expect(container.querySelector(withClasses(Square))).toBeNull();
   });
 
   it('renders a text-only card and displays direction controls rather than obeying them', async () => {
@@ -261,6 +294,10 @@ describe('UrlPreviewCard', () => {
       expect(frame?.title).toBe('Sample film');
       expect(frame?.hasAttribute('allowfullscreen')).toBe(true);
       expect(frame?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin');
+      expect(frame?.getAttribute('sandbox')).toBe(
+        'allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox'
+      );
+      expect(document.activeElement).toBe(frame);
     }
   );
 
@@ -320,6 +357,7 @@ describe('UrlPreviewCard', () => {
         autoplay: true,
         playsInline: true,
       });
+      expect(document.activeElement).toBe(container.querySelector('video'));
       await act(async () => root.render(null));
       expect(revokeUrl).toHaveBeenCalledWith('blob:preview-video');
       expect(download.mock.lastCall?.[2]?.signal?.aborted).toBe(true);
@@ -346,7 +384,7 @@ describe('UrlPreviewCard', () => {
       await render({ 'io.mindroom.preview': { ...post, media: pictures(count) } });
       const photos = container.querySelectorAll<HTMLImageElement>('img[alt^="Field photo"]');
       expect(photos).toHaveLength(count);
-      expect(photos[0]?.src).toContain(`width=${count === 1 ? 960 : 640}`);
+      expect(photos[0]?.src).toContain(`width=${count === 1 ? 800 : 640}`);
       if (count !== 1) expect(container.querySelector(withClasses(Grid({ count })))).not.toBeNull();
       expect(Boolean(container.querySelector(`.${TallTile}`))).toBe(count === 3);
       expect(container.querySelector<HTMLImageElement>('img[alt=""]')?.src).toContain('width=96');
@@ -378,10 +416,17 @@ describe('UrlPreviewCard', () => {
       );
       expect(container.textContent).toContain('social.example');
       expect(container.textContent).toContain('Quoted notes');
-      if (!compact)
-        expect(container.querySelector(`a[href="${quoteUrl}"]`)?.textContent).toContain(
-          'quoted.example'
+      if (compact) {
+        expect(container.querySelector('p[dir="auto"]')?.textContent).toBe(
+          'Quoted Author: Quoted notes'
         );
+      } else {
+        const quote = container.querySelector(`a[href="${quoteUrl}"]`);
+        expect(quote?.textContent).toContain('quoted.example');
+        expect(quote?.querySelector('[data-own-direction="block"][dir="auto"]')?.textContent).toBe(
+          'Quoted notes'
+        );
+      }
     }
   );
 

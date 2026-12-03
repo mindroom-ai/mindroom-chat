@@ -746,6 +746,13 @@ export const useTimelineMessageFeature = ({
         htmlReactParserOptions: rowHtmlReactParserOptions,
         openSenderProfile,
       } = getRoomRenderers(eventRoom);
+      // Put the fold on ordinary text itself, not on the separate URL preview row. A long-text
+      // sidecar still uses the outer fold to hydrate its full body only when needed.
+      const foldTextBody =
+        eventShowUrlPreview &&
+        collapseMode !== 'always-expanded' &&
+        TEXT_MSGTYPES.has(msgType) &&
+        !getLongTextMxcUri(content);
       const contentProps = {
         mEvent: event,
         eventId,
@@ -765,6 +772,7 @@ export const useTimelineMessageFeature = ({
         mediaAutoLoad: !!mediaAutoLoad,
         autoPreview: Boolean(mediaAutoLoad),
         wrapFileCaption: foldCaptionOnly ? wrapInFold : undefined,
+        wrapTextBody: foldTextBody ? wrapInFold : undefined,
         urlPreview: !!eventShowUrlPreview,
         htmlReactParserOptions: rowHtmlReactParserOptions,
         linkifyOpts: rowLinkifyOpts,
@@ -956,7 +964,7 @@ export const useTimelineMessageFeature = ({
                 collapseMode !== 'always-expanded' && TEXT_MSGTYPES.has(msgType) ? 'text' : 'block'
               }
             >
-              {foldCaptionOnly || inlinePastes
+              {foldCaptionOnly || foldTextBody || inlinePastes
                 ? renderContent(true)
                 : wrapInFold(({ loadFullContent }) => renderContent(loadFullContent))}
               {voiceTranscript}

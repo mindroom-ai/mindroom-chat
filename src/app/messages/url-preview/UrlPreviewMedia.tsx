@@ -10,11 +10,17 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { revealDirectionControls } from '../../ui/directional';
 import { ImageOverlay } from '../content/ImageOverlay';
+import { SERVER_THUMBNAIL_SIZE } from '../content/serverThumbnail';
 import type { PreviewMedia } from './normalizePreview';
 import { external } from './UrlPreview';
 import * as css from './UrlPreviewCard.css';
 
-const sizes = { hero: [960, 540], tile: [640, 480], square: [256, 256], avatar: [96, 96] } as const;
+const sizes = {
+  hero: [SERVER_THUMBNAIL_SIZE.width, SERVER_THUMBNAIL_SIZE.height],
+  tile: [640, 480],
+  square: [256, 256],
+  avatar: [96, 96],
+} as const;
 type Size = keyof typeof sizes;
 
 export function usePreviewPicture(mxc: string | undefined, size: Size) {
@@ -40,13 +46,15 @@ export function PreviewPicture({
   mxc,
   size,
   alt = '',
+  wrapperClassName,
 }: {
   mxc?: string;
   size: Size;
   alt?: string;
+  wrapperClassName?: string;
 }) {
-  const { imageSrc, onImageError } = usePreviewPicture(mxc, size);
-  return imageSrc ? (
+  const { imageSrc, loading, onImageError } = usePreviewPicture(mxc, size);
+  const picture = imageSrc ? (
     <img
       className={css.Picture}
       src={imageSrc}
@@ -54,6 +62,11 @@ export function PreviewPicture({
       onError={onImageError}
     />
   ) : null;
+  return wrapperClassName && (picture || loading) ? (
+    <span className={wrapperClassName}>{picture}</span>
+  ) : (
+    picture
+  );
 }
 
 function FullImage({ mxc, alt, close }: { mxc: string; alt: string; close: () => void }) {
@@ -95,23 +108,27 @@ export function PreviewImage({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const { imageSrc, onImageError } = usePreviewPicture(mxc, size);
+  const { imageSrc, loading, onImageError } = usePreviewPicture(mxc, size);
   const label = alt || t('sharedUi.urlPreview.openImage');
   const shownLabel = revealDirectionControls(label);
   return (
-    <div className={className} style={{ aspectRatio: ratio }}>
-      {imageSrc && (
-        <button
-          type="button"
-          className={css.Zoom}
-          aria-label={shownLabel}
-          onClick={() => setOpen(true)}
-        >
-          <img className={css.Picture} src={imageSrc} alt={shownLabel} onError={onImageError} />
-        </button>
+    <>
+      {(imageSrc || loading) && (
+        <div className={className} style={{ aspectRatio: ratio }}>
+          {imageSrc && (
+            <button
+              type="button"
+              className={css.Zoom}
+              aria-label={shownLabel}
+              onClick={() => setOpen(true)}
+            >
+              <img className={css.Picture} src={imageSrc} alt={shownLabel} onError={onImageError} />
+            </button>
+          )}
+        </div>
       )}
       {open && <FullImage mxc={mxc} alt={label} close={close} />}
-    </div>
+    </>
   );
 }
 
@@ -124,6 +141,13 @@ function PlayTriangle({ size = 20 }: { size?: number }) {
 }
 
 type Player = { embed: string; url: string } | { mxc: string; mimeType?: string };
+
+function focusPlayer(player: HTMLIFrameElement | HTMLVideoElement | null) {
+  // Don't steal focus if the reader moved to another control during the download.
+  if (player && player.ownerDocument.activeElement === player.ownerDocument.body) {
+    player.focus({ preventScroll: true });
+  }
+}
 
 /** Mount only after a click. The attachment repository authenticates and aborts the download. */
 function MxcPlayer({
@@ -160,10 +184,12 @@ function MxcPlayer({
     // Preview metadata has no captions field. The linked page may provide captions.
     // eslint-disable-next-line jsx-a11y/media-has-caption
     <video
+      ref={focusPlayer}
       className={css.Player}
       src={src}
       title={title}
       controls
+      tabIndex={0}
       autoPlay
       playsInline
       onError={retry}
@@ -205,12 +231,14 @@ export function PreviewPlayer({
     <div className={className}>
       {play && youtube && !externalPlayer ? (
         <iframe
+          ref={focusPlayer}
           className={css.Player}
           src={youtube.embed}
           title={caption}
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
           allowFullScreen
           referrerPolicy="strict-origin-when-cross-origin"
+          sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox"
         />
       ) : (
         <>

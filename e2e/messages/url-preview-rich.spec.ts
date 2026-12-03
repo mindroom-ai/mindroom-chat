@@ -106,6 +106,9 @@ for (const [theme, width] of [
     await expect(social.getByText('x.com', { exact: true })).toBeVisible();
     await expect(player.getByText('youtu.be', { exact: true })).toBeVisible();
     await expect(player.getByRole('link', { name: film['og:title'] })).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'The printed guide' }).getByRole('img')
+    ).toHaveAttribute('src', /\/thumbnail\/.*width=800&height=600/);
     await expect(page.locator('iframe')).toHaveCount(0);
     expect(embeds).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -131,13 +134,52 @@ for (const [theme, width] of [
     await expect(play.locator('svg > path')).toHaveCount(1);
     const playBox = await play.boundingBox();
     expect(playBox?.width).toBeCloseTo(playBox?.height ?? 0, 0);
-    await play.click();
+    await play.press('Enter');
     const src = 'https://www.youtube-nocookie.com/embed/ExAmplE_0-1?autoplay=1&rel=0&start=90';
-    await expect(player.locator('iframe')).toHaveAttribute('src', src);
+    const frame = player.locator('iframe');
+    await expect(frame).toHaveAttribute('src', src);
+    await expect(frame).toBeFocused();
     await expect.poll(() => embeds).toEqual([src]);
     await expect(player.frameLocator('iframe').getByText('Sample player')).toBeVisible();
   });
 }
+
+test('a folded text body leaves the preview fully visible and playable', async ({ page }) => {
+  await mockHomeserver(page);
+  await page.route('https://www.youtube-nocookie.com/**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<p>Sample player</p>' })
+  );
+  await page.goto(`${fixture}?folded`);
+  const row = page.getByRole('region', { name: 'A closer look at the stream' });
+  await expect(row.getByRole('button', { name: 'Show full message' })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  );
+  await row.getByRole('button', { name: 'Play video' }).click();
+  await expect(row.frameLocator('iframe').getByText('Sample player')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Show full message' })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  );
+});
+
+test('social metadata uses full body-text priority in Catppuccin Latte', async ({ page }) => {
+  await mockHomeserver(page);
+  await page.goto(`${fixture}?theme=catppuccinLatte`);
+  await expect(page.locator('html')).toHaveClass('catppuccinLatte-theme');
+  const social = page.getByRole('region', { name: 'Field notes from the reserve' });
+  const body = social.getByText(post['io.mindroom.preview'].text, { exact: true });
+  const opacity = await body.evaluate((el) => getComputedStyle(el).opacity);
+  const quote = social.getByRole('link', { name: /The footbridge trail is open again/ });
+  for (const label of [
+    social.locator('time').locator('..'),
+    social.getByText('x.com', { exact: true }).locator('..'),
+    quote.getByText(post['io.mindroom.preview'].quote.text, { exact: true }),
+    quote.getByText('social.example', { exact: true }).locator('..'),
+  ]) {
+    await expect(label).toHaveCSS('opacity', opacity);
+  }
+});
 
 test('does not send preview_url requests for links in an encrypted room with previews off', async ({
   page,

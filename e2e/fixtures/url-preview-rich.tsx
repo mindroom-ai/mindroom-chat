@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient, MatrixEvent, MemoryStore, Room } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
@@ -9,13 +10,13 @@ import '../../src/app/i18n/i18n';
 import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
-import { DarkTheme, LightTheme } from '../../src/app/theme/useTheme';
 import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
 import { useRoomMessageRenderers } from '../../src/app/timeline/message-rendering/useRoomMessageRenderers';
 import { RenderMessageContent } from '../../src/app/messages/content/RenderMessageContent';
+import { CollapsibleMessage } from '../../src/app/timeline/CollapsibleMessage';
 
 const params = new URLSearchParams(window.location.search);
-applyThemeToDom(params.get('theme') === 'dark' ? DarkTheme : LightTheme);
+applyThemeToDom({ id: `${params.get('theme') ?? 'light'}-theme` });
 // Unlike the app shell, this fixture has no timeline scroll container.
 document.documentElement.style.overflow = 'auto';
 document.body.style.overflow = 'visible';
@@ -47,6 +48,7 @@ const samples = [
   ['The printed guide', journal],
   ['Two ways to explore the reserve', `${x} and ${journal}`],
 ];
+const wrapTextBody = (body: ReactNode) => <CollapsibleMessage>{body}</CollapsibleMessage>;
 
 function Fixture() {
   const screen = useScreenSize();
@@ -73,11 +75,15 @@ function Fixture() {
         }}
       >
         {samples.map(([label, body]) => {
+          const folded = params.has('folded') && body === youtube;
           const event = new MatrixEvent({
             room_id: roomId,
             type: 'm.room.message',
             sender: userId,
-            content: { msgtype: 'm.text', body },
+            content: {
+              msgtype: 'm.text',
+              body: folded ? `${'Field notes.\n'.repeat(24)}${body}` : body,
+            },
           });
           return (
             <section key={label} aria-label={label} style={{ minInlineSize: 0 }}>
@@ -89,6 +95,7 @@ function Fixture() {
                 ts={1}
                 roomId={roomId}
                 getContent={<T,>() => event.getContent() as T}
+                wrapTextBody={folded ? wrapTextBody : undefined}
                 urlPreview={renderers.showUrlPreview}
                 htmlReactParserOptions={renderers.htmlReactParserOptions}
                 linkifyOpts={renderers.linkifyOpts}

@@ -86,6 +86,8 @@ type RenderMessageContentProps = BodyOptions & {
   autoPreview?: boolean;
   /** Fold a text file's caption separately from its drawer in the timeline. */
   wrapFileCaption?: (caption: ReactNode) => ReactNode;
+  /** Fold plain timeline text without clipping the previews it renders below the body. */
+  wrapTextBody?: (body: ReactNode) => ReactNode;
   /** Draw a hairline around attachments that sit on a surface of their own color. */
   outlineAttachment?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
@@ -134,6 +136,7 @@ function CoreMessageContent({
   mediaAutoLoad,
   autoPreview,
   wrapFileCaption,
+  wrapTextBody,
   urlPreview,
   outlineAttachment,
   highlightRegex,
@@ -207,6 +210,7 @@ function CoreMessageContent({
     htmlReactParserOptions,
     linkifyOpts,
     renderUrlsPreview,
+    wrapTextBody,
     hydrateLongText,
     readOnly,
     disableRunErrorUi,
@@ -389,7 +393,13 @@ function PluginMessageContent({
   renderer: { Component },
   event,
   fallback,
-}: MatchedRenderer & { event: PluginEvent; fallback: ReactElement }) {
+  wrapBody,
+}: MatchedRenderer & {
+  event: PluginEvent;
+  fallback: ReactElement;
+  wrapBody?: RenderMessageContentProps['wrapTextBody'];
+}) {
+  const body = <Component event={event} />;
   return (
     <ErrorBoundary
       fallbackRender={() => fallback}
@@ -402,7 +412,7 @@ function PluginMessageContent({
         reportBoundaryError(pluginFailure(tag, thrown), info.componentStack);
       }}
     >
-      <Component event={event} />
+      {wrapBody ? wrapBody(body) : body}
     </ErrorBoundary>
   );
 }
@@ -427,7 +437,7 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
   const plugin = useMessageRenderer(event, viewerId);
   const core = <CoreMessageContent {...props} pluginEvent={event} />;
   return plugin && event ? (
-    <PluginMessageContent {...plugin} event={event} fallback={core} />
+    <PluginMessageContent {...plugin} event={event} fallback={core} wrapBody={props.wrapTextBody} />
   ) : (
     core
   );
