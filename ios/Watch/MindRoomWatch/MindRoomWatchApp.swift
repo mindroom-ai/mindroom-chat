@@ -23,11 +23,16 @@ struct MindRoomWatchApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if let client = session.client, let userId = try? client.userId() {
-                    HomeView(client: client, userId: userId)
-                } else {
-                    ConnectView()
-                }
+                #if DEBUG
+                if E2EHooks.openCall == "preview" {
+                    AgentCallContent(name: "Atlas", phase: .active(.speaking), connectedAt: Date().addingTimeInterval(-48),
+                                     level: 0.13, muted: false, micDenied: false,
+                                     transcript: "I can walk you through the next step.",
+                                     mute: {}, end: {}, redial: {}, close: {})
+                } else { signedInContent }
+                #else
+                signedInContent
+                #endif
             }
             .environmentObject(session)
             .task { await start() }
@@ -48,8 +53,17 @@ struct MindRoomWatchApp: App {
         }
     }
 
+    @ViewBuilder private var signedInContent: some View {
+        if let client = session.client, let userId = try? client.userId() {
+            HomeView(client: client, userId: userId)
+        } else {
+            ConnectView()
+        }
+    }
+
     private func start() async {
         #if DEBUG
+        if E2EHooks.openCall == "preview" { return }
         // The simulator e2e run hands the credentials over in the launch environment; they replace any session.
         if let json = ProcessInfo.processInfo.environment["MINDROOM_WATCH_E2E_CREDENTIALS"],
            let dictionary = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],

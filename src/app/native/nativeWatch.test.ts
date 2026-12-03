@@ -7,6 +7,7 @@ import {
   onWatchSignedIn,
   sendWatchCredentials,
   sendWatchSecrets,
+  sendWatchServerConfig,
   signOutWatch,
 } from './nativeWatch';
 
@@ -14,6 +15,7 @@ const plugin = vi.hoisted(() => ({
   status: vi.fn(),
   sendCredentials: vi.fn(),
   sendSecrets: vi.fn(),
+  sendServerConfig: vi.fn(),
   signOut: vi.fn(),
   addListener: vi.fn(),
 }));
@@ -61,9 +63,11 @@ describe('native watch plugin', () => {
       reachable: false,
     });
     await sendWatchCredentials(credentials);
+    await sendWatchServerConfig({ userId: credentials.userId });
     await signOutWatch();
     expect(plugin.status).not.toHaveBeenCalled();
     expect(plugin.sendCredentials).not.toHaveBeenCalled();
+    expect(plugin.sendServerConfig).not.toHaveBeenCalled();
     expect(plugin.signOut).not.toHaveBeenCalled();
   });
 
@@ -105,6 +109,13 @@ describe('native watch plugin', () => {
     expect(listener).toHaveBeenCalledWith({ userId: '@bas:mindroom.chat', deviceId: 'WATCH' });
     stop();
     expect(remove).toHaveBeenCalled();
+  });
+
+  it('adds the link envelope to account-bound API config and preserves an explicit empty list', async () => {
+    setAvailable(true);
+    const config = { userId: credentials.userId, trustedApiOrigins: [] };
+    await sendWatchServerConfig(config);
+    expect(plugin.sendServerConfig).toHaveBeenCalledWith({ ...config, v: 1, kind: 'serverConfig' });
   });
 
   it('passes threads the watch hands off to the listener', async () => {

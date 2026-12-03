@@ -15,6 +15,7 @@ public class MindRoomWatchPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sendCredentials", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sendSecrets", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "sendServerConfig", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "signOut", returnType: CAPPluginReturnPromise)
     ]
 
@@ -71,6 +72,22 @@ public class MindRoomWatchPlugin: CAPPlugin, CAPBridgedPlugin {
             return call.reject("Not a secrets message", "INVALID")
         }
         let message: [String: Any] = ["v": 1, "kind": "secrets", "userId": userId, "bundle": bundle]
+        guard WatchLink.shared.send(message) else { return call.reject("No Apple Watch app to send to", "NO_WATCH") }
+        call.resolve()
+    }
+
+    @objc func sendServerConfig(_ call: CAPPluginCall) {
+        let defaultApiUrl = call.options["defaultApiUrl"]
+        let trustedApiOrigins = call.options["trustedApiOrigins"]
+        guard call.getInt("v") == 1, call.getString("kind") == "serverConfig",
+              let userId = call.getString("userId"), !userId.isEmpty,
+              defaultApiUrl == nil || defaultApiUrl is String,
+              trustedApiOrigins == nil || trustedApiOrigins is [String] else {
+            return call.reject("Not a server config message", "INVALID")
+        }
+        var message: [String: Any] = ["v": 1, "kind": "serverConfig", "userId": userId]
+        message["defaultApiUrl"] = defaultApiUrl
+        message["trustedApiOrigins"] = trustedApiOrigins
         guard WatchLink.shared.send(message) else { return call.reject("No Apple Watch app to send to", "NO_WATCH") }
         call.resolve()
     }

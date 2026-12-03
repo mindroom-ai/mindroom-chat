@@ -40,6 +40,7 @@ final class RoomModel: ObservableObject {
         }
     }
     @Published private(set) var gone = false
+    @Published private(set) var callServer: ResolvedCallServer?
     /// Display names of the room's members met so far.
     @Published private(set) var names: [String: String] = [:]
     private var timeline: Timeline?
@@ -60,6 +61,7 @@ final class RoomModel: ObservableObject {
     let trust: RoomTrust
     private var resolved: ResolvedRoots { trust.resolved }
     private var stateChanges: AnyCancellable?
+    private var callChanges: AnyCancellable?
     /// The list's root of each thread whose row is still what the list says (`ThreadListEntry`): the row is
     /// made again from it when the room's trust changes.
     private var unread: [String: JSON] = [:]
@@ -89,6 +91,24 @@ final class RoomModel: ObservableObject {
         feed = TimelineFeed { model?.scheduleRefresh() }
         stateChanges = trust.changed.sink { model?.stateChanged() }
         model = self
+        if let session = MatrixSession.shared {
+            callChanges = session.$serverConfig.combineLatest(trust.callStateRead.prepend(()))
+                .sink { [weak self] config, _ in self?.resolveCallServer(config: config) }
+        }
+    }
+
+    private func resolveCallServer(config: WatchServerConfig?) {
+        #if DEBUG
+        let next = E2EHooks.callServer ?? CallServerResolver.resolve(state: trust.callState, userId: userId, config: config)
+        #else
+        let next = CallServerResolver.resolve(state: trust.callState, userId: userId, config: config)
+        #endif
+        if callServer != next { callServer = next }
+    }
+
+    func callTarget(threadId: String? = nil) -> AgentCallTarget? {
+        guard !gone, let callServer else { return nil }
+        return AgentCallTarget(server: callServer, userId: userId, roomId: room.id(), threadId: threadId)
     }
 
     func start() async {
