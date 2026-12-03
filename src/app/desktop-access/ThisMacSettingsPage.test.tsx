@@ -355,12 +355,53 @@ describe('ThisMacSettingsPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Resume Control for code' }));
       expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith({
         controllerKey: 'ctrl:code',
-        agentName: 'code',
         mode: 'full',
+        resumeOnly: true,
       });
       expect(access.pair).not.toHaveBeenCalled();
       expect(await screen.findByText('Full Access active')).toBeTruthy();
       expect(screen.queryAllByText('Control paused')).toHaveLength(alsoPaused ? 1 : 0);
+    }
+  );
+
+  it.each(['screen off', 'shell off', 'stale status'] as const)(
+    'opens review instead of changing shared capabilities when resuming with %s',
+    async (state) => {
+      const paused = makeSnapshot({
+        permissions: {
+          accessibility: 'granted',
+          screen_recording: 'granted',
+          gui_permissions_ready: true,
+        },
+      });
+      paused.status!.bridge.state = 'observe_only';
+      if (state === 'screen off') paused.status!.config.allowed_app_ids = [];
+      if (state === 'shell off') paused.status!.config.shell_enabled = false;
+      const access = installDesktopAccess(paused);
+      if (state === 'stale status') {
+        vi.mocked(access.updateLimits).mockResolvedValueOnce({
+          ok: false,
+          code: 'FULL_ACCESS_REVIEW_REQUIRED',
+        });
+      }
+      const store = createStore();
+      render(
+        <Provider store={store}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <ThisMacSettingsPage requestClose={vi.fn()} />
+          </ScreenSizeProvider>
+        </Provider>
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Resume Control for code' }));
+      await waitFor(() =>
+        expect(store.get(desktopAccessModalAtom)).toEqual({
+          agentUserId: '@mindroom_code:example.org',
+          agentName: 'code',
+          resumeControllerKey: 'ctrl:code',
+        })
+      );
+      expect(access.updateLimits).toHaveBeenCalledTimes(state === 'stale status' ? 1 : 0);
     }
   );
 

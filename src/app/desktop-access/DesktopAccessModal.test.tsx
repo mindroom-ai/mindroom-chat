@@ -424,6 +424,68 @@ describe('DesktopAccessModal', () => {
     expect(timed.getAttribute('aria-checked')).toBe('true');
   });
 
+  it('opens Edit limits for the requested Resume controller and discloses the shared changes before Save', async () => {
+    const agentUserId = '@mindroom_code:example.org';
+    const access = makeDesktopAccessMock(
+      makeSnapshot({
+        controllers: ['first', 'second'].map((key) => ({
+          controller_key: key,
+          user_id: agentUserId,
+          device_id: key,
+          ed25519: 'test-key',
+          allowed_requester_ids: ['@alice:example.org'],
+          allowed_agent_names: ['code'],
+        })),
+        consent: {
+          first: { mode: 'full', grantedAt: 1000 },
+          second: { mode: 'full', grantedAt: 1000 },
+        },
+        accessibility: 'granted',
+        screenRecording: 'granted',
+        bridgeState: 'observe_only',
+        allowedAppIds: [],
+        shellEnabled: false,
+      })
+    );
+    mocks.mx = makeRoomClient([{ userId: agentUserId, name: 'Code' }]);
+    const store = createStore();
+    store.set(desktopAccessModalAtom, {
+      agentUserId,
+      agentName: 'code',
+      resumeControllerKey: 'second',
+    });
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+
+    const fullChoice = await screen.findByRole('radio', { name: 'Full Access until revoked' });
+    const shell = screen.getByRole('switch', { name: 'Allow shell commands on this Mac' });
+    const fullScreen = screen.getByRole('switch', { name: 'Full screen (primary-screen)' });
+    expect(fullChoice.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: 'Observe only' }));
+    expect(shell.getAttribute('aria-checked')).toBe('false');
+    expect(fullScreen.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(fullChoice);
+    expect(shell.getAttribute('aria-checked')).toBe('true');
+    expect(fullScreen.getAttribute('aria-checked')).toBe('true');
+    expect(
+      screen.getByText(/Saving Full Access turns on.*apply to all paired agents/)
+    ).toBeTruthy();
+    expect(screen.queryByText(/settings stay unchanged/)).toBeNull();
+    expect(access.updateLimits).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    await waitFor(() =>
+      expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith({
+        controllerKey: 'second',
+        agentName: 'code',
+        mode: 'full',
+        allowedAppIds: ['primary-screen'],
+        fileRoots: [],
+        shellEnabled: true,
+        shellAutoApproveUntilRevoked: true,
+      })
+    );
+  });
+
   it('runs pairAgentOnThisMac on Allow Full Access and shows Shell-ready banner, live Accessibility row, and Screen Recording relaunch button', async () => {
     const initial = makeSnapshot({ accessibility: 'missing', screenRecording: 'missing' });
     const paired = makeSnapshot({

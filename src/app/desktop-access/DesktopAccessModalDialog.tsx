@@ -48,6 +48,7 @@ export { extractAgentName, getRoomMindroomAgents };
 export type DesktopAccessModalProps = {
   mx: MatrixClient;
   agents: RoomMindroomAgent[];
+  resumeControllerKey?: string;
   runUia: UiaRunner;
   onClose: () => void;
   onLimitsOpenChange?: (open: boolean) => void;
@@ -57,6 +58,7 @@ export type DesktopAccessModalProps = {
 export function DesktopAccessModal({
   mx,
   agents,
+  resumeControllerKey,
   runUia,
   onClose,
   onLimitsOpenChange,
@@ -71,7 +73,9 @@ export function DesktopAccessModal({
   const [selectedAgent, setSelectedAgent] = useState<RoomMindroomAgent | null>(() =>
     agents.length === 1 ? (agents[0] ?? null) : null
   );
-  const [showLimits, setShowLimits] = useState(false);
+  const [limitsMode, setLimitsMode] = useState<'edit' | 'resume' | null>(
+    resumeControllerKey === undefined ? null : 'resume'
+  );
   const [justPaired, setJustPaired] = useState(false);
   const [step, setStep] = useState<DesktopPairingStep | null>(null);
   const [busyAction, setBusyAction] = useState<'pair' | 'update' | 'disconnect' | null>(null);
@@ -98,7 +102,7 @@ export function DesktopAccessModal({
     (ownership.kind === 'ready' && availableAgents.length === 1 ? availableAgents[0] : undefined);
   const ownedAgent = activeAgent && ownership.owned?.get(activeAgent.userId);
   const pairedController = activeAgent
-    ? findPairedController(snapshot, activeAgent.userId, requesterId)
+    ? findPairedController(snapshot, activeAgent.userId, requesterId, resumeControllerKey)
     : undefined;
   const needsReconnectForFull =
     !!pairedController && controllerNeedsReconnectForFullAccess(pairedController);
@@ -110,11 +114,13 @@ export function DesktopAccessModal({
           'Mac Computer Access is not available on this device.'
         )
       : undefined;
-  const limitsOpen = Boolean(showLimits && ownedAgent && !unavailable);
+  const limitsOpen = Boolean(
+    limitsMode && ownedAgent && !unavailable && (!resumeControllerKey || pairedController)
+  );
   useEffect(() => {
     onLimitsOpenChange?.(limitsOpen);
-    if (!limitsOpen && showLimits) setShowLimits(false);
-  }, [limitsOpen, onLimitsOpenChange, showLimits]);
+    if (!limitsOpen && limitsMode === 'edit') setLimitsMode(null);
+  }, [limitsMode, limitsOpen, onLimitsOpenChange]);
   const busy = busyAction !== null;
 
   const handleClose = () => {
@@ -146,7 +152,7 @@ export function DesktopAccessModal({
         controller.signal
       );
       setSnapshotOverride(next);
-      setShowLimits(false);
+      setLimitsMode(null);
       setJustPaired(true);
     } catch (cause) {
       if (cause instanceof AuthenticationCancelled || controller.signal.aborted) return;
@@ -209,7 +215,7 @@ export function DesktopAccessModal({
       void runPair(result.mode, result.limits);
       return;
     }
-    updateLimits(result.mode, result.limits, () => setShowLimits(false));
+    updateLimits(result.mode, result.limits, () => setLimitsMode(null));
   };
 
   const loadingLabel = dt(
@@ -227,7 +233,7 @@ export function DesktopAccessModal({
   const openLimits = () => {
     if (!activeAgent) return;
     setSelectedAgent(activeAgent);
-    setShowLimits(true);
+    setLimitsMode('edit');
     setError(null);
   };
 
@@ -248,7 +254,7 @@ export function DesktopAccessModal({
               : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
                   agent: activeAgent.displayName,
                 })
-            : pairedController
+            : pairedController || resumeControllerKey
               ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', {
                   agent: activeAgent.displayName,
                 })
@@ -259,6 +265,22 @@ export function DesktopAccessModal({
                 );
 
   const renderContent = () => {
+    if (resumeControllerKey && !pairedController) {
+      return (
+        <DesktopAccessBlocked
+          message={
+            snapshot
+              ? dt(
+                  'featureUi.desktopAccess.settings.resumeUnavailable',
+                  'This connection is no longer ready to resume.'
+                )
+              : loadingLabel
+          }
+          loading={!snapshot}
+          onClose={handleClose}
+        />
+      );
+    }
     if (
       agents.length === 0 ||
       (activeAgent ? !ownedAgent && !pairedController : availableAgents.length === 0)
@@ -300,7 +322,7 @@ export function DesktopAccessModal({
           onChoose={(agent) => {
             setSelectedAgent(agent);
             setError(null);
-            setShowLimits(false);
+            setLimitsMode(null);
             setJustPaired(false);
           }}
         />
@@ -330,6 +352,7 @@ export function DesktopAccessModal({
           agentUserId={activeAgent.userId}
           snapshot={snapshot}
           controllerKey={pairedController?.controller_key}
+          reviewingResume={limitsMode === 'resume'}
           needsReconnectForFull={needsReconnectForFull}
           progressText={progressText}
           busy={busy}
@@ -341,7 +364,7 @@ export function DesktopAccessModal({
           }
           onSave={handleSaveLimits}
           onCancel={() => {
-            setShowLimits(false);
+            setLimitsMode(null);
             setError(null);
           }}
         />
@@ -429,7 +452,7 @@ export function DesktopAccessModalDialog() {
   const [limitsOpen, setLimitsOpen] = useState(false);
 
   const modalKey = request
-    ? `${request.roomId ?? ''}:${request.agentUserId ?? ''}:${request.agentName ?? ''}`
+    ? `${request.roomId ?? ''}:${request.agentUserId ?? ''}:${request.agentName ?? ''}:${request.resumeControllerKey ?? ''}`
     : '';
 
   useEffect(() => {
@@ -479,6 +502,7 @@ export function DesktopAccessModalDialog() {
           key={modalKey}
           mx={mx}
           agents={agents}
+          resumeControllerKey={request.resumeControllerKey}
           runUia={runUia}
           onClose={close}
           onLimitsOpenChange={setLimitsOpen}

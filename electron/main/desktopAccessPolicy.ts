@@ -1,3 +1,8 @@
+import {
+  FULL_ACCESS_REVIEW_REQUIRED,
+  PRIMARY_SCREEN,
+  hasSharedFullAccessCapabilities,
+} from '../../src/app/lib/desktopAccessStatus';
 import type {
   DesktopAccessFinishSetupRequest,
   DesktopAccessHelperStatus,
@@ -45,7 +50,6 @@ export const hasLocalCapability = (config: DesktopAccessHelperStatus['config']):
   config.allowed_app_ids.length > 0 || config.file_roots.length > 0 || config.shell_enabled;
 
 const unique = (items: readonly string[]): string[] => [...new Set(items)];
-const PRIMARY_SCREEN = 'primary-screen';
 
 const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
   const sA = new Set(a);
@@ -349,6 +353,25 @@ export const applyUpdateLimits = async (
 ): Promise<void> => {
   const current = ctx.getLatest() ?? (await ctx.getStatus());
   const controllerKey = req.controllerKey ?? '';
+  if (req.resumeOnly) {
+    if (
+      !isBridgeRunning(current) ||
+      !isControllerFullAccessForStatus(ctx.loadConsent(), current, controllerKey)
+    ) {
+      throw new DesktopHelperError(
+        'RESUME_UNAVAILABLE',
+        'This connection is no longer ready to resume.'
+      );
+    }
+    if (!hasSharedFullAccessCapabilities(current.config)) {
+      throw new DesktopHelperError(
+        FULL_ACCESS_REVIEW_REQUIRED,
+        'Review the shared Mac settings before resuming control.'
+      );
+    }
+    await grantFullForController(ctx.client, controllerKey);
+    return;
+  }
   const expectedBinding =
     req.mode === 'full' ? requireConsentBinding(current, controllerKey) : null;
   const wasRunning = isBridgeRunning(current);

@@ -609,7 +609,7 @@ describe('desktopAccess', () => {
     fake.calls.length = 0;
     access.noteGesture();
     expect(
-      await access.updateLimits({ controllerKey, mode: 'full', agentName: 'General' })
+      await access.updateLimits({ controllerKey, mode: 'full', resumeOnly: true })
     ).toMatchObject({
       ok: true,
       value: {
@@ -676,11 +676,19 @@ describe('desktopAccess', () => {
     expect(await access.setBrowserConfig({ enabled: true })).toMatchObject({ ok: true });
     expect(fake.calls.map(({ action }) => action)).toEqual(['stop', 'set_browser_config', 'start']);
 
-    // Force Resume Control to repair a missing capability, which requires a restart.
+    // A missing shared capability requires explicit review before restarting.
     fake.pushStatus({
       config: { ...fake.currentStatus().config, allowed_app_ids: ['com.example.App'] },
     });
     fake.calls.length = 0;
+    access.noteGesture();
+    expect(
+      await access.updateLimits({ controllerKey, mode: 'full', resumeOnly: true })
+    ).toMatchObject({
+      ok: false,
+      code: 'FULL_ACCESS_REVIEW_REQUIRED',
+    });
+    expect(fake.calls).toEqual([]);
     access.noteGesture();
     expect(await access.updateLimits({ controllerKey, mode: 'full' })).toMatchObject({ ok: true });
     const grants = () =>

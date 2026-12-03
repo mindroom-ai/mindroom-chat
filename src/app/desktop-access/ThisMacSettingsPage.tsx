@@ -2,8 +2,12 @@ import { useEffect, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Spinner, Text, color } from 'folds';
 import { useSetAtom } from 'jotai';
-import { fullAccessControlState } from '../lib/desktopAccessStatus';
-import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
+import {
+  FULL_ACCESS_REVIEW_REQUIRED,
+  fullAccessControlState,
+  hasSharedFullAccessCapabilities,
+} from '../lib/desktopAccessStatus';
+import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -96,7 +100,7 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
               tone: 'neutral',
             };
 
-  const runAction = async (key: string, fn: () => Promise<DesktopAccessSnapshot>) => {
+  const runAction = async (key: string, fn: () => Promise<DesktopAccessSnapshot | null>) => {
     setBusyKey(key);
     setActionError(null);
     try {
@@ -106,6 +110,32 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const resumeControl = (ctrl: DesktopAccessControllerConfig, primaryName: string) => {
+    const controllerKey = ctrl.controller_key;
+    const review = () =>
+      setModalRequest({
+        agentUserId: ctrl.user_id,
+        agentName: primaryName,
+        resumeControllerKey: controllerKey,
+      });
+    if (!hasSharedFullAccessCapabilities(snapshot?.status?.config)) {
+      review();
+      return;
+    }
+    void runAction(`resume:${controllerKey}`, async () => {
+      const result = await requireDesktopAccess().updateLimits({
+        controllerKey,
+        mode: 'full',
+        resumeOnly: true,
+      });
+      if (!result.ok && result.code === FULL_ACCESS_REVIEW_REQUIRED) {
+        review();
+        return null;
+      }
+      return unwrapDesktopResult(result);
+    });
   };
 
   const lastError = snapshot?.helperError ?? snapshot?.status?.bridge.last_error ?? null;
@@ -256,19 +286,7 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                             fill="Soft"
                             disabled={busyKey !== null}
                             before={busyKey === resumeKey ? <Spinner size="100" /> : undefined}
-                            onClick={() =>
-                              void runAction(resumeKey, async () =>
-                                unwrapDesktopResult(
-                                  await requireDesktopAccess().updateLimits({
-                                    controllerKey: ctrl.controller_key,
-                                    agentName:
-                                      snapshot?.consent[ctrl.controller_key]?.agentName ??
-                                      primaryName,
-                                    mode: 'full',
-                                  })
-                                )
-                              )
-                            }
+                            onClick={() => resumeControl(ctrl, primaryName)}
                           >
                             <Text size="B300">
                               {dt(
