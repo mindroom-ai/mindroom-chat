@@ -9,6 +9,7 @@ import {
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { randomUuid } from '../lib/randomUuid';
+import { abortableDelay } from '../lib/waitForScheduledWork';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import {
   isCurrentModelRuntime,
@@ -53,6 +54,9 @@ type ActiveQuery = { run: ProbeRun; roomId: string; devices: ModelRuntime[]; ans
 type RuntimeEntry = { runtime: ProviderUsageRuntime; snapshot: ProviderUsageSnapshot };
 
 const MAX_PROBE_PLANS = 16;
+// The usage receiver admits two in-flight requests per user. Give each wave time to answer.
+const PROBE_WAVE_SIZE = 2;
+const PROBE_WAVE_GAP_MS = 2000;
 const MAX_ROOMS_TO_SCAN = 200;
 const HYDRATE_CONCURRENCY = 4;
 const BATCH_SIZE = 64;
@@ -229,10 +233,11 @@ export class ProviderUsageController {
   }
 
   private async probe(kind: ProbeRun['kind'], rooms: readonly Room[], force?: boolean) {
+    const refreshing = force !== undefined && this.runtimes.size > 0;
     const run: ProbeRun = {
       kind,
       roomId: kind === 'room' ? rooms[0]?.roomId : undefined,
-      refreshing: force !== undefined && this.runtimes.size > 0,
+      refreshing,
       abort: new AbortController(),
     };
     this.runs.add(run);
@@ -275,18 +280,23 @@ export class ProviderUsageController {
       this.discovery = 'full';
     }
 
-    let dispatched = false;
+    let inWave = 0;
     for (const { room, users } of cohorts.values()) {
       const devices = users.flatMap((u) => byUser.get(u) ?? []);
       if (!devices.length) continue;
-      if (hasLoadedMembers(room)) this.probedRooms.add(room.roomId);
-      if (!run.refreshing && devices.every((d) => this.runtimes.has(runtimeKeyOf(d)))) continue;
-      if (!dispatched) {
-        dispatched = true;
-        this.probedDevices = true;
-        if (this.discovery === 'idle') this.discovery = 'partial';
-        run.timer = setTimeout(finish, USAGE_TIMEOUT);
+      if (inWave === PROBE_WAVE_SIZE) {
+        await abortableDelay(PROBE_WAVE_GAP_MS, run.abort.signal);
+        if (!this.isLive(run)) return;
+        inWave = 0;
       }
+      if (hasLoadedMembers(room)) this.probedRooms.add(room.roomId);
+      if (!refreshing && devices.every((d) => this.runtimes.has(runtimeKeyOf(d)))) continue;
+      inWave += 1;
+      this.probedDevices = true;
+      if (this.discovery === 'idle') this.discovery = 'partial';
+      // Later waves still get the full reply window.
+      clearTimeout(run.timer);
+      run.timer = setTimeout(finish, USAGE_TIMEOUT);
       const requestId = randomUuid();
       const query: ActiveQuery = { run, roomId: room.roomId, devices, answered: false };
       this.queries.set(requestId, query);
@@ -299,7 +309,7 @@ export class ProviderUsageController {
         () => query.answered
       );
     }
-    if (!dispatched) finish();
+    if (run.timer === undefined) finish();
   }
 
   private onResponse = ({ message, encryptionInfo }: ReceivedToDeviceMessage): void => {

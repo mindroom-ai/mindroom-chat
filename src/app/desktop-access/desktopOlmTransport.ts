@@ -2,7 +2,10 @@ import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { deviceSignedByOwner } from '../matrix/matrix-crypto';
 import { signedModelDevices } from '../matrix/runtimeDeviceTrust';
-import { sendEncryptedToDeviceRequest } from '../matrix/runtimeToDeviceTransport';
+import {
+  sendEncryptedToDeviceBatch,
+  sendEncryptedToDeviceRequest,
+} from '../matrix/runtimeToDeviceTransport';
 import { isValidAgentNameForUserId, type AgentNameBinding } from './desktopAccessHelpers';
 import {
   DESKTOP_DISCONNECT_CONFIRMED_EVENT,
@@ -57,8 +60,10 @@ export const sendEncryptedToSingleDevice = async (
   mx: MatrixClient,
   eventType: string,
   { userId, deviceId, ed25519 }: OlmTarget,
-  content: Record<string, unknown>
+  content: Record<string, unknown>,
+  signal?: AbortSignal
 ): Promise<void> => {
+  if (signal?.aborted) return;
   const crypto = mx.getCrypto();
   if (!crypto) throw new Error('Encryption is not available.');
   const device = (await crypto.getUserDeviceInfo([userId], true)).get(userId)?.get(deviceId);
@@ -74,7 +79,11 @@ export const sendEncryptedToSingleDevice = async (
   const message = encrypted.batch.find((m) => m.userId === userId && m.deviceId === deviceId);
   if (encrypted.eventType !== 'm.room.encrypted' || !message)
     throw new Error('Could not encrypt the message for the target device.');
-  await mx.queueToDevice({ eventType: encrypted.eventType, batch: [message] });
+  const { sent, error } = await sendEncryptedToDeviceBatch(mx, [message], signal);
+  if (!sent.size && !signal?.aborted) {
+    if (error instanceof Error) throw error;
+    throw new Error('Could not send the encrypted message.', { cause: error });
+  }
 };
 
 export type OlmExchange<T> = {
@@ -230,7 +239,8 @@ export const confirmAgentPairing = async (
       signal,
       timeoutMs,
     },
-    () => sendEncryptedToSingleDevice(mx, DESKTOP_PAIRING_CONFIRM_EVENT, target, content)
+    (ended) =>
+      sendEncryptedToSingleDevice(mx, DESKTOP_PAIRING_CONFIRM_EVENT, target, content, ended)
   );
   return reply;
 };

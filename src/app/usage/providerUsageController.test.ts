@@ -292,10 +292,12 @@ describe('ProviderUsageController', () => {
     const { accountsFor, load, reply } = mountController(rooms);
 
     await load();
-    expect(sentRoomIds()).toEqual(['!r1:example.org', '!r18:example.org', '!r19:example.org']);
+    expect(sentRoomIds()).toEqual(['!r1:example.org', '!r18:example.org']);
 
     await reply(devA, 0, { accountIndex: 0 });
     await reply(devB, 1, { accountIndex: 1 });
+    await vi.advanceTimersToNextTimerAsync();
+    expect(sentRoomIds()).toEqual(['!r1:example.org', '!r18:example.org', '!r19:example.org']);
     expect(accountsFor(devA)).toEqual(['claude_code:default']);
     expect(accountsFor(devB)).toEqual(['codex:default']);
     expect(accountsFor(devC)).toBeUndefined();
@@ -313,6 +315,48 @@ describe('ProviderUsageController', () => {
 
     await reply(devD, -1, { accountIndex: 2 });
     expect(accountsFor(devD)).toEqual(['openrouter:1']);
+  });
+
+  it('paces startup cohorts and skips those whose devices have since answered', async () => {
+    const [a, b, c] = [agent('alpha', 'DA'), agent('beta', 'DB'), agent('gamma', 'DC')];
+    const rooms = [
+      makeRoom('!first:example.org', [a.userId]),
+      makeRoom('!second:example.org', [b.userId]),
+      makeRoom('!covered:example.org', [a.userId, b.userId]),
+      makeRoom('!uncovered:example.org', [a.userId, c.userId]),
+      ...Array.from({ length: 12 }, (_, i) =>
+        makeRoom(`!other${i}:example.org`, [a.userId, `@mindroom_unsigned${i}:example.org`])
+      ),
+    ];
+    const { reply, accountsFor } = mountController(rooms, SyncState.Syncing);
+    await flushMicrotasks();
+    expect(sentRoomIds()).toEqual(['!first:example.org', '!second:example.org']);
+
+    await reply(a, 0);
+    await reply(b, 1);
+    await vi.advanceTimersToNextTimerAsync();
+    expect(sentRoomIds()).toEqual([
+      '!first:example.org',
+      '!second:example.org',
+      '!uncovered:example.org',
+    ]);
+    expect(trustMocks.sentRequests[2]!.devices).toEqual([a, c]);
+    await reply(c, 2);
+    expect(accountsFor(c)).toBeDefined();
+  });
+
+  it('probes an explicit room immediately during a wave gap and cancels later waves on disposal', async () => {
+    const rooms = Array.from({ length: 4 }, (_, i) =>
+      makeRoom(`!r${i}:example.org`, [agent(`agent${i}`, `D${i}`).userId])
+    );
+    const { load, release } = mountController(rooms, SyncState.Syncing);
+    await flushMicrotasks();
+    await load(rooms[3]!.roomId);
+    expect(sentRoomIds()).toEqual([rooms[0]!.roomId, rooms[1]!.roomId, rooms[3]!.roomId]);
+
+    release();
+    await vi.runAllTimersAsync();
+    expect(trustMocks.sentRequests).toHaveLength(3);
   });
 
   it('sends room-addressed requests to all room candidates for per-room responder election while deduplicating device lookups', async () => {

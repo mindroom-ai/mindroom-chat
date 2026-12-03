@@ -24,7 +24,7 @@ type MockDevice = {
   signedByOwner: boolean;
 };
 
-type QueuedPacket = {
+type SentPacket = {
   eventType: string;
   targetUserId: string;
   targetDeviceId: string;
@@ -33,10 +33,10 @@ type QueuedPacket = {
 
 const createMockMatrix = (devices: MockDevice[]) => {
   const listeners = new Map<string, Set<(payload: ReceivedToDeviceMessage) => void>>();
-  const sent: QueuedPacket[] = [];
+  const sent: SentPacket[] = [];
   let encryptEventType = 'm.room.encrypted';
 
-  const onSentHandlers: Array<(packet: QueuedPacket) => void> = [];
+  const onSentHandlers: Array<(packet: SentPacket) => void> = [];
 
   const crypto = {
     getUserDeviceInfo: vi.fn(async (users: string[]) => {
@@ -85,25 +85,28 @@ const createMockMatrix = (devices: MockDevice[]) => {
     removeListener: vi.fn((event: string, listener: (payload: ReceivedToDeviceMessage) => void) => {
       listeners.get(event)?.delete(listener);
     }),
-    queueToDevice: vi.fn(
-      async (req: {
-        eventType: string;
-        batch: Array<{
-          userId: string;
-          deviceId: string;
-          payload: { __innerType: string; __innerContent: Record<string, unknown> };
-        }>;
-      }) => {
-        for (const item of req.batch) {
-          const packet: QueuedPacket = {
-            eventType: item.payload.__innerType,
-            targetUserId: item.userId,
-            targetDeviceId: item.deviceId,
-            payload: item.payload.__innerContent,
-          };
-          sent.push(packet);
-          onSentHandlers.forEach((fn) => fn(packet));
+    queueToDevice: vi.fn(),
+    sendToDevice: vi.fn(
+      async (
+        _eventType: string,
+        messages: Map<
+          string,
+          Map<string, { __innerType: string; __innerContent: Record<string, unknown> }>
+        >
+      ) => {
+        for (const [userId, devices] of messages) {
+          for (const [deviceId, payload] of devices) {
+            const packet: SentPacket = {
+              eventType: payload.__innerType,
+              targetUserId: userId,
+              targetDeviceId: deviceId,
+              payload: payload.__innerContent,
+            };
+            sent.push(packet);
+            onSentHandlers.forEach((fn) => fn(packet));
+          }
         }
+        return {};
       }
     ),
   } as unknown as MatrixClient;
@@ -114,7 +117,7 @@ const createMockMatrix = (devices: MockDevice[]) => {
     }
   };
 
-  const onSent = (fn: (packet: QueuedPacket) => void) => {
+  const onSent = (fn: (packet: SentPacket) => void) => {
     onSentHandlers.push(fn);
   };
 
@@ -384,6 +387,24 @@ describe('desktopOlmTransport', () => {
     });
     expect(env.sent).toHaveLength(1);
     expect(env.sent[0]?.targetDeviceId).toBe(AGENT_DEVICE.deviceId);
+    expect(env.mx.sendToDevice).toHaveBeenCalledExactlyOnceWith(
+      'm.room.encrypted',
+      new Map([
+        [
+          AGENT_USER,
+          new Map([
+            [
+              AGENT_DEVICE.deviceId,
+              {
+                __innerType: DESKTOP_PAIRING_CONFIRM_EVENT,
+                __innerContent: env.sent[0]?.payload,
+              },
+            ],
+          ]),
+        ],
+      ])
+    );
+    expect(env.mx.queueToDevice).not.toHaveBeenCalled();
     expect(env.sent[0]?.payload).toMatchObject({
       v: 1,
       token: 'offer-token-1',
