@@ -1,10 +1,14 @@
 import { useRef, useState } from 'react';
-import { atom, useAtom, useAtomValue } from 'jotai';
+import { atom, useAtomValue, useStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { canvasesEnabled } from '../config/canvases';
 import { useClientConfig } from '../config/useClientConfig';
 import { useShowLocalMindroom } from '../local-mindroom/useShowLocalMindroom';
-import type { BooleanAccountSetting } from '../preferences/accountSettings';
+import {
+  type AccountSettings,
+  type BooleanAccountSetting,
+  setPluginRailTabShown,
+} from '../preferences/accountSettings';
 import { useAccountSettings, useSetAccountSettings } from '../matrix/hooks/useAccountSettings';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 
@@ -57,15 +61,20 @@ type PendingRailButtonEntry = {
 export type PendingRailButtons = {
   client?: MatrixClient;
   entries: Partial<Record<RailButton, PendingRailButtonEntry>>;
+  pluginTabs: Partial<Record<string, PendingRailButtonEntry>>;
 };
 
-export const pendingRailButtonsAtom = atom<PendingRailButtons>({ entries: {} });
+const EMPTY_PENDING: PendingRailButtons = { entries: {}, pluginTabs: {} };
+export const pendingRailButtonsAtom = atom(EMPTY_PENDING);
 
-const readPendingValue = (
+const forClient = (pending: PendingRailButtons, client: MatrixClient | undefined) =>
+  pending.client === client ? pending : EMPTY_PENDING;
+
+type RailButtonGroup = 'entries' | 'pluginTabs';
+const groupEntries = (
   pending: PendingRailButtons,
-  client: MatrixClient | undefined,
-  button: RailButton
-): boolean | undefined => (pending.client === client ? pending.entries[button]?.value : undefined);
+  group: RailButtonGroup
+): Partial<Record<string, PendingRailButtonEntry>> => pending[group];
 
 /**
  * The buttons this deployment puts on the rail for this account. The deployment's `sidebar` and
@@ -94,10 +103,9 @@ export function useRailButtons(): RailButtons {
   const client = useOptionalMatrixClient();
   const offered = useOfferedRailButtons();
   const settings = useAccountSettings();
-  const pending = useAtomValue(pendingRailButtonsAtom);
+  const pending = forClient(useAtomValue(pendingRailButtonsAtom), client);
   const shown = (button: RailButton) =>
-    offered[button] &&
-    (readPendingValue(pending, client, button) ?? settings[RAIL_BUTTON_SETTING[button]]);
+    offered[button] && (pending.entries[button]?.value ?? settings[RAIL_BUTTON_SETTING[button]]);
   return {
     direct: shown('direct'),
     threads: shown('threads'),
@@ -111,51 +119,86 @@ export function useRailButtons(): RailButtons {
   };
 }
 
+export function usePluginRailTabShown(tabKey: string): boolean {
+  const client = useOptionalMatrixClient();
+  const settings = useAccountSettings();
+  const pending = forClient(useAtomValue(pendingRailButtonsAtom), client);
+  return pending.pluginTabs[tabKey]?.value ?? settings.shownPluginRailTabs.includes(tabKey);
+}
+
 /**
  * Optimistic toggle state for a configurable rail button. Shares pending overrides through
  * `pendingRailButtonsAtom` so the rail and all switches update together while `setAccountData`
  * waits for sync echo, and snaps back with `saveFailed` if the write fails.
  */
-export function useRailButtonToggle(button: RailButton): {
+function useOptimisticRailToggle(
+  group: RailButtonGroup,
+  key: string,
+  stored: boolean,
+  patch: (next: boolean, pending: PendingRailButtons) => Partial<AccountSettings>
+): {
   checked: boolean;
   saveFailed: boolean;
   setChecked: (next: boolean) => void;
 } {
   const client = useOptionalMatrixClient();
-  const settings = useAccountSettings();
   const setAccountSettings = useSetAccountSettings();
-  const [pending, setPending] = useAtom(pendingRailButtonsAtom);
+  const store = useStore();
+  const pending = forClient(useAtomValue(pendingRailButtonsAtom), client);
   const [saveFailed, setSaveFailed] = useState(false);
   const localToken = useRef<symbol | undefined>(undefined);
 
-  const checked =
-    readPendingValue(pending, client, button) ?? settings[RAIL_BUTTON_SETTING[button]];
+  const checked = groupEntries(pending, group)[key]?.value ?? stored;
 
   const setChecked = (next: boolean) => {
-    const token = Symbol(button);
+    const token = Symbol(key);
     localToken.current = token;
-    setPending((current) => ({
+    const current = forClient(store.get(pendingRailButtonsAtom), client);
+    const pendingNext = {
+      ...current,
       client,
-      entries: {
-        ...(current.client === client ? current.entries : {}),
-        [button]: { value: next, token },
-      },
-    }));
+      [group]: { ...current[group], [key]: { value: next, token } },
+    };
+    store.set(pendingRailButtonsAtom, pendingNext);
     setSaveFailed(false);
-    setAccountSettings({ [RAIL_BUTTON_SETTING[button]]: next })
+    setAccountSettings(patch(next, pendingNext))
       .catch(() => {
         if (localToken.current === token) setSaveFailed(true);
       })
       .finally(() => {
-        setPending((current) => {
-          if (current.client !== client || current.entries[button]?.token !== token) {
-            return current;
-          }
-          const { [button]: _cleared, ...rest } = current.entries;
-          return { client: current.client, entries: rest };
+        store.set(pendingRailButtonsAtom, (latest) => {
+          const entries = groupEntries(latest, group);
+          if (latest.client !== client || entries[key]?.token !== token) return latest;
+          const { [key]: _cleared, ...rest } = entries;
+          return { ...latest, [group]: rest };
         });
       });
   };
 
   return { checked, saveFailed, setChecked };
+}
+
+export function useRailButtonToggle(button: RailButton) {
+  const settings = useAccountSettings();
+  const setting = RAIL_BUTTON_SETTING[button];
+  return useOptimisticRailToggle('entries', button, settings[setting], (next) => ({
+    [setting]: next,
+  }));
+}
+
+export function usePluginRailTabToggle(tabKey: string) {
+  const { shownPluginRailTabs } = useAccountSettings();
+  return useOptimisticRailToggle(
+    'pluginTabs',
+    tabKey,
+    shownPluginRailTabs.includes(tabKey),
+    (_, pending) => {
+      // Plugin tabs share one list, so each write carries the other toggles still awaiting sync.
+      let shown = shownPluginRailTabs;
+      for (const [key, entry] of Object.entries(pending.pluginTabs)) {
+        if (entry) shown = setPluginRailTabShown(shown, key, entry.value);
+      }
+      return { shownPluginRailTabs: shown };
+    }
+  );
 }

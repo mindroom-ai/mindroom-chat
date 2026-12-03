@@ -22,6 +22,7 @@ import { RAIL_BUTTON_SETTING, type RailButtons, useRailButtons } from '../../set
 import { SidebarItem } from '../../ui/sidebar/SidebarItem';
 import { DirectTab } from './DirectTab';
 import { HelpTab } from './HelpTab';
+import { PluginRailTabs } from './PluginRailTabs';
 import { RailVisibilityMenuProvider } from './RailVisibilityMenu';
 import { useRailEmptyContextMenu, useRailVisibilityMenuTrigger } from './railVisibilityMenuContext';
 
@@ -52,10 +53,33 @@ const state = vi.hoisted(() => ({
 
 vi.unmock('../../ui/glass/GlassPrimitives');
 
-vi.mock('react-i18next', async () => {
+vi.mock('react-i18next', async (original) => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
-  return { useTranslation: () => ({ t: translateFromEn }) };
+  return {
+    ...(await original<typeof import('react-i18next')>()),
+    useTranslation: () => ({ t: translateFromEn, i18n: { exists: () => false } }),
+  };
 });
+vi.mock('../../plugins/pluginEntries', () => ({
+  pluginEntries: [
+    {
+      id: 'example',
+      version: '1.0.0',
+      plugin: {
+        railTabs: [
+          { id: 'reviews', label: 'Reviews', icon: () => null },
+          { id: 'builds', label: 'Builds', icon: () => null },
+        ],
+      },
+    },
+    {
+      id: 'off',
+      version: '1.0.0',
+      defaultEnabled: false,
+      plugin: { railTabs: [{ id: 'tab', label: 'Disabled tab', icon: () => null }] },
+    },
+  ],
+}));
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
   PopOut: ({ content, anchor }: { content: React.ReactNode; anchor?: RectCords }) => {
@@ -75,6 +99,7 @@ vi.mock('focus-trap-react', async (original) => {
   };
 });
 vi.mock('../../config/useClientConfig', () => ({
+  useOptionalClientConfig: () => undefined,
   useClientConfig: () => ({
     sidebar: {
       showThreads: state.offered.threads,
@@ -128,6 +153,7 @@ function RailInner({ withPortal = false }: { withPortal?: boolean }) {
           Threads
         </button>
       )}
+      <PluginRailTabs />
       <SearchTab contextMenuProps={searchProps} />
       <HelpTab />
       <HelpTab inTopBar />
@@ -207,6 +233,8 @@ describe('RailVisibilityMenu', () => {
       'Threads',
       'Canvases',
       'Usage',
+      'Reviews',
+      'Builds',
       'Explore Community',
       'Create Space',
       'Search',
@@ -240,7 +268,61 @@ describe('RailVisibilityMenu', () => {
       within(screen.getByRole('menu'))
         .getAllByRole('menuitemcheckbox')
         .map((row) => row.textContent)
-    ).toEqual(['Direct Messages', 'Threads', 'Usage', 'Help & guides']);
+    ).toEqual(['Direct Messages', 'Threads', 'Usage', 'Reviews', 'Builds', 'Help & guides']);
+  });
+
+  it('carries both pending plugin tabs into rapid writes, then opens the menu from a shown tab', async () => {
+    const { store } = renderRail();
+    const writes: (() => void)[] = [];
+    state.setAccountSettings.mockImplementation(
+      (patch) =>
+        new Promise((resolve) => {
+          writes.push(() => {
+            store.set(testSettingsAtom, { ...store.get(testSettingsAtom), ...patch });
+            resolve();
+          });
+        })
+    );
+
+    fireEvent.contextMenu(screen.getByTestId('empty-rail'));
+    const reviewsSwitch = screen.getByRole('menuitemcheckbox', { name: 'Reviews', checked: false });
+    const buildsSwitch = screen.getByRole('menuitemcheckbox', { name: 'Builds', checked: false });
+    act(() => {
+      reviewsSwitch.click();
+      buildsSwitch.click();
+    });
+    expect(state.setAccountSettings.mock.calls).toEqual([
+      [{ shownPluginRailTabs: ['example/reviews'] }],
+      [{ shownPluginRailTabs: ['example/reviews', 'example/builds'] }],
+    ]);
+    expect(screen.getByRole('button', { name: 'Reviews' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Builds' })).toBeTruthy();
+    await act(async () => writes.forEach((complete) => complete()));
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    const reviews = screen.getByRole('button', { name: 'Reviews' });
+    fireEvent.contextMenu(reviews);
+    expect(reviews.getAttribute('data-menu-open')).toBe('true');
+
+    const pendingOff = screen.getByRole('menuitemcheckbox', { name: 'Reviews', checked: true });
+    let rejectWrite!: (error: Error) => void;
+    state.setAccountSettings.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectWrite = reject;
+        })
+    );
+    fireEvent.click(pendingOff);
+    expect(screen.queryByRole('button', { name: 'Reviews' })).toBeNull();
+    expect(pendingOff.getAttribute('aria-checked')).toBe('false');
+    expect(state.setAccountSettings).toHaveBeenLastCalledWith({
+      shownPluginRailTabs: ['example/builds'],
+    });
+
+    await act(async () => rejectWrite(new Error('offline')));
+    expect(screen.getByRole('button', { name: 'Reviews' })).toBeTruthy();
+    expect(pendingOff.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toContain('Could not save the change');
   });
 
   it('shows Mark as Read only for Direct Messages inside the rail and preserves standalone fallback', () => {

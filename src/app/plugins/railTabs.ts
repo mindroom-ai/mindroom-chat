@@ -20,6 +20,8 @@ export type PluginRailTab = {
   path?: string;
   /** Translation key in the plugin's strings (`translations`), or fallback text for the tooltip and aria-label. */
   label: string;
+  /** Translation key in `translations`, or fallback text for the switch in Settings > Sidebar. */
+  description?: string;
   /** Icon component rendered inside the rail button. */
   icon: ComponentType<{ active: boolean }>;
   /** Optional hook returning visibility and dot state; runs inside an error boundary for this tab. */
@@ -32,11 +34,12 @@ export const isPluginRailTab = (value: unknown): value is PluginRailTab =>
   typeof value.id === 'string' &&
   value.id !== '' &&
   typeof value.label === 'string' &&
+  (value.description === undefined || typeof value.description === 'string') &&
   (typeof value.icon === 'function' || (isRecord(value.icon) && '$$typeof' in value.icon)) &&
   (value.path === undefined || typeof value.path === 'string') &&
   (value.useState === undefined || typeof value.useState === 'function');
 
-/** A tab from an enabled plugin, with its resolved path and label in the app's language. */
+/** A tab from an enabled plugin, with its resolved path and text in the app's language. */
 export type RegisteredRailTab = Omit<PluginRailTab, 'id' | 'path'> & {
   key: string;
   pluginId: string;
@@ -59,19 +62,21 @@ export const usePluginRailTabs = (
     const translate = t as unknown as (key: string, options: never) => unknown;
     return enabled.flatMap(({ id, tag, railTabs }) => {
       const options = { ns: pluginNamespace(id), nsSeparator: false, returnObjects: true } as never;
-      return railTabs.map((tab) => {
-        // Look up the key first so fallback text is not evaluated as an i18next template.
-        const text = i18n.exists(tab.label, options) && translate(tab.label, options);
-        return {
-          key: `${id}/${tab.id}`,
-          pluginId: id,
-          tag,
-          path: tab.path ?? '',
-          label: typeof text === 'string' ? text : tab.label,
-          icon: tab.icon,
-          useState: tab.useState,
-        };
-      });
+      // Look up the key first so fallback text is not evaluated as an i18next template.
+      const resolveText = (key: string): string => {
+        const text = i18n.exists(key, options) && translate(key, options);
+        return typeof text === 'string' ? text : key;
+      };
+      return railTabs.map((tab) => ({
+        key: `${id}/${tab.id}`,
+        pluginId: id,
+        tag,
+        path: tab.path ?? '',
+        label: resolveText(tab.label),
+        description: tab.description === undefined ? undefined : resolveText(tab.description),
+        icon: tab.icon,
+        useState: tab.useState,
+      }));
     });
   }, [enabled, i18n, t]);
 };

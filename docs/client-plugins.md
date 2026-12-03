@@ -467,11 +467,12 @@ An address `/p/<id>/...` that no page of an enabled plugin takes shows "Page not
 
 ## Rail tabs
 
-`railTabs` adds buttons to the app's rail after Usage and before the spaces. Each entry is `{ id, path?, label, icon, useState? }`.
-`id` must be non-empty and unique within the plugin. `label` is a key in the plugin's strings, or literal fallback text, used for the tooltip and accessible name. The `icon` component gets `{ active }`.
+`railTabs` adds optional buttons to the app's rail after Usage and before the spaces. Each entry is `{ id, path?, label, description?, icon, useState? }`.
+`id` must be non-empty and unique within the plugin. `label` is a key in the plugin's strings, or literal fallback text, used for the tooltip and accessible name. `description` works the same way and describes the switch in Settings → Sidebar. The `icon` component gets `{ active }`.
+Tabs are hidden from the rail by default. Each account can show or hide them in Settings → Sidebar or by right-clicking or long-pressing the rail to open its visibility menu. Tabs hidden from the rail remain accessible from Home's `⋮` menu when the plugin lets them show.
 Clicking opens `path` under `/p/<id>/` via `pluginRoutePath` (use a concrete path, not a route pattern). The default `''` opens the plugin's root and stays active anywhere under that plugin's route. A non-empty path is active at that path or on its sub-routes.
 
-An optional hook `useState` returns `{ visible?, dot? }`. `visible` defaults to `true`, and even a hidden tab stays visible while active. `dot: true` shows an activity indicator. A hook or icon that throws hides only its own tab and is reported under its plugin's tag. Disabled plugins contribute no rail tabs.
+An optional hook `useState` returns `{ visible?, dot? }`. `visible` defaults to `true`. If a user opts in to a tab, it stays on the rail while active even when the hook returns `visible: false`. If a user leaves the tab hidden, the hook runs only when Home's menu is open, where `visible: false` suppresses the entry. `dot: true` shows an activity indicator on the rail. A hook or icon that throws hides only its own tab and is reported under its plugin's tag. Disabled plugins contribute no rail tabs.
 
 ## Public files
 

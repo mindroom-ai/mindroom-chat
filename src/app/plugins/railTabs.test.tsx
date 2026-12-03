@@ -8,18 +8,27 @@ import { isPluginRailTab, usePluginRailTabs } from './railTabs';
 import { registeredPlugins } from './registry';
 
 vi.mock('./pluginEntries', () => {
-  const tab = { id: 'reviews', label: 'tab', icon: () => null };
+  const tab = { id: 'reviews', label: 'tab', description: 'description', icon: () => null };
   return {
     pluginEntries: [
       {
         id: 'example',
         version: '1.0.0',
         plugin: {
-          railTabs: [tab, { ...tab, id: 'builds', path: 'builds', label: '$t(tab)' }],
+          railTabs: [
+            tab,
+            {
+              ...tab,
+              id: 'builds',
+              path: 'builds',
+              label: '$t(tab)',
+              description: '$t(description)',
+            },
+          ],
           translations: {
-            en: { tab: 'Reviews' },
+            en: { tab: 'Reviews', description: 'Review requests' },
             load: async (language: string) =>
-              language === 'de' ? { tab: 'Prüfungen' } : undefined,
+              language === 'de' ? { tab: 'Prüfungen', description: 'Prüfungsanfragen' } : undefined,
           },
         },
       },
@@ -46,6 +55,7 @@ describe('plugin rail tab contributions', () => {
       [],
       { ...tab, id: '' },
       { ...tab, label: 1 },
+      { ...tab, description: 1 },
       { ...tab, icon: 'x' },
       { ...tab, icon: {} },
       { ...tab, path: 1 },
@@ -55,18 +65,29 @@ describe('plugin rail tab contributions', () => {
     }
   });
 
-  it('translates enabled tabs in build order and leaves literal labels untouched', async () => {
+  it('translates enabled tabs in build order and leaves literal labels and descriptions untouched', async () => {
     vi.stubGlobal('fetch', async () => Response.json({}));
     await i18n.changeLanguage('en');
     const config = { plugins: { off: { enabled: false } } } as ClientConfig;
     const { result } = renderHook(() => usePluginRailTabs(registeredPlugins, config));
     expect(
-      result.current.map(({ key, tag, pluginId, label, path }) => [key, tag, pluginId, label, path])
+      result.current.map(({ key, tag, pluginId, label, path, description }) => [
+        key,
+        tag,
+        pluginId,
+        label,
+        path,
+        description,
+      ])
     ).toEqual([
-      ['example/reviews', 'example@1.0.0', 'example', 'Reviews', ''],
-      ['example/builds', 'example@1.0.0', 'example', '$t(tab)', 'builds'],
+      ['example/reviews', 'example@1.0.0', 'example', 'Reviews', '', 'Review requests'],
+      ['example/builds', 'example@1.0.0', 'example', '$t(tab)', 'builds', '$t(description)'],
     ]);
     await act(() => i18n.changeLanguage('de'));
     expect(result.current.map(({ label }) => label)).toEqual(['Prüfungen', '$t(tab)']);
+    expect(result.current.map(({ description }) => description)).toEqual([
+      'Prüfungsanfragen',
+      '$t(description)',
+    ]);
   });
 });

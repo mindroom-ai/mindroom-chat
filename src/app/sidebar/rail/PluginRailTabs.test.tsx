@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
 import { useState } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { accountSettingsAtom } from '../../matrix/hooks/useAccountSettings';
 import type { PluginRailTabState } from '../../plugins/railTabs';
 import { PluginRailTabs } from './PluginRailTabs';
 
 const { control, reportBoundaryError } = vi.hoisted(() => ({
-  control: { setState: undefined as ((state: PluginRailTabState) => void) | undefined },
+  control: {
+    setState: undefined as ((state: PluginRailTabState) => void) | undefined,
+    stateRead: vi.fn(),
+  },
   reportBoundaryError: vi.fn(),
 }));
 
@@ -55,6 +60,7 @@ vi.mock('../../plugins/pluginEntries', () => {
 });
 
 function useRootTabState() {
+  control.stateRead();
   const [state, setState] = useState<PluginRailTabState>({ visible: false });
   control.setState = setState;
   return state;
@@ -64,14 +70,22 @@ function Address() {
   return <output>{useLocation().pathname}</output>;
 }
 
-function renderTabs(path: string) {
+function renderTabs(
+  path: string,
+  shownPluginRailTabs: string[] = ['example/root', 'example/items']
+) {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <PluginRailTabs />
-      <Address />
-    </MemoryRouter>
+  const store = createStore();
+  store.set(accountSettingsAtom, { shownPluginRailTabs });
+  render(
+    <Provider store={store}>
+      <MemoryRouter initialEntries={[path]}>
+        <PluginRailTabs />
+        <Address />
+      </MemoryRouter>
+    </Provider>
   );
+  return store;
 }
 
 const button = (name: string) => screen.getByRole('button', { name });
@@ -80,9 +94,20 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   reportBoundaryError.mockClear();
+  control.stateRead.mockClear();
 });
 
 describe('PluginRailTabs', () => {
+  it('defaults to hidden, without calling a plugin state hook even on the active page', () => {
+    const store = renderTabs('/p/example', []);
+    expect(screen.queryByRole('button', { name: 'Example' })).toBeNull();
+    expect(control.stateRead).not.toHaveBeenCalled();
+
+    act(() => store.set(accountSettingsAtom, { shownPluginRailTabs: ['example/root'] }));
+    expect(button('Example').getAttribute('aria-current')).toBe('page');
+    expect(control.stateRead).toHaveBeenCalled();
+  });
+
   it('reveals on plugin state, shows a dot, and stays visible after opening the page', () => {
     renderTabs('/home');
     expect(screen.queryByRole('button', { name: 'Example' })).toBeNull();
@@ -116,7 +141,7 @@ describe('PluginRailTabs', () => {
   );
 
   it('reports broken tabs separately and still opens another tab', () => {
-    renderTabs('/home');
+    renderTabs('/home', ['broken/state', 'broken/icon', 'example/items']);
     expect(screen.queryAllByRole('button', { name: /broken/i })).toEqual([]);
     expect(reportBoundaryError).toHaveBeenCalledTimes(2);
     for (const problem of ['state', 'icon']) {
