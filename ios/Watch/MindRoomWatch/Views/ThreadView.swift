@@ -8,24 +8,24 @@ struct ThreadView: View {
     let rootId: String
     @StateObject private var model: ThreadModel
     @State private var recording = false
+    @State private var isResolving = false
+    @State private var resolveError: String?
     @State private var expandedWork: Set<String> = []
     @StateObject private var speaker = Speaker()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(roomModel: RoomModel, rootId: String) {
         self.roomModel = roomModel
         self.rootId = rootId
-        _model = StateObject(wrappedValue: ThreadModel(room: roomModel.room, rootId: rootId, userId: roomModel.userId,
-                                                       trust: roomModel.trust,
-                                                       initial: roomModel.snapshot(of: rootId), events: roomModel.events(of: rootId),
-                                                       refreshTrust: { [weak roomModel] in roomModel?.readStateIfDue() }))
+        _model = StateObject(wrappedValue: ThreadModel(roomModel: roomModel, rootId: rootId))
     }
 
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
+                LazyVStack(alignment: .leading, spacing: 6) {
                     if let snapshot = model.snapshot {
                         if let heading = snapshot.heading {
                             Text(heading)
@@ -37,8 +37,20 @@ struct ThreadView: View {
                         ForEach(snapshot.entries) { entry in
                             switch entry {
                             case let .message(message): messageView(message, in: snapshot)
-                            case let .approval(card): approvalView(card)
+                            case let .approval(card):
+                                if card.eventId != snapshot.pendingApproval?.eventId { approvalView(card) }
                             }
+                        }
+                        // Give actions their own lazy scroll targets. Keep the pending approval last:
+                        // it takes focus when a thread has both an approval and a question.
+                        if let question = snapshot.openQuestion {
+                            QuestionView(question: question, busy: model.answered.contains(question.eventId)) { key in
+                                Task { await model.answer(question, key: key) }
+                            }
+                            .id(actionTarget(question.eventId))
+                        }
+                        if let card = snapshot.pendingApproval {
+                            approvalView(card).id(actionTarget(card.eventId))
                         }
                         if snapshot.reply == nil {
                             Text("Sent")
@@ -76,10 +88,10 @@ struct ThreadView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 40)
+                .padding(.bottom, 76)
             }
             // Opens at the top of what waits (so an approval card's tool name is always read first) or the newest answer.
-            .onChange(of: model.snapshot?.focusId, initial: true) { _, focus in
+            .onChange(of: focus, initial: true) { _, focus in
                 if let focus { scroll.scrollTo(focus, anchor: .top) }
             }
         }
@@ -90,11 +102,20 @@ struct ThreadView: View {
             ToolbarItemGroup(placement: .bottomBar) {
                 // Marks the thread done (resolved) and goes back to the room.
                 Button {
-                    Task { await roomModel.resolve(rootId); dismiss() }
+                    isResolving = true
+                    Task {
+                        let ok = await roomModel.resolve(rootId)
+                        isResolving = false
+                        if ok { dismiss() } else { resolveError = roomModel.resolveError; roomModel.resolveError = nil }
+                    }
                 } label: {
-                    Label("Done", systemImage: "checkmark")
-                        .labelStyle(.iconOnly)
+                    if isResolving {
+                        ProgressView().controlSize(.mini).accessibilityLabel(Text("Marking done"))
+                    } else {
+                        Label("Done", systemImage: "checkmark").labelStyle(.iconOnly)
+                    }
                 }
+                .disabled(isResolving)
                 Spacer()
                 Button {
                     speaker.stop()
@@ -109,10 +130,14 @@ struct ThreadView: View {
                 .tint(WatchTheme.teal)
             }
         }
-        .task { await model.start() }
-        .onChange(of: model.snapshot.map(people), initial: true) { _, people in
-            if let people { Task { await roomModel.learnNames(people) } }
+        .task { model.start() }
+        .onChange(of: scenePhase, initial: true) { _, phase in model.setForeground(phase == .active) }
+        .task(id: model.snapshot.map(people)) {
+            if let snapshot = model.snapshot { await roomModel.learnNames(people(snapshot)) }
         }
+        .alert(Text(resolveError ?? ""), isPresented: Binding(
+            get: { resolveError != nil }, set: { if !$0 { resolveError = nil } }
+        )) { Button("OK", role: .cancel) {} }
         .onDisappear { model.stop(); speaker.stop() }
         .fullScreenCover(isPresented: $recording) {
             RecordingView { take in Task { await model.replyVoice(take) } }
@@ -144,19 +169,22 @@ struct ThreadView: View {
         }
     }
 
+    private var focus: String? {
+        guard let snapshot = model.snapshot else { return nil }
+        if let action = snapshot.pendingApproval?.eventId ?? snapshot.openQuestion?.eventId {
+            return actionTarget(action)
+        }
+        return snapshot.focusId
+    }
+
+    private func actionTarget(_ eventId: String) -> String { "action:\(eventId)" }
+
     @ViewBuilder
     private func messageView(_ message: ThreadSnapshot.Message, in snapshot: ThreadSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let question = snapshot.openQuestion, question.eventId == message.eventId {
-                QuestionView(question: question, busy: model.answered.contains(question.eventId)) { key in
-                    Task { await model.answer(question, key: key) }
-                }
-            }
-            if message.isOwn {
-                ownMessageBubble(message)
-            } else {
-                agentMessageCard(message, in: snapshot)
-            }
+        if message.isOwn {
+            ownMessageBubble(message)
+        } else {
+            agentMessageCard(message, in: snapshot)
         }
     }
 
@@ -259,6 +287,7 @@ struct ThreadView: View {
                 .font(.caption.bold())
                 .foregroundStyle(WatchTheme.tealBright)
                 .lineLimit(1)
+                .layoutPriority(1)
             Spacer(minLength: 2)
             if !showsWorkFold && message.tools > 0 {
                 Text(message.tools == 1 ? String(localized: "1 tool") : String(localized: "\(message.tools) tools"))
@@ -276,6 +305,7 @@ struct ThreadView: View {
                     ProgressView()
                         .controlSize(.mini)
                         .tint(WatchTheme.tealBright)
+                        .frame(width: 10, height: 10)
                 }
             }
             if let onListen {

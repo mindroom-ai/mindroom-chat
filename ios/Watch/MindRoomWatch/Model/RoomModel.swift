@@ -31,7 +31,7 @@ final class RoomModel: ObservableObject {
 
     let room: Room
     let userId: String
-    let roomName: String
+    @Published private(set) var roomName: String
     @Published private(set) var rows: [ThreadRow] = [] {
         didSet {
             #if DEBUG
@@ -40,21 +40,28 @@ final class RoomModel: ObservableObject {
         }
     }
     @Published private(set) var gone = false
+    @Published private(set) var hasLoaded = false
+    @Published private(set) var isOffline = false
+    @Published var resolveError: String?
     /// Display names of the room's members met so far.
     @Published private(set) var names: [String: String] = [:]
     private var timeline: Timeline?
     private let feed: TimelineFeed
-    private var handles: [TaskHandle] = []
-    private var refreshing = false
+    private var handle: TaskHandle?
+    private var roomInfoHandle: TaskHandle?
+    private var setupTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
+    private var debounceTask: Task<Void, Never>?
+    private var stateWaiterTask: Task<Void, Never>?
+    private var trustTask: Task<Void, Never>?
+    private var stopped = false
+    private var suspended = false
     private var refreshAgain = false
-    private var snapshots: [String: ThreadSnapshot] = [:]
-    /// What is kept of the events of each listed thread with a voice echo (`ThreadSnapshot.kept`): its snapshot
-    /// is built again from them when the room's trust changes. No trust changes the other threads.
-    private var keptEvents: [String: ThreadEvents] = [:]
-    /// What the thread list said of each thread when its snapshot was read (newest event, reply count), and when.
-    private var snapshotReads: [String: (key: String, at: Date)] = [:]
-    /// How long a quiet thread's snapshot stands before it is read again (edits, keys that came later).
-    private static let snapshotLifetime: TimeInterval = 60
+    private var snapshots: [String: ThreadRead] = [:]
+    /// The key from the most recent list hydration, not inferred from a read in ThreadView.
+    private var listKeys: [String: String] = [:]
+    private var listTail: (head: [ThreadListEntry], token: String, entries: [ThreadListEntry],
+                           resolved: Set<String>, accounts: Set<String>, at: Date)?
     /// The room's trusted accounts and resolved threads, of one read of its state: an open thread and a
     /// notification read the same object, and any of them may have asked for the read.
     let trust: RoomTrust
@@ -63,7 +70,6 @@ final class RoomModel: ObservableObject {
     /// The list's root of each thread whose row is still what the list says (`ThreadListEntry`): the row is
     /// made again from it when the room's trust changes.
     private var unread: [String: JSON] = [:]
-    private var stateRead: Task<Void, Never>?
     /// The thread rows by root, kept when the list cannot be read (offline): what the list says of a thread
     /// (`ThreadListEntry`) until the thread has been read, then its snapshot's row.
     private var threadRows: [String: ThreadRow] = [:]
@@ -84,32 +90,75 @@ final class RoomModel: ObservableObject {
         let trust = RoomTrust.of(roomId, userId: userId, cached: ResolvedCache.get(userId: userId, roomId: roomId))
         if persistsResolved { trust.persist = { ResolvedCache.set($0, userId: userId, roomId: roomId) } }
         self.trust = trust
-        roomName = room.displayName() ?? room.id()
+        roomName = room.rawName() ?? room.displayName() ?? room.id()
         weak var model: RoomModel?
-        feed = TimelineFeed { model?.scheduleRefresh() }
+        feed = TimelineFeed {
+            model?.updateRoomName()
+            model?.scheduleRefresh()
+        }
         stateChanges = trust.changed.sink { model?.stateChanged() }
         model = self
     }
 
-    func start() async {
-        guard timeline == nil else { return }
-        do {
-            let timeline = try await mindroomTimeline(room, focus: .live(hideThreadedEvents: true))
-            self.timeline = timeline
-            // Thread replies change their root's summary in this timeline, so it also signals thread changes.
-            handles.append(await timeline.addListener(listener: feed))
-            _ = try? await timeline.paginateBackwards(numEvents: 30)
-            #if DEBUG
-            Task { await E2EHooks.send(on: timeline) }
-            #endif
-        } catch {
-            log.error("timeline failed: \(String(describing: error), privacy: .public)")
+    func start() {
+        guard setupTask == nil, !stopped else { return }
+        scheduleRefresh(immediate: true)
+        roomInfoHandle = room.subscribeToRoomInfoUpdates(listener: RoomNameListener { [weak self] name in
+            self?.updateRoomName(name)
+        })
+        setupTask = Task { [weak self, room, feed] in
+            do {
+                let timeline = try await mindroomTimeline(room, focus: .live(hideThreadedEvents: true))
+                guard !Task.isCancelled, self?.stopped == false else { return }
+                self?.timeline = timeline
+                self?.updateRoomName()
+                // Replies change their root's summary here, so this also signals thread changes.
+                let handle = await timeline.addListener(listener: feed)
+                guard !Task.isCancelled, self?.stopped == false else { handle.cancel(); return }
+                self?.handle = handle
+                _ = try? await timeline.paginateBackwards(numEvents: 30)
+                guard !Task.isCancelled, self?.stopped == false else { return }
+                self?.updateRoomName()
+                #if DEBUG
+                await E2EHooks.send(on: timeline)
+                #endif
+            } catch {
+                log.error("timeline failed: \(String(describing: error), privacy: .public)")
+            }
         }
-        scheduleRefresh()
+    }
+
+    func stop() {
+        stopped = true
+        setupTask?.cancel()
+        refreshTask?.cancel()
+        debounceTask?.cancel()
+        stateWaiterTask?.cancel()
+        trustTask?.cancel()
+        handle?.cancel()
+        roomInfoHandle?.cancel()
+        stateChanges?.cancel()
+        timeline = nil
+    }
+
+    deinit {
+        setupTask?.cancel()
+        refreshTask?.cancel()
+        debounceTask?.cancel()
+        stateWaiterTask?.cancel()
+        trustTask?.cancel()
+        handle?.cancel()
+        roomInfoHandle?.cancel()
+    }
+
+    func updateRoomName(_ name: String? = nil) {
+        guard !stopped, let name = room.rawName() ?? name ?? room.displayName(),
+              !name.isEmpty, name != room.id(), name != roomName else { return }
+        roomName = name
     }
 
     func sendVoice(_ take: Take) async throws {
-        guard let timeline else { throw RoomModelError.notReady }
+        guard !stopped, let timeline else { throw RoomModelError.notReady }
         try await sendVoiceMessage(take, on: timeline)
     }
 
@@ -118,51 +167,79 @@ final class RoomModel: ObservableObject {
     /// retries by itself.)
     func discard(transactionId: String) async {
         try? await timeline?.redactEvent(eventOrTransactionId: .transactionId(transactionId: transactionId), reason: nil)
+        guard !Task.isCancelled, !stopped else { return }
         room.enableSendQueue(enable: true)
         scheduleRefresh()
     }
 
-    func resolve(_ rootId: String) async {
-        let content = ThreadTags.resolvedContent(userId: userId, at: Date())
-        guard let data = try? JSONSerialization.data(withJSONObject: content) else { return }
+    func resolve(_ rootId: String) async -> Bool {
+        guard !stopped else { return false }
+        resolveError = nil
         do {
-            _ = try await room.sendStateEventRaw(eventType: ThreadTags.eventType, stateKey: ThreadTags.resolvedStateKey(root: rootId),
-                                                 content: String(decoding: data, as: UTF8.self))
+            let content = ThreadTags.resolvedContent(userId: userId, at: Date())
+            let data = try JSONSerialization.data(withJSONObject: content)
+            // The interactive Done action reports the first failure instead of waiting for SDK retries.
+            guard var request = roomStateRequest(client, roomId: room.id(), suffix: [
+                ThreadTags.eventType, ThreadTags.resolvedStateKey(root: rootId)
+            ]) else { throw RoomModelError.notReady }
+            request.httpMethod = "PUT"
+            request.httpBody = data
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+                throw URLError(.badServerResponse)
+            }
+            guard !Task.isCancelled, !stopped else { return false }
             trust.resolve(rootId)
             threadRows[rootId] = nil
             unanswered.removeAll { $0.rootId == rootId }
-            // Shows the rows without it now, and reads the room's state again: a read that began before the tag
-            // was there does not bring the thread back (`ResolvedRoots`).
+            // A state read that began before the tag was there does not bring the thread back.
             scheduleRefresh()
+            return true
         } catch {
+            guard !Task.isCancelled, !stopped else { return false }
+            resolveError = String(localized: "Could not mark this thread done. Try again.")
             log.error("resolve failed: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 
-    func snapshot(of rootId: String) -> ThreadSnapshot? { snapshots[rootId] }
+    func cachedRead(of rootId: String) -> ThreadRead? { snapshots[rootId] }
 
-    /// What is kept of a listed thread's events: its screen builds the thread again from them when the room's
-    /// trust changes before it read the thread itself.
-    func events(of rootId: String) -> ThreadEvents? { keptEvents[rootId] }
+    /// The open screen reads the same data. Do not overwrite a later read, or make an unlisted root a list row.
+    @discardableResult
+    func accept(_ read: ThreadRead) -> Bool {
+        let rootId = read.snapshot.rootId
+        guard !stopped, !Task.isCancelled, threadRows[rootId] != nil, !resolved.roots.contains(rootId),
+              read.accounts == trust.accounts, snapshots[rootId].map({ $0.startedAt <= read.startedAt }) ?? true else { return false }
+        snapshots[rootId] = read
+        unread[rootId] = nil
+        threadRows[rootId] = row(read.snapshot)
+        show()
+        if refreshTask == nil { publishWidgetSnapshot() }
+        return true
+    }
 
-    /// A read of the room's state, this model's or another caller's, changed its resolved threads or its trust.
-    /// The rows show without the resolved threads, and those the trust can change are made again from what is
-    /// held of them: a thread with a voice echo from the events kept, one not read yet from the list's root.
-    /// A refresh under way goes on with these and writes the complications; outside of one they follow only
-    /// rows that changed (a model that has read no list has none, and leaves the last counts as they are).
+    /// Remove resolved rows immediately. Only snapshots with voice echoes need to be rebuilt for changed trust.
     private func stateChanged() {
+        guard !stopped else { return }
         let before = threadRows
         threadRows = threadRows.filter { !resolved.roots.contains($0.key) }
-        for (rootId, events) in keptEvents {
-            let snapshot = threadSnapshot(events, trust: trust, userId: userId)
-            snapshots[rootId] = snapshot
-            if threadRows[rootId] != nil { threadRows[rootId] = row(snapshot) }
-        }
         for (rootId, root) in unread where threadRows[rootId] != nil {
             if let entry = ThreadListEntry.parse(root, ownUserId: userId, trustedAccounts: trust.accounts) { threadRows[rootId] = row(entry) }
         }
         show()
-        if !refreshing, threadRows != before { publishWidgetSnapshot() }
+        if refreshTask == nil, threadRows != before { publishWidgetSnapshot() }
+        trustTask?.cancel()
+        let accounts = trust.accounts
+        let reads = snapshots.values.filter { $0.echoJSON != nil && $0.accounts != accounts }
+        guard !reads.isEmpty else { return }
+        trustTask = Task { [weak self, userId] in
+            for read in reads {
+                guard let next = await read.rebuild(userId: userId, accounts: accounts), !Task.isCancelled else { return }
+                self?.accept(next)
+            }
+        }
     }
 
     /// A voice message's audio (`ThreadSnapshot.Message.audio`), decrypted.
@@ -178,43 +255,83 @@ final class RoomModel: ObservableObject {
     /// Looks up the display names of these users that are not known yet.
     func learnNames(_ userIds: [String]) async {
         for userId in Set(userIds) where names[userId] == nil {
-            if let name = try? await room.memberDisplayName(userId: userId), !name.isEmpty { names[userId] = name }
+            let name = try? await room.memberDisplayName(userId: userId)
+            guard !Task.isCancelled, !stopped else { return }
+            if let name, !name.isEmpty, names[userId] == nil { names[userId] = name }
         }
     }
 
-    func scheduleRefresh() {
+    func scheduleRefresh(immediate: Bool = false) {
+        guard !stopped else { return }
         publish()
-        if refreshing { refreshAgain = true; return }
-        refreshing = true
-        Task {
-            repeat {
-                refreshAgain = false
-                // Coalesces a burst of changes (a streaming reply edits many times a second).
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                // A pass the resolved threads changed under is followed by one that lists against the new ones.
-                if await !refresh() { refreshAgain = true }
-            } while refreshAgain
-            refreshing = false
+        if suspended || refreshTask != nil { refreshAgain = true; return }
+        guard debounceTask == nil else { return }
+        if immediate { beginRefresh(); return }
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, let self, !stopped, !suspended else { return }
+            debounceTask = nil
+            beginRefresh()
         }
     }
 
-    /// The room came to the front: the next refresh reads the room's state again.
-    func foregrounded() { trust.expire() }
-
-    /// Reads the threads now (background refresh). Nobody waits for rows there, so the room's state is read
-    /// first: the complications count the threads that are open now. When that read fails and the one a pass
-    /// tries again changes the resolved threads, one more pass lists against them before this returns.
-    func refreshNow() async {
-        readStateIfDue()
-        await stateRead?.value
-        if await !refresh() { await refresh() }
+    private func beginRefresh() {
+        refreshAgain = false
+        refreshTask = Task { [weak self] in
+            guard let self, !Task.isCancelled, !stopped else { return }
+            let settled = await refresh()
+            guard !Task.isCancelled, !stopped else { return }
+            refreshTask = nil
+            if !settled || refreshAgain { scheduleRefresh() }
+        }
     }
 
-    /// Reads the room's state for its resolved threads and its trust when that is due (`ResolvedRoots`), one
-    /// read at a time for the room, and does not wait for it: `stateChanged` shows what it changed. An open
-    /// thread asks too, every 5 s.
-    func readStateIfDue() {
-        stateRead = Task { await trust.refresh { [client, room] in await roomState(client, roomId: room.id()) } }
+    func setSuspended(_ suspended: Bool) {
+        guard self.suspended != suspended, !stopped else { return }
+        self.suspended = suspended
+        if suspended, debounceTask != nil {
+            debounceTask?.cancel()
+            debounceTask = nil
+            refreshAgain = true
+        } else if !suspended, refreshAgain {
+            scheduleRefresh()
+        }
+    }
+
+    /// A real foreground transition, not the initial mount (whose refresh `start` already owns).
+    func foregrounded() {
+        trust.expire()
+        scheduleRefresh()
+    }
+
+    /// Background refresh reads the room's state first: nobody is waiting for rows.
+    func refreshNow() async {
+        defer { stop() }
+        await readStateIfDue()?.value
+        guard !Task.isCancelled, !stopped else { return }
+        if await !refresh(), !Task.isCancelled, !stopped { await refresh() }
+    }
+
+    /// The state read is shared with ThreadView and notifications by RoomTrust.
+    @discardableResult
+    func readStateIfDue() -> Task<Void, Never>? {
+        guard !stopped, !Task.isCancelled else { return nil }
+        if let stateWaiterTask { return stateWaiterTask }
+        let task = Task { [weak self, trust, client, room] in
+            guard !Task.isCancelled, self?.stopped == false else { return }
+            await trust.refresh { [weak self] in
+                let state = await roomState(client, roomId: room.id())
+                if !Task.isCancelled, let name = state?.first(where: { $0["type"] as? String == "m.room.name" })
+                    .flatMap({ ($0["content"] as? JSON)?["name"] as? String }) {
+                    self?.updateRoomName(name)
+                }
+                return state
+            }
+            guard !Task.isCancelled, self?.stopped == false else { return }
+            self?.stateWaiterTask = nil
+        }
+        stateWaiterTask = task
+        return task
     }
 
     /// A row is what `/threads` says until its thread has been read; after that it is exactly the
@@ -235,13 +352,17 @@ final class RoomModel: ObservableObject {
         var listed = Set<String>()
         var from: String?
         var complete = true
+        var head: ([ThreadListEntry], String)?
+        let accountsAtHead = trust.accounts
+        var stateRead: Task<Void, Never>?
         let open = { entries.filter { !self.resolved.roots.contains($0.rootId) } }
         // Resolved threads do not count: read a few more pages while they fill the first one.
         for page in 0...3 {
-            guard let result = try? await room.threadsJsonPage(from: from, limit: Self.listPageSize) else {
-                // Offline the list cannot be read: keep its rows (and the widget) as they were, with the person's
-                // own messages, queued or failed, kept current.
-                if page == 0 { show(); return true }
+            let result = try? await room.threadsJsonPage(from: from, limit: page == 0 ? Self.listPageSize : 20)
+            guard !Task.isCancelled, !stopped else { return true }
+            guard let result else {
+                // Keep the last rows and complications when a request fails.
+                if page == 0 { isOffline = true; show(); return true }
                 complete = false
                 break
             }
@@ -257,7 +378,7 @@ final class RoomModel: ObservableObject {
                 E2EHooks.trace("listed \(entry.rootId) \(entry.title) | \(line(entry.reply))")
                 #endif
                 // A thread read before keeps that row until it is read again.
-                threadRows[entry.rootId] = snapshots[entry.rootId].map { row($0) } ?? row(entry)
+                threadRows[entry.rootId] = snapshots[entry.rootId].map { row($0.snapshot) } ?? row(entry)
             }
             show()
             if page == 0 {
@@ -265,11 +386,29 @@ final class RoomModel: ObservableObject {
                 E2EHooks.trace("refresh painted rows=\(rows.count)")
                 #endif
                 // Not before the first rows show.
-                readStateIfDue()
+                hasLoaded = true
+                isOffline = false
+                let stateDue = resolved.isDue(now: Date())
+                stateRead = readStateIfDue()
+                if let token = result.nextBatch {
+                    // A stable first page and cursor need not reread the old pages on every 30s poll.
+                    // Always walk them again on a changed frontier or state, or after two minutes.
+                    if !stateDue, let tail = listTail, tail.head == entries, tail.token == token,
+                       tail.resolved == resolved.roots, tail.accounts == accountsAtHead,
+                       Date().timeIntervalSince(tail.at) < 120 {
+                        entries += tail.entries
+                        break
+                    }
+                    head = (entries, token)
+                } else {
+                    listTail = nil
+                }
             }
             from = result.nextBatch
             if from == nil || open().count >= Self.pageSize { break }
         }
+        await stateRead?.value
+        guard !Task.isCancelled, !stopped else { return true }
         let items = open()
         // Only a list read without a failure (to its end, to 30 open threads or to the last page) says which
         // threads are no longer in it. After a failed page the newest rows of before fill what is left of the 30.
@@ -282,52 +421,66 @@ final class RoomModel: ObservableObject {
         // What is held of a thread goes with its row, not before: after a failed page the rows of before stay
         // with their snapshots.
         snapshots = snapshots.filter { roots.contains($0.key) }
-        keptEvents = keptEvents.filter { roots.contains($0.key) }
+        listKeys = listKeys.filter { roots.contains($0.key) }
         unread = unread.filter { roots.contains($0.key) }
         show()
-        for item in items.sorted(by: { $0.latestTs > $1.latestTs }) {
-            let rootId = item.rootId
-            let key = item.key
-            // Resolved while the threads before it were read.
-            if resolved.roots.contains(rootId) { continue }
-            // A thread nothing new happened in keeps its snapshot for a minute, unless it streams or waits for
-            // the person (edits and reactions do not show in the list).
-            if let cached = snapshots[rootId], let read = snapshotReads[rootId], read.key == key,
-               Date().timeIntervalSince(read.at) < Self.snapshotLifetime,
-               ![.running, .needsYou].contains(cached.rowState) {
-                continue
-            }
-            // A thread that cannot be read keeps its row.
-            if let jsons = try? await room.loadOrFetchEventJsonWithRelations(eventId: rootId), let events = threadEvents(jsons) {
-                var snapshot = threadSnapshot(events, trust: trust, userId: userId)
-                snapshots[rootId] = snapshot
-                keptEvents[rootId] = ThreadSnapshot.kept(events)
-                unread[rootId] = nil
-                snapshotReads[rootId] = (key, Date())
-                if let reply = snapshot.reply {
-                    let body = reply.answerText.isEmpty ? reply.text : reply.answerText
-                    await learnNames([reply.sender] + PlainText.mentionedUserIds(body))
-                }
-                // The room's trust may have changed while the names were read: the snapshot as it is now.
-                snapshot = snapshots[rootId] ?? snapshot
-                if resolved.roots.contains(rootId) { continue }
-                threadRows[rootId] = row(snapshot)
-                show()
-                #if DEBUG
-                E2EHooks.trace("hydrated \(rootId) \(String(describing: snapshot.rowState)) \(snapshot.title) | \(row(snapshot).line)")
-                #endif
-            }
-        }
-        await stateRead?.value
-        show()
+        await hydrate(items)
+        guard !Task.isCancelled, !stopped else { return true }
         // The complications count the rows shown, as main; after a failed later page those are the pages read plus
         // this model's rows of before (none in a room just opened).
         let settled = chosenAgainst.allSatisfy { $0 == resolved.roots }
-        if settled { publishWidgetSnapshot() }
+        if settled {
+            if complete, let (first, token) = head, accountsAtHead == trust.accounts {
+                listTail = (first, token, Array(entries.dropFirst(first.count)), resolved.roots, trust.accounts, Date())
+            }
+            publishWidgetSnapshot()
+        }
         #if DEBUG
         E2EHooks.trace("refresh done rows=\(rows.count)")
         #endif
         return settled
+    }
+
+    private func hydrate(_ items: [ThreadListEntry]) async {
+        let now = Date()
+        let accounts = trust.accounts
+        let stale = items.sorted { $0.latestTs > $1.latestTs }.filter { item in
+            guard let read = snapshots[item.rootId], listKeys[item.rootId] == item.key,
+                  case .idle = read.snapshot.rowState else { return true }
+            let age = now.timeIntervalSince1970 - Double(read.snapshot.latestTs) / 1000
+            let lifetime: TimeInterval = read.undecrypted || age < 60 ? 60 : 300
+            return now.timeIntervalSince(read.startedAt) >= lifetime
+        }
+        await withTaskGroup(of: (ThreadListEntry, ThreadRead?).self) { group in
+            var pending = stale.makeIterator()
+            @MainActor func enqueue() {
+                guard !Task.isCancelled, !stopped, let item = pending.next() else { return }
+                group.addTask { [room, userId] in
+                    let read = await ThreadRead.fetch(room: room, rootId: item.rootId, userId: userId, accounts: accounts)
+                    return (item, read)
+                }
+            }
+            let maxConcurrent = 3
+            for _ in 0..<maxConcurrent { enqueue() }
+            while let (item, read) = await group.next() {
+                guard !Task.isCancelled, !stopped else { group.cancelAll(); return }
+                enqueue()
+                guard let read, !resolved.roots.contains(item.rootId) else { continue }
+                guard trust.accounts == accounts else { refreshAgain = true; continue }
+                let snapshot = read.snapshot
+                if let reply = snapshot.reply {
+                    let body = reply.answerText.isEmpty ? reply.text : reply.answerText
+                    await learnNames([reply.sender] + PlainText.mentionedUserIds(body))
+                }
+                guard !Task.isCancelled, !stopped else { group.cancelAll(); return }
+                guard trust.accounts == accounts else { refreshAgain = true; continue }
+                guard accept(read) else { continue }
+                listKeys[item.rootId] = item.key
+                #if DEBUG
+                E2EHooks.trace("hydrated \(item.rootId) \(String(describing: snapshot.rowState)) \(snapshot.title) | \(row(snapshot).line)")
+                #endif
+            }
+        }
     }
 
     /// Shows the thread rows as they are now, with the person's messages that nobody answered.
@@ -406,15 +559,34 @@ final class RoomModel: ObservableObject {
     }
 }
 
-/// A room's state events (they are not encrypted) in one request, which gives up when nothing arrives for
-/// 10 s; nil when they could not be read.
+private final class RoomNameListener: RoomInfoListener {
+    private let change: @MainActor @Sendable (String?) -> Void
+
+    init(_ change: @escaping @MainActor @Sendable (String?) -> Void) { self.change = change }
+
+    func call(roomInfo: RoomInfo) {
+        let name = roomInfo.rawName ?? roomInfo.displayName
+        Task { @MainActor in change(name) }
+    }
+}
+
+/// A room's state events are not encrypted. Use one time-bounded request for the read or the Done write.
 @MainActor
-func roomState(_ client: Client, roomId: String) async -> [JSON]? {
+private func roomStateRequest(_ client: Client, roomId: String, suffix: [String]) -> URLRequest? {
     guard let session = try? client.session(), let base = URL(string: session.homeserverUrl) else { return nil }
-    let roomId = roomId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "!:/"))) ?? roomId
-    guard let url = URL(string: "\(base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/_matrix/client/v3/rooms/\(roomId)/state") else { return nil }
+    let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "!:/%"))
+    let path = ([roomId, "state"] + suffix).compactMap { $0.addingPercentEncoding(withAllowedCharacters: allowed) }
+    guard path.count == suffix.count + 2,
+          let url = URL(string: "\(base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/_matrix/client/v3/rooms/\(path.joined(separator: "/"))") else { return nil }
     var request = URLRequest(url: url, timeoutInterval: 10)
     request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+    return request
+}
+
+/// Reads the room's state in one request: nil when it could not be read.
+@MainActor
+func roomState(_ client: Client, roomId: String) async -> [JSON]? {
+    guard let request = roomStateRequest(client, roomId: roomId, suffix: []), let url = request.url else { return nil }
     #if DEBUG
     E2EHooks.trace("http GET \(url.path)")
     #endif
@@ -438,6 +610,41 @@ func threadEvents(_ jsons: [String]) -> ThreadEvents? {
 @MainActor
 func threadSnapshot(_ events: ThreadEvents, trust: RoomTrust, userId: String) -> ThreadSnapshot {
     ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId, now: Date(), trustedAccounts: trust.accounts)
+}
+
+/// Sendable payload shared by the list and an open thread. Only threads with echoes keep the JSON needed
+/// to apply a trust change without going back to the server.
+struct ThreadRead: Sendable {
+    let snapshot: ThreadSnapshot
+    let echoJSON: [String]?
+    let undecrypted: Bool
+    let accounts: Set<String>
+    let startedAt: Date
+
+    @concurrent
+    static func fetch(room: Room, rootId: String, userId: String, accounts: Set<String>) async -> ThreadRead? {
+        let startedAt = Date()
+        guard let jsons = try? await room.loadOrFetchEventJsonWithRelations(eventId: rootId), !Task.isCancelled,
+              let events = threadEvents(jsons) else { return nil }
+        let kept = ThreadSnapshot.kept(events).map { kept in
+            ([kept.root] + kept.related).compactMap { event in
+                (try? JSONSerialization.data(withJSONObject: event)).map { String(decoding: $0, as: UTF8.self) }
+            }
+        }
+        let undecrypted = events.root["type"] as? String == "m.room.encrypted"
+            || events.related.contains { $0["type"] as? String == "m.room.encrypted" }
+        let snapshot = ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId,
+                                            now: Date(), trustedAccounts: accounts)
+        return Self(snapshot: snapshot, echoJSON: kept, undecrypted: undecrypted, accounts: accounts, startedAt: startedAt)
+    }
+
+    @concurrent
+    func rebuild(userId: String, accounts: Set<String>) async -> ThreadRead? {
+        guard !Task.isCancelled, let echoJSON, let events = threadEvents(echoJSON) else { return nil }
+        let snapshot = ThreadSnapshot.build(root: events.root, related: events.related, ownUserId: userId,
+                                            now: Date(), trustedAccounts: accounts)
+        return Self(snapshot: snapshot, echoJSON: echoJSON, undecrypted: undecrypted, accounts: accounts, startedAt: startedAt)
+    }
 }
 
 enum RoomModelError: Error {
