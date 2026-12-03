@@ -194,6 +194,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let helperError: string | null = null;
   let latestStatus: DesktopAccessHelperStatus | null = null;
   let stopped = false;
+  let stopPromise: Promise<void> | undefined;
   let browserModeUnsupported = false;
   let browserExtensionSynced = false;
   let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | null = null;
@@ -750,16 +751,21 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       syncUi();
     },
 
-    async stop(): Promise<void> {
-      if (stopped) return;
-      stopped = true;
-      latestStatus = null;
-      setupAuth = undefined;
-      autoScreenRecordingUntil = -Infinity;
-      tray.destroy();
-      controlHud.dispose();
-      shellWindow.destroy();
-      await bridge?.stop().catch(() => undefined);
+    stop(): Promise<void> {
+      stopPromise ??= (async () => {
+        stopped = true;
+        latestStatus = null;
+        setupAuth = undefined;
+        autoScreenRecordingUntil = -Infinity;
+        try {
+          tray.destroy();
+          controlHud.dispose();
+          shellWindow.destroy();
+        } finally {
+          await bridge?.stop();
+        }
+      })();
+      return stopPromise;
     },
 
     stopActiveControl,

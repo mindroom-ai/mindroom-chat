@@ -182,7 +182,7 @@ export function ChooseLimitsForm({
   const appIdPrefix = useId();
   const config = snapshot?.status?.config;
   const savedApps = config?.allowed_app_ids ?? [];
-  const otherHasFullAccess = Object.keys(snapshot?.consent ?? {}).some(
+  const sharedCapabilitiesLocked = Object.keys(snapshot?.consent ?? {}).some(
     (key) => key !== controllerKey
   );
 
@@ -200,7 +200,6 @@ export function ChooseLimitsForm({
       ? savedApps.includes(PRIMARY_SCREEN)
       : config?.state !== 'ready' || !config.enabled
   );
-  const sharedCapabilitiesLocked = otherHasFullAccess && guiChoice !== 'full';
   const shellEnabled = sharedCapabilitiesLocked
     ? (config?.shell_enabled ?? false)
     : draftShellEnabled;
@@ -398,17 +397,12 @@ export function ChooseLimitsForm({
                 'Shared apps, folders & shell on this Mac (applies to all paired agents)'
               )}
             </Text>
-            {otherHasFullAccess && (
+            {sharedCapabilitiesLocked && (
               <Text size="T200" priority="400">
-                {sharedCapabilitiesLocked
-                  ? dt(
-                      'featureUi.desktopAccess.limits.sharedFullAccessLock',
-                      'Shell and full-screen settings stay unchanged because another paired agent has Full Access. You can still set control and shell approval for this agent.'
-                    )
-                  : dt(
-                      'featureUi.desktopAccess.limits.sharedWithOthersHint',
-                      'Shared with other paired agents on this Mac'
-                    )}
+                {dt(
+                  'featureUi.desktopAccess.limits.sharedFullAccessLock',
+                  'Shell and full-screen settings stay unchanged because another paired agent has Full Access. You can still set control and shell approval for this agent.'
+                )}
               </Text>
             )}
           </Box>

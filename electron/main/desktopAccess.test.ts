@@ -334,8 +334,12 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
       }
       if (action === 'stop') {
         status.bridge.state = 'stopped';
+        status.authority.control_available = false;
+        status.authority.controllers = {};
         status.shell.ready = false;
         status.shell.pending = null;
+        status.shell.auto_approve_until_revoked = false;
+        status.shell.controllers = {};
         emitStatus();
         return { status: structuredClone(status) };
       }
@@ -646,6 +650,59 @@ describe('desktopAccess', () => {
       ok: true,
       value: { helperRunning: false, status: null },
     });
+  });
+
+  it('keeps paused Full Access agents paused across restarts unless explicitly resumed', async () => {
+    const { access, fake, controllerKey, pairReq } = await grantFullAccess();
+    access.noteGesture();
+    const paired = await access.pair({
+      ...pairReq,
+      controller: { userId: '@second:example.test', deviceId: 'SECOND', ed25519: 'key2' },
+    });
+    if (!paired.ok) throw new Error(paired.code);
+    const secondKey = paired.value.controllerKey;
+    expect(await access.finishSetup({ controllerKey: secondKey, mode: 'full' })).toMatchObject({
+      ok: true,
+    });
+    await access.stopActiveControl();
+
+    fake.calls.length = 0;
+    access.noteGesture();
+    expect(await access.updateLimits({ fileRoots: ['/demo'] })).toMatchObject({ ok: true });
+    expect(fake.calls.map(({ action }) => action)).toEqual(['stop', 'set_local_access', 'start']);
+
+    fake.calls.length = 0;
+    access.noteGesture();
+    expect(await access.setBrowserConfig({ enabled: true })).toMatchObject({ ok: true });
+    expect(fake.calls.map(({ action }) => action)).toEqual(['stop', 'set_browser_config', 'start']);
+
+    // Force Resume Control to repair a missing capability, which requires a restart.
+    fake.pushStatus({
+      config: { ...fake.currentStatus().config, allowed_app_ids: ['com.example.App'] },
+    });
+    fake.calls.length = 0;
+    access.noteGesture();
+    expect(await access.updateLimits({ controllerKey, mode: 'full' })).toMatchObject({ ok: true });
+    const grants = () =>
+      fake.calls
+        .filter(({ action }) => action.startsWith('grant_'))
+        .map(({ action, parameters }) => [action, parameters.controller_key]);
+    expect(fake.calls[0]?.action).toBe('stop');
+    expect(grants()).toEqual([
+      ['grant_control', controllerKey],
+      ['grant_shell', controllerKey],
+    ]);
+
+    // Runtime grants are independent: do not restore shell for the first agent or GUI for the second.
+    await fake.client.request('revoke_shell', { controller_key: controllerKey });
+    await fake.client.request('grant_shell', { controller_key: secondKey, until_revoked: true });
+    fake.calls.length = 0;
+    access.noteGesture();
+    expect(await access.setBrowserConfig({ enabled: false })).toMatchObject({ ok: true });
+    expect(grants()).toEqual([
+      ['grant_control', controllerKey],
+      ['grant_shell', secondKey],
+    ]);
   });
 
   it.each(['finishSetup', 'updateLimits'] as const)(
@@ -3100,7 +3157,7 @@ describe('desktop browser config IPC and policy', () => {
     }
   });
 
-  it('serializes set_browser_config with stop/restart/reapply when bridge is running, plus browser_connect and browser_disconnect', async () => {
+  it('serializes set_browser_config with stop/restart/restore when bridge is running, plus browser_connect and browser_disconnect', async () => {
     const userDataDir = makeTempDir();
 
     const initial = makeBaseStatus({
@@ -3183,6 +3240,9 @@ describe('desktop browser config IPC and policy', () => {
     expect(connectHandler).toBeDefined();
     expect(disconnectHandler).toBeDefined();
 
+    await access.start();
+    fake.calls.length = 0;
+
     // Missing gesture is rejected.
     expect(await setHandler?.(mainEvent, { enabled: true, mode: 'cdp' })).toEqual({
       ok: false,
@@ -3198,7 +3258,7 @@ describe('desktop browser config IPC and policy', () => {
       code: 'BAD_ARGUMENTS',
     });
 
-    // Valid setBrowserConfig stops bridge, saves mode + cdp_url preserving executable_path, restarts, and reapplies full consent.
+    // Valid setBrowserConfig saves mode and URL with the existing executable, then restores live grants.
     const saved = (await setHandler?.(mainEvent, {
       enabled: true,
       mode: 'cdp',
@@ -3615,7 +3675,7 @@ describe('desktop browser config IPC and policy', () => {
     });
   });
 
-  it('restarts a running bridge and reapplies active consent when toggling allowLoopback', async () => {
+  it('restarts a running bridge and restores live grants when toggling allowLoopback', async () => {
     const userDataDir = makeTempDir();
 
     const initial = makeBaseStatus({
@@ -3677,6 +3737,8 @@ describe('desktop browser config IPC and policy', () => {
       onOpenSettings: vi.fn(),
     });
 
+    await access.start();
+    fake.calls.length = 0;
     access.noteGesture();
     const res = await access.setBrowserConfig({ enabled: true, allowLoopback: true });
     expect(res.ok).toBe(true);

@@ -245,6 +245,11 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                         {control === 'paused' && (
                           <Button
                             type="button"
+                            aria-label={dt(
+                              'featureUi.desktopAccess.actions.resumeControlForAgent',
+                              'Resume Control for {{agent}}',
+                              { agent: primaryName }
+                            )}
                             size="300"
                             radii="300"
                             variant="Primary"

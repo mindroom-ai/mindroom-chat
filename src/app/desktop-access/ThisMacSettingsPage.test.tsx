@@ -326,6 +326,9 @@ describe('ThisMacSettingsPage', () => {
           control_scope: 'saved_apps',
         };
       }
+      if (state === 'observe_only') {
+        paused.consent['ctrl:research'] = { mode: 'full', grantedAt: 1000 };
+      }
       const access = installDesktopAccess(paused);
       const active = structuredClone(paused);
       active.status!.bridge.state = 'control';
@@ -344,9 +347,12 @@ describe('ThisMacSettingsPage', () => {
         </Provider>
       );
 
-      expect(await screen.findAllByText('Control paused')).toHaveLength(2);
+      const alsoPaused = state === 'observe_only';
+      expect(await screen.findAllByText('Control paused')).toHaveLength(alsoPaused ? 3 : 2);
       expect(screen.queryByText('Full Access active')).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Resume Control' }));
+      if (alsoPaused)
+        expect(screen.getByRole('button', { name: 'Resume Control for research' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Resume Control for code' }));
       expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith({
         controllerKey: 'ctrl:code',
         agentName: 'code',
@@ -354,7 +360,7 @@ describe('ThisMacSettingsPage', () => {
       });
       expect(access.pair).not.toHaveBeenCalled();
       expect(await screen.findByText('Full Access active')).toBeTruthy();
-      expect(screen.queryByText('Control paused')).toBeNull();
+      expect(screen.queryAllByText('Control paused')).toHaveLength(alsoPaused ? 1 : 0);
     }
   );
 
