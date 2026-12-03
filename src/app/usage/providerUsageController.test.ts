@@ -82,9 +82,15 @@ const makeRoom = (roomId: string, members: string[] = [], lazyMembers?: string[]
     getMyMembership: () => 'join',
     membersLoaded: () => loaded,
     loadMembersIfNeeded,
+    joinMember: (userId: string) => {
+      current.push(userId);
+    },
     getMember: (id: string) => (current.includes(id) ? { userId: id, membership: 'join' } : null),
     getJoinedMembers: () => current.map((userId) => ({ userId, membership: 'join' })),
-  } as unknown as Room & { loadMembersIfNeeded: ReturnType<typeof vi.fn> };
+  } as unknown as Room & {
+    loadMembersIfNeeded: ReturnType<typeof vi.fn>;
+    joinMember(userId: string): void;
+  };
 };
 
 const flushMicrotasks = async () => {
@@ -384,6 +390,41 @@ describe('ProviderUsageController', () => {
     expect(trustMocks.sentRequests.at(-1)?.devices).toEqual([visible, lazy]);
     await reply(lazy);
     expect(accountsFor(lazy)).toBeDefined();
+  });
+
+  it('can probe an agent that joins an already loaded room during a startup wave gap', async () => {
+    const [a, b, visible, joined] = [
+      agent('a', 'A'),
+      agent('b', 'B'),
+      agent('visible', 'V'),
+      agent('joined', 'J'),
+    ];
+    const room = makeRoom('!loaded:example.org', [visible.userId]);
+    const { mx, load, reply, accountsFor } = mountController(
+      [makeRoom('!a:example.org', [a.userId]), makeRoom('!b:example.org', [b.userId]), room],
+      SyncState.Syncing
+    );
+    await flushMicrotasks();
+    expect(sentRoomIds()).toEqual(['!a:example.org', '!b:example.org']);
+    room.joinMember(joined.userId);
+    mx.emit(
+      RoomMemberEvent.Membership,
+      {},
+      {
+        roomId: room.roomId,
+        userId: joined.userId,
+        membership: 'join',
+      }
+    );
+    await vi.advanceTimersToNextTimerAsync();
+    expect(trustMocks.sentRequests.at(-1)?.devices).toEqual([visible]);
+
+    await vi.advanceTimersByTimeAsync(USAGE_TIMEOUT);
+    await load(room.roomId);
+    expect(trustMocks.sentRequests).toHaveLength(4);
+    expect(trustMocks.sentRequests.at(-1)?.devices).toEqual([visible, joined]);
+    await reply(joined);
+    expect(accountsFor(joined)).toBeDefined();
   });
 
   it('sends room-addressed requests to all room candidates for per-room responder election while deduplicating device lookups', async () => {
