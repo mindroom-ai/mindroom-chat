@@ -65,6 +65,7 @@ import { registeredPlugins } from '../plugins/registry';
 import {
   type PluginPanelControls,
   PluginPanelControlsContext,
+  pendingPluginPanelAtom,
   usePluginSidePanels,
 } from '../plugins/sidePanels';
 import { usePluginHeaderActions } from '../plugins/headerActions';
@@ -826,6 +827,19 @@ function RoomContent() {
     },
     [alive, now, request, roomId, showPluginPanel]
   );
+  useEffect(() => {
+    const takeRequest = () => {
+      const pending = store.get(pendingPluginPanelAtom);
+      // The source room still listens while navigation hands off to a different room.
+      if (pending?.roomId !== roomId) return;
+      store.set(pendingPluginPanelAtom, undefined);
+      openPluginPanel(pending.id, pending.request);
+    };
+    const pending = store.get(pendingPluginPanelAtom);
+    if (pending && pending.roomId !== roomId) store.set(pendingPluginPanelAtom, undefined);
+    else takeRequest();
+    return store.sub(pendingPluginPanelAtom, takeRequest);
+  }, [openPluginPanel, roomId, store]);
   // The thread shown whose one call to open a plugin's panel beside it came; it gets another once
   // another thread or the room's own timeline has shown.
   const calledBeside = useRef<string>(undefined);

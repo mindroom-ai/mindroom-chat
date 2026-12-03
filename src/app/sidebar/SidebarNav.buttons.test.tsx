@@ -92,7 +92,10 @@ vi.mock('../matrix/hooks/useMatrixClient', () => {
 vi.mock('../matrix/hooks/useAccountSettings', () => ({
   useAccountSettings: () => ({ ...DEFAULT_MINDROOM_ACCOUNT_SETTINGS, ...state.settings }),
 }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
 
 const CANVASES: ClientConfig = { mindroom: { canvas: { enabled: true } } };
 

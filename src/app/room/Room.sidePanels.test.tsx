@@ -30,6 +30,7 @@ import * as membersDrawer from '../members/useMembersDrawer';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { putSession } from '../matrix/session/sessions';
 import {
+  pendingPluginPanelAtom,
   type PluginPanelControls,
   PluginPanelControlsContext,
   type RoomSidePanelControl,
@@ -447,6 +448,7 @@ describe('the side panels of a room', () => {
     store.set(activeCallAtom, undefined);
     store.set(callPanelRoomAtom, undefined);
     store.set(callPanelRequestAtom, undefined);
+    store.set(pendingPluginPanelAtom, undefined);
     store.set(focusHandOffAtom, undefined);
     store.set(transcriptPanelAtom, undefined);
     store.set(subagentsPanelAtom, undefined);
@@ -717,6 +719,44 @@ describe('the side panels of a room', () => {
   });
 
   const notes = () => screen.queryByRole('region', { name: 'Notes' });
+
+  it('consumes navigation requests in the current room or after a cross-room handoff, once', async () => {
+    const showRoom = await renderRoom();
+    const other = '!other:example.org';
+    const requestPanel = (roomId: string, request: unknown) =>
+      act(() => store.set(pendingPluginPanelAtom, { roomId, id: 'notes/panel', request }));
+    requestPanel(room.roomId, 'same room');
+    expect(notes()?.textContent).toContain('Notes request "same room"');
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+
+    requestPanel(other, 'other room');
+    expect(notes()?.textContent).toContain('Notes request "same room"');
+    expect(store.get(pendingPluginPanelAtom)?.roomId).toBe(other);
+    await showRoom(other);
+    expect(notes()?.textContent).toContain('Notes request "other room"');
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Notes' }));
+    await showRoom(room.roomId);
+    await showRoom(other);
+    expect(notes()).toBeNull();
+    cleanup();
+    await renderRoom();
+    expect(notes()).toBeNull();
+  });
+
+  it('drops unmatched, unknown and disabled panel requests without opening a panel', async () => {
+    const other = '!other:example.org';
+    state.config = { ...state.config, plugins: { notes: { enabled: false } } } as ClientConfig;
+    store.set(pendingPluginPanelAtom, { roomId: other, id: 'broken/panel' });
+    const showRoom = await renderRoom();
+    expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    await showRoom(other);
+    for (const id of ['notes/panel', 'missing/panel']) {
+      act(() => store.set(pendingPluginPanelAtom, { roomId: other, id }));
+      expect(store.get(pendingPluginPanelAtom)).toBeUndefined();
+    }
+    expect(screen.queryByRole('region', { name: /Notes|Broken/ })).toBeNull();
+  });
 
   it.each(PANELS)(
     "a plugin's panel takes the side panel from %s, and gives it back",
