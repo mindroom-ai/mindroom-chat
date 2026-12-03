@@ -98,7 +98,9 @@ type Content = Record<string, unknown>;
 
 /** One preview card per link, keyed by URL; a card asks for its preview as of the sent time. */
 function UrlPreviewList({ urls, sentAt }: { urls: string[]; sentAt: number }) {
-  const cards = urls.map((url) => <UrlPreviewCard key={url} url={url} ts={sentAt} />);
+  const cards = urls.map((url) => (
+    <UrlPreviewCard key={url} url={url} ts={sentAt} compact={urls.length > 1} />
+  ));
   return <UrlPreviewHolder>{cards}</UrlPreviewHolder>;
 }
 
