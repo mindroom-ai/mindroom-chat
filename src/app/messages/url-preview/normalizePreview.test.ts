@@ -1,3 +1,4 @@
+import type { IPreviewUrlResponse } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import { extractYouTubeEmbed, normalizePreview } from './normalizePreview';
 
@@ -9,6 +10,9 @@ const video = 'mxc://media.example/clip';
 const photo = { kind: 'image', url: image };
 const author = { name: 'Sample Naturalist', handle: 'sample.test' };
 const post = { version: 1, kind: 'post', platform: 'x', author, text: 'A pocket field guide.' };
+// The SDK's Open Graph type is narrower than the JSON the homeserver sends.
+const normalizeWire = (raw: unknown, url: string, options?: { compact?: boolean }) =>
+  normalizePreview(raw as IPreviewUrlResponse, url, options);
 
 describe('extractYouTubeEmbed', () => {
   it.each([
@@ -66,7 +70,7 @@ describe('extractYouTubeEmbed', () => {
 describe('normalizePreview', () => {
   it('uses the original destination and hostname even when a publisher spoofs og:url', () => {
     expect(
-      normalizePreview({ 'og:url': youtube, 'og:title': 'Field guide' }, article)
+      normalizeWire({ 'og:url': youtube, 'og:title': 'Field guide' }, article)
     ).toMatchObject({
       url: article,
       siteName: 'journal.example',
@@ -78,7 +82,7 @@ describe('normalizePreview', () => {
   it.each(['javascript:alert(1)', 'file:///guide', '//journal.example', 'about:blank', 'https://'])(
     'rejects unsafe original URL %s even with a safe og:url',
     (url) => {
-      expect(normalizePreview({ 'og:title': 'Hi', 'og:url': article }, url)).toMatchObject({
+      expect(normalizeWire({ 'og:title': 'Hi', 'og:url': article }, url)).toMatchObject({
         url: undefined,
         isEmpty: true,
       });
@@ -87,7 +91,7 @@ describe('normalizePreview', () => {
 
   it('only treats renderable fields as content and silently ignores non-MXC URLs', () => {
     expect(
-      normalizePreview(
+      normalizeWire(
         {
           'og:site_name': 'Journal',
           'og:title': ' ',
@@ -102,7 +106,7 @@ describe('normalizePreview', () => {
       imageMxc: undefined,
       videoMxc: undefined,
     });
-    expect(normalizePreview({}, youtube)).toMatchObject({ variant: 'youtube', isEmpty: true });
+    expect(normalizeWire({}, youtube)).toMatchObject({ variant: 'youtube', isEmpty: true });
   });
 
   it.each([
@@ -148,7 +152,7 @@ describe('normalizePreview', () => {
   ] as const)(
     'selects the variant for %j (source: %s, compact: %s)',
     (raw, url, compact, variant) => {
-      expect(normalizePreview(raw, url, { compact })).toMatchObject({ variant, isEmpty: false });
+      expect(normalizeWire(raw, url, { compact })).toMatchObject({ variant, isEmpty: false });
     }
   );
 
@@ -184,7 +188,7 @@ describe('normalizePreview', () => {
         },
       },
     };
-    const result = normalizePreview(raw, article);
+    const result = normalizeWire(raw, article);
     expect(result.isEmpty).toBe(false);
     expect(result.post).toMatchObject({
       platform: 'bluesky',
@@ -207,12 +211,12 @@ describe('normalizePreview', () => {
       alt: 'Stream',
       mimeType: 'video/webm',
     });
-    expect(normalizePreview({ 'io.mindroom.preview': post }, article).post?.platform).toBe('x');
+    expect(normalizeWire({ 'io.mindroom.preview': post }, article).post?.platform).toBe('x');
   });
 
   it('drops remote URLs out of an otherwise valid structured post', () => {
     const remote = 'https://publisher.example/track';
-    const { post: result } = normalizePreview(
+    const { post: result } = normalizeWire(
       {
         'io.mindroom.preview': {
           ...post,
@@ -246,7 +250,7 @@ describe('normalizePreview', () => {
     { ...post, quote: { author, text: 'Quote', url: 'javascript:alert(1)' } },
   ])('falls back to a card for malformed social data %j', (invalid) => {
     expect(
-      normalizePreview({ 'io.mindroom.preview': invalid, 'og:title': 'Fallback' }, article)
+      normalizeWire({ 'io.mindroom.preview': invalid, 'og:title': 'Fallback' }, article)
     ).toMatchObject({
       post: undefined,
       title: 'Fallback',

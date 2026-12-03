@@ -6,7 +6,7 @@ import { UrlPreviewCard } from './UrlPreviewCard';
 import { ImageOverlay } from '../content/ImageOverlay';
 import { Rich, Clamp } from './UrlPreview.css';
 import { Grid, TallTile } from './UrlPreviewCard.css';
-import type { IPreviewUrlResponse } from 'matrix-js-sdk';
+import type { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
 
 const { mx, download, overlay, originalSvg, createUrl, revokeUrl } = vi.hoisted(() => ({
   mx: {
@@ -17,7 +17,7 @@ const { mx, download, overlay, originalSvg, createUrl, revokeUrl } = vi.hoisted(
         mxc.replace('mxc://', 'https://') + (width ? `?width=${width}` : '')
     ),
   },
-  download: vi.fn(),
+  download: vi.fn<typeof downloadCachedAttachment>(),
   overlay: vi.fn<(_props: ComponentProps<typeof ImageOverlay>) => null>(() => null),
   originalSvg: new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], { type: 'image/svg+xml' }),
   createUrl: vi.fn(() => 'blob:preview-video'),
@@ -64,7 +64,7 @@ const pictures = (count: number) =>
 let container: HTMLDivElement;
 let root: Root;
 
-const render = async (data: IPreviewUrlResponse, url = article, compact = false) => {
+const render = async (data: unknown, url = article, compact = false) => {
   mx.getUrlPreview.mockResolvedValueOnce(data);
   await act(async () => root.render(createElement(UrlPreviewCard, { url, ts: 1, compact })));
 };
@@ -83,8 +83,8 @@ beforeEach(() => {
   vi.stubGlobal(
     'URL',
     class extends URL {
-      static createObjectURL = createUrl;
-      static revokeObjectURL = revokeUrl;
+      static override createObjectURL = createUrl;
+      static override revokeObjectURL = revokeUrl;
     }
   );
 });
@@ -218,7 +218,7 @@ describe('UrlPreviewCard', () => {
       });
       await act(async () => root.render(null));
       expect(revokeUrl).toHaveBeenCalledWith('blob:preview-video');
-      expect(download.mock.lastCall?.[2].signal.aborted).toBe(true);
+      expect(download.mock.lastCall?.[2]?.signal?.aborted).toBe(true);
     }
   );
 
@@ -245,7 +245,7 @@ describe('UrlPreviewCard', () => {
       expect(photos[0]?.src).toContain(`width=${count === 1 ? 960 : 640}`);
       if (count !== 1) expect(container.querySelector(withClasses(Grid({ count })))).not.toBeNull();
       expect(Boolean(container.querySelector(`.${TallTile}`))).toBe(count === 3);
-      expect(container.querySelector('img[alt=""]')?.src).toContain('width=96');
+      expect(container.querySelector<HTMLImageElement>('img[alt=""]')?.src).toContain('width=96');
       expect(container.querySelector('time')?.getAttribute('datetime')).toBe(post.created_at);
       expect(container.querySelector('[aria-label="Verified"]')).not.toBeNull();
       await click('button[aria-label="Field photo 0"]');

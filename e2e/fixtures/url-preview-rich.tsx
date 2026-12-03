@@ -84,7 +84,7 @@ function Fixture() {
                 msgType="m.text"
                 ts={1}
                 roomId={roomId}
-                getContent={() => event.getContent()}
+                getContent={<T,>() => event.getContent() as T}
                 urlPreview={renderers.showUrlPreview}
                 htmlReactParserOptions={renderers.htmlReactParserOptions}
                 linkifyOpts={renderers.linkifyOpts}

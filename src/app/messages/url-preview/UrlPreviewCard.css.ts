@@ -71,6 +71,7 @@ export const Single = style({ maxHeight: '20rem', borderRadius: config.radii.R30
 export const Grid = recipe({
   base: {
     display: 'grid',
+    inlineSize: '100%',
     gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
     gap: config.space.S100,
     overflow: 'hidden',
@@ -78,7 +79,7 @@ export const Grid = recipe({
   },
   variants: {
     count: {
-      2: { aspectRatio: '16 / 7' },
+      2: { aspectRatio: '16 / 6', gridTemplateRows: 'minmax(0, 1fr)' },
       3: {
         aspectRatio: '16 / 10',
         gridTemplateRows: 'repeat(2, minmax(0, 1fr))',
