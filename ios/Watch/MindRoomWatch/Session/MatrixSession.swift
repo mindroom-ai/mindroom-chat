@@ -25,6 +25,7 @@ final class MatrixSession: ObservableObject {
     @Published private(set) var state: State = .signedOut
     @Published private(set) var syncState: SyncServiceState = .idle
     @Published private(set) var serverConfig: WatchServerConfig?
+    var isSyncUnavailable: Bool { [.offline, .error, .terminated].contains(syncState) }
     private(set) var apiSession = MindRoomAPISession()
     private(set) var syncService: SyncService?
     private var credential: Session?

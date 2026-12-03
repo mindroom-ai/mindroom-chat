@@ -90,9 +90,12 @@ struct RoomHomeTitle: View {
                     .fill(Color.white.opacity(0.12))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
             )
-            .frame(maxWidth: 108, alignment: .leading)
+            .frame(maxWidth: 134, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(roomName))
         .accessibilityHint(Text("Rooms"))
+        // watchOS keeps a hosted toolbar button's initial accessibility label.
+        .id(roomName)
     }
 }

@@ -14,6 +14,7 @@ struct RoomHome: View {
     @State private var recording = false
     @State private var call: AgentCallTarget?
     @State private var sendError: String?
+    @State private var resolveFailed = false
     /// The file name of the voice message that just went out: its thread opens once it has an id.
     @State private var following: String?
     @State private var collapsed: Set<ThreadSectionKind> = []
@@ -24,6 +25,7 @@ struct RoomHome: View {
     }
 
     private var hasUrgent: Bool { counts.needsYou > 0 }
+    private var offline: Bool { model.isOffline || session.isSyncUnavailable }
     private var showsRoom: Bool { path.isEmpty && !isPickingRoom && !recording && call == nil }
 
     var body: some View {
@@ -55,6 +57,13 @@ struct RoomHome: View {
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 2, trailing: 6))
                 }
+            }
+            if offline {
+                statusRow(Text("No connection"))
+            } else if !model.hasLoaded {
+                statusRow(ProgressView().tint(WatchTheme.tealBright))
+            } else if sections.isEmpty {
+                statusRow(Text("No open threads"))
             }
             if sections.count > 1 {
                 ForEach(sections) { section in
@@ -113,16 +122,24 @@ struct RoomHome: View {
             try? await Task.sleep(for: .seconds(30))
             if !Task.isCancelled { following = nil }
         }
-        // A reply in a thread whose root the room's timeline has not loaded changes nothing there: read the
-        // list each time the room comes on screen, and every 30 s while it stays.
-        .task(id: "\(scenePhase == .active) \(model.room.id())") {
-            guard scenePhase == .active else { return }
-            model.foregrounded()
+        // The timeline drives updates. A minute poll also finds changes outside the loaded timeline.
+        .task(id: scenePhase == .active && path.isEmpty) {
+            guard scenePhase == .active, path.isEmpty else { return }
             while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled else { return }
                 model.scheduleRefresh()
-                try? await Task.sleep(for: .seconds(30))
             }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.foregrounded() }
+        }
+        .onChange(of: session.isSyncUnavailable) { wasOffline, isOffline in
+            if wasOffline && !isOffline { model.scheduleRefresh() }
+        }
+        .alert(Text(RoomModel.resolveFailureMessage), isPresented: Binding(
+            get: { showsRoom && resolveFailed }, set: { if !$0 { resolveFailed = false } }
+        )) { Button("OK", role: .cancel) {} }
         .watchCallDirectory(model, visible: showsRoom)
         .onAppear { takeRequest() }
         .onChange(of: request.pending) { _, _ in takeRequest() }
@@ -139,10 +156,15 @@ struct RoomHome: View {
             }
             if E2EHooks.resolveNewest, !E2EHooks.resolved, let rootId = rows.first(where: { $0.state != .queued })?.rootId {
                 E2EHooks.resolved = true
-                Task { await model.resolve(rootId); E2EHooks.log("resolved \(rootId)") }
+                Task { if await model.resolve(rootId) { E2EHooks.log("resolved \(rootId)") } }
             }
         }
         #endif
+    }
+
+    private func statusRow(_ content: some View) -> some View {
+        content.font(.footnote).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity).listRowBackground(Color.clear)
     }
 
     private func sectionHeader(for section: ThreadSection<ThreadRow>) -> some View {
@@ -237,7 +259,9 @@ struct RoomHome: View {
         .listRowInsets(EdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 2))
         .swipeActions {
             if let rootId = row.rootId {
-                Button { Task { await model.resolve(rootId) } } label: {
+                Button {
+                    Task { if await !model.resolve(rootId) { resolveFailed = true } }
+                } label: {
                     Label("Done", systemImage: "checkmark")
                 }
                 .tint(.green)
@@ -252,7 +276,7 @@ struct RoomHome: View {
 
     private var summary: String {
         // Recording still works offline: the message waits in the queue.
-        if session.syncState == .offline { return String(localized: "No connection") }
+        if offline { return String(localized: "No connection") }
         return counts.needsYou + counts.running == 0 ? String(localized: "Tap to talk") : counts.summary
     }
 

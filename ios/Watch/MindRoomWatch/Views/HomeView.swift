@@ -24,7 +24,7 @@ struct HomeView: View {
                         // Another default room starts without the last one's "Not sent".
                         .id(model.room.id())
                         .navigationDestination(for: ThreadTarget.self) { target in
-                            if let roomModel = roomModel(target.roomId) {
+                            if let roomModel = model.room.id() == target.roomId ? model : otherRooms[target.roomId] {
                                 // A notification can replace the open thread: each thread is a view of its own,
                                 // or the new one would keep the old one's model.
                                 ThreadView(roomModel: roomModel, rootId: target.rootId).id(target)
@@ -41,12 +41,12 @@ struct HomeView: View {
             }
         }
         .task {
-            if let syncService = session.syncService { await rooms.start(syncService) }
             #if DEBUG
             if let roomId = E2EHooks.room { DefaultRoom.set(roomId, userId: userId) }
             E2EHooks.logCrypto(client)
             #endif
             if model == nil, let roomId = DefaultRoom.get(userId: userId) { open(roomId) }
+            if let syncService = session.syncService { await rooms.start(syncService) }
         }
         // The watch's own "Not sent" notice needs the permission; a push the iPhone forwards does not.
         .task {
@@ -56,10 +56,19 @@ struct HomeView: View {
             #endif
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         }
-        .onChange(of: rooms.rooms) { _, _ in
+        .onChange(of: rooms.rooms) { _, entries in
             // At launch the default room may reach the room list only after the first sync.
             if model == nil, let roomId = DefaultRoom.get(userId: userId) { open(roomId) }
+            for entry in entries {
+                if model?.room.id() == entry.id { model?.updateRoomName(entry.name) }
+                otherRooms[entry.id]?.updateRoomName(entry.name)
+            }
         }
+        .onChange(of: path) { _, path in
+            model?.setSuspended(!path.isEmpty)
+            discardOtherRooms(except: path.last?.roomId)
+        }
+        .onDisappear { discardRoomModels() }
         .onChange(of: openThread.target?.threadId, initial: true) { _, _ in openRequestedThread() }
         // On a cold launch the tap may come before the default room is open.
         .onChange(of: model?.room.id()) { _, _ in openRequestedThread() }
@@ -75,7 +84,12 @@ struct HomeView: View {
     private func openRequestedThread() {
         guard model != nil, let target = openThread.target else { return }
         openThread.target = nil
-        if !target.threadId.isEmpty { path = [ThreadTarget(roomId: target.roomId, rootId: target.threadId)] }
+        guard !target.threadId.isEmpty else { return }
+        if model?.room.id() != target.roomId, otherRooms[target.roomId] == nil {
+            guard let room = try? client.getRoom(roomId: target.roomId) else { return }
+            otherRooms[target.roomId] = RoomModel(room: room, userId: userId, client: client)
+        }
+        path = [ThreadTarget(roomId: target.roomId, rootId: target.threadId)]
     }
 
     private func select(_ roomId: String) {
@@ -88,26 +102,29 @@ struct HomeView: View {
         // The room was left or replaced: choose another.
         DefaultRoom.set(nil, userId: userId)
         path = []
-        model?.trust.persist = nil
-        model = nil
+        discardRoomModels()
     }
 
-    private func roomModel(_ roomId: String) -> RoomModel? {
-        if model?.room.id() == roomId { return model }
-        if let other = otherRooms[roomId] { return other }
-        guard let room = try? client.getRoom(roomId: roomId) else { return nil }
-        let other = RoomModel(room: room, userId: userId, client: client)
-        otherRooms[roomId] = other
-        return other
+    private func discardOtherRooms(except roomId: String? = nil) {
+        for (id, other) in otherRooms where id != roomId { other.stop(); otherRooms[id] = nil }
+    }
+
+    private func discardRoomModels() {
+        model?.trust.persist = nil
+        model?.stop()
+        model = nil
+        discardOtherRooms()
     }
 
     private func open(_ roomId: String) {
         guard model?.room.id() != roomId, let room = try? client.getRoom(roomId: roomId) else { return }
+        path = []
+        discardRoomModels()
         let model = RoomModel(room: room, userId: userId, client: client, persistsResolved: true)
-        // The model it replaces may still be reading its room's state: only the newest writes `ResolvedCache`.
-        self.model?.trust.persist = nil
+        model.updateRoomName(rooms.rooms.first { $0.id == roomId }?.name)
         self.model = model
-        Task { await model.start() }
+        model.trust.expire()
+        model.start()
     }
 }
 
