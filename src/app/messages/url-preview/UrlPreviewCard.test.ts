@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UrlPreviewCard } from './UrlPreviewCard';
 import { ImageOverlay } from '../content/ImageOverlay';
-import { Card, Rich, Clamp } from './UrlPreview.css';
+import { Rich, Clamp } from './UrlPreview.css';
 import { Grid, TallTile } from './UrlPreviewCard.css';
 import type { IPreviewUrlResponse } from 'matrix-js-sdk';
 
@@ -68,6 +68,8 @@ const render = async (data: IPreviewUrlResponse, url = article, compact = false)
   mx.getUrlPreview.mockResolvedValueOnce(data);
   await act(async () => root.render(createElement(UrlPreviewCard, { url, ts: 1, compact })));
 };
+// Vanilla Extract recipes return several space-separated classes.
+const withClasses = (classes: string) => `.${classes.split(' ').join('.')}`;
 const click = async (selector: string) => {
   const button = container.querySelector<HTMLButtonElement>(selector);
   expect(button).not.toBeNull();
@@ -123,7 +125,7 @@ describe('UrlPreviewCard', () => {
         'og:image:height': 360,
         'og:image:alt': 'Hand-drawn map',
       });
-      expect(container.querySelector(`.${Card}`)?.classList.contains(Rich)).toBe(size === 960);
+      expect(container.firstElementChild?.matches(withClasses(Rich))).toBe(size === 960);
       expect(container.querySelector('img')?.getAttribute('src')).toContain(`?width=${size}`);
       expect(mx.mxcUrlToHttp).not.toHaveBeenCalledWith(
         mxc('original.svg'),
@@ -160,19 +162,20 @@ describe('UrlPreviewCard', () => {
     expect(container.textContent).toContain(
       'Ledger <U+202E>LabelAtlas<U+202E>TextNotes<U+2067> for a trip<U+2069>.'
     );
-    expect(container.querySelector('p')?.classList.contains(Clamp({ lines: 4 }))).toBe(true);
+    expect(container.querySelector('p')?.matches(withClasses(Clamp({ lines: 4 })))).toBe(true);
   });
 
   it('does not mount YouTube until an explicit Play, and never embeds in compact mode', async () => {
     await render({ 'og:title': 'Sample film', 'og:image': mxc('poster') }, film);
     expect(container.querySelector('iframe')).toBeNull();
     await click('button[aria-label="Play video"]');
-    expect(container.querySelector('iframe')).toMatchObject({
-      src: 'https://www.youtube-nocookie.com/embed/ExAmplE_0-1?autoplay=1&rel=0&start=90',
-      title: 'Sample film',
-      allowFullscreen: true,
-      referrerPolicy: 'strict-origin-when-cross-origin',
-    });
+    const frame = container.querySelector('iframe');
+    expect(frame?.src).toBe(
+      'https://www.youtube-nocookie.com/embed/ExAmplE_0-1?autoplay=1&rel=0&start=90'
+    );
+    expect(frame?.title).toBe('Sample film');
+    expect(frame?.hasAttribute('allowfullscreen')).toBe(true);
+    expect(frame?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin');
     await act(async () =>
       root.render(createElement(UrlPreviewCard, { url: film, ts: 1, compact: true }))
     );
@@ -238,7 +241,7 @@ describe('UrlPreviewCard', () => {
       const photos = container.querySelectorAll<HTMLImageElement>('img[alt^="Field photo"]');
       expect(photos).toHaveLength(count);
       expect(photos[0]?.src).toContain(`width=${count === 1 ? 960 : 640}`);
-      if (count !== 1) expect(container.querySelector(`.${Grid({ count })}`)).not.toBeNull();
+      if (count !== 1) expect(container.querySelector(withClasses(Grid({ count })))).not.toBeNull();
       expect(Boolean(container.querySelector(`.${TallTile}`))).toBe(count === 3);
       expect(container.querySelector('img[alt=""]')?.src).toContain('width=96');
       expect(container.querySelector('time')?.getAttribute('datetime')).toBe(post.created_at);
@@ -264,7 +267,8 @@ describe('UrlPreviewCard', () => {
         },
       },
     });
-    expect(container.textContent).toContain('Sample<U+200F>@Handle<U+200E>Bluesky');
+    expect(container.textContent).toContain('Sample<U+200F>@Handle<U+200E>');
+    expect(container.querySelector('a')?.textContent).toBe('Bluesky');
     expect(container.textContent).toContain('Post<U+202E>');
     expect(container.querySelector(`a[href="${quoteUrl}"]`)?.textContent).toContain(
       'Quote<U+2067>nameReply<U+2069>'
@@ -272,11 +276,11 @@ describe('UrlPreviewCard', () => {
     expect(container.querySelector(`a[href="${quoteUrl}"] img`)?.getAttribute('src')).toContain(
       'width=256'
     );
-    expect(container.querySelector(`.${Clamp({ lines: 8 })}`)).not.toBeNull();
+    expect(container.querySelector(withClasses(Clamp({ lines: 8 })))).not.toBeNull();
     await click('button[aria-expanded="false"]');
     expect(container.querySelector('button[aria-expanded="true"]')?.textContent).toContain(
       'Show less'
     );
-    expect(container.querySelector(`.${Clamp({ lines: 8 })}`)).toBeNull();
+    expect(container.querySelector(withClasses(Clamp({ lines: 8 })))).toBeNull();
   });
 });
