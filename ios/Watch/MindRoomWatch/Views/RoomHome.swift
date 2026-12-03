@@ -4,6 +4,7 @@ import SwiftUI
 struct RoomHome: View {
     @ObservedObject var model: RoomModel
     @Binding var path: [ThreadTarget]
+    let isPickingRoom: Bool
     let pick: () -> Void
     let roomGone: () -> Void
     @ObservedObject private var request = RecordRequest.shared
@@ -23,6 +24,7 @@ struct RoomHome: View {
     }
 
     private var hasUrgent: Bool { counts.needsYou > 0 }
+    private var showsRoom: Bool { path.isEmpty && !isPickingRoom && !recording && call == nil }
 
     var body: some View {
         #if DEBUG
@@ -45,7 +47,7 @@ struct RoomHome: View {
         return List {
             Section {
                 RoomHomeActions(summary: summary, hasUrgent: hasUrgent, record: { recording = true },
-                                call: model.hasVoiceAgents ? { call = model.callTarget() } : nil)
+                                call: model.offersCalls ? { call = model.callTarget() } : nil)
                 if let sendError {
                     Text(sendError)
                         .font(.footnote)
@@ -116,17 +118,18 @@ struct RoomHome: View {
         .task(id: "\(scenePhase == .active) \(model.room.id())") {
             guard scenePhase == .active else { return }
             model.foregrounded()
-            model.refreshCallAgents()
             while !Task.isCancelled {
                 model.scheduleRefresh()
+                if showsRoom { model.refreshCallAgents(ifDue: true) }
                 try? await Task.sleep(for: .seconds(30))
             }
         }
+        .watchCallDirectory(model, visible: showsRoom)
         .onAppear { takeRequest() }
         .onChange(of: request.pending) { _, _ in takeRequest() }
         .onChange(of: model.gone, initial: true) { _, gone in if gone { roomGone() } }
         #if DEBUG
-        .onChange(of: model.hasVoiceAgents, initial: true) { _, available in
+        .onChange(of: model.callDirectory.response?.hasVoiceAgents == true, initial: true) { _, available in
             if available, !recording, E2EHooks.takeCallRequest() { call = model.callTarget() }
         }
         .onChange(of: model.rows) { _, rows in

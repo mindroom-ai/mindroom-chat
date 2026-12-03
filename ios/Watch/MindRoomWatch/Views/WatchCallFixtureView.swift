@@ -6,7 +6,6 @@ import SwiftUI
 struct WatchCallFixtureView: View {
     let fixture: E2EHooks.CallFixture
     @State private var showPicker = false
-    @State private var connectedAt = Date.now.addingTimeInterval(-48)
 
     private static let directory = CallAgentsResponse(callsEnabled: true, agents: [
         CallAgent(agentName: "atlas", userId: "@atlas:example.org", displayName: "Atlas", voiceAvailable: true, busy: false),
@@ -19,10 +18,10 @@ struct WatchCallFixtureView: View {
         case .home: home.fullScreenCover(isPresented: $showPicker) { picker }
         case .picker: picker
         case .preview:
-            AgentCallContent(name: "Atlas", phase: .active(.speaking), connectedAt: connectedAt,
+            AgentCallContent(name: "Atlas", phase: .active(.speaking), connectedAt: .now,
                              level: 0.13, muted: false, micDenied: false,
                              transcript: "I can explain\nthe next step.",
-                             mute: {}, end: {}, redial: {}, close: {})
+                             mute: {}, end: {}, redial: {}, close: {}, elapsedOverride: .seconds(42))
         }
     }
 

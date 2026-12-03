@@ -42,7 +42,6 @@ final class RoomModel: ObservableObject {
     @Published private(set) var gone = false
     @Published private(set) var callDirectory: CallDiscovery.State
     private let callDiscovery: CallDiscovery
-    private var openedCallDiscovery = false
     /// Display names of the room's members met so far.
     @Published private(set) var names: [String: String] = [:]
     private var timeline: Timeline?
@@ -100,22 +99,26 @@ final class RoomModel: ObservableObject {
         if let session = MatrixSession.shared {
             callChanges = session.$serverConfig.combineLatest(trust.callStateRead.prepend(()))
                 .sink { [weak self] config, _ in
-                    guard let self, self.openedCallDiscovery else { return }
-                    self.refreshCallAgents(config: config, restart: true)
+                    guard let self else { return }
+                    self.updateCallServer(config: config)
+                    self.callDiscovery.trustChanged(using: self.fetchCallAgents)
                 }
         }
     }
 
-    func refreshCallAgents() {
-        openedCallDiscovery = true
-        refreshCallAgents(config: MatrixSession.shared?.serverConfig, restart: false)
+    func watchCallAgents() async {
+        updateCallServer(config: MatrixSession.shared?.serverConfig)
+        await callDiscovery.watch(using: fetchCallAgents)
+    }
+
+    func refreshCallAgents(ifDue: Bool = false) {
+        callDiscovery.refresh(ifDue: ifDue, using: fetchCallAgents)
     }
 
     private var canAccessRoom: Bool { !gone && room.membership() == .joined && room.successorRoom() == nil }
 
-    private func refreshCallAgents(config: WatchServerConfig?, restart: Bool) {
-        guard canAccessRoom, let session = MatrixSession.shared, session.client === client,
-              let matrix = try? client.session(), matrix.userId == userId else {
+    private func updateCallServer(config: WatchServerConfig?) {
+        guard canAccessRoom, MatrixSession.shared?.client === client else {
             callDiscovery.useServer(nil)
             return
         }
@@ -125,16 +128,20 @@ final class RoomModel: ObservableObject {
         #else
         callDiscovery.useServer(resolved)
         #endif
-        let roomId = room.id()
-        callDiscovery.refresh(restart: restart) { [api = session.apiSession] server in
-            try await api.fetchCallAgents(server: server, roomId: roomId, matrix: matrix)
+    }
+
+    private var fetchCallAgents: CallDiscovery.Fetch {
+        { [weak self] server in
+            guard let self, canAccessRoom, let session = MatrixSession.shared, session.client === client,
+                  let matrix = try? client.session(), matrix.userId == userId else { throw CancellationError() }
+            return try await session.apiSession.fetchCallAgents(server: server, roomId: room.id(), matrix: matrix)
         }
     }
 
-    var hasVoiceAgents: Bool { callDirectory.response?.hasVoiceAgents == true && callTarget() != nil }
+    var offersCalls: Bool { callDirectory.offersCalls && callTarget() != nil }
 
     func callTarget(threadId: String? = nil) -> AgentCallTarget? {
-        guard let callServer = callDirectory.server, canAccessRoom else { return nil }
+        guard let callServer = callDirectory.server, canAccessRoom, MatrixSession.shared?.client === client else { return nil }
         return AgentCallTarget(server: callServer, userId: userId, roomId: room.id(), threadId: threadId)
     }
 

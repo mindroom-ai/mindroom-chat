@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import MindRoomWatchKit
 
@@ -83,23 +84,73 @@ final class CallDiscoveryTests: XCTestCase {
         XCTAssertEqual(discovery.state.response, updated)
     }
 
+    private static let enabled = CallAgentsResponse(callsEnabled: true, agents: [
+        CallAgent(agentName: "atlas", userId: "@atlas:example.org", displayName: "Atlas", voiceAvailable: true, busy: false),
+    ])
+
     @MainActor
-    func testFailedRefreshClearsAvailabilityAndCanBeRetried() async throws {
-        struct Failed: Error {}
-        let ready = CallAgent(agentName: "ready", userId: "@ready:example.org", displayName: "Ready", voiceAvailable: true, busy: false)
-        let enabled = CallAgentsResponse(callsEnabled: true, agents: [ready])
+    func testTransientFailureKeepsConfirmedAvailabilityUntilAConfirmedDisable() async throws {
+        let enabled = Self.enabled
+        let disabled = self.disabled
         let discovery = CallDiscovery()
+        XCTAssertFalse(discovery.state.offersCalls)
         discovery.useServer(server)
+        XCTAssertTrue(discovery.state.offersCalls, "A trusted route may open the picker before discovery finishes")
         let initial = try XCTUnwrap(discovery.refresh { _ in enabled })
         await initial.value
-        XCTAssertEqual(discovery.state.response?.hasVoiceAgents, true)
-        let failure = try XCTUnwrap(discovery.refresh { _ in throw Failed() })
+        let failure = try XCTUnwrap(discovery.refresh { _ in throw URLError(.timedOut) })
         await failure.value
-        XCTAssertNil(discovery.state.response)
-        XCTAssertNotNil(discovery.state.error)
-        let retry = try XCTUnwrap(discovery.refresh { _ in enabled })
-        XCTAssertNil(discovery.state.error)
-        await retry.value
         XCTAssertEqual(discovery.state.response, enabled)
+        XCTAssertTrue(discovery.state.offersCalls)
+        XCTAssertNotNil(discovery.state.error)
+        let confirmedDisable = try XCTUnwrap(discovery.refresh { _ in disabled })
+        await confirmedDisable.value
+        XCTAssertEqual(discovery.state.response, disabled)
+        XCTAssertFalse(discovery.state.offersCalls)
+        XCTAssertNil(discovery.state.error)
+    }
+
+    @MainActor
+    func testVisibleDirectoryRetriesStartupFailureAndRecoversWithoutARoomStateRead() async {
+        let discovery = CallDiscovery(retryAfter: .milliseconds(5))
+        discovery.useServer(server)
+        let recovered = expectation(description: "automatic retry publishes recovery")
+        let subscription = discovery.$state.filter { $0.response == Self.enabled }.sink { _ in recovered.fulfill() }
+        var attempts = 0
+        let watcher = Task {
+            await discovery.watch { _ in
+                attempts += 1
+                if attempts == 1 { throw URLError(.timedOut) }
+                return Self.enabled
+            }
+        }
+        await fulfillment(of: [recovered], timeout: 1)
+        watcher.cancel()
+        await watcher.value
+        subscription.cancel()
+        XCTAssertEqual(attempts, 2)
+        XCTAssertTrue(discovery.state.offersCalls)
+        XCTAssertNil(discovery.state.error)
+    }
+
+    @MainActor
+    func testLeavingTheLastVisibleScreenCancelsItsInFlightFetch() async {
+        let discovery = CallDiscovery()
+        discovery.useServer(server)
+        let started = expectation(description: "lookup started")
+        let canceled = expectation(description: "lookup canceled")
+        let watcher = Task {
+            await discovery.watch { _ in
+                started.fulfill()
+                do { try await Task.sleep(for: .seconds(30)) }
+                catch { canceled.fulfill(); throw error }
+                return Self.enabled
+            }
+        }
+        await fulfillment(of: [started], timeout: 1)
+        watcher.cancel()
+        await watcher.value
+        await fulfillment(of: [canceled], timeout: 1)
+        XCTAssertNil(discovery.state.error)
     }
 }

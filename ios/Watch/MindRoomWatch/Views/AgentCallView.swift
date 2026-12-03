@@ -35,7 +35,9 @@ struct AgentCallContent: View {
     let end: () -> Void
     let redial: () -> Void
     let close: () -> Void
+    var elapsedOverride: Duration? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Group {
@@ -43,35 +45,29 @@ struct AgentCallContent: View {
             case .failed, .ended:
                 ScrollView {
                     VStack(spacing: 6) {
-                        header(compact: false)
+                        identity
+                        statusRow
                         outcome
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .defaultScrollAnchor(.center, for: .alignment)
             default:
-                ViewThatFits(in: .vertical) {
-                    VStack(spacing: 5) {
-                        header(compact: false)
-                        orb
-                        footer
+                VStack(spacing: 5) {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        ScrollView { callDetails }
+                    } else {
+                        callDetails
+                        Spacer(minLength: 0)
                     }
-                    VStack(spacing: 5) {
-                        header(compact: true)
-                        footer
-                    }
-                    // Large accessibility text can still scroll without hiding either button.
-                    VStack(spacing: 5) {
-                        ScrollView { header(compact: true).frame(maxWidth: .infinity) }
-                        footer.layoutPriority(1)
-                    }
+                    controls
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .multilineTextAlignment(.center)
         .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.bottom, 4)
         .background {
             RadialGradient(colors: [tint.opacity(0.27), WatchTheme.tealDeep.opacity(0.36), .black],
                            center: .init(x: 0.5, y: 0.36), startRadius: 1, endRadius: 124)
@@ -80,38 +76,48 @@ struct AgentCallContent: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: tint)
     }
 
-    private func header(compact: Bool) -> some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 6) {
-                AgentMonogram(name: name)
-                    .scaleEffect(1.35)
-                    .padding(.horizontal, 3)
-                Text(name).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                if compact { orb }
-            }
-            .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 7) {
-                StatusPill(text: status, foreground: tint, background: tint.opacity(0.14), showSpinner: phase == .starting)
-                if let connectedAt, case .active = phase {
-                    Text(connectedAt, style: .timer).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                        .fixedSize()
-                }
-            }
-        }
-    }
-
-    private var footer: some View {
+    private var callDetails: some View {
         VStack(spacing: 5) {
+            HStack(spacing: 8) {
+                identity
+                orb
+            }
+            statusRow
             if let transcript, !transcript.isEmpty {
                 Text(transcript)
-                    .font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(2)
+                    .font(.caption2).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .padding(.horizontal, 6).padding(.vertical, 4)
                     .frame(maxWidth: .infinity)
                     .background(GlassCardBackground(cornerRadius: 8))
             }
-            controls
         }
+        .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var identity: some View {
+        HStack(spacing: 6) {
+            AgentMonogram(name: name).scaleEffect(1.2).padding(.horizontal, 2)
+            Text(name).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var statusRow: some View {
+        HStack(spacing: 7) {
+            StatusPill(text: status, foreground: tint, background: tint.opacity(0.16), showSpinner: phase == .starting)
+            if let connectedAt, case .active = phase {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let elapsed = elapsedOverride ?? .seconds(max(0, Int(context.date.timeIntervalSince(connectedAt))))
+                    Text(elapsed.formatted(.time(pattern: .minuteSecond))).font(.caption2.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.8))
+                        .fixedSize()
+                }
+                .fixedSize()
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var outcome: some View {
@@ -136,15 +142,15 @@ struct AgentCallContent: View {
     private var orb: some View {
         let amplitude = reduceMotion ? 0.18 : min(1, level * 6)
         return ZStack {
-            Circle().fill(tint.opacity(0.22)).frame(width: 45, height: 45).blur(radius: 7)
-            Circle().strokeBorder(tint.opacity(0.44), lineWidth: 1).frame(width: 43, height: 43)
-            HStack(spacing: 3) {
+            Circle().fill(tint.opacity(0.22)).frame(width: 34, height: 34).blur(radius: 4)
+            Circle().strokeBorder(tint.opacity(0.44), lineWidth: 1).frame(width: 34, height: 34)
+            HStack(spacing: 2) {
                 ForEach(Array([0.45, 0.72, 1.0, 0.72, 0.45].enumerated()), id: \.offset) { _, weight in
-                    Capsule().fill(tint).frame(width: 2.5, height: 4 + weight * (4 + 18 * amplitude))
+                    Capsule().fill(tint).frame(width: 2.5, height: 3 + weight * (4 + 14 * amplitude))
                 }
             }
         }
-        .frame(height: 45)
+        .frame(width: 36, height: 36)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: amplitude)
         .accessibilityHidden(true)
     }

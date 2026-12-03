@@ -20,7 +20,7 @@ struct HomeView: View {
         NavigationStack(path: $path) {
             Group {
                 if let model {
-                    RoomHome(model: model, path: $path, pick: { picking = true }, roomGone: roomGone)
+                    RoomHome(model: model, path: $path, isPickingRoom: picking, pick: { picking = true }, roomGone: roomGone)
                         // Another default room starts without the last one's "Not sent".
                         .id(model.room.id())
                         .navigationDestination(for: ThreadTarget.self) { target in

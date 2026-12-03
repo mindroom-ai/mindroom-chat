@@ -16,14 +16,15 @@ struct AgentPickerSheet: View {
                 if let error {
                     Text(error).foregroundStyle(WatchTheme.coral)
                     if let refresh { Button("Retry", action: refresh) }
-                } else if let response {
+                }
+                if let response {
                     if response.hasVoiceAgents {
                         ForEach(prioritized(response.agents)) { agent in agentRow(agent) }
                     } else {
                         Text("No voice agents are available in this room.").foregroundStyle(.secondary)
                     }
-                    if let refresh { Button("Refresh", action: refresh) }
-                } else {
+                    if error == nil, let refresh { Button("Refresh", action: refresh) }
+                } else if error == nil {
                     ProgressView("Finding agents…").tint(WatchTheme.tealBright)
                 }
             }
@@ -80,6 +81,7 @@ private struct AgentCallPresentation: View {
             let response = matchesTarget ? directory.response : nil
             AgentPickerSheet(response: response, error: matchesTarget ? directory.error : nil, participants: participants,
                              refresh: { model.refreshCallAgents() }, select: { selected = $0 })
+                .watchCallDirectory(model)
                 .onChange(of: response, initial: true) { _, response in
                     guard !checkedInitialResponse, let response else { return }
                     checkedInitialResponse = true
@@ -117,6 +119,11 @@ struct CallAction: View {
 
 extension View {
     @MainActor
+    func watchCallDirectory(_ model: RoomModel, visible: Bool = true) -> some View {
+        modifier(CallDirectoryObserver(model: model, visible: visible))
+    }
+
+    @MainActor
     func agentCallCover(_ target: Binding<AgentCallTarget?>, model: RoomModel, participants: Set<String> = [],
                         launchHook: Bool = false) -> some View {
         fullScreenCover(isPresented: Binding(get: { target.wrappedValue != nil }, set: {
@@ -135,6 +142,19 @@ extension View {
         .onChange(of: model.callTarget()) { _, available in
             // A config change or loss of room access closes stale discovery and active calls alike.
             if let call = target.wrappedValue, available?.server != call.server { target.wrappedValue = nil }
+        }
+    }
+}
+
+private struct CallDirectoryObserver: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+    let model: RoomModel
+    let visible: Bool
+
+    func body(content: Content) -> some View {
+        let active = visible && scenePhase == .active
+        content.task(id: active ? ObjectIdentifier(model) : nil) {
+            if active { await model.watchCallAgents() }
         }
     }
 }

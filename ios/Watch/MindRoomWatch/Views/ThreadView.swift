@@ -97,7 +97,7 @@ struct ThreadView: View {
                         .labelStyle(.iconOnly)
                 }
                 Spacer()
-                if roomModel.hasVoiceAgents {
+                if roomModel.offersCalls {
                     CallAction { call = roomModel.callTarget(threadId: rootId) }
                 }
                 Button {
@@ -113,10 +113,8 @@ struct ThreadView: View {
                 .tint(WatchTheme.teal)
             }
         }
-        .task {
-            roomModel.refreshCallAgents()
-            await model.start()
-        }
+        .task { await model.start() }
+        .watchCallDirectory(roomModel, visible: !recording && call == nil)
         .onChange(of: model.snapshot.map(people), initial: true) { _, people in
             if let people { Task { await roomModel.learnNames(people) } }
         }
