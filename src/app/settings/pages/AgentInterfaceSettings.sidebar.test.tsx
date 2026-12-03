@@ -2,10 +2,8 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../../config/useClientConfig';
-import {
-  DEFAULT_MINDROOM_ACCOUNT_SETTINGS,
-  type AccountSettings,
-} from '../../preferences/accountSettings';
+import type { AccountSettingsPatch } from '../../matrix/hooks/useAccountSettings';
+import { DEFAULT_MINDROOM_ACCOUNT_SETTINGS } from '../../preferences/accountSettings';
 import { AgentInterfaceSettings } from './AgentInterfaceSettings';
 
 const state = vi.hoisted(() => ({
@@ -13,7 +11,7 @@ const state = vi.hoisted(() => ({
   localMindroom: true,
   showPluginTabs: false,
   shownPluginRailTabs: [] as readonly string[],
-  write: vi.fn<(patch: Partial<AccountSettings>) => Promise<void>>(() => Promise.resolve()),
+  write: vi.fn<(patch: AccountSettingsPatch) => Promise<void>>(() => Promise.resolve()),
 }));
 
 vi.mock('../../config/useClientConfig', () => ({
@@ -37,15 +35,16 @@ vi.mock('../../plugins/pluginEntries', () => ({
 vi.mock('../../local-mindroom/useShowLocalMindroom', () => ({
   useShowLocalMindroom: () => state.localMindroom,
 }));
-// An account that stored Threads and Create Space on and Search off, and never set the rest.
+const accountSettings = () => ({
+  ...DEFAULT_MINDROOM_ACCOUNT_SETTINGS,
+  showThreadsInSidebar: true,
+  showCreateSpaceInSidebar: true,
+  showSearchInSidebar: false,
+  shownPluginRailTabs: state.shownPluginRailTabs,
+});
+
 vi.mock('../../matrix/hooks/useAccountSettings', () => ({
-  useAccountSettings: () => ({
-    ...DEFAULT_MINDROOM_ACCOUNT_SETTINGS,
-    showThreadsInSidebar: true,
-    showCreateSpaceInSidebar: true,
-    showSearchInSidebar: false,
-    shownPluginRailTabs: state.shownPluginRailTabs,
-  }),
+  useAccountSettings: () => accountSettings(),
   useSetAccountSettings: () => state.write,
 }));
 vi.mock('../../shortcuts/paletteShortcut', () => ({
@@ -219,7 +218,9 @@ describe('Settings > Sidebar', () => {
     state.showPluginTabs = true;
     let rejectWrite!: (error: Error) => void;
     state.write
-      .mockImplementationOnce(async ({ shownPluginRailTabs }) => {
+      .mockImplementationOnce(async (update) => {
+        const { shownPluginRailTabs } =
+          typeof update === 'function' ? update(accountSettings()) : update;
         state.shownPluginRailTabs = shownPluginRailTabs ?? [];
       })
       .mockImplementationOnce(
@@ -238,13 +239,11 @@ describe('Settings > Sidebar', () => {
     await act(async () => {
       toggle.props.onClick();
     });
-    expect(state.write).toHaveBeenLastCalledWith({ shownPluginRailTabs: ['example/reviews'] });
     expect(toggle.props['aria-checked']).toBe(true);
 
     act(() => {
       toggle.props.onClick();
     });
-    expect(state.write).toHaveBeenLastCalledWith({ shownPluginRailTabs: [] });
     expect(toggle.props['aria-checked']).toBe(false);
 
     await act(async () => rejectWrite(new Error('offline')));

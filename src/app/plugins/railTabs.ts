@@ -14,7 +14,7 @@ export type PluginRailTabState = {
 };
 
 export type PluginRailTab = {
-  /** Unique among its plugin's rail tabs (non-empty string). */
+  /** Unique among its plugin's rail tabs (non-empty string without surrounding whitespace). */
   id: string;
   /** Path under `/p/<pluginId>/` opened on click and matched for active state (defaults to `''`). */
   path?: string;
@@ -33,6 +33,7 @@ export const isPluginRailTab = (value: unknown): value is PluginRailTab =>
   isRecord(value) &&
   typeof value.id === 'string' &&
   value.id !== '' &&
+  value.id === value.id.trim() &&
   typeof value.label === 'string' &&
   (value.description === undefined || typeof value.description === 'string') &&
   (typeof value.icon === 'function' || (isRecord(value.icon) && '$$typeof' in value.icon)) &&
