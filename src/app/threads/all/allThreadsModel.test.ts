@@ -555,3 +555,27 @@ it('searches newly hydrated names in previews without rebuilding the thread inde
   expect(search('Alice')).toEqual([entry.key]);
   expect(search('remote.example')).toEqual([]);
 });
+
+it('keeps a non-member mention searchable by MXID even when a global profile is known', () => {
+  const roomId = '!garden:example.org';
+  const mentioned = '@u123:remote.example';
+  const entry = makeSpaceThreadEntry({
+    roomId,
+    threadRootId: '$mention',
+    rootSenderId: '@author:example.org',
+    rootPreviewText: `Ask ${mentioned}.`,
+  });
+  const room = { getMember: () => null } as unknown as Room;
+  const search = (freeText: string) =>
+    filterAndSortMultiRoomThreads({
+      entries: [entry],
+      roomsById: new Map([[roomId, { name: 'Garden', room }]]),
+      allowedRoomIds: new Set([roomId]),
+      filterState: { ...createDefaultThreadFilterState(), freeText },
+      hasMindroomAgents: false,
+      snoozeNow: NOW,
+      userDisplayName: (id) => (id === mentioned ? 'Alice' : undefined),
+    }).orderedKeys;
+  expect(search('u123')).toEqual([entry.key]);
+  expect(search('Alice')).toEqual([]);
+});

@@ -78,8 +78,9 @@ function TimelineThreadIndicator({
     MARKER_DETAILS_CLOSE_DELAY_MS
   );
   const title = summaryInfo?.summaryText?.trim()
-    ? revealDirectionControls(
-        replaceMatrixUserIdsWithDisplayNames(props.room, summaryInfo.summaryText)
+    ? replaceMatrixUserIdsWithDisplayNames(
+        props.room,
+        revealDirectionControls(summaryInfo.summaryText)
       )
     : undefined;
   const description = title && summaryInfo ? threadSummaryProvenance(t, summaryInfo) : undefined;
