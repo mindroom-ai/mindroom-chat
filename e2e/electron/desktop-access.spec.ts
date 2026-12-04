@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import type { DesktopAccessConsentStore } from '../../electron/main/desktopAccessConsent';
+import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import { assertNoUnexpectedViolations, launchDesktop } from '../helpers/electronApp';
 
 const APP_ORIGIN = 'capacitor://localhost';
@@ -280,11 +282,10 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
 
       expect(fs.existsSync(consentPath)).toBe(true);
       expect(fs.statSync(consentPath).mode & 0o777).toBe(0o600);
-      const savedConsent = JSON.parse(fs.readFileSync(consentPath, 'utf8')) as {
-        v: number;
-        controllers: Record<string, { mode: string; agentName?: string }>;
-      };
-      expect(savedConsent.v).toBe(2);
+      const savedConsent = JSON.parse(
+        fs.readFileSync(consentPath, 'utf8')
+      ) as DesktopAccessConsentStore;
+      expect(savedConsent.v).toBe(3);
       expect(fs.existsSync(expectedNativeConfig)).toBe(true);
 
       const statusRes = await first.page.evaluate(async () => {
@@ -298,7 +299,8 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
         (ctrl) => ctrl.controller_key === controllerKey
       )?.pairing_id;
       expect(pairingId).toMatch(/\S/);
-      expect(savedConsent.controllers[controllerKey]).toMatchObject({
+      const accountKey = desktopAccountKey(DEMO_HOMESERVER, DEMO_USER_ID);
+      expect(savedConsent.accounts[accountKey]?.controllers[controllerKey]).toMatchObject({
         mode: 'full',
         agentName: DEMO_AGENT_NAME,
         binding: {
@@ -369,10 +371,11 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
       expect(revoked.value.status?.shell.auto_approve_until_revoked).toBe(false);
 
       expect(fs.statSync(consentPath).mode & 0o777).toBe(0o600);
-      const clearedConsent = JSON.parse(fs.readFileSync(consentPath, 'utf8')) as {
-        controllers: Record<string, unknown>;
-      };
-      expect(clearedConsent.controllers).toEqual({});
+      const clearedConsent = JSON.parse(
+        fs.readFileSync(consentPath, 'utf8')
+      ) as DesktopAccessConsentStore;
+      expect(clearedConsent.v).toBe(3);
+      expect(clearedConsent.accounts).toEqual({});
     } finally {
       await second.close();
     }
@@ -589,13 +592,16 @@ test('floating shell approval keeps Deny visible and requires both arming and sc
         })
       );
 
-      // Short commands fit without scrolling, even with a long controller ID.
+      // Short commands fit without scrolling, even with account metadata and a long controller ID.
       for (const { command, height } of [
-        { command: 'pwd', height: 340 },
-        { command: 'echo one\necho two\necho three\necho four', height: 380 },
+        { command: 'pwd', height: 372 },
+        { command: 'echo one\necho two\necho three\necho four', height: 412 },
       ]) {
         requestShell(`cmd-demo-${height}`, command);
         await expect.poll(() => preview.textContent()).toBe(command);
+        await expect(body.getByTestId('shell-approval-account-id')).toHaveText(
+          `${DEMO_USER_ID} (${DEMO_HOMESERVER})`
+        );
         await expect(body.getByTestId('shell-approval-controller-id')).toHaveText(
           DEMO_AGENT_USER_ID
         );

@@ -200,6 +200,7 @@ function ShellApprovalPending({
     agent_name: agent = '',
     requester_id: requester = '',
     account_user_id: accountUserId = '',
+    account_homeserver: accountHomeserver = '',
   },
   controllerUserId,
   submitting,
@@ -247,7 +248,10 @@ function ShellApprovalPending({
       metadataField('agentLabel', agent),
       metadataField('requesterLabel', requester),
       metadataField('controllerLabel', controllerUserId ?? ''),
-      metadataField('account', accountUserId),
+      metadataField(
+        'account',
+        accountHomeserver ? `${accountUserId} (${accountHomeserver})` : accountUserId
+      ),
     ] as const;
     const asciiCommandLines = getNonAsciiCommandLines(command).map(({ lineNumber, text }) => ({
       lineNumber,
@@ -264,7 +268,7 @@ function ShellApprovalPending({
         asciiCommandLines.length > 0 || fields.some((field) => field.asciiTokens !== null)
       ),
     };
-  }, [command, cwd, agent, requester, controllerUserId, accountUserId]);
+  }, [command, cwd, agent, requester, controllerUserId, accountUserId, accountHomeserver]);
   const [cwdDisplay, agentDisplay, requesterDisplay, controllerDisplay, accountDisplay] = metadata;
 
   useLayoutEffect(() => {

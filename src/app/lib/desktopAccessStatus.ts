@@ -1,4 +1,4 @@
-import { tryDesktopAccountKey } from './desktopAccountKey';
+import { normalizeHomeserverUrl, tryDesktopAccountKey } from './desktopAccountKey';
 import type {
   DesktopAccessAccountSnapshot,
   DesktopAccessHelperStatus,
@@ -68,7 +68,12 @@ export const selectPendingShellApproval = (
   for (const account of Object.values(snapshot.accounts ?? {})) {
     const pending = account.status.shell.pending;
     if (pending) {
-      return { ...pending, account_key: account.accountKey, account_user_id: account.userId };
+      return {
+        ...pending,
+        account_key: account.accountKey,
+        account_user_id: account.userId,
+        account_homeserver: normalizeHomeserverUrl(account.homeserver),
+      };
     }
   }
   return !snapshot.supportsMultiAccount ? (snapshot.status?.shell.pending ?? null) : null;

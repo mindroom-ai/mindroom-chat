@@ -6,6 +6,7 @@ import { guardWebContents, isShellApprovalUrl } from './security';
 const WINDOW_WIDTH = 640;
 const MIN_WINDOW_WIDTH = 460;
 const COMPACT_WINDOW_HEIGHT = 340;
+const ACCOUNT_METADATA_HEIGHT = 32;
 const MAX_WINDOW_HEIGHT = 540;
 const MIN_WINDOW_HEIGHT = 300;
 const EDGE_MARGIN = 20;
@@ -32,9 +33,11 @@ export const computeShellApprovalWindowBounds = (
     (field) => field && (/[^ -~]/.test(field) || field.endsWith(' '))
   );
   const extraHeight = commandNeedsExtra || metadataNeedsExtra ? 140 : 0;
+  // Keep short commands readable without scrolling when the account row is present.
+  const accountHeight = pending?.account_user_id ? ACCOUNT_METADATA_HEIGHT : 0;
   const preferredHeight = Math.min(
     MAX_WINDOW_HEIGHT,
-    Math.max(COMPACT_WINDOW_HEIGHT, 300 + visualLines * 20 + extraHeight)
+    Math.max(COMPACT_WINDOW_HEIGHT, 300 + visualLines * 20 + extraHeight) + accountHeight
   );
   if (currentBounds) {
     const width = Math.min(currentBounds.width, workArea.width);

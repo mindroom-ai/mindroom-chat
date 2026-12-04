@@ -393,7 +393,12 @@ describe('ThisMacSettingsPage', () => {
     otherStatus.config.controllers = [
       { ...otherStatus.config.controllers[0]!, allowed_agent_names: ['Other agent'] },
     ];
-    otherStatus.browser = { ...otherStatus.browser!, configured: true, extension: 'connected' };
+    otherStatus.browser = {
+      ...otherStatus.browser!,
+      configured: true,
+      mode: 'extension',
+      extension: 'connected',
+    };
     otherStatus.shell.handles[0]!.command = 'other-slot-command';
     const sessionOnlyUserId = '@casey:example.org';
     const sessionOnlyKey = desktopAccountKey(otherHomeserver, sessionOnlyUserId);
@@ -497,6 +502,7 @@ describe('ThisMacSettingsPage', () => {
     expect(access.revokeAll).not.toHaveBeenCalled();
     expect(screen.getAllByRole('button', { name: 'Manage' })).toHaveLength(2);
     expect(screen.getByText(sessionOnlyUserId)).toBeTruthy();
+    expect(screen.queryByText('Browser extension on this Mac')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Revoke Access for All Accounts' }));
     await waitFor(() => expect(screen.queryByText('Other accounts on this Mac')).toBeNull());

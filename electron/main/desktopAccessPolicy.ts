@@ -450,6 +450,26 @@ export const isUnsupportedBrowserFieldError = (error: unknown): boolean =>
   error.code === 'invalid_request' &&
   UNSUPPORTED_BROWSER_FIELD_RE.test(error.message);
 
+/** The pinned helper merges omitted browser fields, including its network policy. */
+export const resetLegacyBrowserConfig = async (
+  client: DesktopAccountClient,
+  revision: number
+): Promise<void> => {
+  await client.request('set_browser_config', {
+    expected_revision: revision,
+    browser: {
+      enabled: false,
+      mode: 'extension',
+      cdp_url: null,
+      profile_dir: null,
+      executable_path: null,
+      user_data_dir: null,
+      allow_private_networks: false,
+      allow_loopback: false,
+    },
+  });
+};
+
 export type ApplySetBrowserConfigResult = {
   modeFallback: boolean;
   modeSent: boolean;

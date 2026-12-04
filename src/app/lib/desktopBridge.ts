@@ -108,6 +108,7 @@ export type DesktopAccessShellPending = {
   controller_key?: string;
   account_key?: string;
   account_user_id?: string;
+  account_homeserver?: string;
   expires_at_ms?: number;
 };
 

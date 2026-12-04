@@ -8,6 +8,7 @@ import {
   fullAccessControlState,
   hasActiveControlAuthority,
   hasSharedFullAccessCapabilities,
+  listAccountStatuses,
 } from '../lib/desktopAccessStatus';
 import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
@@ -83,6 +84,11 @@ function ThisMacSettings({
   const available =
     desktopAvailable && (deviceSnapshot === null || deviceSnapshot.availability === 'available');
   const supportsMultiAccount = deviceSnapshot?.supportsMultiAccount === true;
+  const showDeviceExtensionSetup =
+    supportsMultiAccount &&
+    listAccountStatuses(deviceSnapshot).some(
+      ({ browser }) => browser?.configured && browser.mode === 'extension'
+    );
   const controllers = snapshot?.status?.config.controllers ?? [];
   const handles = snapshot?.status?.shell.handles ?? [];
   const bridgeState = snapshot?.status?.bridge.state ?? 'stopped';
@@ -418,7 +424,7 @@ function ThisMacSettings({
             />
           )}
 
-          {supportsMultiAccount && (
+          {deviceSnapshot && showDeviceExtensionSetup && (
             <SettingsSection
               title={dt(
                 'featureUi.desktopAccess.settings.extensionOnThisMac',

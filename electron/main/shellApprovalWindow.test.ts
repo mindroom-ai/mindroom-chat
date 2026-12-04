@@ -41,6 +41,14 @@ const mockPanel = () => {
 
 it.each([
   [{ command: 'pwd' }, 340],
+  [
+    {
+      command: 'pwd',
+      account_user_id: '@demo:example.test',
+      account_homeserver: 'https://example.test/chat',
+    },
+    372,
+  ],
   [{ command: 'echo\tdemo\n' }, 340],
   [{ command: 'echo one\necho two\necho three\necho four' }, 380],
   [{ command: 'a'.repeat(7 * 72) }, 440],

@@ -55,6 +55,7 @@ import {
   isBridgeRunning,
   reapplyConsentedGrants,
   requireConsentBinding,
+  resetLegacyBrowserConfig,
   type DesktopAccountClient,
   type DesktopBridgeClient,
   type PolicyContext,
@@ -218,10 +219,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let screenRecordingRequested = false;
   let autoScreenRecordingUntil = -Infinity;
   let revocationEpoch = 0;
-  let allRevocationEpoch = 0;
-  let revokingAll = false;
-  const accountRevocationEpochs = new Map<string, number>();
-  const revokingAccounts = new Set<string>();
+  // An undefined key fences the entire device; retain completed epochs for in-flight requests.
+  const revocations = new Map<string | undefined, { epoch: number; active: boolean }>();
   const helperStorage = path.join(storagePath, 'desktop_bridge');
   const accountStorage = path.join(helperStorage, 'accounts');
   const legacyBindingFile = path.join(helperStorage, LEGACY_ACCOUNT_BINDING_FILENAME);
@@ -573,13 +572,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   };
 
   const guardAccount = (epoch: number, key?: string): void => {
-    if (
-      stopped ||
-      revokingAll ||
-      allRevocationEpoch > epoch ||
-      (key !== undefined &&
-        (revokingAccounts.has(key) || (accountRevocationEpochs.get(key) ?? 0) > epoch))
-    ) {
+    const blocked = (scope?: string) => {
+      const revocation = revocations.get(scope);
+      return revocation && (revocation.active || revocation.epoch > epoch);
+    };
+    if (stopped || blocked() || (key !== undefined && blocked(key))) {
       throw new DesktopHelperError('ACCESS_REVOKED', 'Computer access was revoked.');
     }
   };
@@ -964,16 +961,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const revokeAccess = async (
     accountKey?: string
   ): Promise<DesktopResult<DesktopAccessSnapshot>> => {
-    if (revokingAll || (accountKey && revokingAccounts.has(accountKey))) {
+    if (revocations.get(undefined)?.active || revocations.get(accountKey)?.active) {
       return { ok: false, code: 'REVOKE_IN_PROGRESS' };
     }
-    if (accountKey) {
-      accountRevocationEpochs.set(accountKey, ++revocationEpoch);
-      revokingAccounts.add(accountKey);
-    } else {
-      allRevocationEpoch = ++revocationEpoch;
-      revokingAll = true;
-    }
+    const revocation = { epoch: ++revocationEpoch, active: true };
+    revocations.set(accountKey, revocation);
     if (!accountKey || setupAuth?.accountKey === accountKey) setupAuth = undefined;
     if (!accountKey) autoScreenRecordingUntil = -Infinity;
     const previousConsent = loadConsent(options.userDataDir);
@@ -1044,8 +1036,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       syncUi();
       return toError(error);
     } finally {
-      if (accountKey) revokingAccounts.delete(accountKey);
-      else revokingAll = false;
+      revocation.active = false;
     }
   };
 
@@ -1076,27 +1067,34 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         await bridge.start();
         await fetchStatus(bridge);
         const client = bridge;
-        const results = await Promise.allSettled(
-          getHelperSlots().map(async ([key, slot]) => {
-            if (
-              !slot.config.enabled ||
-              slot.config.controllers.length === 0 ||
-              !hasLocalCapability(slot.config)
-            )
-              return;
-            const scoped = accountClient(client, epoch, key);
-            if (slot.bridge.state === 'stopped') await scoped.request('start');
-            if (key) {
-              await reapplyConsentedGrants(
-                scoped,
-                latestSlot(key) ?? slot,
-                loadConsent(options.userDataDir),
-                key
-              );
-            }
-          })
-        );
-        const failure = results.find((entry) => entry.status === 'rejected');
+        const slots = getHelperSlots();
+        let failure: PromiseRejectedResult | undefined;
+        // Leave headroom under the helper's four concurrent Matrix startups.
+        const batchSize = 2;
+        for (let offset = 0; offset < slots.length; offset += batchSize) {
+          const results = await Promise.allSettled(
+            slots.slice(offset, offset + batchSize).map(async ([key, initial]) => {
+              const slot = latestSlot(key) ?? initial;
+              if (
+                !slot.config.enabled ||
+                slot.config.controllers.length === 0 ||
+                !hasLocalCapability(slot.config)
+              )
+                return;
+              const scoped = accountClient(client, epoch, key);
+              if (slot.bridge.state === 'stopped') await scoped.request('start');
+              if (key) {
+                await reapplyConsentedGrants(
+                  scoped,
+                  latestSlot(key) ?? slot,
+                  loadConsent(options.userDataDir),
+                  key
+                );
+              }
+            })
+          );
+          failure ??= results.find((entry) => entry.status === 'rejected');
+        }
         if (failure) throw failure.reason;
       } catch (error) {
         helperError = error instanceof Error ? error.message : String(error);
@@ -1207,8 +1205,22 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
             }
             if (paired) previousKey = key = requested;
             requireNoKeyedState(key ?? requested);
-            // The pinned helper cannot release a modern binding when an empty root changes owners.
-            if (!multiAccount && !paired) fs.rmSync(legacyBindingFile, { force: true });
+            if (!multiAccount && !paired) {
+              const sameOwner =
+                status.pairing.session_state === 'ready' &&
+                requested !== undefined &&
+                requested === previousKey;
+              if (status.config.state === 'ready' && !sameOwner) {
+                // Revoking the last controller leaves browser settings on disk. Clear them before
+                // login so a failed reset cannot leave the new owner bound to the old policy.
+                await resetLegacyBrowserConfig(
+                  accountClient(client, epoch, key),
+                  status.config.revision
+                );
+              }
+              // The pinned helper cannot release a modern binding when an empty root changes owners.
+              fs.rmSync(legacyBindingFile, { force: true });
+            }
           }
           const scoped = accountClient(client, epoch, key);
           if (req.replace && isBridgeRunning(previous)) await scoped.request('stop');

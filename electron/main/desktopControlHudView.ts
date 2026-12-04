@@ -21,7 +21,6 @@ export const HUD_CSP =
 const HIDDEN_STATE = { visible: false, label: '', stopHint: '' } as const;
 const MAX_APP_LENGTH = 40;
 const LABEL_PREFIX = 'Controlling ';
-const CONTROL_ENABLED_LABEL = 'Control enabled';
 
 export type DesktopControlHudState = { visible: boolean; label: string; stopHint: string };
 const HTML_ESCAPE: Readonly<Record<string, string>> = {
@@ -129,29 +128,15 @@ export const deriveDesktopControlHudState = (
   options?: { platform?: NodeJS.Platform; appNamesById?: Readonly<Record<string, string>> }
 ): DesktopControlHudState => {
   const platform = options?.platform ?? process.platform;
-  const modern = snapshot.supportsMultiAccount;
-  const statuses = modern
-    ? listAccountStatuses(snapshot).filter(
-        ({ config, bridge }) =>
-          snapshot.availability === 'available' &&
-          snapshot.helperRunning &&
-          config.enabled &&
-          (bridge.state === 'control' || bridge.state === 'observe_only')
-      )
-    : listStatusesWithActiveControl(snapshot);
   const targets = new Set<string>();
-  for (const status of statuses) {
+  for (const status of listStatusesWithActiveControl(snapshot)) {
     const action = status.bridge.active_action;
     if (hasActiveAction(action)) {
       targets.add(formatControlTarget(status, action, platform, options?.appNamesById));
     }
   }
   const [firstTarget] = targets;
-  if (firstTarget === undefined) {
-    return modern && statuses.some(({ bridge }) => bridge.state === 'control')
-      ? { visible: true, label: CONTROL_ENABLED_LABEL, stopHint: stopHintForPlatform(platform) }
-      : { ...HIDDEN_STATE };
-  }
+  if (firstTarget === undefined) return { ...HIDDEN_STATE };
   return {
     visible: true,
     label: `${LABEL_PREFIX}${targets.size > 1 ? 'multiple targets' : firstTarget}`,
@@ -207,10 +192,7 @@ export const makeHudViewState = (
   stopHint: string,
   collapsed: boolean
 ): HudViewState => {
-  const ariaLabel =
-    label === CONTROL_ENABLED_LABEL
-      ? 'MindRoom control is enabled'
-      : `MindRoom is controlling ${label.slice(LABEL_PREFIX.length)}`;
+  const ariaLabel = `MindRoom is controlling ${label.slice(LABEL_PREFIX.length)}`;
   return {
     label,
     ariaLabel,

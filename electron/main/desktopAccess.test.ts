@@ -4522,6 +4522,7 @@ describe('multi-account Desktop Access lifecycle', () => {
     statusOnly = false,
     invalidAccount: requestedInvalidAccount,
     unclaimedRoot = false,
+    extraAccounts = [],
   }: {
     paired?: boolean;
     pending?: boolean;
@@ -4529,6 +4530,7 @@ describe('multi-account Desktop Access lifecycle', () => {
     statusOnly?: boolean;
     invalidAccount?: string;
     unclaimedRoot?: boolean;
+    extraAccounts?: string[];
   } = {}) => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
@@ -4561,6 +4563,7 @@ describe('multi-account Desktop Access lifecycle', () => {
               ]
             : [],
         },
+        browser: { ...makeBaseStatus().browser!, allow_loopback: false },
         shell: {
           ...makeBaseStatus().shell,
           enabled: true,
@@ -4573,7 +4576,11 @@ describe('multi-account Desktop Access lifecycle', () => {
     let rootKey = aliceKey;
     let rootClaimed = !unclaimedRoot;
     const slots = new Map([[rootKey, createFakeBridgeClient(base(alice))]]);
-    if (paired && !legacy && !unclaimedRoot) slots.set(bobKey, createFakeBridgeClient(base(bob)));
+    if (paired && !legacy && !unclaimedRoot) {
+      for (const userId of [bob, ...extraAccounts]) {
+        slots.set(desktopAccountKey(homeserver, userId), createFakeBridgeClient(base(userId)));
+      }
+    }
     const status = (): DesktopAccessDeviceStatus => {
       const root = slots.get(rootKey)!.currentStatus();
       if (legacy) return normalizeHelperStatus(root)!;
@@ -4919,6 +4926,88 @@ describe('multi-account Desktop Access lifecycle', () => {
     }
   );
 
+  it.each(['same account', 'new account', 'failed reset'] as const)(
+    'preserves legacy browser access only for the same owner (%s)',
+    async (scenario) => {
+      const { access, calls, request, status } = makeHarness({ legacy: true });
+      const enabledBrowser = {
+        configured: true,
+        mode: 'cdp',
+        cdp_url: 'http://127.0.0.1:9222',
+        allow_loopback: true,
+      };
+      access.noteGesture();
+      expect(
+        await access.setBrowserConfig(
+          { enabled: true, mode: 'cdp', cdpUrl: enabledBrowser.cdp_url, allowLoopback: true },
+          aliceKey
+        )
+      ).toMatchObject({ ok: true });
+      access.noteGesture();
+      expect(await access.revokeAccount(aliceKey)).toMatchObject({ ok: true });
+      expect(status().config.controllers).toEqual([]);
+      expect(status().browser).toMatchObject(enabledBrowser);
+      const revision = status().config.revision;
+      calls.length = 0;
+
+      const sameOwner = scenario === 'same account';
+      const [key, userId] = sameOwner ? [aliceKey, alice] : [bobKey, bob];
+      if (scenario === 'failed reset') {
+        request.mockImplementationOnce(async (action) => {
+          expect(action).toBe('set_browser_config');
+          throw new DesktopHelperError('revision_conflict', 'The config changed.');
+        });
+      }
+      access.noteGesture();
+      const loggedIn = await access.login(
+        { homeserver, userId, method: 'sso', replace: true },
+        key
+      );
+      if (scenario === 'failed reset') {
+        expect(loggedIn).toMatchObject({ ok: false, code: 'revision_conflict' });
+        expect(status().pairing.user_id).toBe(alice);
+        expect(status().browser).toMatchObject(enabledBrowser);
+        await access.stop();
+        return;
+      }
+      expect(loggedIn).toMatchObject({ ok: true });
+      if (sameOwner) {
+        expect(calls.map(({ action }) => action)).toEqual(['login']);
+      } else {
+        expect(calls.map(({ action }) => action)).toEqual(['set_browser_config', 'login']);
+        expect(calls[0]?.parameters).toEqual({
+          expected_revision: revision,
+          browser: {
+            enabled: false,
+            mode: 'extension',
+            cdp_url: null,
+            profile_dir: null,
+            executable_path: null,
+            user_data_dir: null,
+            allow_private_networks: false,
+            allow_loopback: false,
+          },
+        });
+      }
+      expect(await access.pair({ ...pair, allowedRequesterIds: [userId] }, key)).toMatchObject({
+        ok: true,
+      });
+      expect(
+        await access.finishSetup(
+          { controllerKey, mode: 'restricted', allowedAppIds: ['com.apple.Notes'] },
+          key
+        )
+      ).toMatchObject({ ok: true });
+      expect(status().bridge.state).toBe('observe_only');
+      expect(status().browser).toMatchObject(
+        sameOwner
+          ? enabledBrowser
+          : { configured: false, mode: 'extension', cdp_url: null, allow_loopback: false }
+      );
+      await access.stop();
+    }
+  );
+
   it('clears the stale binding when changing accounts after revoking a legacy root', async () => {
     const { access, calls, status, storagePath } = makeHarness({
       legacy: true,
@@ -4930,6 +5019,7 @@ describe('multi-account Desktop Access lifecycle', () => {
     expect(await access.revokeAll()).toMatchObject({ ok: true });
     expect(status().config.controllers).toEqual([]);
     expect(fs.existsSync(bindingFile)).toBe(true);
+    calls.length = 0;
     access.noteGesture();
     expect(await access.beginSetup(bobKey)).toMatchObject({ ok: true });
     expect(
@@ -4938,6 +5028,7 @@ describe('multi-account Desktop Access lifecycle', () => {
       ok: true,
       value: { accounts: { [bobKey]: { userId: bob } } },
     });
+    expect(calls.map(({ action }) => action)).toEqual(['set_browser_config', 'login']);
     expect(calls).toContainEqual({
       action: 'login',
       parameters: { homeserver, user_id: bob, method: 'sso', replace: true },
@@ -5038,6 +5129,39 @@ describe('multi-account Desktop Access lifecycle', () => {
     expect(calls).toContainEqual({ action: 'revoke_shell', parameters: { account_key: bobKey } });
     expect(status().accounts?.[aliceKey]?.authority.control_available).toBe(false);
     expect(status().accounts?.[bobKey]?.shell.auto_approve_until_revoked).toBe(false);
+    await access.stop();
+  });
+
+  it('starts five enabled slots without running more than two startups at once', async () => {
+    const { access, request, status, userDataDir } = makeHarness({
+      extraAccounts: ['@third:example.test', '@fourth:example.test', '@fifth:example.test'],
+    });
+    const slots = Object.values(status().accounts ?? {});
+    expect(slots).toHaveLength(5);
+    for (const slot of slots) seedFullConsent(userDataDir, slot, controllerKey, 'demo');
+
+    const original = request.getMockImplementation()!;
+    let starting = 0;
+    let peak = 0;
+    request.mockImplementation(async (action, parameters) => {
+      if (action !== 'start') return original(action, parameters);
+      starting += 1;
+      peak = Math.max(peak, starting);
+      try {
+        if (starting > 4) throw new DesktopHelperError('busy', 'Too many Matrix startups.');
+        await Promise.resolve();
+        return await original(action, parameters);
+      } finally {
+        starting -= 1;
+      }
+    });
+
+    await access.start();
+    expect(peak).toBeLessThanOrEqual(2);
+    for (const slot of Object.values(status().accounts ?? {})) {
+      expect(slot.bridge.state).toBe('control');
+      expect(slot.authority.controllers[controllerKey]?.control_available).toBe(true);
+    }
     await access.stop();
   });
 

@@ -313,12 +313,23 @@ describe('deriveDesktopControlHudState', () => {
     }
   });
 
-  it('shows idle control from any modern slot and summarizes simultaneous targets', () => {
+  it('requires an active action with control authority per modern slot and summarizes simultaneous targets', () => {
     const inactive = makeActiveSnapshot(
       { label: 'Unrelated' },
       { status: { bridge: { state: 'stopped' }, authority: { control_available: false } } }
     );
-    const observing = makeSnapshot({ status: { bridge: { state: 'observe_only' } } });
+    const observing = makeActiveSnapshot(
+      { label: 'Read-only' },
+      {
+        status: { bridge: { state: 'observe_only' } },
+      }
+    );
+    const noAuthority = makeActiveSnapshot(
+      { label: 'No authority' },
+      {
+        status: { authority: { control_available: false } },
+      }
+    );
     const idleControl = makeSnapshot();
     const safari = makeActiveSnapshot({ app_id: 'com.apple.Safari' });
     const notes = makeActiveSnapshot('click', {
@@ -336,14 +347,14 @@ describe('deriveDesktopControlHudState', () => {
       ).visible
     ).toBe(false);
     expect(
-      deriveDesktopControlHudState(makeMultiSnapshot(observing, idleControl), options)
+      deriveDesktopControlHudState(makeMultiSnapshot(idleControl, noAuthority), options)
     ).toEqual({
-      visible: true,
-      label: 'Control enabled',
-      stopHint: '⌘⇧Esc',
+      visible: false,
+      label: '',
+      stopHint: '',
     });
     expect(
-      deriveDesktopControlHudState(makeMultiSnapshot(inactive, idleControl, notes), options)
+      deriveDesktopControlHudState(makeMultiSnapshot(observing, idleControl, notes), options)
     ).toEqual({
       visible: true,
       label: 'Controlling Notes',
@@ -761,14 +772,14 @@ describe('createDesktopControlHud', () => {
     expect(fakeWin.showInactive).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the Stop shortcut for idle control outside the top projection', () => {
+  it('registers the Stop shortcut only during active control and linger outside the top projection', () => {
     const fakeWin = makeFakeHudWindow();
     const timers = makeFakeTimers();
-    const onStop = vi.fn();
-    const registerStopShortcut = vi.fn((_callback: () => void) => true);
+    const registerStopShortcut = vi.fn(() => true);
     const unregisterStopShortcut = vi.fn();
     const hud = createDesktopControlHud({
-      onStop,
+      onStop: vi.fn(),
+      platform: 'darwin',
       createWindow: () => fakeWin,
       registerStopShortcut,
       unregisterStopShortcut,
@@ -776,18 +787,27 @@ describe('createDesktopControlHud', () => {
       setTimeout: timers.setTimeout,
       clearTimeout: timers.clearTimeout,
     });
-    const stopped = makeSnapshot({ status: null });
+    const observing = makeActiveSnapshot('observe', {
+      status: { bridge: { state: 'observe_only' } },
+    });
     const idle = makeSnapshot();
-    hud.update(makeMultiSnapshot(stopped, makeActiveSnapshot()));
+    const offProjection = (other: DesktopAccessSnapshot): DesktopAccessSnapshot => ({
+      ...makeMultiSnapshot(observing, other),
+      status: observing.status,
+    });
+    hud.update(offProjection(idle));
+    expect(hud.isVisible()).toBe(false);
+    expect(registerStopShortcut).not.toHaveBeenCalled();
+
+    hud.update(offProjection(makeActiveSnapshot()));
     expect(hud.isVisible()).toBe(true);
-    hud.update(makeMultiSnapshot(stopped, idle));
+    expect(registerStopShortcut).toHaveBeenCalledTimes(1);
+    hud.update(offProjection(idle));
     expect(hud.isVisible()).toBe(true);
-    expect(timers.pendingCount()).toBe(0);
+    expect(timers.pendingCount()).toBe(1);
     expect(unregisterStopShortcut).not.toHaveBeenCalled();
 
-    registerStopShortcut.mock.calls[0]?.[0]();
-    expect(onStop).toHaveBeenCalledTimes(1);
-    hud.update(makeMultiSnapshot(stopped, stopped));
+    timers.advanceBy(HUD_DEFAULT_LINGER_MS);
     expect(hud.isVisible()).toBe(false);
     expect(timers.pendingCount()).toBe(0);
     expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);

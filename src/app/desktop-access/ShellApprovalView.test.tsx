@@ -184,14 +184,14 @@ describe('ShellApprovalView', () => {
     const pending = { ...command, command: 'echo first' };
     const controller = pairedController('first');
     const first = makeAccount(
-      'https://matrix.example.org',
+      'https://matrix.example.org/chat/',
       '@demo:example.org',
       pending,
       controller
     );
     const second = makeAccount(
-      'https://matrix.example.org',
-      '@sample:example.org',
+      'https://matrix.example.org/other',
+      first.userId,
       { ...command, command: 'echo second' },
       pairedController('second')
     );
@@ -205,8 +205,9 @@ describe('ShellApprovalView', () => {
     });
 
     const account = screen.getByTestId('shell-approval-account-id');
-    expect(account.textContent).toBe(first.userId);
-    expect(account.parentElement?.textContent).toBe(`Account: ${first.userId}`);
+    expect(account.parentElement?.textContent).toBe(
+      `Account: ${first.userId} (https://matrix.example.org/chat)`
+    );
     expect(screen.getByTestId('shell-approval-controller-id').textContent).toBe(controller.user_id);
     expect(screen.getByTestId('shell-approval-command').textContent).toBe('echo first');
     act(() => {
