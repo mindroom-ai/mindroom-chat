@@ -53,6 +53,12 @@ const text = (body: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+const leave = () => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
 beforeEach(() => localStorage.clear());
 afterEach(() => localStorage.clear());
 
@@ -101,11 +107,6 @@ describe('keepUnsentMessages', () => {
 
   it('asks before the page goes away while anything is still being sent', () => {
     const { room, stop } = setup();
-    const leave = () => {
-      const event = new Event('beforeunload', { cancelable: true });
-      window.dispatchEvent(event);
-      return event.defaultPrevented;
-    };
     expect(leave()).toBe(false);
     const echo = sendEcho(room, 'txn-1', text('on its way'));
     expect(leave()).toBe(true);
@@ -115,6 +116,28 @@ describe('keepUnsentMessages', () => {
     stop();
     sendEcho(room, 'txn-2', text('after stop'));
     expect(leave()).toBe(false);
+  });
+
+  it('clears a persisted send when its acknowledgement arrives after stop', () => {
+    const { room, stop } = setup();
+    const echo = sendEcho(room, 'txn-in-flight', text('on its way'));
+    expect(stored().map((message) => message.txnId)).toEqual(['txn-in-flight']);
+    expect(leave()).toBe(true);
+
+    stop();
+
+    expect(leave()).toBe(false);
+    sendEcho(room, 'txn-after-stop', text('after stop'));
+    expect(stored().map((message) => message.txnId)).toEqual(['txn-in-flight']);
+
+    // An HTTP send that was in flight at stop can still complete.
+    room.updatePendingEvent(echo, EventStatus.SENT, '$sent');
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+    const reopened = setup();
+    reopened.mx.emit(ClientEvent.Sync, SyncState.Prepared, null);
+    expect(reopened.room.getEventForTxnId('txn-in-flight')).toBeUndefined();
+    reopened.stop();
   });
 
   it('puts the messages a previous page left unsent back as Not sent rows, threads included', () => {
