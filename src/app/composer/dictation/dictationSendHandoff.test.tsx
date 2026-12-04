@@ -10,7 +10,7 @@ import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { threadModelContent } from '../../matrix/protocol/threadModel';
 import { UploadStatus, type TUploadItem } from '../../matrix/state/upload';
-import { loadMarkdownEngine } from '../../rich-text/markdown/loadMarkdownEngine';
+import * as markdown from '../../rich-text/markdown/loadMarkdownEngine';
 import type { SlashCommand } from '../commands/useCommands';
 import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
 import {
@@ -95,10 +95,12 @@ vi.mock('../../ui/IconTooltip', () => ({
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 };
 
 const makeDoc = (text = ''): Descendant[] => [
@@ -495,7 +497,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe('dictationAudioCapture immediate mic release', () => {
   it('stops media stream tracks synchronously in stopAndFlush before worklet ack', async () => {
@@ -563,7 +568,7 @@ describe('dictationAudioCapture immediate mic release', () => {
 });
 
 describe('dictationSendHandoff', () => {
-  beforeAll(loadMarkdownEngine);
+  beforeAll(markdown.loadMarkdownEngine);
 
   it('merges text + mention pill + pending bold mark + staged file off-DOM and sends after switching threads', async () => {
     const store = createStore();
@@ -898,6 +903,60 @@ describe('dictationSendHandoff', () => {
     expect(mocks.releaseCapture).toHaveBeenCalledWith('journal-switch');
     expect(mocks.deleteCapture).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { exit: 'aborts', outcome: 'resolves' },
+    { exit: 'aborts', outcome: 'rejects' },
+    { exit: 'switches account', outcome: 'resolves' },
+    { exit: 'switches account', outcome: 'rejects' },
+  ])(
+    'releases dictation when Markdown $outcome after the user $exit',
+    async ({ exit, outcome }) => {
+      const store = createStore();
+      const s = makeMockSession('recording', 'journal-markdown');
+      const formatting = deferred<void>();
+      vi.spyOn(markdown, 'getMarkdownEngine').mockReturnValueOnce(undefined);
+      const requireMarkdownEngine = vi
+        .spyOn(markdown, 'requireMarkdownEngine')
+        .mockReturnValueOnce(formatting.promise);
+      const restoreRootModelDraft = vi.fn();
+      const originalDraft = makeDoc('Saved before leaving');
+      const input = makeStartInput({
+        store,
+        session: s.session,
+        docSnapshot: originalDraft,
+        rootModel: threadModelContent('@router:example.org', 'DEV1', 'fast@high'),
+        restoreRootModelDraft,
+      });
+      const entry = startDetachedDictationSend(input);
+
+      await act(async () => {
+        s.resolveFinish({
+          status: 'completed',
+          text: '**dictated**',
+          journalId: 'journal-markdown',
+        });
+      });
+      expect(requireMarkdownEngine).toHaveBeenCalledOnce();
+      expect(input.sessions.startSendSession).not.toHaveBeenCalled();
+
+      if (exit === 'aborts') entry.abort();
+      else forgetComposerStateOfSession(store);
+      await act(async () => {
+        if (outcome === 'resolves') formatting.resolve();
+        else formatting.reject(new markdown.MarkdownLoadError('failed'));
+      });
+
+      expect(mocks.releaseCapture).toHaveBeenCalledExactlyOnceWith('journal-markdown');
+      expect(mocks.deleteCapture).not.toHaveBeenCalled();
+      expect(getDetached(store, entry.ownerKey)).toBeUndefined();
+      expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+      expect(store.get(roomIdToMsgDraftAtomFamily(input.draftKey))).toEqual(originalDraft);
+      expect(input.sessions.startSendSession).not.toHaveBeenCalled();
+      expect(input.sessions.restoreText).not.toHaveBeenCalled();
+      expect(restoreRootModelDraft).not.toHaveBeenCalled();
+    }
+  );
 
   it('handles no-speech, existing text, acting/unknown commands, Home ask, and non-collapsed selection', async () => {
     const store = createStore();
@@ -1960,6 +2019,34 @@ describe('dictationSendHandoff', () => {
       await Promise.resolve();
     });
     expect(entry.ownerKey).toBe(key);
+  });
+
+  it('shows a translated Markdown error when a dictation voice fallback caption cannot load', async () => {
+    const store = createStore();
+    const { voiceAudio } = makeVoiceFixture();
+    const s = makeMockSession('recording', 'journal-voice-markdown', voiceAudio);
+    const input = makeStartInput({
+      store,
+      session: s.session,
+      docSnapshot: makeDoc('**caption**'),
+      uploadItem: vi.fn(async () => 'mxc://example.org/voice'),
+    });
+    const entry = startDetachedDictationSend(input);
+    await failFinish(s);
+    vi.spyOn(markdown, 'getMarkdownEngine').mockReturnValueOnce(undefined);
+    vi.spyOn(markdown, 'requireMarkdownEngine').mockRejectedValueOnce(
+      new markdown.MarkdownLoadError('failed')
+    );
+
+    getDetached(store, entry.ownerKey)!.sendAsVoice();
+
+    await expectFailed(
+      store,
+      entry.ownerKey,
+      "This couldn't load. Check your connection and try again."
+    );
+    expect(input.sessions.startSendSession).not.toHaveBeenCalled();
+    expect(mocks.deleteCapture).not.toHaveBeenCalled();
   });
 
   it('keeps detached entry failed with error message and intact journal if voice prep, upload, or send fails, then succeeds on retry', async () => {

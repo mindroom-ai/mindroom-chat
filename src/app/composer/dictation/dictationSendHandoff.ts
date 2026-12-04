@@ -1,3 +1,4 @@
+import { t } from 'i18next';
 import type { createStore } from 'jotai';
 import type { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import {
@@ -373,6 +374,7 @@ export const startDetachedDictationSend = (
   };
 
   const describeVoiceFallbackError = (error: unknown): string => {
+    if (error instanceof MarkdownLoadError) return t(error.messageKey);
     const message = error instanceof Error ? error.message.trim() : '';
     if (
       !message ||
@@ -384,7 +386,8 @@ export const startDetachedDictationSend = (
     return message;
   };
 
-  const abortDetachedSend = () => {
+  const abortDetachedSend = (completedJournalId?: string) => {
+    if (completedJournalId) releaseCapture(completedJournalId);
     clearEnrollments();
     session.reset();
     restoreDocOnAccountSwitch();
@@ -578,11 +581,7 @@ export const startDetachedDictationSend = (
   };
 
   const handleFinishResult = async (result: DictationFinishResult): Promise<void> => {
-    if (!isLive()) {
-      if (result.status === 'completed' && journalId) releaseCapture(journalId);
-      abortDetachedSend();
-      return;
-    }
+    if (!isLive()) return abortDetachedSend(result.status === 'completed' ? journalId : undefined);
     if (result.status === 'cancelled') {
       restoreDraftAndCleanup(input.docSnapshot);
       return;
@@ -614,13 +613,14 @@ export const startDetachedDictationSend = (
       const composed = composeDetachedTextContent(scratch);
       textContent = composed instanceof Promise ? await composed : composed;
     } catch (error) {
+      if (!isLive()) return abortDetachedSend(journalId);
       restoreDraftAndCleanup(mergedFallback);
       settleJournal();
       if (error instanceof MarkdownLoadError)
         getMountedOwner(store, ownerKey)?.onMarkdownProblem?.(error);
       return;
     }
-    if (!isLive()) return;
+    if (!isLive()) return abortDetachedSend(journalId);
     const activeStaged = getActiveStaged();
     if (!textContent && activeStaged.length === 0) {
       restoreDraftAndCleanup(input.docSnapshot);
