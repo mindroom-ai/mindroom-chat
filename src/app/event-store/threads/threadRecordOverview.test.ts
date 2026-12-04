@@ -546,3 +546,24 @@ it.each([
   expect(search('Sam')).toEqual(['$sam', '$colleague']);
   expect(search('sam')).toEqual(['$sam', '$colleague']);
 });
+
+it.each(['Alice', 'Alice (@u123:remote.example)', 'Alice (\u2066@u123:remote.example\u2069)'])(
+  'searches the rendered preview names with resolver label %s',
+  (name) => {
+    const record = makeRecord('$root');
+    record.presentation.summaryText = 'Summary by @u123:remote.example';
+    record.presentation.primarySummaryText = 'Primary from @u123:remote.example';
+    record.presentation.recentThreadSummaryText = 'Recent for @u123:remote.example';
+    record.presentation.rootPreviewText = 'Ask @u123:remote.example, please';
+    record.presentation.latestReplyPreviewText = 'Reply to @unknown:other.example';
+    const records = new Map([['$root', record]]);
+    const search = (query: string) =>
+      filterThreadRecordsBySearch(['$root'], query, records, (id) =>
+        id === '@u123:remote.example' ? name : undefined
+      );
+    expect(search('alice')).toEqual(['$root']);
+    expect(search('@unknown:other.example')).toEqual(['$root']);
+    expect(search('u123')).toEqual([]);
+    expect(search('remote.example')).toEqual([]);
+  }
+);

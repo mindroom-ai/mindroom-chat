@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import { buildTimelineFindIndex, type TimelineFindOccurrence } from './timelineFindIndex';
+import {
+  buildTimelineFindIndex,
+  timelineFindTermsPattern,
+  type TimelineFindOccurrence,
+} from './timelineFindIndex';
 import {
   clearPaneFindHighlights,
   collectPaneFindRanges,
@@ -261,4 +265,18 @@ it('remeasures the active range after scrolling clipped code, leaving the timeli
   expect(code.scrollLeft).toBe(150);
   expect(root.scrollTop).toBe(600);
   expect(scrollActiveRangeIntoView(range, root)).toBe(false);
+});
+
+it('highlights overview titles only in passive mode and ignores the rest of the chip', () => {
+  const root = pane(`
+    <div data-message-id="$row">
+      <span data-find-searchable="body">Alpha (beta)</span>
+      <button><span data-find-overview-searchable="true">alpha</span> beta</button>
+    </div>
+  `);
+  const pattern = timelineFindTermsPattern(['alpha', '(beta)'])!;
+  const { all, activeRange } = collectPaneFindRanges(root, pattern, undefined, true);
+  expect(all.map(String)).toEqual(['Alpha', '(beta)', 'alpha']);
+  expect(activeRange).toBeNull();
+  expect(collectPaneFindRanges(root, 'alpha', occurrence()).all.map(String)).toEqual(['Alpha']);
 });

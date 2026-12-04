@@ -660,6 +660,7 @@ export function RoomRowsTimeline({
   const find = useTimelineFind({
     scopeKey: `${viewKey}|${viewMode}`,
     findEnabled: state.timelineFindEnabled,
+    passiveHighlightTerms: state.overviewHighlightTerms,
     containerRef: state.defaultFindPaneRef,
     paneRef: props.findPaneRef,
     priority: 1,

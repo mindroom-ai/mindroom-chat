@@ -363,7 +363,10 @@ test('agent room Threads Find reveals the hidden list toolbar and restores pane 
   const search = await openToolbarFind(page);
   await expect(findBar(page)).toHaveCount(0);
   await search.fill('Release');
+  await expect.poll(() => highlightSize(page, ALL)).toBeGreaterThan(0);
+  await expect.poll(() => highlightSize(page, ACTIVE)).toBe(0);
   await page.keyboard.press('Escape');
+  await expect.poll(() => highlightSize(page, ALL)).toBe(0);
   await expect(toolbarToggle(page)).toHaveCount(0);
   await expect(origin).toBeFocused();
 });

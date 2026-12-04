@@ -10,14 +10,22 @@ import {
 import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
+import { getAiRunInfo } from '../../matrix/protocol/aiRun';
+import { readInteractiveQuestion } from '../../matrix/protocol/interactiveQuestion';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import { getCachedLongTextContent } from '../../matrix/protocol/longText';
 import { sanitizeContent } from '../../matrix/protocol/untrustedContent';
+import {
+  getReplySlot,
+  parseRenderedHtml,
+  prepareAgentReplyDom,
+} from '../../messages/agent-run/replyDom';
+import { stripTrailingRunErrorText } from '../../messages/agent-run/runErrorHtml';
+import { parseToolBlockMarker, takeLeadingToolRefs } from '../../messages/agent-run/toolRefDom';
 import { getRenderableLongTextSource } from '../../messages/content/renderableLongText';
 import { withTextBodyHtmlFallback } from '../../messages/content/textBodyHtmlFallback';
 import { visibleAttachmentFilename } from '../../messages/content/MsgTypeRenderers';
 import { getFormattedMessageBody, getMediaCaption } from '../../messages/content/bodyUrls';
-import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { createFindText, isFindBlock, isFindPreformatted } from './timelineFindText';
 
@@ -37,20 +45,68 @@ export type TimelineFindEntry = {
 
 type SearchableField = { field: TimelineFindField; text: string };
 const MEDIA_TYPES = new Set<string>([MsgType.Image, MsgType.Video, MsgType.Audio, MsgType.File]);
-export const visibleHtmlText = (html: string): string => {
+const projectHtmlText = (
+  dom: readonly ChildNode[],
+  agentReply?: { questionText?: string }
+): string => {
   const projection = createFindText();
-  const read = (nodes: readonly ChildNode[], preserve = false) => {
+  const read = (nodes: readonly ChildNode[], preserve = false, toolBlocks = !!agentReply) => {
     for (const node of nodes) {
       if (isText(node)) projection.add(node.data, preserve);
       if (!isTag(node)) continue;
+      const slot = getReplySlot(node);
+      if (slot) {
+        if (slot.kind === 'questionCard' && agentReply?.questionText) {
+          projection.blockBreak();
+          projection.add(agentReply.questionText, false);
+          projection.blockBreak();
+        }
+        continue;
+      }
       const block = isFindBlock(node.name);
       if (block) projection.blockBreak();
-      read(node.children, preserve || isFindPreformatted(node.name));
+      const children = toolBlocks
+        ? takeLeadingToolRefs(node, (marker) => parseToolBlockMarker(marker) !== undefined)
+        : node.children;
+      // Lists, quotes and other custom blocks render their interior with the base parser.
+      read(
+        children,
+        preserve || isFindPreformatted(node.name),
+        toolBlocks && (node.name === 'div' || node.name === 'details')
+      );
       if (block) projection.blockBreak();
     }
   };
-  read(parseHtmlToDom(sanitizeCustomHtml(html)));
+  read(dom);
   return projection.text();
+};
+
+const parseFindHtml = (html: string) => parseRenderedHtml(sanitizeCustomHtml(html), {});
+
+export const visibleHtmlText = (html: string): string => projectHtmlText(parseFindHtml(html));
+
+const visibleBodyText = (
+  display: Record<string, unknown>,
+  content: Record<string, unknown>,
+  event: MatrixEvent,
+  agentReply: boolean
+): string => {
+  const html = getFormattedMessageBody(display);
+  const runError = agentReply ? (getAiRunInfo(display) ?? getAiRunInfo(content))?.error : undefined;
+  if (!html) {
+    const body = trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
+    return runError ? stripTrailingRunErrorText(body, runError).body : body;
+  }
+  if (!agentReply) return visibleHtmlText(html);
+  const question = readInteractiveQuestion(content, event.getOriginalContent());
+  const plan = prepareAgentReplyDom({
+    canonicalDom: parseFindHtml(html),
+    runErrorEnabled: true,
+    runError,
+    question,
+  });
+  // Only inline slots show question text. The appended fallback card is controls-only.
+  return plan.bodyEmpty ? '' : projectHtmlText(plan.nodes, { questionText: question?.text });
 };
 
 export function extractSearchableFields(
@@ -92,10 +148,7 @@ export function extractSearchableFields(
       : fromAgent && isText
         ? withTextBodyHtmlFallback(content, fromAgent)
         : content;
-    const html = getFormattedMessageBody(display);
-    const body = html
-      ? visibleHtmlText(html)
-      : trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
+    const body = visibleBodyText(display, content, event, fromAgent && (!!sidecar || isText));
     if (!sidecar && isMedia) {
       add('body', visibleAttachmentFilename(content));
       if (getMediaCaption(content)) add('caption', body);
@@ -107,9 +160,18 @@ export function extractSearchableFields(
   return fields;
 }
 
+const escapeFindTerm = (term: string): string => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /** A literal Unicode case-insensitive search for both the index and the rendered text. */
 export const timelineFindPattern = (query: string): RegExp | undefined =>
-  query.trim() ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu') : undefined;
+  query.trim() ? new RegExp(escapeFindTerm(query), 'giu') : undefined;
+
+export const timelineFindTermsPattern = (terms: readonly string[]): RegExp | undefined => {
+  const alternatives = [...new Set(terms.filter((term) => term.trim()))]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeFindTerm);
+  return alternatives.length ? new RegExp(alternatives.join('|'), 'giu') : undefined;
+};
 
 export function buildTimelineFindIndex(
   entries: readonly TimelineFindEntry[],

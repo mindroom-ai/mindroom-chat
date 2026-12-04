@@ -6,12 +6,18 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
+import {
+  INTERACTIVE_INSTRUCTION_TEXT,
+  INTERACTIVE_QUESTION_KEY,
+} from '../../matrix/protocol/interactiveQuestion';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { timelineFindEntries } from './timelineFindEntries';
 import {
   buildTimelineFindIndex,
   extractSearchableFields,
   resolveActiveMatchIndex,
+  timelineFindTermsPattern,
 } from './timelineFindIndex';
 
 const message = (
@@ -75,6 +81,87 @@ it.each([MsgType.Text, MsgType.Notice, MsgType.Emote])(
     expect(buildTimelineFindIndex([{ event }], '**', mx)).toHaveLength(0);
   }
 );
+
+const agent = { sender: '@mindroom_helper:example.org' };
+const viewer = createClient({ baseUrl: 'https://example.org', userId: '@viewer:example.org' });
+const formatted = (html: string) => ({ format: 'org.matrix.custom.html', formatted_body: html });
+
+it('indexes the inline question once and omits text from the appended controls-only card', () => {
+  const content = {
+    body: 'Which color?',
+    [INTERACTIVE_QUESTION_KEY]: {
+      question_text: 'Which color?',
+      options: { '🔴': 'red' },
+      option_labels: { '🔴': 'Red' },
+    },
+  };
+  const placed = message(
+    '$placed',
+    {
+      ...content,
+      ...formatted(
+        `<p>Choose one.</p><p>Which color?</p><ol><li>🔴 Red</li></ol><p>${INTERACTIVE_INSTRUCTION_TEXT}</p>`
+      ),
+    },
+    agent
+  );
+  const appended = message('$appended', { ...content, ...formatted('<p>Choose one.</p>') }, agent);
+  expect(extractSearchableFields({ event: placed }, viewer)).toEqual([
+    { field: 'body', text: 'Choose one. Which color?' },
+  ]);
+  expect(extractSearchableFields({ event: appended }, viewer)).toEqual([
+    { field: 'body', text: 'Choose one.' },
+  ]);
+});
+
+it('omits the agent run error fallback and the decorative restart seam', () => {
+  const fallback = 'Model stopped responding.';
+  const run = {
+    version: 1,
+    status: 'error',
+    error: { kind: 'stream_stalled', title: 'Stopped', summary: fallback, fallback },
+  };
+  const event = message(
+    '$restart',
+    {
+      body: fallback,
+      ...formatted(
+        `<p>Before.</p><p>[Response interrupted by service restart]</p><p>After.</p><p>${fallback}</p>`
+      ),
+      [AI_RUN_METADATA_KEY]: run,
+    },
+    agent
+  );
+  expect(extractSearchableFields({ event }, viewer)).toEqual([
+    { field: 'body', text: 'Before. After.' },
+  ]);
+  const errorOnly = message('$error', { body: fallback, [AI_RUN_METADATA_KEY]: run }, agent);
+  expect(extractSearchableFields({ event: errorOnly }, viewer)).toEqual([]);
+});
+
+it('omits leading and chained tool blocks, not markers written as prose or sent by a human', () => {
+  const content = {
+    body: 'Result.',
+    ...formatted(
+      '<p>🔧 <code>read_file</code> [1]<br>🔧 <code>run_task</code> [2]<br>Result.</p>' +
+        '<div>Example: 🔧 <code>write_file</code> [3]</div><ul><li>🔧 <code>list_example</code> [4]</li></ul>'
+    ),
+  };
+  const event = message('$tools', content, agent);
+  expect(extractSearchableFields({ event }, viewer)).toEqual([
+    { field: 'body', text: 'Result. Example: 🔧 write_file [3] 🔧 list_example [4]' },
+  ]);
+  const human = message('$human', content);
+  expect(buildTimelineFindIndex([{ event: human }], 'read_file', viewer)).toHaveLength(1);
+});
+
+it('matches the longest literal overview term first and ignores duplicates and blanks', () => {
+  const pattern = timelineFindTermsPattern(['Release', 'Release?', 'Release?', '', 'a+b', ' ']);
+  expect(pattern?.flags).toBe('giu');
+  expect(pattern?.source).toBe('Release\\?|Release|a\\+b');
+  expect('release? release A+B ab'.match(pattern!)).toEqual(['release?', 'release', 'A+B']);
+  expect(timelineFindTermsPattern(['', ' '])).toBeUndefined();
+});
 
 it('indexes the shown sender, media body, distinct filename and voice transcript once', () => {
   const event = message('$media', {

@@ -1,6 +1,10 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import type { TimelineFindOccurrence } from './timelineFindIndex';
+import {
+  timelineFindPattern,
+  timelineFindTermsPattern,
+  type TimelineFindOccurrence,
+} from './timelineFindIndex';
 import type { FindRevealRequest } from '../../messages/findReveal';
 import {
   clearPaneFindHighlights,
@@ -17,6 +21,7 @@ export function useFindViewport({
   scrollRef,
   searching,
   query,
+  passiveHighlightTerms,
   active,
   revealRequest,
   scrollToEvent,
@@ -26,6 +31,7 @@ export function useFindViewport({
   scrollRef: RefObject<HTMLElement | null>;
   searching: boolean;
   query: string;
+  passiveHighlightTerms?: readonly string[];
   active: TimelineFindOccurrence | undefined;
   revealRequest: FindRevealRequest | undefined;
   scrollToEvent: (eventId: string) => boolean;
@@ -36,8 +42,16 @@ export function useFindViewport({
   const activeRef = useLatestRef(active);
   const scrollToEventRef = useLatestRef(scrollToEvent);
   const invalidateRanges = useRef<(() => void) | undefined>(undefined);
+  const pattern = useMemo(
+    () =>
+      searching
+        ? timelineFindPattern(query)
+        : timelineFindTermsPattern(passiveHighlightTerms ?? []),
+    [passiveHighlightTerms, query, searching]
+  );
+  const highlighting = pattern !== undefined;
   useLayoutEffect(() => {
-    if (!searching) return undefined;
+    if (!highlighting) return undefined;
     const root = scrollRef.current;
     return () => {
       clearPaneFindHighlights(paneId);
@@ -45,14 +59,14 @@ export function useFindViewport({
         ?.querySelectorAll('[data-find-active-row]')
         .forEach((row) => row.removeAttribute('data-find-active-row'));
     };
-  }, [paneId, scrollRef, searching]);
+  }, [highlighting, paneId, scrollRef]);
   useLayoutEffect(() => {
     const root = scrollRef.current;
-    if (!searching || !root) return undefined;
+    if (!pattern || !root) return undefined;
     let frame = 0;
     let dirty = true;
     let activeRange: Range | null = null;
-    let follow = revealRequest !== undefined && !settledRef.current;
+    let follow = searching && revealRequest !== undefined && !settledRef.current;
     let frames = 0;
     let stableFrames = 0;
     let previousTop: number | undefined;
@@ -67,7 +81,12 @@ export function useFindViewport({
       frame = 0;
       if (dirty) {
         dirty = false;
-        const ranges = collectPaneFindRanges(root, query, activeRef.current);
+        const ranges = collectPaneFindRanges(
+          root,
+          pattern,
+          searching ? activeRef.current : undefined,
+          !searching
+        );
         activeRange = ranges.activeRange;
         setPaneFindHighlights(paneId, ranges.all, activeRange);
         if (follow) revealActiveRangeDetails(activeRange);
@@ -114,7 +133,7 @@ export function useFindViewport({
     activeRef,
     inputRef,
     paneId,
-    query,
+    pattern,
     revealRequest,
     scrollRef,
     scrollToEventRef,

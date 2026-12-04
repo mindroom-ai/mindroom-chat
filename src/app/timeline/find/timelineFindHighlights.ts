@@ -7,8 +7,9 @@ const ACTIVE = 'mindroom-find-active';
 const ACTIVE_ROW = 'data-find-active-row';
 const ROW = '[data-message-id]';
 const SEARCHABLE = '[data-find-searchable]';
-const IGNORE =
-  '[data-find-ignore], button:not([data-find-searchable="sender"]), [role="toolbar"], [aria-hidden="true"]';
+const OVERVIEW_TITLE = '[data-find-overview-searchable="true"]';
+const IGNORE_TEXT = '[data-find-ignore], [role="toolbar"], [aria-hidden="true"]';
+const IGNORE = `${IGNORE_TEXT}, button:not([data-find-searchable="sender"])`;
 
 const panes = new Map<string, { all: Range[]; active: Range | null }>();
 const highlightRegistry = (): HighlightRegistry | undefined =>
@@ -90,11 +91,14 @@ const subtreeRanges = (root: HTMLElement, pattern: RegExp): Range[] => {
 /** Collects the ranges of this pane's mounted rows without rewriting or wrapping message text. */
 export function collectPaneFindRanges(
   root: HTMLElement,
-  query: string,
-  activeOccurrence: TimelineFindOccurrence | undefined
+  patternOrQuery: RegExp | string,
+  activeOccurrence: TimelineFindOccurrence | undefined,
+  includeOverviewTitle = false
 ): { all: Range[]; activeRange: Range | null } {
   root.querySelectorAll(`[${ACTIVE_ROW}]`).forEach((row) => row.removeAttribute(ACTIVE_ROW));
-  const pattern = timelineFindPattern(query);
+  const pattern =
+    typeof patternOrQuery === 'string' ? timelineFindPattern(patternOrQuery) : patternOrQuery;
+  const selector = includeOverviewTitle ? `${SEARCHABLE}, ${OVERVIEW_TITLE}` : SEARCHABLE;
   const all: Range[] = [];
   let activeRange: Range | null = null;
   if (!pattern) return { all, activeRange };
@@ -108,8 +112,13 @@ export function collectPaneFindRanges(
     let eventIndex = 0;
     let closest = Infinity;
     let sameField = false;
-    for (const subtree of row.querySelectorAll<HTMLElement>(SEARCHABLE)) {
-      if (subtree.closest(IGNORE) || subtree.closest(ROW) !== row) continue;
+    for (const subtree of row.querySelectorAll<HTMLElement>(selector)) {
+      if (subtree.closest(ROW) !== row) continue;
+      if (includeOverviewTitle && subtree.matches(OVERVIEW_TITLE)) {
+        if (!subtree.closest(IGNORE_TEXT)) all.push(...subtreeRanges(subtree, pattern));
+        continue;
+      }
+      if (subtree.closest(IGNORE)) continue;
       const field = subtree.dataset.findSearchable;
       if (field !== 'sender' && field !== 'body' && field !== 'caption' && field !== 'transcript')
         continue;

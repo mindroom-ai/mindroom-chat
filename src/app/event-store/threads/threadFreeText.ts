@@ -1,5 +1,6 @@
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { splitUserIdSuffix } from '../../matrix/room';
+import { replaceMatrixUserIds } from './threadMessagePreview';
 import { collectThreadPeopleIds, getThreadRecordPeopleIds } from './threadPeopleFilter';
 import type { ThreadRecord } from './types';
 
@@ -12,18 +13,19 @@ export const matchesAnyThreadFreeTextTerm = (value: string, terms: readonly stri
   return terms.some((term) => text.includes(term));
 };
 
-export const threadPersonSearchNames = (userId: string, ...names: (string | undefined)[]) => {
+const stripSearchNameSuffix = (name: string | undefined, userId: string): string | undefined => {
+  if (name === undefined) return undefined;
+  // SDK names do not isolate the ID; MindRoom labels do.
   const plainSuffix = ` (${userId})`;
-  return [getMxIdLocalPart(userId), ...names]
-    .map((name) => {
-      if (name === undefined) return undefined;
-      // SDK names do not isolate the ID; MindRoom labels do.
-      return name.length > plainSuffix.length && name.endsWith(plainSuffix)
-        ? name.slice(0, -plainSuffix.length)
-        : splitUserIdSuffix(name, userId)[0];
-    })
-    .filter((name): name is string => !!name && name.trim() !== userId);
+  return name.length > plainSuffix.length && name.endsWith(plainSuffix)
+    ? name.slice(0, -plainSuffix.length)
+    : splitUserIdSuffix(name, userId)[0];
 };
+
+export const threadPersonSearchNames = (userId: string, ...names: (string | undefined)[]) =>
+  [getMxIdLocalPart(userId), ...names]
+    .map((name) => stripSearchNameSuffix(name, userId))
+    .filter((name): name is string => !!name && name.trim() !== userId);
 
 export const threadRecordSearchNames = (
   record: ThreadRecord,
@@ -40,14 +42,18 @@ export const threadRecordSearchNames = (
   );
 };
 
-export const threadRecordSearchText = ({ presentation, status }: ThreadRecord): string =>
-  [
+export const threadRecordSearchText = (
+  { presentation, status }: ThreadRecord,
+  displayName?: (id: string) => string | undefined
+): string => {
+  const fields = [
     presentation.summaryText,
     presentation.primarySummaryText,
     presentation.recentThreadSummaryText,
     presentation.rootPreviewText,
     presentation.latestReplyPreviewText,
-    ...status.tags,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  ].filter((text): text is string => !!text);
+  const cleanName = (id: string) => stripSearchNameSuffix(displayName?.(id), id);
+  const text = displayName ? fields.map((field) => replaceMatrixUserIds(field, cleanName)) : fields;
+  return [...text, ...status.tags].filter(Boolean).join(' ');
+};

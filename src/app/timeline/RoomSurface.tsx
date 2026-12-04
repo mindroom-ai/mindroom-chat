@@ -16,6 +16,7 @@ import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { useThreadListGapReady } from '../matrix/client/threadListGaps';
 import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
 import { isRestrictedTriState } from '../event-store/threads/threadCrossRoomFilters';
+import { threadFreeTextTerms } from '../event-store/threads/threadFreeText';
 import type { ThreadSortFreezeState } from '../event-store/threads/roomThreadOverviewModel';
 import { RoomThreadOverview } from '../threads/overview/RoomThreadOverview';
 import { useThreadSortFreezeController } from '../threads/overview/threadSortFreezeController';
@@ -593,6 +594,13 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const offersOverview = viewState.showRoomThreadOverviewControls && !plainConversation;
   const hiddenToolbar = settings.hideThreadFilterBar;
   const canFind = !paused && props.findEnabled !== false && !props.uncommittedBackPeek;
+  const overviewHighlightTerms = useMemo(
+    () =>
+      canFind && offersOverview && !compactCards
+        ? threadFreeTextTerms(threadFilterState.freeText)
+        : undefined,
+    [canFind, compactCards, offersOverview, threadFilterState.freeText]
+  );
   const defaultFindPaneRef = useRef<HTMLDivElement>(null);
   const sectionsOffered = compactCards && hasMindroomAgents;
   const threadSectionsShown = sectionsOffered && props.threadSections === true;
@@ -740,6 +748,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     findListRef: find.listRef,
     defaultFindPaneRef,
     timelineFindEnabled: canFind && !offersOverview,
+    overviewHighlightTerms,
     staleCleanup,
     staleDialog,
     filterBarShown,

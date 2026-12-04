@@ -162,7 +162,7 @@ export const filterThreadRecordsBySearch = (
     const record = recordMap.get(threadRootId);
     if (!record) return false;
     const haystack =
-      `${threadRecordSearchText(record)} ${threadRecordSearchNames(record, displayName).join(' ')}`.toLowerCase();
+      `${threadRecordSearchText(record, displayName)} ${threadRecordSearchNames(record, displayName).join(' ')}`.toLowerCase();
     return terms.every((term) => haystack.includes(term));
   });
 };

@@ -53,6 +53,7 @@ function Harness({
   encrypted = false,
   client = mx,
   covered = false,
+  passiveHighlightTerms,
   children,
 }: {
   events: MatrixEvent[];
@@ -63,12 +64,14 @@ function Harness({
   encrypted?: boolean;
   client?: MatrixClient;
   covered?: boolean;
+  passiveHighlightTerms?: readonly string[];
   children?: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const find = useTimelineFind({
     scopeKey,
     findEnabled: !covered,
+    passiveHighlightTerms,
     scrollRef,
     makeEntries: () => events.map((item) => ({ event: item })),
     events,
@@ -405,5 +408,31 @@ it('keeps pane highlights until replacements are ready on query and navigation u
   expect(active()).toBe(previous);
   await waitFor(() => expect(active()).not.toBe(previous));
   fireEvent.keyDown(input, { key: 'Escape' });
+  expect(registry.size).toBe(0);
+});
+
+it('updates passive highlights as rows mount and clears them without navigating or opening Find', async () => {
+  const registry = new Map<string, Set<Range>>();
+  vi.stubGlobal('CSS', { highlights: registry });
+  vi.stubGlobal('Highlight', class extends Set<Range> {});
+  const props = {
+    passiveHighlightTerms: ['needle', 'post'],
+    scrollToEvent: vi.fn(() => true),
+    onRevealEvent: vi.fn(),
+  };
+  const all = () => [...(registry.get('mindroom-find') ?? [])].map(String);
+  const { rerender, unmount } = render(<Harness {...props} events={[newer]} />);
+  await waitFor(() => expect(all()).toEqual(['needle', 'needle']));
+  rerender(<Harness {...props} events={[newer, event('$post', 'Post')]} />);
+  await waitFor(() => expect(all()).toEqual(['needle', 'needle', 'Post']));
+  expect(registry.has('mindroom-find-active')).toBe(false);
+  expect(screen.queryByRole('textbox', { name: 'Find' })).toBeNull();
+  expect(props.scrollToEvent).not.toHaveBeenCalled();
+  expect(props.onRevealEvent).not.toHaveBeenCalled();
+  rerender(<Harness {...props} passiveHighlightTerms={[]} events={[newer]} />);
+  expect(registry.size).toBe(0);
+  rerender(<Harness {...props} events={[newer]} />);
+  await waitFor(() => expect(all()).toHaveLength(2));
+  unmount();
   expect(registry.size).toBe(0);
 });

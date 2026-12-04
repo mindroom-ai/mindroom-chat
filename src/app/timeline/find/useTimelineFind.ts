@@ -29,6 +29,7 @@ import { useFindViewport } from './useFindViewport';
 type Options = {
   scopeKey: string;
   findEnabled?: boolean;
+  passiveHighlightTerms?: readonly string[];
   priority?: number;
   paneRef?: RefObject<HTMLElement | null>;
   containerRef?: RefObject<HTMLDivElement | null>;
@@ -200,6 +201,7 @@ export function useTimelineFind(options: Options) {
   const settled = useFindViewport({
     paneId,
     query,
+    passiveHighlightTerms: options.passiveHighlightTerms,
     searching,
     active,
     inputRef,

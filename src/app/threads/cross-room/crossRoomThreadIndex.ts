@@ -4,6 +4,7 @@ import {
   getThreadScheduledStatus,
   type ThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
+import { getMemberDisplayName } from '../../matrix/room';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
 import { atom } from 'jotai';
@@ -374,7 +375,9 @@ export const buildCrossRoomThreadIndexEntry = ({
     isForUser,
     summaryText,
     rootPreviewText,
-    searchableText: normalizeThreadSearchText(threadRecordSearchText(threadRecord)),
+    searchableText: normalizeThreadSearchText(
+      threadRecordSearchText(threadRecord, (id) => getMemberDisplayName(room, id))
+    ),
     tags: threadRecord.status.tags,
     generation: 0,
   };

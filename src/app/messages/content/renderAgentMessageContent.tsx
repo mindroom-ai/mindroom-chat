@@ -33,6 +33,7 @@ import { FinishedWorkFold } from '../agent-run/FinishedWorkFold';
 import { RestartSeam, RunErrorCard } from '../agent-run/RunErrorCard';
 import { stripTrailingRunErrorText } from '../agent-run/runErrorHtml';
 import { getReplySlot, parseRenderedHtml, prepareAgentReplyDom } from '../agent-run/replyDom';
+import { splitFinishedWorkDom } from '../agent-run/finishedWorkSplit';
 import { LIVE_COMPACTIONS_KEY } from '../live/useLiveReplyContent';
 import { TranscribingPlaceholder } from '../agent-run/TranscribingPlaceholder';
 import { ThreadSummaryCard } from '../thread-summary/ThreadSummaryCard';
@@ -313,11 +314,16 @@ function AgentReplyBody({
             runErrorEnabled,
             runError,
             question,
-            shouldFold,
-            baseOpts: htmlReactParserOptions,
           })
         : undefined,
-    [canonicalDom, runErrorEnabled, runError, question, shouldFold, htmlReactParserOptions]
+    [canonicalDom, runErrorEnabled, runError, question]
+  );
+  const fold = useMemo(
+    () =>
+      shouldFold && plan && !plan.bodyEmpty
+        ? splitFinishedWorkDom(plan.nodes, htmlReactParserOptions)
+        : undefined,
+    [shouldFold, plan, htmlReactParserOptions]
   );
 
   const plainStripped =
@@ -352,7 +358,7 @@ function AgentReplyBody({
       content={reasoningContent}
       html={bodyEmpty ? undefined : html}
       parsedDom={bodyEmpty ? undefined : plan?.nodes}
-      toolCallIndexes={plan?.toolCallIndexes}
+      toolCallIndexes={fold?.toolCallIndexes}
       htmlReactParserOptions={htmlReactParserOptions}
     >
       {body}
@@ -366,9 +372,9 @@ function AgentReplyBody({
         durationMs={workDurationMs}
         whole={wrapReasoning(renderDom(plan?.nodes))}
         folded={
-          plan?.split && {
-            work: wrapReasoning(renderDom(plan.split.work)),
-            answer: renderDom(plan.split.answer),
+          fold?.split && {
+            work: wrapReasoning(renderDom(fold.split.work)),
+            answer: renderDom(fold.split.answer),
           }
         }
       />
