@@ -254,6 +254,7 @@ export function QuestionCard({
       className={css.Card}
       aria-label={t('mindroomUi.messages.questionCard.title')}
       data-question-card={answer ? 'answered' : 'waiting'}
+      data-find-ignore="true"
     >
       {status && <span className={css.VisuallyHidden}>{status}</span>}
       {showText && (

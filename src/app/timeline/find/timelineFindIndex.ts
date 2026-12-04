@@ -3,7 +3,8 @@ import { EventType, RelationType, type EventTimelineSet, type MatrixEvent } from
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { MsgType } from '../../matrix/types/room';
-import { getFormattedMessageBody } from '../../messages/content/bodyUrls';
+import { visibleAttachmentFilename } from '../../messages/content/MsgTypeRenderers';
+import { getFormattedMessageBody, getMediaCaption } from '../../messages/content/bodyUrls';
 import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 
@@ -32,7 +33,7 @@ const BLOCK_TAGS = new Set(
 );
 export const FIND_BLOCK_SELECTOR = [...BLOCK_TAGS].join(',');
 
-const visibleHtmlText = (html: string): string => {
+export const visibleHtmlText = (html: string): string => {
   const parts: string[] = [];
   const read = (nodes: readonly ChildNode[]) => {
     for (const node of nodes) {
@@ -80,14 +81,11 @@ export function extractSearchableFields(entry: TimelineFindEntry): SearchableFie
   const body = html
     ? visibleHtmlText(html)
     : trimReplyFromBody(typeof content.body === 'string' ? content.body : '');
-  add('body', body);
-  if (
-    typeof content.msgtype === 'string' &&
-    MEDIA_TYPES.has(content.msgtype) &&
-    content.filename !== content.body &&
-    content.filename !== body
-  ) {
-    add('caption', content.filename);
+  if (typeof content.msgtype === 'string' && MEDIA_TYPES.has(content.msgtype)) {
+    add('body', visibleAttachmentFilename(content));
+    if (getMediaCaption(content)) add('caption', body);
+  } else {
+    add('body', body);
   }
   add('transcript', voiceTranscript);
   return fields;

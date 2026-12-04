@@ -70,7 +70,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
       viewports.get(request)?.finish(request);
       viewports.delete(request);
     };
-    const paginateBack = async () => {
+    const paginateBack = async (singlePage = false): Promise<void | false> => {
       const lease = session.captureLease();
       if (!runtime || !lease || active.backward) return;
       const current = runtime;
@@ -129,6 +129,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
               )?.event
             );
             if (
+              singlePage ||
               !renderedAnchor ||
               (serverAnchor && compareCachedPaginationAnchors(serverAnchor, renderedAnchor) < 0)
             )
@@ -138,7 +139,10 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
             cursor = first.getPaginationToken(Direction.Backward);
           }
         }
-        if (networkError) countCacheProbe('threadPaginateBackNetworkErrors');
+        if (networkError) {
+          countCacheProbe('threadPaginateBackNetworkErrors');
+          if (singlePage) return false;
+        }
         if (!thread || !first || !serverCursor || networkError) {
           if (!stillCurrent()) return;
           const cached = await loadThreadCachedPaginationSnapshot({
@@ -201,6 +205,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
       } finally {
         finish(request);
       }
+      return undefined;
     };
     const paginateFront = async () => {
       const lease = session.captureLease();
@@ -254,7 +259,10 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
       bindRuntime: (next: ThreadPaginationRuntime) => {
         runtime = next;
       },
-      paginateBack,
+      paginateBack: async () => {
+        await paginateBack();
+      },
+      paginateBackForFind: async () => (await paginateBack(true)) !== false,
       paginateFront,
       isPending: (direction: ThreadPaginationRequest['direction']) => !!active[direction],
       reset: () => reset(),
@@ -271,6 +279,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
       forward: owner.isPending('forward') ? 'pending' : 'idle',
     },
     paginateBack: owner.paginateBack,
+    paginateBackForFind: owner.paginateBackForFind,
     paginateFront: owner.paginateFront,
     isPending: owner.isPending,
     reset: owner.reset,

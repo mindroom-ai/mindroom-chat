@@ -10,7 +10,7 @@ const ACTIVE_ROW = 'data-find-active-row';
 const ROW = '[data-message-id]';
 const SEARCHABLE = '[data-find-searchable]';
 const CLOSED_DETAILS = 'details:not([open])';
-const IGNORE = `[data-find-ignore], button, [role="toolbar"], [aria-hidden="true"], ${CLOSED_DETAILS} > :not(summary)`;
+const IGNORE = `[data-find-ignore], button:not([data-find-searchable="sender"]), [role="toolbar"], [aria-hidden="true"], ${CLOSED_DETAILS} > :not(summary)`;
 
 const panes = new Map<string, { all: Range[]; active: Range | null }>();
 const highlightRegistry = (): HighlightRegistry | undefined =>
@@ -159,13 +159,14 @@ export function collectPaneFindRanges(
 /** Centers a match that is above (including under Find's pill) or below the comfortable band. */
 export function scrollActiveRangeIntoView(
   range: Range | null,
-  scrollContainer: HTMLElement | null
+  scrollContainer: HTMLElement | null,
+  obscuredTop = 72
 ): boolean {
   if (!range || !scrollContainer) return false;
   const rect = range.getClientRects?.()[0] ?? range.getBoundingClientRect?.();
   if (!rect || (!rect.width && !rect.height)) return false;
   const viewport = scrollContainer.getBoundingClientRect();
-  const top = viewport.top + Math.min(72, viewport.height / 3);
+  const top = viewport.top + Math.min(obscuredTop, viewport.height * 0.75);
   const bottom = viewport.bottom - Math.min(16, viewport.height / 6);
   if (rect.top >= top && rect.bottom <= bottom) return false;
   const before = scrollContainer.scrollTop;

@@ -1,0 +1,206 @@
+// @vitest-environment jsdom
+import { useRef, type ComponentProps } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { expect, it, vi } from 'vitest';
+import { runFindTarget } from '../../shortcuts/findTarget';
+import { useTimelineFind } from './useTimelineFind';
+
+const event = (id: string) =>
+  new MatrixEvent({
+    event_id: id,
+    type: 'm.room.message',
+    content: { body: 'needle needle', msgtype: 'm.text' },
+  });
+const newer = event('$new');
+const older = event('$old');
+const mx = {} as MatrixClient;
+
+function Harness({
+  events,
+  scopeKey = 'thread',
+  older: pagination,
+  scrollToEvent,
+  onRevealEvent,
+  encrypted = false,
+  client = mx,
+}: {
+  events: MatrixEvent[];
+  scopeKey?: string;
+  older?: Parameters<typeof useTimelineFind>[0]['older'];
+  scrollToEvent: (id: string) => boolean;
+  onRevealEvent?: (id: string) => void;
+  encrypted?: boolean;
+  client?: MatrixClient;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const find = useTimelineFind({
+    scopeKey,
+    scrollRef,
+    makeEntries: () => events.map((item) => ({ event: item })),
+    events,
+    timelineSetFor: () => undefined,
+    mx: client,
+    encrypted,
+    scrollToEvent,
+    onRevealEvent,
+    older: pagination,
+  });
+  return (
+    <div ref={find.containerRef}>
+      <div ref={scrollRef} tabIndex={-1}>
+        {events.map((item) => (
+          <div key={item.getId()} data-message-id={item.getId()}>
+            <span data-find-searchable="body">needle needle</span>
+          </div>
+        ))}
+        <button type="button">Focus origin</button>
+      </div>
+      {find.open && (
+        <input
+          aria-label="Find"
+          ref={find.bar.inputRef}
+          value={find.bar.query}
+          onChange={(e) => find.bar.onQueryChange(e.currentTarget.value)}
+        />
+      )}
+      <output>
+        {find.bar.activeIndex + 1}/{find.bar.matchCount}
+      </output>
+    </div>
+  );
+}
+
+const search = (query = 'needle') => {
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find' }), { target: { value: query } });
+};
+
+it('reveals, wraps, and retains the exact active occurrence after a prepend without a new jump', async () => {
+  const calls: string[] = [];
+  const props: ComponentProps<typeof Harness> = {
+    events: [newer],
+    scrollToEvent: vi.fn((id) => {
+      calls.push(`scroll ${id}`);
+      return true;
+    }),
+    onRevealEvent: vi.fn((id) => calls.push(`reveal ${id}`)),
+  };
+  const view = render(<Harness {...props} />);
+  search();
+  await waitFor(() => expect(screen.getByText('2/2')).toBeDefined());
+  expect(calls).toEqual(['reveal $new', 'scroll $new']);
+  act(() => {
+    expect(runFindTarget('next')).toBe(true);
+  });
+  expect(screen.getByText('1/2')).toBeDefined();
+  view.rerender(<Harness {...props} events={[older, newer]} />);
+  expect(screen.getByText('3/4')).toBeDefined();
+  expect(props.scrollToEvent).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it('selects the draft on reopening, consumes Escape before read handlers and restores focus', () => {
+  const view = render(<Harness events={[newer]} scrollToEvent={() => true} />);
+  const origin = screen.getByRole('button');
+  origin.focus();
+  search();
+  act(() => {
+    runFindTarget('open');
+  });
+  const input = screen.getByRole<HTMLInputElement>('textbox');
+  expect(input.selectionStart).toBe(0);
+  expect(input.selectionEnd).toBe(6);
+  const read = vi.fn();
+  window.addEventListener('keydown', read);
+  try {
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(read).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(origin);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(view.container.querySelector('[data-find-active-row]')).toBeNull();
+  } finally {
+    window.removeEventListener('keydown', read);
+    view.unmount();
+  }
+});
+
+it('does not page for an empty draft, and stops after a single no-progress thread page', async () => {
+  const load = vi.fn(async () => {
+    await Promise.resolve();
+  });
+  const view = render(
+    <Harness
+      events={[newer]}
+      scrollToEvent={() => true}
+      older={{ auto: true, hasMore: true, cursor: 'stuck', count: 1, load }}
+    />
+  );
+  search('missing');
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  await new Promise<void>((resolve) => window.setTimeout(resolve, 180));
+  expect(load).toHaveBeenCalledTimes(1);
+  view.rerender(<Harness events={[newer]} scopeKey="other" scrollToEvent={() => true} />);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  view.unmount();
+});
+
+it('re-indexes when an offscreen encrypted event gains plaintext', async () => {
+  const encrypted = event('$encrypted');
+  let decrypted = false;
+  vi.spyOn(encrypted, 'getType').mockImplementation(() =>
+    decrypted ? 'm.room.message' : 'm.room.encrypted'
+  );
+  vi.spyOn(encrypted, 'shouldAttemptDecryption').mockImplementation(() => !decrypted);
+  vi.spyOn(encrypted, 'getClearContent').mockImplementation(() =>
+    decrypted ? encrypted.getContent() : null
+  );
+  const decryptEventIfNeeded = vi.fn(async () => {
+    await Promise.resolve();
+    decrypted = true;
+  });
+  const view = render(
+    <Harness
+      events={[encrypted]}
+      client={{ decryptEventIfNeeded } as unknown as MatrixClient}
+      encrypted
+      scrollToEvent={() => true}
+    />
+  );
+  search();
+  await waitFor(() => expect(screen.getByText('2/2')).toBeDefined());
+  expect(decryptEventIfNeeded).toHaveBeenCalledExactlyOnceWith(encrypted);
+  view.unmount();
+});
+
+it('does not start a second decryption batch if Escape closed Find during the first', async () => {
+  const events = Array.from({ length: 13 }, (_, i) => event(`$encrypted${i}`));
+  for (const item of events) {
+    vi.spyOn(item, 'getType').mockReturnValue('m.room.encrypted');
+    vi.spyOn(item, 'shouldAttemptDecryption').mockReturnValue(true);
+  }
+  let finish!: () => void;
+  const running = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const decryptEventIfNeeded = vi.fn(() => running);
+  const view = render(
+    <Harness
+      events={events}
+      client={{ decryptEventIfNeeded } as unknown as MatrixClient}
+      encrypted
+      scrollToEvent={() => true}
+    />
+  );
+  search();
+  await waitFor(() => expect(decryptEventIfNeeded).toHaveBeenCalledTimes(12));
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+  await act(async () => {
+    finish();
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 20));
+  });
+  expect(decryptEventIfNeeded).toHaveBeenCalledTimes(12);
+  view.unmount();
+});

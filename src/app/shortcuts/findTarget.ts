@@ -65,7 +65,12 @@ export function useFindTarget(options: FindTargetOptions): void {
   ref.current = options;
   const { enabled = true } = options;
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (
+      !enabled ||
+      typeof document === 'undefined' ||
+      typeof document.addEventListener !== 'function'
+    )
+      return undefined;
     if (!hasFindTarget()) {
       document.addEventListener('focusin', rememberTarget, true);
       document.addEventListener('pointerdown', rememberTarget, true);

@@ -1,5 +1,6 @@
-import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
+import { MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
+import { timelineFindEntries } from './timelineFindEntries';
 import {
   buildTimelineFindIndex,
   extractSearchableFields,
@@ -57,12 +58,18 @@ it('indexes sanitized HTML instead of the plain fallback, preserving inline word
 });
 
 it('indexes the shown sender, media body, distinct filename and voice transcript once', () => {
-  const event = message('$media', { msgtype: 'm.audio', body: 'Recording', filename: 'voice.ogg' });
+  const event = message('$media', {
+    msgtype: 'm.audio',
+    body: 'Recording',
+    filename: 'voice.ogg',
+    url: 'mxc://example.org/a',
+    info: { mimetype: 'audio/ogg' },
+  });
   const entry = { event, senderName: 'Alice', showSender: true, voiceTranscript: 'Hello there' };
   expect(extractSearchableFields(entry)).toEqual([
     { field: 'sender', text: 'Alice' },
-    { field: 'body', text: 'Recording' },
-    { field: 'caption', text: 'voice.ogg' },
+    { field: 'body', text: 'voice.ogg' },
+    { field: 'caption', text: 'Recording' },
     { field: 'transcript', text: 'Hello there' },
   ]);
   expect(
@@ -70,7 +77,12 @@ it('indexes the shown sender, media body, distinct filename and voice transcript
   ).toEqual(['body', 'caption', 'transcript']);
   expect(
     extractSearchableFields({
-      event: message('$file', { msgtype: 'm.file', body: 'file', filename: 'file' }),
+      event: message('$file', {
+        msgtype: 'm.file',
+        body: 'file',
+        filename: 'file',
+        url: 'mxc://example.org/a',
+      }),
     })
   ).toEqual([{ field: 'body', text: 'file' }]);
 });
@@ -138,4 +150,24 @@ it('keeps the selected occurrence over older prepends and falls back determinist
   );
   expect(resolveActiveMatchIndex(edited, previous, new Set(['$last']))).toBe(1);
   expect(resolveActiveMatchIndex([], previous)).toBe(-1);
+});
+
+it('indexes a grouped sender only for a layout that actually shows that sender', () => {
+  const room = { getMember: () => null } as unknown as Room;
+  const options = {
+    events: [message('$a', { body: 'One' }), message('$b', { body: 'Two' })],
+    isSkipped: () => false,
+    roomFor: () => room,
+    timelineSetFor: () => undefined,
+    voiceEchoes: new Map(),
+  };
+  expect(
+    buildTimelineFindIndex(timelineFindEntries(options), 'alice').map((m) => m.eventId)
+  ).toEqual(['$a']);
+  expect(
+    buildTimelineFindIndex(
+      timelineFindEntries({ ...options, alwaysShowSender: true }),
+      'alice'
+    ).map((m) => m.eventId)
+  ).toEqual(['$a', '$b']);
 });

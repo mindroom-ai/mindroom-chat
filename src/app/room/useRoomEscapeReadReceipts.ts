@@ -44,6 +44,7 @@ export const useRoomEscapeReadReceipts = ({
     window,
     useCallback(
       (evt: KeyboardEvent) => {
+        if (evt.defaultPrevented) return;
         // Whether a view of the thread `id` of its own shows, as the room page's column does
         // while the page's own conversation is hidden, under a plugin's cover or under that column.
         const shows = (id: string | undefined) =>

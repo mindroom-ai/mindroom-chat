@@ -1,3 +1,6 @@
+import { useTimelineFind } from './find/useTimelineFind';
+import { timelineFindEntries } from './find/timelineFindEntries';
+import { MessageLayout } from '../preferences/settings';
 import {
   useCallback,
   useEffect,
@@ -333,6 +336,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     };
   }, [mx, room, threadEventIndexMapRef, threadId]);
   const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
+  const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
+  const getRowTimelineSet = useMemo(
+    () =>
+      forkPrefixEventIds.size === 0
+        ? undefined
+        : (event: MatrixEvent) => {
+            const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
+            return prefix
+              ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
+              : rowTimelineSet;
+          },
+    [forkPrefixEventIds, mx, room, rowTimelineSet]
+  );
   const getRowContent = useMemo(() => {
     void rowDataRevision;
     void threadEvents; // SDK replacements and timeline resets also rebuild the rows.
@@ -342,13 +358,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       if (!content) {
         content = getLatestMessageContent(
           event,
-          getEditedEvent(event.getId() ?? '', event, threadTimelineSet)
+          getEditedEvent(event.getId() ?? '', event, getRowTimelineSet?.(event) ?? rowTimelineSet)
         );
         contentByEvent.set(event, content);
       }
       return content;
     };
-  }, [rowDataRevision, threadEvents, threadTimelineSet]);
+  }, [getRowTimelineSet, rowDataRevision, rowTimelineSet, threadEvents]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
   const newlyRevealed = [eventId, focusEventId].filter(
@@ -375,7 +391,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         : EMPTY_IDS,
     [threadRowHidden, threadEvents, isHiddenByPlugin]
   );
-  const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
   const getImageSlides = useTimelineImageSlides({
     mx,
     room,
@@ -535,18 +550,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       settings.showHiddenEvents,
       isHiddenByPlugin,
     ]
-  );
-  const getRowTimelineSet = useMemo(
-    () =>
-      forkPrefixEventIds.size === 0
-        ? undefined
-        : (event: MatrixEvent) => {
-            const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
-            return prefix
-              ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
-              : rowTimelineSet;
-          },
-    [forkPrefixEventIds, mx, room, rowTimelineSet]
   );
   const forkStartId = forkPrefix.parent ? ownThreadEvents[0]?.getId() : undefined;
   const pinnedRowIds = useMemo(() => {
@@ -963,13 +966,84 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
 
   const threadPaginatingBack = threadPagination.isPending('backward');
+  const findTimelineSet = useCallback(
+    (event: MatrixEvent) => getRowTimelineSet?.(event) ?? rowTimelineSet,
+    [getRowTimelineSet, rowTimelineSet]
+  );
+  const makeFindEntries = useCallback(() => {
+    void rowDataRevision;
+    void membershipRevision;
+    return timelineFindEntries({
+      events: threadEvents,
+      isSkipped: (event) =>
+        isTurnRowSkipped(event) || secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
+      isQuietMarker: isTurnQuietMarker,
+      roomFor: (event) =>
+        rowEventRoom(
+          mx,
+          room,
+          event,
+          forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds)
+        ),
+      timelineSetFor: findTimelineSet,
+      voiceEchoes: voiceTranscripts.byVoiceId,
+      alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
+      groupStartIndex: forkPrefix.parent ? threadEventIndexMap.get(forkStartId ?? '') : undefined,
+    });
+  }, [
+    findTimelineSet,
+    forkPrefix.parent,
+    forkPrefixEventIds,
+    forkStartId,
+    isTurnQuietMarker,
+    isTurnRowSkipped,
+    membershipRevision,
+    mx,
+    room,
+    rowDataRevision,
+    secretRequestTimeline,
+    threadEventIndexMap,
+    threadEvents,
+    settings.messageLayout,
+    voiceTranscripts.byVoiceId,
+  ]);
+  const find = useTimelineFind({
+    scopeKey: `${viewKey}|${forkAt ?? ''}`,
+    findEnabled: props.findEnabled,
+    paneRef: props.findPaneRef,
+    priority: props.findPanePriority ?? 1,
+    scrollRef,
+    makeEntries: makeFindEntries,
+    events: threadEvents,
+    timelineSetFor: findTimelineSet,
+    mx,
+    encrypted: !!(
+      room.hasEncryptionStateEvent?.() ||
+      (forkPrefix.parent?.roomId &&
+        mx.getRoom(forkPrefix.parent.roomId)?.hasEncryptionStateEvent?.())
+    ),
+    onDecrypted: forceDataRender,
+    onRevealEvent: turnFolds.openForEvent,
+    scrollToEvent: (id) => {
+      cancelThreadBottomSettle();
+      return scrollThreadEventIntoView(id);
+    },
+    older: {
+      auto: !forkAt,
+      hasMore: !forkAt && showThreadLoadOlder,
+      pending: threadPaginatingBack,
+      count: ownThreadEvents.length,
+      cursor: threadState.threadBackwardPaginationToken,
+      load: threadPagination.paginateBackForFind,
+    },
+  });
   useThreadAutoPaginateBack({
     scrollElement,
     virtualizerRef,
     threadId,
     paginatingBack: threadPaginatingBack,
     showLoadOlder: showThreadLoadOlder,
-    hasUserScrollIntent: threadUserScrolled,
+    hasUserScrollIntent: threadUserScrolled && !find.open,
     leadingOffset: threadLeadingOffset,
     paginateBack: threadPagination.paginateBack,
   });
@@ -1055,6 +1129,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   return (
     <TimelineViewport
+      find={find}
       env={env}
       containerStyle={threadViewStyle}
       justifyContent="Start"

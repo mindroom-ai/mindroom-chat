@@ -1,4 +1,4 @@
-import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react';
+import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import type { Editor } from 'slate';
 import type { CompactThreadLayout } from '../threads/overview/compactRoomSections';
@@ -18,6 +18,9 @@ import { RoomSurface } from './RoomSurface';
 import type { RoomOverviewReuse } from '../threads/overview/roomOverviewReuse';
 
 export type RoomTimelineProps = {
+  findEnabled?: boolean;
+  findPanePriority?: number;
+  findPaneRef?: RefObject<HTMLElement | null>;
   room: Room;
   roomOverviewReuse?: RoomOverviewReuse;
   /** True while the room is only shown underneath an uncommitted swipe back. */

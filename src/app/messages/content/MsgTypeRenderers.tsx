@@ -78,6 +78,7 @@ const readFileName = (content: MessageContent): string | undefined =>
 
 type TextMessageProps = {
   edited?: boolean;
+  findField?: 'body' | 'caption';
   content: MessageContent;
   /** The sent content when the renderer adds its own display-only HTML. */
   previewContent?: MessageContent;
@@ -91,6 +92,7 @@ type TextMessageProps = {
 
 function TextMessage({
   edited,
+  findField = 'body',
   content,
   previewContent = content,
   renderBody,
@@ -121,11 +123,16 @@ function TextMessage({
       jumboEmoji={jumboEmoji}
       dir={direction ?? 'auto'}
       data-body-direction={direction}
+      data-find-searchable={findField}
       style={{ whiteSpace, overflowWrap: 'anywhere', ...style }}
     >
-      {prefix}
+      {prefix && <span data-find-ignore="true">{prefix}</span>}
       {renderBody({ body: trimmedBody, customBody })}
-      {renderStateSuffix ? renderStateSuffix() : edited && <MessageEditedContent />}
+      {(renderStateSuffix || edited) && (
+        <span data-find-ignore="true">
+          {renderStateSuffix ? renderStateSuffix() : <MessageEditedContent />}
+        </span>
+      )}
     </MessageTextBody>
   );
   return (
@@ -223,6 +230,25 @@ const outlineStyle = (outlined: boolean | undefined, radius: string): CSSPropert
         borderRadius: radius,
       }
     : undefined;
+
+/** Filenames drawn as text, not names only supplied as alt/title or download labels. */
+export function visibleAttachmentFilename(content: MessageContent): string | undefined {
+  if (!readMediaSource(content)) return undefined;
+  const mimeType = readMimeType(readInfo<IFileInfo>(content));
+  const fallsBackToFile = getBlobSafeMimeType(mimeType) === FALLBACK_MIMETYPE;
+  switch (content.msgtype) {
+    case 'm.file':
+      return readFileName(content);
+    case 'm.image':
+      return readImageAttachment(content) === 'file' ? readFileName(content) : undefined;
+    case 'm.video':
+      return fallsBackToFile ? readFileName(content) : undefined;
+    case 'm.audio':
+      return fallsBackToFile || !isVoiceMessageContent(content) ? readFileName(content) : undefined;
+    default:
+      return undefined;
+  }
+}
 
 type MImageProps = {
   content: MessageContent;
@@ -423,7 +449,14 @@ export function MFile(props: MFileProps) {
         {extension || <Icon size="100" src={Icons.File} />}
       </div>
       <div className={fileCss.FileInfo}>
-        <Text as="span" size="T300" className={fileCss.FileName} truncate title={shownName}>
+        <Text
+          as="span"
+          size="T300"
+          className={fileCss.FileName}
+          truncate
+          title={shownName}
+          data-find-searchable="body"
+        >
           {shownName}
         </Text>
         <Text as="span" size="T200" priority="300" truncate>
@@ -460,7 +493,11 @@ export function MLocation({ content }: { content: MessageContent }) {
   return (
     <Box direction="Column" alignItems="Start" gap="100">
       {/* The description shows its direction controls, as message text does. */}
-      {body && <Text size="T400">{revealDirectionControls(body)}</Text>}
+      {body && (
+        <Text size="T400" data-find-searchable="body">
+          {revealDirectionControls(body)}
+        </Text>
+      )}
       <Text
         size="T300"
         as="a"

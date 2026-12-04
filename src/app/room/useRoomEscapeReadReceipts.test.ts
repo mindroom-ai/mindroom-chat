@@ -15,20 +15,16 @@ import {
   conversationUnderThreadAtom,
 } from '../navigation/conversationCover';
 
-const {
-  markMainTimelineAsReadMock,
-  markRoomAndThreadsAsReadMock,
-  markThreadAsReadMock,
-  state,
-} = vi.hoisted(() => ({
-  markMainTimelineAsReadMock: vi.fn(),
-  markRoomAndThreadsAsReadMock: vi.fn(),
-  markThreadAsReadMock: vi.fn(),
-  state: {
-    handler: undefined as ((evt: KeyboardEvent) => void) | undefined,
-    mx: { userId: '@user:server' },
-  },
-}));
+const { markMainTimelineAsReadMock, markRoomAndThreadsAsReadMock, markThreadAsReadMock, state } =
+  vi.hoisted(() => ({
+    markMainTimelineAsReadMock: vi.fn(),
+    markRoomAndThreadsAsReadMock: vi.fn(),
+    markThreadAsReadMock: vi.fn(),
+    state: {
+      handler: undefined as ((evt: KeyboardEvent) => void) | undefined,
+      mx: { userId: '@user:server' },
+    },
+  }));
 
 vi.mock('../lib/hooks/useKeyDown', () => ({
   useKeyDown: (_target: Window, handler: (evt: KeyboardEvent) => void) => {
@@ -74,6 +70,17 @@ describe('useRoomEscapeReadReceipts', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('does not mark a conversation read after Find has consumed Escape', () => {
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(React.createElement(Harness));
+    });
+    state.handler?.({ key: 'Escape', defaultPrevented: true } as KeyboardEvent);
+    expect(markMainTimelineAsReadMock).not.toHaveBeenCalled();
+    expect(markThreadAsReadMock).not.toHaveBeenCalled();
+    act(() => renderer.unmount());
   });
 
   it.each([
