@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
+import * as htmlParser from '../../rich-text/parseHtml';
 
 const find = vi.hoisted(() => vi.fn());
 vi.mock('linkifyjs', async (importOriginal) => {
@@ -12,6 +13,7 @@ const { getBodyUrls, getMessageBodyUrls } = await import('./bodyUrls');
 
 afterEach(() => {
   find.mockClear();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -103,6 +105,47 @@ describe('getBodyUrls', () => {
     ];
     const html = hrefs.map((href) => `<a href="${href}">https://label.example/</a>`).join('');
     expect(getBodyUrls('', html)).toEqual([]);
+  });
+
+  it.each([
+    [
+      '<p>Chart:</p><p><img alt="Chart" src="https://charts.example/sales.png"></p>',
+      ['https://charts.example/sales.png'],
+    ],
+    [
+      '<a href="https://page.example/"><img src="https://charts.example/thumb.png"></a>',
+      ['https://page.example/'],
+    ],
+    ['<img src="mxc://example.org/abc">', []],
+    ['<span data-mx-spoiler><img src="https://charts.example/secret.png"></span>', []],
+  ])('returns the preview candidates for %s', (html, urls) => {
+    expect(getBodyUrls('', html)).toEqual(urls);
+  });
+
+  it.each(['user:pass', 'user'])(
+    'rejects embedded credentials (%s) in text and HTML',
+    (userInfo) => {
+      const url = `https://${userInfo}@example.org/dashboard`;
+      expect(getBodyUrls(`Dashboard: ${url}`)).toEqual([]);
+      expect(getBodyUrls('', `<a href="${url}">Dashboard</a>`)).toEqual([]);
+      expect(getBodyUrls('', `<img src="${url}">`)).toEqual([]);
+    }
+  );
+
+  it('does not scan the plain fallback when the HTML parser throws', () => {
+    const html = '<svg><template></template></svg>';
+    const parse = vi.spyOn(htmlParser, 'parseHtmlToDom').mockImplementationOnce(() => {
+      throw new TypeError('Invalid template element');
+    });
+    expect(
+      getMessageBodyUrls({
+        body: 'https://secret.example/',
+        format: 'org.matrix.custom.html',
+        formatted_body: html,
+      })
+    ).toEqual([]);
+    expect(parse).toHaveBeenCalledExactlyOnceWith(html);
+    expect(find).not.toHaveBeenCalled();
   });
 
   it('separates block text but supports text split by inline markup', () => {

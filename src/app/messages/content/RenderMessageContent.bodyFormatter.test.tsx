@@ -142,6 +142,18 @@ describe('RenderMessageContent with a message body formatter', () => {
 });
 
 describe('homeserver previews', () => {
+  it.each(['user:pass', 'user'])('does not send URL credentials (%s) to the homeserver', (info) => {
+    const url = `https://${info}@example.org/dashboard`;
+    show({ msgtype: 'm.text', body: url });
+    show({
+      msgtype: 'm.text',
+      body: url,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<a href="${url}">Dashboard</a><img src="${url}">`,
+    });
+    expect(getUrlPreview).not.toHaveBeenCalled();
+  });
+
   it.each([PLUGIN_URL, PLUGIN_LINK, MATRIX_TO_URL])('skips the preview for %s', (body) => {
     const { container } = show({ msgtype: 'm.text', body });
     expect(getUrlPreview).not.toHaveBeenCalled();

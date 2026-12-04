@@ -49,17 +49,41 @@ const BLOCK_TAGS = new Set([
   'table',
 ]);
 
+const isCredentialFreeWebUrl = (url: string): boolean => {
+  const parsed = parseHttpUrl(url);
+  return Boolean(parsed && !parsed.username && !parsed.password);
+};
+
 const addTextUrls = (text: string, urls: Set<string>): void => {
   for (const link of findLinks(text, { defaultProtocol: 'https' })) {
-    if (link.isLink && link.type === 'url' && isExplicitWebUrl(link.value)) urls.add(link.href);
+    if (
+      link.isLink &&
+      link.type === 'url' &&
+      isExplicitWebUrl(link.value) &&
+      isCredentialFreeWebUrl(link.href)
+    ) {
+      urls.add(link.href);
+    }
   }
 };
 
 const addHtmlUrls = (html: string, urls: Set<string>): void => {
+  let nodes: ReturnType<typeof parseHtmlToDom>;
+  try {
+    nodes = parseHtmlToDom(html);
+  } catch {
+    // Do not scan the plain fallback, which can contain hidden destinations.
+    return;
+  }
+
   let text = '';
   const flushText = () => {
     if (text.trim()) addTextUrls(text, urls);
     text = '';
+  };
+  const addAttributeUrl = (value: string | undefined) => {
+    const url = value?.trim();
+    if (url && /^https?:\/\//i.test(url) && isCredentialFreeWebUrl(url)) urls.add(url);
   };
   function walk(nodes: readonly ChildNode[]) {
     for (const node of nodes) {
@@ -78,9 +102,13 @@ const addHtmlUrls = (html: string, urls: Set<string>): void => {
       if (href) {
         // A link label is not a destination, even if it looks like a different URL.
         flushText();
-        if (containsSpoiler(children)) continue;
-        const url = href.trim();
-        if (/^https?:\/\//i.test(url) && parseHttpUrl(url)) urls.add(url);
+        if (!containsSpoiler(children)) addAttributeUrl(href);
+        continue;
+      }
+      if (name === 'img') {
+        // Sanitization drops external inline images; they can still have a preview card.
+        flushText();
+        addAttributeUrl(attribs.src);
         continue;
       }
       const block = BLOCK_TAGS.has(name);
@@ -89,7 +117,7 @@ const addHtmlUrls = (html: string, urls: Set<string>): void => {
       if (block) text += ' ';
     }
   }
-  walk(parseHtmlToDom(html));
+  walk(nodes);
   flushText();
 };
 
