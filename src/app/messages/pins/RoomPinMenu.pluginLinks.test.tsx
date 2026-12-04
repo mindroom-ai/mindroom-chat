@@ -45,7 +45,11 @@ it('opens a plugin card for a pinned plain-text link without a homeserver previe
   const href = 'https://github.com/owner/repo/pull/7';
   const userId = '@reader:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId });
-  const getUrlPreview = vi.spyOn(mx, 'getUrlPreview').mockResolvedValue({ 'og:title': 'Preview' });
+  const getUrlPreview = vi.spyOn(mx, 'getUrlPreview').mockResolvedValue({
+    'og:title': 'Preview',
+    'og:type': 'website',
+    'og:url': href,
+  });
   const room = new Room('!room:example.org', mx, userId);
   const eventId = '$pin:example.org';
   await room.addLiveEvents(
