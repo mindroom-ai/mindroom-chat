@@ -151,6 +151,15 @@
     "pdfViewer": {
       "close": "Kapat"
     },
+    "urlPreview": {
+      "play": "Videoyu oynat",
+      "openImage": "Görseli aç",
+      "showMore": "Daha fazla göster",
+      "showLess": "Daha az göster",
+      "verified": "Doğrulanmış",
+      "openPost": "Gönderiyi aç",
+      "openYouTube": "YouTube’da aç"
+    },
     "urlPreviewHolder": {
       "previous": "Önceki bağlantı önizlemeleri",
       "next": "Diğer bağlantı önizlemeleri"
@@ -437,10 +446,16 @@
       "turnOnIntro": "Kurtarma parolanızı girin. Mesaj anahtarlarınız onunla şifrelenerek yedeklenir; böylece yeni bir cihaz veya temizlenmiş bir tarayıcı mesajlarınızı yeniden okuyabilir.",
       "backupExists": "Bu arada başka bir cihaz yedeklemeyi açtı. Şimdi o kullanılıyor."
     },
+    "sSOStage": {
+      "returnDescription": "Tarayıcınızda oturum açmayı tamamlayın, ardından “Devam et” düğmesine tıklayın.",
+      "reopen": "SSO’yu yeniden aç"
+    },
     "oauthStage": {
       "title": "Hesap sayfanızda onaylayın",
       "description": "Sunucunuz bunu hesap sayfanızda onaylamanızı istiyor. Sayfayı açın, onaylayın ve devam etmek için buraya dönün.",
-      "open": "Hesap sayfasını aç"
+      "open": "Hesap sayfasını aç",
+      "returnDescription": "Hesap sayfanızda onay işlemini tamamlayın, ardından “Devam et” düğmesine tıklayın.",
+      "reopen": "Hesap sayfasını yeniden aç"
     },
     "passwordResetForm": {
       "emailResetUnavailable": "Bu sunucu parolaları e-postayla sıfırlayamaz.",
