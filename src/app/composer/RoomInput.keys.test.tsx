@@ -326,6 +326,15 @@ const testRoom = (localpart = 'room') =>
     name: 'Room',
     getMembers: () => [],
   }) as unknown as Room;
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+};
 const textDocument = (text: string) => [{ type: 'paragraph', children: [{ text }] }];
 const currentSend = (): (() => Promise<void>) =>
   renderer!.root.findByType(ComposerSendButton).props.onSend;
@@ -513,7 +522,7 @@ describe('composer', () => {
   it.each(['typing', 'navigation'] as const)(
     'sends a cold Markdown message to its pressed room/thread after %s without clearing the next draft',
     async (change) => {
-      const { promise, resolve } = Promise.withResolvers<void>();
+      const { promise, resolve } = deferred<void>();
       const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValueOnce(undefined);
       const load = vi.spyOn(markdownEngine, 'requireMarkdownEngine').mockReturnValueOnce(promise);
       const room = testRoom();
@@ -571,7 +580,7 @@ describe('composer', () => {
   );
 
   it('restores a failed cold send to the original stored draft without dismissing lost notices', async () => {
-    const { promise, reject } = Promise.withResolvers<never>();
+    const { promise, reject } = deferred<never>();
     const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValueOnce(undefined);
     const load = vi.spyOn(markdownEngine, 'requireMarkdownEngine').mockReturnValueOnce(promise);
     const room = testRoom();
