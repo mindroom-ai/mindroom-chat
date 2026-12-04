@@ -1,0 +1,371 @@
+// @vitest-environment jsdom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import {
+  createClient,
+  KnownMembership,
+  MatrixEvent,
+  MemoryStore,
+  Room,
+  RoomEvent,
+  type IEvent,
+} from 'matrix-js-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
+import {
+  getTimelineMessageKind,
+  isRowlessTimelineEvent,
+} from '../event-store/timeline/timelineRowTypes';
+import { getThreadLastActivityTs } from '../event-store/threads/useThreadLastActivityTs';
+import { roomHaveUnread } from '../matrix/room';
+import {
+  readSilentRun,
+  SILENT_SCHEDULE_RUN_EVENT_TYPE,
+} from '../matrix/protocol/silentScheduleRun';
+import { readMessageNotice } from '../notifications/messageNotificationRules';
+import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
+import {
+  planSilentRunFolds,
+  projectRoomRows,
+  rowRangeOfLoaded,
+  viewMembershipFolds,
+} from './membershipFolds';
+import { renderTimelineTiles, timelineRowSizing } from './roomTimelineRows';
+import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
+import type { TimelineMessageData } from './message-rendering/types';
+
+const ROOT = '$thread';
+const ROOM = '!fixture:example.org';
+const ME = '@reader:example.org';
+const RUN = 'io.mindroom.scheduled_run';
+const silent = { 'io.mindroom.silent_scheduled': true };
+const quiet = { 'io.mindroom.suppress_push': true };
+const now = Date.UTC(2026, 10, 1, 19);
+const ids = (events: MatrixEvent[]) => events.map((event) => event.getId());
+const wire = (event: MatrixEvent) => event.event as IEvent;
+const event = (id: string, offset: number, type = 'm.room.message', content = {}) =>
+  new MatrixEvent({
+    room_id: ROOM,
+    sender: '@mindroom_fixture:example.org',
+    event_id: id,
+    origin_server_ts: now + offset,
+    type,
+    content,
+  });
+const run = (id: string, offset: number, metadata = {}, extra = {}) =>
+  event(id, offset, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
+    ...silent,
+    ...quiet,
+    'com.mindroom.source_kind': 'silent_scheduled',
+    [RUN]: {
+      version: 1,
+      task_id: `fixture-${id}`,
+      description: `Sample check ${id}`,
+      trigger_event_id: '$trigger',
+      agent_name: 'fixture',
+      outcome: 'no_report',
+      started_at_ms: now + offset - 5000,
+      ended_at_ms: now + offset,
+      ...metadata,
+    },
+    ...extra,
+  });
+const reference = (eventId = ROOT) => ({
+  'm.relates_to': { rel_type: 'm.reference', event_id: eventId },
+});
+const fixture = () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: ME, store: new MemoryStore() });
+  const room = new Room(ROOM, mx, ME);
+  mx.store.storeRoom(room);
+  const live = room.getLiveTimeline().getEvents();
+  return { mx, room, live };
+};
+const empty = { hiddenEventIds: new Set<string>() };
+const messageData = {
+  approvalTimeline: empty,
+  threadSummaryTimeline: empty,
+  secretRequestTimeline: empty,
+  voiceTranscripts: empty,
+} as unknown as TimelineMessageData;
+
+afterEach(cleanup);
+
+describe('silent scheduled audits', () => {
+  it('validates the version, required fields and timestamps; routes either thread marker out of Classic', () => {
+    const { room } = fixture();
+    const roomRun = run('$room-run', 10, { description: 99, prompt_preview: 'Sample prompt' });
+    const threadRuns = [
+      run('$relation', 20, {}, reference()),
+      run('$thread-id', 30, { thread_id: ROOT }),
+    ];
+    const visible = (candidate: MatrixEvent) =>
+      isRenderableEvent(candidate, room, undefined, new Set(), true, false, false, true);
+    expect(readSilentRun(roomRun)).toMatchObject({
+      description: undefined,
+      taskId: 'fixture-$room-run',
+      outcome: 'no_report',
+      prompt: 'Sample prompt',
+    });
+    expect(visible(roomRun)).toBe(true);
+    expect(threadRuns.some(visible)).toBe(false);
+    expect(isRowlessTimelineEvent(roomRun)).toBe(false);
+    expect(getTimelineMessageKind(roomRun.getType())).toBeUndefined();
+    for (const invalid of [
+      { version: 2 },
+      { trigger_event_id: null },
+      { ended_at_ms: Infinity },
+      { outcome: 'unknown' },
+    ]) {
+      expect(readSilentRun(run('$invalid', 40, invalid))).toBeUndefined();
+    }
+  });
+
+  it('leaves room and thread activity, the unread dot, and notifications alone; push suppression by itself still allows unread', () => {
+    const { mx, room, live } = fixture();
+    const root = event(ROOT, 10);
+    live.push(root);
+    vi.spyOn(room, 'getEventReadUpTo').mockReturnValue(ROOT);
+    vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
+    vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+      live.find((candidate) => candidate.getId() === id)
+    );
+    const encrypted = event('$encrypted-audit', 40, 'm.room.encrypted', silent);
+    const audits = [
+      run('$run', 20),
+      event('$trigger', 30, 'io.mindroom.scheduled.trigger', silent),
+      encrypted,
+    ];
+    const bundle = { 'm.relations': { 'm.thread': { latest_event: encrypted.event } } };
+    vi.spyOn(root, 'getUnsigned').mockReturnValue(bundle);
+    live.push(...audits);
+    expect(getRoomActivityTimestamp(room)).toBe(now + 10);
+    expect(getThreadLastActivityTs(room, ROOT)).toBe(now + 10);
+    expect(roomHaveUnread(mx, room)).toBe(false);
+    for (const audit of audits)
+      expect(readMessageNotice(mx, room, audit, now + 50)).toBeUndefined();
+    live.push(event('$ordinary-quiet', 50, 'm.room.encrypted', quiet));
+    expect(roomHaveUnread(mx, room)).toBe(true);
+    expect(getRoomActivityTimestamp(room)).toBe(now + 50);
+  });
+
+  it.each(['room', 'thread'])(
+    'renders a single %s audit as one collapsed row, then opens directly to all details',
+    (surface) => {
+      const { room } = fixture();
+      const audits = [
+        run(
+          '$solo',
+          10,
+          { content_truncated: true, prompt_preview: 'Inspect the sample sensor' },
+          {
+            'io.mindroom.tool_trace': {
+              version: 3,
+              events: [
+                { tool_name: 'read_sensor', tool_call_id: 'read', type: 'tool_call_started' },
+                {
+                  tool_name: 'read_sensor',
+                  tool_call_id: 'read',
+                  type: 'tool_call_completed',
+                  is_error: true,
+                  result_preview: 'Sensor offline',
+                },
+                { tool_name: 'record_status' },
+              ],
+            },
+            'io.mindroom.ai_run': {
+              version: 1,
+              model: { id: 'example-model' },
+              usage: { input_tokens: 50, output_tokens: 10 },
+              cost: { usd: 0.02 },
+            },
+          }
+        ),
+      ];
+      const rows = [event(ROOT, 0), ...audits, event('$after', 20)];
+      const entries = rows.map((event, absoluteIndex) => ({ event, absoluteIndex }));
+      const view = viewMembershipFolds(
+        [],
+        () => false,
+        planSilentRunFolds(rows, () => false)
+      );
+      const projection = projectRoomRows(rows, entries, view);
+      const thread = surface === 'thread';
+      const sizing = timelineRowSizing(
+        thread
+          ? { threadId: ROOT, threadEvents: rows, silentRuns: view, compactLayout: false }
+          : {
+              roomRowsRef: { current: rows },
+              membershipFoldsRef: { current: view },
+              compactLayout: false,
+            }
+      );
+      expect(sizing.estimateSize(1)).toBe(26.5);
+      const tiles = renderTimelineTiles({
+        virtualItems: rows.map((event, index) => ({
+          index,
+          key: event.getId()!,
+          size: 40,
+          start: index * 40,
+          end: (index + 1) * 40,
+          lane: 0,
+        })),
+        ...(thread
+          ? { threadId: ROOT, threadEvents: rows, silentRuns: view }
+          : {
+              roomWindowRows: rows,
+              membershipFolds: { view, toggle: vi.fn() },
+              roomRowEntries: projection.entries,
+              readUptoAbsoluteIndex: 0,
+            }),
+        ignoredUsersSet: new Set(),
+        showHiddenEvents: false,
+        timelineSet: room.getUnfilteredTimelineSet(),
+        focusItem: undefined,
+        messageData,
+        renderEvent: ({ eventId }) => <div>{eventId}</div>,
+        isQuietMarkerRow: () => false,
+        measureElement: vi.fn(),
+      });
+      render(<>{tiles}</>);
+      const pill = screen.getByRole('button', { name: /1 silent check.*1 tool error/ });
+      expect(pill.getAttribute('aria-expanded')).toBe('false');
+      expect(screen.queryByText('Inspect the sample sensor')).toBeNull();
+      expect(pill.closest('[data-index]')?.textContent).not.toContain('New Messages');
+      fireEvent.click(pill);
+      expect(pill.getAttribute('aria-expanded')).toBe('true');
+      expect(screen.getByText('Inspect the sample sensor')).toBeTruthy();
+      expect(screen.getByText('Some details were truncated.')).toBeTruthy();
+      expect(screen.getByText('No report')).toBeTruthy();
+      expect(screen.getByText('fixture-$solo')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Copy ID' })).toBeTruthy();
+      expect(screen.getByText(/Example Model.*60 tokens/)).toBeTruthy();
+      expect(screen.getByText(/\$0\.02/)).toBeTruthy();
+      expect(screen.getAllByText('read_sensor')).toHaveLength(1);
+      expect(screen.getByText('record_status')).toBeTruthy();
+    }
+  );
+
+  it('folds the window as a unit and shows the newest ten runs before the full list and inline sub-disclosure', () => {
+    const { room } = fixture();
+    const rows = Array.from({ length: 12 }, (_, index) =>
+      run(
+        `$${index}`,
+        index,
+        { outcome: 'suppressed' },
+        index
+          ? {}
+          : {
+              'io.mindroom.tool_trace': {
+                version: 2,
+                events: [{ tool_name: 'compare_samples', is_error: true }],
+              },
+            }
+      )
+    );
+    const view = viewMembershipFolds(
+      [],
+      () => false,
+      planSilentRunFolds(rows, () => false)
+    );
+    const projection = projectRoomRows(rows, [], view);
+    expect(ids(projection.rows)).toEqual(['$0']);
+    expect(rowRangeOfLoaded(projection, { start: 3, end: 6 })).toEqual({ start: 0, end: 1 });
+    render(
+      <>
+        {renderTimelineTiles({
+          virtualItems: [{ index: 0, key: '$0', size: 26, start: 0, end: 26, lane: 0 }],
+          roomWindowRows: projection.rows,
+          membershipFolds: { view, toggle: vi.fn() },
+          ignoredUsersSet: new Set(),
+          showHiddenEvents: false,
+          timelineSet: room.getUnfilteredTimelineSet(),
+          focusItem: undefined,
+          messageData,
+          renderEvent: () => null,
+          isQuietMarkerRow: () => false,
+          measureElement: vi.fn(),
+        })}
+      </>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /12 silent checks.*1 tool error/ }));
+    expect(screen.getAllByRole('button', { name: /Sample check/ })).toHaveLength(10);
+    expect(screen.getAllByRole('button', { name: /Sample check/ })[0]?.textContent).toContain(
+      '$11'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 12 runs' }));
+    expect(screen.getAllByRole('button', { name: /Sample check/ })).toHaveLength(12);
+    const item = screen.getByRole('button', { name: /Sample check \$0/ });
+    fireEvent.click(item);
+    expect(item.getAttribute('aria-expanded')).toBe('true');
+    const row = within(item.parentElement!);
+    expect(row.getByText('Suppressed')).toBeTruthy();
+    expect(row.getByText('compare_samples')).toBeTruthy();
+    fireEvent.click(item);
+    expect(row.queryByText('compare_samples')).toBeNull();
+  });
+
+  it('merges live events and paged Matrix references, filters after decryption, deduplicates and interleaves', async () => {
+    const { mx, room, live } = fixture();
+    const first = run('$audit-early', 10, {}, reference());
+    const current = run('$audit-live', 30, { thread_id: ROOT });
+    const encrypted = event('$cipher', 20, 'm.room.encrypted', {
+      ...reference(),
+      ...silent,
+      ciphertext: 'placeholder',
+    });
+    const wrong = run('$elsewhere', 11, {}, reference('$different'));
+    live.push(current);
+    const fetch = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({
+        chunk: [current, first, wrong].map(wire),
+        next_batch: 'next',
+      })
+      .mockResolvedValueOnce({ chunk: [wire(encrypted)] });
+    vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (item) => {
+      if (!item.isEncrypted()) return;
+      const clear = run('$cipher', 20);
+      await item.attemptDecryption({
+        decryptEvent: async () => ({ clearEvent: clear.event }),
+      } as never);
+    });
+    const hook = renderHook(({ root }) => useThreadSilentRuns(room, root), {
+      initialProps: { root: ROOT },
+    });
+    await waitFor(() =>
+      expect(ids(hook.result.current).sort()).toEqual(['$audit-early', '$audit-live', '$cipher'])
+    );
+    expect(fetch).toHaveBeenNthCalledWith(1, ROOM, ROOT, 'm.reference', null, { dir: 'b' });
+    expect(fetch).toHaveBeenNthCalledWith(2, ROOM, ROOT, 'm.reference', null, {
+      dir: 'b',
+      from: 'next',
+    });
+    const fresh = run('$audit-new', 35, {}, reference());
+    act(() => {
+      room.emit(RoomEvent.Timeline, fresh, room, false, false, {
+        liveEvent: true,
+        timeline: room.getLiveTimeline(),
+      });
+    });
+    const projection = projectThreadSilentRuns(
+      [event(ROOT, 0), event('$reply', 25)],
+      hook.result.current,
+      ROOT,
+      undefined,
+      new Set()
+    );
+    expect(ids(projection.rows)).toEqual([ROOT, '$audit-early', '$reply', '$audit-live']);
+    expect(projection.foldedRows.get('$cipher')).toBe(1);
+    expect(projection.foldedRows.get('$audit-new')).toBe(3);
+    hook.rerender({ root: '$different' });
+    expect(hook.result.current).toEqual([]);
+  });
+});

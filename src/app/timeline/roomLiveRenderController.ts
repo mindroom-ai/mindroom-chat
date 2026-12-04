@@ -25,6 +25,10 @@ import type { ThreadSummaryWriter } from '../event-store/threads/threadSummarySt
 import { eventBelongsToThread } from '../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { useLiveEventArrive } from '../event-store/timeline/roomLiveEventArrive';
+import {
+  isSilentScheduledEvent,
+  SILENT_SCHEDULE_RUN_EVENT_TYPE,
+} from '../matrix/protocol/silentScheduleRun';
 import { isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
   getRoomUnreadInfo,
@@ -486,9 +490,30 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     }
   });
 
+  const repaintAudit = useLatestRef(repaint);
+  useEffect(() => {
+    if (threadId) return undefined;
+    const onDecrypted = (event: MatrixEvent) => {
+      if (
+        event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
+        event.getRoomId() === room.roomId &&
+        room.getUnfilteredTimelineSet().findEventById(event.getId() ?? '') === event
+      )
+        repaintAudit.current();
+    };
+    mx.on?.(MatrixEventEvent.Decrypted, onDecrypted);
+    return () => {
+      mx.removeListener?.(MatrixEventEvent.Decrypted, onDecrypted);
+    };
+  }, [mx, repaintAudit, room, threadId]);
+
   useLiveEventArrive(room, (event, { liveEvent, timeline }) => {
     if (!liveEvent) {
       paintPendingSend(event);
+      return;
+    }
+    if (isSilentScheduledEvent(event)) {
+      if (!threadId && event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE) repaint();
       return;
     }
     markExpandOnce(event);

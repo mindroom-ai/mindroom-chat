@@ -1,5 +1,6 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { reactionOrEditEvent } from '../../matrix/room';
 
 /**
@@ -35,7 +36,8 @@ export const isRowlessTimelineEvent = (event: MatrixEvent): boolean =>
   !!event.isRedaction?.() ||
   (event.getStateKey() !== undefined
     ? !NOTICE_STATE_EVENT_TYPES.has(event.getType())
-    : !getTimelineMessageKind(event.getType()));
+    : event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE &&
+      !getTimelineMessageKind(event.getType()));
 
 /** Text message types; their body is only as wide as their text. */
 export const TEXT_MSGTYPES: ReadonlySet<string> = new Set(['m.text', 'm.notice', 'm.emote']);

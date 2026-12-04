@@ -295,7 +295,7 @@ export const foldTimelineRowContexts = ({
           prevRenderedEventAbsoluteIndex: lastRowAbsoluteIndex,
         }),
       });
-      lastRowAbsoluteIndex = absoluteIndex;
+      if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
       above ??= event;
       aboveHasRow = false;
       replyRun = {};

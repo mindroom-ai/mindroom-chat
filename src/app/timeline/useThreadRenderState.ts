@@ -35,6 +35,7 @@ import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getPendingThreadEvents } from '../event-store/cache/pendingThreadEvents';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
 type UseThreadRenderStateOpts = {
   room: Room;
@@ -52,6 +53,7 @@ type UseThreadRenderStateOpts = {
   prefixEvents?: MatrixEvent[];
   /** A fork draft's fork point: the rows end there when it is one of the thread's own events. */
   forkAt?: string;
+  ignoredUsersSet?: ReadonlySet<string>;
 };
 
 type ThreadRelationState = {
@@ -65,6 +67,7 @@ type ThreadFallbackState = {
 };
 
 const EMPTY_THREAD_EVENTS: MatrixEvent[] = [];
+const NO_IGNORED_USERS = new Set<string>();
 
 /**
  * The thread's rows: the root, the SDK thread's events, the supplemental ones and the local echoes,
@@ -186,11 +189,13 @@ export const useThreadRenderState = ({
   debugTraceId,
   prefixEvents = EMPTY_THREAD_EVENTS,
   forkAt,
+  ignoredUsersSet = NO_IGNORED_USERS,
 }: UseThreadRenderStateOpts): {
   threadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   /** Visible own rows, indexed without the fork prefix. */
   ownThreadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   threadEventIndexMap: Map<string, number>;
+  silentRuns?: ReturnType<typeof projectThreadSilentRuns>['view'];
   /** The rows: a fork's prefix, then the thread's own events. */
   threadEvents: MatrixEvent[];
   /** The thread's own events, without a fork's prefix: what it reads, counts and loads. */
@@ -446,6 +451,25 @@ export const useThreadRenderState = ({
     threadInitialSdkLoaded,
     threadFirstPaintHeld,
   ]);
+  const runs = useThreadSilentRuns(room, threadId);
+  const displayState = useMemo(() => {
+    const { events, forkPointIndex } = threadEventState;
+    if (!threadId || events.length === 0 || runs.length === 0) return threadEventState;
+    const forkEnd = forkPointIndex === undefined ? undefined : events[forkPointIndex];
+    const projection = projectThreadSilentRuns(events, runs, threadId, forkEnd, ignoredUsersSet);
+    const indexMap = new Map(projection.foldedRows);
+    projection.rows.forEach((event, index) => {
+      const id = event.getId();
+      if (id) indexMap.set(id, index);
+    });
+    return {
+      ...threadEventState,
+      events: projection.rows,
+      indexMap,
+      silentRuns: projection.view,
+      forkPointIndex: forkEnd ? indexMap.get(forkEnd.getId() ?? '') : undefined,
+    };
+  }, [ignoredUsersSet, runs, threadEventState, threadId]);
   const {
     events: threadEvents,
     ownEvents: ownThreadEvents,
@@ -453,7 +477,7 @@ export const useThreadRenderState = ({
     indexMap: threadEventIndexMap,
     ownIndexMap: ownThreadEventIndexMap,
     initialRenderMode: threadInitialRenderMode,
-  } = threadEventState;
+  } = displayState;
   useLayoutEffect(() => {
     threadEventIndexMapRef.current = threadEventIndexMap;
     ownThreadEventIndexMapRef.current = ownThreadEventIndexMap;
@@ -501,6 +525,7 @@ export const useThreadRenderState = ({
     threadEventIndexMap,
     threadEvents,
     ownThreadEvents,
+    ...('silentRuns' in displayState ? { silentRuns: displayState.silentRuns } : {}),
     forkPointIndex,
     threadInitialRenderMode,
     setSupplementalThreadEvents,

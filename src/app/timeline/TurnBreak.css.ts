@@ -75,3 +75,34 @@ export const Chevron = style({
 export const Dots = style({
   letterSpacing: toRem(1),
 });
+
+export const SilentBreak = style([MembershipBreak, { paddingBlock: 0 }]);
+export const SilentPill = style([Pill, { minWidth: 0 }]);
+export const SilentLabel = style([PillLabel, { overflow: 'hidden', textOverflow: 'ellipsis' }]);
+export const AuditMuted = style({ color: color.SurfaceVariant.OnContainer });
+export const AuditError = style([AuditMuted, { flexShrink: 0 }]);
+export const AuditPanel = style({
+  display: 'grid',
+  gap: config.space.S100,
+  margin: `${config.space.S100} ${config.space.S500}`,
+  fontSize: toRem(12),
+  overflowWrap: 'anywhere',
+});
+export const AuditCard = style([
+  AuditPanel,
+  {
+    margin: 0,
+    padding: config.space.S300,
+    border: `1px solid ${color.SurfaceVariant.ContainerLine}`,
+    borderRadius: config.radii.R300,
+    background: color.Surface.Container,
+    color: color.Surface.OnContainer,
+  },
+]);
+export const AuditOutcome = style({
+  paddingInline: config.space.S200,
+  borderRadius: config.radii.Pill,
+  background: color.SurfaceVariant.Container,
+  color: color.SurfaceVariant.OnContainer,
+});
+export const AuditPrompt = style({ whiteSpace: 'pre-wrap' });
