@@ -1,5 +1,12 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, FocusEvent, ReactNode, RefObject } from 'react';
+import {
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { CSSProperties, FocusEvent, ReactNode, Ref, RefObject } from 'react';
 import { Box } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +20,7 @@ import {
   type CompactStaleBoundary,
 } from './compactBlockGroups';
 import { isKeyboardFocus } from './compactCardKeys';
+import type { ThreadListFindHandle } from './useThreadListFind';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
@@ -91,6 +99,8 @@ type CompactThreadListShellProps = {
   ) => ReactNode;
   onToggleFold: (id: CompactThreadSectionId) => void;
   onReorder: (order: CompactThreadSectionId[]) => void;
+  findListRef?: Ref<ThreadListFindHandle>;
+  onOpenFindCard?: (id: string) => void;
   onOpenThread: (menu: ThreadActionsMenuState) => void;
 };
 
@@ -233,6 +243,18 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       pins,
       flatGroups,
     });
+
+  useImperativeHandle(props.findListRef, () => (preferred) => {
+    const ids = groupDescriptors
+      .flatMap(({ rootIds }) => rootIds)
+      .filter((id) => props.hasCard?.(id) !== false);
+    const focusedId =
+      preferred &&
+      (props.getRowId?.(preferred.closest('[data-scroll-anchor]') ?? preferred) ??
+        preferred.dataset.threadRootId);
+    const match = focusedId && ids.includes(focusedId) ? focusedId : ids[0];
+    if (match) props.onOpenFindCard?.(match);
+  });
 
   const sharedInteractionProps = {
     style: props.contentStyle,

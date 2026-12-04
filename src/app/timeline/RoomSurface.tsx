@@ -1,3 +1,8 @@
+import { flushSync } from 'react-dom';
+import {
+  useThreadListFind,
+  type ThreadListFindHandle,
+} from '../threads/overview/useThreadListFind';
 import {
   useCallback,
   useLayoutEffect,
@@ -589,8 +594,23 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     unreadInfo,
   });
 
-  const filterBarShown =
-    viewState.showRoomThreadOverviewControls && !plainConversation && !settings.hideThreadFilterBar;
+  const offersOverview = viewState.showRoomThreadOverviewControls && !plainConversation;
+  const hiddenToolbar = settings.hideThreadFilterBar;
+  const compactListShown = compactCards && threadIndex.showCompactRoomView;
+  const defaultFindPaneRef = useRef<HTMLDivElement>(null);
+  const findListRef = useRef<ThreadListFindHandle>(null);
+  const find = useThreadListFind({
+    containerRef: props.findPaneRef ?? defaultFindPaneRef,
+    enabled:
+      !paused &&
+      props.findEnabled !== false &&
+      !props.uncommittedBackPeek &&
+      offersOverview &&
+      (!hiddenToolbar || compactListShown),
+    hidden: hiddenToolbar,
+    scopeKey: `${room.roomId}:${props.viewMode}`,
+  });
+  const filterBarShown = offersOverview && (!hiddenToolbar || find.findSearchRevealed);
   const sectionsOffered = compactCards && hasMindroomAgents;
   const threadSectionsShown = sectionsOffered && props.threadSections === true;
   const columnsOffered = sectionsOffered && props.threadColumnsAvailable === true;
@@ -601,6 +621,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const overviewRecords = compactCards
     ? threadIndex.compactThreadRecordMap
     : threadIndex.normalThreadRecordMap;
+  const liveFindIds = useLatestRef(overviewOrdering.displayOrderedIds);
   const canToggle = useCanToggleThreadTags(room);
   const threadListGapReady = useThreadListGapReady(room);
   const { staleCleanup, staleDialog } = useStaleCleanupDialog({
@@ -643,6 +664,24 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const filterBar = filterBarShown && (
     <FilterBarSlot onHeight={setFilterBarHeight}>
       <RoomThreadOverview
+        key={`${room.roomId}:${filterBarView}`}
+        searchRef={find.searchRef}
+        onSearchSubmit={(draft) => {
+          if (!props.onSearchQueryFlush) return;
+          flushSync(() => props.onSearchQueryFlush?.(draft));
+          const preferred = find.preferred.current;
+          if (findListRef.current) findListRef.current(preferred);
+          else {
+            const ids = liveFindIds.current;
+            const preferredId = preferred?.dataset.messageId;
+            const id = preferredId && ids.includes(preferredId) ? preferredId : ids[0];
+            if (id) env.navigateRoomThread(room.roomId, id);
+          }
+        }}
+        onSearchEscape={(draft) => {
+          props.onSearchQueryFlush?.(draft, true);
+          find.concealSearch();
+        }}
         view={filterBarView}
         staleCleanup={staleCleanup}
         hasMindroomAgents={hasMindroomAgents}
@@ -713,6 +752,8 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     setAtBottom,
     handleOpenEvent,
     filterBar,
+    findListRef,
+    defaultFindPaneRef,
     staleCleanup,
     staleDialog,
     filterBarShown,

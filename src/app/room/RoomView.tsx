@@ -696,6 +696,7 @@ export function RoomView(props: RoomViewProps) {
     onShowSnoozed: threadState.handleShowSnoozed,
     onShowIgnored: threadState.handleShowIgnored,
     onSearchQueryChange: threadState.handleSearchQueryChange,
+    onSearchQueryFlush: threadState.flushSearch,
     savedViewsControls: threadState.savedViewsControls,
     searchResetKey: threadState.searchResetKey,
     threadSections: threadState.threadSections,

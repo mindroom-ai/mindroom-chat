@@ -1,3 +1,8 @@
+import {
+  threadFreeTextTerms,
+  threadPersonSearchNames,
+} from '../../event-store/threads/threadFreeText';
+import { getThreadRecordPeopleIds } from '../../event-store/threads/threadPeopleFilter';
 import React, {
   type ReactNode,
   type RefObject,
@@ -35,6 +40,7 @@ export type CompactThreadCardRowProps = {
   scrollRootRef: RefObject<HTMLDivElement | null>;
   viewModel: CompactThreadCardViewModel;
   threadRecord?: ThreadRecord | undefined;
+  freeText?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
   motionRowKey?: string;
   roomName?: string;
@@ -61,6 +67,7 @@ export const CompactThreadCardRow = React.memo(
     threadRecord,
     ignoredFilter,
     motionRowKey,
+    freeText,
     roomName,
     leadingBadges,
     pinned,
@@ -79,6 +86,22 @@ export const CompactThreadCardRow = React.memo(
     const { t } = useTranslation();
     const { roomId } = room;
     const rootId = viewModel.id.threadRootId;
+    const terms = threadFreeTextTerms(freeText);
+    const otherMatchingParticipants =
+      terms.length && threadRecord
+        ? getThreadRecordPeopleIds(threadRecord).flatMap((id) => {
+            if (viewModel.participants.some(({ userId }) => userId === id)) return [];
+            const { lastSenderId, lastSenderDisplayName } = threadRecord.presentation;
+            const name =
+              room.getMember?.(id)?.name ??
+              (id === lastSenderId ? lastSenderDisplayName : undefined);
+            return threadPersonSearchNames(id, name).some((value) =>
+              terms.some((term) => value.toLowerCase().includes(term))
+            )
+              ? [name ?? id]
+              : [];
+          })
+        : undefined;
     const confirmed = isConfirmedMatrixEventId(rootId);
     const showResolveAction = canToggle && !viewModel.isResolved && !pinned && confirmed;
     const showPinAction = canPin && confirmed;
@@ -229,6 +252,8 @@ export const CompactThreadCardRow = React.memo(
               render={() => (
                 <CompactThreadCard
                   viewModel={viewModel}
+                  freeText={freeText}
+                  otherMatchingParticipants={otherMatchingParticipants}
                   onClick={onThreadClick}
                   attachment={callRow && <LazyCallRow {...callRow} />}
                   badges={badges}

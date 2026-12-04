@@ -6,6 +6,7 @@ import {
   computeThreadRecordTagCounts,
   countIgnoredThreadRecords,
   filterThreadRecordRootIds,
+  filterThreadRecordsBySearch,
   matchesThreadRecordFilterState,
   getThreadRecordActivityTs,
   matchesThreadTimeFilter,
@@ -462,4 +463,29 @@ it('hides ignored threads ahead of status OR, including with no other filters', 
   expect(filterThreadRecordRootIds(ids, makeDefaultState({ ignored: 'include' }), records)).toEqual(
     ['$herbs']
   );
+});
+
+it('searches latest replies, all tags and participant names/localparts, requiring every free-text term', () => {
+  const hit = makeRecord('$hit');
+  hit.presentation.latestReplyPreviewText = 'Latest itinerary';
+  hit.presentation.peopleIds = ['@alice:example.org'];
+  hit.status.tags = ['todo', 'some', 'more', 'backlog-secret'];
+  const other = makeRecord('$other');
+  other.presentation.latestReplyPreviewText = hit.presentation.latestReplyPreviewText;
+  const records = new Map([
+    [hit.threadRootId, hit],
+    [other.threadRootId, other],
+  ]);
+  const displayName = (id: string) => (id === '@alice:example.org' ? 'Alice Wanderer' : undefined);
+  expect(
+    filterThreadRecordsBySearch(
+      ['$other', '$hit'],
+      'itinerary BACKLOG wanderer alice',
+      records,
+      displayName
+    )
+  ).toEqual(['$hit']);
+  expect(
+    filterThreadRecordsBySearch(['$other', '$hit'], 'itinerary missing', records, displayName)
+  ).toEqual([]);
 });

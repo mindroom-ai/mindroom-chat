@@ -36,7 +36,7 @@ export function CompactRoomSurface({
   const paused = usePanePaused();
   const fallbackScrollStateRef = useRef<ScrollAnchorMemory>(new Map());
   const compactRoomScrollStateRef = props.compactRoomScrollStateRef ?? fallbackScrollStateRef;
-  const compactHostRef = useRef<HTMLDivElement>(null);
+  const compactHostRef = state.defaultFindPaneRef;
   useCompactHistoryAtEnd({
     enabled: !paused && !eventId,
     roomId: room.roomId,
@@ -63,6 +63,7 @@ export function CompactRoomSurface({
     <Box ref={compactHostRef} grow="Yes" direction="Column" style={state.roomStyle}>
       {state.filterBar}
       <CompactRoomView
+        findListRef={state.findListRef}
         room={room}
         threadRootIds={threadIndex.compactOverviewOrdering.displayOrderedIds}
         threadRecordMap={threadIndex.compactThreadRecordMap}

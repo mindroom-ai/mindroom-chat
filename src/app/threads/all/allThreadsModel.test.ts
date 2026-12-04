@@ -436,3 +436,34 @@ it('returns needsYouActivityTs for grouped sections regardless of List sort dire
     ])
   );
 });
+
+it('intersects extended free text with structured All Threads filters', () => {
+  const roomId = '!garden:example.org';
+  const hit = makeSpaceThreadEntry({
+    roomId,
+    threadRootId: '$hit',
+    isUnread: true,
+    latestReplyPreviewText: 'Latest itinerary',
+    tags: ['one', 'two', 'three', 'overflow-tag'],
+    rootSenderId: '@root:example.org',
+    participantIds: ['@alice:example.org'],
+  });
+  const other = makeSpaceThreadEntry({ ...hit, threadRootId: '$other', isUnread: false });
+  const filterState = applyThreadSearchQuery(
+    createDefaultThreadFilterState(),
+    'is:unread in:garden itinerary Overflow-tag root alice wanderer',
+    true,
+    { crossRoom: true }
+  );
+  expect(filterState.freeText).toBe('itinerary Overflow-tag root alice wanderer');
+  const result = filterAndSortMultiRoomThreads({
+    entries: [other, hit],
+    roomsById: new Map([[roomId, { name: 'Garden' }]]),
+    allowedRoomIds: new Set([roomId]),
+    filterState,
+    hasMindroomAgents: true,
+    snoozeNow: NOW,
+    userDisplayName: (id) => (id === '@alice:example.org' ? 'Alice Wanderer' : undefined),
+  });
+  expect(result.orderedKeys).toEqual([hit.key]);
+});

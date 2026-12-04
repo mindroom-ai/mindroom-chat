@@ -632,7 +632,7 @@ describe('crossRoomThreadIndex', () => {
     expect(threadTitleText(entry, i18next.t)).toBe('Thread started');
   });
 
-  it('builds entries from root preview and summary text only', () => {
+  it('indexes the root, summary, latest reply preview, and tags', () => {
     const root = makeEvent({ id: '$root', body: 'Root preview', ts: 100 });
     const reply = makeEvent({
       id: '$reply',
@@ -653,7 +653,8 @@ describe('crossRoomThreadIndex', () => {
     expect(entry).toBeDefined();
     expect(entry?.searchableText).toContain('root preview');
     expect(entry?.searchableText).toContain('summary text');
-    expect(entry?.searchableText).not.toContain('reply-only-secret-token');
+    expect(entry?.searchableText).toContain('reply-only-secret-token');
+    expect(entry?.searchableText).toContain('urgent');
   });
 
   it('does not promote a later summary generation time over real reply activity', () => {

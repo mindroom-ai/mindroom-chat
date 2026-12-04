@@ -1,3 +1,4 @@
+import { threadRecordSearchText } from '../../event-store/threads/threadFreeText';
 import {
   getRoomThreadSchedules,
   getThreadScheduledStatus,
@@ -373,7 +374,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     isForUser,
     summaryText,
     rootPreviewText,
-    searchableText: normalizeThreadSearchText(`${rootPreviewText} ${summaryText}`),
+    searchableText: normalizeThreadSearchText(threadRecordSearchText(threadRecord)),
     tags: threadRecord.status.tags,
     generation: 0,
   };

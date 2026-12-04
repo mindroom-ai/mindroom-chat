@@ -1,3 +1,7 @@
+import {
+  threadFreeTextTerms,
+  threadRecordSearchNames,
+} from '../../event-store/threads/threadFreeText';
 import type { DslTextFilter } from '../../event-store/threads/threadCrossRoomFilters';
 import {
   matchesTriState,
@@ -54,7 +58,7 @@ export const createCrossRoomThreadMatcher = ({
   const wakeAt = (ts: number) => {
     if (ts > now && (wakeTs === undefined || ts < wakeTs)) wakeTs = ts;
   };
-  const searchTokens = normalizeThreadSearchText(state.freeText).split(' ').filter(Boolean);
+  const searchTokens = threadFreeTextTerms(state.freeText);
   const inTerms = compileTerms(state.inTerms, normalizeRoomTerm);
   const fromTerms = compileTerms(state.fromTerms);
   const searchNames = fromTerms.some(({ value }) => value !== 'me');
@@ -91,7 +95,14 @@ export const createCrossRoomThreadMatcher = ({
       const room = roomsById.get(entry.roomId);
       if (searchTokens.length > 0) {
         const roomName = room?.name ?? entry.roomName;
-        const haystack = normalizeThreadSearchText(`${entry.searchableText} ${roomName}`);
+        const names = threadRecordSearchNames(
+          entry.threadRecord,
+          (id) => room?.room?.getMember?.(id)?.name ?? userDisplayName?.(id),
+          entry.rootSenderId
+        );
+        const haystack = normalizeThreadSearchText(
+          `${entry.searchableText} ${roomName} ${names.join(' ')}`
+        );
         if (!searchTokens.every((token) => haystack.includes(token))) return false;
       }
       if (filterRooms && !matchesRoom(entry, room)) return false;

@@ -55,6 +55,7 @@ export type RoomTimelineProps = {
   onShowSnoozed?: () => void;
   onShowIgnored?: (() => void) | undefined;
   onSearchQueryChange?: (query: string) => void;
+  onSearchQueryFlush?: (query: string, clearFreeText?: boolean) => void;
   savedViewsControls?: SavedViewsControls | undefined;
   searchResetKey?: number | undefined;
   /** Compact shows its cards in sections (Needs you, Working, Later, Done). */
