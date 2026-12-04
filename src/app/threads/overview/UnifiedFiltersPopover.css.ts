@@ -3,13 +3,7 @@ import { color, config, toRem } from 'folds';
 import { menuItemRadius } from '../../ui/glass/Surface.css';
 import * as segmented from '../../ui/styles/Segmented.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
-import {
-  NARROW_BAR,
-  SplitFilterButton,
-  TIGHT_BAR,
-  TIGHT_CONTROL_SIZE,
-  TOOLBAR_CONTROL_SIZE,
-} from './RoomThreadOverview.css';
+import { NARROW_BAR, SPLIT_CONTROL_SIZE, SplitFilterButton } from './RoomThreadOverview.css';
 import { Clear, Search } from './ThreadFilterDropdown.css';
 
 const visuallyHidden = {
@@ -28,10 +22,7 @@ export const SavedViewTriggerLabel = style({
 export const SplitClear = style([
   SplitFilterButton,
   {
-    inlineSize: `calc(${TOOLBAR_CONTROL_SIZE} - 2 * ${config.borderWidth.B300})`,
-    '@container': {
-      [TIGHT_BAR]: { inlineSize: `calc(${TIGHT_CONTROL_SIZE} - 2 * ${config.borderWidth.B300})` },
-    },
+    inlineSize: SPLIT_CONTROL_SIZE,
     flexShrink: 0,
     justifyContent: 'center',
     selectors: { '&&': { paddingInline: 0 } },

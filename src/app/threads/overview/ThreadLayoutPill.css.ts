@@ -5,7 +5,6 @@ import {
   FilterButtonBase,
   NARROW_BAR,
   TIGHT_BAR,
-  TIGHT_CONTROL_SIZE,
   TOOLBAR_CONTROL_SIZE,
 } from './RoomThreadOverview.css';
 
@@ -20,7 +19,6 @@ export const Track = style({
   boxShadow: `inset 0 0 0 ${config.borderWidth.B300} ${color.SurfaceVariant.ContainerLine}`,
   borderRadius: config.radii.R400,
   backgroundColor: color.SurfaceVariant.Container,
-  '@container': { [TIGHT_BAR]: { height: TIGHT_CONTROL_SIZE } },
 });
 
 export const Pill = style({
@@ -41,12 +39,11 @@ export const Option = style([
   touchTarget('0px', '', { blockReach: `calc(${toRem(8)} + ${config.borderWidth.B300})` }),
   {
     position: 'relative',
-    height: '100%',
     borderRadius: config.radii.R400,
     borderColor: 'transparent',
     backgroundColor: 'transparent',
     '@container': {
-      [TIGHT_BAR]: { minWidth: TIGHT_CONTROL_SIZE, paddingInline: 0, justifyContent: 'center' },
+      [TIGHT_BAR]: { minWidth: TOOLBAR_CONTROL_SIZE, paddingInline: 0, justifyContent: 'center' },
     },
     selectors: {
       '&[aria-pressed="true"], &[aria-pressed="true"]:hover': {

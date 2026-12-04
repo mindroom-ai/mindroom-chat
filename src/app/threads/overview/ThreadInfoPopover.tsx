@@ -93,13 +93,15 @@ export function ThreadInfoPopover({
               ))}
             </>
           )}
-          {staleCleanup && staleCleanup.count > 0 && (
+          {staleCleanup && (
             <>
               <div className={css.InfoSectionDivider} />
               <button
                 type="button"
                 className={css.InfoCleanupAction}
                 data-stale-cleanup-trigger="info-popover"
+                // Keep focus inside the popover until click, including on Safari.
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={(event) => {
                   close();
                   staleCleanup.onOpen(getTrigger() ?? event.currentTarget);

@@ -39,12 +39,12 @@ export type RoomTimelineProps = {
   threadSortFreezeState?: ThreadSortFreezeState | null;
   setThreadSortFreezeState?: Dispatch<SetStateAction<ThreadSortFreezeState | null>>;
   hasMindroomAgents?: boolean;
+  isAgentDm?: boolean;
   /** The filter bar's controls; the room view keeps the state they change. */
   onSortDirectionChange?: () => void;
   onToggleThreadSortFreeze?: () => void;
   onUpdateFilters?: UpdateThreadFilters;
   onToggleForMe?: () => void;
-  onToggleAgentsOnly?: (() => void) | undefined;
   onTogglePerson?: (userId: string) => void;
   onReset?: () => void;
   onAddTag?: (tag: string) => void;

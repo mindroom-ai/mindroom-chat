@@ -1,11 +1,7 @@
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
-import {
-  addTagFilter,
-  removeTagFilter,
-  toggleAgentsOnlyFilter,
-} from '../../event-store/threads/roomThreadOverviewModel';
+import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
@@ -161,9 +157,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
                 )
               }
               onToggleForMe={() => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe }))}
-              onToggleAgentsOnly={
-                hasMindroomAgents ? () => updateFilter(toggleAgentsOnlyFilter) : undefined
-              }
+              showAgentsOnlyToggle={hasMindroomAgents}
               onReset={resetFilters}
               onAddTag={(tag) => updateFilter((prev) => addTagFilter(prev, tag))}
               onRemoveTag={(tag) => updateFilter((prev) => removeTagFilter(prev, tag))}

@@ -97,6 +97,7 @@ export type RoomViewProps = Omit<
   'threadId' | 'threadFilterState' | 'passive'
 > & {
   room: Room;
+  isAgentDm?: boolean;
   eventId?: string;
   threadId?: string;
   /** The open thread is a fork draft from this message of it (`ThreadView`). */
@@ -171,6 +172,7 @@ export function RoomView(props: RoomViewProps) {
     entryPushed,
     entryReturned,
     hasMindroomAgents,
+    isAgentDm = false,
     onThreadLoadError,
     besideWhileSecond = false,
     ...headerProps
@@ -675,6 +677,7 @@ export function RoomView(props: RoomViewProps) {
     entryPushed: peekFocusEventId ? false : entryPushed,
     entryReturned: peekFocusEventId ? false : entryReturned,
     hasMindroomAgents,
+    isAgentDm,
     summaryMap: threadState.summaryMap,
     onStoreThreadSummary: threadState.storeThreadSummary,
     threadFilterState: threadState.threadFilterState,
@@ -684,7 +687,6 @@ export function RoomView(props: RoomViewProps) {
     onToggleThreadSortFreeze: threadState.handleToggleThreadSortFreeze,
     onUpdateFilters: threadState.handleUpdateFilters,
     onToggleForMe: threadState.handleToggleForMe,
-    onToggleAgentsOnly: hasMindroomAgents ? threadState.handleToggleAgentsOnly : undefined,
     onTogglePerson: threadState.handleTogglePerson,
     onReset: threadState.handleReset,
     onAddTag: threadState.handleAddTag,

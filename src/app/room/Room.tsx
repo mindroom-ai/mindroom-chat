@@ -1366,6 +1366,7 @@ function RoomContent() {
                   entryPushed={entryPushed}
                   entryReturned={entryReturned}
                   hasMindroomAgents={hasMindroomAgents}
+                  isAgentDm={isAgentDm}
                   joinRequestCount={joinRequestCount}
                   onThreadLoadError={onThreadLoadError}
                   besideWhileSecond={!!secondShown}

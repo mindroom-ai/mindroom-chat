@@ -3,7 +3,6 @@ import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { createStore, Provider } from 'jotai';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { BackgroundJob } from '../../matrix/protocol/backgroundJobsContract';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import {
@@ -146,9 +145,7 @@ describe('useThreadIndex background updates', () => {
     const store = createStore();
     const view = () => (
       <Provider store={store}>
-        <MatrixClientProvider value={options.mx}>
-          <Probe />
-        </MatrixClientProvider>
+        <Probe />
       </Provider>
     );
     let refresh!: () => void;

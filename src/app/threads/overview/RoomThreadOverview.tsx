@@ -37,6 +37,7 @@ import {
   applyThreadSearchQuery,
   createDefaultRoomThreadFilterState,
   serializeThreadFilterState,
+  toggleAgentsOnlyFilter,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
 
@@ -68,7 +69,7 @@ export type RoomThreadOverviewProps = {
   onSortDirectionChange: () => void;
   onToggleThreadSortFreeze: () => void;
   onToggleForMe?: () => void;
-  onToggleAgentsOnly?: (() => void) | undefined;
+  showAgentsOnlyToggle?: boolean;
   onReset: () => void;
   onUpdateFilters?: UpdateThreadFilters;
   onAddTag: (tag: string) => void;
@@ -151,7 +152,7 @@ export function RoomThreadOverview({
   onSortDirectionChange,
   onToggleThreadSortFreeze,
   onToggleForMe,
-  onToggleAgentsOnly,
+  showAgentsOnlyToggle = hasMindroomAgents,
   onReset,
   onUpdateFilters = noop,
   onAddTag,
@@ -321,13 +322,13 @@ export function RoomThreadOverview({
 
   const cleanup = staleCleanup && staleCleanup.count > 0 ? staleCleanup : undefined;
   const agentsOnlyLabel = t('allThreads.views.agentsOnly');
-  const agentsOnlySwitch = hasMindroomAgents && onToggleAgentsOnly && (
+  const agentsOnlySwitch = showAgentsOnlyToggle && (
     <ThreadBarToggle
       label={agentsOnlyLabel}
       hint={agentsOnlyLabel}
       icon={IconRobot}
       on={state.agent === 'include'}
-      onToggle={onToggleAgentsOnly}
+      onToggle={() => onUpdateFilters(toggleAgentsOnlyFilter)}
     />
   );
 

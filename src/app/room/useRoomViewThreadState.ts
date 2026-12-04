@@ -61,7 +61,6 @@ import {
   cycleSortMode,
   projectThreadFilterState,
   removeTagFilter,
-  toggleAgentsOnlyFilter,
   type ThreadFilterState,
   type ThreadSortFreezeState,
 } from '../event-store/threads/roomThreadOverviewModel';
@@ -121,7 +120,6 @@ export type RoomViewThreadState = {
   handleSelectLayout: (layout: CompactThreadLayout) => void;
   handleUpdateFilters: UpdateThreadFilters;
   handleToggleForMe: () => void;
-  handleToggleAgentsOnly: () => void;
   handleTogglePerson: (userId: string) => void;
   handleRoomMessageSent: (eventId: string) => boolean;
   savedViewsControls: SavedViewsControls;
@@ -558,10 +556,6 @@ export const useRoomViewThreadState = ({
     handleUpdateFilters((base) => ({ ...base, forMe: !base.forMe }));
   }, [handleUpdateFilters]);
 
-  const handleToggleAgentsOnly = useCallback(() => {
-    handleUpdateFilters(toggleAgentsOnlyFilter);
-  }, [handleUpdateFilters]);
-
   // The People filter: checks or unchecks one person.
   const handleTogglePerson = useCallback(
     (userId: string) => {
@@ -732,7 +726,6 @@ export const useRoomViewThreadState = ({
     handleSelectLayout,
     handleUpdateFilters,
     handleToggleForMe,
-    handleToggleAgentsOnly,
     handleTogglePerson,
     handleRoomMessageSent,
     savedViewsControls: {

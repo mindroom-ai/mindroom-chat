@@ -832,6 +832,7 @@ test.describe('375 px', () => {
     await filters.locator('[data-tag-option="supplies"]').tap();
     const clear = toolbar.locator('[data-filters-clear]');
     await expect(clear).toHaveAccessibleName('Clear facet filters');
+    expect(await clear.boundingBox()).toMatchObject({ width: 26, height: 26 });
     await expectCoarseTouchHeight(clear);
     const { x, y, width } = (await clear.boundingBox())!;
     // The split controls extend their hit area above the painted button on touch.

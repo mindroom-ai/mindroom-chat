@@ -102,24 +102,32 @@ it('opens room-wide cleanup from statistics using the count button as the return
   rerender(<RoomThreadOverview {...props} staleCleanup={{ count: 4, days: 30, onOpen }} />);
   const action = within(stats).getByRole('button', { name: 'Clean up 4' });
   expect(action.dataset.staleCleanupTrigger).toBe('info-popover');
+  expect(fireEvent.mouseDown(action)).toBe(false); // Safari must not blur the panel before click.
+  expect(document.activeElement).toBe(stats);
   fireEvent.click(action);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(count);
   expect(document.activeElement).toBe(count);
 });
 
-it('shows the robot only with agents and a toggle owner', () => {
-  const onToggleAgentsOnly = vi.fn();
-  const { rerender } = render(<RoomThreadOverview {...props} />);
+it('keeps Agents only in the facet popover when the room hides the robot', () => {
+  const state = { ...props.state, agent: 'include' } as const;
+  const onUpdateFilters = vi.fn();
+  const { rerender } = render(<RoomThreadOverview {...props} hasMindroomAgents={false} />);
   expect(screen.queryByRole('button', { name: 'Agents only' })).toBeNull();
   rerender(
     <RoomThreadOverview
       {...props}
-      hasMindroomAgents={false}
-      onToggleAgentsOnly={onToggleAgentsOnly}
+      state={state}
+      showAgentsOnlyToggle={false}
+      onUpdateFilters={onUpdateFilters}
     />
   );
   expect(screen.queryByRole('button', { name: 'Agents only' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Filters 1' }));
+  expect(screen.getByRole('button', { name: 'Remove filter: Agents only' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear facet filters' }));
+  expect(onUpdateFilters.mock.calls[0]?.[0](state).agent).toBeUndefined();
 });
 
 it('keeps the robot, saved presets, chips, and split Clear in sync', () => {
@@ -130,9 +138,6 @@ it('keeps the robot, saved presets, chips, and split Clear in sync', () => {
         {...props}
         state={state}
         onToggleForMe={() => setState((prev) => ({ ...prev, forMe: !prev.forMe }))}
-        onToggleAgentsOnly={() =>
-          setState((prev) => ({ ...prev, agent: prev.agent === 'include' ? undefined : 'include' }))
-        }
         onUpdateFilters={setState}
         savedViewsControls={{ onApplyView: setState, getCurrentViewState: () => state }}
       />
@@ -141,6 +146,10 @@ it('keeps the robot, saved presets, chips, and split Clear in sync', () => {
   render(<Toolbar />);
   const robot = screen.getByRole('button', { name: 'Agents only', pressed: false });
   expect(robot.previousElementSibling).toBe(screen.getByRole('button', { name: 'For me' }));
+  fireEvent.click(robot);
+  expect(robot.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(robot);
+  expect(robot.getAttribute('aria-pressed')).toBe('false');
   const clear = () => screen.getByRole('button', { name: 'Clear facet filters' });
   const openSaved = (label = 'Filters') => {
     fireEvent.click(screen.getByRole('button', { name: label }));

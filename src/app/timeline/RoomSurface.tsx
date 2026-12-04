@@ -102,6 +102,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const { room, eventId, threadFilterState, viewMode, uncommittedBackPeek = false } = props;
   const threadSortFreezeState = props.threadSortFreezeState ?? null;
   const hasMindroomAgents = props.hasMindroomAgents ?? true;
+  const isAgentDm = props.isAgentDm ?? false;
   const paused = usePanePaused();
   const env = useTimelineEnvironment();
   const { mx, alive, engine, sessionId, settings, filters } = env;
@@ -171,6 +172,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     ...filters,
     roomOverviewReuse: props.roomOverviewReuse,
     room,
+    isAgentDm,
     uncommittedBackPeek,
     threadId: undefined,
     eventId,
@@ -516,7 +518,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       (peopleListOpened === room.roomId ||
         (threadFilterState.people?.length ?? 0) > 0 ||
         (hasMindroomAgents &&
-          !threadIndex.isAgentDm &&
+          !isAgentDm &&
           isRestrictedTriState(viewState.requestedThreadFilterState.agent))),
     onApplyThreadRelations: applyThreadRelations,
     onStoreThreadSummary: props.onStoreThreadSummary,
@@ -656,7 +658,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         onToggleThreadSortFreeze={props.onToggleThreadSortFreeze ?? NOOP}
         onUpdateFilters={props.onUpdateFilters}
         onToggleForMe={props.onToggleForMe}
-        onToggleAgentsOnly={props.onToggleAgentsOnly}
+        showAgentsOnlyToggle={hasMindroomAgents && !isAgentDm}
         onReset={props.onReset ?? NOOP}
         onAddTag={props.onAddTag ?? NOOP}
         onRemoveTag={props.onRemoveTag ?? NOOP}

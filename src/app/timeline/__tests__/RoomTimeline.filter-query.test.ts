@@ -5,7 +5,6 @@ import {
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
-import { useIsAgentDirectRoom } from '../../matrix/hooks/useIsAgentDirectRoom';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import {
   applyParsedThreadFilterQuery,
@@ -40,8 +39,6 @@ vi.mock('../../schedules/useScheduledTaskEvents', () => ({
 vi.mock('../../event-store/threads/useThreadLastActivityTs', () => ({
   getThreadLastActivityTs: () => 0,
 }));
-
-vi.mock('../../matrix/hooks/useIsAgentDirectRoom', () => ({ useIsAgentDirectRoom: vi.fn() }));
 
 vi.mock('../../threads/overview/useThreadWritersBackfill', () => ({
   useThreadWritersBackfill: vi.fn(),
@@ -89,7 +86,7 @@ const makeThreadRoom = () => {
   };
 };
 
-const setup = async (hasMindroomAgents = true) => {
+const setup = async (hasMindroomAgents = true, isAgentDm = false) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const onToggleForMe = vi.fn();
   const Harness = ({ room }: { room: ReturnType<typeof makeRoom> }) => {
@@ -118,6 +115,7 @@ const setup = async (hasMindroomAgents = true) => {
           ),
         hasMindroomAgents,
         viewMode: hasMindroomAgents ? 'threaded' : 'compact',
+        isAgentDm,
         editor: {} as never,
       })
     );
@@ -152,7 +150,6 @@ importBeforeTests(() => import('../RoomTimeline'));
 describe('RoomTimeline filter query wiring', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.mocked(useIsAgentDirectRoom).mockReturnValue(false);
     scheduledEventsByType.clear();
     threadStreamingStateMock.clear();
     stateEventsByTypeMock.clear();
@@ -193,12 +190,15 @@ describe('RoomTimeline filter query wiring', () => {
     }
   );
 
-  it('skips agent-triggered writer backfill in agent DMs but still fetches for People', async () => {
-    vi.mocked(useIsAgentDirectRoom).mockReturnValue(true);
-    const { renderer, update } = await setup();
+  it('hides the robot and skips agent-triggered writer backfill in agent DMs but still fetches for People', async () => {
+    const { renderer, overview, update } = await setup(true, true);
     const backfill = vi.mocked(useThreadWritersBackfill);
     try {
+      expect(overview().showAgentsOnlyToggle).toBe(false);
+      const count = overview().threadCount;
+      expect(count).toBeGreaterThan(0);
       await update((prev) => ({ ...prev, agent: 'include' }));
+      expect(overview().threadCount).toBe(count);
       expect(backfill).toHaveBeenLastCalledWith(expect.objectContaining({ fetchMissing: false }));
       await update((prev) => ({ ...prev, people: ['@alice:example.org'] }));
       expect(backfill).toHaveBeenLastCalledWith(expect.objectContaining({ fetchMissing: true }));

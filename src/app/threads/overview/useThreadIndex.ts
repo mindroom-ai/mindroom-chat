@@ -1,4 +1,3 @@
-import { useIsAgentDirectRoom } from '../../matrix/hooks/useIsAgentDirectRoom';
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
 import { useRoomBackgroundJobs } from '../../matrix/hooks/useRoomBackgroundJobs';
 import {
@@ -116,7 +115,6 @@ type WarmThreadIndexEntry = {
   roomIgnored: Readonly<Record<string, IgnoredThreadEntry>>;
   result: Omit<
     UseThreadIndexResult,
-    | 'isAgentDm'
     | 'standaloneRoots'
     | 'threadListLoading'
     | 'threadListReady'
@@ -160,7 +158,6 @@ export type ThreadIndexSnapshot = {
 };
 
 export type UseThreadIndexResult = ThreadIndexSnapshot & {
-  isAgentDm: boolean;
   roomSurfaceEventEntries: TimelineEventEntry[];
   visibleThreadRootData: VisibleThreadRootData;
   compactThreadRootData: VisibleThreadRootData;
@@ -407,6 +404,7 @@ export const resolveThreadIndexSnapshot = ({
 
 export type UseThreadIndexOptions = {
   room: Room;
+  isAgentDm?: boolean;
   roomOverviewReuse?: RoomOverviewReuse;
   uncommittedBackPeek?: boolean;
   threadId: string | undefined;
@@ -436,6 +434,7 @@ export type UseThreadIndexOptions = {
 
 export const useThreadIndex = ({
   room,
+  isAgentDm = false,
   roomOverviewReuse,
   uncommittedBackPeek = false,
   threadId,
@@ -471,7 +470,6 @@ export const useThreadIndex = ({
       }),
     [requestedThreadFilterState, effectiveViewMode]
   );
-  const isAgentDm = useIsAgentDirectRoom(room);
   const warmKey = `${sessionId}\0${
     currentUserId ?? ''
   }\0${compactViewRequested}\0${isAgentDm}\0${threadSortControlSignature}\0${
@@ -937,7 +935,6 @@ export const useThreadIndex = ({
 
   return {
     ...data,
-    isAgentDm,
     // A frozen index does not prove the server list finished paging.
     threadListLoading: roomThreadListLoading,
     threadListReady:

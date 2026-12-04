@@ -13,6 +13,7 @@ import {
 import {
   createDefaultThreadFilterState,
   serializeThreadFilterState,
+  toggleAgentsOnlyFilter,
   type ThreadFilterState,
 } from '../event-store/threads/roomThreadOverviewModel';
 import { matchesThreadRecordFilterState } from '../event-store/threads/threadRecordOverview';
@@ -562,14 +563,20 @@ describe('useRoomViewThreadState', () => {
   });
 
   it.each(['compact', 'threaded'] as const)(
-    'toggles Agents only in %s without clearing For me',
+    'flushes pending search when toggling Agents only in %s and keeps For me',
     (mode) => {
       viewMode.current = mode;
       const { current } = mountThreadState();
       act(() => current().handleToggleForMe());
-      act(() => current().handleToggleAgentsOnly());
-      expect(current().threadFilterState).toMatchObject({ forMe: true, agent: 'include' });
-      act(() => current().handleToggleAgentsOnly());
+      act(() => current().handleSearchQueryChange('garden'));
+      expect(current().threadFilterState.freeText).toBe('');
+      act(() => current().handleUpdateFilters(toggleAgentsOnlyFilter));
+      expect(current().threadFilterState).toMatchObject({
+        freeText: 'garden',
+        forMe: true,
+        agent: 'include',
+      });
+      act(() => current().handleUpdateFilters(toggleAgentsOnlyFilter));
       expect(current().threadFilterState.agent).toBeUndefined();
     }
   );

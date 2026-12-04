@@ -288,7 +288,6 @@ function TourFilterBar({ scene, live }: Pick<RoomProps, 'scene' | 'live'>) {
         onSortDirectionChange={nothing}
         onToggleThreadSortFreeze={nothing}
         onToggleForMe={nothing}
-        onToggleAgentsOnly={nothing}
         onReset={nothing}
         onAddTag={nothing}
         onRemoveTag={nothing}
