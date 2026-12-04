@@ -676,6 +676,50 @@ describe('ThisMacSettingsPage', () => {
     });
   });
 
+  it('keeps newer shell status when the disconnect notice finishes', async () => {
+    const initial = makeSnapshot();
+    const access = installDesktopAccess(initial);
+    const status = initial.status!;
+    const disconnected = makeSnapshot({
+      consent: {},
+      status: {
+        ...status,
+        config: { ...status.config, controllers: status.config.controllers.slice(1) },
+      },
+    });
+    let finishNotice: () => void = () => undefined;
+    mocks.disconnectAgentFromThisMac.mockReturnValueOnce(
+      new Promise<DesktopAccessSnapshot>((resolve) => {
+        finishNotice = () => resolve(disconnected);
+      })
+    );
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Disconnect' }))[0]!);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+
+    const latest = withTestAccount({
+      ...disconnected,
+      status: { ...disconnected.status!, shell: { ...status.shell, handles: [] } },
+    });
+    vi.mocked(access.status).mockResolvedValue({ ok: true, value: latest });
+    for (const listener of mocks.shellListeners) listener({ type: 'desktop-access-status' });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull());
+
+    finishNotice();
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Disconnect' }).disabled).toBe(
+        false
+      )
+    );
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
+
   it('shows the reconnect hint only for a legacy paired agent', async () => {
     const snapshot = makeSnapshot({ consent: {} });
     snapshot.status!.config.controllers[1]!.pairing_id = null;

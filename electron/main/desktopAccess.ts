@@ -59,6 +59,7 @@ import {
   requireConsentBinding,
   type DesktopAccountClient,
   type DesktopBridgeClient,
+  type DesktopFullGrantClient,
   type PolicyContext,
 } from './desktopAccessPolicy';
 import { createDesktopAccessTray } from './desktopAccessTray';
@@ -198,6 +199,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let browserExtensionSynced = false;
   let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | null = null;
   let revocationEpoch = 0;
+  let stopControlEpoch = 0;
+  const startupGrantFences = new Set<() => Promise<void>>();
   // An undefined key fences the entire device; retain completed epochs for in-flight requests.
   const revocations = new Map<string | undefined, { epoch: number; active: boolean }>();
   const accountStorage = path.join(storagePath, 'accounts');
@@ -514,6 +517,33 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     },
   });
 
+  const startupGrantClient = (
+    client: DesktopBridgeClient,
+    scoped: DesktopAccountClient,
+    key: string,
+    stopEpoch: number
+  ): DesktopFullGrantClient => ({
+    async request(action, parameters) {
+      if (stopEpoch !== stopControlEpoch) {
+        throw new DesktopHelperError('CONTROL_PAUSED', 'Computer control was paused.');
+      }
+      const pending = scoped.request(action, parameters);
+      // Stop must fence submitted grants again after the helper finishes processing them.
+      const fence = async () => {
+        await pending.catch(() => undefined);
+        if (stopped || !client.isRunning()) return;
+        const revoke = action === 'grant_control' ? 'revoke_control' : 'revoke_shell';
+        await requestForAccount(client, key, revoke, { controller_key: parameters.controller_key });
+      };
+      startupGrantFences.add(fence);
+      try {
+        await pending;
+      } finally {
+        startupGrantFences.delete(fence);
+      }
+    },
+  });
+
   const requireAccountStatus = (key: string): DesktopAccessHelperStatus => {
     const slot = latestSlot(key);
     if (!slot)
@@ -627,10 +657,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     hasAnyConsent(consent) || fs.existsSync(accountStorage);
 
   const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
+    stopControlEpoch += 1;
     if (!stopped && bridge?.isRunning()) {
       const client = bridge;
-      const results = await Promise.allSettled(
-        getHelperSlots().flatMap(([key, slot]) => {
+      const results = await Promise.allSettled([
+        ...getHelperSlots().flatMap(([key, slot]) => {
           const hasGuiControl =
             slot.bridge.state === 'control' || slot.bridge.active_action !== null;
           return [
@@ -640,8 +671,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
               ? [requestForAccount(client, key, 'revoke_shell')]
               : []),
           ];
-        })
-      );
+        }),
+        ...Array.from(startupGrantFences, (fence) => fence()),
+      ]);
       const failure = results.find((result) => result.status === 'rejected');
       if (failure) {
         const error: unknown = failure.reason;
@@ -687,9 +719,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const revokeAccess = async (
     accountKey?: string
   ): Promise<DesktopResult<DesktopAccessSnapshot>> => {
-    if (revocations.get(undefined)?.active || revocations.get(accountKey)?.active) {
-      return { ok: false, code: 'REVOKE_IN_PROGRESS' };
-    }
+    const inProgress =
+      accountKey === undefined
+        ? Array.from(revocations.values()).some(({ active }) => active)
+        : revocations.get(undefined)?.active || revocations.get(accountKey)?.active;
+    if (inProgress) return { ok: false, code: 'REVOKE_IN_PROGRESS' };
     const revocation = { epoch: ++revocationEpoch, active: true };
     revocations.set(accountKey, revocation);
     if (!accountKey || setupAuth?.accountKey === accountKey) setupAuth = undefined;
@@ -782,6 +816,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           return;
         }
         const epoch = revocationEpoch;
+        const stopEpoch = stopControlEpoch;
         await bridge.start();
         await fetchStatus(bridge);
         const client = bridge;
@@ -801,12 +836,19 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
                 return;
               const scoped = accountClient(client, epoch, key);
               if (slot.bridge.state === 'stopped') await scoped.request('start');
-              await reapplyConsentedGrants(
-                scoped,
-                latestSlot(key) ?? slot,
-                loadConsent(options.userDataDir),
-                key
-              );
+              if (stopEpoch !== stopControlEpoch) return;
+              try {
+                await reapplyConsentedGrants(
+                  startupGrantClient(client, scoped, key, stopEpoch),
+                  latestSlot(key) ?? slot,
+                  loadConsent(options.userDataDir),
+                  key
+                );
+              } catch (error) {
+                if (!(error instanceof DesktopHelperError && error.code === 'CONTROL_PAUSED')) {
+                  throw error;
+                }
+              }
             })
           );
           failure ??= results.find((entry) => entry.status === 'rejected');

@@ -66,6 +66,7 @@ function ThisMacSettings({
     deviceSnapshot,
     error: loadError,
     applySnapshot,
+    refresh,
   } = useDesktopAccessSnapshot({
     accountKey,
     pollAccessibility: desktopAvailable,
@@ -357,14 +358,17 @@ function ThisMacSettings({
                           disabled={busyKey !== null}
                           before={busyKey === disconnectKey ? <Spinner size="100" /> : undefined}
                           onClick={() =>
-                            void runAction(disconnectKey, () =>
-                              disconnectAgentFromThisMac(
+                            void runAction(disconnectKey, async () => {
+                              await disconnectAgentFromThisMac(
                                 mx,
                                 ctrl.controller_key,
                                 ctrl.user_id,
                                 primaryName
-                              )
-                            )
+                              );
+                              // The Matrix notice may outlast newer device status updates.
+                              if (mounted.current) await refresh();
+                              return null;
+                            })
                           }
                         >
                           <Text size="B300">

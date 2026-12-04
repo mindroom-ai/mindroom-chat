@@ -167,6 +167,7 @@ export const useDesktopAccessSnapshot = ({
     loading,
     error,
     applySnapshot,
+    refresh,
   };
 };
 

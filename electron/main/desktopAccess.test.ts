@@ -3605,6 +3605,46 @@ describe('shell decision IPC', () => {
     return { fake, access };
   };
 
+  it('preserves browser settings published while stopping the bridge', async () => {
+    electronMocks.Tray.mockImplementation(function () {
+      return makeFakeTrayInstance();
+    });
+    const { fake, access } = setupBrowserAccess(5, { mode: 'profile', allow_loopback: false });
+    await fake.client.start();
+    const before = fake.currentStatus();
+    fake.pushStatus({ bridge: { ...before.bridge, state: 'observe_only' } });
+
+    const browser = {
+      mode: 'cdp' as const,
+      cdp_url: 'http://127.0.0.1:9223',
+      executable_path: '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      user_data_dir: '/tmp/browser-profile',
+      allow_loopback: true,
+    };
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, parameters) => {
+      const result = await original(action, parameters);
+      if (action === 'stop') {
+        fake.pushStatus({
+          config: { ...fake.currentStatus().config, revision: 6 },
+          browser: { ...before.browser!, ...browser },
+        });
+      }
+      return result;
+    });
+
+    access.noteGesture();
+    expect(await access.setBrowserConfig({ enabled: true }, testAccountKey)).toMatchObject({
+      ok: true,
+      value: { accounts: { [testAccountKey]: { status: { browser } } } },
+    });
+    expect(fake.calls).toContainEqual({
+      action: 'set_browser_config',
+      parameters: { expected_revision: 6, browser: { enabled: true, ...browser } },
+    });
+  });
+
   it('sends allow_loopback, preserves it across partial updates, and rejects invalid IPC values', async () => {
     const { fake, access } = setupBrowserAccess(5, {
       configured: true,
@@ -4756,6 +4796,79 @@ describe('multi-account Desktop Access lifecycle', () => {
     await access.stop();
   });
 
+  it.each([
+    { pendingAction: 'start', grants: [] },
+    { pendingAction: 'grant_control', grants: ['grant_control'] },
+    { pendingAction: 'grant_shell', grants: ['grant_control', 'grant_shell'] },
+  ])(
+    'keeps startup grants paused when another account has a pending $pendingAction request',
+    async ({ pendingAction, grants }) => {
+      const { access, calls, request, status, userDataDir } = makeHarness();
+      for (const slot of Object.values(status().accounts)) {
+        seedFullConsent(userDataDir, slot, controllerKey, 'demo');
+      }
+      let release: () => void = () => undefined;
+      const delayed = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let started = false;
+      let completed = false;
+      const original = request.getMockImplementation()!;
+      request.mockImplementation(async (action, parameters) => {
+        if (!started && action === pendingAction && parameters?.account_key === bobKey) {
+          started = true;
+          await delayed;
+          const result = await original(action, parameters);
+          completed = true;
+          return result;
+        }
+        return original(action, parameters);
+      });
+
+      const startup = access.start();
+      await vi.waitFor(() => {
+        expect(started).toBe(true);
+        expect(status().accounts[aliceKey]?.shell.auto_approve_until_revoked).toBe(true);
+      });
+      const pause = access.stopActiveControl().then((snapshot) => ({ snapshot, completed }));
+      if (pendingAction === 'start') await pause;
+      release();
+      const paused = await pause;
+      await startup;
+
+      expect(paused.completed).toBe(pendingAction !== 'start');
+      for (const key of [aliceKey, bobKey]) {
+        expect(status().accounts[key]).toMatchObject({
+          bridge: { state: 'observe_only' },
+          authority: { control_available: false, controllers: {} },
+          shell: { auto_approve_until_revoked: false, controllers: {} },
+        });
+      }
+      expect(paused.snapshot.accounts[bobKey]?.status).toMatchObject({
+        authority: { control_available: false },
+        shell: { auto_approve_until_revoked: false },
+      });
+      expect(
+        calls
+          .filter(
+            ({ action, parameters }) =>
+              action.startsWith('grant_') && parameters.account_key === bobKey
+          )
+          .map(({ action }) => action)
+      ).toEqual(grants);
+
+      access.noteGesture();
+      expect(
+        await access.updateLimits({ controllerKey, mode: 'full', resumeOnly: true }, bobKey)
+      ).toMatchObject({ ok: true });
+      expect(status().accounts[bobKey]).toMatchObject({
+        authority: { controllers: { [controllerKey]: { control_available: true } } },
+        shell: { controllers: { [controllerKey]: { auto_approve_until_revoked: true } } },
+      });
+      await access.stop();
+    }
+  );
+
   it('routes shell approvals to the window’s pending account and rejects cross-account decisions', async () => {
     const { access, calls } = makeHarness({ pending: true });
     // Reading persisted status does not start the bridge and clear the test's pending approval.
@@ -4807,6 +4920,40 @@ describe('multi-account Desktop Access lifecycle', () => {
     access.noteGesture();
     expect(await access.revokeAccount(bobKey)).toMatchObject({ ok: true });
     expect(request.mock.calls[1]?.slice(0, 2)).toEqual(['stop', { account_key: bobKey }]);
+    expect(status().accounts[bobKey]?.config.controllers).toEqual([]);
+    await access.stop();
+  });
+
+  it('blocks Revoke All during a scoped removal but lets another account revoke', async () => {
+    const { access, request, status } = makeHarness();
+    await access.getStatus();
+    let release: () => void = () => undefined;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let removingBob = false;
+    const original = request.getMockImplementation()!;
+    request.mockImplementation(async (action, parameters) => {
+      if (!removingBob && action === 'remove_controller' && parameters?.account_key === bobKey) {
+        removingBob = true;
+        await delayed;
+      }
+      return original(action, parameters);
+    });
+    access.noteGesture();
+    const revokeBob = access.revokeAccount(bobKey);
+    try {
+      await vi.waitFor(() => expect(removingBob).toBe(true));
+      access.noteGesture();
+      expect(await access.revokeAccount(aliceKey)).toMatchObject({ ok: true });
+      expect(status().accounts[bobKey]?.config.controllers).toHaveLength(1);
+      access.noteGesture();
+      expect(await access.revokeAll()).toEqual({ ok: false, code: 'REVOKE_IN_PROGRESS' });
+    } finally {
+      release();
+      await revokeBob;
+    }
+    expect(await revokeBob).toMatchObject({ ok: true });
     expect(status().accounts[bobKey]?.config.controllers).toEqual([]);
     await access.stop();
   });

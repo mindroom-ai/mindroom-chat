@@ -33,6 +33,13 @@ export type DesktopBridgeClient = {
 
 export type DesktopAccountClient = Pick<DesktopBridgeClient, 'request'>;
 
+export type DesktopFullGrantClient = {
+  request(
+    action: 'grant_control' | 'grant_shell',
+    parameters: { controller_key: string; until_revoked: true; scope?: 'computer' }
+  ): Promise<unknown>;
+};
+
 export type PolicyContext = {
   client: DesktopAccountClient;
   getStatus: () => Promise<DesktopAccessHelperStatus>;
@@ -116,7 +123,7 @@ const assertConsentBindingUnchanged = (
 };
 
 const grantFullForController = async (
-  client: DesktopAccountClient,
+  client: DesktopFullGrantClient,
   controllerKey: string,
   { control = true, shell = true } = {}
 ): Promise<void> => {
@@ -133,7 +140,7 @@ const grantFullForController = async (
 };
 
 const applyConsentedGrants = async (
-  client: DesktopAccountClient,
+  client: DesktopFullGrantClient,
   status: DesktopAccessHelperStatus,
   hasFullConsent: PolicyContext['hasFullConsent'],
   select: (controllerKey: string) => { control: boolean; shell: boolean }
@@ -151,7 +158,7 @@ const applyConsentedGrants = async (
 
 // Cold startup deliberately restores saved Full Access consent.
 export const reapplyConsentedGrants = (
-  client: DesktopAccountClient,
+  client: DesktopFullGrantClient,
   status: DesktopAccessHelperStatus,
   consent: DesktopAccessConsentStore,
   accountKey: string
@@ -448,8 +455,6 @@ export const applySetBrowserConfig = async (
 ): Promise<void> => {
   const before = ctx.getLatest() ?? (await ctx.getStatus());
   const wasRunning = isBridgeRunning(before);
-  const browser = before.browser;
-  const mode = req.mode ?? browser?.mode ?? 'extension';
   const restartIfNeeded = async (): Promise<void> => {
     const current = ctx.getLatest() ?? (await ctx.getStatus());
     if (
@@ -466,6 +471,8 @@ export const applySetBrowserConfig = async (
   if (wasRunning) await ctx.client.request('stop');
   try {
     const current = ctx.getLatest() ?? (await ctx.getStatus());
+    const browser = current.browser;
+    const mode = req.mode ?? browser?.mode ?? 'extension';
     await ctx.client.request('set_browser_config', {
       expected_revision: current.config.revision,
       browser: {
