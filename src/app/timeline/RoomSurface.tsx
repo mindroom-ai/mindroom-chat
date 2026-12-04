@@ -578,6 +578,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     normalThreadRecordMap: threadIndex.normalThreadRecordMap,
     onStoreThreadSummary: props.onStoreThreadSummary,
     room,
+    roomTimelines: timeline.linkedTimelines,
     roomThreadFilterActive: threadIndex.roomThreadFilterActive,
     scrollRef,
     scrollToBottomRef,

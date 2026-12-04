@@ -10,16 +10,23 @@ import {
   within,
 } from '@testing-library/react';
 import {
+  ClientEvent,
   createClient,
+  EventStatus,
   KnownMembership,
   MatrixEvent,
+  MatrixEventEvent,
   MemoryStore,
   Room,
   RoomEvent,
+  SyncState,
   type IEvent,
+  type MatrixClient,
 } from 'matrix-js-sdk';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
+import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
+import { getInitialTimeline } from '../event-store/timeline/timelinePagination';
 import {
   getTimelineMessageKind,
   isRowlessTimelineEvent,
@@ -39,6 +46,7 @@ import {
   viewMembershipFolds,
 } from './membershipFolds';
 import { renderTimelineTiles, timelineRowSizing } from './roomTimelineRows';
+import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
 
@@ -87,6 +95,16 @@ const fixture = () => {
   mx.store.storeRoom(room);
   const live = room.getLiveTimeline().getEvents();
   return { mx, room, live };
+};
+const deferPage = () => {
+  type Page = Awaited<ReturnType<MatrixClient['fetchRelations']>>;
+  let resolve!: (page: Page) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<Page>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 };
 const empty = { hiddenEventIds: new Set<string>() };
 const messageData = {
@@ -154,6 +172,73 @@ describe('silent scheduled audits', () => {
     live.push(event('$ordinary-quiet', 50, 'm.room.encrypted', quiet));
     expect(roomHaveUnread(mx, room)).toBe(true);
     expect(getRoomActivityTimestamp(room)).toBe(now + 50);
+  });
+
+  it('requests decryption for a room audit hidden behind a newer message on first open and for a live audit', async () => {
+    const { mx, room } = fixture();
+    const cipher = (id: string, offset: number) =>
+      event(id, offset, 'm.room.encrypted', { ...silent, ciphertext: 'placeholder' });
+    const first = cipher('$earlier-audit', 10);
+    const latest = event('$ordinary', 20);
+    const newAudit = cipher('$new-audit', 30);
+    const rows = room.getUnfilteredTimelineSet();
+    const append = (item: MatrixEvent) => rows.addLiveEvent(item, { addToState: false });
+    [first, latest].forEach(append);
+    const getVisible = (chain = [room.getLiveTimeline()]) =>
+      getRenderableEvents(chain, room, undefined, new Set(), false, false, false);
+    expect(ids(getVisible())).toEqual(['$ordinary']);
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (item) => {
+      const clear = run(item.getId()!, item.getTs() - now);
+      await item.attemptDecryption({
+        decryptEvent: async () => ({ clearEvent: clear.event }),
+      } as never);
+      mx.emit(MatrixEventEvent.Decrypted, item);
+    });
+    const setUnreadInfo = vi.fn();
+    const markExpansion = vi.fn();
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const hook = renderHook(() => {
+      const [timeline, setTimeline] = useState(() =>
+        getInitialTimeline(room, 20, {
+          threadId: undefined,
+          ignoredUsersSet: new Set(),
+          showHiddenEvents: false,
+          hideMembershipEvents: false,
+          hideNickAvatarEvents: false,
+        })
+      );
+      useRoomLiveRenderController({
+        atBottomRef: { current: false },
+        atLiveEndRef: { current: true },
+        hideActivity: false,
+        hideMembershipEvents: false,
+        hideNickAvatarEvents: false,
+        ignoredUsersSet: new Set(),
+        markLiveExpansionCandidate: markExpansion,
+        mx,
+        onStoreThreadSummary: vi.fn(),
+        room,
+        roomTimelines: timeline.linkedTimelines,
+        scrollRef: { current: null },
+        scrollToBottomRef,
+        setTimeline,
+        setUnreadInfo,
+        showHiddenEvents: false,
+        timelineAtLiveEnd: true,
+      });
+      return ids(
+        getVisible(timeline.linkedTimelines).slice(timeline.range.start, timeline.range.end)
+      );
+    });
+    await waitFor(() => expect(hook.result.current).toEqual(['$earlier-audit', '$ordinary']));
+    act(() => append(newAudit));
+    await waitFor(() =>
+      expect(hook.result.current).toEqual(['$earlier-audit', '$ordinary', '$new-audit'])
+    );
+    expect(decrypt.mock.calls.map(([item]) => item)).toEqual([first, newAudit]);
+    expect(setUnreadInfo).not.toHaveBeenCalled();
+    expect(markExpansion).not.toHaveBeenCalled();
+    expect(scrollToBottomRef.current.count).toBe(0);
   });
 
   it.each(['room', 'thread'])(
@@ -321,16 +406,17 @@ describe('silent scheduled audits', () => {
       ...silent,
       ciphertext: 'placeholder',
     });
+    const unrelated = event('$unrelated', 29, 'm.room.encrypted', reference());
     const wrong = run('$elsewhere', 11, {}, reference('$different'));
     live.push(current);
     const fetch = vi
       .spyOn(mx, 'fetchRelations')
       .mockResolvedValueOnce({
-        chunk: [current, first, wrong].map(wire),
+        chunk: [current, first, wrong, unrelated].map(wire),
         next_batch: 'next',
       })
       .mockResolvedValueOnce({ chunk: [wire(encrypted)] });
-    vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (item) => {
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (item) => {
       if (!item.isEncrypted()) return;
       const clear = run('$cipher', 20);
       await item.attemptDecryption({
@@ -343,11 +429,10 @@ describe('silent scheduled audits', () => {
     await waitFor(() =>
       expect(ids(hook.result.current).sort()).toEqual(['$audit-early', '$audit-live', '$cipher'])
     );
-    expect(fetch).toHaveBeenNthCalledWith(1, ROOM, ROOT, 'm.reference', null, { dir: 'b' });
-    expect(fetch).toHaveBeenNthCalledWith(2, ROOM, ROOT, 'm.reference', null, {
-      dir: 'b',
-      from: 'next',
-    });
+    const options = expect.objectContaining({ dir: 'b', abortSignal: expect.any(AbortSignal) });
+    expect(fetch).toHaveBeenNthCalledWith(1, ROOM, ROOT, 'm.reference', null, options);
+    expect(fetch.mock.calls[1]?.[4]?.from).toBe('next');
+    expect(decrypt.mock.calls.some(([item]) => item.getId() === '$unrelated')).toBe(false);
     const fresh = run('$audit-new', 35, {}, reference());
     act(() => {
       room.emit(RoomEvent.Timeline, fresh, room, false, false, {
@@ -367,5 +452,91 @@ describe('silent scheduled audits', () => {
     expect(projection.foldedRows.get('$audit-new')).toBe(3);
     hook.rerender({ root: '$different' });
     expect(hook.result.current).toEqual([]);
+  });
+
+  it('removes a detached audit on confirmed same-room sync redaction and ignores copies on a late page', async () => {
+    const { mx, room } = fixture();
+    const old = run('$detached', 30, { prompt_preview: 'Sample details' }, reference());
+    const other = run('$retained', 10, {}, reference());
+    const late = deferPage();
+    const fetch = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({ chunk: [wire(old)], next_batch: 'older' })
+      .mockReturnValueOnce(late.promise);
+    const hook = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(ids(hook.result.current)).toEqual(['$detached']));
+    expect(room.findEventById('$detached')).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    const target = { redacts: '$detached' };
+    const pending = event('~redaction', 40, 'm.room.redaction', target);
+    pending.setStatus(EventStatus.SENDING);
+    act(() => {
+      mx.emit(ClientEvent.Event, pending);
+      mx.emit(ClientEvent.Event, event('$not-redaction', 41, 'm.room.message', target));
+      mx.emit(
+        ClientEvent.Event,
+        new MatrixEvent({
+          ...wire(event('$other-room', 42, 'm.room.redaction', target)),
+          room_id: '!other:example.org',
+        })
+      );
+    });
+    expect(ids(hook.result.current)).toEqual(['$detached']);
+    act(() => {
+      mx.emit(ClientEvent.Event, event('$redaction', 43, 'm.room.redaction', target));
+    });
+    expect(hook.result.current).toEqual([]);
+    await act(async () => late.resolve({ chunk: [wire(old), wire(other)] }));
+    expect(ids(hook.result.current)).toEqual(['$retained']);
+  });
+
+  it('resumes the failed Matrix cursor on reconnect without losing earlier results and aborts on thread change', async () => {
+    const { mx, room } = fixture();
+    const first = run('$recent', 30, {}, reference());
+    const missing = run('$missing', 20, {}, reference());
+    const old = run('$old', 10, {}, reference());
+    const offline = deferPage();
+    const stale = deferPage();
+    const next = deferPage();
+    const fetch = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({ chunk: [wire(first)], next_batch: 'older' })
+      .mockReturnValueOnce(offline.promise)
+      .mockResolvedValueOnce({ chunk: [wire(missing)], next_batch: 'oldest' })
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(next.promise);
+    const hook = renderHook(({ root }) => useThreadSilentRuns(room, root), {
+      initialProps: { root: ROOT },
+    });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await act(async () => offline.reject(new Error('Offline')));
+    expect(ids(hook.result.current)).toEqual(['$recent']);
+    act(() => {
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    act(() => {
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
+    });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    expect(fetch.mock.calls.map((call) => call[4]?.from)).toEqual([
+      undefined,
+      'older',
+      'older',
+      'oldest',
+    ]);
+    expect(ids(hook.result.current)).toEqual(['$recent', '$missing']);
+    const staleSignal = fetch.mock.calls[3]?.[4]?.abortSignal;
+    expect(staleSignal?.aborted).toBe(false);
+    hook.rerender({ root: '$different' });
+    expect(staleSignal?.aborted).toBe(true);
+    expect(fetch.mock.calls[4]?.[2]).toBe('m.reference');
+    expect(fetch.mock.calls[4]?.[1]).toBe('$different');
+    await act(async () => stale.resolve({ chunk: [wire(old)] }));
+    expect(hook.result.current).toEqual([]);
+    const nextSignal = fetch.mock.calls[4]?.[4]?.abortSignal;
+    hook.unmount();
+    expect(nextSignal?.aborted).toBe(true);
   });
 });

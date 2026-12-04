@@ -26,18 +26,23 @@ import * as css from './TurnBreak.css';
 
 const DEFAULT_RUNS = 10;
 const AUDIT_ACTION = { size: '300', fill: 'None', variant: 'Secondary' } as const;
-const toolCalls = (run: SilentRun) =>
-  new Map(
-    getContentToolTraceEvents(run.content)?.flatMap((event, index) =>
-      typeof event.tool_name === 'string' && event.tool_name
-        ? [[toolTraceCallId(event) ?? index, { ...event, name: event.tool_name }] as const]
-        : []
-    )
-  );
+const summarizeAudit = (run: SilentRun) => ({
+  run,
+  calls: [
+    ...new Map(
+      getContentToolTraceEvents(run.content)?.flatMap((event, index) =>
+        typeof event.tool_name === 'string' && event.tool_name
+          ? [[toolTraceCallId(event) ?? index, { ...event, name: event.tool_name }] as const]
+          : []
+      )
+    ),
+  ],
+});
+type Audit = ReturnType<typeof summarizeAudit>;
 const started = (run: SilentRun, locale: string) =>
   new Date(run.startedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 
-export function SilentRunAuditCard({ run }: { run: SilentRun }) {
+function SilentRunAuditCard({ run, calls }: Audit) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
   const info = getAiRunInfo(run.content);
@@ -89,7 +94,7 @@ export function SilentRunAuditCard({ run }: { run: SilentRun }) {
       {run.truncated && (
         <div className={css.AuditMuted}>{t('mindroomUi.messages.silentRun.truncated')}</div>
       )}
-      {[...toolCalls(run)].map(([id, call]) => {
+      {calls.map(([id, call]) => {
         const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
         return (
           <LiveStepRow
@@ -115,7 +120,8 @@ export function SilentRunAuditCard({ run }: { run: SilentRun }) {
   );
 }
 
-function AuditRunRow({ run }: { run: SilentRun }) {
+function AuditRunRow({ audit }: { audit: Audit }) {
+  const { run } = audit;
   const locale = useAppLanguageCode();
   const [open, setOpen] = usePersistedDisclosure(`${DISCLOSURE_KEY_PREFIX}silent-card:${run.id}`);
   return (
@@ -125,7 +131,7 @@ function AuditRunRow({ run }: { run: SilentRun }) {
         {' · '}
         <bdi>{started(run, locale)}</bdi>
       </Button>
-      {open && <SilentRunAuditCard run={run} />}
+      {open && <SilentRunAuditCard {...audit} />}
     </div>
   );
 }
@@ -138,16 +144,12 @@ export function SilentRunBreak({ runs }: { runs: readonly SilentRun[] }) {
   );
   const [open, setOpen] = usePersistedDisclosure(keys);
   const [all, setAll] = useState(false);
-  const count = runs.length;
-  const only = count === 1 ? runs[0] : undefined;
-  const errors = useMemo(
-    () =>
-      runs.reduce(
-        (total, run) =>
-          total + [...toolCalls(run).values()].filter((call) => call.is_error === true).length,
-        0
-      ),
-    [runs]
+  const audits = useMemo(() => runs.map(summarizeAudit), [runs]);
+  const count = audits.length;
+  const only = count === 1 ? audits[0] : undefined;
+  const errors = audits.reduce(
+    (total, { calls }) => total + calls.filter(([, call]) => call.is_error === true).length,
+    0
   );
   const label = (
     <>
@@ -155,7 +157,7 @@ export function SilentRunBreak({ runs }: { runs: readonly SilentRun[] }) {
       {only && (
         <>
           {' · '}
-          <bdi>{only.description ?? `@${only.agent}`}</bdi>
+          <bdi>{only.run.description ?? `@${only.run.agent}`}</bdi>
         </>
       )}
     </>
@@ -179,14 +181,14 @@ export function SilentRunBreak({ runs }: { runs: readonly SilentRun[] }) {
       {open && (
         <div className={css.AuditPanel}>
           {only ? (
-            <SilentRunAuditCard run={only} />
+            <SilentRunAuditCard {...only} />
           ) : (
             <>
-              {runs
+              {audits
                 .slice(all ? 0 : -DEFAULT_RUNS)
                 .reverse()
-                .map((run) => (
-                  <AuditRunRow key={run.id} run={run} />
+                .map((audit) => (
+                  <AuditRunRow key={audit.run.id} audit={audit} />
                 ))}
               {!all && count > DEFAULT_RUNS && (
                 <Button {...AUDIT_ACTION} onClick={() => setAll(true)}>

@@ -26,6 +26,7 @@ import { eventBelongsToThread } from '../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../event-store/threads/types';
 import { useLiveEventArrive } from '../event-store/timeline/roomLiveEventArrive';
 import {
+  isSilentScheduledContent,
   isSilentScheduledEvent,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
@@ -87,6 +88,8 @@ type LiveRenderOptions = {
   normalThreadRecordMap?: ReadonlyMap<string, ThreadRecord>;
   onStoreThreadSummary: ThreadSummaryWriter;
   room: Room;
+  /** The displayed room chain, including a detached historical window. */
+  roomTimelines?: readonly EventTimeline[];
   roomThreadFilterActive?: boolean;
   scrollRef: RefObject<HTMLDivElement | null>;
   /** The shared bottom-pin request, applied by the scroll controller at its next commit. */
@@ -147,6 +150,11 @@ const whenDecrypted = (event: MatrixEvent, onClear: () => void): void => {
   onClear();
 };
 
+const decryptSilentAudit = (mx: MatrixClient, event: MatrixEvent): void => {
+  if (event.isEncrypted() && isSilentScheduledContent(event.getWireContent()))
+    void mx.decryptEventIfNeeded(event).catch(() => undefined);
+};
+
 /**
  * Whether `event` changes what the open thread shows: its root, a reply in it, or an event
  * related to one of its rows (a reaction or an edit).
@@ -184,6 +192,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     hideActivity,
     mx,
     room,
+    roomTimelines,
     scrollRef,
     scrollToBottomRef,
     threadId,
@@ -441,6 +450,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const followedSendsRef = useRef(new WeakSet<MatrixEvent>());
 
   useRoomLocalEchoRefresh(room, (event, { initial }) => {
+    if (isSilentScheduledEvent(event)) return;
     repaint();
     // A message the reader sends in the room shows at once, wherever they were in it: its first
     // report, before its row renders, takes the view there (`onOwnSend`), and the New Messages
@@ -490,7 +500,16 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     }
   });
 
-  const repaintAudit = useLatestRef(repaint);
+  const paintAudit = useLatestRef((event: MatrixEvent) => {
+    if (
+      event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE ||
+      !isRenderableEvent(event, room, undefined, o.ignoredUsersSet, false, false, false)
+    )
+      return;
+    // Take in the new row without following it or changing the unread marker.
+    if (atLiveEndRef.current && !o.roomThreadFilterActive) grow();
+    else repaint();
+  });
   useEffect(() => {
     if (threadId) return undefined;
     const onDecrypted = (event: MatrixEvent) => {
@@ -499,21 +518,32 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
         event.getRoomId() === room.roomId &&
         room.getUnfilteredTimelineSet().findEventById(event.getId() ?? '') === event
       )
-        repaintAudit.current();
+        paintAudit.current(event);
     };
     mx.on?.(MatrixEventEvent.Decrypted, onDecrypted);
     return () => {
       mx.removeListener?.(MatrixEventEvent.Decrypted, onDecrypted);
     };
-  }, [mx, repaintAudit, room, threadId]);
+  }, [mx, paintAudit, room, threadId]);
+
+  useEffect(() => {
+    // These ciphertext events never reach a row that would ask for their decryption.
+    if (threadId) return;
+    roomTimelines?.forEach((part) =>
+      part.getEvents().forEach((event) => decryptSilentAudit(mx, event))
+    );
+  }, [mx, roomTimelines, threadId]);
 
   useLiveEventArrive(room, (event, { liveEvent, timeline }) => {
-    if (!liveEvent) {
-      paintPendingSend(event);
+    if (isSilentScheduledEvent(event)) {
+      if (!threadId) {
+        if (liveEvent) paintAudit.current(event);
+        decryptSilentAudit(mx, event);
+      }
       return;
     }
-    if (isSilentScheduledEvent(event)) {
-      if (!threadId && event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE) repaint();
+    if (!liveEvent) {
+      paintPendingSend(event);
       return;
     }
     markExpandOnce(event);
