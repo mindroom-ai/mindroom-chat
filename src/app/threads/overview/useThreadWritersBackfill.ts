@@ -14,7 +14,6 @@ import { useSyncEngine } from '../../event-store/engine';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
 import {
-  collectThreadWriterIds,
   getThreadWriters,
   readRawThreadReplies,
   recordThreadWriters,
@@ -172,22 +171,20 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
           const page = pages?.get(rootId);
           let complete = false;
           if (page?.events.length && (!encrypted || mapEvent)) {
-            const { replyCount, writerIds } = readRawThreadReplies(page.events, rootId);
+            const { replyCount, writerIds } = readRawThreadReplies(
+              page.events,
+              rootId,
+              mapEvent
+                ? (raw) =>
+                    (raw.event_id ? room.findEventById(raw.event_id) : undefined) ??
+                    mapEvent(raw as IEvent)
+                : undefined
+            );
             const expected = (latestRef.current.records.get(rootId) ?? available.get(rootId))
               ?.status.replyCount;
             complete =
               page.relationSnapshotComplete === true || replyCount >= (expected ?? Infinity);
-            // Keep the wire count for completeness, but use the decrypted copies (or the held
-            // events the mapper preferred) to distinguish replies from titles.
-            const writers = mapEvent
-              ? collectThreadWriterIds(
-                  page.events.map(
-                    (raw) => room.findEventById(raw.event_id) ?? mapEvent(raw as IEvent)
-                  ),
-                  rootId
-                )
-              : writerIds;
-            recordThreadWriters(room, rootId, writers, complete);
+            recordThreadWriters(room, rootId, writerIds, complete);
           }
           cacheRead.set(rootId, complete);
           if (!complete) incompleteIds.push(rootId);

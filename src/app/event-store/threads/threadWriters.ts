@@ -58,12 +58,13 @@ export const collectThreadWriterIds = (events: readonly MatrixEvent[], rootId: s
   buildVisibleThreadParticipantMap([...events], Infinity).get(rootId) ?? [];
 
 /**
- * The same from raw events, such as the event cache holds, without building SDK events: the
- * visible replies of `rootId` that are not redacted, and their distinct senders newest first.
+ * Counts `rootId`'s replies by wire type. When SDK events are available, use their redaction
+ * state and effective content to identify writers, newest first.
  */
 export const readRawThreadReplies = (
   events: readonly Partial<IEvent>[],
-  rootId: string
+  rootId: string,
+  resolveEvent?: (raw: Partial<IEvent>) => MatrixEvent | undefined
 ): { replyCount: number; writerIds: string[] } => {
   const replies = events
     .filter((event) => {
@@ -82,8 +83,13 @@ export const readRawThreadReplies = (
   const writerIds = new Set<string>();
   for (const reply of replies) {
     if (!reply.sender) continue;
-    const replacement = getSameSenderBundledEdit(reply)?.content?.['m.new_content'];
-    const content = isRecord(replacement) ? replacement : reply.content;
+    const resolved = resolveEvent?.(reply);
+    if (resolved?.isRedacted?.()) continue;
+    let content = resolved ? resolved.getContent() : reply.content;
+    if (!resolved) {
+      const replacement = getSameSenderBundledEdit(reply)?.content?.['m.new_content'];
+      if (isRecord(replacement)) content = replacement;
+    }
     if (!isThreadSummaryContent(content ?? {})) writerIds.add(reply.sender);
   }
   return {
