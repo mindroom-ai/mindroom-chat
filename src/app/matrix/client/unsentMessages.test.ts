@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import {
   ClientEvent,
   createClient,
@@ -85,24 +86,31 @@ describe('keepUnsentMessages', () => {
 
   it('keeps uploaded attachments and long texts, but not edits or an encrypted attachment', () => {
     const { room, stop } = setup();
-    sendEcho(room, 'txn-edit', {
+    const edit = sendEcho(room, 'txn-edit', {
       ...text('* fixed'),
       'm.new_content': text('fixed'),
       'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },
     });
-    sendEcho(room, 'txn-file', { msgtype: 'm.file', body: 'notes.txt', url: 'mxc://x/notes' });
-    sendEcho(room, 'txn-secret', {
+    const file = sendEcho(room, 'txn-file', {
+      msgtype: 'm.file',
+      body: 'notes.txt',
+      url: 'mxc://x/notes',
+    });
+    const secret = sendEcho(room, 'txn-secret', {
       msgtype: 'm.image',
       body: 'photo.jpg',
       file: { url: 'mxc://x/photo', key: { k: 'secret' } },
     });
-    sendEcho(room, 'txn-long', {
+    const longText = sendEcho(room, 'txn-long', {
       msgtype: 'm.file',
       body: 'A long message…',
       file: { url: 'mxc://x/long', key: { k: 'text-key' } },
       'io.mindroom.long_text': { version: 2 },
     });
     expect(stored().map((message) => message.txnId)).toEqual(['txn-file', 'txn-long']);
+    for (const echo of [edit, file, secret, longText]) {
+      room.updatePendingEvent(echo, EventStatus.NOT_SENT);
+    }
     stop();
   });
 
@@ -135,7 +143,9 @@ describe('keepUnsentMessages', () => {
     stop();
     stop();
     expect.soft(leave()).toBe(true);
-    sendEcho(room, 'txn-in-flight', text('on its way'));
+    const echo = sendEcho(room, 'txn-in-flight', text('on its way'));
+    expect.soft(leave()).toBe(true);
+    room.updatePendingEvent(echo, EventStatus.SENT, '$sent');
     expect.soft(leave()).toBe(true);
 
     // The SDK removes the upload before its public promise settles.
@@ -143,12 +153,13 @@ describe('keepUnsentMessages', () => {
     settleUpload();
 
     // Don't catch the upload's rejection here: Vitest reports it if left unhandled.
-    await vi.waitFor(() => expect(leave()).toBe(false));
+    await nextTurn();
+    expect(leave()).toBe(false);
     sendEcho(room, 'txn-after-upload', text('after upload'));
     expect(leave()).toBe(false);
   });
 
-  it('stops unload warnings but still handles late send results', () => {
+  it('warns until the send settles but still handles late send results', () => {
     const { room, stop } = setup();
     const echo = sendEcho(room, 'txn-in-flight', text('on its way'));
     expect(stored().map((message) => message.txnId)).toEqual(['txn-in-flight']);
@@ -156,13 +167,14 @@ describe('keepUnsentMessages', () => {
 
     stop();
 
-    expect(leave()).toBe(false);
+    expect(leave()).toBe(true);
 
     // An HTTP send that was in flight at stop can still complete.
     room.updatePendingEvent(echo, EventStatus.SENT, '$sent');
+    expect(leave()).toBe(false);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
 
-    // An upload can finish and start a send only after stop. Keep it if the send fails.
+    // Keep a late attachment send if it fails, even after the warning is detached.
     const content = {
       msgtype: 'm.file',
       body: 'A long message…',
@@ -179,6 +191,22 @@ describe('keepUnsentMessages', () => {
     expect(reopened.room.getEventForTxnId('txn-in-flight')).toBeUndefined();
     expect(reopened.room.getEventForTxnId('txn-after-upload')?.status).toBe(EventStatus.NOT_SENT);
     reopened.stop();
+  });
+
+  it('warns after stop while an edit that is not saved to storage is still sending', () => {
+    const { room, stop } = setup();
+    const edit = sendEcho(room, 'txn-edit', {
+      ...text('* fixed'),
+      'm.new_content': text('fixed'),
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },
+    });
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+    stop();
+    expect(leave()).toBe(true);
+
+    room.updatePendingEvent(edit, EventStatus.SENT, '$edited');
+    expect(leave()).toBe(false);
   });
 
   it('puts the messages a previous page left unsent back as Not sent rows, threads included', () => {
