@@ -24,7 +24,12 @@ vi.mock('../../plugins/pluginEntries', () => ({
       version: '1.0.0',
       plugin: {
         messageBodyFormatters: [{ trust: 'server', format }],
-        messageLinks: [{ match: (url) => url.hostname === 'items.example', Component: () => null }],
+        messageLinks: [
+          {
+            match: (url) => url.protocol === 'https:' && url.hostname === 'www.example.org',
+            Component: () => null,
+          },
+        ],
         messageRenderers: [
           {
             trust: 'server',
@@ -39,7 +44,8 @@ vi.mock('../../plugins/pluginEntries', () => ({
 
 const ARTICLE_URL = 'https://example.org/article';
 const GUIDE_URL = 'https://example.org/guide';
-const PLUGIN_URL = 'https://items.example/7';
+const PLUGIN_LINK = 'www.example.org/items/7';
+const PLUGIN_URL = `https://${PLUGIN_LINK}`;
 const DESCRIPTION = 'A description from the homeserver';
 const getUrlPreview = vi.fn(async () => ({
   'og:title': 'Example article',
@@ -134,11 +140,14 @@ describe('RenderMessageContent with a message body formatter', () => {
 });
 
 describe('homeserver previews for plugin message links', () => {
-  it('does not render a preview holder or request a preview for a plugin-handled link', () => {
-    const { container } = show({ msgtype: 'm.text', body: PLUGIN_URL });
-    expect(container.querySelector(`.${UrlPreviewHolderScroll}`)).toBeNull();
-    expect(getUrlPreview).not.toHaveBeenCalled();
-  });
+  it.each([PLUGIN_URL, PLUGIN_LINK])(
+    'skips the homeserver preview for the HTTPS-only plugin link %s',
+    (body) => {
+      const { container } = show({ msgtype: 'm.text', body });
+      expect(getUrlPreview).not.toHaveBeenCalled();
+      expect(container.querySelector(`.${UrlPreviewHolderScroll}`)).toBeNull();
+    }
+  );
 
   it.each([
     { other: PLUGIN_URL, previewUrls: [ARTICLE_URL], lines: 4 },
