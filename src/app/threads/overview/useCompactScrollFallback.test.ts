@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
+import { act, fireEvent, renderHook } from '@testing-library/react';
 import type { PointerEvent } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  MOUSE_REST_HOLD_MS,
-  useCompactScrollFallback,
-  usePointerOverCards,
-} from './useCompactScrollFallback';
+import { useCompactScrollFallback, usePointerPressOverCards } from './useCompactScrollFallback';
 
 describe('useCompactScrollFallback', () => {
   const CARD = 100;
@@ -364,115 +360,91 @@ describe('useCompactScrollFallback', () => {
   });
 });
 
-describe('usePointerOverCards', () => {
-  const pointer = (pointerType: string) => ({ pointerType }) as PointerEvent<HTMLElement>;
+describe('usePointerPressOverCards', () => {
+  const press = (pointerType: string, init: Partial<PointerEvent<HTMLElement>> = {}) =>
+    ({
+      pointerType,
+      pointerId: 1,
+      isPrimary: true,
+      button: 0,
+      clientX: 20,
+      clientY: 20,
+      ...init,
+    }) as PointerEvent<HTMLElement>;
+  const lift = (init: PointerEventInit = {}) =>
+    fireEvent.pointerUp(document.body, { pointerId: 1, clientX: 20, clientY: 20, ...init });
 
-  it('lets a mouse go when it leaves', () => {
-    const { result } = renderHook(() => usePointerOverCards());
-    act(() => result.current.onPointerEnter());
-    expect(result.current.pointerInside).toBe(true);
-    act(() => result.current.onPointerLeave(pointer('mouse')));
-    expect(result.current.pointerInside).toBe(false);
+  afterEach(() => vi.useRealTimers());
+
+  it.each(['mouse', 'touch', 'pen'])('holds a %s press through the click target', (type) => {
+    vi.useFakeTimers();
+    const { result } = renderHook(usePointerPressOverCards);
+    act(() => result.current.onPointerDown(press(type)));
+    lift();
+    if (type !== 'mouse') {
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+    }
+    const pressedAtTarget: boolean[] = [];
+    document.body.addEventListener(
+      'click',
+      () => pressedAtTarget.push(result.current.pointerPressed),
+      {
+        once: true,
+      }
+    );
+    fireEvent.click(document.body);
+    expect(pressedAtTarget).toEqual([true]);
+    expect(result.current.pointerPressed).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  describe('a mouse at rest', () => {
-    const mouse = (buttons = 0) => ({ pointerType: 'mouse', buttons }) as PointerEvent<HTMLElement>;
-    afterEach(() => {
-      vi.useRealTimers();
-    });
+  it('ignores secondary buttons and other pointers, and lets go on blur', () => {
+    const { result } = renderHook(usePointerPressOverCards);
+    act(() => result.current.onPointerDown(press('mouse', { button: 2 })));
+    act(() => result.current.onPointerDown(press('touch', { isPrimary: false })));
+    expect(result.current.pointerPressed).toBe(false);
 
-    it(`lets go once it rested ${MOUSE_REST_HOLD_MS} ms, and holds again at its next move`, () => {
-      vi.useFakeTimers();
-      const { result } = renderHook(() => usePointerOverCards());
-      act(() => result.current.onPointerEnter(mouse()));
-      act(() => {
-        vi.advanceTimersByTime(MOUSE_REST_HOLD_MS - 1);
-      });
-      act(() => result.current.onPointerMove(mouse()));
-      act(() => {
-        vi.advanceTimersByTime(MOUSE_REST_HOLD_MS - 1);
-      });
-      expect(result.current.pointerInside).toBe(true);
-      act(() => {
-        vi.advanceTimersByTime(1);
-      });
-      expect(result.current.pointerInside).toBe(false);
-
-      act(() => result.current.onPointerMove(mouse()));
-      expect(result.current.pointerInside).toBe(true);
-    });
-
-    it('holds through a press however long, and rests again from its release', () => {
-      vi.useFakeTimers();
-      const { result } = renderHook(() => usePointerOverCards());
-      act(() => result.current.onPointerEnter(mouse()));
-      act(() => result.current.onPointerDown(mouse(1)));
-      act(() => result.current.onPointerMove(mouse(1)));
-      act(() => {
-        vi.advanceTimersByTime(MOUSE_REST_HOLD_MS * 2);
-      });
-      expect(result.current.pointerInside).toBe(true);
-
-      act(() => result.current.onPointerUp(mouse()));
-      act(() => {
-        vi.advanceTimersByTime(MOUSE_REST_HOLD_MS);
-      });
-      expect(result.current.pointerInside).toBe(false);
-    });
-
-    it('keeps a pen that came after the mouse held when the mouse has rested', () => {
-      vi.useFakeTimers();
-      const { result } = renderHook(() => usePointerOverCards());
-      act(() => result.current.onPointerMove(mouse()));
-      act(() => result.current.onPointerEnter(pointer('pen')));
-      act(() => {
-        vi.advanceTimersByTime(MOUSE_REST_HOLD_MS * 2);
-      });
-      expect(result.current.pointerInside).toBe(true);
-    });
-
-    it('lets no finger go by time', () => {
-      vi.useFakeTimers();
-      const { result } = renderHook(() => usePointerOverCards());
-      act(() => result.current.onPointerEnter(pointer('touch')));
-      act(() => {
-        vi.advanceTimersByTime(MOUSE_REST_HOLD_MS * 2);
-      });
-      expect(result.current.pointerInside).toBe(true);
-    });
+    act(() => result.current.onPointerDown(press('touch')));
+    lift({ pointerId: 2 });
+    fireEvent.click(document.body);
+    expect(result.current.pointerPressed).toBe(true);
+    fireEvent.blur(window);
+    expect(result.current.pointerPressed).toBe(false);
   });
 
-  it("holds a finger that lifted until its tap's click", () => {
-    // A finger's pointer leaves as it lifts; the tap's mousedown, mouseup and click come after.
-    const { result } = renderHook(() => usePointerOverCards());
-    act(() => result.current.onPointerEnter());
-    act(() => result.current.onPointerLeave(pointer('touch')));
-    expect(result.current.pointerInside).toBe(true);
+  it('releases a touch swipe as it lifts, without waiting for a click', () => {
+    const { result } = renderHook(usePointerPressOverCards);
+    act(() => result.current.onPointerDown(press('touch')));
+    lift({ clientX: 26, clientY: 28 });
+    expect(result.current.pointerPressed).toBe(false);
+  });
+
+  it.each(['mouse', 'touch'])('lets a %s release outside without a click', (type) => {
+    vi.useFakeTimers();
+    const { result } = renderHook(usePointerPressOverCards);
+    act(() => result.current.onPointerDown(press(type)));
+    lift();
     act(() => {
-      document.body.click();
+      vi.advanceTimersByTime(type === 'mouse' ? 0 : 400);
     });
-    expect(result.current.pointerInside).toBe(false);
+    expect(result.current.pointerPressed).toBe(false);
   });
 
-  it('holds from a press, which renders before the enter of the same tap may', () => {
-    const { result } = renderHook(() => usePointerOverCards());
-    act(() => result.current.onPointerDown());
-    expect(result.current.pointerInside).toBe(true);
-  });
-
-  it('lets a finger go at once when it scrolled instead of tapping', () => {
-    const { result } = renderHook(() => usePointerOverCards());
-    act(() => result.current.onPointerEnter());
-    act(() => result.current.onPointerCancel());
-    act(() => result.current.onPointerLeave(pointer('touch')));
-    expect(result.current.pointerInside).toBe(false);
-  });
-
-  it('stops waiting for a click once unmounted', () => {
-    const { result, unmount } = renderHook(() => usePointerOverCards());
-    act(() => result.current.onPointerEnter());
-    act(() => result.current.onPointerLeave(pointer('touch')));
+  it('cancels the previous click wait on a new press and the current one on unmount', () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(usePointerPressOverCards);
+    act(() => result.current.onPointerDown(press('touch')));
+    lift();
+    act(() => result.current.onPointerDown(press('mouse')));
+    fireEvent.click(document.body);
+    act(() => {
+      vi.runAllTimers();
+    });
+    expect(result.current.pointerPressed).toBe(true);
+    lift();
     unmount();
-    expect(() => document.body.click()).not.toThrow();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

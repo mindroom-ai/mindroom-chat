@@ -565,11 +565,11 @@ describe('the Compact room in sections', () => {
     expect(rows()).toContain('$read');
   });
 
-  it('keeps the rows in place while the pointer is on the cards, and regroups after', () => {
+  it('keeps the rows in place through the press, and regroups after the click', () => {
     const { rerender } = render(view(['$streaming', '$job', '$snoozed', '$read', '$done']));
     const list = header('working').closest<HTMLElement>('[data-compact-room-view] > div')!;
     act(() => {
-      fireEvent.pointerEnter(list);
+      fireEvent.pointerDown(list, { isPrimary: true });
     });
 
     // The job ends: its thread needs you now.
@@ -588,9 +588,8 @@ describe('the Compact room in sections', () => {
       '$streaming',
     ]);
 
-    // jsdom's pointer events carry no pointer type: the pointer lets go at the next click.
     act(() => {
-      fireEvent.pointerLeave(list);
+      fireEvent.pointerUp(document.body);
       fireEvent.click(document.body);
     });
     expect(rows()).toEqual([
@@ -611,21 +610,21 @@ describe('the Compact room in sections', () => {
       initial: CompactThreadSection[],
       next: CompactThreadSection[],
       added: string[] = [],
-      hovered?: string
+      pressed?: string
     ) => {
       state.sections = initial;
       const rootIds = initial.flatMap(({ rootIds: ids }) => ids);
       const { rerender } = render(view(rootIds));
       const list = document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
-      const target = hovered ? list.querySelector(`[data-scroll-anchor="${hovered}"]`)! : list;
+      const target = pressed ? list.querySelector(`[data-scroll-anchor="${pressed}"]`)! : list;
       act(() => {
-        fireEvent.pointerEnter(target);
+        fireEvent.pointerDown(target, { isPrimary: true });
       });
       state.sections = next;
       rerender(view([...added, ...rootIds]));
       return () =>
         act(() => {
-          fireEvent.pointerLeave(list);
+          fireEvent.pointerUp(document.body);
           fireEvent.click(document.body);
         });
     };
@@ -787,7 +786,7 @@ describe('the Compact room in sections', () => {
       const { rerender } = render(view(['$streaming', '$job', '$snoozed', '$read', '$done']));
       const list = document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
       act(() => {
-        fireEvent.pointerEnter(list);
+        fireEvent.pointerDown(list, { isPrimary: true });
       });
 
       // The same view shows the next room (Alt+Down), the pointer still on the cards.
@@ -812,7 +811,7 @@ describe('the Compact room in sections', () => {
       const { rerender } = render(view(['$a']));
       const list = document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
       act(() => {
-        fireEvent.pointerEnter(list);
+        fireEvent.pointerDown(list, { isPrimary: true });
       });
 
       state.sections = [
@@ -978,13 +977,12 @@ describe('the Compact room in sections', () => {
 
     // Complete pointerHandlers forwarding: pointerCancel and prevented touchEnd release orderHeld.
     const board = document.querySelector<HTMLElement>('[data-compact-columns-board="true"]')!;
-    fireEvent.pointerDown(board, { pointerType: 'touch' });
+    fireEvent.pointerDown(board, { isPrimary: true, pointerType: 'touch' });
     expect(board.getAttribute('data-order-held')).toBe('true');
     fireEvent.pointerCancel(board, { pointerType: 'touch' });
-    fireEvent.pointerLeave(board, { pointerType: 'touch' });
     expect(board.getAttribute('data-order-held')).toBeNull();
 
-    fireEvent.pointerDown(board, { pointerType: 'touch' });
+    fireEvent.pointerDown(board, { isPrimary: true, pointerType: 'touch' });
     expect(board.getAttribute('data-order-held')).toBe('true');
     const touchEnd = new Event('touchend', { bubbles: true, cancelable: true });
     touchEnd.preventDefault();
@@ -1106,11 +1104,11 @@ describe('Compact order when the view switches under the pointer', () => {
   const hold = () => {
     const list = document.querySelector<HTMLElement>('[data-compact-room-view] > div')!;
     act(() => {
-      fireEvent.pointerEnter(list);
+      fireEvent.pointerDown(list, { isPrimary: true });
     });
     return () =>
       act(() => {
-        fireEvent.pointerLeave(list);
+        fireEvent.pointerUp(document.body);
         fireEvent.click(document.body);
       });
   };
