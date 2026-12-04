@@ -477,15 +477,18 @@ export const getLocalizedThreadMessagePreviewText = (
   return localizeThreadPreview(text, localization, t);
 };
 
-const MATRIX_USER_ID_CANDIDATE_REGEXP = /@[^\s:]+:\S+/g;
+const MATRIX_USER_ID_CANDIDATE = /@[^\s:]+:\S+/;
+const MATRIX_USER_ID_CANDIDATE_GLOBAL = new RegExp(MATRIX_USER_ID_CANDIDATE, 'g');
 const MATRIX_USER_ID_TRAILING_PUNCTUATION_REGEXP = /[.,!?;:)\]}'"`*_~>]+$/;
+
+export const hasMatrixUserId = (text: string): boolean => MATRIX_USER_ID_CANDIDATE.test(text);
 
 export const replaceMatrixUserIds = (
   text: string,
   resolveDisplayName: (userId: string) => string | undefined,
   prefix = ''
 ): string =>
-  text.replace(MATRIX_USER_ID_CANDIDATE_REGEXP, (candidate) => {
+  text.replace(MATRIX_USER_ID_CANDIDATE_GLOBAL, (candidate) => {
     const exactDisplayName = resolveDisplayName(candidate);
     if (exactDisplayName) return `${prefix}${exactDisplayName}`;
 

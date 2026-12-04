@@ -1,12 +1,14 @@
 import type { ReactElement, ReactNode } from 'react';
 import React from 'react';
-import type { Room } from 'matrix-js-sdk';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { RoomMember, type Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { renderThreadBadge, ThreadBadge } from './ThreadBadge';
 import type { ThreadBadgeViewModel, ThreadRecord } from '../event-store/threads/types';
 
 vi.mock('../messages/ThreadIndicator', () => ({
-  ThreadIndicator: 'thread-indicator',
+  ThreadIndicator: ({ threadTitle }: { threadTitle?: string }) =>
+    React.createElement('span', null, threadTitle),
 }));
 
 const findElementInNode = (
@@ -72,6 +74,25 @@ describe('ThreadBadge', () => {
         onClick: vi.fn(),
       })
     ).toBeNull();
+  });
+
+  it('uses resolved mention names in the thread indicator title', () => {
+    const sam = new RoomMember('!room:example.org', '@sam:example.org');
+    sam.rawDisplayName = 'Sam Rivera';
+    const room = { getMember: (id: string) => (id === sam.userId ? sam : null) } as Room;
+    const badge = ThreadBadge({
+      model: {
+        id: { roomId: '!room:example.org', threadRootId: '$root' },
+        summaryInfo: { summaryText: `Ask ${sam.userId}.`, generatedTs: 10, messageCount: 2 },
+        replyCount: 2,
+        participantIds: [],
+        isResolved: false,
+        isUnread: false,
+      },
+      room,
+      onClick: vi.fn(),
+    });
+    expect(renderToStaticMarkup(badge)).toContain('<span>Ask Sam Rivera.</span>');
   });
 
   it('passes the summary to the thread indicator seam', () => {

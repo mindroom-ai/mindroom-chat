@@ -1,8 +1,9 @@
-import type { Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { overlayCrossRoomTriggers } from '../../event-store/threads/threadWorkflowOverlay';
 import { isRestingLater } from '../../event-store/threads/threadWorkflow';
 import { parseRoomTriggersResponse } from '../../triggers/roomTriggersApi';
 import { triggerRowJson } from '../../triggers/useRoomTriggers.test.shared';
+import { buildCrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { expect, it, vi } from 'vitest';
 import {
@@ -504,4 +505,53 @@ it.each([
   expect(search('sam')).toEqual(new Set([sam.key, colleague.key]));
   expect(search(`from:"${samName}"`)).toEqual(new Set([sam.key]));
   expect(search('from:@sam:example.org')).toEqual(new Set([sam.key]));
+});
+
+it('searches newly hydrated names in previews without rebuilding the thread index', () => {
+  const roomId = '!garden:example.org';
+  const viewer = '@me:example.org';
+  const mentioned = '@u123:remote.example';
+  const room = new Room(
+    roomId,
+    createClient({ baseUrl: 'https://example.org', userId: viewer }),
+    viewer
+  );
+  const root = new MatrixEvent({
+    event_id: '$root',
+    room_id: roomId,
+    sender: '@author:example.org',
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: `Ask ${mentioned}.` },
+  });
+  const entry = buildCrossRoomThreadIndexEntry({
+    room,
+    threadRootId: '$root',
+    threadRootEvent: root,
+  })!;
+  expect(entry.searchableText).toContain(mentioned);
+  expect(entry.threadRecord.presentation.peopleIds).not.toContain(mentioned);
+
+  const search = (freeText: string) =>
+    filterAndSortMultiRoomThreads({
+      entries: [entry],
+      roomsById: new Map([[roomId, { name: 'Garden', room }]]),
+      allowedRoomIds: new Set([roomId]),
+      filterState: { ...createDefaultThreadFilterState(), freeText },
+      hasMindroomAgents: false,
+      snoozeNow: NOW,
+    }).orderedKeys;
+  expect(search('Alice')).toEqual([]);
+  expect(search('remote.example')).toEqual([entry.key]);
+
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: roomId,
+      type: 'm.room.member',
+      state_key: mentioned,
+      sender: mentioned,
+      content: { membership: 'join', displayname: 'Alice' },
+    }),
+  ]);
+  expect(search('Alice')).toEqual([entry.key]);
+  expect(search('remote.example')).toEqual([]);
 });

@@ -1,6 +1,6 @@
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { splitUserIdSuffix } from '../../matrix/room';
-import { replaceMatrixUserIds } from './threadMessagePreview';
+import { hasMatrixUserId, replaceMatrixUserIds } from './threadMessagePreview';
 import { collectThreadPeopleIds, getThreadRecordPeopleIds } from './threadPeopleFilter';
 import type { ThreadRecord } from './types';
 
@@ -42,17 +42,22 @@ export const threadRecordSearchNames = (
   );
 };
 
+const threadRecordTextFields = (presentation: ThreadRecord['presentation']) => [
+  presentation.summaryText,
+  presentation.primarySummaryText,
+  presentation.recentThreadSummaryText,
+  presentation.rootPreviewText,
+  presentation.latestReplyPreviewText,
+];
+
+export const threadRecordHasMatrixUserId = ({ presentation }: ThreadRecord): boolean =>
+  threadRecordTextFields(presentation).some((text) => !!text && hasMatrixUserId(text));
+
 export const threadRecordSearchText = (
   { presentation, status }: ThreadRecord,
   displayName?: (id: string) => string | undefined
 ): string => {
-  const fields = [
-    presentation.summaryText,
-    presentation.primarySummaryText,
-    presentation.recentThreadSummaryText,
-    presentation.rootPreviewText,
-    presentation.latestReplyPreviewText,
-  ].filter((text): text is string => !!text);
+  const fields = threadRecordTextFields(presentation).filter((text): text is string => !!text);
   const cleanName = (id: string) => stripSearchNameSuffix(displayName?.(id), id);
   const text = displayName ? fields.map((field) => replaceMatrixUserIds(field, cleanName)) : fields;
   return [...text, ...status.tags].filter(Boolean).join(' ');
