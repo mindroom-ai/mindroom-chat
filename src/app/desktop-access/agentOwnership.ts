@@ -5,6 +5,7 @@ import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../li
 import {
   BrowserProvisioningNetworkError,
   checkLocalMindroomAgents,
+  getHostedDesktopOwnedAgents,
   getLocalMindroomConnections,
   LocalMindroomApiError,
 } from '../local-mindroom/api';
@@ -22,20 +23,25 @@ import {
   type AgentNameBinding,
 } from './desktopAccessHelpers';
 
-const PROVISIONED_NAMESPACE_RE = /^(?:[abcdefghjkmnpqrstuvwxyz23456789]{8}|[0-9a-f]{8})$/;
 const POLICY_TTL = 5 * 60_000;
 // Leave time inside Electron's 10-second GESTURE_WINDOW_MS for beginSetup.
 const OWNERSHIP_TIMEOUT_MS = 8_000;
 const CHECK_AGENTS_BATCH_SIZE = 64;
-const UNOWNED = 'This agent does not belong to your linked Local MindRoom installations.';
+const UNOWNED =
+  'This agent does not belong to your account or a linked Local MindRoom installation.';
 
 type Policy =
-  | { kind: 'enforced'; namespaces: Map<string, string>; hasExemptConnection: boolean }
+  | {
+      kind: 'enforced';
+      namespaces: Map<string, string>;
+      hasExemptConnection: boolean;
+      hostedOwnedUserIds: Set<string>;
+    }
   | { kind: 'unmanaged'; unverifiedCrossOriginBrowser?: true };
 
 type OwnedAgent = {
   owned: true;
-  source: 'namespace' | 'exempt' | 'unmanaged';
+  source: 'hosted' | 'namespace' | 'exempt' | 'unmanaged';
   matchedNamespace?: string;
   installName?: string;
   unverifiedCrossOriginBrowser?: true;
@@ -74,7 +80,7 @@ const requestContext = (mx: MatrixClient) => {
     signal.throwIfAborted();
     return token;
   };
-  return { key, userId, provisioning, required, openId };
+  return { key, userId, sessionOrigin, provisioning, required, hosted, openId };
 };
 type Context = ReturnType<typeof requestContext>;
 
@@ -83,9 +89,6 @@ const mintOpenId = async (mx: MatrixClient): Promise<string> => {
   if (typeof token !== 'string' || !token) throw new Error('Homeserver returned no OpenID token.');
   return token;
 };
-
-const hasStatus = (cause: unknown, signal: AbortSignal, ...statuses: number[]) =>
-  !signal.aborted && cause instanceof LocalMindroomApiError && statuses.includes(cause.status);
 
 // Race the deadline too: the SDK token request and native HTTP do not take an AbortSignal.
 const withDeadline = async <T>(work: (signal: AbortSignal) => Promise<T>, caller?: AbortSignal) => {
@@ -117,17 +120,39 @@ const withDeadline = async <T>(work: (signal: AbortSignal) => Promise<T>, caller
 
 const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy> => {
   const token = await context.openId(signal);
-  let response;
-  try {
-    response = await getLocalMindroomConnections(token, context.provisioning, undefined, signal);
-  } catch (cause) {
-    if (!context.required && !signal.aborted) {
-      if (cause instanceof BrowserProvisioningNetworkError)
-        return { kind: 'unmanaged', unverifiedCrossOriginBrowser: true };
-      if (hasStatus(cause, signal, 404, 405)) return { kind: 'unmanaged' };
+  const [connections, hostedAgents] = await Promise.allSettled([
+    getLocalMindroomConnections(token, context.provisioning, undefined, signal),
+    // mindroom.chat accounts must only use Local MindRoom ownership.
+    context.hosted
+      ? undefined
+      : getHostedDesktopOwnedAgents(token, context.sessionOrigin, undefined, signal),
+  ]);
+  signal.throwIfAborted();
+  const enforced =
+    context.required ||
+    connections.status === 'fulfilled' ||
+    (hostedAgents.status === 'fulfilled' && hostedAgents.value !== undefined);
+  let unverifiedCrossOriginBrowser: true | undefined;
+  for (const result of [connections, hostedAgents]) {
+    if (result.status === 'fulfilled') continue;
+    const cause: unknown = result.reason;
+    // Only custom homeservers may lack an endpoint. On mindroom.chat the listing is mandatory.
+    if (
+      !context.hosted &&
+      cause instanceof LocalMindroomApiError &&
+      (cause.status === 404 || cause.status === 405)
+    )
+      continue;
+    // Preserve the browser CORS fallback only if neither probe nor configuration enforces policy.
+    if (!enforced && cause instanceof BrowserProvisioningNetworkError) {
+      unverifiedCrossOriginBrowser = true;
+      continue;
     }
     throw cause;
   }
+  if (!enforced) return { kind: 'unmanaged', unverifiedCrossOriginBrowser };
+
+  const response = connections.status === 'fulfilled' ? connections.value : { connections: [] };
   if (!Array.isArray(response?.connections)) throw new Error('Invalid Local MindRoom connections.');
   const namespaces = new Map<string, string>();
   let hasExemptConnection = false;
@@ -142,7 +167,10 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
     if (!AGENT_NAMESPACE_RE.test(ns)) throw new Error('Invalid Local MindRoom namespace.');
     namespaces.set(ns, typeof name === 'string' ? name.trim() : '');
   }
-  return { kind: 'enforced', namespaces, hasExemptConnection };
+  const hostedOwnedUserIds = new Set(
+    hostedAgents.status === 'fulfilled' ? hostedAgents.value?.ownedAgentUserIds : undefined
+  );
+  return { kind: 'enforced', namespaces, hasExemptConnection, hostedOwnedUserIds };
 };
 
 type CacheEntry = {
@@ -194,7 +222,7 @@ const resolveCandidateOwnership = async (
   signal.throwIfAborted();
   const owned = new Map<string, OwnedAgent>();
   const exempt = { owned: true, source: 'exempt' } as const;
-  const exemptCandidates: { userId: string; localpart: string; suffix: string }[] = [];
+  const exemptCandidates: { userId: string; localpart: string }[] = [];
   for (const userId of userIds) {
     const localpart = getMxIdLocalPart(userId)?.toLowerCase();
     if (!localpart || !isDesktopAgentCandidate(userId, context.userId)) continue;
@@ -204,6 +232,10 @@ const resolveCandidateOwnership = async (
         source: 'unmanaged',
         unverifiedCrossOriginBrowser: policy.unverifiedCrossOriginBrowser,
       });
+      continue;
+    }
+    if (policy.hostedOwnedUserIds.has(userId)) {
+      owned.set(userId, { owned: true, source: 'hosted' });
       continue;
     }
     const rest = localpart.slice(AGENT_USERNAME_PREFIX.length);
@@ -218,7 +250,7 @@ const resolveCandidateOwnership = async (
         installName: installName || undefined,
       });
     } else if (policy.hasExemptConnection) {
-      exemptCandidates.push({ userId, localpart, suffix: separator >= 0 ? tail : '' });
+      exemptCandidates.push({ userId, localpart });
     }
   }
 
@@ -227,26 +259,20 @@ const resolveCandidateOwnership = async (
   const token = await context.openId(signal);
   for (let i = 0; i < exemptCandidates.length; i += CHECK_AGENTS_BATCH_SIZE) {
     const batch = exemptCandidates.slice(i, i + CHECK_AGENTS_BATCH_SIZE);
-    try {
-      const res = await checkLocalMindroomAgents(
-        batch.map(({ localpart }) => localpart),
-        token,
-        context.provisioning,
-        undefined,
-        signal
-      );
-      if (!Array.isArray(res?.owned_usernames))
-        throw new Error('Invalid Local MindRoom agent check.');
-      const usernames = new Set(
-        res.owned_usernames.filter((u) => typeof u === 'string').map((u) => u.toLowerCase())
-      );
-      for (const { userId, localpart } of batch)
-        if (usernames.has(localpart)) owned.set(userId, exempt);
-    } catch (cause) {
-      if (!hasStatus(cause, signal, 404)) throw cause;
-      for (const { userId, suffix } of batch)
-        if (!PROVISIONED_NAMESPACE_RE.test(suffix)) owned.set(userId, exempt);
-    }
+    const res = await checkLocalMindroomAgents(
+      batch.map(({ localpart }) => localpart),
+      token,
+      context.provisioning,
+      undefined,
+      signal
+    );
+    if (!Array.isArray(res?.owned_usernames))
+      throw new Error('Invalid Local MindRoom agent check.');
+    const usernames = new Set(
+      res.owned_usernames.filter((u) => typeof u === 'string').map((u) => u.toLowerCase())
+    );
+    for (const { userId, localpart } of batch)
+      if (usernames.has(localpart)) owned.set(userId, exempt);
   }
   return owned;
 };

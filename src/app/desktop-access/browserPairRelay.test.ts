@@ -349,13 +349,12 @@ const provision = vi.fn<typeof fetch>();
 
 beforeEach(() => {
   activeConnections = [{ namespace: '' }, { namespace: 'ab12', client_name: 'Studio Mac' }];
-  provision
-    .mockReset()
-    .mockImplementation(async (url) =>
-      String(url).endsWith('/check-agents')
-        ? Response.json({ owned_usernames: ['mindroom_general'] })
-        : Response.json({ connections: activeConnections })
-    );
+  provision.mockReset().mockImplementation(async (url) => {
+    if (String(url).endsWith('/owned-agents')) return new Response(null, { status: 404 });
+    return String(url).endsWith('/check-agents')
+      ? Response.json({ owned_usernames: ['mindroom_general'] })
+      : Response.json({ connections: activeConnections });
+  });
   vi.stubGlobal('fetch', provision);
   vi.clearAllMocks();
   bridgeState.current = undefined;
@@ -544,20 +543,17 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const mac = net.makeNode(macDevice, homeserver);
       const browser = net.makeNode(browserDevice, homeserver);
       const agent = net.makeNode(agentDevice, homeserver);
+      const macBridge = bridgeState.current!;
       if (snapshot.status)
         Object.assign(snapshot.status.pairing, { homeserver, user_id: macDevice.userId });
       const verifyOnMac = vi.fn<NonNullable<DesktopBridge['provisioningRequest']>>(
-        async ({ url }) => ({
-          ok: true,
-          value: {
-            status: 200,
-            text: JSON.stringify(
-              url.endsWith('/check-agents')
-                ? { owned_usernames: ['mindroom_general'] }
-                : { connections: [{ namespace: '' }] }
-            ),
-          },
-        })
+        async ({ url }) => {
+          if (url.endsWith('/owned-agents')) return { ok: true, value: { status: 404, text: '' } };
+          const payload = url.endsWith('/check-agents')
+            ? { owned_usernames: ['mindroom_general'] }
+            : { connections: [{ namespace: '' }] };
+          return { ok: true, value: { status: 200, text: JSON.stringify(payload) } };
+        }
       );
       if (version === 2) provision.mockRejectedValueOnce(new TypeError('CORS blocked'));
       const store = createStore();
@@ -567,7 +563,8 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         const { message } = payload;
         if (message.type === DESKTOP_SETUP_REQUEST_EVENT) {
           // The browser's probe has already completed. The receiving Mac uses its separate IPC transport.
-          if (version === 2) bridgeState.current!.provisioningRequest = verifyOnMac;
+          if (version === 2)
+            bridgeState.current = { ...macBridge, provisioningRequest: verifyOnMac };
           browser.emitToDevice({
             message: {
               type: DESKTOP_SETUP_OFFER_EVENT,
@@ -610,6 +607,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       });
 
       const { unmount } = renderMacRelay(mac.mx, store);
+      if (version === 2) bridgeState.current = undefined;
 
       const states: RelayPairState[] = [];
       const relayPromise = relayPairToMac(
@@ -627,11 +625,11 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const incoming = store.get(incomingPairInviteAtom)!;
       expect(incoming.invite.v).toBe(version);
       if (version === 2) {
-        expect(provision).toHaveBeenCalledTimes(1);
+        expect(provision).toHaveBeenCalledTimes(2);
         expect(verifyOnMac).toHaveBeenCalledWith(
           expect.objectContaining({ url: `${homeserver}/v1/local-mindroom/connections` })
         );
-        expect(verifyOnMac).toHaveBeenCalledTimes(2);
+        expect(verifyOnMac).toHaveBeenCalledTimes(3);
       }
       const awaiting = states.find((s) => s.phase === 'awaiting_mac');
       expect(awaiting).toBeDefined();
@@ -658,7 +656,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         deviceEd25519: 'ed-helper',
       });
       expect(macSnapshot).toBeDefined();
-      if (version === 2) expect(verifyOnMac).toHaveBeenCalledTimes(4);
+      if (version === 2) expect(verifyOnMac).toHaveBeenCalledTimes(6);
       expect(desktopAccess.pair).toHaveBeenCalledTimes(1);
       expect(desktopAccess.finishSetup).toHaveBeenCalledWith({
         controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "ed-agent"]',

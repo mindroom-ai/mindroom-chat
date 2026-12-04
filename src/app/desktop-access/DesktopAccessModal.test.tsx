@@ -276,7 +276,11 @@ let listing: () => Response;
 beforeEach(() => {
   clearAgentOwnershipCache();
   listing = () => new Response(null, { status: 404 });
-  provision.mockReset().mockImplementation(async () => listing());
+  provision
+    .mockReset()
+    .mockImplementation(async (url) =>
+      String(url).endsWith('/owned-agents') ? new Response(null, { status: 404 }) : listing()
+    );
   vi.stubGlobal('fetch', provision);
   mocks.bridge = undefined;
   mocks.shellListeners.clear();

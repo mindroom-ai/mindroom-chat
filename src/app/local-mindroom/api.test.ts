@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  BrowserProvisioningNetworkError,
   LocalMindroomApiError,
   approveLocalMindroomPairCode,
   checkLocalMindroomAgents,
+  getHostedDesktopOwnedAgents,
   getLocalMindroomConnections,
   getLocalMindroomErrorMessage,
   inspectLocalMindroomPairCode,
@@ -474,5 +476,83 @@ describe('local mindroom api', () => {
       expect(headerNames).not.toContain('x-matrix-access-token');
       expect(headerNames).not.toContain('authorization');
     }
+  });
+});
+
+describe('hosted desktop owned agents API', () => {
+  const baseUrl = 'https://matrix.example';
+  const path = '/v1/desktop/owned-agents';
+  const id = '@mindroom_code:example.org';
+
+  it('sends a bodyless OpenID GET and trims and deduplicates IDs without changing case', async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json({ owned_agent_user_ids: [` ${id} `, id, '@mindroom_Code:example.org'] })
+      );
+    const { signal } = new AbortController();
+    await expect(
+      getHostedDesktopOwnedAgents('openid', `${baseUrl}/`, request, signal)
+    ).resolves.toEqual({
+      ownedAgentUserIds: [id, '@mindroom_Code:example.org'],
+    });
+    expect(request).toHaveBeenCalledWith(`${baseUrl}${path}`, {
+      method: 'GET',
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      headers: { Accept: 'application/json', 'X-Matrix-OpenID-Token': 'openid' },
+      signal,
+    });
+  });
+
+  it('uses the desktop provisioning transport when available', async () => {
+    const provisioningRequest = vi.fn().mockResolvedValue({
+      ok: true,
+      value: { status: 200, text: '{"owned_agent_user_ids":[]}' },
+    });
+    proxyMocks.bridge.mockReturnValue({ provisioningRequest });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(getHostedDesktopOwnedAgents('openid', baseUrl)).resolves.toEqual({
+      ownedAgentUserIds: [],
+    });
+    expect(provisioningRequest).toHaveBeenCalledExactlyOnceWith({
+      url: `${baseUrl}${path}`,
+      method: 'GET',
+      openIdToken: 'openid',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { payload: null },
+    { payload: [] },
+    { payload: {} },
+    { payload: { owned_agent_user_ids: id } },
+    { payload: { owned_agent_user_ids: [id, 1] } },
+    { payload: { owned_agent_user_ids: [id, ''] } },
+    { payload: { owned_agent_user_ids: ['  '] } },
+  ])('rejects malformed owned-agent payloads: $payload', async ({ payload }) => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json(payload));
+    await expect(getHostedDesktopOwnedAgents('openid', baseUrl, request)).rejects.toThrow(
+      LocalMindroomApiError
+    );
+  });
+
+  it('reports invalid JSON separately from a browser cross-origin network error', async () => {
+    vi.stubGlobal('location', new URL('https://app.example'));
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('<html>'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(getHostedDesktopOwnedAgents('openid', baseUrl, request)).rejects.toMatchObject({
+      name: 'LocalMindroomApiError',
+      status: 200,
+      message: expect.stringContaining('invalid JSON'),
+    });
+    await expect(getHostedDesktopOwnedAgents('openid', baseUrl, request)).rejects.toThrow(
+      BrowserProvisioningNetworkError
+    );
   });
 });

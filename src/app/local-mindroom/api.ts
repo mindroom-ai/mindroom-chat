@@ -1,5 +1,6 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { DesktopProvisioningRequest } from '../lib/desktopBridge';
+import { isRecord } from '../lib/isRecord';
 import { desktopBridge } from '../lib/nativeShell';
 import { getCloudflareAccessToken } from '../native/cloudflareAccess';
 
@@ -99,7 +100,8 @@ const requestResponse = async (
     signal?.throwIfAborted();
     const { body, method } = data;
     const auth = 'openIdToken' in data ? data : undefined;
-    const desktopRequest = request === undefined && auth && desktopBridge()?.provisioningRequest;
+    const desktop = auth ? desktopBridge() : undefined;
+    const desktopRequest = request === undefined ? desktop?.provisioningRequest : undefined;
     if (desktopRequest && auth) {
       const response = await desktopRequest({ url, ...auth });
       signal?.throwIfAborted();
@@ -143,7 +145,7 @@ const requestResponse = async (
       });
       return { status: response.status, readPayload: () => response.json() };
     } catch (error) {
-      if (auth && crossOrigin && !signal?.aborted && error instanceof TypeError)
+      if (auth && !desktop && crossOrigin && !signal?.aborted && error instanceof TypeError)
         throw new BrowserProvisioningNetworkError();
       throw error;
     }
@@ -257,6 +259,32 @@ export const getLocalMindroomConnections = async (
     { method: 'GET', openIdToken },
     signal
   );
+
+export const getHostedDesktopOwnedAgents = async (
+  openIdToken: string,
+  baseUrl: string,
+  request?: typeof fetch,
+  signal?: AbortSignal
+): Promise<{ ownedAgentUserIds: string[] }> => {
+  const payload = await requestJson<unknown>(
+    request,
+    `${baseUrl.trim().replace(/\/+$/, '')}/v1/desktop/owned-agents`,
+    { method: 'GET', openIdToken },
+    signal,
+    true
+  );
+  const ids = isRecord(payload) ? payload.owned_agent_user_ids : undefined;
+  const invalidPayload = () =>
+    new LocalMindroomApiError('Provisioning API returned invalid hosted agent ownership.', 200);
+  if (!Array.isArray(ids)) throw invalidPayload();
+  const ownedAgentUserIds = new Set<string>();
+  for (const id of ids) {
+    const normalized = typeof id === 'string' ? id.trim() : '';
+    if (!normalized) throw invalidPayload();
+    ownedAgentUserIds.add(normalized);
+  }
+  return { ownedAgentUserIds: [...ownedAgentUserIds] };
+};
 
 export const checkLocalMindroomAgents = (
   usernames: string[],
