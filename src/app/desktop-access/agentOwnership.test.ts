@@ -550,7 +550,8 @@ describe('desktop agent ownership', () => {
         await requireOwnedAgent(selfHosted, localAgent);
       }
       await vi.advanceTimersByTimeAsync(60_000);
-      hostedListing = () => ownedAgents([customAgent, 'studio']);
+      const refresh = deferredResponse();
+      hostedListing = () => refresh.promise;
       const { result, unmount } = renderHook(() =>
         useAgentOwnership(selfHosted, [{ userId: customAgent }])
       );
@@ -563,14 +564,43 @@ describe('desktop agent ownership', () => {
       expect(result.current.owned?.has(customAgent)).toBe(false);
       expect(listingCalls()).toHaveLength(1);
       await act(() => vi.advanceTimersByTimeAsync(1));
-      expect(result.current.owned?.get(customAgent)).toMatchObject({ agentName: 'studio' });
       expect(listingCalls()).toHaveLength(2);
+      expect(result.current.kind).toBe('ready');
+      expect(result.current.owned?.has(customAgent)).toBe(false);
+      await act(async () => refresh.resolve(ownedAgents([customAgent, 'studio'])));
+      expect(result.current.owned?.get(customAgent)).toMatchObject({ agentName: 'studio' });
 
       unmount();
       await vi.advanceTimersByTimeAsync(300_000);
       expect(listingCalls()).toHaveLength(2);
     }
   );
+
+  it('discovers a custom agent after a 503 without showing loading during automatic retries', async () => {
+    vi.useFakeTimers();
+    hostedListing = () => httpError(503);
+    const { result } = renderHook(() => useAgentOwnership(selfHosted, [{ userId: customAgent }]));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(result.current.kind).toBe('error');
+    expect(listingCalls()).toHaveLength(1);
+
+    for (const [index, delay] of [5_000, 10_000, 20_000, 40_000, 60_000].entries()) {
+      await act(() => vi.advanceTimersByTimeAsync(delay));
+      expect(result.current.kind).toBe('error');
+      expect(listingCalls()).toHaveLength(index + 2);
+    }
+
+    const retry = deferredResponse();
+    hostedListing = () => retry.promise;
+    await act(() => vi.advanceTimersByTimeAsync(59_999));
+    expect(listingCalls()).toHaveLength(6);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(listingCalls()).toHaveLength(7);
+    expect(result.current.kind).toBe('error');
+
+    await act(async () => retry.resolve(ownedAgents([customAgent, 'studio'])));
+    expect(result.current.owned?.get(customAgent)).toMatchObject({ agentName: 'studio' });
+  });
 
   it.each([3, 65])(
     'batches %i usernames including plain exempt names with one SDK-issued OpenID token',

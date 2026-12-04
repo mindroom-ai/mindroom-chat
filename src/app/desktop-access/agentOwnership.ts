@@ -26,6 +26,8 @@ import {
 } from './desktopAccessHelpers';
 
 const POLICY_TTL = 5 * 60_000;
+const INITIAL_RETRY_DELAY = 5_000;
+const MAX_RETRY_DELAY = 60_000;
 // Leave time inside Electron's 10-second GESTURE_WINDOW_MS for beginSetup.
 const OWNERSHIP_TIMEOUT_MS = 8_000;
 const CHECK_AGENTS_BATCH_SIZE = 64;
@@ -380,7 +382,7 @@ export const accessibleAgents = <T extends Candidate>(
 
 type OwnershipView = { kind: 'loading' | 'error'; owned?: undefined } | ReadyOwnershipView;
 
-const cachedView = (mx: MatrixClient, candidateKey: string): OwnershipView | undefined => {
+const cachedView = (mx: MatrixClient, candidateKey: string): ReadyOwnershipView | undefined => {
   try {
     const entry = freshPolicy(requestContext(mx).key);
     const userIds = candidateKey.split('\0');
@@ -407,25 +409,43 @@ export function useAgentOwnership(
   useEffect(() => {
     if (!enabled || !candidateKey) return undefined;
     let current: AbortController;
-    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => {
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryDelay = INITIAL_RETRY_DELAY;
+    const load = (background = false) => {
       current?.abort();
-      clearTimeout(expiryTimer);
+      clearTimeout(refreshTimer);
       const controller = new AbortController();
       current = controller;
-      const publish = (view: OwnershipView) => {
+      const refreshAfter = (delay: number) => {
+        refreshTimer = setTimeout(() => load(true), delay);
+      };
+      const publish = (view: ReadyOwnershipView | { kind: 'error' }) => {
         if (controller.signal.aborted) return;
         setResult({ mx, candidateKey, view });
-        if (view.kind === 'ready' && view.expiresAt !== undefined)
-          expiryTimer = setTimeout(load, Math.max(0, view.expiresAt - Date.now()));
+        if (view.kind === 'error') {
+          refreshAfter(retryDelay);
+          retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY);
+        } else {
+          retryDelay = INITIAL_RETRY_DELAY;
+          if (view.expiresAt !== undefined) refreshAfter(Math.max(0, view.expiresAt - Date.now()));
+        }
       };
       const cached = cachedView(mx, candidateKey);
       if (cached) {
         publish(cached);
         return;
       }
-      publish({ kind: 'loading' });
-      void withDeadline<OwnershipView>(async (signal) => {
+      // Keep current controls and in-flight pairing mounted while revalidating ownership.
+      if (!background) {
+        setResult((previous) =>
+          previous?.mx === mx &&
+          previous.candidateKey === candidateKey &&
+          previous.view.kind === 'ready'
+            ? previous
+            : { mx, candidateKey, view: { kind: 'loading' } }
+        );
+      }
+      void withDeadline<ReadyOwnershipView>(async (signal) => {
         const context = requestContext(mx);
         const candidates = candidateKey.split('\0');
         if (!candidates.some((userId) => canCheckDesktopAgent(userId, context.userId)))
@@ -440,7 +460,7 @@ export function useAgentOwnership(
     load();
     return () => {
       current.abort();
-      clearTimeout(expiryTimer);
+      clearTimeout(refreshTimer);
       unsubscribe();
     };
   }, [candidateKey, enabled, mx]);

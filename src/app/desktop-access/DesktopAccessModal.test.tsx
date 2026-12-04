@@ -87,6 +87,7 @@ vi.mock('./macPairInvite', async (importOriginal) => {
 
 import { findPairedController, resolveRoomAgents } from './desktopAccessHelpers';
 import { DesktopAccessModalRenderer } from './DesktopAccessModal';
+import { DesktopAccessModal } from './DesktopAccessModalDialog';
 import { IncomingPairInviteModal } from './IncomingPairInviteModal';
 import { incomingPairInviteAtom } from './macPairInvite';
 import * as css from './desktopAccess.css';
@@ -271,7 +272,7 @@ const renderWithStore = (node: React.ReactNode, store = createStore()) =>
   );
 
 const provision = vi.fn<typeof fetch>();
-let listing: () => Response;
+let listing: () => Response | Promise<Response>;
 
 beforeEach(() => {
   clearAgentOwnershipCache();
@@ -298,6 +299,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('DesktopAccessModal', () => {
@@ -1469,6 +1471,72 @@ describe('DesktopAccessModal ownership', () => {
     renderWithStore(<DesktopAccessModalRenderer />, store);
     return store;
   };
+
+  it.each(['limits editor', 'browser pairing'])(
+    'keeps the %s mounted while rechecking expired ownership',
+    async (flow) => {
+      vi.useFakeTimers();
+      const connections = () => Response.json({ connections: [{ namespace: 'ab12cd34' }] });
+      listing = connections;
+      const agent = { userId: agentUserId, agentName: 'code', displayName: 'Code' };
+      const mx = makeRoomClient([agent], { viewerUserId });
+      let relaySignal: AbortSignal | undefined;
+      if (flow === 'limits editor') {
+        makeDesktopAccessMock(makeSnapshot());
+      } else {
+        mocks.macDevices = [{ device_id: 'MAC1', label: 'Test Mac', updated_at: 1000 }];
+        mocks.relayPairToMac.mockImplementation(
+          async (
+            _mx: MatrixClient,
+            _mac: MacDeviceEntry,
+            _id: string,
+            _name: string,
+            onState: (state: RelayPairState) => void,
+            signal: AbortSignal
+          ) => {
+            relaySignal = signal;
+            onState({ phase: 'awaiting_mac', sasCode: '123456' });
+            await new Promise<void>((resolve) =>
+              signal.addEventListener('abort', () => resolve(), { once: true })
+            );
+          }
+        );
+      }
+      renderWithStore(
+        <DesktopAccessModal mx={mx} agent={agent} runUia={vi.fn()} onClose={vi.fn()} />
+      );
+      await act(() => vi.advanceTimersByTimeAsync(0));
+
+      let assertActive: () => void;
+      if (flow === 'limits editor') {
+        fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
+        const draft = screen.getByRole('radio', { name: 'Allow control for 15 min' });
+        fireEvent.click(draft);
+        assertActive = () => {
+          expect(draft.isConnected).toBe(true);
+          expect(draft.getAttribute('aria-checked')).toBe('true');
+        };
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: 'Send to Test Mac' }));
+        const code = screen.getByText('123456');
+        assertActive = () => {
+          expect(code.isConnected).toBe(true);
+          expect(relaySignal?.aborted).toBe(false);
+        };
+      }
+
+      let finishRefresh!: (response: Response) => void;
+      const refresh = new Promise<Response>((resolve) => {
+        finishRefresh = resolve;
+      });
+      listing = () => refresh;
+      await act(() => vi.advanceTimersByTimeAsync(300_000));
+      expect(provision).toHaveBeenCalledTimes(2);
+      assertActive();
+      await act(async () => finishRefresh(connections()));
+      assertActive();
+    }
+  );
 
   it('opens consent directly for the only owned agent in a mixed room', async () => {
     makeDesktopAccessMock(makeSnapshot());
