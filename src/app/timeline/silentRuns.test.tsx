@@ -204,6 +204,11 @@ const defer = <T,>() => {
   return { promise, resolve, reject };
 };
 const deferPage = () => defer<Awaited<ReturnType<MatrixClient['fetchRelations']>>>();
+function ThreadAuditHistory({ room }: { room: Room }) {
+  const events = useThreadSilentRuns(room, ROOT);
+  const runs = useMemo(() => events.flatMap((item) => readSilentRun(item) ?? []), [events]);
+  return runs.length ? <SilentRunBreak runs={runs} /> : null;
+}
 const empty = { hiddenEventIds: new Set<string>() };
 const messageData = {
   approvalTimeline: empty,
@@ -391,6 +396,42 @@ describe('silent scheduled audits', () => {
     );
     expect(result.current.view.breaks.has('$live-thread-audit')).toBe(true);
     expect(decrypt.mock.calls.map(([item]) => item)).toEqual([beforeOpen, afterOpen]);
+  });
+
+  it('keeps a live audit hidden when a content-only redaction arrives before its key, after history is complete', async () => {
+    const { mx, room } = fixture();
+    const history = deferPage();
+    vi.spyOn(mx, 'fetchRelations').mockReturnValue(history.promise);
+    const key = defer<void>();
+    const id = '$pending-audit';
+    const encrypted = cipher(id, 10, reference());
+    const plaintext = run(id, 10, {}, reference());
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (item) => {
+      await item.attemptDecryption({
+        decryptEvent: async () => {
+          await key.promise;
+          return { clearEvent: wire(plaintext) };
+        },
+      } as never);
+      mx.emit(MatrixEventEvent.Decrypted, item);
+    });
+
+    render(<ThreadAuditHistory room={room} />);
+    await act(async () => history.resolve({ chunk: [] }));
+    act(() => room.getUnfilteredTimelineSet().addLiveEvent(encrypted, { addToState: false }));
+    expect(decrypt).toHaveBeenCalledWith(encrypted);
+    expect(encrypted.isBeingDecrypted()).toBe(true);
+    const redaction = event('$redacts-pending-audit', 20, 'm.room.redaction', { redacts: id });
+    expect(redaction.event.redacts).toBeUndefined();
+    act(() => {
+      mx.emit(ClientEvent.Event, redaction);
+    });
+    await act(async () => {
+      key.resolve();
+      await decrypt.mock.results[0]?.value;
+    });
+    expect(screen.queryByRole('button', { name: /silent check/ })).toBeNull();
+    expect(encrypted.isRedacted()).toBe(true);
   });
 
   it.each(['room', 'thread'])(
@@ -813,12 +854,7 @@ describe('silent scheduled audits', () => {
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [wire(audit)] });
     const onRoomRedaction = vi.fn();
     room.on(RoomEvent.Redaction, onRoomRedaction);
-    function AuditHistory() {
-      const events = useThreadSilentRuns(room, ROOT);
-      const runs = useMemo(() => events.flatMap((item) => readSilentRun(item) ?? []), [events]);
-      return runs.length ? <SilentRunBreak runs={runs} /> : null;
-    }
-    const view = render(<AuditHistory />);
+    const view = render(<ThreadAuditHistory room={room} />);
     fireEvent.click(await screen.findByRole('button', { name: /1 silent check/ }));
     expect(screen.getByText('Sample recovered prompt')).toBeTruthy();
     const target = room.getKnownEvent('$recovered');

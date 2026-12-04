@@ -111,6 +111,11 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       }
       return event;
     };
+    const track = (event: MatrixEvent, id: string) => {
+      const target = register(event, id);
+      detached.set(id, target);
+      return catchUpRedactions(target, id);
+    };
     const remember = (event: MatrixEvent) => {
       const run = readSilentRun(event);
       if (
@@ -132,16 +137,19 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       if (event.getRoomId() !== room.roomId) return false;
       if (matchesEnum(event.getWireType(), EventType.RoomRedaction)) return onRedaction(event);
       if (remember(event)) return true;
+      const id = event.getId();
       if (
+        id &&
         event.isEncrypted() &&
         !event.getClearContent() &&
         !event.isRedacted() &&
-        !deleted.has(event.getId() ?? '') &&
+        !deleted.has(id) &&
         !requested.has(event) &&
         silentRunWireReference(event) === threadId
       ) {
         requested.add(event);
-        void mx.decryptEventIfNeeded(event).catch(() => undefined);
+        const target = track(event, id);
+        if (!target.isRedacted()) void mx.decryptEventIfNeeded(target).catch(() => undefined);
       }
       return false;
     };
@@ -184,12 +192,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
               !byId.has(id) &&
               (type === SILENT_SCHEDULE_RUN_EVENT_TYPE || isSilentScheduledContent(content))
           )
-          .map((raw) => {
-            const id = raw.event_id;
-            const target = register(map({ ...raw, room_id: room.roomId }), id);
-            detached.set(id, target);
-            return catchUpRedactions(target, id);
-          })
+          .map((raw) => track(map({ ...raw, room_id: room.roomId }), raw.event_id))
           .filter((event) => !event.isRedacted());
         // eslint-disable-next-line no-await-in-loop
         await Promise.allSettled(events.map((event) => mx.decryptEventIfNeeded(event)));
