@@ -98,6 +98,13 @@ const addHtmlUrls = (html: string, urls: Set<string>): void => {
         text += ' ';
         continue;
       }
+      if (name === 'details' && !('open' in attribs)) {
+        const summary = children.find((child) => isTag(child) && child.name === 'summary');
+        text += ' ';
+        if (summary) walk([summary]);
+        text += ' ';
+        continue;
+      }
       const href = name === 'a' ? attribs.href : undefined;
       if (href) {
         // A link label is not a destination, even if it looks like a different URL.

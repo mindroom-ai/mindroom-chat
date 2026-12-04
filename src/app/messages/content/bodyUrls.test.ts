@@ -68,6 +68,21 @@ describe('getBodyUrls', () => {
     expect(getBodyUrls('https://secret.example/', html)).toEqual([]);
   });
 
+  it.each([
+    [
+      '<details><summary>See <a href="https://visible.example/">info</a></summary>' +
+        '<p><a href="https://hidden.example/">hidden</a></p></details>',
+      ['https://visible.example/'],
+    ],
+    ['<details><p>https://hidden.example/</p></details>', []],
+    [
+      '<details open><summary>Info</summary><p><a href="https://visible.example/">shown</a></p></details>',
+      ['https://visible.example/'],
+    ],
+  ])('previews only visible disclosure links in %s', (html, urls) => {
+    expect(getBodyUrls('', html)).toEqual(urls);
+  });
+
   it.each(['style', 'script', 'textarea', 'option', 'noscript', 'iframe', 'template'])(
     'skips the contents of %s',
     (tag) => {
