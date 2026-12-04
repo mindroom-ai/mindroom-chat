@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { desktopAccountKey } from '../lib/desktopAccountKey';
 import type {
+  DesktopAccessAccountSnapshot,
   DesktopAccessControllerConfig,
   DesktopAccessShellPending,
   DesktopAccessSnapshot,
@@ -37,6 +39,8 @@ const makeSnapshot = (
   pending: DesktopAccessShellPending | null,
   controllers: DesktopAccessControllerConfig[] = [pairedController('legacy')]
 ): DesktopAccessSnapshot => ({
+  supportsMultiAccount: false,
+  accounts: {},
   availability: 'available',
   helperRunning: true,
   helperError: null,
@@ -89,6 +93,32 @@ const makeSnapshot = (
   },
   relaunchRequired: false,
   browserExtension: null,
+});
+
+const makeAccount = (
+  homeserver: string,
+  userId: string,
+  pending: DesktopAccessShellPending | null,
+  controller: DesktopAccessControllerConfig
+): DesktopAccessAccountSnapshot => {
+  const { status, consent } = makeSnapshot(pending, [controller]);
+  if (!status) throw new Error('Test slot is missing status');
+  return {
+    accountKey: desktopAccountKey(homeserver, userId),
+    homeserver,
+    userId,
+    status: { ...status, pairing: { ...status.pairing, homeserver, user_id: userId } },
+    consent,
+  };
+};
+
+const makeMultiSnapshot = (
+  legacyPending: DesktopAccessShellPending | null,
+  ...accounts: DesktopAccessAccountSnapshot[]
+): DesktopAccessSnapshot => ({
+  ...makeSnapshot(legacyPending),
+  supportsMultiAccount: true,
+  accounts: Object.fromEntries(accounts.map((account) => [account.accountKey, account] as const)),
 });
 
 const installBridge = (
@@ -149,6 +179,127 @@ const lineNumbers = (preview: Element) =>
   Array.from(preview.querySelectorAll('[data-line]'), (gutter) => gutter.getAttribute('data-line'));
 
 describe('ShellApprovalView', () => {
+  it('identifies the account and controller of the selected pending command and sends its key', async () => {
+    const command = { command_id: 'cmd-1', approval_id: 'approval-1', cwd: '/tmp/demo' };
+    const pending = { ...command, command: 'echo first' };
+    const controller = pairedController('first');
+    const first = makeAccount(
+      'https://matrix.example.org',
+      '@demo:example.org',
+      pending,
+      controller
+    );
+    const second = makeAccount(
+      'https://matrix.example.org',
+      '@sample:example.org',
+      { ...command, command: 'echo second' },
+      pairedController('second')
+    );
+    installBridge(null);
+    mocks.status.mockResolvedValue({
+      ok: true,
+      value: makeMultiSnapshot({ ...command, command: 'echo legacy' }, first, second),
+    });
+    await act(async () => {
+      render(<ShellApprovalView />);
+    });
+
+    const account = screen.getByTestId('shell-approval-account-id');
+    expect(account.textContent).toBe(first.userId);
+    expect(account.parentElement?.textContent).toBe(`Account: ${first.userId}`);
+    expect(screen.getByTestId('shell-approval-controller-id').textContent).toBe(controller.user_id);
+    expect(screen.getByTestId('shell-approval-command').textContent).toBe('echo first');
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Approve once' }));
+    });
+    expect(mocks.decideShell).toHaveBeenCalledExactlyOnceWith(
+      { commandId: command.command_id, approvalId: command.approval_id, approved: true },
+      first.accountKey
+    );
+  });
+
+  it('cannot approve a controller found only in another account', async () => {
+    const pending = {
+      command_id: 'cmd-1',
+      command: 'echo demo',
+      cwd: '/tmp/demo',
+      controller_key: 'controller-other',
+    };
+    const first = makeAccount(
+      'https://matrix.example.org',
+      '@demo:example.org',
+      pending,
+      pairedController('first')
+    );
+    const other = pairedController('other');
+    const second = makeAccount('https://matrix.example.org', '@sample:example.org', null, other);
+    installBridge(null);
+    mocks.status.mockResolvedValue({
+      ok: true,
+      value: { ...makeMultiSnapshot(null, first, second), status: second.status },
+    });
+    await act(async () => {
+      render(<ShellApprovalView />);
+    });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.queryByTestId('shell-approval-controller-id')).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/ }).disabled).toBe(
+      true
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    });
+    expect(mocks.decideShell).toHaveBeenCalledExactlyOnceWith(
+      { commandId: pending.command_id, approved: false },
+      first.accountKey
+    );
+  });
+
+  it('requires a new review when account keys differ despite identical approval and user IDs', async () => {
+    const pending = {
+      command_id: 'cmd-1',
+      approval_id: 'approval-1',
+      command: 'echo demo',
+      cwd: '/tmp/demo',
+    };
+    const controller = pairedController('shared');
+    const userId = '@demo:example.org';
+    const first = makeAccount('https://matrix.example.org', userId, pending, controller);
+    const second = makeAccount('https://other.example.org', userId, pending, controller);
+    installBridge(null);
+    mocks.status.mockResolvedValue({ ok: true, value: makeMultiSnapshot(null, first) });
+    await act(async () => {
+      render(<ShellApprovalView />);
+    });
+    const approve = () => screen.getByRole<HTMLButtonElement>('button', { name: /Approve once/ });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(approve().disabled).toBe(false);
+
+    mocks.status.mockResolvedValue({ ok: true, value: makeMultiSnapshot(null, second) });
+    await act(async () => {
+      mocks.shellListeners.forEach((listener) => listener({ type: 'desktop-access-status' }));
+    });
+    expect(approve().disabled).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(approve().disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(approve());
+    });
+    expect(mocks.decideShell).toHaveBeenCalledExactlyOnceWith(
+      { commandId: pending.command_id, approvalId: pending.approval_id, approved: true },
+      second.accountKey
+    );
+  });
+
   it('preserves command line breaks and ASCII spaces while visibly escaping hidden text', async () => {
     await renderPending({
       command: 'echo ok\\nlit\rnext\n\t\x1b[31mhi\u00ad\u200b\u202e\u{e0061}\n',
@@ -156,6 +307,7 @@ describe('ShellApprovalView', () => {
       agent_name: 'demo  assistant',
     });
 
+    expect(screen.queryByTestId('shell-approval-account-id')).toBeNull();
     const preview = screen.getByTestId('shell-approval-command');
     expect(preview.textContent).toBe(
       'echo ok\\nlit\\rnext\n\\t\\x1b[31mhi\\xad\\u200b\\u202e\\u{e0061}\n'

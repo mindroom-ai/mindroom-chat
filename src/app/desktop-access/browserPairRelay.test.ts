@@ -10,6 +10,7 @@ import {
   type ReceivedToDeviceMessage,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { desktopAccountKey } from '../lib/desktopAccountKey';
 import type {
   DesktopAccessBridge,
   DesktopAccessSnapshot,
@@ -56,6 +57,7 @@ type DeviceSpec = {
 };
 
 const USER_ID = '@bas:mindroom.chat';
+const ACCOUNT_KEY = desktopAccountKey('https://mindroom.chat', USER_ID);
 const AGENT_USER = '@mindroom_general:mindroom.chat';
 const MAC_DEVICE: DeviceSpec = {
   userId: USER_ID,
@@ -234,6 +236,8 @@ const createRelayNetwork = (devices: DeviceSpec[]) => {
 };
 
 const makeReadySnapshot = (): DesktopAccessSnapshot => ({
+  supportsMultiAccount: false,
+  accounts: {},
   availability: 'available',
   helperRunning: true,
   helperError: null,
@@ -310,6 +314,7 @@ const installMacBridge = () => {
     finishSetup: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     updateLimits: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     removeController: vi.fn(async () => ({ ok: true as const, value: snapshot })),
+    revokeAccount: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     revokeAll: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     requestPermission: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
@@ -660,11 +665,14 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       expect(macSnapshot).toBeDefined();
       if (version === 2) expect(verifyOnMac).toHaveBeenCalledTimes(4);
       expect(desktopAccess.pair).toHaveBeenCalledTimes(1);
-      expect(desktopAccess.finishSetup).toHaveBeenCalledWith({
-        controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "ed-agent"]',
-        agentName: 'general',
-        mode: 'full',
-      });
+      expect(desktopAccess.finishSetup).toHaveBeenCalledWith(
+        {
+          controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "ed-agent"]',
+          agentName: 'general',
+          mode: 'full',
+        },
+        desktopAccountKey(homeserver, macDevice.userId)
+      );
       expect(store.get(incomingPairInviteAtom)).toBeNull();
       expect(states.map((s) => s.phase)).toEqual([
         'requesting_offer',
@@ -780,12 +788,14 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     expect(desktopAccess.pair).toHaveBeenCalledWith(
       expect.objectContaining({
         allowedAgentNames: ['writer'],
-      })
+      }),
+      ACCOUNT_KEY
     );
     expect(desktopAccess.finishSetup).toHaveBeenCalledWith(
       expect.objectContaining({
         agentName: 'writer',
-      })
+      }),
+      ACCOUNT_KEY
     );
     unmount();
   });
@@ -1236,7 +1246,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     }
   });
 
-  it('opens the setup authorization on the Mac before the helper claims the invite', async () => {
+  it('authorizes and rolls back the claimed slot without clearing another account’s invite', async () => {
     const { desktopAccess } = installMacBridge();
     const net = createRelayNetwork([MAC_DEVICE, BROWSER_DEVICE, AGENT_DEVICE]);
     const mac = net.makeNode(MAC_DEVICE);
@@ -1265,6 +1275,13 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       receivedAt: Date.now(),
     };
 
+    const store = createStore();
+    const otherInvite = {
+      ...incoming,
+      invite: { ...incoming.invite, homeserver: 'https://other.example.org' },
+    };
+    store.set(incomingPairInviteAtom, otherInvite);
+
     // Nobody answers for the browser, so the approval ends at the confirmation it waits for.
     await expect(
       approveIncomingPairInvite(
@@ -1274,19 +1291,21 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         'full',
         undefined,
         { confirmTimeoutMs: 30 },
-        createStore()
+        store
       )
     ).rejects.toThrow(/timed out/i);
 
-    expect(desktopAccess.beginSetup).toHaveBeenCalledTimes(1);
+    expect(desktopAccess.beginSetup).toHaveBeenCalledExactlyOnceWith(ACCOUNT_KEY);
     const [began] = vi.mocked(desktopAccess.beginSetup).mock.invocationCallOrder;
     const [status] = vi.mocked(desktopAccess.status).mock.invocationCallOrder;
     const [paired] = vi.mocked(desktopAccess.pair).mock.invocationCallOrder;
     expect(began).toBeLessThan(status ?? 0);
     expect(began).toBeLessThan(paired ?? 0);
     expect(desktopAccess.abortSetup).toHaveBeenCalledWith(
-      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "ed-agent"]'
+      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "ed-agent"]',
+      ACCOUNT_KEY
     );
     expect(desktopAccess.finishSetup).not.toHaveBeenCalled();
+    expect(store.get(incomingPairInviteAtom)).toBe(otherInvite);
   });
 });

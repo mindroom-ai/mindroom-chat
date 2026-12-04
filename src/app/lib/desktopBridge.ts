@@ -106,6 +106,8 @@ export type DesktopAccessShellPending = {
   requester_id?: string;
   agent_name?: string;
   controller_key?: string;
+  account_key?: string;
+  account_user_id?: string;
   expires_at_ms?: number;
 };
 
@@ -179,13 +181,28 @@ export type DesktopAccessHelperStatus = {
   browser?: DesktopAccessBrowserStatus;
 };
 
+export type DesktopAccessDeviceStatus = DesktopAccessHelperStatus & {
+  capabilities?: string[];
+  accounts?: Record<string, DesktopAccessHelperStatus>;
+};
+
 export type DesktopAccessConsentRecord = {
   mode: 'full';
   grantedAt: number;
   agentName?: string;
 };
 
+export type DesktopAccessAccountSnapshot = {
+  accountKey: string;
+  homeserver: string;
+  userId: string;
+  status: DesktopAccessHelperStatus;
+  consent: Record<string, DesktopAccessConsentRecord>;
+};
+
 export type DesktopAccessSnapshot = {
+  supportsMultiAccount: boolean;
+  accounts: Record<string, DesktopAccessAccountSnapshot>;
   availability: DesktopAccessAvailability;
   helperRunning: boolean;
   helperError: string | null;
@@ -286,17 +303,32 @@ export type DesktopAccessBridge = {
    * `finishSetup` still pass when the steps before them (the agent's setup offer, sign-in) outlast
    * the few seconds a click counts for. Call it first, before any waiting.
    */
-  beginSetup: () => Promise<DesktopResult<void>>;
-  login: (request: DesktopAccessLoginRequest) => Promise<DesktopResult<DesktopAccessSnapshot>>;
-  pair: (request: DesktopAccessPairRequest) => Promise<DesktopResult<DesktopAccessPairResult>>;
-  abortSetup: (controllerKey: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  beginSetup: (accountKey?: string) => Promise<DesktopResult<void>>;
+  login: (
+    request: DesktopAccessLoginRequest,
+    accountKey?: string
+  ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  pair: (
+    request: DesktopAccessPairRequest,
+    accountKey?: string
+  ) => Promise<DesktopResult<DesktopAccessPairResult>>;
+  abortSetup: (
+    controllerKey: string,
+    accountKey?: string
+  ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   finishSetup: (
-    request: DesktopAccessFinishSetupRequest
+    request: DesktopAccessFinishSetupRequest,
+    accountKey?: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   updateLimits: (
-    request: DesktopAccessUpdateLimitsRequest
+    request: DesktopAccessUpdateLimitsRequest,
+    accountKey?: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
-  removeController: (controllerKey: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  removeController: (
+    controllerKey: string,
+    accountKey?: string
+  ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  revokeAccount: (accountKey: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   revokeAll: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
   requestPermission: (
     permission: 'accessibility' | 'screen_recording'
@@ -305,21 +337,27 @@ export type DesktopAccessBridge = {
   listInstalledApps: () => Promise<DesktopResult<InstalledMacApp[]>>;
   pickFolder: () => Promise<DesktopResult<string | null>>;
   decideShell: (
-    request: DesktopShellDecisionRequest
+    request: DesktopShellDecisionRequest,
+    accountKey?: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
-  killShellHandle: (handle: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  killShellHandle: (
+    handle: string,
+    accountKey?: string
+  ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   setBrowserConfig: (
-    request: DesktopAccessSetBrowserConfigRequest
+    request: DesktopAccessSetBrowserConfigRequest,
+    accountKey?: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
-  browserConnect: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
-  browserDisconnect: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  browserConnect: (accountKey?: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  browserDisconnect: (accountKey?: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   openBrowserExtensionDir: () => Promise<DesktopResult<DesktopAccessOpenExtensionDirResult>>;
 };
 
 export type DesktopShellApprovalBridge = {
   status: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
   decideShell: (
-    request: DesktopShellDecisionRequest
+    request: DesktopShellDecisionRequest,
+    accountKey?: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
 };
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { getClientConfig } from '../config/useClientConfig';
+import { normalizeHomeserverUrl } from '../lib/desktopAccountKey';
 import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import {
   BrowserProvisioningNetworkError,
@@ -51,8 +52,8 @@ const requestContext = (mx: MatrixClient) => {
   const baseUrl = mx.getHomeserverUrl();
   const accessToken = mx.getAccessToken() ?? undefined;
   if (!userId || !baseUrl || !accessToken) throw new Error('Account is no longer signed in.');
-  const { origin: sessionOrigin, protocol } = new URL(baseUrl);
-  if (protocol !== 'https:' && protocol !== 'http:') throw new Error('Invalid homeserver URL.');
+  const homeserver = normalizeHomeserverUrl(baseUrl);
+  const { origin: sessionOrigin } = new URL(homeserver);
   const hosted = getMxIdServer(userId)?.toLowerCase() === 'mindroom.chat';
   const sidebar = getClientConfig()?.sidebar;
   const override = sidebar?.mindRoomProvisioningUrl;
@@ -65,7 +66,7 @@ const requestContext = (mx: MatrixClient) => {
   const authenticatedProvisioning = canAuthenticate ? provisioningBaseUrl : undefined;
   const provisioning = authenticatedProvisioning ?? sessionOrigin;
   const required = hosted || Boolean(override && authenticatedProvisioning);
-  const key = `${userId}\0${sessionOrigin}\0${provisioning}\0${required}`;
+  const key = `${userId}\0${homeserver}\0${provisioning}\0${required}`;
   let tokenRequest: Promise<string> | undefined;
   const openId = async (signal: AbortSignal): Promise<string> => {
     signal.throwIfAborted();

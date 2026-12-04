@@ -30,6 +30,7 @@ type ChooseLimitsFormProps = {
   agentUserId: string;
   snapshot: DesktopAccessSnapshot | null;
   controllerKey?: string;
+  supportsMultiAccount?: boolean;
   reviewingResume?: boolean;
   busy?: boolean;
   error?: string | null;
@@ -169,12 +170,13 @@ function ChoiceGroup<V extends string>({
   );
 }
 
-/** Granular per-agent control/shell approval limits and Mac-wide shared apps, folders & shell toggles. */
+/** Per-agent control/shell approval limits and apps, folders & shell shared by the account. */
 export function ChooseLimitsForm({
   agentName,
   agentUserId,
   snapshot,
   controllerKey,
+  supportsMultiAccount = false,
   reviewingResume = false,
   busy = false,
   error = null,
@@ -400,17 +402,27 @@ export function ChooseLimitsForm({
         <div className={css.LimitsSection} data-testid="limits-shared-section">
           <Box direction="Column" gap="100">
             <Text size="L400" style={{ fontWeight: 600 }}>
-              {dt(
-                'featureUi.desktopAccess.limits.sharedHeading',
-                'Shared apps, folders & shell on this Mac (applies to all paired agents)'
-              )}
+              {supportsMultiAccount
+                ? dt(
+                    'featureUi.desktopAccess.limits.accountSharedHeading',
+                    'Shared apps, folders & shell (applies to all paired agents for this account)'
+                  )
+                : dt(
+                    'featureUi.desktopAccess.limits.sharedHeading',
+                    'Shared apps, folders & shell on this Mac (applies to all paired agents)'
+                  )}
             </Text>
             {enablesSharedCapabilities ? (
               <Text size="T200" priority="400">
-                {dt(
-                  'featureUi.desktopAccess.limits.sharedFullAccessEnables',
-                  'Saving Full Access turns on shell commands and full-screen access on this Mac. These settings apply to all paired agents.'
-                )}
+                {supportsMultiAccount
+                  ? dt(
+                      'featureUi.desktopAccess.limits.accountSharedFullAccessEnables',
+                      'Saving Full Access turns on shell commands and full-screen access for all paired agents for this account.'
+                    )
+                  : dt(
+                      'featureUi.desktopAccess.limits.sharedFullAccessEnables',
+                      'Saving Full Access turns on shell commands and full-screen access on this Mac. These settings apply to all paired agents.'
+                    )}
               </Text>
             ) : (
               sharedCapabilitiesLocked && (

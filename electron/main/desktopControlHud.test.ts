@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type {
   DesktopAccessActiveAction,
   DesktopAccessHelperStatus,
@@ -106,6 +107,8 @@ const makeSnapshot = (options?: {
         };
 
   return {
+    supportsMultiAccount: false,
+    accounts: {},
     availability: options?.availability ?? 'available',
     helperRunning: options?.helperRunning ?? true,
     helperError: null,
@@ -138,6 +141,26 @@ const makeActiveSnapshot = (
             },
           },
   });
+
+const makeMultiSnapshot = (...slots: DesktopAccessSnapshot[]): DesktopAccessSnapshot => ({
+  ...makeSnapshot({ status: null }),
+  supportsMultiAccount: true,
+  accounts: Object.fromEntries(
+    slots.flatMap(({ status, consent }, index) => {
+      const homeserver = 'https://matrix.example.org';
+      const userId = `@account-${index}:example.org`;
+      const accountKey = desktopAccountKey(homeserver, userId);
+      if (!status) return [];
+      const slotStatus = {
+        ...status,
+        pairing: { ...status.pairing, homeserver, user_id: userId },
+      };
+      return [
+        [accountKey, { accountKey, homeserver, userId, status: slotStatus, consent }],
+      ] as const;
+    })
+  ),
+});
 
 const makeFakeTimers = () => {
   let now = 0;
@@ -288,6 +311,54 @@ describe('deriveDesktopControlHudState', () => {
         stopHint: '',
       });
     }
+  });
+
+  it('shows idle control from any modern slot and summarizes simultaneous targets', () => {
+    const inactive = makeActiveSnapshot(
+      { label: 'Unrelated' },
+      { status: { bridge: { state: 'stopped' }, authority: { control_available: false } } }
+    );
+    const observing = makeSnapshot({ status: { bridge: { state: 'observe_only' } } });
+    const idleControl = makeSnapshot();
+    const safari = makeActiveSnapshot({ app_id: 'com.apple.Safari' });
+    const notes = makeActiveSnapshot('click', {
+      status: {
+        config: { allowed_app_ids: ['com.apple.Notes'] },
+        authority: { control_scope: 'saved_apps' },
+      },
+    });
+    const options = { platform: 'darwin' } as const;
+
+    expect(
+      deriveDesktopControlHudState(
+        { ...makeMultiSnapshot(inactive, observing), status: safari.status },
+        options
+      ).visible
+    ).toBe(false);
+    expect(
+      deriveDesktopControlHudState(makeMultiSnapshot(observing, idleControl), options)
+    ).toEqual({
+      visible: true,
+      label: 'Control enabled',
+      stopHint: '⌘⇧Esc',
+    });
+    expect(
+      deriveDesktopControlHudState(makeMultiSnapshot(inactive, idleControl, notes), options)
+    ).toEqual({
+      visible: true,
+      label: 'Controlling Notes',
+      stopHint: '⌘⇧Esc',
+    });
+    expect(deriveDesktopControlHudState(makeMultiSnapshot(notes, notes), options).label).toBe(
+      'Controlling Notes'
+    );
+    expect(deriveDesktopControlHudState(makeMultiSnapshot(safari, notes), options).label).toBe(
+      'Controlling multiple targets'
+    );
+    expect(
+      deriveDesktopControlHudState({ ...makeMultiSnapshot(safari), helperRunning: false }, options)
+        .visible
+    ).toBe(false);
   });
 
   it('returns computer-scope labels and platform shortcut hints for macOS and Linux while acting', () => {
@@ -688,6 +759,39 @@ describe('createDesktopControlHud', () => {
     expect(hud.isVisible()).toBe(true);
     expect(registerStopShortcut).toHaveBeenCalledTimes(2);
     expect(fakeWin.showInactive).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the Stop shortcut for idle control outside the top projection', () => {
+    const fakeWin = makeFakeHudWindow();
+    const timers = makeFakeTimers();
+    const onStop = vi.fn();
+    const registerStopShortcut = vi.fn((_callback: () => void) => true);
+    const unregisterStopShortcut = vi.fn();
+    const hud = createDesktopControlHud({
+      onStop,
+      createWindow: () => fakeWin,
+      registerStopShortcut,
+      unregisterStopShortcut,
+      getPrimaryDisplayWorkArea: () => workArea,
+      setTimeout: timers.setTimeout,
+      clearTimeout: timers.clearTimeout,
+    });
+    const stopped = makeSnapshot({ status: null });
+    const idle = makeSnapshot();
+    hud.update(makeMultiSnapshot(stopped, makeActiveSnapshot()));
+    expect(hud.isVisible()).toBe(true);
+    hud.update(makeMultiSnapshot(stopped, idle));
+    expect(hud.isVisible()).toBe(true);
+    expect(timers.pendingCount()).toBe(0);
+    expect(unregisterStopShortcut).not.toHaveBeenCalled();
+
+    registerStopShortcut.mock.calls[0]?.[0]();
+    expect(onStop).toHaveBeenCalledTimes(1);
+    hud.update(makeMultiSnapshot(stopped, stopped));
+    expect(hud.isVisible()).toBe(false);
+    expect(timers.pendingCount()).toBe(0);
+    expect(unregisterStopShortcut).toHaveBeenCalledTimes(1);
+    hud.dispose();
   });
 
   it('keeps the HUD until acknowledged revocation and hides immediately on revoke, exit, or dispose', () => {

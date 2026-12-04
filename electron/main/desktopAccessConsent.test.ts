@@ -2,12 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import {
   bindingFromStatus,
+  clearAccountConsent,
   clearAllConsent,
   clearControllerConsent,
   consentFilePath,
   emptyConsent,
+  hasAnyConsent,
   isControllerFullAccessForStatus,
   loadConsent,
   pruneStaleConsent,
@@ -36,6 +39,15 @@ const binding = {
   allowedRequesterIds: ['@a:example.test', '@b:example.test'],
   allowedAgentNames: ['code', 'general'],
 };
+const accountKey = desktopAccountKey(binding.session.homeserver, binding.session.userId);
+const secondBinding = {
+  ...binding,
+  session: { ...binding.session, userId: '@second:example.test', deviceId: 'DEVICE-2' },
+};
+const secondAccountKey = desktopAccountKey(
+  secondBinding.session.homeserver,
+  secondBinding.session.userId
+);
 const status = normalizeHelperStatus({
   config: {
     state: 'ready',
@@ -57,12 +69,14 @@ describe('desktopAccessConsent', () => {
   it('returns empty consent when the file is missing', () => {
     const dir = makeTempDir();
     expect(loadConsent(dir)).toEqual(emptyConsent());
-    expect(isControllerFullAccessForStatus(loadConsent(dir), status, 'ctrl-1')).toBe(false);
+    expect(isControllerFullAccessForStatus(loadConsent(dir), accountKey, status, 'ctrl-1')).toBe(
+      false
+    );
   });
 
   it('writes atomically with mode 0600 and persists per-controller grants and login item state', () => {
     const dir = makeTempDir();
-    const saved = setControllerFullAccess(dir, 'ctrl-1', {
+    const saved = setControllerFullAccess(dir, accountKey, 'ctrl-1', {
       binding: { ...binding, allowedAgentNames: ['general', 'code', 'general'] },
       agentName: 'General',
       managedLoginItem: true,
@@ -70,37 +84,44 @@ describe('desktopAccessConsent', () => {
     });
 
     expect(saved).toEqual({
-      v: 2,
+      v: 3,
       managedLoginItem: true,
-      controllers: {
-        'ctrl-1': { mode: 'full', grantedAt: 1_700_000_000_000, agentName: 'General', binding },
+      accounts: {
+        [accountKey]: {
+          controllers: {
+            'ctrl-1': { mode: 'full', grantedAt: 1_700_000_000_000, agentName: 'General', binding },
+          },
+        },
       },
     });
     expect(loadConsent(dir)).toEqual(saved);
-    expect(isControllerFullAccessForStatus(saved, status, 'ctrl-1')).toBe(true);
-    expect(isControllerFullAccessForStatus(saved, status, 'ctrl-2')).toBe(false);
-    expect(isControllerFullAccessForStatus(saved, null, 'ctrl-1')).toBe(false);
+    expect(isControllerFullAccessForStatus(saved, accountKey, status, 'ctrl-1')).toBe(true);
+    expect(isControllerFullAccessForStatus(saved, accountKey, status, 'ctrl-2')).toBe(false);
+    expect(isControllerFullAccessForStatus(saved, accountKey, null, 'ctrl-1')).toBe(false);
 
     const publicMap = {
       'ctrl-1': { mode: 'full', grantedAt: 1_700_000_000_000, agentName: 'General' },
     };
-    expect(toPublicConsentMap(saved, null)).toEqual(publicMap);
-    expect(toPublicConsentMap(saved, status)).toEqual(publicMap);
+    expect(toPublicConsentMap(saved, accountKey, null)).toEqual(publicMap);
+    expect(toPublicConsentMap(saved, accountKey, status)).toEqual(publicMap);
 
     const filePath = consentFilePath(dir);
     expect(fs.statSync(filePath).mode & 0o777).toBe(0o600);
     expect(fs.readdirSync(dir)).toEqual(['desktop-access-consent.json']);
 
-    const afterSecond = setControllerFullAccess(dir, 'ctrl-2', {
+    const afterSecond = setControllerFullAccess(dir, accountKey, 'ctrl-2', {
       binding,
       agentName: 'Code',
       now: 1_700_000_001_000,
     });
     expect(afterSecond.managedLoginItem).toBe(true);
-    expect(Object.keys(afterSecond.controllers)).toEqual(['ctrl-1', 'ctrl-2']);
+    expect(Object.keys(afterSecond.accounts[accountKey]!.controllers)).toEqual([
+      'ctrl-1',
+      'ctrl-2',
+    ]);
 
-    const afterClearOne = clearControllerConsent(dir, 'ctrl-1');
-    expect(Object.keys(afterClearOne.controllers)).toEqual(['ctrl-2']);
+    const afterClearOne = clearControllerConsent(dir, accountKey, 'ctrl-1');
+    expect(Object.keys(afterClearOne.accounts[accountKey]!.controllers)).toEqual(['ctrl-2']);
 
     const { previous, current } = clearAllConsent(dir);
     expect(previous.managedLoginItem).toBe(true);
@@ -118,32 +139,102 @@ describe('desktopAccessConsent', () => {
     const legacyStatus = structuredClone(status);
     legacyStatus.config.controllers[0]!.pairing_id = null;
     expect(bindingFromStatus(legacyStatus, 'ctrl-1')).toBeNull();
-    const saved = setControllerFullAccess(makeTempDir(), 'ctrl-1', { binding });
-    expect(isControllerFullAccessForStatus(saved, legacyStatus, 'ctrl-1')).toBe(false);
+    const saved = setControllerFullAccess(makeTempDir(), accountKey, 'ctrl-1', { binding });
+    expect(isControllerFullAccessForStatus(saved, accountKey, legacyStatus, 'ctrl-1')).toBe(false);
+  });
+
+  it('isolates duplicate controller keys across accounts, including clearing the last grant', () => {
+    const dir = makeTempDir();
+    setControllerFullAccess(dir, accountKey, 'ctrl-1', {
+      binding,
+      now: 100,
+      managedLoginItem: true,
+    });
+    const saved = setControllerFullAccess(dir, secondAccountKey, 'ctrl-1', {
+      binding: secondBinding,
+      now: 200,
+    });
+    const secondStatus = {
+      ...status,
+      pairing: {
+        ...status.pairing,
+        user_id: secondBinding.session.userId,
+        device_id: secondBinding.session.deviceId,
+      },
+    };
+    expect(isControllerFullAccessForStatus(saved, accountKey, secondStatus, 'ctrl-1')).toBe(false);
+    expect(isControllerFullAccessForStatus(saved, secondAccountKey, status, 'ctrl-1')).toBe(false);
+    expect(isControllerFullAccessForStatus(saved, secondAccountKey, secondStatus, 'ctrl-1')).toBe(
+      true
+    );
+    expect(toPublicConsentMap(saved, accountKey, null)).toEqual({
+      'ctrl-1': { mode: 'full', grantedAt: 100 },
+    });
+    expect(toPublicConsentMap(saved, secondAccountKey, null)).toEqual({
+      'ctrl-1': { mode: 'full', grantedAt: 200 },
+    });
+
+    expect(hasAnyConsent(saved)).toBe(true);
+    const afterClearAccount = clearAccountConsent(dir, accountKey);
+    expect(Object.keys(afterClearAccount.accounts)).toEqual([secondAccountKey]);
+    expect(hasAnyConsent(afterClearAccount)).toBe(true);
+    expect(afterClearAccount.managedLoginItem).toBe(true);
+    expect(clearAccountConsent(dir, accountKey)).toEqual(afterClearAccount);
+    const afterClearController = clearControllerConsent(dir, secondAccountKey, 'ctrl-1');
+    expect(afterClearController).toEqual({ ...emptyConsent(), managedLoginItem: true });
+    expect(hasAnyConsent(afterClearController)).toBe(false);
+    expect(loadConsent(dir)).toEqual(afterClearController);
+  });
+
+  it('rejects invalid and mismatched scope keys without changing consent', () => {
+    const dir = makeTempDir();
+    const saved = setControllerFullAccess(dir, accountKey, 'ctrl-1', { binding });
+    expect(() => setControllerFullAccess(dir, '__proto__', 'ctrl-1', { binding })).toThrow(
+      'Invalid account key'
+    );
+    expect(() => setControllerFullAccess(dir, secondAccountKey, 'ctrl-1', { binding })).toThrow(
+      'Invalid pairing binding'
+    );
+    expect(clearControllerConsent(dir, '__proto__', 'ctrl-1')).toEqual(saved);
+    expect(clearAccountConsent(dir, '__proto__')).toEqual(saved);
+    expect(isControllerFullAccessForStatus(saved, '__proto__', status, 'ctrl-1')).toBe(false);
+    expect(toPublicConsentMap(saved, '__proto__', null)).toEqual({});
+    expect(loadConsent(dir)).toEqual(saved);
   });
 
   it('prunes only mismatches, clears missing configurations, and leaves invalid ones untouched', () => {
     const dir = makeTempDir();
-    setControllerFullAccess(dir, 'ctrl-1', { binding, managedLoginItem: true });
-    const saved = setControllerFullAccess(dir, 'ctrl-2', {
+    setControllerFullAccess(dir, accountKey, 'ctrl-1', { binding, managedLoginItem: true });
+    setControllerFullAccess(dir, accountKey, 'ctrl-2', {
       binding: { ...binding, pairingId: 'old' },
+    });
+    const saved = setControllerFullAccess(dir, secondAccountKey, 'ctrl-1', {
+      binding: secondBinding,
     });
     const invalid = { ...status, config: { ...status.config, state: 'invalid' as const } };
     const invalidSession = { ...status, pairing: { ...status.pairing, session_state: 'invalid' } };
     for (const unreadable of [invalid, invalidSession]) {
-      expect(pruneStaleConsent(dir, unreadable)).toEqual({
+      expect(pruneStaleConsent(dir, accountKey, unreadable)).toEqual({
         store: saved,
         pruned: false,
         wasManaged: true,
         prunedKeys: [],
       });
-      expect(toPublicConsentMap(saved, unreadable)).toEqual({});
+      expect(toPublicConsentMap(saved, accountKey, unreadable)).toEqual({});
     }
     expect(loadConsent(dir)).toEqual(saved);
-    expect(Object.keys(toPublicConsentMap(saved, status))).toEqual(['ctrl-1']);
-    const ready = pruneStaleConsent(dir, status);
+    expect(Object.keys(toPublicConsentMap(saved, accountKey, status))).toEqual(['ctrl-1']);
+    const ready = pruneStaleConsent(dir, accountKey, status);
     expect(ready).toEqual({
-      store: { ...saved, controllers: { 'ctrl-1': saved.controllers['ctrl-1'] } },
+      store: {
+        ...saved,
+        accounts: {
+          [accountKey]: {
+            controllers: { 'ctrl-1': saved.accounts[accountKey]!.controllers['ctrl-1'] },
+          },
+          [secondAccountKey]: saved.accounts[secondAccountKey],
+        },
+      },
       pruned: true,
       wasManaged: true,
       prunedKeys: ['ctrl-2'],
@@ -151,14 +242,17 @@ describe('desktopAccessConsent', () => {
     expect(loadConsent(dir)).toEqual(ready.store);
 
     const missing = { ...status, config: { ...status.config, state: 'missing' as const } };
-    expect(pruneStaleConsent(dir, missing)).toEqual({
-      store: { ...saved, controllers: {} },
+    expect(pruneStaleConsent(dir, accountKey, missing)).toEqual({
+      store: { ...saved, accounts: { [secondAccountKey]: saved.accounts[secondAccountKey] } },
       pruned: true,
       wasManaged: true,
       prunedKeys: ['ctrl-1'],
     });
-    expect(loadConsent(dir)).toEqual({ ...saved, controllers: {} });
-    expect(pruneStaleConsent(dir, missing).pruned).toBe(false);
+    expect(loadConsent(dir)).toEqual({
+      ...saved,
+      accounts: { [secondAccountKey]: saved.accounts[secondAccountKey] },
+    });
+    expect(pruneStaleConsent(dir, accountKey, missing).pruned).toBe(false);
   });
 
   it('fails closed to empty consent on corrupt, invalid, or symlinked files', () => {
@@ -176,11 +270,7 @@ describe('desktopAccessConsent', () => {
     expect(loadConsent(dir)).toEqual(emptyConsent());
 
     const outside = path.join(dir, 'outside.json');
-    saveConsent(dir, {
-      v: 2,
-      managedLoginItem: false,
-      controllers: { 'ctrl-1': { mode: 'full', grantedAt: 100, binding } },
-    });
+    setControllerFullAccess(dir, accountKey, 'ctrl-1', { binding });
     fs.renameSync(target, outside);
     fs.symlinkSync(outside, target);
     expect(loadConsent(dir)).toEqual(emptyConsent());
@@ -199,12 +289,73 @@ describe('desktopAccessConsent', () => {
     expect(loadConsent(dir)).toEqual({ ...emptyConsent(), managedLoginItem: true });
   });
 
+  it('migrates v2 grants according to the binding account key without altering binding equality', () => {
+    const dir = makeTempDir();
+    const first = { mode: 'full', grantedAt: 123, binding };
+    const second = { mode: 'full', grantedAt: 456, binding: secondBinding };
+    const variantHomeserver = 'HTTPS://EXAMPLE.TEST:443/';
+    const variant = {
+      mode: 'full',
+      grantedAt: 789,
+      binding: { ...binding, session: { ...binding.session, homeserver: variantHomeserver } },
+    };
+    const target = consentFilePath(dir);
+    fs.writeFileSync(
+      target,
+      JSON.stringify({
+        v: 2,
+        managedLoginItem: true,
+        controllers: { 'ctrl-1': first, 'ctrl-2': second, 'ctrl-variant': variant },
+      })
+    );
+    const migrated = loadConsent(dir);
+    expect(migrated).toEqual({
+      v: 3,
+      managedLoginItem: true,
+      accounts: {
+        [accountKey]: { controllers: { 'ctrl-1': first, 'ctrl-variant': variant } },
+        [secondAccountKey]: { controllers: { 'ctrl-2': second } },
+      },
+    });
+    expect(isControllerFullAccessForStatus(migrated, accountKey, status, 'ctrl-1')).toBe(true);
+    const changed = { ...status, pairing: { ...status.pairing, homeserver: variantHomeserver } };
+    expect(isControllerFullAccessForStatus(migrated, accountKey, changed, 'ctrl-1')).toBe(false);
+    expect(fs.readFileSync(target, 'utf8')).toContain('"v": 3');
+    expect(loadConsent(dir)).toEqual(migrated);
+  });
+
+  it('fails closed on invalid or mismatched v3 account buckets', () => {
+    const dir = makeTempDir();
+    const target = consentFilePath(dir);
+    const controllers = { 'ctrl-1': { mode: 'full', grantedAt: 321, binding } };
+    for (const key of ['__proto__', secondAccountKey]) {
+      fs.writeFileSync(
+        target,
+        JSON.stringify({
+          v: 3,
+          managedLoginItem: true,
+          accounts: { [key]: { controllers } },
+        })
+      );
+      expect(loadConsent(dir)).toEqual(emptyConsent());
+    }
+    const saved = setControllerFullAccess(dir, accountKey, 'ctrl-1', { binding });
+    expect(() =>
+      saveConsent(dir, {
+        ...saved,
+        accounts: { [secondAccountKey]: saved.accounts[accountKey]! },
+      })
+    ).toThrow('invalid desktop access consent store');
+    expect(loadConsent(dir)).toEqual(saved);
+  });
+
   it.each([
     undefined,
     { ...binding, pairingId: null },
     { ...binding, pairingId: ' padded ' },
     { ...binding, pairingId: '' },
     { ...binding, session: { ...binding.session, homeserver: ' https://example.test' } },
+    { ...binding, session: { ...binding.session, homeserver: 'file:///example.test' } },
     { ...binding, session: { ...binding.session, deviceId: '' } },
     { ...binding, allowedRequesterIds: [] },
     { ...binding, allowedAgentNames: ['general', ' code '] },

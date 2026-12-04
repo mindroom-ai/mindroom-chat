@@ -34,7 +34,10 @@ import { useOffersMacApp } from '../native/macApp';
 import { isMobileTouchPlatform } from '../native/nativeSso';
 import { accessibleAgents, useAgentOwnership } from '../desktop-access/agentOwnership';
 import { useRegisteredMacDevices } from '../desktop-access/browserPairRelay';
-import { useDesktopAccessSnapshot } from '../desktop-access/desktopAccessController';
+import {
+  activeDesktopAccountKey,
+  useDesktopAccessSnapshot,
+} from '../desktop-access/desktopAccessController';
 import { findPairedController, resolveRoomAgents } from '../desktop-access/desktopAccessHelpers';
 import { bumpRecentRoom } from '../navigation/recentRooms';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
@@ -334,7 +337,7 @@ function RoomContent() {
     candidateRoomAgents.length > 0 && !desktopAccessAvailable && !offersMacApp
   );
   const { snapshot: desktopAccessSnapshot } = useDesktopAccessSnapshot({
-    pollAccessibility: false,
+    accountKey: desktopAccessAvailable ? activeDesktopAccountKey(client) : null,
     enabled: desktopAccessAvailable && candidateRoomAgents.length > 0,
   });
   const macAccessSupported =

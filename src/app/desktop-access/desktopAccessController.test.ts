@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { AuthDict, MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthenticationCancelled } from '../account/uia/useAuthenticatedAction';
+import { desktopAccountKey } from '../lib/desktopAccountKey';
 import type {
   DesktopAccessBridge,
   DesktopAccessControllerConfig,
@@ -48,6 +49,8 @@ const makeSnapshot = (overrides?: {
   accessibility?: 'granted' | 'missing' | 'unknown';
   controllers?: DesktopAccessControllerConfig[];
 }): DesktopAccessSnapshot => ({
+  supportsMultiAccount: false,
+  accounts: {},
   availability: 'available',
   helperRunning: true,
   helperError: null,
@@ -125,6 +128,7 @@ const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
     finishSetup: vi.fn(async () => ({ ok: true as const, value: current })),
     updateLimits: vi.fn(async () => ({ ok: true as const, value: current })),
     removeController: vi.fn(async () => ({ ok: true as const, value: current })),
+    revokeAccount: vi.fn(async () => ({ ok: true as const, value: current })),
     revokeAll: vi.fn(async () => ({ ok: true as const, value: current })),
     requestPermission: vi.fn(async () => ({ ok: true as const, value: current })),
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
@@ -174,6 +178,8 @@ const mockMx = {
   getOpenIdToken: async () => ({ access_token: 'openid' }),
   getHomeserverUrl: () => 'https://mindroom.chat',
 } as unknown as MatrixClient;
+
+const ACCOUNT_KEY = desktopAccountKey(mockMx.getHomeserverUrl(), mockMx.getUserId()!);
 
 const directRunUia = <T>(request: (auth?: AuthDict) => Promise<T>) => request();
 
@@ -242,7 +248,7 @@ describe('useDesktopAccessSnapshot', () => {
     const mock = createMockBridge(makeSnapshot({ accessibility: 'missing' }));
 
     const { result, unmount } = renderHook(() =>
-      useDesktopAccessSnapshot({ pollAccessibility: true })
+      useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY, pollAccessibility: true })
     );
 
     await act(async () => {
@@ -281,8 +287,62 @@ describe('useDesktopAccessSnapshot', () => {
     expect(mock.listenerCount()).toBe(0);
   });
 
+  it('reprojects IPC replies on account changes and never falls back to another homeserver', async () => {
+    const mine = makeSnapshot();
+    const otherHomeserver = 'https://matrix2.example.org';
+    const otherKey = desktopAccountKey(otherHomeserver, mockMx.getUserId()!);
+    const other = makeSnapshot({ homeserver: otherHomeserver });
+    const deviceSnapshot: DesktopAccessSnapshot = {
+      ...other,
+      supportsMultiAccount: true,
+      accounts: {
+        [ACCOUNT_KEY]: {
+          accountKey: ACCOUNT_KEY,
+          homeserver: mockMx.getHomeserverUrl(),
+          userId: mockMx.getUserId()!,
+          status: mine.status!,
+          consent: {},
+        },
+        [otherKey]: {
+          accountKey: otherKey,
+          homeserver: otherHomeserver,
+          userId: mockMx.getUserId()!,
+          status: other.status!,
+          consent: { 'ctrl:agent': { mode: 'full', grantedAt: 1 } },
+        },
+      },
+    };
+    createMockBridge(deviceSnapshot);
+    const { result, rerender } = renderHook(
+      ({ accountKey }) => useDesktopAccessSnapshot({ accountKey }),
+      {
+        initialProps: { accountKey: ACCOUNT_KEY },
+      }
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.snapshot?.status?.pairing.homeserver).toBe(mockMx.getHomeserverUrl());
+    expect(result.current.snapshot?.consent).toEqual({});
+
+    rerender({ accountKey: otherKey });
+    expect(result.current.snapshot?.status?.pairing.homeserver).toBe(otherHomeserver);
+    expect(result.current.snapshot?.consent['ctrl:agent']?.mode).toBe('full');
+
+    const permissionReply = {
+      ...deviceSnapshot,
+      accounts: { [otherKey]: deviceSnapshot.accounts[otherKey]! },
+    };
+    rerender({ accountKey: ACCOUNT_KEY });
+    act(() => result.current.applySnapshot(permissionReply));
+    expect(result.current.snapshot?.status ?? null).toBeNull();
+    expect(result.current.snapshot?.consent ?? {}).toEqual({});
+  });
+
   it('returns null cleanly when desktopAccess bridge is unavailable', () => {
-    const { result } = renderHook(() => useDesktopAccessSnapshot({ pollAccessibility: true }));
+    const { result } = renderHook(() =>
+      useDesktopAccessSnapshot({ accountKey: ACCOUNT_KEY, pollAccessibility: true })
+    );
     expect(result.current.snapshot).toBeNull();
     expect(result.current.loading).toBe(false);
     expect(result.current.error).toBeNull();
@@ -309,17 +369,20 @@ describe('pairAgentOnThisMac', () => {
     expect(steps).toEqual(['requesting_offer', 'pairing', 'confirming', 'finishing']);
     expect(tokenMock.mintDesktopLoginToken).not.toHaveBeenCalled();
     expect(mock.desktopAccess.login).not.toHaveBeenCalled();
-    expect(mock.desktopAccess.pair).toHaveBeenCalledWith({
-      controller: {
-        userId: '@mindroom_general:mindroom.chat',
-        deviceId: 'AGENT_DEV',
-        ed25519: 'agent-ed25519',
+    expect(mock.desktopAccess.pair).toHaveBeenCalledWith(
+      {
+        controller: {
+          userId: '@mindroom_general:mindroom.chat',
+          deviceId: 'AGENT_DEV',
+          ed25519: 'agent-ed25519',
+        },
+        allowedRequesterIds: ['@bas:mindroom.chat'],
+        allowedAgentNames: ['general'],
+        code: 'pair-token-xyz',
+        cloudflareAccess: false,
       },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
-      allowedAgentNames: ['general'],
-      code: 'pair-token-xyz',
-      cloudflareAccess: false,
-    });
+      ACCOUNT_KEY
+    );
     expect(olmMocks.confirmAgentPairing).toHaveBeenCalledWith(
       mockMx,
       ELIGIBLE_OFFER.controller,
@@ -331,11 +394,14 @@ describe('pairAgentOnThisMac', () => {
       },
       undefined
     );
-    expect(mock.desktopAccess.finishSetup).toHaveBeenCalledWith({
-      controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
-      agentName: 'general',
-      mode: 'full',
-    });
+    expect(mock.desktopAccess.finishSetup).toHaveBeenCalledWith(
+      {
+        controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+        agentName: 'general',
+        mode: 'full',
+      },
+      ACCOUNT_KEY
+    );
   });
 
   it('mints an MSC3882 login token silently when helper has no session', async () => {
@@ -357,21 +423,27 @@ describe('pairAgentOnThisMac', () => {
     );
 
     expect(steps).toEqual(['requesting_offer', 'signing_in', 'pairing', 'confirming', 'finishing']);
-    expect(mock.desktopAccess.login).toHaveBeenCalledWith({
-      homeserver: 'https://mindroom.chat',
-      userId: '@bas:mindroom.chat',
-      method: 'sso',
-      loginToken: 'msc3882-token',
-      cloudflareAccess: false,
-      replace: false,
-    });
-    expect(mock.desktopAccess.finishSetup).toHaveBeenCalledWith({
-      controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
-      agentName: 'general',
-      mode: 'restricted',
-      allowedAppIds: ['com.apple.Safari'],
-      shellEnabled: false,
-    });
+    expect(mock.desktopAccess.login).toHaveBeenCalledWith(
+      {
+        homeserver: 'https://mindroom.chat',
+        userId: '@bas:mindroom.chat',
+        method: 'sso',
+        loginToken: 'msc3882-token',
+        cloudflareAccess: false,
+        replace: false,
+      },
+      ACCOUNT_KEY
+    );
+    expect(mock.desktopAccess.finishSetup).toHaveBeenCalledWith(
+      {
+        controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+        agentName: 'general',
+        mode: 'restricted',
+        allowedAppIds: ['com.apple.Safari'],
+        shellEnabled: false,
+      },
+      ACCOUNT_KEY
+    );
   });
 
   it('falls back to helper browser SSO with replace=true when MSC3882 is unsupported and session differs', async () => {
@@ -390,13 +462,16 @@ describe('pairAgentOnThisMac', () => {
       directRunUia
     );
 
-    expect(mock.desktopAccess.login).toHaveBeenCalledWith({
-      homeserver: 'https://mindroom.chat',
-      userId: '@bas:mindroom.chat',
-      method: 'sso',
-      cloudflareAccess: false,
-      replace: true,
-    });
+    expect(mock.desktopAccess.login).toHaveBeenCalledWith(
+      {
+        homeserver: 'https://mindroom.chat',
+        userId: '@bas:mindroom.chat',
+        method: 'sso',
+        cloudflareAccess: false,
+        replace: true,
+      },
+      ACCOUNT_KEY
+    );
   });
 
   it('refuses silent session replacement when another Matrix account still has paired controllers', async () => {
@@ -440,6 +515,65 @@ describe('pairAgentOnThisMac', () => {
       expect(mock.desktopAccess.login).not.toHaveBeenCalled();
       expect(mock.desktopAccess.pair).not.toHaveBeenCalled();
     }
+  });
+
+  it('creates a fresh modern slot without replacing another account’s paired session', async () => {
+    const homeserver = 'https://other.example.org';
+    const userId = '@other:example.org';
+    const otherKey = desktopAccountKey(homeserver, userId);
+    const other = makeSnapshot({
+      homeserver,
+      userId,
+      controllers: [
+        {
+          controller_key: 'ctrl:other',
+          user_id: '@mindroom_other:example.org',
+          device_id: 'OTHER',
+          ed25519: 'test-key',
+          allowed_requester_ids: [userId],
+          allowed_agent_names: ['other'],
+        },
+      ],
+    });
+    const { desktopAccess } = createMockBridge({
+      ...other,
+      supportsMultiAccount: true,
+      accounts: {
+        [otherKey]: {
+          accountKey: otherKey,
+          homeserver,
+          userId,
+          status: other.status!,
+          consent: {},
+        },
+      },
+    });
+    const params = {
+      agentUserId: ELIGIBLE_OFFER.controller.user_id,
+      agentName: 'general',
+      mode: 'full',
+    } as const;
+
+    await pairAgentOnThisMac(mockMx, params, directRunUia);
+    expect(desktopAccess.beginSetup).toHaveBeenCalledExactlyOnceWith(ACCOUNT_KEY);
+    expect(desktopAccess.login).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ replace: false }),
+      ACCOUNT_KEY
+    );
+    expect(desktopAccess.pair).toHaveBeenCalledExactlyOnceWith(expect.any(Object), ACCOUNT_KEY);
+    expect(desktopAccess.finishSetup).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Object),
+      ACCOUNT_KEY
+    );
+
+    olmMocks.confirmAgentPairing.mockRejectedValueOnce(new Error('Confirmation failed.'));
+    await expect(pairAgentOnThisMac(mockMx, params, directRunUia)).rejects.toThrow(
+      'Confirmation failed.'
+    );
+    expect(desktopAccess.abortSetup).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      ACCOUNT_KEY
+    );
   });
 
   it('aborts cleanly on UIA cancellation and surfaces ineligible offer errors', async () => {
@@ -517,12 +651,14 @@ describe('pairAgentOnThisMac', () => {
     expect(mock.desktopAccess.pair).toHaveBeenCalledWith(
       expect.objectContaining({
         allowedAgentNames: ['writer'],
-      })
+      }),
+      ACCOUNT_KEY
     );
     expect(mock.desktopAccess.finishSetup).toHaveBeenCalledWith(
       expect.objectContaining({
         agentName: 'writer',
-      })
+      }),
+      ACCOUNT_KEY
     );
   });
 
@@ -543,7 +679,8 @@ describe('pairAgentOnThisMac', () => {
     ).rejects.toThrow('Confirmation timed out.');
 
     expect(mock.desktopAccess.abortSetup).toHaveBeenCalledWith(
-      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]'
+      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+      ACCOUNT_KEY
     );
     expect(mock.desktopAccess.finishSetup).not.toHaveBeenCalled();
 
@@ -570,7 +707,8 @@ describe('pairAgentOnThisMac', () => {
     ).rejects.toThrow('Verification mismatch.');
 
     expect(mock.desktopAccess.abortSetup).toHaveBeenCalledWith(
-      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]'
+      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+      ACCOUNT_KEY
     );
     expect(mock.desktopAccess.finishSetup).not.toHaveBeenCalled();
   });
@@ -643,7 +781,7 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
 
     await pairAgentOnThisMac(mockMx, params, directRunUia);
 
-    expect(mock.desktopAccess.beginSetup).toHaveBeenCalledTimes(1);
+    expect(mock.desktopAccess.beginSetup).toHaveBeenCalledExactlyOnceWith(ACCOUNT_KEY);
     const [began] = vi.mocked(mock.desktopAccess.beginSetup).mock.invocationCallOrder;
     const [offered] = olmMocks.requestAgentSetupOffer.mock.invocationCallOrder;
     expect(began).toBeLessThan(offered ?? 0);
@@ -708,7 +846,8 @@ describe('disconnectAgentFromThisMac', () => {
 
     expect(snapshot).toBeDefined();
     expect(mock.desktopAccess.removeController).toHaveBeenCalledWith(
-      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]'
+      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+      ACCOUNT_KEY
     );
     expect(olmMocks.disconnectAgentPairing).toHaveBeenCalledWith(
       mockMx,
@@ -726,25 +865,31 @@ describe('desktop browser control helpers', () => {
     const mock = createMockBridge(snapshot);
 
     expect(
-      await setDesktopBrowserConfig({
+      await setDesktopBrowserConfig(
+        {
+          enabled: true,
+          mode: 'cdp',
+          cdpUrl: 'http://127.0.0.1:9222',
+          allowLoopback: true,
+        },
+        ACCOUNT_KEY
+      )
+    ).toBe(snapshot);
+    expect(mock.desktopAccess.setBrowserConfig).toHaveBeenCalledWith(
+      {
         enabled: true,
         mode: 'cdp',
         cdpUrl: 'http://127.0.0.1:9222',
         allowLoopback: true,
-      })
-    ).toBe(snapshot);
-    expect(mock.desktopAccess.setBrowserConfig).toHaveBeenCalledWith({
-      enabled: true,
-      mode: 'cdp',
-      cdpUrl: 'http://127.0.0.1:9222',
-      allowLoopback: true,
-    });
+      },
+      ACCOUNT_KEY
+    );
 
-    expect(await connectDesktopBrowser()).toBe(snapshot);
-    expect(mock.desktopAccess.browserConnect).toHaveBeenCalledTimes(1);
+    expect(await connectDesktopBrowser(ACCOUNT_KEY)).toBe(snapshot);
+    expect(mock.desktopAccess.browserConnect).toHaveBeenCalledExactlyOnceWith(ACCOUNT_KEY);
 
-    expect(await disconnectDesktopBrowser()).toBe(snapshot);
-    expect(mock.desktopAccess.browserDisconnect).toHaveBeenCalledTimes(1);
+    expect(await disconnectDesktopBrowser(ACCOUNT_KEY)).toBe(snapshot);
+    expect(mock.desktopAccess.browserDisconnect).toHaveBeenCalledExactlyOnceWith(ACCOUNT_KEY);
 
     expect(await openBrowserExtensionDir()).toEqual({
       ok: true,
@@ -761,6 +906,8 @@ describe('desktop browser control helpers', () => {
       message: 'Browser integration is disabled.',
     });
 
-    await expect(connectDesktopBrowser()).rejects.toThrow('Browser integration is disabled.');
+    await expect(connectDesktopBrowser(ACCOUNT_KEY)).rejects.toThrow(
+      'Browser integration is disabled.'
+    );
   });
 });

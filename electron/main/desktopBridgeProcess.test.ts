@@ -2,7 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { DesktopAccessHelperStatus } from '../../src/app/lib/desktopBridge';
+import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
+import type {
+  DesktopAccessDeviceStatus,
+  DesktopAccessHelperStatus,
+} from '../../src/app/lib/desktopBridge';
 import {
   DesktopBridgeProcess,
   DesktopHelperError,
@@ -17,7 +21,24 @@ const makeTempDir = (): string => {
   return dir;
 };
 
-const writeFakeHelper = (dir: string): string => {
+const homeserver = 'https://example.test';
+const demoUserId = '@demo:example.test';
+const secondUserId = '@second:example.test';
+const demoKey = desktopAccountKey(homeserver, demoUserId);
+const secondKey = desktopAccountKey(homeserver, secondUserId);
+const fixtureSlot = (user_id: string, revision: number) => ({
+  account_key: desktopAccountKey(homeserver, user_id),
+  pairing: { state: 'paired', session_state: 'ready', homeserver, user_id, device_id: 'DEV1' },
+  config: { state: 'ready', revision, controllers: [{ controller_key: 'controller-1' }] },
+  bridge: { state: 'control', active_action: { action: 'click' } },
+  authority: { control_available: true },
+  shell: { pending: { approval_id: 'approval-1', command: 'ls', cwd: '/tmp' } },
+  browser: { enabled: true, mode: 'extension' },
+});
+const demoSlot = fixtureSlot(demoUserId, 1);
+const secondSlot = fixtureSlot(secondUserId, 2);
+
+const writeFakeHelper = (dir: string, advertise?: 'hello' | 'status'): string => {
   const scriptPath = path.join(dir, 'fake-helper.mjs');
   const script = `#!/usr/bin/env node
 import readline from 'node:readline';
@@ -55,8 +76,16 @@ const baseStatus = {
   },
 };
 
-write({ v: 1, type: 'hello', helper_version: '2026.11.568' });
-write({ v: 1, type: 'status', sequence: 1, status: baseStatus });
+const advertise = ${JSON.stringify(advertise ?? null)};
+const demoSlot = ${JSON.stringify(demoSlot)};
+const secondSlot = ${JSON.stringify(secondSlot)};
+const deviceStatus = {
+  ...baseStatus,
+  ...(advertise === 'status' ? { capabilities: ['multi_account'] } : {}),
+  ...(advertise ? { accounts: { [demoSlot.account_key]: demoSlot, [secondSlot.account_key]: secondSlot } } : {}),
+};
+write({ v: 1, type: 'hello', helper_version: '2026.11.568', ...(advertise === 'hello' ? { capabilities: ['multi_account'] } : {}) });
+write({ v: 1, type: 'status', sequence: 1, status: deviceStatus });
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_KEYS = new Set(['v', 'request_id', 'action', 'parameters']);
@@ -118,8 +147,19 @@ rl.on('line', (line) => {
   if (req.action === 'crash') {
     process.exit(2);
   }
+  if (advertise && req.parameters.account_key === secondSlot.account_key) {
+    const { account_key, ...slot } = secondSlot;
+    const status = {
+      ...slot,
+      ...(req.parameters.unwrapped ? {} : { account_key }),
+      config: { ...slot.config, revision: 3 },
+    };
+    const result = req.parameters.unwrapped ? status : { status };
+    write({ type: 'response', request_id: req.request_id, ok: true, result });
+    return;
+  }
   const grantedStatus = {
-    ...baseStatus,
+    ...deviceStatus,
     bridge: { state: 'observe_only', active_action: null, last_error: null },
     permissions: {
       accessibility: { state: 'granted', can_request: false, recovery: null },
@@ -245,6 +285,7 @@ describe('DesktopBridgeProcess', () => {
 
     await proc.start();
     expect(proc.isRunning()).toBe(true);
+    expect(proc.supportsMultiAccount()).toBe(false);
 
     const echoed = await proc.request<{
       args: string[];
@@ -351,9 +392,121 @@ describe('DesktopBridgeProcess', () => {
       await proc.stop();
     }
   });
+
+  it.each(['hello', 'status'] as const)(
+    'detects multi-account from %s and never replaces the device cache with scoped replies',
+    async (advertise) => {
+      const dir = makeTempDir();
+      const statuses: DesktopAccessDeviceStatus[] = [];
+      const proc = new DesktopBridgeProcess({
+        binaryPath: writeFakeHelper(dir, advertise),
+        configPath: path.join(dir, 'config.yaml'),
+        storagePath: path.join(dir, 'data'),
+        onStatus: (status) => statuses.push(status),
+      });
+      expect(proc.supportsMultiAccount()).toBe(false);
+
+      await proc.start();
+      try {
+        if (advertise === 'hello') expect(proc.supportsMultiAccount()).toBe(true);
+        // Echo is a barrier for the initial status push on stdout.
+        await proc.request('echo_args');
+        expect(proc.supportsMultiAccount()).toBe(true);
+        const pushed = proc.lastStatus();
+        expect(pushed?.accounts?.[demoKey]?.config.revision).toBe(1);
+        expect(pushed?.accounts?.[secondKey]?.config.revision).toBe(2);
+
+        const scoped = await proc.request<{ status: DesktopAccessHelperStatus }>('start', {
+          account_key: secondKey,
+        });
+        expect(scoped.status.config.revision).toBe(3);
+        expect(scoped.status.shell.pending?.account_key).toBe(secondKey);
+        expect(scoped.status.permissions).toEqual(pushed?.permissions);
+        const unwrapped = await proc.request<DesktopAccessHelperStatus>('status', {
+          account_key: secondKey,
+          unwrapped: true,
+        });
+        expect(unwrapped.shell.pending?.account_key).toBe(secondKey);
+        expect(proc.lastStatus()).toBe(pushed);
+        expect(statuses).toEqual([pushed]);
+
+        const updated = await proc.request<DesktopAccessDeviceStatus>('status', {
+          unwrapped: true,
+        });
+        expect(proc.lastStatus()).toBe(updated);
+        expect(updated.accounts?.[demoKey]?.permissions.screen_recording).toBe('granted');
+        expect(updated.accounts?.[secondKey]?.permissions.screen_recording).toBe('granted');
+        expect(statuses).toEqual([pushed, updated]);
+      } finally {
+        await proc.stop();
+      }
+      expect(proc.supportsMultiAccount()).toBe(false);
+      expect(proc.lastStatus()).toBeNull();
+    }
+  );
 });
 
 describe('normalizeHelperStatus', () => {
+  it('normalizes account slots independently and attaches shared device fields and owning identity', () => {
+    const mismatchedKey = desktopAccountKey(homeserver, '@other:example.test');
+    const mismatchedPairing = desktopAccountKey(homeserver, '@another:example.test');
+    const normalized = normalizeHelperStatus({
+      capabilities: ['multi_account', 1, 'other'],
+      helper: { state: 'running', version: '2026.11.568' },
+      permissions: { accessibility: { state: 'granted' }, screen_recording: { state: 'missing' } },
+      config: { state: 'ready', revision: 50 },
+      accounts: {
+        [demoKey]: demoSlot,
+        [secondKey]: {
+          ...secondSlot,
+          helper: { version: 'not-shared' },
+          permissions: { accessibility: 'missing' },
+          shell: {
+            pending: {
+              ...secondSlot.shell.pending,
+              account_key: demoKey,
+              account_user_id: demoUserId,
+            },
+          },
+        },
+        [mismatchedKey]: demoSlot,
+        [mismatchedPairing]: { ...demoSlot, account_key: mismatchedPairing },
+        ['__proto__']: demoSlot,
+      },
+    });
+    expect(normalized?.capabilities).toEqual(['multi_account', 'other']);
+    expect(normalized?.config.revision).toBe(50);
+    expect(Object.keys(normalized?.accounts ?? {})).toEqual([demoKey, secondKey]);
+    for (const slot of Object.values(normalized?.accounts ?? {})) {
+      expect(slot.helper).toEqual(normalized?.helper);
+      expect(slot.permissions).toEqual(normalized?.permissions);
+      expect(slot.bridge.active_action).toEqual({ action: 'click' });
+      expect(slot.authority.control_available).toBe(true);
+      expect(slot.browser?.mode).toBe('extension');
+      expect(slot.config.controllers[0]?.controller_key).toBe('controller-1');
+    }
+    expect(normalized?.accounts?.[demoKey]?.config.revision).toBe(1);
+    expect(normalized?.accounts?.[secondKey]?.config.revision).toBe(2);
+    expect(normalized?.accounts?.[demoKey]?.shell.pending).toMatchObject({
+      account_key: demoKey,
+      account_user_id: demoUserId,
+    });
+    expect(normalized?.accounts?.[secondKey]?.shell.pending).toMatchObject({
+      account_key: secondKey,
+      account_user_id: secondUserId,
+    });
+  });
+
+  it('does not synthesize a legacy account over an explicit empty account map', () => {
+    expect(normalizeHelperStatus({ pairing: demoSlot.pairing, accounts: {} })?.accounts).toEqual(
+      {}
+    );
+    expect(normalizeHelperStatus({ pairing: demoSlot.pairing, accounts: [] })?.accounts).toEqual(
+      {}
+    );
+    expect(normalizeHelperStatus({})?.accounts).toEqual({});
+  });
+
   it('prefers the helper approval ID and preserves real shell.py pending and handle fields', () => {
     const normalized = normalizeHelperStatus({
       config: {
@@ -430,7 +583,11 @@ describe('normalizeHelperStatus', () => {
       requester_id: '@demo:example.test',
       agent_name: 'calendar',
       expires_at_ms: 1_760_000_000_000,
+      account_key: demoKey,
+      account_user_id: demoUserId,
     });
+    expect(Object.keys(normalized?.accounts ?? {})).toEqual([demoKey]);
+    expect(normalized?.accounts?.[demoKey]?.shell.pending).toEqual(normalized?.shell.pending);
     expect(normalized?.shell.handles).toEqual([
       {
         handle: 'sh_01',

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { MatrixClient } from 'matrix-js-sdk';
 import classNames from 'classnames';
 import { Box, Button, Spinner, Text, color } from 'folds';
 import { useSetAtom } from 'jotai';
@@ -7,6 +8,7 @@ import {
   fullAccessControlState,
   hasActiveControlAuthority,
   hasSharedFullAccessCapabilities,
+  listOtherAccountSnapshots,
 } from '../lib/desktopAccessStatus';
 import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
@@ -19,9 +21,11 @@ import { SettingsPageFrame, type SettingsPageProps } from '../ui/settings/Settin
 import { SettingsSection } from '../ui/settings/SettingsSection';
 import { requireOwnedPairedController } from './agentOwnership';
 import {
+  activeDesktopAccountKey,
   disconnectAgentFromThisMac,
   requireDesktopAccess,
   unwrapDesktopResult,
+  updateDesktopAccessLimits,
   useDesktopAccessSnapshot,
 } from './desktopAccessController';
 import {
@@ -31,6 +35,7 @@ import {
   useDesktopT,
 } from './desktopAccessHelpers';
 import { BrowserControlSection } from './BrowserControlSection';
+import { ExtensionSetupTile } from './ExtensionSetupTile';
 import { PermissionsRow } from './PermissionsRow';
 import { ShellTokenizedText } from './ShellTokens';
 import * as css from './desktopAccess.css';
@@ -40,27 +45,61 @@ type StatusPillInfo = {
   tone: keyof typeof css.StatusPillTone;
 };
 
-/** Settings -> This Mac: live status, paired agents, macOS permissions, active shell handles, and kill switch. */
-export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
-  const dt = useDesktopT();
+type AccountAccess = Pick<DesktopAccessSnapshot, 'status' | 'consent'>;
+
+const hasRevocableAccess = ({ status, consent }: AccountAccess): boolean =>
+  Boolean(
+    status?.config.controllers.length ||
+    Object.keys(consent).length ||
+    status?.bridge.state === 'control' ||
+    status?.bridge.state === 'observe_only' ||
+    status?.bridge.state === 'stopping' ||
+    status?.browser?.extension === 'connected'
+  );
+
+const hasAccountAccess = (account: AccountAccess): boolean =>
+  hasRevocableAccess(account) || account.status?.pairing.session_state === 'ready';
+
+/** Settings -> This Mac: account-scoped controls and device-wide permissions and revoke-all. */
+export function ThisMacSettingsPage(props: SettingsPageProps) {
   const mx = useMatrixClient();
+  const accountKey = activeDesktopAccountKey(mx);
+  return <ThisMacSettings key={accountKey} {...props} mx={mx} accountKey={accountKey} />;
+}
+
+function ThisMacSettings({
+  requestClose,
+  mx,
+  accountKey,
+}: SettingsPageProps & { mx: MatrixClient; accountKey: string | null }) {
+  const dt = useDesktopT();
   const setModalRequest = useSetAtom(desktopAccessModalAtom);
   const desktopAvailable = isDesktopAccessAvailable();
-  const { snapshot: liveSnapshot, error: loadError } = useDesktopAccessSnapshot({
+  const {
+    snapshot,
+    deviceSnapshot,
+    error: loadError,
+    applySnapshot,
+  } = useDesktopAccessSnapshot({
+    accountKey,
     pollAccessibility: desktopAvailable,
   });
-
-  const [snapshotOverride, setSnapshotOverride] = useState<DesktopAccessSnapshot | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-
+  const mounted = useRef(false);
   useEffect(() => {
-    setSnapshotOverride(null);
-  }, [liveSnapshot]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  const snapshot = snapshotOverride ?? liveSnapshot;
   const available =
-    desktopAvailable && (snapshot === null || snapshot.availability === 'available');
+    desktopAvailable && (deviceSnapshot === null || deviceSnapshot.availability === 'available');
+  const supportsMultiAccount = deviceSnapshot?.supportsMultiAccount === true;
+  const otherAccounts = accountKey
+    ? listOtherAccountSnapshots(deviceSnapshot, accountKey).filter(hasAccountAccess)
+    : [];
   const controllers = snapshot?.status?.config.controllers ?? [];
   const handles = snapshot?.status?.shell.handles ?? [];
   const bridgeState = snapshot?.status?.bridge.state ?? 'stopped';
@@ -69,13 +108,20 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
   const hasAnyFullConsent = controllers.some((ctrl) =>
     isControllerFullAccess(snapshot, ctrl.controller_key)
   );
-  const guiReady = snapshot?.permissions.gui_permissions_ready ?? false;
+  const guiReady = deviceSnapshot?.permissions.gui_permissions_ready ?? false;
   const fullControl = controllers.map((ctrl) =>
     fullAccessControlState(snapshot, ctrl.controller_key)
   );
   const pausedLabel = dt('featureUi.desktopAccess.status.controlPaused', 'Control paused');
+  // A legacy user's session may belong to a different account and must still be revocable.
   const hasAnythingToRevoke =
-    controllers.length > 0 || bridgeActive || Object.keys(snapshot?.consent ?? {}).length > 0;
+    deviceSnapshot !== null &&
+    (deviceSnapshot.helperError !== null ||
+      hasRevocableAccess(deviceSnapshot) ||
+      Object.values(deviceSnapshot.accounts).some(hasRevocableAccess));
+  const revokeAllLabel = supportsMultiAccount
+    ? dt('featureUi.desktopAccess.settings.revokeAllAccounts', 'Revoke Access for All Accounts')
+    : dt('featureUi.desktopAccess.settings.revokeAll', 'Revoke All Access');
 
   const statusPill: StatusPillInfo = !available
     ? {
@@ -106,7 +152,8 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
     setBusyKey(key);
     setActionError(null);
     try {
-      setSnapshotOverride(await fn());
+      const next = await fn();
+      if (next) applySnapshot(next);
     } catch (cause) {
       setActionError(errorMessage(cause));
     } finally {
@@ -115,24 +162,30 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
   };
 
   const resumeControl = (ctrl: DesktopAccessControllerConfig, primaryName: string) => {
+    if (!accountKey) return;
     const controllerKey = ctrl.controller_key;
-    const review = () =>
+    const review = () => {
+      if (!mounted.current) return;
       setModalRequest({
         agentUserId: ctrl.user_id,
         agentName: primaryName,
         resumeControllerKey: controllerKey,
       });
+    };
     void runAction(`resume:${controllerKey}`, async () => {
       await requireOwnedPairedController(mx, snapshot, ctrl);
       if (!hasSharedFullAccessCapabilities(snapshot?.status?.config)) {
         review();
         return null;
       }
-      const result = await requireDesktopAccess().updateLimits({
-        controllerKey,
-        mode: 'full',
-        resumeOnly: true,
-      });
+      const result = await updateDesktopAccessLimits(
+        {
+          controllerKey,
+          mode: 'full',
+          resumeOnly: true,
+        },
+        accountKey
+      );
       if (!result.ok && result.code === FULL_ACCESS_REVIEW_REQUIRED) {
         review();
         return null;
@@ -141,7 +194,7 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
     });
   };
 
-  const lastError = snapshot?.helperError ?? snapshot?.status?.bridge.last_error ?? null;
+  const lastError = deviceSnapshot?.helperError ?? snapshot?.status?.bridge.last_error ?? null;
   const pairing = snapshot?.status?.pairing;
   const displayError = actionError ?? loadError;
 
@@ -156,11 +209,17 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
           title={dt('featureUi.desktopAccess.settings.statusTitle', 'Mac Computer Access')}
           description={
             available
-              ? dt(
-                  'featureUi.desktopAccess.settings.statusDescription',
-                  'Control which MindRoom agents can see and control this Mac.'
-                )
-              : (snapshot?.helperError ??
+              ? supportsMultiAccount
+                ? dt(
+                    'featureUi.desktopAccess.settings.statusDescriptionForAccount',
+                    'Computer access for your current Matrix account ({{userId}}).',
+                    { userId: mx.getUserId() ?? '' }
+                  )
+                : dt(
+                    'featureUi.desktopAccess.settings.statusDescription',
+                    'Control which MindRoom agents can see and control this Mac.'
+                  )
+              : (deviceSnapshot?.helperError ??
                 dt(
                   'featureUi.desktopAccess.settings.unavailableDescription',
                   'Mac Computer Access requires MindRoom Chat for Mac on Apple Silicon.'
@@ -184,11 +243,18 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
         {available && (
           <SettingTile
             focusId="thisMacRevokeAll"
-            title={dt('featureUi.desktopAccess.settings.revokeAll', 'Revoke All Access')}
-            description={dt(
-              'featureUi.desktopAccess.settings.revokeAllDescription',
-              'Disconnect all paired agents and immediately stop computer access on this Mac.'
-            )}
+            title={revokeAllLabel}
+            description={
+              supportsMultiAccount
+                ? dt(
+                    'featureUi.desktopAccess.settings.revokeAllAccountsDescription',
+                    'Disconnect all paired agents on every account and immediately stop computer access on this Mac.'
+                  )
+                : dt(
+                    'featureUi.desktopAccess.settings.revokeAllDescription',
+                    'Disconnect all paired agents and immediately stop computer access on this Mac.'
+                  )
+            }
             after={
               <Button
                 type="button"
@@ -204,9 +270,7 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                   )
                 }
               >
-                <Text size="B300">
-                  {dt('featureUi.desktopAccess.settings.revokeAll', 'Revoke All Access')}
-                </Text>
+                <Text size="B300">{revokeAllLabel}</Text>
               </Button>
             }
           />
@@ -345,27 +409,145 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
             )}
           </SettingsSection>
 
-          {snapshot && (
+          {deviceSnapshot && accountKey && (
             <BrowserControlSection
+              accountKey={accountKey}
               snapshot={snapshot}
+              supportsMultiAccount={supportsMultiAccount}
               disabled={busyKey !== null}
-              onSnapshot={setSnapshotOverride}
+              onSnapshot={applySnapshot}
             />
           )}
 
-          {snapshot && (
+          {otherAccounts.length > 0 && (
             <SettingsSection
-              title={dt('featureUi.desktopAccess.settings.permissionsTitle', 'macOS Permissions')}
+              title={dt(
+                'featureUi.desktopAccess.settings.otherAccounts',
+                'Other accounts on this Mac'
+              )}
             >
-              <PermissionsRow
-                snapshot={snapshot}
-                showWhenAllGranted
-                onSnapshot={setSnapshotOverride}
+              {otherAccounts.map((account) => {
+                const { accountKey: otherKey, homeserver, userId, status } = account;
+                const revokeKey = `revoke:${otherKey}`;
+                const agents =
+                  status?.config.controllers.flatMap((ctrl) =>
+                    ctrl.allowed_agent_names.length > 0
+                      ? ctrl.allowed_agent_names
+                      : [extractAgentName(ctrl.user_id)]
+                  ) ?? [];
+                const connection =
+                  status?.bridge.state === 'control' || status?.bridge.state === 'observe_only'
+                    ? dt('featureUi.desktopAccess.settings.statusActive', 'Active')
+                    : dt('featureUi.desktopAccess.settings.statusStopped', 'Stopped');
+                const connectionSummary = [
+                  dt(
+                    'featureUi.desktopAccess.settings.otherAccountConnection',
+                    'Computer access: {{connection}}',
+                    { connection }
+                  ),
+                ];
+                if (status?.pairing.session_state === 'ready') {
+                  connectionSummary.push(
+                    dt('featureUi.desktopAccess.settings.otherAccountSignedIn', 'Signed in')
+                  );
+                }
+                if (status?.browser?.extension === 'connected') {
+                  connectionSummary.push(
+                    dt(
+                      'featureUi.desktopAccess.settings.otherAccountBrowserConnected',
+                      'Browser connected'
+                    )
+                  );
+                }
+                return (
+                  <SettingTile
+                    key={otherKey}
+                    title={userId}
+                    description={homeserver}
+                    after={
+                      <Button
+                        type="button"
+                        size="300"
+                        radii="300"
+                        variant="Critical"
+                        fill="None"
+                        aria-label={dt(
+                          'featureUi.desktopAccess.settings.revokeAccessForAccount',
+                          'Revoke access for {{userId}} ({{homeserver}})',
+                          { userId, homeserver }
+                        )}
+                        disabled={busyKey !== null || !hasRevocableAccess(account)}
+                        before={busyKey === revokeKey ? <Spinner size="100" /> : undefined}
+                        onClick={() =>
+                          void runAction(revokeKey, async () =>
+                            unwrapDesktopResult(
+                              await requireDesktopAccess().revokeAccount(otherKey)
+                            )
+                          )
+                        }
+                      >
+                        <Text size="B300">
+                          {dt('featureUi.desktopAccess.settings.revokeAccount', 'Revoke Access')}
+                        </Text>
+                      </Button>
+                    }
+                  >
+                    <Text size="T200" priority="300">
+                      {connectionSummary.join(' · ')}
+                    </Text>
+                    <Text size="T200" priority="300">
+                      {agents.length > 0
+                        ? dt(
+                            'featureUi.desktopAccess.settings.otherAccountAgents',
+                            'Paired agents: {{agents}}',
+                            { agents: [...new Set(agents)].join(', ') }
+                          )
+                        : dt(
+                            'featureUi.desktopAccess.settings.noPairedAgentsTitle',
+                            'No agents paired yet'
+                          )}
+                    </Text>
+                  </SettingTile>
+                );
+              })}
+            </SettingsSection>
+          )}
+
+          {supportsMultiAccount && (
+            <SettingsSection
+              title={dt(
+                'featureUi.desktopAccess.settings.extensionOnThisMac',
+                'Browser extension on this Mac'
+              )}
+            >
+              <ExtensionSetupTile
+                browserExtension={deviceSnapshot.browserExtension}
+                deviceWide
+                disabled={busyKey !== null}
               />
             </SettingsSection>
           )}
 
-          {handles.length > 0 && (
+          {deviceSnapshot && (
+            <SettingsSection
+              title={
+                supportsMultiAccount
+                  ? dt(
+                      'featureUi.desktopAccess.settings.devicePermissionsTitle',
+                      'Device-wide macOS Permissions'
+                    )
+                  : dt('featureUi.desktopAccess.settings.permissionsTitle', 'macOS Permissions')
+              }
+            >
+              <PermissionsRow
+                snapshot={deviceSnapshot}
+                showWhenAllGranted
+                onSnapshot={applySnapshot}
+              />
+            </SettingsSection>
+          )}
+
+          {accountKey && handles.length > 0 && (
             <SettingsSection
               title={dt(
                 'featureUi.desktopAccess.settings.runningShellTitle',
@@ -398,7 +580,10 @@ export function ThisMacSettingsPage({ requestClose }: SettingsPageProps) {
                         onClick={() =>
                           void runAction(killKey, async () =>
                             unwrapDesktopResult(
-                              await requireDesktopAccess().killShellHandle(handle.handle)
+                              await requireDesktopAccess().killShellHandle(
+                                handle.handle,
+                                accountKey
+                              )
                             )
                           )
                         }

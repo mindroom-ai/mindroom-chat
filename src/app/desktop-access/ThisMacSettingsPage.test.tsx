@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { desktopAccountKey } from '../lib/desktopAccountKey';
 import type {
   DesktopAccessBridge,
   DesktopAccessExtensionPeer,
@@ -70,7 +71,11 @@ vi.mock('./desktopAccessController', async (importOriginal) => {
 
 import { ThisMacSettingsPage } from './ThisMacSettingsPage';
 
+const ACCOUNT_KEY = desktopAccountKey('https://matrix.example.org', '@alice:example.org');
+
 const makeSnapshot = (overrides?: Partial<DesktopAccessSnapshot>): DesktopAccessSnapshot => ({
+  supportsMultiAccount: false,
+  accounts: {},
   availability: 'available',
   helperRunning: true,
   helperError: null,
@@ -178,6 +183,7 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
     finishSetup: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     updateLimits: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     removeController: vi.fn(async () => ({ ok: true as const, value: snapshot })),
+    revokeAccount: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     revokeAll: vi.fn(async () => ({
       ok: true as const,
       value: {
@@ -315,6 +321,160 @@ afterEach(() => {
 });
 
 describe('ThisMacSettingsPage', () => {
+  it('shows and can revoke a different Matrix account on the legacy helper', async () => {
+    const snapshot = makeSnapshot();
+    const homeserver = 'https://other.example.org';
+    const userId = '@other:example.org';
+    Object.assign(snapshot.status!.pairing, { homeserver, user_id: userId });
+    const access = installDesktopAccess(snapshot);
+
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    expect(await screen.findByText('Other accounts on this Mac')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
+    fireEvent.click(
+      screen.getByRole('button', { name: `Revoke access for ${userId} (${homeserver})` })
+    );
+    await waitFor(() =>
+      expect(access.revokeAccount).toHaveBeenCalledExactlyOnceWith(
+        desktopAccountKey(homeserver, userId)
+      )
+    );
+  });
+
+  it('shows other slot state without exposing its controls, and revokes only the chosen account', async () => {
+    const mine = makeSnapshot();
+    const myStatus = mine.status!;
+    myStatus.bridge.state = 'stopped';
+    const otherHomeserver = 'https://other.example.org';
+    const otherUserId = '@bob:example.org';
+    const otherKey = desktopAccountKey(otherHomeserver, otherUserId);
+    const other = makeSnapshot();
+    const otherStatus = other.status!;
+    otherStatus.pairing = {
+      ...otherStatus.pairing,
+      homeserver: otherHomeserver,
+      user_id: otherUserId,
+    };
+    otherStatus.config.controllers = [
+      { ...otherStatus.config.controllers[0]!, allowed_agent_names: ['Other agent'] },
+    ];
+    otherStatus.browser = { ...otherStatus.browser!, configured: true, extension: 'connected' };
+    otherStatus.shell.handles[0]!.command = 'other-slot-command';
+    const sessionOnlyUserId = '@casey:example.org';
+    const sessionOnlyKey = desktopAccountKey(otherHomeserver, sessionOnlyUserId);
+    const sessionOnly = {
+      ...otherStatus,
+      pairing: { ...otherStatus.pairing, user_id: sessionOnlyUserId },
+      config: { ...otherStatus.config, controllers: [] },
+      bridge: { ...otherStatus.bridge, state: 'stopped' as const },
+      browser: { ...otherStatus.browser, configured: false, extension: 'disabled' as const },
+    };
+    const ignoreUserId = '@idle:example.org';
+    const ignoreKey = desktopAccountKey(otherHomeserver, ignoreUserId);
+    const accounts: DesktopAccessSnapshot['accounts'] = {
+      [ACCOUNT_KEY]: {
+        accountKey: ACCOUNT_KEY,
+        homeserver: mocks.mx.getHomeserverUrl(),
+        userId: mocks.mx.getUserId()!,
+        status: myStatus,
+        consent: mine.consent,
+      },
+      [otherKey]: {
+        accountKey: otherKey,
+        homeserver: otherHomeserver,
+        userId: otherUserId,
+        status: otherStatus,
+        consent: other.consent,
+      },
+      [sessionOnlyKey]: {
+        accountKey: sessionOnlyKey,
+        homeserver: otherHomeserver,
+        userId: sessionOnlyUserId,
+        status: sessionOnly,
+        consent: {},
+      },
+      [ignoreKey]: {
+        accountKey: ignoreKey,
+        homeserver: otherHomeserver,
+        userId: ignoreUserId,
+        status: {
+          ...sessionOnly,
+          pairing: { ...sessionOnly.pairing, user_id: ignoreUserId, session_state: 'missing' },
+        },
+        consent: {},
+      },
+    };
+    const deviceSnapshot: DesktopAccessSnapshot = {
+      ...other,
+      accounts,
+      supportsMultiAccount: true,
+      browserExtension: {
+        extensionId: 'test-extension',
+        extensionDir: '/tmp/test-browser-extension',
+        installed: true,
+        installedManifestBrowsers: ['Chrome'],
+        syncError: null,
+      },
+    };
+    const access = installDesktopAccess(deviceSnapshot);
+    const remaining = { ...accounts };
+    delete remaining[otherKey];
+    vi.mocked(access.revokeAccount).mockResolvedValueOnce({
+      ok: true,
+      value: { ...deviceSnapshot, accounts: remaining },
+    });
+    vi.mocked(access.revokeAll).mockResolvedValueOnce({
+      ok: true,
+      value: { ...deviceSnapshot, accounts: {}, status: null, consent: {} },
+    });
+
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    expect(await screen.findByText('Other accounts on this Mac')).toBeTruthy();
+    expect(screen.getByText(otherUserId)).toBeTruthy();
+    expect(screen.getByText(sessionOnlyUserId)).toBeTruthy();
+    expect(screen.getByText('Paired agents: Other agent')).toBeTruthy();
+    expect(screen.getByText(/Browser connected/)).toBeTruthy();
+    expect(screen.queryByText(ignoreUserId)).toBeNull();
+    expect(screen.queryByText('other-slot-command')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Manage' })).toHaveLength(2);
+    expect(
+      screen
+        .getByRole('switch', { name: 'Allow desktop browser control' })
+        .getAttribute('aria-checked')
+    ).toBe('false');
+    expect(screen.getByText('Device-wide macOS Permissions')).toBeTruthy();
+    expect(screen.getByText('Browser extension on this Mac')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Extension Folder' }));
+    await waitFor(() => expect(access.openBrowserExtensionDir).toHaveBeenCalledExactlyOnceWith());
+
+    fireEvent.click(
+      screen.getByRole('button', { name: `Revoke access for ${otherUserId} (${otherHomeserver})` })
+    );
+    await waitFor(() => expect(screen.queryByText(otherUserId)).toBeNull());
+    expect(access.revokeAccount).toHaveBeenCalledExactlyOnceWith(otherKey);
+    expect(access.revokeAll).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('button', { name: 'Manage' })).toHaveLength(2);
+    expect(screen.getByText(sessionOnlyUserId)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke Access for All Accounts' }));
+    await waitFor(() => expect(screen.queryByText('Other accounts on this Mac')).toBeNull());
+    expect(access.revokeAll).toHaveBeenCalledExactlyOnceWith();
+  });
+
   it.each(['observe_only', 'control'] as const)(
     'reports paused Full Access in %s and resumes the selected agent without pairing',
     async (state) => {
@@ -364,11 +524,14 @@ describe('ThisMacSettingsPage', () => {
         expect(screen.getByRole('button', { name: 'Resume Control for research' })).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Resume Control for code' }));
       await waitFor(() =>
-        expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith({
-          controllerKey: 'ctrl:code',
-          mode: 'full',
-          resumeOnly: true,
-        })
+        expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith(
+          {
+            controllerKey: 'ctrl:code',
+            mode: 'full',
+            resumeOnly: true,
+          },
+          ACCOUNT_KEY
+        )
       );
       expect(access.pair).not.toHaveBeenCalled();
       expect(await screen.findByText('Full Access active')).toBeTruthy();
@@ -490,7 +653,7 @@ describe('ThisMacSettingsPage', () => {
     expect(escape.parentElement?.textContent).toBe(String.raw`printf \n\x1b`);
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     await waitFor(() => {
-      expect(access.killShellHandle).toHaveBeenCalledWith('sh-42');
+      expect(access.killShellHandle).toHaveBeenCalledWith('sh-42', ACCOUNT_KEY);
     });
 
     const manageButtons = screen.getAllByRole('button', { name: 'Manage' });
@@ -610,11 +773,14 @@ describe('ThisMacSettingsPage', () => {
     // Toggle browser control on (defaults to Dedicated profile).
     fireEvent.click(browserSwitch);
     await waitFor(() => {
-      expect(access.setBrowserConfig).toHaveBeenCalledWith({
-        enabled: true,
-        mode: 'profile',
-        cdpUrl: null,
-      });
+      expect(access.setBrowserConfig).toHaveBeenCalledWith(
+        {
+          enabled: true,
+          mode: 'profile',
+          cdpUrl: null,
+        },
+        ACCOUNT_KEY
+      );
       expect(browserSwitch.getAttribute('aria-checked')).toBe('true');
       expect(
         screen.getByRole<HTMLButtonElement>('button', { name: 'Dedicated profile' }).disabled
@@ -653,11 +819,14 @@ describe('ThisMacSettingsPage', () => {
     fireEvent.change(cdpInput, { target: { value: 'http://127.0.0.1:9222' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
-      expect(access.setBrowserConfig).toHaveBeenCalledWith({
-        enabled: true,
-        mode: 'cdp',
-        cdpUrl: 'http://127.0.0.1:9222',
-      });
+      expect(access.setBrowserConfig).toHaveBeenCalledWith(
+        {
+          enabled: true,
+          mode: 'cdp',
+          cdpUrl: 'http://127.0.0.1:9222',
+        },
+        ACCOUNT_KEY
+      );
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect' }).disabled).toBe(
         false
       );
@@ -666,7 +835,7 @@ describe('ThisMacSettingsPage', () => {
     // Connect and Disconnect update live browser connection state.
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     await waitFor(() => {
-      expect(access.browserConnect).toHaveBeenCalledTimes(1);
+      expect(access.browserConnect).toHaveBeenCalledExactlyOnceWith(ACCOUNT_KEY);
     });
     expect(await screen.findByText('Connected')).toBeTruthy();
 
@@ -681,7 +850,7 @@ describe('ThisMacSettingsPage', () => {
     });
     fireEvent.click(disconnectButtons[disconnectButtons.length - 1]!);
     await waitFor(() => {
-      expect(access.browserDisconnect).toHaveBeenCalledTimes(1);
+      expect(access.browserDisconnect).toHaveBeenCalledExactlyOnceWith(ACCOUNT_KEY);
     });
     expect(await screen.findByText('Disconnected')).toBeTruthy();
   });
@@ -757,7 +926,7 @@ describe('ThisMacSettingsPage', () => {
 
     fireEvent.click(screen.getByRole('switch', { name: 'Allow desktop browser control' }));
     await waitFor(() => {
-      expect(access.setBrowserConfig).toHaveBeenCalledWith({ enabled: true });
+      expect(access.setBrowserConfig).toHaveBeenCalledWith({ enabled: true }, ACCOUNT_KEY);
     });
   });
 
@@ -1318,11 +1487,14 @@ describe('ThisMacSettingsPage', () => {
     // Turning Browser Control on reveals the extension setup tile.
     fireEvent.click(browserSwitch);
     await waitFor(() => {
-      expect(access.setBrowserConfig).toHaveBeenCalledWith({
-        enabled: true,
-        mode: 'extension',
-        cdpUrl: null,
-      });
+      expect(access.setBrowserConfig).toHaveBeenCalledWith(
+        {
+          enabled: true,
+          mode: 'extension',
+          cdpUrl: null,
+        },
+        ACCOUNT_KEY
+      );
     });
     expect(await screen.findByText('MindRoom browser extension')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Open Extension Folder' })).toBeTruthy();
@@ -1369,20 +1541,20 @@ describe('ThisMacSettingsPage', () => {
     // Toggling loopback sends enabled: true + allowLoopback: true and updates state.
     fireEvent.click(loopbackSwitch);
     await waitFor(() => {
-      expect(access.setBrowserConfig).toHaveBeenLastCalledWith({
-        enabled: true,
-        allowLoopback: true,
-      });
+      expect(access.setBrowserConfig).toHaveBeenLastCalledWith(
+        { enabled: true, allowLoopback: true },
+        ACCOUNT_KEY
+      );
       expect(loopbackSwitch.getAttribute('aria-checked')).toBe('true');
     });
 
     // Toggling off sends allowLoopback: false.
     fireEvent.click(loopbackSwitch);
     await waitFor(() => {
-      expect(access.setBrowserConfig).toHaveBeenLastCalledWith({
-        enabled: true,
-        allowLoopback: false,
-      });
+      expect(access.setBrowserConfig).toHaveBeenLastCalledWith(
+        { enabled: true, allowLoopback: false },
+        ACCOUNT_KEY
+      );
       expect(loopbackSwitch.getAttribute('aria-checked')).toBe('false');
     });
 

@@ -4,6 +4,7 @@ import {
   hasSharedFullAccessCapabilities,
 } from '../../src/app/lib/desktopAccessStatus';
 import type {
+  DesktopAccessDeviceStatus,
   DesktopAccessFinishSetupRequest,
   DesktopAccessHelperStatus,
   DesktopAccessSetBrowserConfigRequest,
@@ -22,7 +23,8 @@ export type DesktopBridgeClient = {
   start(): Promise<void>;
   stop(): Promise<void>;
   isRunning(): boolean;
-  lastStatus(): DesktopAccessHelperStatus | null;
+  lastStatus(): DesktopAccessDeviceStatus | null;
+  supportsMultiAccount?(): boolean;
   request<T = Record<string, unknown>>(
     action: string,
     parameters?: Record<string, unknown>,
@@ -30,11 +32,13 @@ export type DesktopBridgeClient = {
   ): Promise<T>;
 };
 
+export type DesktopAccountClient = Pick<DesktopBridgeClient, 'request'>;
+
 export type PolicyContext = {
-  client: DesktopBridgeClient;
+  client: DesktopAccountClient;
   getStatus: () => Promise<DesktopAccessHelperStatus>;
   getLatest: () => DesktopAccessHelperStatus | null;
-  loadConsent: () => DesktopAccessConsentStore;
+  hasFullConsent: (status: DesktopAccessHelperStatus, controllerKey: string) => boolean;
   saveFullConsent: (
     controllerKey: string,
     status: DesktopAccessHelperStatus,
@@ -68,11 +72,9 @@ const sharedCapabilities = (
     return { apps: unique([...apps, PRIMARY_SCREEN]), shellEnabled: true };
   }
 
-  const consent = ctx.loadConsent();
   const locked = config.controllers.some(
     (ctrl) =>
-      ctrl.controller_key !== req.controllerKey &&
-      isControllerFullAccessForStatus(consent, status, ctrl.controller_key)
+      ctrl.controller_key !== req.controllerKey && ctx.hasFullConsent(status, ctrl.controller_key)
   );
   const screenEnabled = config.allowed_app_ids.includes(PRIMARY_SCREEN);
   return {
@@ -115,7 +117,7 @@ const assertConsentBindingUnchanged = (
 };
 
 const grantFullForController = async (
-  client: DesktopBridgeClient,
+  client: DesktopAccountClient,
   controllerKey: string,
   { control = true, shell = true } = {}
 ): Promise<void> => {
@@ -132,14 +134,14 @@ const grantFullForController = async (
 };
 
 const applyConsentedGrants = async (
-  client: DesktopBridgeClient,
+  client: DesktopAccountClient,
   status: DesktopAccessHelperStatus,
-  consent: DesktopAccessConsentStore,
+  hasFullConsent: PolicyContext['hasFullConsent'],
   select: (controllerKey: string) => { control: boolean; shell: boolean }
 ): Promise<void> => {
   const hasGuiApps = status.config.allowed_app_ids.length > 0;
   for (const { controller_key: key } of status.config.controllers) {
-    if (!isControllerFullAccessForStatus(consent, status, key)) continue;
+    if (!hasFullConsent(status, key)) continue;
     const { control, shell } = select(key);
     await grantFullForController(client, key, {
       control: hasGuiApps && control,
@@ -150,11 +152,17 @@ const applyConsentedGrants = async (
 
 // Cold startup deliberately restores saved Full Access consent.
 export const reapplyConsentedGrants = (
-  client: DesktopBridgeClient,
+  client: DesktopAccountClient,
   status: DesktopAccessHelperStatus,
-  consent: DesktopAccessConsentStore
+  consent: DesktopAccessConsentStore,
+  accountKey: string
 ): Promise<void> =>
-  applyConsentedGrants(client, status, consent, () => ({ control: true, shell: true }));
+  applyConsentedGrants(
+    client,
+    status,
+    (current, key) => isControllerFullAccessForStatus(consent, accountKey, current, key),
+    () => ({ control: true, shell: true })
+  );
 
 // An in-app restart must not convert saved consent into a grant that the user paused.
 const restoreLiveFullGrants = async (
@@ -164,10 +172,9 @@ const restoreLiveFullGrants = async (
   explicitlyGrantedKey?: string
 ): Promise<void> => {
   if (!isBridgeRunning(after)) return;
-  const consent = ctx.loadConsent();
-  await applyConsentedGrants(ctx.client, after, consent, (key) => {
+  await applyConsentedGrants(ctx.client, after, ctx.hasFullConsent, (key) => {
     if (key === explicitlyGrantedKey) return { control: true, shell: true };
-    if (!isBridgeRunning(before) || !isControllerFullAccessForStatus(consent, before, key)) {
+    if (!isBridgeRunning(before) || !ctx.hasFullConsent(before, key)) {
       return { control: false, shell: false };
     }
     const grant = before.authority.controllers[key];
@@ -193,7 +200,7 @@ type BoundedGrantOpts = {
 };
 
 export const applyBoundedGrants = async (
-  client: DesktopBridgeClient,
+  client: DesktopAccountClient,
   controllerKey: string,
   opts: BoundedGrantOpts
 ): Promise<void> => {
@@ -354,10 +361,7 @@ export const applyUpdateLimits = async (
   const current = ctx.getLatest() ?? (await ctx.getStatus());
   const controllerKey = req.controllerKey ?? '';
   if (req.resumeOnly) {
-    if (
-      !isBridgeRunning(current) ||
-      !isControllerFullAccessForStatus(ctx.loadConsent(), current, controllerKey)
-    ) {
+    if (!isBridgeRunning(current) || !ctx.hasFullConsent(current, controllerKey)) {
       throw new DesktopHelperError(
         'RESUME_UNAVAILABLE',
         'This connection is no longer ready to resume.'
@@ -447,7 +451,6 @@ export const isUnsupportedBrowserFieldError = (error: unknown): boolean =>
   UNSUPPORTED_BROWSER_FIELD_RE.test(error.message);
 
 export type ApplySetBrowserConfigResult = {
-  status: DesktopAccessHelperStatus;
   modeFallback: boolean;
   modeSent: boolean;
 };
@@ -526,14 +529,11 @@ export const applySetBrowserConfig = async (
   let modeSent = false;
   try {
     const sendConfig = async (browser: Record<string, unknown>): Promise<void> => {
-      const res = await ctx.client.request<{ status?: DesktopAccessHelperStatus }>(
-        'set_browser_config',
-        {
-          expected_revision: status.config.revision,
-          browser,
-        }
-      );
-      status = res.status ?? ctx.getLatest() ?? (await ctx.getStatus());
+      await ctx.client.request('set_browser_config', {
+        expected_revision: status.config.revision,
+        browser,
+      });
+      status = ctx.getLatest() ?? (await ctx.getStatus());
     };
 
     if (shouldSendMode) {
@@ -555,6 +555,6 @@ export const applySetBrowserConfig = async (
     throw error;
   }
 
-  const finalStatus = await restartIfNeeded(status);
-  return { status: finalStatus, modeFallback, modeSent };
+  await restartIfNeeded(status);
+  return { modeFallback, modeSent };
 };

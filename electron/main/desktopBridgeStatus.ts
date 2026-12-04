@@ -1,7 +1,9 @@
+import { isDesktopAccountKey, tryDesktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import type {
   DesktopAccessActiveAction,
   DesktopAccessBrowserStatus,
   DesktopAccessControllerAuthority,
+  DesktopAccessDeviceStatus,
   DesktopAccessExtensionPeer,
   DesktopAccessControllerConfig,
   DesktopAccessHelperStatus,
@@ -151,14 +153,49 @@ const parseBrowserStatus = (raw: Record<string, unknown>): DesktopAccessBrowserS
   };
 };
 
-export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus | null => {
-  if (!isRecord(raw)) return null;
+type SharedStatus = Pick<DesktopAccessHelperStatus, 'helper' | 'permissions'>;
+
+const normalizeSharedStatus = (
+  raw: Record<string, unknown>,
+  fallback?: SharedStatus | null
+): SharedStatus => {
+  const helper = isRecord(raw.helper) ? raw.helper : null;
+  const perms = isRecord(raw.permissions) ? raw.permissions : null;
+  const accessibility = parsePermissionState(perms?.accessibility);
+  const screenRecording = parsePermissionState(perms?.screen_recording);
+  return {
+    helper:
+      !helper && fallback
+        ? fallback.helper
+        : { state: asString(helper?.state, 'running'), version: asString(helper?.version) },
+    permissions:
+      !perms && fallback
+        ? fallback.permissions
+        : {
+            accessibility,
+            screen_recording: screenRecording,
+            gui_permissions_ready:
+              typeof perms?.gui_permissions_ready === 'boolean'
+                ? perms.gui_permissions_ready
+                : accessibility === 'granted' && screenRecording === 'granted',
+          },
+  };
+};
+
+const pairingAccountKey = (pairing: unknown): string | null =>
+  isRecord(pairing)
+    ? tryDesktopAccountKey(asNullableString(pairing.homeserver), asNullableString(pairing.user_id))
+    : null;
+
+const normalizeSlotStatus = (
+  raw: Record<string, unknown>,
+  shared: SharedStatus,
+  accountKey: string | null
+): DesktopAccessHelperStatus => {
   const cfg = isRecord(raw.config) ? raw.config : {};
   const pairing = isRecord(raw.pairing) ? raw.pairing : {};
-  const helper = isRecord(raw.helper) ? raw.helper : {};
   const bridge = isRecord(raw.bridge) ? raw.bridge : {};
   const authority = isRecord(raw.authority) ? raw.authority : {};
-  const perms = isRecord(raw.permissions) ? raw.permissions : {};
   const shell = isRecord(raw.shell) ? raw.shell : {};
   const browser = isRecord(raw.browser) ? raw.browser : {};
 
@@ -203,6 +240,7 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
   const legacyCommandId = asNonBlankString(pendingRaw?.command_id);
   const pendingCommandId = pendingApprovalId || pendingRequestId || legacyCommandId;
   const expiresAtMs = pendingRaw?.expires_at_ms;
+  const accountUserId = asNonEmptyNullableString(pairing.user_id);
   const pending: DesktopAccessShellPending | null =
     pendingRaw && pendingCommandId
       ? {
@@ -223,6 +261,8 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
           ...(typeof pendingRaw.controller_key === 'string'
             ? { controller_key: pendingRaw.controller_key }
             : {}),
+          ...(accountKey ? { account_key: accountKey } : {}),
+          ...(accountUserId ? { account_user_id: accountUserId } : {}),
         }
       : null;
 
@@ -247,10 +287,8 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
     bridge.state === 'faulted'
       ? bridge.state
       : 'stopped';
-  const accessibility = parsePermissionState(perms.accessibility);
-  const screenRecording = parsePermissionState(perms.screen_recording);
-
   return {
+    ...shared,
     config: {
       state: configState,
       revision: asNumber(cfg.revision),
@@ -267,7 +305,6 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
       user_id: asNullableString(pairing.user_id),
       device_id: asNullableString(pairing.device_id),
     },
-    helper: { state: asString(helper.state, 'running'), version: asString(helper.version) },
     bridge: {
       state: bridgeState,
       active_action: parseActiveAction(bridge.active_action),
@@ -278,14 +315,6 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
       lease_remaining_seconds: asNumber(authority.lease_remaining_seconds),
       control_scope: asString(authority.control_scope, 'saved_apps'),
       controllers: authControllers,
-    },
-    permissions: {
-      accessibility,
-      screen_recording: screenRecording,
-      gui_permissions_ready:
-        typeof perms.gui_permissions_ready === 'boolean'
-          ? perms.gui_permissions_ready
-          : accessibility === 'granted' && screenRecording === 'granted',
     },
     shell: {
       enabled: Boolean(shell.enabled),
@@ -299,4 +328,39 @@ export const normalizeHelperStatus = (raw: unknown): DesktopAccessHelperStatus |
     },
     browser: parseBrowserStatus(browser),
   };
+};
+
+export const normalizeHelperStatus = (
+  raw: unknown,
+  fallbackShared?: SharedStatus | null,
+  accountOnly = false
+): DesktopAccessDeviceStatus | null => {
+  if (!isRecord(raw)) return null;
+  const shared = normalizeSharedStatus(raw, fallbackShared);
+  const capabilities = Array.isArray(raw.capabilities)
+    ? asStringArray(raw.capabilities)
+    : undefined;
+  const accountKey =
+    pairingAccountKey(raw.pairing) ??
+    (isDesktopAccountKey(raw.account_key) ? raw.account_key : null);
+  const top = normalizeSlotStatus(raw, shared, accountKey);
+  const device = { ...top, ...(capabilities ? { capabilities } : {}) };
+  if (accountOnly) return device;
+  const accounts: Record<string, DesktopAccessHelperStatus> = {};
+  if (isRecord(raw.accounts)) {
+    for (const [key, slot] of Object.entries(raw.accounts)) {
+      if (!isDesktopAccountKey(key) || !isRecord(slot)) continue;
+      if (Object.hasOwn(slot, 'account_key') && slot.account_key !== key) continue;
+      const slotPairingKey = pairingAccountKey(slot.pairing);
+      if (slotPairingKey && slotPairingKey !== key) continue;
+      accounts[key] = normalizeSlotStatus(slot, shared, key);
+    }
+  } else if (
+    !Object.hasOwn(raw, 'accounts') &&
+    accountKey &&
+    !capabilities?.includes('multi_account')
+  ) {
+    accounts[accountKey] = top;
+  }
+  return { ...device, accounts };
 };

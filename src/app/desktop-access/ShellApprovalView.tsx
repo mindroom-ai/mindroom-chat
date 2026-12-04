@@ -16,6 +16,7 @@ import type {
   DesktopAccessShellPending,
   DesktopAccessSnapshot,
 } from '../lib/desktopBridge';
+import { scopeDesktopAccessSnapshot, selectPendingShellApproval } from '../lib/desktopAccessStatus';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
 import { unwrapDesktopResult } from './desktopAccessController';
@@ -112,12 +113,18 @@ export function ShellApprovalView() {
     });
   }, [refresh]);
 
-  const pending = snapshot?.status?.shell.pending ?? null;
-  const controllers = snapshot?.status?.config.controllers ?? [];
+  const pending = snapshot ? selectPendingShellApproval(snapshot) : null;
+  const scopedSnapshot =
+    snapshot && pending?.account_key
+      ? scopeDesktopAccessSnapshot(snapshot, pending.account_key)
+      : snapshot;
+  const controllers = scopedSnapshot?.status?.config.controllers ?? [];
   const controllerUserId = pending ? resolveControllerUserId(pending, controllers) : undefined;
-  // Re-arm and reset review if a status refresh changes the identified controller.
+  // A different account or controller must get a fresh review even if approval IDs match.
   const approvalKey = pending
     ? JSON.stringify([
+        pending.account_key,
+        pending.account_user_id,
         pending.approval_id || [
           pending.controller_key ?? '',
           pending.command_id,
@@ -137,13 +144,16 @@ export function ShellApprovalView() {
     setSubmitting(true);
     setError(null);
     try {
+      const request = {
+        commandId: pending.command_id,
+        ...(pending.approval_id ? { approvalId: pending.approval_id } : {}),
+        approved,
+        ...(autoApproveSeconds !== undefined ? { autoApproveSeconds } : {}),
+      };
       const next = unwrapDesktopResult(
-        await approval.decideShell({
-          commandId: pending.command_id,
-          ...(pending.approval_id ? { approvalId: pending.approval_id } : {}),
-          approved,
-          ...(autoApproveSeconds !== undefined ? { autoApproveSeconds } : {}),
-        })
+        pending.account_key === undefined
+          ? await approval.decideShell(request)
+          : await approval.decideShell(request, pending.account_key)
       );
       setSnapshot(next);
     } catch (cause) {
@@ -184,7 +194,13 @@ export function ShellApprovalView() {
 }
 
 function ShellApprovalPending({
-  pending: { command, cwd, agent_name: agent = '', requester_id: requester = '' },
+  pending: {
+    command,
+    cwd,
+    agent_name: agent = '',
+    requester_id: requester = '',
+    account_user_id: accountUserId = '',
+  },
   controllerUserId,
   submitting,
   error,
@@ -197,6 +213,8 @@ function ShellApprovalPending({
   submitDecision: (approved: boolean, autoApproveSeconds?: number) => Promise<void>;
 }) {
   const t = useShellApprovalT();
+  const { t: tShared } = useTranslation();
+  const accountLabel = tShared('settings.nav.account');
   const bodyRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const scrollHintRef = useRef<HTMLDivElement>(null);
@@ -215,7 +233,7 @@ function ShellApprovalPending({
       ...tokenizeShellDisplay(text, { preserveNewlines: true }),
     }));
     const metadataField = (
-      label: 'cwdLabel' | 'agentLabel' | 'requesterLabel' | 'controllerLabel',
+      label: 'cwdLabel' | 'agentLabel' | 'requesterLabel' | 'controllerLabel' | 'account',
       raw: string
     ) => ({
       label,
@@ -229,6 +247,7 @@ function ShellApprovalPending({
       metadataField('agentLabel', agent),
       metadataField('requesterLabel', requester),
       metadataField('controllerLabel', controllerUserId ?? ''),
+      metadataField('account', accountUserId),
     ] as const;
     const asciiCommandLines = getNonAsciiCommandLines(command).map(({ lineNumber, text }) => ({
       lineNumber,
@@ -245,8 +264,8 @@ function ShellApprovalPending({
         asciiCommandLines.length > 0 || fields.some((field) => field.asciiTokens !== null)
       ),
     };
-  }, [command, cwd, agent, requester, controllerUserId]);
-  const [cwdDisplay, agentDisplay, requesterDisplay, controllerDisplay] = metadata;
+  }, [command, cwd, agent, requester, controllerUserId, accountUserId]);
+  const [cwdDisplay, agentDisplay, requesterDisplay, controllerDisplay, accountDisplay] = metadata;
 
   useLayoutEffect(() => {
     const el = bodyRef.current;
@@ -340,6 +359,19 @@ function ShellApprovalPending({
         }}
       >
         <div ref={contentRef} className={css.ShellApprovalBodyContent}>
+          {accountUserId && (
+            <Text size="T200" priority="300">
+              {accountLabel}
+              {': '}
+              <code
+                dir="ltr"
+                className={classNames(css.MonospaceText, css.ShellIsolatedText)}
+                data-testid="shell-approval-account-id"
+              >
+                <ShellTokens tokens={accountDisplay.tokens} />
+              </code>
+            </Text>
+          )}
           {(agent || requester) && (
             <Text
               size="T200"
@@ -415,7 +447,7 @@ function ShellApprovalPending({
                   asciiTokens && (
                     <Box key={label} direction="Column" gap="100">
                       <Text size="T200" priority="300">
-                        {t(label)}
+                        {label === 'account' ? accountLabel : t(label)}
                       </Text>
                       <pre dir="ltr" className={css.ShellCommandBox}>
                         <ShellTokens tokens={asciiTokens} />
