@@ -199,6 +199,52 @@ describe('the content of an edit', () => {
     expect(edited?.formatted_body).toBe(html);
   });
 
+  const ada = '<a href="https://matrix.to/#/@ada:example.org">Ada</a>';
+  const resaveWithMention = (html: string) =>
+    resave({
+      msgtype: 'm.text',
+      body: 'Ada',
+      format: 'org.matrix.custom.html',
+      formatted_body: html,
+    });
+
+  it('keeps an aligned table separate from prose when importing an edit with a mention', async () => {
+    const edited = await resaveWithMention(
+      `<p>${ada}</p>\n<table><thead><tr><th align="left">Left</th>` +
+        '<th align="center">Center</th><th align="right">Right</th></tr></thead>' +
+        '<tbody><tr><td>A</td><td>B</td><td>C</td></tr></tbody></table>\n<p>After the table</p>'
+    );
+    expect(edited?.body).toContain('| :--- | :---: | ---: |');
+    expect(edited?.formatted_body).toContain(ada);
+    expect(edited?.formatted_body).toContain('<th align="left">Left</th>');
+    expect(edited?.formatted_body).toContain('<th align="center">Center</th>');
+    expect(edited?.formatted_body).toContain('<th align="right">Right</th>');
+    expect(edited?.formatted_body).toContain('</table>\n<p>After the table</p>');
+  });
+
+  it.each([
+    ['', '```', '````'],
+    [' data-md="```"', '```', '````'],
+    [' data-md="~~~"', '```', '~~~'],
+    [' data-md="~~~"', '~~~~', '~~~~~'],
+  ])('imports fenced code safely after a mention (%s, %s)', async (marker, code, fence) => {
+    const edited = await resaveWithMention(
+      `<p>${ada}</p>\n<pre${marker}><code class="language-text">${code}\n</code></pre>\n<p>After code</p>`
+    );
+    expect(edited?.body).toContain(`${fence}text\n${code}\n${fence}\nAfter code`);
+    expect(edited?.formatted_body).toContain(ada);
+    expect(edited?.formatted_body).toContain(
+      `<pre><code class="language-text">${code}\n</code></pre>\n<p>After code</p>`
+    );
+  });
+
+  it('keeps an ordinary MXC image and its literal alt text in an edit with a mention', async () => {
+    const image = '<img src="mxc://example.org/diagram" alt="Diagram [v2] *draft*" />';
+    const edited = await resaveWithMention(`<p>${ada} ${image}</p>`);
+    expect(edited?.['m.mentions']).toEqual({ user_ids: ['@ada:example.org'] });
+    expect(edited?.formatted_body).toBe(`<p>${ada} ${image}</p>`);
+  });
+
   it.each([
     'https://matrix.to/#/@ada%:example.org',
     'https://matrix.to/#/!room:example.org/$bad%E0',

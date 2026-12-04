@@ -31,6 +31,7 @@ import { settingsAtom } from '../../preferences/settings';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { mobileOrTablet } from '../../lib/user-agent';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
+import { reloadForNewVersion } from '../../config/appUpdate';
 import { trimReplyFromBody } from '../../matrix/room';
 import { buildEditContent } from './longEdit';
 import { useEditableContent } from './useEditableContent';
@@ -90,21 +91,21 @@ export const isUnchanged = (before: Record<string, unknown>, after: IContent): b
 /** The message being edited, and what to do once the edit is saved or dropped. */
 type EditSession = { room: Room; mEvent: MatrixEvent; onDone: () => void };
 
+const reloadPage = () => void reloadForNewVersion().catch(() => undefined);
+
 function EditorButtons({
   busy,
-  onSave,
-  onRetry,
+  action,
   onCancel,
 }: {
   busy: boolean;
-  onSave?: () => void;
-  onRetry?: () => void;
+  action?: { label: string; onClick: () => void };
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <Box gap="200" alignItems="Center">
-      {(onSave || onRetry) && (
+      {action && (
         <Button
           type="button"
           size="300"
@@ -112,13 +113,9 @@ function EditorButtons({
           variant="Primary"
           disabled={busy}
           before={busy ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
-          onClick={onSave ?? onRetry}
+          onClick={action.onClick}
         >
-          <Text size="B300">
-            {onRetry
-              ? t('sharedUi.partUnavailable.retry')
-              : t('featureUi.room.message.messageEditor.save')}
-          </Text>
+          <Text size="B300">{action.label}</Text>
         </Button>
       )}
       <Button
@@ -256,6 +253,7 @@ function LoadedMessageEditor({
     [composing, emoticonMenuOpen, enterForNewline, onDone, save, saving]
   );
 
+  const needsReload = status instanceof MarkdownLoadError && status.outcome === 'reloadNeeded';
   return (
     <Box direction="Column" gap="200" style={{ paddingBlock: config.space.S100 }}>
       {emoticonQuery && (
@@ -285,7 +283,15 @@ function LoadedMessageEditor({
           {t(status instanceof MarkdownLoadError ? status.messageKey : 'threadActions.failed')}
         </Text>
       )}
-      <EditorButtons busy={saving} onSave={() => void save()} onCancel={onDone} />
+      <EditorButtons
+        busy={saving}
+        action={
+          needsReload
+            ? { label: t('sharedUi.partUnavailable.reload'), onClick: reloadPage }
+            : { label: t('featureUi.room.message.messageEditor.save'), onClick: () => void save() }
+        }
+        onCancel={onDone}
+      />
     </Box>
   );
 }
@@ -335,18 +341,24 @@ export function MessageEditor({ room, mEvent, onDone }: EditSession) {
       />
     );
   }
+  const problem = status instanceof MarkdownLoadError ? status : undefined;
   return (
     <Box direction="Column" gap="200" style={{ paddingBlock: config.space.S100 }}>
-      {editable.failed || status instanceof MarkdownLoadError ? (
+      {editable.failed || problem ? (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
-          {t(status instanceof MarkdownLoadError ? status.messageKey : 'threadActions.failed')}
+          {t(problem?.messageKey ?? 'threadActions.failed')}
         </Text>
       ) : (
         <Spinner size="200" variant="Secondary" />
       )}
       <EditorButtons
         busy={false}
-        onRetry={status instanceof MarkdownLoadError ? () => setStatus('retrying') : undefined}
+        action={
+          problem &&
+          (problem.outcome === 'reloadNeeded'
+            ? { label: t('sharedUi.partUnavailable.reload'), onClick: reloadPage }
+            : { label: t('sharedUi.partUnavailable.retry'), onClick: () => setStatus('retrying') })
+        }
         onCancel={onDone}
       />
     </Box>

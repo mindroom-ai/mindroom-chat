@@ -16,7 +16,7 @@ import { useAtomValue, useStore } from 'jotai';
 import { matchesHotkey } from '../shortcuts/shortcuts';
 import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
-import { Box, Icon, Icons, RectCords, Text, color, config } from 'folds';
+import { Box, Button, Icon, Icons, RectCords, Text, color, config } from 'folds';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor, Text as SlateText } from 'slate';
 import { findMessageCommand } from '../editor/messageCommand';
@@ -109,6 +109,7 @@ import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
 import { useKeptComposerState } from './useKeptComposerState';
 import { useOptionalClientConfig } from '../config/useClientConfig';
+import { reloadForNewVersion } from '../config/appUpdate';
 import {
   skipsRootModel,
   useRoomInputSendSessionController,
@@ -1258,9 +1259,23 @@ export function RoomInput({
         </Text>
       )}
       {markdownProblem && (
-        <Text as="p" role="alert" size="T300" style={commandProblemStyle()}>
-          {t(markdownProblem.messageKey)}
-        </Text>
+        <Box alignItems="Center" gap="200" style={commandProblemStyle()}>
+          <Text as="p" role="alert" size="T300">
+            {t(markdownProblem.messageKey)}
+          </Text>
+          {markdownProblem.outcome === 'reloadNeeded' && (
+            <Button
+              type="button"
+              size="300"
+              radii="300"
+              variant="Secondary"
+              fill="Soft"
+              onClick={() => void reloadForNewVersion().catch(() => undefined)}
+            >
+              <Text size="B300">{t('sharedUi.partUnavailable.reload')}</Text>
+            </Button>
+          )}
+        </Box>
       )}
       {lostFileNames.length > 0 && (
         <LostNotice

@@ -155,6 +155,16 @@ const inlineCode = (text: string, marker?: string): string => {
   return `${delimiter}${padded ? ` ${text} ` : text}${delimiter}`;
 };
 
+const codeFence = (text: string, marker: string | undefined, language: string): string => {
+  const preferred = /^(?:`{3,}|~{3,})$/.exec(marker ?? '')?.[0] ?? '```';
+  const tilde = preferred.startsWith('~') || language.includes('`');
+  let length = preferred.length;
+  for (const [run] of text.matchAll(tilde ? /~+/g : /`+/g)) {
+    length = Math.max(length, run.length + 1);
+  }
+  return (tilde ? '~' : '`').repeat(length);
+};
+
 function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineContent[] {
   if (isText(node)) {
     return [textLeaf(markdown ? escapeMarkdownInlineSequences(node.data) : node.data, marks)];
@@ -186,7 +196,13 @@ function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineCo
         const shortcode = (node.attribs.title || node.attribs.alt || '').replace(/^:|:$/g, '');
         return [createEmoticonElement(src, shortcode)];
       }
-      return [textLeaf(node.attribs.alt || node.attribs.title || '', marks)];
+      const alt = node.attribs.alt ?? '';
+      if (markdown && src?.startsWith('mxc://')) {
+        const label = escapeMarkdownInlineSequences(sanitizeText(alt));
+        const destination = sanitizeText(src).replace(/[\\()]/g, '\\$&');
+        return [textLeaf(`![${label}](${destination})`, marks)];
+      }
+      return [textLeaf(alt || node.attribs.title || '', marks)];
     }
     case 'a': {
       const href = node.attribs.href ?? '';
@@ -369,9 +385,16 @@ const parseTable = (node: DomElement, markdown: boolean): Descendant[] => {
       { text: ' |' },
     ])
   );
-  const columns = rows[0]?.length ?? 0;
-  if (markdown && columns > 0) {
-    lines.splice(1, 0, paragraph([{ text: `|${' --- |'.repeat(columns)}` }]));
+  const header = rows[0];
+  if (markdown && header?.length) {
+    const markers = header.map(({ attribs: { align } }) => {
+      const left = align === 'left' || align === 'center' ? ':' : '';
+      const right = align === 'right' || align === 'center' ? ':' : '';
+      return `${left}---${right}`;
+    });
+    lines.splice(1, 0, paragraph([{ text: `| ${markers.join(' | ')} |` }]));
+    // A GFM table can consume a following line of prose unless a blank line ends it.
+    lines.push(paragraph([]));
   }
   return lines;
 };
@@ -465,9 +488,10 @@ function parseBlock(node: DomElement, markdown: boolean): Descendant[] {
       const codeNode = node.children.find((child) => isTag(child) && child.name === 'code');
       const className = codeNode && isTag(codeNode) ? (codeNode.attribs.class ?? '') : '';
       const language = className.match(/language-(\S+)/)?.[1] ?? '';
-      const lines = getText(node).replace(/\n$/, '').split('\n');
+      const text = getText(node).replace(/\n$/, '');
+      const lines = text.split('\n');
       if (markdown) {
-        const fence = md || '```';
+        const fence = codeFence(text, md, language);
         return [
           paragraph([{ text: `${fence}${language}` }]),
           ...lines.map((line) => paragraph([{ text: line }])),

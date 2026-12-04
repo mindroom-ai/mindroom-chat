@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { reloadForNewVersion } from '../../config/appUpdate';
 import { MessageEditor } from './MessageEditor';
 
-vi.mock('../../config/appUpdate', () => ({ reloadForNewVersion: vi.fn() }));
+vi.mock('../../config/appUpdate', () => ({ reloadForNewVersion: vi.fn(async () => undefined) }));
 
 const state = vi.hoisted(() => ({
   content: {},
@@ -130,7 +130,7 @@ it('closes on Escape while editing, but ignores Escape while saving in readOnly 
 const adaLink = '<a href="https://matrix.to/#/@ada:example.org">Ada</a>';
 const room = { roomId: '!room:example.org' } as Room;
 
-it('asks before reloading on an edit retry when another composer has unsent work', async () => {
+it('offers Reload instead of another Retry when an edit load fails and work would be lost', async () => {
   vi.doMock('../../rich-text/markdown/markdownEngine', () => {
     throw new Error('Offline');
   });
@@ -143,6 +143,10 @@ it('asks before reloading on an edit retry when another composer has unsent work
     expect((await screen.findByRole('alert')).textContent).toContain('needs a page reload');
     expect(reloadForNewVersion).not.toHaveBeenCalled();
     expect(state.sendMessage).not.toHaveBeenCalled();
+    const reload = screen.getByRole('button', { name: 'Reload page' });
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    fireEvent.click(reload);
+    expect(reloadForNewVersion).toHaveBeenCalledOnce();
   } finally {
     vi.doUnmock('../../rich-text/markdown/markdownEngine');
   }

@@ -5,6 +5,8 @@ import { Provider, createStore, useStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventStatus, type IContent, type Room } from 'matrix-js-sdk';
+import { Text } from 'folds';
+import { reloadForNewVersion } from '../config/appUpdate';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { UploadStatus, type TUploadItem, type Upload } from '../matrix/state/upload';
 import { UserMentionAutocomplete } from '../editor/autocomplete/UserMentionAutocomplete';
@@ -59,10 +61,17 @@ const state = vi.hoisted(() => ({
   ),
 }));
 
+vi.mock('../config/appUpdate', () => ({ reloadForNewVersion: vi.fn(async () => undefined) }));
+
 vi.mock('folds', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {
     Box: passthrough,
+    Button: ({ children, onClick }: { children: React.ReactNode; onClick: () => void }) => (
+      <button type="button" onClick={onClick}>
+        {children}
+      </button>
+    ),
     Icon: () => null,
     IconButton: passthrough,
     Icons: {},
@@ -414,6 +423,14 @@ describe('composer', () => {
       expect(JSON.stringify(renderer!.toJSON())).toContain(
         translateFromEn('sharedUi.partUnavailable.failed')
       );
+      const reloadLabel = translateFromEn('sharedUi.partUnavailable.reload');
+      const reloadButton = () =>
+        renderer!.root
+          .findAllByType('button')
+          .find((button) =>
+            button.findAllByType(Text).some((label) => label.props.children === reloadLabel)
+          );
+      expect(reloadButton()).toBeUndefined();
       vi.stubGlobal('navigator', { ...navigator, onLine: true });
       await act(async () => {
         await expect(send()).rejects.toMatchObject({ outcome: 'reloadNeeded' });
@@ -424,6 +441,13 @@ describe('composer', () => {
       expect(state.startSendSession).not.toHaveBeenCalled();
       expect(state.resetEditor).not.toHaveBeenCalled();
       expect(document[0]?.children[0]?.text).toBe('__keep me__');
+      expect(reloadForNewVersion).not.toHaveBeenCalled();
+      const reload = reloadButton();
+      expect(reload).toBeDefined();
+      await act(() => {
+        reload!.props.onClick();
+      });
+      expect(reloadForNewVersion).toHaveBeenCalledOnce();
       vi.doUnmock('../rich-text/markdown/markdownEngine');
       await act(() => send());
       expect(state.startSendSession).toHaveBeenCalledTimes(1);
