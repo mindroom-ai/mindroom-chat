@@ -24,6 +24,7 @@ it('renders a blank status for empty search and reports changes without submitti
   const { container, rerender } = render(<TimelineFindBar {...values} query="  " />);
   expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe('');
   expect(values.inputRef.current).toBe(input());
+  expect(input().getAttribute('type')).toBe('text');
   expect(button('Previous match').disabled).toBe(true);
   expect(button('Next match').disabled).toBe(true);
   fireEvent.change(input(), { target: { value: 'needle' } });

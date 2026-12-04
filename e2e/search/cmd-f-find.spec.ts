@@ -85,9 +85,10 @@ const openRoom = async (
   page: Page,
   alice: DisposableUser,
   roomId: string,
-  viewMode: 'compact' | 'classic' = 'compact'
+  viewMode: 'compact' | 'classic' | 'threaded' = 'compact',
+  hideThreadFilterBar = false
 ) => {
-  await seedSettings(page, { useSystemTheme: false, themeId: 'dark-theme' });
+  await seedSettings(page, { useSystemTheme: false, themeId: 'dark-theme', hideThreadFilterBar });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...alice });
   await seedRoomOverviewState({ page, roomId, userId: alice.userId, viewMode });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
@@ -292,6 +293,29 @@ test('Classic room Find searches and navigates the flat room timeline', async ({
   await expectNoHighlights(page);
 });
 
+test('agent room Threads Find reveals the hidden list toolbar and restores pane focus', async ({
+  page,
+}) => {
+  const [alice, agent] = await Promise.all([
+    person('Alice'),
+    registerDisposableUser(`mindroom_find_${randomUUID().slice(0, 8)}`, PASSWORD),
+  ]);
+  const roomId = await privateRoom(alice, 'Launch coordination', agent);
+  const root = await say(alice, roomId, 'Acme Q3 Release');
+  await say(agent, roomId, `${QUERY} is ready to review.`, root);
+  await openRoom(page, alice, roomId, 'threaded', true);
+  await expect(row(page, root)).toBeVisible();
+  const origin = page.locator('[data-editable-name="RoomInput"]');
+  await origin.click();
+  await expect(toolbarToggle(page)).toHaveCount(0);
+  const search = await openToolbarFind(page);
+  await expect(findBar(page)).toHaveCount(0);
+  await search.fill('Release');
+  await page.keyboard.press('Escape');
+  await expect(toolbarToggle(page)).toHaveCount(0);
+  await expect(origin).toBeFocused();
+});
+
 const seedCards = async () => {
   const [alice, bob] = await Promise.all([person('Alice'), person('Bob')]);
   const roomId = await privateRoom(alice, 'Launch coordination', bob);
@@ -406,7 +430,18 @@ test('All Threads Find matches and highlights across rooms and Enter opens the t
   const list = page.locator('[data-space-threads-list]');
   await expect(card(list, deploy)).toBeVisible();
   await expect(card(list, dashboard)).toBeVisible();
-  const search = await openToolbarFind(page);
+  let search = await openToolbarFind(page);
+  await search.fill('tag:release alpha');
+  await expect(card(list, release)).toHaveCount(0);
+  await page.keyboard.press(FIND);
+  await page.keyboard.type('beta');
+  await expect(search).toHaveValue('tag:release beta');
+  await page.keyboard.press('Escape');
+  await expect(card(list, release)).toBeVisible();
+  await expect(card(list, dashboard)).toHaveCount(0);
+  search = await openToolbarFind(page);
+  await page.keyboard.type('beta');
+  await expect(search).toHaveValue('tag:release beta');
   await search.fill('observability');
   await expect(card(list, release).locator('mark')).toHaveText('observability');
   await expect(card(list, dashboard).locator('mark')).toHaveText('observability');

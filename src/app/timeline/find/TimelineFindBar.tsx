@@ -83,7 +83,8 @@ export function TimelineFindBar({
         <input
           ref={inputRef}
           className={css.Input}
-          type="search"
+          type="text"
+          role="searchbox"
           aria-label={t('timelineFind.label')}
           placeholder={t('timelineFind.placeholder')}
           autoComplete="off"

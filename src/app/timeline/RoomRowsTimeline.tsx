@@ -659,7 +659,8 @@ export function RoomRowsTimeline({
   ]);
   const find = useTimelineFind({
     scopeKey: `${viewKey}|${viewMode}`,
-    findEnabled: props.findEnabled !== false && !props.uncommittedBackPeek,
+    findEnabled: state.timelineFindEnabled,
+    containerRef: state.defaultFindPaneRef,
     paneRef: props.findPaneRef,
     priority: 1,
     scrollRef,

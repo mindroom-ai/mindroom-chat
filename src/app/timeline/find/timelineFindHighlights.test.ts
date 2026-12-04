@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { TimelineFindOccurrence } from './timelineFindIndex';
+import { buildTimelineFindIndex, type TimelineFindOccurrence } from './timelineFindIndex';
 import {
   clearPaneFindHighlights,
   collectPaneFindRanges,
@@ -45,6 +46,40 @@ it('collects matches across inline markup with original text offsets and field o
   expect(all[1]?.startOffset).toBe(2);
   expect(all[1]?.endContainer.parentElement?.tagName).toBe('STRONG');
   expect(activeRange).toBe(all[3]);
+});
+
+it('indexes and highlights collapsed HTML whitespace and literal code whitespace alike', () => {
+  const html =
+    '<p>Read the\n<strong>release</strong> checklist</p>' +
+    '<p>Approve \n<span>  <b>it</b></span></p><pre><code>one  two\nthree</code></pre>' +
+    '<p>Use <code>four  five</code> here</p>';
+  const root = pane(
+    `<div data-message-id="$row"><div data-find-searchable="body">${html}</div></div>`
+  );
+  const event = new MatrixEvent({
+    event_id: '$row',
+    type: 'm.room.message',
+    content: {
+      msgtype: 'm.text',
+      body: 'fallback',
+      format: 'org.matrix.custom.html',
+      formatted_body: html,
+    },
+  });
+  for (const [query, raw] of [
+    ['the release', 'the\nrelease'],
+    ['Approve it', 'Approve \n  it'],
+    ['one  two\nthree', 'one  two\nthree'],
+    ['four  five', 'four  five'],
+    ['one two', undefined],
+    ['four five', undefined],
+  ] as const) {
+    const matches = buildTimelineFindIndex([{ event }], query);
+    const { all, activeRange } = collectPaneFindRanges(root, query, matches[0]);
+    expect(all.map(String)).toEqual(raw ? [raw] : []);
+    expect(matches).toHaveLength(all.length);
+    expect(activeRange).toBe(all[0] ?? null);
+  }
 });
 
 it('skips ignored chrome and gives nested fields and rows their own ranges', () => {

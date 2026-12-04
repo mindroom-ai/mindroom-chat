@@ -292,7 +292,7 @@ export function CodeBlockView({
       data-wrap={wrap}
       data-code-block-embedded={embedded ? '' : undefined}
     >
-      <div className={css.CodeBlockHeader}>
+      <div className={css.CodeBlockHeader} data-find-ignore="true">
         {headerLabel}
         <div
           className={css.CodeBlockActions}

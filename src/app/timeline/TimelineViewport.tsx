@@ -545,7 +545,13 @@ export function TimelineViewport(p: TimelineViewportProps) {
   });
 
   return (
-    <Box ref={find?.containerRef} grow="Yes" direction="Column" style={p.containerStyle}>
+    <Box
+      ref={find?.containerRef}
+      tabIndex={find ? -1 : undefined}
+      grow="Yes"
+      direction="Column"
+      style={p.containerStyle}
+    >
       <div ref={scroll.footerProbeRef} aria-hidden style={footerProbeStyle} />
       {p.filterBar}
       {find?.open && <TimelineFindBar {...find.bar} />}

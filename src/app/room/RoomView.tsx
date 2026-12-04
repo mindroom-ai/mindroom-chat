@@ -667,7 +667,7 @@ export function RoomView(props: RoomViewProps) {
   );
   const timelineProps: RoomTimelineProps = {
     room,
-    findEnabled: !columnFills && !peekingOnly,
+    findEnabled: !hidden && !peekingOnly,
     findPaneRef: areaRef,
     roomOverviewReuse,
     uncommittedBackPeek: columnFills && peekingBack,

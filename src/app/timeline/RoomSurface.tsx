@@ -596,17 +596,13 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
 
   const offersOverview = viewState.showRoomThreadOverviewControls && !plainConversation;
   const hiddenToolbar = settings.hideThreadFilterBar;
-  const compactListShown = compactCards && threadIndex.showCompactRoomView;
+  const canFind = !paused && props.findEnabled !== false && !props.uncommittedBackPeek;
   const defaultFindPaneRef = useRef<HTMLDivElement>(null);
   const findListRef = useRef<ThreadListFindHandle>(null);
   const find = useThreadListFind({
     containerRef: props.findPaneRef ?? defaultFindPaneRef,
-    enabled:
-      !paused &&
-      props.findEnabled !== false &&
-      !props.uncommittedBackPeek &&
-      offersOverview &&
-      (!hiddenToolbar || compactListShown),
+    fallbackFocusRef: defaultFindPaneRef,
+    enabled: canFind && offersOverview,
     hidden: hiddenToolbar,
     scopeKey: `${room.roomId}:${props.viewMode}`,
   });
@@ -754,6 +750,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     filterBar,
     findListRef,
     defaultFindPaneRef,
+    timelineFindEnabled: canFind && !offersOverview,
     staleCleanup,
     staleDialog,
     filterBarShown,

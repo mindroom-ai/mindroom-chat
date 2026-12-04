@@ -1,12 +1,23 @@
 import { isTag, isText, type ChildNode } from 'domhandler';
-import { EventType, RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
+import {
+  EventType,
+  RelationType,
+  type EventTimelineSet,
+  type MatrixClient,
+  type MatrixEvent,
+} from 'matrix-js-sdk';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
+import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
+import { getCachedLongTextContent, hasLongTextMetadata } from '../../matrix/protocol/longText';
+import { sanitizeContent } from '../../matrix/protocol/untrustedContent';
+import { getRenderableLongTextSource } from '../../messages/content/renderableLongText';
 import { MsgType } from '../../matrix/types/room';
 import { visibleAttachmentFilename } from '../../messages/content/MsgTypeRenderers';
 import { getFormattedMessageBody, getMediaCaption } from '../../messages/content/bodyUrls';
 import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
+import { createFindText, isFindBlock, isFindPreformatted } from './timelineFindText';
 
 export type TimelineFindField = 'sender' | 'body' | 'caption' | 'transcript';
 export type TimelineFindOccurrence = {
@@ -26,38 +37,30 @@ export type TimelineFindEntry = {
 
 type SearchableField = { field: TimelineFindField; text: string };
 const MEDIA_TYPES = new Set<string>([MsgType.Image, MsgType.Video, MsgType.Audio, MsgType.File]);
-const BLOCK_TAGS = new Set(
-  'blockquote br caption details div h1 h2 h3 h4 h5 h6 hr li ol p pre section summary table tbody td th thead tr ul'.split(
-    ' '
-  )
-);
-export const FIND_BLOCK_SELECTOR = [...BLOCK_TAGS].join(',');
-
 export const visibleHtmlText = (html: string): string => {
-  const parts: string[] = [];
-  const read = (nodes: readonly ChildNode[]) => {
+  const projection = createFindText();
+  const read = (nodes: readonly ChildNode[], preserve = false) => {
     for (const node of nodes) {
-      if (isText(node)) parts.push(node.data);
+      if (isText(node)) projection.add(node.data, preserve);
       if (!isTag(node)) continue;
-      const block = BLOCK_TAGS.has(node.name);
-      if (block) parts.push(' ');
-      if (node.name === 'details' && !('open' in node.attribs)) {
-        const summary = node.children.find((child) => isTag(child) && child.name === 'summary');
-        if (summary) read([summary]);
-      } else {
-        read(node.children);
-      }
-      if (block) parts.push(' ');
+      const block = isFindBlock(node.name);
+      if (block) projection.blockBreak();
+      const children =
+        node.name === 'details' && !('open' in node.attribs)
+          ? node.children.filter((child) => isTag(child) && child.name === 'summary')
+          : node.children;
+      read(children, preserve || isFindPreformatted(node.name));
+      if (block) projection.blockBreak();
     }
   };
   read(parseHtmlToDom(sanitizeCustomHtml(html)));
-  return parts
-    .join('')
-    .replace(/[\t\n\f\r ]+/g, ' ')
-    .trim();
+  return projection.text();
 };
 
-export function extractSearchableFields(entry: TimelineFindEntry): SearchableField[] {
+export function extractSearchableFields(
+  entry: TimelineFindEntry,
+  mx?: MatrixClient
+): SearchableField[] {
   const { event, timelineSet, senderName, showSender, voiceTranscript } = entry;
   if (
     event.isRedacted() ||
@@ -77,11 +80,23 @@ export function extractSearchableFields(entry: TimelineFindEntry): SearchableFie
     if (typeof text === 'string' && text.trim()) fields.push({ field, text });
   };
   if (showSender) add('sender', senderName);
-  const html = getFormattedMessageBody(content);
+  const fromAgent =
+    hasLongTextMetadata(content) &&
+    isMindroomAgentUserIdForViewer(event.getSender(), mx?.getUserId());
+  const sidecar = getRenderableLongTextSource(content, fromAgent, event);
+  // Hydration replaces the preview. Read the same in-memory content as the renderer without
+  // downloading a sidecar just to search it (or counting the preview twice).
+  const display = sidecar
+    ? sanitizeContent(
+        (mx && getCachedLongTextContent(sidecar, mx)) ?? sidecar.previewContent,
+        fromAgent
+      )
+    : content;
+  const html = getFormattedMessageBody(display);
   const body = html
     ? visibleHtmlText(html)
-    : trimReplyFromBody(typeof content.body === 'string' ? content.body : '');
-  if (typeof content.msgtype === 'string' && MEDIA_TYPES.has(content.msgtype)) {
+    : trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
+  if (!sidecar && typeof content.msgtype === 'string' && MEDIA_TYPES.has(content.msgtype)) {
     add('body', visibleAttachmentFilename(content));
     if (getMediaCaption(content)) add('caption', body);
   } else {
@@ -91,13 +106,14 @@ export function extractSearchableFields(entry: TimelineFindEntry): SearchableFie
   return fields;
 }
 
-/** A literal Unicode case-insensitive search, with offsets into the unmodified text for DOM ranges. */
+/** A literal Unicode case-insensitive search for both the index and the rendered text. */
 export const timelineFindPattern = (query: string): RegExp | undefined =>
   query.trim() ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu') : undefined;
 
 export function buildTimelineFindIndex(
   entries: readonly TimelineFindEntry[],
-  rawQuery: string
+  rawQuery: string,
+  mx?: MatrixClient
 ): TimelineFindOccurrence[] {
   const pattern = timelineFindPattern(rawQuery);
   if (!pattern) return [];
@@ -106,7 +122,7 @@ export function buildTimelineFindIndex(
     const eventId = entry.event.getId();
     if (!eventId) continue;
     let occurrenceInEvent = 0;
-    for (const { field, text } of extractSearchableFields(entry)) {
+    for (const { field, text } of extractSearchableFields(entry, mx)) {
       let occurrenceInField = 0;
       while (pattern.test(text)) {
         occurrences.push({
@@ -124,18 +140,18 @@ export function buildTimelineFindIndex(
   return occurrences;
 }
 
+export const sameTimelineFindOccurrence = (
+  a: TimelineFindOccurrence,
+  b: TimelineFindOccurrence | undefined
+) => a.eventId === b?.eventId && a.field === b.field && a.occurrenceInField === b.occurrenceInField;
+
 export function resolveActiveMatchIndex(
   occurrences: readonly TimelineFindOccurrence[],
   previous: TimelineFindOccurrence | undefined,
   visibleEventIds?: ReadonlySet<string>
 ): number {
   if (previous) {
-    const exact = occurrences.findIndex(
-      (match) =>
-        match.eventId === previous.eventId &&
-        match.field === previous.field &&
-        match.occurrenceInField === previous.occurrenceInField
-    );
+    const exact = occurrences.findIndex((match) => sameTimelineFindOccurrence(match, previous));
     if (exact >= 0) return exact;
     let closest = -1;
     let distance = Infinity;

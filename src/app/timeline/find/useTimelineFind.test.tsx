@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { useRef, type ComponentProps } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { runFindTarget } from '../../shortcuts/findTarget';
 import { useTimelineFind } from './useTimelineFind';
 
-const event = (id: string) =>
+afterEach(cleanup);
+
+const event = (id: string, body = 'needle needle') =>
   new MatrixEvent({
     event_id: id,
     type: 'm.room.message',
-    content: { body: 'needle needle', msgtype: 'm.text' },
+    content: { body, msgtype: 'm.text' },
   });
 const newer = event('$new');
 const older = event('$old');
@@ -24,6 +26,7 @@ function Harness({
   onRevealEvent,
   encrypted = false,
   client = mx,
+  covered = false,
 }: {
   events: MatrixEvent[];
   scopeKey?: string;
@@ -32,10 +35,12 @@ function Harness({
   onRevealEvent?: (id: string) => void;
   encrypted?: boolean;
   client?: MatrixClient;
+  covered?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const find = useTimelineFind({
     scopeKey,
+    findEnabled: !covered,
     scrollRef,
     makeEntries: () => events.map((item) => ({ event: item })),
     events,
@@ -47,11 +52,11 @@ function Harness({
     older: pagination,
   });
   return (
-    <div ref={find.containerRef}>
+    <div ref={find.containerRef} inert={covered}>
       <div ref={scrollRef} tabIndex={-1}>
         {events.map((item) => (
           <div key={item.getId()} data-message-id={item.getId()}>
-            <span data-find-searchable="body">needle needle</span>
+            <span data-find-searchable="body">{item.getContent().body}</span>
           </div>
         ))}
         <button type="button">Focus origin</button>
@@ -114,17 +119,60 @@ it('selects the draft on reopening, consumes Escape before read handlers and res
   expect(input.selectionStart).toBe(0);
   expect(input.selectionEnd).toBe(6);
   const read = vi.fn();
-  window.addEventListener('keydown', read);
+  const handleRead = (event: KeyboardEvent) => {
+    if (!event.defaultPrevented) read();
+  };
+  window.addEventListener('keydown', handleRead);
   try {
-    fireEvent.keyDown(input, { key: 'Escape' });
+    origin.focus();
+    expect(fireEvent.keyDown(origin, { key: 'Escape' })).toBe(false);
     expect(read).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(origin);
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(view.container.querySelector('[data-find-active-row]')).toBeNull();
   } finally {
-    window.removeEventListener('keydown', read);
+    window.removeEventListener('keydown', handleRead);
     view.unmount();
   }
+});
+
+it('drops a covered room as a Cmd+F target and clears its active row before uncovering', async () => {
+  const props = { events: [newer], scrollToEvent: () => true };
+  const view = render(<Harness {...props} />);
+  search();
+  await waitFor(() =>
+    expect(view.container.querySelector('[data-find-active-row]')).not.toBeNull()
+  );
+  view.rerender(<Harness {...props} covered />);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(view.container.querySelector('[data-find-active-row]')).toBeNull();
+  expect(runFindTarget('open')).toBe(false);
+  view.rerender(<Harness {...props} />);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('');
+});
+
+it('reveals the remaining match when an edit or redaction removes the active match', () => {
+  const scrollToEvent = vi.fn(() => true);
+  const first = event('$first', 'needle');
+  const last = event('$last', 'needle');
+  const view = render(<Harness events={[first, last]} scrollToEvent={scrollToEvent} />);
+  search();
+  expect(screen.getByText('2/2')).toBeDefined();
+  expect(scrollToEvent).toHaveBeenLastCalledWith('$last');
+
+  const edited = event('$last', 'updated text');
+  view.rerender(<Harness events={[first, edited]} scrollToEvent={scrollToEvent} />);
+  expect(screen.getByText('1/1')).toBeDefined();
+  expect(scrollToEvent).toHaveBeenLastCalledWith('$first');
+
+  vi.spyOn(first, 'isRedacted').mockReturnValue(true);
+  view.rerender(<Harness events={[first, last]} scrollToEvent={scrollToEvent} />);
+  expect(screen.getByText('1/1')).toBeDefined();
+  expect(scrollToEvent).toHaveBeenLastCalledWith('$last');
 });
 
 it('does not page for an empty draft, and stops after a single no-progress thread page', async () => {

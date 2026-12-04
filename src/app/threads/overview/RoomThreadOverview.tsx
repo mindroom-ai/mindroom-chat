@@ -476,6 +476,7 @@ export function RoomThreadOverview({
             onSearchEscape?.(draft);
           }}
           crossRoomDsl={crossRoomDsl}
+          hasMindroomAgents={hasMindroomAgents}
           searchQuery={searchQuery}
           filtering={
             hasSearchOnlyThreadFilters(state) ||

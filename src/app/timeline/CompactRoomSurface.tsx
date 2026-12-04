@@ -60,7 +60,7 @@ export function CompactRoomSurface({
     takeCompactFocusRequest(compactRoomScrollStateRef.current, room.roomId, focusRequest);
   }
   return (
-    <Box ref={compactHostRef} grow="Yes" direction="Column" style={state.roomStyle}>
+    <Box ref={compactHostRef} tabIndex={-1} grow="Yes" direction="Column" style={state.roomStyle}>
       {state.filterBar}
       <CompactRoomView
         findListRef={state.findListRef}

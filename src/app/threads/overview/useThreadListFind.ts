@@ -8,15 +8,18 @@ export type ThreadListFindHandle = (preferred?: HTMLElement) => void;
 /** Routes conversation Find to an existing toolbar, or temporarily exposes a hidden one. */
 export function useThreadListFind({
   containerRef,
+  fallbackFocusRef = containerRef,
   enabled,
   hidden = false,
   scopeKey,
 }: {
   containerRef: RefObject<HTMLElement | null>;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   enabled: boolean;
   hidden?: boolean;
   scopeKey: string;
 }) {
+  const invokingFocus = useRef<HTMLElement | null>(null);
   const searchRef = useRef<ThreadSearchBarHandle>(null);
   const preferred = useRef<HTMLElement>(undefined);
   const [revealedScope, setRevealedScope] = useState<string>();
@@ -41,6 +44,8 @@ export function useThreadListFind({
   }, [containerRef, enabled, scopeKey]);
   useLayoutEffect(() => {
     setRevealedScope(undefined);
+    invokingFocus.current = null;
+    if (!enabled) searchRef.current?.close();
   }, [enabled, scopeKey]);
   useLayoutEffect(() => {
     if (findSearchRevealed) searchRef.current?.openAndFocus();
@@ -51,9 +56,15 @@ export function useThreadListFind({
     priority: 2,
     handlers: {
       open: () => {
+        if (!enabled) return false;
         if (searchRef.current) searchRef.current.openAndFocus();
-        else if (hidden) setRevealedScope(scopeKey);
-        else return false;
+        else if (hidden) {
+          const pane = containerRef.current;
+          const origin = pane?.ownerDocument.activeElement;
+          invokingFocus.current =
+            origin instanceof HTMLElement && pane?.contains(origin) ? origin : null;
+          setRevealedScope(scopeKey);
+        } else return false;
         return true;
       },
       isOpen: () => searchRef.current?.isOpen() ?? findSearchRevealed,
@@ -64,6 +75,16 @@ export function useThreadListFind({
     preferred,
     findSearchRevealed,
     concealSearch: () => {
+      if (hidden && findSearchRevealed) {
+        const origin = invokingFocus.current;
+        if (origin?.isConnected && !origin.closest('[inert]'))
+          origin.focus({ preventScroll: true });
+        const fallback = fallbackFocusRef.current;
+        if (fallback && fallback.ownerDocument.activeElement !== origin) {
+          fallback.focus({ preventScroll: true });
+        }
+      }
+      invokingFocus.current = null;
       setRevealedScope(undefined);
       preferred.current = undefined;
     },

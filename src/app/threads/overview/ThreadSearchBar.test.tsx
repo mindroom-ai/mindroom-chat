@@ -43,18 +43,22 @@ function HiddenToolbar({
   );
 }
 
-it('reveals a hidden search, selects its text, submits the current value and isolates Escape', () => {
+it('reveals a hidden search, selects its free text and returns focus to the invoking card', () => {
   const onSubmit = vi.fn();
   const onEscape = vi.fn();
   render(<HiddenToolbar onSubmit={onSubmit} onEscape={onEscape} />);
   expect(screen.queryByRole('textbox')).toBeNull();
-  screen.getByRole('button', { name: 'Focused card' }).focus();
+  const card = screen.getByRole('button', { name: 'Focused card' });
+  card.focus();
   act(() => {
     expect(runFindTarget('open')).toBe(true);
   });
   const input = screen.getByRole<HTMLInputElement>('textbox');
   expect(document.activeElement).toBe(input);
-  expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([
+    'tag:todo '.length,
+    input.value.length,
+  ]);
   expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(true);
   expect(onSubmit).not.toHaveBeenCalled();
   expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(false);
@@ -66,6 +70,7 @@ it('reveals a hidden search, selects its text, submits the current value and iso
     expect(roomListener).not.toHaveBeenCalled();
     expect(onEscape).toHaveBeenCalledWith('tag:todo draft');
     expect(screen.queryByRole('textbox')).toBeNull();
+    expect(document.activeElement).toBe(card);
   } finally {
     window.removeEventListener('keydown', roomListener);
   }

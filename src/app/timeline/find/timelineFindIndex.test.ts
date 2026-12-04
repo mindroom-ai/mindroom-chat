@@ -1,5 +1,6 @@
-import { MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
-import { expect, it } from 'vitest';
+import { createClient, MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
+import { expect, it, vi } from 'vitest';
+import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { timelineFindEntries } from './timelineFindEntries';
 import {
   buildTimelineFindIndex,
@@ -170,4 +171,32 @@ it('indexes a grouped sender only for a layout that actually shows that sender',
       'alice'
     ).map((m) => m.eventId)
   ).toEqual(['$a', '$b']);
+});
+
+it('searches the preview until the sidecar is hydrated, then the cached full body without downloading', async () => {
+  const file = (id: string) =>
+    message(id, {
+      msgtype: 'm.file',
+      body: 'Sample **preview**',
+      filename: 'transport.json',
+      url: `mxc://example.org/${id.slice(1)}`,
+      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+    });
+  const opened = file('$opened');
+  const unopened = file('$unopened');
+  const mx = createClient({ baseUrl: 'https://example.org' });
+  const entries = [opened, unopened].map((event) => ({ event }));
+  const find = (query: string) =>
+    buildTimelineFindIndex(entries, query, mx).map(({ eventId }) => eventId);
+  const load = vi.fn(async () =>
+    JSON.stringify({ msgtype: 'm.text', body: 'Sample preview and details' })
+  );
+  expect(find('Sample preview')).toEqual(['$opened', '$unopened']);
+  expect(find('transport.json')).toEqual([]);
+  expect(find('details')).toEqual([]);
+  expect(load).not.toHaveBeenCalled();
+  await hydrateLongTextSource(getLongTextSource(opened.getContent())!, load, mx);
+  expect(find('details')).toEqual(['$opened']);
+  expect(find('Sample preview')).toEqual(['$opened', '$unopened']);
+  expect(load).toHaveBeenCalledOnce();
 });

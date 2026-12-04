@@ -11,16 +11,23 @@ import { IconSearch } from '@tabler/icons-react';
 import { Text, Tooltip, toRem } from 'folds';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { TooltipProvider } from '../../ui/directional';
 import { iconSizeStyle } from '../../ui/iconSize';
+import { threadFilterFreeTextSpan } from '../../event-store/threads/threadFilterDsl';
 import { isComposingKey } from '../../shortcuts/shortcuts';
 import * as css from './RoomThreadOverview.css';
 
-export type ThreadSearchBarHandle = { openAndFocus: () => void; isOpen: () => boolean };
+export type ThreadSearchBarHandle = {
+  openAndFocus: () => void;
+  close: () => void;
+  isOpen: () => boolean;
+};
 
 export function ThreadSearchBar({
   ref,
   crossRoomDsl,
+  hasMindroomAgents,
   searchQuery,
   filtering,
   onSearchQueryChange,
@@ -31,6 +38,7 @@ export function ThreadSearchBar({
   onSubmit?: (draft: string) => void;
   onEscape?: (draft: string) => void;
   crossRoomDsl: boolean;
+  hasMindroomAgents?: boolean;
   searchQuery: string;
   /** The query filters by something no other control shows, so the button lights up. */
   filtering: boolean;
@@ -43,25 +51,46 @@ export function ThreadSearchBar({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const selectOnMount = useRef(false);
+  const focusDraft = useCallback(
+    (input: HTMLInputElement) => {
+      input.focus();
+      if (!crossRoomDsl && !hasMindroomAgents) {
+        input.select();
+        return;
+      }
+      const { value } = input;
+      const span = threadFilterFreeTextSpan(value, {
+        crossRoom: crossRoomDsl,
+        agentFilters: hasMindroomAgents,
+      });
+      if (span) input.setSelectionRange(...span);
+      else if (value && /\S$/.test(value)) {
+        onSearchQueryChange(`${value} `);
+        input.setRangeText(' ', value.length, value.length, 'end');
+      } else input.setSelectionRange(value.length, value.length);
+    },
+    [crossRoomDsl, hasMindroomAgents, onSearchQueryChange]
+  );
   const openAndFocus = useCallback(() => {
     if (inputRef.current) {
-      inputRef.current.focus();
-      inputRef.current.select();
+      focusDraft(inputRef.current);
     } else {
       selectOnMount.current = true;
       setExpanded(true);
     }
-  }, []);
-  useImperativeHandle(ref, () => ({ openAndFocus, isOpen: () => expanded }), [
-    expanded,
-    openAndFocus,
-  ]);
+  }, [focusDraft]);
+  useImperativeHandle(
+    ref,
+    () => ({ openAndFocus, close: () => setExpanded(false), isOpen: () => expanded }),
+    [expanded, openAndFocus]
+  );
+  const focusDraftRef = useLatestRef(focusDraft);
   useLayoutEffect(() => {
-    if (!expanded) return;
-    inputRef.current?.focus();
-    if (selectOnMount.current) inputRef.current?.select();
+    if (!expanded || !inputRef.current) return;
+    if (selectOnMount.current) focusDraftRef.current(inputRef.current);
+    else inputRef.current.focus();
     selectOnMount.current = false;
-  }, [expanded]);
+  }, [expanded, focusDraftRef]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.defaultPrevented || isComposingKey(e.nativeEvent)) return;
@@ -74,8 +103,10 @@ export function ThreadSearchBar({
       e.nativeEvent.stopImmediatePropagation();
       const draft = e.currentTarget.value;
       setExpanded(false);
-      containerRef.current?.querySelector('button')?.focus({ preventScroll: true });
       onEscape?.(draft);
+      if (e.currentTarget === e.currentTarget.ownerDocument.activeElement) {
+        containerRef.current?.querySelector('button')?.focus({ preventScroll: true });
+      }
     }
   };
 

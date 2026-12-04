@@ -9,6 +9,8 @@ import {
   type RefObject,
 } from 'react';
 import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { subscribeLongTextHydration } from '../../matrix/protocol/longText';
 import { getPendingEdits } from '../../matrix/room';
 import { useFindTarget } from '../../shortcuts/findTarget';
 import { isComposingKey } from '../../shortcuts/shortcuts';
@@ -16,31 +18,20 @@ import type { TimelineFindBarProps } from './TimelineFindBar';
 import {
   buildTimelineFindIndex,
   resolveActiveMatchIndex,
+  sameTimelineFindOccurrence,
   type TimelineFindEntry,
   type TimelineFindOccurrence,
 } from './timelineFindIndex';
-import {
-  clearPaneFindHighlights,
-  collectPaneFindRanges,
-  scrollActiveRangeIntoView,
-  setPaneFindHighlights,
-} from './timelineFindHighlights';
-
 import type { FindRevealRequest } from './timelineFindReveal';
+import { useFindOlderHistory, type FindOlderHistory } from './useFindOlderHistory';
+import { useFindViewport } from './useFindViewport';
 
-type Older = {
-  load: () => Promise<void | boolean>;
-  hasMore: boolean;
-  pending?: boolean;
-  auto?: boolean;
-  cursor?: string | null;
-  count?: number;
-};
 type Options = {
   scopeKey: string;
   findEnabled?: boolean;
   priority?: number;
   paneRef?: RefObject<HTMLElement | null>;
+  containerRef?: RefObject<HTMLDivElement | null>;
   scrollRef: RefObject<HTMLElement | null>;
   makeEntries: () => TimelineFindEntry[];
   events: readonly MatrixEvent[];
@@ -51,8 +42,17 @@ type Options = {
   onSearchActivity?: (searching: boolean) => void;
   scrollToEvent: (eventId: string) => boolean;
   onRevealEvent?: (eventId: string) => void;
-  older?: Older;
+  older?: FindOlderHistory;
 };
+
+type Draft = {
+  scope?: string;
+  query: string;
+  visible?: ReadonlySet<string>;
+  selected?: TimelineFindOccurrence;
+  revealRequest?: FindRevealRequest;
+};
+const EMPTY_DRAFT: Draft = { query: '' };
 
 const visibleIds = (root: HTMLElement | null) => {
   const viewport = root?.getBoundingClientRect();
@@ -74,7 +74,6 @@ export function useTimelineFind(options: Options) {
     scopeKey,
     findEnabled = true,
     priority,
-    paneRef,
     scrollRef,
     makeEntries,
     events,
@@ -82,84 +81,60 @@ export function useTimelineFind(options: Options) {
     encrypted,
     older,
   } = options;
-  const current = useRef(options);
-  current.current = options;
+  const current = useLatestRef(options);
   const paneId = useId();
-  const containerRef = useRef<HTMLDivElement>(null);
+  const localContainerRef = useRef<HTMLDivElement>(null);
+  const containerRef = options.containerRef ?? localContainerRef;
+  const paneRef = options.paneRef ?? containerRef;
   const inputRef = useRef<HTMLInputElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
-  const [openedScope, setOpenedScope] = useState<string>();
-  const open = findEnabled && openedScope === scopeKey;
-  const [query, setQuery] = useState('');
+  const nonce = useRef(0);
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const { query, selected, visible } = draft;
+  const open = findEnabled && draft.scope === scopeKey;
+  const revealRequest = open ? draft.revealRequest : undefined;
   const searching = open && !!query.trim();
   useLayoutEffect(() => {
     current.current.onSearchActivity?.(searching);
-  }, [searching]);
-  const [selected, setSelected] = useState<TimelineFindOccurrence>();
-  const [visible, setVisible] = useState<ReadonlySet<string>>();
-  const [revealRequest, setRevealRequest] = useState<FindRevealRequest>();
-  const nonce = useRef(0);
-  const [settledNonce, setSettledNonce] = useState(0);
-  const [stopped, setStopped] = useState(false);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const loading = useRef(false);
-  const generation = useRef(0);
-  const checkpoints = useRef(new Set<string>());
-  const [plaintextRevision, repaint] = useState(0);
-  const occurrences = useMemo(() => {
-    void plaintextRevision;
-    return searching ? buildTimelineFindIndex(makeEntries(), query) : [];
-  }, [makeEntries, plaintextRevision, query, searching]);
-  const activeIndex = resolveActiveMatchIndex(occurrences, selected, visible);
-  const active = occurrences[activeIndex];
-  const settled = !revealRequest || revealRequest.nonce === settledNonce;
-  const searchingOlder = searching && !!older?.auto && older.hasMore && !stopped;
-
-  const close = () => {
-    generation.current += 1;
-    checkpoints.current.clear();
-    setOpenedScope(undefined);
-    setRevealRequest(undefined);
-    setSelected(undefined);
-    if (lastOpenedPane === paneId) lastOpenedPane = undefined;
-    const focus = previousFocus.current;
-    if (focus?.isConnected) focus.focus({ preventScroll: true });
-    else scrollRef.current?.focus({ preventScroll: true });
-    previousFocus.current = null;
-  };
-  const closeRef = useRef(close);
-  closeRef.current = close;
+  }, [current, searching]);
   useLayoutEffect(() => {
-    generation.current += 1;
-    checkpoints.current.clear();
-    setOpenedScope(undefined);
-    setQuery('');
-    setSelected(undefined);
-    setRevealRequest(undefined);
-    setStopped(false);
+    setDraft(EMPTY_DRAFT);
     previousFocus.current = null;
   }, [scopeKey, findEnabled]);
 
-  const jump = useCallback((match: TimelineFindOccurrence) => {
-    setSelected(match);
-    nonce.current += 1;
-    setRevealRequest({ eventId: match.eventId, nonce: nonce.current });
-    current.current.onRevealEvent?.(match.eventId);
-  }, []);
-  // Only a new search or navigation requests a jump. Re-indexing preserves the occurrence,
-  // including its field ordinal, without pulling the reader back to it on every prepend.
+  const [contentRevision, repaint] = useState(0);
   useLayoutEffect(() => {
-    if (active && !selected) jump(active);
-    else if (
-      active &&
-      selected &&
-      (active.eventId !== selected.eventId ||
-        active.field !== selected.field ||
-        active.occurrenceInField !== selected.occurrenceInField)
-    )
-      setSelected(active);
+    if (!searching) return undefined;
+    return subscribeLongTextHydration(mx, () => repaint((n) => n + 1));
+  }, [mx, searching]);
+  const occurrences = useMemo(() => {
+    void contentRevision;
+    return searching ? buildTimelineFindIndex(makeEntries(), query, mx) : [];
+  }, [makeEntries, contentRevision, mx, query, searching]);
+  const activeIndex = resolveActiveMatchIndex(occurrences, selected, visible);
+  const active = occurrences[activeIndex];
+
+  const jump = useCallback(
+    (match: TimelineFindOccurrence) => {
+      const request = { eventId: match.eventId, nonce: ++nonce.current };
+      setDraft((d) => ({ ...d, selected: match, revealRequest: request }));
+      current.current.onRevealEvent?.(match.eventId);
+    },
+    [current]
+  );
+  // A prepend preserves the same occurrence without jumping. If an edit or redaction removes it,
+  // reveal the fallback match instead of leaving the reader at a now-unrelated row.
+  useLayoutEffect(() => {
+    if (active && !sameTimelineFindOccurrence(active, selected)) jump(active);
   }, [active, jump, selected]);
 
+  const close = useCallback(() => {
+    setDraft(({ query: retainedQuery }) => ({ query: retainedQuery }));
+    const focus = previousFocus.current;
+    if (focus?.isConnected && !focus.closest('[inert]')) focus.focus({ preventScroll: true });
+    else scrollRef.current?.focus({ preventScroll: true });
+    previousFocus.current = null;
+  }, [scrollRef]);
   const navigate = (delta: number) => {
     if (!open) return false;
     const match = occurrences[(activeIndex + delta + occurrences.length) % occurrences.length];
@@ -167,11 +142,12 @@ export function useTimelineFind(options: Options) {
     return true;
   };
   useFindTarget({
-    containerRef: paneRef ?? containerRef,
+    containerRef: paneRef,
     enabled: findEnabled,
     priority,
     handlers: {
       open: () => {
+        if (!findEnabled) return false;
         lastOpenedPane = paneId;
         if (open) {
           inputRef.current?.focus();
@@ -180,12 +156,8 @@ export function useTimelineFind(options: Options) {
         } else {
           const origin = document.activeElement;
           previousFocus.current =
-            origin instanceof HTMLElement && (paneRef ?? containerRef).current?.contains(origin)
-              ? origin
-              : null;
-          setVisible(visibleIds(scrollRef.current));
-          setStopped(false);
-          setOpenedScope(scopeKey);
+            origin instanceof HTMLElement && paneRef.current?.contains(origin) ? origin : null;
+          setDraft({ scope: scopeKey, query, visible: visibleIds(scrollRef.current) });
         }
         return true;
       },
@@ -202,141 +174,34 @@ export function useTimelineFind(options: Options) {
       if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
       const target = event.target;
       if (target instanceof Element && target.closest('[data-search-bar]')) return;
-      const ownsFocus =
-        target instanceof Node && (paneRef ?? containerRef).current?.contains(target);
-      if (
-        !ownsFocus &&
-        !(lastOpenedPane === paneId && (target === document.body || target === window))
-      )
-        return;
+      const ownsFocus = target instanceof Node && paneRef.current?.contains(target);
+      if (!ownsFocus && !(lastOpenedPane === paneId && target === document.body)) return;
       event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      closeRef.current();
+      close();
     };
-    window.addEventListener('keydown', onKeyDown, true);
+    // Focused editors/popovers get first refusal; the room's window Escape handler runs next.
+    document.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('keydown', onKeyDown);
       if (lastOpenedPane === paneId) lastOpenedPane = undefined;
     };
-  }, [open, paneId, paneRef]);
+  }, [close, open, paneId, paneRef]);
 
-  const activeRef = useRef(active);
-  activeRef.current = active;
-  const scheduleReconcile = useRef<(() => void) | undefined>(undefined);
-  useLayoutEffect(() => {
-    const root = scrollRef.current;
-    if (!searching || !root) return undefined;
-    let frame = 0;
-    let follow = revealRequest && !settled;
-    let frames = 0;
-    let stableFrames = 0;
-    let previousTop: number | undefined;
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(reconcile);
-    };
-    const reconcile = () => {
-      frame = 0;
-      const { all, activeRange } = collectPaneFindRanges(root, query, activeRef.current);
-      setPaneFindHighlights(paneId, all, activeRange);
-      if (!follow || !revealRequest) return;
-      frames += 1;
-      // Let the virtualizer and far-row jump finish aligning the row before moving to a line.
-      const top = activeRange?.getClientRects?.()[0]?.top;
-      stableFrames =
-        top !== undefined && previousTop !== undefined && Math.abs(top - previousTop) < 1
-          ? stableFrames + 1
-          : 0;
-      previousTop = top;
-      if (stableFrames >= 5 || frames >= 60) {
-        const barRect = inputRef.current?.closest('[role="search"]')?.getBoundingClientRect();
-        const viewportTop = root.getBoundingClientRect().top;
-        scrollActiveRangeIntoView(
-          activeRange,
-          root,
-          barRect ? Math.max(12, barRect.bottom - viewportTop + 12) : undefined
-        );
-        follow = false;
-        setSettledNonce(revealRequest.nonce);
-      } else schedule();
-    };
-    if (follow && revealRequest) current.current.scrollToEvent(revealRequest.eventId);
-    const observer = new MutationObserver(schedule);
-    observer.observe(root, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['open', 'data-expanded', 'style'],
-    });
-    root.addEventListener('scroll', schedule, { passive: true });
-    scheduleReconcile.current = schedule;
-    schedule();
-    return () => {
-      scheduleReconcile.current = undefined;
-      observer.disconnect();
-      root.removeEventListener('scroll', schedule);
-      cancelAnimationFrame(frame);
-      clearPaneFindHighlights(paneId);
-      root
-        .querySelectorAll('[data-find-active-row]')
-        .forEach((row) => row.removeAttribute('data-find-active-row'));
-    };
-  }, [paneId, query, revealRequest, scrollRef, searching, settled]);
-  useLayoutEffect(() => {
-    scheduleReconcile.current?.();
-  });
-
-  const loadOlder = async (auto = false) => {
-    const before = current.current.older;
-    if (!before?.hasMore || before.pending || loading.current) return;
-    const lease = generation.current;
-    if (auto) {
-      const checkpoint = JSON.stringify([before.cursor, before.count]);
-      if (checkpoints.current.has(checkpoint)) {
-        setStopped(true);
-        return;
-      }
-      checkpoints.current.add(checkpoint);
-    }
-    loading.current = true;
-    setLoadingOlder(true);
-    try {
-      const ok = (await before.load()) !== false;
-      if (auto) {
-        // Read the cursor and row count after the shared paginator's commit has rendered.
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        const after = current.current.older;
-        if (
-          lease === generation.current &&
-          (!ok || (after?.cursor === before.cursor && after?.count === before.count))
-        ) {
-          setStopped(true);
-        }
-      }
-    } catch {
-      if (auto && lease === generation.current) setStopped(true);
-    } finally {
-      loading.current = false;
-      setLoadingOlder(false);
-    }
-  };
-  const loadRef = useRef(loadOlder);
-  loadRef.current = loadOlder;
-  useEffect(() => {
-    if (!searchingOlder || !settled || older?.pending || loadingOlder) return undefined;
-    const timer = window.setTimeout(() => void loadRef.current(true), 80);
-    return () => window.clearTimeout(timer);
-  }, [
-    loadingOlder,
-    older?.cursor,
-    older?.count,
-    older?.pending,
+  const settled = useFindViewport({
+    paneId,
     query,
-    scopeKey,
-    searchingOlder,
-    settled,
-  ]);
+    searching,
+    active,
+    inputRef,
+    scrollRef,
+    revealRequest,
+    scrollToEvent: options.scrollToEvent,
+  });
+  const history = useFindOlderHistory(
+    older,
+    searching ? JSON.stringify([scopeKey, query]) : undefined,
+    settled
+  );
 
   useEffect(() => {
     if (!searching || !encrypted) return undefined;
@@ -373,7 +238,7 @@ export function useTimelineFind(options: Options) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [encrypted, events, mx, scopeKey, searching]);
+  }, [current, encrypted, events, mx, scopeKey, searching]);
 
   const bar: TimelineFindBarProps = {
     inputRef,
@@ -381,21 +246,12 @@ export function useTimelineFind(options: Options) {
     activeIndex,
     matchCount: occurrences.length,
     hasMoreOlder: older?.hasMore,
-    searchingOlder,
-    loadingOlder: loadingOlder || older?.pending,
-    onLoadOlder: older ? () => void loadOlder() : undefined,
-    onQueryChange: (value) => {
-      generation.current += 1;
-      checkpoints.current.clear();
-      setVisible(visibleIds(scrollRef.current));
-      setSelected(undefined);
-      setRevealRequest(undefined);
-      setStopped(false);
-      setQuery(value);
-    },
+    ...history,
+    onQueryChange: (value) =>
+      setDraft({ scope: scopeKey, query: value, visible: visibleIds(scrollRef.current) }),
     onNext: () => navigate(1),
     onPrevious: () => navigate(-1),
     onClose: close,
   };
-  return { open, containerRef, revealRequest: open ? revealRequest : undefined, bar };
+  return { open, containerRef, revealRequest, bar };
 }

@@ -70,9 +70,9 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
       viewports.get(request)?.finish(request);
       viewports.delete(request);
     };
-    const paginateBack = async (singlePage = false): Promise<void | false> => {
+    const paginateBack = async (singlePage = false): Promise<boolean> => {
       const lease = session.captureLease();
-      if (!runtime || !lease || active.backward) return;
+      if (!runtime || !lease || active.backward) return false;
       const current = runtime;
       const { mx, room, sessionId, thread, threadEvents, viewport, beginThreadCacheWrite } =
         current;
@@ -82,7 +82,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         direction: 'backward',
         requestId: ++nextRequestId,
       };
-      if (!viewport.begin(request)) return;
+      if (!viewport.begin(request)) return false;
       active.backward = request;
       viewports.set(request, viewport);
       wake();
@@ -121,7 +121,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
               thread.rootEvent,
               first.getPaginationToken(Direction.Backward)
             );
-            if (!stillCurrent()) return;
+            if (!stillCurrent()) return false;
             const serverAnchor = getThreadCursorAnchor(
               findEarliestLoadedThreadReplyByCacheOrder(
                 getThreadTimelineEvents(thread),
@@ -139,12 +139,9 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
             cursor = first.getPaginationToken(Direction.Backward);
           }
         }
-        if (networkError) {
-          countCacheProbe('threadPaginateBackNetworkErrors');
-          if (singlePage) return false;
-        }
+        if (networkError) countCacheProbe('threadPaginateBackNetworkErrors');
         if (!thread || !first || !serverCursor || networkError) {
-          if (!stillCurrent()) return;
+          if (!stillCurrent()) return false;
           const cached = await loadThreadCachedPaginationSnapshot({
             sessionId,
             roomId: room.roomId,
@@ -157,7 +154,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
             limit: THREAD_BATCH_SIZE,
             mapEvent: createPreferLiveEventMapper(room, mx.getEventMapper()),
           }).catch(() => undefined);
-          if (!stillCurrent() || !cached) return;
+          if (!stillCurrent() || !cached) return false;
           if (cached.status === 'cache-hit') {
             const timelineSet = thread?.getUnfilteredTimelineSet();
             const cachedTimeline = timelineSet
@@ -170,14 +167,14 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
               );
             }
             await viewport.waitForQuiescence(request);
-            if (!stillCurrent()) return;
+            if (!stillCurrent()) return false;
             const committed = session.commitPage(lease, {
               kind: 'back-cache',
               events: cached.events,
               hasMoreCachedBack: cached.hasMoreCachedBack,
             });
             if (committed) countCacheProbe('threadPaginateBackCacheCommits');
-            return;
+            return committed;
           }
 
           countCacheProbe('threadPaginateBackCacheMisses');
@@ -186,11 +183,11 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
             countCacheProbe('threadPaginateBackNoToken');
             session.markBackwardExhausted(lease);
           }
-          return;
+          return false;
         }
-        if (!stillCurrent()) return;
+        if (!stillCurrent()) return false;
         await viewport.waitForQuiescence(request);
-        if (!stillCurrent()) return;
+        if (!stillCurrent()) return false;
         let hasMoreCachedBack = current.threadHasMoreCachedBack;
         reconcileThreadBackwardPagination(
           first,
@@ -199,13 +196,12 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
             hasMoreCachedBack = value;
           }
         );
-        if (session.commitPage(lease, { kind: 'back-network', hasMoreCachedBack })) {
-          countCacheProbe('threadPaginateBackNetworkCommits');
-        }
+        const committed = session.commitPage(lease, { kind: 'back-network', hasMoreCachedBack });
+        if (committed) countCacheProbe('threadPaginateBackNetworkCommits');
+        return committed;
       } finally {
         finish(request);
       }
-      return undefined;
     };
     const paginateFront = async () => {
       const lease = session.captureLease();
@@ -262,7 +258,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
       paginateBack: async () => {
         await paginateBack();
       },
-      paginateBackForFind: async () => (await paginateBack(true)) !== false,
+      paginateBackForFind: () => paginateBack(true),
       paginateFront,
       isPending: (direction: ThreadPaginationRequest['direction']) => !!active[direction],
       reset: () => reset(),

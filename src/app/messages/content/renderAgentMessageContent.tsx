@@ -19,12 +19,12 @@ import { getFormattedMessageBody } from './bodyUrls';
 import { RenderBody } from './RenderBody';
 import { useBodySanitizeOptions } from './useBodySanitizeOptions';
 import { BrokenContent } from './BrokenContent';
-import { trimReplyFromBody } from '../../matrix/room';
 import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
 import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
 import { formatMarkdownTextBodyAsHtml, formatMessageTextBodyAsHtml } from '../html/blocks';
-import { getLongTextSource, type LongTextSource } from '../../matrix/protocol/longText';
+import type { LongTextSource } from '../../matrix/protocol/longText';
+import { getRenderableLongTextSource } from './renderableLongText';
 import { useResolvedMessageContent } from './useResolvedMessageContent';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
 import { ThinkingPlaceholder } from '../agent-run/ThinkingPlaceholder';
@@ -104,36 +104,6 @@ const withToolRefFormattedBodyFallback = (
   return formattedBody
     ? { ...bodyContent, format: 'org.matrix.custom.html', formatted_body: formattedBody }
     : bodyContent;
-};
-
-const getRenderableLongTextSource = (
-  bodyContent: Record<string, unknown>,
-  fromMindroomAgent: boolean
-) => {
-  const source = getLongTextSource(bodyContent);
-  if (!source) return undefined;
-  const { previewContent } = source;
-  if (
-    (typeof previewContent.formatted_body === 'string' &&
-      previewContent.formatted_body.length > 0) ||
-    typeof previewContent.body !== 'string'
-  ) {
-    return source;
-  }
-  const formattedBody = formatMarkdownTextBodyAsHtml(
-    trimReplyFromBody(previewContent.body),
-    fromMindroomAgent
-  );
-  return formattedBody
-    ? {
-        ...source,
-        previewContent: {
-          ...previewContent,
-          format: 'org.matrix.custom.html',
-          formatted_body: formattedBody,
-        },
-      }
-    : source;
 };
 
 export type RenderAgentMessageContentOptions = {
@@ -745,7 +715,7 @@ export const renderAgentMessageContent = (
     return undefined;
   }
 
-  const longTextSource = getRenderableLongTextSource(content, fromMindroomAgent);
+  const longTextSource = getRenderableLongTextSource(content, fromMindroomAgent, mEvent);
   if (!longTextSource && isFileMessage) {
     const pasteAttachment = getPasteAttachmentFile(content);
     return pasteAttachment ? (
@@ -774,9 +744,7 @@ export const renderAgentMessageContent = (
       kind={textKind}
       isFileMessage={isFileMessage}
       renderableContent={renderableContent}
-      longTextSource={
-        longTextSource ? { ...longTextSource, owner: getEventAttachmentOwner(mEvent) } : undefined
-      }
+      longTextSource={longTextSource}
       isStreaming={isStreaming}
     />
   );
