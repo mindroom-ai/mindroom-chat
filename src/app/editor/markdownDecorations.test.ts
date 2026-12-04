@@ -37,12 +37,7 @@ const decorated = (
   return describeRanges(editor, createMarkdownDecorate(options)([editor, []]));
 };
 
-const sent = (document: Descendant[]): string =>
-  toMatrixCustomHTML(document, {
-    allowInlineMarkdown: true,
-    allowBlockMarkdown: true,
-    allowTextFormatting: true,
-  });
+const sent = (document: Descendant[]): string => toMatrixCustomHTML(document, { markdown: true });
 
 const decoratedLine = (text: string): string[] => decorated([paragraph({ text })]);
 
@@ -151,9 +146,17 @@ describe('createMarkdownDecorate', () => {
       }),
     ];
     expect(decorated(document)).toEqual(['bold "hi "', 'marker "**"', 'marker "**"']);
-    expect(
-      toMatrixCustomHTML(document, { allowInlineMarkdown: true, allowTextFormatting: true })
-    ).toContain('<strong>hi <a href=');
+    expect(sent(document)).toContain('<strong>hi <a href=');
+  });
+
+  it('sends inline and block Markdown together and keeps toolbar marks either way', () => {
+    const document = [
+      paragraph({ text: '# **Title** and ' }, { text: '_underlined_', underline: true }),
+    ];
+    expect(sent(document)).toBe('<h1><strong>Title</strong> and <u><em>underlined</em></u></h1>');
+    expect(toMatrixCustomHTML(document, { markdown: false })).toBe(
+      '# **Title** and <u>_underlined_</u><br/>'
+    );
   });
 
   it('reads a toolbar mark as its tag, as sending does', () => {

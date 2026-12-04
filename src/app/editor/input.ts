@@ -1,6 +1,7 @@
 import { sanitizeText } from '../rich-text/sanitize';
 import { parseHtmlToDom } from '../rich-text/parseHtml';
 import { ChildNode, Element as DomElement, isTag, isText } from 'domhandler';
+import { getHttpUriForMxc } from 'matrix-js-sdk';
 import { Descendant } from 'slate';
 import { escapeMarkdownInlineSequences } from '../rich-text/markdown/utils';
 import {
@@ -9,7 +10,7 @@ import {
   isEditorMathBlockElement,
   parseEditorMathBlock,
 } from './editorExtensions';
-import { BlockType, HeadingLevel } from './types';
+import { BlockType, HeadingLevel, VOID_BLOCK_TYPES } from './types';
 import type {
   CodeLineElement,
   FormattedText,
@@ -87,17 +88,6 @@ const parseMatrixToLink = (
   }
 };
 
-/** These elements need Slate nodes, even if the plain body reproduces their HTML. */
-export const htmlHasEditorAtoms = (html: string): boolean => {
-  const hasAtom = (node: ChildNode): boolean =>
-    isTag(node) &&
-    ((node.name === 'a' && parseMatrixToLink(node.attribs.href ?? '') !== undefined) ||
-      'data-mx-emoticon' in node.attribs ||
-      'data-mindroom-paste-marker' in node.attribs ||
-      node.children.some(hasAtom));
-  return parseHtmlToDom(html).some(hasAtom);
-};
-
 const sameMarks = (a: FormattedText, b: FormattedText): boolean =>
   !!a.bold === !!b.bold &&
   !!a.italic === !!b.italic &&
@@ -172,7 +162,7 @@ function parseInline(
   node: ChildNode,
   marks: Marks,
   markdown: boolean,
-  inTable = false
+  context?: 'table' | 'shallow'
 ): InlineContent[] {
   if (isText(node)) {
     // The HTML parser decoded entities; keep them and literal tags from becoming Markdown markup.
@@ -189,9 +179,9 @@ function parseInline(
   const math = getEditorMathText(node, getText, markdown);
   if (math !== undefined) return [textLeaf(math, marks)];
 
-  // eslint-disable-next-line @typescript-eslint/no-use-before-define
   const children = (childMarks: Marks) =>
-    parseInlineChildren(node.children, childMarks, markdown, inTable);
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define
+    context === 'shallow' ? [] : parseInlineChildren(node.children, childMarks, markdown, context);
   const md = node.attribs['data-md'];
 
   switch (node.name) {
@@ -205,7 +195,11 @@ function parseInline(
     }
     case 'img': {
       const src = node.attribs.src;
-      if (src && node.attribs['data-mx-emoticon'] !== undefined) {
+      if (
+        src &&
+        'data-mx-emoticon' in node.attribs &&
+        getHttpUriForMxc('https://example.invalid', src)
+      ) {
         const shortcode = (node.attribs.title || node.attribs.alt || '').replace(/^:|:$/g, '');
         return [createEmoticonElement(src, shortcode)];
       }
@@ -261,7 +255,9 @@ function parseInline(
       if (!markdown) return children({ ...marks, code: true });
       const text = getText(node);
       // Backslashes in code are literal. The table splitter removes one before every cell pipe.
-      return [textLeaf(inlineCode(inTable ? text.replaceAll('|', '\\|') : text, md), marks)];
+      return [
+        textLeaf(inlineCode(context === 'table' ? text.replaceAll('|', '\\|') : text, md), marks),
+      ];
     }
     case 'span':
       if (node.attribs['data-mx-spoiler'] !== undefined) {
@@ -279,10 +275,24 @@ function parseInlineChildren(
   nodes: ChildNode[],
   marks: Marks,
   markdown: boolean,
-  inTable = false
+  context?: 'table'
 ): InlineContent[] {
-  return nodes.flatMap((child) => parseInline(child, marks, markdown, inTable));
+  return nodes.flatMap((child) => parseInline(child, marks, markdown, context));
 }
+
+const isEditorAtom = (node: InlineContent): boolean =>
+  'type' in node && VOID_BLOCK_TYPES.has(node.type);
+
+// Only inspect this node; callers decide how to traverse its wrappers and siblings.
+const readEditorAtom = (node: DomElement) =>
+  parseInline(node, {}, false, 'shallow').find(isEditorAtom);
+
+/** These elements need Slate nodes, even if the plain body reproduces their HTML. */
+export const htmlHasEditorAtoms = (html: string): boolean => {
+  const hasAtom = (node: ChildNode): boolean =>
+    isTag(node) && (readEditorAtom(node) !== undefined || node.children.some(hasAtom));
+  return parseHtmlToDom(html).some(hasAtom);
+};
 
 const paragraph = (children: InlineContent[]): ParagraphElement => ({
   type: BlockType.Paragraph,
@@ -404,7 +414,7 @@ const parseTable = (node: DomElement, markdown: boolean): Descendant[] => {
       ...cells.flatMap((cell, index) => [
         { text: index === 0 ? '| ' : ' | ' },
         // The table rule checks only the character immediately preceding a pipe, not parity.
-        ...parseInlineChildren(cell.children, {}, markdown, true).map((leaf) =>
+        ...parseInlineChildren(cell.children, {}, markdown, 'table').map((leaf) =>
           markdown && isFormattedText(leaf)
             ? { ...leaf, text: leaf.text.replace(/(?<!\\)\|/g, '\\$&') }
             : leaf
@@ -429,11 +439,8 @@ const parseTable = (node: DomElement, markdown: boolean): Descendant[] => {
 const rawSummary = (node: ChildNode): InlineContent[] => {
   if (isText(node)) return [{ text: sanitizeText(node.data) }];
   if (!isTag(node)) return [];
-  const atom =
-    (node.name === 'a' && parseInline(node, {}, false)[0]) ||
-    getEditorPasteMarkerElement(node, getText) ||
-    (node.name === 'img' && parseInline(node, {}, false)[0]);
-  if (atom && 'type' in atom && atom.type !== BlockType.Link) return [atom];
+  const atom = readEditorAtom(node);
+  if (atom) return [atom];
   const attrs = Object.entries(node.attribs).map(
     ([name, value]) => ` ${name}="${sanitizeText(value)}"`
   );

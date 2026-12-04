@@ -854,11 +854,7 @@ export const useRoomInputAttachments = ({
       const plainText = toPlainText(activeEditor.children);
       // The synchronous paste threshold estimates with literal Slate HTML; the long-text
       // sidecar uses the exact wire size at send time.
-      const formattedBody = toMatrixCustomHTML(activeEditor.children, {
-        allowTextFormatting: true,
-        allowInlineMarkdown: false,
-        allowBlockMarkdown: false,
-      });
+      const formattedBody = toMatrixCustomHTML(activeEditor.children);
       if (
         !shouldConvertPasteToAttachment({
           currentPlainText: plainText,

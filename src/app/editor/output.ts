@@ -12,12 +12,8 @@ import { BlockType } from './types';
 import type { CustomElement, FormattedText, LinkElement, MentionElement } from './slate';
 
 type OutputOptions = {
-  /** Render text marks (bold, italic, ...) as HTML. */
-  readonly allowTextFormatting?: boolean;
-  /** Read inline Markdown (emphasis, code, links, math) in typed text. */
-  readonly allowInlineMarkdown?: boolean;
-  /** Read block Markdown (quotes, lists, headings, code blocks, tables) across lines. */
-  readonly allowBlockMarkdown?: boolean;
+  /** Read inline and block Markdown in typed text. Slate marks are always serialized. */
+  readonly markdown?: boolean;
   /**
    * URI schemes Markdown links may use besides the web ones: the deployment's
    * `messageRendering.additionalAllowedUriSchemes`, which received links may use as well.
@@ -61,13 +57,9 @@ export const linkTags = (node: LinkElement): { open: string; close: string } => 
 
 type RenderLine = (nodes: Descendant[]) => string;
 
-const textToCustomHtml = (
-  node: FormattedText,
-  opts: OutputOptions,
-  renderLine?: RenderLine
-): string => {
+const textToCustomHtml = (node: FormattedText, renderLine?: RenderLine): string => {
   const literal = sanitizeText(node.text);
-  if (!opts.allowTextFormatting || literal === '') return literal;
+  if (literal === '') return literal;
   const { open, close } = textMarkTags(node);
   if (!open) return literal;
   const html = !node.code && renderLine ? renderLine([{ text: node.text }]) : literal;
@@ -98,19 +90,19 @@ const inlineElementToCustomHtml = (node: CustomElement, children: string): strin
 /** The rich HTML of one Slate node, optionally rendering inline Markdown in its children. */
 export function nodeToCustomHtml(
   node: Descendant,
-  opts: OutputOptions,
+  linkSchemes?: readonly string[],
   renderLine?: RenderLine
 ): string {
-  if (Text.isText(node)) return textToCustomHtml(node, opts, renderLine);
+  if (Text.isText(node)) return textToCustomHtml(node, renderLine);
 
   const children = () =>
-    node.children.map((child) => nodeToCustomHtml(child, opts, renderLine)).join('');
+    node.children.map((child) => nodeToCustomHtml(child, linkSchemes, renderLine)).join('');
   const line = () => (renderLine ? renderLine(node.children) : children());
   // A rich link owns its href, even when the label contains Markdown or raw HTML links.
   const label = node.type === BlockType.Link ? line().replace(/<\/?a(?=[\s>])[^>]*>/g, '') : '';
   const inline = inlineElementToCustomHtml(node, label);
   if (inline !== undefined) {
-    return node.type === BlockType.Link ? sanitizeComposedHtml(inline, opts.linkSchemes) : inline;
+    return node.type === BlockType.Link ? sanitizeComposedHtml(inline, linkSchemes) : inline;
   }
 
   switch (node.type) {
@@ -142,13 +134,10 @@ const isParagraph = (node: Descendant) =>
 /** Converts composer content to `org.matrix.custom.html`, with one Markdown parse per run of lines. */
 export const toMatrixCustomHTML = (
   content: Descendant | Descendant[],
-  options: OutputOptions
+  { markdown, linkSchemes }: OutputOptions = {}
 ): string => {
   const nodes = Array.isArray(content) ? content : [content];
-  const { allowInlineMarkdown, allowBlockMarkdown, linkSchemes } = options;
-  if (!allowInlineMarkdown && !allowBlockMarkdown) {
-    return nodes.map((node) => nodeToCustomHtml(node, options)).join('');
-  }
+  if (!markdown) return nodes.map((node) => nodeToCustomHtml(node, linkSchemes)).join('');
   const engine = getMarkdownEngine();
   if (!engine) throw new Error('Load the Markdown engine before serializing Markdown.');
   const render = (lines: Descendant[][], inline: boolean): string => {
@@ -160,7 +149,7 @@ export const toMatrixCustomHTML = (
       .map((children) =>
         children
           .map((node) => {
-            const html = nodeToCustomHtml(node, options, renderLine);
+            const html = nodeToCustomHtml(node, linkSchemes, renderLine);
             if (Text.isText(node) && html === sanitizeText(node.text)) return node.text;
             if (!prefix) {
               prefix = `MR${crypto.getRandomValues(new Uint32Array(4)).join('X')}Atom`;
@@ -183,9 +172,7 @@ export const toMatrixCustomHTML = (
       .join('\n');
     return engine.renderComposerMarkdown(source, linkSchemes, inline, { prefix, values });
   };
-  const renderLine: RenderLine | undefined = allowInlineMarkdown
-    ? (children) => render([children], true)
-    : undefined;
+  const renderLine: RenderLine = (children) => render([children], true);
   let html = '';
   let lines: Descendant[][] = [];
   const flush = () => {
@@ -194,10 +181,10 @@ export const toMatrixCustomHTML = (
     lines = [];
   };
   for (const node of nodes) {
-    if (allowBlockMarkdown && isParagraph(node)) lines.push(node.children);
+    if (isParagraph(node)) lines.push(node.children);
     else {
       flush();
-      html += nodeToCustomHtml(node, options, renderLine);
+      html += nodeToCustomHtml(node, linkSchemes, renderLine);
     }
   }
   flush();

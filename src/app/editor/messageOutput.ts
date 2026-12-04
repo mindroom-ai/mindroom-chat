@@ -37,15 +37,7 @@ export const prepareEditorMessage = (
   const mentions: { user_ids?: string[]; room?: boolean } = {};
   if (users.size > 0) mentions.user_ids = [...users];
   if (room) mentions.room = true;
-  const render = () =>
-    trimCustomHtml(
-      toMatrixCustomHTML(document, {
-        allowInlineMarkdown: markdown,
-        allowBlockMarkdown: markdown,
-        allowTextFormatting: true,
-        linkSchemes,
-      })
-    );
+  const render = () => trimCustomHtml(toMatrixCustomHTML(document, { markdown, linkSchemes }));
   return {
     content: { msgtype, body, 'm.mentions': mentions },
     format: () => {

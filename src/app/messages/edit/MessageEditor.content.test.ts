@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { createEditor, type Descendant } from 'slate';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { htmlToEditorInput } from '../../editor/input';
+import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
 import { createMarkdownDecorate } from '../../editor/markdownDecorations';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
 import { getMarkdownEngine, loadMarkdownEngine } from '../../rich-text/markdown/loadMarkdownEngine';
@@ -203,6 +203,39 @@ describe('the content of an edit', () => {
   });
 
   const ada = '<a href="https://matrix.to/#/@ada:example.org">Ada</a>';
+
+  it.each([
+    ada,
+    '<img data-mx-emoticon src="mxc://example.org/smile" alt=":smile:">',
+    '<span data-mindroom-paste-marker="true">[[mindroom-paste:{"v":1,"id":"paste-a3f19c","chars":11,"file":"mindroom-paste-a3f19c.txt"}]]</span>',
+  ])('recognizes a valid editor atom under a block and mark: %s', (atom) => {
+    expect(htmlHasEditorAtoms(`<blockquote><p><strong>${atom}</strong></p></blockquote>`)).toBe(
+      true
+    );
+  });
+
+  it.each([
+    '<a href="https://matrix.to/#/@ada%:example.org">Ada</a>',
+    '<span data-mx-emoticon>Not an image</span>',
+    '<img data-mx-emoticon alt=":smile:">',
+    '<img data-mx-emoticon src="https://example.org/smile" alt=":smile:">',
+    '<img data-mx-emoticon src="mxc://example.org" alt=":smile:">',
+    '<span data-mindroom-paste-marker="true">Not a marker</span>',
+  ])('does not treat malformed markup as an editor atom: %s', (html) => {
+    expect(htmlHasEditorAtoms(`<p>${html}</p>`)).toBe(false);
+  });
+
+  it('imports an atom in a details title without losing its surrounding HTML', () => {
+    const html = `<details open><summary><strong>Hi ${ada}!</strong></summary><p>Body</p></details>`;
+    expect(htmlToEditorInput(html, true)[0]).toMatchObject({
+      children: [
+        { text: '<details open><summary><strong>Hi ' },
+        { type: 'mention', id: '@ada:example.org' },
+        { text: '!</strong></summary>' },
+      ],
+    });
+  });
+
   const resaveWithMention = (html: string) =>
     resave({
       msgtype: 'm.text',

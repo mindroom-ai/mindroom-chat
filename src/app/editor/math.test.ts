@@ -7,10 +7,7 @@ import { BlockType } from './types';
 
 beforeAll(loadMarkdownEngine);
 
-const markdownOutputOptions = {
-  allowInlineMarkdown: true,
-  allowBlockMarkdown: true,
-};
+const markdownOutputOptions = { markdown: true };
 
 const paragraph = (text: string): Descendant => ({
   type: BlockType.Paragraph,

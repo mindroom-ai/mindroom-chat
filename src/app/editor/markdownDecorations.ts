@@ -84,7 +84,7 @@ const readLine = (editor: Editor, children: Descendant[], skip: number): LineSou
       const path = [...parent, index];
       if (Element.isElement(node)) {
         if (editor.isVoid(node)) {
-          source.html += nodeToCustomHtml(node, { allowTextFormatting: true });
+          source.html += nodeToCustomHtml(node);
           return;
         }
         const { open, close } = node.type === BlockType.Link ? linkTags(node) : NO_TAGS;
