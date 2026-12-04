@@ -127,6 +127,16 @@ it('closes on Escape while editing, but ignores Escape while saving in readOnly 
 const adaLink = '<a href="https://matrix.to/#/@ada:example.org">Ada</a>';
 const room = { roomId: '!room:example.org' } as Room;
 
+it('closes an untouched Markdown edit without sending a replacement', () => {
+  state.markdown = true;
+  const mEvent = makeEvent('**Bold**', '<strong data-md="**">Bold</strong>');
+  const onDone = vi.fn();
+  render(<MessageEditor room={room} mEvent={mEvent} onDone={onDone} />);
+  fireEvent.click(screen.getByText('Save'));
+  expect(onDone).toHaveBeenCalledOnce();
+  expect(state.sendMessage).not.toHaveBeenCalled();
+});
+
 it.each([
   {
     name: 'details',

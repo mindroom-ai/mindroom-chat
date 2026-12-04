@@ -176,6 +176,11 @@ function LoadedMessageEditor({
   const save = useCallback(async () => {
     const eventId = mEvent.getId();
     if (!eventId || saving) return;
+    // Imported HTML can round-trip differently even when the document has not changed.
+    if (JSON.stringify(editor.children) === JSON.stringify(startDocument)) {
+      onDone();
+      return;
+    }
     const msgtype =
       typeof content.msgtype === 'string' && TEXT_MSGTYPES.has(content.msgtype)
         ? content.msgtype
@@ -205,7 +210,18 @@ function LoadedMessageEditor({
     } catch {
       setStatus('failed');
     }
-  }, [client, content, editor, isMarkdown, linkSchemes, mEvent, onDone, room, saving]);
+  }, [
+    client,
+    content,
+    editor,
+    isMarkdown,
+    linkSchemes,
+    mEvent,
+    onDone,
+    room,
+    saving,
+    startDocument,
+  ]);
 
   const handleKeyDown = useCallback(
     (evt: KeyboardEvent<HTMLDivElement>) => {
