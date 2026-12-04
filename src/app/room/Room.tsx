@@ -38,7 +38,11 @@ import {
   activeDesktopAccountKey,
   useDesktopAccessSnapshot,
 } from '../desktop-access/desktopAccessController';
-import { findPairedController, resolveRoomAgents } from '../desktop-access/desktopAccessHelpers';
+import {
+  findPairedController,
+  resolveRoomAgents,
+  roomDesktopAgentCandidates,
+} from '../desktop-access/desktopAccessHelpers';
 import { bumpRecentRoom } from '../navigation/recentRooms';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import {
@@ -52,6 +56,7 @@ import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { MembersDrawer } from '../members/MembersDrawer';
 import { ensureActiveRunsPowerLevel } from '../matrix/createRoom';
 import { hasActiveMindroomAgent } from '../matrix/protocol/agentIdentity';
+import { useIsAgentDirectRoom } from '../matrix/hooks/useIsAgentDirectRoom';
 import { useMembersDrawer } from '../members/useMembersDrawer';
 import { ResizableMembersPanel } from '../members/ResizableMembersPanel';
 import { PanelRow, useMembersOverlay } from '../members/PanelRow';
@@ -275,7 +280,11 @@ function RoomContent() {
   const clientConfig = useClientConfig();
   const [membersOpen, setMembersOpen] = useMembersDrawer();
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
-  const hasMindroomAgents = useMemo(() => hasActiveMindroomAgent(members), [members]);
+  const isAgentDm = useIsAgentDirectRoom(room);
+  const hasMindroomAgents = useMemo(
+    () => isAgentDm || hasActiveMindroomAgent(members),
+    [isAgentDm, members]
+  );
   const {
     viewMode: chosenViewMode,
     setViewMode,
@@ -328,28 +337,33 @@ function RoomContent() {
   const setDesktopAccessModal = useSetAtom(desktopAccessModalAtom);
   const desktopAccessAvailable = isDesktopAccessAvailable();
   const offersMacApp = useOffersMacApp();
-  const candidateRoomAgents = useMemo(
-    () => resolveRoomAgents(members, ownUserId),
+  const candidateMembers = useMemo(
+    () => roomDesktopAgentCandidates(members, ownUserId),
     [members, ownUserId]
   );
   const registeredMacDevices = useRegisteredMacDevices(
     client,
-    candidateRoomAgents.length > 0 && !desktopAccessAvailable && !offersMacApp
+    candidateMembers.length > 0 && !desktopAccessAvailable && !offersMacApp
   );
   const { snapshot: desktopAccessSnapshot } = useDesktopAccessSnapshot({
     accountKey: desktopAccessAvailable ? activeDesktopAccountKey(client) : null,
-    enabled: desktopAccessAvailable && candidateRoomAgents.length > 0,
+    enabled: desktopAccessAvailable && candidateMembers.length > 0,
   });
   const macAccessSupported =
     desktopAccessAvailable || registeredMacDevices.length > 0 || offersMacApp;
-  const { owned, kind: ownershipKind } = useAgentOwnership(client, candidateRoomAgents, {
-    enabled: candidateRoomAgents.length > 0 && macAccessSupported,
+  const { owned, kind: ownershipKind } = useAgentOwnership(client, candidateMembers, {
+    enabled: candidateMembers.length > 0 && macAccessSupported,
   });
+  const candidateRoomAgents = useMemo(
+    () =>
+      resolveRoomAgents(candidateMembers, ownUserId, { owned, snapshot: desktopAccessSnapshot }),
+    [candidateMembers, desktopAccessSnapshot, ownUserId, owned]
+  );
   const roomAgents = useMemo(
     () => accessibleAgents(candidateRoomAgents, owned, desktopAccessSnapshot, ownUserId),
     [candidateRoomAgents, desktopAccessSnapshot, ownUserId, owned]
   );
-  // On an outage the sheet remains reachable and retries, with no consent controls until verified.
+  // Keep Retry reachable for known agents, not for every same-server member we tried to verify.
   const canGiveMacAccess =
     macAccessSupported &&
     (roomAgents.length > 0 || (candidateRoomAgents.length > 0 && ownershipKind === 'error'));
@@ -1364,6 +1378,7 @@ function RoomContent() {
                   entryPushed={entryPushed}
                   entryReturned={entryReturned}
                   hasMindroomAgents={hasMindroomAgents}
+                  isAgentDm={isAgentDm}
                   joinRequestCount={joinRequestCount}
                   onThreadLoadError={onThreadLoadError}
                   besideWhileSecond={!!secondShown}

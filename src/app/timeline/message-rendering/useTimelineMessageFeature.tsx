@@ -34,6 +34,9 @@ import { useRoomThreadMode } from '../../matrix/hooks/useRoomThreadMode';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { useOpenRoomSettings } from '../../navigation/useRoomSettingsState';
+import { useMessageLinkMatcher } from '../../plugins/messageLinks';
+import { usePluginClientConfig } from '../../plugins/pluginConfig';
+import { registeredPlugins } from '../../plugins/registry';
 import { isEmptyEditor } from '../../editor/utils';
 import { Reply } from '../../messages/reply/Reply';
 import { MessageAside } from '../../messages/layout/MessageAside';
@@ -41,7 +44,7 @@ import { RenderMessageContent } from '../../messages/content/RenderMessageConten
 import { shouldShowSteeredSeam } from '../../messages/agent-run/steeredSeamVisibility';
 import { SteeredSeam } from '../../messages/agent-run/SteeredSeam';
 import { hasTextFilePreview } from '../../messages/content/MsgTypeRenderers';
-import { getBodyUrls } from '../../messages/content/bodyUrls';
+import { getMessageBodyUrls } from '../../messages/content/bodyUrls';
 import { readCanvasResponse } from '../../messages/canvas/canvasMessages';
 import { VoiceTranscript, VoiceTranscriptPending } from '../../messages/content/VoiceTranscript';
 import { ReplyCards } from '../../messages/content/ReplyCards';
@@ -64,7 +67,6 @@ import {
   getLatestMessageContent,
   getPendingEdits,
   hasUndecryptedNewerEdit,
-  trimReplyFromBody,
 } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
@@ -424,6 +426,7 @@ export const useTimelineMessageFeature = ({
   expansionState,
 }: UseTimelineMessageFeatureOptions) => {
   const client = useMatrixClient();
+  const matchMessageLink = useMessageLinkMatcher(registeredPlugins, usePluginClientConfig());
   // Reaction pickers offer the emoji of the room, its spaces and the homeserver's emoji room.
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
   const [editingEventId, setEditingEventId] = useState<string>();
@@ -751,8 +754,8 @@ export const useTimelineMessageFeature = ({
         htmlReactParserOptions: rowHtmlReactParserOptions,
         openSenderProfile,
       } = getRoomRenderers(eventRoom);
-      // Only split the fold for text with previews. Agent and summary cards are always expanded;
-      // receipts and action notices use the outer fold, as do lazily hydrated long-text sidecars.
+      // Only split the fold for text with homeserver previews. Agent and summary cards are always
+      // expanded; receipts, action notices and lazily hydrated long-text sidecars use the outer fold.
       const foldTextBody =
         eventShowUrlPreview &&
         collapseMode !== 'always-expanded' &&
@@ -763,7 +766,7 @@ export const useTimelineMessageFeature = ({
         (msgType !== 'm.text' ||
           (!readCanvasResponse(content) && !isTranscribingPlaceholder(content))) &&
         (msgType !== 'm.notice' || !content[CHAT_UI_ACTION_KEY]) &&
-        getBodyUrls(trimReplyFromBody(content.body)).length > 0;
+        getMessageBodyUrls(content).some((url) => !matchMessageLink(url));
       const contentProps = {
         mEvent: event,
         eventId,
@@ -1029,6 +1032,7 @@ export const useTimelineMessageFeature = ({
       imagePackRooms,
       liveExpansionIds,
       liveExpansionRevision,
+      matchMessageLink,
       mediaAutoLoad,
       messageLayout,
       messageSpacing,

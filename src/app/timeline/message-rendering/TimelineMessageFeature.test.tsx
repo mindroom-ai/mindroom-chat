@@ -15,6 +15,7 @@ import type {
 import { createEditor } from 'slate';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import type { ClientPlugin } from '../../../client-sdk/core';
 import {
   create,
   makeEvent,
@@ -85,6 +86,17 @@ const forkChips = async (renderer: ReturnType<typeof create>) => {
 };
 
 const openRoomSettings = vi.hoisted(() => vi.fn());
+vi.mock('../../plugins/pluginEntries', () => ({
+  pluginEntries: [
+    {
+      id: 'example-links',
+      version: '1.0.0',
+      plugin: {
+        messageLinks: [{ match: (url) => url.hostname === 'items.example', Component: () => null }],
+      } satisfies ClientPlugin,
+    },
+  ],
+}));
 // The shared harness already bypasses plugin renderers; exercise the agent's body without booting plugins.
 vi.mock('../../plugins/messageBodyFormatters', () => ({
   useMessageBodyFormatter: () => undefined,
@@ -321,7 +333,7 @@ it('folds long thread text without clipping the YouTube preview or its Play butt
   );
   settingsState.urlPreview = true;
   const url = 'https://youtu.be/ExAmplE_0-1';
-  const body = `Field notes\n${'A line of text for the trail guide.\n'.repeat(40)}${url}`;
+  const body = `Field notes\n${'A line of text for the trail guide.\n'.repeat(40)}Trail video`;
   const event = makeEvent('$with-video', {
     sender: '@reader:example.org',
     threadRootId: '$thread',
@@ -329,7 +341,7 @@ it('folds long thread text without clipping the YouTube preview or its Play butt
       msgtype: 'm.text',
       body,
       format: 'org.matrix.custom.html',
-      formatted_body: `<p>Field notes</p><p>${'A line of text for the trail guide.<br>'.repeat(40)}${url}</p>`,
+      formatted_body: `<p>Field notes</p><p>${'A line of text for the trail guide.<br>'.repeat(40)}<a href="${url}">Trail video</a></p>`,
     },
   }) as unknown as MatrixEvent;
   let renderer!: ReturnType<typeof create>;
@@ -374,6 +386,21 @@ it.each([
   {
     name: 'ordinary text without a previewable URL',
     content: { msgtype: 'm.text', body: 'These field notes mention journal.example.' },
+    mode: 'default',
+  },
+  {
+    name: 'an inline-code URL whose fallback body has no backticks',
+    content: {
+      msgtype: 'm.text',
+      body: 'https://journal.example/guide',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<code>https://journal.example/guide</code>',
+    },
+    mode: 'default',
+  },
+  {
+    name: 'text with only a plugin-handled URL',
+    content: { msgtype: 'm.text', body: 'See https://items.example/7' },
     mode: 'default',
   },
 ])('retains the outer fold for $name with URL previews enabled', async ({ content, mode }) => {

@@ -3,6 +3,7 @@
  * room's threads at all (the picker's list), and which threads a selection keeps.
  */
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
+import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import type { ThreadRecord } from './types';
 
 /** The distinct senders of a thread: its root's sender first, then everyone who replied. */
@@ -31,10 +32,10 @@ export const currentUserTookPart = (rootEvent: MatrixEvent | undefined): boolean
 
 /**
  * The people a thread record knows took part. Records from `buildThreadRecord` carry everyone the
- * client saw: the root's sender, every loaded reply's sender, the writers the room timeline and
- * the read replies (`threadWriters`) show, the newest reply's sender, and the current user when
- * the server says they took part. Other records offer only their participant avatars and last
- * sender.
+ * client saw: the root's sender, loaded repliers, the writers the room timeline and read replies
+ * (`threadWriters`) show, and the newest reply's sender. While reply history is incomplete, the
+ * record also includes the current user if the server says they took part. Other records offer
+ * only their participant avatars and last sender.
  */
 export const getThreadRecordPeopleIds = (record: ThreadRecord): readonly string[] => {
   const { peopleIds, participantIds, replyParticipantIds, lastSenderId } = record.presentation;
@@ -42,6 +43,13 @@ export const getThreadRecordPeopleIds = (record: ThreadRecord): readonly string[
     peopleIds ?? collectThreadPeopleIds(lastSenderId, [...participantIds, ...replyParticipantIds])
   );
 };
+
+/** An agent DM counts even before its first agent reply; elsewhere, an agent must take part. */
+export const isAgentThread = (
+  people: readonly string[],
+  viewerUserId: string | undefined,
+  isAgentDm: boolean
+): boolean => isAgentDm || people.some((id) => isMindroomAgentUserIdForViewer(id, viewerUserId));
 
 /** Whether any of `people` took part in the thread; no selection keeps every thread. */
 export const matchesThreadPeopleFilter = (

@@ -11,18 +11,19 @@ import {
 import {
   getThreadSummaryInfosFromEventSources,
   getThreadSummaryEventInfo,
-  isThreadSummaryEvent,
+  isThreadSummaryContent,
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
-import { getMemberDisplayName } from '../../matrix/room';
+import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
 import {
   getRetainedThreadSummaryReply,
   getThreadSummaryReply,
 } from '../../matrix/client/unopenedThreadEdits';
 import { getBundledThreadPreviews, getThreadPreviewRevisionTs } from './threadBundledPreviews';
+import { getFinishingEdit, getThreadReplyActivityTs } from './streamFinish';
 import {
   getCompactThreadRootBodyPreviewText,
   pickPreferredThreadRootPreviewText,
@@ -30,6 +31,7 @@ import {
 import {
   getEventPreviewContent,
   getPreferredVisibleThreadReplyEvents,
+  getThreadParticipantSenderId,
   getVisibleThreadEventBodyPreviewText,
   getVisibleThreadMessageCount,
   isVisibleThreadReplyEvent,
@@ -124,12 +126,19 @@ export const resolveThreadPrimaryPresentation = (
 
 const resolveRenderableReplyPreview = (
   event: MatrixEvent | undefined,
-  viewerUserId: string | undefined
+  viewerUserId: string | undefined,
+  edit?: MatrixEvent
 ): ThreadPreview | undefined => {
-  if (!event || isThreadSummaryEvent(event) || isFoldedSecretRequestEvent(event, viewerUserId)) {
+  if (
+    !event ||
+    isThreadSummaryContent(event.getContent?.() ?? {}) ||
+    isFoldedSecretRequestEvent(event, viewerUserId)
+  ) {
     return undefined;
   }
-  const preview = resolveThreadPreview(getEventPreviewContent(event));
+  const preview = resolveThreadPreview(
+    edit ? getLatestMessageContent(event, edit) : getEventPreviewContent(event)
+  );
   return preview.text ? preview : undefined;
 };
 
@@ -176,6 +185,9 @@ export const resolveThreadPresentationSnapshot = ({
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
   const summaryReply = getThreadSummaryReply(thread);
+  const finishOf = (event: MatrixEvent) => getFinishingEdit(event, thread ?? undefined);
+  const shownEdit = (event: MatrixEvent, finish?: MatrixEvent) =>
+    finish && (getEditedEvent(event.getId()!, event, thread?.timelineSet) ?? finish);
   const knownReplies = [
     ...replyEvents,
     thread?.replyToEvent,
@@ -191,7 +203,7 @@ export const resolveThreadPresentationSnapshot = ({
         !!event &&
         (event.getId() === bundleLatest.id
           ? getThreadPreviewRevisionTs(event) > bundleLatest.ts
-          : event.getTs() > bundleLatest.ts)
+          : getThreadReplyActivityTs(event, finishOf(event)) > bundleLatest.ts)
     );
   const bundledReplyFolded =
     !!bundle.reply &&
@@ -201,19 +213,32 @@ export const resolveThreadPresentationSnapshot = ({
   const visibleBundledReply = outgrown || bundledReplyFolded ? undefined : bundle.reply;
   let loadedPreviewEvent: MatrixEvent | undefined;
   let loadedPreview: ThreadPreview | undefined;
+  let loadedActivityTs = -Infinity;
   for (let i = replyEvents.length - 1; i >= 0; i -= 1) {
     const candidate = replyEvents[i]!;
-    const preview = resolveRenderableReplyPreview(candidate, viewerUserId);
+    const finish = finishOf(candidate);
+    const ts = getThreadReplyActivityTs(candidate, finish);
+    if (ts <= loadedActivityTs) continue;
+    const preview = resolveRenderableReplyPreview(
+      candidate,
+      viewerUserId,
+      shownEdit(candidate, finish)
+    );
     if (preview) {
       loadedPreviewEvent = candidate;
       loadedPreview = preview;
-      break;
+      loadedActivityTs = ts;
     }
   }
   // The SDK restores the bundled reply before loading the thread timeline.
   // Use it for presentation without treating one event as the full reply count. Like the server's
   // bundled reply, it replaces a cached copy of the reply older than its newest revision.
   const bundledReply = visibleBundledReply ?? summaryReply;
+  const bundledFinish = bundledReply && finishOf(bundledReply);
+  const bundledActivityTs = bundledReply && getThreadReplyActivityTs(bundledReply, bundledFinish);
+  const bundledRevisionTs = bundledReply
+    ? Math.max(getThreadPreviewRevisionTs(bundledReply), bundledActivityTs ?? 0)
+    : 0;
   // A cached prompt from a secret request that has since folded must not outlive its folding edit
   // and shadow an older agent reply; cached answers predating the request (< event.getTs()), from
   // another sender, or genuinely newer after the fold (> revisionTs) still win.
@@ -236,24 +261,31 @@ export const resolveThreadPresentationSnapshot = ({
       };
   const bundledReplyPreview =
     (!cachedFallback?.previewText ||
-      (bundledReply &&
-        cachedReplyTs !== undefined &&
-        getThreadPreviewRevisionTs(bundledReply) > cachedReplyTs)) &&
+      (cachedReplyTs !== undefined && bundledRevisionTs > cachedReplyTs)) &&
     bundledReply &&
     isVisibleThreadReplyEvent(bundledReply) &&
     (!loadedPreviewEvent ||
       (bundledReply.getId() === loadedPreviewEvent.getId()
-        ? getThreadPreviewRevisionTs(bundledReply) > getThreadPreviewRevisionTs(loadedPreviewEvent)
-        : bundledReply.getTs() > loadedPreviewEvent.getTs()))
-      ? resolveRenderableReplyPreview(bundledReply, viewerUserId)
+        ? bundledRevisionTs >
+          Math.max(getThreadPreviewRevisionTs(loadedPreviewEvent), loadedActivityTs)
+        : (bundledActivityTs ?? 0) > loadedActivityTs))
+      ? resolveRenderableReplyPreview(
+          bundledReply,
+          viewerUserId,
+          shownEdit(bundledReply, bundledFinish)
+        )
       : undefined;
   const candidatePreviewEvent = bundledReplyPreview ? bundledReply : loadedPreviewEvent;
   const candidatePreview = bundledReplyPreview ?? loadedPreview;
+  const candidateRevisionTs = bundledReplyPreview
+    ? bundledRevisionTs
+    : loadedPreviewEvent &&
+      Math.max(getThreadPreviewRevisionTs(loadedPreviewEvent), loadedActivityTs);
   const preferCachedReply =
     visibleBundledReply &&
     cachedFallback?.previewText &&
     cachedReplyTs !== undefined &&
-    (!candidatePreviewEvent || cachedReplyTs > getThreadPreviewRevisionTs(candidatePreviewEvent));
+    (candidateRevisionTs === undefined || cachedReplyTs > candidateRevisionTs);
   const latestPreviewEvent = preferCachedReply ? undefined : candidatePreviewEvent;
   const latestPreview = preferCachedReply ? undefined : candidatePreview;
   // A cached preview keeps its own sender: a newer reply not shown yet (one still encrypted) did
@@ -263,9 +295,11 @@ export const resolveThreadPresentationSnapshot = ({
     : (latestPreviewEvent ??
       (cachedFallback?.previewText
         ? undefined
-        : replyEvents.findLast((event) => !isFolded(event))));
+        : replyEvents.findLast(
+            (event) => !!getThreadParticipantSenderId(event) && !isFolded(event)
+          )));
   const lastSenderId =
-    lastEvent?.getSender?.() ??
+    getThreadParticipantSenderId(lastEvent) ??
     cachedFallback?.lastSenderId ??
     fallbackParticipantIds?.find((candidateId) => !!candidateId);
   let resolvedMemberDisplayName: string | undefined;
@@ -304,9 +338,7 @@ export const resolveThreadPresentationSnapshot = ({
   return {
     ...primary,
     latestReplyPreviewText,
-    latestReplyTs: latestPreviewEvent
-      ? getThreadPreviewRevisionTs(latestPreviewEvent)
-      : cachedFallback?.replyTs,
+    latestReplyTs: latestPreviewEvent ? candidateRevisionTs : cachedFallback?.replyTs,
     ...(latestReplyPreviewLocalization ? { latestReplyPreviewLocalization } : {}),
     lastSenderId,
     lastSenderDisplayName,

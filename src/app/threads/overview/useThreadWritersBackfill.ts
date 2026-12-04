@@ -5,7 +5,7 @@
  * newest reply, so without this the People filter misses everyone who wrote only in the middle.
  */
 import { useEffect, useRef } from 'react';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { IEvent, MatrixClient, Room } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { abortableDelay } from '../../lib/waitForScheduledWork';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
@@ -22,7 +22,10 @@ import {
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { ThreadSummaryWriter } from '../../event-store/threads/threadSummaryState';
 import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
-import type { FetchedRelationOverviewUpdateOptions } from './threadOverviewCacheHydration';
+import {
+  mapCachedPagesForOverview,
+  type FetchedRelationOverviewUpdateOptions,
+} from './threadOverviewCacheHydration';
 
 /** Threads per cache read, as the overview's own cache reads take them. */
 const CACHE_BATCH_SIZE = 16;
@@ -55,7 +58,7 @@ export type UseThreadWritersBackfillOptions = {
   sessionId: string;
   /** The room's thread records before filtering. */
   records: ReadonlyMap<string, ThreadRecord>;
-  /** Whether to ask the server for the threads the cache cannot complete (People in use). */
+  /** Whether to ask the server for missing writers when a filter needs them. */
   fetchMissing: boolean;
   /** Takes every fetched page; the caller notes its writers. */
   onApplyThreadRelations: (options: FetchedRelationOverviewUpdateOptions) => void;
@@ -114,7 +117,7 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
         onStoreThreadSummary: (...args) => latestRef.current.onStoreThreadSummary(...args),
       }).then(
         (result) => {
-          // A fetch stopped by leaving the room or People is asked again next time.
+          // A fetch stopped when leaving the room or filter is asked again next time.
           if (!result && !proceed()) current.fetched.delete(rootId);
         },
         () => undefined
@@ -145,7 +148,16 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
           CACHE_EVENT_LIMIT
         ).catch(() => undefined);
         if (signal.aborted) return;
-        // An unavailable cache must not block the People filter's server fallback.
+        const encrypted = room.hasEncryptionStateEvent();
+        const encryptedPages =
+          encrypted && pages ? [...pages.values()].filter((page) => page.events.length > 0) : [];
+        const mapEvent = encryptedPages.length
+          ? await mapCachedPagesForOverview(latestRef.current.mx, room, encryptedPages).catch(
+              () => undefined
+            )
+          : undefined;
+        if (signal.aborted) return;
+        // An unavailable cache must not block the server fallback.
         const incompleteIds: string[] = [];
         let deadline = performance.now() + CACHE_WORK_BUDGET_MS;
         for (const [index, rootId] of batch.entries()) {
@@ -158,8 +170,16 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
           }
           const page = pages?.get(rootId);
           let complete = false;
-          if (page?.events.length) {
-            const { replyCount, writerIds } = readRawThreadReplies(page.events, rootId);
+          if (page?.events.length && (!encrypted || mapEvent)) {
+            const { replyCount, writerIds } = readRawThreadReplies(
+              page.events,
+              rootId,
+              mapEvent
+                ? (raw) =>
+                    (raw.event_id ? room.findEventById(raw.event_id) : undefined) ??
+                    mapEvent(raw as IEvent)
+                : undefined
+            );
             const expected = (latestRef.current.records.get(rootId) ?? available.get(rootId))
               ?.status.replyCount;
             complete =
@@ -203,7 +223,7 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
     state.scheduleCacheRead?.();
   }, [records, state]);
 
-  // Then the server, while People is in use, for the threads the cache could not complete.
+  // Then the server, while a filter needs writers the cache could not complete.
   useEffect(() => {
     state.fetching = fetchMissing;
     if (!fetchMissing) return;

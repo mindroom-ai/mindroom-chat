@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useContext, useEffect, useLayoutEffect } from 'react';
 import { getDefaultStore, type PrimitiveAtom } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,10 +23,13 @@ import {
   type CallWindowMode,
 } from '../calls/window/callWindowState';
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
+import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
+import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
 import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
 import type { AgentServer } from '../computer/agentServer';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import * as membersDrawer from '../members/useMembersDrawer';
+import { desktopAccountKey } from '../lib/desktopAccountKey';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { putSession } from '../matrix/session/sessions';
 import {
@@ -89,6 +92,9 @@ const { mx, room, state } = vi.hoisted(() => {
     mx: {
       getSafeUserId: () => state.userId,
       getUserId: () => state.userId,
+      getHomeserverUrl: () => 'https://matrix.example.org',
+      getAccessToken: () => 'matrix-token',
+      getOpenIdToken: async () => ({ access_token: 'openid' }),
       getRoom: () => null,
       isInitialSyncComplete: () => true,
       getSyncState: () => 'SYNCING',
@@ -195,6 +201,7 @@ vi.mock('../matrix/hooks/usePowerLevels', () => ({
   usePowerLevels: () => ({}),
 }));
 vi.mock('../config/useClientConfig', () => ({
+  getClientConfig: () => state.config,
   useClientConfig: () => state.config,
   useOptionalClientConfig: () => state.config,
 }));
@@ -489,6 +496,102 @@ describe('the side panels of a room', () => {
     reportBoundaryError.mockClear();
     boardMounted.mockClear();
   });
+
+  it.each([
+    {
+      kind: 'verified hosted agent',
+      userId: '@studio.agent:example.org',
+      status: 200,
+      visible: true,
+    },
+    {
+      kind: 'hosted agent paired at the active homeserver',
+      userId: '@studio.agent:example.org',
+      status: 503,
+      visible: true,
+      pairedHomeserver: mx.getHomeserverUrl(),
+    },
+    {
+      kind: 'hosted agent paired at another homeserver for the same Matrix user',
+      userId: '@studio.agent:example.org',
+      status: 503,
+      visible: false,
+      pairedHomeserver: `${mx.getHomeserverUrl()}/other`,
+    },
+    { kind: 'local agent', userId: '@mindroom_studio:example.org', status: 503, visible: true },
+    { kind: 'human-only DM', userId: '@room_member:example.org', status: 503, visible: false },
+  ])(
+    'shows the Mac Access header action for $kind (HTTP $status): $visible',
+    async ({ userId, status, visible, pairedHomeserver }) => {
+      clearAgentOwnershipCache();
+      const previousMembers = state.members;
+      state.members = [
+        { userId: state.userId, name: 'Viewer', membership: 'join' },
+        { userId, name: 'Room member', membership: 'join' },
+      ];
+      const provisioningRequest = vi.fn(async ({ url }: { url: string }) => ({
+        ok: true,
+        value: url.endsWith('/owned-agents')
+          ? {
+              status,
+              text:
+                status === 200
+                  ? JSON.stringify({ owned_agents: [{ user_id: userId, agent_name: 'studio' }] })
+                  : '',
+            }
+          : { status: 404, text: '' },
+      }));
+      const accountKey = pairedHomeserver && desktopAccountKey(pairedHomeserver, state.userId);
+      vi.stubGlobal('mindroomDesktop', {
+        desktopAccess: {
+          status: async () => ({
+            ok: true,
+            value: {
+              accounts: accountKey
+                ? {
+                    [accountKey]: {
+                      accountKey,
+                      homeserver: pairedHomeserver,
+                      userId: state.userId,
+                      consent: {},
+                      status: {
+                        config: {
+                          controllers: [
+                            {
+                              controller_key: 'paired-controller',
+                              user_id: userId,
+                              allowed_requester_ids: [state.userId],
+                              allowed_agent_names: ['studio'],
+                            },
+                          ],
+                        },
+                        bridge: { state: 'control' },
+                      },
+                    },
+                  }
+                : {},
+            },
+          }),
+        },
+        onShellEvent: () => () => undefined,
+        provisioningRequest,
+      });
+      try {
+        await renderRoom();
+        expect(provisioningRequest).toHaveBeenCalledTimes(2);
+        await waitFor(() => expect(state.view?.canGiveMacAccess).toBe(visible));
+        expect(state.view?.macAccessActive).toBe(pairedHomeserver === mx.getHomeserverUrl());
+        if (visible) {
+          act(() => state.view?.onOpenMacAccess?.());
+          expect(store.get(desktopAccessModalAtom)).toEqual({ roomId: room.roomId });
+        }
+      } finally {
+        state.members = previousMembers;
+        store.set(desktopAccessModalAtom, null);
+        clearAgentOwnershipCache();
+      }
+    }
+  );
 
   it.each(
     PANELS.flatMap((first) =>

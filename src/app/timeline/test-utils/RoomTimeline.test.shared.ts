@@ -654,9 +654,10 @@ vi.mock('../../lib/hooks/useKeyDown', () => ({
   useKeyDown: vi.fn(),
 }));
 
-vi.mock('react-i18next', async () => {
+vi.mock('react-i18next', async (importOriginal) => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
   return {
+    ...(await importOriginal<typeof import('react-i18next')>()),
     useTranslation: () => ({ t: translateFromEn, i18n: { resolvedLanguage: 'en' } }),
     Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey,
   };
@@ -894,9 +895,8 @@ vi.mock('../../matrix/state/roomToUnread', () => ({
   roomToUnreadAtom: {},
 }));
 
-vi.mock('../../event-store/threads/threadUtils', async (original) => ({
-  getThreadRootCandidate: (await original<typeof import('../../event-store/threads/threadUtils')>())
-    .getThreadRootCandidate,
+vi.mock('../../event-store/threads/threadUtils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/threads/threadUtils')>()),
   findThreadRootEvent: (room: { findEventById?: (id: string) => unknown }, id: string) =>
     room.findEventById?.(id),
   buildThreadReplyCountMap: (

@@ -203,13 +203,12 @@ const ELIGIBLE_OFFER: AgentSetupOfferResult = {
 const provision = vi.fn<typeof fetch>();
 
 beforeEach(() => {
-  provision
-    .mockReset()
-    .mockImplementation(async (url) =>
-      String(url).endsWith('/check-agents')
-        ? Response.json({ owned_usernames: ['mindroom_general'] })
-        : Response.json({ connections: [{ namespace: '' }, { namespace: 'ab12' }] })
-    );
+  provision.mockReset().mockImplementation(async (url) => {
+    if (String(url).endsWith('/owned-agents')) return new Response(null, { status: 404 });
+    return String(url).endsWith('/check-agents')
+      ? Response.json({ owned_usernames: ['mindroom_general'] })
+      : Response.json({ connections: [{ namespace: '' }, { namespace: 'ab12' }] });
+  });
   vi.stubGlobal('fetch', provision);
   vi.clearAllMocks();
   bridgeState.current = undefined;
@@ -678,7 +677,8 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
     'denies %s provisioning before any setup side effects',
     async (result) => {
       const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'missing' }));
-      provision.mockImplementation(async () => {
+      provision.mockImplementation(async (url) => {
+        if (String(url).endsWith('/owned-agents')) return new Response(null, { status: 404 });
         return result === 'outage'
           ? new Response(null, { status: 503 })
           : Response.json({ connections: [{ namespace: 'mine' }] });
@@ -705,11 +705,12 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
   it('passes the exact-name exempt binding and stops when offer verification rejects', async () => {
     const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'missing' }));
     const agentUserId = '@mindroom_code_helper:example.org';
-    provision.mockImplementation(async (url) =>
-      String(url).endsWith('/check-agents')
+    provision.mockImplementation(async (url) => {
+      if (String(url).endsWith('/owned-agents')) return new Response(null, { status: 404 });
+      return String(url).endsWith('/check-agents')
         ? Response.json({ owned_usernames: ['mindroom_code_helper'] })
-        : Response.json({ connections: [{ namespace: '' }] })
-    );
+        : Response.json({ connections: [{ namespace: '' }] });
+    });
     olmMocks.requestAgentSetupOffer.mockRejectedValueOnce(
       new Error('The offer does not match the Matrix ID.')
     );
