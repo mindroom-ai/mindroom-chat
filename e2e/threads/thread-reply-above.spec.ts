@@ -98,11 +98,13 @@ const setup = async (page: Page) => {
   const reply = rows.locator(`[data-message-id="${replyId}"]`);
   const scroll = rows.locator('xpath=../..');
   const preview = card.locator('[data-compact-card-preview]');
-  await expect(rows.getByText(MID_TURN, { exact: true })).toBeInViewport();
+  const midTurn = rows.getByText(MID_TURN, { exact: true });
+  await expect(midTurn).toBeInViewport();
   await expect(reply).toHaveCount(0); // Exercise the measurement of an unmounted row.
   await expect(preview).toHaveText(`Riley: ${MID_TURN}`);
   return {
     reply,
+    midTurn,
     scroll,
     preview,
     finish,
@@ -127,14 +129,14 @@ test.use({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
 test('finds the finished reply above the latest thread row and updates the card', async ({
   page,
 }) => {
-  const { reply, scroll, preview, finish, followUp } = await setup(page);
+  const { reply, midTurn, scroll, preview, finish, followUp } = await setup(page);
   const active = page.getByRole('button', { name: 'Scout is replying above' });
   const view = page.getByRole('button', { name: VIEW });
   if (!BASELINE) {
     await expect(active).toBeVisible();
     await shot(page, 'after-streaming-dark');
   }
-  const before = await scroll.evaluate((el) => el.scrollTop);
+  const before = await midTurn.evaluate((el) => el.getBoundingClientRect().top);
   const synced = BASELINE
     ? page.waitForResponse(
         async (response) =>
@@ -154,7 +156,10 @@ test('finds the finished reply above the latest thread row and updates the card'
   await expect(view).toBeVisible();
   await expect(active).toHaveCount(0);
   await expect(preview).toHaveText(`Scout: ${FINISHED}`);
-  await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeCloseTo(before, 0);
+  // The off-screen reply may grow. What should stay put is the reader’s visible row.
+  await expect
+    .poll(() => midTurn.evaluate((el) => el.getBoundingClientRect().top))
+    .toBeCloseTo(before, 0);
   await shot(page, 'after-finished-dark');
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).toHaveAttribute('data-theme-kind', 'light');
