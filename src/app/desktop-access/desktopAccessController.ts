@@ -245,7 +245,10 @@ const ensureHelperSession = async (
         ...(minted.kind === 'token' ? { loginToken: minted.loginToken } : {}),
         cloudflareAccess,
         // The helper refuses to sign in over a saved session, even an unreadable one.
-        replace: session != null && session.session_state !== 'missing',
+        replace:
+          (session != null && session.session_state !== 'missing') ||
+          snapshot.sessionRepair?.accountKeys.includes(accountKey) === true ||
+          snapshot.sessionRepair?.unclaimed === true,
       },
       accountKey
     )

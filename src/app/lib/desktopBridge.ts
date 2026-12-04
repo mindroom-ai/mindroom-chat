@@ -183,6 +183,7 @@ export type DesktopAccessHelperStatus = {
 
 export type DesktopAccessDeviceStatus = DesktopAccessHelperStatus & {
   capabilities?: string[];
+  extensionPeer?: DesktopAccessExtensionPeer | null;
   accounts?: Record<string, DesktopAccessHelperStatus>;
 };
 
@@ -215,6 +216,9 @@ export type DesktopAccessSnapshot = {
   };
   relaunchRequired: boolean;
   browserExtension: DesktopAccessBrowserExtensionInstall | null;
+  browserExtensionPeer?: DesktopAccessExtensionPeer | null;
+  /** An unreadable session still needs replacement even if its Matrix identity was redacted. */
+  sessionRepair?: { accountKeys: string[]; unclaimed: boolean };
 };
 
 export type DesktopAccessLoginRequest = {

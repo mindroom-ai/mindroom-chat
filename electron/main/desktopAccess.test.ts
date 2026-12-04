@@ -116,8 +116,8 @@ const makeBaseStatus = (
   pairing: {
     state: 'unpaired',
     session_state: 'ready',
-    homeserver: 'https://mindroom.chat',
-    user_id: '@bas:mindroom.chat',
+    homeserver: 'https://example.org',
+    user_id: '@alice:example.org',
     device_id: 'HELPERDEV1',
     ...overrides?.pairing,
   },
@@ -173,7 +173,7 @@ const makeBaseStatus = (
   },
 });
 
-const legacyAccountKey = desktopAccountKey('https://mindroom.chat', '@bas:mindroom.chat');
+const legacyAccountKey = desktopAccountKey('https://example.org', '@alice:example.org');
 
 const seedFullConsent = (
   userDataDir: string,
@@ -1003,7 +1003,7 @@ describe('desktopAccess', () => {
 
   it('clears consent and restores the login item only after replacement login succeeds', async () => {
     const h = await grantFullAccess();
-    const req = { homeserver: 'https://mindroom.chat', method: 'sso', replace: true } as const;
+    const req = { homeserver: 'https://example.org', method: 'sso', replace: true } as const;
     const request = vi.mocked(h.fake.client.request);
     const original = request.getMockImplementation()!;
     request.mockImplementation(async (action, params) => {
@@ -1036,18 +1036,18 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-full',
             pairing_id: 'pair-ctrl-full',
-            user_id: '@mindroom_general:mindroom.chat',
+            user_id: '@mindroom_general:example.org',
             device_id: 'DEV1',
             ed25519: 'key1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['general'],
           },
           {
             controller_key: 'ctrl-restricted',
-            user_id: '@mindroom_code:mindroom.chat',
+            user_id: '@mindroom_code:example.org',
             device_id: 'DEV2',
             ed25519: 'key2',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['code'],
           },
         ],
@@ -1116,12 +1116,12 @@ describe('desktopAccess', () => {
         enabled: true,
         controllers: [
           {
-            controller_key: '@mindroom_general:mindroom.chat:DEV1',
-            pairing_id: 'pair-@mindroom_general:mindroom.chat:DEV1',
-            user_id: '@mindroom_general:mindroom.chat',
+            controller_key: '@mindroom_general:example.org:DEV1',
+            pairing_id: 'pair-@mindroom_general:example.org:DEV1',
+            user_id: '@mindroom_general:example.org',
             device_id: 'DEV1',
             ed25519: 'key1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['general'],
           },
         ],
@@ -1141,7 +1141,7 @@ describe('desktopAccess', () => {
         controllers: {},
       },
     });
-    seedFullConsent(userDataDir, initial, '@mindroom_general:mindroom.chat:DEV1', 'General');
+    seedFullConsent(userDataDir, initial, '@mindroom_general:example.org:DEV1', 'General');
     const fake = createFakeBridgeClient(initial);
     electronMocks.Tray.mockImplementation(function () {
       return makeFakeTrayInstance();
@@ -1170,17 +1170,17 @@ describe('desktopAccess', () => {
     access.noteGesture();
     const pairResult = await access.pair({
       controller: {
-        userId: '@mindroom_code:mindroom.chat',
+        userId: '@mindroom_code:example.org',
         deviceId: 'DEV2',
         ed25519: 'key2',
       },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['code'],
       code: 'PAIR-CODE-2',
     });
     expect(pairResult.ok).toBe(true);
     if (!pairResult.ok) return;
-    expect(pairResult.value.controllerKey).toBe('@mindroom_code:mindroom.chat:DEV2');
+    expect(pairResult.value.controllerKey).toBe('@mindroom_code:example.org:DEV2');
 
     access.noteGesture();
     const finishResult = await access.finishSetup({
@@ -1203,15 +1203,15 @@ describe('desktopAccess', () => {
     expect(fake.calls[2]?.parameters).toEqual({
       until_revoked: true,
       scope: 'computer',
-      controller_key: '@mindroom_code:mindroom.chat:DEV2',
+      controller_key: '@mindroom_code:example.org:DEV2',
     });
     expect(fake.calls[3]?.parameters).toEqual({
       until_revoked: true,
-      controller_key: '@mindroom_code:mindroom.chat:DEV2',
+      controller_key: '@mindroom_code:example.org:DEV2',
     });
     expect(
       loadConsent(userDataDir).accounts[legacyAccountKey]?.controllers[
-        '@mindroom_code:mindroom.chat:DEV2'
+        '@mindroom_code:example.org:DEV2'
       ]?.mode
     ).toBe('full');
   });
@@ -1430,18 +1430,18 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-a',
             pairing_id: 'pair-ctrl-a',
-            user_id: '@agent_a:mindroom.chat',
+            user_id: '@agent_a:example.org',
             device_id: 'A1',
             ed25519: 'ka',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['alpha'],
           },
           {
             controller_key: 'ctrl-b',
-            user_id: '@agent_b:mindroom.chat',
+            user_id: '@agent_b:example.org',
             device_id: 'B1',
             ed25519: 'kb',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['beta'],
           },
         ],
@@ -1539,8 +1539,8 @@ describe('desktopAccess', () => {
     expect(
       (
         await access.login({
-          homeserver: 'https://mindroom.chat',
-          userId: '@bas:mindroom.chat',
+          homeserver: 'https://example.org',
+          userId: '@alice:example.org',
           method: 'sso',
           loginToken: 'tok-123',
           replace: true,
@@ -1553,8 +1553,8 @@ describe('desktopAccess', () => {
       {
         action: 'login',
         parameters: {
-          homeserver: 'https://mindroom.chat',
-          user_id: '@bas:mindroom.chat',
+          homeserver: 'https://example.org',
+          user_id: '@alice:example.org',
           method: 'sso',
           login_token: 'tok-123',
           replace: true,
@@ -1629,7 +1629,7 @@ describe('desktopAccess', () => {
     // Single click on Allow Full Access opens setup authorization across login -> pair -> finishSetup.
     access.noteGesture();
     const loginRes = await access.login({
-      homeserver: 'https://mindroom.chat',
+      homeserver: 'https://example.org',
       method: 'sso',
       loginToken: 'tok-1',
     });
@@ -1642,8 +1642,8 @@ describe('desktopAccess', () => {
     // >10s later (e.g. after SSO/UIA), pair succeeds without another click and binds controllerKey.
     now += 45_000;
     const pairRes = await access.pair({
-      controller: { userId: '@agent:mindroom.chat', deviceId: 'AG1', ed25519: 'ed1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      controller: { userId: '@agent:example.org', deviceId: 'AG1', ed25519: 'ed1' },
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['general'],
       code: 'PAIR-1',
     });
@@ -1654,7 +1654,7 @@ describe('desktopAccess', () => {
     now += 45_000;
     expect(
       await access.finishSetup({
-        controllerKey: '@other:mindroom.chat:EVIL',
+        controllerKey: '@other:example.org:EVIL',
         mode: 'full',
       })
     ).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
@@ -1700,10 +1700,10 @@ describe('desktopAccess', () => {
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
     });
-    const login = { homeserver: 'https://mindroom.chat', method: 'sso' as const, loginToken: 't' };
+    const login = { homeserver: 'https://example.org', method: 'sso' as const, loginToken: 't' };
     const pair = {
-      controller: { userId: '@agent:mindroom.chat', deviceId: 'AG1', ed25519: 'ed1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      controller: { userId: '@agent:example.org', deviceId: 'AG1', ed25519: 'ed1' },
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['general'],
       code: 'PAIR-1',
     };
@@ -1772,10 +1772,10 @@ describe('desktopAccess', () => {
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
     });
-    const login = { homeserver: 'https://mindroom.chat', method: 'sso' as const, loginToken: 't' };
+    const login = { homeserver: 'https://example.org', method: 'sso' as const, loginToken: 't' };
     const pair = {
-      controller: { userId: '@agent:mindroom.chat', deviceId: 'AG1', ed25519: 'ed1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      controller: { userId: '@agent:example.org', deviceId: 'AG1', ed25519: 'ed1' },
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['general'],
       code: 'PAIR-1',
     };
@@ -1866,10 +1866,10 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-full',
             pairing_id: 'pair-ctrl-full',
-            user_id: '@agent:mindroom.chat',
+            user_id: '@agent:example.org',
             device_id: 'D1',
             ed25519: 'k1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['general'],
           },
         ],
@@ -1989,8 +1989,8 @@ describe('desktopAccess', () => {
     // Pair two controllers (Full Access + Restricted) so revision advances across multiple removals.
     access1.noteGesture();
     const pair1 = await access1.pair({
-      controller: { userId: '@mindroom_general:mindroom.chat', deviceId: 'D1', ed25519: 'k1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      controller: { userId: '@mindroom_general:example.org', deviceId: 'D1', ed25519: 'k1' },
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['general'],
       code: 'C1',
     });
@@ -2007,8 +2007,8 @@ describe('desktopAccess', () => {
 
     access1.noteGesture();
     const pair2 = await access1.pair({
-      controller: { userId: '@mindroom_code:mindroom.chat', deviceId: 'D2', ed25519: 'k2' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      controller: { userId: '@mindroom_code:example.org', deviceId: 'D2', ed25519: 'k2' },
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['code'],
       code: 'C2',
     });
@@ -2098,8 +2098,8 @@ describe('desktopAccess', () => {
 
     access.noteGesture();
     const paired = await access.pair({
-      controller: { userId: '@mindroom_general:mindroom.chat', deviceId: 'D1', ed25519: 'k1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      controller: { userId: '@mindroom_general:example.org', deviceId: 'D1', ed25519: 'k1' },
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['general'],
       code: 'C1',
     });
@@ -2295,10 +2295,10 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-first',
             pairing_id: 'pair-ctrl-first',
-            user_id: '@mindroom_general:mindroom.chat',
+            user_id: '@mindroom_general:example.org',
             device_id: 'DEV1',
             ed25519: 'key1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['general'],
           },
         ],
@@ -2336,11 +2336,11 @@ describe('desktopAccess', () => {
     access.noteGesture();
     const pairResult = await access.pair({
       controller: {
-        userId: '@mindroom_writer:mindroom.chat',
+        userId: '@mindroom_writer:example.org',
         deviceId: 'DEV2',
         ed25519: 'key2',
       },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['writer'],
       code: 'PAIR-2',
     });
@@ -2375,10 +2375,10 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-restricted',
-            user_id: '@agent:mindroom.chat',
+            user_id: '@agent:example.org',
             device_id: 'D1',
             ed25519: 'k1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['code'],
           },
         ],
@@ -2453,10 +2453,10 @@ describe('desktopAccess', () => {
         controllers: [
           {
             controller_key: 'ctrl-gui',
-            user_id: '@agent:mindroom.chat',
+            user_id: '@agent:example.org',
             device_id: 'D2',
             ed25519: 'k2',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['gui'],
           },
         ],
@@ -2564,8 +2564,8 @@ describe('desktopAccess', () => {
     expect(abortHandler).toBeDefined();
 
     const pairReq = {
-      controller: { userId: '@mindroom_writer:mindroom.chat', deviceId: 'W1', ed25519: 'kw1' },
-      allowedRequesterIds: ['@bas:mindroom.chat'],
+      controller: { userId: '@mindroom_writer:example.org', deviceId: 'W1', ed25519: 'kw1' },
+      allowedRequesterIds: ['@alice:example.org'],
       allowedAgentNames: ['writer'],
       code: 'CODE-1',
     };
@@ -2669,10 +2669,10 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-shell-only',
             pairing_id: 'pair-ctrl-shell-only',
-            user_id: '@agent:mindroom.chat',
+            user_id: '@agent:example.org',
             device_id: 'DEV_SH',
             ed25519: 'ed_sh',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['shellbot'],
           },
         ],
@@ -2763,10 +2763,10 @@ describe('desktopAccess', () => {
           {
             controller_key: 'ctrl-full-roots',
             pairing_id: 'pair-ctrl-full-roots',
-            user_id: '@agent:mindroom.chat',
+            user_id: '@agent:example.org',
             device_id: 'DEV_R',
             ed25519: 'ed_r',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['code'],
           },
         ],
@@ -3216,10 +3216,10 @@ describe('desktop browser config IPC and policy', () => {
           {
             controller_key: 'ctrl-browser',
             pairing_id: 'pair-ctrl-browser',
-            user_id: '@mindroom_code:mindroom.chat',
+            user_id: '@mindroom_code:example.org',
             device_id: 'DEV1',
             ed25519: 'ed1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['code'],
           },
         ],
@@ -3734,10 +3734,10 @@ describe('desktop browser config IPC and policy', () => {
           {
             controller_key: 'ctrl-loopback',
             pairing_id: 'pair-ctrl-loopback',
-            user_id: '@mindroom_code:mindroom.chat',
+            user_id: '@mindroom_code:example.org',
             device_id: 'DEV1',
             ed25519: 'ed1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['code'],
           },
         ],
@@ -4231,10 +4231,10 @@ describe('desktop control HUD integration', () => {
           {
             controller_key: 'ctrl-hud',
             pairing_id: 'pair-ctrl-hud',
-            user_id: '@mindroom_general:mindroom.chat',
+            user_id: '@mindroom_general:example.org',
             device_id: 'DEV1',
             ed25519: 'key1',
-            allowed_requester_ids: ['@bas:mindroom.chat'],
+            allowed_requester_ids: ['@alice:example.org'],
             allowed_agent_names: ['general'],
           },
         ],
@@ -4519,13 +4519,26 @@ describe('multi-account Desktop Access lifecycle', () => {
     pending = false,
     legacy = false,
     statusOnly = false,
+    invalidAccount: requestedInvalidAccount,
+  }: {
+    paired?: boolean;
+    pending?: boolean;
+    legacy?: boolean;
+    statusOnly?: boolean;
+    invalidAccount?: string;
   } = {}) => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
     fs.mkdirSync(path.join(storagePath, 'desktop_bridge', 'accounts'), { recursive: true });
-    const base = (userId: string) =>
+    const base = (userId: string, invalid = userId === requestedInvalidAccount) =>
       makeBaseStatus({
-        pairing: { ...makeBaseStatus().pairing, homeserver, user_id: userId },
+        pairing: {
+          ...makeBaseStatus().pairing,
+          session_state: invalid ? 'invalid' : 'ready',
+          homeserver: invalid ? null : homeserver,
+          user_id: invalid ? null : userId,
+          device_id: invalid ? null : 'TEST_DEVICE',
+        },
         config: {
           ...makeBaseStatus().config,
           enabled: paired,
@@ -4578,8 +4591,16 @@ describe('multi-account Desktop Access lifecycle', () => {
       if (action === 'stop' && parameters.all === true) {
         await Promise.all([...slots.values()].map((slot) => slot.client.request('stop')));
       } else if (action === 'login' && key === bobKey) {
-        slots.set(bobKey, createFakeBridgeClient(base(bob)));
+        if (requestedInvalidAccount === bob && parameters.replace !== true) {
+          throw new DesktopHelperError('login_failed', 'Replace the unreadable session.');
+        }
+        slots.set(bobKey, createFakeBridgeClient(base(bob, false)));
         result = { account_key: bobKey };
+      } else if (action === 'login' && legacy && requestedInvalidAccount === alice) {
+        if (parameters.replace !== true || parameters.user_id !== alice) {
+          throw new DesktopHelperError('login_failed', 'Replace the unreadable session.');
+        }
+        slots.set(aliceKey, createFakeBridgeClient(base(alice, false)));
       } else {
         const slot = slots.get(legacy ? aliceKey : String(key));
         if (!slot) throw new Error('Missing account_key on scoped test RPC');
@@ -4624,7 +4645,7 @@ describe('multi-account Desktop Access lifecycle', () => {
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
     });
-    return { access, userDataDir, calls, request, status };
+    return { access, userDataDir, storagePath, calls, request, status };
   };
 
   it('binds the setup gesture to the selected account through login, pair and finish', async () => {
@@ -4680,6 +4701,100 @@ describe('multi-account Desktop Access lifecycle', () => {
       action: 'kill_shell_handle',
       parameters: { handle: 'test-handle' },
     });
+    await access.stop();
+  });
+
+  it.each([true, false])(
+    'repairs an invalid session without a readable identity (legacy: %s)',
+    async (legacy) => {
+      const userId = legacy ? alice : bob;
+      const key = legacy ? aliceKey : bobKey;
+      const { access, calls } = makeHarness({ legacy, invalidAccount: userId });
+      expect(await access.getStatus()).toMatchObject({
+        ok: true,
+        value: { sessionRepair: { unclaimed: legacy, accountKeys: legacy ? [] : [key] } },
+      });
+      access.noteGesture();
+      expect(await access.beginSetup(key)).toMatchObject({ ok: true });
+      expect(
+        await access.login({ homeserver, userId, method: 'sso', replace: true }, key)
+      ).toMatchObject({
+        ok: true,
+        value: {
+          accounts: { [key]: { userId } },
+          sessionRepair: { unclaimed: false, accountKeys: [] },
+        },
+      });
+      expect(calls.find(({ action }) => action === 'login')?.parameters).toEqual({
+        homeserver,
+        user_id: userId,
+        method: 'sso',
+        replace: true,
+        ...(legacy ? {} : { account_key: key }),
+      });
+      await access.stop();
+    }
+  );
+
+  it.each(['disk', 'consent'] as const)(
+    'reports incomplete emergency revoke on an older helper with keyed state known from %s',
+    async (source) => {
+      const { access, calls, status, storagePath, userDataDir } = makeHarness({ legacy: true });
+      const foreign = { ...status(), pairing: { ...status().pairing, user_id: bob } };
+      const slotDir = path.join(
+        storagePath,
+        'desktop_bridge',
+        'accounts',
+        bobKey,
+        'desktop_bridge'
+      );
+      const configFile = path.join(slotDir, 'native_config.json');
+      if (source === 'disk') {
+        fs.mkdirSync(slotDir, { recursive: true });
+        fs.writeFileSync(configFile, JSON.stringify(foreign.config));
+      } else {
+        seedFullConsent(userDataDir, foreign, controllerKey, 'demo');
+      }
+      access.noteGesture();
+      expect(await access.revokeAll()).toMatchObject({ ok: false, code: 'REVOKE_INCOMPLETE' });
+      expect(status().config.controllers).toEqual([]);
+      expect(calls).toContainEqual({ action: 'stop', parameters: {} });
+      expect(loadConsent(userDataDir).accounts).toEqual({});
+      if (source === 'disk') {
+        expect(fs.readFileSync(configFile, 'utf8')).toBe(JSON.stringify(foreign.config));
+        access.noteGesture();
+        expect(await access.revokeAll()).toMatchObject({ ok: false, code: 'REVOKE_INCOMPLETE' });
+      }
+      await access.stop();
+    }
+  );
+
+  it('clears shell auto-approval on an observing slot when Stop is pressed for GUI control elsewhere', async () => {
+    const { access, request, calls, status } = makeHarness();
+    await access.start();
+    await request('grant_control', {
+      account_key: aliceKey,
+      controller_key: controllerKey,
+      until_revoked: true,
+    });
+    await request('grant_shell', {
+      account_key: bobKey,
+      controller_key: controllerKey,
+      until_revoked: true,
+    });
+    expect(status().accounts?.[bobKey]).toMatchObject({
+      bridge: { state: 'observe_only', active_action: null },
+      shell: { auto_approve_until_revoked: true },
+    });
+    calls.length = 0;
+    await access.stopActiveControl();
+    expect(calls).toContainEqual({
+      action: 'revoke_control',
+      parameters: { account_key: aliceKey },
+    });
+    expect(calls).toContainEqual({ action: 'revoke_shell', parameters: { account_key: bobKey } });
+    expect(status().accounts?.[aliceKey]?.authority.control_available).toBe(false);
+    expect(status().accounts?.[bobKey]?.shell.auto_approve_until_revoked).toBe(false);
     await access.stop();
   });
 

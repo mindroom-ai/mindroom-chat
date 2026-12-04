@@ -49,8 +49,8 @@ const isExtensionVersionOutdated = (
   return false;
 };
 
-/** The connected peer is account-specific, even though the installed extension files are shared. */
-export function BrowserExtensionPeer({
+/** The connected peer and its attached tabs belong to the device-wide extension hub. */
+function BrowserExtensionPeer({
   browserExtension,
   extensionPeer,
   title,
@@ -238,15 +238,11 @@ export function ExtensionSetupTile({
 
   return (
     <SettingTile>
-      {deviceWide ? (
-        <Text size="T300">{title}</Text>
-      ) : (
-        <BrowserExtensionPeer
-          browserExtension={browserExtension}
-          extensionPeer={extensionPeer}
-          title={title}
-        />
-      )}
+      <BrowserExtensionPeer
+        browserExtension={browserExtension}
+        extensionPeer={extensionPeer}
+        title={title}
+      />
       <Text priority="300" size="T200">
         {description}
       </Text>
@@ -254,7 +250,7 @@ export function ExtensionSetupTile({
         <Text priority="300" size="T200">
           {dt(
             'featureUi.desktopAccess.settings.extensionOnThisMacDescription',
-            'The extension files are shared by all accounts on this Mac. Each account has its own browser connection.'
+            'This extension status is shared by all accounts on this Mac. Each account has its own browser connection.'
           )}
         </Text>
       )}

@@ -68,8 +68,8 @@ const makeSnapshot = (overrides?: {
       state: 'paired',
       session_state: overrides?.sessionState ?? 'ready',
       homeserver:
-        overrides?.homeserver !== undefined ? overrides.homeserver : 'https://mindroom.chat',
-      user_id: overrides?.userId !== undefined ? overrides.userId : '@bas:mindroom.chat',
+        overrides?.homeserver !== undefined ? overrides.homeserver : 'https://example.org',
+      user_id: overrides?.userId !== undefined ? overrides.userId : '@alice:example.org',
       device_id: 'HELPER_DEV',
     },
     helper: { state: 'running', version: '1.0.0' },
@@ -116,7 +116,7 @@ const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
     pair: vi.fn(async () => ({
       ok: true as const,
       value: {
-        controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+        controllerKey: '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
         deviceId: 'HELPER_DEV',
         deviceEd25519: 'helper-ed25519',
         verification: 'ABCD1234EFGH5678',
@@ -173,10 +173,10 @@ const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
 };
 
 const mockMx = {
-  getUserId: () => '@bas:mindroom.chat',
+  getUserId: () => '@alice:example.org',
   getAccessToken: () => 'matrix-token',
   getOpenIdToken: async () => ({ access_token: 'openid' }),
-  getHomeserverUrl: () => 'https://mindroom.chat',
+  getHomeserverUrl: () => 'https://example.org',
 } as unknown as MatrixClient;
 
 const ACCOUNT_KEY = desktopAccountKey(mockMx.getHomeserverUrl(), mockMx.getUserId()!);
@@ -189,14 +189,14 @@ const ELIGIBLE_OFFER: AgentSetupOfferResult = {
     nonce: 'abcdef0123456789abcdef0123456789',
     agent_name: 'general',
     eligible: true,
-    homeserver: 'https://mindroom.chat',
-    user_id: '@bas:mindroom.chat',
+    homeserver: 'https://example.org',
+    user_id: '@alice:example.org',
     code: 'pair-token-xyz',
     cloudflare_access: false,
     error: null,
   },
   controller: {
-    user_id: '@mindroom_general:mindroom.chat',
+    user_id: '@mindroom_general:example.org',
     device_id: 'AGENT_DEV',
     ed25519: 'agent-ed25519',
   },
@@ -357,7 +357,7 @@ describe('pairAgentOnThisMac', () => {
     const finalSnapshot = await pairAgentOnThisMac(
       mockMx,
       {
-        agentUserId: '@mindroom_general:mindroom.chat',
+        agentUserId: '@mindroom_general:example.org',
         agentName: 'general',
         mode: 'full',
       },
@@ -372,11 +372,11 @@ describe('pairAgentOnThisMac', () => {
     expect(mock.desktopAccess.pair).toHaveBeenCalledWith(
       {
         controller: {
-          userId: '@mindroom_general:mindroom.chat',
+          userId: '@mindroom_general:example.org',
           deviceId: 'AGENT_DEV',
           ed25519: 'agent-ed25519',
         },
-        allowedRequesterIds: ['@bas:mindroom.chat'],
+        allowedRequesterIds: ['@alice:example.org'],
         allowedAgentNames: ['general'],
         code: 'pair-token-xyz',
         cloudflareAccess: false,
@@ -396,7 +396,7 @@ describe('pairAgentOnThisMac', () => {
     );
     expect(mock.desktopAccess.finishSetup).toHaveBeenCalledWith(
       {
-        controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+        controllerKey: '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
         agentName: 'general',
         mode: 'full',
       },
@@ -413,7 +413,7 @@ describe('pairAgentOnThisMac', () => {
     await pairAgentOnThisMac(
       mockMx,
       {
-        agentUserId: '@mindroom_general:mindroom.chat',
+        agentUserId: '@mindroom_general:example.org',
         agentName: 'general',
         mode: 'restricted',
         limits: { allowedAppIds: ['com.apple.Safari'], shellEnabled: false },
@@ -425,8 +425,8 @@ describe('pairAgentOnThisMac', () => {
     expect(steps).toEqual(['requesting_offer', 'signing_in', 'pairing', 'confirming', 'finishing']);
     expect(mock.desktopAccess.login).toHaveBeenCalledWith(
       {
-        homeserver: 'https://mindroom.chat',
-        userId: '@bas:mindroom.chat',
+        homeserver: 'https://example.org',
+        userId: '@alice:example.org',
         method: 'sso',
         loginToken: 'msc3882-token',
         cloudflareAccess: false,
@@ -436,7 +436,7 @@ describe('pairAgentOnThisMac', () => {
     );
     expect(mock.desktopAccess.finishSetup).toHaveBeenCalledWith(
       {
-        controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+        controllerKey: '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
         agentName: 'general',
         mode: 'restricted',
         allowedAppIds: ['com.apple.Safari'],
@@ -448,14 +448,14 @@ describe('pairAgentOnThisMac', () => {
 
   it('falls back to helper browser SSO with replace=true when MSC3882 is unsupported and session differs', async () => {
     const mock = createMockBridge(
-      makeSnapshot({ sessionState: 'ready', userId: '@other:mindroom.chat' })
+      makeSnapshot({ sessionState: 'ready', userId: '@other:example.org' })
     );
     tokenMock.mintDesktopLoginToken.mockResolvedValue({ kind: 'unsupported' });
 
     await pairAgentOnThisMac(
       mockMx,
       {
-        agentUserId: '@mindroom_general:mindroom.chat',
+        agentUserId: '@mindroom_general:example.org',
         agentName: 'general',
         mode: 'full',
       },
@@ -464,8 +464,8 @@ describe('pairAgentOnThisMac', () => {
 
     expect(mock.desktopAccess.login).toHaveBeenCalledWith(
       {
-        homeserver: 'https://mindroom.chat',
-        userId: '@bas:mindroom.chat',
+        homeserver: 'https://example.org',
+        userId: '@alice:example.org',
         method: 'sso',
         cloudflareAccess: false,
         replace: true,
@@ -477,15 +477,15 @@ describe('pairAgentOnThisMac', () => {
   it('refuses silent session replacement when another Matrix account still has paired controllers', async () => {
     const existingController: DesktopAccessControllerConfig = {
       controller_key: 'ctrl:other-account',
-      user_id: '@mindroom_other:mindroom.chat',
+      user_id: '@mindroom_other:example.org',
       device_id: 'OTHER_DEV',
       ed25519: 'other-ed25519',
-      allowed_requester_ids: ['@other:mindroom.chat'],
+      allowed_requester_ids: ['@other:example.org'],
       allowed_agent_names: ['other'],
     };
 
     for (const mismatch of [
-      { userId: '@other:mindroom.chat' },
+      { userId: '@other:example.org' },
       { homeserver: 'https://other.example' },
     ]) {
       tokenMock.mintDesktopLoginToken.mockClear();
@@ -501,7 +501,7 @@ describe('pairAgentOnThisMac', () => {
         pairAgentOnThisMac(
           mockMx,
           {
-            agentUserId: '@mindroom_general:mindroom.chat',
+            agentUserId: '@mindroom_general:example.org',
             agentName: 'general',
             mode: 'full',
           },
@@ -576,6 +576,37 @@ describe('pairAgentOnThisMac', () => {
     );
   });
 
+  it.each([
+    { supportsMultiAccount: false, unclaimed: true, keys: [], replace: true },
+    { supportsMultiAccount: true, unclaimed: true, keys: [], replace: true },
+    { supportsMultiAccount: true, unclaimed: false, keys: [ACCOUNT_KEY], replace: true },
+    { supportsMultiAccount: true, unclaimed: false, keys: ['a'.repeat(64)], replace: false },
+  ])(
+    'scopes repair of an identity-less saved session (replace: $replace)',
+    async ({ supportsMultiAccount, unclaimed, keys, replace }) => {
+      const { desktopAccess } = createMockBridge({
+        ...makeSnapshot(),
+        status: null,
+        supportsMultiAccount,
+        sessionRepair: { unclaimed, accountKeys: keys },
+      });
+      await pairAgentOnThisMac(
+        mockMx,
+        {
+          agentUserId: ELIGIBLE_OFFER.controller.user_id,
+          agentName: 'general',
+          mode: 'restricted',
+        },
+        directRunUia
+      );
+      expect(desktopAccess.login).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ replace }),
+        ACCOUNT_KEY
+      );
+      expect(desktopAccess.pair).toHaveBeenCalledExactlyOnceWith(expect.any(Object), ACCOUNT_KEY);
+    }
+  );
+
   it('aborts cleanly on UIA cancellation and surfaces ineligible offer errors', async () => {
     const mock = createMockBridge(
       makeSnapshot({ sessionState: 'missing', homeserver: null, userId: null })
@@ -586,7 +617,7 @@ describe('pairAgentOnThisMac', () => {
       pairAgentOnThisMac(
         mockMx,
         {
-          agentUserId: '@mindroom_general:mindroom.chat',
+          agentUserId: '@mindroom_general:example.org',
           agentName: 'general',
           mode: 'full',
         },
@@ -615,7 +646,7 @@ describe('pairAgentOnThisMac', () => {
       pairAgentOnThisMac(
         mockMx,
         {
-          agentUserId: '@mindroom_general:mindroom.chat',
+          agentUserId: '@mindroom_general:example.org',
           agentName: 'general',
           mode: 'full',
         },
@@ -632,7 +663,7 @@ describe('pairAgentOnThisMac', () => {
         agent_name: 'writer',
       },
       controller: {
-        user_id: '@mindroom_writer_ab12:mindroom.chat',
+        user_id: '@mindroom_writer_ab12:example.org',
         device_id: 'WRITER_DEV',
         ed25519: 'writer-ed25519',
       },
@@ -641,7 +672,7 @@ describe('pairAgentOnThisMac', () => {
     await pairAgentOnThisMac(
       mockMx,
       {
-        agentUserId: '@mindroom_writer_ab12:mindroom.chat',
+        agentUserId: '@mindroom_writer_ab12:example.org',
         agentName: 'writer_ab12',
         mode: 'full',
       },
@@ -670,7 +701,7 @@ describe('pairAgentOnThisMac', () => {
       pairAgentOnThisMac(
         mockMx,
         {
-          agentUserId: '@mindroom_general:mindroom.chat',
+          agentUserId: '@mindroom_general:example.org',
           agentName: 'general',
           mode: 'full',
         },
@@ -679,7 +710,7 @@ describe('pairAgentOnThisMac', () => {
     ).rejects.toThrow('Confirmation timed out.');
 
     expect(mock.desktopAccess.abortSetup).toHaveBeenCalledWith(
-      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+      '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
       ACCOUNT_KEY
     );
     expect(mock.desktopAccess.finishSetup).not.toHaveBeenCalled();
@@ -698,7 +729,7 @@ describe('pairAgentOnThisMac', () => {
       pairAgentOnThisMac(
         mockMx,
         {
-          agentUserId: '@mindroom_general:mindroom.chat',
+          agentUserId: '@mindroom_general:example.org',
           agentName: 'general',
           mode: 'full',
         },
@@ -707,7 +738,7 @@ describe('pairAgentOnThisMac', () => {
     ).rejects.toThrow('Verification mismatch.');
 
     expect(mock.desktopAccess.abortSetup).toHaveBeenCalledWith(
-      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+      '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
       ACCOUNT_KEY
     );
     expect(mock.desktopAccess.finishSetup).not.toHaveBeenCalled();
@@ -716,7 +747,7 @@ describe('pairAgentOnThisMac', () => {
 
 describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
   const params = {
-    agentUserId: '@mindroom_general:mindroom.chat',
+    agentUserId: '@mindroom_general:example.org',
     agentName: 'general',
     mode: 'full' as const,
   };
@@ -733,7 +764,7 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
       await expect(
         pairAgentOnThisMac(
           mockMx,
-          { ...params, agentUserId: '@mindroom_general_other:mindroom.chat' },
+          { ...params, agentUserId: '@mindroom_general_other:example.org' },
           directRunUia
         )
       ).rejects.toThrow(result === 'outage' ? /503/ : /does not belong/);
@@ -751,7 +782,7 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
 
   it('passes the exact-name exempt binding and stops when offer verification rejects', async () => {
     const { desktopAccess } = createMockBridge(makeSnapshot({ sessionState: 'missing' }));
-    const agentUserId = '@mindroom_code_helper:mindroom.chat';
+    const agentUserId = '@mindroom_code_helper:example.org';
     provision.mockImplementation(async (url) =>
       String(url).endsWith('/check-agents')
         ? Response.json({ owned_usernames: ['mindroom_code_helper'] })
@@ -803,7 +834,7 @@ describe('pairAgentOnThisMac setup authorization and offer pinning', () => {
 
   it.each([
     ['another homeserver', { homeserver: 'https://evil.example' }, /homeserver/i],
-    ['another account', { user_id: '@mallory:mindroom.chat' }, /account/i],
+    ['another account', { user_id: '@mallory:example.org' }, /account/i],
   ])(
     'rejects a setup offer that names %s before it touches the helper session',
     async (_label, forged, message) => {
@@ -839,19 +870,19 @@ describe('disconnectAgentFromThisMac', () => {
 
     const snapshot = await disconnectAgentFromThisMac(
       mockMx,
-      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
-      '@mindroom_general:mindroom.chat',
+      '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
+      '@mindroom_general:example.org',
       'general'
     );
 
     expect(snapshot).toBeDefined();
     expect(mock.desktopAccess.removeController).toHaveBeenCalledWith(
-      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "agent-ed25519"]',
+      '["@mindroom_general:example.org", "AGENT_DEV", "agent-ed25519"]',
       ACCOUNT_KEY
     );
     expect(olmMocks.disconnectAgentPairing).toHaveBeenCalledWith(
       mockMx,
-      '@mindroom_general:mindroom.chat',
+      '@mindroom_general:example.org',
       'general',
       undefined,
       expect.any(Number)

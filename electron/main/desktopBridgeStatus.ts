@@ -344,7 +344,10 @@ export const normalizeHelperStatus = (
     pairingAccountKey(raw.pairing) ??
     (isDesktopAccountKey(raw.account_key) ? raw.account_key : null);
   const top = normalizeSlotStatus(raw, shared, accountKey);
-  const device = { ...top, ...(capabilities ? { capabilities } : {}) };
+  const rawDevice = isRecord(raw.device) ? raw.device : null;
+  const extensionPeer =
+    parseExtensionPeer(rawDevice?.extension_peer) ?? top.browser?.extensionPeer ?? null;
+  const device = { ...top, extensionPeer, ...(capabilities ? { capabilities } : {}) };
   if (accountOnly) return device;
   const accounts: Record<string, DesktopAccessHelperStatus> = {};
   if (isRecord(raw.accounts)) {
@@ -353,7 +356,10 @@ export const normalizeHelperStatus = (
       if (Object.hasOwn(slot, 'account_key') && slot.account_key !== key) continue;
       const slotPairingKey = pairingAccountKey(slot.pairing);
       if (slotPairingKey && slotPairingKey !== key) continue;
-      accounts[key] = normalizeSlotStatus(slot, shared, key);
+      const normalized = normalizeSlotStatus(slot, shared, key);
+      // Multi-account helpers may duplicate the shared hub summary in each slot for older clients.
+      if (normalized.browser) normalized.browser.extensionPeer = null;
+      accounts[key] = normalized;
     }
   } else if (
     !Object.hasOwn(raw, 'accounts') &&

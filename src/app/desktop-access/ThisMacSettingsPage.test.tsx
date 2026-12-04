@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { ComponentProps } from 'react';
 import type { FocusTrap } from 'focus-trap-react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -853,6 +853,60 @@ describe('ThisMacSettingsPage', () => {
       expect(access.browserDisconnect).toHaveBeenCalledExactlyOnceWith(ACCOUNT_KEY);
     });
     expect(await screen.findByText('Disconnected')).toBeTruthy();
+  });
+
+  it('shows the shared extension hub separately from a disconnected account browser', async () => {
+    const snapshot = makeSnapshot();
+    const active = snapshot.status!;
+    const hub: DesktopAccessExtensionPeer = {
+      state: 'connected',
+      browserName: 'Firefox',
+      extensionVersion: '1.0.0',
+      paused: false,
+      attachedTabCount: 2,
+      connectedBrowsers: ['Firefox'],
+    };
+    active.bridge.state = 'observe_only';
+    active.browser = {
+      ...active.browser!,
+      configured: true,
+      mode: 'extension',
+      extension: 'disconnected',
+      extensionPeer: hub,
+    };
+    const access = installDesktopAccess({
+      ...snapshot,
+      supportsMultiAccount: true,
+      status: null,
+      accounts: {
+        [ACCOUNT_KEY]: {
+          accountKey: ACCOUNT_KEY,
+          homeserver: 'https://matrix.example.org',
+          userId: '@alice:example.org',
+          status: active,
+          consent: {},
+        },
+      },
+      browserExtensionPeer: hub,
+    });
+
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    const account = (await screen.findByText('Browser Control for this account')).parentElement!;
+    const device = screen.getByText('Browser extension on this Mac').parentElement!;
+    expect(within(account).getByText('Disconnected')).toBeTruthy();
+    expect(within(account).queryByText(/tabs attached/)).toBeNull();
+    expect(within(device).getByRole('status').textContent).toBe(
+      'Extension connected (Firefox) · 2 tabs attached'
+    );
+    fireEvent.click(within(account).getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(access.browserConnect).toHaveBeenCalledExactlyOnceWith(ACCOUNT_KEY));
   });
 
   it('requires a valid loopback CDP URL before enabling pending Local CDP mode and cancels cleanly back to saved mode', async () => {

@@ -455,12 +455,20 @@ describe('normalizeHelperStatus', () => {
       helper: { state: 'running', version: '2026.11.568' },
       permissions: { accessibility: { state: 'granted' }, screen_recording: { state: 'missing' } },
       config: { state: 'ready', revision: 50 },
+      device: {
+        extension_peer: { state: 'connected', browser_name: 'Firefox', attached_tab_count: 2 },
+      },
       accounts: {
         [demoKey]: demoSlot,
         [secondKey]: {
           ...secondSlot,
           helper: { version: 'not-shared' },
           permissions: { accessibility: 'missing' },
+          browser: {
+            ...secondSlot.browser,
+            extension: 'disconnected',
+            extension_peer: { state: 'connected', browser_name: 'Firefox', attached_tab_count: 2 },
+          },
           shell: {
             pending: {
               ...secondSlot.shell.pending,
@@ -476,6 +484,15 @@ describe('normalizeHelperStatus', () => {
     });
     expect(normalized?.capabilities).toEqual(['multi_account', 'other']);
     expect(normalized?.config.revision).toBe(50);
+    expect(normalized?.extensionPeer).toMatchObject({
+      state: 'connected',
+      browserName: 'Firefox',
+      attachedTabCount: 2,
+    });
+    expect(normalized?.accounts?.[secondKey]?.browser).toMatchObject({
+      extension: 'disconnected',
+      extensionPeer: null,
+    });
     expect(Object.keys(normalized?.accounts ?? {})).toEqual([demoKey, secondKey]);
     for (const slot of Object.values(normalized?.accounts ?? {})) {
       expect(slot.helper).toEqual(normalized?.helper);

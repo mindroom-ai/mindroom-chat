@@ -11,7 +11,7 @@ import { errorMessage } from '../lib/errorMessage';
 import { SettingTile } from '../ui/SettingTile';
 import { ChoiceButton, type Choice } from '../ui/settings/ChoiceButton';
 import { SettingsSection } from '../ui/settings/SettingsSection';
-import { BrowserExtensionPeer, ExtensionSetupTile } from './ExtensionSetupTile';
+import { ExtensionSetupTile } from './ExtensionSetupTile';
 import {
   connectDesktopBrowser,
   disconnectDesktopBrowser,
@@ -362,27 +362,13 @@ export function BrowserControlSection({
         />
       )}
 
-      {snapshot &&
-        enabled &&
-        selectedMode === 'extension' &&
-        (supportsMultiAccount ? (
-          <SettingTile>
-            <BrowserExtensionPeer
-              browserExtension={snapshot.browserExtension}
-              extensionPeer={browser?.extensionPeer ?? null}
-              title={dt(
-                'featureUi.desktopAccess.browserControl.accountExtensionConnection',
-                'Extension connection for this account'
-              )}
-            />
-          </SettingTile>
-        ) : (
-          <ExtensionSetupTile
-            browserExtension={snapshot.browserExtension}
-            extensionPeer={browser?.extensionPeer ?? null}
-            disabled={disabled}
-          />
-        ))}
+      {!supportsMultiAccount && snapshot && enabled && selectedMode === 'extension' && (
+        <ExtensionSetupTile
+          browserExtension={snapshot.browserExtension}
+          extensionPeer={browser?.extensionPeer ?? null}
+          disabled={disabled}
+        />
+      )}
 
       {modeSupported && selectedMode === 'cdp' && (
         <SettingTile

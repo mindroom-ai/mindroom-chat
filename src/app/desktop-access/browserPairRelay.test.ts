@@ -56,9 +56,9 @@ type DeviceSpec = {
   signedByOwner: boolean;
 };
 
-const USER_ID = '@bas:mindroom.chat';
-const ACCOUNT_KEY = desktopAccountKey('https://mindroom.chat', USER_ID);
-const AGENT_USER = '@mindroom_general:mindroom.chat';
+const USER_ID = '@alice:example.org';
+const ACCOUNT_KEY = desktopAccountKey('https://example.org', USER_ID);
+const AGENT_USER = '@mindroom_general:example.org';
 const MAC_DEVICE: DeviceSpec = {
   userId: USER_ID,
   deviceId: 'MAC_DEV',
@@ -102,7 +102,7 @@ const createRelayNetwork = (devices: DeviceSpec[]) => {
   const accountData = new Map<string, Record<string, unknown>>();
   const nodes = new Map<string, BusNode>();
 
-  const makeNode = (self: DeviceSpec, homeserver = 'https://mindroom.chat'): BusNode => {
+  const makeNode = (self: DeviceSpec, homeserver = 'https://example.org'): BusNode => {
     const toDeviceListeners = new Set<(payload: ReceivedToDeviceMessage) => void>();
     const accountDataListeners = new Set<(event: MatrixEvent) => void>();
 
@@ -254,7 +254,7 @@ const makeReadySnapshot = (): DesktopAccessSnapshot => ({
     pairing: {
       state: 'paired',
       session_state: 'ready',
-      homeserver: 'https://mindroom.chat',
+      homeserver: 'https://example.org',
       user_id: USER_ID,
       device_id: 'HELPER_DEV',
     },
@@ -302,7 +302,7 @@ const installMacBridge = () => {
     pair: vi.fn(async () => ({
       ok: true as const,
       value: {
-        controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "ed-agent"]',
+        controllerKey: '["@mindroom_general:example.org", "AGENT_DEV", "ed-agent"]',
         deviceId: 'HELPER_DEV',
         deviceEd25519: 'ed-helper',
         verification: 'ABCD1234EFGH5678',
@@ -381,12 +381,12 @@ describe('registerThisMacDevice and useRegisteredMacDevices', () => {
     const mac = net.makeNode(MAC_DEVICE);
     const browser = net.makeNode(BROWSER_DEVICE);
 
-    await registerThisMacDevice(mac.mx, 'Bas MacBook Pro', () => 1_700_000_000_000);
+    await registerThisMacDevice(mac.mx, 'Example Mac', () => 1_700_000_000_000);
 
     expect(mac.setAccountDataMock).toHaveBeenCalledWith(DESKTOP_MAC_DEVICES_ACCOUNT_DATA, {
       v: 1,
       devices: [
-        { device_id: MAC_DEVICE.deviceId, label: 'Bas MacBook Pro', updated_at: 1_700_000_000_000 },
+        { device_id: MAC_DEVICE.deviceId, label: 'Example Mac', updated_at: 1_700_000_000_000 },
         { device_id: BROWSER_DEVICE.deviceId, label: 'Browser Self', updated_at: 200 },
       ],
     });
@@ -394,7 +394,7 @@ describe('registerThisMacDevice and useRegisteredMacDevices', () => {
     const { result } = renderHook(() => useRegisteredMacDevices(browser.mx));
     await waitFor(() => {
       expect(result.current).toEqual([
-        { device_id: MAC_DEVICE.deviceId, label: 'Bas MacBook Pro', updated_at: 1_700_000_000_000 },
+        { device_id: MAC_DEVICE.deviceId, label: 'Example Mac', updated_at: 1_700_000_000_000 },
       ]);
     });
   });
@@ -421,7 +421,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         device_id: AGENT_DEVICE.deviceId,
         ed25519: AGENT_DEVICE.ed25519,
       },
-      homeserver: 'https://mindroom.chat',
+      homeserver: 'https://example.org',
       user_id: USER_ID,
       code: 'pair-code-1',
       cloudflare_access: false,
@@ -480,7 +480,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     // 5. Another homeserver or account, from the genuine browser device with a matching SAS
     for (const forged of [
       { homeserver: 'https://evil.example' },
-      { user_id: '@mallory:mindroom.chat' },
+      { user_id: '@mallory:example.org' },
       { agent_name: 'unrelated' },
       { agent_user_id: '@mindroom_other:evil.example' },
     ]) {
@@ -534,11 +534,11 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     'completes a version %i browser-to-Mac invite after independent verification',
     async (version) => {
       const { desktopAccess, snapshot } = installMacBridge();
-      const server = version === 2 ? 'matrix.example.org' : 'mindroom.chat';
+      const server = version === 2 ? 'matrix.example.org' : 'example.org';
       const homeserver = `https://${server}`;
       const onServer = (device: DeviceSpec): DeviceSpec => ({
         ...device,
-        userId: device.userId.replace('mindroom.chat', server),
+        userId: device.userId.replace('example.org', server),
       });
       const [macDevice, browserDevice, agentDevice] = [
         onServer(MAC_DEVICE),
@@ -619,7 +619,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const states: RelayPairState[] = [];
       const relayPromise = relayPairToMac(
         browser.mx,
-        { device_id: MAC_DEVICE.deviceId, label: 'Bas MacBook Pro', updated_at: 1_700_000_000_000 },
+        { device_id: MAC_DEVICE.deviceId, label: 'Example Mac', updated_at: 1_700_000_000_000 },
         agentDevice.userId,
         'general',
         (state) => states.push(state)
@@ -667,7 +667,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       expect(desktopAccess.pair).toHaveBeenCalledTimes(1);
       expect(desktopAccess.finishSetup).toHaveBeenCalledWith(
         {
-          controllerKey: '["@mindroom_general:mindroom.chat", "AGENT_DEV", "ed-agent"]',
+          controllerKey: '["@mindroom_general:example.org", "AGENT_DEV", "ed-agent"]',
           agentName: 'general',
           mode: 'full',
         },
@@ -687,7 +687,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
 
   it('forwards authoritative offer.agent_name in pair_invite.v1 for namespaced agents', async () => {
     const { desktopAccess } = installMacBridge();
-    const namespacedUser = '@mindroom_writer_ab12:mindroom.chat';
+    const namespacedUser = '@mindroom_writer_ab12:example.org';
     const namespacedAgentDevice = {
       userId: namespacedUser,
       deviceId: 'WRITER_DEV',
@@ -727,7 +727,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
                     nonce: message.content.nonce,
                     agent_name: 'writer',
                     eligible: true,
-                    homeserver: 'https://mindroom.chat',
+                    homeserver: 'https://example.org',
                     user_id: USER_ID,
                     code: 'ns-relay-code',
                     cloudflare_access: false,
@@ -761,7 +761,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
 
     const relayPromise = relayPairToMac(
       browser.mx,
-      { device_id: MAC_DEVICE.deviceId, label: 'Bas MacBook Pro', updated_at: 1_700_000_000_000 },
+      { device_id: MAC_DEVICE.deviceId, label: 'Example Mac', updated_at: 1_700_000_000_000 },
       namespacedUser,
       'writer_ab12'
     );
@@ -819,7 +819,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
             nonce: payload.message.content.nonce,
             agent_name: 'general',
             eligible: true,
-            homeserver: 'https://mindroom.chat',
+            homeserver: 'https://example.org',
             user_id: USER_ID,
             code: 'decline-code-1',
             cloudflare_access: false,
@@ -838,7 +838,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
 
     const relayPromise = relayPairToMac(
       browser.mx,
-      { device_id: MAC_DEVICE.deviceId, label: 'Bas MacBook Pro', updated_at: 1_700_000_000_000 },
+      { device_id: MAC_DEVICE.deviceId, label: 'Example Mac', updated_at: 1_700_000_000_000 },
       AGENT_USER,
       'general'
     );
@@ -883,7 +883,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
           device_id: AGENT_DEVICE.deviceId,
           ed25519: AGENT_DEVICE.ed25519,
         },
-        homeserver: 'https://mindroom.chat',
+        homeserver: 'https://example.org',
         user_id: USER_ID,
         code: 'code-99',
         cloudflare_access: false,
@@ -951,7 +951,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
             nonce: payload.message.content.nonce,
             agent_name: 'general',
             eligible: true,
-            homeserver: 'https://mindroom.chat',
+            homeserver: 'https://example.org',
             user_id: USER_ID,
             code: 'spoof-code-7',
             cloudflare_access: false,
@@ -975,7 +975,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     const states: RelayPairState[] = [];
     const relayPromise = relayPairToMac(
       browser.mx,
-      { device_id: MAC_DEVICE.deviceId, label: 'Bas MacBook Pro', updated_at: 1_700_000_000_000 },
+      { device_id: MAC_DEVICE.deviceId, label: 'Example Mac', updated_at: 1_700_000_000_000 },
       AGENT_USER,
       'general',
       (state) => states.push(state)
@@ -1034,7 +1034,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
 
   it.each([
     ['another homeserver', { homeserver: 'https://evil.example' }, /homeserver/i],
-    ['another account', { user_id: '@mallory:mindroom.chat' }, /account/i],
+    ['another account', { user_id: '@mallory:example.org' }, /account/i],
     ['an unrelated agent name', { agent_name: 'other' }, /Matrix ID/],
   ])(
     'sends no invite from the browser when the setup offer names %s',
@@ -1058,7 +1058,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
               nonce: payload.message.content.nonce,
               agent_name: 'general',
               eligible: true,
-              homeserver: 'https://mindroom.chat',
+              homeserver: 'https://example.org',
               user_id: USER_ID,
               code: 'forged-offer-1',
               cloudflare_access: false,
@@ -1094,7 +1094,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
 
   it.each([
     ['another homeserver', { homeserver: 'https://evil.example' }, /homeserver/i],
-    ['another account', { user_id: '@mallory:mindroom.chat' }, /account/i],
+    ['another account', { user_id: '@mallory:example.org' }, /account/i],
     ['an unrelated agent name', { agent_name: 'other' }, /valid agent/],
   ])(
     'refuses to approve an invite that names %s without opening a setup or touching the helper',
@@ -1115,7 +1115,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
             device_id: AGENT_DEVICE.deviceId,
             ed25519: AGENT_DEVICE.ed25519,
           },
-          homeserver: 'https://mindroom.chat',
+          homeserver: 'https://example.org',
           user_id: USER_ID,
           code: 'code-forged',
           cloudflare_access: false,
@@ -1174,7 +1174,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     const store = createStore();
     renderMacRelay(mac.mx, store);
     const nonce = '0123456789abcdef0123456789abcdef';
-    const agentUserId = '@mindroom_general_ab12:mindroom.chat';
+    const agentUserId = '@mindroom_general_ab12:example.org';
     const invite = {
       v: 1,
       nonce,
@@ -1185,7 +1185,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
         device_id: AGENT_DEVICE.deviceId,
         ed25519: AGENT_DEVICE.ed25519,
       },
-      homeserver: 'https://mindroom.chat',
+      homeserver: 'https://example.org',
       user_id: USER_ID,
       code: 'code-revoked',
       cloudflare_access: false,
@@ -1263,7 +1263,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
           device_id: AGENT_DEVICE.deviceId,
           ed25519: AGENT_DEVICE.ed25519,
         },
-        homeserver: 'https://mindroom.chat',
+        homeserver: 'https://example.org',
         user_id: USER_ID,
         code: 'code-order',
         cloudflare_access: false,
@@ -1302,7 +1302,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     expect(began).toBeLessThan(status ?? 0);
     expect(began).toBeLessThan(paired ?? 0);
     expect(desktopAccess.abortSetup).toHaveBeenCalledWith(
-      '["@mindroom_general:mindroom.chat", "AGENT_DEV", "ed-agent"]',
+      '["@mindroom_general:example.org", "AGENT_DEV", "ed-agent"]',
       ACCOUNT_KEY
     );
     expect(desktopAccess.finishSetup).not.toHaveBeenCalled();

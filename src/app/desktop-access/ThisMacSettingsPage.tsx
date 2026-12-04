@@ -8,7 +8,6 @@ import {
   fullAccessControlState,
   hasActiveControlAuthority,
   hasSharedFullAccessCapabilities,
-  listOtherAccountSnapshots,
 } from '../lib/desktopAccessStatus';
 import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
@@ -31,12 +30,14 @@ import {
 import {
   controllerNeedsReconnectForFullAccess,
   extractAgentName,
+  hasRevocableAccess,
   isControllerFullAccess,
   useDesktopT,
 } from './desktopAccessHelpers';
 import { BrowserControlSection } from './BrowserControlSection';
 import { ExtensionSetupTile } from './ExtensionSetupTile';
 import { PermissionsRow } from './PermissionsRow';
+import { OtherAccountsSection } from './OtherAccountsSection';
 import { ShellTokenizedText } from './ShellTokens';
 import * as css from './desktopAccess.css';
 
@@ -44,21 +45,6 @@ type StatusPillInfo = {
   label: string;
   tone: keyof typeof css.StatusPillTone;
 };
-
-type AccountAccess = Pick<DesktopAccessSnapshot, 'status' | 'consent'>;
-
-const hasRevocableAccess = ({ status, consent }: AccountAccess): boolean =>
-  Boolean(
-    status?.config.controllers.length ||
-    Object.keys(consent).length ||
-    status?.bridge.state === 'control' ||
-    status?.bridge.state === 'observe_only' ||
-    status?.bridge.state === 'stopping' ||
-    status?.browser?.extension === 'connected'
-  );
-
-const hasAccountAccess = (account: AccountAccess): boolean =>
-  hasRevocableAccess(account) || account.status?.pairing.session_state === 'ready';
 
 /** Settings -> This Mac: account-scoped controls and device-wide permissions and revoke-all. */
 export function ThisMacSettingsPage(props: SettingsPageProps) {
@@ -97,9 +83,6 @@ function ThisMacSettings({
   const available =
     desktopAvailable && (deviceSnapshot === null || deviceSnapshot.availability === 'available');
   const supportsMultiAccount = deviceSnapshot?.supportsMultiAccount === true;
-  const otherAccounts = accountKey
-    ? listOtherAccountSnapshots(deviceSnapshot, accountKey).filter(hasAccountAccess)
-    : [];
   const controllers = snapshot?.status?.config.controllers ?? [];
   const handles = snapshot?.status?.shell.handles ?? [];
   const bridgeState = snapshot?.status?.bridge.state ?? 'stopped';
@@ -419,98 +402,20 @@ function ThisMacSettings({
             />
           )}
 
-          {otherAccounts.length > 0 && (
-            <SettingsSection
-              title={dt(
-                'featureUi.desktopAccess.settings.otherAccounts',
-                'Other accounts on this Mac'
-              )}
-            >
-              {otherAccounts.map((account) => {
-                const { accountKey: otherKey, homeserver, userId, status } = account;
-                const revokeKey = `revoke:${otherKey}`;
-                const agents =
-                  status?.config.controllers.flatMap((ctrl) =>
-                    ctrl.allowed_agent_names.length > 0
-                      ? ctrl.allowed_agent_names
-                      : [extractAgentName(ctrl.user_id)]
-                  ) ?? [];
-                const connection =
-                  status?.bridge.state === 'control' || status?.bridge.state === 'observe_only'
-                    ? dt('featureUi.desktopAccess.settings.statusActive', 'Active')
-                    : dt('featureUi.desktopAccess.settings.statusStopped', 'Stopped');
-                const connectionSummary = [
-                  dt(
-                    'featureUi.desktopAccess.settings.otherAccountConnection',
-                    'Computer access: {{connection}}',
-                    { connection }
-                  ),
-                ];
-                if (status?.pairing.session_state === 'ready') {
-                  connectionSummary.push(
-                    dt('featureUi.desktopAccess.settings.otherAccountSignedIn', 'Signed in')
-                  );
-                }
-                if (status?.browser?.extension === 'connected') {
-                  connectionSummary.push(
-                    dt(
-                      'featureUi.desktopAccess.settings.otherAccountBrowserConnected',
-                      'Browser connected'
-                    )
-                  );
-                }
-                return (
-                  <SettingTile
-                    key={otherKey}
-                    title={userId}
-                    description={homeserver}
-                    after={
-                      <Button
-                        type="button"
-                        size="300"
-                        radii="300"
-                        variant="Critical"
-                        fill="None"
-                        aria-label={dt(
-                          'featureUi.desktopAccess.settings.revokeAccessForAccount',
-                          'Revoke access for {{userId}} ({{homeserver}})',
-                          { userId, homeserver }
-                        )}
-                        disabled={busyKey !== null || !hasRevocableAccess(account)}
-                        before={busyKey === revokeKey ? <Spinner size="100" /> : undefined}
-                        onClick={() =>
-                          void runAction(revokeKey, async () =>
-                            unwrapDesktopResult(
-                              await requireDesktopAccess().revokeAccount(otherKey)
-                            )
-                          )
-                        }
-                      >
-                        <Text size="B300">
-                          {dt('featureUi.desktopAccess.settings.revokeAccount', 'Revoke Access')}
-                        </Text>
-                      </Button>
-                    }
-                  >
-                    <Text size="T200" priority="300">
-                      {connectionSummary.join(' · ')}
-                    </Text>
-                    <Text size="T200" priority="300">
-                      {agents.length > 0
-                        ? dt(
-                            'featureUi.desktopAccess.settings.otherAccountAgents',
-                            'Paired agents: {{agents}}',
-                            { agents: [...new Set(agents)].join(', ') }
-                          )
-                        : dt(
-                            'featureUi.desktopAccess.settings.noPairedAgentsTitle',
-                            'No agents paired yet'
-                          )}
-                    </Text>
-                  </SettingTile>
-                );
-              })}
-            </SettingsSection>
+          {accountKey && (
+            <OtherAccountsSection
+              snapshot={deviceSnapshot}
+              activeAccountKey={accountKey}
+              disabled={busyKey !== null}
+              revokingAccountKey={
+                busyKey?.startsWith('revoke:') ? busyKey.slice('revoke:'.length) : null
+              }
+              onRevoke={(key) =>
+                void runAction(`revoke:${key}`, async () =>
+                  unwrapDesktopResult(await requireDesktopAccess().revokeAccount(key))
+                )
+              }
+            />
           )}
 
           {supportsMultiAccount && (
@@ -522,6 +427,7 @@ function ThisMacSettings({
             >
               <ExtensionSetupTile
                 browserExtension={deviceSnapshot.browserExtension}
+                extensionPeer={deviceSnapshot.browserExtensionPeer}
                 deviceWide
                 disabled={busyKey !== null}
               />

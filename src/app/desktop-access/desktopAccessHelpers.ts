@@ -9,6 +9,18 @@ import {
   isMindroomOwnerUserId,
 } from '../matrix/protocol/agentIdentity';
 
+type AccountAccess = Pick<DesktopAccessSnapshot, 'status' | 'consent'>;
+
+export const hasRevocableAccess = ({ status, consent }: AccountAccess): boolean =>
+  Boolean(
+    status?.config.controllers.length ||
+    Object.keys(consent).length ||
+    status?.bridge.state === 'control' ||
+    status?.bridge.state === 'observe_only' ||
+    status?.bridge.state === 'stopping' ||
+    status?.browser?.extension === 'connected'
+  );
+
 export type RoomMindroomAgent = {
   userId: string;
   agentName: string;
