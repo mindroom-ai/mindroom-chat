@@ -1,4 +1,4 @@
-import { KeyboardEvent, useCallback, useContext, useEffect, useState } from 'react';
+import { KeyboardEvent, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue } from 'jotai';
 import { matchesHotkey } from '../../shortcuts/shortcuts';
@@ -6,16 +6,16 @@ import { type IContent, type MatrixEvent, RelationType, type Room } from 'matrix
 import { type Descendant, Editor, Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
 import { Box, Button, Spinner, Text, color, config } from 'folds';
-import { createParagraphElement, getPrevWorldRange } from '../../editor/utils';
-import { composeEditorMessage, prepareEditorMessage } from '../../editor/messageOutput';
-import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
+import { createParagraphElement, getMentions, getPrevWorldRange } from '../../editor/utils';
 import {
-  getMarkdownEngine,
-  loadMarkdownEngine,
-  MarkdownLoadError,
-  requireMarkdownEngine,
-} from '../../rich-text/markdown/loadMarkdownEngine';
-import { ReloadWouldLoseWorkContext } from '../../ui/PartUnavailable';
+  customHtmlEqualsPlainText,
+  messageBody,
+  toMatrixCustomHTML,
+  toPlainText,
+  trimCustomHtml,
+} from '../../editor/output';
+import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
+import { renderComposerMarkdown } from '../../rich-text/markdown/composerMarkdown';
 import { CustomEditor, useEditor } from '../../editor/Editor';
 import {
   AutocompletePrefix,
@@ -55,7 +55,7 @@ export const getEditorDocument = (
       markdown &&
       body &&
       !htmlHasEditorAtoms(html) &&
-      getMarkdownEngine()?.renderComposerMarkdown(body, linkSchemes).trimEnd() === html.trimEnd();
+      renderComposerMarkdown(body, linkSchemes).trimEnd() === html.trimEnd();
     if (!matchesSource) return htmlToEditorInput(html, markdown);
   }
   return body.split('\n').map((line) => createParagraphElement(line));
@@ -65,19 +65,25 @@ export const getEditorDocument = (
  * The `m.new_content` of an edit: the plain body, HTML only when it says more than the body,
  * and the people the text mentions (MSC3952). Undefined when no text is left.
  */
-export const getEditedContent = async (
+export const getEditedContent = (
   editor: Editor,
   markdown: boolean,
   msgtype: string,
   ownUserId?: string,
   linkSchemes?: readonly string[]
-): Promise<IContent | undefined> =>
-  composeEditorMessage(
-    prepareEditorMessage(editor, editor.children, msgtype, ownUserId, {
-      markdown,
-      linkSchemes,
-    })
-  );
+): IContent | undefined => {
+  const body = messageBody(toPlainText(editor.children), markdown);
+  if (body === '') return undefined;
+  const html = trimCustomHtml(toMatrixCustomHTML(editor.children, { markdown, linkSchemes }));
+  const mentioned = getMentions(editor, ownUserId);
+  const mentions: { user_ids?: string[]; room?: boolean } = {};
+  if (mentioned.users.size > 0) mentions.user_ids = [...mentioned.users];
+  if (mentioned.room) mentions.room = true;
+  const formatting = customHtmlEqualsPlainText(html, body)
+    ? {}
+    : { format: CUSTOM_HTML, formatted_body: html };
+  return { msgtype, body, ...formatting, 'm.mentions': mentions };
+};
 
 /** True when saving would send the text the message already has. */
 export const isUnchanged = (before: Record<string, unknown>, after: IContent): boolean =>
@@ -92,17 +98,17 @@ type EditSession = { room: Room; mEvent: MatrixEvent; onDone: () => void };
 
 function EditorButtons({
   busy,
-  action,
+  onSave,
   onCancel,
 }: {
   busy: boolean;
-  action?: { label: string; onClick: () => void };
+  onSave?: () => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <Box gap="200" alignItems="Center">
-      {action && (
+      {onSave && (
         <Button
           type="button"
           size="300"
@@ -110,9 +116,9 @@ function EditorButtons({
           variant="Primary"
           disabled={busy}
           before={busy ? <Spinner size="50" variant="Primary" fill="Solid" /> : undefined}
-          onClick={action.onClick}
+          onClick={onSave}
         >
-          <Text size="B300">{action.label}</Text>
+          <Text size="B300">{t('featureUi.room.message.messageEditor.save')}</Text>
         </Button>
       )}
       <Button
@@ -135,19 +141,15 @@ function LoadedMessageEditor({
   room,
   mEvent,
   content,
-  startMarkdown,
   onDone,
-}: EditSession & { content: Record<string, unknown>; startMarkdown: boolean }) {
+}: EditSession & { content: Record<string, unknown> }) {
   const editor = useEditor();
   const isMarkdown = useSettingValue(settingsAtom, 'isMarkdown');
   const enterForNewline = useSettingValue(settingsAtom, 'enterForNewline');
-  // Read once: later setting changes must not reset what is being typed.
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
-  const [startDocument] = useState(() => getEditorDocument(content, startMarkdown, linkSchemes));
-  const [initialSnapshot] = useState(() => JSON.stringify(startDocument));
-  const [status, setStatus] = useState<'editing' | 'saving' | 'failed' | MarkdownLoadError>(
-    'editing'
-  );
+  // Read once: later setting changes must not reset what is being typed.
+  const [startDocument] = useState(() => getEditorDocument(content, isMarkdown, linkSchemes));
+  const [status, setStatus] = useState<'editing' | 'saving' | 'failed'>('editing');
   const saving = status === 'saving';
   const client = useMatrixClient();
   const composing = useComposingCheck();
@@ -174,33 +176,24 @@ function LoadedMessageEditor({
   const save = useCallback(async () => {
     const eventId = mEvent.getId();
     if (!eventId || saving) return;
-    // The imported document need not reproduce the original wire bytes. Merely moving the
-    // cursor, or undoing all changes, must not send a replacement.
-    if (JSON.stringify(editor.children) === initialSnapshot) {
-      onDone();
-      return;
-    }
     const msgtype =
       typeof content.msgtype === 'string' && TEXT_MSGTYPES.has(content.msgtype)
         ? content.msgtype
         : 'm.text';
+    const edited = getEditedContent(
+      editor,
+      isMarkdown,
+      msgtype,
+      client.getUserId() ?? undefined,
+      linkSchemes
+    );
+    if (!edited) return;
+    if (isUnchanged(content, edited)) {
+      onDone();
+      return;
+    }
     setStatus('saving');
     try {
-      const edited = await getEditedContent(
-        editor,
-        isMarkdown,
-        msgtype,
-        client.getUserId() ?? undefined,
-        linkSchemes
-      );
-      if (!edited) {
-        setStatus('editing');
-        return;
-      }
-      if (isUnchanged(content, edited)) {
-        onDone();
-        return;
-      }
       // A fork's root stays a fork: MindRoom reads the reference from the edited message.
       const newContent = keepThreadForkRef(mEvent.getOriginalContent(), edited);
       const edit = await buildEditContent(client, room, newContent, {
@@ -209,21 +202,10 @@ function LoadedMessageEditor({
       });
       await client.sendMessage(room.roomId, mEvent.threadRootId ?? null, edit as never);
       onDone();
-    } catch (error) {
-      setStatus(error instanceof MarkdownLoadError ? error : 'failed');
+    } catch {
+      setStatus('failed');
     }
-  }, [
-    client,
-    content,
-    editor,
-    initialSnapshot,
-    isMarkdown,
-    linkSchemes,
-    mEvent,
-    onDone,
-    room,
-    saving,
-  ]);
+  }, [client, content, editor, isMarkdown, linkSchemes, mEvent, onDone, room, saving]);
 
   const handleKeyDown = useCallback(
     (evt: KeyboardEvent<HTMLDivElement>) => {
@@ -250,7 +232,6 @@ function LoadedMessageEditor({
     [composing, emoticonMenuOpen, enterForNewline, onDone, save, saving]
   );
 
-  const needsReload = status instanceof MarkdownLoadError && status.needsReload;
   return (
     <Box direction="Column" gap="200" style={{ paddingBlock: config.space.S100 }}>
       {emoticonQuery && (
@@ -275,20 +256,12 @@ function LoadedMessageEditor({
         onKeyDown={handleKeyDown}
         onKeyUp={syncEmoticonQuery}
       />
-      {(status === 'failed' || status instanceof MarkdownLoadError) && (
+      {status === 'failed' && (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
-          {t(status instanceof MarkdownLoadError ? status.messageKey : 'threadActions.failed')}
+          {t('threadActions.failed')}
         </Text>
       )}
-      <EditorButtons
-        busy={saving}
-        action={
-          needsReload
-            ? { label: t('sharedUi.partUnavailable.reload'), onClick: MarkdownLoadError.reload }
-            : { label: t('featureUi.room.message.messageEditor.save'), onClick: () => void save() }
-        }
-        onCancel={onDone}
-      />
+      <EditorButtons busy={saving} onSave={() => void save()} onCancel={onDone} />
     </Box>
   );
 }
@@ -301,60 +274,21 @@ function LoadedMessageEditor({
 export function MessageEditor({ room, mEvent, onDone }: EditSession) {
   const { t } = useTranslation();
   const editable = useEditableContent(room, mEvent);
-  const markdown = useSettingValue(settingsAtom, 'isMarkdown');
-  const [startMarkdown] = useState(markdown);
-  const wouldLoseWork = useContext(ReloadWouldLoseWorkContext);
-  const [status, setStatus] = useState<'ready' | 'loading' | 'retrying' | MarkdownLoadError>(() =>
-    !startMarkdown || getMarkdownEngine() ? 'ready' : 'loading'
-  );
-  useEffect(() => {
-    if (status !== 'loading' && status !== 'retrying') return undefined;
-    let cancelled = false;
-    const loading =
-      status === 'loading' ? loadMarkdownEngine() : requireMarkdownEngine(wouldLoseWork);
-    void loading.then(
-      () => {
-        if (!cancelled) setStatus('ready');
-      },
-      (error: MarkdownLoadError) => {
-        if (!cancelled) setStatus(error);
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [status, wouldLoseWork]);
-  if (editable.content && status === 'ready') {
+  if (editable.content) {
     return (
-      <LoadedMessageEditor
-        room={room}
-        mEvent={mEvent}
-        content={editable.content}
-        startMarkdown={startMarkdown}
-        onDone={onDone}
-      />
+      <LoadedMessageEditor room={room} mEvent={mEvent} content={editable.content} onDone={onDone} />
     );
   }
-  const problem = status instanceof MarkdownLoadError ? status : undefined;
   return (
     <Box direction="Column" gap="200" style={{ paddingBlock: config.space.S100 }}>
-      {editable.failed || problem ? (
+      {editable.failed ? (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
-          {t(problem?.messageKey ?? 'threadActions.failed')}
+          {t('threadActions.failed')}
         </Text>
       ) : (
         <Spinner size="200" variant="Secondary" />
       )}
-      <EditorButtons
-        busy={false}
-        action={
-          problem &&
-          (problem.needsReload
-            ? { label: t('sharedUi.partUnavailable.reload'), onClick: MarkdownLoadError.reload }
-            : { label: t('sharedUi.partUnavailable.retry'), onClick: () => setStatus('retrying') })
-        }
-        onCancel={onDone}
-      />
+      <EditorButtons busy={false} onCancel={onDone} />
     </Box>
   );
 }

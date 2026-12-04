@@ -43,7 +43,6 @@ type HarnessApi = {
   mountedRef: MutableRefObject<boolean>;
   clearEnrollment: Mock;
   hasActiveSendSession: () => boolean;
-  hasFailedSendSession: () => boolean;
   joinedSendPending: boolean;
   startSendSession: (options?: StartRoomInputSendSessionOptions) => Promise<void>;
   processSendSession: () => Promise<void>;
@@ -969,7 +968,6 @@ describe('useRoomInputSendSessionController active session query', () => {
     const child = createFile('child.txt');
 
     expect(api.hasActiveSendSession()).toBe(false);
-    expect(api.hasFailedSendSession()).toBe(false);
 
     api.selectedFilesRef.current = [createUploadItem(root), createUploadItem(child)];
     api.uploadsRef.current = [loadingUpload(root), successUpload(child)];
@@ -979,7 +977,6 @@ describe('useRoomInputSendSessionController active session query', () => {
     });
 
     expect(api.hasActiveSendSession()).toBe(true);
-    expect(api.hasFailedSendSession()).toBe(false);
     expect(mx.sendMessage).not.toHaveBeenCalled();
 
     api.uploadsRef.current = [successUpload(root), successUpload(child)];
@@ -990,14 +987,12 @@ describe('useRoomInputSendSessionController active session query', () => {
     });
 
     expect(api.hasActiveSendSession()).toBe(true);
-    expect(api.hasFailedSendSession()).toBe(true);
 
     await act(async () => {
       await api.startSendSession();
     });
 
     expect(api.hasActiveSendSession()).toBe(false);
-    expect(api.hasFailedSendSession()).toBe(false);
     expect(mx.sendMessage).toHaveBeenCalledTimes(3);
   });
 

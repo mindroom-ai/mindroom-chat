@@ -140,6 +140,7 @@ const renderHarness = (
         options?.draftKey ??
         (threadId ? getRoomInputDraftKey('@tester:example.org', roomId, threadId) : undefined),
       editor,
+      isMarkdown: true,
       fileDropContainerRef: createRef<HTMLElement>(),
       createUploadItems: prepare,
       stagedListKey: options?.stagedListKey,

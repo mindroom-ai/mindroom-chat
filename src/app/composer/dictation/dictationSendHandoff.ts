@@ -1,4 +1,3 @@
-import { t } from 'i18next';
 import type { createStore } from 'jotai';
 import type { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import {
@@ -19,7 +18,6 @@ import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/
 import type { MidTurnMode } from '../../preferences/midTurnModes';
 import type { SlashCommand } from '../commands/useCommands';
 import { composeTextMessage, withMention } from '../composeTextMessage';
-import { MarkdownLoadError } from '../../rich-text/markdown/loadMarkdownEngine';
 import {
   hasMissingPasteAttachmentForText,
   prepareAndUploadDeferredAttachments,
@@ -64,7 +62,6 @@ export type MountedDictationOwner = {
   restoreAttachments: (roomId: string, items: TUploadItem[]) => void;
   onCommandProblem: (unknownCommand: string) => void;
   onNoSpeech: () => void;
-  onMarkdownProblem?: (error: MarkdownLoadError) => void;
 };
 
 const mountedOwnersByStore = new WeakMap<JotaiStore, Map<string, Set<MountedDictationOwner>>>();
@@ -373,7 +370,6 @@ export const startDetachedDictationSend = (
   };
 
   const describeVoiceFallbackError = (error: unknown): string => {
-    if (error instanceof MarkdownLoadError) return t(error.messageKey);
     const message = error instanceof Error ? error.message.trim() : '';
     if (
       !message ||
@@ -385,8 +381,7 @@ export const startDetachedDictationSend = (
     return message;
   };
 
-  const abortDetachedSend = (completedJournalId?: string) => {
-    if (completedJournalId) releaseCapture(completedJournalId);
+  const abortDetachedSend = () => {
     clearEnrollments();
     session.reset();
     restoreDocOnAccountSwitch();
@@ -439,20 +434,20 @@ export const startDetachedDictationSend = (
     return undefined;
   };
 
-  const composeDetachedTextContent = async (scratch: Editor) => {
-    const content = await composeTextMessage(
+  const composeDetachedTextContent = (scratch: Editor): IContent | undefined => {
+    const rawContent = composeTextMessage(
       scratch,
       input.isMarkdown,
       input.ownUserId,
       input.linkSchemes,
       input.parseCommands
     );
-    return (
-      content && {
-        ...(ask ? withMention(content, ask.agentUserId) : content),
-        [MID_TURN_MODE_KEY]: input.midTurnMode,
-      }
-    );
+    return rawContent
+      ? {
+          ...(ask ? withMention(rawContent, ask.agentUserId) : rawContent),
+          [MID_TURN_MODE_KEY]: input.midTurnMode,
+        }
+      : undefined;
   };
 
   const buildSendSessionBase = (liveRoom: Room, textContent: IContent | undefined) => ({
@@ -579,7 +574,11 @@ export const startDetachedDictationSend = (
   };
 
   const handleFinishResult = async (result: DictationFinishResult): Promise<void> => {
-    if (!isLive()) return abortDetachedSend(result.status === 'completed' ? journalId : undefined);
+    if (!isLive()) {
+      if (result.status === 'completed' && journalId) releaseCapture(journalId);
+      abortDetachedSend();
+      return;
+    }
     if (result.status === 'cancelled') {
       restoreDraftAndCleanup(input.docSnapshot);
       return;
@@ -606,18 +605,7 @@ export const startDetachedDictationSend = (
       return;
     }
 
-    let textContent: IContent | undefined;
-    try {
-      textContent = await composeDetachedTextContent(scratch);
-    } catch (error) {
-      if (!isLive()) return abortDetachedSend(journalId);
-      restoreDraftAndCleanup(mergedFallback);
-      settleJournal();
-      if (error instanceof MarkdownLoadError)
-        getMountedOwner(store, ownerKey)?.onMarkdownProblem?.(error);
-      return;
-    }
-    if (!isLive()) return abortDetachedSend(journalId);
+    const textContent = composeDetachedTextContent(scratch);
     const activeStaged = getActiveStaged();
     if (!textContent && activeStaged.length === 0) {
       restoreDraftAndCleanup(input.docSnapshot);
@@ -738,8 +726,7 @@ export const startDetachedDictationSend = (
         'Slash commands cannot be sent with a voice message. Discard to edit the draft.'
       );
     }
-    const textContent = await composeDetachedTextContent(scratch);
-    if (!isLive()) return abortDetachedSend();
+    const textContent = composeDetachedTextContent(scratch);
 
     let sendStaged: TUploadItem[] | undefined;
     if (isDeferredSend) {

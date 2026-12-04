@@ -1,14 +1,10 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import parity from './__fixtures__/live-markdown-parity-v1.json';
-import { loadLiveMarkdown, renderLiveMarkdown } from './liveMarkdown';
+import { renderLiveMarkdown } from './liveMarkdown';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { cpuNow } from '../../../test/utils/cpuNow';
 
 describe('live reply Markdown', () => {
-  beforeAll(async () => {
-    await loadLiveMarkdown();
-  });
-
   it.each(parity.cases.map((testCase) => [testCase.name, testCase] as const))(
     'renders like the runtime: %s',
     (_name, { md, html }) => {

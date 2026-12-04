@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
-import { threadModelContent, type ThreadModelContent } from '../matrix/protocol/threadModel';
-import { MarkdownLoadError } from '../rich-text/markdown/loadMarkdownEngine';
 import { DEFAULT_SETTINGS, settingsAtom } from '../preferences/settings';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import type { TUploadItem } from '../matrix/state/upload';
@@ -16,7 +14,6 @@ import {
   pendingVoiceSendDraftAtom,
   roomUploadAtomFamily,
   type StagedList,
-  voiceAutoSendPendingAtom,
 } from './roomInputDrafts';
 import type { RoomInputAttachmentAccess } from './roomInputAttachmentAccess';
 import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSessionController';
@@ -33,11 +30,6 @@ vi.mock('./voice/savedVoiceDraft', async () => {
     clearSavedVoiceDraft: async () => undefined,
     voiceDraftRestoresAtom: atom<ReadonlyMap<string, Promise<void> | null>>(new Map()),
   };
-});
-
-const captionDraft = (body: string, mode?: MidTurnMode) => ({
-  content: { msgtype: 'm.text', body, [MID_TURN_MODE_KEY]: mode },
-  format: () => undefined,
 });
 
 const ROOM_ID = '!harbour:example.org';
@@ -71,7 +63,6 @@ const setup = (
   defaultMidTurn: MidTurnMode = 'queue',
   extra?: {
     encrypted?: boolean;
-    rootModel?: ThreadModelContent;
     stagedList?: StagedList;
     prepareAttachmentsForSend?: (room: Room, items?: TUploadItem[]) => Promise<TUploadItem[]>;
   }
@@ -114,16 +105,6 @@ const setup = (
     return mxc;
   });
   const restoreText = vi.fn();
-  const resetText = vi.fn();
-  let rootModel = extra?.rootModel;
-  const takeRootModelDraft = () => {
-    const model = rootModel;
-    rootModel = undefined;
-    return model;
-  };
-  const restoreRootModelDraft = vi.fn((_room: Room, model: ThreadModelContent) => {
-    rootModel = model;
-  });
   const sendVoiceItem = vi.fn<ReturnType<typeof useRoomInputUploadTransport>['sendVoiceItem']>(
     async () => '$voice-evt'
   );
@@ -139,12 +120,12 @@ const setup = (
         getContext: () => ({
           roomId: ROOM_ID,
           room,
-          threadId: extra?.rootModel ? undefined : THREAD_ID,
+          threadId: THREAD_ID,
           replyDraft: undefined,
           threadingEnabled: true,
         }),
         snapshotText: () => [{ type: 'paragraph', children: [{ text: 'caption' }] }] as never,
-        resetText,
+        resetText: vi.fn(),
         restoreText,
         clearConsumedReply: vi.fn(),
       },
@@ -166,8 +147,6 @@ const setup = (
         sendVoiceItem,
       },
       sessions: { hasActiveSendSession: () => false, startSendSession },
-      takeRootModelDraft,
-      restoreRootModelDraft,
       stagedList: extra?.stagedList ?? composerUploadItemsAtom(ROOM_ID, undefined),
       prepareAttachmentsForSend: extra?.prepareAttachmentsForSend,
     });
@@ -181,13 +160,10 @@ const setup = (
   );
   return {
     store,
-    room,
     staged,
     getVoice: () => voice,
     uploadItem,
     restoreText,
-    restoreRootModelDraft,
-    resetText,
     sendVoiceItem,
     startSendSession,
   };
@@ -203,13 +179,10 @@ describe('useRoomInputVoice mid-turn mode', () => {
     const { store, getVoice, sendVoiceItem } = setup('queue');
     expect(getVoice().hasVoice).toBe(true);
 
-    const onTextPrepared = vi.fn();
     await act(async () => {
-      await getVoice().sendAtPress(() => undefined, false, 'steer', onTextPrepared);
+      await getVoice().sendAtPress(() => undefined, false, 'steer');
     });
-    expect(sendVoiceItem.mock.calls[0]?.[3]).toBeUndefined();
     expect(sendVoiceItem.mock.calls[0]?.[4]).toBe('steer');
-    expect(onTextPrepared).not.toHaveBeenCalled();
 
     act(() => store.set(liveCaptureAtom, { kind: 'voice', session: createSession('second.ogg') }));
     await act(async () => {
@@ -231,95 +204,21 @@ describe('useRoomInputVoice mid-turn mode', () => {
     store.set(composerUploadItemsAtom(ROOM_ID, undefined), { type: 'PUT', item: [companionItem] });
     store.set(roomUploadAtomFamily(companionFile), { mxc: 'mxc://example.org/pier.png' });
 
-    const takeTextDraft = (mode?: MidTurnMode) => captionDraft('Look at this', mode);
+    const textContent = (mode?: MidTurnMode): IContent => ({
+      msgtype: 'm.text',
+      body: 'Look at this',
+      [MID_TURN_MODE_KEY]: mode ?? 'auto',
+    });
     await act(async () => {
-      await getVoice().sendAtPress(takeTextDraft, false, 'steer');
+      await getVoice().sendAtPress(textContent, false, 'steer');
     });
 
     expect(sendVoiceItem).not.toHaveBeenCalled();
     expect(startSendSession.mock.calls[0]?.[0]).toMatchObject({
       midTurnMode: 'steer',
-      rootModel: null,
       textContent: { body: 'Look at this', [MID_TURN_MODE_KEY]: 'steer' },
     });
   });
-
-  it('restores a root model and caption when voice caption Markdown fails to load', async () => {
-    const rootModel = threadModelContent('@router:example.org', 'DEV1', 'fast@high');
-    const {
-      store,
-      room,
-      getVoice,
-      resetText,
-      restoreText,
-      restoreRootModelDraft,
-      startSendSession,
-    } = setup('queue', { rootModel });
-    const onTextPrepared = vi.fn();
-    let rejectFormatting!: (error: Error) => void;
-    const formatting = new Promise<never>((_, reject) => {
-      rejectFormatting = reject;
-    });
-    // The recording's stop and the draft reset happen before the Markdown promise settles.
-    await act(async () => {
-      const sending = getVoice().sendAtPress(
-        () => ({ ...captionDraft('__caption__'), format: () => formatting }),
-        false,
-        undefined,
-        onTextPrepared
-      );
-      expect(store.get(liveCaptureAtom)).toBeUndefined();
-      expect(store.get(voiceAutoSendPendingAtom)).toBe(true);
-      expect(resetText).toHaveBeenCalledOnce();
-      expect(startSendSession).not.toHaveBeenCalled();
-      expect(onTextPrepared).not.toHaveBeenCalled();
-      rejectFormatting(new MarkdownLoadError('failed'));
-      await sending;
-    });
-    expect(restoreText).toHaveBeenCalledWith(ROOM_ID, expect.any(Array), undefined);
-    expect(store.get(pendingVoiceSendDraftAtom)?.context.roomId).toBe(ROOM_ID);
-    expect(store.get(voiceAutoSendPendingAtom)).toBe(false);
-    expect(restoreRootModelDraft).toHaveBeenCalledExactlyOnceWith(room, rootModel);
-    expect(onTextPrepared).not.toHaveBeenCalled();
-    await act(async () => {
-      await getVoice().sendAtPress(
-        () => ({
-          ...captionDraft('__caption__'),
-          format: async () => '<p><strong>caption</strong></p>',
-        }),
-        false,
-        undefined,
-        onTextPrepared
-      );
-    });
-    expect(startSendSession.mock.calls[0]?.[0]).toMatchObject({
-      rootModel,
-      textContent: { formatted_body: '<p><strong>caption</strong></p>' },
-    });
-    expect(onTextPrepared).toHaveBeenCalledOnce();
-    expect(restoreRootModelDraft).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    { kind: 'standalone', caption: undefined },
-    { kind: 'bundled', caption: captionDraft('Caption') },
-  ])(
-    'restores a root model when the $kind voice upload fails before handoff',
-    async ({ caption }) => {
-      const rootModel = threadModelContent('@router:example.org', 'DEV1', 'fast@high');
-      const { room, getVoice, uploadItem, sendVoiceItem, startSendSession, restoreRootModelDraft } =
-        setup('queue', { rootModel });
-      uploadItem.mockRejectedValueOnce(new Error('upload unavailable'));
-
-      await act(async () => {
-        await getVoice().sendAtPress(() => caption, false);
-      });
-
-      expect(startSendSession).not.toHaveBeenCalled();
-      expect(sendVoiceItem).not.toHaveBeenCalled();
-      expect(restoreRootModelDraft).toHaveBeenCalledExactlyOnceWith(room, rootModel);
-    }
-  );
 
   it('preserves a parked voice mode on ordinary Send and lets an explicit pick override it', async () => {
     const { store, getVoice, sendVoiceItem } = setup('auto');
@@ -411,7 +310,10 @@ describe('useRoomInputVoice mid-turn mode', () => {
 
     const marker = createPasteMarker(pasteMeta);
     await act(async () => {
-      await getVoice().sendAtPress(() => captionDraft(`${marker} check this`), false);
+      await getVoice().sendAtPress(
+        () => ({ msgtype: 'm.text', body: `${marker} check this` }),
+        false
+      );
     });
     expect(startSendSession).not.toHaveBeenCalled();
     expect(restoreText).toHaveBeenCalledTimes(1);
@@ -435,7 +337,9 @@ describe('useRoomInputVoice mid-turn mode', () => {
       return mxc;
     });
     await act(async () => {
-      await next.getVoice().sendAtPress(() => captionDraft('Plain caption'), false);
+      await next
+        .getVoice()
+        .sendAtPress(() => ({ msgtype: 'm.text', body: 'Plain caption' }), false);
     });
     expect(next.startSendSession).toHaveBeenCalledTimes(1);
   });

@@ -1,25 +1,12 @@
-import { useEffect, useSyncExternalStore } from 'react';
-import {
-  getMarkdownEngine,
-  loadMarkdownEngine,
-  subscribeMarkdownEngine,
-} from '../../rich-text/markdown/loadMarkdownEngine';
+import { renderLive } from '../../rich-text/markdown/markdownCore';
 
-export const loadLiveMarkdown = loadMarkdownEngine;
+export const loadLiveMarkdown = async (): Promise<void> => undefined;
 
-/** The HTML for live Markdown, or undefined until the renderer has loaded. */
+/** The HTML for live Markdown. */
 export const renderLiveMarkdown = (
   md: string,
   options?: { commonMarkHtml?: boolean }
-): string | undefined => getMarkdownEngine()?.renderLive(md, options?.commonMarkHtml);
+): string | undefined => renderLive(md, options?.commonMarkHtml);
 
-const isReady = () => getMarkdownEngine() !== undefined;
-
-/** Whether `renderLiveMarkdown` renders yet; starts loading it when `wanted`. */
-export const useLiveMarkdownReady = (wanted = true): boolean => {
-  const ready = useSyncExternalStore(subscribeMarkdownEngine, isReady);
-  useEffect(() => {
-    if (wanted && !ready) loadLiveMarkdown().catch(() => undefined);
-  }, [ready, wanted]);
-  return ready;
-};
+/** The eager renderer is always ready. */
+export const useLiveMarkdownReady = (_wanted = true): boolean => true;

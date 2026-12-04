@@ -1,13 +1,11 @@
 import { Capacitor } from '@capacitor/core';
 import { createEditor, type Descendant } from 'slate';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
 import { createMarkdownDecorate } from '../../editor/markdownDecorations';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
-import { getMarkdownEngine, loadMarkdownEngine } from '../../rich-text/markdown/loadMarkdownEngine';
+import { renderComposerMarkdown } from '../../rich-text/markdown/composerMarkdown';
 import { getEditedContent, getEditorDocument, isUnchanged } from './MessageEditor';
-
-beforeAll(loadMarkdownEngine);
 
 const ME = '@me:example.org';
 
@@ -31,29 +29,29 @@ describe('the content of an edit', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps the message type it is given', async () => {
+  it('keeps the message type it is given', () => {
     const editor = editorWith([{ type: 'paragraph', children: [{ text: 'waves again' }] }]);
-    expect(await getEditedContent(editor, true, 'm.emote', ME)).toEqual({
+    expect(getEditedContent(editor, true, 'm.emote', ME)).toEqual({
       msgtype: 'm.emote',
       body: 'waves again',
       'm.mentions': {},
     });
   });
 
-  it('drops HTML that only repeats the body, and keeps HTML that formats it', async () => {
+  it('drops HTML that only repeats the body, and keeps HTML that formats it', () => {
     const plain = editorWith([{ type: 'paragraph', children: [{ text: 'just text' }] }]);
-    expect(await getEditedContent(plain, true, 'm.text', ME)).not.toHaveProperty('formatted_body');
+    expect(getEditedContent(plain, true, 'm.text', ME)).not.toHaveProperty('formatted_body');
 
     const bold = editorWith([{ type: 'paragraph', children: [{ text: 'now **bold**' }] }]);
-    expect(await getEditedContent(bold, true, 'm.text', ME)).toMatchObject({
+    expect(getEditedContent(bold, true, 'm.text', ME)).toMatchObject({
       format: 'org.matrix.custom.html',
       formatted_body: '<p>now <strong>bold</strong></p>',
     });
   });
 
-  it('saves Markdown after /plain, as its styling in the edit box shows it', async () => {
+  it('saves Markdown after /plain, as its styling in the edit box shows it', () => {
     const editor = editorWith([{ type: 'paragraph', children: [{ text: '/plain **bold**' }] }]);
-    expect(await getEditedContent(editor, true, 'm.text', ME)).toMatchObject({
+    expect(getEditedContent(editor, true, 'm.text', ME)).toMatchObject({
       formatted_body: '<p>/plain <strong>bold</strong></p>',
     });
     // The edit box styles without reading commands, as `MessageEditor` passes no `markdownCommands`.
@@ -62,7 +60,7 @@ describe('the content of an edit', () => {
     );
   });
 
-  it('leaves multiline spans undecorated but preserves them when sent', async () => {
+  it('leaves multiline spans undecorated but preserves them when sent', () => {
     const editor = editorWith(
       getEditorDocument(
         {
@@ -79,7 +77,7 @@ describe('the content of an edit', () => {
     ]);
     expect(createMarkdownDecorate()([editor, []])).toEqual([]);
     // CommonMark permits emphasis across a soft break.
-    expect(await getEditedContent(editor, true, 'm.text', ME)).toEqual({
+    expect(getEditedContent(editor, true, 'm.text', ME)).toEqual({
       msgtype: 'm.text',
       body: '**first\nsecond**',
       format: 'org.matrix.custom.html',
@@ -88,7 +86,7 @@ describe('the content of an edit', () => {
     });
   });
 
-  it('lists the people the new text mentions, never the sender', async () => {
+  it('lists the people the new text mentions, never the sender', () => {
     const editor = editorWith([
       {
         type: 'paragraph',
@@ -101,14 +99,14 @@ describe('the content of an edit', () => {
         ],
       },
     ]);
-    expect((await getEditedContent(editor, true, 'm.text', ME))?.['m.mentions']).toEqual({
+    expect(getEditedContent(editor, true, 'm.text', ME)?.['m.mentions']).toEqual({
       user_ids: ['@ada:example.org'],
     });
   });
 
-  it('is nothing when the text was cleared', async () => {
+  it('is nothing when the text was cleared', () => {
     const editor = editorWith([{ type: 'paragraph', children: [{ text: '  ' }] }]);
-    expect(await getEditedContent(editor, true, 'm.text', ME)).toBeUndefined();
+    expect(getEditedContent(editor, true, 'm.text', ME)).toBeUndefined();
   });
 
   it.each([
@@ -141,8 +139,8 @@ describe('the content of an edit', () => {
         formatted_body: '<pre><code>npm test\n</code></pre>',
       },
     ],
-  ])('saved without a change, %s sends no edit', async (_name, content) => {
-    const edited = await resave(content);
+  ])('saved without a change, %s sends no edit', (_name, content) => {
+    const edited = resave(content);
     expect(edited).toBeDefined();
     expect(isUnchanged(content, edited!)).toBe(true);
   });
@@ -153,8 +151,8 @@ describe('the content of an edit', () => {
     '| a | b |\n|:---|---:|\n| __one__ | two |',
     '~~~ts\nconst x = 1;\n~~~\n\n---',
     '[site][url]\n\n[url]: https://example.org',
-  ])('opens its own formatted message as exact Markdown source: %s', async (body) => {
-    const composed = await getEditedContent(
+  ])('opens its own formatted message as exact Markdown source: %s', (body) => {
+    const composed = getEditedContent(
       editorWith(
         body.split('\n').map((text) => ({
           type: 'paragraph',
@@ -170,14 +168,14 @@ describe('the content of an edit', () => {
     expect(document.map((line) => ('children' in line ? line.children[0] : undefined))).toEqual(
       body.split('\n').map((text) => ({ text }))
     );
-    expect(isUnchanged(composed!, (await resave(composed!))!)).toBe(true);
+    expect(isUnchanged(composed!, resave(composed!)!)).toBe(true);
   });
 
   it.each(['<p><b>Before</b></p>', '<b>Before</b>'])(
     'imports foreign HTML with a thematic break after %s',
-    async (before) => {
+    (before) => {
       const html = `${before}\n<hr><p>After</p>`;
-      const edited = await resave({
+      const edited = resave({
         msgtype: 'm.text',
         body: 'fallback',
         format: 'org.matrix.custom.html',
@@ -188,10 +186,10 @@ describe('the content of an edit', () => {
     }
   );
 
-  it('imports a Matrix link as a pill, even when Markdown would render the same link', async () => {
+  it('imports a Matrix link as a pill, even when Markdown would render the same link', () => {
     const body = 'cc [Ada](https://matrix.to/#/@ada:example.org)';
-    const html = getMarkdownEngine()!.renderComposerMarkdown(body).trimEnd();
-    const edited = await resave({
+    const html = renderComposerMarkdown(body).trimEnd();
+    const edited = resave({
       msgtype: 'm.text',
       body,
       format: 'org.matrix.custom.html',
@@ -248,47 +246,45 @@ describe('the content of an edit', () => {
     ['blockquote', '<p>Quoted text</p>', '> Quoted text'],
     ['ul', '<li>An item</li>', '- An item'],
     ['ol', '<li>An item</li>', '1. An item'],
-  ])('keeps prose outside a %s when importing an edit with a mention', async (tag, inner, line) => {
-    const edited = await resaveWithMention(
-      `<p>${ada}</p>\n<${tag}>${inner}</${tag}>\n<p>After</p>`
-    );
+  ])('keeps prose outside a %s when importing an edit with a mention', (tag, inner, line) => {
+    const edited = resaveWithMention(`<p>${ada}</p>\n<${tag}>${inner}</${tag}>\n<p>After</p>`);
     expect(edited?.body).toBe(`Ada\n\n${line}\n\nAfter`);
     expect(edited?.formatted_body).toBe(
       `<p>${ada}</p>\n<${tag}>\n${inner}\n</${tag}>\n<p>After</p>`
     );
   });
 
-  it('keeps literal HTML syntax when importing an edit with a mention', async () => {
+  it('keeps literal HTML syntax when importing an edit with a mention', () => {
     const html =
       `<p>${ada} &lt;b&gt;literal&lt;/b&gt; &lt;/p&gt; &amp;copy; &amp;#60; &amp;#x41; ` +
       '&lt;!--note--&gt; &lt;!DOCTYPE html&gt; &lt;?note?&gt; &lt;https://example.org&gt;</p>\n' +
       '<p>&lt;details&gt;</p>';
-    const edited = await resaveWithMention(html);
+    const edited = resaveWithMention(html);
     expect(edited).toMatchObject({
       body:
         String.raw`Ada \<b>literal\</b> \</p> \&copy; \&#60; \&#x41; \<!--note--> \<!DOCTYPE html> \<?note?> \<https://example.org>` +
         '\n\n\\<details>',
       formatted_body: html,
     });
-    expect(await resave(edited!)).toEqual(edited);
+    expect(resave(edited!)).toEqual(edited);
   });
 
   it.each([
     'https://example.com/search?q=x&page=2',
     'https://example.com/search?q=x&copy;=2&page=2',
-  ])('keeps ordinary prose and the literal URL %s in an edit with a mention', async (url) => {
+  ])('keeps ordinary prose and the literal URL %s in an edit with a mention', (url) => {
     const html = `<p>${ada} Q&amp;A, a &lt; b: ${url.replaceAll('&', '&amp;')} &lt;b&gt; &amp;copy;</p>`;
-    expect(await resaveWithMention(html)).toMatchObject({
+    expect(resaveWithMention(html)).toMatchObject({
       body: `Ada Q&A, a < b: ${url} ` + String.raw`\<b> \&copy;`,
       formatted_body: html,
     });
   });
 
-  it('preserves an explicit link whose URL ends in entity-like text', async () => {
+  it('preserves an explicit link whose URL ends in entity-like text', () => {
     const url = 'https://example.org/?a=1&copy;';
     const escaped = url.replaceAll('&', '&amp;');
     const html = `<p>${ada} <a href="${escaped}">${escaped}</a></p>`;
-    expect(await resaveWithMention(html)).toMatchObject({
+    expect(resaveWithMention(html)).toMatchObject({
       body: `Ada ${url}`,
       formatted_body: html,
     });
@@ -296,8 +292,8 @@ describe('the content of an edit', () => {
 
   it.each(['<p>After the table</p>', 'After the table'])(
     'keeps an aligned table separate from following prose: %s',
-    async (prose) => {
-      const edited = await resaveWithMention(
+    (prose) => {
+      const edited = resaveWithMention(
         `<p>${ada}</p>\n<table><thead><tr><th align="left">Left</th>` +
           '<th align="center">Center</th><th align="right">Right</th></tr></thead>' +
           `<tbody><tr><td>A</td><td>B</td><td>C</td></tr></tbody></table>\n${prose}`
@@ -311,21 +307,21 @@ describe('the content of an edit', () => {
     }
   );
 
-  it('does not append a blank editor line after a terminal table', async () => {
+  it('does not append a blank editor line after a terminal table', () => {
     const html = `<p>${ada}</p>\n<table><thead><tr><th>Header</th></tr></thead></table>`;
     expect(htmlToEditorInput(html, true).at(-1)).toMatchObject({ children: [{ text: '| --- |' }] });
-    expect((await resaveWithMention(html))?.body).toBe('Ada\n\n| Header |\n| --- |');
+    expect(resaveWithMention(html)?.body).toBe('Ada\n\n| Header |\n| --- |');
   });
 
   it.each(['a|b', String.raw`a\|b`, String.raw`a\\|b`])(
     'keeps pipes and literal backslashes in table text and code: %s',
-    async (text) => {
-      const edited = await resaveWithMention(
+    (text) => {
+      const edited = resaveWithMention(
         `<p>${ada}</p>\n<table><thead><tr><th>Text</th><th>Code</th></tr></thead>` +
           `<tbody><tr><td>${text}</td><td><code>${text}</code></td></tr></tbody></table>`
       );
       expect(edited?.formatted_body).toContain(`<td>${text}</td>\n<td><code>${text}</code></td>`);
-      expect(await resave(edited!)).toEqual(edited);
+      expect(resave(edited!)).toEqual(edited);
     }
   );
 
@@ -334,8 +330,8 @@ describe('the content of an edit', () => {
     [' data-md="```"', '```', '````'],
     [' data-md="~~~"', '```', '~~~'],
     [' data-md="~~~"', '~~~~', '~~~~~'],
-  ])('imports fenced code safely after a mention (%s, %s)', async (marker, code, fence) => {
-    const edited = await resaveWithMention(
+  ])('imports fenced code safely after a mention (%s, %s)', (marker, code, fence) => {
+    const edited = resaveWithMention(
       `<p>${ada}</p>\n<pre${marker}><code class="language-text">${code}\n</code></pre>\n<p>After code</p>`
     );
     expect(edited?.body).toContain(`${fence}text\n${code}\n${fence}\nAfter code`);
@@ -345,9 +341,9 @@ describe('the content of an edit', () => {
     );
   });
 
-  it('keeps an ordinary MXC image and its literal alt text in an edit with a mention', async () => {
+  it('keeps an ordinary MXC image and its literal alt text in an edit with a mention', () => {
     const image = '<img src="mxc://example.org/diagram" alt="Diagram [v2] *draft*" />';
-    const edited = await resaveWithMention(`<p>${ada} ${image}</p>`);
+    const edited = resaveWithMention(`<p>${ada} ${image}</p>`);
     expect(edited?.['m.mentions']).toEqual({ user_ids: ['@ada:example.org'] });
     expect(edited?.formatted_body).toBe(`<p>${ada} ${image}</p>`);
   });
@@ -355,14 +351,14 @@ describe('the content of an edit', () => {
   it.each([
     'https://matrix.to/#/@ada%:example.org',
     'https://matrix.to/#/!room:example.org/$bad%E0',
-  ])('imports a malformed Matrix permalink as an ordinary link: %s', async (href) => {
+  ])('imports a malformed Matrix permalink as an ordinary link: %s', (href) => {
     const html = `<p><a href="${href}">Ada</a></p>`;
     expect(htmlToEditorInput(html)).toEqual([
       expect.objectContaining({
         children: [{ text: '' }, expect.objectContaining({ type: 'link', href }), { text: '' }],
       }),
     ]);
-    const edited = await resave({
+    const edited = resave({
       msgtype: 'm.text',
       body: 'Ada',
       format: 'org.matrix.custom.html',
@@ -374,9 +370,9 @@ describe('the content of an edit', () => {
 
   it.each(['`starting', 'ending`', ' spaced ', '``two`` and `one`'])(
     'quotes imported inline code without losing surrounding content: %s',
-    async (code) => {
+    (code) => {
       const html = `<p>see <code>${code}</code> here</p>`;
-      const edited = await resave({
+      const edited = resave({
         msgtype: 'm.text',
         body: 'see code here',
         format: 'org.matrix.custom.html',
@@ -386,14 +382,14 @@ describe('the content of an edit', () => {
     }
   );
 
-  it('a changed text is an edit', async () => {
+  it('a changed text is an edit', () => {
     const content = { msgtype: 'm.text', body: 'Hello there' };
     const editor = editorWith(getEditorDocument(content, true));
     editor.children = [{ type: 'paragraph', children: [{ text: 'Hello again' }] }];
-    expect(isUnchanged(content, (await getEditedContent(editor, true, 'm.text', ME))!)).toBe(false);
+    expect(isUnchanged(content, getEditedContent(editor, true, 'm.text', ME)!)).toBe(false);
   });
 
-  it('preserves existing matrix.to room and event hrefs when resaving on native', async () => {
+  it('preserves existing matrix.to room and event hrefs when resaving on native', () => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     for (const content of [
       {
@@ -411,7 +407,7 @@ describe('the content of an edit', () => {
           '<p>see <a href="https://matrix.to/#/!harbor:example.org/$e1?via=example.org">event</a></p>',
       },
     ]) {
-      const edited = await resave(content);
+      const edited = resave(content);
       expect(edited).toBeDefined();
       expect(edited?.formatted_body).toBe(content.formatted_body);
       expect(isUnchanged(content, edited!)).toBe(true);

@@ -65,6 +65,7 @@ const renderTwoComposers = () => {
           editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
           return editor;
         }, []),
+        isMarkdown: true,
         fileDropContainerRef: createRef<HTMLElement>(),
         createUploadItems: async () => [],
       }),

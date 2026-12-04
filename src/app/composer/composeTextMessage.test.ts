@@ -1,6 +1,6 @@
 import { MsgType } from 'matrix-js-sdk';
 import { createEditor, Transforms, type Descendant } from 'slate';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { MESSAGE_COMMANDS } from '../editor/messageCommand';
 import { createMentionElement, createParagraphElement, withInlineElements } from '../editor/utils';
 import { createComposerEditor } from '../editor/Editor';
@@ -12,7 +12,6 @@ import { getMessageBodyUrls } from '../messages/content/bodyUrls';
 import parity from '../messages/live/__fixtures__/live-markdown-parity-v1.json';
 import { customHtmlEqualsPlainText } from '../editor/output';
 import { sanitizeComposedHtml } from '../rich-text/sanitize';
-import { getMarkdownEngine } from '../rich-text/markdown/loadMarkdownEngine';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 
 const ME = '@me:example.org';
@@ -37,34 +36,17 @@ const pasteAndSend = (markdown: string) => {
   return composeTextMessage(editor, true, ME);
 };
 
-it('does not request the Markdown chunk for /plain or with Markdown off', async () => {
-  const load = vi.fn(() => {
-    throw new Error('Unexpected Markdown chunk load');
-  });
-  vi.doMock('../rich-text/markdown/markdownEngine', load);
-  try {
-    expect(await pasteAndSend('/plain **words**')).toMatchObject({ body: '**words**' });
-    expect(await compose([line({ text: '**words**' })], false)).not.toHaveProperty(
-      'formatted_body'
-    );
-    expect(load).not.toHaveBeenCalled();
-    expect(getMarkdownEngine()).toBeUndefined();
-  } finally {
-    vi.doUnmock('../rich-text/markdown/markdownEngine');
-  }
-});
-
 describe('composeTextMessage', () => {
-  it('sends plain text as m.text without HTML that only repeats it', async () => {
-    expect(await compose([line({ text: 'Hello there' })])).toEqual({
+  it('sends plain text as m.text without HTML that only repeats it', () => {
+    expect(compose([line({ text: 'Hello there' })])).toEqual({
       msgtype: MsgType.Text,
       body: 'Hello there',
       'm.mentions': {},
     });
   });
 
-  it('renders typed spoilers inside toolbar marks, but leaves toolbar code literal', async () => {
-    const composed = await compose([
+  it('renders typed spoilers inside toolbar marks, but leaves toolbar code literal', () => {
+    const composed = compose([
       line(
         { text: '||surprise||', bold: true },
         { text: ' ' },
@@ -76,8 +58,8 @@ describe('composeTextMessage', () => {
     );
   });
 
-  it('does not split a toolbar mark to complete a typed spoiler delimiter', async () => {
-    const sent = await compose([line({ text: '|', bold: true }, { text: '|surprise||' })]);
+  it('does not split a toolbar mark to complete a typed spoiler delimiter', () => {
+    const sent = compose([line({ text: '|', bold: true }, { text: '|surprise||' })]);
     expect(sent?.formatted_body).toBe('<p><strong>|</strong>|surprise||</p>');
   });
 
@@ -96,27 +78,27 @@ describe('composeTextMessage', () => {
       '[![alt](https://example.org/pic.png)](https://example.org)',
       '<a href="https://example.org">alt</a>',
     ],
-  ])('sends an image as media only for MXC: %s', async (source, expected) => {
-    expect(await compose([line({ text: source })])).toMatchObject({
+  ])('sends an image as media only for MXC: %s', (source, expected) => {
+    expect(compose([line({ text: source })])).toMatchObject({
       body: source,
       formatted_body: `<p>${expected}</p>`,
     });
   });
 
-  it('keeps HTML when Markdown formats the text', async () => {
-    expect(await compose([line({ text: 'a **bold** move' })])).toMatchObject({
+  it('keeps HTML when Markdown formats the text', () => {
+    expect(compose([line({ text: 'a **bold** move' })])).toMatchObject({
       body: 'a **bold** move',
       format: 'org.matrix.custom.html',
       formatted_body: '<p>a <strong>bold</strong> move</p>',
     });
   });
 
-  it('sends nothing when only blank space is left', async () => {
-    expect(await compose([line({ text: '   ' })])).toBeUndefined();
+  it('sends nothing when only blank space is left', () => {
+    expect(compose([line({ text: '   ' })])).toBeUndefined();
   });
 
-  it('lists the mentioned users, not the sender, and @room', async () => {
-    const content = await compose([
+  it('lists the mentioned users, not the sender, and @room', () => {
+    const content = compose([
       line(
         { text: 'Ask ' },
         createMentionElement('@ada:example.org', 'Ada', false),
@@ -132,16 +114,16 @@ describe('composeTextMessage', () => {
     expect(content?.formatted_body).toContain('https://matrix.to/#/@ada:example.org');
   });
 
-  it('sends /me as an emote without the command', async () => {
-    expect(await compose([line({ text: '/me waves' })])).toEqual({
+  it('sends /me as an emote without the command', () => {
+    expect(compose([line({ text: '/me waves' })])).toEqual({
       msgtype: MsgType.Emote,
       body: 'waves',
       'm.mentions': {},
     });
   });
 
-  it('sends /notice as a notice, and keeps the formatting of the rest', async () => {
-    expect(await compose([line({ text: '/notice the build is **green**' })])).toEqual({
+  it('sends /notice as a notice, and keeps the formatting of the rest', () => {
+    expect(compose([line({ text: '/notice the build is **green**' })])).toEqual({
       msgtype: MsgType.Notice,
       body: 'the build is **green**',
       format: 'org.matrix.custom.html',
@@ -150,29 +132,26 @@ describe('composeTextMessage', () => {
     });
   });
 
-  it('takes the command off a line of its own', async () => {
-    expect(await compose([line({ text: '/me' }), line({ text: 'stretches' })])).toMatchObject({
+  it('takes the command off a line of its own', () => {
+    expect(compose([line({ text: '/me' }), line({ text: 'stretches' })])).toMatchObject({
       msgtype: MsgType.Emote,
       body: 'stretches',
     });
   });
 
-  it('sends nothing for a command without text', async () => {
-    expect(await compose([line({ text: '/me   ' })])).toBeUndefined();
+  it('sends nothing for a command without text', () => {
+    expect(compose([line({ text: '/me   ' })])).toBeUndefined();
   });
 
-  it.each(['/menu at noon', 'say /me waves', ' /me waves'])(
-    'sends "%s" as written',
-    async (text) => {
-      expect(await compose([line({ text })])).toMatchObject({
-        msgtype: MsgType.Text,
-        body: text,
-      });
-    }
-  );
+  it.each(['/menu at noon', 'say /me waves', ' /me waves'])('sends "%s" as written', (text) => {
+    expect(compose([line({ text })])).toMatchObject({
+      msgtype: MsgType.Text,
+      body: text,
+    });
+  });
 
-  it('sends a command inside a code block as written', async () => {
-    const content = await compose([
+  it('sends a command inside a code block as written', () => {
+    const content = compose([
       {
         type: 'code-block',
         children: [{ type: 'code-line', children: [{ text: '/me waves' }] }],
@@ -181,7 +160,7 @@ describe('composeTextMessage', () => {
     expect(content?.msgtype).toBe(MsgType.Text);
   });
 
-  it("sends a MindRoom command as typed, for the room's agents to answer", async () => {
+  it("sends a MindRoom command as typed, for the room's agents to answer", () => {
     for (const text of [
       '/schedule in 5 min do x',
       '/Schedule in 5 min do x',
@@ -189,7 +168,7 @@ describe('composeTextMessage', () => {
       '/reload-plugins',
       '/room_model reset',
     ]) {
-      expect(await compose([line({ text })]), text).toEqual({
+      expect(compose([line({ text })]), text).toEqual({
         msgtype: MsgType.Text,
         body: text,
         'm.mentions': {},
@@ -197,26 +176,26 @@ describe('composeTextMessage', () => {
     }
   });
 
-  it('sends /plain as the text typed, without reading Markdown or adding HTML', async () => {
-    expect(await compose([line({ text: '/plain a **literal** _thing_' })])).toEqual({
+  it('sends /plain as the text typed, without reading Markdown or adding HTML', () => {
+    expect(compose([line({ text: '/plain a **literal** _thing_' })])).toEqual({
       msgtype: MsgType.Text,
       body: 'a **literal** _thing_',
       'm.mentions': {},
     });
   });
 
-  it('sends /plain without the HTML of formatting marks either', async () => {
-    expect(await compose([line({ text: '/plain ' }, { text: 'bold', bold: true })])).toEqual({
+  it('sends /plain without the HTML of formatting marks either', () => {
+    expect(compose([line({ text: '/plain ' }, { text: 'bold', bold: true })])).toEqual({
       msgtype: MsgType.Text,
       body: 'bold',
       'm.mentions': {},
     });
   });
 
-  it('previews a URL in literal /plain backticks but not in a toolbar Inline code mark', async () => {
+  it('previews a URL in literal /plain backticks but not in a toolbar Inline code mark', () => {
     const url = 'https://example.org';
-    const plain = await compose([line({ text: `/plain \`${url} \`` })]);
-    const inlineCode = await compose([line({ text: url, code: true })]);
+    const plain = compose([line({ text: `/plain \`${url} \`` })]);
+    const inlineCode = compose([line({ text: url, code: true })]);
 
     expect(plain).toMatchObject({ body: `\`${url} \`` });
     expect(plain).not.toHaveProperty('formatted_body');
@@ -231,13 +210,13 @@ describe('composeTextMessage', () => {
 
   it.each(['/invite @bob:example.org', '/plainly put'])(
     'leaves "%s" to the commands that act, or as written',
-    async (text) => {
-      expect(await compose([line({ text })])).toMatchObject({ msgtype: MsgType.Text, body: text });
+    (text) => {
+      expect(compose([line({ text })])).toMatchObject({ msgtype: MsgType.Text, body: text });
     }
   );
 
-  it('sends a Markdown table as an HTML table, its cells read as inline Markdown', async () => {
-    const content = await compose([
+  it('sends a Markdown table as an HTML table, its cells read as inline Markdown', () => {
+    const content = compose([
       line({ text: 'Results' }),
       line({ text: '| Name | **Score** |' }),
       line({ text: '| --- | ---: |' }),
@@ -254,8 +233,8 @@ describe('composeTextMessage', () => {
     expect(content?.formatted_body).toContain('</table>\n<p>After the table</p>');
   });
 
-  it('gives a sent table back as Markdown when the message is edited', async () => {
-    const sent = await compose([
+  it('gives a sent table back as Markdown when the message is edited', () => {
+    const sent = compose([
       line({ text: '| A | B |' }),
       line({ text: '|---|---|' }),
       line({ text: '| _1_ | 2 |' }),
@@ -266,32 +245,32 @@ describe('composeTextMessage', () => {
       line({ text: '| --- | --- |' }),
       line({ text: '| *1* | 2 |' }),
     ]);
-    expect((await compose(editing))?.formatted_body).toBe(sent?.formatted_body);
+    expect(compose(editing)?.formatted_body).toBe(sent?.formatted_body);
   });
 
-  it('keeps pipes that make no table as text', async () => {
+  it('keeps pipes that make no table as text', () => {
     // No delimiter row, or one whose cells do not match the header's.
-    expect(await compose([line({ text: 'a | b' }), line({ text: 'c | d' })])).not.toHaveProperty(
+    expect(compose([line({ text: 'a | b' }), line({ text: 'c | d' })])).not.toHaveProperty(
       'formatted_body'
     );
-    expect(await compose([line({ text: 'a | b' }), line({ text: '| --- |' })])).not.toHaveProperty(
+    expect(compose([line({ text: 'a | b' }), line({ text: '| --- |' })])).not.toHaveProperty(
       'formatted_body'
     );
   });
 
-  it('sends /me, /notice, and /plain literally when parseCommands is false', async () => {
+  it('sends /me, /notice, and /plain literally when parseCommands is false', () => {
     const asText = (text: string) =>
       composeTextMessage(editorWith([line({ text })]), true, ME, undefined, false);
-    expect(await asText('/me returns 401. Why?')).toEqual({
+    expect(asText('/me returns 401. Why?')).toEqual({
       msgtype: MsgType.Text,
       body: '/me returns 401. Why?',
       'm.mentions': {},
     });
-    expect(await asText('/notice check')).toMatchObject({
+    expect(asText('/notice check')).toMatchObject({
       msgtype: MsgType.Text,
       body: '/notice check',
     });
-    expect(await asText('/plain **bold**')).toMatchObject({
+    expect(asText('/plain **bold**')).toMatchObject({
       msgtype: MsgType.Text,
       body: '/plain **bold**',
       formatted_body: '<p>/plain <strong>bold</strong></p>',
@@ -299,13 +278,13 @@ describe('composeTextMessage', () => {
     expect(holdsNoText(editorWith([line({ text: '/me' })]), false)).toBe(false);
   });
 
-  it('takes the configured extra link schemes in Markdown links, never forbidden ones', async () => {
+  it('takes the configured extra link schemes in Markdown links, never forbidden ones', () => {
     const document = [
       line({
         text: '[vault](obsidian://open?vault=notes) [js](javascript:alert(1)) [web](https://example.org)',
       }),
     ];
-    const withExtras = await composeTextMessage(editorWith(document), true, ME, [
+    const withExtras = composeTextMessage(editorWith(document), true, ME, [
       'obsidian',
       'javascript',
     ]);
@@ -313,7 +292,7 @@ describe('composeTextMessage', () => {
       '<p><a href="obsidian://open?vault=notes">vault</a> [js](javascript:alert(1)) ' +
         '<a href="https://example.org">web</a></p>'
     );
-    expect((await compose(document))?.formatted_body).toBe(
+    expect(compose(document)?.formatted_body).toBe(
       '<p>[vault](obsidian://open?vault=notes) [js](javascript:alert(1)) ' +
         '<a href="https://example.org">web</a></p>'
     );
@@ -321,8 +300,8 @@ describe('composeTextMessage', () => {
 });
 
 describe('copy agent Markdown, paste it, and send', () => {
-  it.each(parity.cases)('matches the backend fixture: $name', async ({ md, html, name }) => {
-    const sent = await pasteAndSend(md);
+  it.each(parity.cases)('matches the backend fixture: $name', ({ md, html, name }) => {
+    const sent = pasteAndSend(md);
     expect(sent?.body).toBe(md);
     expect(sent?.['m.mentions']).toEqual({});
     // Unlike the runtime's preserved dollars, the composer sends the equivalent Matrix math.
@@ -352,15 +331,15 @@ describe('copy agent Markdown, paste it, and send', () => {
     ],
     ['[a](#fn1)', '<a href="#fn1">a</a>'],
     ['<details><summary>Title</summary>\n\nBody\n</details>', '<details><summary>Title</summary>'],
-  ])('keeps formatting for %s', async (source, expected) => {
-    expect(await pasteAndSend(source)).toMatchObject({
+  ])('keeps formatting for %s', (source, expected) => {
+    expect(pasteAndSend(source)).toMatchObject({
       body: source,
       formatted_body: expect.stringContaining(expected),
     });
   });
 
-  it('keeps duplicate footnotes as visible definitions', async () => {
-    const sent = await pasteAndSend('note[^1]\n\n[^1]: https://example.org\n\n[^1]: again');
+  it('keeps duplicate footnotes as visible definitions', () => {
+    const sent = pasteAndSend('note[^1]\n\n[^1]: https://example.org\n\n[^1]: again');
     expect(sent?.body).toContain('[^1]: https://example.org');
     expect(sent).not.toHaveProperty('formatted_body');
   });
@@ -376,8 +355,8 @@ describe('copy agent Markdown, paste it, and send', () => {
       '[||hello!||world](https://example.org) and `||hello!||world`',
       '<a href="https://example.org"><span data-mx-spoiler>hello!</span>world</a> and <code>||hello!||world</code>',
     ],
-  ])('sends spoilers next to punctuation without extra spaces: %s', async (source, expected) => {
-    expect(await pasteAndSend(source)).toMatchObject({
+  ])('sends spoilers next to punctuation without extra spaces: %s', (source, expected) => {
+    expect(pasteAndSend(source)).toMatchObject({
       body: source,
       formatted_body: `<p>${expected}</p>`,
     });
@@ -385,23 +364,23 @@ describe('copy agent Markdown, paste it, and send', () => {
 
   it.each(['|| spaced ||', '|||three||', '||four||||'])(
     'sends invalid spoiler delimiters as literal pipes: %s',
-    async (source) => {
-      const sent = await pasteAndSend(source);
+    (source) => {
+      const sent = pasteAndSend(source);
       expect(sent?.body).toBe(source);
       expect(sent).not.toHaveProperty('formatted_body');
     }
   );
 
-  it('preserves ordinary and escaped pipes and does not split spoiler text into table cells', async () => {
-    expect((await pasteAndSend('before ||**bold**|| and ||a|b|| after'))?.formatted_body).toBe(
+  it('preserves ordinary and escaped pipes and does not split spoiler text into table cells', () => {
+    expect(pasteAndSend('before ||**bold**|| and ||a|b|| after')?.formatted_body).toBe(
       '<p>before <span data-mx-spoiler><strong>bold</strong></span> and <span data-mx-spoiler>a|b</span> after</p>'
     );
     const escaped = String.raw`\|\|not spoiler\|\| and ||unclosed`;
-    expect(await pasteAndSend(escaped)).toMatchObject({
+    expect(pasteAndSend(escaped)).toMatchObject({
       body: escaped,
       formatted_body: '<p>||not spoiler|| and ||unclosed</p>',
     });
-    const table = await pasteAndSend(
+    const table = pasteAndSend(
       '| a | b | c |\n|---|---|---|\n| ||secret|| || end |\n| x || z |'
     );
     expect(table?.formatted_body).toContain(
@@ -410,8 +389,8 @@ describe('copy agent Markdown, paste it, and send', () => {
     expect(table?.formatted_body).toContain('<td>x</td>\n<td></td>\n<td>z</td>');
   });
 
-  it('escapes unknown raw tags and strips typed badge metadata and unsafe attributes', async () => {
-    const sent = await pasteAndSend(
+  it('escapes unknown raw tags and strips typed badge metadata and unsafe attributes', () => {
+    const sent = pasteAndSend(
       'Use <T> or <foo>bar</foo> <script>x</script> <think>y</think>. ' +
         '<span data-mindroom-paste-marker="true" data-mindroom-paste-id="forged">badge</span> ' +
         '<span data-mx-spoiler>secret</span> <a href="https://example.org" target="_self" rel="opener" onclick="x()">site</a> ' +
@@ -428,7 +407,7 @@ describe('copy agent Markdown, paste it, and send', () => {
     expect(html).not.toMatch(/data-mindroom-paste-|target=|rel=|onclick=|p\.png/);
   });
 
-  it('keeps Slate atoms inside emphasis but emits only their display text in code', async () => {
+  it('keeps Slate atoms inside emphasis but emits only their display text in code', () => {
     const ada = createMentionElement('@ada:example.org', 'Ada', false);
     const image = {
       type: 'emoticon',
@@ -441,7 +420,7 @@ describe('copy agent Markdown, paste it, and send', () => {
       href: 'https://example.org/_(ref)',
       children: [{ text: 'label' }],
     };
-    const sent = await compose([
+    const sent = compose([
       line({ text: '**hi ' }, ada, { text: '** ' }, link, { text: ' `' }, ada, { text: '`' }),
       line({ text: '~~~' }),
       line(ada, { text: ' ' }, image, { text: ' ' }, link),
@@ -457,10 +436,10 @@ describe('copy agent Markdown, paste it, and send', () => {
     expect(sent?.formatted_body).toContain('<pre><code>@Ada :smile: label\n</code></pre>');
   });
 
-  it('restores a real paste-marker atom after sanitizing the Markdown', async () => {
+  it('restores a real paste-marker atom after sanitizing the Markdown', () => {
     const props = { id: 'paste-a3f19c', chars: 11, fileName: 'mindroom-paste-a3f19c.txt' };
     const marker = createPasteMarker(props);
-    const sent = await compose([
+    const sent = compose([
       line(
         { text: '**' },
         { ...props, marker, type: 'paste-marker', children: [{ text: '' }] },
@@ -496,10 +475,10 @@ describe('holdsNoText', () => {
     ['an empty list', [block('unordered-list', block('list-item', { text: '' }))], false],
   ];
 
-  it.each(drafts)('agrees with composeTextMessage on %s', async (_name, document, noText) => {
+  it.each(drafts)('agrees with composeTextMessage on %s', (_name, document, noText) => {
     expect(holdsNoText(editorWith(document))).toBe(noText);
-    expect((await compose(document)) === undefined).toBe(noText);
-    expect((await compose(document, false)) === undefined).toBe(noText);
+    expect(compose(document) === undefined).toBe(noText);
+    expect(compose(document, false) === undefined).toBe(noText);
   });
 });
 
@@ -511,8 +490,8 @@ it('reads only message commands the composer offers', () => {
 describe('withMention', () => {
   const AGENT = '@mindroom_helper:example.org';
 
-  it('adds the asked agent to the mentions the text makes', async () => {
-    const content = await compose([line({ text: 'What changed this week?' })]);
+  it('adds the asked agent to the mentions the text makes', () => {
+    const content = compose([line({ text: 'What changed this week?' })]);
     expect(withMention(content!, AGENT)['m.mentions']).toEqual({ user_ids: [AGENT] });
   });
 

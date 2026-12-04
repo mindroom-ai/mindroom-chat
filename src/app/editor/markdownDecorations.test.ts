@@ -1,6 +1,5 @@
 import { createEditor, Editor, Text, Transforms, type Descendant } from 'slate';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { loadMarkdownEngine } from '../rich-text/markdown/loadMarkdownEngine';
+import { describe, expect, it } from 'vitest';
 import { cpuNow } from '../../test/utils/cpuNow';
 import { createMarkdownDecorate, MAX_LINE_RANGES, type MarkdownRange } from './markdownDecorations';
 import { takeMessageCommand } from './messageCommand';
@@ -8,8 +7,6 @@ import { toMatrixCustomHTML } from './output';
 import type { InlineContent } from './slate';
 import { BlockType } from './types';
 import { createLinkElement, createMentionElement, withInlineElements } from './utils';
-
-beforeAll(loadMarkdownEngine);
 
 const paragraph = (...children: InlineContent[]): Descendant => ({
   type: BlockType.Paragraph,

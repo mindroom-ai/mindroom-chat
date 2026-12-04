@@ -1,14 +1,8 @@
-// @vitest-environment jsdom
-import type { Editor } from 'slate';
-import type { TextMessageDraft } from '../editor/messageOutput';
 import React, { createRef, useEffect } from 'react';
-import { Provider, createStore, useStore } from 'jotai';
+import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventStatus, type IContent, type Room } from 'matrix-js-sdk';
-import { Text } from 'folds';
-import { reloadForNewVersion } from '../config/appUpdate';
-import * as markdownEngine from '../rich-text/markdown/loadMarkdownEngine';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { UploadStatus, type TUploadItem, type Upload } from '../matrix/state/upload';
 import { UserMentionAutocomplete } from '../editor/autocomplete/UserMentionAutocomplete';
@@ -21,15 +15,9 @@ import {
 } from '../navigation/conversationView';
 import { PopOut } from '../ui/directional';
 import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
-import {
-  getRoomInputDraftKey,
-  readStoredMsgDraft,
-  roomIdToMsgDraftAtomFamily,
-  roomIdToReplyDraftAtomFamily,
-} from './roomInputDrafts';
+import { roomIdToReplyDraftAtomFamily } from './roomInputDrafts';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import type { SlashCommand } from './commands/useCommands';
-import { translateFromEn } from '../../test/utils/i18n';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerSendButton } from './ComposerSendButton';
@@ -40,18 +28,12 @@ type EditorProps = {
   placeholder?: string;
   onKeyDown?: (event: unknown) => void;
   onKeyUp?: () => void;
-  onChange?: () => void;
 };
 
 const state = vi.hoisted(() => ({
   editorProps: undefined as EditorProps | undefined,
   mentionHasSuggestions: true,
   startSendSession: vi.fn(async () => undefined),
-  hasFailedSendSession: false,
-  dismissLostFiles: vi.fn(),
-  dismissLostPastes: vi.fn(),
-  applyReset: false,
-  activeRoomId: undefined as string | undefined,
   commands: {},
   /** The thread the composer last asked for its commands in. */
   commandThread: undefined as string | undefined,
@@ -59,35 +41,23 @@ const state = vi.hoisted(() => ({
   restoreEditorContent: vi.fn(),
   restoreSentText: vi.fn(),
   plainText: '@zz',
-  markdown: false,
   staged: [] as TUploadItem[],
-  roomStaged: undefined as TUploadItem[] | undefined,
-  protectPasteItems: vi.fn((_items: TUploadItem[]) => () => {}),
-  attachmentEditorChange: vi.fn(),
   uploads: [] as Upload[],
   hasVoice: false,
   isPreparing: false,
   sendAtPress: vi.fn(
     (
-      _takeText: () => TextMessageDraft | undefined,
+      _takeText: () => IContent | undefined,
       _pastesMissing: boolean,
-      _mode?: string,
-      _onTextPrepared?: () => void
+      _mode?: string
     ): Promise<void> | undefined => undefined
   ),
 }));
-
-vi.mock('../config/appUpdate', () => ({ reloadForNewVersion: vi.fn(async () => undefined) }));
 
 vi.mock('folds', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {
     Box: passthrough,
-    Button: ({ children, onClick }: { children: React.ReactNode; onClick: () => void }) => (
-      <button type="button" onClick={onClick}>
-        {children}
-      </button>
-    ),
     Icon: () => null,
     IconButton: passthrough,
     Icons: {},
@@ -183,9 +153,7 @@ vi.mock('./useTypingStatusUpdater', () => ({
 }));
 // Send while an agent replies defaults to Queue here, so its mode shows apart from Steer.
 vi.mock('../preferences/useSetting', () => ({
-  useSetting: (_atom: unknown, key: string) => [
-    key === 'midTurnSend' ? 'queue' : key === 'isMarkdown' && state.markdown,
-  ],
+  useSetting: (_atom: unknown, key: string) => [key === 'midTurnSend' ? 'queue' : false],
 }));
 // Its hold menu has a test of its own; these read the props the composer gives it.
 vi.mock('./ComposerSendButton', () => ({ ComposerSendButton: () => null }));
@@ -208,29 +176,11 @@ vi.mock('./RoomInputExtensions', () => ({
   RoomInputAutocomplete: () => null,
   RoomInputReplyContext: () => null,
 }));
-vi.mock('./useRoomInputSendSessionController', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./useRoomInputSendSessionController')>()),
-  useRoomInputSendSessionController: ({
-    restoreComposerFallbackForRoom,
-  }: {
-    restoreComposerFallbackForRoom: (
-      roomId: string,
-      fragment: Editor['children'],
-      threadId?: string
-    ) => void;
-  }) => ({
+vi.mock('./useRoomInputSendSessionController', () => ({
+  useRoomInputSendSessionController: () => ({
     startSendSession: state.startSendSession,
-    hasFailedSendSession: () => state.hasFailedSendSession,
-    restoreText: (context: { roomId: string; threadId?: string }, fragment: Editor['children']) => {
-      state.restoreSentText(context, fragment);
-      if (context.roomId !== state.activeRoomId) {
-        restoreComposerFallbackForRoom(context.roomId, fragment, context.threadId);
-      }
-    },
+    restoreText: state.restoreSentText,
   }),
-}));
-vi.mock('./useKeptComposerState', () => ({
-  useKeptComposerState: () => ({ lostFileNames: [], dismissLostFiles: state.dismissLostFiles }),
 }));
 vi.mock('./RoomInputReplyPreview', () => ({ RoomInputReplyPreview: () => null }));
 vi.mock('../matrix/send/roomInputUploadPreparation', () => ({
@@ -239,12 +189,7 @@ vi.mock('../matrix/send/roomInputUploadPreparation', () => ({
 vi.mock('./useRoomInputAttachments', () => ({
   useRoomInputAttachments: () => ({
     access: {
-      snapshot: (roomId?: string) => ({
-        staged: roomId ? (state.roomStaged ?? state.staged) : state.staged,
-        enrolled: [],
-        uploads: state.uploads,
-      }),
-      protectPasteItems: state.protectPasteItems,
+      snapshot: () => ({ staged: state.staged, enrolled: [], uploads: state.uploads }),
     },
     board: state.staged.length > 0 ? <div data-testid="upload-board" /> : null,
     hasSendableFiles: hasSendableStagedFiles({
@@ -252,23 +197,18 @@ vi.mock('./useRoomInputAttachments', () => ({
       uploads: state.uploads,
     }),
     dropZoneVisible: false,
-    onEditorChange: state.attachmentEditorChange,
+    onEditorChange: vi.fn(),
     onPaste: vi.fn(),
     pickFiles: vi.fn(),
     lostPastes: false,
-    dismissLostPastes: state.dismissLostPastes,
+    dismissLostPastes: vi.fn(),
     settlePastes: () => true,
     isPreparing: state.isPreparing,
     isPreparingNow: () => state.isPreparing,
     prepareForSend: vi.fn(async (_room: unknown, items: unknown[] = []) => items),
   }),
 }));
-vi.mock('./useRoomInputDraft', () => ({
-  useRoomInputDraft: (editor: Editor, key: string) => {
-    const store = useStore();
-    return () => store.set(roomIdToMsgDraftAtomFamily(key), structuredClone(editor.children));
-  },
-}));
+vi.mock('./useRoomInputDraft', () => ({ useRoomInputDraft: () => vi.fn() }));
 vi.mock('./useRoomInputUploadTransport', () => ({
   getVoiceMessageContentOptions: () => ({}),
   useRoomInputUploadTransport: () => ({}),
@@ -308,22 +248,13 @@ afterEach(() => {
   renderer = undefined;
   state.editorProps = undefined;
   state.startSendSession.mockClear();
-  state.resetEditor.mockReset();
-  state.hasFailedSendSession = false;
-  state.applyReset = false;
-  state.activeRoomId = undefined;
-  state.dismissLostFiles.mockClear();
-  state.dismissLostPastes.mockClear();
+  state.resetEditor.mockClear();
   state.restoreEditorContent.mockClear();
   state.restoreSentText.mockClear();
   state.commands = {};
   state.commandThread = undefined;
   state.plainText = '@zz';
-  state.markdown = false;
   state.staged = [];
-  state.roomStaged = undefined;
-  state.protectPasteItems.mockReset();
-  state.attachmentEditorChange.mockReset();
   state.uploads = [];
   state.hasVoice = false;
   state.isPreparing = false;
@@ -333,24 +264,6 @@ afterEach(() => {
 
 /** Another conversation view than the room page, as a plugin's thread view. */
 const VIEW = 'thread-view';
-const testRoom = (localpart = 'room') =>
-  ({
-    roomId: `!${localpart}:example.org`,
-    name: 'Room',
-    getMembers: () => [],
-  }) as unknown as Room;
-const deferred = <T,>() => {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-};
-const textDocument = (text: string) => [{ type: 'paragraph', children: [{ text }] }];
-const currentSend = (): (() => Promise<void>) =>
-  renderer!.root.findByType(ComposerSendButton).props.onSend;
 
 type ComposerProps = {
   store?: ReturnType<typeof createStore>;
@@ -368,21 +281,19 @@ type ComposerProps = {
  */
 const mountComposer = async (
   document: unknown[] = [],
-  { store = createStore(), room = testRoom(), view, ...props }: ComposerProps = {}
+  {
+    store = createStore(),
+    room = { roomId: '!room:example.org', name: 'Room' } as unknown as Room,
+    view,
+    ...props
+  }: ComposerProps = {}
 ) => {
   const { RoomInput } = await import('./RoomInput');
-  const editor = { children: document } as unknown as Editor;
-  state.activeRoomId = room.roomId;
-  if (state.applyReset) {
-    state.resetEditor.mockImplementation((target: Editor) => {
-      target.children = textDocument('') as Editor['children'];
-    });
-  }
   const element = (
     <Provider store={store}>
       <ConversationViewContext value={view}>
         <RoomInput
-          editor={editor}
+          editor={{ children: document } as never}
           fileDropContainerRef={createRef()}
           roomId={room.roomId}
           room={room}
@@ -396,7 +307,6 @@ const mountComposer = async (
     else renderer = create(element);
   });
   act(() => state.editorProps?.onKeyUp?.());
-  return editor;
 };
 
 /** Presses Enter in the mounted composer. */
@@ -416,350 +326,6 @@ const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean
 importBeforeTests(() => import('./RoomInput'));
 
 describe('composer', () => {
-  it('does not warm Markdown on mount or while typing /plain, and sends /plain without it', async () => {
-    const load = vi.fn(() => {
-      throw new Error('Unexpected engine load');
-    });
-    vi.doMock('../rich-text/markdown/markdownEngine', load);
-    const text = { text: '' };
-    state.markdown = true;
-    state.commands = { plain: { name: 'plain', source: 'app', description: 'Send as typed' } };
-    try {
-      await mountComposer([{ type: 'paragraph', children: [text] }]);
-      for (const character of '/plain **literal**') {
-        await act(async () => {
-          text.text += character;
-          state.editorProps?.onChange?.();
-        });
-      }
-      state.plainText = '**literal**';
-      await act(async () => {
-        await renderer!.root.findByType(ComposerSendButton).props.onSend();
-      });
-      expect(state.startSendSession).toHaveBeenCalledOnce();
-      expect(state.startSendSession).toHaveBeenCalledWith(
-        expect.objectContaining({
-          textContent: {
-            body: '**literal**',
-            msgtype: 'm.text',
-            'm.mentions': {},
-            [MID_TURN_MODE_KEY]: 'queue',
-          },
-        })
-      );
-      expect(load).not.toHaveBeenCalled();
-    } finally {
-      vi.doUnmock('../rich-text/markdown/markdownEngine');
-    }
-  });
-
-  it('warms on a Markdown edit, guards a cold send, and keeps the draft through repeated chunk failures', async () => {
-    let rejectChunk!: (error: Error) => void;
-    const chunk = new Promise<never>((_, reject) => {
-      rejectChunk = reject;
-    });
-    const load = vi.fn(() => chunk);
-    vi.doMock('../rich-text/markdown/markdownEngine', load);
-    const document = [{ type: 'paragraph', children: [{ text: '__keep me__' }] }];
-    state.markdown = true;
-    state.plainText = '__keep me__';
-    const logged = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    vi.stubGlobal('navigator', { ...navigator, onLine: false });
-    try {
-      await mountComposer(document);
-      expect(load).not.toHaveBeenCalled();
-      await act(async () => {
-        state.editorProps?.onChange?.();
-      });
-      await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
-      const send = renderer!.root.findByType(ComposerSendButton).props
-        .onSend as () => Promise<void>;
-      let first: Promise<unknown> | undefined;
-      await act(async () => {
-        first = send().catch((error: unknown) => error);
-        await send();
-      });
-      expect(state.startSendSession).not.toHaveBeenCalled();
-      const failure = new Error('Markdown chunk offline');
-      await act(async () => {
-        rejectChunk(failure);
-        expect(await first).toMatchObject({ outcome: 'failed' });
-      });
-      await act(async () => {
-        await expect(send()).rejects.toMatchObject({ outcome: 'offline' });
-      });
-      expect(JSON.stringify(renderer!.toJSON())).toContain(
-        translateFromEn('sharedUi.partUnavailable.failed')
-      );
-      const reloadLabel = translateFromEn('sharedUi.partUnavailable.reload');
-      const reloadButton = () =>
-        renderer!.root
-          .findAllByType('button')
-          .find((button) =>
-            button.findAllByType(Text).some((label) => label.props.children === reloadLabel)
-          );
-      expect(reloadButton()).toBeUndefined();
-      vi.stubGlobal('navigator', { ...navigator, onLine: true });
-      await act(async () => {
-        await expect(send()).rejects.toMatchObject({ outcome: 'reloadNeeded' });
-      });
-      expect(JSON.stringify(renderer!.toJSON())).toContain(
-        translateFromEn('sharedUi.partUnavailable.reloadNeeded')
-      );
-      expect(state.startSendSession).not.toHaveBeenCalled();
-      expect(state.resetEditor).toHaveBeenCalledTimes(3);
-      expect(state.restoreSentText).toHaveBeenCalledTimes(3);
-      expect(state.restoreSentText).toHaveBeenLastCalledWith(
-        { roomId: '!room:example.org', threadId: undefined },
-        document
-      );
-      expect(state.dismissLostFiles).not.toHaveBeenCalled();
-      expect(state.dismissLostPastes).not.toHaveBeenCalled();
-      expect(reloadForNewVersion).not.toHaveBeenCalled();
-      const reload = reloadButton();
-      expect(reload).toBeDefined();
-      await act(() => {
-        reload!.props.onClick();
-      });
-      expect(reloadForNewVersion).toHaveBeenCalledOnce();
-      vi.doUnmock('../rich-text/markdown/markdownEngine');
-      await act(() => send());
-      expect(state.startSendSession).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.doUnmock('../rich-text/markdown/markdownEngine');
-      vi.unstubAllGlobals();
-      logged.mockRestore();
-    }
-  });
-
-  it.each(['typing', 'navigation'] as const)(
-    'sends a cold Markdown message to its pressed room/thread after %s without clearing the next draft',
-    async (change) => {
-      const { promise, resolve } = deferred<void>();
-      const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValueOnce(undefined);
-      const load = vi.spyOn(markdownEngine, 'requireMarkdownEngine').mockReturnValueOnce(promise);
-      const room = testRoom();
-      const threadId = '$pressed:example.org';
-      const store = createStore();
-      const pressed = textDocument('__pressed__');
-      const next = textDocument('next draft') as Editor['children'];
-      state.markdown = true;
-      state.plainText = '__pressed__';
-      state.applyReset = true;
-      try {
-        const editor = await mountComposer(pressed, { room, threadId, store });
-        let sending: Promise<void> | undefined;
-        await act(() => {
-          sending = currentSend()();
-        });
-        expect(load).toHaveBeenCalledOnce();
-        expect(editor.children).toEqual(textDocument(''));
-        expect(state.startSendSession).not.toHaveBeenCalled();
-        expect(state.dismissLostFiles).not.toHaveBeenCalled();
-        expect(state.dismissLostPastes).not.toHaveBeenCalled();
-        const nextEditor =
-          change === 'navigation'
-            ? await mountComposer(next, {
-                room: testRoom('other'),
-                threadId: '$next:example.org',
-                store,
-              })
-            : editor;
-        nextEditor.children = next;
-        await act(async () => {
-          resolve();
-          await sending;
-        });
-        expect(state.startSendSession).toHaveBeenCalledOnce();
-        expect(state.startSendSession).toHaveBeenCalledWith(
-          expect.objectContaining({
-            textContent: expect.objectContaining({ body: '__pressed__' }),
-            context: expect.objectContaining({ room, roomId: room.roomId, threadId }),
-            composerContext: { roomId: room.roomId, threadId },
-            composerFallback: pressed,
-            composerAlreadyReset: true,
-            onTextConsumed: expect.any(Function),
-          })
-        );
-        expect(nextEditor.children).toEqual(next);
-        expect(state.resetEditor).toHaveBeenCalledOnce();
-        expect(state.dismissLostFiles).toHaveBeenCalledOnce();
-        expect(state.dismissLostPastes).toHaveBeenCalledTimes(change === 'typing' ? 1 : 0);
-      } finally {
-        loaded.mockRestore();
-        load.mockRestore();
-      }
-    }
-  );
-
-  it.each(['this thread', 'another thread'] as const)(
-    'sends only its own staged paste across a cold editor reset (%s)',
-    async (owner) => {
-      const { promise, resolve } = deferred<void>();
-      const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValueOnce(undefined);
-      const load = vi.spyOn(markdownEngine, 'requireMarkdownEngine').mockReturnValueOnce(promise);
-      const file = new File(['paste text'], 'mindroom-paste-a3f19c.txt');
-      const paste: TUploadItem = {
-        file,
-        originalFile: file,
-        encInfo: undefined,
-        metadata: {
-          markedAsSpoiler: false,
-          mindroomPasteAttachment: { id: 'paste-a3f19c', chars: 10, fileName: file.name },
-        },
-      };
-      const expected = owner === 'this thread' ? [paste] : [];
-      state.staged = expected;
-      state.roomStaged = [paste];
-      state.markdown = true;
-      state.plainText = '**pressed**';
-      let leased = false;
-      const release = vi.fn(() => {
-        leased = false;
-      });
-      state.protectPasteItems.mockImplementationOnce((items) => {
-        leased = items.includes(paste);
-        return release;
-      });
-      // As in onEditorChange, a paste whose marker disappeared on reset is dropped unless leased.
-      state.resetEditor.mockImplementation((editor: Editor) => {
-        editor.children = textDocument('') as Editor['children'];
-        state.editorProps?.onChange?.();
-      });
-      state.attachmentEditorChange.mockImplementation(() => {
-        if (!leased) state.staged = [];
-      });
-      try {
-        await mountComposer(textDocument('**pressed**'), { threadId: '$thread-b' });
-        let sending: Promise<void> | undefined;
-        await act(() => {
-          sending = currentSend()();
-        });
-        expect(load).toHaveBeenCalledOnce();
-        expect(state.staged).toEqual(expected);
-        expect(state.startSendSession).not.toHaveBeenCalled();
-        await act(async () => {
-          resolve();
-          await sending;
-        });
-        expect(state.startSendSession).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ batch: { fileItems: expected } })
-        );
-        expect(release).toHaveBeenCalledTimes(expected.length);
-      } finally {
-        loaded.mockRestore();
-        load.mockRestore();
-      }
-    }
-  );
-
-  it.each(['beforeunload', 'pagehide'])('keeps a pending cold draft on %s', async (event) => {
-    const { promise, resolve } = deferred<void>();
-    const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValueOnce(undefined);
-    const load = vi.spyOn(markdownEngine, 'requireMarkdownEngine').mockReturnValueOnce(promise);
-    const room = testRoom('reload');
-    const store = createStore();
-    const textKey = getRoomInputDraftKey('@alice:example.org', room.roomId);
-    const draftAtom = roomIdToMsgDraftAtomFamily(textKey);
-    const pressed = textDocument('**pressed**') as Editor['children'];
-    const next = textDocument('next draft') as Editor['children'];
-    state.markdown = true;
-    state.plainText = '**pressed**';
-    state.resetEditor.mockImplementation((editor: Editor) => {
-      editor.children = [];
-      state.editorProps?.onChange?.();
-    });
-    store.set(draftAtom, pressed);
-    expect(readStoredMsgDraft(textKey)).toEqual(pressed);
-    try {
-      const editor = await mountComposer(readStoredMsgDraft(textKey), { room, store });
-      let sending: Promise<void> | undefined;
-      await act(() => {
-        sending = currentSend()();
-      });
-      expect(load).toHaveBeenCalledOnce();
-      expect(readStoredMsgDraft(textKey)).toEqual([]);
-      await act(() => {
-        editor.children = next;
-        state.editorProps?.onChange?.();
-      });
-      expect(readStoredMsgDraft(textKey)).toEqual(next);
-      window.dispatchEvent(new Event(event));
-      expect(readStoredMsgDraft(textKey)).toEqual([...next, ...pressed]);
-      window.dispatchEvent(new Event(event === 'beforeunload' ? 'pagehide' : 'beforeunload'));
-      expect(readStoredMsgDraft(textKey)).toEqual([...next, ...pressed]);
-      await act(async () => {
-        resolve();
-        await sending;
-      });
-      expect(state.startSendSession).not.toHaveBeenCalled();
-    } finally {
-      store.set(draftAtom, []);
-      loaded.mockRestore();
-      load.mockRestore();
-    }
-  });
-
-  it('restores a failed cold send to the original stored draft without dismissing lost notices', async () => {
-    const { promise, reject } = deferred<never>();
-    const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValueOnce(undefined);
-    const load = vi.spyOn(markdownEngine, 'requireMarkdownEngine').mockReturnValueOnce(promise);
-    const room = testRoom();
-    const threadId = '$pressed:example.org';
-    const store = createStore();
-    const pressed = textDocument('__pressed__');
-    const next = textDocument('next draft');
-    state.markdown = true;
-    state.plainText = '__pressed__';
-    state.applyReset = true;
-    const logged = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      await mountComposer(pressed, { room, threadId, store });
-      let sending: Promise<unknown> | undefined;
-      await act(() => {
-        sending = currentSend()().catch((error: unknown) => error);
-      });
-      expect(load).toHaveBeenCalledOnce();
-      const editor = await mountComposer(next, { room: testRoom('other'), store });
-      await act(async () => {
-        reject(new markdownEngine.MarkdownLoadError('failed'));
-        expect(await sending).toMatchObject({ outcome: 'failed' });
-      });
-      const originKey = getRoomInputDraftKey('@alice:example.org', room.roomId, threadId);
-      expect(store.get(roomIdToMsgDraftAtomFamily(originKey))).toEqual(pressed);
-      expect(editor.children).toEqual(next);
-      expect(state.startSendSession).not.toHaveBeenCalled();
-      expect(state.dismissLostFiles).not.toHaveBeenCalled();
-      expect(state.dismissLostPastes).not.toHaveBeenCalled();
-    } finally {
-      loaded.mockRestore();
-      load.mockRestore();
-      logged.mockRestore();
-    }
-  });
-
-  it('retries failed attachments without touching the text or loading Markdown', async () => {
-    const load = vi.fn(() => {
-      throw new Error('Unexpected engine load');
-    });
-    vi.doMock('../rich-text/markdown/markdownEngine', load);
-    state.markdown = true;
-    state.plainText = '__next message__';
-    state.hasFailedSendSession = true;
-    try {
-      await mountComposer(textDocument('__next message__'));
-      await act(() => currentSend()());
-      expect(state.startSendSession).toHaveBeenCalledExactlyOnceWith({
-        midTurnMode: 'queue',
-        explicitMidTurnMode: false,
-      });
-      expect(state.resetEditor).not.toHaveBeenCalled();
-      expect(load).not.toHaveBeenCalled();
-    } finally {
-      vi.doUnmock('../rich-text/markdown/markdownEngine');
-    }
-  });
-
   describe('the mid-turn mode of a text message', () => {
     const text = [{ type: 'paragraph', children: [{ text: 'Tide times?' }] }];
     const sentMode = () =>
@@ -804,24 +370,20 @@ describe('composer', () => {
       await act(async () => {
         await sendButtonProps.onSend('steer');
       });
-      expect(state.startSendSession).toHaveBeenCalledWith(
-        expect.objectContaining({
-          textContent: undefined,
-          midTurnMode: 'steer',
-          explicitMidTurnMode: true,
-        })
-      );
+      expect(state.startSendSession).toHaveBeenCalledWith({
+        textContent: undefined,
+        midTurnMode: 'steer',
+        explicitMidTurnMode: true,
+      });
       state.startSendSession.mockClear();
       await act(async () => {
         await sendButtonProps.onSend();
       });
-      expect(state.startSendSession).toHaveBeenCalledWith(
-        expect.objectContaining({
-          textContent: undefined,
-          midTurnMode: 'queue',
-          explicitMidTurnMode: false,
-        })
-      );
+      expect(state.startSendSession).toHaveBeenCalledWith({
+        textContent: undefined,
+        midTurnMode: 'queue',
+        explicitMidTurnMode: false,
+      });
     });
 
     it('disables the Send button menu when staged files all have upload errors', async () => {
@@ -852,22 +414,12 @@ describe('composer', () => {
       await act(async () => {
         await sendButtonProps.onSend('steer');
       });
-      expect(state.sendAtPress).toHaveBeenCalledWith(
-        expect.any(Function),
-        false,
-        'steer',
-        expect.any(Function)
-      );
+      expect(state.sendAtPress).toHaveBeenCalledWith(expect.any(Function), false, 'steer');
       state.sendAtPress.mockClear();
       await act(async () => {
         await sendButtonProps.onSend();
       });
-      expect(state.sendAtPress).toHaveBeenCalledWith(
-        expect.any(Function),
-        false,
-        undefined,
-        expect.any(Function)
-      );
+      expect(state.sendAtPress).toHaveBeenCalledWith(expect.any(Function), false, undefined);
       expect(state.startSendSession).not.toHaveBeenCalled();
     });
 

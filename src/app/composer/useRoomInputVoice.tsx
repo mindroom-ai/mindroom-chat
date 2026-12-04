@@ -8,11 +8,9 @@ import React, {
 } from 'react';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { MatrixClient, Room } from 'matrix-js-sdk';
+import { IContent, MatrixClient, Room } from 'matrix-js-sdk';
 import type { ThreadModelContent } from '../matrix/protocol/threadModel';
 import type { Descendant } from 'slate';
-import { composeEditorMessage, type TextMessageDraft } from '../editor/messageOutput';
-import { MarkdownLoadError } from '../rich-text/markdown/loadMarkdownEngine';
 import { Icon } from 'folds';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
@@ -101,7 +99,6 @@ type UseRoomInputVoiceOptions = {
     'hasActiveSendSession' | 'startSendSession'
   >;
   takeRootModelDraft?: (room: Room) => ThreadModelContent | undefined;
-  restoreRootModelDraft?: (room: Room, model: ThreadModelContent) => void;
   onRoomMessageSent?: (eventId: string) => boolean | void;
   /** False in a composer that takes no recording: it brings none back from disk either. */
   recover?: boolean;
@@ -122,10 +119,9 @@ type VoiceFeature = {
    * there is none here, and the Send goes on without one.
    */
   sendAtPress: (
-    takeTextDraft: (mode?: MidTurnMode) => TextMessageDraft | undefined,
+    takeText: (mode?: MidTurnMode) => IContent | undefined,
     pastesMissing: boolean,
-    explicitMode?: MidTurnMode,
-    onTextPrepared?: () => void
+    explicitMode?: MidTurnMode
   ) => Promise<void> | undefined;
   microphone: React.ReactNode;
   microphoneLabel: string;
@@ -139,8 +135,7 @@ type VoiceFeature = {
 type PendingVoiceComposerBundle = {
   roomId: string;
   composerThreadId?: string;
-  textDraft?: TextMessageDraft;
-  onTextPrepared?: () => void;
+  textContent?: IContent;
   midTurnMode?: MidTurnMode;
   composerFallback?: Descendant[];
   companionItems: TUploadItem[];
@@ -160,7 +155,6 @@ export const useRoomInputVoice = ({
   transport: { createVoiceUploadItems, uploadItem, uploadItemWhileStaged, sendVoiceItem },
   sessions: { hasActiveSendSession, startSendSession },
   takeRootModelDraft,
-  restoreRootModelDraft,
   onRoomMessageSent,
   recover = true,
   stagedList,
@@ -238,7 +232,7 @@ export const useRoomInputVoice = ({
   // account it took the lock under. Left since, the lock is the next account's to release.
   const voiceAutoSendClaimedRef = useRef<() => boolean>(undefined);
   const voiceAutoSendInFlightRef = useRef(false);
-  const voiceRootModelRef = useRef<{ room: Room; model: ThreadModelContent }>(undefined);
+  const voiceRootModelRef = useRef<ThreadModelContent>(undefined);
   const voiceRecorderRef = useRef<VoiceRecorderComposerHandle>(null);
   const pendingVoiceComposerBundleRef = useRef<PendingVoiceComposerBundle>(undefined);
 
@@ -304,15 +298,13 @@ export const useRoomInputVoice = ({
     const target = parked && !parked.recovered ? parked.context : getContext();
     if (
       !bundle?.pastesMissing &&
-      !skipsRootModel(bundle?.textDraft?.content) &&
+      !skipsRootModel(bundle?.textContent) &&
       target.threadingEnabled !== false &&
       !target.threadId &&
       !target.replyDraft
-    ) {
-      const model = takeRootModelDraft?.(target.room);
-      if (model) voiceRootModelRef.current = { room: target.room, model };
-    }
-    if (bundle?.textDraft && !bundle.composerReset) {
+    )
+      voiceRootModelRef.current = takeRootModelDraft?.(target.room);
+    if (bundle?.textContent && !bundle.composerReset) {
       bundle.composerReset = true;
       resetText();
     }
@@ -339,15 +331,13 @@ export const useRoomInputVoice = ({
         );
       }
     }
-    const rootModel = voiceRootModelRef.current;
     voiceRootModelRef.current = undefined;
-    if (sameAccount && rootModel) restoreRootModelDraft?.(rootModel.room, rootModel.model);
     bundle?.releasePasteProtection();
     pendingVoiceComposerBundleRef.current = undefined;
     voiceAutoSendInFlightRef.current = false;
     voiceAutoSendClaimedRef.current = undefined;
     if (sameAccount) store.set(voiceAutoSendPendingAtom, false);
-  }, [mx, restoreRootModelDraft, restoreText, stagedDraftKey, store]);
+  }, [mx, restoreText, stagedDraftKey, store]);
 
   const handleVoiceSend = useCallback(
     async (
@@ -427,14 +417,8 @@ export const useRoomInputVoice = ({
           store.set(voiceAutoSendPendingAtom, true);
         }
         voiceAutoSendInFlightRef.current = true;
-        const textContent = await composeEditorMessage(composerBundle?.textDraft);
-        ensureSameAccount();
-        if (textContent) composerBundle?.onTextPrepared?.();
-        const handOffRootModel = () => {
-          const model = voiceRootModelRef.current?.model;
-          voiceRootModelRef.current = undefined;
-          return model;
-        };
+        const rootModel = voiceRootModelRef.current;
+        voiceRootModelRef.current = undefined;
 
         try {
           fileItems = await createVoiceUploadItems(file, duration, waveform, liveContext.room);
@@ -458,7 +442,7 @@ export const useRoomInputVoice = ({
             room: liveContext.room,
             items: composerBundle.companionItems,
             batchItems: composerBundle.companionItems,
-            textContent,
+            textContent: composerBundle.textContent,
             prepareForSend: prepareAttachmentsForSend,
             onPrepared: (preparedCompanions) => {
               const releasePrepared = attachmentAccess.protectPasteItems(preparedCompanions);
@@ -495,7 +479,7 @@ export const useRoomInputVoice = ({
         let eligibleCompanionItems = getEligibleCompanionItems();
         if (
           composerBundle &&
-          (textContent || eligibleCompanionItems.length > 0) &&
+          (composerBundle.textContent || eligibleCompanionItems.length > 0) &&
           hasActiveSendSession()
         ) {
           // Give a previously failed attachment session one chance to finish after its
@@ -507,7 +491,7 @@ export const useRoomInputVoice = ({
         const activeSendSession = hasActiveSendSession();
         if (
           composerBundle &&
-          (textContent || eligibleCompanionItems.length > 0) &&
+          (composerBundle.textContent || eligibleCompanionItems.length > 0) &&
           activeSendSession
         ) {
           throw new Error(t('composer.voiceBundleBlocked'));
@@ -516,7 +500,7 @@ export const useRoomInputVoice = ({
           composerBundle !== undefined &&
           !activeSendSession &&
           fileItem.file.size < allowUploadSize &&
-          (eligibleCompanionItems.length > 0 || Boolean(textContent));
+          (eligibleCompanionItems.length > 0 || Boolean(composerBundle.textContent));
 
         if (shouldCombineWithCompanions) {
           const companionUploadResultsPromise = Promise.allSettled(
@@ -537,7 +521,7 @@ export const useRoomInputVoice = ({
             .filter((item): item is TUploadItem => item !== undefined && stillStaged(item));
           if (
             hasMissingPasteAttachmentForText(
-              textContent,
+              composerBundle.textContent,
               eligibleCompanionItems,
               uploadedCompanions
             )
@@ -553,9 +537,9 @@ export const useRoomInputVoice = ({
               composerBundle.handedOff = true;
             }
             await startSendSession({
-              textContent,
+              textContent: composerBundle?.textContent,
               midTurnMode,
-              rootModel: handOffRootModel() ?? null,
+              rootModel: rootModel ?? null,
               batch: {
                 fileItems: readyItems,
                 uploads: readyItems.map((item) => store.get(roomUploadAtomFamily(item.file))),
@@ -598,17 +582,13 @@ export const useRoomInputVoice = ({
             liveContext,
             fileItem,
             mxc,
-            handOffRootModel(),
+            rootModel,
             midTurnMode
           );
         } catch (err) {
           return logAndThrowUploadError(err, 'send');
         }
         if (sameAccount()) clearConsumedReply(liveContext);
-      } catch (error) {
-        if (error instanceof MarkdownLoadError)
-          throw new Error(t(error.messageKey), { cause: error });
-        throw error;
       } finally {
         if (sameAccount() && liveContext && fileItems.length > 0) {
           attachmentAccess.remove(
@@ -649,10 +629,9 @@ export const useRoomInputVoice = ({
   // destination.
   const sendAtPress = useCallback(
     (
-      takeTextDraft: (mode?: MidTurnMode) => TextMessageDraft | undefined,
+      takeText: (mode?: MidTurnMode) => IContent | undefined,
       pastesMissing: boolean,
-      explicitMode?: MidTurnMode,
-      onTextPrepared?: () => void
+      explicitMode?: MidTurnMode
     ): Promise<void> | undefined => {
       const liveCapture = store.get(liveCaptureAtom);
       const live = liveCapture?.kind === 'voice' ? liveCapture.session : undefined;
@@ -670,18 +649,16 @@ export const useRoomInputVoice = ({
       const midTurnMode = isMidTurnMode(candidateMode) ? candidateMode : undefined;
       // Text whose pasted files are not here goes nowhere: its restore reads the editor, which
       // this Send would empty. The audio is taken and parks alone; the text and files stay.
-      const textDraft = pastesMissing ? undefined : takeTextDraft(midTurnMode);
+      const content = pastesMissing ? undefined : takeText(midTurnMode);
       const staged = pastesMissing ? [] : attachmentAccess.snapshot().staged;
-      if (!recorder || hasFailedPasteMarkerInText(textDraft?.content, staged))
-        return Promise.resolve();
+      if (!recorder || hasFailedPasteMarkerInText(content, staged)) return Promise.resolve();
 
       pendingVoiceComposerBundleRef.current = {
         roomId: context.roomId,
         composerThreadId: context.threadId,
-        textDraft,
-        onTextPrepared,
+        textContent: content,
         midTurnMode,
-        composerFallback: textDraft ? snapshotText() : undefined,
+        composerFallback: content ? snapshotText() : undefined,
         companionItems: staged.filter(isUploadItemReady),
         stagedList,
         releasePasteProtection: attachmentAccess.protectPasteItems(

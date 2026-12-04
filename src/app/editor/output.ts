@@ -2,7 +2,7 @@ import { type ChildNode, isTag, isText } from 'domhandler';
 import { Descendant, Element, Text } from 'slate';
 import { parseHtmlToDom } from '../rich-text/parseHtml';
 import { sanitizeComposedHtml, sanitizeText } from '../rich-text/sanitize';
-import { getMarkdownEngine } from '../rich-text/markdown/loadMarkdownEngine';
+import { renderComposerMarkdown } from '../rich-text/markdown/composerMarkdown';
 import { getMatrixToRoom, getMatrixToRoomEvent, getMatrixToUser } from '../matrix/matrix-to';
 import {
   editorPasteMarkerElementToCustomHtml,
@@ -138,8 +138,6 @@ export const toMatrixCustomHTML = (
 ): string => {
   const nodes = Array.isArray(content) ? content : [content];
   if (!markdown) return nodes.map((node) => nodeToCustomHtml(node, linkSchemes)).join('');
-  const engine = getMarkdownEngine();
-  if (!engine) throw new Error('Load the Markdown engine before serializing Markdown.');
   const render = (lines: Descendant[][], inline: boolean): string => {
     // Keep atoms opaque to Markdown. Their text projection is used in code and HTML attributes,
     // and their trusted HTML projection is inserted only after the authored HTML is sanitized.
@@ -170,7 +168,7 @@ export const toMatrixCustomHTML = (
           .join('')
       )
       .join('\n');
-    return engine.renderComposerMarkdown(source, linkSchemes, inline, { prefix, values });
+    return renderComposerMarkdown(source, linkSchemes, inline, { prefix, values });
   };
   const renderLine: RenderLine = (children) => render([children], true);
   let html = '';

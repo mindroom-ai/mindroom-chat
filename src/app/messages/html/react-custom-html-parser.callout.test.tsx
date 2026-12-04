@@ -4,15 +4,12 @@ import MarkdownIt from 'markdown-it';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { cleanup, render } from '@testing-library/react';
 import i18next from 'i18next';
-import { beforeAll, afterEach, describe, expect, it } from 'vitest';
-import { loadMarkdownEngine } from '../../rich-text/markdown/loadMarkdownEngine';
+import { afterEach, describe, expect, it } from 'vitest';
 import { LINKIFY_OPTS, getReactCustomHtmlParser } from './react-custom-html-parser';
 import { toMatrixCustomHTML } from '../../editor/output';
 import { BlockType } from '../../editor/types';
 import * as customHtmlCss from '../../rich-text/CustomHtml.css';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
-
-beforeAll(loadMarkdownEngine);
 
 afterEach(cleanup);
 

@@ -50,7 +50,6 @@ import {
   composerStateKey,
 } from '../../navigation/conversationView';
 import { VOICE_WAVEFORM_BAR_COUNT } from '../../lib/audioWaveform';
-import * as markdownEngine from '../../rich-text/markdown/loadMarkdownEngine';
 import {
   getMatrixUploadErrorMessage,
   getMatrixUploadErrorStage,
@@ -124,7 +123,6 @@ const {
     plainText: '',
     customHtml: '',
     htmlEqualsPlainText: true,
-    markdown: false,
     // The composer's text box counts as empty unless a test says otherwise.
     emptyEditor: true,
   },
@@ -557,10 +555,7 @@ vi.mock('../../lib/hooks/useFileDrop', () => ({
 }));
 
 vi.mock('../../preferences/useSetting', () => ({
-  useSetting: (_atom: unknown, key: string) => [
-    key === 'isMarkdown' && editorOutputState.markdown,
-    vi.fn(),
-  ],
+  useSetting: () => [false, vi.fn()],
 }));
 
 vi.mock('../../preferences/settings', async () => {
@@ -1139,7 +1134,6 @@ afterEach(() => {
   editorOutputState.customHtml = '';
   editorOutputState.htmlEqualsPlainText = true;
   editorOutputState.emptyEditor = true;
-  editorOutputState.markdown = false;
   mediaConfigState.maxUploadSize = Infinity;
   mxState.cancelUpload.mockReset();
   mxState.getUserId.mockReset();
@@ -1561,60 +1555,6 @@ describe('RoomInput', () => {
     });
 
     renderer.unmount();
-  });
-
-  it('sends only surviving press-time attachments after a cold Markdown load', async () => {
-    const store = createStore();
-    const canceled = new File(['canceled'], 'canceled.txt', { type: 'text/plain' });
-    const retained = new File(['retained'], 'retained.txt', { type: 'text/plain' });
-    const late = new File(['late'], 'late.txt', { type: 'text/plain' });
-    const upload = createDeferred<{ content_uri: string }>();
-    const markdown = createDeferred<void>();
-    const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValue(undefined);
-    const load = vi
-      .spyOn(markdownEngine, 'requireMarkdownEngine')
-      .mockReturnValue(markdown.promise);
-    editorOutputState.markdown = true;
-    stageUploadItems(store, [createUploadItem(canceled), createUploadItem(retained)], [retained]);
-    store.set(roomUploadAtomFamily(canceled), { promise: upload.promise });
-    const { renderer } = await renderRoomInput(store);
-    try {
-      stageComposerText('**caption**');
-      let sending!: Promise<void>;
-      await act(async () => {
-        sending = getPrimarySendButton(renderer).props.onClick();
-      });
-      expect(load).toHaveBeenCalledOnce();
-      expect(mxState.sendMessage).not.toHaveBeenCalled();
-
-      await act(async () => {
-        renderer.root.findByProps({ 'aria-label': 'Remove upload canceled.txt' }).props.onClick();
-        stageUploadItems(store, [createUploadItem(late)], [late]);
-      });
-      expect(mxState.cancelUpload).toHaveBeenCalledWith(upload.promise);
-      await updateRoomInput(renderer, store, { roomId: OTHER_ROOM_ID });
-      await act(async () => {
-        markdown.resolve();
-        await sending;
-      });
-
-      expect(
-        mxState.sendMessage.mock.calls.map(([id, content]) => [
-          id,
-          (content as { body: string }).body,
-        ])
-      ).toEqual([
-        [ROOM_ID, 'retained.txt'],
-        [ROOM_ID, '**caption**'],
-      ]);
-      expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID)).map((item) => item.file)).toEqual([
-        late,
-      ]);
-    } finally {
-      renderer.unmount();
-      loaded.mockRestore();
-      load.mockRestore();
-    }
   });
 
   it('does not duplicate a text message when Enter is pressed twice before send resolves', async () => {

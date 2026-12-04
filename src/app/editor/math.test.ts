@@ -1,11 +1,8 @@
 import type { Descendant } from 'slate';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { loadMarkdownEngine } from '../rich-text/markdown/loadMarkdownEngine';
+import { describe, expect, it } from 'vitest';
 import { htmlToEditorInput } from './input';
 import { toMatrixCustomHTML, toPlainText, trimCustomHtml } from './output';
 import { BlockType } from './types';
-
-beforeAll(loadMarkdownEngine);
 
 const markdownOutputOptions = { markdown: true };
 

@@ -451,7 +451,6 @@ export const useRoomInputDictation = ({
         );
       },
       onNoSpeech: () => setLocalNotice(callbacksRef.current.t('composer.dictation.noSpeech')),
-      onMarkdownProblem: (error) => setLocalNotice(callbacksRef.current.t(error.messageKey)),
     });
     return () => {
       unregister();
@@ -604,9 +603,7 @@ export const useRoomInputDictation = ({
             }
             const { journalId } = result;
             if (journalId) {
-              void trackCaptureDiscard(store, () =>
-                deleteCapture(journalId).catch(() => undefined)
-              );
+              void trackCaptureDiscard(store, () => deleteCapture(journalId).catch(() => undefined));
             }
             clearLiveCapture(store, session);
           } else if (result.status === 'cancelled') {

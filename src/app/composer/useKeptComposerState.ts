@@ -80,7 +80,7 @@ export const useKeptComposerState = (
   }, [stagedCount]);
 
   const dismissLostFiles = useCallback(() => {
-    setLost((current) => (current?.scope === fileScope ? undefined : current));
+    setLost(undefined);
     if (keptFilesKey && store.get(roomIdToUploadItemsAtomFamily(fileScope)).length === 0) {
       keepStagedFileNames(keptFilesKey, [], store);
     }

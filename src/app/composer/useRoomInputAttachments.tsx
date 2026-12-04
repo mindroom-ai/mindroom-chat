@@ -80,6 +80,7 @@ type UseRoomInputAttachmentsOptions = {
   /** The thread draft the composer shows; its paste attachments belong to that draft. */
   draftKey?: string;
   editor: Editor;
+  isMarkdown: boolean;
   fileDropContainerRef: RefObject<HTMLElement | null>;
   createUploadItems: CreateRoomInputUploadItems;
   /** Fixed staged-file key across target switches; also defers upload/encryption and renders the board inline. */
@@ -158,6 +159,7 @@ export const useRoomInputAttachments = ({
   roomId,
   draftKey,
   editor,
+  isMarkdown,
   fileDropContainerRef,
   createUploadItems,
   stagedListKey,
@@ -852,9 +854,7 @@ export const useRoomInputAttachments = ({
       if (!text) return;
       const activeEditor = current.current.editor;
       const plainText = toPlainText(activeEditor.children);
-      // The synchronous paste threshold estimates with literal Slate HTML; the long-text
-      // sidecar uses the exact wire size at send time.
-      const formattedBody = toMatrixCustomHTML(activeEditor.children);
+      const formattedBody = toMatrixCustomHTML(activeEditor.children, { markdown: isMarkdown });
       if (
         !shouldConvertPasteToAttachment({
           currentPlainText: plainText,
@@ -867,7 +867,7 @@ export const useRoomInputAttachments = ({
       event.preventDefault();
       pastePlainText(text).catch(() => undefined);
     },
-    [pastePlainText, stageFiles]
+    [isMarkdown, pastePlainText, stageFiles]
   );
 
   const attachAppLogs = useCallback(() => {

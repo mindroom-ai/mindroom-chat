@@ -3,10 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { Transforms, type Editor } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
-import { reloadForNewVersion } from '../../config/appUpdate';
 import { MessageEditor } from './MessageEditor';
-
-vi.mock('../../config/appUpdate', () => ({ reloadForNewVersion: vi.fn(async () => undefined) }));
 
 const state = vi.hoisted(() => ({
   content: {},
@@ -130,28 +127,6 @@ it('closes on Escape while editing, but ignores Escape while saving in readOnly 
 const adaLink = '<a href="https://matrix.to/#/@ada:example.org">Ada</a>';
 const room = { roomId: '!room:example.org' } as Room;
 
-it('offers Reload instead of another Retry when an edit load fails and work would be lost', async () => {
-  vi.doMock('../../rich-text/markdown/markdownEngine', () => {
-    throw new Error('Offline');
-  });
-  state.markdown = true;
-  try {
-    render(<MessageEditor room={room} mEvent={makeEvent('Before edit')} onDone={vi.fn()} />);
-    const retry = await screen.findByText('Retry');
-    expect(screen.getByRole('alert').textContent).toContain('Check your connection');
-    fireEvent.click(retry);
-    expect((await screen.findByRole('alert')).textContent).toContain('needs a page reload');
-    expect(reloadForNewVersion).not.toHaveBeenCalled();
-    expect(state.sendMessage).not.toHaveBeenCalled();
-    const reload = screen.getByRole('button', { name: 'Reload page' });
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-    fireEvent.click(reload);
-    expect(reloadForNewVersion).toHaveBeenCalledOnce();
-  } finally {
-    vi.doUnmock('../../rich-text/markdown/markdownEngine');
-  }
-});
-
 it.each([
   {
     name: 'details',
@@ -180,33 +155,22 @@ it.each([
     html: `<p>${adaLink} <code>foo\`bar</code></p>\n<p>Another paragraph</p>`,
     keeps: ['<code>foo`bar</code></p>', '<p>Another paragraph</p>'],
   },
-])(
-  'keeps a mention and $name when saving an edit, but never sends an untouched replacement',
-  async ({ body, html, keeps }) => {
-    state.markdown = true;
-    const mEvent = makeEvent(body, html);
-    const unchanged = vi.fn();
-    render(<MessageEditor room={room} mEvent={mEvent} onDone={unchanged} />);
-    fireEvent.click(await screen.findByText('Save'));
-    await waitFor(() => expect(unchanged).toHaveBeenCalledOnce());
-    expect(state.sendMessage).not.toHaveBeenCalled();
-    cleanup();
-
-    state.sendMessage.mockResolvedValue({ event_id: '$edit' });
-    const onDone = vi.fn();
-    render(<MessageEditor room={room} mEvent={mEvent} onDone={onDone} />);
-    const save = await screen.findByText('Save');
-    await act(async () => {
-      Transforms.insertText(state.editor!, 'Hi ', { at: { path: [0, 0], offset: 0 } });
-    });
-    fireEvent.click(save);
-    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
-    const edit = state.sendMessage.mock.lastCall?.[2] as {
-      'm.new_content': { formatted_body: string; 'm.mentions': unknown };
-    };
-    expect(edit['m.new_content']['m.mentions']).toEqual({ user_ids: ['@ada:example.org'] });
-    for (const fragment of [`Hi ${adaLink}`, ...keeps]) {
-      expect(edit['m.new_content'].formatted_body).toContain(fragment);
-    }
+])('keeps a mention and $name when saving an edit', async ({ body, html, keeps }) => {
+  state.markdown = true;
+  const mEvent = makeEvent(body, html);
+  state.sendMessage.mockResolvedValue({ event_id: '$edit' });
+  const onDone = vi.fn();
+  render(<MessageEditor room={room} mEvent={mEvent} onDone={onDone} />);
+  await act(async () => {
+    Transforms.insertText(state.editor!, 'Hi ', { at: { path: [0, 0], offset: 0 } });
+  });
+  fireEvent.click(screen.getByText('Save'));
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+  const edit = state.sendMessage.mock.lastCall?.[2] as {
+    'm.new_content': { formatted_body: string; 'm.mentions': unknown };
+  };
+  expect(edit['m.new_content']['m.mentions']).toEqual({ user_ids: ['@ada:example.org'] });
+  for (const fragment of [`Hi ${adaLink}`, ...keeps]) {
+    expect(edit['m.new_content'].formatted_body).toContain(fragment);
   }
-);
+});

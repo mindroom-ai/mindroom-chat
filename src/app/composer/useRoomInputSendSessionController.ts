@@ -510,7 +510,6 @@ export const useRoomInputSendSessionController = ({
   stagedDraftKey,
 }: UseRoomInputSendSessionControllerOptions): {
   hasActiveSendSession: () => boolean;
-  hasFailedSendSession: () => boolean;
   /** A send this composer took over from one that unmounted is still going out. */
   joinedSendPending: boolean;
   processSendSession: () => Promise<void>;
@@ -916,12 +915,7 @@ export const useRoomInputSendSessionController = ({
           onTextConsumed?.();
           return;
         }
-        if (
-          hasFailedPasteMarkerInText(
-            textContent,
-            batch?.fileItems ?? attachments.snapshot(context?.roomId).staged
-          )
-        ) {
+        if (hasFailedPasteMarkerInText(textContent, attachments.snapshot(context?.roomId).staged)) {
           restoreResetFallback();
           return;
         }
@@ -997,20 +991,17 @@ export const useRoomInputSendSessionController = ({
         return;
       }
 
-      const snapshot = batch ? undefined : attachments.snapshot(context?.roomId);
-      const staged = batch?.fileItems ?? snapshot?.staged ?? [];
-      const uploads =
-        batch?.uploads ??
-        snapshot?.uploads ??
-        staged.map(({ file }) => store.get(roomUploadAtomFamily(file)));
-      const uploadByFile = new Map(uploads.map((upload) => [upload.file, upload]));
+      const { staged, enrolled, uploads } = attachments.snapshot(context?.roomId);
+      const uploadByFile = new Map(
+        (batch?.uploads ?? uploads).map((upload) => [upload.file, upload])
+      );
       // A file goes with one send at a time: one another send or background handoff holds stays
       // with that one.
       const heldFiles = new Set([
         ...[...busySlotsOf(mx)].flatMap((busy) => busy.session?.orderedFiles ?? []),
-        ...(snapshot?.enrolled.map((item) => item.file) ?? []),
+        ...(batch ? [] : enrolled.map((item) => item.file)),
       ]);
-      const candidateItems = staged.filter(
+      const candidateItems = (batch?.fileItems ?? staged).filter(
         (fileItem) => isUploadItemReady(fileItem) && !heldFiles.has(fileItem.file)
       );
       const isDroppedTooLarge = (fileItem: TUploadItem) =>
@@ -1246,18 +1237,8 @@ export const useRoomInputSendSessionController = ({
 
   const hasActiveSendSession = useCallback(() => slotRef.current.session !== undefined, []);
 
-  const hasFailedSendSession = useCallback(() => {
-    const { session } = slotRef.current;
-    return (
-      session !== undefined &&
-      sameComposerContext(session.composerContext, composerContextRef.current) &&
-      hasRoomInputSendFailures(session)
-    );
-  }, []);
-
   return {
     hasActiveSendSession,
-    hasFailedSendSession,
     joinedSendPending,
     processSendSession,
     startSendSession,
