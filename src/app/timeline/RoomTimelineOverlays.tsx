@@ -134,22 +134,30 @@ export function JumpToLatestAction({
 export function ReplyAboveAction({
   kind,
   agent,
+  focusFallback,
   onView,
   onDismiss,
 }: {
   kind: ThreadReplyAboveStatus;
   agent: string;
+  focusFallback: HTMLElement | null;
   onView: () => void;
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
+  const activate = (event: MouseEvent<HTMLButtonElement>, action: () => void) => {
+    if (event.currentTarget === event.currentTarget.ownerDocument.activeElement) {
+      focusFallback?.focus({ preventScroll: true });
+    }
+    action();
+  };
   const active = kind === 'streaming';
   const label = t(`mindroomUi.threads.mindroomRoomTimeline.replyAbove.${kind}`, { agent });
   return (
     <div className={css.ReplyAboveActions}>
       <Chip
         className={css.FloatingAction}
-        onClick={onView}
+        onClick={(event) => activate(event, onView)}
         aria-label={label}
         variant={active ? 'SurfaceVariant' : 'Primary'}
         outlined={active}
@@ -170,7 +178,7 @@ export function ReplyAboveAction({
       {!active && (
         <Chip
           className={css.FloatingAction}
-          onClick={onDismiss}
+          onClick={(event) => activate(event, onDismiss)}
           variant="Primary"
           radii="Pill"
           aria-label={t('mindroomUi.threads.mindroomRoomTimeline.replyAbove.dismiss')}

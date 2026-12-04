@@ -10,6 +10,7 @@ import {
 } from '../../event-store/threads/threadMessagePreview';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import {
+  getFinishingEdit,
   getThreadReplyActivityTs,
   threadReceiptNamesEvent,
 } from '../../event-store/threads/streamFinish';
@@ -124,8 +125,8 @@ type Shown = {
   event: MatrixEvent;
   content: Record<string, unknown>;
   editTs?: number;
-  editId?: string;
   streaming?: boolean;
+  finish?: MatrixEvent;
   activityTs: number;
 };
 
@@ -133,14 +134,15 @@ const shownOf = (event: MatrixEvent, thread: Thread | null | undefined): Shown =
   const id = event.getId();
   const edit = id ? getEditedEvent(id, event, thread?.timelineSet) : undefined;
   const content = getLatestMessageContent(event, edit);
-  const activityTs = getThreadReplyActivityTs(event, edit);
-  if (!edit) return { event, content, activityTs };
+  const finish = getFinishingEdit(event, thread ?? undefined);
+  const activityTs = getThreadReplyActivityTs(event, finish);
+  if (!edit) return { event, content, activityTs, finish };
   return {
     event,
     content,
     activityTs,
+    finish,
     editTs: edit.getTs(),
-    editId: edit.getId(),
     streaming: isAiRunStreaming(edit.getContent()),
   };
 };
@@ -256,7 +258,7 @@ const readQuestion = ({ event, content }: Shown): ThreadQuestion | undefined => 
 const questionSourceId = ({ event, content }: Shown): string | undefined =>
   readInteractiveSourceEventId(content, event.getOriginalContent());
 
-const readOutcome = ({ event, content, editTs }: Shown): ThreadOutcome | undefined => {
+const readOutcome = ({ event, content, editTs, finish }: Shown): ThreadOutcome | undefined => {
   const run = getAiRunInfo(content);
   const runStatus = run?.status?.toLowerCase();
   const terminalRunStatus =
@@ -272,7 +274,7 @@ const readOutcome = ({ event, content, editTs }: Shown): ThreadOutcome | undefin
     !terminalRunStatus && typeof content[STREAM_STATUS_TS_KEY] === 'number'
       ? content[STREAM_STATUS_TS_KEY]
       : undefined;
-  const ts = borrowedStreamStatusTs ?? editTs ?? event.getTs();
+  const ts = finish?.getTs() ?? borrowedStreamStatusTs ?? editTs ?? event.getTs();
   const durationMs = ts - event.getTs();
   const base = {
     senderId: event.getSender() ?? '',
@@ -321,17 +323,17 @@ export const readThreadSignals = (
   // timeline (after a reload, on another device): it reads up to that edit, and so the replies
   // before it too.
   const readState = getThreadReadState(thread, userId);
-  const readUpToTs = counted.reduce(
-    (upTo, { editId, editTs }) =>
-      thread &&
-      editId &&
-      editTs !== undefined &&
-      (upTo === undefined || editTs > upTo) &&
-      threadReceiptNamesEvent(thread, userId, editId)
-        ? editTs
-        : upTo,
-    readState?.readUpToTs
-  );
+  const readUpToTs = counted.reduce((upTo, { finish }) => {
+    const finishId = finish?.getId();
+    const ts = finish?.getTs();
+    return thread &&
+      finishId &&
+      ts !== undefined &&
+      (upTo === undefined || ts > upTo) &&
+      threadReceiptNamesEvent(thread, userId, finishId)
+      ? ts
+      : upTo;
+  }, readState?.readUpToTs);
   // Each reply is unread as the thread list reads its latest one.
   const isUnread = ({ event }: Shown) =>
     thread
@@ -381,6 +383,17 @@ export const readThreadSignals = (
     const sender = event.getSender();
     return sender !== userId && isAgent(sender);
   });
+  const winningRun =
+    newestOther?.content.msgtype === 'm.notice'
+      ? newestReply(
+          conversation.filter(({ event }) => {
+            const sender = event.getSender();
+            return sender !== userId && isAgent(sender);
+          })
+        )
+      : newestOther && isAgent(newestOther.event.getSender())
+        ? newestOther
+        : undefined;
   const question = newestAgentReply && readQuestion(newestAgentReply);
   // A streamed reply asks once its last edit adds the question.
   const askedAt = newestAgentReply
@@ -480,7 +493,7 @@ export const readThreadSignals = (
     newSenderIds: [...new Set(unread.map(({ event }) => event.getSender() ?? '').reverse())],
     ...(lastReply ? { lastReply } : {}),
     ...(lastOtherReply ? { lastOtherReply } : {}),
-    ...(newestAgentReply ? withOutcome(readOutcome(newestAgentReply)) : {}),
+    ...(winningRun ? withOutcome(readOutcome(winningRun)) : {}),
     automation,
   };
 };

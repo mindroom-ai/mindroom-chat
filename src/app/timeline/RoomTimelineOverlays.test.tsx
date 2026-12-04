@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { JumpToLatestAction } from './RoomTimelineOverlays';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { JumpToLatestAction, ReplyAboveAction } from './RoomTimelineOverlays';
 
 vi.mock('./RoomTimeline.css', () => ({
   ExpandAllToggle: 'ExpandAllToggle',
@@ -8,6 +10,7 @@ vi.mock('./RoomTimeline.css', () => ({
   JumpToLatestButton: 'JumpToLatestButton',
   JumpToLatestFloat: 'JumpToLatestFloat',
   JumpToLatestLabel: 'JumpToLatestLabel',
+  ReplyAboveActions: 'ReplyAboveActions',
   TimelineFloat: () => 'TimelineFloat',
 }));
 
@@ -36,4 +39,34 @@ describe('JumpToLatestAction', () => {
     expect(label.props.className).toContain('JumpToLatestLabel');
     expect(label.props.children).toBe('Jump to Latest');
   });
+});
+
+describe('ReplyAboveAction', () => {
+  it.each(['Scout finished · View', 'Dismiss reply notice'])(
+    'moves focus before %s leaves the DOM',
+    (label) => {
+      const scroll = document.body.appendChild(document.createElement('div'));
+      scroll.tabIndex = -1;
+      const selected = vi.fn(() => expect(document.activeElement).toBe(scroll));
+      const { unmount } = render(
+        <ReplyAboveAction
+          kind="finished"
+          agent="Scout"
+          focusFallback={scroll}
+          onView={selected}
+          onDismiss={selected}
+        />
+      );
+      try {
+        const button = screen.getByRole('button', { name: label });
+        button.focus();
+        fireEvent.click(button);
+        expect(selected).toHaveBeenCalledOnce();
+        expect(document.activeElement).toBe(scroll);
+      } finally {
+        unmount();
+        scroll.remove();
+      }
+    }
+  );
 });

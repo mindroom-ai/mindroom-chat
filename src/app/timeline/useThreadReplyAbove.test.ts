@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import { MatrixEvent, type Thread } from 'matrix-js-sdk';
+import { MatrixEvent, RelationType, type Thread } from 'matrix-js-sdk';
 import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { describe, expect, it, vi } from 'vitest';
 import { EMPTY_TURN_FOLD_VIEW } from './threadTurnFolds';
@@ -21,7 +21,7 @@ const event = (id: string, ts: number, content = {}) =>
     },
   });
 
-const edit = (reply: MatrixEvent, id: string, ts: number, status: string) =>
+const edit = (reply: MatrixEvent, id: string, ts: number, status?: string) =>
   reply.makeReplaced(
     event(id, ts, {
       'm.relates_to': { rel_type: 'm.replace', event_id: reply.getId() },
@@ -56,14 +56,19 @@ describe('a reply above newer rows', () => {
     const other = event('$other', 105, { 'io.mindroom.stream_status': 'streaming' });
     edit(hidden, '$hidden-finish', 150, 'completed');
     expect(candidates(reply, other, mid, hidden)).toMatchObject([
-      { replyId: '$reply', kind: 'stopped', finishId: '$finish', ts: 120 },
+      { replyId: '$reply', kind: 'stopped', canNotify: true, ts: 120 },
       { replyId: '$other', kind: 'streaming' },
     ]);
-    expect(candidates(reply, mid, event('$same-time', 120))).toEqual([]);
-    expect(candidates(reply, mid, event('$newer', 130))).toEqual([]);
+    expect(candidates(reply, mid, event('$same-time', 120))).toMatchObject([{ canNotify: false }]);
+    const newer = event('$newer', 130);
+    reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: reply.replacingEvent()!.event } });
+    edit(reply, '$typo', 140);
+    const [candidate] = candidates(reply, mid, newer);
+    expect(candidate).toMatchObject({ canNotify: false, ts: 120 });
+    expect(candidate && 'finish' in candidate && candidate.finish.getId()).toBe('$finish');
   });
 
-  it('suppresses an already-read finish and remembers a finish once actually in view', () => {
+  it('suppresses receipts on or beyond the finish, but not on an older reply', () => {
     const reply = stream();
     edit(reply, '$finish', 120, 'error');
     const scroller = document.createElement('div');
@@ -77,10 +82,17 @@ describe('a reply above newer rows', () => {
       ledger: { virtualInnerRef: { current: inner } },
       virtualizer: { elementsCache, measurementsCache: [undefined, { key: '$reply', end: 110 }] },
     } as unknown as TimelineListLedger;
-    const getReadReceiptForUserId = vi.fn<() => { eventId: string } | undefined>(() => ({
-      eventId: '$finish',
-    }));
-    const thread = { getReadReceiptForUserId } as unknown as Thread;
+    const getReadReceiptForUserId = vi.fn<
+      () => { eventId: string; data: { thread_id: string } } | undefined
+    >(() => ({ eventId: '$finish', data: { thread_id: '$root' } }));
+    const later = event('$later', 130);
+    const getEventReadUpTo = vi.fn(() => '$later');
+    const thread = {
+      getReadReceiptForUserId,
+      getEventReadUpTo,
+      events: [mid, later],
+    } as unknown as Thread;
+    const onVisibleFinish = vi.fn();
     const { result, rerender, unmount } = renderHook(
       ({ viewKey }) =>
         useThreadReplyAbove({
@@ -92,36 +104,80 @@ describe('a reply above newer rows', () => {
           thread,
           list,
           events: [reply, mid],
+          onVisibleFinish,
         }),
       { initialProps: { viewKey: '$read' } }
     );
     expect(result.current.shown).toBeUndefined();
     getReadReceiptForUserId.mockReturnValue(undefined);
+    rerender({ viewKey: '$later-read' });
+    expect(result.current.shown).toBeUndefined();
+    getEventReadUpTo.mockReturnValue('$mid');
     rerender({ viewKey: '$unread' });
     expect(result.current.shown).toMatchObject({ kind: 'failed' });
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     document.body.append(scroller);
     try {
+      act(() => result.current.clear());
+      expect(result.current.shown).toBeUndefined();
+      expect(onVisibleFinish).not.toHaveBeenCalled();
       const row = inner
         .appendChild(document.createElement('div'))
         .appendChild(document.createElement('div'));
       row.dataset.messageId = '$reply';
       elementsCache.set('$reply', row.parentElement!);
       row.getBoundingClientRect = () => new DOMRect(0, 0, 200, 20);
-      act(() => {
-        scroller.dispatchEvent(new Event('scroll'));
-      });
-      expect(result.current.shown).toMatchObject({ kind: 'failed' });
+      act(() => scroller.dispatchEvent(new Event('scroll')));
+      expect(onVisibleFinish).not.toHaveBeenCalled();
       row.getBoundingClientRect = () => new DOMRect(0, 1, 200, 20);
-      act(() => {
-        scroller.dispatchEvent(new Event('scroll'));
-      });
-      expect(result.current.shown).toBeUndefined();
-      elementsCache.clear();
-      act(() => {
-        scroller.dispatchEvent(new Event('scroll'));
-      });
-      expect(result.current.shown).toBeUndefined();
+      act(() => scroller.dispatchEvent(new Event('scroll')));
+      expect(onVisibleFinish).toHaveBeenCalledWith(reply.replacingEvent());
     } finally {
+      focus.mockRestore();
+      unmount();
+      scroller.remove();
+    }
+  });
+
+  it('reads a finish from post-commit geometry, including the last row when it mounts', () => {
+    const reply = stream();
+    edit(reply, '$finish', 120, 'completed');
+    const scroller = document.body.appendChild(document.createElement('div'));
+    const inner = scroller.appendChild(document.createElement('div'));
+    const tile = inner.appendChild(document.createElement('div'));
+    const elementsCache = new Map([['$reply', tile]]);
+    Object.defineProperty(scroller, 'clientHeight', { value: 300 });
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);
+    const list = {
+      ledger: { virtualInnerRef: { current: inner } },
+      virtualizer: {
+        elementsCache,
+        measurementsCache: [],
+      },
+    } as unknown as TimelineListLedger;
+    const onVisibleFinish = vi.fn();
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { rerender, unmount } = renderHook(() =>
+      useThreadReplyAbove({
+        ...options,
+        viewKey: '$thread',
+        enabled: true,
+        viewerId: '@reader:example.org',
+        scrollElement: scroller,
+        list,
+        events: [reply],
+        onVisibleFinish,
+      })
+    );
+    try {
+      expect(onVisibleFinish).not.toHaveBeenCalled();
+      const row = tile.appendChild(document.createElement('div'));
+      row.dataset.messageId = '$reply';
+      row.getBoundingClientRect = () => new DOMRect(0, 100, 200, 50);
+      rerender();
+      expect(onVisibleFinish).toHaveBeenCalledWith(reply.replacingEvent());
+    } finally {
+      focus.mockRestore();
       unmount();
       scroller.remove();
     }

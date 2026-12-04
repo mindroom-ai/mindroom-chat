@@ -10,12 +10,12 @@ import {
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
-import { getThreadReadState } from '../event-store/threads/roomThreadList';
+import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
-import { hasTerminalStreamMetadata } from '../matrix/protocol/aiRun';
+import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { getThreadRootReadAction } from '../matrix/room';
 import { sendOwnReceipt } from '../matrix/state/roomToUnread';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
@@ -53,7 +53,7 @@ const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
   event.isRelation(RelationType.Replace) &&
   !!event.threadRootId &&
   !inMainTimelineForReceipt(event) &&
-  hasTerminalStreamMetadata(event.getContent());
+  hasOwnTerminalStreamMetadata(event.getContent());
 
 /** The confirmed edit that finished `reply` (`getFinishingEdit`). */
 const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | undefined => {
@@ -232,6 +232,29 @@ const threadReceiptReads = (thread: Thread, userId: string | undefined, target: 
     if (receiptId === targetId || receiptId === finishId) return true;
     return targetPosition >= 0 && position(receiptId) > targetPosition;
   });
+};
+
+/** Read exactly the finish the reader saw, without picking a different reply from the tail. */
+export const markThreadFinishAsRead = async (
+  mx: MatrixClient,
+  thread: Thread,
+  finish: MatrixEvent,
+  hideActivity: boolean
+): Promise<void> => {
+  const userId = mx.getUserId();
+  if (!userId || finish.getSender() === userId || !isConfirmed(finish)) return;
+  // Let the viewport's layout/scroll update complete before emitting the local receipt echo.
+  await Promise.resolve();
+  if (isThreadFinishRead(thread, userId, finish)) return;
+  await send(
+    sendOwnReceipt(() =>
+      mx.sendReceipt(
+        forThreadReceipt(finish, thread.roomId, thread.id),
+        receiptTypeFor(hideActivity),
+        { thread_id: thread.id }
+      )
+    )
+  );
 };
 
 /**

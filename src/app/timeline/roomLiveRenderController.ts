@@ -16,7 +16,6 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
-import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
 import { isZeroReplyStandaloneThreadRootEvent } from '../event-store/threads/compactThreadRootData';
 import type { ThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../event-store/timeline/roomTimelineViewState';
@@ -32,7 +31,6 @@ import {
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
 import {
-  getEventElementById,
   isScrollNearBottom,
   shouldAutoScrollThreadOnLiveEvent,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -43,13 +41,11 @@ import {
 } from '../matrix/protocol/threadSummary';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
-import { hasTerminalStreamMetadata } from '../matrix/protocol/aiRun';
+import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import {
   markMainTimelineAsRead,
   markShownThreadRepliesAsRead,
-  markThreadAsRead,
 } from '../notifications/readReceipts';
-import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import type { ScrollToBottomState } from './roomFocusScrollController';
 import { useRoomLocalEchoRefresh } from './roomLocalEchoRefresh';
 import { isNearLatestEnd } from './roomTimelineScroll';
@@ -122,17 +118,6 @@ const isNearBottomNow = (area: HTMLElement): boolean =>
     scrollTop: area.scrollTop,
     clientHeight: area.clientHeight,
   });
-
-/**
- * Whether `event` is the edit that finishes a streamed reply in thread `threadId`: an edit of a
- * reply there (not of the root, which is in the main timeline) whose content ends the stream.
- * The server counts the finished reply as new, so a reader who watched it finish has to read it.
- */
-export const finishesStreamedThreadReply = (event: MatrixEvent, threadId: string): boolean =>
-  isEdit(event) &&
-  event.threadRootId === threadId &&
-  !inMainTimelineForReceipt(event) &&
-  hasTerminalStreamMetadata(event.getContent());
 
 /** Calls `onClear` once the event's content can be read: now, or when it is decrypted. */
 const whenDecrypted = (event: MatrixEvent, onClear: () => void): void => {
@@ -303,23 +288,6 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       // A reply streams in as edits: hold the reader at the bottom without an animation.
       requestBottomPin(false);
     }
-    if (isEdit(event)) whenDecrypted(event, () => readFinishedStream(event, openThreadId));
-  };
-
-  // Being at the live end does not read a finish above the viewport: newer rows may be below
-  // its reply, including while the reply itself is virtualized out of the DOM.
-  const readFinishedStream = (event: MatrixEvent, openThreadId: string) => {
-    if (openThreadIdRef.current !== openThreadId) return;
-    if (!finishesStreamedThreadReply(event, openThreadId)) return;
-    const area = scrollRef.current;
-    if (!area || !atLiveEndRef.current || !atBottomRef.current || !readerSees()) return;
-    if (!isNearBottomNow(area)) return;
-    const replyId = event.relationEventId;
-    const row = replyId && getEventElementById(area, replyId)?.getBoundingClientRect();
-    if (!row) return;
-    const { top, bottom } = readableScrollBounds(area);
-    if (row.bottom <= top || row.top >= bottom) return;
-    void markThreadAsRead(mx, room.roomId, openThreadId, hideActivity, event);
   };
 
   // The SDK redacts its own copy of a thread's row and moves it out of the thread, but the rows
@@ -375,7 +343,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const readClassicFinishedReply = useLatestRef((reply: MatrixEvent) => {
     const edit = reply.replacingEvent();
     if (reply.getRoomId() !== room.roomId || !edit) return;
-    if (!hasTerminalStreamMetadata(edit.getContent())) return;
+    if (!hasOwnTerminalStreamMetadata(edit.getContent())) return;
     if (o.classicRows?.().includes(reply)) readClassicReply(reply);
   });
   const { classicRows } = o;

@@ -17,7 +17,7 @@ import {
 } from '../../matrix/protocol/threadSummary';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
-import { getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
+import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
 import {
   getRetainedThreadSummaryReply,
   getThreadSummaryReply,
@@ -126,13 +126,13 @@ export const resolveThreadPrimaryPresentation = (
 const resolveRenderableReplyPreview = (
   event: MatrixEvent | undefined,
   viewerUserId: string | undefined,
-  finish?: MatrixEvent
+  edit?: MatrixEvent
 ): ThreadPreview | undefined => {
   if (!event || isThreadSummaryEvent(event) || isFoldedSecretRequestEvent(event, viewerUserId)) {
     return undefined;
   }
   const preview = resolveThreadPreview(
-    finish ? getLatestMessageContent(event, finish) : getEventPreviewContent(event)
+    edit ? getLatestMessageContent(event, edit) : getEventPreviewContent(event)
   );
   return preview.text ? preview : undefined;
 };
@@ -181,6 +181,8 @@ export const resolveThreadPresentationSnapshot = ({
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
   const summaryReply = getThreadSummaryReply(thread);
   const finishOf = (event: MatrixEvent) => getFinishingEdit(event, thread ?? undefined);
+  const shownEdit = (event: MatrixEvent, finish?: MatrixEvent) =>
+    finish && (getEditedEvent(event.getId()!, event, thread?.timelineSet) ?? finish);
   const knownReplies = [
     ...replyEvents,
     thread?.replyToEvent,
@@ -212,7 +214,11 @@ export const resolveThreadPresentationSnapshot = ({
     const finish = finishOf(candidate);
     const ts = getThreadReplyActivityTs(candidate, finish);
     if (ts <= loadedActivityTs) continue;
-    const preview = resolveRenderableReplyPreview(candidate, viewerUserId, finish);
+    const preview = resolveRenderableReplyPreview(
+      candidate,
+      viewerUserId,
+      shownEdit(candidate, finish)
+    );
     if (preview) {
       loadedPreviewEvent = candidate;
       loadedPreview = preview;
@@ -258,7 +264,11 @@ export const resolveThreadPresentationSnapshot = ({
         ? bundledRevisionTs >
           Math.max(getThreadPreviewRevisionTs(loadedPreviewEvent), loadedActivityTs)
         : (bundledActivityTs ?? 0) > loadedActivityTs))
-      ? resolveRenderableReplyPreview(bundledReply, viewerUserId, bundledFinish)
+      ? resolveRenderableReplyPreview(
+          bundledReply,
+          viewerUserId,
+          shownEdit(bundledReply, bundledFinish)
+        )
       : undefined;
   const candidatePreviewEvent = bundledReplyPreview ? bundledReply : loadedPreviewEvent;
   const candidatePreview = bundledReplyPreview ?? loadedPreview;

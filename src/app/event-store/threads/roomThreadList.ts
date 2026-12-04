@@ -88,6 +88,18 @@ export const getThreadReadState = (
 export const getThreadLastActivityTs = (thread: Thread): number =>
   getLatestVisibleReply(thread)?.getTs() ?? thread.rootEvent?.getTs() ?? 0;
 
+/** A finish is read by a receipt on the edit itself or beyond it, not on the original reply. */
+export const isThreadFinishRead = (
+  thread: Thread,
+  userId: string,
+  finish: MatrixEvent,
+  state = getThreadReadState(thread, userId)
+): boolean => {
+  const id = finish.getId();
+  if (id && threadReceiptNamesEvent(thread, userId, id)) return true;
+  return state?.readUpToTs !== undefined && finish.getTs() < state.readUpToTs;
+};
+
 /**
  * Whether `reply`, from another user, is unread by `readState`: newer than the user's thread or
  * unthreaded receipt; a main-timeline receipt reads no replies. A streamed reply is as new as the
@@ -102,9 +114,8 @@ export const isReplyUnread = (
 ): boolean => {
   if (reply.getSender() === userId) return false;
   const finish = getFinishingEdit(reply, thread);
-  const finishId = finish?.getId();
-  if (finishId && threadReceiptNamesEvent(thread, userId, finishId)) return false;
   const resolvedReadState = readState ?? getThreadReadState(thread, userId, lookup);
+  if (finish && isThreadFinishRead(thread, userId, finish, resolvedReadState)) return false;
   const readUpToTs = resolvedReadState?.readUpToTs;
   // The finishing edit comes after its reply, though both may carry the same timestamp.
   const readUpToReply =

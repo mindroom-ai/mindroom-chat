@@ -864,6 +864,34 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     );
   });
 
+  it('uses the same winning reply for an agent outcome and its preview', async () => {
+    const otherAgent = '@mindroom_scout:example.org';
+    const a = event({ id: '$a', ts: 2000, sender: AGENT });
+    const b = event({ id: '$b', ts: 3000, sender: otherAgent });
+    const { room } = await setup(ME, [a, b], { opened: true });
+    const finishAt = 2000 + FINISHED_AFTER_MS + 1000;
+    b.makeReplaced(
+      edit(
+        '$stop-b',
+        '$b',
+        4000,
+        { body: 'Stopped B', 'io.mindroom.stream_status': 'cancelled' },
+        otherAgent
+      )
+    );
+    expect(readThreadSignals(room, ROOT, ME, NOW).outcome?.senderId).toBe(otherAgent);
+    a.makeReplaced(
+      edit('$finish-a', '$a', finishAt, {
+        body: 'Finished A',
+        'io.mindroom.stream_status': 'completed',
+      })
+    );
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      lastOtherReply: { eventId: '$a', senderId: AGENT, preview: { text: 'Finished A' } },
+      outcome: { kind: 'finished', senderId: AGENT, ts: finishAt },
+    });
+  });
+
   it('counts a streamed reply once, by its last edit, and sees how its run ended', async () => {
     const reply = event({ id: '$r', ts: 2000, sender: AGENT, content: { body: 'Thinking...' } });
     const { room } = await setup(

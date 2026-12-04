@@ -1,13 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { EventTimelineSet, MatrixEvent, Thread } from 'matrix-js-sdk';
-import {
-  getFinishingEdit,
-  getThreadReplyActivityTs,
-  threadReceiptNamesEvent,
-} from '../event-store/threads/streamFinish';
+import { useAtomValue } from 'jotai';
+import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
+import { getFinishingEdit, getThreadReplyActivityTs } from '../event-store/threads/streamFinish';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
+import { useDocumentFocusChange } from '../lib/hooks/useDocumentFocusChange';
+import { useConversationOutOfSightAtom } from '../navigation/conversationView';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getAiRunInfo, readOwnStreamStatus } from '../matrix/protocol/aiRun';
 import { getEventReactions } from '../matrix/room';
@@ -15,6 +15,7 @@ import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { useViewScopedState } from './roomTimelineViewScope';
 import type { ThreadTurnFoldView } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
+import { useReaderSees } from './useReaderSees';
 
 type Candidate = {
   replyId: string;
@@ -22,7 +23,10 @@ type Candidate = {
   anchorId: string;
   index: number;
   ts: number;
-} & ({ kind: 'streaming' } | { kind: 'finished' | 'stopped' | 'failed'; finishId: string });
+} & (
+  | { kind: 'streaming' }
+  | { kind: 'finished' | 'stopped' | 'failed'; finish: MatrixEvent; canNotify: boolean }
+);
 
 export type ThreadReplyAboveStatus = Candidate['kind'];
 
@@ -36,7 +40,7 @@ type CandidateOptions = {
   folds: ThreadTurnFoldView;
 };
 
-/** Replies with a later visible row, ranked by activity (newest first). */
+/** Finishes to check for visibility, and streams with a later visible row, newest first. */
 export const threadReplyAboveCandidates = ({
   events,
   threadId,
@@ -56,12 +60,7 @@ export const threadReplyAboveCandidates = ({
     const fold = folds.breaks.get(id);
     if (fold && !fold.open) anchors.set(id, index + indexOffset);
     const senderId = event.getSender();
-    if (
-      newestBelow !== -Infinity &&
-      senderId &&
-      id !== threadId &&
-      event.threadRootId === threadId
-    ) {
+    if (senderId && id !== threadId && event.threadRootId === threadId) {
       const base = {
         replyId: id,
         senderId,
@@ -70,8 +69,7 @@ export const threadReplyAboveCandidates = ({
         anchorId: id,
       };
       const finish = getFinishingEdit(event, thread);
-      const finishId = finish?.getId();
-      if (finish && finishId && finish.getTs() > newestBelow) {
+      if (finish?.getId()) {
         const content = finish.getContent();
         const status = readOwnStreamStatus(content) ?? getAiRunInfo(content)?.status?.toLowerCase();
         const kind =
@@ -80,8 +78,15 @@ export const threadReplyAboveCandidates = ({
             : status === 'cancelled' || status === 'interrupted' || status === 'stopped'
               ? 'stopped'
               : 'finished';
-        candidates.push({ ...base, kind, finishId, ts: getThreadReplyActivityTs(event, finish) });
+        candidates.push({
+          ...base,
+          kind,
+          finish,
+          ts: getThreadReplyActivityTs(event, finish),
+          canNotify: newestBelow !== -Infinity && finish.getTs() > newestBelow,
+        });
       } else if (
+        newestBelow !== -Infinity &&
         !finish &&
         isEventStreaming(event, getEventReactions(timelineSet, id), timelineSet)
       ) {
@@ -115,13 +120,17 @@ export const useThreadReplyAbove = ({
   indexOffset,
   isHidden,
   folds,
+  onVisibleFinish,
 }: CandidateOptions & {
   viewKey: string;
   enabled: boolean;
   viewerId?: string;
   scrollElement: HTMLDivElement | null;
   list: TimelineListLedger;
+  onVisibleFinish: (finish: MatrixEvent) => void;
 }) => {
+  const readerSees = useReaderSees();
+  const outOfSight = useAtomValue(useConversationOutOfSightAtom());
   const [seen] = useViewScopedState(viewKey, () => new Set<string>());
   const [shown, setShown] = useState<Candidate>();
   const previous = useRef<string>(undefined);
@@ -147,17 +156,25 @@ export const useThreadReplyAbove = ({
       const { top, bottom } = readableScrollBounds(scrollElement);
       const origin = inner.getBoundingClientRect().top;
       const { elementsCache, measurementsCache } = list.virtualizer;
+      const state = thread && getThreadReadState(thread, viewerId);
+      let visibleFinish: MatrixEvent | undefined;
       for (const candidate of candidates) {
-        const finishId = candidate.kind === 'streaming' ? undefined : candidate.finishId;
-        if (finishId && thread && viewerId && threadReceiptNamesEvent(thread, viewerId, finishId)) {
-          seen.add(finishId);
+        const finish = candidate.kind === 'streaming' ? undefined : candidate.finish;
+        const finishId = finish?.getId();
+        if (finish && thread && viewerId && isThreadFinishRead(thread, viewerId, finish, state)) {
+          continue;
         }
-        if (finishId && seen.has(finishId)) continue;
         const tile = elementsCache.get(candidate.anchorId);
         const mounted = tile?.isConnected && inner.contains(tile) ? tile : undefined;
         const row = getEventElementById(mounted, candidate.replyId)?.getBoundingClientRect();
-        if (finishId && row && row.bottom > top && row.top < bottom) {
-          seen.add(finishId);
+        if (finish && finishId && row && row.bottom > top && row.top < bottom) {
+          if (!outOfSight && readerSees()) {
+            seen.add(finishId);
+            if (viewerId !== candidate.senderId) visibleFinish ??= finish;
+          }
+          continue;
+        }
+        if (candidate.kind !== 'streaming' && (!candidate.canNotify || seen.has(finishId!))) {
           continue;
         }
         const item = measurementsCache[candidate.index];
@@ -167,8 +184,11 @@ export const useThreadReplyAbove = ({
           (item?.key === candidate.anchorId ? origin + item.end : Infinity);
         if (end <= top) next ??= candidate;
       }
+      // The latest visible finish covers the earlier ones. Dismissing only hides the notice.
+      if (visibleFinish) onVisibleFinish(visibleFinish);
     }
-    const key = next && (next.kind === 'streaming' ? `active:${next.replyId}` : next.finishId);
+    const key =
+      next && (next.kind === 'streaming' ? `active:${next.replyId}` : next.finish.getId());
     if (key !== previous.current) {
       previous.current = key;
       setShown(next);
@@ -183,12 +203,20 @@ export const useThreadReplyAbove = ({
     return () => scrollElement.removeEventListener('scroll', onScroll);
   }, [scrollElement, candidates.length, refreshRef]);
   useLayoutEffect(refresh);
+  useDocumentFocusChange(
+    useCallback(
+      (inFocus) => {
+        if (inFocus) refreshRef.current();
+      },
+      [refreshRef]
+    )
+  );
 
   return {
     shown,
     clear: () => {
       if (shown && shown.kind !== 'streaming') {
-        seen.add(shown.finishId);
+        seen.add(shown.finish.getId()!);
         refresh();
       }
     },

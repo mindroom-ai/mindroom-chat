@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { DISPOSABLE_HOMESERVER as HS, registerDisposableUser } from '../helpers/disposableAccounts';
@@ -16,8 +16,6 @@ const FINISHED = 'Release review complete: all three sample builds are ready to 
 const MID_TURN = 'The staging manifest is attached to the review checklist.';
 const VIEW = 'Scout finished · View';
 const DISMISS = 'Dismiss reply notice';
-const BASELINE = process.env.REPLY_ABOVE_BASELINE === '1';
-const SHOTS = process.env.REPLY_ABOVE_SHOTS;
 
 const setup = async (page: Page) => {
   const reader = await registerDisposableUser(
@@ -108,15 +106,21 @@ const setup = async (page: Page) => {
     scroll,
     preview,
     finish,
+    rootId,
     followUp: (body: string) => send(reader.accessToken, body, inThread),
   };
 };
 
-const shot = async (page: Page, name: string) => {
-  if (!SHOTS) return;
-  await page.mouse.move(4, 410); // Keep transient row actions out of the screenshot.
-  await page.screenshot({ path: `${SHOTS}/${name}.png`, animations: 'disabled' });
-};
+const isFinishReceipt = (request: Request, rootId: string, finishId: string) =>
+  request.method() === 'POST' &&
+  /\/receipt\/m\.read(?:\.private)?\//.test(request.url()) &&
+  request.url().endsWith(`/${encodeURIComponent(finishId)}`) &&
+  (request.postDataJSON() as { thread_id?: string } | null)?.thread_id === rootId;
+
+const expectUnread = (page: Page) =>
+  expect(page.getByRole('button', { name: 'Activity, 1 unread', exact: true })).toBeVisible();
+const expectRead = (page: Page) =>
+  expect(page.getByRole('button', { name: 'Activity', exact: true })).toBeVisible();
 
 const scrollThread = async (scroll: ReturnType<Page['locator']>, delta: number) => {
   await scroll.hover();
@@ -124,35 +128,17 @@ const scrollThread = async (scroll: ReturnType<Page['locator']>, delta: number) 
 };
 
 test.setTimeout(120_000);
-test.use({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+test.use({ viewport: { width: 1280, height: 800 } });
 
 test('finds the finished reply above the latest thread row and updates the card', async ({
   page,
 }) => {
-  const { reply, midTurn, scroll, preview, finish, followUp } = await setup(page);
+  const { reply, midTurn, scroll, preview, finish, followUp, rootId } = await setup(page);
   const active = page.getByRole('button', { name: 'Scout is replying above' });
   const view = page.getByRole('button', { name: VIEW });
-  if (!BASELINE) {
-    await expect(active).toBeVisible();
-    await shot(page, 'after-streaming-dark');
-  }
+  await expect(active).toBeVisible();
   const before = await midTurn.evaluate((el) => el.getBoundingClientRect().top);
-  const synced = BASELINE
-    ? page.waitForResponse(
-        async (response) =>
-          response.url().includes('/sync?') &&
-          response.ok() &&
-          (await response.text()).includes(FINISHED)
-      )
-    : undefined;
-  await finish();
-  await synced;
-  if (BASELINE) {
-    await expect(view).toHaveCount(0);
-    await expect(preview).toHaveText(`Riley: ${MID_TURN}`);
-    await shot(page, 'before-dark');
-    return;
-  }
+  const finishId = await finish();
   await expect(view).toBeVisible();
   await expect(active).toHaveCount(0);
   await expect(preview).toHaveText(`Scout: ${FINISHED}`);
@@ -160,12 +146,7 @@ test('finds the finished reply above the latest thread row and updates the card'
   await expect
     .poll(() => midTurn.evaluate((el) => el.getBoundingClientRect().top))
     .toBeCloseTo(before, 0);
-  await shot(page, 'after-finished-dark');
-  await page.emulateMedia({ colorScheme: 'light' });
-  await expect(page.locator('html')).toHaveAttribute('data-theme-kind', 'light');
-  await shot(page, 'after-finished-light');
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page.locator('html')).toHaveAttribute('data-theme-kind', 'dark');
+  await expectUnread(page);
 
   await scrollThread(scroll, -160);
   const latest = page.getByRole('button', { name: 'Jump to Latest' });
@@ -173,12 +154,17 @@ test('finds the finished reply above the latest thread row and updates the card'
   await expect(view).toBeVisible();
   const [viewBox, latestBox] = await Promise.all([view.boundingBox(), latest.boundingBox()]);
   expect(viewBox!.y + viewBox!.height).toBeLessThan(latestBox!.y);
-  await shot(page, 'after-coexist-dark');
 
-  await view.click();
+  const receipt = page.waitForResponse(
+    (response) => response.ok() && isFinishReceipt(response.request(), rootId, finishId)
+  );
+  await view.press('Enter');
   await expect(reply).toBeInViewport();
   await expect(reply).toContainText(FINISHED);
+  await expect(reply).toBeFocused();
   await expect(view).toHaveCount(0);
+  await receipt;
+  await expectRead(page);
   await latest.click();
   await expect(reply).toHaveCount(0);
   await expect(view).toHaveCount(0);
@@ -187,24 +173,39 @@ test('finds the finished reply above the latest thread row and updates the card'
   await expect(preview).toHaveText(`Riley: ${newer}`);
 });
 
-for (const action of ['dismiss', 'scroll into view'] as const) {
-  test(`does not show the finish again after ${action}`, async ({ page }) => {
-    const { reply, scroll, finish } = await setup(page);
-    await finish();
-    const view = page.getByRole('button', { name: VIEW });
-    await expect(view).toBeVisible();
-    if (action === 'dismiss') {
-      const before = await scroll.evaluate((el) => el.scrollTop);
-      await page.getByRole('button', { name: DISMISS }).click();
-      await expect(view).toHaveCount(0);
-      expect(await scroll.evaluate((el) => el.scrollTop)).toBe(before);
-    } else {
-      await scrollThread(scroll, -9000);
-      await expect(reply).toBeInViewport();
-      await expect(view).toHaveCount(0);
-      await page.getByRole('button', { name: 'Jump to Latest' }).click();
-      await expect(reply).toHaveCount(0);
-      await expect(view).toHaveCount(0);
-    }
-  });
-}
+test('dismissing with the keyboard keeps the finish unread and the reader in place', async ({
+  page,
+}) => {
+  const { scroll, finish, rootId } = await setup(page);
+  const requests: Request[] = [];
+  page.on('request', (request) => requests.push(request));
+  const finishId = await finish();
+  const dismiss = page.getByRole('button', { name: DISMISS });
+  await expect(dismiss).toBeVisible();
+  await expectUnread(page);
+  const before = await scroll.evaluate((el) => el.scrollTop);
+  await dismiss.press('Enter');
+  await expect(page.getByRole('button', { name: VIEW })).toHaveCount(0);
+  await expect(scroll).toBeFocused();
+  await expectUnread(page);
+  expect(await scroll.evaluate((el) => el.scrollTop)).toBe(before);
+  expect(requests.some((request) => isFinishReceipt(request, rootId, finishId))).toBe(false);
+});
+
+test('scrolling a finished reply into view marks it read and clears the pill', async ({ page }) => {
+  const { reply, scroll, finish, rootId } = await setup(page);
+  const finishId = await finish();
+  const view = page.getByRole('button', { name: VIEW });
+  await expect(view).toBeVisible();
+  const receipt = page.waitForResponse(
+    (response) => response.ok() && isFinishReceipt(response.request(), rootId, finishId)
+  );
+  await scrollThread(scroll, -9000);
+  await expect(reply).toBeInViewport();
+  await expect(view).toHaveCount(0);
+  await receipt;
+  await expectRead(page);
+  await page.getByRole('button', { name: 'Jump to Latest' }).click();
+  await expect(reply).toHaveCount(0);
+  await expect(view).toHaveCount(0);
+});

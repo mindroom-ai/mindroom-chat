@@ -15,6 +15,7 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { markThreadFinishAsRead } from '../notifications/readReceipts';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
 import { ThreadTimelineHeader } from '../threads/ThreadTimelineHeader';
@@ -69,6 +70,7 @@ import {
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
+  getEventElementById,
   isScrollNearBottom,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -860,6 +862,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     indexOffset: threadLeadingOffset,
     isHidden: isReplyAboveRowHidden,
     folds: turnFolds.view,
+    onVisibleFinish: (finish) => {
+      const { thread } = threadState;
+      if (thread) void markThreadFinishAsRead(mx, thread, finish, settings.hideActivity);
+    },
   });
 
   const { handleJumpToLatestTap, handleOpenReply, isViewportAtBottomNow } = useTimelineNavReceipts(
@@ -1074,11 +1080,20 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             agent={
               getMemberDisplayName(room, replyAbove.shown.senderId) ?? replyAbove.shown.senderId
             }
+            focusFallback={scrollElement}
             onView={() => {
               const replyId = replyAbove.shown?.replyId;
               if (!replyId) return;
               replyAbove.clear();
-              void handleOpenEvent(replyId);
+              void handleOpenEvent(replyId, true, (scrolled) => {
+                if (!scrolled || scrollElement?.ownerDocument.activeElement !== scrollElement)
+                  return;
+                const reply = getEventElementById(scrollElement, replyId);
+                if (reply) {
+                  reply.tabIndex = -1;
+                  reply.focus({ preventScroll: true });
+                }
+              });
             }}
             onDismiss={replyAbove.clear}
           />

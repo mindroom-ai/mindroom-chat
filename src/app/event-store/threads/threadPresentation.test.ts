@@ -83,17 +83,17 @@ describe('resolveThreadPresentationSnapshot', () => {
     const mid = makeThreadReplyEvent('$mid', '$root', 'Notes attached', '@bob:example.org', 110);
     const snapshot = (...events: MatrixEvent[]) =>
       resolveThreadPresentationSnapshot({ room, threadRootId: '$root', thread: { events } });
-    const revise = (id: string, status?: string) =>
+    const revise = (id: string, status?: string, ts = 120, body = 'Review complete') =>
       reply.makeReplaced(
         new MatrixEvent({
           ...reply.event,
           event_id: id,
-          origin_server_ts: 120,
+          origin_server_ts: ts,
           content: {
             'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
             'm.new_content': {
               msgtype: 'm.text',
-              body: 'Review complete',
+              body,
               'io.mindroom.stream_status': status,
             },
           },
@@ -109,6 +109,10 @@ describe('resolveThreadPresentationSnapshot', () => {
       messageCount: 2,
     });
     const newer = makeThreadReplyEvent('$new', '$root', 'Next review', '@bob:example.org', 130);
+    expect(snapshot(reply, mid, newer).latestReplyPreviewText).toBe('Next review');
+    reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: reply.replacingEvent()!.event } });
+    revise('$typo', undefined, 140, 'Review complete!');
+    expect(snapshot(reply, mid).latestReplyPreviewText).toBe('Review complete!');
     expect(snapshot(reply, mid, newer).latestReplyPreviewText).toBe('Next review');
   });
 

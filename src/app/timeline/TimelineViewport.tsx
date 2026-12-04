@@ -531,7 +531,13 @@ export function TimelineViewport(p: TimelineViewportProps) {
       <div ref={scroll.footerProbeRef} aria-hidden style={footerProbeStyle} />
       {p.filterBar}
       {p.unreadActions}
-      <Scroll ref={scroll.attachScroll} className={overlay.Scroll} visibility="Hover" size="300">
+      <Scroll
+        ref={scroll.attachScroll}
+        tabIndex={p.tiles.threadId ? -1 : undefined}
+        className={overlay.Scroll}
+        visibility="Hover"
+        size="300"
+      >
         {latestAtTop && latestEndAnchor}
         <Box
           ref={scroll.contentRef}
