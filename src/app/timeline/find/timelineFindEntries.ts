@@ -2,6 +2,7 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
 import { voiceTranscriptHtml, voiceTranscriptText } from '../../messages/voiceTranscripts';
@@ -14,7 +15,7 @@ type Options = {
   events: readonly MatrixEvent[];
   isSkipped: (event: MatrixEvent) => boolean;
   isQuietMarker?: (event: MatrixEvent) => boolean;
-  isFoldBreak?: (index: number) => boolean;
+  isFoldBreak?: (event: MatrixEvent) => boolean;
   roomFor: (event: MatrixEvent) => Room;
   timelineSetFor: (event: MatrixEvent) => TimelineFindEntry['timelineSet'];
   voiceEchoes: ReadonlyMap<string, MatrixEvent>;
@@ -38,14 +39,26 @@ export function timelineFindEntries({
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
 }: Options): TimelineFindEntry[] {
+  // A silent audit is not searchable, but its dated break ends the preceding author group.
+  const isSilentFold = (event: MatrixEvent) =>
+    !!isFoldBreak?.(event) && isSilentScheduledEvent(event);
+  const isDatedFold = (index: number) => {
+    const event = events[index];
+    return !!event && isSilentFold(event);
+  };
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
-    isSkipped,
+    isSkipped: (event) => isSkipped(event) && !isSilentFold(event),
     isQuietMarker,
-    isFoldBreak,
+    isFoldBreak: (index) => {
+      const event = events[index];
+      return !!event && !!isFoldBreak?.(event);
+    },
+    isDatedFold,
     groupStartIndex,
-    getAbsoluteIndex,
+    getAbsoluteIndex:
+      getAbsoluteIndex && ((index) => (isDatedFold(index) ? undefined : getAbsoluteIndex(index))),
     readUptoAbsoluteIndex,
   });
   return events.flatMap((event, index) => {
@@ -55,6 +68,7 @@ export function timelineFindEntries({
       !id ||
       !context ||
       event.isRedacted() ||
+      isSilentScheduledEvent(event) ||
       isRowlessTimelineEvent(event) ||
       isQuietMarker?.(event)
     )

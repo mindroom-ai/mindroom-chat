@@ -634,8 +634,7 @@ export function RoomRowsTimeline({
     return timelineFindEntries({
       events: roomRows,
       isSkipped: isHiddenBeforeFolding,
-      isFoldBreak: (index) =>
-        membershipFolds.view.breaks.get(roomRows[index]?.getId() ?? '')?.open === false,
+      isFoldBreak: (event) => membershipFolds.view.breaks.get(event.getId() ?? '')?.open === false,
       roomFor: () => room,
       timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,

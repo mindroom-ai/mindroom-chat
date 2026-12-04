@@ -12,6 +12,7 @@ import {
   INTERACTIVE_QUESTION_KEY,
 } from '../../matrix/protocol/interactiveQuestion';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { timelineFindEntries } from './timelineFindEntries';
 import {
   buildTimelineFindIndex,
@@ -292,6 +293,28 @@ it('indexes a grouped sender only for a layout that actually shows that sender',
       'alice'
     ).map((m) => m.eventId)
   ).toEqual(['$a', '$b']);
+});
+
+it('keeps the sender searchable after a silent audit break without indexing the audit', () => {
+  const room = { getMember: () => null } as unknown as Room;
+  const audit = message(
+    '$audit',
+    { body: 'Audit detail' },
+    { type: SILENT_SCHEDULE_RUN_EVENT_TYPE }
+  );
+  const entries = timelineFindEntries({
+    events: [message('$a', { body: 'One' }), audit, message('$b', { body: 'Two' })],
+    isSkipped: (event) => event === audit,
+    isFoldBreak: (event) => event === audit,
+    roomFor: () => room,
+    timelineSetFor: () => undefined,
+    voiceEchoes: new Map(),
+  });
+  expect(entries.map(({ event }) => event.getId())).toEqual(['$a', '$b']);
+  expect(buildTimelineFindIndex(entries, 'alice').map(({ eventId }) => eventId)).toEqual([
+    '$a',
+    '$b',
+  ]);
 });
 
 it('searches the preview until the sidecar is hydrated, then the cached full body without downloading', async () => {
