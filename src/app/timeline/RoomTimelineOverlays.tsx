@@ -8,6 +8,7 @@ import {
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Box, Chip, Icon, Icons, Spinner, Text, color, config, toRem, type IconSrc } from 'folds';
+import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import * as css from './RoomTimeline.css';
 import * as overlay from '../ui/styles/RoomOverlay.css';
 import { ThreadStreamingDot } from '../threads/ThreadStreamingDot';
@@ -130,6 +131,15 @@ export function JumpToLatestAction({
     </div>
   );
 }
+
+/** Transfer focus from the fallback after View lands, unless the reader moved focus again. */
+export const focusReplyAboveTarget = (scroll: HTMLElement | null, replyId: string): void => {
+  if (!scroll || scroll.ownerDocument.activeElement !== scroll) return;
+  const reply = getEventElementById(scroll, replyId);
+  if (!reply) return;
+  if (!reply.hasAttribute('tabindex') && reply.tabIndex < 0) reply.tabIndex = -1;
+  reply.focus({ preventScroll: true });
+};
 
 export function ReplyAboveAction({
   kind,

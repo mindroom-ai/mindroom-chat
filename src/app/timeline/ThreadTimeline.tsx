@@ -70,7 +70,6 @@ import {
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import {
-  getEventElementById,
   isScrollNearBottom,
   isTimelineAtLiveEnd,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -91,6 +90,7 @@ import { columnWrapCharsForWidth } from './timelineRowEstimate';
 import { useThreadLoadOlderMessages } from './roomTimelineWindowController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './timelineScrollLedgerController';
 import {
+  focusReplyAboveTarget,
   ReplyAboveAction,
   ThreadLoadOlderLine,
   ThreadLoadingLines,
@@ -864,7 +864,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     folds: turnFolds.view,
     onVisibleFinish: (finish) => {
       const { thread } = threadState;
-      if (thread) void markThreadFinishAsRead(mx, thread, finish, settings.hideActivity);
+      if (thread) {
+        void markThreadFinishAsRead(
+          mx,
+          thread,
+          finish,
+          settings.hideActivity,
+          threadTailLoaded ? ownThreadEventsRef.current : undefined
+        );
+      }
     },
   });
 
@@ -1086,13 +1094,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
               if (!replyId) return;
               replyAbove.clear();
               void handleOpenEvent(replyId, true, (scrolled) => {
-                if (!scrolled || scrollElement?.ownerDocument.activeElement !== scrollElement)
-                  return;
-                const reply = getEventElementById(scrollElement, replyId);
-                if (reply) {
-                  reply.tabIndex = -1;
-                  reply.focus({ preventScroll: true });
-                }
+                if (scrolled) focusReplyAboveTarget(scrollElement, replyId);
               });
             }}
             onDismiss={replyAbove.clear}

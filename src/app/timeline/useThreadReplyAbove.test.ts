@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { EventEmitter } from 'events';
 import { act, renderHook } from '@testing-library/react';
-import { MatrixEvent, RelationType, type Thread } from 'matrix-js-sdk';
+import { MatrixEvent, ReceiptType, RelationType, RoomEvent, type Thread } from 'matrix-js-sdk';
 import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-set';
+import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { describe, expect, it, vi } from 'vitest';
 import { EMPTY_TURN_FOLD_VIEW } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
@@ -42,6 +44,21 @@ const options = {
 const stream = () => event('$reply', 100, { 'io.mindroom.stream_status': 'streaming' });
 const mid = event('$mid', 110);
 
+const offscreenViewport = () => {
+  const scroller = document.createElement('div');
+  const inner = scroller.appendChild(document.createElement('div'));
+  Object.defineProperty(scroller, 'clientHeight', { value: 300 });
+  scroller.style.scrollPaddingTop = '20px';
+  scroller.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);
+  inner.getBoundingClientRect = () => new DOMRect(0, -200, 200, 550);
+  const elementsCache = new Map<string, Element>();
+  const list = {
+    ledger: { virtualInnerRef: { current: inner } },
+    virtualizer: { elementsCache, measurementsCache: [undefined, { key: '$reply', end: 110 }] },
+  } as unknown as TimelineListLedger;
+  return { scroller, inner, elementsCache, list };
+};
+
 describe('a reply above newer rows', () => {
   it('ranks a finish after a newer row but never shows historical or hidden replies', () => {
     const reply = stream();
@@ -71,17 +88,7 @@ describe('a reply above newer rows', () => {
   it('suppresses receipts on or beyond the finish, but not on an older reply', () => {
     const reply = stream();
     edit(reply, '$finish', 120, 'error');
-    const scroller = document.createElement('div');
-    const inner = scroller.appendChild(document.createElement('div'));
-    Object.defineProperty(scroller, 'clientHeight', { value: 300 });
-    scroller.style.scrollPaddingTop = '20px';
-    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);
-    inner.getBoundingClientRect = () => new DOMRect(0, -200, 200, 550);
-    const elementsCache = new Map<string, Element>();
-    const list = {
-      ledger: { virtualInnerRef: { current: inner } },
-      virtualizer: { elementsCache, measurementsCache: [undefined, { key: '$reply', end: 110 }] },
-    } as unknown as TimelineListLedger;
+    const { scroller, inner, elementsCache, list } = offscreenViewport();
     const getReadReceiptForUserId = vi.fn<
       () => { eventId: string; data: { thread_id: string } } | undefined
     >(() => ({ eventId: '$finish', data: { thread_id: '$root' } }));
@@ -141,6 +148,49 @@ describe('a reply above newer rows', () => {
       unmount();
       scroller.remove();
     }
+  });
+
+  it('refreshes coverage as soon as the reader’s receipt arrives, without scrolling', () => {
+    const viewerId = '@reader:example.org';
+    const room = new EventEmitter();
+    const reply = stream();
+    edit(reply, '$finish', 120, 'completed');
+    const later = event('$later', 130);
+    const getEventReadUpTo = vi.fn(() => '$mid');
+    const thread = {
+      room,
+      getEventReadUpTo,
+      getReadReceiptForUserId: () => undefined,
+      events: [mid, later],
+    } as unknown as Thread;
+    const { scroller, list } = offscreenViewport();
+    const onVisibleFinish = vi.fn();
+    const { result, unmount } = renderHook(() =>
+      useThreadReplyAbove({
+        ...options,
+        viewKey: '$thread',
+        enabled: true,
+        viewerId,
+        scrollElement: scroller,
+        thread,
+        list,
+        events: [reply, mid],
+        onVisibleFinish,
+      })
+    );
+    expect(result.current.shown).toMatchObject({ finishId: '$finish' });
+    getEventReadUpTo.mockReturnValue('$later');
+    const receive = (userId: string) =>
+      act(() => {
+        room.emit(RoomEvent.Receipt, synthesizeReceipt(userId, later, ReceiptType.Read), room);
+      });
+    receive('@neighbor:example.org');
+    expect(result.current.shown).toBeDefined();
+    receive(viewerId);
+    expect(result.current.shown).toBeUndefined();
+    expect(onVisibleFinish).not.toHaveBeenCalled();
+    unmount();
+    expect(room.listenerCount(RoomEvent.Receipt)).toBe(0);
   });
 
   it('reads a finish from post-commit geometry, including the last row when it mounts', () => {

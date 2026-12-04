@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { EventTimelineSet, MatrixEvent, Thread } from 'matrix-js-sdk';
+import { RoomEvent, type EventTimelineSet, type MatrixEvent, type Thread } from 'matrix-js-sdk';
 import { useAtomValue } from 'jotai';
 import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
 import { getFinishingEdit, getThreadReplyActivityTs } from '../event-store/threads/streamFinish';
@@ -11,6 +11,7 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useConversationOutOfSightAtom } from '../navigation/conversationView';
 import { getAiRunInfo, readOwnStreamStatus } from '../matrix/protocol/aiRun';
 import { getEventReactions } from '../matrix/room';
+import { receiptThreadIds } from '../threads/overview/threadOverviewRefreshCounter';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { useViewScopedState } from './roomTimelineViewScope';
 import type { ThreadTurnFoldView } from './threadTurnFolds';
@@ -226,6 +227,18 @@ export const useThreadReplyAbove = ({
     scrollElement.addEventListener('scroll', onScroll, { passive: true });
     return () => scrollElement.removeEventListener('scroll', onScroll);
   }, [scrollElement, candidates.length, refreshRef]);
+  const room = thread?.room;
+  useLayoutEffect(() => {
+    if (!room || !viewerId) return undefined;
+    const onReceipt = (receipt: MatrixEvent) => {
+      const ids = receiptThreadIds(receipt, viewerId);
+      if (!ids || ids.includes(threadId)) refreshRef.current();
+    };
+    room.on(RoomEvent.Receipt, onReceipt);
+    return () => {
+      room.removeListener(RoomEvent.Receipt, onReceipt);
+    };
+  }, [room, threadId, viewerId, refreshRef]);
   useLayoutEffect(refresh);
   useDocumentFocusChange(
     useCallback(

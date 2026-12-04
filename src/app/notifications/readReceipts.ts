@@ -239,22 +239,37 @@ export const markThreadFinishAsRead = async (
   mx: MatrixClient,
   thread: Thread,
   finish: MatrixEvent,
-  hideActivity: boolean
+  hideActivity: boolean,
+  loadedTail?: readonly MatrixEvent[]
 ): Promise<void> => {
   const userId = mx.getUserId();
   if (!userId || finish.getSender() === userId || !isConfirmed(finish)) return;
   // Let the viewport's layout/scroll update complete before emitting the local receipt echo.
   await Promise.resolve();
   if (isThreadFinishRead(thread, userId, finish)) return;
-  await send(
-    sendOwnReceipt(() =>
-      mx.sendReceipt(
-        forThreadReceipt(finish, thread.roomId, thread.id),
-        receiptTypeFor(hideActivity),
-        { thread_id: thread.id }
-      )
-    )
-  );
+
+  // Only a receipt reaching a known live tail can clear the whole thread's counts optimistically.
+  // Check both the rendered history and the SDK's events and summary, including other finishes.
+  const finishId = finish.getId();
+  const isLater = (event: MatrixEvent | undefined) =>
+    !!event && event.getId() !== finishId && event.getTs() >= finish.getTs();
+  const followsFinish = (event: MatrixEvent) =>
+    isConfirmedReply(event)
+      ? (event.getId() !== finish.relationEventId && isLater(event)) ||
+        isLater(finishingEditOf(event, thread))
+      : isConfirmedFinishingEdit(event) && isLater(event);
+  const reachesTail =
+    loadedTail !== undefined &&
+    !loadedTail.some(followsFinish) &&
+    !thread.events?.some(followsFinish) &&
+    !(thread.replyToEvent && followsFinish(thread.replyToEvent));
+  const sendFinish = () =>
+    mx.sendReceipt(
+      forThreadReceipt(finish, thread.roomId, thread.id),
+      receiptTypeFor(hideActivity),
+      { thread_id: thread.id }
+    );
+  await send(reachesTail ? sendOwnReceipt(sendFinish) : sendFinish());
 };
 
 /**

@@ -2,7 +2,11 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { JumpToLatestAction, ReplyAboveAction } from './RoomTimelineOverlays';
+import {
+  focusReplyAboveTarget,
+  JumpToLatestAction,
+  ReplyAboveAction,
+} from './RoomTimelineOverlays';
 
 vi.mock('./RoomTimeline.css', () => ({
   ExpandAllToggle: 'ExpandAllToggle',
@@ -42,6 +46,36 @@ describe('JumpToLatestAction', () => {
 });
 
 describe('ReplyAboveAction', () => {
+  it.each([0, undefined])(
+    'View focuses the landed row and preserves its tab order (%s)',
+    (tabIndex) => {
+      const scroll = document.body.appendChild(document.createElement('div'));
+      scroll.tabIndex = -1;
+      const reply = scroll.appendChild(document.createElement('div'));
+      reply.dataset.messageId = '$reply';
+      if (tabIndex !== undefined) reply.tabIndex = tabIndex;
+      const { unmount } = render(
+        <ReplyAboveAction
+          kind="finished"
+          agent="Scout"
+          focusFallback={scroll}
+          onView={() => focusReplyAboveTarget(scroll, '$reply')}
+          onDismiss={vi.fn()}
+        />
+      );
+      try {
+        const view = screen.getByRole('button', { name: 'Scout finished · View' });
+        view.focus();
+        fireEvent.click(view);
+        expect(document.activeElement).toBe(reply);
+        expect(reply.getAttribute('tabindex')).toBe(tabIndex === 0 ? '0' : '-1');
+      } finally {
+        unmount();
+        scroll.remove();
+      }
+    }
+  );
+
   it.each(['Scout finished · View', 'Dismiss reply notice'])(
     'moves focus before %s leaves the DOM',
     (label) => {
