@@ -482,19 +482,18 @@ describe('local mindroom api', () => {
 describe('hosted desktop owned agents API', () => {
   const baseUrl = 'https://matrix.example';
   const path = '/v1/desktop/owned-agents';
-  const id = '@mindroom_code:example.org';
+  const id = '@mindroom_code:example.org:8448';
 
-  it('sends a bodyless OpenID GET and trims and deduplicates IDs without changing case', async () => {
+  it('sends a bodyless OpenID GET and deduplicates IDs without changing case', async () => {
+    const distinctId = '@mindroom_Code:example.org:8448';
     const request = vi
       .fn<typeof fetch>()
-      .mockResolvedValue(
-        Response.json({ owned_agent_user_ids: [` ${id} `, id, '@mindroom_Code:example.org'] })
-      );
+      .mockResolvedValue(Response.json({ owned_agent_user_ids: [id, id, distinctId] }));
     const { signal } = new AbortController();
     await expect(
       getHostedDesktopOwnedAgents('openid', `${baseUrl}/`, request, signal)
     ).resolves.toEqual({
-      ownedAgentUserIds: [id, '@mindroom_Code:example.org'],
+      ownedAgentUserIds: [id, distinctId],
     });
     expect(request).toHaveBeenCalledWith(`${baseUrl}${path}`, {
       method: 'GET',
@@ -526,14 +525,17 @@ describe('hosted desktop owned agents API', () => {
   });
 
   it.each([
-    { payload: null },
-    { payload: [] },
-    { payload: {} },
-    { payload: { owned_agent_user_ids: id } },
-    { payload: { owned_agent_user_ids: [id, 1] } },
-    { payload: { owned_agent_user_ids: [id, ''] } },
-    { payload: { owned_agent_user_ids: ['  '] } },
-  ])('rejects malformed owned-agent payloads: $payload', async ({ payload }) => {
+    ['a null payload', null],
+    ['an array payload', []],
+    ['a missing field', {}],
+    ['a non-array field', { owned_agent_user_ids: id }],
+    ['a non-string entry', { owned_agent_user_ids: [id, 1] }],
+    ['an empty string', { owned_agent_user_ids: [id, ''] }],
+    ['a blank string', { owned_agent_user_ids: ['  '] }],
+    ['a non-Matrix ID', { owned_agent_user_ids: [id, 'not a Matrix ID'] }],
+    ['an empty server name', { owned_agent_user_ids: ['@mindroom_code:'] }],
+    ['a whitespace-padded ID', { owned_agent_user_ids: [` ${id} `] }],
+  ])('rejects malformed owned-agent payloads with %s', async (_case, payload) => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json(payload));
     await expect(getHostedDesktopOwnedAgents('openid', baseUrl, request)).rejects.toThrow(
       LocalMindroomApiError

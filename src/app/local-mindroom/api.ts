@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { DesktopProvisioningRequest } from '../lib/desktopBridge';
 import { isRecord } from '../lib/isRecord';
+import { isUserId } from '../lib/matrixIds';
 import { desktopBridge } from '../lib/nativeShell';
 import { getCloudflareAccessToken } from '../native/cloudflareAccess';
 
@@ -279,9 +280,8 @@ export const getHostedDesktopOwnedAgents = async (
   if (!Array.isArray(ids)) throw invalidPayload();
   const ownedAgentUserIds = new Set<string>();
   for (const id of ids) {
-    const normalized = typeof id === 'string' ? id.trim() : '';
-    if (!normalized) throw invalidPayload();
-    ownedAgentUserIds.add(normalized);
+    if (typeof id !== 'string' || !isUserId(id)) throw invalidPayload();
+    ownedAgentUserIds.add(id);
   }
   return { ownedAgentUserIds: [...ownedAgentUserIds] };
 };
