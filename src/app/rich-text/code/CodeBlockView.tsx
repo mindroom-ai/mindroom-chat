@@ -268,6 +268,7 @@ export function CodeBlockView({
         ref={codeScrollRef}
         id={sourceId}
         className={css.CodeBlockScroll}
+        data-code-block-scroll=""
         style={{ maxHeight }}
         role={scrollable ? 'region' : undefined}
         aria-label={scrollable ? t('messageCodeBlock.code') : undefined}

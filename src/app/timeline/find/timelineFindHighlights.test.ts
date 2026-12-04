@@ -177,3 +177,23 @@ it('centers the match inside the pane if it would sit under the bar or outside t
   expect(scrollActiveRangeIntoView(range, root)).toBe(true);
   expect(root.scrollTop).toBe(654);
 });
+
+it('remeasures the active range after scrolling clipped code, leaving the timeline in place', () => {
+  const root = pane('<div data-code-block-scroll><code>needle</code></div>');
+  const code = root.querySelector<HTMLElement>('[data-code-block-scroll]')!;
+  const range = document.createRange();
+  range.selectNodeContents(code.querySelector('code')!);
+  vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 400, 400));
+  vi.spyOn(code, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 250, 200, 200));
+  Object.defineProperties(code, { clientWidth: { value: 200 }, clientHeight: { value: 200 } });
+  Object.defineProperty(range, 'getClientRects', {
+    value: () => [new DOMRect(330 - code.scrollLeft, 660 - code.scrollTop, 40, 20)],
+  });
+  root.scrollTop = 600;
+
+  expect(scrollActiveRangeIntoView(range, root)).toBe(true);
+  expect(code.scrollTop).toBe(320);
+  expect(code.scrollLeft).toBe(150);
+  expect(root.scrollTop).toBe(600);
+  expect(scrollActiveRangeIntoView(range, root)).toBe(false);
+});

@@ -293,6 +293,58 @@ test('Classic room Find searches and navigates the flat room timeline', async ({
   await expectNoHighlights(page);
 });
 
+test('Find scrolls a clipped line into view without expanding a collapsed code block', async ({
+  page,
+}) => {
+  const alice = await person('Alice');
+  const roomId = await privateRoom(alice, 'Calibration notes');
+  const term = 'quartz_calibration';
+  const code = Array.from({ length: 30 }, (_, i) => (i === 23 ? term : `sample ${i + 1}`)).join(
+    '\n'
+  );
+  const messageId = await sendRoomMessage(HOMESERVER, alice.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: `\`\`\`\n${code}\n\`\`\``,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<pre><code>${code}</code></pre>`,
+  });
+  await openRoom(page, alice, roomId, 'classic');
+  const message = row(page, messageId);
+  const scroll = message.getByRole('region', { name: 'Code', exact: true });
+  const expand = message.getByRole('button', { name: 'Expand', exact: true });
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await expect(scroll).toHaveJSProperty('scrollTop', 0);
+
+  const bar = await openTimelineFind(page, page);
+  await findBox(bar).fill(term);
+  await expect(bar.getByText('1 of 1', { exact: true })).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        scroll.evaluate(
+          (scroller, { key, text }) => {
+            const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+            const bottom = top + scroller.clientHeight;
+            return [...(CSS.highlights.get(key) ?? [])].some((range) => {
+              if (
+                !(range instanceof Range) ||
+                !scroller.contains(range.startContainer) ||
+                range.toString() !== text
+              )
+                return false;
+              const rect = range.getBoundingClientRect();
+              return rect.height > 0 && rect.top >= top && rect.bottom <= bottom;
+            });
+          },
+          { key: ACTIVE, text: term }
+        ),
+      { message: 'the active code line is inside the code scrollport' }
+    )
+    .toBe(true);
+  await expectActiveRange(bar, messageId, term);
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+});
+
 test('agent room Threads Find reveals the hidden list toolbar and restores pane focus', async ({
   page,
 }) => {

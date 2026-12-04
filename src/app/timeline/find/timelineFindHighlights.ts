@@ -138,20 +138,40 @@ export function collectPaneFindRanges(
   return { all, activeRange };
 }
 
-/** Centers a match that is above (including under Find's pill) or below the comfortable band. */
+const centerIfClipped = (start: number, end: number, min: number, max: number): number =>
+  start < min || end > max ? (start + end - min - max) / 2 : 0;
+
+/** Reveal the active line in its code scrollport before aligning it below Find's pill. */
 export function scrollActiveRangeIntoView(
   range: Range | null,
   scrollContainer: HTMLElement | null,
   obscuredTop = 72
 ): boolean {
   if (!range || !scrollContainer) return false;
-  const rect = range.getClientRects?.()[0] ?? range.getBoundingClientRect?.();
+  const readRect = () => range.getClientRects?.()[0] ?? range.getBoundingClientRect?.();
+  let rect = readRect();
   if (!rect || (!rect.width && !rect.height)) return false;
+
+  let scrolledCode = false;
+  const code = range.startContainer.parentElement?.closest<HTMLElement>('[data-code-block-scroll]');
+  if (code && scrollContainer.contains(code)) {
+    const box = code.getBoundingClientRect();
+    const x = box.left + code.clientLeft;
+    const y = box.top + code.clientTop;
+    const dx = centerIfClipped(rect.left, rect.right, x, x + code.clientWidth);
+    const dy = centerIfClipped(rect.top, rect.bottom, y, y + code.clientHeight);
+    const { scrollLeft, scrollTop } = code;
+    if (dx) code.scrollLeft += dx;
+    if (dy) code.scrollTop += dy;
+    scrolledCode = code.scrollLeft !== scrollLeft || code.scrollTop !== scrollTop;
+    if (scrolledCode) rect = readRect() ?? rect;
+  }
+
   const viewport = scrollContainer.getBoundingClientRect();
   const top = viewport.top + Math.min(obscuredTop, viewport.height * 0.75);
   const bottom = viewport.bottom - Math.min(16, viewport.height / 6);
-  if (rect.top >= top && rect.bottom <= bottom) return false;
+  const delta = centerIfClipped(rect.top, rect.bottom, top, bottom);
   const before = scrollContainer.scrollTop;
-  scrollContainer.scrollTop = Math.max(0, before + (rect.top + rect.bottom - top - bottom) / 2);
-  return scrollContainer.scrollTop !== before;
+  if (delta) scrollContainer.scrollTop = Math.max(0, before + delta);
+  return scrolledCode || scrollContainer.scrollTop !== before;
 }
