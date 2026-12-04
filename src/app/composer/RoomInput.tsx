@@ -834,6 +834,14 @@ export function RoomInput({
             pressedContext !== dictationHandoffRef.current.composerKey
           )
             return;
+          if (initialSnapshot) {
+            const current = attachments.access.snapshot().staged;
+            if (
+              current.length !== initialSnapshot.staged.length ||
+              current.some((item, index) => item.file !== initialSnapshot.staged[index]?.file)
+            )
+              return;
+          }
         } else textContent = prepared;
         if (deferredDraft && attachments.hasSendableFiles) {
           claimedDeferredSend = true;

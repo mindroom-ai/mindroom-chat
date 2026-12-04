@@ -4,12 +4,13 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { Provider, atom, createStore } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { createEditor, Node, Transforms, type Descendant, type Editor } from 'slate';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { threadModelContent } from '../../matrix/protocol/threadModel';
 import { UploadStatus, type TUploadItem } from '../../matrix/state/upload';
+import { loadMarkdownEngine } from '../../rich-text/markdown/loadMarkdownEngine';
 import type { SlashCommand } from '../commands/useCommands';
 import type { RoomInputAttachmentAccess } from '../roomInputAttachmentAccess';
 import {
@@ -562,6 +563,8 @@ describe('dictationAudioCapture immediate mic release', () => {
 });
 
 describe('dictationSendHandoff', () => {
+  beforeAll(loadMarkdownEngine);
+
   it('merges text + mention pill + pending bold mark + staged file off-DOM and sends after switching threads', async () => {
     const store = createStore();
     const room = makeRoom();

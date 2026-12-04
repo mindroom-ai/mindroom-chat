@@ -197,10 +197,9 @@ const UNSTYLED_BLOCK_MD_RULES: ReadonlySet<BlockMDRule> = new Set([
 ]);
 
 /**
- * Which of a run of paragraph lines sending reads in a code, math or table block, which the line
- * styling cannot show: it joins the run into one Markdown text and reads its blocks, as
- * `toMatrixCustomHTML` does, so a fence or a `$$` line changes the lines after it as it changes
- * the sent message.
+ * Approximate the top-level code, math and table blocks that sending reads in a run of paragraph
+ * lines. A fence or a `$$` line changes the styling of lines after it, without loading the
+ * send-time parser or trying to reproduce its nested block rules.
  */
 const unstyledLines = (lines: string[]): Set<number> => {
   const unstyled = new Set<number>();

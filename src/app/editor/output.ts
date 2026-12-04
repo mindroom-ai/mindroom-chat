@@ -89,7 +89,7 @@ const inlineElementToCustomHtml = (node: CustomElement, children: string): strin
 
 type RenderLine = (nodes: Descendant[]) => string;
 
-/** The rich HTML of one Slate node, without parsing Markdown in its text. */
+/** The rich HTML of one Slate node, optionally rendering inline Markdown in its children. */
 export function nodeToCustomHtml(
   node: Descendant,
   opts: OutputOptions,
@@ -100,7 +100,9 @@ export function nodeToCustomHtml(
   const children = () =>
     node.children.map((child) => nodeToCustomHtml(child, opts, renderLine)).join('');
   const line = () => (renderLine ? renderLine(node.children) : children());
-  const inline = inlineElementToCustomHtml(node, node.type === BlockType.Link ? children() : '');
+  // A rich link owns its href, even when the label contains Markdown or raw HTML links.
+  const label = node.type === BlockType.Link ? line().replace(/<\/?a(?=[\s>])[^>]*>/g, '') : '';
+  const inline = inlineElementToCustomHtml(node, label);
   if (inline !== undefined) {
     return node.type === BlockType.Link ? sanitizeComposedHtml(inline, opts.linkSchemes) : inline;
   }
@@ -152,7 +154,7 @@ export const toMatrixCustomHTML = (
       .map((children) =>
         children
           .map((node) => {
-            const html = nodeToCustomHtml(node, options);
+            const html = nodeToCustomHtml(node, options, renderLine);
             if (Text.isText(node) && html === sanitizeText(node.text)) return node.text;
             prefix ||= `MR${crypto.getRandomValues(new Uint32Array(4)).join('X')}Atom`;
             const link =

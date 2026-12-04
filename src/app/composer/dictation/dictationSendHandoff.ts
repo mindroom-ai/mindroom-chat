@@ -17,7 +17,7 @@ import type { TUploadContent } from '../../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import type { MidTurnMode } from '../../preferences/midTurnModes';
 import type { SlashCommand } from '../commands/useCommands';
-import { composeTextMessage, withMention } from '../composeTextMessage';
+import { prepareTextMessage, resolveTextMessage, withMention } from '../composeTextMessage';
 import {
   hasMissingPasteAttachmentForText,
   prepareAndUploadDeferredAttachments,
@@ -434,20 +434,21 @@ export const startDetachedDictationSend = (
     return undefined;
   };
 
-  const composeDetachedTextContent = async (scratch: Editor): Promise<IContent | undefined> => {
-    const rawContent = await composeTextMessage(
+  const composeDetachedTextContent = (scratch: Editor) => {
+    const draft = prepareTextMessage(
       scratch,
       input.isMarkdown,
       input.ownUserId,
       input.linkSchemes,
       input.parseCommands
     );
-    return rawContent
-      ? {
-          ...(ask ? withMention(rawContent, ask.agentUserId) : rawContent),
-          [MID_TURN_MODE_KEY]: input.midTurnMode,
-        }
-      : undefined;
+    if (!draft) return undefined;
+    const includeMode = (content: IContent): IContent => ({
+      ...(ask ? withMention(content, ask.agentUserId) : content),
+      [MID_TURN_MODE_KEY]: input.midTurnMode,
+    });
+    const composed = resolveTextMessage(draft);
+    return composed instanceof Promise ? composed.then(includeMode) : includeMode(composed);
   };
 
   const buildSendSessionBase = (liveRoom: Room, textContent: IContent | undefined) => ({
@@ -607,7 +608,8 @@ export const startDetachedDictationSend = (
 
     let textContent: IContent | undefined;
     try {
-      textContent = await composeDetachedTextContent(scratch);
+      const composed = composeDetachedTextContent(scratch);
+      textContent = composed instanceof Promise ? await composed : composed;
     } catch {
       restoreDraftAndCleanup(mergedFallback);
       settleJournal();
@@ -734,7 +736,8 @@ export const startDetachedDictationSend = (
         'Slash commands cannot be sent with a voice message. Discard to edit the draft.'
       );
     }
-    const textContent = await composeDetachedTextContent(scratch);
+    const composed = composeDetachedTextContent(scratch);
+    const textContent = composed instanceof Promise ? await composed : composed;
     if (!isLive()) return abortDetachedSend();
 
     let sendStaged: TUploadItem[] | undefined;

@@ -198,7 +198,7 @@ describe('createMarkdownDecorate', () => {
       focus: { path: [0, 1, 0], offset: 13 },
     });
     expect(sent(document)).toBe(
-      '<a href="https://example.org">before <strong>bold</strong> after</a>'
+      '<p><a href="https://example.org">before <strong>bold</strong> after</a></p>'
     );
   });
 
@@ -215,7 +215,7 @@ describe('createMarkdownDecorate', () => {
     expect(sent(document)).not.toContain('<strong');
   });
 
-  it('styles a fence line inside a list item as sending reads it, in the item', () => {
+  it('leaves nested fence recognition to the send-time parser', () => {
     const document = [
       paragraph({ text: '- a' }),
       paragraph({ text: '  ```' }),
@@ -223,7 +223,7 @@ describe('createMarkdownDecorate', () => {
       paragraph({ text: '  ```' }),
     ];
     expect(decorated(document)).toEqual(['bold "b"', 'marker "**"', 'marker "**"']);
-    expect(sent(document)).toContain('<strong>b</strong>');
+    expect(sent(document)).toContain('<pre><code>**b**\n</code></pre>');
   });
 
   it('unstyles and restyles an unchanged line as fences around it come and go', () => {
@@ -295,7 +295,7 @@ describe('createMarkdownDecorate', () => {
   it('styles nothing in a table, whose cells are sent one by one', () => {
     const document = [paragraph({ text: '| **a | b** |' }), paragraph({ text: '| --- | --- |' })];
     expect(decorated(document)).toEqual([]);
-    expect(sent(document)).toContain('<th>**a</th><th>b**</th>');
+    expect(sent(document)).toContain('<th>**a</th>\n<th>b**</th>');
   });
 
   it('styles nothing in a table cell yet, and the line after the table again', () => {

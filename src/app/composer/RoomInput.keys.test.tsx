@@ -348,7 +348,7 @@ describe('composer', () => {
       const failure = new Error('Markdown chunk offline');
       await act(async () => {
         chunk.reject(failure);
-        expect(await first).toBe(failure);
+        expect(await first).toMatchObject({ cause: failure });
       });
       expect(state.resetEditor).not.toHaveBeenCalled();
       expect(document[0]?.children[0]?.text).toBe('__keep me__');

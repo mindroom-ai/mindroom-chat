@@ -23,5 +23,7 @@ export const getMarkdownEngine = () => engine;
 
 export const subscribeMarkdownEngine = (listener: () => void): (() => void) => {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 };
