@@ -23,9 +23,11 @@ import {
   buildPerTagStateKey,
   MINDROOM_THREAD_TAGS_EVENT,
   RESOLVED_TAG,
+  SNOOZED_TAG,
 } from '../../../event-store/threads/threadTags';
 import {
   getPendingThreadTagRootIds,
+  hasPendingThreadTags,
   resetPendingThreadTagsForTests,
   setPendingThreadTag,
 } from '../../tags/threadTagPending';
@@ -618,7 +620,7 @@ describe('useCrossRoomThreadIndex', () => {
     renderer.unmount();
   });
 
-  it('publishes a pending tag without a state event and settles it on the server echo', async () => {
+  it('publishes pending tags optimistically and settles only the tag echoed by the server', async () => {
     const threadRootId = '$root';
     const { room } = makeRoom();
     const events: StateMatrixEvent[] = [];
@@ -650,20 +652,40 @@ describe('useCrossRoomThreadIndex', () => {
     expect(entry()?.isResolved).toBe(true);
     expect(entry()?.resolvedTs).toBeUndefined();
 
-    const echo = new StateMatrixEvent({
-      type: MINDROOM_THREAD_TAGS_EVENT,
-      sender: metadata.set_by,
-      state_key: buildPerTagStateKey(threadRootId, RESOLVED_TAG),
-      origin_server_ts: 300,
-      content: metadata,
-    });
-    events.push(echo);
+    const makeEcho = (tagName: string, content: Record<string, unknown>, ts: number) =>
+      new StateMatrixEvent({
+        type: MINDROOM_THREAD_TAGS_EVENT,
+        sender: metadata.set_by,
+        state_key: buildPerTagStateKey(threadRootId, tagName),
+        origin_server_ts: ts,
+        content,
+      });
+    const resolveEcho = makeEcho(RESOLVED_TAG, metadata, 300);
+    const snooze = { ...metadata, data: { until: '2026-09-22T00:00:00Z' } };
+    const snoozeEcho = makeEcho(SNOOZED_TAG, snooze, 250);
+    const reopenEcho = makeEcho(RESOLVED_TAG, {}, 350);
     await act(async () => {
-      mx.emit(RoomStateEvent.Events, echo, roomState);
+      // Queue a reopen before we see the earlier resolve. Live state has no resolved tag yet.
+      setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, null);
+      setPendingThreadTag(room.roomId, threadRootId, SNOOZED_TAG, snooze);
+      events.push(snoozeEcho);
+      mx.emit(RoomStateEvent.Events, snoozeEcho, roomState);
+      expect(hasPendingThreadTags(room.roomId, threadRootId, SNOOZED_TAG)).toBe(false);
+      expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
+
+      events.push(resolveEcho);
+      mx.emit(RoomStateEvent.Events, resolveEcho, roomState);
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(entry()?.isResolved).toBe(false);
+
+    await act(async () => {
+      events.splice(events.indexOf(resolveEcho), 1, reopenEcho);
+      mx.emit(RoomStateEvent.Events, reopenEcho, roomState);
       expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
       await vi.advanceTimersByTimeAsync(200);
     });
-    expect(entry()).toMatchObject({ isResolved: true, resolvedTs: 300 });
+    expect(entry()?.isResolved).toBe(false);
     await act(async () => renderer.unmount());
   });
 

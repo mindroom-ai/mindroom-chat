@@ -16,8 +16,14 @@ let pendingVersion = 0;
 
 const pendingKey = (roomId: string, threadRootId: string): string => `${roomId}\0${threadRootId}`;
 
-export const hasPendingThreadTags = (roomId: string, threadRootId: string): boolean =>
-  pendingTags.has(pendingKey(roomId, threadRootId));
+export const hasPendingThreadTags = (
+  roomId: string,
+  threadRootId: string,
+  tagName?: string
+): boolean => {
+  const writes = pendingTags.get(pendingKey(roomId, threadRootId));
+  return tagName === undefined ? writes !== undefined : writes?.has(tagName) === true;
+};
 
 const emitPendingChange = (roomId: string, threadRootId: string) => {
   pendingVersion += 1;
@@ -110,18 +116,24 @@ export const withPendingThreadTags = (
   };
 };
 
-/** Drops the pending writes that the thread's live tags now show. */
+/** Drops echoed writes, limited to the named tag for per-tag state events. */
 export const settlePendingThreadTags = (
   roomId: string,
   threadRootId: string,
-  live: ThreadTagsContent
+  live: ThreadTagsContent,
+  echoedTagName?: string
 ) => {
   const key = pendingKey(roomId, threadRootId);
   const writes = pendingTags.get(key);
   if (!writes) return;
   const before = writes.size;
   writes.forEach((write, tagName) => {
-    if (isWriteInState(live, tagName, write)) writes.delete(tagName);
+    if (
+      (echoedTagName === undefined || tagName === echoedTagName) &&
+      isWriteInState(live, tagName, write)
+    ) {
+      writes.delete(tagName);
+    }
   });
   if (writes.size === before) return;
   if (writes.size === 0) {

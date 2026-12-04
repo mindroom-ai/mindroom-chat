@@ -775,10 +775,16 @@ export const useCrossRoomThreadIndex = () => {
       } else {
         const stateKey = event.getStateKey();
         if (typeof stateKey !== 'string') return;
-        const threadRootId = parsePerTagStateKey(stateKey)?.threadRootId ?? stateKey;
-        if (hasPendingThreadTags(room.roomId, threadRootId)) {
+        const parsed = parsePerTagStateKey(stateKey);
+        const threadRootId = parsed?.threadRootId ?? stateKey;
+        if (hasPendingThreadTags(room.roomId, threadRootId, parsed?.tagName)) {
           const liveContent = getRoomThreadTagSnapshotMap(room).get(threadRootId)?.content;
-          settlePendingThreadTags(room.roomId, threadRootId, liveContent ?? { tags: {} });
+          settlePendingThreadTags(
+            room.roomId,
+            threadRootId,
+            liveContent ?? { tags: {} },
+            parsed?.tagName
+          );
         }
         enqueueThread(room.roomId, threadRootId);
       }
