@@ -469,13 +469,16 @@ it('intersects extended free text with structured All Threads filters', () => {
   expect(result.orderedKeys).toEqual([hit.key]);
 });
 
-it('excludes disambiguation domains from free text but still matches the full from: label', () => {
+it.each([
+  ['SDK', 'Sam (@sam:example.org)', 'Sam (@colleague:example.org)'],
+  ['MindRoom', 'Sam (\u2066@sam:example.org\u2069)', 'Sam (\u2066@colleague:example.org\u2069)'],
+])('keeps suffixes out of free text, not from: (%s)', (_format, samName, colleagueName) => {
   const roomId = '!garden:example.org';
   const sam = makeSpaceThreadEntry({
     roomId,
     threadRootId: '$sam',
     rootSenderId: '@sam:example.org',
-    lastSenderDisplayName: 'Sam (@sam:example.org)',
+    lastSenderDisplayName: samName,
   });
   const colleague = makeSpaceThreadEntry({
     roomId,
@@ -493,13 +496,12 @@ it('excludes disambiguation domains from free text but still matches the full fr
         }),
         hasMindroomAgents: false,
         snoozeNow: NOW,
-        userDisplayName: (id) =>
-          id === colleague.rootSenderId ? 'Sam (@colleague:example.org)' : undefined,
+        userDisplayName: (id) => (id === colleague.rootSenderId ? colleagueName : undefined),
       }).orderedKeys
     );
   expect(search('example.org')).toEqual(new Set());
   expect(search('Sam')).toEqual(new Set([sam.key, colleague.key]));
   expect(search('sam')).toEqual(new Set([sam.key, colleague.key]));
-  expect(search('from:"Sam (@sam:example.org)"')).toEqual(new Set([sam.key]));
+  expect(search(`from:"${samName}"`)).toEqual(new Set([sam.key]));
   expect(search('from:@sam:example.org')).toEqual(new Set([sam.key]));
 });

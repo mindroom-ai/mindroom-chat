@@ -1,4 +1,5 @@
 import { getMxIdLocalPart } from '../../matrix/matrix';
+import { splitUserIdSuffix } from '../../matrix/room';
 import { collectThreadPeopleIds, getThreadRecordPeopleIds } from './threadPeopleFilter';
 import type { ThreadRecord } from './types';
 
@@ -12,9 +13,15 @@ export const matchesAnyThreadFreeTextTerm = (value: string, terms: readonly stri
 };
 
 export const threadPersonSearchNames = (userId: string, ...names: (string | undefined)[]) => {
-  const suffix = ` (${userId})`;
+  const plainSuffix = ` (${userId})`;
   return [getMxIdLocalPart(userId), ...names]
-    .map((name) => (name?.endsWith(suffix) ? name.slice(0, -suffix.length) : name))
+    .map((name) => {
+      if (name === undefined) return undefined;
+      // SDK names do not isolate the ID; MindRoom labels do.
+      return name.length > plainSuffix.length && name.endsWith(plainSuffix)
+        ? name.slice(0, -plainSuffix.length)
+        : splitUserIdSuffix(name, userId)[0];
+    })
     .filter((name): name is string => !!name && name.trim() !== userId);
 };
 

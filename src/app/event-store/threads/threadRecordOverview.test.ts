@@ -524,11 +524,14 @@ it('ignores raw Matrix IDs supplied as member names or cached last-sender names'
   expect(search('alice')).toEqual([thread.threadRootId]);
 });
 
-it('finds duplicate display names without matching their disambiguation domains', () => {
+it.each([
+  ['SDK', 'Sam (@sam:example.org)', 'Sam (@colleague:example.org)'],
+  ['MindRoom', 'Sam (\u2066@sam:example.org\u2069)', 'Sam (\u2066@colleague:example.org\u2069)'],
+])('matches duplicate names, not their domains (%s)', (_format, samName, colleagueName) => {
   const sam = makeRecord('$sam');
   sam.presentation.peopleIds = ['@sam:example.org'];
   sam.presentation.lastSenderId = '@sam:example.org';
-  sam.presentation.lastSenderDisplayName = 'Sam (@sam:example.org)';
+  sam.presentation.lastSenderDisplayName = samName;
   const colleague = makeRecord('$colleague');
   colleague.presentation.peopleIds = ['@colleague:example.org'];
   const records = new Map([
@@ -537,7 +540,7 @@ it('finds duplicate display names without matching their disambiguation domains'
   ]);
   const search = (text: string) =>
     filterThreadRecordsBySearch(['$sam', '$colleague'], text, records, (id) =>
-      id === '@colleague:example.org' ? 'Sam (@colleague:example.org)' : undefined
+      id === '@colleague:example.org' ? colleagueName : undefined
     );
   expect(search('example.org')).toEqual([]);
   expect(search('Sam')).toEqual(['$sam', '$colleague']);
