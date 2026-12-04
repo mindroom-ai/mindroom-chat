@@ -77,6 +77,7 @@ export function DesktopAccessModal({
 
   const [snapshotOverride, setSnapshotOverride] = useState<DesktopAccessSnapshot | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<string>();
+  const [relayTarget, setRelayTarget] = useState<RoomMindroomAgent>();
   const [limitsMode, setLimitsMode] = useState<'edit' | 'resume' | null>(
     resumeControllerKey === undefined ? null : 'resume'
   );
@@ -104,10 +105,15 @@ export function DesktopAccessModal({
     ? [{ ...agent, agentName: ownership.owned?.get(agent.userId)?.agentName ?? agent.agentName }]
     : resolveRoomAgents(members, requesterId, { owned: ownership.owned, snapshot });
   const availableAgents = accessibleAgents(agents, ownership.owned, snapshot, requesterId);
-  const activeAgent =
-    agents.find(({ userId }) => userId === selectedUserId) ??
+  const defaultAgent =
     (agents.length === 1 ? agents[0] : undefined) ??
     (ownership.kind === 'ready' && availableAgents.length === 1 ? availableAgents[0] : undefined);
+  // Discovery can change while a relay is running. Keep its exact target through completion.
+  const activeAgent =
+    relayTarget ??
+    (selectedUserId === undefined
+      ? defaultAgent
+      : agents.find(({ userId }) => userId === selectedUserId));
   const ownedAgent = activeAgent && ownership.owned?.get(activeAgent.userId);
   const pairedController = activeAgent
     ? findPairedController(snapshot, activeAgent.userId, requesterId, resumeControllerKey)
@@ -245,32 +251,33 @@ export function DesktopAccessModal({
     setError(null);
   };
 
-  const title =
-    agents.length === 0 || (activeAgent && !ownedAgent && !pairedController)
-      ? dt('featureUi.desktopAccess.title.default', 'Mac Computer Access')
-      : !activeAgent
-        ? dt('featureUi.desktopAccess.title.pickAgent', 'Give an agent access to this Mac')
-        : !desktopAvailable
-          ? dt('featureUi.desktopAccess.title.browserPair', 'Give {{agent}} access to your Mac', {
-              agent: activeAgent.displayName,
-            })
-          : limitsOpen
-            ? pairedController
-              ? dt('featureUi.desktopAccess.title.editLimits', 'Edit limits for {{agent}}', {
-                  agent: activeAgent.displayName,
-                })
-              : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
-                  agent: activeAgent.displayName,
-                })
-            : pairedController || resumeControllerKey
-              ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', {
-                  agent: activeAgent.displayName,
-                })
-              : dt(
-                  'featureUi.desktopAccess.title.allowFull',
-                  'Allow {{agent}} full access to this Mac?',
-                  { agent: activeAgent.displayName }
-                );
+  const showBlockedAgent =
+    !relayTarget && (agents.length === 0 || (activeAgent && !ownedAgent && !pairedController));
+  const title = showBlockedAgent
+    ? dt('featureUi.desktopAccess.title.default', 'Mac Computer Access')
+    : !activeAgent
+      ? dt('featureUi.desktopAccess.title.pickAgent', 'Give an agent access to this Mac')
+      : !desktopAvailable
+        ? dt('featureUi.desktopAccess.title.browserPair', 'Give {{agent}} access to your Mac', {
+            agent: activeAgent.displayName,
+          })
+        : limitsOpen
+          ? pairedController
+            ? dt('featureUi.desktopAccess.title.editLimits', 'Edit limits for {{agent}}', {
+                agent: activeAgent.displayName,
+              })
+            : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
+                agent: activeAgent.displayName,
+              })
+          : pairedController || resumeControllerKey
+            ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', {
+                agent: activeAgent.displayName,
+              })
+            : dt(
+                'featureUi.desktopAccess.title.allowFull',
+                'Allow {{agent}} full access to this Mac?',
+                { agent: activeAgent.displayName }
+              );
 
   const renderContent = () => {
     if (resumeControllerKey && !pairedController) {
@@ -289,10 +296,7 @@ export function DesktopAccessModal({
         />
       );
     }
-    if (
-      agents.length === 0 ||
-      (activeAgent ? !ownedAgent && !pairedController : availableAgents.length === 0)
-    ) {
+    if (showBlockedAgent || (!activeAgent && availableAgents.length === 0)) {
       const hasCandidates = agent !== undefined || members.length > 0;
       const loading = hasCandidates && ownership.kind === 'loading';
       const failed = hasCandidates && ownership.kind === 'error';
@@ -344,6 +348,10 @@ export function DesktopAccessModal({
           key={activeAgent.userId}
           mx={mx}
           agent={activeAgent}
+          onRelayTargetChange={(target) => {
+            setRelayTarget(target);
+            if (target) setSelectedUserId(target.userId);
+          }}
           onClose={handleClose}
         />
       );
@@ -357,6 +365,7 @@ export function DesktopAccessModal({
     if (limitsOpen) {
       return (
         <ChooseLimitsForm
+          key={activeAgent.userId}
           agentName={activeAgent.displayName}
           agentUserId={activeAgent.userId}
           snapshot={snapshot}
