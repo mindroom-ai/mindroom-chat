@@ -60,8 +60,12 @@ const setup = () => {
   return { access, main, approval, invoke };
 };
 
-const login = { homeserver: 'https://matrix.example.org', method: 'sso' };
-const decision = { commandId: 'command-1', approvalId: 'approval-1', approved: true };
+const login = {
+  userId: '@sample:example.org',
+  homeserver: 'https://matrix.example.org',
+  method: 'sso',
+};
+const decision = { approvalId: 'approval-1', approved: true };
 const cases: {
   channel: string;
   method: keyof DesktopAccessOperations;
@@ -113,14 +117,14 @@ const cases: {
 afterEach(() => vi.clearAllMocks());
 
 describe('desktop access account IPC', () => {
-  it.each(cases)('routes $channel with or without a trailing account key', async (test) => {
+  it.each(cases)('routes $channel only with a trailing account key', async (test) => {
     const { access, main, approval, invoke } = setup();
     const owner = test.method === 'decideShell' ? approval : main;
     const parsedArgs = test.parsedArgs ?? test.args;
 
     await expect(invoke(test.channel, owner, ...test.args, ACCOUNT_KEY)).resolves.toEqual(REFUSED);
-    await expect(invoke(test.channel, owner, ...test.args)).resolves.toEqual(REFUSED);
-    expect(access[test.method].mock.calls).toEqual([[...parsedArgs, ACCOUNT_KEY], parsedArgs]);
+    await expect(invoke(test.channel, owner, ...test.args)).resolves.toEqual(BAD_ARGUMENTS);
+    expect(access[test.method].mock.calls).toEqual([[...parsedArgs, ACCOUNT_KEY]]);
   });
 
   it.each(cases)('rejects malformed or extra selectors on $channel', async (test) => {

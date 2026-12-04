@@ -1,3 +1,5 @@
+import { withTestAccount } from '../../src/app/lib/desktopAccessTestFixtures';
+import type { ScopedDesktopAccess } from '../../src/app/lib/desktopAccessStatus';
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
@@ -51,8 +53,8 @@ const makeSnapshot = (options?: {
   availability?: DesktopAccessSnapshot['availability'];
   helperRunning?: boolean;
   status?: StatusPatch | null;
-  consent?: DesktopAccessSnapshot['consent'];
-}): DesktopAccessSnapshot => {
+  consent?: ScopedDesktopAccess['consent'];
+}): ScopedDesktopAccess => {
   const statusPatch = options?.status;
   const status: DesktopAccessHelperStatus | null =
     statusPatch === null
@@ -75,7 +77,7 @@ const makeSnapshot = (options?: {
             user_id: '@alice:mindroom.chat',
             device_id: 'DEV1',
           },
-          helper: { state: 'running', version: '2026.11.572' },
+
           bridge: {
             state: 'control',
             active_action: null,
@@ -89,11 +91,6 @@ const makeSnapshot = (options?: {
             controllers: {},
             ...statusPatch?.authority,
           },
-          permissions: {
-            accessibility: 'granted',
-            screen_recording: 'granted',
-            gui_permissions_ready: true,
-          },
           shell: {
             enabled: false,
             ready: false,
@@ -106,13 +103,12 @@ const makeSnapshot = (options?: {
           },
         };
 
-  return {
-    supportsMultiAccount: false,
-    hasRevocableAccess: false,
-    accounts: {},
+  return withTestAccount({
     availability: options?.availability ?? 'available',
     helperRunning: options?.helperRunning ?? true,
     helperError: null,
+    helperVersion: null,
+    browserExtensionPeer: null,
     status,
     consent: options?.consent ?? {},
     permissions: {
@@ -122,13 +118,13 @@ const makeSnapshot = (options?: {
     },
     relaunchRequired: false,
     browserExtension: null,
-  };
+  });
 };
 
 const makeActiveSnapshot = (
   activeAction: DesktopAccessActiveAction = 'click',
   options?: Parameters<typeof makeSnapshot>[0]
-): DesktopAccessSnapshot =>
+): ScopedDesktopAccess =>
   makeSnapshot({
     ...options,
     status:
@@ -143,9 +139,9 @@ const makeActiveSnapshot = (
           },
   });
 
-const makeMultiSnapshot = (...slots: DesktopAccessSnapshot[]): DesktopAccessSnapshot => ({
+const makeMultiSnapshot = (...slots: ScopedDesktopAccess[]): DesktopAccessSnapshot => ({
   ...makeSnapshot({ status: null }),
-  supportsMultiAccount: true,
+
   accounts: Object.fromEntries(
     slots.flatMap(({ status, consent }, index) => {
       const homeserver = 'https://matrix.example.org';
@@ -342,10 +338,7 @@ describe('deriveDesktopControlHudState', () => {
     const options = { platform: 'darwin' } as const;
 
     expect(
-      deriveDesktopControlHudState(
-        { ...makeMultiSnapshot(inactive, observing), status: safari.status },
-        options
-      ).visible
+      deriveDesktopControlHudState(makeMultiSnapshot(inactive, observing), options).visible
     ).toBe(false);
     expect(
       deriveDesktopControlHudState(makeMultiSnapshot(idleControl, noAuthority), options)
@@ -792,10 +785,7 @@ describe('createDesktopControlHud', () => {
       status: { bridge: { state: 'observe_only' } },
     });
     const idle = makeSnapshot();
-    const offProjection = (other: DesktopAccessSnapshot): DesktopAccessSnapshot => ({
-      ...makeMultiSnapshot(observing, other),
-      status: observing.status,
-    });
+    const offProjection = (other: ScopedDesktopAccess) => makeMultiSnapshot(observing, other);
     hud.update(offProjection(idle));
     expect(hud.isVisible()).toBe(false);
     expect(registerStopShortcut).not.toHaveBeenCalled();

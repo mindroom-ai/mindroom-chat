@@ -1,3 +1,5 @@
+import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
+import { withTestAccount } from '../lib/desktopAccessTestFixtures';
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import type { AuthDict, MatrixClient } from 'matrix-js-sdk';
@@ -48,64 +50,59 @@ const makeSnapshot = (overrides?: {
   userId?: string | null;
   accessibility?: 'granted' | 'missing' | 'unknown';
   controllers?: DesktopAccessControllerConfig[];
-}): DesktopAccessSnapshot => ({
-  supportsMultiAccount: false,
-  hasRevocableAccess: Boolean(overrides?.controllers?.length),
-  accounts: {},
-  availability: 'available',
-  helperRunning: true,
-  helperError: null,
-  status: {
-    config: {
-      state: 'ready',
-      revision: 1,
-      enabled: true,
-      controllers: overrides?.controllers ?? [],
-      allowed_app_ids: ['primary-screen'],
-      file_roots: [],
-      shell_enabled: true,
+}): ScopedDesktopAccess =>
+  withTestAccount({
+    availability: 'available',
+    helperRunning: true,
+    helperError: null,
+    helperVersion: '1.2.3',
+    browserExtensionPeer: null,
+    status: {
+      config: {
+        state: 'ready',
+        revision: 1,
+        enabled: true,
+        controllers: overrides?.controllers ?? [],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: true,
+      },
+      pairing: {
+        state: 'paired',
+        session_state: overrides?.sessionState ?? 'ready',
+        homeserver:
+          overrides?.homeserver !== undefined ? overrides.homeserver : 'https://example.org',
+        user_id: overrides?.userId !== undefined ? overrides.userId : '@alice:example.org',
+        device_id: 'HELPER_DEV',
+      },
+
+      bridge: { state: 'control', active_action: null, last_error: null },
+      authority: {
+        control_available: true,
+        lease_remaining_seconds: 0,
+        control_scope: 'computer',
+        controllers: {},
+      },
+      shell: {
+        enabled: true,
+        ready: true,
+        pending: null,
+        auto_approve_remaining_seconds: 0,
+        auto_approve_until_revoked: true,
+        active_request_id: null,
+        handles: [],
+        controllers: {},
+      },
     },
-    pairing: {
-      state: 'paired',
-      session_state: overrides?.sessionState ?? 'ready',
-      homeserver:
-        overrides?.homeserver !== undefined ? overrides.homeserver : 'https://example.org',
-      user_id: overrides?.userId !== undefined ? overrides.userId : '@alice:example.org',
-      device_id: 'HELPER_DEV',
-    },
-    helper: { state: 'running', version: '1.0.0' },
-    bridge: { state: 'control', active_action: null, last_error: null },
-    authority: {
-      control_available: true,
-      lease_remaining_seconds: 0,
-      control_scope: 'computer',
-      controllers: {},
-    },
+    consent: {},
     permissions: {
       accessibility: overrides?.accessibility ?? 'granted',
       screen_recording: 'granted',
       gui_permissions_ready: (overrides?.accessibility ?? 'granted') === 'granted',
     },
-    shell: {
-      enabled: true,
-      ready: true,
-      pending: null,
-      auto_approve_remaining_seconds: 0,
-      auto_approve_until_revoked: true,
-      active_request_id: null,
-      handles: [],
-      controllers: {},
-    },
-  },
-  consent: {},
-  permissions: {
-    accessibility: overrides?.accessibility ?? 'granted',
-    screen_recording: 'granted',
-    gui_permissions_ready: (overrides?.accessibility ?? 'granted') === 'granted',
-  },
-  relaunchRequired: false,
-  browserExtension: null,
-});
+    relaunchRequired: false,
+    browserExtension: null,
+  });
 
 const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
   let current = initialSnapshot;
@@ -295,7 +292,7 @@ describe('useDesktopAccessSnapshot', () => {
     const other = makeSnapshot({ homeserver: otherHomeserver });
     const deviceSnapshot: DesktopAccessSnapshot = {
       ...other,
-      supportsMultiAccount: true,
+
       accounts: {
         [ACCOUNT_KEY]: {
           accountKey: ACCOUNT_KEY,
@@ -447,10 +444,8 @@ describe('pairAgentOnThisMac', () => {
     );
   });
 
-  it('falls back to helper browser SSO with replace=true when MSC3882 is unsupported and session differs', async () => {
-    const mock = createMockBridge(
-      makeSnapshot({ sessionState: 'ready', userId: '@other:example.org' })
-    );
+  it('falls back to helper browser SSO with replace=true when MSC3882 is unsupported and its keyed session is invalid', async () => {
+    const mock = createMockBridge(makeSnapshot({ sessionState: 'invalid' }));
     tokenMock.mintDesktopLoginToken.mockResolvedValue({ kind: 'unsupported' });
 
     await pairAgentOnThisMac(
@@ -475,50 +470,7 @@ describe('pairAgentOnThisMac', () => {
     );
   });
 
-  it('refuses silent session replacement when another Matrix account still has paired controllers', async () => {
-    const existingController: DesktopAccessControllerConfig = {
-      controller_key: 'ctrl:other-account',
-      user_id: '@mindroom_other:example.org',
-      device_id: 'OTHER_DEV',
-      ed25519: 'other-ed25519',
-      allowed_requester_ids: ['@other:example.org'],
-      allowed_agent_names: ['other'],
-    };
-
-    for (const mismatch of [
-      { userId: '@other:example.org' },
-      { homeserver: 'https://other.example' },
-    ]) {
-      tokenMock.mintDesktopLoginToken.mockClear();
-      const mock = createMockBridge(
-        makeSnapshot({
-          sessionState: 'ready',
-          controllers: [existingController],
-          ...mismatch,
-        })
-      );
-
-      await expect(
-        pairAgentOnThisMac(
-          mockMx,
-          {
-            agentUserId: '@mindroom_general:example.org',
-            agentName: 'general',
-            mode: 'full',
-          },
-          directRunUia
-        )
-      ).rejects.toThrow(
-        'Another Matrix account still has paired agents on this Mac. Revoke All Access in Settings -> This Mac before switching accounts.'
-      );
-
-      expect(tokenMock.mintDesktopLoginToken).not.toHaveBeenCalled();
-      expect(mock.desktopAccess.login).not.toHaveBeenCalled();
-      expect(mock.desktopAccess.pair).not.toHaveBeenCalled();
-    }
-  });
-
-  it('creates a fresh modern slot without replacing another account’s paired session', async () => {
+  it('creates a fresh account slot without replacing another account’s paired session', async () => {
     const homeserver = 'https://other.example.org';
     const userId = '@other:example.org';
     const otherKey = desktopAccountKey(homeserver, userId);
@@ -538,7 +490,7 @@ describe('pairAgentOnThisMac', () => {
     });
     const { desktopAccess } = createMockBridge({
       ...other,
-      supportsMultiAccount: true,
+
       accounts: {
         [otherKey]: {
           accountKey: otherKey,
@@ -576,37 +528,6 @@ describe('pairAgentOnThisMac', () => {
       ACCOUNT_KEY
     );
   });
-
-  it.each([
-    { supportsMultiAccount: false, unclaimed: true, keys: [], replace: true },
-    { supportsMultiAccount: true, unclaimed: true, keys: [], replace: true },
-    { supportsMultiAccount: true, unclaimed: false, keys: [ACCOUNT_KEY], replace: true },
-    { supportsMultiAccount: true, unclaimed: false, keys: ['a'.repeat(64)], replace: false },
-  ])(
-    'scopes repair of an identity-less saved session (replace: $replace)',
-    async ({ supportsMultiAccount, unclaimed, keys, replace }) => {
-      const { desktopAccess } = createMockBridge({
-        ...makeSnapshot(),
-        status: null,
-        supportsMultiAccount,
-        sessionRepair: { unclaimed, accountKeys: keys },
-      });
-      await pairAgentOnThisMac(
-        mockMx,
-        {
-          agentUserId: ELIGIBLE_OFFER.controller.user_id,
-          agentName: 'general',
-          mode: 'restricted',
-        },
-        directRunUia
-      );
-      expect(desktopAccess.login).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ replace }),
-        ACCOUNT_KEY
-      );
-      expect(desktopAccess.pair).toHaveBeenCalledExactlyOnceWith(expect.any(Object), ACCOUNT_KEY);
-    }
-  );
 
   it('aborts cleanly on UIA cancellation and surfaces ineligible offer errors', async () => {
     const mock = createMockBridge(

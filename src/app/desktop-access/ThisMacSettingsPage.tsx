@@ -8,7 +8,7 @@ import {
   fullAccessControlState,
   hasActiveControlAuthority,
   hasSharedFullAccessCapabilities,
-  listAccountStatuses,
+  needsDesktopAccessRevoke,
 } from '../lib/desktopAccessStatus';
 import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
@@ -31,7 +31,6 @@ import {
 import {
   controllerNeedsReconnectForFullAccess,
   extractAgentName,
-  hasRevocableAccess,
   isControllerFullAccess,
   useDesktopT,
 } from './desktopAccessHelpers';
@@ -83,12 +82,10 @@ function ThisMacSettings({
 
   const available =
     desktopAvailable && (deviceSnapshot === null || deviceSnapshot.availability === 'available');
-  const supportsMultiAccount = deviceSnapshot?.supportsMultiAccount === true;
-  const showDeviceExtensionSetup =
-    supportsMultiAccount &&
-    listAccountStatuses(deviceSnapshot).some(
-      ({ browser }) => browser?.configured && browser.mode === 'extension'
-    );
+  const accounts = Object.values(deviceSnapshot?.accounts ?? {});
+  const showDeviceExtensionSetup = accounts.some(
+    ({ status: { browser } }) => browser?.configured && browser.mode === 'extension'
+  );
   const controllers = snapshot?.status?.config.controllers ?? [];
   const handles = snapshot?.status?.shell.handles ?? [];
   const bridgeState = snapshot?.status?.bridge.state ?? 'stopped';
@@ -102,16 +99,11 @@ function ThisMacSettings({
     fullAccessControlState(snapshot, ctrl.controller_key)
   );
   const pausedLabel = dt('featureUi.desktopAccess.status.controlPaused', 'Control paused');
-  // A legacy user's session may belong to a different account and must still be revocable.
-  const hasAnythingToRevoke =
-    deviceSnapshot !== null &&
-    (deviceSnapshot.hasRevocableAccess ||
-      deviceSnapshot.helperError !== null ||
-      hasRevocableAccess(deviceSnapshot) ||
-      Object.values(deviceSnapshot.accounts).some(hasRevocableAccess));
-  const revokeAllLabel = supportsMultiAccount
-    ? dt('featureUi.desktopAccess.settings.revokeAllAccounts', 'Revoke Access for All Accounts')
-    : dt('featureUi.desktopAccess.settings.revokeAll', 'Revoke All Access');
+  const hasAnythingToRevoke = accounts.some(({ status }) => needsDesktopAccessRevoke(status));
+  const revokeAllLabel = dt(
+    'featureUi.desktopAccess.settings.revokeAllAccounts',
+    'Revoke Access for All Accounts'
+  );
 
   const statusPill: StatusPillInfo = !available
     ? {
@@ -186,7 +178,7 @@ function ThisMacSettings({
 
   const lastError = deviceSnapshot?.helperError ?? snapshot?.status?.bridge.last_error ?? null;
   const pairing = snapshot?.status?.pairing;
-  const displayError = actionError ?? loadError;
+  const displayError = actionError ?? loadError ?? (available ? deviceSnapshot?.helperError : null);
 
   return (
     <SettingsPageFrame
@@ -199,16 +191,11 @@ function ThisMacSettings({
           title={dt('featureUi.desktopAccess.settings.statusTitle', 'Mac Computer Access')}
           description={
             available
-              ? supportsMultiAccount
-                ? dt(
-                    'featureUi.desktopAccess.settings.statusDescriptionForAccount',
-                    'Computer access for your current Matrix account ({{userId}}).',
-                    { userId: mx.getUserId() ?? '' }
-                  )
-                : dt(
-                    'featureUi.desktopAccess.settings.statusDescription',
-                    'Control which MindRoom agents can see and control this Mac.'
-                  )
+              ? dt(
+                  'featureUi.desktopAccess.settings.statusDescriptionForAccount',
+                  'Computer access for your current Matrix account ({{userId}}).',
+                  { userId: mx.getUserId() ?? '' }
+                )
               : (deviceSnapshot?.helperError ??
                 dt(
                   'featureUi.desktopAccess.settings.unavailableDescription',
@@ -234,17 +221,10 @@ function ThisMacSettings({
           <SettingTile
             focusId="thisMacRevokeAll"
             title={revokeAllLabel}
-            description={
-              supportsMultiAccount
-                ? dt(
-                    'featureUi.desktopAccess.settings.revokeAllAccountsDescription',
-                    'Disconnect all paired agents on every account and immediately stop computer access on this Mac.'
-                  )
-                : dt(
-                    'featureUi.desktopAccess.settings.revokeAllDescription',
-                    'Disconnect all paired agents and immediately stop computer access on this Mac.'
-                  )
-            }
+            description={dt(
+              'featureUi.desktopAccess.settings.revokeAllAccountsDescription',
+              'Disconnect all paired agents on every account and immediately stop computer access on this Mac.'
+            )}
             after={
               <Button
                 type="button"
@@ -403,7 +383,6 @@ function ThisMacSettings({
             <BrowserControlSection
               accountKey={accountKey}
               snapshot={snapshot}
-              supportsMultiAccount={supportsMultiAccount}
               disabled={busyKey !== null}
               onSnapshot={applySnapshot}
             />
@@ -435,7 +414,6 @@ function ThisMacSettings({
               <ExtensionSetupTile
                 browserExtension={deviceSnapshot.browserExtension}
                 extensionPeer={deviceSnapshot.browserExtensionPeer}
-                deviceWide
                 disabled={busyKey !== null}
               />
             </SettingsSection>
@@ -443,14 +421,10 @@ function ThisMacSettings({
 
           {deviceSnapshot && (
             <SettingsSection
-              title={
-                supportsMultiAccount
-                  ? dt(
-                      'featureUi.desktopAccess.settings.devicePermissionsTitle',
-                      'Device-wide macOS Permissions'
-                    )
-                  : dt('featureUi.desktopAccess.settings.permissionsTitle', 'macOS Permissions')
-              }
+              title={dt(
+                'featureUi.desktopAccess.settings.devicePermissionsTitle',
+                'Device-wide macOS Permissions'
+              )}
             >
               <PermissionsRow
                 snapshot={deviceSnapshot}
@@ -517,7 +491,7 @@ function ThisMacSettings({
               <SettingTile
                 title={dt('featureUi.desktopAccess.settings.helperVersion', 'Helper version')}
                 description={
-                  snapshot?.status?.helper.version ??
+                  deviceSnapshot?.helperVersion ??
                   dt('featureUi.desktopAccess.settings.unknown', 'Unknown')
                 }
               />

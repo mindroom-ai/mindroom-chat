@@ -357,7 +357,6 @@ export function DesktopAccessModal({
           agentName={activeAgent.displayName}
           agentUserId={activeAgent.userId}
           snapshot={snapshot}
-          supportsMultiAccount={deviceSnapshot?.supportsMultiAccount}
           controllerKey={pairedController?.controller_key}
           reviewingResume={limitsMode === 'resume'}
           needsReconnectForFull={needsReconnectForFull}

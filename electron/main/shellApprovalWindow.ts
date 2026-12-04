@@ -1,5 +1,5 @@
 import { BrowserWindow, screen } from 'electron';
-import type { DesktopAccessShellPending } from '../../src/app/lib/desktopBridge';
+import type { AccountShellApproval } from '../../src/app/lib/desktopAccessStatus';
 import { APP_ORIGIN } from './bundleProtocol';
 import { guardWebContents, isShellApprovalUrl } from './security';
 
@@ -19,7 +19,7 @@ const fitWindowDimension = (available: number, preferred: number, minimum: numbe
 
 export const computeShellApprovalWindowBounds = (
   workArea: Electron.Rectangle,
-  pending: DesktopAccessShellPending | null,
+  pending: AccountShellApproval | null,
   currentBounds?: Electron.Rectangle
 ) => {
   const command = pending?.command ?? '';
@@ -71,7 +71,7 @@ export type ShellApprovalWindowOptions = {
 };
 
 export type ShellApprovalWindowHandle = {
-  syncPending(pending: DesktopAccessShellPending | null): void;
+  syncPending(pending: AccountShellApproval | null): void;
   notifyStatus(): void;
   hide(): void;
   destroy(): void;
@@ -106,7 +106,7 @@ export const createShellApprovalWindow = (
     if (panel.isVisible()) panel.hide();
   };
 
-  const createWindow = (pending: DesktopAccessShellPending): BrowserWindow => {
+  const createWindow = (pending: AccountShellApproval): BrowserWindow => {
     const panel = new BrowserWindow({
       ...computeShellApprovalWindowBounds(screen.getPrimaryDisplay().workArea, pending),
       resizable: true,
@@ -168,7 +168,7 @@ export const createShellApprovalWindow = (
     return panel;
   };
 
-  const showInactive = (pending: DesktopAccessShellPending): void => {
+  const showInactive = (pending: AccountShellApproval): void => {
     const existing = getWindow();
     if (!existing) {
       pendingShow = true;
@@ -188,7 +188,7 @@ export const createShellApprovalWindow = (
     else pendingShow = true;
   };
 
-  const syncPending = (pending: DesktopAccessShellPending | null): void => {
+  const syncPending = (pending: AccountShellApproval | null): void => {
     if (pending) {
       showInactive(pending);
       notifyStatus();

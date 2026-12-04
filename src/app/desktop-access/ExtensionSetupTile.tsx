@@ -26,7 +26,6 @@ type StatusPillInfo = {
 type ExtensionSetupTileProps = {
   browserExtension: DesktopAccessBrowserExtensionInstall | null;
   extensionPeer?: DesktopAccessExtensionPeer | null;
-  deviceWide?: boolean;
   disabled?: boolean;
 };
 
@@ -164,7 +163,6 @@ function BrowserExtensionPeer({
 export function ExtensionSetupTile({
   browserExtension,
   extensionPeer = null,
-  deviceWide = false,
   disabled = false,
 }: ExtensionSetupTileProps) {
   const { t } = useTranslation();
@@ -246,14 +244,12 @@ export function ExtensionSetupTile({
       <Text priority="300" size="T200">
         {description}
       </Text>
-      {deviceWide && (
-        <Text priority="300" size="T200">
-          {dt(
-            'featureUi.desktopAccess.settings.extensionOnThisMacDescription',
-            'This extension status is shared by all accounts on this Mac. Each account has its own browser connection.'
-          )}
-        </Text>
-      )}
+      <Text priority="300" size="T200">
+        {dt(
+          'featureUi.desktopAccess.settings.extensionOnThisMacDescription',
+          'This extension status is shared by all accounts on this Mac. Each account has its own browser connection.'
+        )}
+      </Text>
       {!installed && syncError && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
           {syncError}

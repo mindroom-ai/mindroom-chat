@@ -76,7 +76,7 @@ const makeAccount = (
         user_id: userId,
         device_id: 'HELPER',
       },
-      helper: { state: 'running', version: '1.2.3' },
+
       bridge: { state, active_action: null, last_error: null },
       authority: {
         control_available: controlAvailable,
@@ -90,7 +90,6 @@ const makeAccount = (
           },
         },
       },
-      permissions,
       shell: {
         enabled: mode === 'full',
         ready: false,
@@ -106,14 +105,13 @@ const makeAccount = (
 };
 
 const makeSnapshot = (...accounts: DesktopAccessAccountSnapshot[]): DesktopAccessSnapshot => ({
-  supportsMultiAccount: true,
-  hasRevocableAccess: accounts.length > 0,
   accounts: Object.fromEntries(accounts.map((account) => [account.accountKey, account] as const)),
   availability: 'available',
   helperRunning: true,
   helperError: null,
-  status: null,
-  consent: {},
+  helperVersion: null,
+  browserExtensionPeer: null,
+
   permissions,
   relaunchRequired: false,
   browserExtension: null,
@@ -143,7 +141,7 @@ describe('desktop access tray', () => {
     expect(formatTrayStatusLabel(makeSnapshot(stopping))).toBe('MindRoom · Stopping');
   });
 
-  it('keeps device-wide revoke reachable for consent outside the top projection', () => {
+  it('keeps device-wide revoke reachable while an account still has consent', () => {
     const callbacks = { onRevokeAll: vi.fn(), onOpenMainWindow: vi.fn(), onOpenSettings: vi.fn() };
     const tray = createDesktopAccessTray(callbacks, { enabled: true });
     tray.sync(makeSnapshot(makeAccount('alice', 'stopped', 'full')));
@@ -155,12 +153,5 @@ describe('desktop access tray', () => {
 
     tray.sync(makeSnapshot());
     expect(electron.tray.destroy).toHaveBeenCalledTimes(1);
-  });
-
-  it('still uses the legacy projection when account slots are absent', () => {
-    const { status, consent } = makeAccount('alice', 'control', 'full', 'Planner');
-    const snapshot = { ...makeSnapshot(), supportsMultiAccount: false, status, consent };
-    expect(formatTrayStatusLabel(snapshot)).toBe('MindRoom · Full Access (Planner)');
-    expect(formatTrayStatusLabel({ ...snapshot, helperRunning: false })).toBe('MindRoom · Stopped');
   });
 });

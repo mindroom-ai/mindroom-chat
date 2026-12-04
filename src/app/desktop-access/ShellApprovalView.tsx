@@ -16,7 +16,11 @@ import type {
   DesktopAccessShellPending,
   DesktopAccessSnapshot,
 } from '../lib/desktopBridge';
-import { scopeDesktopAccessSnapshot, selectPendingShellApproval } from '../lib/desktopAccessStatus';
+import {
+  selectAccountSnapshot,
+  selectPendingShellApproval,
+  type AccountShellApproval,
+} from '../lib/desktopAccessStatus';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
 import { unwrapDesktopResult } from './desktopAccessController';
@@ -35,21 +39,10 @@ const COUNTDOWN_TICK_MS = 100;
 const AUTO_APPROVE_15_MIN_SECONDS = 900;
 
 const resolveControllerUserId = (
-  { controller_key, agent_name, requester_id }: DesktopAccessShellPending,
+  { controller_key }: DesktopAccessShellPending,
   controllers: readonly DesktopAccessControllerConfig[]
-): string | undefined => {
-  if (controller_key !== undefined)
-    return controllers.find((controller) => controller.controller_key === controller_key)?.user_id;
-  // Legacy helpers omit controller_key. Never choose between multiple matching installations.
-  if (controllers.length === 1) return controllers[0]?.user_id;
-  if (!agent_name || !requester_id) return undefined;
-  const matches = controllers.filter(
-    (controller) =>
-      controller.allowed_agent_names.includes(agent_name) &&
-      controller.allowed_requester_ids.includes(requester_id)
-  );
-  return matches.length === 1 ? matches[0]?.user_id : undefined;
-};
+): string | undefined =>
+  controllers.find((controller) => controller.controller_key === controller_key)?.user_id;
 
 const getShellWarningKey = (
   hasEscaped: boolean,
@@ -113,29 +106,12 @@ export function ShellApprovalView() {
     });
   }, [refresh]);
 
-  const pending = snapshot ? selectPendingShellApproval(snapshot) : null;
-  const scopedSnapshot =
-    snapshot && pending?.account_key
-      ? scopeDesktopAccessSnapshot(snapshot, pending.account_key)
-      : snapshot;
-  const controllers = scopedSnapshot?.status?.config.controllers ?? [];
+  const pending = selectPendingShellApproval(snapshot);
+  const controllers =
+    selectAccountSnapshot(snapshot, pending?.account_key ?? null)?.status.config.controllers ?? [];
   const controllerUserId = pending ? resolveControllerUserId(pending, controllers) : undefined;
-  // A different account or controller must get a fresh review even if approval IDs match.
   const approvalKey = pending
-    ? JSON.stringify([
-        pending.account_key,
-        pending.account_user_id,
-        pending.approval_id || [
-          pending.controller_key ?? '',
-          pending.command_id,
-          pending.command,
-          pending.cwd,
-          pending.requester_id ?? '',
-          pending.agent_name ?? '',
-          pending.expires_at_ms !== undefined ? String(pending.expires_at_ms) : '',
-        ],
-        controllerUserId,
-      ])
+    ? JSON.stringify([pending.account_key, pending.approval_id, controllerUserId])
     : null;
 
   const submitDecision = async (approved: boolean, autoApproveSeconds?: number) => {
@@ -145,16 +121,11 @@ export function ShellApprovalView() {
     setError(null);
     try {
       const request = {
-        commandId: pending.command_id,
-        ...(pending.approval_id ? { approvalId: pending.approval_id } : {}),
+        approvalId: pending.approval_id,
         approved,
         ...(autoApproveSeconds !== undefined ? { autoApproveSeconds } : {}),
       };
-      const next = unwrapDesktopResult(
-        pending.account_key === undefined
-          ? await approval.decideShell(request)
-          : await approval.decideShell(request, pending.account_key)
-      );
+      const next = unwrapDesktopResult(await approval.decideShell(request, pending.account_key));
       setSnapshot(next);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -207,7 +178,7 @@ function ShellApprovalPending({
   error,
   submitDecision,
 }: {
-  pending: DesktopAccessShellPending;
+  pending: AccountShellApproval;
   controllerUserId: string | undefined;
   submitting: boolean;
   error: string | null;

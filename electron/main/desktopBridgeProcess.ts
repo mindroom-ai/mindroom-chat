@@ -107,7 +107,6 @@ export class DesktopBridgeProcess {
   private ready = false;
   private stopping = false;
   private cachedStatus: DesktopAccessDeviceStatus | null = null;
-  private multiAccount = false;
   private readonly pending = new Map<string, PendingRequest>();
 
   constructor(options: DesktopBridgeProcessOptions) {
@@ -127,10 +126,6 @@ export class DesktopBridgeProcess {
 
   lastStatus(): DesktopAccessDeviceStatus | null {
     return this.cachedStatus;
-  }
-
-  supportsMultiAccount(): boolean {
-    return this.multiAccount;
   }
 
   start(): Promise<void> {
@@ -182,7 +177,6 @@ export class DesktopBridgeProcess {
         }
         if (!isRecord(frame)) return;
         if (frame.type === 'hello') {
-          this.observeCapabilities(frame.capabilities);
           finishStart();
           return;
         }
@@ -297,25 +291,9 @@ export class DesktopBridgeProcess {
     });
   }
 
-  private observeCapabilities(capabilities: unknown): void {
-    if (Array.isArray(capabilities) && capabilities.includes('multi_account')) {
-      this.multiAccount = true;
-    }
-  }
-
   private applyStatus(raw: unknown): DesktopAccessDeviceStatus | null {
-    if (!isRecord(raw)) return null;
-    this.observeCapabilities(raw.capabilities);
-    const accountOnly =
-      !isRecord(raw.accounts) && (this.multiAccount || Object.hasOwn(raw, 'account_key'));
-    const normalized = normalizeHelperStatus(
-      raw,
-      accountOnly ? this.cachedStatus : null,
-      accountOnly
-    );
+    const normalized = normalizeHelperStatus(raw);
     if (!normalized) return null;
-    // Scoped replies are useful to their caller, but cannot replace a full device snapshot.
-    if (accountOnly) return normalized;
     this.cachedStatus = normalized;
     this.onStatus?.(normalized);
     return normalized;
@@ -331,14 +309,16 @@ export class DesktopBridgeProcess {
 
     if (frame.ok === true) {
       const result = isRecord(frame.result) ? frame.result : {};
-      if ('status' in result) {
-        const normalized = this.applyStatus(result.status);
-        entry.resolve(normalized ? { ...result, status: normalized } : result);
-        return;
-      }
-      if (entry.action === 'status') {
-        const normalized = this.applyStatus(result);
-        entry.resolve(normalized ?? result);
+      if ('status' in result || entry.action === 'status') {
+        const status = this.applyStatus(result.status);
+        if (status) entry.resolve({ ...result, status });
+        else
+          entry.reject(
+            new DesktopHelperError(
+              'INCOMPATIBLE_HELPER',
+              'Update MindRoom Desktop Helper to use Computer Access for Matrix accounts.'
+            )
+          );
         return;
       }
       entry.resolve(result);
@@ -372,6 +352,5 @@ export class DesktopBridgeProcess {
     this.startPromise = undefined;
     this.ready = false;
     this.cachedStatus = null;
-    this.multiAccount = false;
   }
 }

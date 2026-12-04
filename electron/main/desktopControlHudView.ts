@@ -4,11 +4,7 @@ import type {
   DesktopAccessHelperStatus,
   DesktopAccessSnapshot,
 } from '../../src/app/lib/desktopBridge';
-import {
-  PRIMARY_SCREEN,
-  hasActiveControlAuthority,
-  listAccountStatuses,
-} from '../../src/app/lib/desktopAccessStatus';
+import { PRIMARY_SCREEN, hasActiveControlAuthority } from '../../src/app/lib/desktopAccessStatus';
 import { HUD_MARK_BASE_FILE, HUD_MARK_CORE_FILE } from '../hudMarkAssets.mjs';
 
 export const HUD_STOP_URL = 'https://stop.mindroom-hud.invalid/';
@@ -89,9 +85,9 @@ const extractActiveActionTarget = (
 };
 
 const listStatusesWithActiveControl = (snapshot: DesktopAccessSnapshot) =>
-  listAccountStatuses(snapshot).filter((status) =>
-    hasActiveControlAuthority({ ...snapshot, status })
-  );
+  Object.values(snapshot.accounts)
+    .map(({ status }) => status)
+    .filter((status) => hasActiveControlAuthority({ ...snapshot, status }));
 
 export const hasDesktopControlHudAuthority = (snapshot: DesktopAccessSnapshot): boolean =>
   listStatusesWithActiveControl(snapshot).length > 0;

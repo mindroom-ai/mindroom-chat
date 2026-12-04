@@ -1,3 +1,4 @@
+import { withTestAccount } from '../lib/desktopAccessTestFixtures';
 // @vitest-environment jsdom
 import { createElement } from 'react';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
@@ -235,66 +236,64 @@ const createRelayNetwork = (devices: DeviceSpec[]) => {
   return { makeNode, accountData };
 };
 
-const makeReadySnapshot = (): DesktopAccessSnapshot => ({
-  supportsMultiAccount: false,
-  hasRevocableAccess: false,
-  accounts: {},
-  availability: 'available',
-  helperRunning: true,
-  helperError: null,
-  status: {
-    config: {
-      state: 'ready',
-      revision: 1,
-      enabled: true,
-      controllers: [],
-      allowed_app_ids: ['primary-screen'],
-      file_roots: [],
-      shell_enabled: true,
+const makeReadySnapshot = (
+  homeserver = 'https://example.org',
+  userId = USER_ID
+): DesktopAccessSnapshot =>
+  withTestAccount({
+    availability: 'available',
+    helperRunning: true,
+    helperError: null,
+    helperVersion: '1.2.3',
+    browserExtensionPeer: null,
+    status: {
+      config: {
+        state: 'ready',
+        revision: 1,
+        enabled: true,
+        controllers: [],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: [],
+        shell_enabled: true,
+      },
+      pairing: {
+        state: 'paired',
+        session_state: 'ready',
+        homeserver,
+        user_id: userId,
+        device_id: 'HELPER_DEV',
+      },
+
+      bridge: { state: 'control', active_action: null, last_error: null },
+      authority: {
+        control_available: true,
+        lease_remaining_seconds: 0,
+        control_scope: 'computer',
+        controllers: {},
+      },
+      shell: {
+        enabled: true,
+        ready: true,
+        pending: null,
+        auto_approve_remaining_seconds: 0,
+        auto_approve_until_revoked: true,
+        active_request_id: null,
+        handles: [],
+        controllers: {},
+      },
     },
-    pairing: {
-      state: 'paired',
-      session_state: 'ready',
-      homeserver: 'https://example.org',
-      user_id: USER_ID,
-      device_id: 'HELPER_DEV',
-    },
-    helper: { state: 'running', version: '1.0.0' },
-    bridge: { state: 'control', active_action: null, last_error: null },
-    authority: {
-      control_available: true,
-      lease_remaining_seconds: 0,
-      control_scope: 'computer',
-      controllers: {},
-    },
+    consent: {},
     permissions: {
       accessibility: 'granted',
       screen_recording: 'granted',
       gui_permissions_ready: true,
     },
-    shell: {
-      enabled: true,
-      ready: true,
-      pending: null,
-      auto_approve_remaining_seconds: 0,
-      auto_approve_until_revoked: true,
-      active_request_id: null,
-      handles: [],
-      controllers: {},
-    },
-  },
-  consent: {},
-  permissions: {
-    accessibility: 'granted',
-    screen_recording: 'granted',
-    gui_permissions_ready: true,
-  },
-  relaunchRequired: false,
-  browserExtension: null,
-});
+    relaunchRequired: false,
+    browserExtension: null,
+  });
 
-const installMacBridge = () => {
-  const snapshot = makeReadySnapshot();
+const installMacBridge = (homeserver?: string, userId?: string) => {
+  const snapshot = makeReadySnapshot(homeserver, userId);
   const showMainWindow = vi.fn(async () => ({ ok: true as const, value: undefined }));
   const desktopAccess: DesktopAccessBridge = {
     beginSetup: vi.fn(async () => ({ ok: true as const, value: undefined })),
@@ -534,7 +533,6 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
   it.each([1, 2] as const)(
     'completes a version %i browser-to-Mac invite after independent verification',
     async (version) => {
-      const { desktopAccess, snapshot } = installMacBridge();
       const server = version === 2 ? 'matrix.example.org' : 'example.org';
       const homeserver = `https://${server}`;
       const onServer = (device: DeviceSpec): DeviceSpec => ({
@@ -550,8 +548,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const mac = net.makeNode(macDevice, homeserver);
       const browser = net.makeNode(browserDevice, homeserver);
       const agent = net.makeNode(agentDevice, homeserver);
-      if (snapshot.status)
-        Object.assign(snapshot.status.pairing, { homeserver, user_id: macDevice.userId });
+      const { desktopAccess } = installMacBridge(homeserver, macDevice.userId);
       const verifyOnMac = vi.fn<NonNullable<DesktopBridge['provisioningRequest']>>(
         async ({ url }) => ({
           ok: true,

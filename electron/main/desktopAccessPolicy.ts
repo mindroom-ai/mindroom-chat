@@ -24,7 +24,6 @@ export type DesktopBridgeClient = {
   stop(): Promise<void>;
   isRunning(): boolean;
   lastStatus(): DesktopAccessDeviceStatus | null;
-  supportsMultiAccount?(): boolean;
   request<T = Record<string, unknown>>(
     action: string,
     parameters?: Record<string, unknown>,
@@ -443,143 +442,49 @@ export const applyUpdateLimits = async (
   }
 };
 
-const UNSUPPORTED_BROWSER_FIELD_RE = /unsupported|unexpected|unknown field|extra/i;
-
-export const isUnsupportedBrowserFieldError = (error: unknown): boolean =>
-  error instanceof DesktopHelperError &&
-  error.code === 'invalid_request' &&
-  UNSUPPORTED_BROWSER_FIELD_RE.test(error.message);
-
-export const resetLegacyAccountConfig = async (ctx: PolicyContext): Promise<void> => {
-  const { config } = ctx.getLatest() ?? (await ctx.getStatus());
-  // The pinned helper merges omitted browser fields, including its network policy.
-  await ctx.client.request('set_browser_config', {
-    expected_revision: config.revision,
-    browser: {
-      enabled: false,
-      mode: 'extension',
-      cdp_url: null,
-      profile_dir: null,
-      executable_path: null,
-      user_data_dir: null,
-      allow_private_networks: false,
-      allow_loopback: false,
-    },
-  });
-  await configureAndStart(ctx, {
-    apps: [],
-    roots: [],
-    shellEnabled: false,
-    finish: false,
-    start: false,
-  });
-};
-
-export type ApplySetBrowserConfigResult = {
-  modeFallback: boolean;
-  modeSent: boolean;
-};
-
 export const applySetBrowserConfig = async (
   ctx: PolicyContext,
-  req: DesktopAccessSetBrowserConfigRequest,
-  options?: { allowMode?: boolean }
-): Promise<ApplySetBrowserConfigResult> => {
+  req: DesktopAccessSetBrowserConfigRequest
+): Promise<void> => {
   const before = ctx.getLatest() ?? (await ctx.getStatus());
-  let status = before;
-  const currentAllowLoopback =
-    typeof status.browser?.allow_loopback === 'boolean' ? status.browser.allow_loopback : null;
-  const helperSupportsLoopback = currentAllowLoopback !== null;
-  if (req.allowLoopback !== undefined && !helperSupportsLoopback) {
-    throw new DesktopHelperError(
-      'UNSUPPORTED',
-      'Update MindRoom Desktop Helper to configure localhost and loopback browser access.'
-    );
-  }
-  const wasRunning = isBridgeRunning(status);
-
-  const legacyBrowserPayload = {
-    enabled: req.enabled,
-    executable_path: status.browser?.executable_path ?? null,
-    user_data_dir: status.browser?.user_data_dir ?? null,
-  };
-
-  const allowMode = options?.allowMode ?? true;
-  const helperSupportsMode = status.browser?.mode !== undefined && status.browser.mode !== null;
-  const shouldSendMode =
-    allowMode && (helperSupportsMode || req.mode !== undefined || req.cdpUrl !== undefined);
-  const nextMode = req.mode ?? status.browser?.mode ?? 'profile';
-  const nextCdpUrl =
-    nextMode === 'cdp'
-      ? req.cdpUrl !== undefined
-        ? req.cdpUrl
-        : (status.browser?.cdp_url ?? null)
-      : req.cdpUrl !== undefined
-        ? req.cdpUrl
-        : null;
-  const loopbackPayload = helperSupportsLoopback
-    ? { allow_loopback: req.allowLoopback ?? currentAllowLoopback }
-    : {};
-
-  const fullBrowserPayload = {
-    ...legacyBrowserPayload,
-    mode: nextMode,
-    cdp_url: nextCdpUrl,
-    ...loopbackPayload,
-  };
-
-  const restartIfNeeded = async (
-    currentStatus: DesktopAccessHelperStatus
-  ): Promise<DesktopAccessHelperStatus> => {
+  const wasRunning = isBridgeRunning(before);
+  const browser = before.browser;
+  const mode = req.mode ?? browser?.mode ?? 'extension';
+  const restartIfNeeded = async (): Promise<void> => {
+    const current = ctx.getLatest() ?? (await ctx.getStatus());
     if (
       !wasRunning ||
-      isBridgeRunning(currentStatus) ||
-      !currentStatus.config.enabled ||
-      !hasLocalCapability(currentStatus.config)
-    ) {
-      return currentStatus;
-    }
-    await ctx.client.request('start', {});
-    const started = ctx.getLatest() ?? (await ctx.getStatus());
-    await restoreLiveFullGrants(ctx, before, started);
-    return ctx.getLatest() ?? started;
+      isBridgeRunning(current) ||
+      !current.config.enabled ||
+      !hasLocalCapability(current.config)
+    )
+      return;
+    await ctx.client.request('start');
+    await restoreLiveFullGrants(ctx, before, ctx.getLatest() ?? (await ctx.getStatus()));
   };
 
-  if (wasRunning) {
-    await ctx.client.request('stop', {});
-    status = ctx.getLatest() ?? (await ctx.getStatus());
-  }
-
-  let modeFallback = false;
-  let modeSent = false;
+  if (wasRunning) await ctx.client.request('stop');
   try {
-    const sendConfig = async (browser: Record<string, unknown>): Promise<void> => {
-      await ctx.client.request('set_browser_config', {
-        expected_revision: status.config.revision,
-        browser,
-      });
-      status = ctx.getLatest() ?? (await ctx.getStatus());
-    };
-
-    if (shouldSendMode) {
-      try {
-        await sendConfig(fullBrowserPayload);
-        modeSent = true;
-      } catch (error) {
-        if (helperSupportsLoopback || !isUnsupportedBrowserFieldError(error)) throw error;
-        status = ctx.getLatest() ?? (await ctx.getStatus());
-        await sendConfig(legacyBrowserPayload);
-        modeFallback = true;
-      }
-    } else {
-      await sendConfig({ ...legacyBrowserPayload, ...loopbackPayload });
-    }
+    const current = ctx.getLatest() ?? (await ctx.getStatus());
+    await ctx.client.request('set_browser_config', {
+      expected_revision: current.config.revision,
+      browser: {
+        enabled: req.enabled,
+        mode,
+        cdp_url:
+          req.cdpUrl !== undefined
+            ? req.cdpUrl
+            : mode === 'cdp'
+              ? (browser?.cdp_url ?? null)
+              : null,
+        executable_path: browser?.executable_path ?? null,
+        user_data_dir: browser?.user_data_dir ?? null,
+        allow_loopback: req.allowLoopback ?? browser?.allow_loopback ?? false,
+      },
+    });
   } catch (error) {
-    const latest = ctx.getLatest() ?? status;
-    await restartIfNeeded(latest).catch(() => undefined);
+    await restartIfNeeded().catch(() => undefined);
     throw error;
   }
-
-  await restartIfNeeded(status);
-  return { modeFallback, modeSent };
+  await restartIfNeeded();
 };

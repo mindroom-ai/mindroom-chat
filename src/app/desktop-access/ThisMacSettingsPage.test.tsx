@@ -1,3 +1,5 @@
+import { scopeDesktopAccessSnapshot, type ScopedDesktopAccess } from '../lib/desktopAccessStatus';
+import { withTestAccount } from '../lib/desktopAccessTestFixtures';
 // @vitest-environment jsdom
 import type { ComponentProps } from 'react';
 import type { FocusTrap } from 'focus-trap-react';
@@ -73,108 +75,103 @@ import { ThisMacSettingsPage } from './ThisMacSettingsPage';
 
 const ACCOUNT_KEY = desktopAccountKey('https://matrix.example.org', '@alice:example.org');
 
-const makeSnapshot = (overrides?: Partial<DesktopAccessSnapshot>): DesktopAccessSnapshot => ({
-  supportsMultiAccount: false,
-  hasRevocableAccess: true,
-  accounts: {},
-  availability: 'available',
-  helperRunning: true,
-  helperError: null,
-  status: {
-    config: {
-      state: 'ready',
-      revision: 3,
-      enabled: true,
-      controllers: [
-        {
-          controller_key: 'ctrl:code',
-          pairing_id: 'pair-code',
-          user_id: '@mindroom_code:example.org',
-          device_id: 'DEV1',
-          ed25519: 'ED1',
-          allowed_requester_ids: ['@alice:example.org'],
-          allowed_agent_names: ['code'],
-        },
-        {
-          controller_key: 'ctrl:research',
-          pairing_id: 'pair-research',
-          user_id: '@mindroom_research:example.org',
-          device_id: 'DEV2',
-          ed25519: 'ED2',
-          allowed_requester_ids: ['@alice:example.org'],
-          allowed_agent_names: ['research'],
-        },
-      ],
-      allowed_app_ids: ['primary-screen'],
-      file_roots: ['/Users/alice/Notes'],
-      shell_enabled: true,
+const makeSnapshot = (overrides?: Partial<ScopedDesktopAccess>): ScopedDesktopAccess =>
+  withTestAccount({
+    availability: 'available',
+    helperRunning: true,
+    helperError: null,
+    helperVersion: '2.0.1',
+    browserExtensionPeer: null,
+    status: {
+      config: {
+        state: 'ready',
+        revision: 3,
+        enabled: true,
+        controllers: [
+          {
+            controller_key: 'ctrl:code',
+            pairing_id: 'pair-code',
+            user_id: '@mindroom_code:example.org',
+            device_id: 'DEV1',
+            ed25519: 'ED1',
+            allowed_requester_ids: ['@alice:example.org'],
+            allowed_agent_names: ['code'],
+          },
+          {
+            controller_key: 'ctrl:research',
+            pairing_id: 'pair-research',
+            user_id: '@mindroom_research:example.org',
+            device_id: 'DEV2',
+            ed25519: 'ED2',
+            allowed_requester_ids: ['@alice:example.org'],
+            allowed_agent_names: ['research'],
+          },
+        ],
+        allowed_app_ids: ['primary-screen'],
+        file_roots: ['/Users/alice/Notes'],
+        shell_enabled: true,
+      },
+      pairing: {
+        state: 'ready',
+        session_state: 'ready',
+        homeserver: 'https://matrix.example.org',
+        user_id: '@alice:example.org',
+        device_id: 'HELPERDEV',
+      },
+
+      bridge: { state: 'control', active_action: null, last_error: 'temporary hiccup' },
+      authority: {
+        control_available: true,
+        lease_remaining_seconds: 0,
+        control_scope: 'computer',
+        controllers: {},
+      },
+      shell: {
+        enabled: true,
+        ready: true,
+        pending: null,
+        auto_approve_remaining_seconds: 0,
+        auto_approve_until_revoked: true,
+        active_request_id: null,
+        handles: [
+          {
+            handle: 'sh-42',
+            command: 'printf \\n\x1b',
+            state: 'running',
+            started_at_ms: 1700000000000,
+          },
+        ],
+        controllers: {},
+      },
+      browser: {
+        configured: false,
+        mode: 'profile',
+        cdp_url: null,
+        allow_loopback: null,
+        executable_path: null,
+        user_data_dir: null,
+        runtime: 'available',
+        extension: 'disabled',
+        reconnect_token_configured: false,
+        last_error: null,
+        stable_targeting: false,
+      },
     },
-    pairing: {
-      state: 'ready',
-      session_state: 'ready',
-      homeserver: 'https://matrix.example.org',
-      user_id: '@alice:example.org',
-      device_id: 'HELPERDEV',
-    },
-    helper: { state: 'running', version: '2.0.1' },
-    bridge: { state: 'control', active_action: null, last_error: 'temporary hiccup' },
-    authority: {
-      control_available: true,
-      lease_remaining_seconds: 0,
-      control_scope: 'computer',
-      controllers: {},
+    consent: {
+      'ctrl:code': { mode: 'full', grantedAt: 1000, agentName: 'code' },
     },
     permissions: {
       accessibility: 'granted',
       screen_recording: 'missing',
       gui_permissions_ready: false,
     },
-    shell: {
-      enabled: true,
-      ready: true,
-      pending: null,
-      auto_approve_remaining_seconds: 0,
-      auto_approve_until_revoked: true,
-      active_request_id: null,
-      handles: [
-        {
-          handle: 'sh-42',
-          command: 'printf \\n\x1b',
-          state: 'running',
-          started_at_ms: 1700000000000,
-        },
-      ],
-      controllers: {},
-    },
-    browser: {
-      configured: false,
-      mode: 'profile',
-      cdp_url: null,
-      allow_loopback: null,
-      executable_path: null,
-      user_data_dir: null,
-      runtime: 'available',
-      extension: 'disabled',
-      reconnect_token_configured: false,
-      last_error: null,
-      stable_targeting: false,
-      extensionPeer: null,
-    },
-  },
-  consent: {
-    'ctrl:code': { mode: 'full', grantedAt: 1000, agentName: 'code' },
-  },
-  permissions: {
-    accessibility: 'granted',
-    screen_recording: 'missing',
-    gui_permissions_ready: false,
-  },
-  relaunchRequired: false,
-  browserExtension: null,
-  ...overrides,
-});
+    relaunchRequired: false,
+    browserExtension: null,
+    ...overrides,
+  });
 
 const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBridge => {
+  let { status } = scopeDesktopAccessSnapshot(snapshot, ACCOUNT_KEY);
   const access: DesktopAccessBridge = {
     status: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     beginSetup: vi.fn(async () => ({ ok: true as const, value: undefined })),
@@ -187,19 +184,18 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
     revokeAccount: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     revokeAll: vi.fn(async () => ({
       ok: true as const,
-      value: {
+      value: withTestAccount({
         ...snapshot,
-        hasRevocableAccess: false,
         consent: {},
-        status: snapshot.status
+        status: status
           ? {
-              ...snapshot.status,
-              config: { ...snapshot.status.config, controllers: [] },
-              bridge: { ...snapshot.status.bridge, state: 'stopped' as const },
-              shell: { ...snapshot.status.shell, handles: [] },
+              ...status,
+              config: { ...status.config, controllers: [] },
+              bridge: { ...status.bridge, state: 'stopped' as const },
+              shell: { ...status.shell, handles: [] },
             }
           : null,
-      },
+      }),
     })),
     requestPermission: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
@@ -208,15 +204,14 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
     decideShell: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     killShellHandle: vi.fn(async () => ({
       ok: true as const,
-      value: {
+      value: withTestAccount({
         ...snapshot,
-        status: snapshot.status
-          ? { ...snapshot.status, shell: { ...snapshot.status.shell, handles: [] } }
-          : null,
-      },
+        status: status ? { ...status, shell: { ...status.shell, handles: [] } } : null,
+        consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
+      }),
     })),
     setBrowserConfig: vi.fn(async (req: DesktopAccessSetBrowserConfigRequest) => {
-      const prevBrowser = snapshot.status?.browser ?? {
+      const prevBrowser = status?.browser ?? {
         configured: false,
         mode: null,
         cdp_url: null,
@@ -228,54 +223,65 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
         reconnect_token_configured: false,
         last_error: null,
         stable_targeting: false,
-        extensionPeer: null,
       };
       const nextMode = req.mode !== undefined ? req.mode : prevBrowser.mode;
-      snapshot = {
-        ...snapshot,
-        status: snapshot.status
-          ? {
-              ...snapshot.status,
-              browser: {
-                ...prevBrowser,
-                configured: req.enabled,
-                mode: nextMode,
-                cdp_url: req.cdpUrl !== undefined ? req.cdpUrl : prevBrowser.cdp_url,
-                allow_loopback:
-                  req.allowLoopback !== undefined ? req.allowLoopback : prevBrowser.allow_loopback,
-                extension: req.enabled ? 'disconnected' : 'disabled',
-              },
-            }
-          : null,
+      status = status
+        ? {
+            ...status,
+            browser: {
+              ...prevBrowser,
+              configured: req.enabled,
+              mode: nextMode,
+              cdp_url: req.cdpUrl !== undefined ? req.cdpUrl : prevBrowser.cdp_url,
+              allow_loopback:
+                req.allowLoopback !== undefined ? req.allowLoopback : prevBrowser.allow_loopback,
+              extension: req.enabled ? 'disconnected' : 'disabled',
+            },
+          }
+        : null;
+      return {
+        ok: true as const,
+        value: withTestAccount({
+          ...snapshot,
+          status,
+          consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
+        }),
       };
-      return { ok: true as const, value: snapshot };
     }),
     browserConnect: vi.fn(async () => {
-      snapshot = {
-        ...snapshot,
-        status: snapshot.status?.browser
-          ? {
-              ...snapshot.status,
-              browser: { ...snapshot.status.browser, extension: 'connected' },
-            }
-          : snapshot.status,
+      status = status?.browser
+        ? {
+            ...status,
+            browser: { ...status.browser, extension: 'connected' },
+          }
+        : status;
+      return {
+        ok: true as const,
+        value: withTestAccount({
+          ...snapshot,
+          status,
+          consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
+        }),
       };
-      return { ok: true as const, value: snapshot };
     }),
     browserDisconnect: vi.fn(async () => {
-      snapshot = {
-        ...snapshot,
-        status: snapshot.status?.browser
-          ? {
-              ...snapshot.status,
-              browser: {
-                ...snapshot.status.browser,
-                extension: snapshot.status.browser.configured ? 'disconnected' : 'disabled',
-              },
-            }
-          : snapshot.status,
+      status = status?.browser
+        ? {
+            ...status,
+            browser: {
+              ...status.browser,
+              extension: status.browser.configured ? 'disconnected' : 'disabled',
+            },
+          }
+        : status;
+      return {
+        ok: true as const,
+        value: withTestAccount({
+          ...snapshot,
+          status,
+          consent: snapshot.accounts[ACCOUNT_KEY]?.consent ?? {},
+        }),
       };
-      return { ok: true as const, value: snapshot };
     }),
     openBrowserExtensionDir: vi.fn(async () => ({
       ok: true as const,
@@ -323,106 +329,6 @@ afterEach(() => {
 });
 
 describe('ThisMacSettingsPage', () => {
-  it('keeps device-wide revocation enabled for unclaimed controllers without showing account controls', async () => {
-    const snapshot = makeSnapshot({ supportsMultiAccount: true, accounts: {}, consent: {} });
-    const status = snapshot.status!;
-    status.pairing = {
-      ...status.pairing,
-      session_state: 'invalid',
-      homeserver: null,
-      user_id: null,
-      device_id: null,
-    };
-    status.bridge.state = 'stopped';
-    const access = installDesktopAccess(snapshot);
-
-    render(
-      <Provider store={createStore()}>
-        <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
-        </ScreenSizeProvider>
-      </Provider>
-    );
-
-    const revoke = await screen.findByRole('button', { name: 'Revoke Access for All Accounts' });
-    expect(revoke.hasAttribute('disabled')).toBe(false);
-    expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
-    fireEvent.click(revoke);
-    await waitFor(() => expect(access.revokeAll).toHaveBeenCalledExactlyOnceWith());
-  });
-
-  it.each([false, true])(
-    'uses device revocability even when the signed-in slot has no pairings (%s)',
-    async (hasRevocableAccess) => {
-      const status = makeSnapshot().status!;
-      status.config.controllers = [];
-      status.config.enabled = false;
-      status.bridge.state = 'stopped';
-      const access = installDesktopAccess(
-        makeSnapshot({
-          supportsMultiAccount: true,
-          hasRevocableAccess,
-          accounts: {
-            [ACCOUNT_KEY]: {
-              accountKey: ACCOUNT_KEY,
-              homeserver: mocks.mx.getHomeserverUrl(),
-              userId: mocks.mx.getUserId()!,
-              status,
-              consent: {},
-            },
-          },
-          status,
-          consent: {},
-        })
-      );
-
-      render(
-        <Provider store={createStore()}>
-          <ScreenSizeProvider value={ScreenSize.Desktop}>
-            <ThisMacSettingsPage requestClose={vi.fn()} />
-          </ScreenSizeProvider>
-        </Provider>
-      );
-
-      const revoke = await screen.findByRole('button', { name: 'Revoke Access for All Accounts' });
-      expect(revoke.hasAttribute('disabled')).toBe(!hasRevocableAccess);
-      expect(screen.queryByText('Other accounts on this Mac')).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
-      if (hasRevocableAccess) {
-        fireEvent.click(revoke);
-        await waitFor(() => expect(access.revokeAll).toHaveBeenCalledExactlyOnceWith());
-        expect(access.revokeAccount).not.toHaveBeenCalled();
-      }
-    }
-  );
-
-  it('shows and can revoke a different Matrix account on the legacy helper', async () => {
-    const snapshot = makeSnapshot();
-    const homeserver = 'https://other.example.org';
-    const userId = '@other:example.org';
-    Object.assign(snapshot.status!.pairing, { homeserver, user_id: userId });
-    const access = installDesktopAccess(snapshot);
-
-    render(
-      <Provider store={createStore()}>
-        <ScreenSizeProvider value={ScreenSize.Desktop}>
-          <ThisMacSettingsPage requestClose={vi.fn()} />
-        </ScreenSizeProvider>
-      </Provider>
-    );
-
-    expect(await screen.findByText('Other accounts on this Mac')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
-    fireEvent.click(
-      screen.getByRole('button', { name: `Revoke access for ${userId} (${homeserver})` })
-    );
-    await waitFor(() =>
-      expect(access.revokeAccount).toHaveBeenCalledExactlyOnceWith(
-        desktopAccountKey(homeserver, userId)
-      )
-    );
-  });
-
   it('shows other slot state without exposing its controls, and revokes only the chosen account', async () => {
     const mine = makeSnapshot();
     const myStatus = mine.status!;
@@ -494,7 +400,7 @@ describe('ThisMacSettingsPage', () => {
     const deviceSnapshot: DesktopAccessSnapshot = {
       ...other,
       accounts,
-      supportsMultiAccount: true,
+
       browserExtension: {
         extensionId: 'test-extension',
         extensionDir: '/tmp/test-browser-extension',
@@ -514,10 +420,8 @@ describe('ThisMacSettingsPage', () => {
       ok: true,
       value: {
         ...deviceSnapshot,
-        hasRevocableAccess: false,
+
         accounts: {},
-        status: null,
-        consent: {},
       },
     });
 
@@ -766,7 +670,7 @@ describe('ThisMacSettingsPage', () => {
     expect(screen.getByText('HELPERDEV')).toBeTruthy();
     expect(screen.getByText('temporary hiccup')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke All Access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke Access for All Accounts' }));
     await waitFor(() => {
       expect(access.revokeAll).toHaveBeenCalledTimes(1);
     });
@@ -795,7 +699,6 @@ describe('ThisMacSettingsPage', () => {
   it('renders the focusId="thisMacRevokeAll" tile with a disabled button before any agent is paired', async () => {
     installDesktopAccess(
       makeSnapshot({
-        hasRevocableAccess: false,
         consent: {},
         status: {
           ...makeSnapshot().status!,
@@ -818,7 +721,7 @@ describe('ThisMacSettingsPage', () => {
     expect(await screen.findByText('No agents paired yet')).toBeTruthy();
     const tile = document.querySelector('[data-setting-id="thisMacRevokeAll"]');
     expect(tile).not.toBeNull();
-    const revokeBtn = screen.getByRole('button', { name: 'Revoke All Access' });
+    const revokeBtn = screen.getByRole('button', { name: 'Revoke Access for All Accounts' });
     expect((revokeBtn as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -835,7 +738,7 @@ describe('ThisMacSettingsPage', () => {
     );
 
     expect(await screen.findByText('Not available on this Mac')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Revoke All Access' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Revoke Access for All Accounts' })).toBeNull();
   });
 
   it('supports enabling browser control, switching to Local CDP with loopback validation, and Connect/Disconnect controls', async () => {
@@ -960,12 +863,10 @@ describe('ThisMacSettingsPage', () => {
       configured: true,
       mode: 'extension',
       extension: 'disconnected',
-      extensionPeer: hub,
     };
     const access = installDesktopAccess({
       ...snapshot,
-      supportsMultiAccount: true,
-      status: null,
+
       accounts: {
         [ACCOUNT_KEY]: {
           accountKey: ACCOUNT_KEY,
@@ -1047,7 +948,6 @@ describe('ThisMacSettingsPage', () => {
             reconnect_token_configured: false,
             last_error: null,
             stable_targeting: false,
-            extensionPeer: null,
           },
         },
       })
@@ -1110,7 +1010,6 @@ describe('ThisMacSettingsPage', () => {
               reconnect_token_configured: false,
               last_error: 'Bundled Playwright runtime unavailable',
               stable_targeting: false,
-              extensionPeer: null,
             },
           },
         })
@@ -1153,15 +1052,15 @@ describe('ThisMacSettingsPage', () => {
             reconnect_token_configured: false,
             last_error: null,
             stable_targeting: true,
-            extensionPeer: {
-              state: 'waiting',
-              browserName: null,
-              extensionVersion: null,
-              paused: false,
-              attachedTabCount: 0,
-              connectedBrowsers: [],
-            },
           },
+        },
+        browserExtensionPeer: {
+          state: 'waiting',
+          browserName: null,
+          extensionVersion: null,
+          paused: false,
+          attachedTabCount: 0,
+          connectedBrowsers: [],
         },
         browserExtension: {
           extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
@@ -1182,7 +1081,11 @@ describe('ThisMacSettingsPage', () => {
       </Provider>
     );
 
-    const statusBadge = await screen.findByRole('status');
+    const statusBadge = await within(
+      await screen
+        .findByText('Browser extension on this Mac')
+        .then((heading) => heading.parentElement!)
+    ).findByRole('status');
     expect(statusBadge.textContent).toBe('Waiting for extension');
     expect(screen.getByText('Chrome: EACCES permission denied')).toBeTruthy();
 
@@ -1240,15 +1143,15 @@ describe('ThisMacSettingsPage', () => {
             reconnect_token_configured: true,
             last_error: null,
             stable_targeting: true,
-            extensionPeer: {
-              state: 'connected',
-              browserName: 'Brave',
-              extensionVersion: '0.1.0',
-              paused: false,
-              attachedTabCount: 2,
-              connectedBrowsers: ['Brave'],
-            },
           },
+        },
+        browserExtensionPeer: {
+          state: 'connected',
+          browserName: 'Brave',
+          extensionVersion: '0.1.0',
+          paused: false,
+          attachedTabCount: 2,
+          connectedBrowsers: ['Brave'],
         },
         browserExtension: {
           extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
@@ -1268,9 +1171,15 @@ describe('ThisMacSettingsPage', () => {
       </Provider>
     );
 
-    expect((await screen.findByRole('status')).textContent).toBe(
-      'Extension connected (Brave) · 2 tabs attached'
-    );
+    expect(
+      (
+        await within(
+          await screen
+            .findByText('Browser extension on this Mac')
+            .then((heading) => heading.parentElement!)
+        ).findByRole('status')
+      ).textContent
+    ).toBe('Extension connected (Brave) · 2 tabs attached');
     expect(document.querySelector('details')?.open).toBe(false);
 
     // Singular tab count uses the _one plural form.
@@ -1291,15 +1200,15 @@ describe('ThisMacSettingsPage', () => {
             reconnect_token_configured: true,
             last_error: null,
             stable_targeting: true,
-            extensionPeer: {
-              state: 'connected',
-              browserName: 'Brave',
-              extensionVersion: '0.1.0',
-              paused: false,
-              attachedTabCount: 1,
-              connectedBrowsers: ['Brave'],
-            },
           },
+        },
+        browserExtensionPeer: {
+          state: 'connected',
+          browserName: 'Brave',
+          extensionVersion: '0.1.0',
+          paused: false,
+          attachedTabCount: 1,
+          connectedBrowsers: ['Brave'],
         },
         browserExtension: {
           extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
@@ -1319,9 +1228,15 @@ describe('ThisMacSettingsPage', () => {
       </Provider>
     );
 
-    expect((await screen.findByRole('status')).textContent).toBe(
-      'Extension connected (Brave) · 1 tab attached'
-    );
+    expect(
+      (
+        await within(
+          await screen
+            .findByText('Browser extension on this Mac')
+            .then((heading) => heading.parentElement!)
+        ).findByRole('status')
+      ).textContent
+    ).toBe('Extension connected (Brave) · 1 tab attached');
 
     // Paused extension shows amber paused status and keeps guide collapsed.
     cleanup();
@@ -1341,15 +1256,15 @@ describe('ThisMacSettingsPage', () => {
             reconnect_token_configured: true,
             last_error: null,
             stable_targeting: true,
-            extensionPeer: {
-              state: 'connected',
-              browserName: 'Brave',
-              extensionVersion: '0.1.0',
-              paused: true,
-              attachedTabCount: 1,
-              connectedBrowsers: ['Brave'],
-            },
           },
+        },
+        browserExtensionPeer: {
+          state: 'connected',
+          browserName: 'Brave',
+          extensionVersion: '0.1.0',
+          paused: true,
+          attachedTabCount: 1,
+          connectedBrowsers: ['Brave'],
         },
         browserExtension: {
           extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
@@ -1369,7 +1284,15 @@ describe('ThisMacSettingsPage', () => {
       </Provider>
     );
 
-    expect((await screen.findByRole('status')).textContent).toBe('Extension paused (Brave)');
+    expect(
+      (
+        await within(
+          await screen
+            .findByText('Browser extension on this Mac')
+            .then((heading) => heading.parentElement!)
+        ).findByRole('status')
+      ).textContent
+    ).toBe('Extension paused (Brave)');
     expect(document.querySelector('details')?.open).toBe(false);
   });
 
@@ -1436,16 +1359,16 @@ describe('ThisMacSettingsPage', () => {
             configured: true,
             mode: 'extension',
             extension: 'connected',
-            extensionPeer: {
-              state: 'connected',
-              browserName: 'Brave',
-              extensionVersion: '1.9',
-              paused: false,
-              attachedTabCount: 0,
-              connectedBrowsers: ['Brave'],
-              ...peer,
-            },
           },
+        },
+        browserExtensionPeer: {
+          state: 'connected',
+          browserName: 'Brave',
+          extensionVersion: '1.9',
+          paused: false,
+          attachedTabCount: 0,
+          connectedBrowsers: ['Brave'],
+          ...peer,
         },
         browserExtension: {
           extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
@@ -1466,7 +1389,15 @@ describe('ThisMacSettingsPage', () => {
       </Provider>
     );
 
-    expect((await screen.findByRole('status')).textContent).toBe('Extension connected (Brave)');
+    expect(
+      (
+        await within(
+          await screen
+            .findByText('Browser extension on this Mac')
+            .then((heading) => heading.parentElement!)
+        ).findByRole('status')
+      ).textContent
+    ).toBe('Extension connected (Brave)');
     if (!installed) {
       expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([syncError]);
       return;
@@ -1507,7 +1438,6 @@ describe('ThisMacSettingsPage', () => {
             reconnect_token_configured: false,
             last_error: null,
             stable_targeting: false,
-            extensionPeer: null,
           },
         },
         browserExtension: {
@@ -1528,7 +1458,15 @@ describe('ThisMacSettingsPage', () => {
       </Provider>
     );
 
-    expect((await screen.findByRole('status')).textContent).toBe('Extension unavailable');
+    expect(
+      (
+        await within(
+          await screen
+            .findByText('Browser extension on this Mac')
+            .then((heading) => heading.parentElement!)
+        ).findByRole('status')
+      ).textContent
+    ).toBe('Extension unavailable');
     expect(screen.getByText('Update MindRoom to get the browser extension.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Copy Path' })).toBeNull();
@@ -1552,7 +1490,6 @@ describe('ThisMacSettingsPage', () => {
             reconnect_token_configured: false,
             last_error: null,
             stable_targeting: false,
-            extensionPeer: null,
           },
         },
         browserExtension: {
@@ -1573,7 +1510,15 @@ describe('ThisMacSettingsPage', () => {
       </Provider>
     );
 
-    expect((await screen.findByRole('status')).textContent).toBe('Extension unavailable');
+    expect(
+      (
+        await within(
+          await screen
+            .findByText('Browser extension on this Mac')
+            .then((heading) => heading.parentElement!)
+        ).findByRole('status')
+      ).textContent
+    ).toBe('Extension unavailable');
     expect(screen.getByText('EACCES: cannot write browser-extension directory')).toBeTruthy();
     expect(screen.queryByText('Update MindRoom to get the browser extension.')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
@@ -1597,7 +1542,6 @@ describe('ThisMacSettingsPage', () => {
             reconnect_token_configured: false,
             last_error: null,
             stable_targeting: true,
-            extensionPeer: null,
           },
         },
         browserExtension: {

@@ -85,7 +85,6 @@ const FINISH_KEYS = new Set([
 ]);
 const LIMITS_KEYS = new Set([...FINISH_KEYS, 'revokeControl', 'revokeShell', 'resumeOnly']);
 const DECIDE_SHELL_KEYS = new Set([
-  'commandId',
   'approvalId',
   'approved',
   'autoApproveSeconds',
@@ -133,17 +132,17 @@ export const parseLoginRequest = (raw: unknown): DesktopAccessLoginRequest | und
   ) {
     return undefined;
   }
-  const userId = optString(raw.userId);
+  const userId = nonEmptyString(raw.userId);
   const loginToken = optString(raw.loginToken);
   const replace = optBool(raw.replace);
   const cloudflareAccess = optBool(raw.cloudflareAccess);
-  if (userId === null || loginToken === null || replace === null || cloudflareAccess === null) {
+  if (!userId || loginToken === null || replace === null || cloudflareAccess === null) {
     return undefined;
   }
   return {
     homeserver,
     method,
-    ...(userId !== undefined ? { userId } : {}),
+    userId,
     ...(loginToken !== undefined ? { loginToken } : {}),
     ...(replace !== undefined ? { replace } : {}),
     ...(cloudflareAccess !== undefined ? { cloudflareAccess } : {}),
@@ -256,9 +255,8 @@ export const parseUpdateLimitsRequest = (
 
 export const parseDecideShellRequest = (raw: unknown): DesktopShellDecisionRequest | undefined => {
   if (!isPlainObject(raw) || !hasOnlyKeys(raw, DECIDE_SHELL_KEYS)) return undefined;
-  const commandId = nonEmptyString(raw.commandId);
-  const approvalId = optString(raw.approvalId);
-  if (!commandId || approvalId === null || typeof raw.approved !== 'boolean') return undefined;
+  const approvalId = nonEmptyString(raw.approvalId);
+  if (!approvalId || typeof raw.approved !== 'boolean') return undefined;
   const secondsRaw = raw.autoApproveSeconds;
   const autoApproveSeconds =
     secondsRaw === undefined
@@ -277,8 +275,7 @@ export const parseDecideShellRequest = (raw: unknown): DesktopShellDecisionReque
     return undefined;
   }
   return {
-    commandId,
-    ...(approvalId ? { approvalId } : {}),
+    approvalId,
     approved: raw.approved,
     autoApproveSeconds,
     ...(untilRevoked ? { autoApproveUntilRevoked: true } : {}),
@@ -309,14 +306,13 @@ export const parseBrowserConfigRequest = (
   };
 };
 
-const parseAccountArgs = (args: unknown[]): [accountKey?: string] | undefined => {
-  if (args.length === 0) return [];
+const parseAccountArgs = (args: unknown[]): [accountKey: string] | undefined => {
   return args.length === 1 && isDesktopAccountKey(args[0]) ? [args[0]] : undefined;
 };
 
 const parseScopedArgs =
   <A>(parse: (value: unknown) => A | undefined) =>
-  ([raw, ...rest]: unknown[]): [request: A, accountKey?: string] | undefined => {
+  ([raw, ...rest]: unknown[]): [request: A, accountKey: string] | undefined => {
     const accountArgs = parseAccountArgs(rest);
     if (!accountArgs) return undefined;
     const request = parse(raw);

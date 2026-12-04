@@ -2,7 +2,9 @@ import { Menu, Tray, nativeImage } from 'electron';
 import {
   fullAccessControlState,
   hasActiveControlAuthority,
+  needsDesktopAccessRevoke,
   scopeDesktopAccessSnapshot,
+  type ScopedDesktopAccess,
 } from '../../src/app/lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../../src/app/lib/desktopBridge';
 
@@ -17,11 +19,11 @@ export type DesktopAccessTrayCallbacks = {
 };
 
 export type DesktopAccessTrayHandle = {
-  sync(snapshot: DesktopAccessSnapshot, hasSavedConsent?: boolean): void;
+  sync(snapshot: DesktopAccessSnapshot): void;
   destroy(): void;
 };
 
-const isBridgeActive = (snapshot: DesktopAccessSnapshot): boolean => {
+const isBridgeActive = (snapshot: ScopedDesktopAccess): boolean => {
   const state = snapshot.status?.bridge.state;
   return (
     snapshot.helperRunning &&
@@ -29,14 +31,10 @@ const isBridgeActive = (snapshot: DesktopAccessSnapshot): boolean => {
   );
 };
 
-const accountSnapshots = (snapshot: DesktopAccessSnapshot): DesktopAccessSnapshot[] => {
-  const keys = Object.keys(snapshot.accounts ?? {});
-  return keys.length > 0
-    ? keys.map((key) => scopeDesktopAccessSnapshot(snapshot, key))
-    : [snapshot];
-};
+const accountSnapshots = (snapshot: DesktopAccessSnapshot): ScopedDesktopAccess[] =>
+  Object.keys(snapshot.accounts).map((key) => scopeDesktopAccessSnapshot(snapshot, key));
 
-const fullAccessAgentNames = (accounts: DesktopAccessSnapshot[]): string[] => {
+const fullAccessAgentNames = (accounts: ScopedDesktopAccess[]): string[] => {
   const names: string[] = [];
   const seen = new Set<string>();
   const add = (name: string | undefined): void => {
@@ -62,7 +60,7 @@ const fullAccessAgentNames = (accounts: DesktopAccessSnapshot[]): string[] => {
   return names;
 };
 
-const formatAccountStatusLabel = (accounts: DesktopAccessSnapshot[]): string => {
+const formatAccountStatusLabel = (accounts: ScopedDesktopAccess[]): string => {
   const active = accounts.filter(isBridgeActive);
   if (active.length === 0) return 'MindRoom · Stopped';
   if (active.every((account) => account.status?.bridge.state === 'stopping')) {
@@ -108,24 +106,14 @@ export const createDesktopAccessTray = (
     return tray;
   };
 
-  const sync = (snapshot: DesktopAccessSnapshot, hasSavedConsent = false): void => {
+  const sync = (snapshot: DesktopAccessSnapshot): void => {
     if (!enabled) return;
-    const accounts = accountSnapshots(snapshot);
-    if (
-      !hasSavedConsent &&
-      !snapshot.hasRevocableAccess &&
-      !accounts.some(
-        (account) =>
-          isBridgeActive(account) ||
-          Boolean(account.status?.config.controllers.length) ||
-          Object.keys(account.consent).length > 0
-      )
-    ) {
+    if (!Object.values(snapshot.accounts).some(({ status }) => needsDesktopAccessRevoke(status))) {
       destroy();
       return;
     }
     const instance = ensureTray();
-    const statusLabel = formatAccountStatusLabel(accounts);
+    const statusLabel = formatTrayStatusLabel(snapshot);
     instance.setToolTip(statusLabel);
     const menu = Menu.buildFromTemplate([
       { label: statusLabel, enabled: false },

@@ -51,9 +51,6 @@ const unwrapVoid = async (channel: string): Promise<void> => {
   if (!res.ok) throw new Error(res.code);
 };
 
-const accountArgs = (accountKey: string | undefined): [accountKey?: string] =>
-  accountKey === undefined ? [] : [accountKey];
-
 let windowFocused = true;
 ipcRenderer.on('desktop:shell-event', (_event, payload: DesktopShellEvent | undefined) => {
   if (payload?.type === 'window-focus' && typeof payload.focused === 'boolean') {
@@ -151,28 +148,19 @@ const bridge = {
     ? {
         desktopAccess: {
           status: () => ipcRenderer.invoke('desktop:access-status'),
-          beginSetup: (accountKey) =>
-            ipcRenderer.invoke('desktop:access-begin-setup', ...accountArgs(accountKey)),
+          beginSetup: (accountKey) => ipcRenderer.invoke('desktop:access-begin-setup', accountKey),
           login: (request, accountKey) =>
-            ipcRenderer.invoke('desktop:access-login', request, ...accountArgs(accountKey)),
+            ipcRenderer.invoke('desktop:access-login', request, accountKey),
           pair: (request, accountKey) =>
-            ipcRenderer.invoke('desktop:access-pair', request, ...accountArgs(accountKey)),
+            ipcRenderer.invoke('desktop:access-pair', request, accountKey),
           abortSetup: (controllerKey, accountKey) =>
-            ipcRenderer.invoke(
-              'desktop:access-abort-setup',
-              controllerKey,
-              ...accountArgs(accountKey)
-            ),
+            ipcRenderer.invoke('desktop:access-abort-setup', controllerKey, accountKey),
           finishSetup: (request, accountKey) =>
-            ipcRenderer.invoke('desktop:access-finish-setup', request, ...accountArgs(accountKey)),
+            ipcRenderer.invoke('desktop:access-finish-setup', request, accountKey),
           updateLimits: (request, accountKey) =>
-            ipcRenderer.invoke('desktop:access-update-limits', request, ...accountArgs(accountKey)),
+            ipcRenderer.invoke('desktop:access-update-limits', request, accountKey),
           removeController: (controllerKey, accountKey) =>
-            ipcRenderer.invoke(
-              'desktop:access-remove-controller',
-              controllerKey,
-              ...accountArgs(accountKey)
-            ),
+            ipcRenderer.invoke('desktop:access-remove-controller', controllerKey, accountKey),
           revokeAccount: (accountKey) =>
             ipcRenderer.invoke('desktop:access-revoke-account', accountKey),
           revokeAll: () => ipcRenderer.invoke('desktop:access-revoke-all'),
@@ -182,19 +170,15 @@ const bridge = {
           listInstalledApps: () => ipcRenderer.invoke('desktop:access-list-apps'),
           pickFolder: () => ipcRenderer.invoke('desktop:access-pick-folder'),
           decideShell: (request, accountKey) =>
-            ipcRenderer.invoke('desktop:access-decide-shell', request, ...accountArgs(accountKey)),
+            ipcRenderer.invoke('desktop:access-decide-shell', request, accountKey),
           killShellHandle: (handle, accountKey) =>
-            ipcRenderer.invoke('desktop:access-kill-shell', handle, ...accountArgs(accountKey)),
+            ipcRenderer.invoke('desktop:access-kill-shell', handle, accountKey),
           setBrowserConfig: (request, accountKey) =>
-            ipcRenderer.invoke(
-              'desktop:access-set-browser-config',
-              request,
-              ...accountArgs(accountKey)
-            ),
+            ipcRenderer.invoke('desktop:access-set-browser-config', request, accountKey),
           browserConnect: (accountKey) =>
-            ipcRenderer.invoke('desktop:access-browser-connect', ...accountArgs(accountKey)),
+            ipcRenderer.invoke('desktop:access-browser-connect', accountKey),
           browserDisconnect: (accountKey) =>
-            ipcRenderer.invoke('desktop:access-browser-disconnect', ...accountArgs(accountKey)),
+            ipcRenderer.invoke('desktop:access-browser-disconnect', accountKey),
           openBrowserExtensionDir: () => ipcRenderer.invoke('desktop:access-open-extension-dir'),
         },
       }
@@ -204,7 +188,7 @@ const bridge = {
         shellApproval: {
           status: () => ipcRenderer.invoke('desktop:access-status'),
           decideShell: (request, accountKey) =>
-            ipcRenderer.invoke('desktop:access-decide-shell', request, ...accountArgs(accountKey)),
+            ipcRenderer.invoke('desktop:access-decide-shell', request, accountKey),
         },
       }
     : {}),

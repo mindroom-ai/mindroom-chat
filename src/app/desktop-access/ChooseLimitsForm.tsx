@@ -1,12 +1,9 @@
+import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import { useEffect, useId, useMemo, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Checkbox, Icon, Icons, Spinner, Switch, Text } from 'folds';
 import { hasSharedFullAccessCapabilities, PRIMARY_SCREEN } from '../lib/desktopAccessStatus';
-import type {
-  DesktopAccessMode,
-  DesktopAccessSnapshot,
-  InstalledMacApp,
-} from '../lib/desktopBridge';
+import type { DesktopAccessMode, InstalledMacApp } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
 import {
@@ -28,9 +25,8 @@ export type ChooseLimitsResult = {
 type ChooseLimitsFormProps = {
   agentName: string;
   agentUserId: string;
-  snapshot: DesktopAccessSnapshot | null;
+  snapshot: ScopedDesktopAccess | null;
   controllerKey?: string;
-  supportsMultiAccount?: boolean;
   reviewingResume?: boolean;
   busy?: boolean;
   error?: string | null;
@@ -45,7 +41,7 @@ const FIFTEEN_MINUTES = 900;
 const ONE_HOUR = 3600;
 
 const initialGuiChoice = (
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   reviewingResume: boolean,
   controllerKey?: string
 ): GuiControlChoice => {
@@ -67,7 +63,7 @@ const initialGuiChoice = (
 };
 
 const initialShellApproval = (
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   controllerKey?: string
 ): ShellApprovalChoice => {
   if (!controllerKey) return 'ask';
@@ -176,7 +172,6 @@ export function ChooseLimitsForm({
   agentUserId,
   snapshot,
   controllerKey,
-  supportsMultiAccount = false,
   reviewingResume = false,
   busy = false,
   error = null,
@@ -402,27 +397,17 @@ export function ChooseLimitsForm({
         <div className={css.LimitsSection} data-testid="limits-shared-section">
           <Box direction="Column" gap="100">
             <Text size="L400" style={{ fontWeight: 600 }}>
-              {supportsMultiAccount
-                ? dt(
-                    'featureUi.desktopAccess.limits.accountSharedHeading',
-                    'Shared apps, folders & shell (applies to all paired agents for this account)'
-                  )
-                : dt(
-                    'featureUi.desktopAccess.limits.sharedHeading',
-                    'Shared apps, folders & shell on this Mac (applies to all paired agents)'
-                  )}
+              {dt(
+                'featureUi.desktopAccess.limits.accountSharedHeading',
+                'Shared apps, folders & shell (applies to all paired agents for this account)'
+              )}
             </Text>
             {enablesSharedCapabilities ? (
               <Text size="T200" priority="400">
-                {supportsMultiAccount
-                  ? dt(
-                      'featureUi.desktopAccess.limits.accountSharedFullAccessEnables',
-                      'Saving Full Access turns on shell commands and full-screen access for all paired agents for this account.'
-                    )
-                  : dt(
-                      'featureUi.desktopAccess.limits.sharedFullAccessEnables',
-                      'Saving Full Access turns on shell commands and full-screen access on this Mac. These settings apply to all paired agents.'
-                    )}
+                {dt(
+                  'featureUi.desktopAccess.limits.accountSharedFullAccessEnables',
+                  'Saving Full Access turns on shell commands and full-screen access for all paired agents for this account.'
+                )}
               </Text>
             ) : (
               sharedCapabilitiesLocked && (

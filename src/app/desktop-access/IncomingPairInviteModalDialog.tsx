@@ -201,7 +201,6 @@ export function IncomingPairInviteModalDialog({
             agentName={agentName}
             agentUserId={incoming.invite.agent_user_id}
             snapshot={snapshot}
-            supportsMultiAccount={deviceSnapshot?.supportsMultiAccount}
             busy={busy}
             error={error}
             onSave={(result: ChooseLimitsResult) => void handleApprove(result.mode, result.limits)}

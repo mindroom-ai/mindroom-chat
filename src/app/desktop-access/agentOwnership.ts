@@ -1,8 +1,9 @@
+import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import { useEffect, useState } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { getClientConfig } from '../config/useClientConfig';
 import { normalizeHomeserverUrl } from '../lib/desktopAccountKey';
-import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
+import type { DesktopAccessControllerConfig } from '../lib/desktopBridge';
 import {
   BrowserProvisioningNetworkError,
   checkLocalMindroomAgents,
@@ -297,7 +298,7 @@ export const requireOwnedAgent = async (
 /** Revalidate the exact pairing and current ownership before changing its grants. */
 export const requireOwnedPairedController = async (
   mx: MatrixClient,
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   controller: Pick<DesktopAccessControllerConfig, 'user_id' | 'controller_key'>
 ): Promise<void> => {
   const requesterId = mx.getUserId();
@@ -315,7 +316,7 @@ type Candidate = { userId: string };
 export const accessibleAgents = <T extends Candidate>(
   candidates: readonly T[],
   owned: ReadonlyMap<string, OwnedAgent> | undefined,
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   requesterId?: string
 ): T[] =>
   candidates.filter(

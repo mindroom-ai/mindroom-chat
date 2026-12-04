@@ -208,10 +208,7 @@ const ensureHelperSession = async (
   onSignIn: () => void
 ): Promise<void> => {
   const snapshot = unwrapDesktopResult(await access.status());
-  const helperStatus = snapshot.supportsMultiAccount
-    ? selectAccountSnapshot(snapshot, accountKey)?.status
-    : snapshot.status;
-  const session = helperStatus?.pairing;
+  const session = selectAccountSnapshot(snapshot, accountKey)?.status.pairing;
   const { userId, cloudflareAccess } = target;
   const homeserver = normalizeHomeserverUrl(mx.getHomeserverUrl());
   const signedIn =
@@ -220,15 +217,6 @@ const ensureHelperSession = async (
     session.homeserver !== null &&
     sameHomeserver(session.homeserver, homeserver);
   if (signedIn) return;
-  if (
-    !snapshot.supportsMultiAccount &&
-    session?.session_state === 'ready' &&
-    (helperStatus?.config.controllers.length ?? 0) > 0
-  ) {
-    throw new Error(
-      'Another Matrix account still has paired agents on this Mac. Revoke All Access in Settings -> This Mac before switching accounts.'
-    );
-  }
   onSignIn();
   const minted = await mintDesktopLoginToken(mx, runUia, {
     homeserverUrl: homeserver,
@@ -245,10 +233,7 @@ const ensureHelperSession = async (
         ...(minted.kind === 'token' ? { loginToken: minted.loginToken } : {}),
         cloudflareAccess,
         // The helper refuses to sign in over a saved session, even an unreadable one.
-        replace:
-          (session != null && session.session_state !== 'missing') ||
-          snapshot.sessionRepair?.accountKeys.includes(accountKey) === true ||
-          snapshot.sessionRepair?.unclaimed === true,
+        replace: session !== undefined && session.session_state !== 'missing',
       },
       accountKey
     )

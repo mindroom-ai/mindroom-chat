@@ -38,7 +38,7 @@ const asStringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 
 const parsePermissionState = (value: unknown): DesktopAccessPermissionState => {
-  const raw = isRecord(value) ? value.state : value;
+  const raw = isRecord(value) ? value.state : null;
   return raw === 'granted' || raw === 'missing' || raw === 'unknown' ? raw : 'unknown';
 };
 
@@ -90,53 +90,34 @@ const asNonEmptyNullableString = (value: unknown): string | null =>
 
 const parseConnectedBrowsers = (value: unknown): string[] => {
   if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const browsers: string[] = [];
-  for (const item of value) {
-    let name: string | null = null;
-    if (typeof item === 'string') {
-      name = asNonEmptyNullableString(item);
-    } else if (isRecord(item)) {
-      name = asNonEmptyNullableString(item.browser_name ?? item.browserName);
-    }
-    if (name && !seen.has(name)) {
-      seen.add(name);
-      browsers.push(name);
-    }
-  }
-  return browsers;
+  const names = value.filter(isRecord).map((entry) => asNonEmptyNullableString(entry.browser_name));
+  return [...new Set(names.filter((name) => name !== null))];
 };
 
 const parseExtensionPeer = (value: unknown): DesktopAccessExtensionPeer | null => {
-  if (!isRecord(value)) return null;
-  const state = value.state === 'connected' || value.state === 'waiting' ? value.state : null;
-  if (!state) return null;
-  const attachedRaw = value.attached_tab_count ?? value.attachedTabCount;
+  if (!isRecord(value) || (value.state !== 'connected' && value.state !== 'waiting')) return null;
   return {
-    state,
-    browserName: asNonEmptyNullableString(value.browser_name ?? value.browserName),
-    extensionVersion: asNonEmptyNullableString(value.extension_version ?? value.extensionVersion),
-    bundledExtensionVersion: asNonEmptyNullableString(
-      value.bundled_extension_version ?? value.bundledExtensionVersion
-    ),
+    state: value.state,
+    browserName: asNonEmptyNullableString(value.browser_name),
+    extensionVersion: asNonEmptyNullableString(value.extension_version),
+    bundledExtensionVersion: asNonEmptyNullableString(value.bundled_extension_version),
     outdated: Boolean(value.outdated),
     paused: Boolean(value.paused),
-    attachedTabCount: Math.max(0, Math.trunc(asNumber(attachedRaw, 0))),
-    connectedBrowsers: parseConnectedBrowsers(value.connected_browsers ?? value.connectedBrowsers),
+    attachedTabCount: Math.max(0, Math.trunc(asNumber(value.attached_tab_count))),
+    connectedBrowsers: parseConnectedBrowsers(value.connected_browsers),
   };
 };
 
 const parseBrowserStatus = (raw: Record<string, unknown>): DesktopAccessBrowserStatus => {
-  const configured = typeof raw.enabled === 'boolean' ? raw.enabled : Boolean(raw.configured);
-  const rawConn = raw.extension ?? raw.state;
+  const configured = raw.configured === true;
   const extension: DesktopBrowserConnectionState =
-    rawConn === 'connected' || rawConn === 'disconnected' || rawConn === 'disabled'
-      ? rawConn
-      : raw.connected === true
-        ? 'connected'
-        : configured
-          ? 'disconnected'
-          : 'disabled';
+    raw.extension === 'connected' ||
+    raw.extension === 'disconnected' ||
+    raw.extension === 'disabled'
+      ? raw.extension
+      : configured
+        ? 'disconnected'
+        : 'disabled';
   return {
     configured,
     mode: parseBrowserMode(raw.mode),
@@ -149,49 +130,29 @@ const parseBrowserStatus = (raw: Record<string, unknown>): DesktopAccessBrowserS
     reconnect_token_configured: Boolean(raw.reconnect_token_configured),
     last_error: parseBridgeError(raw.last_error),
     stable_targeting: Boolean(raw.stable_targeting),
-    extensionPeer: parseExtensionPeer(raw.extension_peer ?? raw.extensionPeer),
   };
 };
 
-type SharedStatus = Pick<DesktopAccessHelperStatus, 'helper' | 'permissions'>;
-
-const normalizeSharedStatus = (
-  raw: Record<string, unknown>,
-  fallback?: SharedStatus | null
-): SharedStatus => {
+const normalizeDevice = (raw: Record<string, unknown>): DesktopAccessDeviceStatus['device'] => {
   const helper = isRecord(raw.helper) ? raw.helper : null;
   const perms = isRecord(raw.permissions) ? raw.permissions : null;
   const accessibility = parsePermissionState(perms?.accessibility);
   const screenRecording = parsePermissionState(perms?.screen_recording);
   return {
-    helper:
-      !helper && fallback
-        ? fallback.helper
-        : { state: asString(helper?.state, 'running'), version: asString(helper?.version) },
-    permissions:
-      !perms && fallback
-        ? fallback.permissions
-        : {
-            accessibility,
-            screen_recording: screenRecording,
-            gui_permissions_ready:
-              typeof perms?.gui_permissions_ready === 'boolean'
-                ? perms.gui_permissions_ready
-                : accessibility === 'granted' && screenRecording === 'granted',
-          },
+    helper: { state: asString(helper?.state, 'running'), version: asString(helper?.version) },
+    permissions: {
+      accessibility,
+      screen_recording: screenRecording,
+      gui_permissions_ready:
+        typeof perms?.gui_permissions_ready === 'boolean'
+          ? perms.gui_permissions_ready
+          : accessibility === 'granted' && screenRecording === 'granted',
+    },
+    extensionPeer: parseExtensionPeer(raw.extension_peer),
   };
 };
 
-const pairingAccountKey = (pairing: unknown): string | null =>
-  isRecord(pairing)
-    ? tryDesktopAccountKey(asNullableString(pairing.homeserver), asNullableString(pairing.user_id))
-    : null;
-
-const normalizeSlotStatus = (
-  raw: Record<string, unknown>,
-  shared: SharedStatus,
-  accountKey: string | null
-): DesktopAccessHelperStatus => {
+const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccessHelperStatus => {
   const cfg = isRecord(raw.config) ? raw.config : {};
   const pairing = isRecord(raw.pairing) ? raw.pairing : {};
   const bridge = isRecord(raw.bridge) ? raw.bridge : {};
@@ -236,17 +197,11 @@ const normalizeSlotStatus = (
 
   const pendingRaw = isRecord(shell.pending) ? shell.pending : null;
   const pendingApprovalId = asNonBlankString(pendingRaw?.approval_id);
-  const pendingRequestId = asNonBlankString(pendingRaw?.request_id);
-  const legacyCommandId = asNonBlankString(pendingRaw?.command_id);
-  const pendingCommandId = pendingApprovalId || pendingRequestId || legacyCommandId;
   const expiresAtMs = pendingRaw?.expires_at_ms;
-  const accountUserId = asNonEmptyNullableString(pairing.user_id);
   const pending: DesktopAccessShellPending | null =
-    pendingRaw && pendingCommandId
+    pendingRaw && pendingApprovalId
       ? {
-          command_id: pendingCommandId,
-          ...(pendingApprovalId ? { approval_id: pendingApprovalId } : {}),
-          ...(pendingRequestId ? { request_id: pendingRequestId } : {}),
+          approval_id: pendingApprovalId,
           command: asString(pendingRaw.command),
           cwd: asString(pendingRaw.cwd),
           ...(typeof expiresAtMs === 'number' && Number.isFinite(expiresAtMs)
@@ -261,15 +216,13 @@ const normalizeSlotStatus = (
           ...(typeof pendingRaw.controller_key === 'string'
             ? { controller_key: pendingRaw.controller_key }
             : {}),
-          ...(accountKey ? { account_key: accountKey } : {}),
-          ...(accountUserId ? { account_user_id: accountUserId } : {}),
         }
       : null;
 
   const handles: DesktopAccessShellHandle[] = Array.isArray(shell.handles)
     ? shell.handles.filter(isRecord).map((h) => ({
         handle: asString(h.handle),
-        command: asString(h.command_preview) || asString(h.command),
+        command: asString(h.command_preview),
         state: asString(h.state),
         ...(typeof h.started_at_ms === 'number' ? { started_at_ms: h.started_at_ms } : {}),
       }))
@@ -288,7 +241,6 @@ const normalizeSlotStatus = (
       ? bridge.state
       : 'stopped';
   return {
-    ...shared,
     config: {
       state: configState,
       revision: asNumber(cfg.revision),
@@ -330,51 +282,19 @@ const normalizeSlotStatus = (
   };
 };
 
-export const normalizeHelperStatus = (
-  raw: unknown,
-  fallbackShared?: SharedStatus | null,
-  accountOnly = false
-): DesktopAccessDeviceStatus | null => {
-  if (!isRecord(raw)) return null;
-  const shared = normalizeSharedStatus(raw, fallbackShared);
-  const capabilities = Array.isArray(raw.capabilities)
-    ? asStringArray(raw.capabilities)
-    : undefined;
-  const accountKey =
-    pairingAccountKey(raw.pairing) ??
-    (isDesktopAccountKey(raw.account_key) ? raw.account_key : null);
-  const top = normalizeSlotStatus(raw, shared, accountKey);
-  const rawDevice = isRecord(raw.device) ? raw.device : null;
-  const extensionPeer =
-    parseExtensionPeer(rawDevice?.extension_peer) ?? top.browser?.extensionPeer ?? null;
-  const legacyUnclaimed = rawDevice?.legacy_unclaimed;
-  const device = {
-    ...top,
-    extensionPeer,
-    ...(capabilities ? { capabilities } : {}),
-    ...(typeof legacyUnclaimed === 'boolean'
-      ? { device: { legacy_unclaimed: legacyUnclaimed } }
-      : {}),
-  };
-  if (accountOnly) return device;
-  const accounts: Record<string, DesktopAccessHelperStatus> = {};
-  if (isRecord(raw.accounts)) {
-    for (const [key, slot] of Object.entries(raw.accounts)) {
-      if (!isDesktopAccountKey(key) || !isRecord(slot)) continue;
-      if (Object.hasOwn(slot, 'account_key') && slot.account_key !== key) continue;
-      const slotPairingKey = pairingAccountKey(slot.pairing);
-      if (slotPairingKey && slotPairingKey !== key) continue;
-      const normalized = normalizeSlotStatus(slot, shared, key);
-      // Multi-account helpers may duplicate the shared hub summary in each slot for older clients.
-      if (normalized.browser) normalized.browser.extensionPeer = null;
-      accounts[key] = normalized;
-    }
-  } else if (
-    !Object.hasOwn(raw, 'accounts') &&
-    accountKey &&
-    !capabilities?.includes('multi_account')
-  ) {
-    accounts[accountKey] = top;
+export const normalizeHelperStatus = (raw: unknown): DesktopAccessDeviceStatus | null => {
+  if (!isRecord(raw) || !isRecord(raw.device) || !isRecord(raw.accounts)) return null;
+  const accounts: DesktopAccessDeviceStatus['accounts'] = {};
+  for (const [key, slot] of Object.entries(raw.accounts)) {
+    if (!isDesktopAccountKey(key) || !isRecord(slot) || slot.account_key !== key) continue;
+    const normalized = normalizeSlotStatus(slot);
+    const { homeserver, user_id: userId } = normalized.pairing;
+    if (
+      (homeserver !== null || userId !== null) &&
+      tryDesktopAccountKey(homeserver, userId) !== key
+    )
+      continue;
+    accounts[key] = normalized;
   }
-  return { ...device, accounts };
+  return { device: normalizeDevice(raw.device), accounts };
 };

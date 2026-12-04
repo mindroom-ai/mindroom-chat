@@ -1,9 +1,9 @@
 import { Button, Spinner, Text } from 'folds';
-import { listOtherAccountSnapshots } from '../lib/desktopAccessStatus';
+import { needsDesktopAccessRevoke } from '../lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { SettingTile } from '../ui/SettingTile';
 import { SettingsSection } from '../ui/settings/SettingsSection';
-import { extractAgentName, hasRevocableAccess, useDesktopT } from './desktopAccessHelpers';
+import { extractAgentName, useDesktopT } from './desktopAccessHelpers';
 
 type OtherAccountsSectionProps = {
   snapshot: DesktopAccessSnapshot | null;
@@ -22,8 +22,10 @@ export function OtherAccountsSection({
   onRevoke,
 }: OtherAccountsSectionProps) {
   const dt = useDesktopT();
-  const accounts = listOtherAccountSnapshots(snapshot, activeAccountKey).filter(
-    (account) => hasRevocableAccess(account) || account.status.pairing.session_state === 'ready'
+  const accounts = Object.values(snapshot?.accounts ?? {}).filter(
+    ({ accountKey, status }) =>
+      accountKey !== activeAccountKey &&
+      (needsDesktopAccessRevoke(status) || status.pairing.session_state === 'ready')
   );
   if (accounts.length === 0) return null;
 
@@ -33,6 +35,7 @@ export function OtherAccountsSection({
     >
       {accounts.map((account) => {
         const { accountKey, homeserver, userId, status } = account;
+        const accountLabel = userId ?? accountKey;
         const agents = status.config.controllers.flatMap((ctrl) =>
           ctrl.allowed_agent_names.length > 0
             ? ctrl.allowed_agent_names
@@ -60,8 +63,8 @@ export function OtherAccountsSection({
         return (
           <SettingTile
             key={accountKey}
-            title={userId}
-            description={homeserver}
+            title={accountLabel}
+            description={homeserver ?? undefined}
             after={
               <Button
                 type="button"
@@ -72,9 +75,9 @@ export function OtherAccountsSection({
                 aria-label={dt(
                   'featureUi.desktopAccess.settings.revokeAccessForAccount',
                   'Revoke access for {{userId}} ({{homeserver}})',
-                  { userId, homeserver }
+                  { userId: accountLabel, homeserver: homeserver ?? '' }
                 )}
-                disabled={disabled || !hasRevocableAccess(account)}
+                disabled={disabled || !needsDesktopAccessRevoke(status)}
                 before={revokingAccountKey === accountKey ? <Spinner size="100" /> : undefined}
                 onClick={() => onRevoke(accountKey)}
               >

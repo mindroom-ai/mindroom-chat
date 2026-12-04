@@ -1,25 +1,14 @@
 import { useCallback } from 'react';
 import type { MatrixClient, RoomMember } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
-import type { DesktopAccessControllerConfig, DesktopAccessSnapshot } from '../lib/desktopBridge';
+import type { DesktopAccessControllerConfig } from '../lib/desktopBridge';
+import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import { getMxIdLocalPart } from '../matrix/matrix';
 import {
   AGENT_USERNAME_PREFIX,
   isMindroomAgentUserIdForViewer,
   isMindroomOwnerUserId,
 } from '../matrix/protocol/agentIdentity';
-
-type AccountAccess = Pick<DesktopAccessSnapshot, 'status' | 'consent'>;
-
-export const hasRevocableAccess = ({ status, consent }: AccountAccess): boolean =>
-  Boolean(
-    status?.config.controllers.length ||
-    Object.keys(consent).length ||
-    status?.bridge.state === 'control' ||
-    status?.bridge.state === 'observe_only' ||
-    status?.bridge.state === 'stopping' ||
-    status?.browser?.extension === 'connected'
-  );
 
 export type RoomMindroomAgent = {
   userId: string;
@@ -177,7 +166,7 @@ export const getRoomMindroomAgents = (mx: MatrixClient, roomId: string): RoomMin
  * matching allowed requester ID. Prefer active consent, then a modern pairing.
  */
 export const findPairedController = (
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   agentUserId: string,
   requesterId?: string,
   controllerKey?: string
@@ -198,7 +187,7 @@ export const findPairedController = (
 
 /** Whether a controller holds Full Access consent on this Mac. */
 export const isControllerFullAccess = (
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   controllerKey: string
 ): boolean => snapshot?.consent[controllerKey]?.mode === 'full';
 

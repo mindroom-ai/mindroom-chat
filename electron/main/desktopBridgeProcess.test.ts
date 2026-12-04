@@ -3,10 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { desktopAccountKey } from '../../src/app/lib/desktopAccountKey';
-import type {
-  DesktopAccessDeviceStatus,
-  DesktopAccessHelperStatus,
-} from '../../src/app/lib/desktopBridge';
+import type { DesktopAccessDeviceStatus } from '../../src/app/lib/desktopBridge';
 import {
   DesktopBridgeProcess,
   DesktopHelperError,
@@ -33,58 +30,33 @@ const fixtureSlot = (user_id: string, revision: number) => ({
   bridge: { state: 'control', active_action: { action: 'click' } },
   authority: { control_available: true },
   shell: { pending: { approval_id: 'approval-1', command: 'ls', cwd: '/tmp' } },
-  browser: { enabled: true, mode: 'extension' },
+  browser: { configured: true, mode: 'extension', extension: 'disconnected' },
 });
 const demoSlot = fixtureSlot(demoUserId, 1);
 const secondSlot = fixtureSlot(secondUserId, 2);
 
-const writeFakeHelper = (dir: string, advertise?: 'hello' | 'status'): string => {
+const writeFakeHelper = (dir: string, incompatible = false): string => {
   const scriptPath = path.join(dir, 'fake-helper.mjs');
   const script = `#!/usr/bin/env node
 import readline from 'node:readline';
 
 const write = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
 const args = process.argv.slice(2);
-const baseStatus = {
-  config: {
-    state: 'ready',
-    revision: 1,
-    enabled: false,
-    controllers: [],
-    allowed_app_ids: [],
-    file_roots: [],
-    shell_enabled: false,
-  },
-  pairing: { state: 'unpaired', session_state: 'missing', homeserver: null, user_id: null, device_id: null },
+const incompatible = ${JSON.stringify(incompatible)};
+const demoSlot = ${JSON.stringify(demoSlot)};
+const device = {
   helper: { state: 'running', version: '2026.11.568' },
-  bridge: { state: 'stopped', active_action: null, last_error: null },
-  authority: { control_available: false, lease_remaining_seconds: 0, control_scope: 'saved_apps', controllers: {} },
   permissions: {
     accessibility: { state: 'granted', can_request: true, recovery: null },
     screen_recording: { state: 'missing', can_request: true, recovery: 'Grant Screen Recording.' },
     gui_permissions_ready: false,
   },
-  shell: {
-    enabled: false,
-    ready: false,
-    pending: null,
-    auto_approve_remaining_seconds: 0,
-    auto_approve_until_revoked: false,
-    active_request_id: null,
-    handles: [],
-    controllers: {},
-  },
 };
-
-const advertise = ${JSON.stringify(advertise ?? null)};
-const demoSlot = ${JSON.stringify(demoSlot)};
-const secondSlot = ${JSON.stringify(secondSlot)};
-const deviceStatus = {
-  ...baseStatus,
-  ...(advertise === 'status' ? { capabilities: ['multi_account'] } : {}),
-  ...(advertise ? { accounts: { [demoSlot.account_key]: demoSlot, [secondSlot.account_key]: secondSlot } } : {}),
+const deviceStatus = incompatible ? { ...device, pairing: demoSlot.pairing } : {
+  device,
+  accounts: { [demoSlot.account_key]: demoSlot },
 };
-write({ v: 1, type: 'hello', helper_version: '2026.11.568', ...(advertise === 'hello' ? { capabilities: ['multi_account'] } : {}) });
+write({ v: 1, type: 'hello', helper_version: '2026.11.568' });
 write({ v: 1, type: 'status', sequence: 1, status: deviceStatus });
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -147,35 +119,11 @@ rl.on('line', (line) => {
   if (req.action === 'crash') {
     process.exit(2);
   }
-  if (advertise && req.parameters.account_key === secondSlot.account_key) {
-    const { account_key, ...slot } = secondSlot;
-    const status = {
-      ...slot,
-      ...(req.parameters.unwrapped ? {} : { account_key }),
-      config: { ...slot.config, revision: 3 },
-    };
-    const result = req.parameters.unwrapped ? status : { status };
-    write({ type: 'response', request_id: req.request_id, ok: true, result });
-    return;
-  }
-  const grantedStatus = {
+  const status = req.action === 'start' ? {
     ...deviceStatus,
-    bridge: { state: 'observe_only', active_action: null, last_error: null },
-    permissions: {
-      accessibility: { state: 'granted', can_request: false, recovery: null },
-      screen_recording: { state: 'granted', can_request: false, recovery: null },
-      gui_permissions_ready: true,
-    },
-  };
-  if (req.action === 'status' && req.parameters.unwrapped === true) {
-    write({ type: 'response', request_id: req.request_id, ok: true, result: grantedStatus });
-    return;
-  }
-  if (req.action === 'status' || req.action === 'start') {
-    write({ type: 'response', request_id: req.request_id, ok: true, result: { status: grantedStatus } });
-    return;
-  }
-  write({ type: 'response', request_id: req.request_id, ok: true, result: { status: baseStatus } });
+    device: { ...device, permissions: { ...device.permissions, screen_recording: { state: 'granted' }, gui_permissions_ready: true } },
+  } : deviceStatus;
+  write({ type: 'response', request_id: req.request_id, ok: true, result: { status } });
 });
 rl.on('close', () => process.exit(0));
 `;
@@ -274,7 +222,7 @@ describe('DesktopBridgeProcess', () => {
     const helperBin = writeFakeHelper(dir);
     const configPath = path.join(dir, 'config.yaml');
     const storagePath = path.join(dir, 'mindroom_data');
-    const statuses: DesktopAccessHelperStatus[] = [];
+    const statuses: DesktopAccessDeviceStatus[] = [];
 
     const proc = new DesktopBridgeProcess({
       binaryPath: helperBin,
@@ -285,7 +233,6 @@ describe('DesktopBridgeProcess', () => {
 
     await proc.start();
     expect(proc.isRunning()).toBe(true);
-    expect(proc.supportsMultiAccount()).toBe(false);
 
     const echoed = await proc.request<{
       args: string[];
@@ -302,7 +249,7 @@ describe('DesktopBridgeProcess', () => {
 
     // Status push normalized Python's object-shaped permissions into flat permission states.
     expect(statuses.length).toBeGreaterThanOrEqual(1);
-    expect(statuses[0]?.permissions).toEqual({
+    expect(statuses[0]?.device.permissions).toEqual({
       accessibility: 'granted',
       screen_recording: 'missing',
       gui_permissions_ready: false,
@@ -352,525 +299,124 @@ describe('DesktopBridgeProcess', () => {
     expect(exits).toEqual([{ code: 2, unexpected: true }]);
   });
 
-  it('normalizes nested native_host.py permissions in request(status) and request(start) replies', async () => {
-    const dir = makeTempDir();
-    const helperBin = writeFakeHelper(dir);
-    const proc = new DesktopBridgeProcess({
-      binaryPath: helperBin,
-      configPath: path.join(dir, 'config.yaml'),
-      storagePath: path.join(dir, 'data'),
-    });
-
+  it('publishes normalized device status from account RPC replies', async () => {
+    const proc = new DesktopBridgeProcess({ binaryPath: writeFakeHelper(makeTempDir()) });
     await proc.start();
     try {
-      const wrappedStatus = await proc.request<{ status: DesktopAccessHelperStatus }>('status', {});
-      expect(wrappedStatus.status.permissions).toEqual({
+      const { status } = await proc.request<{ status: DesktopAccessDeviceStatus }>('start', {
+        account_key: demoKey,
+      });
+      expect(status.device.permissions).toEqual({
         accessibility: 'granted',
         screen_recording: 'granted',
         gui_permissions_ready: true,
       });
-      expect(proc.lastStatus()?.permissions.screen_recording).toBe('granted');
-
-      const unwrappedStatus = await proc.request<DesktopAccessHelperStatus>('status', {
-        unwrapped: true,
-      });
-      expect(unwrappedStatus.permissions).toEqual({
-        accessibility: 'granted',
-        screen_recording: 'granted',
-        gui_permissions_ready: true,
-      });
-      expect(proc.lastStatus()?.permissions.screen_recording).toBe('granted');
-
-      const started = await proc.request<{ status: DesktopAccessHelperStatus }>('start', {});
-      expect(started.status.permissions).toEqual({
-        accessibility: 'granted',
-        screen_recording: 'granted',
-        gui_permissions_ready: true,
-      });
-      expect(proc.lastStatus()?.permissions.screen_recording).toBe('granted');
+      expect(status.accounts[demoKey]?.pairing.user_id).toBe(demoUserId);
+      expect(proc.lastStatus()).toBe(status);
     } finally {
       await proc.stop();
     }
   });
 
-  it.each(['hello', 'status'] as const)(
-    'detects multi-account from %s and never replaces the device cache with scoped replies',
-    async (advertise) => {
-      const dir = makeTempDir();
-      const statuses: DesktopAccessDeviceStatus[] = [];
-      const proc = new DesktopBridgeProcess({
-        binaryPath: writeFakeHelper(dir, advertise),
-        configPath: path.join(dir, 'config.yaml'),
-        storagePath: path.join(dir, 'data'),
-        onStatus: (status) => statuses.push(status),
+  it('rejects an old helper with an actionable error instead of synthesizing an account', async () => {
+    const proc = new DesktopBridgeProcess({ binaryPath: writeFakeHelper(makeTempDir(), true) });
+    await proc.start();
+    try {
+      await expect(proc.request('status')).rejects.toMatchObject({
+        code: 'INCOMPATIBLE_HELPER',
+        message: expect.stringContaining('Update MindRoom Desktop Helper'),
       });
-      expect(proc.supportsMultiAccount()).toBe(false);
-
-      await proc.start();
-      try {
-        if (advertise === 'hello') expect(proc.supportsMultiAccount()).toBe(true);
-        // Echo is a barrier for the initial status push on stdout.
-        await proc.request('echo_args');
-        expect(proc.supportsMultiAccount()).toBe(true);
-        const pushed = proc.lastStatus();
-        expect(pushed?.accounts?.[demoKey]?.config.revision).toBe(1);
-        expect(pushed?.accounts?.[secondKey]?.config.revision).toBe(2);
-
-        const scoped = await proc.request<{ status: DesktopAccessHelperStatus }>('start', {
-          account_key: secondKey,
-        });
-        expect(scoped.status.config.revision).toBe(3);
-        expect(scoped.status.shell.pending?.account_key).toBe(secondKey);
-        expect(scoped.status.permissions).toEqual(pushed?.permissions);
-        const unwrapped = await proc.request<DesktopAccessHelperStatus>('status', {
-          account_key: secondKey,
-          unwrapped: true,
-        });
-        expect(unwrapped.shell.pending?.account_key).toBe(secondKey);
-        expect(proc.lastStatus()).toBe(pushed);
-        expect(statuses).toEqual([pushed]);
-
-        const updated = await proc.request<DesktopAccessDeviceStatus>('status', {
-          unwrapped: true,
-        });
-        expect(proc.lastStatus()).toBe(updated);
-        expect(updated.accounts?.[demoKey]?.permissions.screen_recording).toBe('granted');
-        expect(updated.accounts?.[secondKey]?.permissions.screen_recording).toBe('granted');
-        expect(statuses).toEqual([pushed, updated]);
-      } finally {
-        await proc.stop();
-      }
-      expect(proc.supportsMultiAccount()).toBe(false);
       expect(proc.lastStatus()).toBeNull();
+    } finally {
+      await proc.stop();
     }
-  );
+  });
 });
 
 describe('normalizeHelperStatus', () => {
-  it('normalizes account slots independently and attaches shared device fields and owning identity', () => {
-    const mismatchedKey = desktopAccountKey(homeserver, '@other:example.test');
-    const mismatchedPairing = desktopAccountKey(homeserver, '@another:example.test');
+  it('reads only device fields and keeps account status and shell approval distinct', () => {
     const normalized = normalizeHelperStatus({
-      capabilities: ['multi_account', 1, 'other'],
-      helper: { state: 'running', version: '2026.11.568' },
-      permissions: { accessibility: { state: 'granted' }, screen_recording: { state: 'missing' } },
-      config: { state: 'ready', revision: 50 },
       device: {
-        extension_peer: { state: 'connected', browser_name: 'Firefox', attached_tab_count: 2 },
+        extension_peer: {
+          state: 'connected',
+          browser_name: 'Brave',
+          extension_version: '0.2.0',
+          bundled_extension_version: '0.3.0',
+          outdated: true,
+          attached_tab_count: 2,
+          connected_browsers: [
+            { browser_name: 'Brave' },
+            { browser_name: 'Chrome' },
+            { browser_name: 'Brave' },
+          ],
+        },
       },
       accounts: {
         [demoKey]: demoSlot,
         [secondKey]: {
           ...secondSlot,
-          helper: { version: 'not-shared' },
-          permissions: { accessibility: 'missing' },
-          browser: {
-            ...secondSlot.browser,
-            extension: 'disconnected',
-            extension_peer: { state: 'connected', browser_name: 'Firefox', attached_tab_count: 2 },
-          },
           shell: {
             pending: {
-              ...secondSlot.shell.pending,
-              account_key: demoKey,
-              account_user_id: demoUserId,
+              approval_id: ' approval-2 ',
+              command: 'pwd',
+              cwd: '/tmp',
+              expires_at_ms: 123,
             },
+            handles: [{ handle: 'sh_1', command_preview: 'pwd', state: 'running' }],
           },
         },
-        [mismatchedKey]: demoSlot,
-        [mismatchedPairing]: { ...demoSlot, account_key: mismatchedPairing },
-        ['__proto__']: demoSlot,
+        ['a'.repeat(64)]: demoSlot,
+        ['b'.repeat(64)]: { account_key: 'b'.repeat(64), pairing: demoSlot.pairing },
       },
     });
-    expect(normalized?.capabilities).toEqual(['multi_account', 'other']);
-    expect(normalized?.config.revision).toBe(50);
-    expect(normalized?.extensionPeer).toMatchObject({
+    expect(normalized?.device.extensionPeer).toMatchObject({
       state: 'connected',
-      browserName: 'Firefox',
+      browserName: 'Brave',
+      bundledExtensionVersion: '0.3.0',
+      outdated: true,
       attachedTabCount: 2,
+      connectedBrowsers: ['Brave', 'Chrome'],
     });
-    expect(normalized?.accounts?.[secondKey]?.browser).toMatchObject({
-      extension: 'disconnected',
-      extensionPeer: null,
+    expect(normalized?.accounts).toMatchObject({
+      [demoKey]: {
+        config: { revision: 1 },
+        browser: { configured: true, mode: 'extension' },
+        shell: { pending: { approval_id: 'approval-1' } },
+      },
+      [secondKey]: {
+        config: { revision: 2 },
+        shell: {
+          pending: { approval_id: ' approval-2 ', command: 'pwd', expires_at_ms: 123 },
+          handles: [{ handle: 'sh_1', command: 'pwd', state: 'running' }],
+        },
+      },
     });
     expect(Object.keys(normalized?.accounts ?? {})).toEqual([demoKey, secondKey]);
-    for (const slot of Object.values(normalized?.accounts ?? {})) {
-      expect(slot.helper).toEqual(normalized?.helper);
-      expect(slot.permissions).toEqual(normalized?.permissions);
-      expect(slot.bridge.active_action).toEqual({ action: 'click' });
-      expect(slot.authority.control_available).toBe(true);
-      expect(slot.browser?.mode).toBe('extension');
-      expect(slot.config.controllers[0]?.controller_key).toBe('controller-1');
-    }
-    expect(normalized?.accounts?.[demoKey]?.config.revision).toBe(1);
-    expect(normalized?.accounts?.[secondKey]?.config.revision).toBe(2);
-    expect(normalized?.accounts?.[demoKey]?.shell.pending).toMatchObject({
-      account_key: demoKey,
-      account_user_id: demoUserId,
-    });
-    expect(normalized?.accounts?.[secondKey]?.shell.pending).toMatchObject({
-      account_key: secondKey,
-      account_user_id: secondUserId,
-    });
   });
 
-  it.each([true, false])('preserves explicit device.legacy_unclaimed: %s', (legacyUnclaimed) => {
-    expect(
-      normalizeHelperStatus({ device: { legacy_unclaimed: legacyUnclaimed } })?.device
-    ).toEqual({
-      legacy_unclaimed: legacyUnclaimed,
-    });
-  });
-
-  it('leaves the legacy root flag absent for old or malformed helper status', () => {
-    for (const raw of [{}, { device: {} }, { device: { legacy_unclaimed: 'false' } }]) {
-      expect(normalizeHelperStatus(raw)?.device?.legacy_unclaimed).toBeUndefined();
+  it('accepts empty accounts but rejects missing or non-object maps', () => {
+    expect(normalizeHelperStatus({ device: {}, accounts: {} })?.accounts).toEqual({});
+    for (const raw of [{}, { device: {} }, { device: {}, accounts: [] }]) {
+      expect(normalizeHelperStatus(raw)).toBeNull();
     }
   });
 
-  it('does not synthesize a legacy account over an explicit empty account map', () => {
-    expect(normalizeHelperStatus({ pairing: demoSlot.pairing, accounts: {} })?.accounts).toEqual(
-      {}
-    );
-    expect(normalizeHelperStatus({ pairing: demoSlot.pairing, accounts: [] })?.accounts).toEqual(
-      {}
-    );
-    expect(normalizeHelperStatus({})?.accounts).toEqual({});
-  });
-
-  it('prefers the helper approval ID and preserves real shell.py pending and handle fields', () => {
-    const normalized = normalizeHelperStatus({
-      config: {
-        state: 'ready',
-        revision: 3,
-        enabled: true,
-        controllers: [],
-        allowed_app_ids: ['primary-screen'],
-        file_roots: ['/Users/demo/project'],
-        shell_enabled: true,
-      },
-      pairing: {
-        state: 'paired',
-        session_state: 'ready',
-        homeserver: 'https://example.test',
-        user_id: '@demo:example.test',
-        device_id: 'DEV1',
-      },
-      helper: { state: 'running', version: '2026.11.572' },
-      bridge: { state: 'control', active_action: null, last_error: null },
-      authority: {
-        control_available: true,
-        lease_remaining_seconds: 0,
-        control_scope: 'computer',
-        controllers: {},
-      },
-      permissions: {
-        accessibility: { state: 'granted' },
-        screen_recording: { state: 'granted' },
-        gui_permissions_ready: true,
-      },
-      shell: {
-        enabled: true,
-        ready: true,
-        pending: {
-          approval_id: ' approval-99 ',
-          request_id: ' req-shell-99 ',
-          command_id: 'legacy-99',
-          controller_key: 'controller-1',
-          requester_id: '@demo:example.test',
-          agent_name: 'calendar',
-          command: 'git status --short',
-          cwd: '/Users/demo/project',
-          expires_at_ms: 1_760_000_000_000,
-        },
-        auto_approve_remaining_seconds: 0,
-        auto_approve_until_revoked: false,
-        active_request_id: 'req-shell-99',
-        handles: [
-          {
-            handle: 'sh_01',
-            state: 'running',
-            command_preview: 'pytest -q',
-            cwd: '/Users/demo/project',
-            started_at_ms: 1_760_000_000_123,
-          },
-          {
-            handle: 'sh_02',
-            state: 'exited',
-            command: 'legacy command',
-          },
-        ],
-        controllers: {},
+  it.each([
+    [' click ', 'click'],
+    [' ', null],
+    [
+      { action: 'click', app_id: 'com.apple.Safari' },
+      { action: 'click', app_id: 'com.apple.Safari' },
+    ],
+    [{ source: 'agent' }, {}],
+    [{}, null],
+  ])('normalizes bridge.active_action %j', (active_action, expected) => {
+    const status = normalizeHelperStatus({
+      device: {},
+      accounts: {
+        [demoKey]: { ...demoSlot, bridge: { state: 'control', active_action } },
       },
     });
-
-    expect(normalized?.shell.pending).toEqual({
-      command_id: ' approval-99 ',
-      approval_id: ' approval-99 ',
-      request_id: ' req-shell-99 ',
-      controller_key: 'controller-1',
-      command: 'git status --short',
-      cwd: '/Users/demo/project',
-      requester_id: '@demo:example.test',
-      agent_name: 'calendar',
-      expires_at_ms: 1_760_000_000_000,
-      account_key: demoKey,
-      account_user_id: demoUserId,
-    });
-    expect(Object.keys(normalized?.accounts ?? {})).toEqual([demoKey]);
-    expect(normalized?.accounts?.[demoKey]?.shell.pending).toEqual(normalized?.shell.pending);
-    expect(normalized?.shell.handles).toEqual([
-      {
-        handle: 'sh_01',
-        command: 'pytest -q',
-        state: 'running',
-        started_at_ms: 1_760_000_000_123,
-      },
-      {
-        handle: 'sh_02',
-        command: 'legacy command',
-        state: 'exited',
-      },
-    ]);
-  });
-
-  it('preserves padded legacy IDs and rejects whitespace-only IDs', () => {
-    const pending = { command: 'ls', cwd: '/tmp' };
-    const prefersRequestId = normalizeHelperStatus({
-      shell: {
-        pending: { ...pending, request_id: ' demo ', command_id: 'cmd-legacy' },
-      },
-    });
-    expect(prefersRequestId?.shell.pending).toEqual({
-      ...pending,
-      command_id: ' demo ',
-      request_id: ' demo ',
-    });
-    expect(
-      normalizeHelperStatus({
-        shell: { pending: { ...pending, request_id: '   ', command_id: ' cmd-legacy ' } },
-      })?.shell.pending
-    ).toEqual({ ...pending, command_id: ' cmd-legacy ' });
-    const missingId = normalizeHelperStatus({
-      shell: { pending: { ...pending, approval_id: ' ', request_id: '   ', command_id: '\t' } },
-    });
-    expect(missingId?.shell.pending).toBeNull();
-  });
-
-  it('omits non-finite pending shell expiration timestamps', () => {
-    const normalized = normalizeHelperStatus({
-      shell: {
-        pending: { request_id: 'demo', command: 'ls', cwd: '/tmp', expires_at_ms: Infinity },
-      },
-    });
-    expect(normalized?.shell.pending).not.toHaveProperty('expires_at_ms');
-  });
-
-  it('normalizes both WS-6 mode-aware and legacy browser status payloads', () => {
-    const modeAware = normalizeHelperStatus({
-      browser: {
-        configured: true,
-        mode: 'cdp',
-        cdp_url: 'http://127.0.0.1:9222',
-        allow_loopback: true,
-        executable_path: null,
-        user_data_dir: null,
-        runtime: 'available',
-        extension: 'connected',
-        reconnect_token_configured: true,
-        last_error: null,
-        stable_targeting: true,
-        extension_peer: {
-          state: 'connected',
-          browser_name: 'Brave',
-          extension_version: '0.2.0',
-          bundled_extension_version: ' 0.3.0 ',
-          outdated: true,
-          paused: false,
-          attached_tab_count: 3,
-          connected_browsers: [
-            {
-              peer_id: 'peer-1',
-              browser_name: 'Brave',
-              extension_version: '0.2.0',
-              paused: false,
-              attached_tab_count: 2,
-              active: true,
-            },
-            {
-              peer_id: 'peer-2',
-              browser_name: 'Chrome',
-              extension_version: '0.2.0',
-              paused: false,
-              attached_tab_count: 1,
-              active: false,
-            },
-            {
-              peer_id: 'peer-3',
-              browser_name: 'Brave',
-              extension_version: '0.2.0',
-              paused: true,
-              attached_tab_count: 0,
-              active: false,
-            },
-            {
-              peer_id: 'peer-4',
-              browser_name: '   ',
-              extension_version: '0.2.0',
-              paused: false,
-              attached_tab_count: 0,
-              active: false,
-            },
-          ],
-        },
-      },
-    });
-    expect(modeAware?.browser).toEqual({
-      configured: true,
-      mode: 'cdp',
-      cdp_url: 'http://127.0.0.1:9222',
-      allow_loopback: true,
-      executable_path: null,
-      user_data_dir: null,
-      runtime: 'available',
-      extension: 'connected',
-      reconnect_token_configured: true,
-      last_error: null,
-      stable_targeting: true,
-      extensionPeer: {
-        state: 'connected',
-        browserName: 'Brave',
-        extensionVersion: '0.2.0',
-        bundledExtensionVersion: '0.3.0',
-        outdated: true,
-        paused: false,
-        attachedTabCount: 3,
-        connectedBrowsers: ['Brave', 'Chrome'],
-      },
-    });
-
-    const waitingPeer = normalizeHelperStatus({
-      browser: {
-        configured: true,
-        mode: 'extension',
-        allow_loopback: false,
-        runtime: 'available',
-        extension: 'disconnected',
-        extension_peer: {
-          state: 'waiting',
-          browser_name: '',
-          extension_version: null,
-          paused: true,
-          attached_tab_count: -1,
-          connected_browsers: ['Brave', 'Brave', { browser_name: 'Edge' }, 42],
-        },
-      },
-    });
-    expect(waitingPeer?.browser).toEqual({
-      configured: true,
-      mode: 'extension',
-      cdp_url: null,
-      allow_loopback: false,
-      executable_path: null,
-      user_data_dir: null,
-      runtime: 'available',
-      extension: 'disconnected',
-      reconnect_token_configured: false,
-      last_error: null,
-      stable_targeting: false,
-      extensionPeer: {
-        state: 'waiting',
-        browserName: null,
-        extensionVersion: null,
-        bundledExtensionVersion: null,
-        outdated: false,
-        paused: true,
-        attachedTabCount: 0,
-        connectedBrowsers: ['Brave', 'Edge'],
-      },
-    });
-
-    const legacy = normalizeHelperStatus({
-      browser: {
-        configured: true,
-        allow_loopback: 'true',
-        executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-        user_data_dir: '/Users/alice/ChromeProfile',
-        runtime: 'missing',
-        extension: 'disconnected',
-        reconnect_token_configured: false,
-        last_error: { message: 'Extension disconnected' },
-      },
-    });
-    expect(legacy?.browser).toEqual({
-      configured: true,
-      mode: null,
-      cdp_url: null,
-      allow_loopback: null,
-      executable_path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      user_data_dir: '/Users/alice/ChromeProfile',
-      runtime: 'missing',
-      extension: 'disconnected',
-      reconnect_token_configured: false,
-      last_error: 'Extension disconnected',
-      stable_targeting: false,
-      extensionPeer: null,
-    });
-
-    const missing = normalizeHelperStatus({});
-    expect(missing?.browser).toEqual({
-      configured: false,
-      mode: null,
-      cdp_url: null,
-      allow_loopback: null,
-      executable_path: null,
-      user_data_dir: null,
-      runtime: 'unknown',
-      extension: 'disabled',
-      reconnect_token_configured: false,
-      last_error: null,
-      stable_targeting: false,
-      extensionPeer: null,
-    });
-  });
-
-  it('normalizes string and structured bridge.active_action payloads', () => {
-    expect(
-      normalizeHelperStatus({ bridge: { state: 'control', active_action: '  click  ' } })?.bridge
-        .active_action
-    ).toBe('click');
-    expect(
-      normalizeHelperStatus({ bridge: { state: 'control', active_action: '   ' } })?.bridge
-        .active_action
-    ).toBeNull();
-    expect(
-      normalizeHelperStatus({
-        bridge: {
-          state: 'control',
-          active_action: { action: 'click', app_id: 'com.apple.Safari', label: 'Safari' },
-        },
-      })?.bridge.active_action
-    ).toEqual({ action: 'click', app_id: 'com.apple.Safari', label: 'Safari' });
-    expect(
-      normalizeHelperStatus({
-        bridge: {
-          state: 'control',
-          active_action: {
-            kind: 'type_text',
-            target_app_id: 'com.apple.Notes',
-            app_name: 'Notes',
-          },
-        },
-      })?.bridge.active_action
-    ).toEqual({ action: 'type_text', app_id: 'com.apple.Notes', label: 'Notes' });
-    expect(
-      normalizeHelperStatus({
-        bridge: { state: 'control', active_action: { request_id: 'req-1' } },
-      })?.bridge.active_action
-    ).toEqual({});
-    expect(
-      normalizeHelperStatus({ bridge: { state: 'control', active_action: {} } })?.bridge
-        .active_action
-    ).toBeNull();
+    expect(status?.accounts[demoKey]?.bridge.active_action).toEqual(expected);
   });
 });

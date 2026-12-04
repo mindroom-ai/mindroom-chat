@@ -78,7 +78,6 @@ export type DesktopAccessBrowserStatus = {
   reconnect_token_configured: boolean;
   last_error: string | null;
   stable_targeting: boolean;
-  extensionPeer: DesktopAccessExtensionPeer | null;
 };
 
 export type DesktopAccessControllerConfig = {
@@ -98,17 +97,12 @@ export type DesktopAccessControllerAuthority = {
 };
 
 export type DesktopAccessShellPending = {
-  command_id: string;
-  approval_id?: string;
-  request_id?: string;
+  approval_id: string;
   command: string;
   cwd: string;
   requester_id?: string;
   agent_name?: string;
   controller_key?: string;
-  account_key?: string;
-  account_user_id?: string;
-  account_homeserver?: string;
   expires_at_ms?: number;
 };
 
@@ -149,10 +143,6 @@ export type DesktopAccessHelperStatus = {
     user_id: string | null;
     device_id: string | null;
   };
-  helper: {
-    state: string;
-    version: string;
-  };
   bridge: {
     state: 'stopped' | 'observe_only' | 'control' | 'stopping' | 'faulted';
     active_action: DesktopAccessActiveAction | null;
@@ -163,11 +153,6 @@ export type DesktopAccessHelperStatus = {
     lease_remaining_seconds: number;
     control_scope: string;
     controllers: Record<string, DesktopAccessControllerAuthority>;
-  };
-  permissions: {
-    accessibility: DesktopAccessPermissionState;
-    screen_recording: DesktopAccessPermissionState;
-    gui_permissions_ready: boolean;
   };
   shell: {
     enabled: boolean;
@@ -182,11 +167,20 @@ export type DesktopAccessHelperStatus = {
   browser?: DesktopAccessBrowserStatus;
 };
 
-export type DesktopAccessDeviceStatus = DesktopAccessHelperStatus & {
-  capabilities?: string[];
-  device?: { legacy_unclaimed?: boolean };
-  extensionPeer?: DesktopAccessExtensionPeer | null;
-  accounts?: Record<string, DesktopAccessHelperStatus>;
+export type DesktopAccessDeviceStatus = {
+  device: {
+    helper: {
+      state: string;
+      version: string;
+    };
+    permissions: {
+      accessibility: DesktopAccessPermissionState;
+      screen_recording: DesktopAccessPermissionState;
+      gui_permissions_ready: boolean;
+    };
+    extensionPeer: DesktopAccessExtensionPeer | null;
+  };
+  accounts: Record<string, DesktopAccessHelperStatus>;
 };
 
 export type DesktopAccessConsentRecord = {
@@ -197,22 +191,18 @@ export type DesktopAccessConsentRecord = {
 
 export type DesktopAccessAccountSnapshot = {
   accountKey: string;
-  homeserver: string;
-  userId: string;
+  homeserver: string | null;
+  userId: string | null;
   status: DesktopAccessHelperStatus;
   consent: Record<string, DesktopAccessConsentRecord>;
 };
 
 export type DesktopAccessSnapshot = {
-  supportsMultiAccount: boolean;
   accounts: Record<string, DesktopAccessAccountSnapshot>;
-  /** Device-wide state, including pairings not associated with an account in this snapshot. */
-  hasRevocableAccess: boolean;
   availability: DesktopAccessAvailability;
   helperRunning: boolean;
   helperError: string | null;
-  status: DesktopAccessHelperStatus | null;
-  consent: Record<string, DesktopAccessConsentRecord>;
+  helperVersion: string | null;
   permissions: {
     accessibility: DesktopAccessPermissionState;
     screen_recording: DesktopAccessPermissionState;
@@ -220,14 +210,12 @@ export type DesktopAccessSnapshot = {
   };
   relaunchRequired: boolean;
   browserExtension: DesktopAccessBrowserExtensionInstall | null;
-  browserExtensionPeer?: DesktopAccessExtensionPeer | null;
-  /** An unreadable session still needs replacement even if its Matrix identity was redacted. */
-  sessionRepair?: { accountKeys: string[]; unclaimed: boolean };
+  browserExtensionPeer: DesktopAccessExtensionPeer | null;
 };
 
 export type DesktopAccessLoginRequest = {
   homeserver: string;
-  userId?: string;
+  userId: string;
   method: 'sso' | 'auto' | 'password';
   loginToken?: string;
   replace?: boolean;
@@ -291,8 +279,7 @@ export type DesktopAccessSetBrowserConfigRequest = {
 };
 
 export type DesktopShellDecisionRequest = {
-  commandId: string;
-  approvalId?: string;
+  approvalId: string;
   approved: boolean;
   autoApproveSeconds?: number;
   autoApproveUntilRevoked?: boolean;
@@ -311,30 +298,30 @@ export type DesktopAccessBridge = {
    * `finishSetup` still pass when the steps before them (the agent's setup offer, sign-in) outlast
    * the few seconds a click counts for. Call it first, before any waiting.
    */
-  beginSetup: (accountKey?: string) => Promise<DesktopResult<void>>;
+  beginSetup: (accountKey: string) => Promise<DesktopResult<void>>;
   login: (
     request: DesktopAccessLoginRequest,
-    accountKey?: string
+    accountKey: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   pair: (
     request: DesktopAccessPairRequest,
-    accountKey?: string
+    accountKey: string
   ) => Promise<DesktopResult<DesktopAccessPairResult>>;
   abortSetup: (
     controllerKey: string,
-    accountKey?: string
+    accountKey: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   finishSetup: (
     request: DesktopAccessFinishSetupRequest,
-    accountKey?: string
+    accountKey: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   updateLimits: (
     request: DesktopAccessUpdateLimitsRequest,
-    accountKey?: string
+    accountKey: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   removeController: (
     controllerKey: string,
-    accountKey?: string
+    accountKey: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   revokeAccount: (accountKey: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   revokeAll: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
@@ -346,18 +333,18 @@ export type DesktopAccessBridge = {
   pickFolder: () => Promise<DesktopResult<string | null>>;
   decideShell: (
     request: DesktopShellDecisionRequest,
-    accountKey?: string
+    accountKey: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   killShellHandle: (
     handle: string,
-    accountKey?: string
+    accountKey: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   setBrowserConfig: (
     request: DesktopAccessSetBrowserConfigRequest,
-    accountKey?: string
+    accountKey: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
-  browserConnect: (accountKey?: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
-  browserDisconnect: (accountKey?: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  browserConnect: (accountKey: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  browserDisconnect: (accountKey: string) => Promise<DesktopResult<DesktopAccessSnapshot>>;
   openBrowserExtensionDir: () => Promise<DesktopResult<DesktopAccessOpenExtensionDirResult>>;
 };
 
@@ -365,7 +352,7 @@ export type DesktopShellApprovalBridge = {
   status: () => Promise<DesktopResult<DesktopAccessSnapshot>>;
   decideShell: (
     request: DesktopShellDecisionRequest,
-    accountKey?: string
+    accountKey: string
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
 };
 

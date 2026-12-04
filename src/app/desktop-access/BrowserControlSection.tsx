@@ -1,3 +1,4 @@
+import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
 import { type FormEvent, useEffect, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Input, Spinner, Switch, Text, color } from 'folds';
@@ -11,7 +12,6 @@ import { errorMessage } from '../lib/errorMessage';
 import { SettingTile } from '../ui/SettingTile';
 import { ChoiceButton, type Choice } from '../ui/settings/ChoiceButton';
 import { SettingsSection } from '../ui/settings/SettingsSection';
-import { ExtensionSetupTile } from './ExtensionSetupTile';
 import {
   connectDesktopBrowser,
   disconnectDesktopBrowser,
@@ -39,8 +39,7 @@ const isValidLocalCdpUrl = (value: string): boolean => {
 
 type BrowserControlSectionProps = {
   accountKey: string;
-  snapshot: DesktopAccessSnapshot | null;
-  supportsMultiAccount: boolean;
+  snapshot: ScopedDesktopAccess | null;
   disabled?: boolean;
   onSnapshot: (snapshot: DesktopAccessSnapshot) => void;
 };
@@ -56,7 +55,6 @@ type BusyAction = 'toggle' | 'mode' | 'cdp' | 'loopback' | 'connect' | 'disconne
 export function BrowserControlSection({
   accountKey,
   snapshot,
-  supportsMultiAccount,
   disabled = false,
   onSnapshot,
 }: BrowserControlSectionProps) {
@@ -301,14 +299,10 @@ export function BrowserControlSection({
 
   return (
     <SettingsSection
-      title={
-        supportsMultiAccount
-          ? dt(
-              'featureUi.desktopAccess.browserControl.accountSectionTitle',
-              'Browser Control for this account'
-            )
-          : t('featureUi.desktopAccess.browserControl.sectionTitle')
-      }
+      title={dt(
+        'featureUi.desktopAccess.browserControl.accountSectionTitle',
+        'Browser Control for this account'
+      )}
     >
       <SettingTile
         focusId="thisMacBrowserControl"
@@ -359,14 +353,6 @@ export function BrowserControlSection({
               />
             </Box>
           }
-        />
-      )}
-
-      {!supportsMultiAccount && snapshot && enabled && selectedMode === 'extension' && (
-        <ExtensionSetupTile
-          browserExtension={snapshot.browserExtension}
-          extensionPeer={browser?.extensionPeer ?? null}
-          disabled={disabled}
         />
       )}
 

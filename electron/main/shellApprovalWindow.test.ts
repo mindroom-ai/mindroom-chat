@@ -12,7 +12,14 @@ vi.mock('electron', () => electronMocks);
 
 afterEach(() => vi.resetAllMocks());
 
-const demo = { command_id: 'cmd-demo', command: 'echo demo', cwd: '/tmp/demo' };
+const demo = {
+  approval_id: 'cmd-demo',
+  command: 'echo demo',
+  cwd: '/tmp/demo',
+  account_key: 'demo',
+  account_user_id: '',
+  account_homeserver: '',
+};
 const area = { x: 0, y: 0, width: 1440, height: 875 };
 const mockPanel = () => {
   const panel = {

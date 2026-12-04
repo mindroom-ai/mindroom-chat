@@ -1,3 +1,5 @@
+import type { ScopedDesktopAccess } from '../lib/desktopAccessStatus';
+import { withTestAccount } from '../lib/desktopAccessTestFixtures';
 // @vitest-environment jsdom
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -100,7 +102,7 @@ type SnapshotOverrides = {
   screenRecording?: 'granted' | 'missing' | 'unknown';
   relaunchRequired?: boolean;
   controllers?: DesktopAccessControllerConfig[];
-  consent?: DesktopAccessSnapshot['consent'];
+  consent?: ScopedDesktopAccess['consent'];
   allowedAppIds?: string[];
   fileRoots?: string[];
   shellEnabled?: boolean;
@@ -108,19 +110,18 @@ type SnapshotOverrides = {
   bridgeState?: 'stopped' | 'observe_only' | 'control' | 'stopping' | 'faulted';
 };
 
-const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot => {
+const makeSnapshot = (overrides: SnapshotOverrides = {}): ScopedDesktopAccess => {
   const accessibility = overrides.accessibility ?? 'missing';
   const screenRecording = overrides.screenRecording ?? 'missing';
   const guiPermissionsReady = accessibility === 'granted' && screenRecording === 'granted';
   const shellEnabled = overrides.shellEnabled ?? true;
   const shellReady = overrides.shellReady ?? shellEnabled;
-  return {
-    supportsMultiAccount: false,
-    hasRevocableAccess: Boolean(overrides.controllers?.length),
-    accounts: {},
+  return withTestAccount({
     availability: 'available',
     helperRunning: true,
     helperError: null,
+    helperVersion: '1.2.3',
+    browserExtensionPeer: null,
     status: {
       config: {
         state: 'ready',
@@ -141,7 +142,7 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot 
         user_id: overrides.userId ?? '@alice:example.org',
         device_id: 'HELPERDEV',
       },
-      helper: { state: 'running', version: '1.2.3' },
+
       bridge: {
         state: overrides.bridgeState ?? 'control',
         active_action: null,
@@ -165,11 +166,6 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot 
               )
             : {},
       },
-      permissions: {
-        accessibility,
-        screen_recording: screenRecording,
-        gui_permissions_ready: guiPermissionsReady,
-      },
       shell: {
         enabled: shellEnabled,
         ready: shellReady,
@@ -189,7 +185,7 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot 
     },
     relaunchRequired: overrides.relaunchRequired ?? false,
     browserExtension: null,
-  };
+  });
 };
 
 const makeDesktopAccessMock = (
@@ -475,7 +471,7 @@ describe('DesktopAccessModal', () => {
     expect(shell.getAttribute('aria-checked')).toBe('true');
     expect(fullScreen.getAttribute('aria-checked')).toBe('true');
     expect(
-      screen.getByText(/Saving Full Access turns on.*apply to all paired agents/)
+      screen.getByText(/Saving Full Access turns on.*for all paired agents for this account/)
     ).toBeTruthy();
     expect(screen.queryByText(/settings stay unchanged/)).toBeNull();
     expect(access.updateLimits).not.toHaveBeenCalled();
@@ -585,7 +581,7 @@ describe('DesktopAccessModal', () => {
     foreign.status!.pairing.homeserver = foreignHomeserver;
     const initial: DesktopAccessSnapshot = {
       ...foreign,
-      supportsMultiAccount: true,
+
       accounts: {
         [foreignKey]: {
           accountKey: foreignKey,
@@ -748,7 +744,7 @@ describe('DesktopAccessModal', () => {
 
     expect(
       within(sharedSection).getByText(
-        'Shared apps, folders & shell on this Mac (applies to all paired agents)'
+        'Shared apps, folders & shell (applies to all paired agents for this account)'
       )
     ).toBeTruthy();
     expect(
@@ -1143,7 +1139,7 @@ describe('DesktopAccessModal', () => {
       pairing_id: 'pair-3',
       device_id: 'DEV3',
     };
-    const match = (snapshot: DesktopAccessSnapshot) =>
+    const match = (snapshot: ScopedDesktopAccess) =>
       findPairedController(snapshot, legacy.user_id, '@alice:example.org')?.controller_key;
     const controllers = [legacy, modern, full];
     expect(match(makeSnapshot({ controllers: [legacy] }))).toBe(legacy.controller_key);

@@ -25,7 +25,7 @@ export type PersistedDesktopAccessConsentRecord = DesktopAccessConsentRecord & {
 type AccountConsent = { controllers: Record<string, PersistedDesktopAccessConsentRecord> };
 
 export type DesktopAccessConsentStore = {
-  v: 3;
+  version: 3;
   managedLoginItem: boolean;
   accounts: Record<string, AccountConsent>;
 };
@@ -34,7 +34,7 @@ export const consentFilePath = (userDataDir: string): string =>
   path.join(userDataDir, CONSENT_FILENAME);
 
 export const emptyConsent = (): DesktopAccessConsentStore => ({
-  v: 3,
+  version: 3,
   managedLoginItem: false,
   accounts: {},
 });
@@ -84,45 +84,24 @@ const parseRecord = (value: unknown): PersistedDesktopAccessConsentRecord | unde
   return { mode, grantedAt, ...(agentName !== undefined ? { agentName } : {}), binding };
 };
 
-const parseControllers = (value: unknown): AccountConsent['controllers'] | undefined => {
-  if (!isRecord(value)) return undefined;
-  const controllers: AccountConsent['controllers'] = {};
-  for (const [key, raw] of Object.entries(value)) {
-    if (!key.trim() || FORBIDDEN_KEYS.has(key)) return undefined;
-    const record = parseRecord(raw);
-    if (!record) return undefined;
-    controllers[key] = record;
-  }
-  return controllers;
-};
-
 const parseStore = (value: unknown): DesktopAccessConsentStore | undefined => {
-  if (!isRecord(value) || typeof value.managedLoginItem !== 'boolean') return undefined;
+  if (
+    !isRecord(value) ||
+    value.version !== 3 ||
+    typeof value.managedLoginItem !== 'boolean' ||
+    !isRecord(value.accounts)
+  )
+    return undefined;
   const store = { ...emptyConsent(), managedLoginItem: value.managedLoginItem };
-  // V1 grants were not bound to a pairing. Only login-item ownership survives.
-  if (value.v === 1) return store;
-  if (value.v === 2) {
-    const controllers = parseControllers(value.controllers);
-    if (!controllers) return undefined;
-    for (const [controllerKey, record] of Object.entries(controllers)) {
-      const accountKey = accountKeyForBinding(record.binding);
-      if (!accountKey) return undefined;
-      const account = (store.accounts[accountKey] ??= { controllers: {} });
-      account.controllers[controllerKey] = record;
-    }
-    return store;
-  }
-  if (value.v !== 3 || !isRecord(value.accounts)) return undefined;
   for (const [accountKey, account] of Object.entries(value.accounts)) {
     if (!isDesktopAccountKey(accountKey) || !isRecord(account)) return undefined;
-    const controllers = parseControllers(account.controllers);
-    if (!controllers) return undefined;
-    if (
-      Object.values(controllers).some(
-        (record) => accountKeyForBinding(record.binding) !== accountKey
-      )
-    ) {
-      return undefined;
+    if (!isRecord(account.controllers)) return undefined;
+    const controllers: AccountConsent['controllers'] = {};
+    for (const [key, raw] of Object.entries(account.controllers)) {
+      if (!key.trim() || FORBIDDEN_KEYS.has(key)) return undefined;
+      const record = parseRecord(raw);
+      if (!record || accountKeyForBinding(record.binding) !== accountKey) return undefined;
+      controllers[key] = record;
     }
     store.accounts[accountKey] = { controllers };
   }
@@ -135,16 +114,7 @@ export const loadConsent = (userDataDir: string): DesktopAccessConsentStore => {
     const stat = fs.lstatSync(target);
     if (!stat.isFile()) return emptyConsent();
     const parsed: unknown = JSON.parse(fs.readFileSync(target, 'utf8'));
-    const migrated = parseStore(parsed);
-    if (!migrated) return emptyConsent();
-    if (isRecord(parsed) && parsed.v === 2) {
-      try {
-        saveConsent(userDataDir, migrated);
-      } catch {
-        // A read-only store can still be migrated in memory; retry the write on a later load.
-      }
-    }
-    return migrated;
+    return parseStore(parsed) ?? emptyConsent();
   } catch {
     return emptyConsent();
   }
@@ -209,19 +179,18 @@ const controllersForAccount = (
   store: DesktopAccessConsentStore,
   accountKey: string
 ): AccountConsent['controllers'] | undefined =>
-  isDesktopAccountKey(accountKey) && Object.hasOwn(store.accounts, accountKey)
-    ? store.accounts[accountKey]?.controllers
-    : undefined;
+  Object.hasOwn(store.accounts, accountKey) ? store.accounts[accountKey]?.controllers : undefined;
 
-const withAccountControllers = (
+const saveAccountControllers = (
+  userDataDir: string,
   store: DesktopAccessConsentStore,
   accountKey: string,
   controllers: AccountConsent['controllers']
 ): DesktopAccessConsentStore => {
-  const accounts = { ...store.accounts };
-  if (Object.keys(controllers).length > 0) accounts[accountKey] = { controllers };
-  else delete accounts[accountKey];
-  return { ...store, accounts };
+  if (Object.keys(controllers).length > 0) store.accounts[accountKey] = { controllers };
+  else delete store.accounts[accountKey];
+  saveConsent(userDataDir, store);
+  return store;
 };
 
 export const hasAnyConsent = (store: DesktopAccessConsentStore): boolean =>
@@ -234,31 +203,18 @@ export const isControllerFullAccessForStatus = (
   controllerKey: string
 ): boolean => {
   const controllers = controllersForAccount(store, accountKey);
-  if (
-    !controllers ||
-    FORBIDDEN_KEYS.has(controllerKey) ||
-    !Object.hasOwn(controllers, controllerKey)
-  ) {
-    return false;
-  }
-  const record = controllers[controllerKey];
-  return (
-    record?.mode === 'full' &&
-    accountKeyForBinding(record.binding) === accountKey &&
-    bindingsEqual(record.binding, bindingFromStatus(status, controllerKey))
-  );
+  const record =
+    controllers && Object.hasOwn(controllers, controllerKey)
+      ? controllers[controllerKey]
+      : undefined;
+  return !!record && bindingsEqual(record.binding, bindingFromStatus(status, controllerKey));
 };
 
 export const setControllerFullAccess = (
   userDataDir: string,
   accountKey: string,
   controllerKey: string,
-  options: {
-    binding: DesktopAccessConsentBinding;
-    agentName?: string;
-    managedLoginItem?: boolean;
-    now?: number;
-  }
+  options: { binding: DesktopAccessConsentBinding; agentName?: string; now?: number }
 ): DesktopAccessConsentStore => {
   if (!isDesktopAccountKey(accountKey)) {
     throw new Error('Invalid account key for Full Access consent.');
@@ -278,24 +234,14 @@ export const setControllerFullAccess = (
     ...(agentName ? { agentName } : {}),
     binding,
   };
-  const next = withAccountControllers(
-    { ...current, managedLoginItem: options.managedLoginItem ?? current.managedLoginItem },
-    accountKey,
-    { ...controllersForAccount(current, accountKey), [controllerKey]: record }
-  );
-  saveConsent(userDataDir, next);
-  return next;
+  return saveAccountControllers(userDataDir, current, accountKey, {
+    ...controllersForAccount(current, accountKey),
+    [controllerKey]: record,
+  });
 };
 
-export const setManagedLoginItem = (
-  userDataDir: string,
-  managedLoginItem: boolean
-): DesktopAccessConsentStore => {
-  const current = loadConsent(userDataDir);
-  const next: DesktopAccessConsentStore = { ...current, managedLoginItem };
-  saveConsent(userDataDir, next);
-  return next;
-};
+export const setManagedLoginItem = (userDataDir: string, managedLoginItem: boolean): void =>
+  saveConsent(userDataDir, { ...loadConsent(userDataDir), managedLoginItem });
 
 export const clearControllerConsent = (
   userDataDir: string,
@@ -307,9 +253,7 @@ export const clearControllerConsent = (
   if (!existing || !Object.hasOwn(existing, controllerKey)) return current;
   const controllers = { ...existing };
   delete controllers[controllerKey];
-  const next = withAccountControllers(current, accountKey, controllers);
-  saveConsent(userDataDir, next);
-  return next;
+  return saveAccountControllers(userDataDir, current, accountKey, controllers);
 };
 
 export const clearAccountConsent = (
@@ -318,58 +262,42 @@ export const clearAccountConsent = (
 ): DesktopAccessConsentStore => {
   const current = loadConsent(userDataDir);
   if (!controllersForAccount(current, accountKey)) return current;
-  const next = withAccountControllers(current, accountKey, {});
-  saveConsent(userDataDir, next);
-  return next;
+  return saveAccountControllers(userDataDir, current, accountKey, {});
 };
 
-export const clearAllConsent = (
-  userDataDir: string
-): { previous: DesktopAccessConsentStore; current: DesktopAccessConsentStore } => {
-  const previous = loadConsent(userDataDir);
-  const current = emptyConsent();
-  saveConsent(userDataDir, current);
-  return { previous, current };
-};
+export const clearAllConsent = (userDataDir: string): void =>
+  saveConsent(userDataDir, emptyConsent());
 
 export const pruneStaleConsent = (
   userDataDir: string,
   accountKey: string,
   status: DesktopAccessHelperStatus
-): {
-  store: DesktopAccessConsentStore;
-  pruned: boolean;
-  wasManaged: boolean;
-  prunedKeys: string[];
-} => {
+): { wasManaged: boolean; prunedKeys: string[] } => {
   const store = loadConsent(userDataDir);
-  const wasManaged = store.managedLoginItem;
+  const { managedLoginItem: wasManaged } = store;
   if (status.config.state === 'invalid' || status.pairing.session_state === 'invalid') {
-    return { store, pruned: false, wasManaged, prunedKeys: [] };
+    return { wasManaged, prunedKeys: [] };
   }
   const existing = controllersForAccount(store, accountKey);
   const prunedKeys = Object.keys(existing ?? {}).filter(
     (key) => !isControllerFullAccessForStatus(store, accountKey, status, key)
   );
-  if (prunedKeys.length === 0) return { store, pruned: false, wasManaged, prunedKeys };
-  const controllers = { ...existing };
-  for (const key of prunedKeys) delete controllers[key];
-  const next = withAccountControllers(store, accountKey, controllers);
-  saveConsent(userDataDir, next);
-  return { store: next, pruned: true, wasManaged, prunedKeys };
+  if (prunedKeys.length) {
+    const controllers = { ...existing };
+    for (const key of prunedKeys) delete controllers[key];
+    saveAccountControllers(userDataDir, store, accountKey, controllers);
+  }
+  return { wasManaged, prunedKeys };
 };
 
 export const toPublicConsentMap = (
   store: DesktopAccessConsentStore,
   accountKey: string,
-  status: DesktopAccessHelperStatus | null
+  status: DesktopAccessHelperStatus
 ): Record<string, DesktopAccessConsentRecord> =>
   Object.fromEntries(
     Object.entries(controllersForAccount(store, accountKey) ?? {})
-      .filter(
-        ([key]) =>
-          status === null || isControllerFullAccessForStatus(store, accountKey, status, key)
-      )
+      .filter(([key]) => isControllerFullAccessForStatus(store, accountKey, status, key))
       .map(([key, { mode, grantedAt, agentName }]) => [
         key,
         { mode, grantedAt, ...(agentName ? { agentName } : {}) },

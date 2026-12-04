@@ -1,4 +1,4 @@
-import { normalizeHomeserverUrl, tryDesktopAccountKey } from './desktopAccountKey';
+import { normalizeHomeserverUrl } from './desktopAccountKey';
 import type {
   DesktopAccessAccountSnapshot,
   DesktopAccessHelperStatus,
@@ -8,75 +8,60 @@ import type {
 
 export const selectAccountSnapshot = (
   snapshot: DesktopAccessSnapshot | null,
-  accountKey: string | null
-): DesktopAccessAccountSnapshot | null => {
-  if (!snapshot || !accountKey) return null;
-  if (Object.hasOwn(snapshot.accounts ?? {}, accountKey)) {
-    return snapshot.accounts[accountKey] ?? null;
-  }
-  const status = snapshot.status;
-  if (!snapshot.supportsMultiAccount && status) {
-    const { homeserver, user_id: userId } = status.pairing;
-    if (homeserver && userId && tryDesktopAccountKey(homeserver, userId) === accountKey) {
-      return { accountKey, homeserver, userId, status, consent: snapshot.consent };
-    }
-  }
-  return null;
+  key: string | null
+): DesktopAccessAccountSnapshot | null =>
+  snapshot && key && Object.hasOwn(snapshot.accounts, key)
+    ? (snapshot.accounts[key] ?? null)
+    : null;
+
+export type ScopedDesktopAccess = DesktopAccessSnapshot & {
+  status: DesktopAccessHelperStatus | null;
+  consent: DesktopAccessAccountSnapshot['consent'];
 };
 
-export const listOtherAccountSnapshots = (
-  snapshot: DesktopAccessSnapshot | null,
-  activeAccountKey: string | null
-): DesktopAccessAccountSnapshot[] => {
-  const accounts = Object.values(snapshot?.accounts ?? {});
-  if (accounts.length > 0)
-    return accounts.filter(({ accountKey }) => accountKey !== activeAccountKey);
-  if (!snapshot || snapshot.supportsMultiAccount || !snapshot.status) return [];
-  const { homeserver, user_id: userId } = snapshot.status.pairing;
-  const legacyKey = tryDesktopAccountKey(homeserver, userId);
-  const legacy = selectAccountSnapshot(snapshot, legacyKey);
-  return legacy && legacyKey !== activeAccountKey ? [legacy] : [];
-};
-
-/** Retain device facts but expose only the requested account's settings and consent. */
+/** Supply the selected account's settings and consent to account-specific views. */
 export const scopeDesktopAccessSnapshot = (
   snapshot: DesktopAccessSnapshot,
-  accountKey: string | null
-): DesktopAccessSnapshot => {
-  const account = selectAccountSnapshot(snapshot, accountKey);
-  return {
-    ...snapshot,
-    accounts: account ? { [account.accountKey]: account } : {},
-    status: account?.status ?? null,
-    consent: account?.consent ?? {},
-  };
+  key: string | null
+): ScopedDesktopAccess => {
+  const account = selectAccountSnapshot(snapshot, key);
+  return { ...snapshot, status: account?.status ?? null, consent: account?.consent ?? {} };
 };
 
-export const listAccountStatuses = (
-  snapshot: DesktopAccessSnapshot
-): DesktopAccessHelperStatus[] => {
-  const accounts = Object.values(snapshot.accounts ?? {});
-  if (accounts.length > 0) return accounts.map(({ status }) => status);
-  return !snapshot.supportsMultiAccount && snapshot.status ? [snapshot.status] : [];
+export const needsDesktopAccessRevoke = ({
+  config,
+  bridge,
+  browser,
+}: DesktopAccessHelperStatus): boolean =>
+  config.controllers.length > 0 ||
+  config.state === 'invalid' ||
+  bridge.state === 'control' ||
+  bridge.state === 'observe_only' ||
+  bridge.state === 'stopping' ||
+  browser?.extension === 'connected';
+
+export type AccountShellApproval = DesktopAccessShellPending & {
+  account_key: string;
+  account_user_id: string;
+  account_homeserver: string;
 };
 
 /** The separate approval window presents one pending request at a time. */
 export const selectPendingShellApproval = (
   snapshot: DesktopAccessSnapshot | null
-): DesktopAccessShellPending | null => {
+): AccountShellApproval | null => {
   if (!snapshot?.helperRunning) return null;
-  for (const account of Object.values(snapshot.accounts ?? {})) {
-    const pending = account.status.shell.pending;
-    if (pending) {
+  for (const { accountKey, userId, homeserver, status } of Object.values(snapshot.accounts)) {
+    if (status.shell.pending && userId && homeserver) {
       return {
-        ...pending,
-        account_key: account.accountKey,
-        account_user_id: account.userId,
-        account_homeserver: normalizeHomeserverUrl(account.homeserver),
+        ...status.shell.pending,
+        account_key: accountKey,
+        account_user_id: userId,
+        account_homeserver: normalizeHomeserverUrl(homeserver),
       };
     }
   }
-  return !snapshot.supportsMultiAccount ? (snapshot.status?.shell.pending ?? null) : null;
+  return null;
 };
 
 export const PRIMARY_SCREEN = 'primary-screen';
@@ -86,7 +71,9 @@ export const hasSharedFullAccessCapabilities = (
   config: DesktopAccessHelperStatus['config'] | undefined
 ): boolean => Boolean(config?.shell_enabled && config.allowed_app_ids.includes(PRIMARY_SCREEN));
 
-export const hasActiveControlAuthority = (snapshot: DesktopAccessSnapshot | null): boolean => {
+export const hasActiveControlAuthority = (
+  snapshot: Pick<ScopedDesktopAccess, 'availability' | 'helperRunning' | 'status'> | null
+): boolean => {
   const status = snapshot?.status;
   if (
     snapshot?.availability !== 'available' ||
@@ -104,7 +91,7 @@ export const hasActiveControlAuthority = (snapshot: DesktopAccessSnapshot | null
 
 /** Saved Full Access consent is not a live grant. Only the paired controller's lease counts. */
 export const fullAccessControlState = (
-  snapshot: DesktopAccessSnapshot | null,
+  snapshot: ScopedDesktopAccess | null,
   controllerKey: string
 ): 'active' | 'paused' | null => {
   const status = snapshot?.status;
