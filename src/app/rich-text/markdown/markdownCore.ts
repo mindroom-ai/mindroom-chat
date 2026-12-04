@@ -1,6 +1,7 @@
 import MarkdownItConstructor from 'markdown-it';
 import footnotePlugin from 'markdown-it-footnote';
 import type { MarkdownIt, StateBlock, StateInline } from 'markdown-it';
+import { FORMATTING_TAGS } from '../sanitize';
 
 // Renders live reply Markdown the way the MindRoom runtime renders the durable edit
 // (`markdown_to_html` in `src/mindroom/matrix/message_builder.py`), so the overlay and the
@@ -9,16 +10,12 @@ import type { MarkdownIt, StateBlock, StateInline } from 'markdown-it';
 // language, table cells keep their `text-align` style, and only ASCII digits count next to `$`.
 
 // The runtime's Matrix-safe tags; a disallowed tag opening a line is escaped before parsing.
-export const ALLOWED_TAGS = new Set(
-  'a b blockquote br caption code del details div em font h1 h2 h3 h4 h5 h6 hr i img li ol p pre s section span strike strong sub summary sup table tbody td th thead tr u ul'.split(
-    ' '
-  )
-);
+export const ALLOWED_TAGS = new Set(FORMATTING_TAGS);
 const BLOCK_TAGS =
   'blockquote caption details div h1 h2 h3 h4 h5 h6 hr li ol p pre section table tbody td th thead tr ul';
 const BLOCK_TAG_ALTERNATION = BLOCK_TAGS.split(' ').join('|');
 
-const RAW_HTML_TAG_LINE_START = /^( {0,3})(<\/?([A-Za-z][A-Za-z0-9-]*)(?:\s[^<>]*)?\/?>)/;
+const RAW_HTML_TAG_LINE_START = /^ {0,3}<\/?([A-Za-z][A-Za-z0-9-]*)(?:\s[^<>]*)?\/?>/;
 const SUPPORTED_BLOCK_LINE_START = new RegExp(`^ {0,3}</?(?:${BLOCK_TAG_ALTERNATION})\\b`, 'i');
 const SUPPORTED_BLOCK_END_TAG = new RegExp(`</(?:${BLOCK_TAG_ALTERNATION})>\\s*$`, 'i');
 const HR_BLOCK_TAG = /^ {0,3}<hr\b[^<>]*\/?>\s*$/i;
@@ -67,78 +64,47 @@ const needsBlockHtmlBoundaryAfterLine = (line: string): boolean => {
   return SUPPORTED_BLOCK_LINE_START.test(stripped) && SUPPORTED_BLOCK_END_TAG.test(stripped);
 };
 
-const fencedCodeRanges = (text: string): [number, number][] => {
-  const ranges: [number, number][] = [];
-  let fenceStart: number | undefined;
-  let fenceCharacter: string | undefined;
-  let openingLength = 0;
-  let offset = 0;
-  splitLinesKeepingEnds(text).forEach((line) => {
-    if (fenceCharacter === undefined) {
-      const fence = FENCE_OPEN.exec(line);
-      if (fence && (fence[1]![0] === '~' || !line.slice(fence[0].length).includes('`'))) {
-        fenceStart = offset;
-        [fenceCharacter] = fence[1]!;
-        openingLength = fence[1]!.length;
-      }
-    } else if (
-      fenceStart !== undefined &&
-      isFenceClosingLine(line, fenceCharacter, openingLength)
-    ) {
-      ranges.push([fenceStart, offset + line.length]);
-      fenceStart = undefined;
-      fenceCharacter = undefined;
-    }
-    offset += line.length;
-  });
-  if (fenceStart !== undefined) ranges.push([fenceStart, text.length]);
-  return ranges;
-};
-
-const transformOutsideFencedCode = (text: string, transform: (prose: string) => string): string => {
-  const parts: string[] = [];
-  let cursor = 0;
-  fencedCodeRanges(text).forEach(([start, end]) => {
-    let prose = text.slice(cursor, start);
-    const lines = splitLinesKeepingEnds(prose);
-    if (prose && needsBlockHtmlBoundaryAfterLine(lines[lines.length - 1]!)) {
-      prose = prose.endsWith('\n') ? `${prose}\n` : `${prose}\n\n`;
-    }
-    parts.push(transform(prose), text.slice(start, end));
-    cursor = end;
-  });
-  parts.push(transform(text.slice(cursor)));
-  return parts.join('');
-};
-
 // Comments, declarations, processing instructions and disallowed tags would open raw HTML blocks.
-const escapeHtmlBlockOpeners = (text: string): string =>
-  splitLinesKeepingEnds(text)
-    .map((line) => {
-      const stripped = stripLeadingSpaces(line);
-      if (line.length - stripped.length > 3) return line;
-      if (stripped.startsWith('<!') || stripped.startsWith('<?')) {
-        return line.slice(0, line.length - stripped.length) + escapeLikePython(stripped);
-      }
-      const rawTag = RAW_HTML_TAG_LINE_START.exec(line);
-      if (rawTag && !ALLOWED_TAGS.has(rawTag[3]!.toLowerCase())) {
-        return rawTag[1] + escapeLikePython(line.slice(rawTag[1]!.length));
-      }
-      return line;
-    })
-    .join('');
+const escapeHtmlBlockOpener = (line: string): string => {
+  const stripped = stripLeadingSpaces(line);
+  const indent = line.length - stripped.length;
+  if (indent > 3) return line;
+  const rawTag = RAW_HTML_TAG_LINE_START.exec(line);
+  return stripped.startsWith('<!') ||
+    stripped.startsWith('<?') ||
+    (rawTag && !ALLOWED_TAGS.has(rawTag[1]!.toLowerCase()))
+    ? line.slice(0, indent) + escapeLikePython(stripped)
+    : line;
+};
 
-// CommonMark ends block HTML only at a blank line, so Markdown after a complete block tag line needs one.
-const separateSupportedBlockHtml = (text: string): string => {
-  const lines = splitLinesKeepingEnds(text);
-  return lines
-    .map((line, index) => {
-      const next = lines[index + 1];
-      return next !== undefined && next.trim() && needsBlockHtmlBoundaryAfterLine(line)
-        ? `${line}\n`
-        : line;
-    })
-    .join('');
+// CommonMark ends block HTML only at a blank line. Leave lines inside code fences untouched.
+const prepareMarkdown = (text: string, commonMarkHtml: boolean): string => {
+  const parts: string[] = [];
+  let fence: string | undefined;
+  let previousRawProse = '';
+  for (const line of splitLinesKeepingEnds(text.replace(/\r\n?/g, '\n'))) {
+    if (fence) {
+      parts.push(line);
+      if (isFenceClosingLine(line, fence[0]!, fence.length)) fence = undefined;
+      continue;
+    }
+    const opening = FENCE_OPEN.exec(line);
+    if (opening && (opening[1]![0] === '~' || !line.includes('`', opening[0].length))) {
+      // Before a fence, test the raw prose line; between prose lines, test the escaped line.
+      if (needsBlockHtmlBoundaryAfterLine(previousRawProse)) parts.push('\n');
+      parts.push(line);
+      fence = opening[1]!;
+      previousRawProse = '';
+    } else {
+      const escaped = commonMarkHtml ? line : escapeHtmlBlockOpener(line);
+      if (previousRawProse && escaped.trim() && needsBlockHtmlBoundaryAfterLine(parts.at(-1)!)) {
+        parts.push('\n');
+      }
+      parts.push(escaped);
+      previousRawProse = line;
+    }
+  }
+  return parts.join('');
 };
 
 // Python indexes from the end for -1; the runtime's math rules read that character at the start.
@@ -251,24 +217,6 @@ export const wrapBlockRule = (
   md.block.ruler.at(name, wrap(entry.fn), { alt: [...entry.alt] });
 };
 
-/** Flag duplicate footnote definitions in `state.env` using markdown-it's own `footnote_def` parse. */
-const trackDuplicateFootnoteDefinitions =
-  (rule: BlockRule): BlockRule =>
-  (state, startLine, endLine, silent) => {
-    if (silent) return rule(state, startLine, endLine, silent);
-    const env = state.env as FootnoteRenderEnv;
-    const existingRefs = new Set(Object.keys(env.footnotes?.refs ?? {}));
-    const tokenIndex = state.tokens.length;
-    const matched = rule(state, startLine, endLine, silent);
-    if (matched && tokenIndex < state.tokens.length) {
-      const meta = state.tokens[tokenIndex]?.meta as { label?: unknown } | null | undefined;
-      if (typeof meta?.label === 'string' && existingRefs.has(`:${meta.label}`)) {
-        env._hasDuplicateFootnoteDefs = true;
-      }
-    }
-    return matched;
-  };
-
 /** Keep footnote definitions visible instead of letting CommonMark consume `[^1]: Source` as a link reference. */
 const declineFootnoteDefinitionAsReference =
   (rule: BlockRule): BlockRule =>
@@ -292,7 +240,16 @@ const buildRenderer = (footnotes: boolean, composer: boolean): MarkdownIt => {
     md.use(footnotePlugin);
     // Match backend footnote_plugin(inline=False) so prose/regexes like ^[a-z] stay literal text.
     md.inline.ruler.disable('footnote_inline');
-    wrapBlockRule(md, 'footnote_def', trackDuplicateFootnoteDefinitions);
+    md.core.ruler.before('footnote_tail', 'duplicate_footnotes', (state) => {
+      const env = state.env as FootnoteRenderEnv;
+      if (!env.footnotes) return;
+      // Each parsed definition pushes a token, but repeated labels share a key in refs.
+      let definitions = 0;
+      for (const token of state.tokens) {
+        if (token.type === 'footnote_reference_open') definitions += 1;
+      }
+      env._hasDuplicateFootnoteDefs = definitions > Object.keys(env.footnotes.refs ?? {}).length;
+    });
   } else {
     wrapBlockRule(md, 'reference', declineFootnoteDefinitionAsReference);
   }
@@ -300,16 +257,17 @@ const buildRenderer = (footnotes: boolean, composer: boolean): MarkdownIt => {
 };
 
 /** Every policy owns its parsers, including the duplicate-footnote fallback. */
-export const createMarkdownRenderer = (configure?: (md: MarkdownIt) => void) => {
-  const renderer = buildRenderer(true, !!configure);
-  const withoutFootnotes = buildRenderer(false, !!configure);
+export const createMarkdownRenderer = ({
+  composer = false,
+  configure,
+}: { composer?: boolean; configure?: (md: MarkdownIt) => void } = {}) => {
+  const renderer = buildRenderer(true, composer);
+  const withoutFootnotes = buildRenderer(false, composer);
   configure?.(renderer);
   configure?.(withoutFootnotes);
   return {
     render(text: string, commonMarkHtml = false): string {
-      const lf = text.replace(/\r\n?/g, '\n');
-      const prepared = commonMarkHtml ? lf : transformOutsideFencedCode(lf, escapeHtmlBlockOpeners);
-      const normalized = transformOutsideFencedCode(prepared, separateSupportedBlockHtml);
+      const normalized = prepareMarkdown(text, commonMarkHtml);
       const env: FootnoteRenderEnv = {};
       const html = renderer.render(normalized, env);
       return env._hasDuplicateFootnoteDefs ? withoutFootnotes.render(normalized) : html;

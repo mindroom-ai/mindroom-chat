@@ -21,7 +21,7 @@ const HEADING_TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
 const LIST_TAGS = ['li', 'ol', 'ul'];
 const TABLE_TAGS = ['caption', 'table', 'tbody', 'td', 'th', 'thead', 'tr'];
 const EMBED_TAGS = ['a', 'img'];
-const FORMATTING_TAGS = [
+export const FORMATTING_TAGS = [
   ...INLINE_TAGS,
   ...SCRIPT_TAGS,
   ...BLOCK_TAGS,

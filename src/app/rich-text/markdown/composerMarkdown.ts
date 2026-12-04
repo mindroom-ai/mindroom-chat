@@ -113,8 +113,8 @@ const addTableSpoilers = (md: MarkdownIt) => {
   });
 };
 
-const composerRenderer = (schemes: string[]) =>
-  createMarkdownRenderer((md) => {
+const composerRenderer = (schemes: string[]) => {
+  const configure = (md: MarkdownIt) => {
     const allowsLink = (url: string) =>
       isFootnoteHref(url) ||
       (schemes.includes(url.split(':', 1)[0]!.toLowerCase()) && url.includes(':'));
@@ -166,7 +166,9 @@ const composerRenderer = (schemes: string[]) =>
     }
     addSpoilers(md);
     addTableSpoilers(md);
-  });
+  };
+  return createMarkdownRenderer({ composer: true, configure });
+};
 
 const renderers = new Map<string, ReturnType<typeof composerRenderer>>();
 const MAX_RENDERERS = 16;
