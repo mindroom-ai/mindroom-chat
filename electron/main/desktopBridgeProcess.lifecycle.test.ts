@@ -14,17 +14,14 @@ const fakeChild = () =>
     kill: () => true,
   });
 
-afterEach(() => vi.useRealTimers());
-
-it('keeps the replacement RPC pending when the timed-out helper exits late', async () => {
+const startReplacement = async (bridge: DesktopBridgeProcess) => {
   vi.useFakeTimers();
   const stale = fakeChild();
   const replacement = fakeChild();
   vi.mocked(spawn)
+    .mockReset()
     .mockReturnValueOnce(stale as unknown as ChildProcess)
     .mockReturnValueOnce(replacement as unknown as ChildProcess);
-  const onExit = vi.fn();
-  const bridge = new DesktopBridgeProcess({ binaryPath: '/fake-helper', onExit });
 
   const timedOut = expect(bridge.start()).rejects.toMatchObject({ code: 'startup_timeout' });
   await vi.advanceTimersByTimeAsync(15_000);
@@ -33,6 +30,15 @@ it('keeps the replacement RPC pending when the timed-out helper exits late', asy
   const started = bridge.start();
   replacement.stdout.write('{"type":"hello"}\n');
   await started;
+  return { stale, replacement };
+};
+
+afterEach(() => vi.useRealTimers());
+
+it('keeps the replacement RPC pending when the timed-out helper exits late', async () => {
+  const onExit = vi.fn();
+  const bridge = new DesktopBridgeProcess({ binaryPath: '/fake-helper', onExit });
+  const { stale, replacement } = await startReplacement(bridge);
 
   const result = { source: 'replacement' };
   const response = expect(bridge.request('echo')).resolves.toEqual(result);
@@ -43,4 +49,23 @@ it('keeps the replacement RPC pending when the timed-out helper exits late', asy
   replacement.stdout.write(`${JSON.stringify(reply)}\n`);
   await response;
   expect(onExit).not.toHaveBeenCalled();
+});
+
+it('ignores status from a timed-out helper after its replacement is ready', async () => {
+  const onStatus = vi.fn();
+  const bridge = new DesktopBridgeProcess({ binaryPath: '/fake-helper', onStatus });
+  const { stale, replacement } = await startReplacement(bridge);
+  const statusFrame = (version: string) => {
+    const status = { device: { helper: { state: 'running', version } }, accounts: {} };
+    return `${JSON.stringify({ v: 1, type: 'status', sequence: 1, status })}\n`;
+  };
+
+  replacement.stdout.write(statusFrame('replacement'));
+  const status = bridge.lastStatus();
+  expect(status?.device.helper.version).toBe('replacement');
+  expect(onStatus).toHaveBeenCalledExactlyOnceWith(status);
+
+  stale.stdout.write(statusFrame('stale'));
+  expect(onStatus).toHaveBeenCalledTimes(1);
+  expect(bridge.lastStatus()).toBe(status);
 });
