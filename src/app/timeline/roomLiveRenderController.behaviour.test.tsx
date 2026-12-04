@@ -2,7 +2,6 @@ import type { SetStateAction } from 'react';
 import {
   EventStatus,
   MatrixEvent,
-  MatrixEventEvent,
   RoomEvent,
   type IEvent,
   type MatrixClient,

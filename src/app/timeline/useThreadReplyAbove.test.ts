@@ -127,10 +127,14 @@ describe('a reply above newer rows', () => {
       row.dataset.messageId = '$reply';
       elementsCache.set('$reply', row.parentElement!);
       row.getBoundingClientRect = () => new DOMRect(0, 0, 200, 20);
-      act(() => scroller.dispatchEvent(new Event('scroll')));
+      act(() => {
+        scroller.dispatchEvent(new Event('scroll'));
+      });
       expect(onVisibleFinish).not.toHaveBeenCalled();
       row.getBoundingClientRect = () => new DOMRect(0, 1, 200, 20);
-      act(() => scroller.dispatchEvent(new Event('scroll')));
+      act(() => {
+        scroller.dispatchEvent(new Event('scroll'));
+      });
       expect(onVisibleFinish).toHaveBeenCalledWith(reply.replacingEvent());
     } finally {
       focus.mockRestore();

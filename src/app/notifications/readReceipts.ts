@@ -189,7 +189,7 @@ const fetchThreadTail = async (
   const bundled = getFinishingEdit(reply);
   if (bundled) return bundled;
   const edit = await fetchNewestRelation(mx, roomId, replyId, RelationType.Replace);
-  return edit && hasTerminalStreamMetadata(edit.getContent()) ? newer(reply, edit) : reply;
+  return edit && hasOwnTerminalStreamMetadata(edit.getContent()) ? newer(reply, edit) : reply;
 };
 
 /**

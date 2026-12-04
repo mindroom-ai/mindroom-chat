@@ -862,6 +862,13 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     await vi.waitFor(() =>
       expect(readThreadSignals(room, ROOT, ME, NOW).lastReply?.eventId).toBe('$later')
     );
+    reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: reply.replacingEvent()!.event } });
+    reply.makeReplaced(edit('$typo', '$stream', 7000, { body: 'Review complete!' }));
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      lastReply: { eventId: '$later' },
+      newsTs: 6000,
+      otherNewsTs: 6000,
+    });
   });
 
   it('uses the same winning reply for an agent outcome and its preview', async () => {

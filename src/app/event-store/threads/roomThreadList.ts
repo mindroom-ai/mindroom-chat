@@ -54,7 +54,8 @@ const findThreadReceiptEvent = (thread: Thread, eventId: string): MatrixEvent | 
 export const getThreadReadState = (
   thread: Thread | null | undefined,
   userId: string | undefined,
-  lookup?: RoomReceiptLookup
+  lookup?: RoomReceiptLookup,
+  knownFinishes?: ReadonlyMap<string, MatrixEvent>
 ): { readEventIds: Set<string>; readUpToTs: number | undefined } | undefined => {
   if (!thread || !userId || typeof thread.getEventReadUpTo !== 'function') return undefined;
 
@@ -73,9 +74,10 @@ export const getThreadReadState = (
   const validReadEventIds = new Set<string>();
   for (const eventId of readEventIds) {
     if (!eventId) continue;
-    const event = findThreadReceiptEvent(thread, eventId);
-    // Preserve the SDK's consistency check for raw receipt targets.
-    if (!event || (eventId !== readUpToId && event.threadRootId !== thread.id)) continue;
+    // A finishing edit bundled with a reply need not be in the thread's SDK timeline.
+    const finish = knownFinishes?.get(eventId);
+    const event = finish ?? findThreadReceiptEvent(thread, eventId);
+    if (!event || (!finish && eventId !== readUpToId && event.threadRootId !== thread.id)) continue;
     validReadEventIds.add(eventId);
     const eventTs = event.getTs();
     if (readUpToTs === undefined || eventTs > readUpToTs) {
@@ -96,7 +98,8 @@ export const isThreadFinishRead = (
   state = getThreadReadState(thread, userId)
 ): boolean => {
   const id = finish.getId();
-  if (id && threadReceiptNamesEvent(thread, userId, id)) return true;
+  if (id && (state?.readEventIds.has(id) || threadReceiptNamesEvent(thread, userId, id)))
+    return true;
   return state?.readUpToTs !== undefined && finish.getTs() < state.readUpToTs;
 };
 

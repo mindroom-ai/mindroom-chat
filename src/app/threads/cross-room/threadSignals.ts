@@ -9,11 +9,7 @@ import {
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
-import {
-  getFinishingEdit,
-  getThreadReplyActivityTs,
-  threadReceiptNamesEvent,
-} from '../../event-store/threads/streamFinish';
+import { getFinishingEdit, getThreadReplyActivityTs } from '../../event-store/threads/streamFinish';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
@@ -319,29 +315,15 @@ export const readThreadSignals = (
   const counted = replies
     .map((event) => shownOf(event, thread))
     .filter((shown) => countsAsNews(shown, isAgent) && !isRelay(shown));
-  // A receipt can name a reply's edit that the server bundled with it, outside the thread's
-  // timeline (after a reload, on another device): it reads up to that edit, and so the replies
-  // before it too.
-  const readState = getThreadReadState(thread, userId);
-  const readUpToTs = counted.reduce((upTo, { finish }) => {
-    const finishId = finish?.getId();
-    const ts = finish?.getTs();
-    return thread &&
-      finishId &&
-      ts !== undefined &&
-      (upTo === undefined || ts > upTo) &&
-      threadReceiptNamesEvent(thread, userId, finishId)
-      ? ts
-      : upTo;
-  }, readState?.readUpToTs);
-  // Each reply is unread as the thread list reads its latest one.
+  // A receipt can name a bundled finishing edit that is absent from the SDK timeline.
+  const knownFinishes = new Map<string, MatrixEvent>();
+  for (const { finish } of counted) {
+    const id = finish?.getId();
+    if (id && finish) knownFinishes.set(id, finish);
+  }
+  const readState = getThreadReadState(thread, userId, undefined, knownFinishes);
   const isUnread = ({ event }: Shown) =>
-    thread
-      ? isReplyUnread(thread, userId, event, {
-          readEventIds: readState?.readEventIds ?? new Set(),
-          readUpToTs,
-        })
-      : event.getSender() !== userId;
+    thread ? isReplyUnread(thread, userId, event, readState) : event.getSender() !== userId;
   const unread = counted.filter(isUnread);
   const newest = newestReply(counted);
   const otherCounted = counted.filter(({ event }) => {
@@ -442,19 +424,23 @@ export const readThreadSignals = (
     : undefined;
   const newsTs = Math.max(
     approvalTs ?? 0,
-    ...counted.map(({ event, editTs }) => editTs ?? event.getTs())
+    ...counted.map(({ event, editTs, finish }) => finish?.getTs() ?? editTs ?? event.getTs())
   );
   const otherNewsTs = Math.max(
     approvalTs ?? 0,
-    ...otherCounted.map(({ event, editTs, streaming }) =>
-      editTs !== undefined && !streaming ? Math.max(event.getTs(), editTs) : event.getTs()
+    ...otherCounted.map(({ event, editTs, streaming, finish }) =>
+      finish
+        ? getThreadReplyActivityTs(event, finish)
+        : editTs !== undefined && !streaming
+          ? Math.max(event.getTs(), editTs)
+          : event.getTs()
     )
   );
   const personNewsTs = Math.max(
     0,
     ...otherCounted
       .filter(({ event }) => !isAgent(event.getSender()))
-      .map(({ event, editTs }) => editTs ?? event.getTs())
+      .map(({ event, editTs, finish }) => finish?.getTs() ?? editTs ?? event.getTs())
   );
   const toReply = ({ event, content }: Shown): ThreadReply => ({
     eventId: event.getId() ?? '',
