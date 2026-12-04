@@ -946,14 +946,21 @@ export function RoomInput({
           }
           return;
         }
-        // A room-wide snapshot includes files staged by other threads. Also preserve the normal
-        // implicit send's exclusion of attachments already enrolled by another handoff.
-        const pressed = pressedAttachments;
-        const fileItems = deferredDraft
-          ? []
-          : pressed?.staged.filter(
-              (item) => !pressed.enrolled.some((held) => held.file === item.file)
-            );
+        let fileItems: TUploadItem[] | undefined;
+        if (deferredDraft) fileItems = [];
+        else if (pressedAttachments) {
+          // Only the press-time draft can contribute files. If the composer moved, check
+          // liveness in the original room without adding any files from that room's other drafts.
+          const { staged, enrolled } = pressedAttachments;
+          const live =
+            dictationHandoffRef.current.composerKey === dictationOwnerKey
+              ? attachments.access.snapshot().staged
+              : attachments.access.snapshot(roomId).staged;
+          const liveFiles = new Set(live.map((item) => item.file));
+          fileItems = staged.filter(
+            (item) => liveFiles.has(item.file) && !enrolled.some((held) => held.file === item.file)
+          );
+        }
         const sending = sessions.startSendSession({
           ...sendMode,
           ...(context && handOffText()),
