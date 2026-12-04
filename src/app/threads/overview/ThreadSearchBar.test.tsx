@@ -11,9 +11,13 @@ afterEach(cleanup);
 function HiddenToolbar({
   flushSearch,
   openPreferred,
+  loading = false,
+  onOpenAndFocus,
 }: {
   flushSearch: (draft: string, clearFreeText?: boolean) => void;
   openPreferred: ThreadListFindHandle;
+  loading?: boolean;
+  onOpenAndFocus?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const find = useThreadListFind({
@@ -25,13 +29,26 @@ function HiddenToolbar({
   });
   useImperativeHandle(find.listRef, () => openPreferred, [openPreferred]);
   return (
-    <div ref={containerRef}>
+    <div ref={containerRef} data-search-revealed={find.findSearchRevealed}>
       <button type="button" data-thread-root-id="$focused" data-key-focus="">
         Focused card
       </button>
-      {find.findSearchRevealed && (
+      {find.findSearchRevealed && !loading && (
         <ThreadSearchBar
-          ref={find.searchRef}
+          ref={
+            onOpenAndFocus
+              ? (handle) =>
+                  find.searchRef(
+                    handle && {
+                      ...handle,
+                      openAndFocus: () => {
+                        onOpenAndFocus();
+                        handle.openAndFocus();
+                      },
+                    }
+                  )
+              : find.searchRef
+          }
           crossRoomDsl
           filtering
           searchQuery="tag:todo draft"
@@ -101,4 +118,23 @@ it('restores a temporarily hidden toolbar when search is collapsed with the magn
   expect(document.activeElement).toBe(card);
   open();
   expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('tag:todo draft');
+});
+
+it('focuses a revealed search once when the toolbar mounts after loading', () => {
+  const onOpenAndFocus = vi.fn();
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn(), onOpenAndFocus };
+  const { rerender } = render(<HiddenToolbar {...props} loading />);
+  const card = screen.getByRole('button', { name: 'Focused card' });
+  card.focus();
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  expect(card.parentElement?.dataset.searchRevealed).toBe('true');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(onOpenAndFocus).not.toHaveBeenCalled();
+
+  rerender(<HiddenToolbar {...props} />);
+  expect(document.activeElement).toBe(screen.getByRole('textbox'));
+  rerender(<HiddenToolbar {...props} />);
+  expect(onOpenAndFocus).toHaveBeenCalledOnce();
 });

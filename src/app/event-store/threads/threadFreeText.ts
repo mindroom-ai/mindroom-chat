@@ -11,10 +11,12 @@ export const matchesAnyThreadFreeTextTerm = (value: string, terms: readonly stri
   return terms.some((term) => text.includes(term));
 };
 
-export const threadPersonSearchNames = (userId: string, ...names: (string | undefined)[]) =>
-  [getMxIdLocalPart(userId), ...names].filter(
-    (name): name is string => !!name && name.trim() !== userId
-  );
+export const threadPersonSearchNames = (userId: string, ...names: (string | undefined)[]) => {
+  const suffix = ` (${userId})`;
+  return [getMxIdLocalPart(userId), ...names]
+    .map((name) => (name?.endsWith(suffix) ? name.slice(0, -suffix.length) : name))
+    .filter((name): name is string => !!name && name.trim() !== userId);
+};
 
 export const threadRecordSearchNames = (
   record: ThreadRecord,

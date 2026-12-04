@@ -523,3 +523,23 @@ it('ignores raw Matrix IDs supplied as member names or cached last-sender names'
   expect(search('example')).toEqual([]);
   expect(search('alice')).toEqual([thread.threadRootId]);
 });
+
+it('finds duplicate display names without matching their disambiguation domains', () => {
+  const sam = makeRecord('$sam');
+  sam.presentation.peopleIds = ['@sam:example.org'];
+  sam.presentation.lastSenderId = '@sam:example.org';
+  sam.presentation.lastSenderDisplayName = 'Sam (@sam:example.org)';
+  const colleague = makeRecord('$colleague');
+  colleague.presentation.peopleIds = ['@colleague:example.org'];
+  const records = new Map([
+    ['$sam', sam],
+    ['$colleague', colleague],
+  ]);
+  const search = (text: string) =>
+    filterThreadRecordsBySearch(['$sam', '$colleague'], text, records, (id) =>
+      id === '@colleague:example.org' ? 'Sam (@colleague:example.org)' : undefined
+    );
+  expect(search('example.org')).toEqual([]);
+  expect(search('Sam')).toEqual(['$sam', '$colleague']);
+  expect(search('sam')).toEqual(['$sam', '$colleague']);
+});

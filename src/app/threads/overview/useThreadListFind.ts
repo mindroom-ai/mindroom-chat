@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useFindTarget } from '../../shortcuts/findTarget';
 import { isKeyboardFocus } from './compactCardKeys';
 import type { ThreadSearchBarHandle } from './ThreadSearchBar';
@@ -25,7 +25,15 @@ export function useThreadListFind({
   openFallback?: ThreadListFindHandle;
 }) {
   const invokingFocus = useRef<HTMLElement | null>(null);
-  const searchRef = useRef<ThreadSearchBarHandle>(null);
+  const searchHandleRef = useRef<ThreadSearchBarHandle | null>(null);
+  const pendingFocus = useRef(false);
+  const searchRef = useCallback((handle: ThreadSearchBarHandle | null) => {
+    searchHandleRef.current = handle;
+    if (handle && pendingFocus.current) {
+      pendingFocus.current = false;
+      handle.openAndFocus();
+    }
+  }, []);
   const listRef = useRef<ThreadListFindHandle>(null);
   const preferred = useRef<HTMLElement>(undefined);
   const [revealedScope, setRevealedScope] = useState<string>();
@@ -51,23 +59,22 @@ export function useThreadListFind({
   useLayoutEffect(() => {
     setRevealedScope(undefined);
     invokingFocus.current = null;
-    if (!enabled) searchRef.current?.close();
+    pendingFocus.current = false;
+    if (!enabled) searchHandleRef.current?.close();
   }, [enabled, scopeKey]);
-  useLayoutEffect(() => {
-    if (findSearchRevealed) searchRef.current?.openAndFocus();
-  }, [findSearchRevealed]);
   useFindTarget({
     containerRef,
     enabled,
     priority: 2,
     handlers: {
       open: () => {
-        if (searchRef.current) searchRef.current.openAndFocus();
+        if (searchHandleRef.current) searchHandleRef.current.openAndFocus();
         else if (hidden) {
           const pane = containerRef.current;
           const origin = pane?.ownerDocument.activeElement;
           invokingFocus.current =
             origin instanceof HTMLElement && pane?.contains(origin) ? origin : null;
+          pendingFocus.current = true;
           setRevealedScope(scopeKey);
         } else return false;
         return true;
@@ -75,6 +82,7 @@ export function useThreadListFind({
     },
   });
   const concealSearch = () => {
+    pendingFocus.current = false;
     if (hidden && findSearchRevealed) {
       const origin = invokingFocus.current;
       if (origin?.isConnected && !origin.closest('[inert]')) origin.focus({ preventScroll: true });

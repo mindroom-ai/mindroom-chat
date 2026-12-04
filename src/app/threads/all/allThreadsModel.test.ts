@@ -468,3 +468,38 @@ it('intersects extended free text with structured All Threads filters', () => {
   });
   expect(result.orderedKeys).toEqual([hit.key]);
 });
+
+it('excludes disambiguation domains from free text but still matches the full from: label', () => {
+  const roomId = '!garden:example.org';
+  const sam = makeSpaceThreadEntry({
+    roomId,
+    threadRootId: '$sam',
+    rootSenderId: '@sam:example.org',
+    lastSenderDisplayName: 'Sam (@sam:example.org)',
+  });
+  const colleague = makeSpaceThreadEntry({
+    roomId,
+    threadRootId: '$colleague',
+    rootSenderId: '@colleague:example.org',
+  });
+  const search = (query: string) =>
+    new Set(
+      filterAndSortMultiRoomThreads({
+        entries: [sam, colleague],
+        roomsById: new Map([[roomId, { name: 'Garden' }]]),
+        allowedRoomIds: new Set([roomId]),
+        filterState: applyThreadSearchQuery(createDefaultThreadFilterState(), query, false, {
+          crossRoom: true,
+        }),
+        hasMindroomAgents: false,
+        snoozeNow: NOW,
+        userDisplayName: (id) =>
+          id === colleague.rootSenderId ? 'Sam (@colleague:example.org)' : undefined,
+      }).orderedKeys
+    );
+  expect(search('example.org')).toEqual(new Set());
+  expect(search('Sam')).toEqual(new Set([sam.key, colleague.key]));
+  expect(search('sam')).toEqual(new Set([sam.key, colleague.key]));
+  expect(search('from:"Sam (@sam:example.org)"')).toEqual(new Set([sam.key]));
+  expect(search('from:@sam:example.org')).toEqual(new Set([sam.key]));
+});
