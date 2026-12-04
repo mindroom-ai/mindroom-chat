@@ -1,6 +1,10 @@
+import { isTag, isText, type ChildNode } from 'domhandler';
 import { find as findLinks } from 'linkifyjs';
+import { parseHttpUrl } from '../../lib/httpUrl';
 import { isExplicitWebUrl } from '../../lib/regex';
 import { testMatrixTo } from '../../matrix/matrix-to';
+import { trimReplyFromBody } from '../../matrix/room';
+import { parseHtmlToDom } from '../../rich-text/parseHtml';
 
 // Finding links tokenizes the whole body, which costs far more than rendering a short message.
 // A message renders again on every update of its row and mounts again each time it scrolls back
@@ -8,70 +12,94 @@ import { testMatrixTo } from '../../matrix/matrix-to';
 const MAX_CACHED_BODIES = 500;
 const cache = new Map<string, string[]>();
 
-const stripCodeSpans = (paragraph: string): string => {
-  if (!paragraph.includes('`')) return paragraph;
-  // Index the next closer of each length so unmatched openers need no rescans.
-  const nextEnd = new Map<number, number>();
-  const runs = [...paragraph.matchAll(/`+/g)].reverse().map((run) => {
-    let slashStart = run.index;
-    while (paragraph[slashStart - 1] === '\\') slashStart -= 1;
-    // A backslash can escape the first tick of an opener, but never a closer.
-    const escaped = (run.index - slashStart) % 2;
-    const length = run[0].length;
-    const end = nextEnd.get(length - escaped);
-    nextEnd.set(length, run.index + length);
-    return { start: run.index + escaped, end };
-  });
+const SKIP_TAGS = new Set([
+  'code',
+  'pre',
+  'mx-reply',
+  'style',
+  'script',
+  'textarea',
+  'option',
+  'noscript',
+  'iframe',
+  'template',
+]);
+const BLOCK_TAGS = new Set([
+  'br',
+  'p',
+  'div',
+  'li',
+  'blockquote',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'tr',
+  'td',
+  'th',
+  'hr',
+  'section',
+  'details',
+  'summary',
+  'ul',
+  'ol',
+  'table',
+]);
 
-  let cursor = 0;
-  let text = '';
-  for (const { start, end } of runs.reverse()) {
-    if (start < cursor || end === undefined) continue;
-    text += `${paragraph.slice(cursor, start)} `;
-    cursor = end;
+const addTextUrls = (text: string, urls: Set<string>): void => {
+  for (const link of findLinks(text, { defaultProtocol: 'https' })) {
+    if (link.isLink && link.type === 'url' && isExplicitWebUrl(link.value)) urls.add(link.href);
   }
-  return text + paragraph.slice(cursor);
 };
 
-const stripMarkdownCode = (body: string): string => {
-  if (!body.includes('`') && !body.includes('~')) return body;
-
-  let fence: { depth: number; run: string } | undefined;
-  const lines = body.split(/\r\n?|\n/).map((line) => {
-    const quote = /^(?: {0,3}> ?)*/.exec(line)?.[0] ?? '';
-    const depth = quote.replace(/ /g, '').length;
-    const rest = line.slice(quote.length);
-    const [, run, tail = ''] = /^ {0,3}(`{3,}|~{3,})(.*)/s.exec(rest) ?? [];
-    if (fence && depth < fence.depth) fence = undefined;
-    if (fence) {
-      if (depth === fence.depth && run?.startsWith(fence.run) && !/[^ \t]/.test(tail)) {
-        fence = undefined;
+const addHtmlUrls = (html: string, urls: Set<string>): void => {
+  let text = '';
+  const flushText = () => {
+    if (text.trim()) addTextUrls(text, urls);
+    text = '';
+  };
+  function walk(nodes: readonly ChildNode[]) {
+    for (const node of nodes) {
+      if (isText(node)) text += node.data;
+      if (!isTag(node)) continue;
+      const { name, attribs, children } = node;
+      if (
+        SKIP_TAGS.has(name) ||
+        ((name === 'span' || name === 'div') && 'data-mx-maths' in attribs)
+      ) {
+        text += ' ';
+        continue;
       }
-      return '';
+      const href = name === 'a' ? attribs.href : undefined;
+      if (href) {
+        // A link label is not a destination, even if it looks like a different URL.
+        flushText();
+        const url = href.trim();
+        if (/^https?:\/\//i.test(url) && parseHttpUrl(url)) urls.add(url);
+        continue;
+      }
+      const block = BLOCK_TAGS.has(name);
+      if (block) text += ' ';
+      walk(children);
+      if (block) text += ' ';
     }
-    if (run && (run.startsWith('~') || !tail.includes('`'))) {
-      fence = { depth, run };
-      return '';
-    }
-    return /^[ \t]*$/.test(rest) ? '' : line;
-  });
-  // Empty fence lines and blank lines (including quoted ones) separate inline spans.
-  const paragraphs = lines.join('\n').split(/(\n\s*\n)/);
-  return paragraphs.map(stripCodeSpans).join('');
+  }
+  walk(parseHtmlToDom(html));
+  flushText();
 };
 
-const getRawBodyUrls = (body: string): string[] => {
-  const cached = cache.get(body);
+const getRawBodyUrls = (body: string, formattedBody?: string): string[] => {
+  const key = formattedBody ? `h:${formattedBody}` : `p:${body}`;
+  const cached = cache.get(key);
   if (cached) return cached;
-  const urls = Array.from(
-    new Set(
-      findLinks(stripMarkdownCode(body), { defaultProtocol: 'https' })
-        .filter((link) => link.isLink && link.type === 'url' && isExplicitWebUrl(link.value))
-        .map((link) => link.href)
-    )
-  );
+  const candidates = new Set<string>();
+  if (formattedBody) addHtmlUrls(formattedBody, candidates);
+  else addTextUrls(body, candidates);
+  const urls = [...candidates];
   if (cache.size >= MAX_CACHED_BODIES) cache.delete(cache.keys().next().value as string);
-  cache.set(body, urls);
+  cache.set(key, urls);
   return urls;
 };
 
@@ -90,8 +118,25 @@ const isMatrixLink = (url: string): boolean => {
 };
 
 /** Preview candidates, once each in body order. Like rendered links, `www.` links default to HTTPS. */
-export const getBodyUrls = (body: string): string[] => {
-  const urls = getRawBodyUrls(body);
+export const getBodyUrls = (body: string, formattedBody?: string): string[] => {
+  const urls = getRawBodyUrls(body, formattedBody);
   // App permalink recognition depends on the current origin, not just the cached body.
   return urls.length === 0 ? urls : urls.filter((url) => !isMatrixLink(url));
+};
+
+type MessageBodyContent = Record<string, unknown>;
+
+/** RenderBody uses the plain body when this HTML alternative is absent or empty. */
+export const getFormattedMessageBody = (content: MessageBodyContent): string | undefined =>
+  content.format === 'org.matrix.custom.html' &&
+  typeof content.formatted_body === 'string' &&
+  content.formatted_body.length > 0
+    ? content.formatted_body
+    : undefined;
+
+/** Shared by preview rendering and the timeline's decision to keep previews outside the fold. */
+export const getMessageBodyUrls = (content: MessageBodyContent): string[] => {
+  if (typeof content.body !== 'string') return [];
+  const formattedBody = getFormattedMessageBody(content);
+  return getBodyUrls(formattedBody ? '' : trimReplyFromBody(content.body), formattedBody);
 };

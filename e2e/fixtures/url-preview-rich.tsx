@@ -48,10 +48,16 @@ const samples = [
   ['The printed guide', journal],
   ['Two ways to explore the reserve', `${x} and ${journal}`],
   ['Trail updates', 'https://status.example/'],
+  ['Reference page', 'https://bare.example/'],
   [
     'Example URLs',
     '`https://hidden-inline.example/`\n\n```\nhttps://hidden-fenced.example/\n```',
     '<p><code>https://hidden-inline.example/</code></p><pre><code>https://hidden-fenced.example/\n</code></pre>',
+  ],
+  [
+    'Inline code from the toolbar',
+    'https://hidden-toolbar.example/',
+    '<code>https://hidden-toolbar.example/</code>',
   ],
 ] as const;
 const wrapTextBody = (body: ReactNode) => <CollapsibleMessage>{body}</CollapsibleMessage>;

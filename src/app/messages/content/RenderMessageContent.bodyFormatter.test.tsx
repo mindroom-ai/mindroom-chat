@@ -13,6 +13,7 @@ const { format } = vi.hoisted(() => ({
   format: vi.fn<MessageBodyFormatter['format']>(
     () =>
       '<strong>Matched text</strong><a href="example-app:guide">Open guide</a>' +
+      '<a href="https://generated.example/">Plugin guide</a>' +
       '<img src="mxc://example.org/example" alt="Example image" onerror="ignored">' +
       '<script>Script content</script>'
   ),
@@ -119,7 +120,7 @@ describe('RenderMessageContent with a message body formatter', () => {
     expect(container.querySelector('script')).toBeNull();
     expect(container.textContent).not.toContain('Script content');
     expect(await screen.findByText('Example article')).toBeDefined();
-    expect(getUrlPreview).toHaveBeenCalledWith(ARTICLE_URL, 42);
+    expect(getUrlPreview).toHaveBeenCalledExactlyOnceWith(ARTICLE_URL, 42);
   });
 
   it('does not ask a formatter when a full message renderer takes the message', () => {

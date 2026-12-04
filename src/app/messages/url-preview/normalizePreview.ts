@@ -178,6 +178,7 @@ export function normalizePreview(
       ? mxc(data['og:video'])
       : undefined;
   const embedUrl = url && extractYouTubeEmbed(url);
+  const hasContent = Boolean(post || description || imageMxc || videoMxc || (embedUrl && title));
   const wide =
     data['twitter:card'] === 'summary_large_image' ||
     (!!imageWidth && !!imageHeight && imageWidth >= 400 && imageWidth / imageHeight >= 1.25);
@@ -196,6 +197,6 @@ export function normalizePreview(
     videoType,
     embedUrl,
     variant: layout(compact, embedUrl, videoMxc, imageMxc, wide),
-    isEmpty: !url || !(post || title || description || imageMxc || videoMxc),
+    isEmpty: !url || !hasContent,
   };
 }

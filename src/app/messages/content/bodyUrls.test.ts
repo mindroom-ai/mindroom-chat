@@ -8,7 +8,7 @@ vi.mock('linkifyjs', async (importOriginal) => {
   return { ...actual, find };
 });
 
-const { getBodyUrls } = await import('./bodyUrls');
+const { getBodyUrls, getMessageBodyUrls } = await import('./bodyUrls');
 
 afterEach(() => {
   find.mockClear();
@@ -47,51 +47,82 @@ describe('getBodyUrls', () => {
     ]);
   });
 
-  it.each([
-    ['single and double backticks', '`https://hidden.example/` `` `https://other.example/` ``'],
-    ['even opening escapes', '\\\\`https://hidden.example/`'],
-    ['escaped-looking closer', '`https://hidden.example/ \\`'],
-    ['a code-wrapped Markdown link', '`[docs](https://hidden.example/)`'],
-    ['an adjacent word', 'word`https://hidden.example/`'],
-  ])('skips inline code with %s without joining adjacent text', (_name, code) => {
-    expect(getBodyUrls(`${code}https://visible.example/`)).toEqual(['https://visible.example/']);
+  it('uses rendered HTML instead of the plain fallback and skips code and hidden subtrees', () => {
+    const html = [
+      'prefix<code>https://inline.example/</code>https://visible.example/',
+      '<pre><code><a href="https://fenced.example/">example</a></code></pre>',
+      '<mx-reply><a href="https://reply.example/">quoted link</a></mx-reply>',
+      '<span data-mx-maths="x">https://math.example/</span>',
+      '<div data-mx-maths=""><a href="https://math-block.example/">example</a></div>',
+    ].join('');
+    expect(getBodyUrls('https://fallback.example/', html)).toEqual(['https://visible.example/']);
   });
 
-  it.each([
-    ['an escaped opener', '\\`https://visible.example/ `'],
-    ['an unmatched opener', '` https://visible.example/'],
-    ['a mismatched closer', '`` https://visible.example/ `'],
-    ['separate paragraphs', '`\n \t\nhttps://visible.example/\n\n`'],
-    ['separate quoted paragraphs', '> `\n> \n> https://visible.example/\n>\n> `'],
-    ['a backticked link label', '[`https://label.example/`](https://visible.example/)'],
-  ])('keeps the visible URL given %s', (_name, body) => {
-    expect(getBodyUrls(body)).toEqual(['https://visible.example/']);
-  });
+  it.each(['style', 'script', 'textarea', 'option', 'noscript', 'iframe', 'template'])(
+    'skips the contents of %s',
+    (tag) => {
+      expect(
+        getBodyUrls('', `before<${tag}>https://hidden.example/</${tag}>https://kept.example/`)
+      ).toEqual(['https://kept.example/']);
+    }
+  );
 
-  it.each([
-    ['backticks and a language', '   ```js\nhttps://hidden.example/\n   ````\t'],
-    ['tildes and CRLF', '~~~ text `info`\r\nhttps://hidden.example/\r\n~~~'],
-    ['a shorter nested fence', '````\n```\nhttps://hidden.example/\n```\n````'],
-    [
-      'closing lines with text or the wrong marker',
-      '```\n``` not a closer\n~~~\nhttps://hidden.example/\n```',
-    ],
-    ['a single-line triple-backtick span', '```https://hidden.example/```'],
-    ['a blockquote', '> ```\n> > ```\n> https://hidden.example/\n> ```'],
-    ['a fence between stray backticks', '`\n```\nhttps://hidden.example/\n```'],
-  ])('skips URLs in %s and resumes scanning after it', (_name, code) => {
-    expect(getBodyUrls(`${code}\nhttps://visible.example/ \``)).toEqual([
-      'https://visible.example/',
+  it('finds text and anchor destinations in order, without using link labels', () => {
+    const html = [
+      '<p>https://first.example/<a href=" https://real.example/?a=1&amp;b=2 ">',
+      '<code>https://label.example/</code></a>https://next.example/</p>',
+      '<div><a href="https://target.example/">https://fake.example/</a></div>',
+      '<p><a>www.inline.example.org</a><br>https://first.example/</p>',
+    ].join('');
+    expect(getBodyUrls('', html)).toEqual([
+      'https://first.example/',
+      'https://real.example/?a=1&b=2',
+      'https://next.example/',
+      'https://target.example/',
+      'https://www.inline.example.org',
     ]);
   });
 
-  it('skips an unclosed fence until the end of its blockquote or the body', () => {
-    expect(getBodyUrls('> > ```\n> > https://hidden.example/\n> https://visible.example/')).toEqual(
-      ['https://visible.example/']
-    );
-    expect(getBodyUrls('https://visible.example/\n```\n\nhttps://hidden.example/')).toEqual([
-      'https://visible.example/',
+  it('does not turn non-HTTP or malformed hrefs or their labels into previews', () => {
+    const hrefs = [
+      'mailto:example.org',
+      'ftp://example.org',
+      'javascript:void(0)',
+      '/local',
+      '//example.org',
+      'www.example.org',
+      'https://',
+    ];
+    const html = hrefs.map((href) => `<a href="${href}">https://label.example/</a>`).join('');
+    expect(getBodyUrls('', html)).toEqual([]);
+  });
+
+  it('separates block text but supports text split by inline markup', () => {
+    expect(getBodyUrls('', '<p>word</p><p>https://exa<b>mple</b>.org/</p>tail')).toEqual([
+      'https://example.org/',
     ]);
+  });
+
+  it('keeps plain and formatted cache entries separate for the same input', () => {
+    const input = '<code> https://cached.example/ </code>';
+    expect(getBodyUrls(input)).toEqual(['https://cached.example/']);
+    expect(getBodyUrls(input, input)).toEqual([]);
+    expect(getBodyUrls(input, '')).toEqual(['https://cached.example/']);
+    expect(find).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['org.matrix.custom.html', ''],
+    ['org.matrix.custom.html', 42],
+    ['other', '<code>https://kept.example/</code>'],
+  ])('uses the plain body with format %s and formatted_body %s', (format, formatted_body) => {
+    expect(
+      getMessageBodyUrls({
+        body: '> <@reader:example.org> https://quoted.example/\n\n` https://kept.example/ `',
+        format,
+        formatted_body,
+      })
+    ).toEqual(['https://kept.example/']);
   });
 
   it.each([
