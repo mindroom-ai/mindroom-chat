@@ -23,6 +23,7 @@ import type { useCompactThreadSections } from './useCompactThreadSections';
 import { ScrollExtentStrut } from './CompactRoomView.css';
 import { stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
 import * as scrollFallback from './useCompactScrollFallback';
+import { focusCompactCard } from './compactCardKeys';
 
 const ROOM_ID = '!room:example.org';
 const ME = '@me:example.org';
@@ -917,6 +918,47 @@ describe('the Compact room in sections', () => {
     expect(placeOnReturn('$done')).toBe('focused');
   });
 
+  it('keeps keyboard navigation when a focused card changes columns or moves into folded Done', () => {
+    const ids = ['$read', '$job', '$streaming', '$snoozed', '$done'];
+    const renderBoard = () => view(ids, true, room, undefined, true);
+    const { container, rerender } = render(renderBoard());
+    const card = (id: string) =>
+      container.querySelector<HTMLButtonElement>(`[data-thread-root-id="${id}"]`)!;
+    const jobInWorking = card('$job');
+    expect(jobInWorking.closest('[data-compact-column="working"]')).not.toBeNull();
+    act(() => {
+      focusCompactCard(jobInWorking);
+    });
+
+    state.sections = [
+      { id: 'needsYou', rootIds: ['$read', '$job'] },
+      { id: 'working', rootIds: ['$streaming'] },
+      { id: 'later', rootIds: ['$snoozed'] },
+      { id: 'done', rootIds: ['$done'] },
+    ];
+    rerender(renderBoard());
+    const jobInNeedsYou = card('$job');
+    expect(jobInNeedsYou).not.toBe(jobInWorking);
+    expect(jobInNeedsYou.closest('[data-compact-column="needsYou"]')).not.toBeNull();
+    expect(document.activeElement).toBe(jobInNeedsYou);
+    expect(jobInNeedsYou.hasAttribute('data-key-focus')).toBe(true);
+    fireEvent.keyDown(jobInNeedsYou, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(card('$streaming'));
+    fireEvent.keyDown(card('$streaming'), { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(jobInNeedsYou);
+
+    state.sections = [
+      { id: 'needsYou', rootIds: ['$read'] },
+      { id: 'working', rootIds: ['$streaming'] },
+      { id: 'later', rootIds: ['$snoozed'] },
+      { id: 'done', rootIds: ['$done', '$job'] },
+    ];
+    rerender(renderBoard());
+    expect(container.querySelector('[data-compact-column-rail="done"]')).not.toBeNull();
+    expect(card('$job')).toBeNull();
+    expect(document.activeElement).toBe(card('$streaming'));
+  });
+
   it('renders Columns board when columnsMode is true, passes only open column card IDs to view models, and preserves the empty state', () => {
     const { rerender } = render(
       view(['$read', '$job', '$streaming', '$snoozed', '$done'], true, room, undefined, true)
@@ -984,7 +1026,7 @@ describe('the Compact room in sections', () => {
 
     fireEvent.pointerDown(board, { isPrimary: true, pointerType: 'touch' });
     expect(board.getAttribute('data-order-held')).toBe('true');
-    const touchEnd = new Event('touchend', { bubbles: true, cancelable: true });
+    const touchEnd = new TouchEvent('touchend', { bubbles: true, cancelable: true });
     touchEnd.preventDefault();
     act(() => {
       board.dispatchEvent(touchEnd);

@@ -242,34 +242,51 @@ export const usePointerPressOverCards = () => {
       if (event.isPrimary === false || (event.button !== undefined && event.button !== 0)) return;
       releaseRef.current?.();
       const { pointerId, pointerType, clientX: startX, clientY: startY } = event;
-      let clickTimeout: ReturnType<typeof setTimeout> | undefined;
+      const mouse = pointerType === 'mouse';
+      let releaseTimer: ReturnType<typeof setTimeout> | undefined;
       const release = () => {
-        window.removeEventListener('pointerup', lift);
-        window.removeEventListener('pointercancel', cancel);
+        window.removeEventListener('pointerup', lift, true);
+        window.removeEventListener('pointercancel', cancel, true);
+        window.removeEventListener('touchend', finishTouch, true);
+        window.removeEventListener('touchcancel', finishTouch, true);
         window.removeEventListener('blur', release);
         window.removeEventListener('dragend', release, true);
         window.removeEventListener('click', release);
-        clearTimeout(clickTimeout);
+        clearTimeout(releaseTimer);
         releaseRef.current = undefined;
         setPointerPressed(false);
       };
-      const lift = (up: globalThis.PointerEvent) => {
-        if (up.pointerId !== pointerId || clickTimeout !== undefined) return;
-        const mouse = pointerType === 'mouse';
-        if (!mouse && Math.hypot(up.clientX - startX, up.clientY - startY) >= SWIPE_LOCK_SLOP_PX) {
-          release();
-          return;
-        }
+      const moved = ({ clientX, clientY }: { clientX: number; clientY: number }) =>
+        Math.hypot(clientX - startX, clientY - startY) >= SWIPE_LOCK_SLOP_PX;
+      const waitForClick = () => {
         // Listen only after lift, and in bubble so React's click handler runs first.
         window.addEventListener('click', release);
         // Mouse clicks follow in the same task; allow for the delayed compatibility click on touch.
-        clickTimeout = setTimeout(release, mouse ? 0 : 400);
+        releaseTimer = setTimeout(release, mouse ? 0 : 400);
+      };
+      const lift = (up: globalThis.PointerEvent) => {
+        if (up.pointerId !== pointerId || releaseTimer !== undefined) return;
+        if (!mouse && moved(up)) release();
+        else waitForClick();
       };
       const cancel = (cancelled: globalThis.PointerEvent) => {
         if (cancelled.pointerId === pointerId) release();
       };
-      window.addEventListener('pointerup', lift);
-      window.addEventListener('pointercancel', cancel);
+      const finishTouch = (end: globalThis.TouchEvent) => {
+        if (end.touches.length > 0) return;
+        if (end.type === 'touchcancel' || end.defaultPrevented) release();
+        else if (releaseTimer === undefined) {
+          // WebKit can omit pointerup. The card's earlier window listener queues its swipe commit first.
+          if (Array.from(end.changedTouches).some(moved)) releaseTimer = setTimeout(release, 0);
+          else waitForClick();
+        }
+      };
+      window.addEventListener('pointerup', lift, true);
+      window.addEventListener('pointercancel', cancel, true);
+      if (!mouse) {
+        window.addEventListener('touchend', finishTouch, true);
+        window.addEventListener('touchcancel', finishTouch, true);
+      }
       window.addEventListener('blur', release);
       // WebKit can end a native drag without sending pointerup or pointercancel.
       window.addEventListener('dragend', release, true);

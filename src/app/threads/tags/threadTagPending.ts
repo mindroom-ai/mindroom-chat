@@ -16,6 +16,9 @@ let pendingVersion = 0;
 
 const pendingKey = (roomId: string, threadRootId: string): string => `${roomId}\0${threadRootId}`;
 
+export const hasPendingThreadTags = (roomId: string, threadRootId: string): boolean =>
+  pendingTags.has(pendingKey(roomId, threadRootId));
+
 const emitPendingChange = (roomId: string, threadRootId: string) => {
   pendingVersion += 1;
   pendingListeners.forEach((listener) => listener(roomId, threadRootId));

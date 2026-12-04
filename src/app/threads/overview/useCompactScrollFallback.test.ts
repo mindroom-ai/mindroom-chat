@@ -380,6 +380,7 @@ describe('usePointerPressOverCards', () => {
     vi.useFakeTimers();
     const { result } = renderHook(usePointerPressOverCards);
     act(() => result.current.onPointerDown(press(type)));
+    document.body.addEventListener('pointerup', (up) => up.stopPropagation(), { once: true });
     lift();
     if (type !== 'mouse') {
       act(() => {
@@ -418,6 +419,54 @@ describe('usePointerPressOverCards', () => {
     const { result } = renderHook(usePointerPressOverCards);
     act(() => result.current.onPointerDown(press('touch')));
     lift({ clientX: 26, clientY: 28 });
+    expect(result.current.pointerPressed).toBe(false);
+  });
+
+  it('releases a touch-only swipe after the queued card commit, without a click', () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(usePointerPressOverCards);
+    const pressedAtCommit = vi.fn();
+    window.addEventListener(
+      'touchend',
+      () => {
+        setTimeout(() => pressedAtCommit(result.current.pointerPressed), 0);
+      },
+      { capture: true, once: true }
+    );
+    act(() => result.current.onPointerDown(press('touch')));
+    fireEvent.touchEnd(document.body, { changedTouches: [{ clientX: 26, clientY: 28 }] });
+    expect(result.current.pointerPressed).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(pressedAtCommit).toHaveBeenCalledWith(true);
+    expect(result.current.pointerPressed).toBe(false);
+  });
+
+  it.each(['click', 'fallback'])('releases a stationary touch-only tap on %s', (end) => {
+    vi.useFakeTimers();
+    const { result } = renderHook(usePointerPressOverCards);
+    act(() => result.current.onPointerDown(press('touch')));
+    fireEvent.touchEnd(document.body, { changedTouches: [{ clientX: 20, clientY: 20 }] });
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(result.current.pointerPressed).toBe(true);
+    if (end === 'click') fireEvent.click(document.body);
+    else
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+    expect(result.current.pointerPressed).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('releases on touchcancel once the last touch is gone, without a pointer event', () => {
+    const { result } = renderHook(usePointerPressOverCards);
+    act(() => result.current.onPointerDown(press('touch')));
+    fireEvent.touchCancel(document.body, { touches: [{}] });
+    expect(result.current.pointerPressed).toBe(true);
+    fireEvent.touchCancel(document.body, { touches: [] });
     expect(result.current.pointerPressed).toBe(false);
   });
 

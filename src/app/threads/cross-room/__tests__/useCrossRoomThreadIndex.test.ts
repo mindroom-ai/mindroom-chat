@@ -677,10 +677,11 @@ describe('useCrossRoomThreadIndex', () => {
         state_key: format === 'canonical' ? '["$root-1","resolved"]' : '$root-1',
         content: {},
       });
+      const readTags = vi.fn((type: string) =>
+        type === MINDROOM_THREAD_TAGS_EVENT ? [tag] : null
+      );
       vi.mocked(room.getLiveTimeline).mockReturnValue({
-        getState: () => ({
-          getStateEvents: (type: string) => (type === MINDROOM_THREAD_TAGS_EVENT ? [tag] : null),
-        }),
+        getState: () => ({ getStateEvents: readTags }),
       } as never);
       const mx = makeClient(room);
       matrixClientMock.mockReturnValue(mx);
@@ -706,7 +707,9 @@ describe('useCrossRoomThreadIndex', () => {
             : {},
         });
         await act(async () => {
+          readTags.mockClear();
           mx.emit(RoomStateEvent.Events, tag, { roomId: room.roomId });
+          expect(readTags).not.toHaveBeenCalled();
           await Promise.resolve();
         });
         await flushScheduledWork();

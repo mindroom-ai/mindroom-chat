@@ -1,7 +1,12 @@
 import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
-import { compactCardNavigation, findCompactCard, focusCompactCard } from './compactCardKeys';
+import {
+  compactCardNavigation,
+  findCompactCard,
+  focusCompactCard,
+  isKeyboardFocus,
+} from './compactCardKeys';
 import {
   COMPACT_COLUMN_CARDS_STEP,
   COMPACT_COLUMN_INITIAL_CARDS,
@@ -83,6 +88,7 @@ export const useCompactColumnsBoard = ({
   const [limitState, setLimitState] = useState({ savedLimits, limits: savedLimits });
   const limits = limitState.savedLimits === savedLimits ? limitState.limits : savedLimits;
   const pendingFocusIdRef = useRef<string | null>(null);
+  const keyFocusRef = useRef<{ id: string; index: number }>(undefined);
 
   const foldedSet = useMemo(() => new Set(folded), [folded]);
   const allOpenIds = useMemo(
@@ -156,6 +162,25 @@ export const useCompactColumnsBoard = ({
     const nav = { ids: allOpenIds, idOf, focus };
     compactCardNavigation.set(view, nav);
 
+    const rememberFocus = ({ target }: FocusEvent) => {
+      const card =
+        target instanceof Element && isKeyboardFocus(target)
+          ? (target.closest<HTMLElement>('[data-thread-root-id]') ??
+            target
+              .closest('[data-scroll-anchor]')
+              ?.querySelector<HTMLElement>('[data-thread-root-id]'))
+          : undefined;
+      const id = card && (idOf?.(card) ?? card.dataset.threadRootId);
+      const index = id ? allOpenIds.indexOf(id) : -1;
+      keyFocusRef.current = id && index >= 0 ? { id, index } : undefined;
+    };
+    const forgetFocusOutside = ({ relatedTarget }: FocusEvent) => {
+      if (relatedTarget instanceof Node && !view.contains(relatedTarget))
+        keyFocusRef.current = undefined;
+    };
+    view.addEventListener('focusin', rememberFocus);
+    view.addEventListener('focusout', forgetFocusOutside);
+
     const pendingId = pendingFocusIdRef.current;
     if (pendingId) {
       if (!allOpenIds.includes(pendingId)) {
@@ -170,7 +195,26 @@ export const useCompactColumnsBoard = ({
       }
     }
 
+    // Moving across columns remounts the card. Restore focus without holding back live order.
+    const tracked = keyFocusRef.current;
+    const { activeElement, body } = view.ownerDocument;
+    if (tracked) {
+      const index = allOpenIds.indexOf(tracked.id);
+      if (view.contains(activeElement) && index >= 0) tracked.index = index;
+      else if (!activeElement || activeElement === body) {
+        if (index >= 0) focus(tracked.id);
+        else if (allOpenIds.length)
+          focus(allOpenIds[Math.min(tracked.index, allOpenIds.length - 1)]);
+        else {
+          keyFocusRef.current = undefined;
+          view.focus({ preventScroll: true });
+        }
+      }
+    }
+
     return () => {
+      view.removeEventListener('focusin', rememberFocus);
+      view.removeEventListener('focusout', forgetFocusOutside);
       if (compactCardNavigation.get(view) === nav) compactCardNavigation.delete(view);
     };
   }, [allOpenIds, idOf, revealCard, viewRef, visibleIds]);

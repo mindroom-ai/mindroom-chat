@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page, type Route } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { expectLoggedInShellStable, loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, walkCompactCards } from '../helpers/compactCards';
@@ -160,6 +160,41 @@ const expectCaughtUp = async (page: Page, targets: string[]) => {
     .toEqual([...targets].sort());
 };
 
+/** Assert the optimistic move while the resolved tag PUT is paused before reaching the server. */
+const withGatedResolve = async (
+  page: Page,
+  shell: Locator,
+  rootId: string,
+  check: () => Promise<void>
+) => {
+  const resolvedKey = JSON.stringify([rootId, 'resolved']);
+  const matchesResolve = (url: URL) =>
+    decodeURIComponent(url.pathname).endsWith(`/state/com.mindroom.thread.tags/${resolvedKey}`);
+  let heldWrite: Promise<void> | undefined;
+  let releaseWrite!: () => void;
+  const writeGate = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
+  const holdWrite = async (route: Route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    heldWrite = writeGate.then(() => route.continue());
+    await heldWrite;
+  };
+  await page.route(matchesResolve, holdWrite);
+  try {
+    await shell.hover();
+    await shell.getByRole('button', { name: 'Resolve', exact: true }).click();
+    await expect
+      .poll(() => heldWrite !== undefined, { message: 'the resolve PUT reached the gate' })
+      .toBe(true);
+    await check();
+  } finally {
+    releaseWrite();
+    await heldWrite;
+    await page.unroute(matchesResolve, holdWrite);
+  }
+};
+
 const checkHeldOrder = async (page: Page, room: SeededRoom, engine: string) => {
   const view = page.locator(COMPACT_VIEW);
   await expect(view).toHaveAttribute('data-compact-card-count', String(THREAD_COUNT), {
@@ -230,23 +265,11 @@ const checkHeldOrder = async (page: Page, room: SeededRoom, engine: string) => {
   await centerHeld();
   const done = view.locator('[data-compact-section="done"]');
   await expect(done).toHaveCount(0);
-  let releaseWrite!: () => void;
-  const writeGate = new Promise<void>((resolve) => {
-    releaseWrite = resolve;
-  });
-  await page.route('**/state/com.mindroom.thread.tags/**', async (route) => {
-    if (route.request().method() === 'PUT') await writeGate;
-    await route.continue();
-  });
-  try {
-    await shell.hover();
-    await shell.getByRole('button', { name: 'Resolve', exact: true }).click();
+  await withGatedResolve(page, shell, heldId, async () => {
     expect(await orderHeld.count()).toBe(0);
     await expect(done.getByRole('button')).toHaveAccessibleName('Done · 1');
     await expect(held).toHaveCount(0);
-  } finally {
-    releaseWrite();
-  }
+  });
 };
 
 const openRoom = async (page: Page, room: SeededRoom) => {
@@ -263,6 +286,26 @@ const openRoom = async (page: Page, room: SeededRoom) => {
   await page.goto(`/home/${encodeURIComponent(room.roomId)}`);
 };
 
+const checkAllThreadsResolve = async (page: Page, room: SeededRoom) => {
+  await page.goto('/threads/');
+  const toolbar = threadOverview(page);
+  await toolbar.locator('[data-search-toggle]').click();
+  await toolbar.locator('[data-search-input]').fill(`in:${room.roomId}`);
+  await selectThreadLayout(toolbar, 'group');
+  const list = page.locator('[data-space-threads-list]');
+  const rootId = room.rootIds.at(-1)!;
+  const shell = list.locator(`[data-scroll-anchor="${rootId}"]`);
+  await expect(shell).toBeVisible({ timeout: 60_000 });
+  await withGatedResolve(page, shell, rootId, async () => {
+    await expect(shell).toHaveCount(0);
+    const done = list.locator('[data-compact-section="done"]').getByRole('button');
+    await expect(done).toHaveAttribute('aria-expanded', 'false');
+    await done.click();
+    await expect(shell).toBeVisible();
+    await expect(shell.getByRole('button', { name: 'Resolve', exact: true })).toHaveCount(0);
+  });
+};
+
 test.describe('compact cards hold their order while the reader interacts', () => {
   test.skip(!hasPrimaryCredentials(), 'Requires a Matrix test account');
 
@@ -276,6 +319,7 @@ test.describe('compact cards hold their order while the reader interacts', () =>
     const room = await seedRoom(homeserver, me);
     await openRoom(page, room);
     await checkHeldOrder(page, room, 'chromium');
+    await checkAllThreadsResolve(page, room);
   });
 
   test('the same in WebKit', async ({ baseURL }) => {

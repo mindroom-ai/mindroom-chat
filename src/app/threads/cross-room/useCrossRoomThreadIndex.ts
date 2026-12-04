@@ -35,7 +35,11 @@ import {
 } from '../../event-store/threads/threadTags';
 import { StateEvent } from '../../matrix/types/room';
 import { subscribePendingPins } from '../../event-store/threads/threadPinning';
-import { settlePendingThreadTags, subscribePendingThreadTags } from '../tags/threadTagPending';
+import {
+  hasPendingThreadTags,
+  settlePendingThreadTags,
+  subscribePendingThreadTags,
+} from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import {
   applyCrossRoomThreadIndexBatch,
@@ -772,8 +776,10 @@ export const useCrossRoomThreadIndex = () => {
         const stateKey = event.getStateKey();
         if (typeof stateKey !== 'string') return;
         const threadRootId = parsePerTagStateKey(stateKey)?.threadRootId ?? stateKey;
-        const liveContent = getRoomThreadTagSnapshotMap(room).get(threadRootId)?.content;
-        settlePendingThreadTags(room.roomId, threadRootId, liveContent ?? { tags: {} });
+        if (hasPendingThreadTags(room.roomId, threadRootId)) {
+          const liveContent = getRoomThreadTagSnapshotMap(room).get(threadRootId)?.content;
+          settlePendingThreadTags(room.roomId, threadRootId, liveContent ?? { tags: {} });
+        }
         enqueueThread(room.roomId, threadRootId);
       }
     };
