@@ -57,7 +57,6 @@ export function TimelineFindBar({
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      event.nativeEvent.stopImmediatePropagation();
       onClose();
     } else if (
       event.key === 'Enter' &&

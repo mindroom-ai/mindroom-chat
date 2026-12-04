@@ -1,6 +1,10 @@
 import { TimelineFindBar } from './find/TimelineFindBar';
 import type { useTimelineFind } from './find/useTimelineFind';
-import { FindRevealContext, type FindRevealRequest } from './find/timelineFindReveal';
+import {
+  FindRevealContext,
+  type FindRevealConsumer,
+  type FindRevealRequest,
+} from '../messages/findReveal';
 import {
   useCallback,
   useEffect,
@@ -502,15 +506,15 @@ export function TimelineViewport(p: TimelineViewportProps) {
   }, []);
   useEffect(() => () => notifyTimelineRowsChanged(), []);
   const { env, scroll, list, feature, find, minimap, latestAtTop = false } = p;
-  const consumedReveal = useRef(0);
+  const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
   const request = find?.revealRequest;
   const reveal = useMemo(
     () =>
       request && {
         request,
-        consume: ({ nonce }: FindRevealRequest) => {
-          if (nonce <= consumedReveal.current) return false;
-          consumedReveal.current = nonce;
+        consume: ({ nonce }: FindRevealRequest, consumer: FindRevealConsumer) => {
+          if (nonce <= (consumedReveal.current[consumer] ?? 0)) return false;
+          consumedReveal.current[consumer] = nonce;
           return true;
         },
       },

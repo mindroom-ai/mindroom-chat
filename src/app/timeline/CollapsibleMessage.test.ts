@@ -14,7 +14,7 @@ vi.mock('./CollapsibleMessage.css', () => ({
 }));
 
 import { CollapsibleMessage } from './CollapsibleMessage';
-import { FindRevealContext } from './find/timelineFindReveal';
+import { FindRevealContext } from '../messages/findReveal';
 import {
   ExpandAllInitContext,
   ManualExpansionStateContext,
@@ -1192,6 +1192,7 @@ it('consumes a pane reveal once and remembers the manual expansion', () => {
   act(() => {
     renderer = create(row);
   });
+  expect(consume).toHaveBeenCalledWith({ eventId: '$match', nonce: 1 }, 'collapsible');
   expect(memory.get('$match')).toBe(true);
   expect(getContentContainer(renderer).props['data-expanded']).toBe(true);
   act(() => {

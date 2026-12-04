@@ -22,7 +22,7 @@ import { BrokenContent } from './BrokenContent';
 import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
 import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
-import { formatMarkdownTextBodyAsHtml, formatMessageTextBodyAsHtml } from '../html/blocks';
+import { withTextBodyHtmlFallback } from './textBodyHtmlFallback';
 import type { LongTextSource } from '../../matrix/protocol/longText';
 import { getRenderableLongTextSource } from './renderableLongText';
 import { useResolvedMessageContent } from './useResolvedMessageContent';
@@ -89,21 +89,6 @@ const withoutCompactions = (content: Record<string, unknown>): Record<string, un
   if (!(COMPACTIONS_CONTENT_KEY in content) && !(LIVE_COMPACTIONS_KEY in content)) return content;
   const { [COMPACTIONS_CONTENT_KEY]: _list, [LIVE_COMPACTIONS_KEY]: _live, ...rest } = content;
   return rest;
-};
-
-const withToolRefFormattedBodyFallback = (
-  bodyContent: Record<string, unknown>,
-  fromMindroomAgent: boolean
-) => {
-  if (typeof bodyContent.formatted_body === 'string' || typeof bodyContent.body !== 'string') {
-    return bodyContent;
-  }
-  const formattedBody =
-    (fromMindroomAgent && formatMarkdownTextBodyAsHtml(bodyContent.body)) ||
-    formatMessageTextBodyAsHtml(bodyContent.body);
-  return formattedBody
-    ? { ...bodyContent, format: 'org.matrix.custom.html', formatted_body: formattedBody }
-    : bodyContent;
 };
 
 export type RenderAgentMessageContentOptions = {
@@ -257,7 +242,7 @@ function AgentReplyBody({
   } = options;
   const renderableContent =
     customBody === undefined && allowFallback && plainBody !== undefined
-      ? withToolRefFormattedBodyFallback({ ...bodyContent, body: plainBody }, fromMindroomAgent)
+      ? withTextBodyHtmlFallback({ ...bodyContent, body: plainBody }, fromMindroomAgent)
       : bodyContent;
   const html =
     customBody ??
@@ -736,7 +721,7 @@ export const renderAgentMessageContent = (
     ? longTextSource.previewContent
     : textKind !== 'emote' && isStreaming && isThinkingPlaceholderBody(content)
       ? content
-      : withToolRefFormattedBodyFallback(pluginContent, fromMindroomAgent);
+      : withTextBodyHtmlFallback(pluginContent, fromMindroomAgent);
 
   return (
     <AgentTextMessage

@@ -4,7 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Editor as SlateEditor, Transforms } from 'slate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CustomEditor, useEditor } from './Editor';
-import { fieldStateOf, findShortcut, usesCommandKey, type ShortcutId } from '../shortcuts/shortcuts';
+import {
+  fieldStateOf,
+  findShortcut,
+  usesCommandKey,
+  type ShortcutId,
+} from '../shortcuts/shortcuts';
 import { hasShortcutHandler, runShortcut, useShortcut } from '../shortcuts/useShortcut';
 
 // Chrome on a Mac. Slate reads the user agent once, as it loads, and there moves by line on
@@ -79,7 +84,9 @@ const pressShortcut = async (target: HTMLElement, key: KeyboardEventInit) => {
   window.addEventListener('keydown', listen);
   try {
     await act(async () => {
-      target.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true }));
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true })
+      );
     });
   } finally {
     window.removeEventListener('keydown', listen);

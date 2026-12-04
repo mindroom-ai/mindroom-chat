@@ -54,8 +54,21 @@ it('indexes sanitized HTML instead of the plain fallback, preserving inline word
       '<script>script text</script><details><summary>More</summary>hidden text</details>',
   });
   expect(extractSearchableFields({ event })).toEqual([
-    { field: 'body', text: 'Hello & world Again More' },
+    { field: 'body', text: 'Hello & world Again More hidden text' },
   ]);
+});
+
+it('matches the Markdown-rendered body of a local agent, not its markup', () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@viewer:example.org' });
+  const event = message(
+    '$markdown',
+    { body: '**Deploy** today' },
+    {
+      sender: '@mindroom_deployer:example.org',
+    }
+  );
+  expect(buildTimelineFindIndex([{ event }], 'Deploy today', mx)).toHaveLength(1);
+  expect(buildTimelineFindIndex([{ event }], '**', mx)).toHaveLength(0);
 });
 
 it('indexes the shown sender, media body, distinct filename and voice transcript once', () => {

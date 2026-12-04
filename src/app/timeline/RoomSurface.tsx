@@ -674,6 +674,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
             if (id) env.navigateRoomThread(room.roomId, id);
           }
         }}
+        onSearchToggleCollapse={hiddenToolbar ? find.concealSearch : undefined}
         onSearchEscape={(draft) => {
           props.onSearchQueryFlush?.(draft, true);
           find.concealSearch();

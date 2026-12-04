@@ -87,3 +87,33 @@ it('offers navigation to open panes first and only calls each handler once', () 
   expect(runFindTarget('previous')).toBe(false);
   expect(open).toHaveBeenCalledTimes(2);
 });
+
+it('never dispatches to inert or detached panes, even when last active and open', () => {
+  const unavailable = vi.fn(() => true);
+  const available = vi.fn(() => true);
+  const handlers = (run: () => boolean) => ({ open: run, next: run, previous: run });
+  render(
+    <>
+      <div data-testid="drawer-background">
+        <Pane name="background" handlers={{ ...handlers(unavailable), isOpen: () => true }} />
+      </div>
+      <Pane name="detached" handlers={{ ...handlers(unavailable), isOpen: () => true }} />
+      <Pane name="available" handlers={handlers(available)} />
+    </>
+  );
+  screen.getByText('background').focus();
+  const detached = screen.getByText('detached').parentElement!;
+  const parent = detached.parentElement!;
+  const next = detached.nextSibling;
+  detached.remove();
+  screen.getByTestId('drawer-background').setAttribute('inert', '');
+  try {
+    for (const action of ['open', 'next', 'previous'] as const) {
+      expect(runFindTarget(action)).toBe(true);
+    }
+    expect(available).toHaveBeenCalledTimes(3);
+    expect(unavailable).not.toHaveBeenCalled();
+  } finally {
+    parent.insertBefore(detached, next);
+  }
+});

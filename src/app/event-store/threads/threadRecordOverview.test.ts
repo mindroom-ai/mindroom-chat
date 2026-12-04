@@ -489,3 +489,16 @@ it('searches latest replies, all tags and participant names/localparts, requirin
     filterThreadRecordsBySearch(['$other', '$hit'], 'itinerary missing', records, displayName)
   ).toEqual([]);
 });
+
+it('matches a participant localpart or display name, not the homeserver domain', () => {
+  const thread = makeRecord('$thread');
+  thread.presentation.peopleIds = ['@alice:example.org'];
+  thread.presentation.lastSenderId = '@alice:example.org';
+  thread.presentation.lastSenderDisplayName = 'Team Lead';
+  const records = new Map([[thread.threadRootId, thread]]);
+  const search = (text: string) =>
+    filterThreadRecordsBySearch([thread.threadRootId], text, records);
+  expect(search('example')).toEqual([]);
+  expect(search('alice')).toEqual([thread.threadRootId]);
+  expect(search('Team Lead')).toEqual([thread.threadRootId]);
+});

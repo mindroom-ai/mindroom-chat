@@ -1,12 +1,38 @@
 // @vitest-environment jsdom
-import { useRef, type ComponentProps } from 'react';
+import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { AutocompleteMenu } from '../../editor/autocomplete/AutocompleteMenu';
+import { useRoomEscapeReadReceipts } from '../../room/useRoomEscapeReadReceipts';
+import { ShortcutRoot } from '../../shell/shortcuts/ShortcutRoot';
 import { runFindTarget } from '../../shortcuts/findTarget';
+import { useShortcut } from '../../shortcuts/useShortcut';
 import { useTimelineFind } from './useTimelineFind';
 
-afterEach(cleanup);
+const { markMainTimelineAsRead, roomClient } = vi.hoisted(() => ({
+  markMainTimelineAsRead: vi.fn(),
+  roomClient: { getUserId: () => '@viewer:example.org' },
+}));
+vi.mock('../../matrix/hooks/useMatrixClient', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../matrix/hooks/useMatrixClient')>()),
+  useMatrixClient: () => roomClient,
+}));
+vi.mock('../../notifications/readReceipts', () => ({
+  markMainTimelineAsRead,
+  markThreadAsRead: vi.fn(),
+}));
+vi.mock('../../shell/shortcuts/ShortcutHelpDialog', () => ({ ShortcutHelpDialog: () => null }));
+vi.mock('../../shell/shortcuts/ShortcutHints', () => ({
+  ShortcutHints: () => null,
+  useShortcutHintHold: () => false,
+}));
+vi.mock('../../composer/voiceHoldShortcut', () => ({ useVoiceHoldShortcut: () => undefined }));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const event = (id: string, body = 'needle needle') =>
   new MatrixEvent({
@@ -16,7 +42,7 @@ const event = (id: string, body = 'needle needle') =>
   });
 const newer = event('$new');
 const older = event('$old');
-const mx = {} as MatrixClient;
+const mx = roomClient as unknown as MatrixClient;
 
 function Harness({
   events,
@@ -27,6 +53,7 @@ function Harness({
   encrypted = false,
   client = mx,
   covered = false,
+  children,
 }: {
   events: MatrixEvent[];
   scopeKey?: string;
@@ -36,6 +63,7 @@ function Harness({
   encrypted?: boolean;
   client?: MatrixClient;
   covered?: boolean;
+  children?: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const find = useTimelineFind({
@@ -69,6 +97,7 @@ function Harness({
           onChange={(e) => find.bar.onQueryChange(e.currentTarget.value)}
         />
       )}
+      {children}
       <output>
         {find.bar.activeIndex + 1}/{find.bar.matchCount}
       </output>
@@ -119,9 +148,7 @@ it('selects the draft on reopening, consumes Escape before read handlers and res
   expect(input.selectionStart).toBe(0);
   expect(input.selectionEnd).toBe(6);
   const read = vi.fn();
-  const handleRead = (event: KeyboardEvent) => {
-    if (!event.defaultPrevented) read();
-  };
+  const handleRead = () => read();
   window.addEventListener('keydown', handleRead);
   try {
     origin.focus();
@@ -212,7 +239,7 @@ it('re-indexes when an offscreen encrypted event gains plaintext', async () => {
   const view = render(
     <Harness
       events={[encrypted]}
-      client={{ decryptEventIfNeeded } as unknown as MatrixClient}
+      client={{ ...roomClient, decryptEventIfNeeded } as unknown as MatrixClient}
       encrypted
       scrollToEvent={() => true}
     />
@@ -237,7 +264,7 @@ it('does not start a second decryption batch if Escape closed Find during the fi
   const view = render(
     <Harness
       events={events}
-      client={{ decryptEventIfNeeded } as unknown as MatrixClient}
+      client={{ ...roomClient, decryptEventIfNeeded } as unknown as MatrixClient}
       encrypted
       scrollToEvent={() => true}
     />
@@ -251,4 +278,132 @@ it('does not start a second decryption batch if Escape closed Find during the fi
   });
   expect(decryptEventIfNeeded).toHaveBeenCalledTimes(12);
   view.unmount();
+});
+
+function ComposerWithReadReceipts() {
+  const composer = useRef<HTMLInputElement>(null);
+  useRoomEscapeReadReceipts({ roomId: '!room:example.org', hideActivity: false });
+  useShortcut('focusComposer', () => {
+    composer.current?.focus();
+    return true;
+  });
+  return <input ref={composer} aria-label="Composer" />;
+}
+
+it('focuses the composer and marks the room read on Escape unless Find consumes it', () => {
+  markMainTimelineAsRead.mockClear();
+  render(
+    <>
+      <ShortcutRoot />
+      <Harness events={[newer]} scrollToEvent={() => true}>
+        <ComposerWithReadReceipts />
+      </Harness>
+    </>
+  );
+  const origin = screen.getByRole('button', { name: 'Focus origin' });
+  origin.focus();
+  expect(fireEvent.keyDown(origin, { key: 'Escape' })).toBe(false);
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Composer' }));
+  expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(
+    roomClient,
+    '!room:example.org',
+    false
+  );
+
+  markMainTimelineAsRead.mockClear();
+  origin.focus();
+  search();
+  expect(fireEvent.keyDown(screen.getByRole('textbox', { name: 'Find' }), { key: 'Escape' })).toBe(
+    false
+  );
+  expect(screen.queryByRole('textbox', { name: 'Find' })).toBeNull();
+  expect(document.activeElement).toBe(origin);
+  expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+});
+
+function MentionComposer() {
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  return (
+    <>
+      <div
+        role="textbox"
+        aria-label="Composer"
+        tabIndex={0}
+        contentEditable
+        ref={(node) => {
+          // jsdom does not implement isContentEditable.
+          if (node) Object.defineProperty(node, 'isContentEditable', { value: true });
+        }}
+        onInput={(e) => setShowSuggestions(e.currentTarget.textContent === '@')}
+      />
+      {showSuggestions && (
+        <AutocompleteMenu headerContent="Mentions" requestClose={() => setShowSuggestions(false)}>
+          <button
+            type="button"
+            role="option"
+            aria-selected="false"
+            ref={(node) => {
+              // The real focus trap requires a laid-out, tabbable option.
+              if (node)
+                Object.defineProperty(node, 'getClientRects', {
+                  value: () => [new DOMRect(0, 0, 20, 20)],
+                });
+            }}
+          >
+            Alice
+          </button>
+        </AutocompleteMenu>
+      )}
+    </>
+  );
+}
+
+it('dismisses composer autocomplete before Find even when Find was opened first', async () => {
+  render(
+    <Harness events={[newer]} scrollToEvent={() => true}>
+      <MentionComposer />
+    </Harness>
+  );
+  search();
+  const composer = screen.getByRole('textbox', { name: 'Composer' });
+  composer.focus();
+  composer.textContent = '@';
+  fireEvent.input(composer);
+  expect(screen.getByRole('listbox')).toBeDefined();
+  const windowEscape = vi.fn();
+  window.addEventListener('keydown', windowEscape);
+  try {
+    fireEvent.keyDown(composer, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    expect(screen.getByRole('textbox', { name: 'Find' })).toBeDefined();
+    fireEvent.keyDown(composer, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Find' })).toBeNull();
+    expect(windowEscape).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('keydown', windowEscape);
+  }
+});
+
+it('keeps pane highlights until replacements are ready on query and navigation updates', async () => {
+  const registry = new Map<string, Set<Range>>();
+  vi.stubGlobal('CSS', { highlights: registry });
+  vi.stubGlobal('Highlight', class extends Set<Range> {});
+  render(<Harness events={[newer]} scrollToEvent={() => true} />);
+  const all = () => registry.get('mindroom-find');
+  const active = () => registry.get('mindroom-find-active');
+  search();
+  await waitFor(() => expect(all()?.size).toBe(2));
+  const old = all();
+  const input = screen.getByRole('textbox', { name: 'Find' });
+  fireEvent.change(input, { target: { value: 'need' } });
+  expect(all()).toBe(old);
+  await waitFor(() => expect([...(all() ?? [])].map(String)).toEqual(['need', 'need']));
+  const previous = active();
+  act(() => {
+    runFindTarget('next');
+  });
+  expect(active()).toBe(previous);
+  await waitFor(() => expect(active()).not.toBe(previous));
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(registry.size).toBe(0);
 });

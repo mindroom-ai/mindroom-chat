@@ -1,6 +1,7 @@
 import {
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type AnimationEvent,
@@ -15,6 +16,7 @@ import {
   rememberManualExpansionState,
   replyDisclosureScope,
 } from '../manualExpansionState';
+import { FindRevealContext } from '../findReveal';
 import { useToolCallsShown } from '../toolCallVisibility';
 import { ToolCallMessageContext } from './toolCallStatus';
 import { formatWorkDuration } from '../../lib/time';
@@ -146,6 +148,22 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
     setOpen(expandAllInit);
     setMoving(undefined);
   }, [expandAllInit, foldKey, manualExpansionState]);
+
+  const reveal = useContext(FindRevealContext);
+  const eventId = message?.eventId;
+  useLayoutEffect(() => {
+    if (
+      isFolded &&
+      reveal &&
+      reveal.request.eventId === eventId &&
+      reveal.consume(reveal.request, 'finished-work') &&
+      !open
+    ) {
+      if (manualExpansionState) rememberManualExpansionState(manualExpansionState, foldKey, true);
+      setOpen(true);
+      setMoving(undefined);
+    }
+  }, [eventId, foldKey, isFolded, manualExpansionState, open, reveal]);
 
   if (!folded) {
     // A split that comes back later starts at rest, not in the middle of a slide it lost.

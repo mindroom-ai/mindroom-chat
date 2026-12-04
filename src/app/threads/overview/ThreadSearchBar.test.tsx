@@ -29,6 +29,7 @@ function HiddenToolbar({
           filtering
           searchQuery="tag:todo draft"
           onSearchQueryChange={() => undefined}
+          onToggleCollapse={find.concealSearch}
           onSubmit={(draft) => {
             expect(find.preferred.current?.dataset.threadRootId).toBe('$focused');
             onSubmit(draft);
@@ -63,6 +64,11 @@ it('reveals a hidden search, selects its free text and returns focus to the invo
   expect(onSubmit).not.toHaveBeenCalled();
   expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(false);
   expect(onSubmit).toHaveBeenCalledWith('tag:todo draft');
+  onSubmit.mockClear();
+  fireEvent.compositionStart(input);
+  fireEvent.compositionEnd(input);
+  expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
+  expect(onSubmit).not.toHaveBeenCalled();
   const roomListener = vi.fn();
   window.addEventListener('keydown', roomListener);
   try {
@@ -74,4 +80,22 @@ it('reveals a hidden search, selects its free text and returns focus to the invo
   } finally {
     window.removeEventListener('keydown', roomListener);
   }
+});
+
+it('restores a temporarily hidden toolbar when search is collapsed with the magnifier', () => {
+  const onEscape = vi.fn();
+  const { container } = render(<HiddenToolbar onSubmit={vi.fn()} onEscape={onEscape} />);
+  const card = screen.getByRole('button', { name: 'Focused card' });
+  const open = () =>
+    act(() => {
+      runFindTarget('open');
+    });
+  card.focus();
+  open();
+  fireEvent.click(container.querySelector('[data-search-toggle]')!);
+  expect(container.querySelector('[data-search-bar]')).toBeNull();
+  expect(onEscape).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(card);
+  open();
+  expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('tag:todo draft');
 });

@@ -1,3 +1,4 @@
+import { readableScrollBounds } from '../../ui/styles/threadHeaderInset';
 import { timelineFindPattern, type TimelineFindOccurrence } from './timelineFindIndex';
 import { createFindText, isFindBlock, isFindPreformatted } from './timelineFindText';
 
@@ -6,8 +7,8 @@ const ACTIVE = 'mindroom-find-active';
 const ACTIVE_ROW = 'data-find-active-row';
 const ROW = '[data-message-id]';
 const SEARCHABLE = '[data-find-searchable]';
-const CLOSED_DETAILS = 'details:not([open])';
-const IGNORE = `[data-find-ignore], button:not([data-find-searchable="sender"]), [role="toolbar"], [aria-hidden="true"], ${CLOSED_DETAILS} > :not(summary)`;
+const IGNORE =
+  '[data-find-ignore], button:not([data-find-searchable="sender"]), [role="toolbar"], [aria-hidden="true"]';
 
 const panes = new Map<string, { all: Range[]; active: Range | null }>();
 const highlightRegistry = (): HighlightRegistry | undefined =>
@@ -18,19 +19,17 @@ const highlightRegistry = (): HighlightRegistry | undefined =>
 const rebuildHighlights = (): void => {
   const registry = highlightRegistry();
   if (!registry) return;
-  const all: Range[] = [];
-  const active: Range[] = [];
+  const all = new Highlight();
+  const active = new Highlight();
+  active.priority = 1;
   for (const pane of panes.values()) {
-    for (const range of pane.all) all.push(range);
-    if (pane.active) active.push(pane.active);
+    for (const range of pane.all) all.add(range);
+    if (pane.active) active.add(pane.active);
   }
-  if (all.length) registry.set(ALL, new Highlight(...all));
+  if (all.size) registry.set(ALL, all);
   else registry.delete(ALL);
-  if (active.length) {
-    const highlight = new Highlight(...active);
-    highlight.priority = 1;
-    registry.set(ACTIVE, highlight);
-  } else registry.delete(ACTIVE);
+  if (active.size) registry.set(ACTIVE, active);
+  else registry.delete(ACTIVE);
 };
 
 export function setPaneFindHighlights(paneId: string, all: Range[], active: Range | null): void {
@@ -53,9 +52,8 @@ const subtreeRanges = (root: HTMLElement, pattern: RegExp): Range[] => {
     segments.push({ node, start, end, offset, length });
   });
   const read = (element: Element, preserve: boolean) => {
-    const closedDetails = element.matches(CLOSED_DETAILS);
     for (const node of element.childNodes) {
-      if (node instanceof Text && !closedDetails) projection.add(node.data, preserve, node);
+      if (node instanceof Text) projection.add(node.data, preserve, node);
       if (!(node instanceof Element) || node.matches(`${IGNORE}, ${SEARCHABLE}, ${ROW}`)) continue;
       const tag = node.localName;
       const block = isFindBlock(tag);
@@ -138,6 +136,19 @@ export function collectPaneFindRanges(
   return { all, activeRange };
 }
 
+/** Closed disclosures still contribute ranges, but only the active result opens them. */
+export function revealActiveRangeDetails(range: Range | null): void {
+  if (!range) return;
+  for (const node of [range.startContainer, range.endContainer]) {
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement && !parent.open) parent.open = true;
+    }
+  }
+}
+
+export const readActiveRangeRect = (range: Range | null): DOMRect | undefined =>
+  range?.getClientRects?.()[0] ?? range?.getBoundingClientRect?.();
+
 const centerIfClipped = (start: number, end: number, min: number, max: number): number =>
   start < min || end > max ? (start + end - min - max) / 2 : 0;
 
@@ -148,8 +159,8 @@ export function scrollActiveRangeIntoView(
   obscuredTop = 72
 ): boolean {
   if (!range || !scrollContainer) return false;
-  const readRect = () => range.getClientRects?.()[0] ?? range.getBoundingClientRect?.();
-  let rect = readRect();
+  revealActiveRangeDetails(range);
+  let rect = readActiveRangeRect(range);
   if (!rect || (!rect.width && !rect.height)) return false;
 
   let scrolledCode = false;
@@ -164,12 +175,13 @@ export function scrollActiveRangeIntoView(
     if (dx) code.scrollLeft += dx;
     if (dy) code.scrollTop += dy;
     scrolledCode = code.scrollLeft !== scrollLeft || code.scrollTop !== scrollTop;
-    if (scrolledCode) rect = readRect() ?? rect;
+    if (scrolledCode) rect = readActiveRangeRect(range) ?? rect;
   }
 
   const viewport = scrollContainer.getBoundingClientRect();
-  const top = viewport.top + Math.min(obscuredTop, viewport.height * 0.75);
-  const bottom = viewport.bottom - Math.min(16, viewport.height / 6);
+  const bounds = readableScrollBounds(scrollContainer);
+  const top = Math.max(bounds.top, viewport.top + obscuredTop);
+  const { bottom } = bounds;
   const delta = centerIfClipped(rect.top, rect.bottom, top, bottom);
   const before = scrollContainer.scrollTop;
   if (delta) scrollContainer.scrollTop = Math.max(0, before + delta);

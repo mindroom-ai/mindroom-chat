@@ -1,6 +1,7 @@
 import { isTag, isText, type ChildNode } from 'domhandler';
 import {
   EventType,
+  MsgType,
   RelationType,
   type EventTimelineSet,
   type MatrixClient,
@@ -9,10 +10,10 @@ import {
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
-import { getCachedLongTextContent, hasLongTextMetadata } from '../../matrix/protocol/longText';
+import { getCachedLongTextContent } from '../../matrix/protocol/longText';
 import { sanitizeContent } from '../../matrix/protocol/untrustedContent';
 import { getRenderableLongTextSource } from '../../messages/content/renderableLongText';
-import { MsgType } from '../../matrix/types/room';
+import { withTextBodyHtmlFallback } from '../../messages/content/textBodyHtmlFallback';
 import { visibleAttachmentFilename } from '../../messages/content/MsgTypeRenderers';
 import { getFormattedMessageBody, getMediaCaption } from '../../messages/content/bodyUrls';
 import { parseHtmlToDom } from '../../rich-text/parseHtml';
@@ -45,11 +46,7 @@ export const visibleHtmlText = (html: string): string => {
       if (!isTag(node)) continue;
       const block = isFindBlock(node.name);
       if (block) projection.blockBreak();
-      const children =
-        node.name === 'details' && !('open' in node.attribs)
-          ? node.children.filter((child) => isTag(child) && child.name === 'summary')
-          : node.children;
-      read(children, preserve || isFindPreformatted(node.name));
+      read(node.children, preserve || isFindPreformatted(node.name));
       if (block) projection.blockBreak();
     }
   };
@@ -80,9 +77,7 @@ export function extractSearchableFields(
     if (typeof text === 'string' && text.trim()) fields.push({ field, text });
   };
   if (showSender) add('sender', senderName);
-  const fromAgent =
-    hasLongTextMetadata(content) &&
-    isMindroomAgentUserIdForViewer(event.getSender(), mx?.getUserId());
+  const fromAgent = isMindroomAgentUserIdForViewer(event.getSender(), mx?.getUserId());
   const sidecar = getRenderableLongTextSource(content, fromAgent, event);
   // Hydration replaces the preview. Read the same in-memory content as the renderer without
   // downloading a sidecar just to search it (or counting the preview twice).
@@ -91,7 +86,9 @@ export function extractSearchableFields(
         (mx && getCachedLongTextContent(sidecar, mx)) ?? sidecar.previewContent,
         fromAgent
       )
-    : content;
+    : fromAgent && matchesEnum(content.msgtype, MsgType.Text)
+      ? withTextBodyHtmlFallback(content, fromAgent)
+      : content;
   const html = getFormattedMessageBody(display);
   const body = html
     ? visibleHtmlText(html)

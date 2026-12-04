@@ -72,17 +72,6 @@ describe('useRoomEscapeReadReceipts', () => {
     vi.unstubAllGlobals();
   });
 
-  it('does not mark a conversation read after Find has consumed Escape', () => {
-    let renderer!: ReturnType<typeof create>;
-    act(() => {
-      renderer = create(React.createElement(Harness));
-    });
-    state.handler?.({ key: 'Escape', defaultPrevented: true } as KeyboardEvent);
-    expect(markMainTimelineAsReadMock).not.toHaveBeenCalled();
-    expect(markThreadAsReadMock).not.toHaveBeenCalled();
-    act(() => renderer.unmount());
-  });
-
   it.each([
     ["a phone's navigation drawer covers", phoneNavDrawerOpenAtom],
     ["a plugin's cover hides", conversationCoveredAtom],

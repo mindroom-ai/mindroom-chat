@@ -31,12 +31,19 @@ const bySpecificity = (a: Target, b: Target): number => {
   return byPriority(a, b);
 };
 
+const availableContainer = (target: Target): HTMLElement | undefined => {
+  const container = target.current.containerRef.current;
+  return container?.isConnected && !container.closest('[inert]') ? container : undefined;
+};
+
 const orderedTargets = (node: Node | null): Target[] => {
   const focused: Target[] = [];
   const others: Target[] = [];
   // The stable sorts below keep the latest registration first when priority ties.
   for (const target of [...targets].reverse()) {
-    if (node && target.current.containerRef.current?.contains(node)) focused.push(target);
+    const container = availableContainer(target);
+    if (!container) continue;
+    if (node && container.contains(node)) focused.push(target);
     else others.push(target);
   }
   focused.sort(bySpecificity);
@@ -52,7 +59,7 @@ const rememberTarget = ({ target }: Event): void => {
   if (!(target instanceof Node)) return;
   let pane: Target | undefined;
   for (const candidate of targets) {
-    if (!candidate.current.containerRef.current?.contains(target)) continue;
+    if (!availableContainer(candidate)?.contains(target)) continue;
     if (!pane || bySpecificity(candidate, pane) <= 0) pane = candidate;
   }
   if (pane) lastActiveTarget = pane;
@@ -91,7 +98,9 @@ export function runFindTarget(action: FindAction): boolean {
   if (!hasFindTarget()) return false;
   const ordered = orderedTargets(document.activeElement);
   const run = (target: Target) =>
-    targets.has(target) && target.current.handlers[action]?.() === true;
+    targets.has(target) &&
+    !!availableContainer(target) &&
+    target.current.handlers[action]?.() === true;
   if (action === 'open') return ordered.some(run);
   const open: Target[] = [];
   const rest: Target[] = [];

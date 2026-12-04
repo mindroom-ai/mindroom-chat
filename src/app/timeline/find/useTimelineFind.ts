@@ -22,7 +22,7 @@ import {
   type TimelineFindEntry,
   type TimelineFindOccurrence,
 } from './timelineFindIndex';
-import type { FindRevealRequest } from './timelineFindReveal';
+import type { FindRevealRequest } from '../../messages/findReveal';
 import { useFindOlderHistory, type FindOlderHistory } from './useFindOlderHistory';
 import { useFindViewport } from './useFindViewport';
 
@@ -173,10 +173,21 @@ export function useTimelineFind(options: Options) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
       const target = event.target;
-      if (target instanceof Element && target.closest('[data-search-bar]')) return;
+      if (target instanceof Element) {
+        if (target.closest('[data-search-bar], [data-autocomplete-listbox]')) return;
+        // The composer's listbox is a sibling, linked via aria-controls. Its focus trap also
+        // handles Escape on document, so it can run after this listener.
+        const listboxId = target.closest('[aria-controls]')?.getAttribute('aria-controls');
+        if (
+          listboxId &&
+          document.getElementById(listboxId)?.hasAttribute('data-autocomplete-listbox')
+        )
+          return;
+      }
       const ownsFocus = target instanceof Node && paneRef.current?.contains(target);
       if (!ownsFocus && !(lastOpenedPane === paneId && target === document.body)) return;
       event.preventDefault();
+      event.stopPropagation();
       close();
     };
     // Focused editors/popovers get first refusal; the room's window Escape handler runs next.

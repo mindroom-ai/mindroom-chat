@@ -11,6 +11,7 @@ import { IconSearch } from '@tabler/icons-react';
 import { Text, Tooltip, toRem } from 'folds';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
+import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { TooltipProvider } from '../../ui/directional';
 import { iconSizeStyle } from '../../ui/iconSize';
@@ -33,10 +34,12 @@ export function ThreadSearchBar({
   onSearchQueryChange,
   onSubmit,
   onEscape,
+  onToggleCollapse,
 }: {
   ref?: Ref<ThreadSearchBarHandle>;
   onSubmit?: (draft: string) => void;
   onEscape?: (draft: string) => void;
+  onToggleCollapse?: () => void;
   crossRoomDsl: boolean;
   hasMindroomAgents?: boolean;
   searchQuery: string;
@@ -45,6 +48,7 @@ export function ThreadSearchBar({
   onSearchQueryChange: (query: string) => void;
 }) {
   const { t } = useTranslation();
+  const composing = useComposingCheck();
   // Collapsed until asked for, even while a query filters; the button then shows that it does.
   const [expanded, setExpanded] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -95,6 +99,7 @@ export function ThreadSearchBar({
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.defaultPrevented || isComposingKey(e.nativeEvent)) return;
     if (e.key === 'Enter') {
+      if (composing(e.nativeEvent)) return;
       e.preventDefault();
       onSubmit?.(e.currentTarget.value);
     } else if (e.key === 'Escape') {
@@ -126,7 +131,10 @@ export function ThreadSearchBar({
             ref={triggerRef}
             type="button"
             className={classNames(css.InfoButton, filtering && css.SearchButtonFiltering)}
-            onClick={() => setExpanded(!expanded)}
+            onClick={() => {
+              setExpanded(!expanded);
+              if (expanded) onToggleCollapse?.();
+            }}
             aria-label={t('mindroomUi.threads.roomThreadOverview.searchThreads')}
             aria-expanded={expanded}
             data-search-toggle="true"
