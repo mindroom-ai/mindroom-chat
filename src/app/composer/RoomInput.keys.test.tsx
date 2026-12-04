@@ -397,8 +397,11 @@ describe('composer', () => {
       await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
       const send = renderer!.root.findByType(ComposerSendButton).props
         .onSend as () => Promise<void>;
-      const first = send().catch((error: unknown) => error);
-      await send();
+      let first: Promise<unknown> | undefined;
+      await act(async () => {
+        first = send().catch((error: unknown) => error);
+        await send();
+      });
       expect(state.startSendSession).not.toHaveBeenCalled();
       const failure = new Error('Markdown chunk offline');
       await act(async () => {

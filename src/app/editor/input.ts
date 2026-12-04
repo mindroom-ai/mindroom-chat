@@ -88,7 +88,7 @@ const parseMatrixToLink = (
 export const htmlHasEditorAtoms = (html: string): boolean => {
   const hasAtom = (node: ChildNode): boolean =>
     isTag(node) &&
-    ((node.name === 'a' && parseMatrixToLink(node.attribs.href ?? '')) ||
+    ((node.name === 'a' && parseMatrixToLink(node.attribs.href ?? '') !== undefined) ||
       'data-mx-emoticon' in node.attribs ||
       'data-mindroom-paste-marker' in node.attribs ||
       node.children.some(hasAtom));
@@ -106,7 +106,7 @@ const sameMarks = (a: FormattedText, b: FormattedText): boolean =>
 const isFormattedText = (node: InlineContent): node is FormattedText =>
   'text' in node && !('type' in node);
 
-/** Joins neighbouring text leaves with the same marks and drops empty ones between them. */
+/** Joins neighbouring text leaves with the same marks and gives inline nodes caret positions. */
 const mergeTexts = (nodes: InlineContent[]): InlineContent[] => {
   const merged: InlineContent[] = [];
   nodes.forEach((node) => {
@@ -116,9 +116,12 @@ const mergeTexts = (nodes: InlineContent[]): InlineContent[] => {
       return;
     }
     if (isFormattedText(node) && node.text === '' && merged.length > 0) return;
+    if (!isFormattedText(node) && (!last || !isFormattedText(last))) merged.push({ text: '' });
     merged.push(node);
   });
-  return merged.length > 0 ? merged : [{ text: '' }];
+  const last = merged.at(-1);
+  if (!last || !isFormattedText(last)) merged.push({ text: '' });
+  return merged;
 };
 
 const textLeaf = (text: string, marks: Marks): FormattedText => {

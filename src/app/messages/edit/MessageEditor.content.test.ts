@@ -205,7 +205,9 @@ describe('the content of an edit', () => {
   ])('imports a malformed Matrix permalink as an ordinary link: %s', async (href) => {
     const html = `<p><a href="${href}">Ada</a></p>`;
     expect(htmlToEditorInput(html)).toEqual([
-      expect.objectContaining({ children: [expect.objectContaining({ type: 'link', href })] }),
+      expect.objectContaining({
+        children: [{ text: '' }, expect.objectContaining({ type: 'link', href }), { text: '' }],
+      }),
     ]);
     const edited = await resave({
       msgtype: 'm.text',

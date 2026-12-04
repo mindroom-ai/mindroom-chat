@@ -137,13 +137,14 @@ const composerRenderer = (schemes: string[]) =>
     });
     md.renderer.rules.image = (tokens, index, opts, env, renderer) => {
       const imageToken = tokens[index]!;
-      const src = imageToken.attrGet('src') ?? '';
-      if (/^mxc:\/\//i.test(src)) return renderImage(tokens, index, opts, env, renderer);
+      const src = imageToken.attrGet('src');
+      const url = typeof src === 'string' ? src : '';
+      if (/^mxc:\/\//i.test(url)) return renderImage(tokens, index, opts, env, renderer);
       const label = sanitizeText(
-        renderer.renderInlineAsText(imageToken.children ?? [], opts, env) || src || '![]()'
+        renderer.renderInlineAsText(imageToken.children ?? [], opts, env) || url || '![]()'
       );
-      return allowsLink(src) && !(imageToken.meta as { inLink?: boolean } | null)?.inLink
-        ? `<a href="${sanitizeText(src)}">${label}</a>`
+      return allowsLink(url) && !(imageToken.meta as { inLink?: boolean } | null)?.inLink
+        ? `<a href="${sanitizeText(url)}">${label}</a>`
         : label;
     };
     md.inline.ruler.at('math_inline', composerMath);
