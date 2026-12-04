@@ -50,6 +50,7 @@ const makeSnapshot = (overrides?: {
   controllers?: DesktopAccessControllerConfig[];
 }): DesktopAccessSnapshot => ({
   supportsMultiAccount: false,
+  hasRevocableAccess: Boolean(overrides?.controllers?.length),
   accounts: {},
   availability: 'available',
   helperRunning: true,

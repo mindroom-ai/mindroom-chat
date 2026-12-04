@@ -237,6 +237,7 @@ const createRelayNetwork = (devices: DeviceSpec[]) => {
 
 const makeReadySnapshot = (): DesktopAccessSnapshot => ({
   supportsMultiAccount: false,
+  hasRevocableAccess: false,
   accounts: {},
   availability: 'available',
   helperRunning: true,

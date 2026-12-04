@@ -75,6 +75,7 @@ const ACCOUNT_KEY = desktopAccountKey('https://matrix.example.org', '@alice:exam
 
 const makeSnapshot = (overrides?: Partial<DesktopAccessSnapshot>): DesktopAccessSnapshot => ({
   supportsMultiAccount: false,
+  hasRevocableAccess: true,
   accounts: {},
   availability: 'available',
   helperRunning: true,
@@ -188,6 +189,7 @@ const installDesktopAccess = (snapshot: DesktopAccessSnapshot): DesktopAccessBri
       ok: true as const,
       value: {
         ...snapshot,
+        hasRevocableAccess: false,
         consent: {},
         status: snapshot.status
           ? {
@@ -349,6 +351,51 @@ describe('ThisMacSettingsPage', () => {
     await waitFor(() => expect(access.revokeAll).toHaveBeenCalledExactlyOnceWith());
   });
 
+  it.each([false, true])(
+    'uses device revocability even when the signed-in slot has no pairings (%s)',
+    async (hasRevocableAccess) => {
+      const status = makeSnapshot().status!;
+      status.config.controllers = [];
+      status.config.enabled = false;
+      status.bridge.state = 'stopped';
+      const access = installDesktopAccess(
+        makeSnapshot({
+          supportsMultiAccount: true,
+          hasRevocableAccess,
+          accounts: {
+            [ACCOUNT_KEY]: {
+              accountKey: ACCOUNT_KEY,
+              homeserver: mocks.mx.getHomeserverUrl(),
+              userId: mocks.mx.getUserId()!,
+              status,
+              consent: {},
+            },
+          },
+          status,
+          consent: {},
+        })
+      );
+
+      render(
+        <Provider store={createStore()}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <ThisMacSettingsPage requestClose={vi.fn()} />
+          </ScreenSizeProvider>
+        </Provider>
+      );
+
+      const revoke = await screen.findByRole('button', { name: 'Revoke Access for All Accounts' });
+      expect(revoke.hasAttribute('disabled')).toBe(!hasRevocableAccess);
+      expect(screen.queryByText('Other accounts on this Mac')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
+      if (hasRevocableAccess) {
+        fireEvent.click(revoke);
+        await waitFor(() => expect(access.revokeAll).toHaveBeenCalledExactlyOnceWith());
+        expect(access.revokeAccount).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   it('shows and can revoke a different Matrix account on the legacy helper', async () => {
     const snapshot = makeSnapshot();
     const homeserver = 'https://other.example.org';
@@ -465,7 +512,13 @@ describe('ThisMacSettingsPage', () => {
     });
     vi.mocked(access.revokeAll).mockResolvedValueOnce({
       ok: true,
-      value: { ...deviceSnapshot, accounts: {}, status: null, consent: {} },
+      value: {
+        ...deviceSnapshot,
+        hasRevocableAccess: false,
+        accounts: {},
+        status: null,
+        consent: {},
+      },
     });
 
     render(
@@ -742,6 +795,7 @@ describe('ThisMacSettingsPage', () => {
   it('renders the focusId="thisMacRevokeAll" tile with a disabled button before any agent is paired', async () => {
     installDesktopAccess(
       makeSnapshot({
+        hasRevocableAccess: false,
         consent: {},
         status: {
           ...makeSnapshot().status!,

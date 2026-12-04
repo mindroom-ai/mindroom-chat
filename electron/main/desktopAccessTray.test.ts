@@ -107,6 +107,7 @@ const makeAccount = (
 
 const makeSnapshot = (...accounts: DesktopAccessAccountSnapshot[]): DesktopAccessSnapshot => ({
   supportsMultiAccount: true,
+  hasRevocableAccess: accounts.length > 0,
   accounts: Object.fromEntries(accounts.map((account) => [account.accountKey, account] as const)),
   availability: 'available',
   helperRunning: true,

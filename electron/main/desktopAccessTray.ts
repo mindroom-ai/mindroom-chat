@@ -113,6 +113,7 @@ export const createDesktopAccessTray = (
     const accounts = accountSnapshots(snapshot);
     if (
       !hasSavedConsent &&
+      !snapshot.hasRevocableAccess &&
       !accounts.some(
         (account) =>
           isBridgeActive(account) ||

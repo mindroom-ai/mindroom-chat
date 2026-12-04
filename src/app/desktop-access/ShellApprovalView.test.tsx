@@ -40,6 +40,7 @@ const makeSnapshot = (
   controllers: DesktopAccessControllerConfig[] = [pairedController('legacy')]
 ): DesktopAccessSnapshot => ({
   supportsMultiAccount: false,
+  hasRevocableAccess: controllers.length > 0,
   accounts: {},
   availability: 'available',
   helperRunning: true,

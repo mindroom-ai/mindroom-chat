@@ -105,7 +105,8 @@ function ThisMacSettings({
   // A legacy user's session may belong to a different account and must still be revocable.
   const hasAnythingToRevoke =
     deviceSnapshot !== null &&
-    (deviceSnapshot.helperError !== null ||
+    (deviceSnapshot.hasRevocableAccess ||
+      deviceSnapshot.helperError !== null ||
       hasRevocableAccess(deviceSnapshot) ||
       Object.values(deviceSnapshot.accounts).some(hasRevocableAccess));
   const revokeAllLabel = supportsMultiAccount

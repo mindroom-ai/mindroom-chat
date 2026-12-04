@@ -206,6 +206,8 @@ export type DesktopAccessAccountSnapshot = {
 export type DesktopAccessSnapshot = {
   supportsMultiAccount: boolean;
   accounts: Record<string, DesktopAccessAccountSnapshot>;
+  /** Device-wide state, including pairings not associated with an account in this snapshot. */
+  hasRevocableAccess: boolean;
   availability: DesktopAccessAvailability;
   helperRunning: boolean;
   helperError: string | null;

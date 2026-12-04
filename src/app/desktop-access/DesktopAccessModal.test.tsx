@@ -116,6 +116,7 @@ const makeSnapshot = (overrides: SnapshotOverrides = {}): DesktopAccessSnapshot 
   const shellReady = overrides.shellReady ?? shellEnabled;
   return {
     supportsMultiAccount: false,
+    hasRevocableAccess: Boolean(overrides.controllers?.length),
     accounts: {},
     availability: 'available',
     helperRunning: true,

@@ -4744,8 +4744,9 @@ describe('multi-account Desktop Access lifecycle', () => {
       emit(next);
       return { ...result, status: next };
     });
+    const tray = makeFakeTrayInstance();
     electronMocks.Tray.mockImplementation(function () {
-      return makeFakeTrayInstance();
+      return tray;
     });
     electronMocks.BrowserWindow.mockImplementation(function () {
       return makeFakeBrowserWindow();
@@ -4779,7 +4780,7 @@ describe('multi-account Desktop Access lifecycle', () => {
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
     });
-    return { access, userDataDir, storagePath, calls, request, status, slots };
+    return { access, userDataDir, storagePath, calls, request, status, slots, tray };
   };
 
   it('binds the setup gesture to the selected account through login, pair and finish', async () => {
@@ -4910,6 +4911,60 @@ describe('multi-account Desktop Access lifecycle', () => {
     expect(electronMocks.dialog.showErrorBox).not.toHaveBeenCalled();
     await access.stop();
   });
+
+  it.each(['ready', 'invalid'] as const)(
+    'keeps Tray revoke reachable when only the unclaimed legacy root has revocable state (%s)',
+    async (configState) => {
+      const { access, calls, status, slots, tray, userDataDir } = makeHarness({
+        unclaimedRoot: true,
+        invalidAccount: alice,
+        extraAccounts: [bob],
+      });
+      const sibling = slots.get(bobKey)!;
+      sibling.pushStatus({
+        config: { ...sibling.currentStatus().config, enabled: false, controllers: [] },
+      });
+      if (configState === 'invalid') {
+        slots.get(aliceKey)!.pushStatus({
+          config: { ...status().config, state: 'invalid', enabled: false, controllers: [] },
+        });
+      }
+      expect(loadConsent(userDataDir)).toEqual(emptyConsent());
+      await access.start();
+      expect(electronMocks.Tray).toHaveBeenCalledTimes(1);
+      const before = await access.getStatus();
+      if (!before.ok) throw new Error(before.code);
+      expect(before.value.hasRevocableAccess).toBe(true);
+      expect(Object.keys(before.value.accounts)).toEqual([bobKey]);
+      expect(before.value.status?.config.controllers).toEqual([]);
+      expect(before.value.consent).toEqual({});
+
+      const menu = electronMocks.Menu.buildFromTemplate.mock.lastCall?.[0] as
+        { label?: string; click?: () => void }[] | undefined;
+      const revoke = menu?.find((item) => item.label === 'Revoke All Access')?.click;
+      expect(revoke).toBeTypeOf('function');
+      if (configState === 'ready') {
+        revoke?.();
+        await vi.waitFor(async () => {
+          expect(await access.getStatus()).toMatchObject({
+            ok: true,
+            value: { hasRevocableAccess: false },
+          });
+          expect(tray.destroy).toHaveBeenCalledTimes(1);
+        });
+        expect(calls.slice(-2)).toEqual([
+          { action: 'stop', parameters: { all: true } },
+          {
+            action: 'remove_controller',
+            parameters: { expected_revision: 1, controller_key: controllerKey, legacy: true },
+          },
+        ]);
+        expect(status().config.controllers).toEqual([]);
+        expect(electronMocks.dialog.showErrorBox).not.toHaveBeenCalled();
+      }
+      await access.stop();
+    }
+  );
 
   it('revokes an unclaimed legacy root and its keyed sibling without ambiguous removals', async () => {
     const { access, calls, status, slots, userDataDir } = makeHarness({
@@ -5200,7 +5255,10 @@ describe('multi-account Desktop Access lifecycle', () => {
         );
       }
       access.noteGesture();
-      expect(await access.revokeAll()).toMatchObject({ ok: true });
+      expect(await access.revokeAll()).toMatchObject({
+        ok: true,
+        value: { hasRevocableAccess: false },
+      });
       expect(status().config.controllers).toEqual([]);
       await access.stop();
     }
@@ -5236,6 +5294,10 @@ describe('multi-account Desktop Access lifecycle', () => {
         source === 'consent' ? { ok: true } : { ok: false, code: 'REVOKE_INCOMPLETE' }
       );
       expect(status().config.controllers).toEqual([]);
+      expect(await access.getStatus()).toMatchObject({
+        ok: true,
+        value: { hasRevocableAccess: source !== 'consent' },
+      });
       expect(calls).toContainEqual({ action: 'stop', parameters: {} });
       expect(loadConsent(userDataDir).accounts).toEqual({});
       if (source !== 'consent') {

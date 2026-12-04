@@ -412,17 +412,22 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     }
     const slots = Object.values(accounts);
     const single = slots.length === 1 ? slots[0] : undefined;
-    // Keep unclaimed controllers visible to device-wide revocation, never to an account selector.
+    // Keep the legacy status projection for lone unclaimed controllers, without adding an account.
     const unclaimed =
       !stopped && slots.length === 0 && latestStatus?.config.controllers.length
         ? withDevicePermissions(latestStatus)
         : null;
+    const multiAccount = supportsMultiAccount();
     return {
       availability: options.resolution.availability,
       helperRunning: !stopped && Boolean(bridge?.isRunning()),
       helperError,
-      supportsMultiAccount: supportsMultiAccount(),
+      supportsMultiAccount: multiAccount,
       accounts,
+      hasRevocableAccess:
+        !stopped &&
+        (revocationSlots().some(([, slot]) => needsRevoke(slot)) ||
+          (!multiAccount && hasStoredAccountPairings(accountStorage))),
       status: single?.status ?? unclaimed,
       consent: single?.consent ?? {},
       permissions,

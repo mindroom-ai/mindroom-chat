@@ -108,6 +108,7 @@ const makeSnapshot = (options?: {
 
   return {
     supportsMultiAccount: false,
+    hasRevocableAccess: false,
     accounts: {},
     availability: options?.availability ?? 'available',
     helperRunning: options?.helperRunning ?? true,
