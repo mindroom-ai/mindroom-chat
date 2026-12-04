@@ -104,8 +104,41 @@ describe('a thread title notice as the reply preview', () => {
     });
     title.setStatus(EventStatus.SENDING);
 
-    expect(present([title]).lastSenderId).toBeUndefined();
+    const presentation = present([title]);
+    expect(presentation.lastSenderId).toBeUndefined();
+    expect(presentation.latestReplyPreviewText).toBeUndefined();
   });
+
+  it.each([true, false])(
+    'uses edited notice content for the preview (was title: %s)',
+    (wasTitle) => {
+      const sender = '@author:example.org';
+      const notice = new MatrixEvent({
+        event_id: '$notice',
+        sender,
+        type: 'm.room.message',
+        origin_server_ts: 3,
+        content: titleNotice(wasTitle || undefined).getContent(),
+      });
+      notice.makeReplaced(
+        new MatrixEvent({
+          sender,
+          content: {
+            'm.new_content': {
+              msgtype: 'm.notice',
+              body: 'Edited notice',
+              ...(!wasTitle && { 'io.mindroom.thread_summary': true }),
+            },
+          },
+        })
+      );
+
+      expect(present([notice])).toMatchObject({
+        latestReplyPreviewText: wasTitle ? 'Edited notice' : undefined,
+        lastSenderId: wasTitle ? sender : undefined,
+      });
+    }
+  );
 
   it('keeps a real reply and its sender ahead of a pending manual title', () => {
     const alice = '@alice:example.org';

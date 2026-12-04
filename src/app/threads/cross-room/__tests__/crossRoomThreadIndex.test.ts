@@ -22,6 +22,8 @@ import type { ThreadTagSnapshot } from '../../tags/threadTagSnapshots';
 import { matchesEnum } from '../../../lib/matchesEnum';
 import { MINDROOM_BACKGROUND_JOB_CANCEL_EVENT } from '../../../matrix/protocol/backgroundJobsContract';
 import { ORIGINAL_SENDER_KEY } from '../../../matrix/protocol/originalSender';
+import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../../matrix/protocol/toolApproval';
+import { WORKFLOW_ANSWER_EVENT_TYPE } from '../../../matrix/protocol/workflowRunContent';
 import { readThreadSignals } from '../threadSignals';
 import { threadTitleText } from '../threadText';
 import { getCompactThreadRootBodyPreviewText } from '../../../event-store/threads/compactThreadRootData';
@@ -548,19 +550,41 @@ describe('thread involvement and agent attribution with SDK events', () => {
     expect(withReply.threadRecord.presentation.lastSenderId).toBe(router);
   });
 
-  it('uses complete reply history over the server participation flag for People', () => {
-    const summary = { ...title, sender: userId };
-    const root = bundledRoot(1, true, summary);
+  it.each([
+    { type: MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT, participates: true },
+    { type: WORKFLOW_ANSWER_EVENT_TYPE, participates: true },
+    { type: 'm.room.message', participates: false },
+  ])('uses complete reply history for People and from:me ($type)', ({ type, participates }) => {
+    const contribution = participates
+      ? { ...reply({}, userId), type }
+      : { ...title, sender: userId };
+    const root = bundledRoot(1, true, contribution);
     const thread = createThread(root);
-    thread.addEventsAsHistory([root, new MatrixEvent(summary)]);
-    expect(hasLoadedEveryThreadReply(thread)).toBe(true);
+    const fromMe = createCrossRoomThreadMatcher({
+      state: {
+        ...createDefaultThreadFilterState(),
+        fromTerms: [{ state: 'include', value: 'me' }],
+      },
+      now: 0,
+      roomsById: new Map(),
+      viewerUserId: userId,
+    }).matches;
+    const expectParticipation = (expected: boolean) => {
+      const current = buildCrossRoomThreadIndexEntry({
+        room: thread.room,
+        threadRootId: thread.id,
+        currentUserId: userId,
+      })!;
+      expect(matchesThreadPeopleFilter(current.threadRecord, [userId])).toBe(expected);
+      expect(fromMe(current)).toBe(expected);
+      expect(current.threadRecord.presentation.participantIds).toEqual([otherId]);
+    };
 
-    const record = buildThreadRecord({
-      room: thread.room,
-      threadRootId: thread.id,
-      currentUserId: userId,
-    });
-    expect(matchesThreadPeopleFilter(record, [userId])).toBe(false);
+    expect(hasLoadedEveryThreadReply(thread)).toBe(false);
+    expectParticipation(true);
+    thread.addEventsAsHistory([root, new MatrixEvent(contribution)]);
+    expect(hasLoadedEveryThreadReply(thread)).toBe(true);
+    expectParticipation(participates);
   });
 
   it('counts bundled participation for the SDK account only in For me', () => {

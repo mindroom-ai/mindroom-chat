@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, EventStatus, MatrixEvent, Room } from 'matrix-js-sdk';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
@@ -423,32 +423,37 @@ describe('getVisibleThreadParticipantIds', () => {
     ).toEqual(['@bob:example.org', '@alice:example.org', '@carol:example.org']);
   });
 
-  it('excludes a summary author even if an edit removes the summary marker', () => {
+  it.each([
+    { scenario: 'an edit removes the marker', isSummary: true },
+    { scenario: 'an edit adds the marker', isSummary: false },
+    { scenario: 'a local title is pending', isSummary: true, pending: true },
+  ])('uses effective notice content when $scenario', ({ isSummary, pending }) => {
     const sender = '@mindroom_router:example.org';
-    const title = new MatrixEvent({
+    const summary = { 'io.mindroom.thread_summary': true };
+    const event = new MatrixEvent({
       event_id: '$title',
       sender,
       type: 'm.room.message',
       content: {
         msgtype: 'm.notice',
-        body: 'Old title',
-        'io.mindroom.thread_summary': true,
+        ...(isSummary && summary),
         'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
       },
     });
-    title.makeReplaced(
-      new MatrixEvent({
-        event_id: '$edit',
-        sender,
-        type: 'm.room.message',
-        content: {
-          'm.new_content': { msgtype: 'm.notice', body: 'New title' },
-          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$title' },
-        },
-      })
-    );
+    if (pending) {
+      event.setStatus(EventStatus.SENDING);
+    } else {
+      event.makeReplaced(
+        new MatrixEvent({
+          sender,
+          content: { 'm.new_content': { msgtype: 'm.notice', ...(!isSummary && summary) } },
+        })
+      );
+    }
 
-    expect(getVisibleThreadParticipantIds({ events: [title] }, undefined)).toEqual([]);
+    expect(getVisibleThreadParticipantIds({ events: [event] }, undefined)).toEqual(
+      isSummary && !pending ? [sender] : []
+    );
   });
 });
 

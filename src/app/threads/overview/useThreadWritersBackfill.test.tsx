@@ -141,6 +141,43 @@ it('retries a rejected cache read on remount', async () => {
   await expectWriters(options.room);
 });
 
+it('excludes a title notice from cached writers after decrypting it', async () => {
+  const options = optionsFor([rootId]);
+  const { mx, room } = options;
+  vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+  const alice = '@alice:example.org';
+  const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+  await saveThreadEventsToCache(sessionId, roomId, rootId, [
+    { ...message('$reply', alice, 2), content: { msgtype: 'm.text', body: 'Hello', ...relation } },
+    {
+      ...message('$title', '@mindroom_router:example.org', 3),
+      type: 'm.room.encrypted',
+      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'encrypted title', ...relation },
+    },
+  ]);
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (!event.isEncrypted()) return;
+    await Promise.resolve();
+    event['setClearData']({
+      clearEvent: {
+        type: 'm.room.message',
+        content: {
+          msgtype: 'm.notice',
+          body: 'A title',
+          'io.mindroom.thread_summary': { version: 1, summary: 'A title' },
+        },
+      },
+    });
+  });
+
+  renderHook(() => useThreadWritersBackfill(options));
+  await flushCacheRead();
+  await vi.waitFor(() =>
+    expect(getThreadWriters(room).get(rootId)).toEqual({ senderIds: [alice], complete: true })
+  );
+  expect(room.getThread(rootId)).toBeNull();
+});
+
 it.each([
   { people: 'already open', active: true },
   { people: 'opened later', active: false },

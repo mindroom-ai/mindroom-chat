@@ -101,6 +101,35 @@ describe('readRawThreadReplies', () => {
     });
     expect(collectThreadWriterIds(events, ROOT)).toEqual([ADA]);
   });
+
+  it.each([
+    { action: 'removes the marker', wasTitle: true, editSender: ADA, writerIds: [ADA] },
+    { action: 'adds the marker', wasTitle: false, editSender: ADA, writerIds: [] },
+    { action: 'comes from a different sender', wasTitle: true, editSender: BEN, writerIds: [] },
+  ])(
+    'uses effective cached content when a bundled edit $action',
+    ({ wasTitle, editSender, writerIds }) => {
+      const summary = { 'io.mindroom.thread_summary': true };
+      const notice = reply(ADA, ROOT, { msgtype: 'm.notice', ...(wasTitle && summary) });
+      const { event } = notice;
+      event.unsigned = {
+        'm.relations': {
+          'm.replace': {
+            event_id: '$edit',
+            origin_server_ts: notice.getTs() + 1,
+            type: event.type,
+            sender: editSender,
+            content: {
+              'm.relates_to': { rel_type: 'm.replace', event_id: event.event_id },
+              'm.new_content': { msgtype: 'm.notice', ...(!wasTitle && summary) },
+            },
+          },
+        },
+      };
+
+      expect(readRawThreadReplies([event], ROOT)).toEqual({ replyCount: 1, writerIds });
+    }
+  );
 });
 
 describe('recordThreadWriters', () => {

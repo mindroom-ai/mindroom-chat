@@ -11,7 +11,7 @@ import {
 import {
   getThreadSummaryInfosFromEventSources,
   getThreadSummaryEventInfo,
-  isThreadSummaryEvent,
+  isThreadSummaryContent,
   pickLatestThreadSummaryInfo,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
@@ -129,8 +129,7 @@ const resolveRenderableReplyPreview = (
 ): ThreadPreview | undefined => {
   if (
     !event ||
-    !getThreadParticipantSenderId(event) ||
-    isThreadSummaryEvent(event) ||
+    isThreadSummaryContent(event.getContent?.() ?? {}) ||
     isFoldedSecretRequestEvent(event, viewerUserId)
   ) {
     return undefined;

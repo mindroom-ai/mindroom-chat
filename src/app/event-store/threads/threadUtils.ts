@@ -15,7 +15,6 @@ type ThreadEventLike = {
   threadRootId?: string;
   getSender?(): string | undefined;
   getContent?(): Record<string, unknown>;
-  getOriginalContent?(): Record<string, unknown>;
   getRelation?(): { rel_type?: string } | null | undefined;
 };
 
@@ -188,14 +187,13 @@ export const getVisibleThreadMessageCount = (
 
 /**
  * A summary notice posted as a reply does not make its sender a participant.
- * Read original content so an edit can neither add nor remove the marker, as on the server.
+ * Like isThreadSummaryEvent and the MindRoom backend, read the effective edited content.
+ * Ignore send status here so pending or failed local titles do not count either.
  */
 export const getThreadParticipantSenderId = (
-  event: Pick<ThreadEventLike, 'getContent' | 'getOriginalContent' | 'getSender'> | undefined
+  event: Pick<ThreadEventLike, 'getContent' | 'getSender'> | undefined
 ): string | undefined =>
-  isThreadSummaryContent(event?.getOriginalContent?.() ?? event?.getContent?.() ?? {})
-    ? undefined
-    : event?.getSender?.();
+  isThreadSummaryContent(event?.getContent?.() ?? {}) ? undefined : event?.getSender?.();
 
 export const getVisibleThreadParticipantIds = (
   thread: VisibleThreadEventCollectionLike | null | undefined,
