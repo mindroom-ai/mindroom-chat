@@ -266,7 +266,8 @@ export const usePointerPressOverCards = () => {
       };
       const lift = (up: globalThis.PointerEvent) => {
         if (up.pointerId !== pointerId || releaseTimer !== undefined) return;
-        if (!mouse && moved(up)) release();
+        // Let the card commit its swipe in pointerup, as in the touch-only release path.
+        if (!mouse && moved(up)) releaseTimer = setTimeout(release, 0);
         else waitForClick();
       };
       const cancel = (cancelled: globalThis.PointerEvent) => {

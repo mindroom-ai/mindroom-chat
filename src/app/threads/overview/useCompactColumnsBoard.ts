@@ -1,4 +1,13 @@
-import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  createElement,
+  PureComponent,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
@@ -47,6 +56,43 @@ export type UseCompactColumnsBoardOptions = {
   idOf?: (card: HTMLElement) => string | undefined;
 };
 
+type ColumnsFocus = { element: Element; id: string; index: number };
+type ColumnsFocusSnapshotProps = Pick<UseCompactColumnsBoardOptions, 'viewRef' | 'idOf'> & {
+  allOpenIds: readonly string[];
+  visibleIds: readonly string[];
+  snapshotRef: RefObject<ColumnsFocus | null>;
+};
+
+/** Read the keyboard focus at commit time, before React removes or moves any cards. */
+class ColumnsFocusSnapshot extends PureComponent<ColumnsFocusSnapshotProps> {
+  override getSnapshotBeforeUpdate({
+    allOpenIds,
+    idOf,
+  }: ColumnsFocusSnapshotProps): ColumnsFocus | null {
+    const view = this.props.viewRef.current;
+    const element = view?.ownerDocument.activeElement;
+    if (!element || !view?.contains(element) || !isKeyboardFocus(element)) return null;
+    const card =
+      element.closest<HTMLElement>('[data-thread-root-id]') ??
+      element.closest('[data-scroll-anchor]')?.querySelector<HTMLElement>('[data-thread-root-id]');
+    const id = card && (idOf?.(card) ?? card.dataset.threadRootId);
+    const index = id ? allOpenIds.indexOf(id) : -1;
+    return id && index >= 0 ? { element, id, index } : null;
+  }
+
+  override componentDidUpdate(
+    _prev: ColumnsFocusSnapshotProps,
+    _state: unknown,
+    snapshot: ColumnsFocus | null
+  ) {
+    this.props.snapshotRef.current = snapshot;
+  }
+
+  override render() {
+    return null;
+  }
+}
+
 /**
  * Shared board controller for Columns mode across CompactRoomView and SpaceThreadsList:
  * owns per-column progressive card caps, reveals target cards on demand (for `End`/arrow
@@ -88,7 +134,7 @@ export const useCompactColumnsBoard = ({
   const [limitState, setLimitState] = useState({ savedLimits, limits: savedLimits });
   const limits = limitState.savedLimits === savedLimits ? limitState.limits : savedLimits;
   const pendingFocusIdRef = useRef<string | null>(null);
-  const keyFocusRef = useRef<{ id: string; index: number }>(undefined);
+  const snapshotRef = useRef<ColumnsFocus | null>(null);
 
   const foldedSet = useMemo(() => new Set(folded), [folded]);
   const allOpenIds = useMemo(
@@ -162,25 +208,6 @@ export const useCompactColumnsBoard = ({
     const nav = { ids: allOpenIds, idOf, focus };
     compactCardNavigation.set(view, nav);
 
-    const rememberFocus = ({ target }: FocusEvent) => {
-      const card =
-        target instanceof Element && isKeyboardFocus(target)
-          ? (target.closest<HTMLElement>('[data-thread-root-id]') ??
-            target
-              .closest('[data-scroll-anchor]')
-              ?.querySelector<HTMLElement>('[data-thread-root-id]'))
-          : undefined;
-      const id = card && (idOf?.(card) ?? card.dataset.threadRootId);
-      const index = id ? allOpenIds.indexOf(id) : -1;
-      keyFocusRef.current = id && index >= 0 ? { id, index } : undefined;
-    };
-    const forgetFocusOutside = ({ relatedTarget }: FocusEvent) => {
-      if (relatedTarget instanceof Node && !view.contains(relatedTarget))
-        keyFocusRef.current = undefined;
-    };
-    view.addEventListener('focusin', rememberFocus);
-    view.addEventListener('focusout', forgetFocusOutside);
-
     const pendingId = pendingFocusIdRef.current;
     if (pendingId) {
       if (!allOpenIds.includes(pendingId)) {
@@ -195,32 +222,30 @@ export const useCompactColumnsBoard = ({
       }
     }
 
-    // Moving across columns remounts the card. Restore focus without holding back live order.
-    const tracked = keyFocusRef.current;
+    // Restore only a focused card that this commit removed. A prior blur is not a lost card.
+    const before = snapshotRef.current;
+    snapshotRef.current = null;
     const { activeElement, body } = view.ownerDocument;
-    if (tracked) {
-      const index = allOpenIds.indexOf(tracked.id);
-      if (view.contains(activeElement) && index >= 0) tracked.index = index;
-      else if (!activeElement || activeElement === body) {
-        if (index >= 0) focus(tracked.id);
-        else if (allOpenIds.length)
-          focus(allOpenIds[Math.min(tracked.index, allOpenIds.length - 1)]);
-        else {
-          keyFocusRef.current = undefined;
-          view.focus({ preventScroll: true });
-        }
-      }
+    if (before && !view.contains(before.element) && (!activeElement || activeElement === body)) {
+      if (allOpenIds.includes(before.id)) focus(before.id);
+      else if (allOpenIds.length) focus(allOpenIds[Math.min(before.index, allOpenIds.length - 1)]);
+      else view.focus({ preventScroll: true });
     }
 
     return () => {
-      view.removeEventListener('focusin', rememberFocus);
-      view.removeEventListener('focusout', forgetFocusOutside);
       if (compactCardNavigation.get(view) === nav) compactCardNavigation.delete(view);
     };
   }, [allOpenIds, idOf, revealCard, viewRef, visibleIds]);
 
   return {
     boardRef,
+    focusSnapshot: createElement(ColumnsFocusSnapshot, {
+      viewRef,
+      idOf,
+      allOpenIds,
+      visibleIds,
+      snapshotRef,
+    }),
     hadSavedColumnsOnMount,
     limits,
     allOpenIds,

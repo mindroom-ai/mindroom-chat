@@ -415,10 +415,22 @@ describe('usePointerPressOverCards', () => {
     expect(result.current.pointerPressed).toBe(false);
   });
 
-  it('releases a touch swipe as it lifts, without waiting for a click', () => {
+  it('holds through the touch swipe pointerup handler and releases on the next task', () => {
+    vi.useFakeTimers();
     const { result } = renderHook(usePointerPressOverCards);
     act(() => result.current.onPointerDown(press('touch')));
+    const pressedAtLift = vi.fn();
+    document.body.addEventListener(
+      'pointerup',
+      () => pressedAtLift(result.current.pointerPressed),
+      { once: true }
+    );
     lift({ clientX: 26, clientY: 28 });
+    expect(pressedAtLift).toHaveBeenCalledWith(true);
+    expect(result.current.pointerPressed).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
     expect(result.current.pointerPressed).toBe(false);
   });
 

@@ -959,6 +959,30 @@ describe('the Compact room in sections', () => {
     expect(document.activeElement).toBe(card('$streaming'));
   });
 
+  it('does not reclaim keyboard focus after the reader blurs a Columns card', () => {
+    const ids = ['$read', '$job', '$streaming', '$snoozed', '$done'];
+    const renderBoard = () => view(ids, true, room, undefined, true);
+    const { container, rerender } = render(renderBoard());
+    const job = container.querySelector<HTMLButtonElement>('[data-thread-root-id="$job"]')!;
+    act(() => {
+      focusCompactCard(job);
+    });
+    expect(document.activeElement).toBe(job);
+    // A click on unfocusable background leaves no new focus target.
+    act(() => job.blur());
+    expect(document.activeElement).toBe(document.body);
+
+    state.sections = [
+      { id: 'needsYou', rootIds: ['$read', '$job'] },
+      { id: 'working', rootIds: ['$streaming'] },
+      { id: 'later', rootIds: ['$snoozed'] },
+      { id: 'done', rootIds: ['$done'] },
+    ];
+    rerender(renderBoard());
+    expect(job.isConnected).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('renders Columns board when columnsMode is true, passes only open column card IDs to view models, and preserves the empty state', () => {
     const { rerender } = render(
       view(['$read', '$job', '$streaming', '$snoozed', '$done'], true, room, undefined, true)
