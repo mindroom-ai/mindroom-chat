@@ -26,6 +26,9 @@ export const floatingCardSurface = style({
   },
 });
 
+// Keep icon buttons at their intrinsic size beside truncating text in flex rows.
+export const iconButtonSurface = style({ flexShrink: 0 });
+
 export const inheritSurface = style({
   selectors: {
     '&&': {

@@ -1,3 +1,4 @@
+import { mkdir, writeFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 async function transform(image: Locator) {
@@ -6,6 +7,66 @@ async function transform(image: Locator) {
     return { scale: matrix.a, x: matrix.e, y: matrix.f };
   });
 }
+
+test.describe('image viewer header on phones', { tag: '@webkit' }, () => {
+  const shots = process.env.IMAGE_VIEWER_SHOTS;
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 4,
+  });
+
+  for (const mode of ['single', 'paged']) {
+    test(`a long ${mode} caption truncates without squashing the close button`, async ({ page }, {
+      project,
+    }) => {
+      const caption =
+        'Panoramic view of alpine lakes surrounded by snow-capped granite peaks and pine forests at sunrise';
+      const single = mode === 'single' ? '&single' : '';
+      await page.goto(
+        `/e2e/fixtures/image-viewer.html?phone&theme=dark${single}&alt=${encodeURIComponent(caption)}`
+      );
+
+      const header = page.locator('[data-image-viewer] header');
+      const title = header.getByText(caption, { exact: true });
+      const close = header.getByRole('button', { name: 'Close', exact: true });
+      const svg = close.locator('svg');
+      await svg.waitFor({ state: 'visible' });
+      await page.evaluate(() => document.fonts.ready);
+
+      const box = (await close.boundingBox())!;
+      const svgBox = (await svg.boundingBox())!;
+      const widths = (element: Element) => ({
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+      });
+      const headerWidths = await header.evaluate(widths);
+      const titleWidths = await title.evaluate(widths);
+      if (shots) {
+        await mkdir(shots, { recursive: true });
+        const path = `${shots}/${project.name}-${mode}`;
+        await header.screenshot({ path: `${path}-header.png`, scale: 'css' });
+        await header.screenshot({ path: `${path}-header-4x.png`, scale: 'device' });
+        await writeFile(
+          `${path}-bounds.json`,
+          JSON.stringify({ box, svgBox, headerWidths, titleWidths }, null, 2) + '\n'
+        );
+      }
+
+      expect(box.width).toBeGreaterThanOrEqual(24);
+      expect(Math.abs(box.width - box.height)).toBeLessThanOrEqual(1);
+      expect(svgBox.width).toBeGreaterThanOrEqual(15);
+      expect(Math.abs(svgBox.width - svgBox.height)).toBeLessThanOrEqual(1);
+      expect(headerWidths.scrollWidth).toBeLessThanOrEqual(headerWidths.clientWidth);
+      expect(titleWidths.scrollWidth).toBeGreaterThan(titleWidths.clientWidth);
+      await expect(close).toHaveCSS('flex-shrink', '0');
+      await expect(header.getByText('2 / 3', { exact: true })).toHaveCount(
+        mode === 'paged' ? 1 : 0
+      );
+    });
+  }
+});
 
 test.describe('image viewer touch gestures', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
