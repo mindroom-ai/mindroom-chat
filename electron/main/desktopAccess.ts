@@ -55,7 +55,7 @@ import {
   isBridgeRunning,
   reapplyConsentedGrants,
   requireConsentBinding,
-  resetLegacyBrowserConfig,
+  resetLegacyAccountConfig,
   type DesktopAccountClient,
   type DesktopBridgeClient,
   type PolicyContext,
@@ -1229,11 +1229,10 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
                 requested !== undefined &&
                 requested === previousKey;
               if (status.config.state === 'ready' && !sameOwner) {
-                // Revoking the last controller leaves browser settings on disk. Clear them before
+                // Revoking the last controller leaves capabilities on disk. Clear them before
                 // login so a failed reset cannot leave the new owner bound to the old policy.
-                await resetLegacyBrowserConfig(
-                  accountClient(client, epoch, key),
-                  status.config.revision
+                await resetLegacyAccountConfig(
+                  policyContext(client, accountClient(client, epoch, key), key)
                 );
               }
               // The pinned helper cannot release a modern binding when an empty root changes owners.

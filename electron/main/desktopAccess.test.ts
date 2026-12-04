@@ -412,7 +412,10 @@ const createFakeBridgeClient = (initialStatus: DesktopAccessHelperStatus) => {
         status.config.controllers = status.config.controllers.filter(
           (c) => c.controller_key !== key
         );
-        if (status.config.controllers.length === 0) status.bridge.state = 'stopped';
+        if (status.config.controllers.length === 0) {
+          status.config.enabled = false;
+          status.bridge.state = 'stopped';
+        }
         emitStatus();
         return { status: structuredClone(status) };
       }
@@ -5125,15 +5128,34 @@ describe('multi-account Desktop Access lifecycle', () => {
     }
   );
 
-  it.each(['same account', 'new account', 'failed reset'] as const)(
-    'preserves legacy browser access only for the same owner (%s)',
+  it.each([
+    'same account',
+    'new account',
+    'set_browser_config',
+    'set_allowed_apps',
+    'set_local_access',
+  ] as const)(
+    'preserves legacy account capabilities only for the same owner (%s)',
     async (scenario) => {
-      const { access, calls, request, status } = makeHarness({ legacy: true });
+      const { access, calls, request, status, slots } = makeHarness({ legacy: true });
+      const savedCapabilities = {
+        allowed_app_ids: ['com.apple.Notes'],
+        file_roots: ['/example/shared'],
+        shell_enabled: true,
+      };
+      const root = slots.get(aliceKey)!;
+      root.pushStatus({ config: { ...root.currentStatus().config, ...savedCapabilities } });
       const enabledBrowser = {
         configured: true,
         mode: 'cdp',
         cdp_url: 'http://127.0.0.1:9222',
         allow_loopback: true,
+      };
+      const resetBrowser = {
+        configured: false,
+        mode: 'extension',
+        cdp_url: null,
+        allow_loopback: false,
       };
       access.noteGesture();
       expect(
@@ -5144,65 +5166,109 @@ describe('multi-account Desktop Access lifecycle', () => {
       ).toMatchObject({ ok: true });
       access.noteGesture();
       expect(await access.revokeAccount(aliceKey)).toMatchObject({ ok: true });
-      expect(status().config.controllers).toEqual([]);
+      expect(status().config).toMatchObject({
+        ...savedCapabilities,
+        enabled: false,
+        controllers: [],
+      });
       expect(status().browser).toMatchObject(enabledBrowser);
       const revision = status().config.revision;
+      const resets = [
+        {
+          action: 'set_browser_config',
+          parameters: {
+            expected_revision: revision,
+            browser: {
+              enabled: false,
+              mode: 'extension',
+              cdp_url: null,
+              profile_dir: null,
+              executable_path: null,
+              user_data_dir: null,
+              allow_private_networks: false,
+              allow_loopback: false,
+            },
+          },
+        },
+        {
+          action: 'set_allowed_apps',
+          parameters: { expected_revision: revision + 1, allowed_app_ids: [] },
+        },
+        {
+          action: 'set_local_access',
+          parameters: {
+            expected_revision: revision + 2,
+            files: { roots: [] },
+            shell: { enabled: false },
+          },
+        },
+      ];
       calls.length = 0;
+      const failAt = resets.findIndex(({ action }) => action === scenario);
+      const original = request.getMockImplementation()!;
+      request.mockClear();
+      request.mockImplementation(async (action, params) => {
+        if (
+          resets.some((reset) => reset.action === action) &&
+          params?.expected_revision !== status().config.revision
+        ) {
+          throw new DesktopHelperError('revision_conflict', 'The config changed.');
+        }
+        if (action === scenario)
+          throw new DesktopHelperError('reset_failed', 'Could not reset access.');
+        return original(action, params);
+      });
 
       const sameOwner = scenario === 'same account';
       const [key, userId] = sameOwner ? [aliceKey, alice] : [bobKey, bob];
-      if (scenario === 'failed reset') {
-        request.mockImplementationOnce(async (action) => {
-          expect(action).toBe('set_browser_config');
-          throw new DesktopHelperError('revision_conflict', 'The config changed.');
-        });
-      }
       access.noteGesture();
       const loggedIn = await access.login(
         { homeserver, userId, method: 'sso', replace: true },
         key
       );
-      if (scenario === 'failed reset') {
-        expect(loggedIn).toMatchObject({ ok: false, code: 'revision_conflict' });
+      if (failAt >= 0) {
+        expect(loggedIn).toMatchObject({ ok: false, code: 'reset_failed' });
+        expect(request.mock.calls.map(([action]) => action)).toEqual(
+          resets.slice(0, failAt + 1).map(({ action }) => action)
+        );
+        expect(calls.some(({ action }) => action === 'login')).toBe(false);
         expect(status().pairing.user_id).toBe(alice);
-        expect(status().browser).toMatchObject(enabledBrowser);
         await access.stop();
         return;
       }
       expect(loggedIn).toMatchObject({ ok: true });
-      if (sameOwner) {
-        expect(calls.map(({ action }) => action)).toEqual(['login']);
-      } else {
-        expect(calls.map(({ action }) => action)).toEqual(['set_browser_config', 'login']);
-        expect(calls[0]?.parameters).toEqual({
-          expected_revision: revision,
-          browser: {
-            enabled: false,
-            mode: 'extension',
-            cdp_url: null,
-            profile_dir: null,
-            executable_path: null,
-            user_data_dir: null,
-            allow_private_networks: false,
-            allow_loopback: false,
-          },
-        });
-      }
+      expect(calls).toEqual([
+        ...(sameOwner ? [] : resets),
+        {
+          action: 'login',
+          parameters: { homeserver, user_id: userId, method: 'sso', replace: true },
+        },
+      ]);
+      expect(status().config).toMatchObject(
+        sameOwner
+          ? savedCapabilities
+          : {
+              allowed_app_ids: [],
+              file_roots: [],
+              shell_enabled: false,
+            }
+      );
       expect(await access.pair({ ...pair, allowedRequesterIds: [userId] }, key)).toMatchObject({
         ok: true,
       });
       expect(
-        await access.finishSetup(
-          { controllerKey, mode: 'restricted', allowedAppIds: ['com.apple.Notes'] },
-          key
-        )
+        await access.finishSetup({ controllerKey, mode: sameOwner ? 'restricted' : 'full' }, key)
       ).toMatchObject({ ok: true });
-      expect(status().bridge.state).toBe('observe_only');
-      expect(status().browser).toMatchObject(
+      expect(status().config).toMatchObject(
         sameOwner
-          ? enabledBrowser
-          : { configured: false, mode: 'extension', cdp_url: null, allow_loopback: false }
+          ? savedCapabilities
+          : {
+              allowed_app_ids: ['primary-screen'],
+              file_roots: [],
+              shell_enabled: true,
+            }
       );
+      expect(status().browser).toMatchObject(sameOwner ? enabledBrowser : resetBrowser);
       await access.stop();
     }
   );
@@ -5227,7 +5293,12 @@ describe('multi-account Desktop Access lifecycle', () => {
       ok: true,
       value: { accounts: { [bobKey]: { userId: bob } } },
     });
-    expect(calls.map(({ action }) => action)).toEqual(['set_browser_config', 'login']);
+    expect(calls.map(({ action }) => action)).toEqual([
+      'set_browser_config',
+      'set_allowed_apps',
+      'set_local_access',
+      'login',
+    ]);
     expect(calls).toContainEqual({
       action: 'login',
       parameters: { homeserver, user_id: bob, method: 'sso', replace: true },

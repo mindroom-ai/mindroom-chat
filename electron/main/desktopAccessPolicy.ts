@@ -450,13 +450,11 @@ export const isUnsupportedBrowserFieldError = (error: unknown): boolean =>
   error.code === 'invalid_request' &&
   UNSUPPORTED_BROWSER_FIELD_RE.test(error.message);
 
-/** The pinned helper merges omitted browser fields, including its network policy. */
-export const resetLegacyBrowserConfig = async (
-  client: DesktopAccountClient,
-  revision: number
-): Promise<void> => {
-  await client.request('set_browser_config', {
-    expected_revision: revision,
+export const resetLegacyAccountConfig = async (ctx: PolicyContext): Promise<void> => {
+  const { config } = ctx.getLatest() ?? (await ctx.getStatus());
+  // The pinned helper merges omitted browser fields, including its network policy.
+  await ctx.client.request('set_browser_config', {
+    expected_revision: config.revision,
     browser: {
       enabled: false,
       mode: 'extension',
@@ -467,6 +465,13 @@ export const resetLegacyBrowserConfig = async (
       allow_private_networks: false,
       allow_loopback: false,
     },
+  });
+  await configureAndStart(ctx, {
+    apps: [],
+    roots: [],
+    shellEnabled: false,
+    finish: false,
+    start: false,
   });
 };
 
