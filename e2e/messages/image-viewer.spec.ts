@@ -1,4 +1,3 @@
-import { mkdir, writeFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 async function transform(image: Locator) {
@@ -9,7 +8,6 @@ async function transform(image: Locator) {
 }
 
 test.describe('image viewer header on phones', { tag: '@webkit' }, () => {
-  const shots = process.env.IMAGE_VIEWER_SHOTS;
   test.use({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -18,8 +16,8 @@ test.describe('image viewer header on phones', { tag: '@webkit' }, () => {
   });
 
   for (const mode of ['single', 'paged']) {
-    test(`a long ${mode} caption truncates without squashing the close button`, async ({ page }, {
-      project,
+    test(`a long ${mode} caption truncates without squashing the close button`, async ({
+      page,
     }) => {
       const caption =
         'Panoramic view of alpine lakes surrounded by snow-capped granite peaks and pine forests at sunrise';
@@ -43,16 +41,6 @@ test.describe('image viewer header on phones', { tag: '@webkit' }, () => {
       });
       const headerWidths = await header.evaluate(widths);
       const titleWidths = await title.evaluate(widths);
-      if (shots) {
-        await mkdir(shots, { recursive: true });
-        const path = `${shots}/${project.name}-${mode}`;
-        await header.screenshot({ path: `${path}-header.png`, scale: 'css' });
-        await header.screenshot({ path: `${path}-header-4x.png`, scale: 'device' });
-        await writeFile(
-          `${path}-bounds.json`,
-          JSON.stringify({ box, svgBox, headerWidths, titleWidths }, null, 2) + '\n'
-        );
-      }
 
       expect(box.width).toBeGreaterThanOrEqual(24);
       expect(Math.abs(box.width - box.height)).toBeLessThanOrEqual(1);
