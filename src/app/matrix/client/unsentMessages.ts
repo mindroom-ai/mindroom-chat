@@ -171,15 +171,27 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
     writeUnsent(userId, kept);
   };
 
+  const detachWhenIdle = () => {
+    const uploads = mx.getCurrentUploads().map((upload) => upload.promise);
+    if (uploads.length > 0) {
+      void Promise.allSettled(uploads).then(detachWhenIdle);
+      return;
+    }
+    sending.clear();
+    globalThis.removeEventListener?.('beforeunload', warnBeforeLeaving);
+  };
+
   // Keep listening on the client so late acknowledgements clear storage and late send failures
   // after an upload are still saved. Removing beforeunload releases the global reference to the
   // client; the listener on the client itself does not keep it alive.
   mx.on(RoomEvent.LocalEchoUpdated, onEcho);
   mx.on(ClientEvent.Sync, onSync);
   globalThis.addEventListener?.('beforeunload', warnBeforeLeaving);
+  let stopping = false;
   return () => {
+    if (stopping) return;
+    stopping = true;
     mx.removeListener(ClientEvent.Sync, onSync);
-    globalThis.removeEventListener?.('beforeunload', warnBeforeLeaving);
-    sending.clear();
+    detachWhenIdle();
   };
 };

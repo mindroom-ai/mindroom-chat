@@ -9,8 +9,9 @@ import {
   RoomEvent,
   SyncState,
   type MatrixClient,
+  type UploadResponse,
 } from 'matrix-js-sdk';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearUnsentMessages, keepUnsentMessages } from './unsentMessages';
 
 const userId = '@alice:example.org';
@@ -115,6 +116,35 @@ describe('keepUnsentMessages', () => {
     expect(leave()).toBe(false);
     stop();
     sendEcho(room, 'txn-2', text('after stop'));
+    expect(leave()).toBe(false);
+  });
+
+  it.each(['resolves', 'rejects'])('warns after stop until an upload %s', async (outcome) => {
+    const { mx, room, stop } = setup();
+    let settleUpload!: () => void;
+    const promise = new Promise<UploadResponse>((resolve, reject) => {
+      settleUpload = () => {
+        if (outcome === 'resolves') resolve({ content_uri: 'mxc://x/notes' });
+        else reject(new Error('Upload failed'));
+      };
+    });
+    const uploads = vi
+      .spyOn(mx, 'getCurrentUploads')
+      .mockReturnValue([{ promise, loaded: 0, total: 0, abortController: new AbortController() }]);
+
+    stop();
+    stop();
+    expect.soft(leave()).toBe(true);
+    sendEcho(room, 'txn-in-flight', text('on its way'));
+    expect.soft(leave()).toBe(true);
+
+    // The SDK removes the upload before its public promise settles.
+    uploads.mockReturnValue([]);
+    settleUpload();
+
+    // Don't catch the upload's rejection here: Vitest reports it if left unhandled.
+    await vi.waitFor(() => expect(leave()).toBe(false));
+    sendEcho(room, 'txn-after-upload', text('after upload'));
     expect(leave()).toBe(false);
   });
 

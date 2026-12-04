@@ -41,8 +41,8 @@ describe('startClient', () => {
 
     page.dispatchEvent(new Event('beforeunload'));
     expect(uploads).toHaveBeenCalledOnce();
-    uploads.mockClear();
     closeClient(mx);
+    uploads.mockClear();
     page.dispatchEvent(new Event('beforeunload'));
     expect(uploads).not.toHaveBeenCalled();
   });
