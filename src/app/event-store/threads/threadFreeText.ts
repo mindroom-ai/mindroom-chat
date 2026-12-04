@@ -7,7 +7,9 @@ export const threadFreeTextTerms = (text: string | undefined): string[] =>
   (text ?? '').toLowerCase().trim().split(/\s+/).filter(Boolean);
 
 export const threadPersonSearchNames = (userId: string, ...names: (string | undefined)[]) =>
-  [getMxIdLocalPart(userId), ...names].filter((name): name is string => !!name);
+  [getMxIdLocalPart(userId), ...names].filter(
+    (name): name is string => !!name && name.trim() !== userId
+  );
 
 export const threadRecordSearchNames = (
   record: ThreadRecord,

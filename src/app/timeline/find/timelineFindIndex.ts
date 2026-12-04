@@ -37,6 +37,7 @@ export type TimelineFindEntry = {
 };
 
 type SearchableField = { field: TimelineFindField; text: string };
+const TEXT_TYPES = new Set<string>([MsgType.Text, MsgType.Notice, MsgType.Emote]);
 const MEDIA_TYPES = new Set<string>([MsgType.Image, MsgType.Video, MsgType.Audio, MsgType.File]);
 export const visibleHtmlText = (html: string): string => {
   const projection = createFindText();
@@ -86,7 +87,7 @@ export function extractSearchableFields(
         (mx && getCachedLongTextContent(sidecar, mx)) ?? sidecar.previewContent,
         fromAgent
       )
-    : fromAgent && matchesEnum(content.msgtype, MsgType.Text)
+    : fromAgent && typeof content.msgtype === 'string' && TEXT_TYPES.has(content.msgtype)
       ? withTextBodyHtmlFallback(content, fromAgent)
       : content;
   const html = getFormattedMessageBody(display);

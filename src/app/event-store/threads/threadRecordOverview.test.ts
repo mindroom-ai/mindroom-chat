@@ -1,3 +1,4 @@
+import { RoomMember } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import type { ThreadFilterState, ThreadSortFreezeState } from './roomThreadOverviewModel';
 import type { ThreadRecord } from './types';
@@ -501,4 +502,24 @@ it('matches a participant localpart or display name, not the homeserver domain',
   expect(search('example')).toEqual([]);
   expect(search('alice')).toEqual([thread.threadRootId]);
   expect(search('Team Lead')).toEqual([thread.threadRootId]);
+});
+
+it('ignores raw Matrix IDs supplied as member names or cached last-sender names', () => {
+  const thread = makeRecord('$thread');
+  const member = new RoomMember(thread.roomId, '@alice:example.org');
+  const { userId } = member;
+  thread.presentation.peopleIds = [userId];
+  thread.presentation.lastSenderId = userId;
+  const records = new Map([[thread.threadRootId, thread]]);
+  const search = (text: string, displayName?: (id: string) => string | undefined) =>
+    filterThreadRecordsBySearch([thread.threadRootId], text, records, displayName);
+
+  const getMemberName = (id: string) => (id === userId ? member.name : undefined);
+  expect(member.name).toBe(userId);
+  expect(search('example', getMemberName)).toEqual([]);
+  expect(search('alice', getMemberName)).toEqual([thread.threadRootId]);
+
+  thread.presentation.lastSenderDisplayName = userId;
+  expect(search('example')).toEqual([]);
+  expect(search('alice')).toEqual([thread.threadRootId]);
 });
