@@ -37,7 +37,6 @@ const renderComposer = (view?: string) => {
       room: { roomId: ROOM_ID, name: 'Drop', hasEncryptionStateEvent: () => false } as Room,
       roomId: ROOM_ID,
       editor,
-      isMarkdown: true,
       fileDropContainerRef: area,
       createUploadItems,
     }).dropZoneVisible;

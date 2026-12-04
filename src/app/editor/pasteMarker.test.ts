@@ -25,7 +25,7 @@ describe('editor paste marker integration', () => {
       },
     ] as unknown as Descendant[];
 
-    expect(toPlainText(nodes, false).trim()).toBe(`Before ${marker} after`);
+    expect(toPlainText(nodes).trim()).toBe(`Before ${marker} after`);
     expect(trimCustomHtml(toMatrixCustomHTML(nodes, { allowTextFormatting: true }))).toBe(
       [
         'Before ',

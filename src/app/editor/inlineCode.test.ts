@@ -1,8 +1,11 @@
 import type { Descendant } from 'slate';
-import { expect, it } from 'vitest';
+import { beforeAll, expect, it } from 'vitest';
+import { loadMarkdownEngine } from '../rich-text/markdown/loadMarkdownEngine';
 import { htmlToEditorInput } from './input';
 import { toMatrixCustomHTML, toPlainText, trimCustomHtml } from './output';
 import { BlockType } from './types';
+
+beforeAll(loadMarkdownEngine);
 
 it('round-trips Markdown emphasis containing inline code through the editor', () => {
   const markdown = '**Pointed `config.yaml` at it**';
@@ -11,8 +14,6 @@ it('round-trips Markdown emphasis containing inline code through the editor', ()
     toMatrixCustomHTML(nodes, { allowInlineMarkdown: true, allowBlockMarkdown: true })
   );
 
-  expect(html).toBe(
-    '<strong data-md="**">Pointed <code data-md="`">config.yaml</code> at it</strong>'
-  );
-  expect(toPlainText(htmlToEditorInput(html, true), true).trim()).toBe(markdown);
+  expect(html).toBe('<p><strong>Pointed <code>config.yaml</code> at it</strong></p>');
+  expect(toPlainText(htmlToEditorInput(html, true)).trim()).toBe(markdown);
 });

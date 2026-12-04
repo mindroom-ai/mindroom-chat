@@ -60,7 +60,6 @@ const mountComposer = (staged: TUploadItem[] = []) => {
       room,
       roomId: ROOM_ID,
       editor: createEditor(),
-      isMarkdown: true,
       fileDropContainerRef: createRef<HTMLElement>(),
       createUploadItems: async () => [],
     });

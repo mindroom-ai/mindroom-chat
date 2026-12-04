@@ -1,5 +1,6 @@
 import { createEditor, Editor, Text, Transforms, type Descendant } from 'slate';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { loadMarkdownEngine } from '../rich-text/markdown/loadMarkdownEngine';
 import { cpuNow } from '../../test/utils/cpuNow';
 import { createMarkdownDecorate, MAX_LINE_RANGES, type MarkdownRange } from './markdownDecorations';
 import { takeMessageCommand } from './messageCommand';
@@ -7,6 +8,8 @@ import { toMatrixCustomHTML } from './output';
 import type { InlineContent } from './slate';
 import { BlockType } from './types';
 import { createLinkElement, createMentionElement, withInlineElements } from './utils';
+
+beforeAll(loadMarkdownEngine);
 
 const paragraph = (...children: InlineContent[]): Descendant => ({
   type: BlockType.Paragraph,
@@ -44,8 +47,21 @@ const sent = (document: Descendant[]): string =>
 const decoratedLine = (text: string): string[] => decorated([paragraph({ text })]);
 
 describe('createMarkdownDecorate', () => {
+  it('does not decorate inline syntax inside tilde code fences', () => {
+    const lines = ['~~~ts', '**literal**', '~~~', '__styled__'];
+    expect(decorated(lines.map((text) => paragraph({ text })))).toEqual([
+      'bold "styled"',
+      'marker "__"',
+      'marker "__"',
+    ]);
+  });
+
   it.each([
     ['a **b** c', ['bold "b"', 'marker "**"', 'marker "**"']],
+    ['a __b__ c', ['bold "b"', 'marker "__"', 'marker "__"']],
+    ['---', ['marker "---"']],
+    ['* * *', ['marker "* * *"']],
+    ['___', ['marker "___"']],
     [
       '*b* and _c_',
       ['italic "b"', 'marker "*"', 'marker "*"', 'italic "c"', 'marker "_"', 'marker "_"'],
@@ -137,7 +153,7 @@ describe('createMarkdownDecorate', () => {
     expect(decorated(document)).toEqual(['bold "hi "', 'marker "**"', 'marker "**"']);
     expect(
       toMatrixCustomHTML(document, { allowInlineMarkdown: true, allowTextFormatting: true })
-    ).toContain('<strong data-md="**">hi <a href=');
+    ).toContain('<strong>hi <a href=');
   });
 
   it('reads a toolbar mark as its tag, as sending does', () => {
@@ -161,9 +177,7 @@ describe('createMarkdownDecorate', () => {
       'marker "**"',
       'marker "**"',
     ]);
-    expect(sent(takeMessageCommand(document).document)).toContain(
-      '<strong data-md="**">a</strong>'
-    );
+    expect(sent(takeMessageCommand(document).document)).toContain('<strong>a</strong>');
   });
 
   it('styles /plain where no commands are read, as the edit box saves it', () => {
@@ -184,7 +198,7 @@ describe('createMarkdownDecorate', () => {
       focus: { path: [0, 1, 0], offset: 13 },
     });
     expect(sent(document)).toBe(
-      '<a href="https://example.org">before <strong data-md="**">bold</strong> after</a>'
+      '<a href="https://example.org">before <strong>bold</strong> after</a>'
     );
   });
 
@@ -209,7 +223,7 @@ describe('createMarkdownDecorate', () => {
       paragraph({ text: '  ```' }),
     ];
     expect(decorated(document)).toEqual(['bold "b"', 'marker "**"', 'marker "**"']);
-    expect(sent(document)).toContain('<strong data-md="**">b</strong>');
+    expect(sent(document)).toContain('<strong>b</strong>');
   });
 
   it('unstyles and restyles an unchanged line as fences around it come and go', () => {
@@ -275,7 +289,7 @@ describe('createMarkdownDecorate', () => {
     expect(sent(takeMessageCommand(document).document)).not.toContain('<strong');
     // The edit box sends the command as text, so no block starts and the line is bold.
     expect(decorated(document)).toEqual(['bold "a"', 'marker "**"', 'marker "**"']);
-    expect(sent(document)).toContain('<strong data-md="**">a</strong>');
+    expect(sent(document)).toContain('<strong>a</strong>');
   });
 
   it('styles nothing in a table, whose cells are sent one by one', () => {
@@ -291,7 +305,7 @@ describe('createMarkdownDecorate', () => {
       paragraph({ text: '**after**' }),
     ];
     expect(decorated(document)).toEqual(['bold "after"', 'marker "**"', 'marker "**"']);
-    expect(sent(document)).toContain('<th><strong data-md="**">x</strong></th>');
+    expect(sent(document)).toContain('<th><strong>x</strong></th>');
   });
 
   it('styles a message that starts with another command', () => {

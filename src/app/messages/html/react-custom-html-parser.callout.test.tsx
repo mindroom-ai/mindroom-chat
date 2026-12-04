@@ -4,12 +4,15 @@ import MarkdownIt from 'markdown-it';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { cleanup, render } from '@testing-library/react';
 import i18next from 'i18next';
-import { afterEach, describe, expect, it } from 'vitest';
+import { beforeAll, afterEach, describe, expect, it } from 'vitest';
+import { loadMarkdownEngine } from '../../rich-text/markdown/loadMarkdownEngine';
 import { LINKIFY_OPTS, getReactCustomHtmlParser } from './react-custom-html-parser';
 import { toMatrixCustomHTML } from '../../editor/output';
 import { BlockType } from '../../editor/types';
 import * as customHtmlCss from '../../rich-text/CustomHtml.css';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
+
+beforeAll(loadMarkdownEngine);
 
 afterEach(cleanup);
 
@@ -132,6 +135,18 @@ describe('GitHub alert callouts in custom HTML parser', () => {
     const directCallout = directContainer.querySelector('aside[data-callout-type="caution"]');
     expect(directCallout?.textContent).toContain('Caution');
     expect(directCallout?.textContent).toContain('Direct newline body');
+  });
+
+  it('renders nested display math from the composer as a block, not as a paragraph child', () => {
+    const html = toMatrixCustomHTML(
+      { type: BlockType.Paragraph, children: [{ text: String.raw`> $$\frac{a}{b}$$` }] },
+      { allowBlockMarkdown: true, allowInlineMarkdown: true }
+    );
+    const { container } = renderMessageHtml(html);
+    expect(container.querySelector('blockquote > div')?.textContent).toContain(
+      String.raw`\frac{a}{b}`
+    );
+    expect(container.querySelector('blockquote p div')).toBeNull();
   });
 
   it('renders marker-alone callouts cleanly without an empty body wrapper', () => {

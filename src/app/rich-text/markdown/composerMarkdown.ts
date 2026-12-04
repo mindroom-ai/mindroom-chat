@@ -124,7 +124,8 @@ const composerRenderer = (schemes: string[]) =>
       md.renderer.rules[type] = (tokens, index, options, _env, renderer) => {
         const token = tokens[index]!;
         const alignment = token.attrGet('style');
-        if (alignment) token.attrs = [['align', alignment.slice('text-align:'.length)]];
+        if (typeof alignment === 'string')
+          token.attrs = [['align', alignment.slice('text-align:'.length)]];
         return renderer.renderToken(tokens, index, options);
       };
     }

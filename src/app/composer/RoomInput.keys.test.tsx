@@ -1,3 +1,4 @@
+import type { TextMessageDraft } from './composeTextMessage';
 import React, { createRef, useEffect } from 'react';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -41,13 +42,14 @@ const state = vi.hoisted(() => ({
   restoreEditorContent: vi.fn(),
   restoreSentText: vi.fn(),
   plainText: '@zz',
+  markdown: false,
   staged: [] as TUploadItem[],
   uploads: [] as Upload[],
   hasVoice: false,
   isPreparing: false,
   sendAtPress: vi.fn(
     (
-      _takeText: () => IContent | undefined,
+      _takeText: () => TextMessageDraft | undefined,
       _pastesMissing: boolean,
       _mode?: string
     ): Promise<void> | undefined => undefined
@@ -77,7 +79,8 @@ vi.mock('../editor/utils', () => ({
   moveCursor: vi.fn(),
   restoreEditorContent: state.restoreEditorContent,
 }));
-vi.mock('../editor/output', () => ({
+vi.mock('../editor/output', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../editor/output')>()),
   customHtmlEqualsPlainText: () => true,
   toMatrixCustomHTML: () => state.plainText,
   toPlainText: () => state.plainText,
@@ -152,7 +155,9 @@ vi.mock('./useTypingStatusUpdater', () => ({
 }));
 // Send while an agent replies defaults to Queue here, so its mode shows apart from Steer.
 vi.mock('../preferences/useSetting', () => ({
-  useSetting: (_atom: unknown, key: string) => [key === 'midTurnSend' ? 'queue' : false],
+  useSetting: (_atom: unknown, key: string) => [
+    key === 'midTurnSend' ? 'queue' : key === 'isMarkdown' && state.markdown,
+  ],
 }));
 // Its hold menu has a test of its own; these read the props the composer gives it.
 vi.mock('./ComposerSendButton', () => ({ ComposerSendButton: () => null }));
@@ -253,6 +258,7 @@ afterEach(() => {
   state.commands = {};
   state.commandThread = undefined;
   state.plainText = '@zz';
+  state.markdown = false;
   state.staged = [];
   state.uploads = [];
   state.hasVoice = false;
@@ -325,6 +331,36 @@ const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean
 importBeforeTests(() => import('./RoomInput'));
 
 describe('composer', () => {
+  it('guards the pending Send, keeps the draft on a chunk failure and retries it', async () => {
+    const chunk = Promise.withResolvers<typeof import('../rich-text/markdown/markdownEngine')>();
+    vi.doMock('../rich-text/markdown/markdownEngine', () => chunk.promise);
+    const document = [{ type: 'paragraph', children: [{ text: '__keep me__' }] }];
+    state.markdown = true;
+    state.plainText = '__keep me__';
+    const logged = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await mountComposer(document);
+      const send = renderer!.root.findByType(ComposerSendButton).props
+        .onSend as () => Promise<void>;
+      const first = send().catch((error: unknown) => error);
+      await send();
+      expect(state.startSendSession).not.toHaveBeenCalled();
+      const failure = new Error('Markdown chunk offline');
+      await act(async () => {
+        chunk.reject(failure);
+        expect(await first).toBe(failure);
+      });
+      expect(state.resetEditor).not.toHaveBeenCalled();
+      expect(document[0]?.children[0]?.text).toBe('__keep me__');
+      vi.doUnmock('../rich-text/markdown/markdownEngine');
+      await act(() => send());
+      expect(state.startSendSession).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock('../rich-text/markdown/markdownEngine');
+      logged.mockRestore();
+    }
+  });
+
   describe('the mid-turn mode of a text message', () => {
     const text = [{ type: 'paragraph', children: [{ text: 'Tide times?' }] }];
     const sentMode = () =>

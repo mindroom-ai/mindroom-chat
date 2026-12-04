@@ -87,7 +87,6 @@ const openRestoredDraft = async () => {
       room: room as unknown as Room,
       roomId: ROOM_ID,
       editor,
-      isMarkdown: true,
       fileDropContainerRef: createRef<HTMLElement>(),
       createUploadItems: prepare,
     });
@@ -168,7 +167,6 @@ describe('large pastes in a draft restored after a reload', () => {
         roomId: ROOM_ID,
         draftKey: homeDraftKey,
         editor,
-        isMarkdown: true,
         fileDropContainerRef: createRef<HTMLElement>(),
         createUploadItems: prepare,
       });
@@ -212,7 +210,6 @@ describe('large pastes in a draft restored after a reload', () => {
         draftKey: homeDraftKey,
         stagedListKey: homeDraftKey,
         editor,
-        isMarkdown: true,
         fileDropContainerRef: createRef<HTMLElement>(),
         createUploadItems: prepare,
       });

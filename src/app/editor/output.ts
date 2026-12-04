@@ -1,4 +1,4 @@
-import { isTag, isText } from 'domhandler';
+import { type ChildNode, isTag, isText } from 'domhandler';
 import { Descendant, Element, Text } from 'slate';
 import { parseHtmlToDom } from '../rich-text/parseHtml';
 import { sanitizeComposedHtml, sanitizeText } from '../rich-text/sanitize';
@@ -201,7 +201,7 @@ export const trimCustomHtml = (customHtml: string): string =>
 /** Only paragraphs, text and breaks can be redundant with the plain body. */
 export const customHtmlEqualsPlainText = (customHtml: string, plainText: string): boolean => {
   const nodes = parseHtmlToDom(customHtml);
-  const readLine = (children: typeof nodes): string | undefined => {
+  const readLine = (children: ChildNode[]): string | undefined => {
     let text = '';
     let afterBreak = false;
     for (const child of children) {
