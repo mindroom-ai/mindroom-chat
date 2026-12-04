@@ -24,6 +24,11 @@ const referenceRoot = (relation: unknown): string | undefined =>
       : ''
     : undefined;
 
+export const silentRunWireReference = (event: MatrixEvent): string | undefined => {
+  const content = event.getWireContent();
+  return isSilentScheduledContent(content) ? referenceRoot(content['m.relates_to']) : undefined;
+};
+
 export const silentRunTargets = (event: MatrixEvent): string[] => {
   const content = event.getContent<Record<string, unknown>>();
   const run = content[RUN_KEY];

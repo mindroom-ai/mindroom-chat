@@ -16,6 +16,7 @@ import {
   isSilentScheduledContent,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
   silentRunTargets,
+  silentRunWireReference,
 } from '../matrix/protocol/silentScheduleRun';
 import { planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
 
@@ -35,6 +36,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     const { signal } = controller;
     const byId = new Map<string, MatrixEvent>();
     const deleted = new Set<string>();
+    const requested = new WeakSet<MatrixEvent>();
     const remember = (event: MatrixEvent) => {
       const id = event.getId();
       if (
@@ -59,6 +61,17 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         deleted.add(id);
         if (byId.delete(id)) publish();
       } else if (remember(event)) publish();
+      else if (
+        event.isEncrypted() &&
+        !event.getClearContent() &&
+        !event.isRedacted() &&
+        !deleted.has(event.getId() ?? '') &&
+        !requested.has(event) &&
+        silentRunWireReference(event) === threadId
+      ) {
+        requested.add(event);
+        void mx.decryptEventIfNeeded(event).catch(() => undefined);
+      }
     };
 
     const map = mx.getEventMapper({ decrypt: false });
@@ -114,7 +127,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     mx.on(ClientEvent.Event, onEvent);
     mx.on(MatrixEventEvent.Decrypted, onEvent);
     mx.on(ClientEvent.Sync, onSync);
-    room.getLiveTimeline().getEvents().forEach(remember);
+    room.getLiveTimeline().getEvents().forEach(onEvent);
     publish();
     start();
     return () => {

@@ -26,7 +26,11 @@ import {
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
-import { getInitialTimeline } from '../event-store/timeline/timelinePagination';
+import {
+  getInitialTimeline,
+  getVisibleTimelineRange,
+  recalibrateTimelinePagination,
+} from '../event-store/timeline/timelinePagination';
 import {
   getTimelineMessageKind,
   isRowlessTimelineEvent,
@@ -89,12 +93,65 @@ const run = (id: string, offset: number, metadata = {}, extra = {}) =>
 const reference = (eventId = ROOT) => ({
   'm.relates_to': { rel_type: 'm.reference', event_id: eventId },
 });
+const cipher = (id: string, offset: number, extras = {}) =>
+  event(id, offset, 'm.room.encrypted', { ...silent, ciphertext: 'placeholder', ...extras });
 const fixture = () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME, store: new MemoryStore() });
   const room = new Room(ROOM, mx, ME);
   mx.store.storeRoom(room);
   const live = room.getLiveTimeline().getEvents();
   return { mx, room, live };
+};
+const mockAuditDecrypt = (mx: MatrixClient) =>
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (item) => {
+    const clear = run(item.getId()!, item.getTs() - now);
+    await item.attemptDecryption({
+      decryptEvent: async () => ({ clearEvent: clear.event }),
+    } as never);
+    mx.emit(MatrixEventEvent.Decrypted, item);
+  });
+const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
+  const filters = {
+    room,
+    threadId: undefined,
+    ignoredUsersSet: new Set<string>(),
+    showHiddenEvents: false,
+    hideMembershipEvents: false,
+    hideNickAvatarEvents: false,
+  };
+  const setUnreadInfo = vi.fn();
+  const markExpansion = vi.fn();
+  const scrollToBottomRef = { current: { count: 0, smooth: false } };
+  const hook = renderHook(() => {
+    const [timeline, setTimeline] = useState(() => getInitialTimeline(room, limit, filters));
+    useRoomLiveRenderController({
+      ...filters,
+      atBottomRef: { current: false },
+      atLiveEndRef: { current: true },
+      hideActivity: false,
+      markLiveExpansionCandidate: markExpansion,
+      mx,
+      onStoreThreadSummary: vi.fn(),
+      roomTimelines: timeline.linkedTimelines,
+      scrollRef: { current: null },
+      scrollToBottomRef,
+      setTimeline,
+      setUnreadInfo,
+      timelineAtLiveEnd: true,
+    });
+    const rows = getRenderableEvents(
+      timeline.linkedTimelines,
+      room,
+      undefined,
+      new Set(),
+      false,
+      false,
+      false
+    );
+    const range = getVisibleTimelineRange(timeline.range, rows.length, limit);
+    return { timeline, setTimeline, shown: ids(rows.slice(range.start, range.end)) };
+  });
+  return { ...hook, filters, setUnreadInfo, markExpansion, scrollToBottomRef };
 };
 const deferPage = () => {
   type Page = Awaited<ReturnType<MatrixClient['fetchRelations']>>;
@@ -176,69 +233,92 @@ describe('silent scheduled audits', () => {
 
   it('requests decryption for a room audit hidden behind a newer message on first open and for a live audit', async () => {
     const { mx, room } = fixture();
-    const cipher = (id: string, offset: number) =>
-      event(id, offset, 'm.room.encrypted', { ...silent, ciphertext: 'placeholder' });
     const first = cipher('$earlier-audit', 10);
     const latest = event('$ordinary', 20);
     const newAudit = cipher('$new-audit', 30);
     const rows = room.getUnfilteredTimelineSet();
     const append = (item: MatrixEvent) => rows.addLiveEvent(item, { addToState: false });
     [first, latest].forEach(append);
-    const getVisible = (chain = [room.getLiveTimeline()]) =>
-      getRenderableEvents(chain, room, undefined, new Set(), false, false, false);
-    expect(ids(getVisible())).toEqual(['$ordinary']);
-    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (item) => {
-      const clear = run(item.getId()!, item.getTs() - now);
-      await item.attemptDecryption({
-        decryptEvent: async () => ({ clearEvent: clear.event }),
-      } as never);
-      mx.emit(MatrixEventEvent.Decrypted, item);
-    });
-    const setUnreadInfo = vi.fn();
-    const markExpansion = vi.fn();
-    const scrollToBottomRef = { current: { count: 0, smooth: false } };
-    const hook = renderHook(() => {
-      const [timeline, setTimeline] = useState(() =>
-        getInitialTimeline(room, 20, {
-          threadId: undefined,
-          ignoredUsersSet: new Set(),
-          showHiddenEvents: false,
-          hideMembershipEvents: false,
-          hideNickAvatarEvents: false,
-        })
-      );
-      useRoomLiveRenderController({
-        atBottomRef: { current: false },
-        atLiveEndRef: { current: true },
-        hideActivity: false,
-        hideMembershipEvents: false,
-        hideNickAvatarEvents: false,
-        ignoredUsersSet: new Set(),
-        markLiveExpansionCandidate: markExpansion,
-        mx,
-        onStoreThreadSummary: vi.fn(),
-        room,
-        roomTimelines: timeline.linkedTimelines,
-        scrollRef: { current: null },
-        scrollToBottomRef,
-        setTimeline,
-        setUnreadInfo,
-        showHiddenEvents: false,
-        timelineAtLiveEnd: true,
-      });
-      return ids(
-        getVisible(timeline.linkedTimelines).slice(timeline.range.start, timeline.range.end)
-      );
-    });
-    await waitFor(() => expect(hook.result.current).toEqual(['$earlier-audit', '$ordinary']));
+    const decrypt = mockAuditDecrypt(mx);
+    const { result, setUnreadInfo, markExpansion, scrollToBottomRef } = renderRoomAuditWindow(
+      mx,
+      room,
+      20
+    );
+    expect(result.current.shown).toEqual(['$ordinary']);
+    await waitFor(() => expect(result.current.shown).toEqual(['$earlier-audit', '$ordinary']));
     act(() => append(newAudit));
     await waitFor(() =>
-      expect(hook.result.current).toEqual(['$earlier-audit', '$ordinary', '$new-audit'])
+      expect(result.current.shown).toEqual(['$earlier-audit', '$ordinary', '$new-audit'])
     );
     expect(decrypt.mock.calls.map(([item]) => item)).toEqual([first, newAudit]);
     expect(setUnreadInfo).not.toHaveBeenCalled();
     expect(markExpansion).not.toHaveBeenCalled();
     expect(scrollToBottomRef.current.count).toBe(0);
+  });
+
+  it('lets a backward page move the room window once when its prepended audit decrypts', async () => {
+    const { mx, room } = fixture();
+    const roomSet = room.getUnfilteredTimelineSet();
+    const existing = Array.from({ length: 100 }, (_, index) => event(`$room-${index}`, index + 1));
+    existing.forEach((item) => roomSet.addLiveEvent(item, { addToState: false }));
+    const decrypt = mockAuditDecrypt(mx);
+    const { result, filters } = renderRoomAuditWindow(mx, room, 20);
+    act(() =>
+      result.current.setTimeline((timeline) => ({ ...timeline, range: { start: 0, end: 100 } }))
+    );
+    const { linkedTimelines: before } = result.current.timeline;
+    const historical = cipher('$past-audit', 0);
+    act(() => {
+      roomSet.addEventsToTimeline([historical], true, false, room.getLiveTimeline());
+    });
+    await waitFor(() => expect(historical.getType()).toBe(SILENT_SCHEDULE_RUN_EVENT_TYPE));
+    expect(decrypt).toHaveBeenCalledWith(historical);
+    act(() => {
+      recalibrateTimelinePagination(
+        result.current.setTimeline,
+        before,
+        [100],
+        true,
+        filters,
+        [100]
+      );
+    });
+    expect(result.current.timeline.range).toEqual({ start: 1, end: 101 });
+    expect(result.current.shown).toEqual(ids(existing));
+  });
+
+  it('decrypts marked thread references in the initial room scan and in live arrivals without a history copy', async () => {
+    const { mx, room } = fixture();
+    const root = event(ROOT, 0);
+    const laterMessage = event('$ordinary', 20);
+    const beforeOpen = cipher('$thread-audit', 10, reference());
+    const afterOpen = cipher('$live-thread-audit', 30, reference());
+    const elsewhere = cipher('$elsewhere', 15, reference('$different'));
+    const roomSet = room.getUnfilteredTimelineSet();
+    const append = (item: MatrixEvent) => roomSet.addLiveEvent(item, { addToState: false });
+    [root, beforeOpen, elsewhere, laterMessage].forEach(append);
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    const decrypt = mockAuditDecrypt(mx);
+    const { result } = renderHook(() => {
+      const runs = useThreadSilentRuns(room, ROOT);
+      return projectThreadSilentRuns([root, laterMessage], runs, ROOT, undefined, new Set());
+    });
+    await waitFor(() =>
+      expect(ids(result.current.rows)).toEqual([ROOT, '$thread-audit', '$ordinary'])
+    );
+    expect(result.current.view.breaks.has('$thread-audit')).toBe(true);
+    act(() => append(afterOpen));
+    await waitFor(() =>
+      expect(ids(result.current.rows)).toEqual([
+        ROOT,
+        '$thread-audit',
+        '$ordinary',
+        '$live-thread-audit',
+      ])
+    );
+    expect(result.current.view.breaks.has('$live-thread-audit')).toBe(true);
+    expect(decrypt.mock.calls.map(([item]) => item)).toEqual([beforeOpen, afterOpen]);
   });
 
   it.each(['room', 'thread'])(

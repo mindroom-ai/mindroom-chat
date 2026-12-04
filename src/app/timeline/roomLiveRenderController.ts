@@ -150,11 +150,6 @@ const whenDecrypted = (event: MatrixEvent, onClear: () => void): void => {
   onClear();
 };
 
-const decryptSilentAudit = (mx: MatrixClient, event: MatrixEvent): void => {
-  if (event.isEncrypted() && isSilentScheduledContent(event.getWireContent()))
-    void mx.decryptEventIfNeeded(event).catch(() => undefined);
-};
-
 /**
  * Whether `event` changes what the open thread shows: its root, a reply in it, or an event
  * related to one of its rows (a reaction or an edit).
@@ -500,14 +495,26 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     }
   });
 
-  const paintAudit = useLatestRef((event: MatrixEvent) => {
+  const pendingTailAudits = useRef(new WeakSet<MatrixEvent>());
+  const initialAuditScan = useRef<Room>(undefined);
+  const requestAuditDecryption = useLatestRef((event: MatrixEvent, takeInAtTail: boolean) => {
+    if (
+      !isSilentScheduledContent(event.getWireContent?.()) ||
+      !event.isEncrypted() ||
+      event.getClearContent()
+    )
+      return;
+    if (takeInAtTail) pendingTailAudits.current.add(event);
+    void mx.decryptEventIfNeeded(event).catch(() => undefined);
+  });
+  const paintAudit = useLatestRef((event: MatrixEvent, takeInAtTail: boolean) => {
     if (
       event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE ||
       !isRenderableEvent(event, room, undefined, o.ignoredUsersSet, false, false, false)
     )
       return;
     // Take in the new row without following it or changing the unread marker.
-    if (atLiveEndRef.current && !o.roomThreadFilterActive) grow();
+    if (takeInAtTail && atLiveEndRef.current && !o.roomThreadFilterActive) grow();
     else repaint();
   });
   useEffect(() => {
@@ -518,7 +525,9 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
         event.getRoomId() === room.roomId &&
         room.getUnfilteredTimelineSet().findEventById(event.getId() ?? '') === event
       )
-        paintAudit.current(event);
+        // Pagination accounts for its own rows. Only an explicitly observed arrival or an
+        // audit hidden at first paint can extend the window; other decryptions only repaint.
+        paintAudit.current(event, pendingTailAudits.current.delete(event));
     };
     mx.on?.(MatrixEventEvent.Decrypted, onDecrypted);
     return () => {
@@ -528,17 +537,23 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
 
   useEffect(() => {
     // These ciphertext events never reach a row that would ask for their decryption.
-    if (threadId) return;
-    roomTimelines?.forEach((part) =>
-      part.getEvents().forEach((event) => decryptSilentAudit(mx, event))
+    if (threadId || !roomTimelines?.length) return;
+    const initial = initialAuditScan.current !== room && atLiveEndRef.current;
+    initialAuditScan.current = room;
+    roomTimelines.forEach((part) =>
+      part.getEvents().forEach((event) => requestAuditDecryption.current(event, initial))
     );
-  }, [mx, roomTimelines, threadId]);
+  }, [atLiveEndRef, mx, requestAuditDecryption, room, roomTimelines, threadId]);
 
-  useLiveEventArrive(room, (event, { liveEvent, timeline }) => {
+  useLiveEventArrive(room, (event, { liveEvent, timeline, toStartOfTimeline }) => {
     if (isSilentScheduledEvent(event)) {
       if (!threadId) {
-        if (liveEvent) paintAudit.current(event);
-        decryptSilentAudit(mx, event);
+        const atTail =
+          liveEvent &&
+          !toStartOfTimeline &&
+          (!timeline || timeline.getTimelineSet() === room.getUnfilteredTimelineSet());
+        if (atTail) paintAudit.current(event, true);
+        requestAuditDecryption.current(event, atTail);
       }
       return;
     }
