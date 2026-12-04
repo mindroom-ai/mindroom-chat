@@ -1,0 +1,144 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest';
+import type { TimelineFindOccurrence } from './timelineFindIndex';
+import {
+  clearPaneFindHighlights,
+  collectPaneFindRanges,
+  scrollActiveRangeIntoView,
+  setPaneFindHighlights,
+} from './timelineFindHighlights';
+
+const occurrence = (overrides: Partial<TimelineFindOccurrence> = {}): TimelineFindOccurrence => ({
+  eventId: '$row',
+  field: 'body',
+  occurrenceInField: 0,
+  occurrenceInEvent: 0,
+  globalIndex: 0,
+  ...overrides,
+});
+const pane = (html: string): HTMLElement => {
+  const root = document.createElement('div');
+  root.innerHTML = html;
+  return root;
+};
+
+afterEach(() => {
+  clearPaneFindHighlights('main');
+  clearPaneFindHighlights('side');
+  vi.unstubAllGlobals();
+});
+
+it('collects matches across inline markup with original text offsets and field ordinals', () => {
+  const root = pane(`
+    <div data-message-id="$row">
+      <span data-find-searchable="sender">Hello</span>
+      <div data-find-searchable="body">İ hel<strong>lo</strong> HELLO</div>
+      <span data-find-searchable="body">Hello!</span>
+    </div>
+  `);
+  const { all, activeRange } = collectPaneFindRanges(
+    root,
+    'hello',
+    occurrence({ occurrenceInField: 2 })
+  );
+  expect(all.map(String)).toEqual(['Hello', 'hello', 'HELLO', 'Hello']);
+  expect(all[1]?.startOffset).toBe(2);
+  expect(all[1]?.endContainer.parentElement?.tagName).toBe('STRONG');
+  expect(activeRange).toBe(all[3]);
+});
+
+it('skips ignored chrome and gives nested fields and rows their own ranges', () => {
+  const root = pane(`
+    <div data-message-id="$row">
+      <div data-find-searchable="body">hit
+        <button>hit <span data-find-searchable="body">hit</span></button>
+        <span aria-hidden="true">hit</span>
+        <div role="toolbar">hit</div>
+        <details><summary>Collapsed</summary>hit<p>hit</p></details>
+        <aside data-find-ignore><i data-find-searchable="body">hit</i></aside>
+        <span data-find-searchable="transcript">HIT</span>
+      </div>
+      <div data-message-id="$nested"><span data-find-searchable="body">Hit</span></div>
+    </div>
+  `);
+  const { all, activeRange } = collectPaneFindRanges(
+    root,
+    'hit',
+    occurrence({ field: 'transcript' })
+  );
+  expect(all.map(String)).toEqual(['hit', 'HIT', 'Hit']);
+  expect(activeRange).toBe(all[1]);
+});
+
+it('separates block text and falls back to the closest range in the requested field or row', () => {
+  const root = pane(
+    '<div data-message-id="$row"><span data-find-searchable="sender">abc</span>' +
+      '<div data-find-searchable="body"><p>abc</p><p>def<br>abc</p></div></div>'
+  );
+  expect(collectPaneFindRanges(root, 'abcdef', undefined).all).toHaveLength(0);
+  expect(collectPaneFindRanges(root, 'abc def abc', undefined).all).toHaveLength(1);
+  const { all, activeRange } = collectPaneFindRanges(
+    root,
+    'abc',
+    occurrence({ occurrenceInField: 20 })
+  );
+  expect(activeRange).toBe(all[2]);
+  expect(
+    collectPaneFindRanges(root, 'abc', occurrence({ field: 'caption', occurrenceInEvent: 1 }))
+      .activeRange?.startContainer.parentElement?.tagName
+  ).toBe('P');
+  expect(
+    collectPaneFindRanges(root, 'abc', occurrence({ eventId: '$unmounted' })).activeRange
+  ).toBeNull();
+});
+
+it('moves and clears the active-row fallback with no highlight API', () => {
+  vi.stubGlobal('CSS', undefined);
+  const root = pane('<div data-message-id="$row"></div><div data-message-id="$side"></div>');
+  const activeId = () =>
+    root.querySelector('[data-find-active-row="true"]')?.getAttribute('data-message-id');
+  collectPaneFindRanges(root, 'text', occurrence());
+  expect(activeId()).toBe('$row');
+  collectPaneFindRanges(root, 'text', occurrence({ eventId: '$side' }));
+  expect(activeId()).toBe('$side');
+  collectPaneFindRanges(root, '  ', undefined);
+  expect(activeId()).toBeUndefined();
+});
+
+it('merges the ranges of both panes without clearing or replacing another pane', () => {
+  class FakeHighlight extends Set<Range> {
+    constructor(...ranges: Range[]) {
+      super(ranges);
+    }
+  }
+  const highlights = new Map<string, FakeHighlight>();
+  vi.stubGlobal('CSS', { highlights });
+  vi.stubGlobal('Highlight', FakeHighlight);
+  const one = document.createRange();
+  const two = document.createRange();
+  const other = document.createRange();
+  setPaneFindHighlights('main', [one, two], two);
+  setPaneFindHighlights('side', [other], other);
+  expect([...(highlights.get('mindroom-find') ?? [])]).toEqual([one, two, other]);
+  expect([...(highlights.get('mindroom-find-active') ?? [])]).toEqual([two, other]);
+  clearPaneFindHighlights('main');
+  expect([...(highlights.get('mindroom-find') ?? [])]).toEqual([other]);
+  clearPaneFindHighlights('side');
+  expect(highlights.size).toBe(0);
+});
+
+it('centers the match inside the pane if it would sit under the bar or outside the viewport', () => {
+  const root = pane('');
+  const range = document.createRange();
+  vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 400));
+  let rect = new DOMRect(0, 130, 40, 20);
+  Object.defineProperty(range, 'getClientRects', { value: () => [rect] });
+  root.scrollTop = 600;
+  expect(scrollActiveRangeIntoView(range, root)).toBe(true);
+  expect(root.scrollTop).toBe(412);
+  rect = new DOMRect(0, 300, 40, 20);
+  expect(scrollActiveRangeIntoView(range, root)).toBe(false);
+  rect = new DOMRect(0, 560, 40, 20);
+  expect(scrollActiveRangeIntoView(range, root)).toBe(true);
+  expect(root.scrollTop).toBe(654);
+});
