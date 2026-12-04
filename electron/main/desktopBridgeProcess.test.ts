@@ -514,6 +514,20 @@ describe('normalizeHelperStatus', () => {
     });
   });
 
+  it.each([true, false])('preserves explicit device.legacy_unclaimed: %s', (legacyUnclaimed) => {
+    expect(
+      normalizeHelperStatus({ device: { legacy_unclaimed: legacyUnclaimed } })?.device
+    ).toEqual({
+      legacy_unclaimed: legacyUnclaimed,
+    });
+  });
+
+  it('leaves the legacy root flag absent for old or malformed helper status', () => {
+    for (const raw of [{}, { device: {} }, { device: { legacy_unclaimed: 'false' } }]) {
+      expect(normalizeHelperStatus(raw)?.device?.legacy_unclaimed).toBeUndefined();
+    }
+  });
+
   it('does not synthesize a legacy account over an explicit empty account map', () => {
     expect(normalizeHelperStatus({ pairing: demoSlot.pairing, accounts: {} })?.accounts).toEqual(
       {}

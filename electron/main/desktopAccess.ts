@@ -248,13 +248,16 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       ? (key && latestStatus?.accounts?.[key]) || null
       : latestStatus;
 
-  // The top level mirrors the primary slot, even when its keyed session has no readable identity.
-  const isUnclaimedRoot = (status: DesktopAccessDeviceStatus): boolean =>
-    !Object.values(status.accounts ?? {}).some(
+  const isUnclaimedRoot = (status: DesktopAccessDeviceStatus): boolean => {
+    const reported = status.device?.legacy_unclaimed;
+    if (typeof reported === 'boolean') return reported;
+    // Older helpers project the primary slot at the top level without an explicit flag.
+    return !Object.values(status.accounts ?? {}).some(
       (slot) =>
         isDeepStrictEqual(slot.pairing, status.pairing) &&
         isDeepStrictEqual(slot.config, status.config)
     );
+  };
 
   const isUnclaimedInvalidSession = (status: DesktopAccessDeviceStatus | null): boolean =>
     status?.pairing.session_state === 'invalid' &&
@@ -767,8 +770,14 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   };
 
   const pruneConsentForStatus = (status: DesktopAccessDeviceStatus): void => {
-    // Disallow live grants on unreadable sessions, but keep the pairing evidence needed to repair one.
-    if (!supportsMultiAccount() && status.pairing.session_state === 'invalid') return;
+    // The pinned helper needs consent as ownership evidence when the paired session is lost.
+    const sessionState = status.pairing.session_state;
+    if (
+      !supportsMultiAccount() &&
+      (sessionState === 'invalid' ||
+        (sessionState === 'missing' && status.config.controllers.length > 0))
+    )
+      return;
     const slots = new Map(getHelperSlots(status));
     // Before multi-account storage existed there was only one physical session to replace.
     if (!supportsMultiAccount() && !fs.existsSync(accountStorage)) {
@@ -919,7 +928,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           client,
           key,
           'remove_controller',
-          { expected_revision: current.config.revision, controller_key: controllerKey }
+          {
+            expected_revision: current.config.revision,
+            controller_key: controllerKey,
+            ...(key === null && supportsMultiAccount() ? { legacy: true } : {}),
+          }
         );
         if (!result.status) await fetchStatus(client);
       } catch (error) {

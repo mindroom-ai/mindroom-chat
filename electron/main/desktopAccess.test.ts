@@ -1024,6 +1024,89 @@ describe('desktopAccess', () => {
     await h.access.stop();
   });
 
+  const missingSession = {
+    ...makeBaseStatus().pairing,
+    session_state: 'missing',
+    homeserver: null,
+    user_id: null,
+    device_id: null,
+  };
+
+  it('retains missing-session consent only as evidence for the pinned pairing owner', async () => {
+    const { fake, tray, userDataDir, controllerKey, goOffline, makeAccess } =
+      await grantFullAccess();
+    const { config, pairing } = fake.currentStatus();
+    const savedConsent = loadConsent(userDataDir);
+    await goOffline();
+    fake.pushStatus(makeBaseStatus({ config, pairing: missingSession }));
+
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockClear();
+    request.mockImplementation(async (action, params) => {
+      if (action === 'start') {
+        throw new DesktopHelperError('session_missing', 'Sign in before starting.');
+      }
+      if (action === 'login') fake.pushStatus({ pairing: { ...pairing, device_id: 'REPAIRED' } });
+      return original(action, params);
+    });
+    tray.setToolTip.mockClear();
+    electronMocks.app.setLoginItemSettings.mockClear();
+    const relaunched = makeAccess();
+    await relaunched.start();
+    expect(loadConsent(userDataDir)).toEqual(savedConsent);
+    expect(bindingFromStatus(fake.currentStatus(), controllerKey)).toBeNull();
+    const cold = await relaunched.getStatus();
+    if (!cold.ok) throw new Error(cold.code);
+    expect(cold.value.status?.pairing.session_state).toBe('missing');
+    expect(cold.value.accounts).toEqual({});
+    expect(cold.value.consent).toEqual({});
+    expect(tray.setToolTip).toHaveBeenLastCalledWith('MindRoom · Stopped');
+    expect(electronMocks.app.setLoginItemSettings).not.toHaveBeenCalled();
+
+    const { homeserver, user_id: owner } = pairing;
+    if (!homeserver || !owner) throw new Error('Test pairing must have an owner');
+    relaunched.noteGesture();
+    expect(
+      await relaunched.login({ homeserver, userId: '@other:example.test', method: 'sso' })
+    ).toMatchObject({ ok: false, code: 'ACCOUNT_ALREADY_PAIRED' });
+    expect(request.mock.calls.some(([action]) => action === 'login')).toBe(false);
+
+    // Missing, not invalid: login does not need `replace`. Status must prune the old-device grant.
+    relaunched.noteGesture();
+    const repaired = await relaunched.login({ homeserver, userId: owner, method: 'sso' });
+    if (!repaired.ok) throw new Error(repaired.code);
+    expect(repaired.value.status?.pairing).toMatchObject({
+      session_state: 'ready',
+      device_id: 'REPAIRED',
+    });
+    expect(repaired.value.status?.config.controllers).toEqual(config.controllers);
+    expect(repaired.value.consent).toEqual({});
+    expect(loadConsent(userDataDir)).toEqual(emptyConsent());
+    expect(electronMocks.app.setLoginItemSettings).toHaveBeenCalledExactlyOnceWith({
+      openAtLogin: false,
+    });
+    const actions = request.mock.calls.map(([action]) => action);
+    expect(actions).not.toContain('grant_control');
+    expect(actions).not.toContain('grant_shell');
+    expect(actions).not.toContain('remove_controller');
+    await relaunched.stop();
+  });
+
+  it('prunes stale consent and restores the login item when neither a pinned pairing nor session remains', async () => {
+    const { fake, userDataDir, goOffline, makeAccess } = await grantFullAccess();
+    await goOffline();
+    fake.pushStatus(makeBaseStatus({ pairing: missingSession }));
+    electronMocks.app.setLoginItemSettings.mockClear();
+    const relaunched = makeAccess();
+    await relaunched.start();
+    expect(loadConsent(userDataDir)).toEqual(emptyConsent());
+    expect(electronMocks.app.setLoginItemSettings).toHaveBeenCalledExactlyOnceWith({
+      openAtLogin: false,
+    });
+    await relaunched.stop();
+  });
+
   it('auto-boots when configured and re-applies grants ONLY for consented controller keys', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
@@ -4576,8 +4659,8 @@ describe('multi-account Desktop Access lifecycle', () => {
     let rootKey = aliceKey;
     let rootClaimed = !unclaimedRoot;
     const slots = new Map([[rootKey, createFakeBridgeClient(base(alice))]]);
-    if (paired && !legacy && !unclaimedRoot) {
-      for (const userId of [bob, ...extraAccounts]) {
+    if (paired && !legacy) {
+      for (const userId of unclaimedRoot ? extraAccounts : [bob, ...extraAccounts]) {
         slots.set(desktopAccountKey(homeserver, userId), createFakeBridgeClient(base(userId)));
       }
     }
@@ -4587,9 +4670,12 @@ describe('multi-account Desktop Access lifecycle', () => {
       return {
         ...root,
         capabilities: ['multi_account'],
-        accounts: rootClaimed
-          ? Object.fromEntries([...slots].map(([key, slot]) => [key, slot.currentStatus()]))
-          : {},
+        device: { legacy_unclaimed: !rootClaimed },
+        accounts: Object.fromEntries(
+          [...slots]
+            .filter(([key]) => rootClaimed || key !== rootKey)
+            .map(([key, slot]) => [key, slot.currentStatus()])
+        ),
       };
     };
     let running = false;
@@ -4598,7 +4684,7 @@ describe('multi-account Desktop Access lifecycle', () => {
     const request = vi.fn(async (action: string, parameters: Record<string, unknown> = {}) => {
       calls.push({ action, parameters });
       if (action === 'status') return { status: status() };
-      const { account_key: key, ...rest } = parameters;
+      const { account_key: key, legacy: legacyRoot, ...rest } = parameters;
       let result: Record<string, unknown> | undefined;
       if (action === 'stop' && parameters.all === true) {
         await Promise.all([...slots.values()].map((slot) => slot.client.request('stop')));
@@ -4626,13 +4712,28 @@ describe('multi-account Desktop Access lifecycle', () => {
         slots.set(bobKey, createFakeBridgeClient(base(bob, false)));
         result = { account_key: bobKey };
       } else {
+        if (action === 'remove_controller' && legacyRoot === true) {
+          if (legacy || rootClaimed || key !== undefined) {
+            throw new DesktopHelperError('invalid_request', 'Expected an unclaimed legacy root.');
+          }
+        } else if (
+          action === 'remove_controller' &&
+          !legacy &&
+          key === undefined &&
+          slots.size > 1
+        ) {
+          throw new DesktopHelperError('account_key_required', 'Choose a desktop account.');
+        }
         const slot = slots.get(
-          legacy || (!rootClaimed && key === undefined) ? rootKey : String(key)
+          legacy || legacyRoot === true || (!rootClaimed && key === undefined)
+            ? rootKey
+            : String(key)
         );
         if (!slot) throw new Error('Missing account_key on scoped test RPC');
         result = await slot.client.request<Record<string, unknown>>(action, rest);
         if (
           unclaimedRoot &&
+          slot === slots.get(rootKey) &&
           action === 'remove_controller' &&
           !slot.currentStatus().config.controllers.length
         ) {
@@ -4678,7 +4779,7 @@ describe('multi-account Desktop Access lifecycle', () => {
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
     });
-    return { access, userDataDir, storagePath, calls, request, status };
+    return { access, userDataDir, storagePath, calls, request, status, slots };
   };
 
   it('binds the setup gesture to the selected account through login, pair and finish', async () => {
@@ -4775,11 +4876,14 @@ describe('multi-account Desktop Access lifecycle', () => {
     access.noteGesture();
     expect(await access.revokeAll()).toMatchObject({ ok: true });
     expect(status().config.controllers).toEqual([]);
-    expect(calls.map(({ action }) => action)).toContain('remove_controller');
+    expect(calls).toContainEqual({
+      action: 'remove_controller',
+      parameters: { expected_revision: 1, controller_key: controllerKey },
+    });
     await access.stop();
   });
 
-  it('revokes a lone unclaimed root from the Tray with an unkeyed removal', async () => {
+  it('revokes a lone unclaimed root from the Tray with an explicit legacy selector', async () => {
     const { access, calls, status } = makeHarness({ unclaimedRoot: true, invalidAccount: alice });
     await access.start();
     expect(await access.getStatus()).toMatchObject({
@@ -4800,10 +4904,50 @@ describe('multi-account Desktop Access lifecycle', () => {
       { action: 'stop', parameters: { all: true } },
       {
         action: 'remove_controller',
-        parameters: { expected_revision: 1, controller_key: controllerKey },
+        parameters: { expected_revision: 1, controller_key: controllerKey, legacy: true },
       },
     ]);
     expect(electronMocks.dialog.showErrorBox).not.toHaveBeenCalled();
+    await access.stop();
+  });
+
+  it('revokes an unclaimed legacy root and its keyed sibling without ambiguous removals', async () => {
+    const { access, calls, status, slots, userDataDir } = makeHarness({
+      unclaimedRoot: true,
+      extraAccounts: [bob],
+    });
+    expect(status().device?.legacy_unclaimed).toBe(true);
+    expect(Object.keys(status().accounts ?? {})).toEqual([bobKey]);
+    for (const slot of slots.values()) {
+      seedFullConsent(userDataDir, slot.currentStatus(), controllerKey, 'demo');
+      await slot.client.request('start');
+    }
+    expect(Object.keys(loadConsent(userDataDir).accounts)).toHaveLength(2);
+
+    access.noteGesture();
+    expect(await access.revokeAll()).toMatchObject({ ok: true });
+    expect(calls).toEqual([
+      { action: 'stop', parameters: { all: true } },
+      {
+        action: 'remove_controller',
+        parameters: { account_key: bobKey, expected_revision: 1, controller_key: controllerKey },
+      },
+      {
+        action: 'remove_controller',
+        parameters: { legacy: true, expected_revision: 1, controller_key: controllerKey },
+      },
+    ]);
+    for (const slot of slots.values()) {
+      expect(slot.calls.map(({ action }) => action)).toEqual([
+        'start',
+        'stop',
+        'remove_controller',
+      ]);
+      expect(slot.currentStatus().bridge.state).toBe('stopped');
+      expect(slot.currentStatus().config.controllers).toEqual([]);
+    }
+    expect(Object.keys(status().accounts ?? {})).toEqual([bobKey]);
+    expect(loadConsent(userDataDir)).toEqual(emptyConsent());
     await access.stop();
   });
 

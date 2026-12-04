@@ -184,6 +184,7 @@ export type DesktopAccessHelperStatus = {
 
 export type DesktopAccessDeviceStatus = DesktopAccessHelperStatus & {
   capabilities?: string[];
+  device?: { legacy_unclaimed?: boolean };
   extensionPeer?: DesktopAccessExtensionPeer | null;
   accounts?: Record<string, DesktopAccessHelperStatus>;
 };

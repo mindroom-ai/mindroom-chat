@@ -347,7 +347,15 @@ export const normalizeHelperStatus = (
   const rawDevice = isRecord(raw.device) ? raw.device : null;
   const extensionPeer =
     parseExtensionPeer(rawDevice?.extension_peer) ?? top.browser?.extensionPeer ?? null;
-  const device = { ...top, extensionPeer, ...(capabilities ? { capabilities } : {}) };
+  const legacyUnclaimed = rawDevice?.legacy_unclaimed;
+  const device = {
+    ...top,
+    extensionPeer,
+    ...(capabilities ? { capabilities } : {}),
+    ...(typeof legacyUnclaimed === 'boolean'
+      ? { device: { legacy_unclaimed: legacyUnclaimed } }
+      : {}),
+  };
   if (accountOnly) return device;
   const accounts: Record<string, DesktopAccessHelperStatus> = {};
   if (isRecord(raw.accounts)) {
