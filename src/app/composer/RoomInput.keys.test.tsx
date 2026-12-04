@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventStatus, type IContent, type Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
 import { reloadForNewVersion } from '../config/appUpdate';
+import * as markdownEngine from '../rich-text/markdown/loadMarkdownEngine';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { UploadStatus, type TUploadItem, type Upload } from '../matrix/state/upload';
 import { UserMentionAutocomplete } from '../editor/autocomplete/UserMentionAutocomplete';
@@ -513,10 +514,8 @@ describe('composer', () => {
     'sends a cold Markdown message to its pressed room/thread after %s without clearing the next draft',
     async (change) => {
       const { promise, resolve } = Promise.withResolvers<void>();
-      vi.doMock(import('../rich-text/markdown/markdownEngine'), async (importOriginal) => {
-        await promise;
-        return importOriginal();
-      });
+      const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValueOnce(undefined);
+      const load = vi.spyOn(markdownEngine, 'requireMarkdownEngine').mockReturnValueOnce(promise);
       const room = testRoom();
       const threadId = '$pressed:example.org';
       const store = createStore();
@@ -531,6 +530,7 @@ describe('composer', () => {
         await act(() => {
           sending = currentSend()();
         });
+        expect(load).toHaveBeenCalledOnce();
         expect(editor.children).toEqual(textDocument(''));
         expect(state.startSendSession).not.toHaveBeenCalled();
         expect(state.dismissLostFiles).not.toHaveBeenCalled();
@@ -564,14 +564,16 @@ describe('composer', () => {
         expect(state.dismissLostFiles).toHaveBeenCalledOnce();
         expect(state.dismissLostPastes).toHaveBeenCalledTimes(change === 'typing' ? 1 : 0);
       } finally {
-        vi.doUnmock('../rich-text/markdown/markdownEngine');
+        loaded.mockRestore();
+        load.mockRestore();
       }
     }
   );
 
   it('restores a failed cold send to the original stored draft without dismissing lost notices', async () => {
     const { promise, reject } = Promise.withResolvers<never>();
-    vi.doMock('../rich-text/markdown/markdownEngine', () => promise);
+    const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValueOnce(undefined);
+    const load = vi.spyOn(markdownEngine, 'requireMarkdownEngine').mockReturnValueOnce(promise);
     const room = testRoom();
     const threadId = '$pressed:example.org';
     const store = createStore();
@@ -587,9 +589,10 @@ describe('composer', () => {
       await act(() => {
         sending = currentSend()().catch((error: unknown) => error);
       });
+      expect(load).toHaveBeenCalledOnce();
       const editor = await mountComposer(next, { room: testRoom('other'), store });
       await act(async () => {
-        reject(new Error('Markdown chunk failed'));
+        reject(new markdownEngine.MarkdownLoadError('failed'));
         expect(await sending).toMatchObject({ outcome: 'failed' });
       });
       const originKey = getRoomInputDraftKey('@alice:example.org', room.roomId, threadId);
@@ -599,7 +602,8 @@ describe('composer', () => {
       expect(state.dismissLostFiles).not.toHaveBeenCalled();
       expect(state.dismissLostPastes).not.toHaveBeenCalled();
     } finally {
-      vi.doUnmock('../rich-text/markdown/markdownEngine');
+      loaded.mockRestore();
+      load.mockRestore();
       logged.mockRestore();
     }
   });
@@ -670,20 +674,24 @@ describe('composer', () => {
       await act(async () => {
         await sendButtonProps.onSend('steer');
       });
-      expect(state.startSendSession).toHaveBeenCalledWith({
-        textContent: undefined,
-        midTurnMode: 'steer',
-        explicitMidTurnMode: true,
-      });
+      expect(state.startSendSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          textContent: undefined,
+          midTurnMode: 'steer',
+          explicitMidTurnMode: true,
+        })
+      );
       state.startSendSession.mockClear();
       await act(async () => {
         await sendButtonProps.onSend();
       });
-      expect(state.startSendSession).toHaveBeenCalledWith({
-        textContent: undefined,
-        midTurnMode: 'queue',
-        explicitMidTurnMode: false,
-      });
+      expect(state.startSendSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          textContent: undefined,
+          midTurnMode: 'queue',
+          explicitMidTurnMode: false,
+        })
+      );
     });
 
     it('disables the Send button menu when staged files all have upload errors', async () => {

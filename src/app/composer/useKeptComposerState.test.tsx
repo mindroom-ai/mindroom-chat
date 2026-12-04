@@ -120,6 +120,29 @@ describe('useKeptComposerState', () => {
     expect(kept?.lostFileNames).toEqual([]);
   });
 
+  it('dismisses an old room’s lost files without hiding the current room’s notice', () => {
+    const store = createStore();
+    const otherRoom = '!other:example.org';
+    const renderRoom = (roomId: string) => (
+      <Provider store={store}>
+        <Probe userId={ME} roomId={roomId} />
+      </Provider>
+    );
+    keepStagedFileNames(getRoomInputDraftKey(ME, ROOM), [staged('old.txt')], store);
+    keepStagedFileNames(getRoomInputDraftKey(ME, otherRoom), [staged('new.txt')], store);
+    act(() => {
+      renderer = create(renderRoom(ROOM));
+    });
+    expect(kept?.lostFileNames).toEqual(['old.txt']);
+    const dismissOld = kept!.dismissLostFiles;
+    act(() => renderer!.update(renderRoom(otherRoom)));
+    expect(kept?.lostFileNames).toEqual(['new.txt']);
+    act(dismissOld);
+    expect(kept?.lostFileNames).toEqual(['new.txt']);
+    act(() => renderer!.update(renderRoom(ROOM)));
+    expect(kept?.lostFileNames).toEqual([]);
+  });
+
   it('leaves large pastes out of the notice, since the draft keeps their text', () => {
     const initialStore = openPage();
     keepStagedFileNames(

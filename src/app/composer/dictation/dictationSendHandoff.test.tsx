@@ -923,6 +923,7 @@ describe('dictationSendHandoff', () => {
       const originalDraft = makeDoc('Saved before leaving');
       const input = makeStartInput({
         store,
+        ownerKey: `markdown-${exit}-${outcome}`,
         session: s.session,
         docSnapshot: originalDraft,
         rootModel: threadModelContent('@router:example.org', 'DEV1', 'fast@high'),
