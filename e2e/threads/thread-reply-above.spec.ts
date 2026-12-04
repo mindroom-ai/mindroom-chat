@@ -110,8 +110,11 @@ const setup = async (page: Page) => {
   };
 };
 
-const shot = (page: Page, name: string) =>
-  SHOTS ? page.screenshot({ path: `${SHOTS}/${name}.png`, animations: 'disabled' }) : undefined;
+const shot = async (page: Page, name: string) => {
+  if (!SHOTS) return;
+  await page.mouse.move(4, 410); // Keep transient row actions out of the screenshot.
+  await page.screenshot({ path: `${SHOTS}/${name}.png`, animations: 'disabled' });
+};
 
 const scrollThread = async (scroll: ReturnType<Page['locator']>, delta: number) => {
   await scroll.hover();

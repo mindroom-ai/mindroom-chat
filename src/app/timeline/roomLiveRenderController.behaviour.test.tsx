@@ -128,6 +128,8 @@ type Scenario = {
   unreadInfo?: RoomUnreadInfo;
   /** Row IDs of the open thread. */
   threadRows?: string[];
+  /** Top of the mounted reply relative to the viewport; null if virtualized out. */
+  replyTop?: number | null;
   /** Events of the thread `THREAD_ID` as the room knows it. */
   knownThreadEvents?: MatrixEvent[];
 };
@@ -186,7 +188,18 @@ const renderController = (scenario: Scenario = {}) => {
     clientHeight: 400,
     scrollHeight: 1_000,
     scrollTop: 600 - (scenario.fromBottom ?? 0),
-  } as HTMLDivElement;
+    getBoundingClientRect: () => ({ top: 0, bottom: 400 }),
+    querySelectorAll: () => {
+      if (scenario.replyTop === null) return [];
+      const top = scenario.replyTop ?? 250;
+      return [
+        {
+          getAttribute: () => THREAD_ROW,
+          getBoundingClientRect: () => ({ top, bottom: top + 50 }),
+        },
+      ];
+    },
+  } as unknown as HTMLDivElement;
   const scrollToBottomRef = { current: { count: 0, smooth: false } };
   const setTimeline = vi.fn<(update: SetStateAction<Timeline>) => void>();
   const setUnreadInfo = vi.fn<(update: SetStateAction<RoomUnreadInfo | undefined>) => void>();
@@ -662,17 +675,20 @@ describe('useRoomLiveRenderController, thread open', () => {
     expect(view.pin()).toEqual(NO_PIN);
   });
 
-  it.each(['live', 'pending'])('ignores a %s reply to a parent thread shown in the fork', (kind) => {
-    const view = renderController({ threadId: '$fork', threadRows: ['$parent', '$fork'] });
-    const liveEvent = kind === 'live';
-    const reply = threadReply(liveEvent ? '$parent-reply' : '~txn-parent-reply', '$parent');
+  it.each(['live', 'pending'])(
+    'ignores a %s reply to a parent thread shown in the fork',
+    (kind) => {
+      const view = renderController({ threadId: '$fork', threadRows: ['$parent', '$fork'] });
+      const liveEvent = kind === 'live';
+      const reply = threadReply(liveEvent ? '$parent-reply' : '~txn-parent-reply', '$parent');
 
-    view.arrive(liveEvent ? reply : pending(reply), liveEvent);
+      view.arrive(liveEvent ? reply : pending(reply), liveEvent);
 
-    expect(view.setSupplementalThreadEvents).not.toHaveBeenCalled();
-    expect(view.notifyThreadEventsChanged).not.toHaveBeenCalled();
-    expect(view.pin()).toEqual(NO_PIN);
-  });
+      expect(view.setSupplementalThreadEvents).not.toHaveBeenCalled();
+      expect(view.notifyThreadEventsChanged).not.toHaveBeenCalled();
+      expect(view.pin()).toEqual(NO_PIN);
+    }
+  );
 
   it('adds a pending reply before the server confirms it, but not a pending edit', () => {
     const view = renderController({ threadId: THREAD_ID, threadRows: [THREAD_ID, THREAD_ROW] });
@@ -740,6 +756,14 @@ describe('useRoomLiveRenderController, a streamed thread reply finishes', () => 
 
     view.arrive(streamEditOf('$end', THREAD_ROW, 'completed'), true);
 
+    expect(markThreadAsRead).not.toHaveBeenCalled();
+  });
+
+  it('does not read a reply finishing out of view, even at the bottom of the thread', () => {
+    vi.stubGlobal('document', { hasFocus: () => true });
+    for (const replyTop of [-60, null]) {
+      open({ replyTop }).arrive(streamEditOf('$end', THREAD_ROW, 'completed'), true);
+    }
     expect(markThreadAsRead).not.toHaveBeenCalled();
   });
 

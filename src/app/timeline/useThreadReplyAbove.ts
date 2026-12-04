@@ -11,7 +11,7 @@ import { getEventElementById } from '../event-store/timeline/timelineScrollUtils
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getAiRunInfo, readOwnStreamStatus } from '../matrix/protocol/aiRun';
 import { getEventReactions } from '../matrix/room';
-import { readScrollPadding } from '../ui/styles/threadHeaderInset';
+import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { useViewScopedState } from './roomTimelineViewScope';
 import type { ThreadTurnFoldView } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
@@ -144,10 +144,7 @@ export const useThreadReplyAbove = ({
     const inner = list.ledger.virtualInnerRef.current;
     let next: Candidate | undefined;
     if (scrollElement?.clientHeight && inner && candidates.length) {
-      const view = scrollElement.getBoundingClientRect();
-      const padding = readScrollPadding(scrollElement);
-      const top = view.top + padding.top;
-      const bottom = view.bottom - padding.bottom;
+      const { top, bottom } = readableScrollBounds(scrollElement);
       const origin = inner.getBoundingClientRect().top;
       const { elementsCache, measurementsCache } = list.virtualizer;
       for (const candidate of candidates) {

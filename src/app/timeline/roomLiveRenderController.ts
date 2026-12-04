@@ -32,6 +32,7 @@ import {
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
 import {
+  getEventElementById,
   isScrollNearBottom,
   shouldAutoScrollThreadOnLiveEvent,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -48,6 +49,7 @@ import {
   markShownThreadRepliesAsRead,
   markThreadAsRead,
 } from '../notifications/readReceipts';
+import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import type { ScrollToBottomState } from './roomFocusScrollController';
 import { useRoomLocalEchoRefresh } from './roomLocalEchoRefresh';
 import { isNearLatestEnd } from './roomTimelineScroll';
@@ -304,15 +306,19 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     if (isEdit(event)) whenDecrypted(event, () => readFinishedStream(event, openThreadId));
   };
 
-  // A reader who watches a streamed reply finish has read it, as a reader who watches a new reply
-  // arrive has (`useTimelineReadReceiptController`): the thread is still open, at the bottom of
-  // its live end, with the window focused, measured when the edit can be read.
+  // Being at the live end does not read a finish above the viewport: newer rows may be below
+  // its reply, including while the reply itself is virtualized out of the DOM.
   const readFinishedStream = (event: MatrixEvent, openThreadId: string) => {
     if (openThreadIdRef.current !== openThreadId) return;
     if (!finishesStreamedThreadReply(event, openThreadId)) return;
     const area = scrollRef.current;
     if (!area || !atLiveEndRef.current || !atBottomRef.current || !readerSees()) return;
     if (!isNearBottomNow(area)) return;
+    const replyId = event.relationEventId;
+    const row = replyId && getEventElementById(area, replyId)?.getBoundingClientRect();
+    if (!row) return;
+    const { top, bottom } = readableScrollBounds(area);
+    if (row.bottom <= top || row.top >= bottom) return;
     void markThreadAsRead(mx, room.roomId, openThreadId, hideActivity, event);
   };
 
