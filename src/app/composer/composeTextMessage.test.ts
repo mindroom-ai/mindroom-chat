@@ -76,6 +76,11 @@ describe('composeTextMessage', () => {
     );
   });
 
+  it('does not split a toolbar mark to complete a typed spoiler delimiter', async () => {
+    const sent = await compose([line({ text: '|', bold: true }, { text: '|surprise||' })]);
+    expect(sent?.formatted_body).toBe('<p><strong>|</strong>|surprise||</p>');
+  });
+
   it.each([
     [
       '![Architecture diagram](https://example.org/architecture.png)',
@@ -359,6 +364,33 @@ describe('copy agent Markdown, paste it, and send', () => {
     expect(sent?.body).toContain('[^1]: https://example.org');
     expect(sent).not.toHaveProperty('formatted_body');
   });
+
+  it.each([
+    [
+      'ネタバレ：||犯人は彼だ。||ここから先は読まないで。',
+      'ネタバレ：<span data-mx-spoiler>犯人は彼だ。</span>ここから先は読まないで。',
+    ],
+    ['||hello!||world', '<span data-mx-spoiler>hello!</span>world'],
+    ['wait||!secret||', 'wait<span data-mx-spoiler>!secret</span>'],
+    [
+      '[||hello!||world](https://example.org) and `||hello!||world`',
+      '<a href="https://example.org"><span data-mx-spoiler>hello!</span>world</a> and <code>||hello!||world</code>',
+    ],
+  ])('sends spoilers next to punctuation without extra spaces: %s', async (source, expected) => {
+    expect(await pasteAndSend(source)).toMatchObject({
+      body: source,
+      formatted_body: `<p>${expected}</p>`,
+    });
+  });
+
+  it.each(['|| spaced ||', '|||three||', '||four||||'])(
+    'sends invalid spoiler delimiters as literal pipes: %s',
+    async (source) => {
+      const sent = await pasteAndSend(source);
+      expect(sent?.body).toBe(source);
+      expect(sent).not.toHaveProperty('formatted_body');
+    }
+  );
 
   it('preserves ordinary and escaped pipes and does not split spoiler text into table cells', async () => {
     expect((await pasteAndSend('before ||**bold**|| and ||a|b|| after'))?.formatted_body).toBe(

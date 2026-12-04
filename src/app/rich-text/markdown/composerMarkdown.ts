@@ -43,21 +43,24 @@ const addSpoilers = (md: MarkdownIt) => {
   // Use the normal delimiter stack, so links, code, escapes and nested formatting keep their rules.
   const marker = '|'.charCodeAt(0);
   md.inline.ruler.after('emphasis', 'spoiler', (state, silent) => {
-    if (silent || !state.src.startsWith('||', state.pos)) return false;
-    const { length, can_open: open, can_close: close } = state.scanDelims(state.pos, true);
+    const { src, pos, posMax } = state;
+    if (silent || pos + 2 > posMax || !src.startsWith('||', pos)) return false;
+    let end = pos + 2;
+    while (end < posMax && src[end] === '|') end += 1;
     const token = state.push('text', '', 0);
-    token.content = '|'.repeat(length);
-    if (length === 2 && state.pos + length <= state.posMax) {
+    token.content = src.slice(pos, end);
+    if (end === pos + 2) {
+      // Like composer decorations, only whitespace (not punctuation) limits flanking.
       state.delimiters.push({
         marker,
         length: 0,
         token: state.tokens.length - 1,
         end: -1,
-        open,
-        close,
+        open: end < posMax && /\S/.test(src.charAt(end)),
+        close: /\S/.test(src.charAt(pos - 1)),
       });
     }
-    state.pos += length;
+    state.pos = end;
     return true;
   });
   md.inline.ruler2.before('emphasis', 'spoiler', (state) => {
