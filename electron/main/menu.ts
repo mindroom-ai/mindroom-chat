@@ -7,6 +7,7 @@ export type MenuState = {
 
 export type MenuHandlers = {
   onZoom?: (action: 'in' | 'out' | 'reset') => void;
+  onFind?: (action: 'open' | 'next' | 'previous') => void;
   onCheckForUpdates?: () => void;
   onRestartToUpdate?: () => void;
   onQuickCapture?: () => void;
@@ -86,6 +87,22 @@ export const buildMenuTemplate = (
       { role: 'pasteAndMatchStyle' },
       { role: 'delete' },
       { role: 'selectAll' },
+      { type: 'separator' },
+      {
+        label: 'Find...',
+        accelerator: 'CommandOrControl+F',
+        click: () => handlers?.onFind?.('open'),
+      },
+      {
+        label: 'Find Next',
+        accelerator: 'CommandOrControl+G',
+        click: () => handlers?.onFind?.('next'),
+      },
+      {
+        label: 'Find Previous',
+        accelerator: 'CommandOrControl+Shift+G',
+        click: () => handlers?.onFind?.('previous'),
+      },
     ],
   };
 

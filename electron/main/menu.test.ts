@@ -97,6 +97,26 @@ describe('buildMenuTemplate', () => {
     }
   });
 
+  it.each(['darwin', 'linux'] as const)('wires Edit find items on %s', (platform) => {
+    const onFind = vi.fn();
+    const template = buildMenuTemplate(
+      { updateReady: false, canCheck: false, quickCapture: false },
+      { onFind },
+      platform
+    );
+    const edit = template.find((item) => item.label === 'Edit')
+      ?.submenu as Electron.MenuItemConstructorOptions[];
+    const findItems = edit.slice(-3);
+    expect(edit.at(-4)?.type).toBe('separator');
+    expect(findItems.map(({ label, accelerator }) => [label, accelerator])).toEqual([
+      ['Find...', 'CommandOrControl+F'],
+      ['Find Next', 'CommandOrControl+G'],
+      ['Find Previous', 'CommandOrControl+Shift+G'],
+    ]);
+    findItems.forEach(invokeClick);
+    expect(onFind.mock.calls).toEqual([['open'], ['next'], ['previous']]);
+  });
+
   it('toggles update items in the macOS App menu and Quick Capture in the Window menu', () => {
     const onCheckForUpdates = vi.fn();
     const onRestartToUpdate = vi.fn();
