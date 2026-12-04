@@ -1,5 +1,6 @@
 import type { MarkdownIt, StateBlock, StateInline } from 'markdown-it';
 import { getInlineLatexAt } from '../math';
+import { createInsideUrlTest } from '../../lib/regex';
 import {
   allowedLinkSchemes,
   isFootnoteHref,
@@ -150,6 +151,18 @@ const composerRenderer = (schemes: string[]) => {
         ? `<a href="${sanitizeText(url)}">${label}</a>`
         : label;
     };
+    // Entity-like query text is part of a literal URL, not a character reference.
+    const entity = md.inline.ruler.__rules__.find((rule) => rule.name === 'entity')!.fn;
+    const urlTests = new WeakMap<StateInline, (index: number) => boolean>();
+    md.inline.ruler.at('entity', (state, silent) => {
+      if (state.src[state.pos] !== '&') return false;
+      let insideUrl = urlTests.get(state);
+      if (!insideUrl) {
+        insideUrl = createInsideUrlTest(state.src);
+        urlTests.set(state, insideUrl);
+      }
+      return !insideUrl(state.pos) && entity(state, silent);
+    });
     md.inline.ruler.at('math_inline', composerMath);
     md.renderer.rules.math_inline = (tokens, index) => renderMath('span', tokens[index]!.content);
     md.renderer.rules.math_block = (tokens, index) =>

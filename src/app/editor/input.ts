@@ -3,7 +3,7 @@ import { parseHtmlToDom } from '../rich-text/parseHtml';
 import { ChildNode, Element as DomElement, isTag, isText } from 'domhandler';
 import { getHttpUriForMxc } from 'matrix-js-sdk';
 import { Descendant } from 'slate';
-import { escapeMarkdownInlineSequences } from '../rich-text/markdown/utils';
+import { escapeMarkdownInlineSequences, HTML_ENTITY_START } from '../rich-text/markdown/utils';
 import {
   getEditorMathText,
   getEditorPasteMarkerElement,
@@ -165,10 +165,7 @@ function parseInline(
   context?: 'table' | 'shallow'
 ): InlineContent[] {
   if (isText(node)) {
-    // The HTML parser decoded entities; keep them and literal tags from becoming Markdown markup.
-    const text = markdown
-      ? escapeMarkdownInlineSequences(node.data).replace(/[<&]/g, '\\$&')
-      : node.data;
+    const text = markdown ? escapeMarkdownInlineSequences(node.data, true) : node.data;
     return [textLeaf(text, marks)];
   }
   if (!isTag(node) || (markdown && isFootnoteBackref(node))) return [];
@@ -228,8 +225,18 @@ function parseInline(
         ];
       }
       if (markdown) {
-        if (!href || text === href) return children(marks);
-        return wrapMarkdown('[', children(marks), `](${href})`);
+        const label = children(marks);
+        // An HTML href is already decoded. Markdown would decode it again in a destination.
+        if (
+          text === href &&
+          HTML_ENTITY_START.test(href) &&
+          label.length === 1 &&
+          isFormattedText(label[0]!) &&
+          label[0].text === text
+        ) {
+          return [createLinkElement(href, text)];
+        }
+        return !href || text === href ? label : wrapMarkdown('[', label, `](${href})`);
       }
       return href ? [{ ...createLinkElement(href, text) }] : children(marks);
     }

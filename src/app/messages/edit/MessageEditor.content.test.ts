@@ -258,11 +258,40 @@ describe('the content of an edit', () => {
     );
   });
 
-  it('keeps literal tags and entity text when importing an edit with a mention', async () => {
-    const html = `<p>${ada} &lt;b&gt;literal&lt;/b&gt; &amp;copy;</p>\n<p>&lt;details&gt;</p>`;
+  it('keeps literal HTML syntax when importing an edit with a mention', async () => {
+    const html =
+      `<p>${ada} &lt;b&gt;literal&lt;/b&gt; &lt;/p&gt; &amp;copy; &amp;#60; &amp;#x41; ` +
+      '&lt;!--note--&gt; &lt;!DOCTYPE html&gt; &lt;?note?&gt; &lt;https://example.org&gt;</p>\n' +
+      '<p>&lt;details&gt;</p>';
     const edited = await resaveWithMention(html);
-    expect(edited?.formatted_body).toBe(html);
+    expect(edited).toMatchObject({
+      body:
+        String.raw`Ada \<b>literal\</b> \</p> \&copy; \&#60; \&#x41; \<!--note--> \<!DOCTYPE html> \<?note?> \<https://example.org>` +
+        '\n\n\\<details>',
+      formatted_body: html,
+    });
     expect(await resave(edited!)).toEqual(edited);
+  });
+
+  it.each([
+    'https://example.com/search?q=x&page=2',
+    'https://example.com/search?q=x&copy;=2&page=2',
+  ])('keeps ordinary prose and the literal URL %s in an edit with a mention', async (url) => {
+    const html = `<p>${ada} Q&amp;A, a &lt; b: ${url.replaceAll('&', '&amp;')} &lt;b&gt; &amp;copy;</p>`;
+    expect(await resaveWithMention(html)).toMatchObject({
+      body: `Ada Q&A, a < b: ${url} ` + String.raw`\<b> \&copy;`,
+      formatted_body: html,
+    });
+  });
+
+  it('preserves an explicit link whose URL ends in entity-like text', async () => {
+    const url = 'https://example.org/?a=1&copy;';
+    const escaped = url.replaceAll('&', '&amp;');
+    const html = `<p>${ada} <a href="${escaped}">${escaped}</a></p>`;
+    expect(await resaveWithMention(html)).toMatchObject({
+      body: `Ada ${url}`,
+      formatted_body: html,
+    });
   });
 
   it.each(['<p>After the table</p>', 'After the table'])(
