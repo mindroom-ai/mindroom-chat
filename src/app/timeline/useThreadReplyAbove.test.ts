@@ -1,18 +1,32 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'events';
 import { act, renderHook } from '@testing-library/react';
-import { MatrixEvent, ReceiptType, RelationType, RoomEvent, type Thread } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  ReceiptType,
+  RelationType,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
+import { markThreadFinishAsRead } from '../notifications/readReceipts';
+import { readThreadSignals } from '../threads/cross-room/threadSignals';
 import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
 import { threadReplyAboveCandidates, useThreadReplyAbove } from './useThreadReplyAbove';
+
+const VIEWER = '@reader:example.org';
+const ROOM_ID = '!reply-above:example.org';
 
 const event = (id: string, ts: number, content = {}) =>
   new MatrixEvent({
     type: 'm.room.message',
     event_id: id,
+    room_id: ROOM_ID,
     sender: '@mindroom_scout:example.org',
     origin_server_ts: ts,
     content: {
@@ -84,7 +98,7 @@ const renderViewport = (
       ...options,
       viewKey: '$thread',
       enabled: true,
-      viewerId: '@reader:example.org',
+      viewerId: VIEWER,
       scrollElement: viewport.scroller,
       list: viewport.list,
       events,
@@ -93,6 +107,53 @@ const renderViewport = (
     })
   );
   return { ...hook, onVisibleFinish };
+};
+
+const setupBundledFinish = async (corrected = false) => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const requests = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+  const room = new Room(ROOM_ID, mx, VIEWER);
+  mx.store.storeRoom(room);
+  const root = event('$root', 10, { 'm.relates_to': undefined });
+  const reply = stream();
+  const below = event('$below', 110);
+  edit(reply, '$finish', 120, 'completed');
+  const finish = reply.replacingEvent()!;
+  if (corrected) edit(reply, '$correction', 130);
+  reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: reply.replacingEvent()!.event } });
+  reply.makeReplaced(corrected ? finish : undefined);
+  room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+  const previousSupport = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  let thread: Thread;
+  try {
+    thread = room.createThread('$root', root, [reply, below], false);
+    await vi.waitFor(() => expect(thread.findEventById('$below')).toBe(below));
+  } finally {
+    Thread.hasServerSideSupport = previousSupport;
+  }
+  const read = (id: string, ts: number) =>
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: ROOM_ID,
+        content: { [id]: { [ReceiptType.Read]: { [VIEWER]: { ts, thread_id: '$root' } } } },
+      })
+    );
+  read('$earlier', 90); // The reader has already used scoped receipts in this room.
+  const pending: Promise<void>[] = [];
+  const onVisibleFinish = vi.fn((editToRead: MatrixEvent) => {
+    // Allow a second call so the test detects a regression without recursing forever.
+    if (pending.length < 2) pending.push(markThreadFinishAsRead(mx, thread, editToRead, false));
+  });
+  const flush = async () => {
+    for (const send of pending) await send;
+  };
+  const unread = () => readThreadSignals(room, '$root', VIEWER).newCount;
+  const outgoing = () =>
+    requests.mock.calls.filter(([, path]) => String(path).includes('/receipt/'));
+  return { room, thread, reply, below, read, unread, outgoing, onVisibleFinish, flush };
 };
 
 describe('a reply above newer rows', () => {
@@ -142,7 +203,7 @@ describe('a reply above newer rows', () => {
           ...options,
           viewKey,
           enabled: true,
-          viewerId: '@reader:example.org',
+          viewerId: VIEWER,
           scrollElement: scroller,
           thread,
           list,
@@ -228,6 +289,118 @@ describe('a reply above newer rows', () => {
     unmount();
     expect(room.listenerCount(RoomEvent.Receipt)).toBe(0);
   });
+
+  it('dispatches once when the SDK emits a receipt but rejects its local echo', async () => {
+    const { room, thread, reply, below, read, outgoing, onVisibleFinish, flush } =
+      await setupBundledFinish();
+    expect(thread.findEventById('$finish')).toBeUndefined();
+    read('$below', 140); // The receipt was taken later than the bundled edit's timestamp.
+    const reentered = vi.fn();
+    room.on(RoomEvent.Receipt, reentered);
+    const viewport = offscreenViewport();
+    document.body.append(viewport.scroller);
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { result, unmount } = renderViewport(viewport, [reply, below], {
+      thread,
+      onVisibleFinish,
+    });
+    try {
+      expect(result.current.shown).toMatchObject({ finishId: '$finish' });
+      mountRow(viewport, '$reply', 50);
+      await act(async () => {
+        viewport.scroller.dispatchEvent(new Event('scroll'));
+        await flush();
+      });
+      expect(reentered).toHaveBeenCalledOnce();
+      expect(thread.getReadReceiptForUserId(VIEWER)?.eventId).toBe('$below');
+      expect(onVisibleFinish).toHaveBeenCalledOnce();
+      expect(outgoing()).toHaveLength(1);
+    } finally {
+      room.removeListener(RoomEvent.Receipt, reentered);
+      focus.mockRestore();
+      unmount();
+      viewport.scroller.remove();
+    }
+  });
+
+  it('a receipt naming the bundled correction clears the pill and Activity', async () => {
+    const { thread, reply, below, read, unread, onVisibleFinish } = await setupBundledFinish(true);
+    expect(thread.findEventById('$correction')).toBeUndefined();
+    const viewport = offscreenViewport();
+    document.body.append(viewport.scroller);
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { result, unmount } = renderViewport(viewport, [reply, below], {
+      thread,
+      onVisibleFinish,
+    });
+    try {
+      expect(result.current.shown).toMatchObject({ finishId: '$finish' });
+      act(() => read('$correction', 150));
+      expect(unread()).toBe(0);
+      expect(result.current.shown).toBeUndefined();
+      mountRow(viewport, '$reply', 50);
+      act(() => {
+        viewport.scroller.dispatchEvent(new Event('scroll'));
+      });
+      expect(onVisibleFinish).not.toHaveBeenCalled();
+    } finally {
+      focus.mockRestore();
+      unmount();
+      viewport.scroller.remove();
+    }
+  });
+
+  it.each(['view', 'dismiss'])(
+    'preserves the choice to %s after reading the intervening reply',
+    async (action) => {
+      const { thread, reply, below, read, unread, onVisibleFinish, outgoing, flush } =
+        await setupBundledFinish();
+      const viewport = offscreenViewport();
+      document.body.append(viewport.scroller);
+      const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      const { result, unmount } = renderViewport(viewport, [reply, below], {
+        thread,
+        onVisibleFinish,
+      });
+      const scroll = () => {
+        viewport.scroller.dispatchEvent(new Event('scroll'));
+      };
+      try {
+        expect(unread()).toBe(2);
+        expect(result.current.shown).toMatchObject({ finishId: '$finish' });
+        act(() => result.current.clear()); // Both buttons hide the notice immediately.
+        if (action === 'view') {
+          const row = mountRow(viewport, '$reply', 50);
+          act(scroll); // The finish is visible, but the unread reply below is not.
+          row.getBoundingClientRect = () => new DOMRect(0, -50, 200, 30);
+          act(scroll);
+        }
+        expect(onVisibleFinish).not.toHaveBeenCalled();
+        await act(async () => {
+          mountRow(viewport, '$below', 210);
+          read('$below', 115);
+          expect(unread()).toBe(1);
+          await flush();
+        });
+        if (action === 'view') {
+          expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ event: expect.objectContaining({ event_id: '$finish' }) })
+          );
+          expect(outgoing()).toHaveLength(1);
+          expect(unread()).toBe(0);
+        } else {
+          expect(onVisibleFinish).not.toHaveBeenCalled();
+          expect(outgoing()).toHaveLength(0);
+          expect(unread()).toBe(1);
+        }
+        expect(result.current.shown).toBeUndefined();
+      } finally {
+        focus.mockRestore();
+        unmount();
+        viewport.scroller.remove();
+      }
+    }
+  );
 
   it('applies held virtualizer offset only to an unmounted reply', () => {
     const viewport = offscreenViewport();
@@ -357,7 +530,7 @@ describe('a reply above newer rows', () => {
         ...options,
         viewKey: '$thread',
         enabled: true,
-        viewerId: '@reader:example.org',
+        viewerId: VIEWER,
         scrollElement: scroller,
         list,
         events: [reply],

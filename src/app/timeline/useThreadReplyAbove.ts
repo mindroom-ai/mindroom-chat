@@ -2,7 +2,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RoomEvent, type EventTimelineSet, type MatrixEvent, type Thread } from 'matrix-js-sdk';
 import { useAtomValue } from 'jotai';
 import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
-import { getFinishingEdit, getThreadReplyActivityTs } from '../event-store/threads/streamFinish';
+import {
+  collectThreadReceiptEdits,
+  getFinishingEdit,
+  getThreadReplyActivityTs,
+} from '../event-store/threads/streamFinish';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
@@ -11,7 +15,7 @@ import { useDocumentFocusChange } from '../lib/hooks/useDocumentFocusChange';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useConversationOutOfSightAtom } from '../navigation/conversationView';
 import { getAiRunInfo, readOwnStreamStatus } from '../matrix/protocol/aiRun';
-import { getEventReactions } from '../matrix/room';
+import { getEditedEvent, getEventReactions } from '../matrix/room';
 import { receiptThreadIds } from '../threads/overview/threadOverviewRefreshCounter';
 import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { useViewScopedState } from './roomTimelineViewScope';
@@ -141,7 +145,11 @@ export const useThreadReplyAbove = ({
 }) => {
   const readerSees = useReaderSees();
   const outOfSight = useAtomValue(useConversationOutOfSightAtom());
-  const [seen] = useViewScopedState(viewKey, () => new Set<string>());
+  const [{ viewed, dismissed, sent }] = useViewScopedState(viewKey, () => ({
+    viewed: new Set<string>(),
+    dismissed: new Set<string>(),
+    sent: new Set<string>(),
+  }));
   const [shown, setShown] = useState<Candidate>();
   const previous = useRef<string>(undefined);
   const candidates = useMemo(
@@ -159,16 +167,22 @@ export const useThreadReplyAbove = ({
         : [],
     [enabled, events, threadId, thread, timelineSet, indexOffset, isHidden, folds]
   );
-  const { knownFinishes, finishByReply } = useMemo(() => {
-    const byEdit = new Map<string, MatrixEvent>();
+  const { receiptEdits, finishByReply } = useMemo(() => {
     const byReply = new Map<string, MatrixEvent>();
     for (const candidate of candidates) {
-      if (candidate.kind === 'streaming') continue;
-      byEdit.set(candidate.finishId, candidate.finish);
-      byReply.set(candidate.replyId, candidate.finish);
+      if (candidate.kind !== 'streaming') byReply.set(candidate.replyId, candidate.finish);
     }
-    return { knownFinishes: byEdit, finishByReply: byReply };
-  }, [candidates]);
+    const known =
+      thread && byReply.size
+        ? events
+            .filter((event) => event.threadRootId === threadId && isVisibleThreadReplyEvent(event))
+            .map((event) => ({
+              edit: getEditedEvent(event.getId()!, event, thread.timelineSet),
+              finish: byReply.get(event.getId()!) ?? getFinishingEdit(event, thread),
+            }))
+        : [];
+    return { receiptEdits: collectThreadReceiptEdits(known), finishByReply: byReply };
+  }, [candidates, events, thread, threadId]);
   const foldedAnchors = useMemo(() => {
     const anchors = new Map<string, string>();
     for (const [anchorId, { fold, open }] of folds.breaks) {
@@ -193,8 +207,8 @@ export const useThreadReplyAbove = ({
       const isVisible = (row: DOMRect | undefined) =>
         !!row && row.bottom > row.top && row.bottom > top && row.top < bottom;
       const state =
-        thread && knownFinishes.size
-          ? getThreadReadState(thread, viewerId, undefined, knownFinishes)
+        thread && receiptEdits.size
+          ? getThreadReadState(thread, viewerId, undefined, receiptEdits)
           : undefined;
       const hasUnseenReplyBelow = (candidate: Extract<Candidate, { finish: MatrixEvent }>) => {
         // A receipt on a finish also reads any intervening replies that precede that edit.
@@ -224,36 +238,28 @@ export const useThreadReplyAbove = ({
         }
         return false;
       };
-      let visibleFinish: MatrixEvent | undefined;
+      const reading = !outOfSight && readerSees();
+      let finishToRead: Extract<Candidate, { finish: MatrixEvent }> | undefined;
       for (const candidate of candidates) {
         const mounted = mountedTile(candidate.anchorId);
-        if (
-          candidate.kind !== 'streaming' &&
-          (mounted || candidate.canNotify) &&
-          thread &&
-          viewerId &&
-          isThreadFinishRead(thread, viewerId, candidate.finish, state)
-        )
-          continue;
         const row = replyBounds(candidate.replyId, mounted);
-        if (candidate.kind !== 'streaming' && isVisible(row)) {
-          if (!outOfSight && readerSees()) {
-            seen.add(candidate.finishId);
-            if (
-              !visibleFinish &&
-              viewerId !== candidate.senderId &&
-              !hasUnseenReplyBelow(candidate)
-            ) {
-              visibleFinish = candidate.finish;
-            }
-          }
-          continue;
-        }
-        if (
-          candidate.kind !== 'streaming' &&
-          (!candidate.canNotify || seen.has(candidate.finishId))
-        ) {
-          continue;
+        if (candidate.kind !== 'streaming') {
+          const { finish, finishId } = candidate;
+          const visible = isVisible(row);
+          const viewedBefore = viewed.has(finishId);
+          if (!visible && !viewedBefore && !candidate.canNotify) continue;
+          if (thread && viewerId && isThreadFinishRead(thread, viewerId, finish, state)) continue;
+          if (reading && visible) viewed.add(finishId);
+          if (
+            reading &&
+            !finishToRead &&
+            (visible || viewedBefore) &&
+            !sent.has(finishId) &&
+            viewerId !== candidate.senderId &&
+            !hasUnseenReplyBelow(candidate)
+          )
+            finishToRead = candidate;
+          if (visible || viewedBefore || dismissed.has(finishId)) continue;
         }
         const item = measurementsCache[candidate.index];
         const end =
@@ -262,8 +268,11 @@ export const useThreadReplyAbove = ({
           (item?.key === candidate.anchorId ? origin + item.end : Infinity);
         if (end <= top) next ??= candidate;
       }
-      // The latest visible finish covers the earlier ones. Dismissing only hides the notice.
-      if (visibleFinish) onVisibleFinish(visibleFinish);
+      // The SDK can emit Receipt without accepting its local echo. Record dispatch before sending.
+      if (finishToRead) {
+        sent.add(finishToRead.finishId);
+        onVisibleFinish(finishToRead.finish);
+      }
     }
     const key = next && (next.kind === 'streaming' ? `active:${next.replyId}` : next.finishId);
     if (key !== previous.current) {
@@ -305,7 +314,7 @@ export const useThreadReplyAbove = ({
     shown,
     clear: () => {
       if (shown && shown.kind !== 'streaming') {
-        seen.add(shown.finishId);
+        dismissed.add(shown.finishId);
         refresh();
       }
     },

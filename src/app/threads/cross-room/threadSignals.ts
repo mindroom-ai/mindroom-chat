@@ -9,7 +9,11 @@ import {
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
-import { getFinishingEdit, getThreadReplyActivityTs } from '../../event-store/threads/streamFinish';
+import {
+  collectThreadReceiptEdits,
+  getFinishingEdit,
+  getThreadReplyActivityTs,
+} from '../../event-store/threads/streamFinish';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
@@ -312,14 +316,7 @@ export const readThreadSignals = (
   const shown = replies.map((event) => shownOf(event, thread));
   // An edit named by a receipt can be bundled on any reply, including a correction that does
   // not advance the reply's activity. Resolve it before narrowing the Activity window.
-  const receiptEdits = new Map<string, MatrixEvent>();
-  for (const { edit, finish } of shown) {
-    for (const target of [edit, finish]) {
-      const id = target?.getId();
-      if (id && target) receiptEdits.set(id, target);
-    }
-  }
-  const readState = getThreadReadState(thread, userId, undefined, receiptEdits);
+  const readState = getThreadReadState(thread, userId, undefined, collectThreadReceiptEdits(shown));
   const recent = shown.slice(-SIGNAL_EVENT_LIMIT);
   const floor = recent[0]?.event.getTs() ?? Infinity;
   const lateFinishes = shown
