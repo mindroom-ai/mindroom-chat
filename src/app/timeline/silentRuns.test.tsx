@@ -54,6 +54,7 @@ import { renderTimelineTiles, timelineRowSizing } from './roomTimelineRows';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useWindowKeepsNewestRow } from './roomTimelinePaginationWindow';
+import { SilentRunBreak } from './SilentRunAuditCard';
 import { useTimelinePagination } from './timelinePaginationController';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
@@ -239,7 +240,9 @@ describe('silent scheduled audits', () => {
       { ended_at_ms: Infinity },
       { outcome: 'unknown' },
     ]) {
-      expect(readSilentRun(run('$invalid', 40, invalid))).toBeUndefined();
+      const event = run('$invalid', 40, invalid);
+      expect(readSilentRun(event)).toBeUndefined();
+      expect(isRowlessTimelineEvent(event)).toBe(true);
     }
   });
 
@@ -487,6 +490,120 @@ describe('silent scheduled audits', () => {
     }
   );
 
+  it.each([
+    ['@visitor:example.org', '@visitor:example.org'],
+    ['@mindroom_sample:elsewhere.org', '@mindroom_sample:elsewhere.org'],
+    ['@mindroom_sample:example.org', '@sample'],
+  ])('attributes an audit from %s to %s', (sender, label) => {
+    const item = new MatrixEvent({
+      ...wire(run('$attribution', 10, { agent_name: 'sample', description: undefined })),
+      sender,
+    });
+    const audit = readSilentRun(item)!;
+    expect(audit.sender).toBe(sender);
+    render(<SilentRunBreak runs={[audit]} viewerId={ME} />);
+    fireEvent.click(screen.getByRole('button', { name: `1 silent check · ${label}` }));
+    expect(screen.getAllByText(label)).toHaveLength(2);
+    if (label !== '@sample') expect(screen.queryByText('@sample')).toBeNull();
+  });
+
+  it('shows each completed execution of a reused call ID in wire order, including its failure', () => {
+    const call = { tool_name: 'sample_sensor', tool_call_id: 'reused' };
+    const audit = readSilentRun(
+      run(
+        '$reused',
+        10,
+        {},
+        {
+          'io.mindroom.tool_trace': {
+            version: 3,
+            events: [
+              { ...call, type: 'tool_call_started' },
+              { ...call, type: 'tool_call_completed', is_error: true, result_preview: 'Offline' },
+              { ...call, type: 'tool_call_started' },
+              { tool_name: 'check_power', type: 'tool_call_completed' },
+              { ...call, type: 'tool_call_completed', result_preview: 'Sample read' },
+            ],
+          },
+        }
+      )
+    )!;
+    render(<SilentRunBreak runs={[audit]} />);
+    fireEvent.click(screen.getByRole('button', { name: /1 silent check.*1 tool error/ }));
+    const steps = screen.getAllByText(/^(sample_sensor|check_power)$/);
+    expect(
+      steps.map((node) => [
+        node.textContent,
+        node.closest('[data-live-step]')?.getAttribute('data-live-step'),
+      ])
+    ).toEqual([
+      ['sample_sensor', 'failed'],
+      ['check_power', 'done'],
+      ['sample_sensor', 'done'],
+    ]);
+    screen
+      .getAllByRole('button', { name: /sample_sensor/ })
+      .forEach((button) => fireEvent.click(button));
+    expect(screen.getByText('Offline')).toBeTruthy();
+    expect(screen.getByText('Sample read')).toBeTruthy();
+  });
+
+  it('shows the truncation notice when only the tool trace was truncated', () => {
+    const audit = readSilentRun(
+      run(
+        '$trace-truncated',
+        10,
+        {},
+        {
+          'io.mindroom.tool_trace': { version: 3, content_truncated: true },
+        }
+      )
+    )!;
+    expect(audit.truncated).toBe(true);
+    render(<SilentRunBreak runs={[audit]} />);
+    fireEvent.click(screen.getByRole('button', { name: /1 silent check/ }));
+    expect(screen.getByText('Some details were truncated.')).toBeTruthy();
+  });
+
+  it('puts the unread divider above the first visible message when a silent fold is just above the window', () => {
+    const { room } = fixture();
+    const rows = [
+      event('$last-read', 10),
+      run('$fold-before-window', 20),
+      event('$first-unread', 30),
+    ];
+    const view = viewMembershipFolds(
+      [],
+      () => false,
+      planSilentRunFolds(rows, () => false)
+    );
+    const projection = projectRoomRows(
+      rows,
+      rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
+      view
+    );
+    const tiles = renderTimelineTiles({
+      virtualItems: [{ index: 0, key: '$first-unread', size: 40, start: 0, end: 40, lane: 0 }],
+      roomWindowRows: projection.rows.slice(2),
+      windowStart: 2,
+      roomRowEntries: projection.entries,
+      readUptoAbsoluteIndex: 0,
+      membershipFolds: { view, toggle: vi.fn() },
+      ignoredUsersSet: new Set(),
+      showHiddenEvents: false,
+      timelineSet: room.getUnfilteredTimelineSet(),
+      focusItem: undefined,
+      messageData,
+      renderEvent: ({ eventId }) => <span>{eventId}</span>,
+      isQuietMarkerRow: () => false,
+      measureElement: vi.fn(),
+    });
+    render(<>{tiles}</>);
+    expect(screen.getByText('New Messages')).toBeTruthy();
+    expect(screen.getByText('$first-unread')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /silent check/ })).toBeNull();
+  });
+
   it('folds the window as a unit and shows the newest ten runs before the full list and inline sub-disclosure', () => {
     const { room } = fixture();
     const rows = Array.from({ length: 12 }, (_, index) =>
@@ -578,7 +695,11 @@ describe('silent scheduled audits', () => {
     await waitFor(() =>
       expect(ids(hook.result.current).sort()).toEqual(['$audit-early', '$audit-live', '$cipher'])
     );
-    const options = expect.objectContaining({ dir: 'b', abortSignal: expect.any(AbortSignal) });
+    const options = expect.objectContaining({
+      dir: 'b',
+      limit: 100,
+      abortSignal: expect.any(AbortSignal),
+    });
     expect(fetch).toHaveBeenNthCalledWith(1, ROOM, ROOT, 'm.reference', null, options);
     expect(fetch.mock.calls[1]?.[4]?.from).toBe('next');
     expect(decrypt.mock.calls.some(([item]) => item.getId() === '$unrelated')).toBe(false);
@@ -603,10 +724,23 @@ describe('silent scheduled audits', () => {
     expect(hook.result.current).toEqual([]);
   });
 
-  it('removes a detached audit on confirmed same-room sync redaction and ignores copies on a late page', async () => {
+  it('authorizes detached sync redactions against the SDK target, even when the page arrives later', async () => {
     const { mx, room } = fixture();
     const old = run('$detached', 30, { prompt_preview: 'Sample details' }, reference());
     const other = run('$retained', 10, {}, reference());
+    const removedBeforeArrival = run('$removed-in-flight', 5, {}, reference());
+    const visitor = '@visitor:elsewhere.org';
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...wire(event('$power', 0, 'm.room.power_levels', { redact: 50, users_default: 0 })),
+        state_key: '',
+      }),
+      new MatrixEvent({
+        ...wire(event('$member', 0, 'm.room.member', { membership: 'join' })),
+        sender: visitor,
+        state_key: visitor,
+      }),
+    ]);
     const late = deferPage();
     const fetch = vi
       .spyOn(mx, 'fetchRelations')
@@ -614,12 +748,19 @@ describe('silent scheduled audits', () => {
       .mockReturnValueOnce(late.promise);
     const hook = renderHook(() => useThreadSilentRuns(room, ROOT));
     await waitFor(() => expect(ids(hook.result.current)).toEqual(['$detached']));
-    expect(room.findEventById('$detached')).toBeUndefined();
+    expect(room.getKnownEvent('$detached')).toBe(hook.result.current[0]);
+    expect(room.getTimelineForEvent('$detached')).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(2);
 
     const target = { redacts: '$detached' };
     const pending = event('~redaction', 40, 'm.room.redaction', target);
     pending.setStatus(EventStatus.SENDING);
+    const deny = (id: string, victim: string) =>
+      new MatrixEvent({
+        ...wire(event(id, 40, 'm.room.redaction', { redacts: victim })),
+        sender: visitor,
+        redacts: victim,
+      });
     act(() => {
       mx.emit(ClientEvent.Event, pending);
       mx.emit(ClientEvent.Event, event('$not-redaction', 41, 'm.room.message', target));
@@ -630,14 +771,75 @@ describe('silent scheduled audits', () => {
           room_id: '!other:example.org',
         })
       );
+      mx.emit(ClientEvent.Event, deny('$denied', '$detached'));
+      mx.emit(ClientEvent.Event, deny('$early-denied', '$retained'));
+      mx.emit(
+        ClientEvent.Event,
+        event('$early-allowed', 42, 'm.room.redaction', {
+          redacts: '$removed-in-flight',
+        })
+      );
     });
     expect(ids(hook.result.current)).toEqual(['$detached']);
+    expect(readSilentRun(hook.result.current[0]!)?.prompt).toBe('Sample details');
     act(() => {
       mx.emit(ClientEvent.Event, event('$redaction', 43, 'm.room.redaction', target));
     });
     expect(hook.result.current).toEqual([]);
-    await act(async () => late.resolve({ chunk: [wire(old), wire(other)] }));
+    expect(room.getKnownEvent('$detached')?.isRedacted()).toBe(true);
+    await act(async () => late.resolve({ chunk: [old, other, removedBeforeArrival].map(wire) }));
     expect(ids(hook.result.current)).toEqual(['$retained']);
+    expect(room.getKnownEvent('$removed-in-flight')?.isRedacted()).toBe(true);
+    hook.unmount();
+    expect(room.getKnownEvent('$detached')).toBeUndefined();
+    expect(room.getKnownEvent('$retained')).toBeUndefined();
+  });
+
+  it('filters ignored and invalid carriers even if the SDK put them in ordinary thread rows', async () => {
+    const { mx, room } = fixture();
+    const ignoredAudit = run('$ignored-audit', 10, {}, reference());
+    const invalidAudit = run('$future-version', 15, { version: 2 }, reference());
+    const markedCiphertext = cipher('$marked-ciphertext', 20, reference());
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
+      chunk: [ignoredAudit, invalidAudit].map(wire),
+    });
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(ids(result.current)).toEqual(['$ignored-audit']));
+    const projection = projectThreadSilentRuns(
+      [event(ROOT, 0), ignoredAudit, invalidAudit, markedCiphertext, event('$reply', 30)],
+      result.current,
+      ROOT,
+      undefined,
+      new Set([ignoredAudit.getSender()!])
+    );
+    expect(ids(projection.rows)).toEqual([ROOT, '$reply']);
+    expect(projection.view.breaks.size).toBe(0);
+  });
+
+  it('replaces detached history after a room timeline reset and drops results from the aborted page', async () => {
+    const { mx, room } = fixture();
+    const stale = run('$stale-audit', 10, {}, reference());
+    const late = run('$late-audit', 5, {}, reference());
+    const fresh = run('$current-audit', 20, {}, reference());
+    const inFlight = deferPage();
+    const fetch = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({ chunk: [wire(stale)], next_batch: 'stale-cursor' })
+      .mockReturnValueOnce(inFlight.promise)
+      .mockResolvedValueOnce({ chunk: [wire(fresh)] });
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(ids(result.current)).toEqual(['$stale-audit']));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const signal = fetch.mock.calls[1]?.[4]?.abortSignal;
+    act(() => room.resetLiveTimeline('new-gap', null));
+    expect(signal?.aborted).toBe(true);
+    await waitFor(() => expect(ids(result.current)).toEqual(['$current-audit']));
+    expect(fetch.mock.calls[2]?.[4]).toMatchObject({ limit: 100 });
+    expect(fetch.mock.calls[2]?.[4]?.from).toBeUndefined();
+    await act(async () => inFlight.resolve({ chunk: [wire(late)] }));
+    expect(ids(result.current)).toEqual(['$current-audit']);
+    expect(room.getKnownEvent('$stale-audit')).toBeUndefined();
+    expect(room.getKnownEvent('$late-audit')).toBeUndefined();
   });
 
   it('resumes the failed Matrix cursor on reconnect without losing earlier results and aborts on thread change', async () => {

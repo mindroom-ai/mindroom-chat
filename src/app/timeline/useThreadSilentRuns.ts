@@ -2,18 +2,21 @@ import { useEffect, useState } from 'react';
 import {
   ClientEvent,
   EventType,
+  MatrixEvent,
   MatrixEventEvent,
   RelationType,
   RoomEvent,
   SyncState,
-  type MatrixEvent,
   type Room,
+  type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { fetchThreadRelationPage } from '../event-store/engine/threadRelationsFetcher';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import { matchesEnum } from '../lib/matchesEnum';
 import {
   isSilentScheduledContent,
+  isSilentScheduledEvent,
+  readSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
   silentRunTargets,
   silentRunWireReference,
@@ -32,36 +35,83 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
   }>();
   useEffect(() => {
     if (!threadId || threadId.startsWith('~') || !mx?.fetchRelations) return undefined;
-    const controller = new AbortController();
-    const { signal } = controller;
+    let controller = new AbortController();
     const byId = new Map<string, MatrixEvent>();
+    const detached = new Map<string, MatrixEvent>();
+    const owned = new Map<string, MatrixEvent>();
+    const pendingRedactions = new Map<string, Set<MatrixEvent>>();
     const deleted = new Set<string>();
-    const requested = new WeakSet<MatrixEvent>();
+    let requested = new WeakSet<MatrixEvent>();
+    const register = (event: MatrixEvent, id: string): MatrixEvent => {
+      const alreadyKnown = room.getKnownEvent(id);
+      const target = room.addKnownEvent(event);
+      if (!alreadyKnown && room.getKnownEvent(id) === target) owned.set(id, target);
+      return target;
+    };
+    const forgetDetached = () => {
+      for (const [id, event] of owned) {
+        if (room.getKnownEvent(id) === event) room.forgetKnownEvent(id);
+      }
+      owned.clear();
+      detached.clear();
+    };
+    const adjudicate = (target: MatrixEvent, id: string, redaction: MatrixEvent) => {
+      if (!target.isRedacted()) {
+        // Room versions 11+ can carry the target only in content; the SDK applies the legacy field.
+        const normalized = redaction.event.redacts
+          ? redaction
+          : new MatrixEvent({ ...redaction.event, redacts: id });
+        // A nonempty batch asks the patched SDK to check authority. Do not emit a new sync event.
+        room.tryApplyRedaction(normalized, [normalized], false);
+      }
+      if (target.isRedacted()) {
+        deleted.add(id);
+        return byId.delete(id);
+      }
+      return false;
+    };
+    const onRedaction = (redaction: MatrixEvent) => {
+      const id: unknown = redaction.event.redacts ?? redaction.getWireContent().redacts;
+      if (redaction.status || !redaction.getSender() || typeof id !== 'string' || deleted.has(id))
+        return false;
+      const target = byId.get(id) ?? detached.get(id);
+      if (target) return adjudicate(register(target, id), id, redaction);
+      // The target might still be in flight via /relations. An unauthorised redaction is not a tombstone.
+      const candidates = pendingRedactions.get(id) ?? new Set();
+      candidates.add(redaction);
+      pendingRedactions.set(id, candidates);
+      return false;
+    };
+    const catchUpRedactions = (event: MatrixEvent, id: string) => {
+      const candidates = pendingRedactions.get(id);
+      if (candidates) {
+        pendingRedactions.delete(id);
+        for (const redaction of candidates) adjudicate(event, id, redaction);
+      }
+      return event;
+    };
     const remember = (event: MatrixEvent) => {
-      const id = event.getId();
+      const run = readSilentRun(event);
       if (
-        !id ||
-        deleted.has(id) ||
-        event.isRedacted() ||
-        byId.has(id) ||
-        event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE ||
+        !run ||
+        deleted.has(run.id) ||
+        byId.has(run.id) ||
         !silentRunTargets(event).includes(threadId)
       )
         return false;
-      byId.set(id, event);
+      const target = pendingRedactions.has(run.id)
+        ? catchUpRedactions(register(event, run.id), run.id)
+        : event;
+      if (target.isRedacted()) return false;
+      byId.set(run.id, target);
       return true;
     };
     const publish = () => setSnapshot({ room, threadId, events: [...byId.values()] });
-    const onEvent = (event: MatrixEvent) => {
-      if (event.getRoomId() !== room.roomId) return;
-      // Detached history has no SDK timeline to emit RoomEvent.Redaction for its target.
-      if (matchesEnum(event.getWireType(), EventType.RoomRedaction)) {
-        const id: unknown = event.event.redacts ?? event.getWireContent().redacts;
-        if (event.status || typeof id !== 'string') return;
-        deleted.add(id);
-        if (byId.delete(id)) publish();
-      } else if (remember(event)) publish();
-      else if (
+    const ingest = (event: MatrixEvent): boolean => {
+      if (event.getRoomId() !== room.roomId) return false;
+      if (matchesEnum(event.getWireType(), EventType.RoomRedaction)) return onRedaction(event);
+      if (remember(event)) return true;
+      if (
         event.isEncrypted() &&
         !event.getClearContent() &&
         !event.isRedacted() &&
@@ -72,6 +122,22 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         requested.add(event);
         void mx.decryptEventIfNeeded(event).catch(() => undefined);
       }
+      return false;
+    };
+    const onEvent = (event: MatrixEvent) => {
+      if (ingest(event)) publish();
+    };
+    const onDecrypted = (event: MatrixEvent) => {
+      const id = event.getId();
+      if (
+        event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
+        event.getRoomId() === room.roomId &&
+        id &&
+        (detached.get(id) === event ||
+          requested.has(event) ||
+          room.findTimelineEventById(id) === event)
+      )
+        onEvent(event);
     };
 
     const map = mx.getEventMapper({ decrypt: false });
@@ -79,7 +145,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     let from: string | undefined;
     let failed = false;
     let reconnects = 0;
-    const load = async () => {
+    const load = async (signal: AbortSignal) => {
       do {
         // eslint-disable-next-line no-await-in-loop
         const page = await fetchThreadRelationPage(
@@ -87,7 +153,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
           room.roomId,
           threadId,
           RelationType.Reference,
-          { from, signal }
+          { from, signal, limit: 100 }
         );
         if (signal.aborted) return;
         const events = page.chunk
@@ -97,7 +163,13 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
               !byId.has(id) &&
               (type === SILENT_SCHEDULE_RUN_EVENT_TYPE || isSilentScheduledContent(content))
           )
-          .map((event) => map({ ...event, room_id: room.roomId }));
+          .map((raw) => {
+            const id = raw.event_id;
+            const target = register(map({ ...raw, room_id: room.roomId }), id);
+            detached.set(id, target);
+            return catchUpRedactions(target, id);
+          })
+          .filter((event) => !event.isRedacted());
         // eslint-disable-next-line no-await-in-loop
         await Promise.allSettled(events.map((event) => mx.decryptEventIfNeeded(event)));
         if (signal.aborted) return;
@@ -110,7 +182,8 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     const start = () => {
       failed = false;
       const attempt = reconnects;
-      void load().catch(() => {
+      const { signal } = controller;
+      void load(signal).catch(() => {
         if (signal.aborted) return;
         failed = true;
         // A reconnect can also arrive while the old request is still rejecting.
@@ -122,21 +195,38 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       reconnects += 1;
       if (failed) start();
     };
+    const scan = () => {
+      room.getLiveTimeline().getEvents().forEach(ingest);
+      publish();
+      start();
+    };
+    const onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (_room, timelineSet) => {
+      if (timelineSet !== room.getUnfilteredTimelineSet()) return;
+      controller.abort();
+      controller = new AbortController();
+      forgetDetached();
+      byId.clear();
+      requested = new WeakSet();
+      seenTokens.clear();
+      from = undefined;
+      scan();
+    };
     room.on(RoomEvent.Timeline, onEvent);
     room.on(RoomEvent.Redaction, onEvent);
+    room.on(RoomEvent.TimelineReset, onReset);
     mx.on(ClientEvent.Event, onEvent);
-    mx.on(MatrixEventEvent.Decrypted, onEvent);
+    mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     mx.on(ClientEvent.Sync, onSync);
-    room.getLiveTimeline().getEvents().forEach(onEvent);
-    publish();
-    start();
+    scan();
     return () => {
       controller.abort();
       room.off(RoomEvent.Timeline, onEvent);
       room.off(RoomEvent.Redaction, onEvent);
+      room.off(RoomEvent.TimelineReset, onReset);
       mx.off(ClientEvent.Event, onEvent);
-      mx.off(MatrixEventEvent.Decrypted, onEvent);
+      mx.off(MatrixEventEvent.Decrypted, onDecrypted);
       mx.off(ClientEvent.Sync, onSync);
+      forgetDetached();
     };
   }, [mx, room, threadId]);
   return snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
@@ -150,19 +240,18 @@ export const projectThreadSilentRuns = (
   forkEnd: MatrixEvent | undefined,
   ignored: ReadonlySet<string>
 ) => {
-  const rootAt = rows.findIndex((event) => event.getId() === rootId);
+  const ordinary = rows.filter((event) => !isSilentScheduledEvent(event));
+  const rootAt = ordinary.findIndex((event) => event.getId() === rootId);
   const auditEvents = runs.filter(
     (event) =>
       !ignored.has(event.getSender() ?? '') &&
+      !!readSilentRun(event) &&
       (!forkEnd || compareThreadRenderOrder(event, forkEnd) < 0)
   );
-  const ids = new Set(auditEvents.map((event) => event.getId()));
-  const prefix = rows.slice(0, rootAt + 1);
   const events = [
-    ...prefix,
-    ...rows
+    ...ordinary.slice(0, rootAt + 1),
+    ...ordinary
       .slice(rootAt + 1)
-      .filter((event) => !ids.has(event.getId()))
       .concat(auditEvents)
       .sort(compareThreadRenderOrder),
   ];

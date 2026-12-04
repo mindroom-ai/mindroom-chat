@@ -35,6 +35,7 @@ import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { getPendingThreadEvents } from '../event-store/cache/pendingThreadEvents';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
 type UseThreadRenderStateOpts = {
@@ -116,7 +117,7 @@ const buildThreadEvents = ({
     threadInitialCacheHydrated || threadInitialSdkLoaded || isLocalEchoEventId(threadId);
 
   const addThreadEvent = (mEvent?: MatrixEvent | null, requireThreadMatch = true) => {
-    if (!mEvent) return;
+    if (!mEvent || isSilentScheduledEvent(mEvent)) return;
     const eventId = mEvent.getId();
     if (!eventId) return;
     if (requireThreadMatch && eventId !== threadId && !eventBelongsToThread(mEvent, threadId))
@@ -147,6 +148,7 @@ const buildThreadEvents = ({
   const prefix: MatrixEvent[] = [];
   if (ownEvents.length > 0) {
     for (const mEvent of prefixEvents) {
+      if (isSilentScheduledEvent(mEvent)) continue;
       const eventId = mEvent.getId();
       if (!eventId || ownIds.has(eventId) || prefixIds.has(eventId)) continue;
       prefixIds.add(eventId);

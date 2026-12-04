@@ -1,5 +1,6 @@
 import { RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
+import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
 export const SILENT_SCHEDULE_RUN_EVENT_TYPE = 'io.mindroom.scheduled.run';
 const SILENT_SCHEDULED_KEY = 'io.mindroom.silent_scheduled';
@@ -47,9 +48,10 @@ const timestamp = (value: unknown): value is number =>
 export const readSilentRun = (event: MatrixEvent) => {
   if (event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE || event.isRedacted()) return undefined;
   const id = event.getId();
+  const sender = event.getSender();
   const content = event.getContent<Record<string, unknown>>();
   const run = content[RUN_KEY];
-  if (!id || !isRecord(run) || run.version !== 1) return undefined;
+  if (!id || !sender || !isRecord(run) || run.version !== 1) return undefined;
   const { outcome, started_at_ms: startedAt, ended_at_ms: endedAt } = run;
   const taskId = text(run.task_id);
   const agent = text(run.agent_name);
@@ -64,9 +66,11 @@ export const readSilentRun = (event: MatrixEvent) => {
   ) {
     return undefined;
   }
+  const trace = content[MINDROOM_TOOL_TRACE_KEY];
   return {
     id,
     taskId,
+    sender,
     agent,
     outcome,
     startedAt,
@@ -74,7 +78,8 @@ export const readSilentRun = (event: MatrixEvent) => {
     content,
     description: text(run.description),
     prompt: text(run.prompt_preview),
-    truncated: run.content_truncated === true,
+    truncated:
+      run.content_truncated === true || (isRecord(trace) && trace.content_truncated === true),
   };
 };
 

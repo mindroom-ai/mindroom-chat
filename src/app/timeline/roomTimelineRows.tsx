@@ -60,6 +60,7 @@ import {
   type SilentRunFold,
 } from './membershipFolds';
 import { SilentRunBreak } from './SilentRunAuditCard';
+import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
 
 /**
@@ -456,6 +457,7 @@ type TimelineRowContentProps = {
   turnBreakOpen: boolean | undefined;
   onToggleTurnFold: ((fold: ThreadTurnFold) => void) | undefined;
   silentRunFold: SilentRunFold | undefined;
+  silentRunViewerId?: string;
   membershipFold: MembershipFold | undefined;
   membershipFoldOpen: boolean | undefined;
   onToggleMembershipFold: ((fold: MembershipFold) => void) | undefined;
@@ -530,7 +532,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   };
   // MessageRowBoundary calls render in its child, not while we build its JSX.
   const content = p.silentRunFold ? (
-    <SilentRunBreak runs={p.silentRunFold.runs} />
+    <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
   ) : row ? (
     <MessageRowBoundary
       render={() =>
@@ -648,6 +650,18 @@ export const renderTimelineTiles = (p: {
     threadId ? p.threadEvents?.[index] : p.roomWindowRows?.[index];
   const foldAt = (event: MatrixEvent | undefined) =>
     (threadId ? p.silentRuns : membershipFolds?.view)?.breaks.get(event?.getId() ?? '');
+  const getRoomAbsoluteIndex = (index: number): number | undefined => {
+    let position = (p.windowStart ?? 0) + index;
+    while (position >= 0) {
+      const entry = p.roomRowEntries?.[position];
+      if (!entry || !isSilentScheduledEvent(entry.event)) return entry?.absoluteIndex;
+      // The negative index seeds the fold walk from above the window. Unlike an in-window
+      // audit, a fold above it must be looked past to find the previous unread position.
+      if (index >= 0) return undefined;
+      position -= 1;
+    }
+    return undefined;
+  };
   const isRowHidden = (event: MatrixEvent): boolean => {
     const audit = foldAt(event)?.fold;
     if (audit && 'runs' in audit) return false;
@@ -672,14 +686,7 @@ export const renderTimelineTiles = (p: {
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
     isFoldBreak: (index) => foldAt(getRowEvent(index))?.open === false,
-    getAbsoluteIndex: threadId
-      ? undefined
-      : (index) => {
-          const fold = foldAt(getRowEvent(index))?.fold;
-          return fold && 'runs' in fold
-            ? undefined
-            : p.roomRowEntries?.[(p.windowStart ?? 0) + index]?.absoluteIndex;
-        },
+    getAbsoluteIndex: threadId ? undefined : getRoomAbsoluteIndex,
     readUptoAbsoluteIndex: threadId ? undefined : p.readUptoAbsoluteIndex,
     groupStartIndex: p.forkDivider?.index,
     isQuietMarker: (event) => p.isQuietMarkerRow(event, messageData, timelineSet),
@@ -761,6 +768,7 @@ export const renderTimelineTiles = (p: {
           turnBreakOpen={turnBreak?.open}
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}
           silentRunFold={silentRunFold}
+          silentRunViewerId={silentRunFold ? timelineSet.room?.myUserId : undefined}
           membershipFold={membershipFold}
           membershipFoldOpen={membershipFold ? fold?.open : undefined}
           onToggleMembershipFold={membershipFold ? membershipFolds?.toggle : undefined}

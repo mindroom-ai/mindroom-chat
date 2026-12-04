@@ -3,6 +3,11 @@ import { Button } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { formatWorkDuration } from '../lib/time';
+import { getMxIdLocalPart } from '../matrix/matrix';
+import {
+  AGENT_USERNAME_PREFIX,
+  isMindroomAgentUserIdForViewer,
+} from '../matrix/protocol/agentIdentity';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import type { SilentRun } from '../matrix/protocol/silentScheduleRun';
@@ -11,6 +16,7 @@ import {
   toolEndedAt,
   toolStartedAt,
   toolTraceCallId,
+  type ToolTraceEvent,
 } from '../matrix/protocol/toolTrace';
 import { formatCostUsd, getAiRunTokenParts } from '../messages/agent-run/aiRunDisplay';
 import {
@@ -26,23 +32,47 @@ import * as css from './TurnBreak.css';
 
 const DEFAULT_RUNS = 10;
 const AUDIT_ACTION = { size: '300', fill: 'None', variant: 'Secondary' } as const;
-const summarizeAudit = (run: SilentRun) => ({
-  run,
-  calls: [
-    ...new Map(
-      getContentToolTraceEvents(run.content)?.flatMap((event, index) =>
-        typeof event.tool_name === 'string' && event.tool_name
-          ? [[toolTraceCallId(event) ?? index, { ...event, name: event.tool_name }] as const]
-          : []
-      )
-    ),
-  ],
-});
+const summarizeAudit = (run: SilentRun, viewerId?: string) => {
+  const calls: ((ToolTraceEvent & { name: string }) | undefined)[] = [];
+  const outstanding = new Map<string, number[]>();
+  for (const frame of getContentToolTraceEvents(run.content) ?? []) {
+    const name = frame.tool_name;
+    if (typeof name !== 'string' || !name) continue;
+    const id = toolTraceCallId(frame);
+    const key = id && JSON.stringify([id, name]);
+    let started: ToolTraceEvent | undefined;
+    if (key) {
+      const starts = outstanding.get(key) ?? [];
+      if (frame.type === 'tool_call_started') {
+        starts.push(calls.length);
+        outstanding.set(key, starts);
+      } else if (frame.type === 'tool_call_completed' || frame.type === undefined) {
+        const index = starts.shift();
+        if (index !== undefined) {
+          started = calls[index];
+          calls[index] = undefined;
+        }
+        if (!starts.length) outstanding.delete(key);
+      }
+    }
+    calls.push({ ...started, ...frame, type: frame.type, name });
+  }
+  const senderLabel =
+    isMindroomAgentUserIdForViewer(run.sender, viewerId) &&
+    getMxIdLocalPart(run.sender) === `${AGENT_USERNAME_PREFIX}${run.agent}`
+      ? `@${run.agent}`
+      : run.sender;
+  return {
+    run,
+    senderLabel,
+    calls: calls.flatMap((call, index) => (call ? [[index, call] as const] : [])),
+  };
+};
 type Audit = ReturnType<typeof summarizeAudit>;
 const started = (run: SilentRun, locale: string) =>
   new Date(run.startedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 
-function SilentRunAuditCard({ run, calls }: Audit) {
+function SilentRunAuditCard({ run, calls, senderLabel }: Audit) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
   const info = getAiRunInfo(run.content);
@@ -59,7 +89,7 @@ function SilentRunAuditCard({ run, calls }: Audit) {
           <bdi>{run.description ?? run.taskId}</bdi>
         </strong>
         {' · '}
-        <bdi>@{run.agent}</bdi>{' '}
+        <bdi>{senderLabel}</bdi>{' '}
         <span className={css.AuditOutcome}>
           {t(
             run.outcome === 'no_report'
@@ -136,7 +166,13 @@ function AuditRunRow({ audit }: { audit: Audit }) {
   );
 }
 
-export function SilentRunBreak({ runs }: { runs: readonly SilentRun[] }) {
+export function SilentRunBreak({
+  runs,
+  viewerId,
+}: {
+  runs: readonly SilentRun[];
+  viewerId?: string;
+}) {
   const { t } = useTranslation();
   const keys = useMemo(
     () => runs.map((run) => `${DISCLOSURE_KEY_PREFIX}silent-fold:${run.id}`),
@@ -144,7 +180,7 @@ export function SilentRunBreak({ runs }: { runs: readonly SilentRun[] }) {
   );
   const [open, setOpen] = usePersistedDisclosure(keys);
   const [all, setAll] = useState(false);
-  const audits = useMemo(() => runs.map(summarizeAudit), [runs]);
+  const audits = useMemo(() => runs.map((run) => summarizeAudit(run, viewerId)), [runs, viewerId]);
   const count = audits.length;
   const only = count === 1 ? audits[0] : undefined;
   const errors = audits.reduce(
@@ -157,7 +193,7 @@ export function SilentRunBreak({ runs }: { runs: readonly SilentRun[] }) {
       {only && (
         <>
           {' · '}
-          <bdi>{only.run.description ?? `@${only.run.agent}`}</bdi>
+          <bdi>{only.run.description ?? only.senderLabel}</bdi>
         </>
       )}
     </>
