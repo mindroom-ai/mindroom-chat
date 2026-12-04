@@ -355,10 +355,10 @@ function RoomContent() {
     () => accessibleAgents(candidateRoomAgents, owned, desktopAccessSnapshot, ownUserId),
     [candidateRoomAgents, desktopAccessSnapshot, ownUserId, owned]
   );
-  // On an outage the sheet remains reachable and retries, with no consent controls until verified.
+  // Keep Retry reachable for known agents, not for every same-server member we tried to verify.
   const canGiveMacAccess =
     macAccessSupported &&
-    (roomAgents.length > 0 || (candidateMembers.length > 0 && ownershipKind === 'error'));
+    (roomAgents.length > 0 || (candidateRoomAgents.length > 0 && ownershipKind === 'error'));
   const macAccessActive = useMemo(() => {
     if (!desktopAccessAvailable || !desktopAccessSnapshot) return false;
     const bridgeState = desktopAccessSnapshot.status?.bridge.state;

@@ -24,6 +24,7 @@ import {
 } from '../calls/window/callWindowState';
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
+import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
 import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
 import type { AgentServer } from '../computer/agentServer';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
@@ -495,36 +496,83 @@ describe('the side panels of a room', () => {
     boardMounted.mockClear();
   });
 
-  it.each([200, 503])(
-    'keeps the Mac Access header action reachable for custom agent IDs (HTTP %i)',
-    async (status) => {
-      const agent = '@z.alice.studio:example.org';
+  it.each([
+    {
+      kind: 'verified hosted agent',
+      userId: '@studio.agent:example.org',
+      status: 200,
+      visible: true,
+    },
+    {
+      kind: 'paired hosted agent',
+      userId: '@studio.agent:example.org',
+      status: 503,
+      visible: true,
+      paired: true,
+    },
+    { kind: 'local agent', userId: '@mindroom_studio:example.org', status: 503, visible: true },
+    { kind: 'human-only DM', userId: '@room_member:example.org', status: 503, visible: false },
+  ])(
+    'shows the Mac Access header action for $kind (HTTP $status): $visible',
+    async ({ userId, status, visible, paired }) => {
+      clearAgentOwnershipCache();
       const previousMembers = state.members;
-      state.members = [{ userId: agent, name: 'Studio', membership: 'join' }];
+      state.members = [
+        { userId: state.userId, name: 'Viewer', membership: 'join' },
+        { userId, name: 'Room member', membership: 'join' },
+      ];
+      const provisioningRequest = vi.fn(async ({ url }: { url: string }) => ({
+        ok: true,
+        value: url.endsWith('/owned-agents')
+          ? {
+              status,
+              text:
+                status === 200
+                  ? JSON.stringify({ owned_agents: [{ user_id: userId, agent_name: 'studio' }] })
+                  : '',
+            }
+          : { status: 404, text: '' },
+      }));
       vi.stubGlobal('mindroomDesktop', {
-        desktopAccess: { status: async () => ({ ok: false, code: 'UNAVAILABLE' }) },
-        onShellEvent: () => () => undefined,
-        provisioningRequest: async ({ url }: { url: string }) => ({
-          ok: true,
-          value:
-            url.endsWith('/owned-agents') && status === 200
+        desktopAccess: {
+          status: async () =>
+            paired
               ? {
-                  status: 200,
-                  text: JSON.stringify({
-                    owned_agents: [{ user_id: agent, agent_name: 'studio' }],
-                  }),
+                  ok: true,
+                  value: {
+                    consent: {},
+                    status: {
+                      config: {
+                        controllers: [
+                          {
+                            controller_key: 'paired-controller',
+                            user_id: userId,
+                            allowed_requester_ids: [state.userId],
+                            allowed_agent_names: ['studio'],
+                          },
+                        ],
+                      },
+                      bridge: { state: 'control' },
+                    },
+                  },
                 }
-              : { status: url.endsWith('/owned-agents') ? status : 404, text: '' },
-        }),
+              : { ok: false, code: 'UNAVAILABLE' },
+        },
+        onShellEvent: () => () => undefined,
+        provisioningRequest,
       });
       try {
         await renderRoom();
-        await waitFor(() => expect(state.view?.canGiveMacAccess).toBe(true));
-        act(() => state.view?.onOpenMacAccess?.());
-        expect(store.get(desktopAccessModalAtom)).toEqual({ roomId: room.roomId });
+        expect(provisioningRequest).toHaveBeenCalledTimes(2);
+        await waitFor(() => expect(state.view?.canGiveMacAccess).toBe(visible));
+        if (visible) {
+          act(() => state.view?.onOpenMacAccess?.());
+          expect(store.get(desktopAccessModalAtom)).toEqual({ roomId: room.roomId });
+        }
       } finally {
         state.members = previousMembers;
         store.set(desktopAccessModalAtom, null);
+        clearAgentOwnershipCache();
       }
     }
   );

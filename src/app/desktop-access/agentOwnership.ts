@@ -40,7 +40,7 @@ type Policy =
       hostedOwnedAgents: ReadonlyMap<string, string>;
       unverifiedCrossOriginBrowser?: true;
     }
-  | { kind: 'unmanaged' };
+  | { kind: 'unmanaged'; unverifiedCrossOriginBrowser?: true };
 
 type OwnedAgent = {
   owned: true;
@@ -156,10 +156,13 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
     }
     throw cause;
   }
-  // A blocked browser probe grants nothing and is tolerable only with positive verification
-  // from the other endpoint. Any actual HTTP or payload error above still causes Retry.
-  if (blockedProbe && !verified) throw blockedProbe;
-  if (!context.required && !verified) return { kind: 'unmanaged' };
+  const unverifiedCrossOriginBrowser = blockedProbe ? true : undefined;
+  if (!verified) {
+    // Without provisioning, the browser may start a legacy pairing, but only the Mac can
+    // authorize a v2 invite after independently checking ownership without CORS.
+    if (!context.required) return { kind: 'unmanaged', unverifiedCrossOriginBrowser };
+    if (blockedProbe) throw blockedProbe;
+  }
 
   const response = connections.status === 'fulfilled' ? connections.value : { connections: [] };
   if (!Array.isArray(response?.connections)) throw new Error('Invalid Local MindRoom connections.');
@@ -181,14 +184,14 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
     namespaces,
     hasExemptConnection,
     hostedOwnedAgents: hostedOwnedAgents ?? new Map(),
-    unverifiedCrossOriginBrowser: blockedProbe ? true : undefined,
+    unverifiedCrossOriginBrowser,
   };
 };
 
 type CacheEntry = {
   pending: Promise<Policy>;
   decisions: Map<string, OwnedAgent | null>;
-  at?: number;
+  expiresAt?: number;
 };
 const cache = new Map<string, CacheEntry>();
 
@@ -201,7 +204,7 @@ onLocalMindroomConnectionsChanged(invalidateAgentOwnershipCache);
 
 const freshPolicy = (key: string) => {
   const cached = cache.get(key);
-  return cached && (cached.at === undefined || Date.now() - cached.at < POLICY_TTL)
+  return cached && (cached.expiresAt === undefined || Date.now() < cached.expiresAt)
     ? cached
     : undefined;
 };
@@ -216,7 +219,7 @@ const readPolicy = (context: Context): CacheEntry => {
   cache.set(context.key, entry);
   void entry.pending.then(
     () => {
-      entry.at = Date.now();
+      entry.expiresAt = Date.now() + POLICY_TTL;
     },
     () => {
       if (cache.get(context.key) === entry) cache.delete(context.key);
@@ -233,10 +236,9 @@ const resolveCandidateOwnership = async (
 ): Promise<ReadonlyMap<string, OwnedAgent>> => {
   signal.throwIfAborted();
   const owned = new Map<string, OwnedAgent>();
-  const relayFlags =
-    policy.kind === 'enforced' && policy.unverifiedCrossOriginBrowser
-      ? ({ unverifiedCrossOriginBrowser: true } as const)
-      : {};
+  const relayFlags = policy.unverifiedCrossOriginBrowser
+    ? ({ unverifiedCrossOriginBrowser: true } as const)
+    : {};
   const exempt = { ...relayFlags, owned: true, source: 'exempt' } as const;
   const exemptCandidates: { userId: string; localpart: string }[] = [];
   for (const userId of userIds) {
@@ -249,7 +251,7 @@ const resolveCandidateOwnership = async (
     const localpart = getMxIdLocalPart(userId)?.toLowerCase();
     if (!localpart || !isLocalDesktopAgentCandidate(userId, context.userId)) continue;
     if (policy.kind === 'unmanaged') {
-      owned.set(userId, { owned: true, source: 'unmanaged' });
+      owned.set(userId, { ...relayFlags, owned: true, source: 'unmanaged' });
       continue;
     }
     const rest = localpart.slice(AGENT_USERNAME_PREFIX.length);
@@ -300,13 +302,19 @@ const resolveCandidateOwnership = async (
   return owned;
 };
 
-const readDecisions = (entry: CacheEntry, userIds: readonly string[]) => {
+type ReadyOwnershipView = {
+  kind: 'ready';
+  owned: ReadonlyMap<string, OwnedAgent>;
+  expiresAt?: number;
+};
+
+const readyView = (entry: CacheEntry, userIds: readonly string[]): ReadyOwnershipView => {
   const owned = new Map<string, OwnedAgent>();
   for (const userId of userIds) {
     const decision = entry.decisions.get(userId);
     if (decision) owned.set(userId, decision);
   }
-  return owned;
+  return { kind: 'ready', owned, expiresAt: entry.expiresAt };
 };
 
 const readOwnership = async (context: Context, userIds: readonly string[], signal: AbortSignal) => {
@@ -317,7 +325,7 @@ const readOwnership = async (context: Context, userIds: readonly string[], signa
     signal.throwIfAborted();
     for (const userId of unchecked) entry.decisions.set(userId, owned.get(userId) ?? null);
   }
-  return readDecisions(entry, userIds);
+  return readyView(entry, userIds);
 };
 
 export const requireOwnedAgent = async (
@@ -335,7 +343,7 @@ export const requireOwnedAgent = async (
           [agentUserId],
           signal
         )
-      : await readOwnership(context, [agentUserId], signal);
+      : (await readOwnership(context, [agentUserId], signal)).owned;
     const result = owned.get(agentUserId);
     if (!result) throw new Error(UNOWNED);
     return result;
@@ -370,16 +378,14 @@ export const accessibleAgents = <T extends Candidate>(
     ({ userId }) => owned?.has(userId) || findPairedController(snapshot, userId, requesterId)
   );
 
-type OwnershipView =
-  | { kind: 'loading' | 'error'; owned?: undefined }
-  | { kind: 'ready'; owned: ReadonlyMap<string, OwnedAgent> };
+type OwnershipView = { kind: 'loading' | 'error'; owned?: undefined } | ReadyOwnershipView;
 
 const cachedView = (mx: MatrixClient, candidateKey: string): OwnershipView | undefined => {
   try {
     const entry = freshPolicy(requestContext(mx).key);
     const userIds = candidateKey.split('\0');
     if (entry && userIds.every((userId) => entry.decisions.has(userId)))
-      return { kind: 'ready', owned: readDecisions(entry, userIds) };
+      return readyView(entry, userIds);
     return undefined;
   } catch {
     // Let the async check surface a missing or invalid session as an error.
@@ -401,12 +407,17 @@ export function useAgentOwnership(
   useEffect(() => {
     if (!enabled || !candidateKey) return undefined;
     let current: AbortController;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     const load = () => {
       current?.abort();
+      clearTimeout(expiryTimer);
       const controller = new AbortController();
       current = controller;
       const publish = (view: OwnershipView) => {
-        if (!controller.signal.aborted) setResult({ mx, candidateKey, view });
+        if (controller.signal.aborted) return;
+        setResult({ mx, candidateKey, view });
+        if (view.kind === 'ready' && view.expiresAt !== undefined)
+          expiryTimer = setTimeout(load, Math.max(0, view.expiresAt - Date.now()));
       };
       const cached = cachedView(mx, candidateKey);
       if (cached) {
@@ -414,16 +425,13 @@ export function useAgentOwnership(
         return;
       }
       publish({ kind: 'loading' });
-      void withDeadline(async (signal) => {
+      void withDeadline<OwnershipView>(async (signal) => {
         const context = requestContext(mx);
         const candidates = candidateKey.split('\0');
         if (!candidates.some((userId) => canCheckDesktopAgent(userId, context.userId)))
-          return new Map<string, OwnedAgent>();
+          return { kind: 'ready', owned: new Map() };
         return readOwnership(context, candidates, signal);
-      }, controller.signal).then(
-        (owned) => publish({ kind: 'ready', owned }),
-        () => publish({ kind: 'error' })
-      );
+      }, controller.signal).then(publish, () => publish({ kind: 'error' }));
     };
     const refresh = (userId?: string) => {
       if (userId === undefined || userId === mx.getUserId()) load();
@@ -432,6 +440,7 @@ export function useAgentOwnership(
     load();
     return () => {
       current.abort();
+      clearTimeout(expiryTimer);
       unsubscribe();
     };
   }, [candidateKey, enabled, mx]);

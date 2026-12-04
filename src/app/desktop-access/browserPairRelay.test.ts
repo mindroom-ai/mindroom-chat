@@ -529,10 +529,11 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
     expect(mac.listenerCount()).toBe(0);
   });
 
-  it.each(['local', 'partial browser verification', 'hosted custom ID'] as const)(
+  it.each(['local', 'blocked', 'partial browser verification', 'hosted custom ID'] as const)(
     'completes a browser-to-Mac invite with %s',
     async (mode) => {
       const hostedAgent = mode === 'hosted custom ID';
+      const blocked = mode === 'blocked';
       const partial = mode === 'partial browser verification';
       const version = mode === 'local' ? 1 : 2;
       const agentName = hostedAgent ? 'studio' : 'general';
@@ -577,6 +578,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       );
       if (version === 2) {
         provision.mockImplementation(async (url) => {
+          if (blocked) throw new TypeError('CORS blocked');
           const path = String(url);
           if (path.endsWith('/owned-agents')) {
             if (partial) throw new TypeError('CORS blocked');
@@ -644,7 +646,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const states: RelayPairState[] = [];
       const relayPromise = relayPairToMac(
         browser.mx,
-        { device_id: MAC_DEVICE.deviceId, label: 'Bas MacBook Pro', updated_at: 1_700_000_000_000 },
+        { device_id: MAC_DEVICE.deviceId, label: 'Test Mac', updated_at: 1_700_000_000_000 },
         agentDevice.userId,
         hostedAgent ? 'z.alice.studio' : agentName,
         (state) => states.push(state)
@@ -657,7 +659,7 @@ describe('DesktopMacRelayFeature security and Browser-to-Mac relay flows', () =>
       const incoming = store.get(incomingPairInviteAtom)!;
       expect(incoming.invite).toMatchObject({ v: version, agent_name: agentName });
       if (version === 2) {
-        expect(provision).toHaveBeenCalledTimes(hostedAgent ? 2 : 3);
+        expect(provision).toHaveBeenCalledTimes(partial ? 3 : 2);
         expect(verifyOnMac).toHaveBeenCalledWith(
           expect.objectContaining({ url: `${homeserver}/v1/local-mindroom/connections` })
         );

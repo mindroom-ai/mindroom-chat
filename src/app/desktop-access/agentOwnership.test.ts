@@ -291,9 +291,23 @@ describe('desktop agent ownership', () => {
     expect(listingCalls()).toHaveLength(2);
   });
 
-  it('fails closed without a successful probe, including when the other probe returned 404', async () => {
+  it.each([0, 404, 405])(
+    'allows a v2 invite when an optional browser listing is blocked and the other probe returns %i',
+    async (status) => {
+      listing = () => {
+        throw new TypeError('Failed to fetch');
+      };
+      hostedListing = status === 0 ? listing : () => httpError(status);
+      await expect(requireOwnedAgent(selfHosted, safe)).resolves.toMatchObject({
+        source: 'unmanaged',
+        unverifiedCrossOriginBrowser: true,
+      });
+      await expect(requireOwnedAgent(selfHosted, customAgent)).rejects.toThrow(/does not belong/);
+    }
+  );
+
+  it('fails closed on blocked probes when provisioning is required or same-origin', async () => {
     request.mockRejectedValue(new TypeError('Failed to fetch'));
-    await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toMatchObject({ status: 0 });
     await expect(requireOwnedAgent(hosted, code, force)).rejects.toMatchObject({ status: 0 });
     vi.mocked(getClientConfig).mockReturnValue({
       sidebar: { mindRoomProvisioningUrl: 'https://example.org' },
@@ -305,12 +319,14 @@ describe('desktop agent ownership', () => {
     await expect(
       requireOwnedAgent(here, `@mindroom_code:${globalThis.location.host}`, force)
     ).rejects.toMatchObject({ status: 0 });
-    expect(mintToken).toHaveBeenCalledTimes(4);
-    request.mockImplementation(async (url) => {
-      if (String(url).endsWith('/owned-agents')) return httpError(404);
+  });
+
+  it('does not fall back when a blocked browser probe is paired with an HTTP error', async () => {
+    listing = () => {
       throw new TypeError('Failed to fetch');
-    });
-    await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toMatchObject({ status: 0 });
+    };
+    hostedListing = () => httpError(503);
+    await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toMatchObject({ status: 503 });
   });
 
   it('fails closed when Electron or Capacitor cannot reach optional provisioning', async () => {
@@ -522,6 +538,39 @@ describe('desktop agent ownership', () => {
     await waitFor(() => expect(passive.result.current.owned?.has(code)).toBe(false));
     expect(listingCalls()).toHaveLength(3);
   });
+
+  it.each([false, true])(
+    'refreshes a mounted room when the policy expires (candidate already cached: %s)',
+    async (alreadyCached) => {
+      vi.useFakeTimers();
+      hostedListing = () => ownedAgents();
+      if (alreadyCached) {
+        await expect(requireOwnedAgent(selfHosted, customAgent)).rejects.toThrow(/does not belong/);
+      } else {
+        await requireOwnedAgent(selfHosted, localAgent);
+      }
+      await vi.advanceTimersByTimeAsync(60_000);
+      hostedListing = () => ownedAgents([customAgent, 'studio']);
+      const { result, unmount } = renderHook(() =>
+        useAgentOwnership(selfHosted, [{ userId: customAgent }])
+      );
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(result.current.kind).toBe('ready');
+      expect(result.current.owned?.has(customAgent)).toBe(false);
+      expect(listingCalls()).toHaveLength(1);
+
+      await act(() => vi.advanceTimersByTimeAsync(239_999));
+      expect(result.current.owned?.has(customAgent)).toBe(false);
+      expect(listingCalls()).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(result.current.owned?.get(customAgent)).toMatchObject({ agentName: 'studio' });
+      expect(listingCalls()).toHaveLength(2);
+
+      unmount();
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(listingCalls()).toHaveLength(2);
+    }
+  );
 
   it.each([3, 65])(
     'batches %i usernames including plain exempt names with one SDK-issued OpenID token',
