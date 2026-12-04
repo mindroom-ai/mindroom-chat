@@ -332,8 +332,11 @@ importBeforeTests(() => import('./RoomInput'));
 
 describe('composer', () => {
   it('guards the pending Send, keeps the draft on a chunk failure and retries it', async () => {
-    const chunk = Promise.withResolvers<typeof import('../rich-text/markdown/markdownEngine')>();
-    vi.doMock('../rich-text/markdown/markdownEngine', () => chunk.promise);
+    let rejectChunk!: (error: Error) => void;
+    const chunk = new Promise<never>((_, reject) => {
+      rejectChunk = reject;
+    });
+    vi.doMock('../rich-text/markdown/markdownEngine', () => chunk);
     const document = [{ type: 'paragraph', children: [{ text: '__keep me__' }] }];
     state.markdown = true;
     state.plainText = '__keep me__';
@@ -347,7 +350,7 @@ describe('composer', () => {
       expect(state.startSendSession).not.toHaveBeenCalled();
       const failure = new Error('Markdown chunk offline');
       await act(async () => {
-        chunk.reject(failure);
+        rejectChunk(failure);
         expect(await first).toMatchObject({ cause: failure });
       });
       expect(state.resetEditor).not.toHaveBeenCalled();

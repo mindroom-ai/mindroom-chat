@@ -226,18 +226,21 @@ describe('useRoomInputVoice mid-turn mode', () => {
 
   it('claims voice and its text draft synchronously, restoring them if Markdown fails', async () => {
     const { store, getVoice, resetText, restoreText, startSendSession } = setup();
-    const formatting = Promise.withResolvers<string>();
+    let rejectFormatting!: (error: Error) => void;
+    const formatting = new Promise<never>((_, reject) => {
+      rejectFormatting = reject;
+    });
     // The recording's stop and the draft reset happen before the Markdown promise settles.
     await act(async () => {
       const sending = getVoice().sendAtPress(
-        () => ({ ...captionDraft('__caption__'), format: () => formatting.promise }),
+        () => ({ ...captionDraft('__caption__'), format: () => formatting }),
         false
       );
       expect(store.get(liveCaptureAtom)).toBeUndefined();
       expect(store.get(voiceAutoSendPendingAtom)).toBe(true);
       expect(resetText).toHaveBeenCalledOnce();
       expect(startSendSession).not.toHaveBeenCalled();
-      formatting.reject(new Error('Markdown unavailable'));
+      rejectFormatting(new Error('Markdown unavailable'));
       await sending;
     });
     expect(restoreText).toHaveBeenCalledWith(ROOM_ID, expect.any(Array), THREAD_ID);
