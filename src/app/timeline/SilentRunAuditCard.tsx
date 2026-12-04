@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { Button } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { formatWorkDuration } from '../lib/time';
@@ -31,7 +30,6 @@ import { DashedTimelineDisclosure } from './MembershipBreak';
 import * as css from './TurnBreak.css';
 
 const DEFAULT_RUNS = 10;
-const AUDIT_ACTION = { size: '300', fill: 'None', variant: 'Secondary' } as const;
 const summarizeAudit = (run: SilentRun, viewerId?: string) => {
   const calls: ((ToolTraceEvent & { name: string }) | undefined)[] = [];
   const outstanding = new Map<string, number[]>();
@@ -64,32 +62,54 @@ const summarizeAudit = (run: SilentRun, viewerId?: string) => {
       : run.sender;
   return {
     run,
+    title: run.description ?? run.taskId,
     senderLabel,
+    errors: calls.filter((call) => call?.is_error === true).length,
     calls: calls.flatMap((call, index) => (call ? [[index, call] as const] : [])),
   };
 };
 type Audit = ReturnType<typeof summarizeAudit>;
 const started = (run: SilentRun, locale: string) =>
   new Date(run.startedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+const duration = (run: SilentRun, locale: string) =>
+  formatWorkDuration(run.endedAt - run.startedAt, locale);
+const MIDDOT = ' · ';
+const Dot = () => <span aria-hidden>·</span>;
 
-function SilentRunAuditCard({ run, calls, senderLabel }: Audit) {
+function SilentRunAuditCard({
+  run,
+  calls,
+  title,
+  senderLabel,
+  embedded,
+  showSender = true,
+}: Audit & {
+  embedded?: boolean;
+  showSender?: boolean;
+}) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
   const info = getAiRunInfo(run.content);
   const tokens = info && getAiRunTokenParts(info)?.total;
-  const usage = [
+  const metadata = [
+    !embedded && started(run, locale),
+    !embedded && duration(run, locale),
     info && getAiRunCompactModelLabel(info),
     tokens && t('mindroomUi.messages.compactionSeam.value.tokens', { n: tokens }),
     info?.costUsd !== undefined && formatCostUsd(info.costUsd, locale),
   ].filter(Boolean);
   return (
-    <div className={css.AuditCard} data-silent-run-card="">
-      <div>
-        <strong>
-          <bdi>{run.description ?? run.taskId}</bdi>
-        </strong>
-        {' · '}
-        <bdi>{senderLabel}</bdi>{' '}
+    <div
+      className={embedded ? `${css.AuditCard} ${css.AuditInset}` : css.AuditCard}
+      data-silent-run-card=""
+    >
+      <div className={css.AuditLine}>
+        {!embedded && (
+          <strong>
+            <bdi>{title}</bdi>
+          </strong>
+        )}
+        {showSender && <bdi className={css.AuditMuted}>{senderLabel}</bdi>}
         <span className={css.AuditOutcome}>
           {t(
             run.outcome === 'no_report'
@@ -98,70 +118,103 @@ function SilentRunAuditCard({ run, calls, senderLabel }: Audit) {
           )}
         </span>
       </div>
-      <div className={css.AuditMuted}>
-        <bdi>{started(run, locale)}</bdi>
-        {' · '}
-        {formatWorkDuration(run.endedAt - run.startedAt, locale)}
-      </div>
-      {usage.length > 0 && (
-        <div className={css.AuditMuted}>
-          <bdi>{usage.join(' · ')}</bdi>
-        </div>
-      )}
-      <div>
-        {t('roomSchedules.taskId')}
-        {': '}
-        <bdi>
-          <code>{run.taskId}</code>
-        </bdi>{' '}
-        <StepCopyButton text={run.taskId} copyLabel={t('roomSchedules.copyId')} />
+      <div className={css.AuditMeta}>
+        {metadata.length > 0 && (
+          <>
+            <bdi>{metadata.join(MIDDOT)}</bdi>
+            <Dot />
+          </>
+        )}
+        <span className={css.AuditId}>
+          <bdi>
+            <code>{run.taskId}</code>
+          </bdi>
+          <StepCopyButton text={run.taskId} copyLabel={t('roomSchedules.copyId')} />
+        </span>
       </div>
       {run.prompt && (
         <div dir="auto" className={css.AuditPrompt}>
           {run.prompt}
         </div>
       )}
+      {calls.length > 0 && (
+        <div className={css.AuditTools}>
+          {calls.map(([id, call]) => {
+            const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
+            return (
+              <LiveStepRow
+                key={id}
+                state={
+                  call.is_error === true
+                    ? 'failed'
+                    : call.type === 'tool_call_started'
+                      ? 'waiting'
+                      : 'done'
+                }
+                toolName={call.name}
+                arg={extractPrimaryArg(args)}
+                detailText={extractStepDetail(call.name, args)}
+                startedAt={toolStartedAt(call)}
+                endedAt={toolEndedAt(call)}
+                output={normalizeToolOutput(call.progress)}
+                result={normalizeToolOutput(call.result_preview)}
+              />
+            );
+          })}
+        </div>
+      )}
       {run.truncated && (
         <div className={css.AuditMuted}>{t('mindroomUi.messages.silentRun.truncated')}</div>
       )}
-      {calls.map(([id, call]) => {
-        const args = typeof call.args_preview === 'string' ? call.args_preview : undefined;
-        return (
-          <LiveStepRow
-            key={id}
-            state={
-              call.is_error === true
-                ? 'failed'
-                : call.type === 'tool_call_started'
-                  ? 'waiting'
-                  : 'done'
-            }
-            toolName={call.name}
-            arg={extractPrimaryArg(args)}
-            detailText={extractStepDetail(call.name, args)}
-            startedAt={toolStartedAt(call)}
-            endedAt={toolEndedAt(call)}
-            output={normalizeToolOutput(call.progress)}
-            result={normalizeToolOutput(call.result_preview)}
-          />
-        );
-      })}
     </div>
   );
 }
 
-function AuditRunRow({ audit }: { audit: Audit }) {
-  const { run } = audit;
+function AuditRunRow({
+  audit,
+  sharedTitle,
+  sharedSender,
+}: {
+  audit: Audit;
+  sharedTitle?: string;
+  sharedSender?: string;
+}) {
+  const { run, title, calls, errors } = audit;
+  const { t } = useTranslation();
   const locale = useAppLanguageCode();
   const [open, setOpen] = usePersistedDisclosure(`${DISCLOSURE_KEY_PREFIX}silent-card:${run.id}`);
   return (
-    <div>
-      <Button {...AUDIT_ACTION} aria-expanded={open} onClick={() => setOpen(!open)}>
-        <bdi>{run.description ?? run.taskId}</bdi>
-        {' · '}
-        <bdi>{started(run, locale)}</bdi>
-      </Button>
-      {open && <SilentRunAuditCard {...audit} />}
+    <div className={css.AuditItem}>
+      <button
+        type="button"
+        className={css.AuditRowButton}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <span className={css.AuditMeta}>
+          {!sharedTitle && (
+            <>
+              <bdi>{title}</bdi>
+              <Dot />
+            </>
+          )}
+          <bdi>{started(run, locale)}</bdi>
+        </span>
+        <span className={css.AuditRowStats}>
+          <bdi>{duration(run, locale)}</bdi>
+          {errors > 0 ? (
+            <span className={css.AuditRowError}>
+              {t('mindroomUi.messages.silentRun.errors', { count: errors })}
+            </span>
+          ) : calls.length > 0 ? (
+            t('mindroomUi.backgroundJobs.tools', { count: calls.length })
+          ) : null}
+          <span className={css.Chevron} aria-hidden>
+            {open ? '▾' : '▸'}
+          </span>
+        </span>
+      </button>
+      {open && <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />}
     </div>
   );
 }
@@ -182,17 +235,21 @@ export function SilentRunBreak({
   const [all, setAll] = useState(false);
   const audits = useMemo(() => runs.map((run) => summarizeAudit(run, viewerId)), [runs, viewerId]);
   const count = audits.length;
-  const only = count === 1 ? audits[0] : undefined;
-  const errors = audits.reduce(
-    (total, { calls }) => total + calls.filter(([, call]) => call.is_error === true).length,
-    0
-  );
+  const first = audits[0];
+  const only = count === 1 ? first : undefined;
+  const sharedTitle =
+    first && audits.every(({ title }) => title === first.title) ? first.title : undefined;
+  const sharedSender =
+    sharedTitle && first && audits.every(({ senderLabel }) => senderLabel === first.senderLabel)
+      ? first.senderLabel
+      : undefined;
+  const errors = audits.reduce((total, audit) => total + audit.errors, 0);
   const label = (
     <>
       {t('mindroomUi.messages.silentRun.checks', { count })}
       {only && (
         <>
-          {' · '}
+          {MIDDOT}
           <bdi>{only.run.description ?? only.senderLabel}</bdi>
         </>
       )}
@@ -208,7 +265,7 @@ export function SilentRunBreak({
         suffix={
           errors > 0 && (
             <span className={css.AuditError}>
-              {'· '}
+              {MIDDOT}
               {t('mindroomUi.messages.silentRun.errors', { count: errors })}
             </span>
           )
@@ -220,16 +277,32 @@ export function SilentRunBreak({
             <SilentRunAuditCard {...only} />
           ) : (
             <>
+              {sharedTitle && (
+                <div className={css.AuditGroupHeader}>
+                  <bdi>{sharedTitle}</bdi>
+                  {sharedSender && (
+                    <>
+                      {MIDDOT}
+                      <bdi>{sharedSender}</bdi>
+                    </>
+                  )}
+                </div>
+              )}
               {audits
                 .slice(all ? 0 : -DEFAULT_RUNS)
                 .reverse()
                 .map((audit) => (
-                  <AuditRunRow key={audit.run.id} audit={audit} />
+                  <AuditRunRow
+                    key={audit.run.id}
+                    audit={audit}
+                    sharedTitle={sharedTitle}
+                    sharedSender={sharedSender}
+                  />
                 ))}
               {!all && count > DEFAULT_RUNS && (
-                <Button {...AUDIT_ACTION} onClick={() => setAll(true)}>
+                <button type="button" className={css.AuditFooter} onClick={() => setAll(true)}>
                   {t('mindroomUi.messages.silentRun.showAll', { count })}
-                </Button>
+                </button>
               )}
             </>
           )}

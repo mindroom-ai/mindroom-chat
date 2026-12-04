@@ -1563,7 +1563,7 @@
         "errors_other": "{{count, number}} टूल त्रुटियाँ",
         "showAll": "सभी {{count, number}} रन दिखाएँ",
         "noReport": "कोई रिपोर्ट नहीं",
-        "suppressed": "रिपोर्ट रोकी गई",
+        "suppressed": "हुक ने छिपाया",
         "truncated": "कुछ विवरण काट दिए गए हैं।"
       },
       "membershipFold": {

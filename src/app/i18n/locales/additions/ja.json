@@ -1530,7 +1530,7 @@
         "errors_other": "ツールエラー {{count, number}} 件",
         "showAll": "全 {{count, number}} 件の実行を表示",
         "noReport": "報告なし",
-        "suppressed": "報告を抑制",
+        "suppressed": "フックで非表示",
         "truncated": "一部の詳細は省略されています。"
       },
       "membershipFold": {

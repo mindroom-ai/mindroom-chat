@@ -166,6 +166,9 @@ type FoldOptions = {
    * membership events): `getAbsoluteIndex` gives the place of the fold's last event.
    */
   isFoldBreak?: (index: number) => boolean;
+  /** Silent audit folds display their own date, unlike membership breaks. */
+  isDatedFold?: (index: number) => boolean;
+  getEventBeforeWindow?: () => MatrixEvent | undefined;
 };
 
 /** The next row with output after `index`, or undefined past the loaded events. */
@@ -195,11 +198,9 @@ const nextRowIndex = (
  * edge of the window is read from the loaded rows past it, so a row shows or folds the same
  * wherever the window starts or ends.
  *
- * A closed fold's break stands for rows that do not show: it takes no date divider and no place
- * in a group or a reply run, and the row above the next row stays the one above the fold, so a
- * day that changed inside the fold shows above the next row. With no row above it, the fold's
- * first event stands for that row. The unread divider goes above the break when the read marker
- * is before the fold's last event.
+ * A closed break does not join an author group or reply run. Membership breaks leave the date
+ * divider to the next row; silent audit breaks can display the date themselves. The unread
+ * divider goes above a break only if it has a loaded timeline position for the read marker.
  */
 export const foldTimelineRowContexts = ({
   indexes,
@@ -211,6 +212,8 @@ export const foldTimelineRowContexts = ({
   isQuietMarker: readsAsQuietMarker = () => false,
   joinsQuietRun = () => true,
   isFoldBreak = () => false,
+  isDatedFold = () => false,
+  getEventBeforeWindow,
 }: FoldOptions): Map<number, TimelineRowContext> => {
   const contexts = new Map<number, TimelineRowContext>();
   const firstIndex = indexes[0];
@@ -250,7 +253,7 @@ export const foldTimelineRowContexts = ({
   // the next. Without one (-1), the row before these rows stands for it: a read marker above that
   // row puts no unread divider over the first row here.
   let before = previousRowIndex(firstIndex);
-  while (before >= 0 && (isBreakRow(before) || isMarkerRow(before))) {
+  while (before >= 0 && ((isBreakRow(before) && !isDatedFold(before)) || isMarkerRow(before))) {
     before = previousRowIndex(before);
   }
   // The window's last row, or the last marker of the run it ends in.
@@ -286,9 +289,13 @@ export const foldTimelineRowContexts = ({
     if (event?.getId() && !isSkipped(event) && isFoldBreak(index)) {
       endQuietRun();
       const absoluteIndex = getAbsoluteIndex?.(index);
+      const dated = isDatedFold(index);
+      const previous = dated
+        ? (getEvent(previousRowIndex(index)) ?? getEventBeforeWindow?.())
+        : undefined;
       contexts.set(index, {
         collapse: false,
-        dayDivider: false,
+        dayDivider: !!previous && !inSameDay(previous.getTs(), event.getTs()),
         unreadDivider: shouldRenderUnreadDividerAt({
           readUptoAbsoluteIndex,
           eventAbsoluteIndex: absoluteIndex,
@@ -296,7 +303,10 @@ export const foldTimelineRowContexts = ({
         }),
       });
       if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
-      above ??= event;
+      if (dated) {
+        above = event;
+        dayChanged = false;
+      } else above ??= event;
       aboveHasRow = false;
       replyRun = {};
     } else if (event?.getId() && !isSkipped(event)) {

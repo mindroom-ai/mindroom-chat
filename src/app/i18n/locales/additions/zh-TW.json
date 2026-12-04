@@ -1530,7 +1530,7 @@
         "errors_other": "{{count, number}} 個工具錯誤",
         "showAll": "顯示全部 {{count, number}} 次執行",
         "noReport": "無報告",
-        "suppressed": "已抑制報告",
+        "suppressed": "由 Hook 隱藏",
         "truncated": "部分詳細資料已截斷。"
       },
       "membershipFold": {

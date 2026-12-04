@@ -23,7 +23,7 @@ import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { Text, color, config } from 'folds';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
-import { today, timeDayMonthYear, yesterday } from '../lib/time';
+import { inSameDay, today, timeDayMonthYear, yesterday } from '../lib/time';
 import { VirtualTile } from '../ui/VirtualTile';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
@@ -44,6 +44,7 @@ import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import type { RecalibrateFilterOpts, Timeline } from '../event-store/timeline/timelinePagination';
 import {
   columnWrapCharsForWidth,
+  DAY_DIVIDER_ESTIMATE_PX,
   estimateRoomRowHeight,
   estimateThreadRowHeight,
 } from './timelineRowEstimate';
@@ -182,6 +183,21 @@ const THREAD_ONE_LINE_ESTIMATE_PX = { compact: 28, comfortable: 30 } as const;
 /** A turn's break (`TurnBreak`): its pill and the padding around it. */
 const TURN_BREAK_ESTIMATE_PX = 42;
 const SILENT_BREAK_ESTIMATE_PX = 26 + ROOM_ROW_UNMEASURED_PX;
+const estimateSilentBreak = (event: MatrixEvent, above: MatrixEvent | undefined) =>
+  SILENT_BREAK_ESTIMATE_PX +
+  (above && !inSameDay(above.getTs(), event.getTs()) ? DAY_DIVIDER_ESTIMATE_PX : 0);
+
+const previousVisible = (
+  get: (index: number) => MatrixEvent | undefined,
+  index: number,
+  hidden: (event: MatrixEvent) => boolean = isRowlessTimelineEvent
+) => {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const event = get(i);
+    if (event && !hidden(event)) return event;
+  }
+  return undefined;
+};
 
 /**
  * The virtual list's row sizes and keys for this render. Room indexes follow the leading room
@@ -242,14 +258,17 @@ export const timelineRowSizing = (o: {
         rowIndex === undefined ? undefined : (o.activeRangeRef?.current.start ?? 0) + rowIndex;
       const event = position === undefined ? undefined : rows[position];
       const membershipFold = event && o.membershipFoldsRef?.current.breaks.get(event.getId() ?? '');
-      if (membershipFold?.open === false) {
+      if (event && position !== undefined && membershipFold?.open === false) {
         const heldPx = o.renderedRoomRowsRef
           ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
           : 0;
         return heldPx > 0
           ? heldPx
           : 'runs' in membershipFold.fold
-            ? SILENT_BREAK_ESTIMATE_PX
+            ? estimateSilentBreak(
+                event,
+                previousVisible((i) => rows[i], position)
+              )
             : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
       }
       const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
@@ -285,24 +304,24 @@ export const timelineRowSizing = (o: {
         : THREAD_ONE_LINE_ESTIMATE_PX.comfortable;
     }
     const id = event.getId() ?? '';
-    if (o.silentRuns?.breaks.has(id)) return SILENT_BREAK_ESTIMATE_PX;
+    const silentFold = o.silentRuns?.breaks.has(id);
     if (o.hiddenIds?.has(id)) return 0;
     const open = o.turnFolds?.breaks.get(id)?.open;
     if (open === false) return TURN_BREAK_ESTIMATE_PX;
-    if (reactionOrEditEvent(event) || isRowlessTimelineEvent(event)) return 0;
-    let above: MatrixEvent | undefined;
-    if (o.threadEvents && eventIndex !== undefined) {
-      for (let prev = eventIndex - 1; prev >= 0; prev -= 1) {
-        const candidate = o.threadEvents[prev];
-        if (!candidate) continue;
+    if (!silentFold && (reactionOrEditEvent(event) || isRowlessTimelineEvent(event))) return 0;
+    const above = previousVisible(
+      (i) => o.threadEvents?.[i],
+      eventIndex ?? 0,
+      (candidate) => {
         const candidateId = candidate.getId() ?? '';
-        if (o.hiddenIds?.has(candidateId) || o.turnFolds?.breaks.get(candidateId)?.open === false) {
-          continue;
-        }
-        above = candidate;
-        break;
+        return (
+          !!o.hiddenIds?.has(candidateId) ||
+          o.turnFolds?.breaks.get(candidateId)?.open === false ||
+          (!!silentFold && isRowlessTimelineEvent(candidate))
+        );
       }
-    }
+    );
+    if (silentFold) return estimateSilentBreak(event, above);
     const row = estimateThreadRowHeight(event, above, {
       compact: o.compactLayout,
       wrapChars,
@@ -686,6 +705,18 @@ export const renderTimelineTiles = (p: {
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
     isFoldBreak: (index) => foldAt(getRowEvent(index))?.open === false,
+    isDatedFold: (index) => {
+      const fold = foldAt(getRowEvent(index))?.fold;
+      return !!fold && 'runs' in fold;
+    },
+    getEventBeforeWindow: threadId
+      ? undefined
+      : () =>
+          previousVisible(
+            (i) => p.roomRowEntries?.[i]?.event,
+            p.windowStart ?? 0,
+            (event) => isRowHidden(event) || isRowlessTimelineEvent(event)
+          ),
     getAbsoluteIndex: threadId ? undefined : getRoomAbsoluteIndex,
     readUptoAbsoluteIndex: threadId ? undefined : p.readUptoAbsoluteIndex,
     groupStartIndex: p.forkDivider?.index,
@@ -750,6 +781,7 @@ export const renderTimelineTiles = (p: {
         !!context?.quietRunIndexes?.includes(p.forkingDivider.index));
     return (
       <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
+        {silentRunFold && context?.dayDivider && <DayDivider ts={event.getTs()} />}
         <MemoizedTimelineRowContent
           tileKey={item.key}
           eventId={id}

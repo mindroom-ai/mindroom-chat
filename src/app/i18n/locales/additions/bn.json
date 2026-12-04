@@ -1563,7 +1563,7 @@
         "errors_other": "{{count, number}}টি টুল ত্রুটি",
         "showAll": "সব {{count, number}}টি রান দেখান",
         "noReport": "কোনো প্রতিবেদন নেই",
-        "suppressed": "প্রতিবেদন দমন করা হয়েছে",
+        "suppressed": "হুক দিয়ে লুকানো",
         "truncated": "কিছু বিবরণ ছাঁটাই করা হয়েছে।"
       },
       "membershipFold": {

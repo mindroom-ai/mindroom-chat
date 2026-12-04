@@ -1530,7 +1530,7 @@
         "errors_other": "도구 오류 {{count, number}}건",
         "showAll": "실행 {{count, number}}건 모두 표시",
         "noReport": "보고 없음",
-        "suppressed": "보고 억제됨",
+        "suppressed": "훅에서 숨김",
         "truncated": "일부 세부 정보가 잘렸습니다."
       },
       "membershipFold": {

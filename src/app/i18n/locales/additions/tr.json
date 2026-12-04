@@ -1563,7 +1563,7 @@
         "errors_other": "{{count, number}} araç hatası",
         "showAll": "{{count, number}} çalıştırmanın tümünü göster",
         "noReport": "Rapor yok",
-        "suppressed": "Rapor gizlendi",
+        "suppressed": "Hook ile gizlendi",
         "truncated": "Bazı ayrıntılar kısaltıldı."
       },
       "membershipFold": {

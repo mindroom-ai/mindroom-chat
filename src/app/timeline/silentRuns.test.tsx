@@ -55,6 +55,7 @@ import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useWindowKeepsNewestRow } from './roomTimelinePaginationWindow';
 import { SilentRunBreak } from './SilentRunAuditCard';
+import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
@@ -365,6 +366,36 @@ describe('silent scheduled audits', () => {
     expect(result.current.shown).toEqual(ids(existing));
   });
 
+  it('grows the initial room window once after its encrypted audits finish as a batch', async () => {
+    const { mx, room } = fixture();
+    const first = cipher('$batch-first', 10);
+    const last = cipher('$batch-last', 20);
+    const append = (item: MatrixEvent) =>
+      room.getUnfilteredTimelineSet().addLiveEvent(item, { addToState: false });
+    [first, last, event('$batch-tail', 30)].forEach(append);
+    const keys = [defer<void>(), defer<void>()];
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (item) => {
+      const key = item === first ? keys[0]! : keys[1]!;
+      await key.promise;
+      const clear = run(item.getId()!, item.getTs() - now);
+      await item.attemptDecryption({
+        decryptEvent: async () => ({ clearEvent: wire(clear) }),
+      } as never);
+      mx.emit(MatrixEventEvent.Decrypted, item);
+    });
+    const { result } = renderRoomAuditWindow(mx, room, 20);
+    const initial = result.current.timeline;
+    expect(decrypt.mock.calls.map(([item]) => item)).toEqual([first, last]);
+    expect(result.current.shown).toEqual(['$batch-tail']);
+    await act(async () => keys[0]!.resolve());
+    expect(first.getType()).toBe(SILENT_SCHEDULE_RUN_EVENT_TYPE);
+    expect(result.current.timeline).toBe(initial);
+    expect(result.current.shown).toEqual(['$batch-tail']);
+    await act(async () => keys[1]!.resolve());
+    expect(result.current.timeline.range).toEqual({ start: 0, end: 3 });
+    expect(result.current.shown).toEqual(['$batch-first', '$batch-last', '$batch-tail']);
+  });
+
   it('decrypts marked thread references in the initial room scan and in live arrivals without a history copy', async () => {
     const { mx, room } = fixture();
     const root = event(ROOT, 0);
@@ -531,6 +562,32 @@ describe('silent scheduled audits', () => {
     }
   );
 
+  it.each(['room', 'thread'])(
+    'estimates a day divider only when a %s audit begins a new day',
+    (surface) => {
+      const audit = run('$day-fold', new Date(2026, 10, 12, 12).getTime() - now);
+      const previous = (day: number) =>
+        event('$previous-day', new Date(2026, 10, day, 10).getTime() - now);
+      const estimate = (day: number) => {
+        const rows = [previous(day), audit];
+        const view = viewMembershipFolds(
+          [],
+          () => false,
+          planSilentRunFolds(rows, () => false)
+        );
+        return timelineRowSizing({
+          compactLayout: false,
+          ...(surface === 'thread'
+            ? { threadId: ROOT, threadEvents: rows, silentRuns: view }
+            : { roomRowsRef: { current: rows }, membershipFoldsRef: { current: view } }),
+        }).estimateSize(1);
+      };
+      const sameDay = estimate(12);
+      expect(sameDay).toBe(26.5);
+      expect(estimate(11)).toBe(sameDay + DAY_DIVIDER_ESTIMATE_PX);
+    }
+  );
+
   it.each([
     ['@visitor:example.org', '@visitor:example.org'],
     ['@mindroom_sample:elsewhere.org', '@mindroom_sample:elsewhere.org'],
@@ -694,14 +751,73 @@ describe('silent scheduled audits', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Show all 12 runs' }));
     expect(screen.getAllByRole('button', { name: /Sample check/ })).toHaveLength(12);
-    const item = screen.getByRole('button', { name: /Sample check \$0/ });
+    const item = screen.getByRole('button', { name: /Sample check \$0.*1 tool error/ });
+    const time = item.querySelectorAll('bdi')[1]?.textContent;
     fireEvent.click(item);
     expect(item.getAttribute('aria-expanded')).toBe('true');
     const row = within(item.parentElement!);
-    expect(row.getByText('Suppressed')).toBeTruthy();
+    expect(row.getByText('Hidden by hook')).toBeTruthy();
+    expect(row.getAllByText('Sample check $0')).toHaveLength(1);
+    expect(row.getAllByText(time!)).toHaveLength(1);
     expect(row.getByText('compare_samples')).toBeTruthy();
     fireEvent.click(item);
     expect(row.queryByText('compare_samples')).toBeNull();
+  });
+
+  it('shows a shared task and sender once and leaves only times and stats on its run buttons', () => {
+    const audit = (id: string, offset: number) =>
+      readSilentRun(
+        run(
+          id,
+          offset,
+          { description: 'Check sample battery' },
+          {
+            'io.mindroom.tool_trace': { version: 2, events: [{ tool_name: 'read_sample' }] },
+          }
+        )
+      )!;
+    render(
+      <SilentRunBreak runs={[audit('$same-first', 0), audit('$same-last', 60_000)]} viewerId={ME} />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /2 silent checks/ }));
+    const items = screen.getAllByRole('button', { name: /1 tool/ });
+    expect(items).toHaveLength(2);
+    expect(items[0]?.textContent).not.toContain('Check sample battery');
+    fireEvent.click(items[0]!);
+    expect(screen.getAllByText('Check sample battery')).toHaveLength(1);
+    expect(screen.getAllByText('@fixture')).toHaveLength(1);
+  });
+
+  it('publishes multiple relations pages only when complete without delaying live audits', async () => {
+    const { mx, room, live } = fixture();
+    const last = deferPage();
+    const first = cipher('$first-page', 20, reference());
+    const decode = mockAuditDecrypt(mx);
+    live.push(run('$initial-live', 30, {}, reference()));
+    const fetch = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({
+        chunk: [wire(first)],
+        next_batch: 'older',
+      })
+      .mockReturnValueOnce(last.promise);
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    expect(ids(result.current)).toEqual(['$initial-live']);
+    const initial = result.current;
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(decode).toHaveBeenCalledTimes(1);
+    expect(result.current).toBe(initial);
+    act(() => {
+      mx.emit(ClientEvent.Event, run('$new-live', 40, {}, reference()));
+    });
+    expect(ids(result.current)).toEqual(['$initial-live', '$new-live']);
+    await act(async () => last.resolve({ chunk: [wire(run('$last-page', 10, {}, reference()))] }));
+    expect(ids(result.current).sort()).toEqual([
+      '$first-page',
+      '$initial-live',
+      '$last-page',
+      '$new-live',
+    ]);
   });
 
   it('merges live events and paged Matrix references, filters after decryption, deduplicates and interleaves', async () => {
@@ -788,10 +904,10 @@ describe('silent scheduled audits', () => {
       .mockResolvedValueOnce({ chunk: [wire(old)], next_batch: 'older' })
       .mockReturnValueOnce(late.promise);
     const hook = renderHook(() => useThreadSilentRuns(room, ROOT));
-    await waitFor(() => expect(ids(hook.result.current)).toEqual(['$detached']));
-    expect(room.getKnownEvent('$detached')).toBe(hook.result.current[0]);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    const detached = room.getKnownEvent('$detached');
+    expect(detached).toBeDefined();
     expect(room.getTimelineForEvent('$detached')).toBeNull();
-    expect(fetch).toHaveBeenCalledTimes(2);
 
     const target = { redacts: '$detached' };
     const pending = event('~redaction', 40, 'm.room.redaction', target);
@@ -821,8 +937,7 @@ describe('silent scheduled audits', () => {
         })
       );
     });
-    expect(ids(hook.result.current)).toEqual(['$detached']);
-    expect(readSilentRun(hook.result.current[0]!)?.prompt).toBe('Sample details');
+    expect(readSilentRun(detached!)?.prompt).toBe('Sample details');
     act(() => {
       mx.emit(ClientEvent.Event, event('$redaction', 43, 'm.room.redaction', target));
     });
@@ -908,24 +1023,45 @@ describe('silent scheduled audits', () => {
   it('replaces detached history after a room timeline reset and drops results from the aborted page', async () => {
     const { mx, room } = fixture();
     const stale = run('$stale-audit', 10, {}, reference());
+    const redacted = run('$redacted-during-reset', 11, {}, reference());
     const late = run('$late-audit', 5, {}, reference());
     const fresh = run('$current-audit', 20, {}, reference());
     const inFlight = deferPage();
+    const refreshed = deferPage();
     const fetch = vi
       .spyOn(mx, 'fetchRelations')
-      .mockResolvedValueOnce({ chunk: [wire(stale)], next_batch: 'stale-cursor' })
+      .mockResolvedValueOnce({ chunk: [wire(stale), wire(redacted)] })
       .mockReturnValueOnce(inFlight.promise)
-      .mockResolvedValueOnce({ chunk: [wire(fresh)] });
+      .mockReturnValueOnce(refreshed.promise);
     const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
-    await waitFor(() => expect(ids(result.current)).toEqual(['$stale-audit']));
+    await waitFor(() =>
+      expect(ids(result.current)).toEqual(['$stale-audit', '$redacted-during-reset'])
+    );
+    const previous = result.current;
+    act(() => room.resetLiveTimeline('first-gap', null));
     expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.current).toBe(previous);
+    await act(async () => {
+      room.tryApplyRedaction(
+        new MatrixEvent({
+          ...wire(event('$redaction-during-reset', 12, 'm.room.redaction')),
+          redacts: redacted.getId(),
+        }),
+        [],
+        false
+      );
+    });
+    expect(ids(result.current)).toEqual(['$stale-audit']);
+    const afterRedaction = result.current;
     const signal = fetch.mock.calls[1]?.[4]?.abortSignal;
     act(() => room.resetLiveTimeline('new-gap', null));
     expect(signal?.aborted).toBe(true);
-    await waitFor(() => expect(ids(result.current)).toEqual(['$current-audit']));
+    expect(result.current).toBe(afterRedaction);
     expect(fetch.mock.calls[2]?.[4]).toMatchObject({ limit: 100 });
     expect(fetch.mock.calls[2]?.[4]?.from).toBeUndefined();
     await act(async () => inFlight.resolve({ chunk: [wire(late)] }));
+    expect(result.current).toBe(afterRedaction);
+    await act(async () => refreshed.resolve({ chunk: [wire(fresh), wire(redacted)] }));
     expect(ids(result.current)).toEqual(['$current-audit']);
     expect(room.getKnownEvent('$stale-audit')).toBeUndefined();
     expect(room.getKnownEvent('$late-audit')).toBeUndefined();
@@ -966,7 +1102,7 @@ describe('silent scheduled audits', () => {
       'older',
       'oldest',
     ]);
-    expect(ids(hook.result.current)).toEqual(['$recent', '$missing']);
+    expect(ids(hook.result.current)).toEqual(['$recent']);
     const staleSignal = fetch.mock.calls[3]?.[4]?.abortSignal;
     expect(staleSignal?.aborted).toBe(false);
     hook.rerender({ root: '$different' });

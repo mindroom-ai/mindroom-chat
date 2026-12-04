@@ -1530,7 +1530,7 @@
         "errors_other": "{{count, number}} 个工具错误",
         "showAll": "显示全部 {{count, number}} 次运行",
         "noReport": "无报告",
-        "suppressed": "报告已抑制",
+        "suppressed": "由钩子隐藏",
         "truncated": "部分详情已截断。"
       },
       "membershipFold": {

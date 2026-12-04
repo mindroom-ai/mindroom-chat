@@ -85,8 +85,14 @@ export function DashedTimelineDisclosure({
         aria-expanded={open}
         onClick={onToggle}
       >
-        <span className={silent ? css.SilentLabel : css.PillLabel}>{label}</span>
-        {suffix}
+        {silent ? (
+          <span className={css.PillLabelText}>
+            <span className={css.SilentLabel}>{label}</span>
+            {suffix}
+          </span>
+        ) : (
+          <span className={css.PillLabel}>{label}</span>
+        )}
         <span className={css.Chevron} aria-hidden>
           {open ? '▴' : '▾'}
         </span>

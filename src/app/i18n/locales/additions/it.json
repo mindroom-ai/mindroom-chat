@@ -1596,7 +1596,7 @@
         "errors_other": "{{count, number}} errori degli strumenti",
         "showAll": "Mostra tutte le {{count, number}} esecuzioni",
         "noReport": "Nessun rapporto",
-        "suppressed": "Rapporto soppresso",
+        "suppressed": "Nascosto dall’hook",
         "truncated": "Alcuni dettagli sono stati troncati."
       },
       "membershipFold": {

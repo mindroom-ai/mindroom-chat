@@ -1563,7 +1563,7 @@
         "errors_other": "{{count, number}} toolfouten",
         "showAll": "Alle {{count, number}} uitvoeringen tonen",
         "noReport": "Geen rapport",
-        "suppressed": "Rapport onderdrukt",
+        "suppressed": "Verborgen door hook",
         "truncated": "Sommige details zijn afgekapt."
       },
       "membershipFold": {

@@ -1530,7 +1530,7 @@
         "errors_other": "{{count, number}} galat alat",
         "showAll": "Tampilkan semua {{count, number}} eksekusi",
         "noReport": "Tidak ada laporan",
-        "suppressed": "Laporan ditahan",
+        "suppressed": "Disembunyikan oleh hook",
         "truncated": "Beberapa detail dipotong."
       },
       "membershipFold": {

@@ -1563,7 +1563,7 @@
         "errors_other": "{{count, number}} tool errors",
         "showAll": "Show all {{count, number}} runs",
         "noReport": "No report",
-        "suppressed": "Suppressed",
+        "suppressed": "Hidden by hook",
         "truncated": "Some details were truncated."
       },
       "membershipFold": {

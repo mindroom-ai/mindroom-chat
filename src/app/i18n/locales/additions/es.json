@@ -1596,7 +1596,7 @@
         "errors_other": "{{count, number}} errores de herramienta",
         "showAll": "Mostrar las {{count, number}} ejecuciones",
         "noReport": "Sin informe",
-        "suppressed": "Suprimido",
+        "suppressed": "Ocultado por el hook",
         "truncated": "Se han truncado algunos detalles."
       },
       "membershipFold": {

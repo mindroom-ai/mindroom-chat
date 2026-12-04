@@ -1596,7 +1596,7 @@
         "errors_other": "{{count, number}} erreurs d’outil",
         "showAll": "Afficher les {{count, number}} exécutions",
         "noReport": "Aucun rapport",
-        "suppressed": "Rapport masqué",
+        "suppressed": "Masqué par le hook",
         "truncated": "Certains détails ont été tronqués."
       },
       "membershipFold": {

@@ -1695,7 +1695,7 @@
         "errors_other": "⁨{{count, number}}⁩ خطأ في الأدوات",
         "showAll": "عرض كل عمليات التشغيل (⁨{{count, number}}⁩)",
         "noReport": "لا يوجد تقرير",
-        "suppressed": "تم حجب التقرير",
+        "suppressed": "حجبه الخطاف",
         "truncated": "تم اختصار بعض التفاصيل."
       },
       "membershipFold": {
