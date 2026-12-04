@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { MatrixClient, Room } from 'matrix-js-sdk';
 import type { ThreadModelContent } from '../matrix/protocol/threadModel';
 import type { Descendant } from 'slate';
-import { resolveTextMessage, type TextMessageDraft } from '../editor/messageOutput';
+import { composeEditorMessage, type TextMessageDraft } from '../editor/messageOutput';
 import { MarkdownLoadError } from '../rich-text/markdown/loadMarkdownEngine';
 import { Icon } from 'folds';
 import { IconButton } from '../ui/glass/GlassPrimitives';
@@ -427,8 +427,7 @@ export const useRoomInputVoice = ({
           store.set(voiceAutoSendPendingAtom, true);
         }
         voiceAutoSendInFlightRef.current = true;
-        const prepared = composerBundle?.textDraft && resolveTextMessage(composerBundle.textDraft);
-        const textContent = prepared instanceof Promise ? await prepared : prepared;
+        const textContent = await composeEditorMessage(composerBundle?.textDraft);
         ensureSameAccount();
         if (textContent) composerBundle?.onTextPrepared?.();
         const handOffRootModel = () => {

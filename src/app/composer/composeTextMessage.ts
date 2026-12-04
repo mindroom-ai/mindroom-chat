@@ -4,7 +4,7 @@ import { type MessageCommand, sendsAsTyped, takeMessageCommand } from '../editor
 import { BlockType } from '../editor/types';
 import {
   prepareEditorMessage,
-  resolveTextMessage,
+  composeEditorMessage,
   type TextMessageDraft,
 } from '../editor/messageOutput';
 
@@ -41,19 +41,16 @@ export const prepareTextMessage = (
     ? takeMessageCommand(editor.children)
     : { command: undefined, document: editor.children };
   const msgtype = (command && MSGTYPE_BY_COMMAND.get(command)) ?? MsgType.Text;
+  const asTyped = sendsAsTyped(command);
   return prepareEditorMessage(editor, document, msgtype, ownUserId, {
-    markdown: markdown && !sendsAsTyped(command),
-    asTyped: command === 'plain',
+    markdown: markdown && !asTyped,
+    asTyped,
     linkSchemes,
   });
 };
 
-export const composeTextMessage = async (
-  ...args: Parameters<typeof prepareTextMessage>
-): Promise<IContent | undefined> => {
-  const draft = prepareTextMessage(...args);
-  return draft && resolveTextMessage(draft);
-};
+export const composeTextMessage = async (...args: Parameters<typeof prepareTextMessage>) =>
+  composeEditorMessage(prepareTextMessage(...args));
 
 /** The message with `userId` among its intentional mentions, as a question to that agent is. */
 export const withMention = <T extends IContent>(content: T, userId: string): T => {

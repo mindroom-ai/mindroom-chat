@@ -47,8 +47,16 @@ export class MarkdownLoadError extends Error {
     super(`Markdown engine unavailable: ${outcome}`, { cause });
   }
 
+  get needsReload() {
+    return this.outcome === 'reloadNeeded';
+  }
+
+  static reload(): void {
+    void reloadForNewVersion().catch(() => undefined);
+  }
+
   get messageKey() {
-    return this.outcome === 'reloadNeeded'
+    return this.needsReload
       ? 'sharedUi.partUnavailable.reloadNeeded'
       : 'sharedUi.partUnavailable.failed';
   }

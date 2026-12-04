@@ -7,7 +7,7 @@ import { type Descendant, Editor, Transforms } from 'slate';
 import { ReactEditor } from 'slate-react';
 import { Box, Button, Spinner, Text, color, config } from 'folds';
 import { createParagraphElement, getPrevWorldRange } from '../../editor/utils';
-import { prepareEditorMessage, resolveTextMessage } from '../../editor/messageOutput';
+import { composeEditorMessage, prepareEditorMessage } from '../../editor/messageOutput';
 import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
 import {
   getMarkdownEngine,
@@ -31,7 +31,6 @@ import { settingsAtom } from '../../preferences/settings';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { mobileOrTablet } from '../../lib/user-agent';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
-import { reloadForNewVersion } from '../../config/appUpdate';
 import { trimReplyFromBody } from '../../matrix/room';
 import { buildEditContent } from './longEdit';
 import { useEditableContent } from './useEditableContent';
@@ -72,13 +71,13 @@ export const getEditedContent = async (
   msgtype: string,
   ownUserId?: string,
   linkSchemes?: readonly string[]
-): Promise<IContent | undefined> => {
-  const draft = prepareEditorMessage(editor, editor.children, msgtype, ownUserId, {
-    markdown,
-    linkSchemes,
-  });
-  return draft && resolveTextMessage(draft);
-};
+): Promise<IContent | undefined> =>
+  composeEditorMessage(
+    prepareEditorMessage(editor, editor.children, msgtype, ownUserId, {
+      markdown,
+      linkSchemes,
+    })
+  );
 
 /** True when saving would send the text the message already has. */
 export const isUnchanged = (before: Record<string, unknown>, after: IContent): boolean =>
@@ -90,8 +89,6 @@ export const isUnchanged = (before: Record<string, unknown>, after: IContent): b
 
 /** The message being edited, and what to do once the edit is saved or dropped. */
 type EditSession = { room: Room; mEvent: MatrixEvent; onDone: () => void };
-
-const reloadPage = () => void reloadForNewVersion().catch(() => undefined);
 
 function EditorButtons({
   busy,
@@ -253,7 +250,7 @@ function LoadedMessageEditor({
     [composing, emoticonMenuOpen, enterForNewline, onDone, save, saving]
   );
 
-  const needsReload = status instanceof MarkdownLoadError && status.outcome === 'reloadNeeded';
+  const needsReload = status instanceof MarkdownLoadError && status.needsReload;
   return (
     <Box direction="Column" gap="200" style={{ paddingBlock: config.space.S100 }}>
       {emoticonQuery && (
@@ -287,7 +284,7 @@ function LoadedMessageEditor({
         busy={saving}
         action={
           needsReload
-            ? { label: t('sharedUi.partUnavailable.reload'), onClick: reloadPage }
+            ? { label: t('sharedUi.partUnavailable.reload'), onClick: MarkdownLoadError.reload }
             : { label: t('featureUi.room.message.messageEditor.save'), onClick: () => void save() }
         }
         onCancel={onDone}
@@ -319,11 +316,8 @@ export function MessageEditor({ room, mEvent, onDone }: EditSession) {
       () => {
         if (!cancelled) setStatus('ready');
       },
-      (error: unknown) => {
-        if (!cancelled)
-          setStatus(
-            error instanceof MarkdownLoadError ? error : new MarkdownLoadError('failed', error)
-          );
+      (error: MarkdownLoadError) => {
+        if (!cancelled) setStatus(error);
       }
     );
     return () => {
@@ -355,8 +349,8 @@ export function MessageEditor({ room, mEvent, onDone }: EditSession) {
         busy={false}
         action={
           problem &&
-          (problem.outcome === 'reloadNeeded'
-            ? { label: t('sharedUi.partUnavailable.reload'), onClick: reloadPage }
+          (problem.needsReload
+            ? { label: t('sharedUi.partUnavailable.reload'), onClick: MarkdownLoadError.reload }
             : { label: t('sharedUi.partUnavailable.retry'), onClick: () => setStatus('retrying') })
         }
         onCancel={onDone}

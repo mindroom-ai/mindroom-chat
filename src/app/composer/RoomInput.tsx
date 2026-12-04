@@ -18,8 +18,8 @@ import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
 import { Box, Button, Icon, Icons, RectCords, Text, color, config } from 'folds';
 import { PopOut, revealDirectionControls } from '../ui/directional';
-import { Editor as SlateEditor, Text as SlateText } from 'slate';
-import { findMessageCommand } from '../editor/messageCommand';
+import { Editor as SlateEditor } from 'slate';
+import { isTypingAsTypedCommand } from '../editor/messageCommand';
 import { getPrevWorldRange, isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
 import { CustomEditor } from '../editor/Editor';
 import {
@@ -110,7 +110,6 @@ import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
 import { useKeptComposerState } from './useKeptComposerState';
 import { useOptionalClientConfig } from '../config/useClientConfig';
-import { reloadForNewVersion } from '../config/appUpdate';
 import {
   skipsRootModel,
   type RoomInputSendContext,
@@ -797,11 +796,6 @@ export function RoomInput({
         return;
       }
       const sendMode = { midTurnMode: mode, explicitMidTurnMode: explicitMode !== undefined };
-      if (!deferredFiles && sessions.hasFailedSendSession()) {
-        // This press retries the failed attachments, not the text typed for the next message.
-        await sessions.startSendSession(sendMode);
-        return;
-      }
       const sameAccount = captureAccountGuard(store);
       setSubmitPending(true);
       ask?.onSendingChange?.(true);
@@ -810,17 +804,22 @@ export function RoomInput({
       let pendingFallback: Descendant[] | undefined;
       let pendingRootModel: ThreadModelContent | undefined;
       let claimedDeferredSend = false;
+      const composerContext = { roomId, threadId: draftThreadId };
       const restorePendingFallback = () => {
         if (!pendingFallback) return;
         const fragment = pendingFallback;
         pendingFallback = undefined;
-        if (sameAccount()) sessions.restoreText({ roomId, threadId: draftThreadId }, fragment);
+        if (sameAccount()) sessions.restoreText(composerContext, fragment);
         else if (userId && listSessions().some((s) => s.userId === userId)) {
           restoreTextToDraft(store, textKey, fragment);
         }
       };
-      const composerContext = { roomId, threadId: draftThreadId };
       try {
+        if (!deferredFiles && sessions.hasFailedSendSession()) {
+          // This press retries the failed attachments, not the text typed for the next message.
+          await sessions.startSendSession(sendMode);
+          return;
+        }
         const prepared = textDraft && resolveTextMessage(textDraft);
         const cold = prepared instanceof Promise;
         let context: RoomInputSendContext | undefined;
@@ -938,8 +937,7 @@ export function RoomInput({
           beforeSend,
           onLocalEchoCreated,
         });
-        // The composer is free again once the send session owns the text.
-        sendTypingStatus(false);
+        if (!context) sendTypingStatus(false);
         await sending;
       } catch (error) {
         restorePendingFallback();
@@ -1091,13 +1089,7 @@ export function RoomInput({
     if (empty) setAutocompleteQuery(undefined);
     if (store.get(draftAtom) !== draftBefore) {
       sendTypingStatus(!empty);
-      const first = editor.children[0];
-      const lead = first && 'children' in first ? first.children[0] : undefined;
-      // Do not load while the user is typing the characters of `/plain`, either.
-      const asTyped =
-        parseCommands &&
-        (findMessageCommand(editor.children)?.command === 'plain' ||
-          (SlateText.isText(lead) && lead.text.startsWith('/') && '/plain'.startsWith(lead.text)));
+      const asTyped = parseCommands && isTypingAsTypedCommand(editor.children);
       if (isMarkdown && !noTextNow && !asTyped) preloadMarkdownEngine();
     }
   }, [attachments, editor, isMarkdown, parseCommands, saveDraft, sendTypingStatus, store, textKey]);
@@ -1292,14 +1284,14 @@ export function RoomInput({
           <Text as="p" role="alert" size="T300">
             {t(markdownProblem.messageKey)}
           </Text>
-          {markdownProblem.outcome === 'reloadNeeded' && (
+          {markdownProblem.needsReload && (
             <Button
               type="button"
               size="300"
               radii="300"
               variant="Secondary"
               fill="Soft"
-              onClick={() => void reloadForNewVersion().catch(() => undefined)}
+              onClick={MarkdownLoadError.reload}
             >
               <Text size="B300">{t('sharedUi.partUnavailable.reload')}</Text>
             </Button>

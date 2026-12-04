@@ -60,3 +60,8 @@ export const resolveTextMessage = ({
   const html = format();
   return html instanceof Promise ? html.then(finish) : finish(html);
 };
+
+/** Compose a captured editor draft for a caller that can always await its wire content. */
+export const composeEditorMessage = async (
+  draft: TextMessageDraft | undefined
+): Promise<IContent | undefined> => draft && resolveTextMessage(draft);
