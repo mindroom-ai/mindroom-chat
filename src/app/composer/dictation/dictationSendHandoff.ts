@@ -434,8 +434,8 @@ export const startDetachedDictationSend = (
     return undefined;
   };
 
-  const composeDetachedTextContent = (scratch: Editor): IContent | undefined => {
-    const rawContent = composeTextMessage(
+  const composeDetachedTextContent = async (scratch: Editor): Promise<IContent | undefined> => {
+    const rawContent = await composeTextMessage(
       scratch,
       input.isMarkdown,
       input.ownUserId,
@@ -605,7 +605,15 @@ export const startDetachedDictationSend = (
       return;
     }
 
-    const textContent = composeDetachedTextContent(scratch);
+    let textContent: IContent | undefined;
+    try {
+      textContent = await composeDetachedTextContent(scratch);
+    } catch {
+      restoreDraftAndCleanup(mergedFallback);
+      settleJournal();
+      return;
+    }
+    if (!isLive()) return;
     const activeStaged = getActiveStaged();
     if (!textContent && activeStaged.length === 0) {
       restoreDraftAndCleanup(input.docSnapshot);
@@ -726,7 +734,8 @@ export const startDetachedDictationSend = (
         'Slash commands cannot be sent with a voice message. Discard to edit the draft.'
       );
     }
-    const textContent = composeDetachedTextContent(scratch);
+    const textContent = await composeDetachedTextContent(scratch);
+    if (!isLive()) return abortDetachedSend();
 
     let sendStaged: TUploadItem[] | undefined;
     if (isDeferredSend) {

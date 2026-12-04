@@ -58,7 +58,7 @@ const composeCaptureText = (
   mx: MatrixClient,
   text: string,
   options: CaptureSendOptions
-): IContent | undefined => {
+): Promise<IContent | undefined> => {
   const editor = withInlineElements(createEditor());
   editor.children = text.split('\n').map((line) => createParagraphElement(line));
   return composeTextMessage(
@@ -178,7 +178,7 @@ export const sendCapture = async (
   entry: { text: string; images: File[]; threadId?: string },
   options: CaptureSendOptions
 ): Promise<{ threadId: string }> => {
-  const text = composeCaptureText(mx, entry.text, options);
+  const text = await failingAs('send-failed', () => composeCaptureText(mx, entry.text, options));
   const images = await prepareImages(mx, room, entry.images, options.mediaCompression);
   let { threadId } = entry;
   let sent = 0;
@@ -212,7 +212,7 @@ export const sendCaptureReply = async (
   text: string,
   options: CaptureSendOptions
 ): Promise<void> => {
-  const content = composeCaptureText(mx, text, options);
+  const content = await failingAs('send-failed', () => composeCaptureText(mx, text, options));
   if (content) await postText(mx, room, inThread(content, threadId));
 };
 

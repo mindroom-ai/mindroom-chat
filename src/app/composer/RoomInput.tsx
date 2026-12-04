@@ -79,7 +79,13 @@ import { ComposerActionsMenu } from './ComposerActionsMenu';
 import { ComposerAttachButton } from './ComposerAttachButton';
 import { ComposerSendButton } from './ComposerSendButton';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
-import { composeTextMessage, holdsNoText, withMention } from './composeTextMessage';
+import {
+  holdsNoText,
+  prepareTextMessage,
+  resolveTextMessage,
+  withMention,
+} from './composeTextMessage';
+import { loadMarkdownEngine } from '../rich-text/markdown/loadMarkdownEngine';
 import {
   type ActingCommand,
   describeCommandFailure,
@@ -335,6 +341,7 @@ export function RoomInput({
     []
   );
   const [submitPending, setSubmitPending] = useState(false);
+  const preparingTextRef = useRef(false);
   // Guards against a second Send claiming the same deferred files before upload/send finishes.
   const deferredSendPendingRef = useRef(false);
   const [deferredSendPending, setDeferredSendPending] = useState(false);
@@ -398,6 +405,10 @@ export function RoomInput({
     };
   }, []);
 
+  useEffect(() => {
+    if (isMarkdown) void loadMarkdownEngine().catch(() => undefined);
+  }, [isMarkdown]);
+
   const createUploadItems = useCallback(
     (files: File[], getMetadata?: Parameters<typeof createRoomUploadItems>[2]) =>
       createRoomUploadItems(files, room, getMetadata),
@@ -410,7 +421,6 @@ export function RoomInput({
     roomId,
     draftKey,
     editor,
-    isMarkdown,
     fileDropContainerRef,
     createUploadItems,
     stagedListKey: stagedDraftKey,
@@ -616,18 +626,18 @@ export function RoomInput({
   // Every text message says what MindRoom does with it should it arrive while an agent replies
   // in its thread; the send session keeps it on the message for a retry. A question asked from
   // Home mentions its agent, so that agent answers in a room with several.
-  const buildTextContent = useCallback(
-    (mode: MidTurnMode): IContent | undefined => {
-      const content = composeTextMessage(
+  const buildTextDraft = useCallback(
+    (mode: MidTurnMode) => {
+      const draft = prepareTextMessage(
         editor,
         isMarkdown,
         mx.getUserId() ?? undefined,
         linkSchemes,
         parseCommands
       );
-      if (!content) return undefined;
-      const addressed = askedAgent ? withMention(content, askedAgent) : content;
-      return { ...addressed, [MID_TURN_MODE_KEY]: mode };
+      if (!draft) return undefined;
+      const content = askedAgent ? withMention(draft.content, askedAgent) : draft.content;
+      return { ...draft, content: { ...content, [MID_TURN_MODE_KEY]: mode } };
     },
     [askedAgent, editor, isMarkdown, linkSchemes, mx, parseCommands]
   );
@@ -682,7 +692,7 @@ export function RoomInput({
       options?: { voiceOnly?: boolean }
     ) => {
       const voiceOnly = options?.voiceOnly === true;
-      if (deferredSendPendingRef.current) return;
+      if (deferredSendPendingRef.current || preparingTextRef.current) return;
       if (voiceActive && voice.blocksSubmit()) return;
       if (attachments.isPreparingNow()) return;
       const mode = explicitMode ?? midTurnSend;
@@ -710,7 +720,7 @@ export function RoomInput({
           composerContext: { roomId: live.roomId, threadId: live.draftThreadId },
           session: detached.session,
           savedSelection: detached.savedSelection,
-          preExistingContent: buildTextContent(mode),
+          preExistingContent: buildTextDraft(mode)?.content,
           midTurnMode: mode,
           explicitMidTurnMode: explicitMode !== undefined,
           ownUserId: mx.getUserId() ?? undefined,
@@ -751,20 +761,20 @@ export function RoomInput({
       // A paste chip whose text a reload lost leaves the draft with a notice instead of sending.
       const settled = settlePastes();
       // Sending the text answers the notices of files and pastes a reload lost.
-      const takeText = (resolvedMode: MidTurnMode = mode) => {
-        const content = buildTextContent(resolvedMode);
-        if (content) {
+      const takeTextDraft = (resolvedMode: MidTurnMode = mode) => {
+        const draft = buildTextDraft(resolvedMode);
+        if (draft) {
           dismissLostFiles();
           dismissLostPastes();
         }
-        return content;
+        return draft;
       };
       // A Send takes the recording at the press (useRoomInputVoice's `sendAtPress`), before
       // anything here waits: what follows is only for a Send without a voice message. One that
       // `waited` for its root and goes out now is no press, and takes no recording made since.
       const voiceSend =
         voiceActive && !waited
-          ? voice.sendAtPress(takeText, settled !== true, explicitMode)
+          ? voice.sendAtPress(takeTextDraft, settled !== true, explicitMode)
           : undefined;
       if (voiceSend) {
         setSubmitPending(true);
@@ -776,14 +786,14 @@ export function RoomInput({
       if (voiceOnly) return;
       if (settled !== true && !(await settled)) return;
       if (holdForRoot({ kind: 'message', mode: explicitMode })) return;
-      const textContent = takeText();
+      const textDraft = takeTextDraft();
       // With nothing to send in a deferred composer, there is no send to track.
-      if (deferredDraft && !textContent && !attachments.hasSendableFiles) return;
+      if (deferredDraft && !textDraft && !attachments.hasSendableFiles) return;
       const initialSnapshot = deferredDraft ? attachments.access.snapshot() : undefined;
       if (
         deferredDraft &&
         !attachments.hasSendableFiles &&
-        hasMissingPasteAttachmentForText(textContent, initialSnapshot!.staged, [])
+        hasMissingPasteAttachmentForText(textDraft?.content, initialSnapshot!.staged, [])
       ) {
         return;
       }
@@ -805,6 +815,26 @@ export function RoomInput({
         }
       };
       try {
+        const pressedDocument = editor.children;
+        const pressedContext = dictationHandoffRef.current.composerKey;
+        const prepared = textDraft && resolveTextMessage(textDraft);
+        let textContent: IContent | undefined;
+        if (prepared instanceof Promise) {
+          preparingTextRef.current = true;
+          try {
+            textContent = await prepared;
+          } finally {
+            preparingTextRef.current = false;
+          }
+          // Never reset a draft the user edited or navigated away from while the chunk loaded.
+          if (
+            !sameAccount() ||
+            !mountedRef.current ||
+            editor.children !== pressedDocument ||
+            pressedContext !== dictationHandoffRef.current.composerKey
+          )
+            return;
+        } else textContent = prepared;
         if (deferredDraft && attachments.hasSendableFiles) {
           claimedDeferredSend = true;
           deferredSendPendingRef.current = true;
@@ -909,7 +939,7 @@ export function RoomInput({
     [
       ask,
       attachments,
-      buildTextContent,
+      buildTextDraft,
       clearReplyDraft,
       commands,
       composer,
@@ -1361,7 +1391,7 @@ export function RoomInput({
                 alone={phone && !dictation.available}
                 agentReplying={agentReplying}
                 hasContent={() =>
-                  buildTextContent(midTurnSend) !== undefined ||
+                  buildTextDraft(midTurnSend) !== undefined ||
                   (deferredDraft
                     ? attachments.hasSendableFiles
                     : hasSendableStagedFiles(attachments.access.snapshot())) ||

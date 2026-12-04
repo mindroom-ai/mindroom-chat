@@ -79,6 +79,17 @@ const parseMatrixToLink = (
   };
 };
 
+/** These elements need Slate nodes, even if the plain body reproduces their HTML. */
+export const htmlHasEditorAtoms = (html: string): boolean => {
+  const hasAtom = (node: ChildNode): boolean =>
+    isTag(node) &&
+    ((node.name === 'a' && node.attribs.href?.startsWith(MATRIX_TO_PREFIX)) ||
+      'data-mx-emoticon' in node.attribs ||
+      'data-mindroom-paste-marker' in node.attribs ||
+      node.children.some(hasAtom));
+  return parseHtmlToDom(html).some(hasAtom);
+};
+
 const sameMarks = (a: FormattedText, b: FormattedText): boolean =>
   !!a.bold === !!b.bold &&
   !!a.italic === !!b.italic &&
@@ -244,19 +255,46 @@ function parseBlocks(nodes: ChildNode[], markdown: boolean): Descendant[] {
     pendingLine = false;
   };
 
-  nodes.forEach((node) => {
+  let previousBlock: string | undefined;
+  nodes.forEach((node, index) => {
+    const previous = nodes[index - 1];
+    if (isText(node)) {
+      // Serializer newlines between blocks or following a <br> do not add another line.
+      if (
+        node.data.includes('\n') &&
+        node.data.trim() === '' &&
+        (previousBlock || isBlockNode(nodes[index + 1] ?? node))
+      )
+        return;
+      if (node.data.startsWith('\n') && previous && isTag(previous) && previous.name === 'br') {
+        if (node.data.length === 1) return;
+        node.data = node.data.slice(1);
+      }
+    }
     if (isTag(node) && node.name === 'br') {
       flush(true);
+      previousBlock = undefined;
       return;
     }
     if (!isBlockNode(node)) {
       inline.push(...parseInline(node, {}, markdown));
       pendingLine = true;
+      previousBlock = undefined;
       return;
     }
+    const hadInline = pendingLine;
     if (pendingLine) flush();
+    const block = node as DomElement;
+    if (
+      markdown &&
+      ((previousBlock === 'p' && block.name === 'p') ||
+        (block.name === 'hr' && (previousBlock === 'p' || hadInline)))
+    ) {
+      blocks.push(paragraph([]));
+    }
+    previousBlock = block.name;
     // eslint-disable-next-line @typescript-eslint/no-use-before-define
-    blocks.push(...parseBlock(node as DomElement, markdown));
+    blocks.push(...parseBlock(block, markdown));
   });
   if (pendingLine) flush();
   return blocks;

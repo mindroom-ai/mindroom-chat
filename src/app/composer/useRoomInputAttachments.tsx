@@ -80,7 +80,6 @@ type UseRoomInputAttachmentsOptions = {
   /** The thread draft the composer shows; its paste attachments belong to that draft. */
   draftKey?: string;
   editor: Editor;
-  isMarkdown: boolean;
   fileDropContainerRef: RefObject<HTMLElement | null>;
   createUploadItems: CreateRoomInputUploadItems;
   /** Fixed staged-file key across target switches; also defers upload/encryption and renders the board inline. */
@@ -159,7 +158,6 @@ export const useRoomInputAttachments = ({
   roomId,
   draftKey,
   editor,
-  isMarkdown,
   fileDropContainerRef,
   createUploadItems,
   stagedListKey,
@@ -853,11 +851,11 @@ export const useRoomInputAttachments = ({
       const text = clipboardData.getData('text/plain');
       if (!text) return;
       const activeEditor = current.current.editor;
-      const plainText = toPlainText(activeEditor.children, isMarkdown);
-      const markdown = { allowBlockMarkdown: isMarkdown, allowInlineMarkdown: isMarkdown };
+      const plainText = toPlainText(activeEditor.children);
       const formattedBody = toMatrixCustomHTML(activeEditor.children, {
         allowTextFormatting: true,
-        ...markdown,
+        allowInlineMarkdown: false,
+        allowBlockMarkdown: false,
       });
       if (
         !shouldConvertPasteToAttachment({
@@ -871,7 +869,7 @@ export const useRoomInputAttachments = ({
       event.preventDefault();
       pastePlainText(text).catch(() => undefined);
     },
-    [isMarkdown, pastePlainText, stageFiles]
+    [pastePlainText, stageFiles]
   );
 
   const attachAppLogs = useCallback(() => {

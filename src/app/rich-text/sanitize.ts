@@ -407,3 +407,19 @@ export const sanitizeCustomHtml = (
   cache.set(customHtml, sanitized);
   return sanitized;
 };
+
+/** Wire HTML: the Matrix allowlist, without display-only links or internal message metadata. */
+export const sanitizeComposedHtml = (html: string, linkSchemes?: readonly string[]): string => {
+  const options = buildOptions({ additionalAllowedUriSchemes: linkSchemes });
+  return sanitizeHtml(html, {
+    ...options,
+    allowedTags: FORMATTING_TAGS,
+    allowedAttributes: {
+      ...BASE_ATTRIBUTES,
+      a: ['href', 'id'],
+      span: [...BASE_ATTRIBUTES.span!, 'data-mx-maths'],
+      div: ['data-mx-maths'],
+    },
+    transformTags: { ...BASE_TRANSFORMS, a: footnoteIdOnly, font: 'font', span: 'span' },
+  });
+};
