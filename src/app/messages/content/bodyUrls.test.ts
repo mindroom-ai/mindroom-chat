@@ -48,6 +48,53 @@ describe('getBodyUrls', () => {
   });
 
   it.each([
+    ['single and double backticks', '`https://hidden.example/` `` `https://other.example/` ``'],
+    ['even opening escapes', '\\\\`https://hidden.example/`'],
+    ['escaped-looking closer', '`https://hidden.example/ \\`'],
+    ['a code-wrapped Markdown link', '`[docs](https://hidden.example/)`'],
+    ['an adjacent word', 'word`https://hidden.example/`'],
+  ])('skips inline code with %s without joining adjacent text', (_name, code) => {
+    expect(getBodyUrls(`${code}https://visible.example/`)).toEqual(['https://visible.example/']);
+  });
+
+  it.each([
+    ['an escaped opener', '\\`https://visible.example/ `'],
+    ['an unmatched opener', '` https://visible.example/'],
+    ['a mismatched closer', '`` https://visible.example/ `'],
+    ['separate paragraphs', '`\n \t\nhttps://visible.example/\n\n`'],
+    ['separate quoted paragraphs', '> `\n> \n> https://visible.example/\n>\n> `'],
+    ['a backticked link label', '[`https://label.example/`](https://visible.example/)'],
+  ])('keeps the visible URL given %s', (_name, body) => {
+    expect(getBodyUrls(body)).toEqual(['https://visible.example/']);
+  });
+
+  it.each([
+    ['backticks and a language', '   ```js\nhttps://hidden.example/\n   ````\t'],
+    ['tildes and CRLF', '~~~ text `info`\r\nhttps://hidden.example/\r\n~~~'],
+    ['a shorter nested fence', '````\n```\nhttps://hidden.example/\n```\n````'],
+    [
+      'closing lines with text or the wrong marker',
+      '```\n``` not a closer\n~~~\nhttps://hidden.example/\n```',
+    ],
+    ['a single-line triple-backtick span', '```https://hidden.example/```'],
+    ['a blockquote', '> ```\n> > ```\n> https://hidden.example/\n> ```'],
+    ['a fence between stray backticks', '`\n```\nhttps://hidden.example/\n```'],
+  ])('skips URLs in %s and resumes scanning after it', (_name, code) => {
+    expect(getBodyUrls(`${code}\nhttps://visible.example/ \``)).toEqual([
+      'https://visible.example/',
+    ]);
+  });
+
+  it('skips an unclosed fence until the end of its blockquote or the body', () => {
+    expect(getBodyUrls('> > ```\n> > https://hidden.example/\n> https://visible.example/')).toEqual(
+      ['https://visible.example/']
+    );
+    expect(getBodyUrls('https://visible.example/\n```\n\nhttps://hidden.example/')).toEqual([
+      'https://visible.example/',
+    ]);
+  });
+
+  it.each([
     'https://matrix.to/#/!room:example.org/$event1?via=example.org',
     'https://matrix.to/#/@alice:example.org',
     'http://matrix.to/#/!room:example.org',

@@ -43,6 +43,7 @@ const article = {
   'og:image:height': 420,
   'og:description': 'A map of the footpath and notes on the local wildlife.',
 };
+const status = { 'og:title': 'Trail status' };
 
 async function mockHomeserver(page: Page) {
   const previews: string[] = [];
@@ -52,9 +53,8 @@ async function mockHomeserver(page: Page) {
   await page.route('**/_matrix/**/preview_url?*', async (route) => {
     const url = new URL(route.request().url()).searchParams.get('url') ?? '';
     previews.push(url);
-    await route.fulfill({
-      json: url.includes('youtu.be') ? film : url.includes('x.com') ? post : article,
-    });
+    const json = url.includes('youtu.be') ? film : url.includes('x.com') ? post : article;
+    await route.fulfill({ json: url === 'https://status.example/' ? status : json });
   });
   await page.route('**/_matrix/**/media/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -143,6 +143,27 @@ for (const [theme, width] of [
     await expect(player.frameLocator('iframe').getByText('Sample player')).toBeVisible();
   });
 }
+
+test('sizes cards to their contents and does not request previews for code', async ({ page }) => {
+  const previews = await mockHomeserver(page);
+  await page.goto(fixture);
+
+  const title = page.getByRole('link', { name: status['og:title'] });
+  await expect(title).toBeVisible();
+  expect.soft((await title.locator('../..').boundingBox())?.height).toBeLessThan(80);
+
+  const row = page.getByRole('region', { name: 'Two ways to explore the reserve' });
+  for (const name of ['Creek bend', article['og:title']]) {
+    const thumb = row.getByRole('button', { name });
+    await expect(thumb).toBeVisible();
+    expect((await thumb.locator('../..').boundingBox())?.height).toBeGreaterThanOrEqual(96);
+  }
+
+  const examples = page.getByRole('region', { name: 'Example URLs' });
+  const hidden = ['https://hidden-inline.example/', 'https://hidden-fenced.example/'];
+  await expect(examples.locator('code')).toHaveText(hidden);
+  expect(previews.filter((url) => hidden.some((example) => url.startsWith(example)))).toEqual([]);
+});
 
 test('a folded text body leaves the preview fully visible and playable', async ({ page }) => {
   await mockHomeserver(page);
