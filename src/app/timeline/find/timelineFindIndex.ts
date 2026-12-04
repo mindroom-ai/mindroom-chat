@@ -44,7 +44,28 @@ export type TimelineFindEntry = {
 };
 
 type SearchableField = { field: TimelineFindField; text: string };
+export type PreparedTimelineFindEntry = { eventId: string; fields: readonly SearchableField[] };
+
 const MEDIA_TYPES = new Set<string>([MsgType.Image, MsgType.Video, MsgType.Audio, MsgType.File]);
+const VISIBLE_BODY_CACHE_LIMIT = 2000;
+const visibleBodyCache = new Map<string, string>();
+
+const cachedVisibleBodyText = (key: string, project: () => string): string => {
+  const cached = visibleBodyCache.get(key);
+  if (cached !== undefined) {
+    visibleBodyCache.delete(key);
+    visibleBodyCache.set(key, cached);
+    return cached;
+  }
+  const text = project();
+  if (visibleBodyCache.size >= VISIBLE_BODY_CACHE_LIMIT) {
+    const oldest = visibleBodyCache.keys().next().value;
+    if (oldest !== undefined) visibleBodyCache.delete(oldest);
+  }
+  visibleBodyCache.set(key, text);
+  return text;
+};
+
 const projectHtmlText = (
   dom: readonly ChildNode[],
   agentReply?: { questionText?: string }
@@ -83,7 +104,8 @@ const projectHtmlText = (
 
 const parseFindHtml = (html: string) => parseRenderedHtml(sanitizeCustomHtml(html), {});
 
-export const visibleHtmlText = (html: string): string => projectHtmlText(parseFindHtml(html));
+export const visibleHtmlText = (html: string): string =>
+  cachedVisibleBodyText(`p:${html}`, () => projectHtmlText(parseFindHtml(html)));
 
 const visibleBodyText = (
   display: Record<string, unknown>,
@@ -99,14 +121,24 @@ const visibleBodyText = (
   }
   if (!agentReply) return visibleHtmlText(html);
   const question = readInteractiveQuestion(content, event.getOriginalContent());
-  const plan = prepareAgentReplyDom({
-    canonicalDom: parseFindHtml(html),
-    runErrorEnabled: true,
-    runError,
-    question,
-  });
-  // Only inline slots show question text. The appended fallback card is controls-only.
-  return plan.bodyEmpty ? '' : projectHtmlText(plan.nodes, { questionText: question?.text });
+  const project = () => {
+    const plan = prepareAgentReplyDom({
+      canonicalDom: parseFindHtml(html),
+      runErrorEnabled: true,
+      runError,
+      question,
+    });
+    // Only inline slots show question text. The appended fallback card is controls-only.
+    return plan.bodyEmpty ? '' : projectHtmlText(plan.nodes, { questionText: question?.text });
+  };
+  if (!runError && !question) {
+    // A NUL in raw HTML must not be mistaken for the metadata separator.
+    return html.includes('\0') ? project() : cachedVisibleBodyText(`a:${html}`, project);
+  }
+  return cachedVisibleBodyText(
+    `a:${JSON.stringify([runError ?? null, question ?? null])}\0${html}`,
+    project
+  );
 };
 
 export function extractSearchableFields(
@@ -173,19 +205,28 @@ export const timelineFindTermsPattern = (terms: readonly string[]): RegExp | und
   return alternatives.length ? new RegExp(alternatives.join('|'), 'giu') : undefined;
 };
 
-export function buildTimelineFindIndex(
+export function prepareTimelineFindEntries(
   entries: readonly TimelineFindEntry[],
-  rawQuery: string,
   mx?: MatrixClient
+): PreparedTimelineFindEntry[] {
+  const prepared: PreparedTimelineFindEntry[] = [];
+  for (const entry of entries) {
+    const eventId = entry.event.getId();
+    if (eventId) prepared.push({ eventId, fields: extractSearchableFields(entry, mx) });
+  }
+  return prepared;
+}
+
+export function matchTimelineFindEntries(
+  entries: readonly PreparedTimelineFindEntry[],
+  rawQuery: string
 ): TimelineFindOccurrence[] {
   const pattern = timelineFindPattern(rawQuery);
   if (!pattern) return [];
   const occurrences: TimelineFindOccurrence[] = [];
-  for (const entry of entries) {
-    const eventId = entry.event.getId();
-    if (!eventId) continue;
+  for (const { eventId, fields } of entries) {
     let occurrenceInEvent = 0;
-    for (const { field, text } of extractSearchableFields(entry, mx)) {
+    for (const { field, text } of fields) {
       let occurrenceInField = 0;
       while (pattern.test(text)) {
         occurrences.push({
@@ -200,6 +241,14 @@ export function buildTimelineFindIndex(
     }
   }
   return occurrences;
+}
+
+export function buildTimelineFindIndex(
+  entries: readonly TimelineFindEntry[],
+  rawQuery: string,
+  mx?: MatrixClient
+): TimelineFindOccurrence[] {
+  return matchTimelineFindEntries(prepareTimelineFindEntries(entries, mx), rawQuery);
 }
 
 export const sameTimelineFindOccurrence = (

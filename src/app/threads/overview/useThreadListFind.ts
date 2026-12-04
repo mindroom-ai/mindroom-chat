@@ -68,24 +68,37 @@ export function useThreadListFind({
     priority: 2,
     handlers: {
       open: () => {
-        if (searchHandleRef.current) searchHandleRef.current.openAndFocus();
-        else if (hidden) {
-          const pane = containerRef.current;
-          const origin = pane?.ownerDocument.activeElement;
-          invokingFocus.current =
-            origin instanceof HTMLElement && pane?.contains(origin) ? origin : null;
+        const search = searchHandleRef.current;
+        if (!search && !hidden) {
+          invokingFocus.current = null;
+          return false;
+        }
+        const pane = containerRef.current;
+        const origin = pane?.ownerDocument.activeElement;
+        if (
+          origin instanceof HTMLElement &&
+          pane?.contains(origin) &&
+          !origin.closest('[data-search-bar]')
+        ) {
+          invokingFocus.current = origin;
+        } else if (!invokingFocus.current?.isConnected) invokingFocus.current = null;
+        if (search) search.openAndFocus();
+        else {
           pendingFocus.current = true;
           setRevealedScope(scopeKey);
-        } else return false;
+        }
         return true;
       },
     },
   });
-  const concealSearch = () => {
+  const conceal = (restoreVisible: boolean) => {
     pendingFocus.current = false;
-    if (hidden && findSearchRevealed) {
-      const origin = invokingFocus.current;
-      if (origin?.isConnected && !origin.closest('[inert]')) origin.focus({ preventScroll: true });
+    const origin = invokingFocus.current;
+    const restoreHidden = hidden && findSearchRevealed;
+    if ((restoreHidden || restoreVisible) && origin?.isConnected && !origin.closest('[inert]')) {
+      origin.focus({ preventScroll: true });
+    }
+    if (restoreHidden) {
       const fallback = fallbackFocusRef.current;
       if (fallback && fallback.ownerDocument.activeElement !== origin) {
         fallback.focus({ preventScroll: true });
@@ -99,7 +112,7 @@ export function useThreadListFind({
     searchRef,
     listRef,
     findSearchRevealed,
-    concealSearch,
+    concealSearch: () => conceal(false),
     submitSearch: (draft: string) => {
       if (!flushSearch) return;
       flushSync(() => flushSearch(draft));
@@ -107,7 +120,7 @@ export function useThreadListFind({
     },
     escapeSearch: (draft: string) => {
       flushSearch?.(draft, true);
-      concealSearch();
+      conceal(true);
     },
   };
 }

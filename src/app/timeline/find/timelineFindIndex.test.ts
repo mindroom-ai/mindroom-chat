@@ -88,24 +88,17 @@ const viewer = createClient({ baseUrl: 'https://example.org', userId: '@viewer:e
 const formatted = (html: string) => ({ format: 'org.matrix.custom.html', formatted_body: html });
 
 it('indexes the inline question once and omits text from the appended controls-only card', () => {
+  const html = `<p>Choose one.</p><p>Which color?</p><ol><li>🔴 Red</li></ol><p>${INTERACTIVE_INSTRUCTION_TEXT}</p>`;
+  const question = {
+    question_text: 'Which color?',
+    options: { '🔴': 'red' },
+    option_labels: { '🔴': 'Red' },
+  };
   const content = {
     body: 'Which color?',
-    [INTERACTIVE_QUESTION_KEY]: {
-      question_text: 'Which color?',
-      options: { '🔴': 'red' },
-      option_labels: { '🔴': 'Red' },
-    },
+    [INTERACTIVE_QUESTION_KEY]: question,
   };
-  const placed = message(
-    '$placed',
-    {
-      ...content,
-      ...formatted(
-        `<p>Choose one.</p><p>Which color?</p><ol><li>🔴 Red</li></ol><p>${INTERACTIVE_INSTRUCTION_TEXT}</p>`
-      ),
-    },
-    agent
-  );
+  const placed = message('$placed', { ...content, ...formatted(html) }, agent);
   const appended = message('$appended', { ...content, ...formatted('<p>Choose one.</p>') }, agent);
   expect(extractSearchableFields({ event: placed }, viewer)).toEqual([
     { field: 'body', text: 'Choose one. Which color?' },
@@ -113,6 +106,16 @@ it('indexes the inline question once and omits text from the appended controls-o
   expect(extractSearchableFields({ event: appended }, viewer)).toEqual([
     { field: 'body', text: 'Choose one.' },
   ]);
+  const differentQuestion = message(
+    '$different-question',
+    {
+      ...content,
+      ...formatted(html),
+      [INTERACTIVE_QUESTION_KEY]: { ...question, option_labels: { '🔴': 'Ruby' } },
+    },
+    agent
+  );
+  expect(buildTimelineFindIndex([{ event: differentQuestion }], '🔴 Red', viewer)).toHaveLength(1);
 });
 
 it('omits the agent run error fallback and the decorative restart seam', () => {
@@ -122,20 +125,23 @@ it('omits the agent run error fallback and the decorative restart seam', () => {
     status: 'error',
     error: { kind: 'stream_stalled', title: 'Stopped', summary: fallback, fallback },
   };
-  const event = message(
-    '$restart',
-    {
-      body: fallback,
-      ...formatted(
-        `<p>Before.</p><p>[Response interrupted by service restart]</p><p>After.</p><p>${fallback}</p>`
-      ),
-      [AI_RUN_METADATA_KEY]: run,
-    },
-    agent
+  const html = formatted(
+    `<p>Before.</p><p>[Response interrupted by service restart]</p><p>After.</p><p>${fallback}</p>`
   );
+  const event = message('$restart', { ...html, body: fallback, [AI_RUN_METADATA_KEY]: run }, agent);
   expect(extractSearchableFields({ event }, viewer)).toEqual([
     { field: 'body', text: 'Before. After.' },
   ]);
+  const differentError = message(
+    '$different-error',
+    {
+      ...html,
+      body: fallback,
+      [AI_RUN_METADATA_KEY]: { ...run, error: { ...run.error, fallback: 'A different error.' } },
+    },
+    agent
+  );
+  expect(buildTimelineFindIndex([{ event: differentError }], fallback, viewer)).toHaveLength(1);
   const errorOnly = message('$error', { body: fallback, [AI_RUN_METADATA_KEY]: run }, agent);
   expect(extractSearchableFields({ event: errorOnly }, viewer)).toEqual([]);
 });

@@ -16,7 +16,8 @@ import { useFindTarget } from '../../shortcuts/findTarget';
 import { isComposingKey } from '../../shortcuts/shortcuts';
 import type { TimelineFindBarProps } from './TimelineFindBar';
 import {
-  buildTimelineFindIndex,
+  matchTimelineFindEntries,
+  prepareTimelineFindEntries,
   resolveActiveMatchIndex,
   sameTimelineFindOccurrence,
   type TimelineFindEntry,
@@ -108,10 +109,14 @@ export function useTimelineFind(options: Options) {
     if (!searching) return undefined;
     return subscribeLongTextHydration(mx, () => repaint((n) => n + 1));
   }, [mx, searching]);
-  const occurrences = useMemo(() => {
+  const preparedEntries = useMemo(() => {
     void contentRevision;
-    return searching ? buildTimelineFindIndex(makeEntries(), query, mx) : [];
-  }, [makeEntries, contentRevision, mx, query, searching]);
+    return searching ? prepareTimelineFindEntries(makeEntries(), mx) : [];
+  }, [makeEntries, contentRevision, mx, searching]);
+  const occurrences = useMemo(
+    () => (searching ? matchTimelineFindEntries(preparedEntries, query) : []),
+    [preparedEntries, query, searching]
+  );
   const activeIndex = resolveActiveMatchIndex(occurrences, selected, visible);
   const active = occurrences[activeIndex];
 

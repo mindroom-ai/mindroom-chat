@@ -8,14 +8,16 @@ import { useThreadListFind, type ThreadListFindHandle } from './useThreadListFin
 
 afterEach(cleanup);
 
-function HiddenToolbar({
+function Toolbar({
   flushSearch,
   openPreferred,
+  hidden = true,
   loading = false,
   onOpenAndFocus,
 }: {
   flushSearch: (draft: string, clearFreeText?: boolean) => void;
   openPreferred: ThreadListFindHandle;
+  hidden?: boolean;
   loading?: boolean;
   onOpenAndFocus?: () => void;
 }) {
@@ -23,7 +25,7 @@ function HiddenToolbar({
   const find = useThreadListFind({
     containerRef,
     enabled: true,
-    hidden: true,
+    hidden,
     scopeKey: 'room',
     flushSearch,
   });
@@ -33,7 +35,7 @@ function HiddenToolbar({
       <button type="button" data-thread-root-id="$focused" data-key-focus="">
         Focused card
       </button>
-      {find.findSearchRevealed && !loading && (
+      {(!hidden || find.findSearchRevealed) && !loading && (
         <ThreadSearchBar
           ref={
             onOpenAndFocus
@@ -65,7 +67,7 @@ function HiddenToolbar({
 it('reveals a hidden search, selects its free text and returns focus to the invoking card', () => {
   const flushSearch = vi.fn();
   const openPreferred = vi.fn();
-  render(<HiddenToolbar flushSearch={flushSearch} openPreferred={openPreferred} />);
+  render(<Toolbar flushSearch={flushSearch} openPreferred={openPreferred} />);
   expect(screen.queryByRole('textbox')).toBeNull();
   const card = screen.getByRole('button', { name: 'Focused card' });
   card.focus();
@@ -102,9 +104,34 @@ it('reveals a hidden search, selects its free text and returns focus to the invo
   }
 });
 
+it('restores the card on Escape after reopening visible Find, and the magnifier after a click', () => {
+  render(<Toolbar hidden={false} flushSearch={vi.fn()} openPreferred={vi.fn()} />);
+  const card = screen.getByRole('button', { name: 'Focused card' });
+  const magnifier = screen.getByRole('button', { expanded: false });
+  const open = () =>
+    act(() => {
+      expect(runFindTarget('open')).toBe(true);
+    });
+  card.focus();
+  open();
+  const input = screen.getByRole('textbox');
+  expect(document.activeElement).toBe(input);
+  open();
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(document.activeElement).toBe(card);
+
+  open();
+  magnifier.focus();
+  fireEvent.click(magnifier);
+  expect(document.activeElement).toBe(magnifier);
+  fireEvent.click(magnifier);
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+  expect(document.activeElement).toBe(magnifier);
+});
+
 it('restores a temporarily hidden toolbar when search is collapsed with the magnifier', () => {
   const flushSearch = vi.fn();
-  const { container } = render(<HiddenToolbar flushSearch={flushSearch} openPreferred={vi.fn()} />);
+  const { container } = render(<Toolbar flushSearch={flushSearch} openPreferred={vi.fn()} />);
   const card = screen.getByRole('button', { name: 'Focused card' });
   const open = () =>
     act(() => {
@@ -123,7 +150,7 @@ it('restores a temporarily hidden toolbar when search is collapsed with the magn
 it('focuses a revealed search once when the toolbar mounts after loading', () => {
   const onOpenAndFocus = vi.fn();
   const props = { flushSearch: vi.fn(), openPreferred: vi.fn(), onOpenAndFocus };
-  const { rerender } = render(<HiddenToolbar {...props} loading />);
+  const { rerender } = render(<Toolbar {...props} loading />);
   const card = screen.getByRole('button', { name: 'Focused card' });
   card.focus();
   act(() => {
@@ -133,8 +160,8 @@ it('focuses a revealed search once when the toolbar mounts after loading', () =>
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(onOpenAndFocus).not.toHaveBeenCalled();
 
-  rerender(<HiddenToolbar {...props} />);
+  rerender(<Toolbar {...props} />);
   expect(document.activeElement).toBe(screen.getByRole('textbox'));
-  rerender(<HiddenToolbar {...props} />);
+  rerender(<Toolbar {...props} />);
   expect(onOpenAndFocus).toHaveBeenCalledOnce();
 });

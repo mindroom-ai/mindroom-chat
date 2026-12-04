@@ -675,7 +675,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         key={`${room.roomId}:${filterBarView}`}
         searchRef={find.searchRef}
         onSearchSubmit={find.submitSearch}
-        onSearchToggleCollapse={hiddenToolbar ? find.concealSearch : undefined}
+        onSearchToggleCollapse={find.concealSearch}
         onSearchEscape={find.escapeSearch}
         view={filterBarView}
         staleCleanup={staleCleanup}

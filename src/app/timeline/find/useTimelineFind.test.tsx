@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -46,6 +46,7 @@ const mx = roomClient as unknown as MatrixClient;
 
 function Harness({
   events,
+  makeEntries,
   scopeKey = 'thread',
   older: pagination,
   scrollToEvent,
@@ -57,6 +58,7 @@ function Harness({
   children,
 }: {
   events: MatrixEvent[];
+  makeEntries?: Parameters<typeof useTimelineFind>[0]['makeEntries'];
   scopeKey?: string;
   older?: Parameters<typeof useTimelineFind>[0]['older'];
   scrollToEvent: (id: string) => boolean;
@@ -68,12 +70,13 @@ function Harness({
   children?: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const makeEventEntries = useCallback(() => events.map((item) => ({ event: item })), [events]);
   const find = useTimelineFind({
     scopeKey,
     findEnabled: !covered,
     passiveHighlightTerms,
     scrollRef,
-    makeEntries: () => events.map((item) => ({ event: item })),
+    makeEntries: makeEntries ?? makeEventEntries,
     events,
     timelineSetFor: () => undefined,
     mx: client,
@@ -114,6 +117,20 @@ const search = (query = 'needle') => {
   });
   fireEvent.change(screen.getByRole('textbox', { name: 'Find' }), { target: { value: query } });
 };
+
+it('updates matches while typing without preparing the entries again', () => {
+  const events = [event('$letters', 'abc ab a')];
+  const makeEntries = vi.fn(() => events.map((item) => ({ event: item })));
+  render(<Harness events={events} makeEntries={makeEntries} scrollToEvent={() => true} />);
+  search('a');
+  const input = screen.getByRole('textbox', { name: 'Find' });
+  expect(screen.getByRole('status').textContent).toBe('3/3');
+  fireEvent.change(input, { target: { value: 'ab' } });
+  expect(screen.getByRole('status').textContent).toBe('2/2');
+  fireEvent.change(input, { target: { value: 'abc' } });
+  expect(screen.getByRole('status').textContent).toBe('1/1');
+  expect(makeEntries).toHaveBeenCalledOnce();
+});
 
 it('reveals, wraps, and retains the exact active occurrence after a prepend without a new jump', async () => {
   const calls: string[] = [];

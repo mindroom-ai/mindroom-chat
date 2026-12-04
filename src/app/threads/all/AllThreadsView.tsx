@@ -175,6 +175,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               onSearchQueryChange={search}
               searchRef={find.searchRef}
               onSearchSubmit={find.submitSearch}
+              onSearchToggleCollapse={find.concealSearch}
               onSearchEscape={find.escapeSearch}
               searchResetKey={searchResetKey}
               layout={layout}
