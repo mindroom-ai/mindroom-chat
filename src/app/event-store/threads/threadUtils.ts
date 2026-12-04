@@ -1,6 +1,7 @@
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { MessageEvent, StateEvent } from '../../matrix/types/room';
 import { getLatestMessageContent } from '../../matrix/room';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
@@ -31,6 +32,7 @@ export type VisibleThreadEventCollectionLike = {
   length?: number;
   events?: MatrixEvent[];
   timeline?: MatrixEvent[];
+  timelineSet?: EventTimelineSet;
   initialEventsFetched?: boolean;
 };
 

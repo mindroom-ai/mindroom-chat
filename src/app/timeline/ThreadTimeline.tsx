@@ -15,7 +15,7 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
-import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
+import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
 import { ThreadTimelineHeader } from '../threads/ThreadTimelineHeader';
 import { useTimelineMessageFeature } from './message-rendering/useTimelineMessageFeature';
@@ -77,6 +77,7 @@ import { getKnownThreadReplyCount } from '../event-store/threads/threadRecord';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
+import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScroll';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
@@ -87,7 +88,12 @@ import { isTimelineRowHidden, pasteFileOwnsRow, timelineRowSizing } from './room
 import { columnWrapCharsForWidth } from './timelineRowEstimate';
 import { useThreadLoadOlderMessages } from './roomTimelineWindowController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './timelineScrollLedgerController';
-import { ThreadLoadOlderLine, ThreadLoadingLines, threadViewStyle } from './RoomTimelineOverlays';
+import {
+  ReplyAboveAction,
+  ThreadLoadOlderLine,
+  ThreadLoadingLines,
+  threadViewStyle,
+} from './RoomTimelineOverlays';
 import {
   TimelineViewport,
   roomExpectsVoiceAnswer,
@@ -836,6 +842,25 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewportSize: virtualizer.scrollRect?.height,
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
   });
+  const isReplyAboveRowHidden = useCallback(
+    (event: MatrixEvent) =>
+      isTurnRowSkipped(event) || secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
+    [isTurnRowSkipped, secretRequestTimeline.hiddenEventIds]
+  );
+  const replyAbove = useThreadReplyAbove({
+    viewKey,
+    enabled: !hideOpeningThreadRows && !forkAt,
+    viewerId,
+    scrollElement,
+    list,
+    events: threadEvents,
+    threadId,
+    thread: threadState.thread ?? undefined,
+    timelineSet: rowTimelineSet,
+    indexOffset: threadLeadingOffset,
+    isHidden: isReplyAboveRowHidden,
+    folds: turnFolds.view,
+  });
 
   const { handleJumpToLatestTap, handleOpenReply, isViewportAtBottomNow } = useTimelineNavReceipts(
     env,
@@ -1042,6 +1067,23 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       secretRequestPlan={secretRequestPlan}
       minimap={minimap}
       atBottom={atBottom}
+      replyAbove={
+        replyAbove.shown && (
+          <ReplyAboveAction
+            kind={replyAbove.shown.kind}
+            agent={
+              getMemberDisplayName(room, replyAbove.shown.senderId) ?? replyAbove.shown.senderId
+            }
+            onView={() => {
+              const replyId = replyAbove.shown?.replyId;
+              if (!replyId) return;
+              replyAbove.clear();
+              void handleOpenEvent(replyId);
+            }}
+            onDismiss={replyAbove.clear}
+          />
+        )
+      }
       onJumpToLatest={handleJumpToLatestTap}
       tiles={{
         threadId,

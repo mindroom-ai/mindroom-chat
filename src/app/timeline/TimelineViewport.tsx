@@ -468,6 +468,7 @@ export type TimelineViewportProps = {
   secretRequestPlan?: InlineSecretRequestPlan;
   minimap?: ReturnType<typeof useRoomTimelineMinimap>;
   atBottom: boolean;
+  replyAbove?: ReactNode;
   onJumpToLatest: () => void;
   tiles: Omit<
     Parameters<typeof renderTimelineTiles>[0],
@@ -596,7 +597,14 @@ export function TimelineViewport(p: TimelineViewportProps) {
           />
         )}
       </Scroll>
-      {!p.atBottom && <JumpToLatestAction onSelect={p.onJumpToLatest} up={latestAtTop} />}
+      {(!p.atBottom || p.replyAbove) && (
+        <JumpToLatestAction
+          onSelect={p.onJumpToLatest}
+          up={latestAtTop}
+          showLatest={!p.atBottom}
+          replyAbove={p.replyAbove}
+        />
+      )}
       {feature.forkToRoomDialog}
     </Box>
   );

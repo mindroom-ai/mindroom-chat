@@ -77,6 +77,41 @@ const room = {
 } as unknown as Room;
 
 describe('resolveThreadPresentationSnapshot', () => {
+  it('uses a finishing edit, but not an ordinary edit, to reorder the reply preview', () => {
+    const reply = makeRootEvent('$reply', 'Still checking', '@alice:example.org', 100);
+    reply.setThreadId('$root');
+    const mid = makeThreadReplyEvent('$mid', '$root', 'Notes attached', '@bob:example.org', 110);
+    const snapshot = (...events: MatrixEvent[]) =>
+      resolveThreadPresentationSnapshot({ room, threadRootId: '$root', thread: { events } });
+    const revise = (id: string, status?: string) =>
+      reply.makeReplaced(
+        new MatrixEvent({
+          ...reply.event,
+          event_id: id,
+          origin_server_ts: 120,
+          content: {
+            'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
+            'm.new_content': {
+              msgtype: 'm.text',
+              body: 'Review complete',
+              'io.mindroom.stream_status': status,
+            },
+          },
+        })
+      );
+    revise('$draft');
+    expect(snapshot(reply, mid).latestReplyPreviewText).toBe('Notes attached');
+    revise('$finish', 'completed');
+    expect(snapshot(reply, mid)).toMatchObject({
+      latestReplyPreviewText: 'Review complete',
+      latestReplyTs: 120,
+      lastSenderId: '@alice:example.org',
+      messageCount: 2,
+    });
+    const newer = makeThreadReplyEvent('$new', '$root', 'Next review', '@bob:example.org', 130);
+    expect(snapshot(reply, mid, newer).latestReplyPreviewText).toBe('Next review');
+  });
+
   it('derives summary, preview, sender, and count from one shared snapshot', () => {
     const rootEvent = makeRootEvent('$root', 'Root question');
     const hiddenMetadataEvent = makeThreadReplyEvent(

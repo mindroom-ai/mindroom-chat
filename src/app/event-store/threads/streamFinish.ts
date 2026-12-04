@@ -10,13 +10,22 @@ import { getEditedEvent } from '../../matrix/room';
  * when that edit ends the stream. The server counts the finished reply as new from this edit, and
  * a receipt that reads it names this edit. Only SDK events carry edits.
  */
-export const getFinishingEdit = (reply: MatrixEvent, thread?: Thread): MatrixEvent | undefined => {
+export const getFinishingEdit = (
+  reply: MatrixEvent,
+  thread?: Partial<Pick<Thread, 'timelineSet'>>
+): MatrixEvent | undefined => {
   if (!(reply instanceof MatrixEvent)) return undefined;
   const replyId = reply.getId();
   if (!replyId) return undefined;
   const edit = getEditedEvent(replyId, reply, thread?.timelineSet);
   return edit && hasTerminalStreamMetadata(edit.getContent()) ? edit : undefined;
 };
+
+/** Ordinary edits revise the preview without making their replies newer than other rows. */
+export const getThreadReplyActivityTs = (reply: MatrixEvent, edit?: MatrixEvent): number =>
+  edit && hasTerminalStreamMetadata(edit.getContent())
+    ? Math.max(reply.getTs(), edit.getTs())
+    : reply.getTs();
 
 /** Whether the user's receipt in the thread, public or private, names `eventId`. */
 export const threadReceiptNamesEvent = (thread: Thread, userId: string, eventId: string) =>

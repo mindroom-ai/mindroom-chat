@@ -10,6 +10,8 @@ import { useTranslation } from 'react-i18next';
 import { Box, Chip, Icon, Icons, Spinner, Text, color, config, toRem, type IconSrc } from 'folds';
 import * as css from './RoomTimeline.css';
 import * as overlay from '../ui/styles/RoomOverlay.css';
+import { ThreadStreamingDot } from '../threads/ThreadStreamingDot';
+import type { ThreadReplyAboveStatus } from './useThreadReplyAbove';
 
 /**
  * What the room timeline lays over and around its rows: the floating pills, the slot of the
@@ -91,30 +93,91 @@ export function FloatingAction({
 export function JumpToLatestAction({
   onSelect,
   up = false,
+  replyAbove,
+  showLatest = true,
 }: {
   onSelect: () => void;
   up?: boolean;
+  replyAbove?: ReactNode;
+  showLatest?: boolean;
 }) {
   const { t } = useTranslation();
   const label = t('mindroomUi.threads.mindroomRoomTimeline.jumpToLatest');
   return (
     <div
-      data-jump-to-latest=""
-      className={classNames(css.TimelineFloat({ position: 'Bottom' }), css.JumpToLatestFloat)}
+      data-jump-to-latest={showLatest ? '' : undefined}
+      className={classNames(
+        css.TimelineFloat({ position: 'Bottom' }),
+        replyAbove ? css.ReplyAboveFloat : css.JumpToLatestFloat
+      )}
     >
+      {replyAbove}
+      {showLatest && (
+        <Chip
+          className={classNames(css.FloatingAction, css.JumpToLatestButton)}
+          onClick={onSelect}
+          variant="SurfaceVariant"
+          outlined
+          radii="Pill"
+          title={label}
+          before={<Icon src={up ? Icons.ArrowTop : Icons.ArrowBottom} size="50" />}
+        >
+          <Text as="span" size="L400" className={css.JumpToLatestLabel}>
+            {label}
+          </Text>
+        </Chip>
+      )}
+    </div>
+  );
+}
+
+export function ReplyAboveAction({
+  kind,
+  agent,
+  onView,
+  onDismiss,
+}: {
+  kind: ThreadReplyAboveStatus;
+  agent: string;
+  onView: () => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  const active = kind === 'streaming';
+  const label = t(`mindroomUi.threads.mindroomRoomTimeline.replyAbove.${kind}`, { agent });
+  return (
+    <div className={css.ReplyAboveActions}>
       <Chip
-        className={classNames(css.FloatingAction, css.JumpToLatestButton)}
-        onClick={onSelect}
-        variant="SurfaceVariant"
-        outlined
+        className={css.FloatingAction}
+        onClick={onView}
+        aria-label={label}
+        variant={active ? 'SurfaceVariant' : 'Primary'}
+        outlined={active}
         radii="Pill"
-        title={label}
-        before={<Icon src={up ? Icons.ArrowTop : Icons.ArrowBottom} size="50" />}
+        before={
+          active ? (
+            <ThreadStreamingDot aria-hidden />
+          ) : (
+            <Icon src={kind === 'finished' ? Icons.Check : Icons.Warning} size="50" aria-hidden />
+          )
+        }
+        after={<Icon src={Icons.ArrowTop} size="50" aria-hidden />}
       >
-        <Text as="span" size="L400" className={css.JumpToLatestLabel}>
+        <Text as="span" size="L400" style={{ overflowWrap: 'anywhere', textWrap: 'balance' }}>
           {label}
         </Text>
       </Chip>
+      {!active && (
+        <Chip
+          className={css.FloatingAction}
+          onClick={onDismiss}
+          variant="Primary"
+          radii="Pill"
+          aria-label={t('mindroomUi.threads.mindroomRoomTimeline.replyAbove.dismiss')}
+        >
+          <Icon src={Icons.Cross} size="50" aria-hidden />
+        </Chip>
+      )}
     </div>
   );
 }

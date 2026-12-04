@@ -838,6 +838,32 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       },
     });
 
+  it('previews the finish of an older reply without changing what counts as news', async () => {
+    const reply = event({ id: '$stream', ts: 2000, sender: AGENT });
+    const notes = event({ id: '$notes', ts: 3000 });
+    const { room, thread } = await setup(ME, [reply, notes], { opened: true });
+    readUpTo(room, '$notes', 3000);
+    reply.makeReplaced(edit('$draft', '$stream', 4000, { body: 'Almost there' }));
+    expect(readThreadSignals(room, ROOT, ME, NOW).lastReply?.eventId).toBe('$notes');
+    reply.makeReplaced(
+      edit('$finish', '$stream', 5000, {
+        body: 'Review complete',
+        'io.mindroom.stream_status': 'completed',
+      })
+    );
+    expect(readThreadSignals(room, ROOT, ME, NOW)).toMatchObject({
+      lastReply: { eventId: '$stream', preview: { kind: 'text', text: 'Review complete' } },
+      lastOtherReply: { eventId: '$stream', ts: 2000 },
+      newCount: 1,
+      newSenderIds: [AGENT],
+      otherNewsTs: 5000,
+    });
+    thread.addEvents([event({ id: '$later', ts: 6000 })], false);
+    await vi.waitFor(() =>
+      expect(readThreadSignals(room, ROOT, ME, NOW).lastReply?.eventId).toBe('$later')
+    );
+  });
+
   it('counts a streamed reply once, by its last edit, and sees how its run ended', async () => {
     const reply = event({ id: '$r', ts: 2000, sender: AGENT, content: { body: 'Thinking...' } });
     const { room } = await setup(

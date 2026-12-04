@@ -9,7 +9,10 @@ import {
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
-import { threadReceiptNamesEvent } from '../../event-store/threads/streamFinish';
+import {
+  getThreadReplyActivityTs,
+  threadReceiptNamesEvent,
+} from '../../event-store/threads/streamFinish';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
@@ -123,21 +126,30 @@ type Shown = {
   editTs?: number;
   editId?: string;
   streaming?: boolean;
+  activityTs: number;
 };
 
 const shownOf = (event: MatrixEvent, thread: Thread | null | undefined): Shown => {
   const id = event.getId();
   const edit = id ? getEditedEvent(id, event, thread?.timelineSet) : undefined;
   const content = getLatestMessageContent(event, edit);
-  if (!edit) return { event, content };
+  const activityTs = getThreadReplyActivityTs(event, edit);
+  if (!edit) return { event, content, activityTs };
   return {
     event,
     content,
+    activityTs,
     editTs: edit.getTs(),
     editId: edit.getId(),
     streaming: isAiRunStreaming(edit.getContent()),
   };
 };
+
+const newestReply = (replies: Shown[]): Shown | undefined =>
+  replies.reduce<Shown | undefined>(
+    (newest, reply) => (!newest || reply.activityTs >= newest.activityTs ? reply : newest),
+    undefined
+  );
 
 /** A thread's message as the timeline gives it to a plugin's message renderer: its newest edit. */
 const threadMessagePluginEvent = (
@@ -329,12 +341,12 @@ export const readThreadSignals = (
         })
       : event.getSender() !== userId;
   const unread = counted.filter(isUnread);
-  const newest = counted.at(-1);
+  const newest = newestReply(counted);
   const otherCounted = counted.filter(({ event }) => {
     const sender = event.getSender();
     return !!sender && sender !== userId;
   });
-  const newestOther = otherCounted.at(-1);
+  const newestOther = newestReply(otherCounted);
   const answeredByResolve = (askedTs: number | undefined) =>
     resolvedTs !== undefined && (askedTs ?? 0) <= resolvedTs;
 
