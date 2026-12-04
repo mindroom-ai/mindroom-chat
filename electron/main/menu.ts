@@ -1,3 +1,5 @@
+import type { DesktopShellEvent } from '../../src/app/lib/desktopBridge';
+
 export type MenuState = {
   updateReady: boolean;
   canCheck: boolean;
@@ -6,8 +8,7 @@ export type MenuState = {
 };
 
 export type MenuHandlers = {
-  onZoom?: (action: 'in' | 'out' | 'reset') => void;
-  onFind?: (action: 'open' | 'next' | 'previous') => void;
+  onShellEvent?: (event: DesktopShellEvent) => void;
   onCheckForUpdates?: () => void;
   onRestartToUpdate?: () => void;
   onQuickCapture?: () => void;
@@ -75,6 +76,16 @@ export const buildMenuTemplate = (
       ]
     : [];
 
+  const shellItem = (
+    label: string,
+    accelerator: string,
+    event: DesktopShellEvent
+  ): Electron.MenuItemConstructorOptions => ({
+    label,
+    accelerator,
+    click: () => handlers?.onShellEvent?.(event),
+  });
+
   const editMenu: Electron.MenuItemConstructorOptions = {
     label: 'Edit',
     submenu: [
@@ -88,21 +99,12 @@ export const buildMenuTemplate = (
       { role: 'delete' },
       { role: 'selectAll' },
       { type: 'separator' },
-      {
-        label: 'Find...',
-        accelerator: 'CommandOrControl+F',
-        click: () => handlers?.onFind?.('open'),
-      },
-      {
-        label: 'Find Next',
-        accelerator: 'CommandOrControl+G',
-        click: () => handlers?.onFind?.('next'),
-      },
-      {
-        label: 'Find Previous',
-        accelerator: 'CommandOrControl+Shift+G',
-        click: () => handlers?.onFind?.('previous'),
-      },
+      shellItem('Find...', 'CommandOrControl+F', { type: 'find', action: 'open' }),
+      shellItem('Find Next', 'CommandOrControl+G', { type: 'find', action: 'next' }),
+      shellItem('Find Previous', 'CommandOrControl+Shift+G', {
+        type: 'find',
+        action: 'previous',
+      }),
     ],
   };
 
@@ -120,21 +122,9 @@ export const buildMenuTemplate = (
   const viewMenu: Electron.MenuItemConstructorOptions = {
     label: 'View',
     submenu: cleanSeparators([
-      {
-        label: 'Zoom In',
-        accelerator: 'CommandOrControl+Plus',
-        click: () => handlers?.onZoom?.('in'),
-      },
-      {
-        label: 'Zoom Out',
-        accelerator: 'CommandOrControl+-',
-        click: () => handlers?.onZoom?.('out'),
-      },
-      {
-        label: 'Actual Size',
-        accelerator: 'CommandOrControl+0',
-        click: () => handlers?.onZoom?.('reset'),
-      },
+      shellItem('Zoom In', 'CommandOrControl+Plus', { type: 'zoom', action: 'in' }),
+      shellItem('Zoom Out', 'CommandOrControl+-', { type: 'zoom', action: 'out' }),
+      shellItem('Actual Size', 'CommandOrControl+0', { type: 'zoom', action: 'reset' }),
       { type: 'separator' },
       { role: 'togglefullscreen' },
       ...devToolsItems,

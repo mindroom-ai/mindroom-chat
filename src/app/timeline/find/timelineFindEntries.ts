@@ -83,6 +83,6 @@ export function timelineFindEntries({
         voiceTranscript = html ? visibleHtmlText(html) : voiceTranscriptText(transcript);
       }
     }
-    return [{ event, timelineSet, senderName, showSender, voiceTranscript }];
+    return [{ event, timelineSet, senderName, voiceTranscript }];
   });
 }

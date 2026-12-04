@@ -236,18 +236,14 @@ export function visibleAttachmentFilename(content: MessageContent): string | und
   if (!readMediaSource(content)) return undefined;
   const mimeType = readMimeType(readInfo<IFileInfo>(content));
   const fallsBackToFile = getBlobSafeMimeType(mimeType) === FALLBACK_MIMETYPE;
-  switch (content.msgtype) {
-    case 'm.file':
-      return readFileName(content);
-    case 'm.image':
-      return readImageAttachment(content) === 'file' ? readFileName(content) : undefined;
-    case 'm.video':
-      return fallsBackToFile ? readFileName(content) : undefined;
-    case 'm.audio':
-      return fallsBackToFile || !isVoiceMessageContent(content) ? readFileName(content) : undefined;
-    default:
-      return undefined;
-  }
+  const { msgtype } = content;
+  const visible =
+    msgtype === 'm.file' ||
+    (msgtype === 'm.image' && readImageAttachment(content) === 'file') ||
+    (msgtype === 'm.video' && fallsBackToFile) ||
+    (msgtype === 'm.audio' && (fallsBackToFile || !isVoiceMessageContent(content)));
+  const filename = visible ? readFileName(content) : undefined;
+  return filename === undefined ? undefined : revealDirectionControls(filename);
 }
 
 type MImageProps = {

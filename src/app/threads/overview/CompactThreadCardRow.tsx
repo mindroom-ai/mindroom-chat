@@ -1,4 +1,5 @@
 import {
+  matchesAnyThreadFreeTextTerm,
   threadFreeTextTerms,
   threadPersonSearchNames,
 } from '../../event-store/threads/threadFreeText';
@@ -96,7 +97,7 @@ export const CompactThreadCardRow = React.memo(
               room.getMember?.(id)?.name ??
               (id === lastSenderId ? lastSenderDisplayName : undefined);
             return threadPersonSearchNames(id, name).some((value) =>
-              terms.some((term) => value.toLowerCase().includes(term))
+              matchesAnyThreadFreeTextTerm(value, terms)
             )
               ? [name ?? id]
               : [];

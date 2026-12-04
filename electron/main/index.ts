@@ -147,7 +147,6 @@ const setAppBadge = (count: number): void => {
   telemetry?.badgeCounts.push(n);
 };
 
-// Carries no URL: the page takes the return itself, once, through `desktop:take-app-url`.
 const sendShellEventToFocusedMainWindow = (event: DesktopShellEvent): void => {
   const win = getMainWindow();
   if (win && BrowserWindow.getFocusedWindow() === win) {
@@ -155,6 +154,7 @@ const sendShellEventToFocusedMainWindow = (event: DesktopShellEvent): void => {
   }
 };
 
+// Carries no URL: the page takes the return itself, once, through `desktop:take-app-url`.
 const notifyAppUrl = (): void => getMainWindow()?.webContents.send('desktop:app-url');
 
 const gotLock = !refusedUnsandboxed && app.requestSingleInstanceLock();
@@ -374,8 +374,7 @@ const initializeApp = (): void => {
         debugMode: debugModeEnabled,
       },
       {
-        onZoom: (action) => sendShellEventToFocusedMainWindow({ type: 'zoom', action }),
-        onFind: (action) => sendShellEventToFocusedMainWindow({ type: 'find', action }),
+        onShellEvent: sendShellEventToFocusedMainWindow,
         onCheckForUpdates,
         onRestartToUpdate: () => updater?.install(),
         onQuickCapture: () => activeQuickCapture.toggle(),

@@ -1,5 +1,6 @@
 import classNames from 'classnames';
 import {
+  matchesAnyThreadFreeTextTerm,
   threadFreeTextTerms,
   threadPersonSearchNames,
 } from '../../event-store/threads/threadFreeText';
@@ -126,7 +127,7 @@ function CompactThreadCardBase({
 }) {
   const { t } = useTranslation();
   const terms = threadFreeTextTerms(freeText);
-  const matches = (value: string) => terms.some((term) => value.toLowerCase().includes(term));
+  const matches = (value: string) => matchesAnyThreadFreeTextTerm(value, terms);
   const maxTags = useScreenSizeContext() === ScreenSize.Mobile ? MOBILE_MAX_TAGS : DESKTOP_MAX_TAGS;
   const {
     id,

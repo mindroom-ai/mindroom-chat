@@ -6,6 +6,7 @@ import type { DesktopShellEvent } from '../../lib/desktopBridge';
 import { holdModalSheet } from '../../lib/portalOverlay';
 import { useFindTarget, type FindTargetHandlers } from '../../shortcuts/findTarget';
 import { hasShortcutHandler } from '../../shortcuts/useShortcut';
+import { useThreadListFind } from '../../threads/overview/useThreadListFind';
 import { ShortcutRoot } from './ShortcutRoot';
 
 vi.mock('./ShortcutHelpDialog', () => ({ ShortcutHelpDialog: () => null }));
@@ -56,6 +57,44 @@ it('dispatches from a text field and repeats navigation, not Find', () => {
   expect(key(composer, { key: 'g', repeat: true })).toBe(false);
   expect(key(composer, { key: 'G', shiftKey: true, repeat: true })).toBe(false);
   [open, next, previous].forEach((handler) => expect(handler).toHaveBeenCalledOnce());
+});
+
+it('sends Cmd+G from a revealed thread-list search to the open timeline', () => {
+  function ThreadList() {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const { findSearchRevealed } = useThreadListFind({
+      containerRef,
+      enabled: true,
+      hidden: true,
+      scopeKey: 'test',
+    });
+    return (
+      <div ref={containerRef}>
+        <button type="button">Thread list</button>
+        {findSearchRevealed && <input aria-label="Search threads" />}
+      </div>
+    );
+  }
+  const platform = vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  const next = vi.fn(() => true);
+  try {
+    render(
+      <>
+        <ShortcutRoot />
+        <ThreadList />
+        <Conversation handlers={{ open: () => true, next, isOpen: () => true }} />
+      </>
+    );
+    const list = screen.getByRole('button', { name: 'Thread list' });
+    list.focus();
+    expect(key(list, { key: 'f', ctrlKey: false, metaKey: true })).toBe(false);
+    const search = screen.getByRole('textbox', { name: 'Search threads' });
+    search.focus();
+    expect(key(search, { key: 'g', ctrlKey: false, metaKey: true })).toBe(false);
+    expect(next).toHaveBeenCalledOnce();
+  } finally {
+    platform.mockRestore();
+  }
 });
 
 it('routes desktop menu events only in the main window with no competing keyboard owner', () => {

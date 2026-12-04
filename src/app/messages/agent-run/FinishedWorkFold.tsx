@@ -1,7 +1,6 @@
 import {
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type AnimationEvent,
@@ -16,7 +15,7 @@ import {
   rememberManualExpansionState,
   replyDisclosureScope,
 } from '../manualExpansionState';
-import { FindRevealContext } from '../findReveal';
+import { useFindReveal } from '../findReveal';
 import { useToolCallsShown } from '../toolCallVisibility';
 import { ToolCallMessageContext } from './toolCallStatus';
 import { formatWorkDuration } from '../../lib/time';
@@ -149,21 +148,12 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
     setMoving(undefined);
   }, [expandAllInit, foldKey, manualExpansionState]);
 
-  const reveal = useContext(FindRevealContext);
-  const eventId = message?.eventId;
-  useLayoutEffect(() => {
-    if (
-      isFolded &&
-      reveal &&
-      reveal.request.eventId === eventId &&
-      reveal.consume(reveal.request, 'finished-work') &&
-      !open
-    ) {
-      if (manualExpansionState) rememberManualExpansionState(manualExpansionState, foldKey, true);
-      setOpen(true);
-      setMoving(undefined);
-    }
-  }, [eventId, foldKey, isFolded, manualExpansionState, open, reveal]);
+  useFindReveal(message?.eventId, 'finished-work', isFolded, () => {
+    if (open) return;
+    if (manualExpansionState) rememberManualExpansionState(manualExpansionState, foldKey, true);
+    setOpen(true);
+    setMoving(undefined);
+  });
 
   if (!folded) {
     // A split that comes back later starts at rest, not in the middle of a slide it lost.

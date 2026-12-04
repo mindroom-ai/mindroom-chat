@@ -14,7 +14,6 @@ const occurrence = (overrides: Partial<TimelineFindOccurrence> = {}): TimelineFi
   field: 'body',
   occurrenceInField: 0,
   occurrenceInEvent: 0,
-  globalIndex: 0,
   ...overrides,
 });
 const pane = (html: string): HTMLElement => {

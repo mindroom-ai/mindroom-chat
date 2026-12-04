@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useFindTarget } from '../../shortcuts/findTarget';
 import { isKeyboardFocus } from './compactCardKeys';
@@ -12,15 +13,20 @@ export function useThreadListFind({
   enabled,
   hidden = false,
   scopeKey,
+  flushSearch,
+  openFallback,
 }: {
   containerRef: RefObject<HTMLElement | null>;
   fallbackFocusRef?: RefObject<HTMLElement | null>;
   enabled: boolean;
   hidden?: boolean;
   scopeKey: string;
+  flushSearch?: (draft: string, clearFreeText?: boolean) => void;
+  openFallback?: ThreadListFindHandle;
 }) {
   const invokingFocus = useRef<HTMLElement | null>(null);
   const searchRef = useRef<ThreadSearchBarHandle>(null);
+  const listRef = useRef<ThreadListFindHandle>(null);
   const preferred = useRef<HTMLElement>(undefined);
   const [revealedScope, setRevealedScope] = useState<string>();
   const findSearchRevealed = enabled && revealedScope === scopeKey;
@@ -56,7 +62,6 @@ export function useThreadListFind({
     priority: 2,
     handlers: {
       open: () => {
-        if (!enabled) return false;
         if (searchRef.current) searchRef.current.openAndFocus();
         else if (hidden) {
           const pane = containerRef.current;
@@ -67,26 +72,34 @@ export function useThreadListFind({
         } else return false;
         return true;
       },
-      isOpen: () => searchRef.current?.isOpen() ?? findSearchRevealed,
     },
   });
+  const concealSearch = () => {
+    if (hidden && findSearchRevealed) {
+      const origin = invokingFocus.current;
+      if (origin?.isConnected && !origin.closest('[inert]')) origin.focus({ preventScroll: true });
+      const fallback = fallbackFocusRef.current;
+      if (fallback && fallback.ownerDocument.activeElement !== origin) {
+        fallback.focus({ preventScroll: true });
+      }
+    }
+    invokingFocus.current = null;
+    setRevealedScope(undefined);
+    preferred.current = undefined;
+  };
   return {
     searchRef,
-    preferred,
+    listRef,
     findSearchRevealed,
-    concealSearch: () => {
-      if (hidden && findSearchRevealed) {
-        const origin = invokingFocus.current;
-        if (origin?.isConnected && !origin.closest('[inert]'))
-          origin.focus({ preventScroll: true });
-        const fallback = fallbackFocusRef.current;
-        if (fallback && fallback.ownerDocument.activeElement !== origin) {
-          fallback.focus({ preventScroll: true });
-        }
-      }
-      invokingFocus.current = null;
-      setRevealedScope(undefined);
-      preferred.current = undefined;
+    concealSearch,
+    submitSearch: (draft: string) => {
+      if (!flushSearch) return;
+      flushSync(() => flushSearch(draft));
+      (listRef.current ?? openFallback)?.(preferred.current);
+    },
+    escapeSearch: (draft: string) => {
+      flushSearch?.(draft, true);
+      concealSearch();
     },
   };
 }

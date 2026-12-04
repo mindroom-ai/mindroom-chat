@@ -1,4 +1,4 @@
-import { createContext } from 'react';
+import { createContext, useContext, useEffectEvent, useLayoutEffect } from 'react';
 
 export type FindRevealConsumer = 'collapsible' | 'finished-work';
 export type FindRevealRequest = { eventId: string; nonce: number };
@@ -11,3 +11,17 @@ export const FindRevealContext = createContext<
     }
   | undefined
 >(undefined);
+
+export function useFindReveal(
+  eventId: string | undefined,
+  consumer: FindRevealConsumer,
+  eligible: boolean,
+  onReveal: () => void
+): void {
+  const reveal = useContext(FindRevealContext);
+  const applyReveal = useEffectEvent(onReveal);
+  useLayoutEffect(() => {
+    if (!eligible || !reveal || reveal.request.eventId !== eventId) return;
+    if (reveal.consume(reveal.request, consumer)) applyReveal();
+  }, [consumer, eligible, eventId, reveal]);
+}

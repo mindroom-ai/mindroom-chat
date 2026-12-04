@@ -1,6 +1,8 @@
 import { useEffect, useRef, type RefObject } from 'react';
 
-export type FindAction = 'open' | 'next' | 'previous';
+import type { DesktopShellEvent } from '../lib/desktopBridge';
+
+type FindAction = Extract<DesktopShellEvent, { type: 'find' }>['action'];
 export type FindTargetHandlers = {
   open: () => boolean;
   next?: () => boolean;
@@ -99,6 +101,7 @@ export function runFindTarget(action: FindAction): boolean {
   const ordered = orderedTargets(document.activeElement);
   const run = (target: Target) =>
     targets.has(target) &&
+    target.current.enabled !== false &&
     !!availableContainer(target) &&
     target.current.handlers[action]?.() === true;
   if (action === 'open') return ordered.some(run);

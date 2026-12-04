@@ -393,7 +393,6 @@ it('reveals and highlights earlier prose in a collapsed finished reply', async (
       field: 'body',
       occurrenceInField: 0,
       occurrenceInEvent: 0,
-      globalIndex: 0,
     });
     expect(activeRange?.toString()).toBe('the logs');
   } finally {

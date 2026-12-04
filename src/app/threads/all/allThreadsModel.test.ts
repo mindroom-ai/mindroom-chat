@@ -394,6 +394,7 @@ it('intersects symbolic room and sender terms with DM, waiting and agent predica
   };
   expect(select('is:dm from:me from:"Sample Person" -in:"Paper Helper"')).toEqual(['$dm']);
   expect(select('in:"Paper Workshop" in:#drafts -from:elsewhere.test')).toEqual(['$agent']);
+  expect(select('from:@mindroom_paper:example.org')).toEqual(['$agent']);
   expect(select('in:!paper:example.org -is:dm')).toEqual(['$foreign', '$agent']);
   expect(select('is:dm is:waiting')).toEqual(['$agentDm']);
   expect(select('is:dm -is:waiting')).toEqual(['$dm']);

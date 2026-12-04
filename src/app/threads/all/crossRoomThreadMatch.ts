@@ -1,5 +1,6 @@
 import {
   threadFreeTextTerms,
+  threadPersonSearchNames,
   threadRecordSearchNames,
 } from '../../event-store/threads/threadFreeText';
 import type { DslTextFilter } from '../../event-store/threads/threadCrossRoomFilters';
@@ -14,7 +15,6 @@ import {
   isAgentThread,
 } from '../../event-store/threads/threadPeopleFilter';
 import { isWaitingOnYou } from '../../event-store/threads/threadWorkflow';
-import { getMxIdLocalPart } from '../../matrix/matrix';
 import {
   normalizeThreadSearchText,
   type CrossRoomThreadIndexEntry,
@@ -118,17 +118,17 @@ export const createCrossRoomThreadMatcher = ({
         if (fromTerms.length > 0) {
           const { lastSenderId, lastSenderDisplayName } = entry.threadRecord.presentation;
           const names = searchNames
-            ? people.flatMap((id) =>
-                [
+            ? people
+                .flatMap((id) => [
                   id,
-                  getMxIdLocalPart(id),
-                  room?.room?.getMember?.(id)?.name,
-                  userDisplayName?.(id),
-                  id === lastSenderId ? lastSenderDisplayName : undefined,
-                ]
-                  .filter((name): name is string => !!name)
-                  .map(normalizeThreadSearchText)
-              )
+                  ...threadPersonSearchNames(
+                    id,
+                    room?.room?.getMember?.(id)?.name,
+                    userDisplayName?.(id),
+                    id === lastSenderId ? lastSenderDisplayName : undefined
+                  ),
+                ])
+                .map(normalizeThreadSearchText)
             : [];
           for (const { value, state: mode } of fromTerms) {
             const matches =

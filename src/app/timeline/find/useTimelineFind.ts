@@ -147,7 +147,6 @@ export function useTimelineFind(options: Options) {
     priority,
     handlers: {
       open: () => {
-        if (!findEnabled) return false;
         lastOpenedPane = paneId;
         if (open) {
           inputRef.current?.focus();

@@ -337,16 +337,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [mx, room, threadEventIndexMapRef, threadId]);
   const rowDataRevision = `${session.snapshot.timelineRevision}|${feature.rowRepaintRevision}|${dataRevision}`;
   const rowTimelineSet = threadTimelineSet || room.getUnfilteredTimelineSet();
-  const getRowTimelineSet = useMemo(
-    () =>
-      forkPrefixEventIds.size === 0
-        ? undefined
-        : (event: MatrixEvent) => {
-            const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
-            return prefix
-              ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
-              : rowTimelineSet;
-          },
+  const timelineSetForRow = useCallback(
+    (event: MatrixEvent) => {
+      const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
+      return prefix
+        ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
+        : rowTimelineSet;
+    },
     [forkPrefixEventIds, mx, room, rowTimelineSet]
   );
   const getRowContent = useMemo(() => {
@@ -358,13 +355,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       if (!content) {
         content = getLatestMessageContent(
           event,
-          getEditedEvent(event.getId() ?? '', event, getRowTimelineSet?.(event) ?? rowTimelineSet)
+          getEditedEvent(event.getId() ?? '', event, timelineSetForRow(event))
         );
         contentByEvent.set(event, content);
       }
       return content;
     };
-  }, [getRowTimelineSet, rowDataRevision, rowTimelineSet, threadEvents]);
+  }, [rowDataRevision, threadEvents, timelineSetForRow]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
   const newlyRevealed = [eventId, focusEventId].filter(
@@ -565,7 +562,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     keepFile: pasteFileOwnsRow({
       pinnedIds: pinnedRowIds,
       forksByPoint,
-      timelineSetFor: getRowTimelineSet ?? (() => rowTimelineSet),
+      timelineSetFor: timelineSetForRow,
     }),
   });
 
@@ -677,8 +674,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       hiddenIds: threadHiddenIds,
       wrapChars,
       coarsePointer,
-      timelineSet: rowTimelineSet,
-      getRowTimelineSet,
+      getRowTimelineSet: timelineSetForRow,
       showToolCalls,
       longTextCacheOwner: mx,
       urlPreviewCacheOwner: feature.showUrlPreview ? mx : undefined,
@@ -689,11 +685,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     env.compactLayout,
     feature.matchMessageLink,
     feature.showUrlPreview,
-    getRowTimelineSet,
     mx,
     pasteAttachments.byCaption,
     rowDataRevision,
-    rowTimelineSet,
+    timelineSetForRow,
     showThreadLoadOlder,
     showToolCalls,
     threadEvents,
@@ -966,10 +961,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
 
   const threadPaginatingBack = threadPagination.isPending('backward');
-  const findTimelineSet = useCallback(
-    (event: MatrixEvent) => getRowTimelineSet?.(event) ?? rowTimelineSet,
-    [getRowTimelineSet, rowTimelineSet]
-  );
   const makeFindEntries = useCallback(() => {
     void rowDataRevision;
     void membershipRevision;
@@ -985,13 +976,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           event,
           forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds)
         ),
-      timelineSetFor: findTimelineSet,
+      timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
       groupStartIndex: forkPrefix.parent ? threadEventIndexMap.get(forkStartId ?? '') : undefined,
     });
   }, [
-    findTimelineSet,
+    timelineSetForRow,
     forkPrefix.parent,
     forkPrefixEventIds,
     forkStartId,
@@ -1015,7 +1006,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scrollRef,
     makeEntries: makeFindEntries,
     events: threadEvents,
-    timelineSetFor: findTimelineSet,
+    timelineSetFor: timelineSetForRow,
     mx,
     encrypted: !!(
       room.hasEncryptionStateEvent?.() ||

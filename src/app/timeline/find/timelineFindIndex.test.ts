@@ -46,9 +46,7 @@ it('resolves the latest relation edit, trimming the quote and never indexing the
   expect(extractSearchableFields({ event, timelineSet })).toEqual([
     { field: 'body', text: 'Edited reply' },
   ]);
-  expect(extractSearchableFields({ event: edit, showSender: true, senderName: 'Alice' })).toEqual(
-    []
-  );
+  expect(extractSearchableFields({ event: edit, senderName: 'Alice' })).toEqual([]);
 });
 
 it('indexes sanitized HTML instead of the plain fallback, preserving inline words and block spacing', () => {
@@ -86,7 +84,7 @@ it('indexes the shown sender, media body, distinct filename and voice transcript
     url: 'mxc://example.org/a',
     info: { mimetype: 'audio/ogg' },
   });
-  const entry = { event, senderName: 'Alice', showSender: true, voiceTranscript: 'Hello there' };
+  const entry = { event, senderName: 'Alice', voiceTranscript: 'Hello there' };
   expect(extractSearchableFields(entry)).toEqual([
     { field: 'sender', text: 'Alice' },
     { field: 'body', text: 'voice.ogg' },
@@ -94,7 +92,7 @@ it('indexes the shown sender, media body, distinct filename and voice transcript
     { field: 'transcript', text: 'Hello there' },
   ]);
   expect(
-    extractSearchableFields({ ...entry, showSender: false }).map(({ field }) => field)
+    extractSearchableFields({ ...entry, senderName: undefined }).map(({ field }) => field)
   ).toEqual(['body', 'caption', 'transcript']);
   expect(
     extractSearchableFields({
@@ -126,15 +124,32 @@ it('skips redacted events, state events and reactions even when a body is presen
   const reaction = message('$reaction', { body: 'reaction' }, { type: 'm.reaction' });
   const state = message('$name', { body: 'name' }, { type: 'm.room.name', state_key: '' });
   for (const event of [redacted, reaction, state]) {
-    expect(extractSearchableFields({ event, senderName: 'Alice', showSender: true })).toEqual([]);
+    expect(extractSearchableFields({ event, senderName: 'Alice' })).toEqual([]);
   }
 });
 
-it('gives literal non-overlapping matches stable field, event and global ordinals', () => {
+it('indexes the visible marker for a direction control in a filename', () => {
+  const event = message('$file', {
+    msgtype: MsgType.File,
+    body: 'invoice\u202efdp.exe',
+    url: 'mxc://example.org/a',
+  });
+  expect(extractSearchableFields({ event })).toEqual([
+    { field: 'body', text: 'invoice<U+202E>fdp.exe' },
+  ]);
+});
+
+it('indexes the sender but not the hidden body of an unsupported msgtype', () => {
+  const event = message('$unsupported', { msgtype: 'example.unsupported', body: 'needle' });
+  expect(extractSearchableFields({ event, senderName: 'Alice' })).toEqual([
+    { field: 'sender', text: 'Alice' },
+  ]);
+});
+
+it('gives literal non-overlapping matches stable field and event ordinals in timeline order', () => {
   const first = {
     event: message('$one', { body: 'a.a.a.a' }),
     senderName: 'A.A',
-    showSender: true,
   };
   const second = { event: message('$two', { body: 'ends with A.a' }) };
   expect(buildTimelineFindIndex([first, second], 'a.a')).toEqual([
@@ -143,11 +158,10 @@ it('gives literal non-overlapping matches stable field, event and global ordinal
       field: 'sender',
       occurrenceInField: 0,
       occurrenceInEvent: 0,
-      globalIndex: 0,
     },
-    { eventId: '$one', field: 'body', occurrenceInField: 0, occurrenceInEvent: 1, globalIndex: 1 },
-    { eventId: '$one', field: 'body', occurrenceInField: 1, occurrenceInEvent: 2, globalIndex: 2 },
-    { eventId: '$two', field: 'body', occurrenceInField: 0, occurrenceInEvent: 0, globalIndex: 3 },
+    { eventId: '$one', field: 'body', occurrenceInField: 0, occurrenceInEvent: 1 },
+    { eventId: '$one', field: 'body', occurrenceInField: 1, occurrenceInEvent: 2 },
+    { eventId: '$two', field: 'body', occurrenceInField: 0, occurrenceInEvent: 0 },
   ]);
   expect(buildTimelineFindIndex([first, second], ' a.a').map(({ eventId }) => eventId)).toEqual([
     '$two',

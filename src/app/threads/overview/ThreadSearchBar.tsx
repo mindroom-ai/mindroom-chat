@@ -22,7 +22,6 @@ import * as css from './RoomThreadOverview.css';
 export type ThreadSearchBarHandle = {
   openAndFocus: () => void;
   close: () => void;
-  isOpen: () => boolean;
 };
 
 export function ThreadSearchBar({
@@ -83,11 +82,9 @@ export function ThreadSearchBar({
       setExpanded(true);
     }
   }, [focusDraft]);
-  useImperativeHandle(
-    ref,
-    () => ({ openAndFocus, close: () => setExpanded(false), isOpen: () => expanded }),
-    [expanded, openAndFocus]
-  );
+  useImperativeHandle(ref, () => ({ openAndFocus, close: () => setExpanded(false) }), [
+    openAndFocus,
+  ]);
   const focusDraftRef = useLatestRef(focusDraft);
   useLayoutEffect(() => {
     if (!expanded || !inputRef.current) return;

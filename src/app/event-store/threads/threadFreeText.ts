@@ -6,6 +6,11 @@ import type { ThreadRecord } from './types';
 export const threadFreeTextTerms = (text: string | undefined): string[] =>
   (text ?? '').toLowerCase().trim().split(/\s+/).filter(Boolean);
 
+export const matchesAnyThreadFreeTextTerm = (value: string, terms: readonly string[]): boolean => {
+  const text = value.toLowerCase();
+  return terms.some((term) => text.includes(term));
+};
+
 export const threadPersonSearchNames = (userId: string, ...names: (string | undefined)[]) =>
   [getMxIdLocalPart(userId), ...names].filter(
     (name): name is string => !!name && name.trim() !== userId

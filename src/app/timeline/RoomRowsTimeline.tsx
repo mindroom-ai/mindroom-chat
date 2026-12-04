@@ -140,6 +140,7 @@ export function RoomRowsTimeline({
   if (focusEventId) revealedIdsRef.current.add(focusEventId);
 
   const rowTimelineSet = room.getUnfilteredTimelineSet();
+  const timelineSetForRow = useCallback(() => rowTimelineSet, [rowTimelineSet]);
   const getImageSlides = useTimelineImageSlides({
     mx,
     room,
@@ -235,7 +236,7 @@ export function RoomRowsTimeline({
       pinnedIds: revealedIdsRef.current,
       forksByPoint: feature.forksByPoint,
       threadBadges: showThreadRepliesInRoom ? undefined : threadIndex.threadRecordMap,
-      timelineSetFor: () => rowTimelineSet,
+      timelineSetFor: timelineSetForRow,
     }),
   });
 
@@ -627,7 +628,6 @@ export function RoomRowsTimeline({
     ]
   );
 
-  const findTimelineSet = useCallback(() => rowTimelineSet, [rowTimelineSet]);
   const makeFindEntries = useCallback(() => {
     void rowDataRevision;
     if (!findSearching) return [];
@@ -637,7 +637,7 @@ export function RoomRowsTimeline({
       isFoldBreak: (index) =>
         membershipFolds.view.breaks.get(roomRows[index]?.getId() ?? '')?.open === false,
       roomFor: () => room,
-      timelineSetFor: findTimelineSet,
+      timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
       getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
@@ -645,7 +645,7 @@ export function RoomRowsTimeline({
     });
   }, [
     findSearching,
-    findTimelineSet,
+    timelineSetForRow,
     isHiddenBeforeFolding,
     latestAtTop,
     membershipFolds.view,
@@ -666,7 +666,7 @@ export function RoomRowsTimeline({
     scrollRef,
     makeEntries: makeFindEntries,
     events: loadedRoomRows,
-    timelineSetFor: findTimelineSet,
+    timelineSetFor: timelineSetForRow,
     mx,
     encrypted: !!room.hasEncryptionStateEvent?.(),
     onDecrypted: repaintDecrypted,

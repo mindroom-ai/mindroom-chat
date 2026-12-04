@@ -1,5 +1,4 @@
-import { flushSync } from 'react-dom';
-import { useThreadListFind, type ThreadListFindHandle } from '../overview/useThreadListFind';
+import { useThreadListFind } from '../overview/useThreadListFind';
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
@@ -67,11 +66,11 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     scrollMemory,
   } = useAllThreadsController(scope);
   const pageRef = useRef<HTMLDivElement>(null);
-  const findListRef = useRef<ThreadListFindHandle>(null);
   const find = useThreadListFind({
     containerRef: pageRef,
     enabled: !paused && (rooms.length > 0 || scopeActive),
     scopeKey,
+    flushSearch,
   });
   const columnsAvailable = useCompactColumnsAvailable(pageRef);
   const columnsOffered = hasMindroomAgents && columnsAvailable;
@@ -175,14 +174,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               onUpdateFilters={updateFilter}
               onSearchQueryChange={search}
               searchRef={find.searchRef}
-              onSearchSubmit={(draft) => {
-                flushSync(() => flushSearch(draft));
-                findListRef.current?.(find.preferred.current);
-              }}
-              onSearchEscape={(draft) => {
-                flushSearch(draft, true);
-                find.concealSearch();
-              }}
+              onSearchSubmit={find.submitSearch}
+              onSearchEscape={find.escapeSearch}
               searchResetKey={searchResetKey}
               layout={layout}
               showColumns={columnsOffered}
@@ -210,7 +203,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         )}
 
         <AllThreadsList
-          findListRef={findListRef}
+          findListRef={find.listRef}
           freeText={effectiveFilterState.freeText}
           entryKeys={displayKeys}
           entryByKey={result.entryByKey}

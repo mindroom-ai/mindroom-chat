@@ -7,6 +7,7 @@ import {
   type MatrixClient,
   type MatrixEvent,
 } from 'matrix-js-sdk';
+import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
@@ -26,18 +27,15 @@ export type TimelineFindOccurrence = {
   field: TimelineFindField;
   occurrenceInField: number;
   occurrenceInEvent: number;
-  globalIndex: number;
 };
 export type TimelineFindEntry = {
   event: MatrixEvent;
   timelineSet?: EventTimelineSet;
   senderName?: string;
-  showSender?: boolean;
   voiceTranscript?: string;
 };
 
 type SearchableField = { field: TimelineFindField; text: string };
-const TEXT_TYPES = new Set<string>([MsgType.Text, MsgType.Notice, MsgType.Emote]);
 const MEDIA_TYPES = new Set<string>([MsgType.Image, MsgType.Video, MsgType.Audio, MsgType.File]);
 export const visibleHtmlText = (html: string): string => {
   const projection = createFindText();
@@ -59,7 +57,7 @@ export function extractSearchableFields(
   entry: TimelineFindEntry,
   mx?: MatrixClient
 ): SearchableField[] {
-  const { event, timelineSet, senderName, showSender, voiceTranscript } = entry;
+  const { event, timelineSet, senderName, voiceTranscript } = entry;
   if (
     event.isRedacted() ||
     !matchesEnum(event.getType(), EventType.RoomMessage) ||
@@ -77,28 +75,33 @@ export function extractSearchableFields(
   const add = (field: TimelineFindField, text: unknown) => {
     if (typeof text === 'string' && text.trim()) fields.push({ field, text });
   };
-  if (showSender) add('sender', senderName);
+  add('sender', senderName);
   const fromAgent = isMindroomAgentUserIdForViewer(event.getSender(), mx?.getUserId());
   const sidecar = getRenderableLongTextSource(content, fromAgent, event);
-  // Hydration replaces the preview. Read the same in-memory content as the renderer without
-  // downloading a sidecar just to search it (or counting the preview twice).
-  const display = sidecar
-    ? sanitizeContent(
-        (mx && getCachedLongTextContent(sidecar, mx)) ?? sidecar.previewContent,
-        fromAgent
-      )
-    : fromAgent && typeof content.msgtype === 'string' && TEXT_TYPES.has(content.msgtype)
-      ? withTextBodyHtmlFallback(content, fromAgent)
-      : content;
-  const html = getFormattedMessageBody(display);
-  const body = html
-    ? visibleHtmlText(html)
-    : trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
-  if (!sidecar && typeof content.msgtype === 'string' && MEDIA_TYPES.has(content.msgtype)) {
-    add('body', visibleAttachmentFilename(content));
-    if (getMediaCaption(content)) add('caption', body);
-  } else {
-    add('body', body);
+  const msgType = typeof content.msgtype === 'string' ? content.msgtype : '';
+  const isText = TEXT_MSGTYPES.has(msgType);
+  const isMedia = MEDIA_TYPES.has(msgType);
+  if (sidecar || isText || isMedia || matchesEnum(msgType, MsgType.Location)) {
+    // Hydration replaces the preview. Read the same in-memory content as the renderer without
+    // downloading a sidecar just to search it (or counting the preview twice).
+    const display = sidecar
+      ? sanitizeContent(
+          (mx && getCachedLongTextContent(sidecar, mx)) ?? sidecar.previewContent,
+          fromAgent
+        )
+      : fromAgent && isText
+        ? withTextBodyHtmlFallback(content, fromAgent)
+        : content;
+    const html = getFormattedMessageBody(display);
+    const body = html
+      ? visibleHtmlText(html)
+      : trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
+    if (!sidecar && isMedia) {
+      add('body', visibleAttachmentFilename(content));
+      if (getMediaCaption(content)) add('caption', body);
+    } else {
+      add('body', body);
+    }
   }
   add('transcript', voiceTranscript);
   return fields;
@@ -128,7 +131,6 @@ export function buildTimelineFindIndex(
           field,
           occurrenceInField,
           occurrenceInEvent,
-          globalIndex: occurrences.length,
         });
         occurrenceInField += 1;
         occurrenceInEvent += 1;

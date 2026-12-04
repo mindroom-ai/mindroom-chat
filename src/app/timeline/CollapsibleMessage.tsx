@@ -16,7 +16,7 @@ import {
   ManualExpansionStateContext,
   rememberManualExpansionState,
 } from '../messages/manualExpansionState';
-import { FindRevealContext } from '../messages/findReveal';
+import { useFindReveal } from '../messages/findReveal';
 import * as css from './CollapsibleMessage.css';
 
 const MAX_HEIGHT = '11em';
@@ -362,17 +362,9 @@ export function CollapsibleMessage({
     [expansionKey, manualExpansionState]
   );
 
-  const reveal = useContext(FindRevealContext);
-  useLayoutEffect(() => {
-    if (
-      reveal &&
-      !isExempt &&
-      reveal.request.eventId === expansionKey &&
-      reveal.consume(reveal.request, 'collapsible')
-    ) {
-      if (!expanded) setManualExpanded(true);
-    }
-  }, [expanded, expansionKey, isExempt, reveal, setManualExpanded]);
+  useFindReveal(expansionKey, 'collapsible', !isExempt, () => {
+    if (!expanded) setManualExpanded(true);
+  });
 
   const handleExpandClick = useCallback(() => {
     setManualExpanded(true);
