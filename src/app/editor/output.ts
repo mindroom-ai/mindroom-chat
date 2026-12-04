@@ -156,7 +156,11 @@ export const toMatrixCustomHTML = (
           .map((node) => {
             const html = nodeToCustomHtml(node, options, renderLine);
             if (Text.isText(node) && html === sanitizeText(node.text)) return node.text;
-            prefix ||= `MR${crypto.getRandomValues(new Uint32Array(4)).join('X')}Atom`;
+            if (!prefix) {
+              prefix = `MR${crypto.getRandomValues(new Uint32Array(4)).join('X')}Atom`;
+              const input = lines.map(childrenToPlainText).join('\n');
+              while (input.includes(prefix)) prefix += 'X';
+            }
             const link =
               !Text.isText(node) &&
               (node.type === BlockType.Mention || node.type === BlockType.Link);

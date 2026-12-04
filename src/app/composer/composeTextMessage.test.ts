@@ -1,8 +1,9 @@
 import { MsgType } from 'matrix-js-sdk';
-import { createEditor, type Descendant } from 'slate';
+import { createEditor, Transforms, type Descendant } from 'slate';
 import { describe, expect, it, vi } from 'vitest';
 import { MESSAGE_COMMANDS } from '../editor/messageCommand';
-import { createMentionElement, withInlineElements } from '../editor/utils';
+import { createMentionElement, createParagraphElement, withInlineElements } from '../editor/utils';
+import { createComposerEditor } from '../editor/Editor';
 import { Command } from './commands/useCommands';
 import { composeTextMessage, holdsNoText, withMention } from './composeTextMessage';
 import { htmlToEditorInput } from '../editor/input';
@@ -28,8 +29,13 @@ const line = (...children: unknown[]) => ({ type: 'paragraph', children }) as De
 const compose = (document: Descendant[], markdown = true) =>
   composeTextMessage(editorWith(document), markdown, ME);
 
-const pasteAndSend = (markdown: string) =>
-  compose(markdown.split('\n').map((text) => line({ text })));
+const pasteAndSend = (markdown: string) => {
+  const editor = createComposerEditor();
+  editor.children = [createParagraphElement('')];
+  Transforms.select(editor, { path: [0, 0], offset: 0 });
+  editor.insertData({ getData: (type) => (type === 'text/plain' ? markdown : '') } as DataTransfer);
+  return composeTextMessage(editor, true, ME);
+};
 
 it('does not request the Markdown chunk for /plain or with Markdown off', async () => {
   const load = vi.fn(() => {
