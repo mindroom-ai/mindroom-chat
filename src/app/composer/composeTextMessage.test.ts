@@ -381,12 +381,28 @@ describe('copy agent Markdown, paste it, and send', () => {
       formatted_body: '<p>||not spoiler|| and ||unclosed</p>',
     });
     const table = pasteAndSend(
-      '| a | b | c |\n|---|---|---|\n| ||secret|| || end |\n| x || z |'
+      '| a | b | c |\n|---|---|---|\n| ||secret|| || end |\n| x || z |\n|a||b|'
     );
     expect(table?.formatted_body).toContain(
       '<td><span data-mx-spoiler>secret</span></td>\n<td></td>\n<td>end</td>'
     );
     expect(table?.formatted_body).toContain('<td>x</td>\n<td></td>\n<td>z</td>');
+    expect(table?.formatted_body).toContain('<tr>\n<td>a</td>\n<td></td>\n<td>b</td>\n</tr>');
+  });
+
+  it('lets a table with a spoiler in the header interrupt a paragraph', () => {
+    const table = pasteAndSend('Intro\n| ||secret|| | Status |\n|---|---|');
+    expect(table?.formatted_body).toContain(
+      '<p>Intro</p>\n<table>\n<thead>\n<tr>\n' +
+        '<th><span data-mx-spoiler>secret</span></th>\n<th>Status</th>\n</tr>'
+    );
+  });
+
+  it('keeps a parenthesized spoiler in a single table cell', () => {
+    const table = pasteAndSend('| Note | Status |\n|---|---|\n| (||secret||) | ok |');
+    expect(table?.formatted_body).toContain(
+      '<tr>\n<td>(<span data-mx-spoiler>secret</span>)</td>\n<td>ok</td>\n</tr>'
+    );
   });
 
   it('escapes unknown raw tags and strips typed badge metadata and unsafe attributes', () => {

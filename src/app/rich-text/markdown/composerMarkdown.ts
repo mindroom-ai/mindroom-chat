@@ -90,11 +90,10 @@ const addTableSpoilers = (md: MarkdownIt) => {
   const masked = new WeakMap<StateBlock, string>();
   wrapBlockRule(md, 'table', (table) => (state, start, end, silent) => {
     const source = state.src;
-    if (silent) return table(state, start, end, true);
     let alternate = masked.get(state);
     if (alternate === undefined) {
       alternate = source.replace(
-        /(?<![^\s])\|\|(?![\s|])(?:\\[^\n]|[^\\|\n]|\|(?!\|))*(?<!\s)\|\|(?!\|)/g,
+        /(?<=^|[\s([{])\|\|(?![\s|])(?:\\[^\n]|[^\\|\n]|\|(?!\|))*(?<!\s)\|\|(?!\|)/g,
         (spoiler) => spoiler.replace(/(?<!\\)\|/g, '\0')
       );
       masked.set(state, alternate);
@@ -102,10 +101,11 @@ const addTableSpoilers = (md: MarkdownIt) => {
     const from = state.tokens.length;
     try {
       state.src = alternate;
-      if (!table(state, start, end, false)) return false;
+      if (!table(state, start, end, silent)) return false;
     } finally {
       state.src = source;
     }
+    if (silent) return true;
     for (let i = from; i < state.tokens.length; i += 1) {
       const token = state.tokens[i]!;
       if (token.type === 'inline') token.content = token.content.replaceAll('\0', '|');

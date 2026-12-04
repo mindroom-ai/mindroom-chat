@@ -45,7 +45,7 @@ const BLOCK_TAGS = new Set([
 ]);
 
 // Without a blank line, Markdown can reinterpret the following block as a continuation.
-const MARKDOWN_BLANK_AFTER = new Set(['p', 'blockquote', 'ul', 'ol', 'table']);
+const MARKDOWN_BLANK_AFTER = new Set(['p', 'blockquote', 'ul', 'ol', 'table', 'details']);
 
 const LIST_BLOCKS = [BlockType.OrderedList, BlockType.UnorderedList];
 

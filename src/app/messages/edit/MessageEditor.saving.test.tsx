@@ -145,6 +145,19 @@ it.each([
     keeps: ['<details><summary>Title</summary>', '<p><strong>Body</strong></p>', '</details>'],
   },
   {
+    name: 'details followed by a bold paragraph',
+    body: 'Ada\n\n<details><summary>Title</summary>\n\n**Body**\n\n</details>\n\n**After**',
+    html:
+      `<p>${adaLink}</p>\n<details><summary>Title</summary>\n<p><strong>Body</strong></p>\n` +
+      '</details>\n<p><strong>After</strong></p>',
+    keeps: [
+      '<details><summary>Title</summary>',
+      '<p><strong>Body</strong></p>',
+      '</details>\n<p><strong>After</strong></p>',
+    ],
+    keepsBody: '</details>\n\n**After**',
+  },
+  {
     name: 'footnotes',
     body: 'Ada[^source]\n\n[^source]: **Source**\n\n    Second paragraph',
     html:
@@ -165,7 +178,7 @@ it.each([
     html: `<p>${adaLink} <code>foo\`bar</code></p>\n<p>Another paragraph</p>`,
     keeps: ['<code>foo`bar</code></p>', '<p>Another paragraph</p>'],
   },
-])('keeps a mention and $name when saving an edit', async ({ body, html, keeps }) => {
+])('keeps a mention and $name when saving an edit', async ({ body, html, keeps, keepsBody }) => {
   state.markdown = true;
   const mEvent = makeEvent(body, html);
   state.sendMessage.mockResolvedValue({ event_id: '$edit' });
@@ -177,9 +190,10 @@ it.each([
   fireEvent.click(screen.getByText('Save'));
   await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
   const edit = state.sendMessage.mock.lastCall?.[2] as {
-    'm.new_content': { formatted_body: string; 'm.mentions': unknown };
+    'm.new_content': { body: string; formatted_body: string; 'm.mentions': unknown };
   };
   expect(edit['m.new_content']['m.mentions']).toEqual({ user_ids: ['@ada:example.org'] });
+  if (keepsBody) expect(edit['m.new_content'].body).toContain(keepsBody);
   for (const fragment of [`Hi ${adaLink}`, ...keeps]) {
     expect(edit['m.new_content'].formatted_body).toContain(fragment);
   }
