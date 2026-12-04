@@ -178,7 +178,9 @@ export function normalizePreview(
       ? mxc(data['og:video'])
       : undefined;
   const embedUrl = url && extractYouTubeEmbed(url);
-  const hasContent = Boolean(post || description || imageMxc || videoMxc || (embedUrl && title));
+  const hasContent = Boolean(
+    post || description || imageMxc || (videoMxc && !compact) || (embedUrl && title)
+  );
   const wide =
     data['twitter:card'] === 'summary_large_image' ||
     (!!imageWidth && !!imageHeight && imageWidth >= 400 && imageWidth / imageHeight >= 1.25);

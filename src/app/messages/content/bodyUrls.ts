@@ -4,6 +4,7 @@ import { parseHttpUrl } from '../../lib/httpUrl';
 import { isExplicitWebUrl } from '../../lib/regex';
 import { testMatrixTo } from '../../matrix/matrix-to';
 import { trimReplyFromBody } from '../../matrix/room';
+import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
 import { parseHtmlToDom } from '../../rich-text/parseHtml';
 
 // Finding links tokenizes the whole body, which costs far more than rendering a short message.
@@ -67,6 +68,7 @@ const addHtmlUrls = (html: string, urls: Set<string>): void => {
       const { name, attribs, children } = node;
       if (
         SKIP_TAGS.has(name) ||
+        'data-mx-spoiler' in attribs ||
         ((name === 'span' || name === 'div') && 'data-mx-maths' in attribs)
       ) {
         text += ' ';
@@ -76,6 +78,7 @@ const addHtmlUrls = (html: string, urls: Set<string>): void => {
       if (href) {
         // A link label is not a destination, even if it looks like a different URL.
         flushText();
+        if (containsSpoiler(children)) continue;
         const url = href.trim();
         if (/^https?:\/\//i.test(url) && parseHttpUrl(url)) urls.add(url);
         continue;

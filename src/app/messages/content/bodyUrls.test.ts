@@ -58,6 +58,14 @@ describe('getBodyUrls', () => {
     expect(getBodyUrls('https://fallback.example/', html)).toEqual(['https://visible.example/']);
   });
 
+  it.each([
+    '<span data-mx-spoiler>https://secret.example/</span>',
+    '<span data-mx-spoiler><a href="https://secret.example/">secret</a></span>',
+    '<a href="https://secret.example/"><span data-mx-spoiler>The ending</span></a>',
+  ])('does not preview a spoiler URL in %s', (html) => {
+    expect(getBodyUrls('https://secret.example/', html)).toEqual([]);
+  });
+
   it.each(['style', 'script', 'textarea', 'option', 'noscript', 'iframe', 'template'])(
     'skips the contents of %s',
     (tag) => {

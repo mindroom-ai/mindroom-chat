@@ -117,6 +117,12 @@ describe('normalizePreview', () => {
     expect(normalizeWire({}, youtube)).toMatchObject({ variant: 'youtube', isEmpty: true });
   });
 
+  it('only counts a video without an image when the player is shown', () => {
+    const raw = { 'og:title': 'Clip', 'og:video': video };
+    expect(normalizeWire(raw, article, { compact: true }).isEmpty).toBe(true);
+    expect(normalizeWire(raw, article, { compact: false }).isEmpty).toBe(false);
+  });
+
   it.each([
     [{ 'og:description': 'Field guide' }, article, false, 'text'],
     [{ 'og:image': image }, article, false, 'compact'],
