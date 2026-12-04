@@ -159,15 +159,16 @@ export const useThreadReplyAbove = ({
         : [],
     [enabled, events, threadId, thread, timelineSet, indexOffset, isHidden, folds]
   );
-  const knownFinishes = useMemo(
-    () =>
-      new Map(
-        candidates.flatMap((candidate) =>
-          candidate.kind === 'streaming' ? [] : [[candidate.finishId, candidate.finish] as const]
-        )
-      ),
-    [candidates]
-  );
+  const { knownFinishes, finishByReply } = useMemo(() => {
+    const byEdit = new Map<string, MatrixEvent>();
+    const byReply = new Map<string, MatrixEvent>();
+    for (const candidate of candidates) {
+      if (candidate.kind === 'streaming') continue;
+      byEdit.set(candidate.finishId, candidate.finish);
+      byReply.set(candidate.replyId, candidate.finish);
+    }
+    return { knownFinishes: byEdit, finishByReply: byReply };
+  }, [candidates]);
   const foldedAnchors = useMemo(() => {
     const anchors = new Map<string, string>();
     for (const [anchorId, { fold, open }] of folds.breaks) {
@@ -206,13 +207,20 @@ export const useThreadReplyAbove = ({
             event.threadRootId !== threadId ||
             event.getSender() === viewerId ||
             event.getTs() > candidate.finish.getTs() ||
-            event.getTs() <= (state?.readUpToTs ?? -Infinity) ||
-            state?.readEventIds.has(id) ||
             !isVisibleThreadReplyEvent(event) ||
             isHidden(event)
           )
             continue;
-          if (!isVisible(replyBounds(id, mountedTile(foldedAnchors.get(id) ?? id)))) return true;
+          const finish = finishByReply.get(id);
+          const unreadReply =
+            event.getTs() > (state?.readUpToTs ?? -Infinity) && !state?.readEventIds.has(id);
+          const unreadFinish =
+            finish &&
+            finish.getTs() <= candidate.finish.getTs() &&
+            (!thread || !viewerId || !isThreadFinishRead(thread, viewerId, finish, state));
+          if (!unreadReply && !unreadFinish) continue;
+          const tile = mountedTile(foldedAnchors.get(id) ?? id);
+          if (!isVisible(replyBounds(id, tile) ?? tile?.getBoundingClientRect())) return true;
         }
         return false;
       };

@@ -276,6 +276,36 @@ describe('a reply above newer rows', () => {
     }
   );
 
+  it.each([false, true])(
+    'allows past a read row unless it has an unread finish (%s)',
+    (hasFinish) => {
+      const viewport = offscreenViewport();
+      const { scroller } = viewport;
+      document.body.append(scroller);
+      mountRow(viewport, '$reply', 50);
+      const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      const reply = stream();
+      const other = event('$other', 110);
+      edit(reply, '$finish', 120, 'completed');
+      if (hasFinish) edit(other, '$other-finish', 115, 'completed');
+      const thread = {
+        id: '$root',
+        events: [reply, other],
+        getEventReadUpTo: () => '$other',
+        getReadReceiptForUserId: () => undefined,
+      } as unknown as Thread;
+      const { onVisibleFinish, unmount } = renderViewport(viewport, [reply, other], { thread });
+      try {
+        if (hasFinish) expect(onVisibleFinish).not.toHaveBeenCalled();
+        else expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
+      } finally {
+        focus.mockRestore();
+        unmount();
+        scroller.remove();
+      }
+    }
+  );
+
   it.each([0, 1])(
     'reads a finish represented by a closed, visible turn break (reply %s)',
     (finishedAt) => {

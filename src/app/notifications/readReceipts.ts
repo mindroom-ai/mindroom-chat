@@ -75,7 +75,8 @@ const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
     !events.some((event) => event.getId() === summary.getId());
   const tail = hasSummary ? newer(loaded, summary) : loaded;
   let latest = tail && isConfirmedReply(tail) ? newer(tail, finishingEditOf(tail, thread)) : tail;
-  for (const event of hasSummary ? [...events, summary] : events) {
+  for (const event of summary ? [...events, summary] : events) {
+    if (event === tail) continue;
     const finish = isConfirmedReply(event)
       ? finishingEditOf(event, thread)
       : isConfirmedFinishingEdit(event)

@@ -329,7 +329,9 @@ export const readThreadSignals = (
   // Preserve chronological order within the bounded window for questions and other row-based
   // signals. Late finishes only compete for a place in the window, ahead of older activity.
   const included = lateFinishes.length
-    ? new Set(contenders.toSorted((a, b) => a.activityTs - b.activityTs).slice(-SIGNAL_EVENT_LIMIT))
+    ? new Set(
+        [...contenders].sort((a, b) => a.activityTs - b.activityTs).slice(-SIGNAL_EVENT_LIMIT)
+      )
     : undefined;
   const counted = contenders.filter((reply) => (!included || included.has(reply)) && isNews(reply));
   const isUnread = ({ event }: Shown) =>
