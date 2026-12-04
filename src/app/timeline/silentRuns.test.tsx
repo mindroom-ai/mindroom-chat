@@ -12,6 +12,7 @@ import {
 import {
   ClientEvent,
   createClient,
+  Direction,
   EventStatus,
   KnownMembership,
   MatrixEvent,
@@ -25,11 +26,11 @@ import {
 } from 'matrix-js-sdk';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as eventRepository from '../event-store/cache/eventRepository';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
   getInitialTimeline,
   getVisibleTimelineRange,
-  recalibrateTimelinePagination,
 } from '../event-store/timeline/timelinePagination';
 import {
   getTimelineMessageKind,
@@ -51,6 +52,9 @@ import {
 } from './membershipFolds';
 import { renderTimelineTiles, timelineRowSizing } from './roomTimelineRows';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
+import { useRoomPaginationCommandController } from './roomPaginationCommandController';
+import { useWindowKeepsNewestRow } from './roomTimelinePaginationWindow';
+import { useTimelinePagination } from './timelinePaginationController';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
 
@@ -122,8 +126,37 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
   const setUnreadInfo = vi.fn();
   const markExpansion = vi.fn();
   const scrollToBottomRef = { current: { count: 0, smooth: false } };
+  const roomPaginatingBackRef = { current: false };
+  const filterOptsRef = { current: filters };
+  const roomIdRef = { current: room.roomId };
+  const prefetchDepthRef = { current: limit };
+  const alive = () => true;
+  const beginRoomCacheWrite = () => vi.fn();
+  const setRoomHasMoreCachedBack = vi.fn();
   const hook = renderHook(() => {
     const [timeline, setTimeline] = useState(() => getInitialTimeline(room, limit, filters));
+    const handleTimelinePagination = useTimelinePagination(
+      mx,
+      timeline,
+      setTimeline,
+      limit,
+      filterOptsRef
+    );
+    const paginate = useRoomPaginationCommandController({
+      alive,
+      beginRoomCacheWrite,
+      handleTimelinePagination,
+      mx,
+      prefetchDepthRef,
+      recalibrateFilterOptsRef: filterOptsRef,
+      room,
+      roomIdRef,
+      roomPaginatingBackRef,
+      sessionId: 'fixture',
+      setRoomHasMoreCachedBack,
+      setTimeline,
+      timeline,
+    });
     useRoomLiveRenderController({
       ...filters,
       atBottomRef: { current: false },
@@ -132,6 +165,7 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
       markLiveExpansionCandidate: markExpansion,
       mx,
       onStoreThreadSummary: vi.fn(),
+      paginatingBackRef: roomPaginatingBackRef,
       roomTimelines: timeline.linkedTimelines,
       scrollRef: { current: null },
       scrollToBottomRef,
@@ -149,20 +183,26 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
       false
     );
     const range = getVisibleTimelineRange(timeline.range, rows.length, limit);
-    return { timeline, setTimeline, shown: ids(rows.slice(range.start, range.end)) };
+    useWindowKeepsNewestRow({
+      activeTimelineRange: range,
+      eventId: undefined,
+      roomRowCount: rows.length,
+      setTimeline,
+    });
+    return { paginate, timeline, setTimeline, shown: ids(rows.slice(range.start, range.end)) };
   });
-  return { ...hook, filters, setUnreadInfo, markExpansion, scrollToBottomRef };
+  return { ...hook, setUnreadInfo, markExpansion, scrollToBottomRef };
 };
-const deferPage = () => {
-  type Page = Awaited<ReturnType<MatrixClient['fetchRelations']>>;
-  let resolve!: (page: Page) => void;
+const defer = <T,>() => {
+  let resolve!: (value: T) => void;
   let reject!: (reason: Error) => void;
-  const promise = new Promise<Page>((done, fail) => {
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
     reject = fail;
   });
   return { promise, resolve, reject };
 };
+const deferPage = () => defer<Awaited<ReturnType<MatrixClient['fetchRelations']>>>();
 const empty = { hiddenEventIds: new Set<string>() };
 const messageData = {
   approvalTimeline: empty,
@@ -257,34 +297,63 @@ describe('silent scheduled audits', () => {
     expect(scrollToBottomRef.current.count).toBe(0);
   });
 
-  it('lets a backward page move the room window once when its prepended audit decrypts', async () => {
+  it('keeps the scroll window stable when a backward audit decrypts before the rest of its page', async () => {
     const { mx, room } = fixture();
     const roomSet = room.getUnfilteredTimelineSet();
     const existing = Array.from({ length: 100 }, (_, index) => event(`$room-${index}`, index + 1));
     existing.forEach((item) => roomSet.addLiveEvent(item, { addToState: false }));
-    const decrypt = mockAuditDecrypt(mx);
-    const { result, filters } = renderRoomAuditWindow(mx, room, 20);
+    room.getLiveTimeline().setPaginationToken('page-start', Direction.Backward);
+    const historical = cipher('$past-audit', 0);
+    const other = event('$past-message', -1, 'm.room.encrypted', { ciphertext: 'other sample' });
+    const auditKey = defer<void>();
+    const messageKey = defer<void>();
+    const decryptEvent = vi.fn(async (item: MatrixEvent) => {
+      const audit = item.getId() === historical.getId();
+      await (audit ? auditKey.promise : messageKey.promise);
+      const clear = audit ? run('$past-audit', 0) : event('$past-message', -1);
+      return { clearEvent: wire(clear) };
+    });
+    const crypto = { decryptEvent } as never;
+    vi.spyOn(mx, 'getCrypto').mockReturnValue(crypto);
+    vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (item) => {
+      if (item.shouldAttemptDecryption()) await item.attemptDecryption(crypto);
+      else await item.getDecryptionPromise();
+    });
+    const cached = vi.spyOn(eventRepository, 'loadRoomCachedPaginationSnapshot').mockResolvedValue({
+      cachedBeforeToken: undefined,
+      events: [],
+      hasMoreCachedBack: false,
+      status: 'cache-miss',
+    });
+    vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+      start: 'page-start',
+      end: 'page-end',
+      chunk: [wire(historical), wire(other)],
+    });
+    const { result } = renderRoomAuditWindow(mx, room, 20);
     act(() =>
       result.current.setTimeline((timeline) => ({ ...timeline, range: { start: 0, end: 100 } }))
     );
-    const { linkedTimelines: before } = result.current.timeline;
-    const historical = cipher('$past-audit', 0);
-    act(() => {
-      roomSet.addEventsToTimeline([historical], true, false, room.getLiveTimeline());
-    });
-    await waitFor(() => expect(historical.getType()).toBe(SILENT_SCHEDULE_RUN_EVENT_TYPE));
-    expect(decrypt).toHaveBeenCalledWith(historical);
-    act(() => {
-      recalibrateTimelinePagination(
-        result.current.setTimeline,
-        before,
-        [100],
-        true,
-        filters,
-        [100]
-      );
-    });
-    expect(result.current.timeline.range).toEqual({ start: 1, end: 101 });
+    let page!: Promise<void>;
+    try {
+      act(() => {
+        page = result.current.paginate(true);
+      });
+      await waitFor(() => expect(decryptEvent).toHaveBeenCalledTimes(2));
+      await act(async () => auditKey.resolve());
+      expect(room.findEventById('$past-audit')?.getType()).toBe(SILENT_SCHEDULE_RUN_EVENT_TYPE);
+      expect(room.findEventById('$past-message')?.isBeingDecrypted()).toBe(true);
+      expect(result.current.timeline.range).toEqual({ start: 0, end: 100 });
+      expect(result.current.shown).toEqual(ids(existing));
+    } finally {
+      await act(async () => {
+        auditKey.resolve();
+        messageKey.resolve();
+        await page;
+      });
+      cached.mockRestore();
+    }
+    expect(result.current.timeline.range).toEqual({ start: 2, end: 102 });
     expect(result.current.shown).toEqual(ids(existing));
   });
 

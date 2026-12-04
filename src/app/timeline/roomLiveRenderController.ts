@@ -87,6 +87,7 @@ type LiveRenderOptions = {
   mx: MatrixClient;
   normalThreadRecordMap?: ReadonlyMap<string, ThreadRecord>;
   onStoreThreadSummary: ThreadSummaryWriter;
+  paginatingBackRef?: RefObject<boolean>;
   room: Room;
   /** The displayed room chain, including a detached historical window. */
   roomTimelines?: readonly EventTimeline[];
@@ -495,7 +496,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     }
   });
 
-  const pendingTailAudits = useRef(new WeakSet<MatrixEvent>());
+  const pendingAuditRows = useRef(new WeakMap<MatrixEvent, 'tail' | 'backfill'>());
   const initialAuditScan = useRef<Room>(undefined);
   const requestAuditDecryption = useLatestRef((event: MatrixEvent, takeInAtTail: boolean) => {
     if (
@@ -504,7 +505,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       event.getClearContent()
     )
       return;
-    if (takeInAtTail) pendingTailAudits.current.add(event);
+    if (takeInAtTail) pendingAuditRows.current.set(event, 'tail');
     void mx.decryptEventIfNeeded(event).catch(() => undefined);
   });
   const paintAudit = useLatestRef((event: MatrixEvent, takeInAtTail: boolean) => {
@@ -524,16 +525,20 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
         event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
         event.getRoomId() === room.roomId &&
         room.getUnfilteredTimelineSet().findEventById(event.getId() ?? '') === event
-      )
-        // Pagination accounts for its own rows. Only an explicitly observed arrival or an
-        // audit hidden at first paint can extend the window; other decryptions only repaint.
-        paintAudit.current(event, pendingTailAudits.current.delete(event));
+      ) {
+        const placement = pendingAuditRows.current.get(event);
+        pendingAuditRows.current.delete(event);
+        // The pager will paint these rows when the entire page finishes decrypting. Painting
+        // sooner can grow the window before the pager shifts it by the prepended rows.
+        if (placement === 'backfill' && o.paginatingBackRef?.current) return;
+        paintAudit.current(event, placement === 'tail');
+      }
     };
     mx.on?.(MatrixEventEvent.Decrypted, onDecrypted);
     return () => {
       mx.removeListener?.(MatrixEventEvent.Decrypted, onDecrypted);
     };
-  }, [mx, paintAudit, room, threadId]);
+  }, [mx, o.paginatingBackRef, paintAudit, room, threadId]);
 
   useEffect(() => {
     // These ciphertext events never reach a row that would ask for their decryption.
@@ -548,10 +553,10 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   useLiveEventArrive(room, (event, { liveEvent, timeline, toStartOfTimeline }) => {
     if (isSilentScheduledEvent(event)) {
       if (!threadId) {
-        const atTail =
-          liveEvent &&
-          !toStartOfTimeline &&
-          (!timeline || timeline.getTimelineSet() === room.getUnfilteredTimelineSet());
+        const inRoom = !timeline || timeline.getTimelineSet() === room.getUnfilteredTimelineSet();
+        const atTail = inRoom && liveEvent && !toStartOfTimeline;
+        if (inRoom && toStartOfTimeline && o.paginatingBackRef?.current)
+          pendingAuditRows.current.set(event, 'backfill');
         if (atTail) paintAudit.current(event, true);
         requestAuditDecryption.current(event, atTail);
       }
