@@ -59,10 +59,18 @@ export const linkTags = (node: LinkElement): { open: string; close: string } => 
   close: '</a>',
 });
 
-const textToCustomHtml = (node: FormattedText, opts: OutputOptions): string => {
-  const html = sanitizeText(node.text);
-  if (!opts.allowTextFormatting || html === '') return html;
+type RenderLine = (nodes: Descendant[]) => string;
+
+const textToCustomHtml = (
+  node: FormattedText,
+  opts: OutputOptions,
+  renderLine?: RenderLine
+): string => {
+  const literal = sanitizeText(node.text);
+  if (!opts.allowTextFormatting || literal === '') return literal;
   const { open, close } = textMarkTags(node);
+  if (!open) return literal;
+  const html = !node.code && renderLine ? renderLine([{ text: node.text }]) : literal;
   return open + html + close;
 };
 
@@ -87,15 +95,13 @@ const inlineElementToCustomHtml = (node: CustomElement, children: string): strin
   }
 };
 
-type RenderLine = (nodes: Descendant[]) => string;
-
 /** The rich HTML of one Slate node, optionally rendering inline Markdown in its children. */
 export function nodeToCustomHtml(
   node: Descendant,
   opts: OutputOptions,
   renderLine?: RenderLine
 ): string {
-  if (Text.isText(node)) return textToCustomHtml(node, opts);
+  if (Text.isText(node)) return textToCustomHtml(node, opts, renderLine);
 
   const children = () =>
     node.children.map((child) => nodeToCustomHtml(child, opts, renderLine)).join('');
@@ -161,9 +167,7 @@ export const toMatrixCustomHTML = (
               const input = lines.map(childrenToPlainText).join('\n');
               while (input.includes(prefix)) prefix += 'X';
             }
-            const link =
-              !Text.isText(node) &&
-              (node.type === BlockType.Mention || node.type === BlockType.Link);
+            const link = /<a(?=[\s>])/.test(html);
             const text = nodeToPlainText(node);
             const plain =
               !Text.isText(node) &&

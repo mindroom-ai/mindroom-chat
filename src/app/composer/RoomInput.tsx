@@ -18,7 +18,8 @@ import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
 import { Box, Icon, Icons, RectCords, Text, color, config } from 'folds';
 import { PopOut, revealDirectionControls } from '../ui/directional';
-import { Editor as SlateEditor } from 'slate';
+import { Editor as SlateEditor, Text as SlateText } from 'slate';
+import { findMessageCommand } from '../editor/messageCommand';
 import { getPrevWorldRange, isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
 import { CustomEditor } from '../editor/Editor';
 import {
@@ -79,13 +80,9 @@ import { ComposerActionsMenu } from './ComposerActionsMenu';
 import { ComposerAttachButton } from './ComposerAttachButton';
 import { ComposerSendButton } from './ComposerSendButton';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
-import {
-  holdsNoText,
-  prepareTextMessage,
-  resolveTextMessage,
-  withMention,
-} from './composeTextMessage';
-import { loadMarkdownEngine } from '../rich-text/markdown/loadMarkdownEngine';
+import { holdsNoText, prepareTextMessage, withMention } from './composeTextMessage';
+import { resolveTextMessage } from '../editor/messageOutput';
+import { preloadMarkdownEngine, MarkdownLoadError } from '../rich-text/markdown/loadMarkdownEngine';
 import {
   type ActingCommand,
   describeCommandFailure,
@@ -397,6 +394,7 @@ export function RoomInput({
   // Home's ask field does not run client slash commands (such as /leave) on an unseen room.
   const commandList = useMemo(() => (ask ? [] : Object.values(commands)), [ask, commands]);
   const [commandProblem, setCommandProblem] = useState<string>();
+  const [markdownProblem, setMarkdownProblem] = useState<MarkdownLoadError>();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -404,10 +402,6 @@ export function RoomInput({
       mountedRef.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (isMarkdown) void loadMarkdownEngine().catch(() => undefined);
-  }, [isMarkdown]);
 
   const createUploadItems = useCallback(
     (files: File[], getMetadata?: Parameters<typeof createRoomUploadItems>[2]) =>
@@ -986,8 +980,10 @@ export function RoomInput({
   const handleSend = useCallback(
     (explicitMode?: MidTurnMode, waited = false, options?: { voiceOnly?: boolean }) => {
       if (ask && !ask.canSend()) return Promise.resolve();
+      setMarkdownProblem(undefined);
       const sending = submit(explicitMode, waited, options);
       sending.catch((error: unknown) => {
+        if (error instanceof MarkdownLoadError && mountedRef.current) setMarkdownProblem(error);
         // eslint-disable-next-line no-console
         console.warn('[room-input] could not send the message', error);
       });
@@ -1057,13 +1053,24 @@ export function RoomInput({
     saveDraft();
     attachments.onEditorChange();
     const empty = isEmptyEditor(editor);
-    setNoText(holdsNoText(editor, parseCommands));
+    const noTextNow = holdsNoText(editor, parseCommands);
+    setNoText(noTextNow);
     setEmpty(empty);
     // An empty editor holds no query. The query follows key releases, and a reset (a send by
     // tap, a cleared draft) comes without one, which would leave it naming text that is gone.
     if (empty) setAutocompleteQuery(undefined);
-    if (store.get(draftAtom) !== draftBefore) sendTypingStatus(!empty);
-  }, [attachments, editor, parseCommands, saveDraft, sendTypingStatus, store, textKey]);
+    if (store.get(draftAtom) !== draftBefore) {
+      sendTypingStatus(!empty);
+      const first = editor.children[0];
+      const lead = first && 'children' in first ? first.children[0] : undefined;
+      // Do not load while the user is typing the characters of `/plain`, either.
+      const asTyped =
+        parseCommands &&
+        (findMessageCommand(editor.children)?.command === 'plain' ||
+          (SlateText.isText(lead) && lead.text.startsWith('/') && '/plain'.startsWith(lead.text)));
+      if (isMarkdown && !noTextNow && !asTyped) preloadMarkdownEngine();
+    }
+  }, [attachments, editor, isMarkdown, parseCommands, saveDraft, sendTypingStatus, store, textKey]);
 
   const closeAutocomplete = useCallback(() => setAutocompleteQuery(undefined), []);
   const insertEmoji = useCallback(
@@ -1248,6 +1255,11 @@ export function RoomInput({
       {commandProblem && (
         <Text as="p" role="alert" size="T300" style={commandProblemStyle()}>
           {commandProblem}
+        </Text>
+      )}
+      {markdownProblem && (
+        <Text as="p" role="alert" size="T300" style={commandProblemStyle()}>
+          {t(markdownProblem.messageKey)}
         </Text>
       )}
       {lostFileNames.length > 0 && (

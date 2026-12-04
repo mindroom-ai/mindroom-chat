@@ -63,6 +63,41 @@ describe('composeTextMessage', () => {
     });
   });
 
+  it('renders typed spoilers inside toolbar marks, but leaves toolbar code literal', async () => {
+    const composed = await compose([
+      line(
+        { text: '||surprise||', bold: true },
+        { text: ' ' },
+        { text: '||literal||', code: true }
+      ),
+    ]);
+    expect(composed?.formatted_body).toBe(
+      '<p><strong><span data-mx-spoiler>surprise</span></strong> <code>||literal||</code></p>'
+    );
+  });
+
+  it.each([
+    [
+      '![Architecture diagram](https://example.org/architecture.png)',
+      '<a href="https://example.org/architecture.png">Architecture diagram</a>',
+    ],
+    [
+      '![](https://example.org/pic.png)',
+      '<a href="https://example.org/pic.png">https://example.org/pic.png</a>',
+    ],
+    ['![alt](javascript:alert(1))', 'alt'],
+    ['![sticker](mxc://example.org/abc)', '<img src="mxc://example.org/abc" alt="sticker" />'],
+    [
+      '[![alt](https://example.org/pic.png)](https://example.org)',
+      '<a href="https://example.org">alt</a>',
+    ],
+  ])('sends an image as media only for MXC: %s', async (source, expected) => {
+    expect(await compose([line({ text: source })])).toMatchObject({
+      body: source,
+      formatted_body: `<p>${expected}</p>`,
+    });
+  });
+
   it('keeps HTML when Markdown formats the text', async () => {
     expect(await compose([line({ text: 'a **bold** move' })])).toMatchObject({
       body: 'a **bold** move',

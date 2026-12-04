@@ -17,7 +17,9 @@ import type { TUploadContent } from '../../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import type { MidTurnMode } from '../../preferences/midTurnModes';
 import type { SlashCommand } from '../commands/useCommands';
-import { prepareTextMessage, resolveTextMessage, withMention } from '../composeTextMessage';
+import { prepareTextMessage, withMention } from '../composeTextMessage';
+import { resolveTextMessage } from '../../editor/messageOutput';
+import { MarkdownLoadError } from '../../rich-text/markdown/loadMarkdownEngine';
 import {
   hasMissingPasteAttachmentForText,
   prepareAndUploadDeferredAttachments,
@@ -62,6 +64,7 @@ export type MountedDictationOwner = {
   restoreAttachments: (roomId: string, items: TUploadItem[]) => void;
   onCommandProblem: (unknownCommand: string) => void;
   onNoSpeech: () => void;
+  onMarkdownProblem?: (error: MarkdownLoadError) => void;
 };
 
 const mountedOwnersByStore = new WeakMap<JotaiStore, Map<string, Set<MountedDictationOwner>>>();
@@ -610,9 +613,11 @@ export const startDetachedDictationSend = (
     try {
       const composed = composeDetachedTextContent(scratch);
       textContent = composed instanceof Promise ? await composed : composed;
-    } catch {
+    } catch (error) {
       restoreDraftAndCleanup(mergedFallback);
       settleJournal();
+      if (error instanceof MarkdownLoadError)
+        getMountedOwner(store, ownerKey)?.onMarkdownProblem?.(error);
       return;
     }
     if (!isLive()) return;

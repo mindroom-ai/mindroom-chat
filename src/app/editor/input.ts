@@ -1,3 +1,4 @@
+import { sanitizeText } from '../rich-text/sanitize';
 import { parseHtmlToDom } from '../rich-text/parseHtml';
 import { ChildNode, Element as DomElement, isTag, isText } from 'domhandler';
 import { Descendant } from 'slate';
@@ -24,6 +25,8 @@ type Marks = Omit<FormattedText, 'text'>;
 const BLOCK_TAGS = new Set([
   'p',
   'div',
+  'details',
+  'section',
   'pre',
   'blockquote',
   'ol',
@@ -69,21 +72,23 @@ const parseMatrixToLink = (
   const [path = '', query] = href.slice(MATRIX_TO_PREFIX.length).split('?');
   const [rawId, rawEventId] = path.split('/');
   if (!rawId) return undefined;
-  const id = decodeURIComponent(rawId);
-  if (!/^[@!#]/.test(id)) return undefined;
-  const viaServers = new URLSearchParams(query ?? '').getAll('via');
-  return {
-    id,
-    eventId: rawEventId ? decodeURIComponent(rawEventId) : undefined,
-    viaServers: viaServers.length > 0 ? viaServers : undefined,
-  };
+  try {
+    const id = decodeURIComponent(rawId);
+    if (!/^[@!#]/.test(id)) return undefined;
+    const eventId = rawEventId ? decodeURIComponent(rawEventId) : undefined;
+    const viaServers = new URLSearchParams(query ?? '').getAll('via');
+    return { id, eventId, viaServers: viaServers.length > 0 ? viaServers : undefined };
+  } catch (error) {
+    if (error instanceof URIError) return undefined;
+    throw error;
+  }
 };
 
 /** These elements need Slate nodes, even if the plain body reproduces their HTML. */
 export const htmlHasEditorAtoms = (html: string): boolean => {
   const hasAtom = (node: ChildNode): boolean =>
     isTag(node) &&
-    ((node.name === 'a' && node.attribs.href?.startsWith(MATRIX_TO_PREFIX)) ||
+    ((node.name === 'a' && parseMatrixToLink(node.attribs.href ?? '')) ||
       'data-mx-emoticon' in node.attribs ||
       'data-mindroom-paste-marker' in node.attribs ||
       node.children.some(hasAtom));
@@ -130,11 +135,28 @@ const wrapMarkdown = (marker: string, children: InlineContent[], closing = marke
   { text: closing },
 ];
 
+const hasClass = (node: DomElement, name: string): boolean =>
+  (node.attribs.class ?? '').split(/\s+/).includes(name);
+
+const isFootnoteBackref = (node: ChildNode): boolean =>
+  isTag(node) && node.name === 'a' && hasClass(node, 'footnote-backref');
+
+const inlineCode = (text: string, marker?: string): string => {
+  if (text === '') return '<code></code>';
+  const lengths = new Set(Array.from(text.matchAll(/`+/g), (run) => run[0].length));
+  let length = 1;
+  while (lengths.has(length)) length += 1;
+  const delimiter = marker || '`'.repeat(length);
+  // CommonMark removes one surrounding space, unless the contents are all spaces.
+  const padded = /^`|`$/.test(text) || (/^ .* $/s.test(text) && text.trim() !== '');
+  return `${delimiter}${padded ? ` ${text} ` : text}${delimiter}`;
+};
+
 function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineContent[] {
   if (isText(node)) {
     return [textLeaf(markdown ? escapeMarkdownInlineSequences(node.data) : node.data, marks)];
   }
-  if (!isTag(node)) return [];
+  if (!isTag(node) || (markdown && isFootnoteBackref(node))) return [];
 
   const pasteMarker = getEditorPasteMarkerElement(node, getText);
   if (pasteMarker) return [pasteMarker];
@@ -147,6 +169,14 @@ function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineCo
   const md = node.attribs['data-md'];
 
   switch (node.name) {
+    case 'sup': {
+      if (markdown && hasClass(node, 'footnote-ref')) {
+        const anchor = node.children.find((child) => isTag(child) && child.name === 'a');
+        const number = anchor && isTag(anchor) && /^#fn(\d+)$/.exec(anchor.attribs.href ?? '')?.[1];
+        if (number) return [textLeaf(`[^${number}]`, marks)];
+      }
+      return children(marks);
+    }
     case 'img': {
       const src = node.attribs.src;
       if (src && node.attribs['data-mx-emoticon'] !== undefined) {
@@ -197,7 +227,7 @@ function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineCo
       return markdown ? children(marks) : children({ ...marks, underline: true });
     case 'code':
       return markdown
-        ? [textLeaf(`${md || '`'}${getText(node)}${md || '`'}`, marks)]
+        ? [textLeaf(inlineCode(getText(node), md), marks)]
         : children({ ...marks, code: true });
     case 'span':
       if (node.attribs['data-mx-spoiler'] !== undefined) {
@@ -257,6 +287,7 @@ function parseBlocks(nodes: ChildNode[], markdown: boolean): Descendant[] {
 
   let previousBlock: string | undefined;
   nodes.forEach((node, index) => {
+    if (markdown && isTag(node) && node.name === 'hr' && hasClass(node, 'footnotes-sep')) return;
     const previous = nodes[index - 1];
     if (isText(node)) {
       // Serializer newlines between blocks or following a <br> do not add another line.
@@ -288,7 +319,8 @@ function parseBlocks(nodes: ChildNode[], markdown: boolean): Descendant[] {
     if (
       markdown &&
       ((previousBlock === 'p' && block.name === 'p') ||
-        (block.name === 'hr' && (previousBlock === 'p' || hadInline)))
+        (block.name === 'hr' && (previousBlock === 'p' || hadInline)) ||
+        (block.name === 'section' && hasClass(block, 'footnotes') && blocks.length > 0))
     ) {
       blocks.push(paragraph([]));
     }
@@ -341,6 +373,39 @@ const parseTable = (node: DomElement, markdown: boolean): Descendant[] => {
   return lines;
 };
 
+/** Details titles are HTML phrasing content, not a Markdown paragraph. Keep atoms editable. */
+const rawSummary = (node: ChildNode): InlineContent[] => {
+  if (isText(node)) return [{ text: sanitizeText(node.data) }];
+  if (!isTag(node)) return [];
+  const atom =
+    (node.name === 'a' && parseInline(node, {}, false)[0]) ||
+    getEditorPasteMarkerElement(node, getText) ||
+    (node.name === 'img' && parseInline(node, {}, false)[0]);
+  if (atom && 'type' in atom && atom.type !== BlockType.Link) return [atom];
+  const attrs = Object.entries(node.attribs).map(
+    ([name, value]) => ` ${name}="${sanitizeText(value)}"`
+  );
+  const opener = `<${node.name}${attrs.join('')}>`;
+  if (node.name === 'img' || node.name === 'br') return [{ text: opener }];
+  return [{ text: opener }, ...node.children.flatMap(rawSummary), { text: `</${node.name}>` }];
+};
+
+const parseFootnotes = (node: DomElement): Descendant[] => {
+  const list = node.children.find(
+    (child): child is DomElement =>
+      isTag(child) && child.name === 'ol' && hasClass(child, 'footnotes-list')
+  );
+  return (list?.children ?? []).flatMap((item) => {
+    if (!isTag(item) || item.name !== 'li' || !hasClass(item, 'footnote-item')) return [];
+    const number = /^fn(\d+)$/.exec(item.attribs.id ?? '')?.[1];
+    if (!number) return [];
+    const lines = dropTrailingEmptyLine(parseBlocks(item.children, true));
+    return (lines.length > 0 ? lines : [paragraph([])]).map((line, index) =>
+      prefixParagraph(line as ParagraphElement, index === 0 ? `[^${number}]: ` : '    ')
+    );
+  });
+};
+
 function parseBlock(node: DomElement, markdown: boolean): Descendant[] {
   if (isEditorMathBlockElement(node)) {
     return parseEditorMathBlock(node, getText, markdown);
@@ -350,6 +415,29 @@ function parseBlock(node: DomElement, markdown: boolean): Descendant[] {
   switch (node.name) {
     case 'mx-reply':
       return [];
+    case 'details': {
+      if (!markdown) return dropTrailingEmptyLine(parseBlocks(node.children, markdown));
+      const summary = node.children.find((child) => isTag(child) && child.name === 'summary');
+      return [
+        paragraph([
+          { text: 'open' in node.attribs ? '<details open>' : '<details>' },
+          ...(summary ? rawSummary(summary) : []),
+        ]),
+        paragraph([]),
+        ...dropTrailingEmptyLine(
+          parseBlocks(
+            node.children.filter((child) => child !== summary),
+            true
+          )
+        ),
+        paragraph([]),
+        paragraph([{ text: '</details>' }]),
+      ];
+    }
+    case 'section':
+      return markdown && hasClass(node, 'footnotes')
+        ? parseFootnotes(node)
+        : dropTrailingEmptyLine(parseBlocks(node.children, markdown));
     case 'table':
       return parseTable(node, markdown);
     case 'hr':

@@ -1,6 +1,7 @@
-import type { TextMessageDraft } from './composeTextMessage';
+import type { Editor } from 'slate';
+import type { TextMessageDraft } from '../editor/messageOutput';
 import React, { createRef, useEffect } from 'react';
-import { Provider, createStore } from 'jotai';
+import { Provider, createStore, useStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventStatus, type IContent, type Room } from 'matrix-js-sdk';
@@ -16,9 +17,10 @@ import {
 } from '../navigation/conversationView';
 import { PopOut } from '../ui/directional';
 import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
-import { roomIdToReplyDraftAtomFamily } from './roomInputDrafts';
+import { roomIdToMsgDraftAtomFamily, roomIdToReplyDraftAtomFamily } from './roomInputDrafts';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import type { SlashCommand } from './commands/useCommands';
+import { translateFromEn } from '../../test/utils/i18n';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerSendButton } from './ComposerSendButton';
@@ -29,6 +31,7 @@ type EditorProps = {
   placeholder?: string;
   onKeyDown?: (event: unknown) => void;
   onKeyUp?: () => void;
+  onChange?: () => void;
 };
 
 const state = vi.hoisted(() => ({
@@ -212,7 +215,12 @@ vi.mock('./useRoomInputAttachments', () => ({
     prepareForSend: vi.fn(async (_room: unknown, items: unknown[] = []) => items),
   }),
 }));
-vi.mock('./useRoomInputDraft', () => ({ useRoomInputDraft: () => vi.fn() }));
+vi.mock('./useRoomInputDraft', () => ({
+  useRoomInputDraft: (editor: Editor, key: string) => {
+    const store = useStore();
+    return () => store.set(roomIdToMsgDraftAtomFamily(key), structuredClone(editor.children));
+  },
+}));
 vi.mock('./useRoomInputUploadTransport', () => ({
   getVoiceMessageContentOptions: () => ({}),
   useRoomInputUploadTransport: () => ({}),
@@ -331,18 +339,62 @@ const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean
 importBeforeTests(() => import('./RoomInput'));
 
 describe('composer', () => {
-  it('guards the pending Send, keeps the draft on a chunk failure and retries it', async () => {
+  it('does not warm Markdown on mount or while typing /plain, and sends /plain without it', async () => {
+    const load = vi.fn(() => {
+      throw new Error('Unexpected engine load');
+    });
+    vi.doMock('../rich-text/markdown/markdownEngine', load);
+    const text = { text: '' };
+    state.markdown = true;
+    state.commands = { plain: { name: 'plain', source: 'app', description: 'Send as typed' } };
+    try {
+      await mountComposer([{ type: 'paragraph', children: [text] }]);
+      for (const character of '/plain **literal**') {
+        await act(async () => {
+          text.text += character;
+          state.editorProps?.onChange?.();
+        });
+      }
+      state.plainText = '**literal**';
+      await act(async () => {
+        await renderer!.root.findByType(ComposerSendButton).props.onSend();
+      });
+      expect(state.startSendSession).toHaveBeenCalledOnce();
+      expect(state.startSendSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          textContent: {
+            body: '**literal**',
+            msgtype: 'm.text',
+            'm.mentions': {},
+            [MID_TURN_MODE_KEY]: 'queue',
+          },
+        })
+      );
+      expect(load).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('../rich-text/markdown/markdownEngine');
+    }
+  });
+
+  it('warms on a Markdown edit, guards a cold send, and keeps the draft through repeated chunk failures', async () => {
     let rejectChunk!: (error: Error) => void;
     const chunk = new Promise<never>((_, reject) => {
       rejectChunk = reject;
     });
-    vi.doMock('../rich-text/markdown/markdownEngine', () => chunk);
+    const load = vi.fn(() => chunk);
+    vi.doMock('../rich-text/markdown/markdownEngine', load);
     const document = [{ type: 'paragraph', children: [{ text: '__keep me__' }] }];
     state.markdown = true;
     state.plainText = '__keep me__';
     const logged = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.stubGlobal('navigator', { ...navigator, onLine: false });
     try {
       await mountComposer(document);
+      expect(load).not.toHaveBeenCalled();
+      await act(async () => {
+        state.editorProps?.onChange?.();
+      });
+      await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
       const send = renderer!.root.findByType(ComposerSendButton).props
         .onSend as () => Promise<void>;
       const first = send().catch((error: unknown) => error);
@@ -351,8 +403,22 @@ describe('composer', () => {
       const failure = new Error('Markdown chunk offline');
       await act(async () => {
         rejectChunk(failure);
-        expect(await first).toMatchObject({ cause: failure });
+        expect(await first).toMatchObject({ outcome: 'failed' });
       });
+      await act(async () => {
+        await expect(send()).rejects.toMatchObject({ outcome: 'offline' });
+      });
+      expect(JSON.stringify(renderer!.toJSON())).toContain(
+        translateFromEn('sharedUi.partUnavailable.failed')
+      );
+      vi.stubGlobal('navigator', { ...navigator, onLine: true });
+      await act(async () => {
+        await expect(send()).rejects.toMatchObject({ outcome: 'reloadNeeded' });
+      });
+      expect(JSON.stringify(renderer!.toJSON())).toContain(
+        translateFromEn('sharedUi.partUnavailable.reloadNeeded')
+      );
+      expect(state.startSendSession).not.toHaveBeenCalled();
       expect(state.resetEditor).not.toHaveBeenCalled();
       expect(document[0]?.children[0]?.text).toBe('__keep me__');
       vi.doUnmock('../rich-text/markdown/markdownEngine');
@@ -360,6 +426,7 @@ describe('composer', () => {
       expect(state.startSendSession).toHaveBeenCalledTimes(1);
     } finally {
       vi.doUnmock('../rich-text/markdown/markdownEngine');
+      vi.unstubAllGlobals();
       logged.mockRestore();
     }
   });

@@ -11,7 +11,8 @@ import { useTranslation } from 'react-i18next';
 import { MatrixClient, Room } from 'matrix-js-sdk';
 import type { ThreadModelContent } from '../matrix/protocol/threadModel';
 import type { Descendant } from 'slate';
-import { resolveTextMessage, type TextMessageDraft } from './composeTextMessage';
+import { resolveTextMessage, type TextMessageDraft } from '../editor/messageOutput';
+import { MarkdownLoadError } from '../rich-text/markdown/loadMarkdownEngine';
 import { Icon } from 'folds';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
@@ -593,6 +594,10 @@ export const useRoomInputVoice = ({
           return logAndThrowUploadError(err, 'send');
         }
         if (sameAccount()) clearConsumedReply(liveContext);
+      } catch (error) {
+        if (error instanceof MarkdownLoadError)
+          throw new Error(t(error.messageKey), { cause: error });
+        throw error;
       } finally {
         if (sameAccount() && liveContext && fileItems.length > 0) {
           attachmentAccess.remove(

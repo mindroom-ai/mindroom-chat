@@ -112,9 +112,40 @@ const addTableSpoilers = (md: MarkdownIt) => {
 
 const composerRenderer = (schemes: string[]) =>
   createMarkdownRenderer((md) => {
-    md.validateLink = (url) =>
+    const allowsLink = (url: string) =>
       isFootnoteHref(url) ||
       (schemes.includes(url.split(':', 1)[0]!.toLowerCase()) && url.includes(':'));
+    let parsingImage = false;
+    md.validateLink = (url) => parsingImage || allowsLink(url);
+    const image = md.inline.ruler.__rules__.find((rule) => rule.name === 'image')!.fn;
+    const renderImage = md.renderer.rules.image!;
+    // Parse even a blocked image destination so we can keep its alt text. Other links still
+    // use the normal validator; anything parsed inside an image label is rendered as text.
+    md.inline.ruler.at('image', (state, silent) => {
+      if (!state.src.startsWith('![', state.pos)) return false;
+      const previous = parsingImage;
+      parsingImage = true;
+      try {
+        const matched = image(state, silent);
+        const token = state.tokens.at(-1);
+        if (matched && !silent && state.linkLevel > 0 && token?.type === 'image')
+          token.meta = { inLink: true };
+        return matched;
+      } finally {
+        parsingImage = previous;
+      }
+    });
+    md.renderer.rules.image = (tokens, index, opts, env, renderer) => {
+      const imageToken = tokens[index]!;
+      const src = imageToken.attrGet('src') ?? '';
+      if (/^mxc:\/\//i.test(src)) return renderImage(tokens, index, opts, env, renderer);
+      const label = sanitizeText(
+        renderer.renderInlineAsText(imageToken.children ?? [], opts, env) || src || '![]()'
+      );
+      return allowsLink(src) && !(imageToken.meta as { inLink?: boolean } | null)?.inLink
+        ? `<a href="${sanitizeText(src)}">${label}</a>`
+        : label;
+    };
     md.inline.ruler.at('math_inline', composerMath);
     md.renderer.rules.math_inline = (tokens, index) => renderMath('span', tokens[index]!.content);
     md.renderer.rules.math_block = (tokens, index) =>

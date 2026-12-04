@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { createEditor, type Descendant } from 'slate';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { htmlToEditorInput } from '../../editor/input';
 import { createMarkdownDecorate } from '../../editor/markdownDecorations';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
 import { getMarkdownEngine, loadMarkdownEngine } from '../../rich-text/markdown/loadMarkdownEngine';
@@ -197,6 +198,38 @@ describe('the content of an edit', () => {
     expect(edited?.['m.mentions']).toEqual({ user_ids: ['@ada:example.org'] });
     expect(edited?.formatted_body).toBe(html);
   });
+
+  it.each([
+    'https://matrix.to/#/@ada%:example.org',
+    'https://matrix.to/#/!room:example.org/$bad%E0',
+  ])('imports a malformed Matrix permalink as an ordinary link: %s', async (href) => {
+    const html = `<p><a href="${href}">Ada</a></p>`;
+    expect(htmlToEditorInput(html)).toEqual([
+      expect.objectContaining({ children: [expect.objectContaining({ type: 'link', href })] }),
+    ]);
+    const edited = await resave({
+      msgtype: 'm.text',
+      body: 'Ada',
+      format: 'org.matrix.custom.html',
+      formatted_body: html,
+    });
+    expect(edited?.formatted_body).toContain('<a href=');
+    expect(edited?.['m.mentions']).toEqual({});
+  });
+
+  it.each(['`starting', 'ending`', ' spaced ', '``two`` and `one`'])(
+    'quotes imported inline code without losing surrounding content: %s',
+    async (code) => {
+      const html = `<p>see <code>${code}</code> here</p>`;
+      const edited = await resave({
+        msgtype: 'm.text',
+        body: 'see code here',
+        format: 'org.matrix.custom.html',
+        formatted_body: html,
+      });
+      expect(edited?.formatted_body).toBe(html);
+    }
+  );
 
   it('a changed text is an edit', async () => {
     const content = { msgtype: 'm.text', body: 'Hello there' };
