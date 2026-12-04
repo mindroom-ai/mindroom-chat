@@ -916,7 +916,12 @@ export const useRoomInputSendSessionController = ({
           onTextConsumed?.();
           return;
         }
-        if (hasFailedPasteMarkerInText(textContent, attachments.snapshot(context?.roomId).staged)) {
+        if (
+          hasFailedPasteMarkerInText(
+            textContent,
+            batch?.fileItems ?? attachments.snapshot(context?.roomId).staged
+          )
+        ) {
           restoreResetFallback();
           return;
         }
@@ -992,17 +997,20 @@ export const useRoomInputSendSessionController = ({
         return;
       }
 
-      const { staged, enrolled, uploads } = attachments.snapshot(context?.roomId);
-      const uploadByFile = new Map(
-        (batch?.uploads ?? uploads).map((upload) => [upload.file, upload])
-      );
+      const snapshot = batch ? undefined : attachments.snapshot(context?.roomId);
+      const staged = batch?.fileItems ?? snapshot?.staged ?? [];
+      const uploads =
+        batch?.uploads ??
+        snapshot?.uploads ??
+        staged.map(({ file }) => store.get(roomUploadAtomFamily(file)));
+      const uploadByFile = new Map(uploads.map((upload) => [upload.file, upload]));
       // A file goes with one send at a time: one another send or background handoff holds stays
       // with that one.
       const heldFiles = new Set([
         ...[...busySlotsOf(mx)].flatMap((busy) => busy.session?.orderedFiles ?? []),
-        ...(batch ? [] : enrolled.map((item) => item.file)),
+        ...(snapshot?.enrolled.map((item) => item.file) ?? []),
       ]);
-      const candidateItems = (batch?.fileItems ?? staged).filter(
+      const candidateItems = staged.filter(
         (fileItem) => isUploadItemReady(fileItem) && !heldFiles.has(fileItem.file)
       );
       const isDroppedTooLarge = (fileItem: TUploadItem) =>

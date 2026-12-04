@@ -804,15 +804,23 @@ export function RoomInput({
       let pendingFallback: Descendant[] | undefined;
       let pendingRootModel: ThreadModelContent | undefined;
       let claimedDeferredSend = false;
+      let pressedAttachments = initialSnapshot;
       const composerContext = { roomId, threadId: draftThreadId };
-      const restorePendingFallback = () => {
+      const restorePendingFallback = (persist = false) => {
         if (!pendingFallback) return;
         const fragment = pendingFallback;
         pendingFallback = undefined;
-        if (sameAccount()) sessions.restoreText(composerContext, fragment);
-        else if (userId && listSessions().some((s) => s.userId === userId)) {
+        const activeAccount = sameAccount();
+        if (!persist && activeAccount) sessions.restoreText(composerContext, fragment);
+        else if (activeAccount || (userId && listSessions().some((s) => s.userId === userId))) {
           restoreTextToDraft(store, textKey, fragment);
         }
+      };
+      const page = typeof window === 'undefined' ? undefined : window;
+      const keepDraft = () => restorePendingFallback(true);
+      const stopKeepingDraft = () => {
+        page?.removeEventListener('beforeunload', keepDraft);
+        page?.removeEventListener('pagehide', keepDraft);
       };
       try {
         if (!deferredFiles && sessions.hasFailedSendSession()) {
@@ -838,7 +846,10 @@ export function RoomInput({
             claimedDeferredSend = true;
             deferredSendPendingRef.current = true;
             setDeferredSendPending(true);
-            releaseInitialLeases = attachments.access.protectPasteItems(initialSnapshot!.staged);
+          }
+          pressedAttachments ??= attachments.access.snapshot();
+          if (pressedAttachments.staged.length > 0) {
+            releaseInitialLeases = attachments.access.protectPasteItems(pressedAttachments.staged);
           }
           if (
             threadingEnabled &&
@@ -857,13 +868,17 @@ export function RoomInput({
         }
         let textContent: IContent | undefined;
         if (cold) {
+          // No send session owns the draft yet. A reload must be able to recover it synchronously.
+          page?.addEventListener('beforeunload', keepDraft);
+          page?.addEventListener('pagehide', keepDraft);
           preparingTextRef.current = true;
           try {
             textContent = await prepared;
           } finally {
             preparingTextRef.current = false;
           }
-          if (!sameAccount()) {
+          // If the page stayed open after an unload signal, the restored draft is still unsent.
+          if (!pendingFallback || !sameAccount()) {
             restorePendingFallback();
             return;
           }
@@ -871,6 +886,7 @@ export function RoomInput({
         if (textContent) dismissLostNotices();
         const beforeSend = (sentTo: Room) => sameAccount() && (!ask || ask.canSend(sentTo));
         const handOffText = () => {
+          stopKeepingDraft();
           const rootModel = pendingRootModel ?? null;
           pendingRootModel = undefined;
           return {
@@ -900,10 +916,11 @@ export function RoomInput({
               onPrepared: (prepared) => {
                 releasePreparedLeases = attachments.access.protectPasteItems(prepared);
               },
-              isAborted: () => !sameAccount(),
+              isAborted: () => !sameAccount() || (cold && !pendingFallback),
             });
           if (
             aborted ||
+            (cold && !pendingFallback) ||
             !sameAccount() ||
             (ask && !ask.canSend(room)) ||
             missingPasteMarker ||
@@ -929,11 +946,19 @@ export function RoomInput({
           }
           return;
         }
+        // A room-wide snapshot includes files staged by other threads. Also preserve the normal
+        // implicit send's exclusion of attachments already enrolled by another handoff.
+        const pressed = pressedAttachments;
+        const fileItems = deferredDraft
+          ? []
+          : pressed?.staged.filter(
+              (item) => !pressed.enrolled.some((held) => held.file === item.file)
+            );
         const sending = sessions.startSendSession({
           ...sendMode,
           ...(context && handOffText()),
           textContent,
-          batch: deferredDraft ? { fileItems: [] } : undefined,
+          batch: fileItems && { fileItems },
           beforeSend,
           onLocalEchoCreated,
         });
@@ -946,6 +971,7 @@ export function RoomInput({
         }
         throw error;
       } finally {
+        stopKeepingDraft();
         if (pendingRootModel && sameAccount()) {
           restoreRootModelDraft(room, pendingRootModel);
         }

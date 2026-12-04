@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { Editor } from 'slate';
 import type { TextMessageDraft } from '../editor/messageOutput';
 import React, { createRef, useEffect } from 'react';
@@ -22,6 +23,7 @@ import { PopOut } from '../ui/directional';
 import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
 import {
   getRoomInputDraftKey,
+  readStoredMsgDraft,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
 } from './roomInputDrafts';
@@ -59,6 +61,9 @@ const state = vi.hoisted(() => ({
   plainText: '@zz',
   markdown: false,
   staged: [] as TUploadItem[],
+  roomStaged: undefined as TUploadItem[] | undefined,
+  protectPasteItems: vi.fn((_items: TUploadItem[]) => () => {}),
+  attachmentEditorChange: vi.fn(),
   uploads: [] as Upload[],
   hasVoice: false,
   isPreparing: false,
@@ -234,7 +239,12 @@ vi.mock('../matrix/send/roomInputUploadPreparation', () => ({
 vi.mock('./useRoomInputAttachments', () => ({
   useRoomInputAttachments: () => ({
     access: {
-      snapshot: () => ({ staged: state.staged, enrolled: [], uploads: state.uploads }),
+      snapshot: (roomId?: string) => ({
+        staged: roomId ? (state.roomStaged ?? state.staged) : state.staged,
+        enrolled: [],
+        uploads: state.uploads,
+      }),
+      protectPasteItems: state.protectPasteItems,
     },
     board: state.staged.length > 0 ? <div data-testid="upload-board" /> : null,
     hasSendableFiles: hasSendableStagedFiles({
@@ -242,7 +252,7 @@ vi.mock('./useRoomInputAttachments', () => ({
       uploads: state.uploads,
     }),
     dropZoneVisible: false,
-    onEditorChange: vi.fn(),
+    onEditorChange: state.attachmentEditorChange,
     onPaste: vi.fn(),
     pickFiles: vi.fn(),
     lostPastes: false,
@@ -311,6 +321,9 @@ afterEach(() => {
   state.plainText = '@zz';
   state.markdown = false;
   state.staged = [];
+  state.roomStaged = undefined;
+  state.protectPasteItems.mockReset();
+  state.attachmentEditorChange.mockReset();
   state.uploads = [];
   state.hasVoice = false;
   state.isPreparing = false;
@@ -578,6 +591,114 @@ describe('composer', () => {
       }
     }
   );
+
+  it.each(['this thread', 'another thread'] as const)(
+    'sends only its own staged paste across a cold editor reset (%s)',
+    async (owner) => {
+      const { promise, resolve } = deferred<void>();
+      const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValueOnce(undefined);
+      const load = vi.spyOn(markdownEngine, 'requireMarkdownEngine').mockReturnValueOnce(promise);
+      const file = new File(['paste text'], 'mindroom-paste-a3f19c.txt');
+      const paste: TUploadItem = {
+        file,
+        originalFile: file,
+        encInfo: undefined,
+        metadata: {
+          markedAsSpoiler: false,
+          mindroomPasteAttachment: { id: 'paste-a3f19c', chars: 10, fileName: file.name },
+        },
+      };
+      const expected = owner === 'this thread' ? [paste] : [];
+      state.staged = expected;
+      state.roomStaged = [paste];
+      state.markdown = true;
+      state.plainText = '**pressed**';
+      let leased = false;
+      const release = vi.fn(() => {
+        leased = false;
+      });
+      state.protectPasteItems.mockImplementationOnce((items) => {
+        leased = items.includes(paste);
+        return release;
+      });
+      // As in onEditorChange, a paste whose marker disappeared on reset is dropped unless leased.
+      state.resetEditor.mockImplementation((editor: Editor) => {
+        editor.children = textDocument('') as Editor['children'];
+        state.editorProps?.onChange?.();
+      });
+      state.attachmentEditorChange.mockImplementation(() => {
+        if (!leased) state.staged = [];
+      });
+      try {
+        await mountComposer(textDocument('**pressed**'), { threadId: '$thread-b' });
+        let sending: Promise<void> | undefined;
+        await act(() => {
+          sending = currentSend()();
+        });
+        expect(load).toHaveBeenCalledOnce();
+        expect(state.staged).toEqual(expected);
+        expect(state.startSendSession).not.toHaveBeenCalled();
+        await act(async () => {
+          resolve();
+          await sending;
+        });
+        expect(state.startSendSession).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ batch: { fileItems: expected } })
+        );
+        expect(release).toHaveBeenCalledTimes(expected.length);
+      } finally {
+        loaded.mockRestore();
+        load.mockRestore();
+      }
+    }
+  );
+
+  it.each(['beforeunload', 'pagehide'])('keeps a pending cold draft on %s', async (event) => {
+    const { promise, resolve } = deferred<void>();
+    const loaded = vi.spyOn(markdownEngine, 'getMarkdownEngine').mockReturnValueOnce(undefined);
+    const load = vi.spyOn(markdownEngine, 'requireMarkdownEngine').mockReturnValueOnce(promise);
+    const room = testRoom('reload');
+    const store = createStore();
+    const textKey = getRoomInputDraftKey('@alice:example.org', room.roomId);
+    const draftAtom = roomIdToMsgDraftAtomFamily(textKey);
+    const pressed = textDocument('**pressed**') as Editor['children'];
+    const next = textDocument('next draft') as Editor['children'];
+    state.markdown = true;
+    state.plainText = '**pressed**';
+    state.resetEditor.mockImplementation((editor: Editor) => {
+      editor.children = [];
+      state.editorProps?.onChange?.();
+    });
+    store.set(draftAtom, pressed);
+    expect(readStoredMsgDraft(textKey)).toEqual(pressed);
+    try {
+      const editor = await mountComposer(readStoredMsgDraft(textKey), { room, store });
+      let sending: Promise<void> | undefined;
+      await act(() => {
+        sending = currentSend()();
+      });
+      expect(load).toHaveBeenCalledOnce();
+      expect(readStoredMsgDraft(textKey)).toEqual([]);
+      await act(() => {
+        editor.children = next;
+        state.editorProps?.onChange?.();
+      });
+      expect(readStoredMsgDraft(textKey)).toEqual(next);
+      window.dispatchEvent(new Event(event));
+      expect(readStoredMsgDraft(textKey)).toEqual([...next, ...pressed]);
+      window.dispatchEvent(new Event(event === 'beforeunload' ? 'pagehide' : 'beforeunload'));
+      expect(readStoredMsgDraft(textKey)).toEqual([...next, ...pressed]);
+      await act(async () => {
+        resolve();
+        await sending;
+      });
+      expect(state.startSendSession).not.toHaveBeenCalled();
+    } finally {
+      store.set(draftAtom, []);
+      loaded.mockRestore();
+      load.mockRestore();
+    }
+  });
 
   it('restores a failed cold send to the original stored draft without dismissing lost notices', async () => {
     const { promise, reject } = deferred<never>();
