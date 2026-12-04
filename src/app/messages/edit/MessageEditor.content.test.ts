@@ -173,17 +173,20 @@ describe('the content of an edit', () => {
     expect(isUnchanged(composed!, (await resave(composed!))!)).toBe(true);
   });
 
-  it('imports foreign HTML instead of replacing it with a non-equivalent body', async () => {
-    const html = '<p><b>Before</b></p>\n<hr><p>After</p>';
-    const edited = await resave({
-      msgtype: 'm.text',
-      body: 'fallback',
-      format: 'org.matrix.custom.html',
-      formatted_body: html,
-    });
-    expect(edited?.body).toBe('**Before**\n\n---\nAfter');
-    expect(edited?.formatted_body).toContain('<p><strong>Before</strong></p>\n<hr');
-  });
+  it.each(['<p><b>Before</b></p>', '<b>Before</b>'])(
+    'imports foreign HTML with a thematic break after %s',
+    async (before) => {
+      const html = `${before}\n<hr><p>After</p>`;
+      const edited = await resave({
+        msgtype: 'm.text',
+        body: 'fallback',
+        format: 'org.matrix.custom.html',
+        formatted_body: html,
+      });
+      expect(edited?.body).toBe('**Before**\n\n---\nAfter');
+      expect(edited?.formatted_body).toContain('<p><strong>Before</strong></p>\n<hr');
+    }
+  );
 
   it('imports a Matrix link as a pill, even when Markdown would render the same link', async () => {
     const body = 'cc [Ada](https://matrix.to/#/@ada:example.org)';
@@ -208,19 +211,61 @@ describe('the content of an edit', () => {
       formatted_body: html,
     });
 
-  it('keeps an aligned table separate from prose when importing an edit with a mention', async () => {
+  it.each([
+    ['blockquote', '<p>Quoted text</p>', '> Quoted text'],
+    ['ul', '<li>An item</li>', '- An item'],
+    ['ol', '<li>An item</li>', '1. An item'],
+  ])('keeps prose outside a %s when importing an edit with a mention', async (tag, inner, line) => {
     const edited = await resaveWithMention(
-      `<p>${ada}</p>\n<table><thead><tr><th align="left">Left</th>` +
-        '<th align="center">Center</th><th align="right">Right</th></tr></thead>' +
-        '<tbody><tr><td>A</td><td>B</td><td>C</td></tr></tbody></table>\n<p>After the table</p>'
+      `<p>${ada}</p>\n<${tag}>${inner}</${tag}>\n<p>After</p>`
     );
-    expect(edited?.body).toContain('| :--- | :---: | ---: |');
-    expect(edited?.formatted_body).toContain(ada);
-    expect(edited?.formatted_body).toContain('<th align="left">Left</th>');
-    expect(edited?.formatted_body).toContain('<th align="center">Center</th>');
-    expect(edited?.formatted_body).toContain('<th align="right">Right</th>');
-    expect(edited?.formatted_body).toContain('</table>\n<p>After the table</p>');
+    expect(edited?.body).toBe(`Ada\n\n${line}\n\nAfter`);
+    expect(edited?.formatted_body).toBe(
+      `<p>${ada}</p>\n<${tag}>\n${inner}\n</${tag}>\n<p>After</p>`
+    );
   });
+
+  it('keeps literal tags and entity text when importing an edit with a mention', async () => {
+    const html = `<p>${ada} &lt;b&gt;literal&lt;/b&gt; &amp;copy;</p>\n<p>&lt;details&gt;</p>`;
+    const edited = await resaveWithMention(html);
+    expect(edited?.formatted_body).toBe(html);
+    expect(await resave(edited!)).toEqual(edited);
+  });
+
+  it.each(['<p>After the table</p>', 'After the table'])(
+    'keeps an aligned table separate from following prose: %s',
+    async (prose) => {
+      const edited = await resaveWithMention(
+        `<p>${ada}</p>\n<table><thead><tr><th align="left">Left</th>` +
+          '<th align="center">Center</th><th align="right">Right</th></tr></thead>' +
+          `<tbody><tr><td>A</td><td>B</td><td>C</td></tr></tbody></table>\n${prose}`
+      );
+      expect(edited?.body).toContain('| :--- | :---: | ---: |');
+      expect(edited?.formatted_body).toContain(ada);
+      expect(edited?.formatted_body).toContain('<th align="left">Left</th>');
+      expect(edited?.formatted_body).toContain('<th align="center">Center</th>');
+      expect(edited?.formatted_body).toContain('<th align="right">Right</th>');
+      expect(edited?.formatted_body).toContain('</table>\n<p>After the table</p>');
+    }
+  );
+
+  it('does not append a blank editor line after a terminal table', async () => {
+    const html = `<p>${ada}</p>\n<table><thead><tr><th>Header</th></tr></thead></table>`;
+    expect(htmlToEditorInput(html, true).at(-1)).toMatchObject({ children: [{ text: '| --- |' }] });
+    expect((await resaveWithMention(html))?.body).toBe('Ada\n\n| Header |\n| --- |');
+  });
+
+  it.each(['a|b', String.raw`a\|b`, String.raw`a\\|b`])(
+    'keeps pipes and literal backslashes in table text and code: %s',
+    async (text) => {
+      const edited = await resaveWithMention(
+        `<p>${ada}</p>\n<table><thead><tr><th>Text</th><th>Code</th></tr></thead>` +
+          `<tbody><tr><td>${text}</td><td><code>${text}</code></td></tr></tbody></table>`
+      );
+      expect(edited?.formatted_body).toContain(`<td>${text}</td>\n<td><code>${text}</code></td>`);
+      expect(await resave(edited!)).toEqual(edited);
+    }
+  );
 
   it.each([
     ['', '```', '````'],

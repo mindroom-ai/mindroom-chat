@@ -43,6 +43,9 @@ const BLOCK_TAGS = new Set([
   'mx-reply',
 ]);
 
+// Without a blank line, Markdown can reinterpret the following block as a continuation.
+const MARKDOWN_BLANK_AFTER = new Set(['p', 'blockquote', 'ul', 'ol', 'table']);
+
 const LIST_BLOCKS = [BlockType.OrderedList, BlockType.UnorderedList];
 
 // Blocks whose children are lines of their own rather than inline content.
@@ -165,9 +168,18 @@ const codeFence = (text: string, marker: string | undefined, language: string): 
   return (tilde ? '~' : '`').repeat(length);
 };
 
-function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineContent[] {
+function parseInline(
+  node: ChildNode,
+  marks: Marks,
+  markdown: boolean,
+  inTable = false
+): InlineContent[] {
   if (isText(node)) {
-    return [textLeaf(markdown ? escapeMarkdownInlineSequences(node.data) : node.data, marks)];
+    // The HTML parser decoded entities; keep them and literal tags from becoming Markdown markup.
+    const text = markdown
+      ? escapeMarkdownInlineSequences(node.data).replace(/[<&]/g, '\\$&')
+      : node.data;
+    return [textLeaf(text, marks)];
   }
   if (!isTag(node) || (markdown && isFootnoteBackref(node))) return [];
 
@@ -178,7 +190,8 @@ function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineCo
   if (math !== undefined) return [textLeaf(math, marks)];
 
   // eslint-disable-next-line @typescript-eslint/no-use-before-define
-  const children = (childMarks: Marks) => parseInlineChildren(node.children, childMarks, markdown);
+  const children = (childMarks: Marks) =>
+    parseInlineChildren(node.children, childMarks, markdown, inTable);
   const md = node.attribs['data-md'];
 
   switch (node.name) {
@@ -244,10 +257,12 @@ function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineCo
         : children({ ...marks, strikeThrough: true });
     case 'u':
       return markdown ? children(marks) : children({ ...marks, underline: true });
-    case 'code':
-      return markdown
-        ? [textLeaf(inlineCode(getText(node), md), marks)]
-        : children({ ...marks, code: true });
+    case 'code': {
+      if (!markdown) return children({ ...marks, code: true });
+      const text = getText(node);
+      // Backslashes in code are literal. The table splitter removes one before every cell pipe.
+      return [textLeaf(inlineCode(inTable ? text.replaceAll('|', '\\|') : text, md), marks)];
+    }
     case 'span':
       if (node.attribs['data-mx-spoiler'] !== undefined) {
         return markdown
@@ -260,8 +275,13 @@ function parseInline(node: ChildNode, marks: Marks, markdown: boolean): InlineCo
   }
 }
 
-function parseInlineChildren(nodes: ChildNode[], marks: Marks, markdown: boolean): InlineContent[] {
-  return nodes.flatMap((child) => parseInline(child, marks, markdown));
+function parseInlineChildren(
+  nodes: ChildNode[],
+  marks: Marks,
+  markdown: boolean,
+  inTable = false
+): InlineContent[] {
+  return nodes.flatMap((child) => parseInline(child, marks, markdown, inTable));
 }
 
 const paragraph = (children: InlineContent[]): ParagraphElement => ({
@@ -326,26 +346,29 @@ function parseBlocks(nodes: ChildNode[], markdown: boolean): Descendant[] {
       previousBlock = undefined;
       return;
     }
-    if (!isBlockNode(node)) {
-      inline.push(...parseInline(node, {}, markdown));
-      pendingLine = true;
-      previousBlock = undefined;
-      return;
-    }
+    const block = isBlockNode(node) ? (node as DomElement) : undefined;
     const hadInline = pendingLine;
-    if (pendingLine) flush();
-    const block = node as DomElement;
+    if (block) {
+      if (hadInline) flush();
+    } else {
+      const children = parseInline(node, {}, markdown);
+      if (markdown && children.length === 0) return;
+      inline.push(...children);
+      pendingLine = true;
+    }
     if (
       markdown &&
-      ((previousBlock === 'p' && block.name === 'p') ||
-        (block.name === 'hr' && (previousBlock === 'p' || hadInline)) ||
-        (block.name === 'section' && hasClass(block, 'footnotes') && blocks.length > 0))
+      ((previousBlock !== undefined && MARKDOWN_BLANK_AFTER.has(previousBlock)) ||
+        (block?.name === 'hr' && hadInline) ||
+        (block?.name === 'section' && hasClass(block, 'footnotes') && blocks.length > 0))
     ) {
       blocks.push(paragraph([]));
     }
-    previousBlock = block.name;
-    // eslint-disable-next-line @typescript-eslint/no-use-before-define
-    blocks.push(...parseBlock(block, markdown));
+    previousBlock = block?.name;
+    if (block) {
+      // eslint-disable-next-line @typescript-eslint/no-use-before-define
+      blocks.push(...parseBlock(block, markdown));
+    }
   });
   if (pendingLine) flush();
   return blocks;
@@ -380,7 +403,12 @@ const parseTable = (node: DomElement, markdown: boolean): Descendant[] => {
     paragraph([
       ...cells.flatMap((cell, index) => [
         { text: index === 0 ? '| ' : ' | ' },
-        ...parseInlineChildren(cell.children, {}, markdown),
+        // The table rule checks only the character immediately preceding a pipe, not parity.
+        ...parseInlineChildren(cell.children, {}, markdown, true).map((leaf) =>
+          markdown && isFormattedText(leaf)
+            ? { ...leaf, text: leaf.text.replace(/(?<!\\)\|/g, '\\$&') }
+            : leaf
+        ),
       ]),
       { text: ' |' },
     ])
@@ -393,8 +421,6 @@ const parseTable = (node: DomElement, markdown: boolean): Descendant[] => {
       return `${left}---${right}`;
     });
     lines.splice(1, 0, paragraph([{ text: `| ${markers.join(' | ')} |` }]));
-    // A GFM table can consume a following line of prose unless a blank line ends it.
-    lines.push(paragraph([]));
   }
   return lines;
 };
