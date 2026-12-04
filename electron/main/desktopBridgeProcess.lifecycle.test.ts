@@ -36,11 +36,11 @@ it('keeps the replacement RPC pending when the timed-out helper exits late', asy
 
   const result = { source: 'replacement' };
   const response = expect(bridge.request('echo')).resolves.toEqual(result);
-  const { request_id } = JSON.parse(replacement.stdin.setEncoding('utf8').read() as string) as {
-    request_id: string;
-  };
+  const frame = replacement.stdin.setEncoding('utf8').read() as string;
+  const { request_id } = JSON.parse(frame) as { request_id: string };
   stale.emit('exit', null, 'SIGTERM');
-  replacement.stdout.write(`${JSON.stringify({ type: 'response', request_id, ok: true, result })}\n`);
+  const reply = { type: 'response', request_id, ok: true, result };
+  replacement.stdout.write(`${JSON.stringify(reply)}\n`);
   await response;
   expect(onExit).not.toHaveBeenCalled();
 });
