@@ -25,11 +25,16 @@ const setup = async (page: Page) => {
     'release-example-test-password'
   );
   const agent = await registerAgentAccount(HS, 'scout');
-  await matrixFetch(HS, `/profile/${encodeURIComponent(agent.userId)}/displayname`, {
-    method: 'PUT',
-    accessToken: agent.accessToken,
-    body: JSON.stringify({ displayname: 'Scout' }),
-  });
+  for (const [account, displayname] of [
+    [agent, 'Scout'],
+    [reader, 'Riley'],
+  ] as const) {
+    await matrixFetch(HS, `/profile/${encodeURIComponent(account.userId)}/displayname`, {
+      method: 'PUT',
+      accessToken: account.accessToken,
+      body: JSON.stringify({ displayname }),
+    });
+  }
   const roomId = await createRoom(HS, reader.accessToken, {
     name: 'Release Studio',
     invite: [agent.userId],
@@ -95,7 +100,7 @@ const setup = async (page: Page) => {
   const preview = card.locator('[data-compact-card-preview]');
   await expect(rows.getByText(MID_TURN, { exact: true })).toBeInViewport();
   await expect(reply).toHaveCount(0); // Exercise the measurement of an unmounted row.
-  await expect(preview).toHaveText(MID_TURN);
+  await expect(preview).toHaveText(`Riley: ${MID_TURN}`);
   return {
     reply,
     scroll,
@@ -127,16 +132,25 @@ test('finds the finished reply above the latest thread row and updates the card'
     await shot(page, 'after-streaming-dark');
   }
   const before = await scroll.evaluate((el) => el.scrollTop);
+  const synced = BASELINE
+    ? page.waitForResponse(
+        async (response) =>
+          response.url().includes('/sync?') &&
+          response.ok() &&
+          (await response.text()).includes(FINISHED)
+      )
+    : undefined;
   await finish();
+  await synced;
   if (BASELINE) {
     await expect(view).toHaveCount(0);
-    await expect(preview).toHaveText(MID_TURN);
+    await expect(preview).toHaveText(`Riley: ${MID_TURN}`);
     await shot(page, 'before-dark');
     return;
   }
   await expect(view).toBeVisible();
   await expect(active).toHaveCount(0);
-  await expect(preview).toHaveText(FINISHED);
+  await expect(preview).toHaveText(`Scout: ${FINISHED}`);
   await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeCloseTo(before, 0);
   await shot(page, 'after-finished-dark');
   await page.emulateMedia({ colorScheme: 'light' });
@@ -162,7 +176,7 @@ test('finds the finished reply above the latest thread row and updates the card'
   await expect(view).toHaveCount(0);
   const newer = 'A new release candidate is ready for a separate review.';
   await followUp(newer);
-  await expect(preview).toHaveText(newer);
+  await expect(preview).toHaveText(`Riley: ${newer}`);
 });
 
 for (const action of ['dismiss', 'scroll into view'] as const) {
