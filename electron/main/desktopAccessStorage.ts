@@ -5,6 +5,7 @@ import { isRecord } from './desktopBridgeStatus';
 
 // Keep these names in sync with the helper's native_config.py and native_host_slots.py.
 export const NATIVE_CONFIG_FILENAME = 'native_config.json';
+export const MATRIX_SESSION_FILENAME = 'matrix_session.json';
 export const LEGACY_ACCOUNT_BINDING_FILENAME = 'legacy_account_key.json';
 
 /** Missing and unreadable state must be distinguishable when verifying a revocation. */
@@ -43,3 +44,15 @@ export const hasStoredAccountPairings = (accountStorage: string): boolean => {
     return (error as NodeJS.ErrnoException).code !== 'ENOENT';
   }
 };
+
+export const hasStoredAccountState = (accountStorage: string, key: string): boolean =>
+  isDesktopAccountKey(key) &&
+  [MATRIX_SESSION_FILENAME, NATIVE_CONFIG_FILENAME].some((filename) => {
+    // The modern helper reserves a slot for either saved file, even if the config is empty.
+    try {
+      fs.lstatSync(path.join(accountStorage, key, 'desktop_bridge', filename));
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+    }
+  });

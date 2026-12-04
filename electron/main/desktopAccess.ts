@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { app, dialog, shell, systemPreferences } from 'electron';
 import { isDesktopAccountKey, tryDesktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import { selectPendingShellApproval } from '../../src/app/lib/desktopAccessStatus';
@@ -60,7 +61,9 @@ import {
 } from './desktopAccessPolicy';
 import {
   hasStoredAccountPairings,
+  hasStoredAccountState,
   LEGACY_ACCOUNT_BINDING_FILENAME,
+  MATRIX_SESSION_FILENAME,
   NATIVE_CONFIG_FILENAME,
   readDesktopStorageJson,
 } from './desktopAccessStorage';
@@ -241,13 +244,23 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       : [[statusAccountKey(status), status]];
   };
 
-  const latestSlot = (key?: string): DesktopAccessHelperStatus | null =>
-    supportsMultiAccount() ? (key && latestStatus?.accounts?.[key]) || null : latestStatus;
+  const latestSlot = (key?: string | null): DesktopAccessHelperStatus | null =>
+    supportsMultiAccount() && key !== null
+      ? (key && latestStatus?.accounts?.[key]) || null
+      : latestStatus;
+
+  // The top level mirrors the primary slot, even when its keyed session has no readable identity.
+  const isUnclaimedRoot = (status: DesktopAccessDeviceStatus): boolean =>
+    !Object.values(status.accounts ?? {}).some(
+      (slot) =>
+        isDeepStrictEqual(slot.pairing, status.pairing) &&
+        isDeepStrictEqual(slot.config, status.config)
+    );
 
   const isUnclaimedInvalidSession = (status: DesktopAccessDeviceStatus | null): boolean =>
     status?.pairing.session_state === 'invalid' &&
     !statusAccountKey(status) &&
-    (!supportsMultiAccount() || getHelperSlots(status).length === 0);
+    isUnclaimedRoot(status);
 
   const hasSavedConsent = (): boolean => hasAnyConsent(loadConsent(options.userDataDir));
 
@@ -573,16 +586,16 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
   const requestForAccount = async <T>(
     client: DesktopBridgeClient,
-    key: string | undefined,
+    key: string | null | undefined,
     action: string,
     parameters: Record<string, unknown> = {},
     timeoutMs?: number
   ): Promise<T> => {
     const multi = supportsMultiAccount();
-    if (multi && !key) {
+    if (multi && key === undefined) {
       throw new DesktopHelperError('ACCOUNT_KEY_REQUIRED', 'Choose a Computer Access account.');
     }
-    const params = multi ? { ...parameters, account_key: key } : parameters;
+    const params = multi && key !== null ? { ...parameters, account_key: key } : parameters;
     const previous = latestStatus;
     const result = await client.request<T & { status?: DesktopAccessDeviceStatus }>(
       action,
@@ -847,7 +860,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     hasAnyConsent(consent) ||
     fs.existsSync(accountStorage) ||
     fs.existsSync(path.join(helperStorage, NATIVE_CONFIG_FILENAME)) ||
-    fs.existsSync(path.join(helperStorage, 'matrix_session.json'));
+    fs.existsSync(path.join(helperStorage, MATRIX_SESSION_FILENAME));
 
   const stopActiveControl = async (): Promise<DesktopAccessSnapshot> => {
     if (!stopped && bridge?.isRunning()) {
@@ -879,9 +892,26 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     return syncUi();
   };
 
+  const needsRevoke = ({ config }: DesktopAccessHelperStatus): boolean =>
+    config.controllers.length > 0 || config.state === 'invalid';
+
+  const revocationSlots = (accountKey?: string): [string | null, DesktopAccessHelperStatus][] => {
+    if (!latestStatus) return [];
+    if (accountKey) {
+      const slot = latestSlot(accountKey);
+      return slot ? [[accountKey, slot]] : [];
+    }
+    const slots: [string | null, DesktopAccessHelperStatus][] = Object.entries(
+      latestStatus.accounts ?? {}
+    );
+    if (needsRevoke(latestStatus) && isUnclaimedRoot(latestStatus))
+      slots.push([null, latestStatus]);
+    return slots;
+  };
+
   const removeAccountControllers = async (
     client: DesktopBridgeClient,
-    key: string | undefined,
+    key: string | null,
     slot: DesktopAccessHelperStatus
   ): Promise<void> => {
     let current = slot;
@@ -892,10 +922,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           client,
           key,
           'remove_controller',
-          {
-            expected_revision: current.config.revision,
-            controller_key: controllerKey,
-          }
+          { expected_revision: current.config.revision, controller_key: controllerKey }
         );
         if (!result.status) await fetchStatus(client);
       } catch (error) {
@@ -905,43 +932,30 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       current = latestSlot(key) ?? current;
     }
     if (failure !== undefined) throw failure;
-    const remaining = latestSlot(key);
-    if (
-      !remaining ||
-      remaining.config.state === 'invalid' ||
-      remaining.config.controllers.length > 0
-    ) {
-      throw new DesktopHelperError(
-        'REVOKE_INCOMPLETE',
-        'Some paired controllers could not be removed from this Mac.'
-      );
-    }
   };
 
-  const canRepairLegacySession = (status: DesktopAccessHelperStatus, key: string): boolean => {
-    const current = statusAccountKey(status);
+  const consentOwnsRoot = (status: DesktopAccessHelperStatus, key: string): boolean => {
     const binding = readDesktopStorageJson(legacyBindingFile);
-    if ((current && current !== key) || (binding !== undefined && binding !== key)) return false;
+    if (binding !== undefined && binding !== key) return false;
+    const accounts = Object.entries(loadConsent(options.userDataDir).accounts);
+    return status.config.controllers.every(
+      ({ controller_key: controllerKey, pairing_id: pairingId }) => {
+        if (!pairingId) return false;
+        const owners = accounts.filter(
+          ([, { controllers }]) => controllers[controllerKey]?.binding.pairingId === pairingId
+        );
+        return owners.length === 1 && owners[0]?.[0] === key;
+      }
+    );
+  };
 
-    const { accounts } = loadConsent(options.userDataDir);
-    const matches = (
-      owner: string,
-      ctrl: DesktopAccessHelperStatus['config']['controllers'][number]
-    ) =>
-      Boolean(
-        ctrl.pairing_id &&
-        accounts[owner]?.controllers[ctrl.controller_key]?.binding.pairingId === ctrl.pairing_id
+  const requireNoKeyedState = (key?: string): void => {
+    if (!supportsMultiAccount() && key && hasStoredAccountState(accountStorage, key)) {
+      throw new DesktopHelperError(
+        'ACCOUNT_ALREADY_PAIRED',
+        'This account already has saved Computer Access on this Mac. Update the Desktop Helper to use or revoke that pairing.'
       );
-    const controllers = status.config.controllers;
-    if (
-      Object.keys(accounts).some(
-        (owner) => owner !== key && controllers.some((ctrl) => matches(owner, ctrl))
-      )
-    ) {
-      return false;
     }
-    // A requester allowlist is not an ownership record. Without a binding, prove each pairing.
-    return current === key || binding === key || controllers.every((ctrl) => matches(key, ctrl));
   };
 
   const incompleteRevoke = (message: string): DesktopHelperError =>
@@ -985,17 +999,11 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       // Some helpers advertise support only in status. If hello already did, fence immediately.
       if (!latestStatus && (accountKey || !supportsMultiAccount())) await fetchStatus(bridge);
       const multiAccount = supportsMultiAccount();
-      const legacyStatus = multiAccount ? null : latestStatus;
       if (!accountKey && multiAccount) {
-        const previous = latestStatus;
         // This RPC fences every runtime before it waits for any one runtime to drain.
-        const result = await bridge
-          .request<{ status?: DesktopAccessDeviceStatus }>('stop', { all: true })
-          .catch((error: unknown) => {
-            failure ??= error;
-            return undefined;
-          });
-        if (result?.status && latestStatus === previous) acceptStatus(result.status);
+        await requestForAccount(bridge, null, 'stop', { all: true }).catch((error: unknown) => {
+          failure ??= error;
+        });
       } else {
         const key = resolveAccount(accountKey);
         for (const action of ['revoke_control', 'revoke_shell', 'stop'] as const) {
@@ -1009,47 +1017,23 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           });
         }
       }
-      // The device status describes every slot, including controllers whose consent was never saved.
       if (!latestStatus) await fetchStatus(bridge);
       const client = bridge;
       const results = await Promise.allSettled(
-        getHelperSlots()
-          .filter(([key]) => !accountKey || key === accountKey)
-          .map(([key, slot]) => removeAccountControllers(client, key, slot))
+        revocationSlots(accountKey).map(([key, slot]) =>
+          removeAccountControllers(client, key, slot)
+        )
       );
       for (const result of results) {
         if (result.status === 'rejected') failure ??= result.reason;
       }
-      const finalStatus = latestStatus;
-      if (!accountKey) {
-        // An older helper can remove the legacy root but cannot address another slot.
-        if (
-          legacyStatus &&
-          (hasStoredAccountPairings(accountStorage) ||
-            Object.keys(previousConsent.accounts).some(
-              (key) => key !== statusAccountKey(legacyStatus)
-            ) ||
-            [legacyStatus, finalStatus].some((status) =>
-              Object.values(status?.accounts ?? {}).some(
-                (slot) =>
-                  slot.config.controllers.length > 0 ||
-                  slot.config.state === 'invalid' ||
-                  isBridgeRunning(slot)
-              )
-            ))
-        ) {
-          failure ??= incompleteRevoke(
-            'This Desktop Helper cannot remove saved pairings for other accounts. Update the helper and try again.'
-          );
-        }
-        // The top-level projection may be an unclaimed legacy root even on a modern helper.
-        if (
-          !finalStatus ||
-          finalStatus.config.state === 'invalid' ||
-          finalStatus.config.controllers.length > 0
-        ) {
-          failure ??= incompleteRevoke('Some saved pairings could not be removed from this Mac.');
-        }
+      if (!latestStatus || revocationSlots(accountKey).some(([, slot]) => needsRevoke(slot))) {
+        failure ??= incompleteRevoke('Some saved pairings could not be removed from this Mac.');
+      }
+      if (!accountKey && !multiAccount && hasStoredAccountPairings(accountStorage)) {
+        failure ??= incompleteRevoke(
+          'This Desktop Helper cannot remove saved pairings for other accounts. Update the helper and try again.'
+        );
       }
       if (failure instanceof DesktopHelperError && failure.code === 'REVOKE_INCOMPLETE') {
         helperError = failure.message;
@@ -1185,7 +1169,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
             );
           }
           guardAccount(epoch, key);
-          if (!latestStatus && !supportsMultiAccount()) await fetchStatus(client);
+          const status = latestStatus ?? (await fetchStatus(client));
           const multiAccount = supportsMultiAccount();
           if (multiAccount && !key) {
             throw new DesktopHelperError(
@@ -1193,35 +1177,38 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
               'Choose a Computer Access account.'
             );
           }
-          const unclaimedInvalidSession = isUnclaimedInvalidSession(latestStatus);
-          const previous = latestSlot(key) ?? (unclaimedInvalidSession ? latestStatus : null);
+          const slot = latestSlot(key);
+          // A new keyed login may reuse the unclaimed root instead of opening a separate slot.
+          const usesRoot =
+            !multiAccount ||
+            (!slot &&
+              isUnclaimedRoot(status) &&
+              (Object.keys(status.accounts ?? {}).length === 0 ||
+                status.pairing.session_state === 'missing'));
+          const previous = usesRoot ? status : slot;
           let previousKey = statusAccountKey(previous);
           let userId = req.userId;
-          if (!multiAccount && previous) {
-            const pairedUserId = previous.pairing.user_id;
-            const requested = tryDesktopAccountKey(req.homeserver, userId ?? pairedUserId);
-            const matchesOwner =
+          if (usesRoot) {
+            const paired = status.config.controllers.length > 0;
+            if (paired) userId ??= status.pairing.user_id ?? undefined;
+            const requested = tryDesktopAccountKey(req.homeserver, userId) ?? undefined;
+            const ownsPairing =
+              paired &&
               requested &&
               (!key || key === requested) &&
-              (previous.pairing.session_state === 'invalid'
-                ? req.replace === true && canRepairLegacySession(previous, requested)
-                : requested === previousKey);
-            if (
-              previous.config.state === 'invalid' ||
-              (previous.config.controllers.length > 0 && !matchesOwner)
-            ) {
+              (status.pairing.session_state === 'ready'
+                ? requested === previousKey
+                : consentOwnsRoot(status, requested));
+            if (status.config.state === 'invalid' || (paired && !ownsPairing)) {
               throw new DesktopHelperError(
                 'ACCOUNT_ALREADY_PAIRED',
                 'This Mac still has paired agents whose account could not be verified for this sign-in. Revoke access before switching accounts.'
               );
             }
-            if (previous.config.controllers.length > 0 && matchesOwner) {
-              previousKey = key = requested;
-              userId ??= pairedUserId ?? undefined;
-            } else {
-              // The pinned helper does not know about this file. An empty root can change owners.
-              fs.rmSync(legacyBindingFile, { force: true });
-            }
+            if (paired) previousKey = key = requested;
+            requireNoKeyedState(key ?? requested);
+            // The pinned helper cannot release a modern binding when an empty root changes owners.
+            if (!multiAccount && !paired) fs.rmSync(legacyBindingFile, { force: true });
           }
           const scoped = accountClient(client, epoch, key);
           if (req.replace && isBridgeRunning(previous)) await scoped.request('stop');
@@ -1277,6 +1264,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         },
         requestedKey,
         async (client, scoped, key): Promise<DesktopAccessPairResult> => {
+          requireNoKeyedState(key);
           const current = await requireAccountStatus(client, key);
           const existedBefore = current.config.controllers.some(
             (c) =>

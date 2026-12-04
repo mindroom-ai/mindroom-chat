@@ -83,7 +83,7 @@ import {
   setControllerFullAccess,
 } from './desktopAccessConsent';
 import { parseBrowserConfigRequest, parseDecideShellRequest } from './desktopAccessIpc';
-import { DesktopHelperError } from './desktopBridgeProcess';
+import { DesktopHelperError, normalizeHelperStatus } from './desktopBridgeProcess';
 import {
   HUD_DEFAULT_LINGER_MS,
   HUD_STOP_URL,
@@ -4570,19 +4570,21 @@ describe('multi-account Desktop Access lifecycle', () => {
               : null,
         },
       });
-    const slots = new Map([[aliceKey, createFakeBridgeClient(base(alice))]]);
+    let rootKey = aliceKey;
+    let rootClaimed = !unclaimedRoot;
+    const slots = new Map([[rootKey, createFakeBridgeClient(base(alice))]]);
     if (paired && !legacy && !unclaimedRoot) slots.set(bobKey, createFakeBridgeClient(base(bob)));
-    const status = (): DesktopAccessDeviceStatus => ({
-      ...slots.get(aliceKey)!.currentStatus(),
-      ...(legacy
-        ? {}
-        : {
-            capabilities: ['multi_account'],
-            accounts: unclaimedRoot
-              ? {}
-              : Object.fromEntries([...slots].map(([key, slot]) => [key, slot.currentStatus()])),
-          }),
-    });
+    const status = (): DesktopAccessDeviceStatus => {
+      const root = slots.get(rootKey)!.currentStatus();
+      if (legacy) return normalizeHelperStatus(root)!;
+      return {
+        ...root,
+        capabilities: ['multi_account'],
+        accounts: rootClaimed
+          ? Object.fromEntries([...slots].map(([key, slot]) => [key, slot.currentStatus()]))
+          : {},
+      };
+    };
     let running = false;
     let emit: (next: DesktopAccessDeviceStatus) => void = () => undefined;
     const calls: CallRecord[] = [];
@@ -4593,28 +4595,42 @@ describe('multi-account Desktop Access lifecycle', () => {
       let result: Record<string, unknown> | undefined;
       if (action === 'stop' && parameters.all === true) {
         await Promise.all([...slots.values()].map((slot) => slot.client.request('stop')));
+      } else if (
+        action === 'login' &&
+        (legacy || !rootClaimed) &&
+        typeof parameters.user_id === 'string'
+      ) {
+        const previous = slots.get(rootKey)!.currentStatus();
+        if (previous.pairing.session_state === 'invalid' && parameters.replace !== true) {
+          throw new DesktopHelperError('login_failed', 'Replace the unreadable session.');
+        }
+        slots.delete(rootKey);
+        rootKey = desktopAccountKey(homeserver, parameters.user_id);
+        rootClaimed = true;
+        slots.set(
+          rootKey,
+          createFakeBridgeClient({ ...previous, pairing: base(parameters.user_id, false).pairing })
+        );
+        if (!legacy) result = { account_key: rootKey };
       } else if (action === 'login' && key === bobKey) {
         if (requestedInvalidAccount === bob && parameters.replace !== true) {
           throw new DesktopHelperError('login_failed', 'Replace the unreadable session.');
         }
         slots.set(bobKey, createFakeBridgeClient(base(bob, false)));
         result = { account_key: bobKey };
-      } else if (action === 'login' && legacy && typeof parameters.user_id === 'string') {
-        const previous = status();
-        if (previous.pairing.session_state === 'invalid' && parameters.replace !== true) {
-          throw new DesktopHelperError('login_failed', 'Replace the unreadable session.');
-        }
-        slots.set(
-          aliceKey,
-          createFakeBridgeClient({
-            ...previous,
-            pairing: base(parameters.user_id, false).pairing,
-          })
-        );
       } else {
-        const slot = slots.get(legacy ? aliceKey : String(key));
+        const slot = slots.get(
+          legacy || (!rootClaimed && key === undefined) ? rootKey : String(key)
+        );
         if (!slot) throw new Error('Missing account_key on scoped test RPC');
         result = await slot.client.request<Record<string, unknown>>(action, rest);
+        if (
+          unclaimedRoot &&
+          action === 'remove_controller' &&
+          !slot.currentStatus().config.controllers.length
+        ) {
+          rootClaimed = false;
+        }
       }
       const next = status();
       emit(next);
@@ -4746,7 +4762,17 @@ describe('multi-account Desktop Access lifecycle', () => {
     }
   );
 
-  it('keeps an unclaimed root revocable and visibly reports incomplete Tray revocation', async () => {
+  it('revokes the pinned helper’s only pairing without reporting incomplete', async () => {
+    const { access, calls, status } = makeHarness({ legacy: true });
+    expect(status().accounts?.[aliceKey]?.config.controllers).toHaveLength(1);
+    access.noteGesture();
+    expect(await access.revokeAll()).toMatchObject({ ok: true });
+    expect(status().config.controllers).toEqual([]);
+    expect(calls.map(({ action }) => action)).toContain('remove_controller');
+    await access.stop();
+  });
+
+  it('revokes a lone unclaimed root from the Tray with an unkeyed removal', async () => {
     const { access, calls, status } = makeHarness({ unclaimedRoot: true, invalidAccount: alice });
     await access.start();
     expect(await access.getStatus()).toMatchObject({
@@ -4762,22 +4788,30 @@ describe('multi-account Desktop Access lifecycle', () => {
     const revoke = menu?.find((item) => item.label === 'Revoke All Access')?.click;
     expect(revoke).toBeTypeOf('function');
     revoke?.();
-    await vi.waitFor(() =>
-      expect(electronMocks.dialog.showErrorBox).toHaveBeenCalledExactlyOnceWith(
-        'Could not revoke all computer access',
-        'Some saved pairings could not be removed from this Mac.'
-      )
-    );
-    expect(calls).toContainEqual({ action: 'stop', parameters: { all: true } });
-    expect(status().config.controllers).toHaveLength(1);
+    await vi.waitFor(() => expect(status().config.controllers).toEqual([]));
+    expect(calls.slice(-2)).toEqual([
+      { action: 'stop', parameters: { all: true } },
+      {
+        action: 'remove_controller',
+        parameters: { expected_revision: 1, controller_key: controllerKey },
+      },
+    ]);
+    expect(electronMocks.dialog.showErrorBox).not.toHaveBeenCalled();
     await access.stop();
   });
 
-  it.each(['consent', 'binding', 'unknown'] as const)(
-    'does not let a different account take over an unreadable legacy pairing (%s evidence)',
-    async (source) => {
+  it.each([
+    { legacy: false, source: 'consent' },
+    { legacy: false, source: 'unknown' },
+    { legacy: true, source: 'consent' },
+    { legacy: true, source: 'binding' },
+    { legacy: true, source: 'unknown' },
+  ])(
+    'requires matching consent to repair an unreadable root ($legacy, $source)',
+    async ({ legacy, source }) => {
       const { access, calls, status, storagePath, userDataDir } = makeHarness({
-        legacy: true,
+        legacy,
+        unclaimedRoot: !legacy,
         invalidAccount: alice,
       });
       const bindingFile = path.join(storagePath, 'desktop_bridge', 'legacy_account_key.json');
@@ -4798,7 +4832,7 @@ describe('multi-account Desktop Access lifecycle', () => {
           controllerKey,
           'demo'
         );
-        // Legacy installations predating keyed storage must also retain the ownership evidence.
+        // Installations predating keyed storage must also retain the ownership evidence.
         fs.rmdirSync(path.join(storagePath, 'desktop_bridge', 'accounts'));
       }
       const signIn = async (userId: string, key: string) => {
@@ -4811,24 +4845,76 @@ describe('multi-account Desktop Access lifecycle', () => {
         code: 'ACCOUNT_ALREADY_PAIRED',
       });
       expect(calls.some(({ action }) => action === 'login')).toBe(false);
-      expect(status().config.controllers).toHaveLength(1);
       const repair = await signIn(alice, aliceKey);
-      if (source === 'unknown') {
-        expect(repair).toMatchObject({ ok: false, code: 'ACCOUNT_ALREADY_PAIRED' });
-        expect(calls.some(({ action }) => action === 'login')).toBe(false);
-      } else {
+      if (source === 'consent') {
         expect(repair).toMatchObject({
           ok: true,
           value: { accounts: { [aliceKey]: { userId: alice } } },
         });
         expect(calls).toContainEqual({
           action: 'login',
-          parameters: { homeserver, user_id: alice, method: 'sso', replace: true },
+          parameters: {
+            homeserver,
+            user_id: alice,
+            method: 'sso',
+            replace: true,
+            ...(legacy ? {} : { account_key: aliceKey }),
+          },
         });
-        expect(status().config.controllers).toHaveLength(1);
+      } else {
+        expect(repair).toMatchObject({ ok: false, code: 'ACCOUNT_ALREADY_PAIRED' });
+        expect(calls.some(({ action }) => action === 'login')).toBe(false);
       }
-      if (source === 'binding')
-        expect(fs.readFileSync(bindingFile, 'utf8')).toBe(JSON.stringify(aliceKey));
+      expect(status().config.controllers).toHaveLength(1);
+      if (!legacy && source === 'consent') {
+        access.noteGesture();
+        expect(await access.revokeAccount(aliceKey)).toMatchObject({ ok: true });
+        expect(status().accounts).toEqual({});
+        expect(status().config.controllers).toEqual([]);
+      }
+      await access.stop();
+    }
+  );
+
+  it.each(['session', 'controllers', 'empty config'] as const)(
+    'does not duplicate an existing keyed slot on downgrade (%s)',
+    async (saved) => {
+      const { access, calls, status, storagePath } = makeHarness({ legacy: true });
+      const slotDir = path.join(
+        storagePath,
+        'desktop_bridge',
+        'accounts',
+        bobKey,
+        'desktop_bridge'
+      );
+      fs.mkdirSync(slotDir, { recursive: true });
+      if (saved === 'session') {
+        fs.writeFileSync(
+          path.join(slotDir, 'matrix_session.json'),
+          JSON.stringify({ homeserver, user_id: bob })
+        );
+      } else {
+        fs.writeFileSync(
+          path.join(slotDir, 'native_config.json'),
+          JSON.stringify({
+            v: 2,
+            enabled: false,
+            controllers: saved === 'controllers' ? status().config.controllers : [],
+          })
+        );
+      }
+      access.noteGesture();
+      expect(await access.revokeAccount(aliceKey)).toMatchObject({ ok: true });
+      expect(status().config.controllers).toEqual([]);
+      access.noteGesture();
+      expect(
+        await access.login({ homeserver, userId: bob, method: 'sso', replace: true }, bobKey)
+      ).toMatchObject({
+        ok: false,
+        message: expect.stringContaining('Update the Desktop Helper'),
+      });
+      expect(calls.some(({ action }) => action === 'login')).toBe(false);
+      expect(status().pairing.user_id).toBe(alice);
       await access.stop();
     }
   );
@@ -4886,7 +4972,7 @@ describe('multi-account Desktop Access lifecycle', () => {
   );
 
   it.each(['disk-v1', 'disk-v2', 'consent'] as const)(
-    'reports incomplete emergency revoke on an older helper with keyed state known from %s',
+    'uses only persisted keyed controllers to report incomplete emergency revoke (%s)',
     async (source) => {
       const { access, calls, status, storagePath, userDataDir } = makeHarness({ legacy: true });
       const foreign = { ...status(), pairing: { ...status().pairing, user_id: bob } };
@@ -4911,7 +4997,9 @@ describe('multi-account Desktop Access lifecycle', () => {
         fs.writeFileSync(configFile, diskContent);
       }
       access.noteGesture();
-      expect(await access.revokeAll()).toMatchObject({ ok: false, code: 'REVOKE_INCOMPLETE' });
+      expect(await access.revokeAll()).toMatchObject(
+        source === 'consent' ? { ok: true } : { ok: false, code: 'REVOKE_INCOMPLETE' }
+      );
       expect(status().config.controllers).toEqual([]);
       expect(calls).toContainEqual({ action: 'stop', parameters: {} });
       expect(loadConsent(userDataDir).accounts).toEqual({});
