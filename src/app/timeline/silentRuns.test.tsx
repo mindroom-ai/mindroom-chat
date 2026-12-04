@@ -24,7 +24,7 @@ import {
   type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as eventRepository from '../event-store/cache/eventRepository';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
@@ -793,6 +793,59 @@ describe('silent scheduled audits', () => {
     hook.unmount();
     expect(room.getKnownEvent('$detached')).toBeUndefined();
     expect(room.getKnownEvent('$retained')).toBeUndefined();
+  });
+
+  it('removes an open detached audit card when recovery redacts its target without emitting a room redaction', async () => {
+    const { mx, room } = fixture();
+    const audit = run('$recovered', 10, { prompt_preview: 'Sample recovered prompt' }, reference());
+    const visitor = '@visitor:elsewhere.org';
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...wire(event('$power', 0, 'm.room.power_levels', { redact: 50, users_default: 0 })),
+        state_key: '',
+      }),
+      new MatrixEvent({
+        ...wire(event('$member', 0, 'm.room.member', { membership: 'join' })),
+        sender: visitor,
+        state_key: visitor,
+      }),
+    ]);
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [wire(audit)] });
+    const onRoomRedaction = vi.fn();
+    room.on(RoomEvent.Redaction, onRoomRedaction);
+    function AuditHistory() {
+      const events = useThreadSilentRuns(room, ROOT);
+      const runs = useMemo(() => events.flatMap((item) => readSilentRun(item) ?? []), [events]);
+      return runs.length ? <SilentRunBreak runs={runs} /> : null;
+    }
+    const view = render(<AuditHistory />);
+    fireEvent.click(await screen.findByRole('button', { name: /1 silent check/ }));
+    expect(screen.getByText('Sample recovered prompt')).toBeTruthy();
+    const target = room.getKnownEvent('$recovered');
+    expect(target).toBeDefined();
+    expect(room.getTimelineForEvent('$recovered')).toBeNull();
+
+    const redaction = (id: string, sender: string) =>
+      new MatrixEvent({
+        ...wire(event(id, 20, 'm.room.redaction')),
+        sender,
+        redacts: '$recovered',
+      });
+    await act(async () => {
+      mx.emit(ClientEvent.Event, redaction('$denied', visitor));
+    });
+    expect(target?.isRedacted()).toBe(false);
+    expect(screen.getByText('Sample recovered prompt')).toBeTruthy();
+
+    await act(async () => {
+      room.tryApplyRedaction(redaction('$recovery', audit.getSender()!), [], false);
+    });
+    expect(onRoomRedaction).not.toHaveBeenCalled();
+    expect(target?.isRedacted()).toBe(true);
+    expect(screen.queryByText('Sample recovered prompt')).toBeNull();
+    expect(screen.queryByRole('button', { name: /silent check/ })).toBeNull();
+    view.unmount();
+    expect(room.getKnownEvent('$recovered')).toBeUndefined();
   });
 
   it('filters ignored and invalid carriers even if the SDK put them in ordinary thread rows', async () => {

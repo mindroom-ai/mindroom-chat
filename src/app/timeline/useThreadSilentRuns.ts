@@ -41,14 +41,38 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     const owned = new Map<string, MatrixEvent>();
     const pendingRedactions = new Map<string, Set<MatrixEvent>>();
     const deleted = new Set<string>();
+    const watched = new Set<MatrixEvent>();
+    let historyComplete = false;
     let requested = new WeakSet<MatrixEvent>();
+    const publish = () => setSnapshot({ room, threadId, events: [...byId.values()] });
+    const forgetRedacted = (target: MatrixEvent, id: string) => {
+      if (!target.isRedacted()) return false;
+      deleted.add(id);
+      return byId.delete(id);
+    };
+    const onBeforeRedaction = (target: MatrixEvent) => {
+      const id = target.getId();
+      const { signal } = controller;
+      // Detached events do not relay this to Room. Wait for the SDK to strip the target.
+      queueMicrotask(() => {
+        if (!signal.aborted && id && forgetRedacted(target, id)) publish();
+      });
+    };
+    const watch = (event: MatrixEvent) => {
+      if (watched.has(event)) return;
+      watched.add(event);
+      event.on(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+    };
     const register = (event: MatrixEvent, id: string): MatrixEvent => {
       const alreadyKnown = room.getKnownEvent(id);
       const target = room.addKnownEvent(event);
       if (!alreadyKnown && room.getKnownEvent(id) === target) owned.set(id, target);
+      watch(target);
       return target;
     };
-    const forgetDetached = () => {
+    const releaseTargets = () => {
+      for (const target of watched) target.off(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
+      watched.clear();
       for (const [id, event] of owned) {
         if (room.getKnownEvent(id) === event) room.forgetKnownEvent(id);
       }
@@ -64,11 +88,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         // A nonempty batch asks the patched SDK to check authority. Do not emit a new sync event.
         room.tryApplyRedaction(normalized, [normalized], false);
       }
-      if (target.isRedacted()) {
-        deleted.add(id);
-        return byId.delete(id);
-      }
-      return false;
+      return forgetRedacted(target, id);
     };
     const onRedaction = (redaction: MatrixEvent) => {
       const id: unknown = redaction.event.redacts ?? redaction.getWireContent().redacts;
@@ -76,6 +96,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         return false;
       const target = byId.get(id) ?? detached.get(id);
       if (target) return adjudicate(register(target, id), id, redaction);
+      if (historyComplete) return false;
       // The target might still be in flight via /relations. An unauthorised redaction is not a tombstone.
       const candidates = pendingRedactions.get(id) ?? new Set();
       candidates.add(redaction);
@@ -103,10 +124,10 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         ? catchUpRedactions(register(event, run.id), run.id)
         : event;
       if (target.isRedacted()) return false;
+      watch(target);
       byId.set(run.id, target);
       return true;
     };
-    const publish = () => setSnapshot({ room, threadId, events: [...byId.values()] });
     const ingest = (event: MatrixEvent): boolean => {
       if (event.getRoomId() !== room.roomId) return false;
       if (matchesEnum(event.getWireType(), EventType.RoomRedaction)) return onRedaction(event);
@@ -175,7 +196,11 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         if (signal.aborted) return;
         if (events.filter(remember).length > 0) publish();
         from = page.next_batch ?? undefined;
-        if (!from || seenTokens.has(from)) return;
+        if (!from || seenTokens.has(from)) {
+          historyComplete = true;
+          pendingRedactions.clear();
+          return;
+        }
         seenTokens.add(from);
       } while (!signal.aborted);
     };
@@ -204,8 +229,10 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       if (timelineSet !== room.getUnfilteredTimelineSet()) return;
       controller.abort();
       controller = new AbortController();
-      forgetDetached();
+      releaseTargets();
       byId.clear();
+      pendingRedactions.clear();
+      historyComplete = false;
       requested = new WeakSet();
       seenTokens.clear();
       from = undefined;
@@ -226,7 +253,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       mx.off(ClientEvent.Event, onEvent);
       mx.off(MatrixEventEvent.Decrypted, onDecrypted);
       mx.off(ClientEvent.Sync, onSync);
-      forgetDetached();
+      releaseTargets();
     };
   }, [mx, room, threadId]);
   return snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
