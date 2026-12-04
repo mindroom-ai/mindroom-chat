@@ -24,7 +24,9 @@ import {
   type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
-import { useMemo, useState } from 'react';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as eventRepository from '../event-store/cache/eventRepository';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
@@ -45,10 +47,13 @@ import {
 import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
 import {
+  planMembershipFolds,
   planSilentRunFolds,
   projectRoomRows,
   rowRangeOfLoaded,
   viewMembershipFolds,
+  type MembershipFoldView,
+  type RoomRowProjection,
 } from './membershipFolds';
 import { renderTimelineTiles, timelineRowSizing } from './roomTimelineRows';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
@@ -135,6 +140,7 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
   const alive = () => true;
   const beginRoomCacheWrite = () => vi.fn();
   const setRoomHasMoreCachedBack = vi.fn();
+  const committedRows: ReturnType<typeof ids>[] = [];
   const hook = renderHook(() => {
     const [timeline, setTimeline] = useState(() => getInitialTimeline(room, limit, filters));
     const handleTimelinePagination = useTimelinePagination(
@@ -185,15 +191,19 @@ const renderRoomAuditWindow = (mx: MatrixClient, room: Room, limit: number) => {
       false
     );
     const range = getVisibleTimelineRange(timeline.range, rows.length, limit);
+    const shown = ids(rows.slice(range.start, range.end));
+    useLayoutEffect(() => {
+      committedRows.push(shown);
+    });
     useWindowKeepsNewestRow({
       activeTimelineRange: range,
       eventId: undefined,
       roomRowCount: rows.length,
       setTimeline,
     });
-    return { paginate, timeline, setTimeline, shown: ids(rows.slice(range.start, range.end)) };
+    return { paginate, timeline, setTimeline, shown };
   });
-  return { ...hook, setUnreadInfo, markExpansion, scrollToBottomRef };
+  return { ...hook, committedRows, setUnreadInfo, markExpansion, scrollToBottomRef };
 };
 const defer = <T,>() => {
   let resolve!: (value: T) => void;
@@ -217,6 +227,42 @@ const messageData = {
   secretRequestTimeline: empty,
   voiceTranscripts: empty,
 } as unknown as TimelineMessageData;
+
+const renderProjectedRoom = (
+  room: Room,
+  projection: RoomRowProjection,
+  view: MembershipFoldView,
+  indexes: number[],
+  windowStart: number,
+  readUptoAbsoluteIndex?: number
+) =>
+  render(
+    <>
+      {renderTimelineTiles({
+        virtualItems: indexes.map((index) => ({
+          index,
+          key: index,
+          start: index * 40,
+          end: (index + 1) * 40,
+          size: 40,
+          lane: 0,
+        })),
+        roomWindowRows: projection.rows.slice(windowStart),
+        windowStart,
+        roomRowEntries: projection.entries,
+        readUptoAbsoluteIndex,
+        membershipFolds: { view, toggle: vi.fn() },
+        ignoredUsersSet: new Set(),
+        showHiddenEvents: false,
+        timelineSet: room.getUnfilteredTimelineSet(),
+        focusItem: undefined,
+        messageData,
+        renderEvent: ({ eventId }) => <span>{eventId}</span>,
+        isQuietMarkerRow: () => false,
+        measureElement: vi.fn(),
+      })}
+    </>
+  );
 
 afterEach(cleanup);
 
@@ -396,6 +442,38 @@ describe('silent scheduled audits', () => {
     expect(result.current.shown).toEqual(['$batch-first', '$batch-last', '$batch-tail']);
   });
 
+  it('keeps the newest message in every commit when an initial audit gets its key late', async () => {
+    const { mx, room } = fixture();
+    const waiting = cipher('$waiting-audit', 10);
+    const ready = cipher('$ready-audit', 20);
+    const newest = event('$newest', 30);
+    for (const item of [waiting, ready, newest]) {
+      room.getUnfilteredTimelineSet().addLiveEvent(item, { addToState: false });
+    }
+    const decrypt = mockAuditDecrypt(mx).mockImplementationOnce(async (item) => {
+      await item.attemptDecryption({
+        decryptEvent: () =>
+          Promise.reject(
+            new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key')
+          ),
+      } as never);
+      mx.emit(MatrixEventEvent.Decrypted, item);
+    });
+    const { result, committedRows } = renderRoomAuditWindow(mx, room, 20);
+    await waitFor(() => expect(result.current.shown).toEqual(['$ready-audit', '$newest']));
+    expect(waiting.isDecryptionFailure()).toBe(true);
+    expect(result.current.timeline.range).toEqual({ start: 0, end: 2 });
+    const commitsBeforeKey = committedRows.length;
+
+    await act(async () => decrypt(waiting));
+    expect(result.current.timeline.range).toEqual({ start: 0, end: 3 });
+    // A repaint followed by the newest-row fallback would also reach end=3, but the first commit
+    // would drop the newest message and move the scroll anchor before the fallback ran.
+    expect(committedRows.slice(commitsBeforeKey)).toEqual([
+      ['$waiting-audit', '$ready-audit', '$newest'],
+    ]);
+  });
+
   it('decrypts marked thread references in the initial room scan and in live arrivals without a history copy', async () => {
     const { mx, room } = fixture();
     const root = event(ROOT, 0);
@@ -562,6 +640,58 @@ describe('silent scheduled audits', () => {
     }
   );
 
+  it.each([0, 2])(
+    'dates an audit after a closed membership fold (window starts at %i)',
+    (start) => {
+      const { room } = fixture();
+      const monday = new Date(2026, 10, 9, 12).getTime() - now;
+      const tuesday = new Date(2026, 10, 10, 12).getTime() - now;
+      const rows = [
+        event('$monday', monday),
+        ...[1, 2, 3].map(
+          (n) =>
+            new MatrixEvent({
+              ...wire(event(`$member-${n}`, tuesday + n, 'm.room.member', { membership: 'join' })),
+              state_key: `@member${n}:example.org`,
+            })
+        ),
+        run('$tuesday-audit', tuesday + 10),
+        event('$tuesday-message', tuesday + 20),
+      ];
+      const isSkipped = () => false;
+      const view = viewMembershipFolds(
+        planMembershipFolds(rows, { isSkipped, pinnedIds: new Set() }),
+        () => false,
+        planSilentRunFolds(rows, isSkipped)
+      );
+      const projection = projectRoomRows(
+        rows,
+        rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
+        view
+      );
+      expect(ids(projection.rows)).toEqual([
+        '$monday',
+        '$member-1',
+        '$tuesday-audit',
+        '$tuesday-message',
+      ]);
+      const { estimateSize } = timelineRowSizing({
+        compactLayout: false,
+        roomRowsRef: { current: projection.rows },
+        activeRangeRef: { current: { start, end: projection.rows.length } },
+        membershipFoldsRef: { current: view },
+      });
+      renderProjectedRoom(room, projection, view, [2 - start, 3 - start], start);
+
+      const date = screen.getByRole('separator');
+      const auditRow = screen
+        .getByRole('button', { name: /1 silent check/ })
+        .closest('[data-room-row-index]');
+      expect(date.closest('[data-room-row-index]')).toBe(auditRow);
+      expect(estimateSize(2 - start)).toBe(26.5 + DAY_DIVIDER_ESTIMATE_PX);
+    }
+  );
+
   it.each(['room', 'thread'])(
     'estimates a day divider only when a %s audit begins a new day',
     (surface) => {
@@ -663,44 +793,35 @@ describe('silent scheduled audits', () => {
     expect(screen.getByText('Some details were truncated.')).toBeTruthy();
   });
 
-  it('puts the unread divider above the first visible message when a silent fold is just above the window', () => {
-    const { room } = fixture();
-    const rows = [
-      event('$last-read', 10),
-      run('$fold-before-window', 20),
-      event('$first-unread', 30),
-    ];
-    const view = viewMembershipFolds(
-      [],
-      () => false,
-      planSilentRunFolds(rows, () => false)
-    );
-    const projection = projectRoomRows(
-      rows,
-      rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
-      view
-    );
-    const tiles = renderTimelineTiles({
-      virtualItems: [{ index: 0, key: '$first-unread', size: 40, start: 0, end: 40, lane: 0 }],
-      roomWindowRows: projection.rows.slice(2),
-      windowStart: 2,
-      roomRowEntries: projection.entries,
-      readUptoAbsoluteIndex: 0,
-      membershipFolds: { view, toggle: vi.fn() },
-      ignoredUsersSet: new Set(),
-      showHiddenEvents: false,
-      timelineSet: room.getUnfilteredTimelineSet(),
-      focusItem: undefined,
-      messageData,
-      renderEvent: ({ eventId }) => <span>{eventId}</span>,
-      isQuietMarkerRow: () => false,
-      measureElement: vi.fn(),
-    });
-    render(<>{tiles}</>);
-    expect(screen.getByText('New Messages')).toBeTruthy();
-    expect(screen.getByText('$first-unread')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /silent check/ })).toBeNull();
-  });
+  it.each([
+    { windowStart: 0, readUpto: 0, showsDivider: false },
+    { windowStart: 3, readUpto: 1, showsDivider: true },
+  ])(
+    'preserves the unread boundary across an offscreen audit: %j',
+    ({ windowStart, readUpto, showsDivider }) => {
+      const { room } = fixture();
+      const rows = [
+        event('$last-read', 10),
+        event('$earlier-message', 20),
+        run('$fold-before-window', 30),
+        event('$mounted-message', 40),
+      ];
+      const view = viewMembershipFolds(
+        [],
+        () => false,
+        planSilentRunFolds(rows, () => false)
+      );
+      const projection = projectRoomRows(
+        rows,
+        rows.map((event, absoluteIndex) => ({ event, absoluteIndex })),
+        view
+      );
+      renderProjectedRoom(room, projection, view, [3 - windowStart], windowStart, readUpto);
+      expect(!!screen.queryByText('New Messages')).toBe(showsDivider);
+      expect(screen.getByText('$mounted-message')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /silent check/ })).toBeNull();
+    }
+  );
 
   it('folds the window as a unit and shows the newest ten runs before the full list and inline sub-disclosure', () => {
     const { room } = fixture();
@@ -1065,6 +1186,45 @@ describe('silent scheduled audits', () => {
     expect(ids(result.current)).toEqual(['$current-audit']);
     expect(room.getKnownEvent('$stale-audit')).toBeUndefined();
     expect(room.getKnownEvent('$late-audit')).toBeUndefined();
+  });
+
+  it('keeps and watches published thread audits when a timeline reset refresh fails', async () => {
+    const { mx, room } = fixture();
+    const visible = run('$visible-audit', 10, {}, reference());
+    const fresh = run('$fresh-audit', 20, {}, reference());
+    const firstPage = deferPage();
+    const retryTail = deferPage();
+    const fetch = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({ chunk: [wire(visible)] })
+      .mockReturnValueOnce(firstPage.promise)
+      .mockResolvedValueOnce({ chunk: [wire(fresh)], next_batch: 'older' })
+      .mockReturnValueOnce(retryTail.promise);
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(ids(result.current)).toEqual(['$visible-audit']));
+    const previous = result.current;
+    act(() => room.resetLiveTimeline('gap', null));
+    await act(async () => firstPage.reject(new Error('Offline')));
+    expect(result.current).toBe(previous);
+
+    act(() => {
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+    });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    await act(async () => retryTail.reject(new Error('Offline again')));
+    expect(ids(result.current)).toEqual(['$visible-audit', '$fresh-audit']);
+
+    await act(async () => {
+      room.tryApplyRedaction(
+        new MatrixEvent({
+          ...wire(event('$confirmed-redaction', 30, 'm.room.redaction')),
+          redacts: visible.getId(),
+        }),
+        [],
+        false
+      );
+    });
+    expect(ids(result.current)).toEqual(['$fresh-audit']);
   });
 
   it('resumes the failed Matrix cursor on reconnect without losing earlier results and aborts on thread change', async () => {

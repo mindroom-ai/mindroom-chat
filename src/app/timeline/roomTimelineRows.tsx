@@ -50,13 +50,14 @@ import {
 } from './timelineRowEstimate';
 import { replyNeedingNoQuote } from './pluginHiddenRows';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
-import { foldTimelineRowContexts, genuineReplyEventId } from './timelineRowFold';
+import { foldTimelineRowContexts, genuineReplyEventId, rowOwnsDate } from './timelineRowFold';
 import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
   heldFoldHeight,
   type RenderedRoomRows,
   type MembershipFold,
+  type MembershipFoldState,
   type MembershipFoldView,
   type SilentRunFold,
 } from './membershipFolds';
@@ -186,11 +187,14 @@ const SILENT_BREAK_ESTIMATE_PX = 26 + ROOM_ROW_UNMEASURED_PX;
 const estimateSilentBreak = (event: MatrixEvent, above: MatrixEvent | undefined) =>
   SILENT_BREAK_ESTIMATE_PX +
   (above && !inSameDay(above.getTs(), event.getTs()) ? DAY_DIVIDER_ESTIMATE_PX : 0);
+const isDatedFold = (state: MembershipFoldState | undefined) => !!state && 'runs' in state.fold;
+const isUndatedBreak = (state: MembershipFoldState | undefined) =>
+  state?.open === false && !isDatedFold(state);
 
 const previousVisible = (
   get: (index: number) => MatrixEvent | undefined,
   index: number,
-  hidden: (event: MatrixEvent) => boolean = isRowlessTimelineEvent
+  hidden: (event: MatrixEvent) => boolean
 ) => {
   for (let i = index - 1; i >= 0; i -= 1) {
     const event = get(i);
@@ -257,7 +261,8 @@ export const timelineRowSizing = (o: {
       const position =
         rowIndex === undefined ? undefined : (o.activeRangeRef?.current.start ?? 0) + rowIndex;
       const event = position === undefined ? undefined : rows[position];
-      const membershipFold = event && o.membershipFoldsRef?.current.breaks.get(event.getId() ?? '');
+      const breaks = o.membershipFoldsRef?.current.breaks;
+      const membershipFold = event && breaks?.get(event.getId() ?? '');
       if (event && position !== undefined && membershipFold?.open === false) {
         const heldPx = o.renderedRoomRowsRef
           ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
@@ -267,7 +272,12 @@ export const timelineRowSizing = (o: {
           : 'runs' in membershipFold.fold
             ? estimateSilentBreak(
                 event,
-                previousVisible((i) => rows[i], position)
+                previousVisible(
+                  (i) => rows[i],
+                  position,
+                  (candidate) =>
+                    !rowOwnsDate(candidate, isUndatedBreak(breaks?.get(candidate.getId() ?? '')))
+                )
               )
             : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
       }
@@ -464,7 +474,7 @@ type TimelineRowContentProps = {
   roomRowIndex: number | undefined;
   row: TimelineMessageRow | undefined;
   localDay: string;
-  dayDivider: boolean | undefined;
+  dayDividerTs: number | undefined;
   unreadDivider: boolean | undefined;
   unreadMarkerRef: Ref<HTMLDivElement>;
   messageData: TimelineMessageData;
@@ -537,7 +547,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
       <>
         {p.forkDividerNode}
         {p.unreadDivider && <UnreadDivider separatorRef={p.unreadMarkerRef} />}
-        {p.dayDivider && <DayDivider ts={message.event.getTs()} />}
+        {p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />}
         {p.forkDraftPrefixClassName ? (
           <div className={p.forkDraftPrefixClassName} data-fork-draft-prefix="true">
             {rendered}
@@ -551,7 +561,10 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   };
   // MessageRowBoundary calls render in its child, not while we build its JSX.
   const content = p.silentRunFold ? (
-    <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
+    <>
+      {p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />}
+      <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
+    </>
   ) : row ? (
     <MessageRowBoundary
       render={() =>
@@ -705,17 +718,14 @@ export const renderTimelineTiles = (p: {
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
     isFoldBreak: (index) => foldAt(getRowEvent(index))?.open === false,
-    isDatedFold: (index) => {
-      const fold = foldAt(getRowEvent(index))?.fold;
-      return !!fold && 'runs' in fold;
-    },
-    getEventBeforeWindow: threadId
+    isDatedFold: (index) => isDatedFold(foldAt(getRowEvent(index))),
+    getDatedRowBeforeWindow: threadId
       ? undefined
       : () =>
           previousVisible(
             (i) => p.roomRowEntries?.[i]?.event,
             p.windowStart ?? 0,
-            (event) => isRowHidden(event) || isRowlessTimelineEvent(event)
+            (event) => isRowHidden(event) || !rowOwnsDate(event, isUndatedBreak(foldAt(event)))
           ),
     getAbsoluteIndex: threadId ? undefined : getRoomAbsoluteIndex,
     readUptoAbsoluteIndex: threadId ? undefined : p.readUptoAbsoluteIndex,
@@ -781,7 +791,6 @@ export const renderTimelineTiles = (p: {
         !!context?.quietRunIndexes?.includes(p.forkingDivider.index));
     return (
       <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
-        {silentRunFold && context?.dayDivider && <DayDivider ts={event.getTs()} />}
         <MemoizedTimelineRowContent
           tileKey={item.key}
           eventId={id}
@@ -795,7 +804,7 @@ export const renderTimelineTiles = (p: {
           unreadMarkerRef={unreadMarkerRef}
           unreadDivider={context?.unreadDivider}
           localDay={localDayKey}
-          dayDivider={context?.dayDivider}
+          dayDividerTs={context?.dayDivider ? event.getTs() : undefined}
           turnBreakFold={turnBreak?.fold}
           turnBreakOpen={turnBreak?.open}
           onToggleTurnFold={turnBreak ? turnFolds?.toggle : undefined}

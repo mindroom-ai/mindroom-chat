@@ -37,7 +37,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     if (!threadId || threadId.startsWith('~') || !mx?.fetchRelations) return undefined;
     let controller = new AbortController();
     const byId = new Map<string, MatrixEvent>();
-    let visible = new Map<string, MatrixEvent>();
+    const visible = new Map<string, MatrixEvent>();
     const detached = new Map<string, MatrixEvent>();
     const owned = new Map<string, MatrixEvent>();
     const pendingRedactions = new Map<string, Set<MatrixEvent>>();
@@ -188,13 +188,18 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     let from: string | undefined;
     let failed = false;
     let reconnects = 0;
-    // Only sync drives visible deltas; a sequence of history pages replaces the snapshot once.
-    const commitHistory = () => {
-      visible = new Map(byId);
-      releaseTargets((event) => {
-        const id = event.getId();
-        return !!id && (byId.get(id) === event || detached.get(id) === event);
-      });
+    // Only exhausted history can replace the snapshot. Partial history adds verified runs
+    // without dropping earlier rows or their redaction listeners.
+    const publishHistory = (exhausted = false) => {
+      if (!exhausted && !byId.size) return;
+      if (exhausted) {
+        visible.clear();
+        releaseTargets((event) => {
+          const id = event.getId();
+          return !!id && (byId.get(id) === event || detached.get(id) === event);
+        });
+      }
+      for (const [id, event] of byId) visible.set(id, event);
       publish();
     };
     const load = async (signal: AbortSignal) => {
@@ -225,7 +230,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         if (!from || seenTokens.has(from)) {
           historyComplete = true;
           pendingRedactions.clear();
-          commitHistory();
+          publishHistory(!from);
           return;
         }
         seenTokens.add(from);
@@ -238,7 +243,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       void load(signal).catch(() => {
         if (signal.aborted) return;
         failed = true;
-        commitHistory();
+        publishHistory();
         // A reconnect can also arrive while the old request is still rejecting.
         if (attempt !== reconnects) start();
       });
@@ -271,7 +276,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     mx.on(ClientEvent.Sync, onSync);
     room.getLiveTimeline().getEvents().forEach(ingest);
-    if (byId.size) commitHistory();
+    publishHistory();
     start();
     return () => {
       controller.abort();

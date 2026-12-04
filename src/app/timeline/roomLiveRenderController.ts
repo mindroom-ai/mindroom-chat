@@ -554,18 +554,22 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     if (!batch.length) return undefined;
     batch.forEach((event) => placements.set(event, 'initial'));
     let cancelled = false;
-    const clear = () =>
+    const releaseBatch = () =>
       batch.forEach((event) => {
-        if (placements.get(event) === 'initial') placements.delete(event);
+        if (placements.get(event) !== 'initial') return;
+        // A failed attempt has m.bad.encrypted clear content but still needs a later key.
+        if (initial && (!event.getClearContent() || event.isDecryptionFailure())) {
+          placements.set(event, 'tail');
+        } else placements.delete(event);
       });
     void Promise.allSettled(batch.map((event) => mx.decryptEventIfNeeded(event))).then(() => {
       if (cancelled) return;
-      clear();
+      releaseBatch();
       paintAudits.current(batch, initial);
     });
     return () => {
       cancelled = true;
-      clear();
+      releaseBatch();
     };
   }, [atLiveEndRef, mx, paintAudits, room, roomTimelines, threadId]);
 

@@ -75,6 +75,12 @@ const showsRow = (
   isSkipped: (event: MatrixEvent) => boolean
 ): event is MatrixEvent => !!event?.getId() && !isSkipped(event) && !isRowlessTimelineEvent(event);
 
+/** A closed membership break leaves the date to the next row with output. */
+export const rowOwnsDate = (
+  event: MatrixEvent | undefined,
+  undatedBreak: boolean
+): event is MatrixEvent => !undatedBreak && !!event?.getId() && !isRowlessTimelineEvent(event);
+
 /**
  * The reply quote state after a row. `targetId` is set while the rows down to `rowId` all reply
  * to it, starting right below it: a message, the router's transcript of it, and the agent's
@@ -168,7 +174,7 @@ type FoldOptions = {
   isFoldBreak?: (index: number) => boolean;
   /** Silent audit folds display their own date, unlike membership breaks. */
   isDatedFold?: (index: number) => boolean;
-  getEventBeforeWindow?: () => MatrixEvent | undefined;
+  getDatedRowBeforeWindow?: () => MatrixEvent | undefined;
 };
 
 /** The next row with output after `index`, or undefined past the loaded events. */
@@ -213,7 +219,7 @@ export const foldTimelineRowContexts = ({
   joinsQuietRun = () => true,
   isFoldBreak = () => false,
   isDatedFold = () => false,
-  getEventBeforeWindow,
+  getDatedRowBeforeWindow,
 }: FoldOptions): Map<number, TimelineRowContext> => {
   const contexts = new Map<number, TimelineRowContext>();
   const firstIndex = indexes[0];
@@ -248,12 +254,20 @@ export const foldTimelineRowContexts = ({
   };
   const isBreakRow = (index: number): boolean =>
     showsRow(getEvent(index), isSkipped) && isFoldBreak(index);
+  const isUndatedBreak = (index: number) => isFoldBreak(index) && !isDatedFold(index);
+  const previousDatedRow = (index: number) => {
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const event = getEvent(i);
+      if (rowOwnsDate(event, isUndatedBreak(i)) && !isSkipped(event)) return event;
+    }
+    return getDatedRowBeforeWindow?.();
+  };
   // The last row with output above the window, above the run of markers the window starts in,
   // and above a closed fold's break right over the window, which keeps that row as the row above
   // the next. Without one (-1), the row before these rows stands for it: a read marker above that
   // row puts no unread divider over the first row here.
   let before = previousRowIndex(firstIndex);
-  while (before >= 0 && ((isBreakRow(before) && !isDatedFold(before)) || isMarkerRow(before))) {
+  while (before >= 0 && (isUndatedBreak(before) || isMarkerRow(before))) {
     before = previousRowIndex(before);
   }
   // The window's last row, or the last marker of the run it ends in.
@@ -266,6 +280,14 @@ export const foldTimelineRowContexts = ({
     lastIndex = next;
   }
   let lastRowAbsoluteIndex = getAbsoluteIndex?.(before);
+  // A dated audit can seed the day without standing at an unread position. Seed unread from
+  // the nearest earlier row with a position; the walk below replays any rows after `before`.
+  if (getAbsoluteIndex) {
+    for (let i = before; i >= 0 && lastRowAbsoluteIndex === undefined;) {
+      i = previousRowIndex(i);
+      lastRowAbsoluteIndex = getAbsoluteIndex(i);
+    }
+  }
   let above: MatrixEvent | undefined;
   let aboveHasRow = false;
   let dayChanged = false;
@@ -290,9 +312,7 @@ export const foldTimelineRowContexts = ({
       endQuietRun();
       const absoluteIndex = getAbsoluteIndex?.(index);
       const dated = isDatedFold(index);
-      const previous = dated
-        ? (getEvent(previousRowIndex(index)) ?? getEventBeforeWindow?.())
-        : undefined;
+      const previous = dated ? previousDatedRow(index) : undefined;
       contexts.set(index, {
         collapse: false,
         dayDivider: !!previous && !inSameDay(previous.getTs(), event.getTs()),
@@ -345,7 +365,7 @@ export const foldTimelineRowContexts = ({
         if (!joinsRun) endQuietRun();
         if (marker) quietRun.push(index);
         dayChanged = false;
-        lastRowAbsoluteIndex = absoluteIndex;
+        if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
         replyRun = isQuietMarker(event)
           ? passMarker(replyRun, event)
           : continueReplyRun(replyRun, event);
