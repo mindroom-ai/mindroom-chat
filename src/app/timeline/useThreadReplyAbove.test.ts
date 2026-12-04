@@ -5,7 +5,7 @@ import { MatrixEvent, ReceiptType, RelationType, RoomEvent, type Thread } from '
 import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { describe, expect, it, vi } from 'vitest';
-import { EMPTY_TURN_FOLD_VIEW } from './threadTurnFolds';
+import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
 import { threadReplyAboveCandidates, useThreadReplyAbove } from './useThreadReplyAbove';
 
@@ -57,6 +57,42 @@ const offscreenViewport = () => {
     virtualizer: { elementsCache, measurementsCache: [undefined, { key: '$reply', end: 110 }] },
   } as unknown as TimelineListLedger;
   return { scroller, inner, elementsCache, list };
+};
+
+const mountRow = (
+  { inner, elementsCache }: ReturnType<typeof offscreenViewport>,
+  id: string,
+  y: number,
+  isBreak = false
+) => {
+  const tile = inner.appendChild(document.createElement('div'));
+  elementsCache.set(id, tile);
+  const row = isBreak ? tile : tile.appendChild(document.createElement('div'));
+  if (!isBreak) row.dataset.messageId = id;
+  row.getBoundingClientRect = () => new DOMRect(0, y, 200, 30);
+  return row;
+};
+
+const renderViewport = (
+  viewport: ReturnType<typeof offscreenViewport>,
+  events: MatrixEvent[],
+  overrides?: Partial<Parameters<typeof useThreadReplyAbove>[0]>
+) => {
+  const onVisibleFinish = vi.fn();
+  const hook = renderHook(() =>
+    useThreadReplyAbove({
+      ...options,
+      viewKey: '$thread',
+      enabled: true,
+      viewerId: '@reader:example.org',
+      scrollElement: viewport.scroller,
+      list: viewport.list,
+      events,
+      onVisibleFinish,
+      ...overrides,
+    })
+  );
+  return { ...hook, onVisibleFinish };
 };
 
 describe('a reply above newer rows', () => {
@@ -192,6 +228,81 @@ describe('a reply above newer rows', () => {
     unmount();
     expect(room.listenerCount(RoomEvent.Receipt)).toBe(0);
   });
+
+  it('applies held virtualizer offset only to an unmounted reply', () => {
+    const viewport = offscreenViewport();
+    const { scroller, inner, list } = viewport;
+    inner.getBoundingClientRect = () => new DOMRect(0, -70, 200, 550);
+    document.body.append(scroller);
+    const { result, rerender, unmount } = renderViewport(viewport, [stream(), mid]);
+    try {
+      expect(result.current.shown).toBeUndefined(); // Estimated end: 40, below the top inset (20).
+      Object.assign(list.virtualizer, { _holdOffset: 40 });
+      rerender();
+      expect(result.current.shown).toMatchObject({ replyId: '$reply' });
+
+      mountRow(viewport, '$reply', 5); // The real end (35) already includes the held offset.
+      rerender();
+      expect(result.current.shown).toBeUndefined();
+    } finally {
+      unmount();
+      scroller.remove();
+    }
+  });
+
+  it.each(['mounted off-screen', 'unmounted'])(
+    'does not read intervening replies that are %s',
+    (mode) => {
+      const viewport = offscreenViewport();
+      const { scroller } = viewport;
+      document.body.append(scroller);
+      mountRow(viewport, '$reply', 50);
+      const offscreen = mode === 'mounted off-screen' ? mountRow(viewport, '$mid', 350) : undefined;
+      const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      const reply = stream();
+      edit(reply, '$finish', 120, 'completed');
+      const { onVisibleFinish, rerender, unmount } = renderViewport(viewport, [reply, mid]);
+      try {
+        expect(onVisibleFinish).not.toHaveBeenCalled();
+        const visible = offscreen ?? mountRow(viewport, '$mid', 180);
+        visible.getBoundingClientRect = () => new DOMRect(0, 180, 200, 30);
+        rerender();
+        expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
+      } finally {
+        focus.mockRestore();
+        unmount();
+        scroller.remove();
+      }
+    }
+  );
+
+  it.each([0, 1])(
+    'reads a finish represented by a closed, visible turn break (reply %s)',
+    (finishedAt) => {
+      const viewport = offscreenViewport();
+      const { scroller } = viewport;
+      document.body.append(scroller);
+      mountRow(viewport, '$a', 50, true);
+      mountRow(viewport, '$c', 150);
+      const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      const replies = [event('$a', 100), event('$b', 105), event('$c', 110)];
+      const reply = replies[finishedAt]!;
+      edit(reply, '$finish', 120, 'completed');
+      const folds = viewThreadTurnFolds(
+        [{ key: '$turn', hiddenIds: ['$a', '$b'], count: 2 }],
+        () => false
+      );
+      const { result, onVisibleFinish, unmount } = renderViewport(viewport, replies, { folds });
+      try {
+        expect(result.current.shown).toBeUndefined();
+        expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
+      } finally {
+        focus.mockRestore();
+        unmount();
+        scroller.remove();
+      }
+    }
+  );
 
   it('reads a finish from post-commit geometry, including the last row when it mounts', () => {
     const reply = stream();

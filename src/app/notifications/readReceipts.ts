@@ -61,25 +61,30 @@ const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | unde
   return isConfirmed(edit) ? edit : undefined;
 };
 
-/**
- * A thread's newest confirmed reply, or edit that finished one: the last loaded one or the reply
- * the server's summary names, whichever is newer, or the edit that finished that reply. The
- * summary wins a tie, since it is the server's view of the tail.
- */
+/** The latest known activity for an explicit whole-thread read, including bundled finishes. */
 const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
-  const loaded = thread.events?.findLast(
+  const events = thread.events ?? [];
+  const loaded = events.findLast(
     (event) => isConfirmedReply(event) || isConfirmedFinishingEdit(event)
   );
   const summary = thread.replyToEvent ?? undefined;
-  // A summary reply the thread holds is at or before the last loaded event in stream order,
-  // whatever the timestamps say.
-  const summaryLoaded = !!summary && !!thread.events?.some((e) => e.getId() === summary.getId());
-  const tail = summaryLoaded
-    ? loaded
-    : newer(loaded, summary && isConfirmedReply(summary) ? summary : undefined);
-  return tail && !tail.isRelation(RelationType.Replace)
-    ? newer(tail, finishingEditOf(tail, thread))
-    : tail;
+  // Don't move back to a summary already in the loaded stream, even if its timestamp is skewed.
+  const hasSummary =
+    summary &&
+    isConfirmedReply(summary) &&
+    !events.some((event) => event.getId() === summary.getId());
+  const tail = hasSummary ? newer(loaded, summary) : loaded;
+  let latest = tail && isConfirmedReply(tail) ? newer(tail, finishingEditOf(tail, thread)) : tail;
+  for (const event of hasSummary ? [...events, summary] : events) {
+    const finish = isConfirmedReply(event)
+      ? finishingEditOf(event, thread)
+      : isConfirmedFinishingEdit(event)
+        ? event
+        : undefined;
+    // An earlier reply's finish only wins if newer than the tail (not merely tied).
+    latest = newer(finish, latest);
+  }
+  return latest;
 };
 
 const send = (promise: Promise<unknown> | undefined): Promise<void> =>
@@ -331,7 +336,7 @@ export const markThreadAsRead = async (
   // What the reader has seen is taken now: an edit that arrives while the root is read was not.
   const thread = room.getThread(rootId);
   const known = newer(
-    thread ? latestThreadReply(thread) : undefined,
+    thread && !shown ? latestThreadReply(thread) : undefined,
     isConfirmed(seen) ? seen : undefined
   );
   // The root first, so views that update on the thread receipt find the root read too.

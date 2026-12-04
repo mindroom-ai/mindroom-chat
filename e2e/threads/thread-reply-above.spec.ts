@@ -53,7 +53,8 @@ const setup = async (page: Page) => {
     ...inThread,
     'io.mindroom.stream_status': 'streaming',
   });
-  for (let i = 1; i <= 36; i += 1) {
+  // Put the streamed reply outside both the virtual window and Activity’s 40-reply window.
+  for (let i = 1; i <= 41; i += 1) {
     await send(
       reader.accessToken,
       `Sample build ${i}: artifacts uploaded to the release folder.\nThe checksum matches the staging manifest.\nThe QA log is ready for review.`,

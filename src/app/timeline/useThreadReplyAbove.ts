@@ -3,6 +3,7 @@ import { RoomEvent, type EventTimelineSet, type MatrixEvent, type Thread } from 
 import { useAtomValue } from 'jotai';
 import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
 import { getFinishingEdit, getThreadReplyActivityTs } from '../event-store/threads/streamFinish';
+import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isEventStreaming } from '../event-store/threads/useThreadStreamingState';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
@@ -17,6 +18,7 @@ import { useViewScopedState } from './roomTimelineViewScope';
 import type { ThreadTurnFoldView } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
 import { useReaderSees } from './useReaderSees';
+import { readVirtualizerHoldOffset } from './widthReflowAnchor';
 
 type Candidate = {
   replyId: string;
@@ -166,21 +168,57 @@ export const useThreadReplyAbove = ({
       ),
     [candidates]
   );
+  const foldedAnchors = useMemo(() => {
+    const anchors = new Map<string, string>();
+    for (const [anchorId, { fold, open }] of folds.breaks) {
+      if (!open) for (const id of fold.hiddenIds) anchors.set(id, anchorId);
+    }
+    return anchors;
+  }, [folds]);
   const refresh = () => {
     const inner = list.ledger.virtualInnerRef.current;
     let next: Candidate | undefined;
     if (scrollElement?.clientHeight && inner && candidates.length) {
       const { top, bottom } = readableScrollBounds(scrollElement);
-      const origin = inner.getBoundingClientRect().top;
+      const origin =
+        inner.getBoundingClientRect().top - readVirtualizerHoldOffset(list.virtualizer);
       const { elementsCache, measurementsCache } = list.virtualizer;
+      const mountedTile = (id: string) => {
+        const tile = elementsCache.get(id);
+        return tile?.isConnected && inner.contains(tile) ? tile : undefined;
+      };
+      const replyBounds = (id: string, tile?: Element) =>
+        (foldedAnchors.has(id) ? tile : getEventElementById(tile, id))?.getBoundingClientRect();
+      const isVisible = (row: DOMRect | undefined) =>
+        !!row && row.bottom > row.top && row.bottom > top && row.top < bottom;
       const state =
         thread && knownFinishes.size
           ? getThreadReadState(thread, viewerId, undefined, knownFinishes)
           : undefined;
+      const hasUnseenReplyBelow = (candidate: Extract<Candidate, { finish: MatrixEvent }>) => {
+        // A receipt on a finish also reads any intervening replies that precede that edit.
+        // Don't advance the receipt over one the reader hasn't seen, even if its row is mounted.
+        for (let index = candidate.index - indexOffset + 1; index < events.length; index += 1) {
+          const event = events[index]!;
+          const id = event.getId();
+          if (
+            !id ||
+            event.threadRootId !== threadId ||
+            event.getSender() === viewerId ||
+            event.getTs() > candidate.finish.getTs() ||
+            event.getTs() <= (state?.readUpToTs ?? -Infinity) ||
+            state?.readEventIds.has(id) ||
+            !isVisibleThreadReplyEvent(event) ||
+            isHidden(event)
+          )
+            continue;
+          if (!isVisible(replyBounds(id, mountedTile(foldedAnchors.get(id) ?? id)))) return true;
+        }
+        return false;
+      };
       let visibleFinish: MatrixEvent | undefined;
       for (const candidate of candidates) {
-        const tile = elementsCache.get(candidate.anchorId);
-        const mounted = tile?.isConnected && inner.contains(tile) ? tile : undefined;
+        const mounted = mountedTile(candidate.anchorId);
         if (
           candidate.kind !== 'streaming' &&
           (mounted || candidate.canNotify) &&
@@ -189,11 +227,17 @@ export const useThreadReplyAbove = ({
           isThreadFinishRead(thread, viewerId, candidate.finish, state)
         )
           continue;
-        const row = getEventElementById(mounted, candidate.replyId)?.getBoundingClientRect();
-        if (candidate.kind !== 'streaming' && row && row.bottom > top && row.top < bottom) {
+        const row = replyBounds(candidate.replyId, mounted);
+        if (candidate.kind !== 'streaming' && isVisible(row)) {
           if (!outOfSight && readerSees()) {
             seen.add(candidate.finishId);
-            if (viewerId !== candidate.senderId) visibleFinish ??= candidate.finish;
+            if (
+              !visibleFinish &&
+              viewerId !== candidate.senderId &&
+              !hasUnseenReplyBelow(candidate)
+            ) {
+              visibleFinish = candidate.finish;
+            }
           }
           continue;
         }

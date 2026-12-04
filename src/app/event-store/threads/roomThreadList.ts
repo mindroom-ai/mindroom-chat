@@ -55,7 +55,7 @@ export const getThreadReadState = (
   thread: Thread | null | undefined,
   userId: string | undefined,
   lookup?: RoomReceiptLookup,
-  knownFinishes?: ReadonlyMap<string, MatrixEvent>
+  knownEdits?: ReadonlyMap<string, MatrixEvent>
 ): { readEventIds: Set<string>; readUpToTs: number | undefined } | undefined => {
   if (!thread || !userId || typeof thread.getEventReadUpTo !== 'function') return undefined;
 
@@ -74,10 +74,10 @@ export const getThreadReadState = (
   const validReadEventIds = new Set<string>();
   for (const eventId of readEventIds) {
     if (!eventId) continue;
-    // A finishing edit bundled with a reply need not be in the thread's SDK timeline.
-    const finish = knownFinishes?.get(eventId);
-    const event = finish ?? findThreadReceiptEvent(thread, eventId);
-    if (!event || (!finish && eventId !== readUpToId && event.threadRootId !== thread.id)) continue;
+    // An edit bundled with a reply need not be in the thread's SDK timeline.
+    const edit = knownEdits?.get(eventId);
+    const event = edit ?? findThreadReceiptEvent(thread, eventId);
+    if (!event || (!edit && eventId !== readUpToId && event.threadRootId !== thread.id)) continue;
     validReadEventIds.add(eventId);
     const eventTs = event.getTs();
     if (readUpToTs === undefined || eventTs > readUpToTs) {
