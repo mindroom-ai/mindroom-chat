@@ -482,19 +482,22 @@ describe('local mindroom api', () => {
 describe('hosted desktop owned agents API', () => {
   const baseUrl = 'https://matrix.example';
   const path = '/v1/desktop/owned-agents';
-  const id = '@mindroom_code:example.org:8448';
+  const entry = { user_id: '@z.alice.studio:example.org:8448', agent_name: 'Studio' };
 
   it('sends a bodyless OpenID GET and deduplicates IDs without changing case', async () => {
-    const distinctId = '@mindroom_Code:example.org:8448';
+    const entries = [
+      entry,
+      entry,
+      { user_id: '@search:[::1]:8448', agent_name: 'search' },
+      { user_id: '@code:127.0.0.1', agent_name: 'code' },
+    ];
     const request = vi
       .fn<typeof fetch>()
-      .mockResolvedValue(Response.json({ owned_agent_user_ids: [id, id, distinctId] }));
+      .mockResolvedValue(Response.json({ owned_agents: entries }));
     const { signal } = new AbortController();
     await expect(
       getHostedDesktopOwnedAgents('openid', `${baseUrl}/`, request, signal)
-    ).resolves.toEqual({
-      ownedAgentUserIds: [id, distinctId],
-    });
+    ).resolves.toEqual(new Map(entries.map(({ user_id, agent_name }) => [user_id, agent_name])));
     expect(request).toHaveBeenCalledWith(`${baseUrl}${path}`, {
       method: 'GET',
       credentials: 'omit',
@@ -508,14 +511,12 @@ describe('hosted desktop owned agents API', () => {
   it('uses the desktop provisioning transport when available', async () => {
     const provisioningRequest = vi.fn().mockResolvedValue({
       ok: true,
-      value: { status: 200, text: '{"owned_agent_user_ids":[]}' },
+      value: { status: 200, text: '{"owned_agents":[]}' },
     });
     proxyMocks.bridge.mockReturnValue({ provisioningRequest });
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    await expect(getHostedDesktopOwnedAgents('openid', baseUrl)).resolves.toEqual({
-      ownedAgentUserIds: [],
-    });
+    await expect(getHostedDesktopOwnedAgents('openid', baseUrl)).resolves.toEqual(new Map());
     expect(provisioningRequest).toHaveBeenCalledExactlyOnceWith({
       url: `${baseUrl}${path}`,
       method: 'GET',
@@ -524,17 +525,29 @@ describe('hosted desktop owned agents API', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each([
+  it.each<[string, unknown]>([
     ['a null payload', null],
     ['an array payload', []],
     ['a missing field', {}],
-    ['a non-array field', { owned_agent_user_ids: id }],
-    ['a non-string entry', { owned_agent_user_ids: [id, 1] }],
-    ['an empty string', { owned_agent_user_ids: [id, ''] }],
-    ['a blank string', { owned_agent_user_ids: ['  '] }],
-    ['a non-Matrix ID', { owned_agent_user_ids: [id, 'not a Matrix ID'] }],
-    ['an empty server name', { owned_agent_user_ids: ['@mindroom_code:'] }],
-    ['a whitespace-padded ID', { owned_agent_user_ids: [` ${id} `] }],
+    ['a non-array field', { owned_agents: entry }],
+    ['a non-object entry', { owned_agents: [entry, entry.user_id] }],
+    ['conflicting names', { owned_agents: [entry, { ...entry, agent_name: 'Other' }] }],
+    ...[undefined, 123, '', ' ', ' Studio '].map<[string, unknown]>((agent_name) => [
+      `an invalid name (${JSON.stringify(agent_name)})`,
+      { owned_agents: [{ ...entry, agent_name }] },
+    ]),
+    ...[
+      'not a Matrix ID',
+      '@mindroom_code:',
+      ` ${entry.user_id} `,
+      '@mindroom_search:https://matrix.example.org',
+      '@mindroom_search:example.org/path',
+      '@mindroom_search:example.org:99999',
+      '@mindroom_search:[::gg]',
+    ].map<[string, unknown]>((user_id) => [
+      `an invalid ID (${user_id})`,
+      { owned_agents: [entry, { ...entry, user_id }] },
+    ]),
   ])('rejects malformed owned-agent payloads with %s', async (_case, payload) => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json(payload));
     await expect(getHostedDesktopOwnedAgents('openid', baseUrl, request)).rejects.toThrow(

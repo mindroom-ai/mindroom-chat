@@ -25,7 +25,7 @@ beforeEach(async () => {
       else if (path.endsWith('/redirect'))
         res.writeHead(302, { Location: `${PREFIX}/connections` }).end();
       else if (path.endsWith('/large')) res.end('x'.repeat(1024 * 1024 + 1));
-      else if (path === OWNED_AGENTS) res.writeHead(200).end('{"owned_agent_user_ids":[]}');
+      else if (path === OWNED_AGENTS) res.writeHead(200).end('{"owned_agents":[]}');
       else res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"connections":[]}');
     });
   });
@@ -97,7 +97,7 @@ describe('desktop provisioning HTTP transport', () => {
   it('fetches hosted owned agents with an OpenID token and no body', async () => {
     await expect(send(OWNED_AGENTS)).resolves.toEqual({
       ok: true,
-      value: { status: 200, text: '{"owned_agent_user_ids":[]}' },
+      value: { status: 200, text: '{"owned_agents":[]}' },
     });
     expect(received).toHaveBeenCalledWith(
       OWNED_AGENTS,

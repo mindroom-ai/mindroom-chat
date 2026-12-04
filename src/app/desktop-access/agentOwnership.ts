@@ -14,12 +14,14 @@ import {
   onLocalMindroomConnectionsChanged,
   resolveProvisioningRequest,
 } from '../local-mindroom/provisioning';
-import { getMxIdLocalPart, getMxIdServer } from '../matrix/matrix';
+import { getMxIdLocalPart } from '../matrix/matrix';
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import {
   AGENT_NAMESPACE_RE,
+  canCheckDesktopAgent,
   findPairedController,
-  isDesktopAgentCandidate,
+  isLocalDesktopAgentCandidate,
+  isLocalOnlyDesktopAccount,
   type AgentNameBinding,
 } from './desktopAccessHelpers';
 
@@ -35,22 +37,29 @@ type Policy =
       kind: 'enforced';
       namespaces: Map<string, string>;
       hasExemptConnection: boolean;
-      hostedOwnedUserIds: Set<string>;
+      hostedOwnedAgents: ReadonlyMap<string, string>;
+      unverifiedCrossOriginBrowser?: true;
     }
-  | { kind: 'unmanaged'; unverifiedCrossOriginBrowser?: true };
+  | { kind: 'unmanaged' };
 
 type OwnedAgent = {
   owned: true;
-  source: 'hosted' | 'namespace' | 'exempt' | 'unmanaged';
   matchedNamespace?: string;
   installName?: string;
   unverifiedCrossOriginBrowser?: true;
-};
+} & (
+  | { source: 'hosted'; agentName: string }
+  | { source: 'namespace' | 'exempt' | 'unmanaged'; agentName?: never }
+);
 
-export const ownedAgentNameBinding = (ownership: OwnedAgent): AgentNameBinding => ({
-  expectedNamespace: ownership.source === 'namespace' ? ownership.matchedNamespace : undefined,
-  allowAnyNamespaceSuffix: ownership.source === 'unmanaged',
-});
+export const ownedAgentNameBinding = (ownership: OwnedAgent): AgentNameBinding =>
+  ownership.source === 'hosted'
+    ? { expectedAgentName: ownership.agentName }
+    : {
+        expectedNamespace:
+          ownership.source === 'namespace' ? ownership.matchedNamespace : undefined,
+        allowAnyNamespaceSuffix: ownership.source === 'unmanaged',
+      };
 
 const requestContext = (mx: MatrixClient) => {
   const userId = mx.getUserId();
@@ -59,7 +68,7 @@ const requestContext = (mx: MatrixClient) => {
   if (!userId || !baseUrl || !accessToken) throw new Error('Account is no longer signed in.');
   const { origin: sessionOrigin, protocol } = new URL(baseUrl);
   if (protocol !== 'https:' && protocol !== 'http:') throw new Error('Invalid homeserver URL.');
-  const hosted = getMxIdServer(userId)?.toLowerCase() === 'mindroom.chat';
+  const localOnly = isLocalOnlyDesktopAccount(userId);
   const sidebar = getClientConfig()?.sidebar;
   const override = sidebar?.mindRoomProvisioningUrl;
   const { canAuthenticate, provisioningBaseUrl } = resolveProvisioningRequest({
@@ -70,7 +79,7 @@ const requestContext = (mx: MatrixClient) => {
   // An official-app override must not bypass ownership on a custom homeserver.
   const authenticatedProvisioning = canAuthenticate ? provisioningBaseUrl : undefined;
   const provisioning = authenticatedProvisioning ?? sessionOrigin;
-  const required = hosted || Boolean(override && authenticatedProvisioning);
+  const required = localOnly || Boolean(override && authenticatedProvisioning);
   const key = `${userId}\0${sessionOrigin}\0${provisioning}\0${required}`;
   let tokenRequest: Promise<string> | undefined;
   const openId = async (signal: AbortSignal): Promise<string> => {
@@ -80,7 +89,7 @@ const requestContext = (mx: MatrixClient) => {
     signal.throwIfAborted();
     return token;
   };
-  return { key, userId, sessionOrigin, provisioning, required, hosted, openId };
+  return { key, userId, sessionOrigin, provisioning, required, localOnly, openId };
 };
 type Context = ReturnType<typeof requestContext>;
 
@@ -123,34 +132,34 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
   const [connections, hostedAgents] = await Promise.allSettled([
     getLocalMindroomConnections(token, context.provisioning, undefined, signal),
     // mindroom.chat accounts must only use Local MindRoom ownership.
-    context.hosted
+    context.localOnly
       ? undefined
       : getHostedDesktopOwnedAgents(token, context.sessionOrigin, undefined, signal),
   ]);
   signal.throwIfAborted();
-  const enforced =
-    context.required ||
-    connections.status === 'fulfilled' ||
-    (hostedAgents.status === 'fulfilled' && hostedAgents.value !== undefined);
-  let unverifiedCrossOriginBrowser: true | undefined;
+  const hostedOwnedAgents = hostedAgents.status === 'fulfilled' ? hostedAgents.value : undefined;
+  const verified = connections.status === 'fulfilled' || hostedOwnedAgents !== undefined;
+  let blockedProbe: BrowserProvisioningNetworkError | undefined;
   for (const result of [connections, hostedAgents]) {
     if (result.status === 'fulfilled') continue;
     const cause: unknown = result.reason;
     // Only custom homeservers may lack an endpoint. On mindroom.chat the listing is mandatory.
     if (
-      !context.hosted &&
+      !context.localOnly &&
       cause instanceof LocalMindroomApiError &&
       (cause.status === 404 || cause.status === 405)
     )
       continue;
-    // Preserve the browser CORS fallback only if neither probe nor configuration enforces policy.
-    if (!enforced && cause instanceof BrowserProvisioningNetworkError) {
-      unverifiedCrossOriginBrowser = true;
+    if (!context.localOnly && cause instanceof BrowserProvisioningNetworkError) {
+      blockedProbe ??= cause;
       continue;
     }
     throw cause;
   }
-  if (!enforced) return { kind: 'unmanaged', unverifiedCrossOriginBrowser };
+  // A blocked browser probe grants nothing and is tolerable only with positive verification
+  // from the other endpoint. Any actual HTTP or payload error above still causes Retry.
+  if (blockedProbe && !verified) throw blockedProbe;
+  if (!context.required && !verified) return { kind: 'unmanaged' };
 
   const response = connections.status === 'fulfilled' ? connections.value : { connections: [] };
   if (!Array.isArray(response?.connections)) throw new Error('Invalid Local MindRoom connections.');
@@ -167,10 +176,13 @@ const loadPolicy = async (context: Context, signal: AbortSignal): Promise<Policy
     if (!AGENT_NAMESPACE_RE.test(ns)) throw new Error('Invalid Local MindRoom namespace.');
     namespaces.set(ns, typeof name === 'string' ? name.trim() : '');
   }
-  const hostedOwnedUserIds = new Set(
-    hostedAgents.status === 'fulfilled' ? hostedAgents.value?.ownedAgentUserIds : undefined
-  );
-  return { kind: 'enforced', namespaces, hasExemptConnection, hostedOwnedUserIds };
+  return {
+    kind: 'enforced',
+    namespaces,
+    hasExemptConnection,
+    hostedOwnedAgents: hostedOwnedAgents ?? new Map(),
+    unverifiedCrossOriginBrowser: blockedProbe ? true : undefined,
+  };
 };
 
 type CacheEntry = {
@@ -221,21 +233,23 @@ const resolveCandidateOwnership = async (
 ): Promise<ReadonlyMap<string, OwnedAgent>> => {
   signal.throwIfAborted();
   const owned = new Map<string, OwnedAgent>();
-  const exempt = { owned: true, source: 'exempt' } as const;
+  const relayFlags =
+    policy.kind === 'enforced' && policy.unverifiedCrossOriginBrowser
+      ? ({ unverifiedCrossOriginBrowser: true } as const)
+      : {};
+  const exempt = { ...relayFlags, owned: true, source: 'exempt' } as const;
   const exemptCandidates: { userId: string; localpart: string }[] = [];
   for (const userId of userIds) {
-    const localpart = getMxIdLocalPart(userId)?.toLowerCase();
-    if (!localpart || !isDesktopAgentCandidate(userId, context.userId)) continue;
-    if (policy.kind === 'unmanaged') {
-      owned.set(userId, {
-        owned: true,
-        source: 'unmanaged',
-        unverifiedCrossOriginBrowser: policy.unverifiedCrossOriginBrowser,
-      });
+    if (!canCheckDesktopAgent(userId, context.userId)) continue;
+    const agentName = policy.kind === 'enforced' ? policy.hostedOwnedAgents.get(userId) : undefined;
+    if (agentName !== undefined) {
+      owned.set(userId, { ...relayFlags, owned: true, source: 'hosted', agentName });
       continue;
     }
-    if (policy.hostedOwnedUserIds.has(userId)) {
-      owned.set(userId, { owned: true, source: 'hosted' });
+    const localpart = getMxIdLocalPart(userId)?.toLowerCase();
+    if (!localpart || !isLocalDesktopAgentCandidate(userId, context.userId)) continue;
+    if (policy.kind === 'unmanaged') {
+      owned.set(userId, { owned: true, source: 'unmanaged' });
       continue;
     }
     const rest = localpart.slice(AGENT_USERNAME_PREFIX.length);
@@ -244,6 +258,7 @@ const resolveCandidateOwnership = async (
     const installName = separator > 0 ? policy.namespaces.get(tail) : undefined;
     if (installName !== undefined) {
       owned.set(userId, {
+        ...relayFlags,
         owned: true,
         source: 'namespace',
         matchedNamespace: tail,
@@ -259,13 +274,21 @@ const resolveCandidateOwnership = async (
   const token = await context.openId(signal);
   for (let i = 0; i < exemptCandidates.length; i += CHECK_AGENTS_BATCH_SIZE) {
     const batch = exemptCandidates.slice(i, i + CHECK_AGENTS_BATCH_SIZE);
-    const res = await checkLocalMindroomAgents(
-      batch.map(({ localpart }) => localpart),
-      token,
-      context.provisioning,
-      undefined,
-      signal
-    );
+    let res;
+    try {
+      res = await checkLocalMindroomAgents(
+        batch.map(({ localpart }) => localpart),
+        token,
+        context.provisioning,
+        undefined,
+        signal
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      // No exemptions are proved by a missing endpoint. Keep the grants we already verified.
+      if (error instanceof LocalMindroomApiError && error.status === 404) return owned;
+      throw error;
+    }
     if (!Array.isArray(res?.owned_usernames))
       throw new Error('Invalid Local MindRoom agent check.');
     const usernames = new Set(
@@ -303,7 +326,7 @@ export const requireOwnedAgent = async (
   { forceRefresh, signal: caller }: { forceRefresh?: boolean; signal?: AbortSignal } = {}
 ): Promise<OwnedAgent> => {
   const context = requestContext(mx);
-  if (!isDesktopAgentCandidate(agentUserId, context.userId)) throw new Error(UNOWNED);
+  if (!canCheckDesktopAgent(agentUserId, context.userId)) throw new Error(UNOWNED);
   return withDeadline(async (signal) => {
     const owned = forceRefresh
       ? await resolveCandidateOwnership(
@@ -394,7 +417,7 @@ export function useAgentOwnership(
       void withDeadline(async (signal) => {
         const context = requestContext(mx);
         const candidates = candidateKey.split('\0');
-        if (!candidates.some((userId) => isDesktopAgentCandidate(userId, context.userId)))
+        if (!candidates.some((userId) => canCheckDesktopAgent(userId, context.userId)))
           return new Map<string, OwnedAgent>();
         return readOwnership(context, candidates, signal);
       }, controller.signal).then(

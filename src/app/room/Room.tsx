@@ -35,7 +35,11 @@ import { isMobileTouchPlatform } from '../native/nativeSso';
 import { accessibleAgents, useAgentOwnership } from '../desktop-access/agentOwnership';
 import { useRegisteredMacDevices } from '../desktop-access/browserPairRelay';
 import { useDesktopAccessSnapshot } from '../desktop-access/desktopAccessController';
-import { findPairedController, resolveRoomAgents } from '../desktop-access/desktopAccessHelpers';
+import {
+  findPairedController,
+  resolveRoomAgents,
+  roomDesktopAgentCandidates,
+} from '../desktop-access/desktopAccessHelpers';
 import { bumpRecentRoom } from '../navigation/recentRooms';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import {
@@ -325,23 +329,28 @@ function RoomContent() {
   const setDesktopAccessModal = useSetAtom(desktopAccessModalAtom);
   const desktopAccessAvailable = isDesktopAccessAvailable();
   const offersMacApp = useOffersMacApp();
-  const candidateRoomAgents = useMemo(
-    () => resolveRoomAgents(members, ownUserId),
+  const candidateMembers = useMemo(
+    () => roomDesktopAgentCandidates(members, ownUserId),
     [members, ownUserId]
   );
   const registeredMacDevices = useRegisteredMacDevices(
     client,
-    candidateRoomAgents.length > 0 && !desktopAccessAvailable && !offersMacApp
+    candidateMembers.length > 0 && !desktopAccessAvailable && !offersMacApp
   );
   const { snapshot: desktopAccessSnapshot } = useDesktopAccessSnapshot({
     pollAccessibility: false,
-    enabled: desktopAccessAvailable && candidateRoomAgents.length > 0,
+    enabled: desktopAccessAvailable && candidateMembers.length > 0,
   });
   const macAccessSupported =
     desktopAccessAvailable || registeredMacDevices.length > 0 || offersMacApp;
-  const { owned, kind: ownershipKind } = useAgentOwnership(client, candidateRoomAgents, {
-    enabled: candidateRoomAgents.length > 0 && macAccessSupported,
+  const { owned, kind: ownershipKind } = useAgentOwnership(client, candidateMembers, {
+    enabled: candidateMembers.length > 0 && macAccessSupported,
   });
+  const candidateRoomAgents = useMemo(
+    () =>
+      resolveRoomAgents(candidateMembers, ownUserId, { owned, snapshot: desktopAccessSnapshot }),
+    [candidateMembers, desktopAccessSnapshot, ownUserId, owned]
+  );
   const roomAgents = useMemo(
     () => accessibleAgents(candidateRoomAgents, owned, desktopAccessSnapshot, ownUserId),
     [candidateRoomAgents, desktopAccessSnapshot, ownUserId, owned]
@@ -349,7 +358,7 @@ function RoomContent() {
   // On an outage the sheet remains reachable and retries, with no consent controls until verified.
   const canGiveMacAccess =
     macAccessSupported &&
-    (roomAgents.length > 0 || (candidateRoomAgents.length > 0 && ownershipKind === 'error'));
+    (roomAgents.length > 0 || (candidateMembers.length > 0 && ownershipKind === 'error'));
   const macAccessActive = useMemo(() => {
     if (!desktopAccessAvailable || !desktopAccessSnapshot) return false;
     const bridgeState = desktopAccessSnapshot.status?.bridge.state;

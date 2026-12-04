@@ -42,8 +42,12 @@ const code = '@mindroom_code_ab12cd34:mindroom.chat';
 const safe = '@mindroom_code:example.org';
 const localAgent = '@mindroom_code_ab12cd34:example.org';
 const hostedAgent = '@mindroom_search_ab12cd34:example.org';
+const customAgent = '@z.alice.studio:example.org';
 const connections = (...entries: unknown[]) => Response.json({ connections: entries });
-const ownedAgents = (...ids: string[]) => Response.json({ owned_agent_user_ids: ids });
+const ownedAgents = (...entries: [userId: string, agentName: string][]) =>
+  Response.json({
+    owned_agents: entries.map(([user_id, agent_name]) => ({ user_id, agent_name })),
+  });
 const httpError = (status: number) => new Response(null, { status });
 const deferredResponse = () => {
   let resolve!: (value: Response) => void;
@@ -169,8 +173,21 @@ describe('desktop agent ownership', () => {
     for (const localpart of ['general', 'code_helper', 'code_ab12cd35']) {
       await expect(
         requireOwnedAgent(hosted, `@mindroom_${localpart}:mindroom.chat`, force)
-      ).rejects.toMatchObject({ status });
+      ).rejects.toThrow(status === 404 ? /does not belong/ : /500/);
     }
+  });
+
+  it('keeps hosted and namespaced room agents when check-agents cannot verify exemptions', async () => {
+    listing = () => connections(ownInstall, { namespace: '' });
+    hostedListing = () => ownedAgents([customAgent, 'studio']);
+    check = () => httpError(404);
+    const candidates = [customAgent, localAgent, safe, '@unowned:example.org'].map((userId) => ({
+      userId,
+    }));
+    const { result } = renderHook(() => useAgentOwnership(selfHosted, candidates));
+    await waitFor(() => expect(result.current.kind).toBe('ready'));
+    expect([...result.current.owned!.keys()].sort()).toEqual([localAgent, customAgent].sort());
+    expect(checkCalls().map(([, init]) => init?.body)).toEqual(['{"usernames":["mindroom_code"]}']);
   });
 
   it('fails closed on a malformed exempt agent check', async () => {
@@ -184,8 +201,7 @@ describe('desktop agent ownership', () => {
   it('merges local and hosted ownership with parallel probes and one OpenID token', async () => {
     const pendingLocal = deferredResponse();
     listing = () => pendingLocal.promise;
-    const hostedOnly = '@mindroom_general:example.org';
-    hostedListing = () => ownedAgents(hostedOnly, hostedAgent);
+    hostedListing = () => ownedAgents([customAgent, 'studio'], [hostedAgent, 'search']);
     const decision = requireOwnedAgent(selfHosted, hostedAgent);
     try {
       await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
@@ -203,13 +219,14 @@ describe('desktop agent ownership', () => {
       ])
     );
     const ownership = await decision;
-    expect(ownership).toEqual({ owned: true, source: 'hosted' });
+    expect(ownership).toEqual({ owned: true, source: 'hosted', agentName: 'search' });
     const binding = ownedAgentNameBinding(ownership);
-    expect(binding).toEqual({ expectedNamespace: undefined, allowAnyNamespaceSuffix: false });
-    expect(isValidAgentNameForUserId('search_ab12cd34', hostedAgent, binding)).toBe(true);
-    expect(isValidAgentNameForUserId('search', hostedAgent, binding)).toBe(false);
-    await expect(requireOwnedAgent(selfHosted, hostedOnly)).resolves.toMatchObject({
+    expect(binding).toEqual({ expectedAgentName: 'search' });
+    expect(isValidAgentNameForUserId('search', hostedAgent, binding)).toBe(true);
+    expect(isValidAgentNameForUserId('search_ab12cd34', hostedAgent, binding)).toBe(false);
+    await expect(requireOwnedAgent(selfHosted, customAgent)).resolves.toMatchObject({
       source: 'hosted',
+      agentName: 'studio',
     });
     await expect(requireOwnedAgent(selfHosted, localAgent)).resolves.toMatchObject({
       source: 'namespace',
@@ -232,7 +249,7 @@ describe('desktop agent ownership', () => {
     'enforces hosted ownership when local connections return %i',
     async (status) => {
       listing = () => httpError(status);
-      hostedListing = () => ownedAgents(safe);
+      hostedListing = () => ownedAgents([safe, 'code']);
       await expect(requireOwnedAgent(selfHosted, safe)).resolves.toMatchObject({
         source: 'hosted',
       });
@@ -255,8 +272,10 @@ describe('desktop agent ownership', () => {
     await expect(requireOwnedAgent(selfHosted, safe, force)).resolves.toEqual({
       owned: true,
       source: 'unmanaged',
-      unverifiedCrossOriginBrowser: undefined,
     });
+    await expect(requireOwnedAgent(selfHosted, customAgent, force)).rejects.toThrow(
+      /does not belong/
+    );
     vi.mocked(getClientConfig).mockReturnValue({
       sidebar: { mindRoomProvisioningUrl: 'https://example.org' },
     });
@@ -272,12 +291,9 @@ describe('desktop agent ownership', () => {
     expect(listingCalls()).toHaveLength(2);
   });
 
-  it('tolerates a browser network/CORS failure only for an optional cross-origin listing', async () => {
+  it('fails closed without a successful probe, including when the other probe returned 404', async () => {
     request.mockRejectedValue(new TypeError('Failed to fetch'));
-    await expect(requireOwnedAgent(selfHosted, safe, force)).resolves.toMatchObject({
-      source: 'unmanaged',
-      unverifiedCrossOriginBrowser: true,
-    });
+    await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toMatchObject({ status: 0 });
     await expect(requireOwnedAgent(hosted, code, force)).rejects.toMatchObject({ status: 0 });
     vi.mocked(getClientConfig).mockReturnValue({
       sidebar: { mindRoomProvisioningUrl: 'https://example.org' },
@@ -290,6 +306,11 @@ describe('desktop agent ownership', () => {
       requireOwnedAgent(here, `@mindroom_code:${globalThis.location.host}`, force)
     ).rejects.toMatchObject({ status: 0 });
     expect(mintToken).toHaveBeenCalledTimes(4);
+    request.mockImplementation(async (url) => {
+      if (String(url).endsWith('/owned-agents')) return httpError(404);
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(requireOwnedAgent(selfHosted, safe, force)).rejects.toMatchObject({ status: 0 });
   });
 
   it('fails closed when Electron or Capacitor cannot reach optional provisioning', async () => {
@@ -352,7 +373,7 @@ describe('desktop agent ownership', () => {
         sidebar: { showMindRoom: false, mindRoomProvisioningUrl: 'https://other.org' },
       });
       const unowned = `@mindroom_general:${server}`;
-      hostedListing = () => ownedAgents(unowned);
+      hostedListing = () => ownedAgents([unowned, 'general']);
       await expect(
         requireOwnedAgent(client(server), `@mindroom_code_ab12cd34:${server}`)
       ).resolves.toMatchObject({ source: 'namespace' });
@@ -397,10 +418,10 @@ describe('desktop agent ownership', () => {
     beforeEach(() => {
       // The sibling probe enforces ownership, so errors cannot be ignored even when it owns the agent.
       listing = () => connections(ownInstall);
-      hostedListing = () => ownedAgents(localAgent);
+      hostedListing = () => ownedAgents([customAgent, 'studio']);
     });
 
-    it.each([201, 401, 403, 429, 500])('fails closed on HTTP %i', async (status) => {
+    it.each([201, 401, 403, 429, 500, 503])('fails closed on HTTP %i', async (status) => {
       respond(() => httpError(status));
       await expect(requireOwnedAgent(selfHosted, localAgent, force)).rejects.toMatchObject({
         status,
@@ -410,18 +431,31 @@ describe('desktop agent ownership', () => {
     it('fails closed on malformed payloads and network errors', async () => {
       for (const bad of [
         () => Response.json(null),
-        () => Response.json({ connections: {}, owned_agent_user_ids: {} }),
+        () => Response.json({ connections: {}, owned_agents: {} }),
         () => new Response('<html>'),
         () => {
           throw new Error('Unexpected transport failure');
-        },
-        () => {
-          throw new TypeError('Failed to fetch');
         },
       ]) {
         respond(bad);
         await expect(requireOwnedAgent(selfHosted, localAgent, force)).rejects.toThrow();
       }
+    });
+
+    it('keeps only verified grants if the other cross-origin browser probe is blocked', async () => {
+      respond(() => {
+        throw new TypeError('Failed to fetch');
+      });
+      const hostedOnly = endpoint === 'connections';
+      await expect(
+        requireOwnedAgent(selfHosted, hostedOnly ? customAgent : localAgent, force)
+      ).resolves.toMatchObject({
+        source: hostedOnly ? 'hosted' : 'namespace',
+        unverifiedCrossOriginBrowser: true,
+      });
+      await expect(
+        requireOwnedAgent(selfHosted, hostedOnly ? localAgent : customAgent, force)
+      ).rejects.toThrow(/does not belong/);
     });
 
     it('fails closed on timeout', async () => {

@@ -1486,6 +1486,57 @@ describe('DesktopAccessModal ownership', () => {
     ).toBeNull();
   });
 
+  it('shows a verified custom-localpart agent in the picker and pairs with its authoritative name', async () => {
+    makeDesktopAccessMock(makeSnapshot());
+    mocks.pairAgentOnThisMac.mockResolvedValue(makeSnapshot());
+    const custom = '@z.alice.studio:example.org';
+    mocks.mx = makeRoomClient([
+      { userId: custom, name: 'Studio' },
+      { userId: '@mindroom_code_ab12cd34:example.org', name: 'Code' },
+      { userId: '@unowned:example.org', name: 'Unowned' },
+    ]);
+    listing = () => Response.json({ connections: [{ namespace: 'ab12cd34' }] });
+    provision.mockImplementation(async (url) =>
+      String(url).endsWith('/owned-agents')
+        ? Response.json({ owned_agents: [{ user_id: custom, agent_name: 'studio' }] })
+        : listing()
+    );
+    const store = createStore();
+    store.set(desktopAccessModalAtom, room);
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Studio/ }));
+    expect(screen.queryByText('Unowned')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow Full Access' }));
+    await waitFor(() =>
+      expect(mocks.pairAgentOnThisMac).toHaveBeenCalledWith(
+        mocks.mx,
+        expect.objectContaining({ agentUserId: custom, agentName: 'studio' }),
+        expect.any(Function),
+        expect.any(Function),
+        expect.any(AbortSignal)
+      )
+    );
+  });
+
+  it('offers Retry when the hosted probe is temporarily unavailable in a custom-localpart room', async () => {
+    const custom = '@z.alice.studio:example.org';
+    mocks.mx = makeRoomClient([{ userId: custom, name: 'Studio' }]);
+    let hostedResponse = () => new Response(null, { status: 503 });
+    provision.mockImplementation(async (url) =>
+      String(url).endsWith('/owned-agents') ? hostedResponse() : listing()
+    );
+    const store = createStore();
+    store.set(desktopAccessModalAtom, room);
+    renderWithStore(<DesktopAccessModalRenderer />, store);
+
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    hostedResponse = () =>
+      Response.json({ owned_agents: [{ user_id: custom, agent_name: 'studio' }] });
+    fireEvent.click(retry);
+    expect(await screen.findByText('Give Studio access to your Mac')).toBeTruthy();
+  });
+
   it('reopens from the five-minute cache without loading, but refreshes on Allow', async () => {
     const start = Date.now();
     const now = vi.spyOn(Date, 'now').mockReturnValue(start);
@@ -1526,7 +1577,7 @@ describe('DesktopAccessModal ownership', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(
       await screen.findByText(
-        'This agent does not belong to your linked Local MindRoom installations.'
+        'This agent does not belong to your account or a linked Local MindRoom installation.'
       )
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Allow Full Access' })).toBeNull();
@@ -1613,7 +1664,7 @@ describe('DesktopAccessModal ownership', () => {
         warning =
           problem === 'outage'
             ? 'Could not verify agent ownership.'
-            : 'This agent does not belong to your linked Local MindRoom installations.';
+            : 'This agent does not belong to your account or a linked Local MindRoom installation.';
         listing = () =>
           problem === 'outage'
             ? new Response(null, { status: 503 })

@@ -1,8 +1,9 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { DesktopProvisioningRequest } from '../lib/desktopBridge';
 import { isRecord } from '../lib/isRecord';
-import { isUserId } from '../lib/matrixIds';
+import { isStrictMatrixUserId } from '../lib/matrixIds';
 import { desktopBridge } from '../lib/nativeShell';
+import { isMindroomAgentName } from '../matrix/protocol/agentIdentity';
 import { getCloudflareAccessToken } from '../native/cloudflareAccess';
 
 export type LocalMindroomConnection = {
@@ -266,7 +267,7 @@ export const getHostedDesktopOwnedAgents = async (
   baseUrl: string,
   request?: typeof fetch,
   signal?: AbortSignal
-): Promise<{ ownedAgentUserIds: string[] }> => {
+): Promise<ReadonlyMap<string, string>> => {
   const payload = await requestJson<unknown>(
     request,
     `${baseUrl.trim().replace(/\/+$/, '')}/v1/desktop/owned-agents`,
@@ -274,16 +275,25 @@ export const getHostedDesktopOwnedAgents = async (
     signal,
     true
   );
-  const ids = isRecord(payload) ? payload.owned_agent_user_ids : undefined;
+  const agents = isRecord(payload) ? payload.owned_agents : undefined;
   const invalidPayload = () =>
     new LocalMindroomApiError('Provisioning API returned invalid hosted agent ownership.', 200);
-  if (!Array.isArray(ids)) throw invalidPayload();
-  const ownedAgentUserIds = new Set<string>();
-  for (const id of ids) {
-    if (typeof id !== 'string' || !isUserId(id)) throw invalidPayload();
-    ownedAgentUserIds.add(id);
+  if (!Array.isArray(agents)) throw invalidPayload();
+  const ownedAgents = new Map<string, string>();
+  for (const agent of agents as unknown[]) {
+    if (!isRecord(agent)) throw invalidPayload();
+    const { user_id: userId, agent_name: agentName } = agent;
+    if (
+      typeof userId !== 'string' ||
+      !isStrictMatrixUserId(userId) ||
+      !isMindroomAgentName(agentName)
+    )
+      throw invalidPayload();
+    const previous = ownedAgents.get(userId);
+    if (previous !== undefined && previous !== agentName) throw invalidPayload();
+    ownedAgents.set(userId, agentName);
   }
-  return { ownedAgentUserIds: [...ownedAgentUserIds] };
+  return ownedAgents;
 };
 
 export const checkLocalMindroomAgents = (

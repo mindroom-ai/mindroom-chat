@@ -32,9 +32,11 @@ import {
   controllerNeedsReconnectForFullAccess,
   extractAgentName,
   findPairedController,
-  getRoomMindroomAgents,
   resolveMemberDisplayName,
+  resolveRoomAgents,
+  roomDesktopAgentCandidates,
   useDesktopT,
+  type RoomAgentMember,
   type RoomMindroomAgent,
 } from './desktopAccessHelpers';
 import { DesktopAccessModalHeader } from './DesktopAccessModalHeader';
@@ -47,11 +49,10 @@ import {
 } from './DesktopAccessModalViews';
 import * as css from './desktopAccess.css';
 
-export { extractAgentName, getRoomMindroomAgents };
-
 export type DesktopAccessModalProps = {
   mx: MatrixClient;
-  agents: RoomMindroomAgent[];
+  agent?: RoomMindroomAgent;
+  members?: readonly RoomAgentMember[];
   resumeControllerKey?: string;
   runUia: UiaRunner;
   onClose: () => void;
@@ -61,7 +62,8 @@ export type DesktopAccessModalProps = {
 /** 2-click Mac Computer Access consent sheet, multi-agent picker, limits editor, and browser relay. */
 export function DesktopAccessModal({
   mx,
-  agents,
+  agent,
+  members = [],
   resumeControllerKey,
   runUia,
   onClose,
@@ -74,9 +76,7 @@ export function DesktopAccessModal({
   });
 
   const [snapshotOverride, setSnapshotOverride] = useState<DesktopAccessSnapshot | null>(null);
-  const [selectedAgent, setSelectedAgent] = useState<RoomMindroomAgent | null>(() =>
-    agents.length === 1 ? (agents[0] ?? null) : null
-  );
+  const [selectedUserId, setSelectedUserId] = useState<string>();
   const [limitsMode, setLimitsMode] = useState<'edit' | 'resume' | null>(
     resumeControllerKey === undefined ? null : 'resume'
   );
@@ -99,10 +99,14 @@ export function DesktopAccessModal({
 
   const snapshot = snapshotOverride ?? liveSnapshot;
   const requesterId = mx.getUserId() ?? undefined;
-  const ownership = useAgentOwnership(mx, agents);
+  const ownership = useAgentOwnership(mx, agent ? [agent] : members);
+  const agents = agent
+    ? [{ ...agent, agentName: ownership.owned?.get(agent.userId)?.agentName ?? agent.agentName }]
+    : resolveRoomAgents(members, requesterId, { owned: ownership.owned, snapshot });
   const availableAgents = accessibleAgents(agents, ownership.owned, snapshot, requesterId);
   const activeAgent =
-    selectedAgent ??
+    agents.find(({ userId }) => userId === selectedUserId) ??
+    (agents.length === 1 ? agents[0] : undefined) ??
     (ownership.kind === 'ready' && availableAgents.length === 1 ? availableAgents[0] : undefined);
   const ownedAgent = activeAgent && ownership.owned?.get(activeAgent.userId);
   const pairedController = activeAgent
@@ -135,7 +139,7 @@ export function DesktopAccessModal({
 
   const runPair = async (mode: 'full' | 'restricted', limits?: ChooseLimitsResult['limits']) => {
     if (!activeAgent || !ownedAgent || unavailable) return;
-    setSelectedAgent(activeAgent);
+    setSelectedUserId(activeAgent.userId);
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -232,11 +236,11 @@ export function DesktopAccessModal({
   );
   const unownedAgent = dt(
     'featureUi.desktopAccess.ownership.unowned',
-    'This agent does not belong to your linked Local MindRoom installations.'
+    'This agent does not belong to your account or a linked Local MindRoom installation.'
   );
   const openLimits = () => {
     if (!activeAgent) return;
-    setSelectedAgent(activeAgent);
+    setSelectedUserId(activeAgent.userId);
     setLimitsMode('edit');
     setError(null);
   };
@@ -289,8 +293,9 @@ export function DesktopAccessModal({
       agents.length === 0 ||
       (activeAgent ? !ownedAgent && !pairedController : availableAgents.length === 0)
     ) {
-      const loading = agents.length > 0 && ownership.kind === 'loading';
-      const failed = agents.length > 0 && ownership.kind === 'error';
+      const hasCandidates = agent !== undefined || members.length > 0;
+      const loading = hasCandidates && ownership.kind === 'loading';
+      const failed = hasCandidates && ownership.kind === 'error';
       const message = loading
         ? loadingLabel
         : failed
@@ -301,7 +306,7 @@ export function DesktopAccessModal({
               ? unownedAgent
               : dt(
                   'featureUi.desktopAccess.ownership.noneOwned',
-                  'None of the MindRoom agents in this room belong to your linked Local MindRoom installations.'
+                  'None of the MindRoom agents in this room belong to your account or a linked Local MindRoom installation.'
                 );
       return (
         <DesktopAccessBlocked
@@ -324,7 +329,7 @@ export function DesktopAccessModal({
           onRetry={ownership.retry}
           onClose={handleClose}
           onChoose={(agent) => {
-            setSelectedAgent(agent);
+            setSelectedUserId(agent.userId);
             setError(null);
             setLimitsMode(null);
             setJustPaired(false);
@@ -463,31 +468,29 @@ export function DesktopAccessModalDialog() {
     setLimitsOpen(false);
   }, [modalKey]);
 
-  const agents = useMemo<RoomMindroomAgent[]>(() => {
-    if (!request) return [];
+  const candidates = useMemo<Pick<DesktopAccessModalProps, 'agent' | 'members'>>(() => {
+    if (!request) return {};
+    const room = request.roomId ? mx.getRoom(request.roomId) : null;
     if (request.agentUserId) {
       const agentName = request.agentName ?? extractAgentName(request.agentUserId);
-      const roomAgent = request.roomId
-        ? getRoomMindroomAgents(mx, request.roomId).find(
-            (agent) => agent.userId === request.agentUserId
-          )
-        : undefined;
       const roomMember =
-        !roomAgent && request.roomId
-          ? mx.getRoom(request.roomId)?.getMember?.(request.agentUserId)
-          : undefined;
+        room?.getMember?.(request.agentUserId) ??
+        room?.getJoinedMembers?.().find((member) => member.userId === request.agentUserId);
       const userDisplayName = mx.getUser?.(request.agentUserId)?.displayName?.trim();
       const displayName =
-        roomAgent?.displayName ??
         (roomMember ? resolveMemberDisplayName(roomMember, agentName) : undefined) ??
         (userDisplayName && userDisplayName !== request.agentUserId
           ? userDisplayName
           : undefined) ??
         agentName;
-      return [{ userId: request.agentUserId, agentName, displayName }];
+      return { agent: { userId: request.agentUserId, agentName, displayName } };
     }
-    if (request.roomId) return getRoomMindroomAgents(mx, request.roomId);
-    return [];
+    return {
+      members: roomDesktopAgentCandidates(
+        room?.getJoinedMembers() ?? [],
+        mx.getUserId() ?? undefined
+      ),
+    };
   }, [mx, request]);
 
   if (!request) return uiaPrompt;
@@ -505,7 +508,7 @@ export function DesktopAccessModalDialog() {
         <DesktopAccessModal
           key={modalKey}
           mx={mx}
-          agents={agents}
+          {...candidates}
           resumeControllerKey={request.resumeControllerKey}
           runUia={runUia}
           onClose={close}
