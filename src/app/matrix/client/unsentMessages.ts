@@ -123,7 +123,6 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
   const txnIds = new WeakMap<MatrixEvent, string>();
   // Every event on its way, reactions and edits included; a failed one waits for the person.
   const sending = new Set<MatrixEvent>();
-  let closed = false;
 
   const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
     if (sending.size === 0 && mx.getCurrentUploads().length === 0) return;
@@ -134,17 +133,14 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
   };
 
   const onEcho: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (event, room) => {
-    const isSending = SENDING_STATUSES.has(event.status);
-    if (!closed) {
-      if (isSending) sending.add(event);
-      else sending.delete(event);
-    }
+    if (SENDING_STATUSES.has(event.status)) sending.add(event);
+    else sending.delete(event);
     const txnId = event.getTxnId() ?? txnIds.get(event);
     if (!txnId || !isKeptMessage(event)) return;
     txnIds.set(event, txnId);
     const messages = readUnsent(userId);
     const index = messages.findIndex((message) => message.txnId === txnId);
-    if (!isSending && event.status !== EventStatus.NOT_SENT) {
+    if (!SENDING_STATUSES.has(event.status) && event.status !== EventStatus.NOT_SENT) {
       if (index >= 0)
         writeUnsent(
           userId,
@@ -152,7 +148,7 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
         );
       return;
     }
-    if (closed || index >= 0) return;
+    if (index >= 0) return;
     // In the order they were sent, which is the order they come back in.
     writeUnsent(userId, [
       ...messages,
@@ -175,15 +171,15 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
     writeUnsent(userId, kept);
   };
 
-  // An in-flight send can settle after stopClient. Keep listening for that on the client
-  // itself: unlike the page's beforeunload listener, this does not keep the client alive.
+  // Keep listening on the client so late acknowledgements clear storage and late send failures
+  // after an upload are still saved. Removing beforeunload releases the global reference to the
+  // client; the listener on the client itself does not keep it alive.
   mx.on(RoomEvent.LocalEchoUpdated, onEcho);
   mx.on(ClientEvent.Sync, onSync);
   globalThis.addEventListener?.('beforeunload', warnBeforeLeaving);
   return () => {
-    closed = true;
-    sending.clear();
     mx.removeListener(ClientEvent.Sync, onSync);
     globalThis.removeEventListener?.('beforeunload', warnBeforeLeaving);
+    sending.clear();
   };
 };

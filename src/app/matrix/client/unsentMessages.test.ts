@@ -118,7 +118,7 @@ describe('keepUnsentMessages', () => {
     expect(leave()).toBe(false);
   });
 
-  it('clears a persisted send when its acknowledgement arrives after stop', () => {
+  it('stops unload warnings but still handles late send results', () => {
     const { room, stop } = setup();
     const echo = sendEcho(room, 'txn-in-flight', text('on its way'));
     expect(stored().map((message) => message.txnId)).toEqual(['txn-in-flight']);
@@ -127,16 +127,27 @@ describe('keepUnsentMessages', () => {
     stop();
 
     expect(leave()).toBe(false);
-    sendEcho(room, 'txn-after-stop', text('after stop'));
-    expect(stored().map((message) => message.txnId)).toEqual(['txn-in-flight']);
 
     // An HTTP send that was in flight at stop can still complete.
     room.updatePendingEvent(echo, EventStatus.SENT, '$sent');
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
 
+    // An upload can finish and start a send only after stop. Keep it if the send fails.
+    const content = {
+      msgtype: 'm.file',
+      body: 'A long message…',
+      file: { url: 'mxc://x/long', key: { k: 'text-key' } },
+      'io.mindroom.long_text': { version: 2 },
+    };
+    const lateEcho = sendEcho(room, 'txn-after-upload', content);
+    expect(leave()).toBe(false);
+    room.updatePendingEvent(lateEcho, EventStatus.NOT_SENT);
+    expect(stored()).toMatchObject([{ roomId, txnId: 'txn-after-upload', content }]);
+
     const reopened = setup();
     reopened.mx.emit(ClientEvent.Sync, SyncState.Prepared, null);
     expect(reopened.room.getEventForTxnId('txn-in-flight')).toBeUndefined();
+    expect(reopened.room.getEventForTxnId('txn-after-upload')?.status).toBe(EventStatus.NOT_SENT);
     reopened.stop();
   });
 
