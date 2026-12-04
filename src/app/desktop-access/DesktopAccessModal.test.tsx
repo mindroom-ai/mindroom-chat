@@ -1577,6 +1577,50 @@ describe('DesktopAccessModal ownership', () => {
     }
   );
 
+  it('keeps a hosted limits draft but blocks saving until ownership recovers from a 503', async () => {
+    vi.useFakeTimers();
+    makeDesktopAccessMock(makeSnapshot());
+    mocks.pairAgentOnThisMac.mockResolvedValue(makeSnapshot());
+    let hostedListing = () => ownedHosted(studio);
+    openHosted(() => hostedListing());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
+    const draft = screen.getByRole('radio', { name: 'Allow control for 15 min' });
+    const save = screen.getByRole('button', { name: 'Allow with limits' });
+    fireEvent.click(draft);
+
+    hostedListing = () => new Response(null, { status: 503 });
+    await act(() => vi.advanceTimersByTimeAsync(300_000));
+    expect(screen.getByRole('alert').textContent).toBe('Could not verify agent ownership.');
+    expect(draft.isConnected).toBe(true);
+    expect(draft.getAttribute('aria-checked')).toBe('true');
+    expect(save).toHaveProperty('disabled', true);
+    fireEvent.click(save);
+    expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
+
+    hostedListing = () => ownedHosted(studio);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(save).toHaveProperty('disabled', true);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(draft.isConnected).toBe(true);
+    expect(draft.getAttribute('aria-checked')).toBe('true');
+    expect(save).toHaveProperty('disabled', false);
+
+    await act(async () => fireEvent.click(save));
+    expect(mocks.pairAgentOnThisMac).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({
+        agentUserId: studio.userId,
+        mode: 'restricted',
+        limits: expect.objectContaining({ controlDurationSeconds: 900 }),
+      }),
+      expect.any(Function),
+      expect.any(Function),
+      expect.any(AbortSignal)
+    );
+  });
+
   it('discards an ineligible agent’s limits draft instead of applying it to the remaining agent', async () => {
     vi.useFakeTimers();
     makeDesktopAccessMock(makeSnapshot());
@@ -1811,6 +1855,11 @@ describe('DesktopAccessModal ownership', () => {
           expect(provision.mock.calls.length).toBeGreaterThan(requestsBeforeRetry)
         );
         expect(await screen.findByText(warning)).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Save limits' })).toHaveProperty(
+          'disabled',
+          true
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
       }
       expect(screen.queryByRole('button', { name: 'Save limits' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Edit limits...' })).toBeNull();

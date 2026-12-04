@@ -76,7 +76,7 @@ export function DesktopAccessModal({
   });
 
   const [snapshotOverride, setSnapshotOverride] = useState<DesktopAccessSnapshot | null>(null);
-  const [selectedUserId, setSelectedUserId] = useState<string>();
+  const [selectedAgent, setSelectedAgent] = useState<RoomMindroomAgent>();
   const [relayTarget, setRelayTarget] = useState<RoomMindroomAgent>();
   const [limitsMode, setLimitsMode] = useState<'edit' | 'resume' | null>(
     resumeControllerKey === undefined ? null : 'resume'
@@ -108,12 +108,14 @@ export function DesktopAccessModal({
   const defaultAgent =
     (agents.length === 1 ? agents[0] : undefined) ??
     (ownership.kind === 'ready' && availableAgents.length === 1 ? availableAgents[0] : undefined);
-  // Discovery can change while a relay is running. Keep its exact target through completion.
+  // An inconclusive check can hide a hosted agent from discovery, but must not erase its draft.
+  const verifyingLimits = limitsMode !== null && ownership.kind !== 'ready';
   const activeAgent =
     relayTarget ??
-    (selectedUserId === undefined
-      ? defaultAgent
-      : agents.find(({ userId }) => userId === selectedUserId));
+    (selectedAgent
+      ? (agents.find(({ userId }) => userId === selectedAgent.userId) ??
+        (verifyingLimits ? selectedAgent : undefined))
+      : defaultAgent);
   const ownedAgent = activeAgent && ownership.owned?.get(activeAgent.userId);
   const pairedController = activeAgent
     ? findPairedController(snapshot, activeAgent.userId, requesterId, resumeControllerKey)
@@ -129,7 +131,11 @@ export function DesktopAccessModal({
         )
       : undefined;
   const limitsOpen = Boolean(
-    limitsMode && ownedAgent && !unavailable && (!resumeControllerKey || pairedController)
+    limitsMode &&
+    activeAgent &&
+    (ownedAgent || verifyingLimits) &&
+    !unavailable &&
+    (!resumeControllerKey || pairedController)
   );
   useEffect(() => {
     onLimitsOpenChange?.(limitsOpen);
@@ -145,7 +151,7 @@ export function DesktopAccessModal({
 
   const runPair = async (mode: 'full' | 'restricted', limits?: ChooseLimitsResult['limits']) => {
     if (!activeAgent || !ownedAgent || unavailable) return;
-    setSelectedUserId(activeAgent.userId);
+    setSelectedAgent(activeAgent);
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -246,13 +252,15 @@ export function DesktopAccessModal({
   );
   const openLimits = () => {
     if (!activeAgent) return;
-    setSelectedUserId(activeAgent.userId);
+    setSelectedAgent(activeAgent);
     setLimitsMode('edit');
     setError(null);
   };
 
   const showBlockedAgent =
-    !relayTarget && (agents.length === 0 || (activeAgent && !ownedAgent && !pairedController));
+    !relayTarget &&
+    !limitsOpen &&
+    (agents.length === 0 || (activeAgent && !ownedAgent && !pairedController));
   const title = showBlockedAgent
     ? dt('featureUi.desktopAccess.title.default', 'Mac Computer Access')
     : !activeAgent
@@ -333,7 +341,7 @@ export function DesktopAccessModal({
           onRetry={ownership.retry}
           onClose={handleClose}
           onChoose={(agent) => {
-            setSelectedUserId(agent.userId);
+            setSelectedAgent(agent);
             setError(null);
             setLimitsMode(null);
             setJustPaired(false);
@@ -350,7 +358,7 @@ export function DesktopAccessModal({
           agent={activeAgent}
           onRelayTargetChange={(target) => {
             setRelayTarget(target);
-            if (target) setSelectedUserId(target.userId);
+            if (target) setSelectedAgent(target);
           }}
           onClose={handleClose}
         />
@@ -372,9 +380,11 @@ export function DesktopAccessModal({
           controllerKey={pairedController?.controller_key}
           reviewingResume={limitsMode === 'resume'}
           needsReconnectForFull={needsReconnectForFull}
-          progressText={progressText}
+          progressText={progressText ?? (ownership.kind === 'loading' ? loadingLabel : null)}
           busy={busy}
-          error={error}
+          saveDisabled={!ownedAgent}
+          error={ownership.kind === 'error' ? ownershipError : error}
+          onRetry={ownership.kind === 'error' ? ownership.retry : undefined}
           submitLabel={
             pairedController
               ? dt('featureUi.desktopAccess.limits.saveChanges', 'Save limits')
