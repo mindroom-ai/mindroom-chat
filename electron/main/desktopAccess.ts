@@ -200,7 +200,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let revocationEpoch = 0;
   // An undefined key fences the entire device; retain completed epochs for in-flight requests.
   const revocations = new Map<string | undefined, { epoch: number; active: boolean }>();
-  const accountStorage = path.join(storagePath, 'desktop_bridge', 'accounts');
+  const accountStorage = path.join(storagePath, 'accounts');
   const getHelperSlots = () => Object.entries(latestStatus?.accounts ?? {});
   const latestSlot = (key: string): DesktopAccessHelperStatus | null =>
     latestStatus?.accounts[key] ?? null;
@@ -721,6 +721,13 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           : latestSlot(accountKey) && requestForAccount(client, accountKey, 'stop');
       if (fence)
         await fence.catch((error: unknown) => {
+          if (
+            accountKey !== undefined &&
+            error instanceof DesktopHelperError &&
+            error.code === 'not_running'
+          ) {
+            return;
+          }
           failure ??= error;
         });
       const results = await Promise.allSettled(

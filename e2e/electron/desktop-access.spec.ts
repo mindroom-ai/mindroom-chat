@@ -278,7 +278,6 @@ test('single-click full setup writes mode-0600 consent and revokeAll persists ac
     userData,
     'desktop-bridge-test',
     'mindroom_data',
-    'desktop_bridge',
     'accounts',
     DEMO_ACCOUNT_KEY,
     'desktop_bridge',

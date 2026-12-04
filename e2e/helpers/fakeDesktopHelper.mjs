@@ -31,7 +31,7 @@ if (!storagePath) {
 }
 
 // This offline fixture exercises one keyed slot; cross-account behavior is covered in main-process tests.
-const accountsDir = path.join(storagePath, 'desktop_bridge', 'accounts');
+const accountsDir = path.join(storagePath, 'accounts');
 const keyPattern = /^[a-f0-9]{64}$/;
 let accountKey = fs.existsSync(accountsDir)
   ? fs.readdirSync(accountsDir).find((key) => keyPattern.test(key))

@@ -178,6 +178,12 @@ const makeBaseStatus = (overrides?: Partial<FakeSlot>): FakeSlot => ({
 const demoAccountKey = desktopAccountKey('https://example.test', '@demo_user:example.test');
 const testAccountKey = desktopAccountKey('https://example.org', '@alice:example.org');
 
+const writeSavedAccountConfig = (storagePath: string, accountKey: string): void => {
+  const configDir = path.join(storagePath, 'accounts', accountKey, 'desktop_bridge');
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'native_config.json'), '{}');
+};
+
 const seedFullConsent = (
   userDataDir: string,
   status: DesktopAccessHelperStatus,
@@ -615,9 +621,7 @@ describe('desktopAccess', () => {
     };
     const expectNoConsentOnRelaunch = async ({ responseOnly = false } = {}) => {
       // A saved helper config still boots the helper even if Chat already cleared consent.
-      const configDir = path.join(storagePath, 'desktop_bridge', 'accounts');
-      fs.mkdirSync(configDir, { recursive: true });
-      fs.writeFileSync(path.join(configDir, 'native_config.json'), '{}');
+      writeSavedAccountConfig(storagePath, testAccountKey);
       fake.calls.length = 0;
       tray.setToolTip.mockClear();
       const relaunched = makeAccess();
@@ -2083,11 +2087,7 @@ describe('desktopAccess', () => {
   it('durably removes all saved controllers on revokeAll so relaunch never auto-starts the bridge', async () => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    fs.mkdirSync(path.join(storagePath, 'desktop_bridge', 'accounts'), { recursive: true });
-    fs.writeFileSync(
-      path.join(storagePath, 'desktop_bridge', 'accounts', 'native_config.json'),
-      '{}'
-    );
+    writeSavedAccountConfig(storagePath, testAccountKey);
 
     const fake1 = createFakeBridgeClient(makeBaseStatus());
     electronMocks.Tray.mockImplementation(function () {
@@ -2323,7 +2323,6 @@ describe('desktopAccess', () => {
       userDataDir,
       'desktop-bridge-test',
       'mindroom_data',
-      'desktop_bridge',
       'accounts',
       demoAccountKey,
       'desktop_bridge',
@@ -4507,7 +4506,6 @@ describe('multi-account Desktop Access lifecycle', () => {
   } = {}) => {
     const userDataDir = makeTempDir();
     const storagePath = makeTempDir();
-    fs.mkdirSync(path.join(storagePath, 'desktop_bridge', 'accounts'), { recursive: true });
     const base = (userId: string) =>
       makeBaseStatus({
         pairing: {
@@ -4552,6 +4550,7 @@ describe('multi-account Desktop Access lifecycle', () => {
         createFakeBridgeClient(base(userId)),
       ])
     );
+    for (const key of slots.keys()) writeSavedAccountConfig(storagePath, key);
     const status = (): DesktopAccessDeviceStatus => ({
       device: fakeDeviceStatus(base(alice)),
       accounts: Object.fromEntries([...slots].map(([key, slot]) => [key, slot.currentStatus()])),
@@ -4686,6 +4685,18 @@ describe('multi-account Desktop Access lifecycle', () => {
     await access.stop();
   });
 
+  it('starts saved Restricted accounts without any Full Access consent', async () => {
+    const { access, calls, status } = makeHarness();
+    await access.start();
+    expect(calls).toEqual([
+      { action: 'status', parameters: {} },
+      { action: 'start', parameters: { account_key: aliceKey } },
+      { action: 'start', parameters: { account_key: bobKey } },
+    ]);
+    expect(status().accounts[bobKey]?.bridge.state).toBe('observe_only');
+    await access.stop();
+  });
+
   it('starts five enabled slots without running more than two startups at once', async () => {
     const { access, request, status, userDataDir } = makeHarness({
       extraAccounts: ['@third:example.test', '@fourth:example.test', '@fifth:example.test'],
@@ -4785,6 +4796,18 @@ describe('multi-account Desktop Access lifecycle', () => {
     expect(status().accounts?.[aliceKey]).toEqual(before);
     expect(status().accounts?.[bobKey]?.config.controllers).toEqual([]);
     expect(Object.keys(loadConsent(userDataDir).accounts)).toEqual([aliceKey]);
+    await access.stop();
+  });
+
+  it('removes controllers when a stopped account returns not_running', async () => {
+    const { access, request, status } = makeHarness();
+    await access.getStatus();
+    expect(status().accounts[bobKey]?.bridge.state).toBe('stopped');
+    request.mockRejectedValueOnce(new DesktopHelperError('not_running', 'Already stopped.'));
+    access.noteGesture();
+    expect(await access.revokeAccount(bobKey)).toMatchObject({ ok: true });
+    expect(request.mock.calls[1]?.slice(0, 2)).toEqual(['stop', { account_key: bobKey }]);
+    expect(status().accounts[bobKey]?.config.controllers).toEqual([]);
     await access.stop();
   });
 
