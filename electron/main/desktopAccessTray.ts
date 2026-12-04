@@ -114,7 +114,10 @@ export const createDesktopAccessTray = (
     if (
       !hasSavedConsent &&
       !accounts.some(
-        (account) => isBridgeActive(account) || Object.keys(account.consent).length > 0
+        (account) =>
+          isBridgeActive(account) ||
+          Boolean(account.status?.config.controllers.length) ||
+          Object.keys(account.consent).length > 0
       )
     ) {
       destroy();

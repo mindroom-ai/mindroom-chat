@@ -321,6 +321,34 @@ afterEach(() => {
 });
 
 describe('ThisMacSettingsPage', () => {
+  it('keeps device-wide revocation enabled for unclaimed controllers without showing account controls', async () => {
+    const snapshot = makeSnapshot({ supportsMultiAccount: true, accounts: {}, consent: {} });
+    const status = snapshot.status!;
+    status.pairing = {
+      ...status.pairing,
+      session_state: 'invalid',
+      homeserver: null,
+      user_id: null,
+      device_id: null,
+    };
+    status.bridge.state = 'stopped';
+    const access = installDesktopAccess(snapshot);
+
+    render(
+      <Provider store={createStore()}>
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          <ThisMacSettingsPage requestClose={vi.fn()} />
+        </ScreenSizeProvider>
+      </Provider>
+    );
+
+    const revoke = await screen.findByRole('button', { name: 'Revoke Access for All Accounts' });
+    expect(revoke.hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
+    fireEvent.click(revoke);
+    await waitFor(() => expect(access.revokeAll).toHaveBeenCalledExactlyOnceWith());
+  });
+
   it('shows and can revoke a different Matrix account on the legacy helper', async () => {
     const snapshot = makeSnapshot();
     const homeserver = 'https://other.example.org';
