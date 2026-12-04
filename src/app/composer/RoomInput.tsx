@@ -72,6 +72,7 @@ import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentM
 import { MINDROOM_COMMANDS } from './commands/agentCommands';
 import { ThreadModelPicker } from '../models/ModelPicker';
 import { getModelController } from '../models/modelController';
+import { isSignalBridgeRoom } from '../matrix/bridgeDetection';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { hasExplicitThreadContext, hasMatchingReplyDraft } from './roomInputSendSession';
 import { ComposerIconButton } from './ComposerIconButton';
@@ -112,6 +113,7 @@ import { useOptionalClientConfig } from '../config/useClientConfig';
 import { reloadForNewVersion } from '../config/appUpdate';
 import {
   skipsRootModel,
+  type RoomInputSendContext,
   useRoomInputSendSessionController,
 } from './useRoomInputSendSessionController';
 import type { ThreadModelContent } from '../matrix/protocol/threadModel';
@@ -500,6 +502,11 @@ export function RoomInput({
     },
     [mx, rootModelContext]
   );
+  const restoreRootModelDraft = useCallback(
+    (target: Room, model: ThreadModelContent) =>
+      getModelController(mx).restoreRootModelDraft(target, model),
+    [mx]
+  );
   const sessions = useRoomInputSendSessionController({
     mx,
     room,
@@ -611,6 +618,7 @@ export function RoomInput({
     transport,
     sessions,
     takeRootModelDraft,
+    restoreRootModelDraft,
     onRoomMessageSent,
     recover: voiceActive,
     stagedList: attachments.itemsAtom,
@@ -721,8 +729,7 @@ export function RoomInput({
           ownUserId: mx.getUserId() ?? undefined,
           attachments: attachments.access,
           takeRootModelDraft,
-          restoreRootModelDraft: (target, content) =>
-            getModelController(mx).restoreRootModelDraft(target, content),
+          restoreRootModelDraft,
           createVoiceUploadItems: transport.createVoiceUploadItems,
           uploadItem: transport.uploadItem,
           prepareAttachmentsForSend,
@@ -755,21 +762,17 @@ export function RoomInput({
       }
       // A paste chip whose text a reload lost leaves the draft with a notice instead of sending.
       const settled = settlePastes();
-      // Sending the text answers the notices of files and pastes a reload lost.
-      const takeTextDraft = (resolvedMode: MidTurnMode = mode) => {
-        const draft = buildTextDraft(resolvedMode);
-        if (draft) {
-          dismissLostFiles();
-          dismissLostPastes();
-        }
-        return draft;
+      const takeTextDraft = (resolvedMode: MidTurnMode = mode) => buildTextDraft(resolvedMode);
+      const dismissLostNotices = () => {
+        dismissLostFiles();
+        if (dictationHandoffRef.current.composerKey === dictationOwnerKey) dismissLostPastes();
       };
       // A Send takes the recording at the press (useRoomInputVoice's `sendAtPress`), before
       // anything here waits: what follows is only for a Send without a voice message. One that
       // `waited` for its root and goes out now is no press, and takes no recording made since.
       const voiceSend =
         voiceActive && !waited
-          ? voice.sendAtPress(takeTextDraft, settled !== true, explicitMode)
+          ? voice.sendAtPress(takeTextDraft, settled !== true, explicitMode, dismissLostNotices)
           : undefined;
       if (voiceSend) {
         setSubmitPending(true);
@@ -782,14 +785,21 @@ export function RoomInput({
       if (settled !== true && !(await settled)) return;
       if (holdForRoot({ kind: 'message', mode: explicitMode })) return;
       const textDraft = takeTextDraft();
+      const deferredFiles = deferredDraft && attachments.hasSendableFiles;
       // With nothing to send in a deferred composer, there is no send to track.
-      if (deferredDraft && !textDraft && !attachments.hasSendableFiles) return;
+      if (deferredDraft && !textDraft && !deferredFiles) return;
       const initialSnapshot = deferredDraft ? attachments.access.snapshot() : undefined;
       if (
-        deferredDraft &&
-        !attachments.hasSendableFiles &&
-        hasMissingPasteAttachmentForText(textDraft?.content, initialSnapshot!.staged, [])
+        initialSnapshot &&
+        !deferredFiles &&
+        hasMissingPasteAttachmentForText(textDraft?.content, initialSnapshot.staged, [])
       ) {
+        return;
+      }
+      const sendMode = { midTurnMode: mode, explicitMidTurnMode: explicitMode !== undefined };
+      if (!deferredFiles && sessions.hasFailedSendSession()) {
+        // This press retries the failed attachments, not the text typed for the next message.
+        await sessions.startSendSession(sendMode);
         return;
       }
       const sameAccount = captureAccountGuard(store);
@@ -809,46 +819,78 @@ export function RoomInput({
           restoreTextToDraft(store, textKey, fragment);
         }
       };
+      const composerContext = { roomId, threadId: draftThreadId };
       try {
-        const pressedDocument = editor.children;
-        const pressedContext = dictationHandoffRef.current.composerKey;
         const prepared = textDraft && resolveTextMessage(textDraft);
+        const cold = prepared instanceof Promise;
+        let context: RoomInputSendContext | undefined;
+        if (cold || deferredFiles) {
+          // This press owns the text and destination before the chunk or uploads can wait. The
+          // captured startSendSession also owns the fork's shared start, when this is a fork.
+          context = {
+            room,
+            roomId,
+            threadId,
+            replyDraft,
+            threadingEnabled,
+            signalBridgedRoom: isSignalBridgeRoom(room),
+          };
+          if (deferredFiles) {
+            claimedDeferredSend = true;
+            deferredSendPendingRef.current = true;
+            setDeferredSendPending(true);
+            releaseInitialLeases = attachments.access.protectPasteItems(initialSnapshot!.staged);
+          }
+          if (
+            threadingEnabled &&
+            !replyDraft &&
+            !threadId &&
+            !forkFrom &&
+            !skipsRootModel(textDraft?.content) &&
+            (deferredFiles || !textDraft?.content['m.relates_to'])
+          )
+            pendingRootModel = takeRootModelDraft(room);
+          if (textDraft) {
+            pendingFallback = composer.snapshotText();
+            composer.resetText();
+            sendTypingStatus(false);
+          }
+        }
         let textContent: IContent | undefined;
-        if (prepared instanceof Promise) {
+        if (cold) {
           preparingTextRef.current = true;
           try {
             textContent = await prepared;
           } finally {
             preparingTextRef.current = false;
           }
-          // Never reset a draft the user edited or navigated away from while the chunk loaded.
-          if (
-            !sameAccount() ||
-            !mountedRef.current ||
-            editor.children !== pressedDocument ||
-            pressedContext !== dictationHandoffRef.current.composerKey
-          )
+          if (!sameAccount()) {
+            restorePendingFallback();
             return;
-          if (initialSnapshot) {
-            const current = attachments.access.snapshot().staged;
-            if (
-              current.length !== initialSnapshot.staged.length ||
-              current.some((item, index) => item.file !== initialSnapshot.staged[index]?.file)
-            )
-              return;
           }
         } else textContent = prepared;
-        if (deferredDraft && attachments.hasSendableFiles) {
-          claimedDeferredSend = true;
-          deferredSendPendingRef.current = true;
-          setDeferredSendPending(true);
-          releaseInitialLeases = attachments.access.protectPasteItems(initialSnapshot!.staged);
-          pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
-          if (textContent) {
-            pendingFallback = composer.snapshotText();
-            composer.resetText();
-            sendTypingStatus(false);
-          }
+        if (textContent) dismissLostNotices();
+        const beforeSend = (sentTo: Room) => sameAccount() && (!ask || ask.canSend(sentTo));
+        const handOffText = () => {
+          const rootModel = pendingRootModel ?? null;
+          pendingRootModel = undefined;
+          return {
+            context,
+            composerContext,
+            rootModel,
+            composerFallback: pendingFallback,
+            composerAlreadyReset: pendingFallback !== undefined,
+            onTextConsumed: () => {
+              pendingFallback = undefined;
+            },
+          };
+        };
+        const onLocalEchoCreated =
+          ask?.onLocalEcho &&
+          ((id: string, sent: Room) => {
+            if (sameAccount()) ask.onLocalEcho?.(id, sent);
+          });
+        if (deferredFiles) {
           const { aborted, uploadedItems, missingPasteMarker } =
             await prepareAndUploadDeferredAttachments({
               room,
@@ -871,32 +913,16 @@ export function RoomInput({
             restorePendingFallback();
             return;
           }
-          const rootModelForSession = pendingRootModel;
-          pendingRootModel = undefined;
-          const sending = sessions.startSendSession({
-            textContent,
-            midTurnMode: mode,
-            explicitMidTurnMode: explicitMode !== undefined,
-            rootModel: rootModelForSession ?? null,
-            batch: { fileItems: uploadedItems },
-            completeWithinCall: uploadedItems.length > 0,
-            composerFallback: pendingFallback,
-            composerAlreadyReset: Boolean(textContent),
-            beforeSend: ask
-              ? (sentTo) => sameAccount() && ask.canSend(sentTo)
-              : () => sameAccount(),
-            onLocalEchoCreated:
-              ask?.onLocalEcho &&
-              ((id, sent) => {
-                if (sameAccount()) ask.onLocalEcho?.(id, sent);
-              }),
-            onTextConsumed: () => {
-              pendingFallback = undefined;
-            },
-          });
-          sendTypingStatus(false);
           try {
-            await sending;
+            await sessions.startSendSession({
+              ...sendMode,
+              ...handOffText(),
+              textContent,
+              batch: { fileItems: uploadedItems },
+              completeWithinCall: uploadedItems.length > 0,
+              beforeSend,
+              onLocalEchoCreated,
+            });
           } catch (error) {
             restorePendingFallback();
             // eslint-disable-next-line no-console
@@ -905,27 +931,25 @@ export function RoomInput({
           return;
         }
         const sending = sessions.startSendSession({
+          ...sendMode,
+          ...(context && handOffText()),
           textContent,
-          midTurnMode: mode,
-          explicitMidTurnMode: explicitMode !== undefined,
           batch: deferredDraft ? { fileItems: [] } : undefined,
-          // Home's question is asked about, and told of, as it was at this press.
-          beforeSend: ask && ((sentTo) => sameAccount() && ask.canSend(sentTo)),
-          onLocalEchoCreated:
-            ask?.onLocalEcho &&
-            ((id, sent) => {
-              if (sameAccount()) ask.onLocalEcho?.(id, sent);
-            }),
+          beforeSend,
+          onLocalEchoCreated,
         });
         // The composer is free again once the send session owns the text.
         sendTypingStatus(false);
         await sending;
       } catch (error) {
         restorePendingFallback();
+        if (error instanceof MarkdownLoadError && sameAccount() && mountedRef.current) {
+          setMarkdownProblem(error);
+        }
         throw error;
       } finally {
         if (pendingRootModel && sameAccount()) {
-          getModelController(mx).restoreRootModelDraft(room, pendingRootModel);
+          restoreRootModelDraft(room, pendingRootModel);
         }
         if (claimedDeferredSend) {
           deferredSendPendingRef.current = false;
@@ -949,13 +973,17 @@ export function RoomInput({
       deferredDraft,
       dictation,
       dictationHandoffRef,
+      dictationOwnerKey,
       dismissLostFiles,
       dismissLostPastes,
       editor,
+      forkFrom,
       holdForRoot,
       midTurnSend,
       mx,
       prepareAttachmentsForSend,
+      replyDraft,
+      restoreRootModelDraft,
       runActingCommand,
       sendTypingStatus,
       sessions,
@@ -967,6 +995,8 @@ export function RoomInput({
       room,
       roomId,
       textKey,
+      threadId,
+      threadingEnabled,
       transport,
       userId,
       voice,
@@ -984,7 +1014,6 @@ export function RoomInput({
       setMarkdownProblem(undefined);
       const sending = submit(explicitMode, waited, options);
       sending.catch((error: unknown) => {
-        if (error instanceof MarkdownLoadError && mountedRef.current) setMarkdownProblem(error);
         // eslint-disable-next-line no-console
         console.warn('[room-input] could not send the message', error);
       });

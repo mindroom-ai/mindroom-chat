@@ -5,6 +5,8 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
+import { threadModelContent, type ThreadModelContent } from '../matrix/protocol/threadModel';
+import { MarkdownLoadError } from '../rich-text/markdown/loadMarkdownEngine';
 import { DEFAULT_SETTINGS, settingsAtom } from '../preferences/settings';
 import type { MidTurnMode } from '../preferences/midTurnModes';
 import type { TUploadItem } from '../matrix/state/upload';
@@ -69,6 +71,7 @@ const setup = (
   defaultMidTurn: MidTurnMode = 'queue',
   extra?: {
     encrypted?: boolean;
+    rootModel?: ThreadModelContent;
     stagedList?: StagedList;
     prepareAttachmentsForSend?: (room: Room, items?: TUploadItem[]) => Promise<TUploadItem[]>;
   }
@@ -112,6 +115,15 @@ const setup = (
   });
   const restoreText = vi.fn();
   const resetText = vi.fn();
+  let rootModel = extra?.rootModel;
+  const takeRootModelDraft = () => {
+    const model = rootModel;
+    rootModel = undefined;
+    return model;
+  };
+  const restoreRootModelDraft = vi.fn((_room: Room, model: ThreadModelContent) => {
+    rootModel = model;
+  });
   const sendVoiceItem = vi.fn<ReturnType<typeof useRoomInputUploadTransport>['sendVoiceItem']>(
     async () => '$voice-evt'
   );
@@ -127,7 +139,7 @@ const setup = (
         getContext: () => ({
           roomId: ROOM_ID,
           room,
-          threadId: THREAD_ID,
+          threadId: extra?.rootModel ? undefined : THREAD_ID,
           replyDraft: undefined,
           threadingEnabled: true,
         }),
@@ -154,6 +166,8 @@ const setup = (
         sendVoiceItem,
       },
       sessions: { hasActiveSendSession: () => false, startSendSession },
+      takeRootModelDraft,
+      restoreRootModelDraft,
       stagedList: extra?.stagedList ?? composerUploadItemsAtom(ROOM_ID, undefined),
       prepareAttachmentsForSend: extra?.prepareAttachmentsForSend,
     });
@@ -167,10 +181,12 @@ const setup = (
   );
   return {
     store,
+    room,
     staged,
     getVoice: () => voice,
     uploadItem,
     restoreText,
+    restoreRootModelDraft,
     resetText,
     sendVoiceItem,
     startSendSession,
@@ -187,10 +203,13 @@ describe('useRoomInputVoice mid-turn mode', () => {
     const { store, getVoice, sendVoiceItem } = setup('queue');
     expect(getVoice().hasVoice).toBe(true);
 
+    const onTextPrepared = vi.fn();
     await act(async () => {
-      await getVoice().sendAtPress(() => undefined, false, 'steer');
+      await getVoice().sendAtPress(() => undefined, false, 'steer', onTextPrepared);
     });
+    expect(sendVoiceItem.mock.calls[0]?.[3]).toBeUndefined();
     expect(sendVoiceItem.mock.calls[0]?.[4]).toBe('steer');
+    expect(onTextPrepared).not.toHaveBeenCalled();
 
     act(() => store.set(liveCaptureAtom, { kind: 'voice', session: createSession('second.ogg') }));
     await act(async () => {
@@ -220,12 +239,23 @@ describe('useRoomInputVoice mid-turn mode', () => {
     expect(sendVoiceItem).not.toHaveBeenCalled();
     expect(startSendSession.mock.calls[0]?.[0]).toMatchObject({
       midTurnMode: 'steer',
+      rootModel: null,
       textContent: { body: 'Look at this', [MID_TURN_MODE_KEY]: 'steer' },
     });
   });
 
-  it('claims voice and its text draft synchronously, restoring them if Markdown fails', async () => {
-    const { store, getVoice, resetText, restoreText, startSendSession } = setup();
+  it('restores a root model and caption when voice caption Markdown fails to load', async () => {
+    const rootModel = threadModelContent('@router:example.org', 'DEV1', 'fast@high');
+    const {
+      store,
+      room,
+      getVoice,
+      resetText,
+      restoreText,
+      restoreRootModelDraft,
+      startSendSession,
+    } = setup('queue', { rootModel });
+    const onTextPrepared = vi.fn();
     let rejectFormatting!: (error: Error) => void;
     const formatting = new Promise<never>((_, reject) => {
       rejectFormatting = reject;
@@ -234,31 +264,62 @@ describe('useRoomInputVoice mid-turn mode', () => {
     await act(async () => {
       const sending = getVoice().sendAtPress(
         () => ({ ...captionDraft('__caption__'), format: () => formatting }),
-        false
+        false,
+        undefined,
+        onTextPrepared
       );
       expect(store.get(liveCaptureAtom)).toBeUndefined();
       expect(store.get(voiceAutoSendPendingAtom)).toBe(true);
       expect(resetText).toHaveBeenCalledOnce();
       expect(startSendSession).not.toHaveBeenCalled();
-      rejectFormatting(new Error('Markdown unavailable'));
+      expect(onTextPrepared).not.toHaveBeenCalled();
+      rejectFormatting(new MarkdownLoadError('failed'));
       await sending;
     });
-    expect(restoreText).toHaveBeenCalledWith(ROOM_ID, expect.any(Array), THREAD_ID);
-    expect(store.get(pendingVoiceSendDraftAtom)?.context.threadId).toBe(THREAD_ID);
+    expect(restoreText).toHaveBeenCalledWith(ROOM_ID, expect.any(Array), undefined);
+    expect(store.get(pendingVoiceSendDraftAtom)?.context.roomId).toBe(ROOM_ID);
     expect(store.get(voiceAutoSendPendingAtom)).toBe(false);
+    expect(restoreRootModelDraft).toHaveBeenCalledExactlyOnceWith(room, rootModel);
+    expect(onTextPrepared).not.toHaveBeenCalled();
     await act(async () => {
       await getVoice().sendAtPress(
         () => ({
           ...captionDraft('__caption__'),
           format: async () => '<p><strong>caption</strong></p>',
         }),
-        false
+        false,
+        undefined,
+        onTextPrepared
       );
     });
-    expect(startSendSession.mock.calls[0]?.[0]?.textContent?.formatted_body).toBe(
-      '<p><strong>caption</strong></p>'
-    );
+    expect(startSendSession.mock.calls[0]?.[0]).toMatchObject({
+      rootModel,
+      textContent: { formatted_body: '<p><strong>caption</strong></p>' },
+    });
+    expect(onTextPrepared).toHaveBeenCalledOnce();
+    expect(restoreRootModelDraft).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    { kind: 'standalone', caption: undefined },
+    { kind: 'bundled', caption: captionDraft('Caption') },
+  ])(
+    'restores a root model when the $kind voice upload fails before handoff',
+    async ({ caption }) => {
+      const rootModel = threadModelContent('@router:example.org', 'DEV1', 'fast@high');
+      const { room, getVoice, uploadItem, sendVoiceItem, startSendSession, restoreRootModelDraft } =
+        setup('queue', { rootModel });
+      uploadItem.mockRejectedValueOnce(new Error('upload unavailable'));
+
+      await act(async () => {
+        await getVoice().sendAtPress(() => caption, false);
+      });
+
+      expect(startSendSession).not.toHaveBeenCalled();
+      expect(sendVoiceItem).not.toHaveBeenCalled();
+      expect(restoreRootModelDraft).toHaveBeenCalledExactlyOnceWith(room, rootModel);
+    }
+  );
 
   it('preserves a parked voice mode on ordinary Send and lets an explicit pick override it', async () => {
     const { store, getVoice, sendVoiceItem } = setup('auto');

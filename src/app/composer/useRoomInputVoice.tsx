@@ -101,6 +101,7 @@ type UseRoomInputVoiceOptions = {
     'hasActiveSendSession' | 'startSendSession'
   >;
   takeRootModelDraft?: (room: Room) => ThreadModelContent | undefined;
+  restoreRootModelDraft?: (room: Room, model: ThreadModelContent) => void;
   onRoomMessageSent?: (eventId: string) => boolean | void;
   /** False in a composer that takes no recording: it brings none back from disk either. */
   recover?: boolean;
@@ -123,7 +124,8 @@ type VoiceFeature = {
   sendAtPress: (
     takeTextDraft: (mode?: MidTurnMode) => TextMessageDraft | undefined,
     pastesMissing: boolean,
-    explicitMode?: MidTurnMode
+    explicitMode?: MidTurnMode,
+    onTextPrepared?: () => void
   ) => Promise<void> | undefined;
   microphone: React.ReactNode;
   microphoneLabel: string;
@@ -138,6 +140,7 @@ type PendingVoiceComposerBundle = {
   roomId: string;
   composerThreadId?: string;
   textDraft?: TextMessageDraft;
+  onTextPrepared?: () => void;
   midTurnMode?: MidTurnMode;
   composerFallback?: Descendant[];
   companionItems: TUploadItem[];
@@ -157,6 +160,7 @@ export const useRoomInputVoice = ({
   transport: { createVoiceUploadItems, uploadItem, uploadItemWhileStaged, sendVoiceItem },
   sessions: { hasActiveSendSession, startSendSession },
   takeRootModelDraft,
+  restoreRootModelDraft,
   onRoomMessageSent,
   recover = true,
   stagedList,
@@ -234,7 +238,7 @@ export const useRoomInputVoice = ({
   // account it took the lock under. Left since, the lock is the next account's to release.
   const voiceAutoSendClaimedRef = useRef<() => boolean>(undefined);
   const voiceAutoSendInFlightRef = useRef(false);
-  const voiceRootModelRef = useRef<ThreadModelContent>(undefined);
+  const voiceRootModelRef = useRef<{ room: Room; model: ThreadModelContent }>(undefined);
   const voiceRecorderRef = useRef<VoiceRecorderComposerHandle>(null);
   const pendingVoiceComposerBundleRef = useRef<PendingVoiceComposerBundle>(undefined);
 
@@ -304,8 +308,10 @@ export const useRoomInputVoice = ({
       target.threadingEnabled !== false &&
       !target.threadId &&
       !target.replyDraft
-    )
-      voiceRootModelRef.current = takeRootModelDraft?.(target.room);
+    ) {
+      const model = takeRootModelDraft?.(target.room);
+      if (model) voiceRootModelRef.current = { room: target.room, model };
+    }
     if (bundle?.textDraft && !bundle.composerReset) {
       bundle.composerReset = true;
       resetText();
@@ -333,13 +339,15 @@ export const useRoomInputVoice = ({
         );
       }
     }
+    const rootModel = voiceRootModelRef.current;
     voiceRootModelRef.current = undefined;
+    if (sameAccount && rootModel) restoreRootModelDraft?.(rootModel.room, rootModel.model);
     bundle?.releasePasteProtection();
     pendingVoiceComposerBundleRef.current = undefined;
     voiceAutoSendInFlightRef.current = false;
     voiceAutoSendClaimedRef.current = undefined;
     if (sameAccount) store.set(voiceAutoSendPendingAtom, false);
-  }, [mx, restoreText, stagedDraftKey, store]);
+  }, [mx, restoreRootModelDraft, restoreText, stagedDraftKey, store]);
 
   const handleVoiceSend = useCallback(
     async (
@@ -422,8 +430,12 @@ export const useRoomInputVoice = ({
         const prepared = composerBundle?.textDraft && resolveTextMessage(composerBundle.textDraft);
         const textContent = prepared instanceof Promise ? await prepared : prepared;
         ensureSameAccount();
-        const rootModel = voiceRootModelRef.current;
-        voiceRootModelRef.current = undefined;
+        if (textContent) composerBundle?.onTextPrepared?.();
+        const handOffRootModel = () => {
+          const model = voiceRootModelRef.current?.model;
+          voiceRootModelRef.current = undefined;
+          return model;
+        };
 
         try {
           fileItems = await createVoiceUploadItems(file, duration, waveform, liveContext.room);
@@ -544,7 +556,7 @@ export const useRoomInputVoice = ({
             await startSendSession({
               textContent,
               midTurnMode,
-              rootModel: rootModel ?? null,
+              rootModel: handOffRootModel() ?? null,
               batch: {
                 fileItems: readyItems,
                 uploads: readyItems.map((item) => store.get(roomUploadAtomFamily(item.file))),
@@ -587,7 +599,7 @@ export const useRoomInputVoice = ({
             liveContext,
             fileItem,
             mxc,
-            rootModel,
+            handOffRootModel(),
             midTurnMode
           );
         } catch (err) {
@@ -640,7 +652,8 @@ export const useRoomInputVoice = ({
     (
       takeTextDraft: (mode?: MidTurnMode) => TextMessageDraft | undefined,
       pastesMissing: boolean,
-      explicitMode?: MidTurnMode
+      explicitMode?: MidTurnMode,
+      onTextPrepared?: () => void
     ): Promise<void> | undefined => {
       const liveCapture = store.get(liveCaptureAtom);
       const live = liveCapture?.kind === 'voice' ? liveCapture.session : undefined;
@@ -667,6 +680,7 @@ export const useRoomInputVoice = ({
         roomId: context.roomId,
         composerThreadId: context.threadId,
         textDraft,
+        onTextPrepared,
         midTurnMode,
         composerFallback: textDraft ? snapshotText() : undefined,
         companionItems: staged.filter(isUploadItemReady),

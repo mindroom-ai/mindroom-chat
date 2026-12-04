@@ -510,6 +510,7 @@ export const useRoomInputSendSessionController = ({
   stagedDraftKey,
 }: UseRoomInputSendSessionControllerOptions): {
   hasActiveSendSession: () => boolean;
+  hasFailedSendSession: () => boolean;
   /** A send this composer took over from one that unmounted is still going out. */
   joinedSendPending: boolean;
   processSendSession: () => Promise<void>;
@@ -1237,8 +1238,18 @@ export const useRoomInputSendSessionController = ({
 
   const hasActiveSendSession = useCallback(() => slotRef.current.session !== undefined, []);
 
+  const hasFailedSendSession = useCallback(() => {
+    const { session } = slotRef.current;
+    return (
+      session !== undefined &&
+      sameComposerContext(session.composerContext, composerContextRef.current) &&
+      hasRoomInputSendFailures(session)
+    );
+  }, []);
+
   return {
     hasActiveSendSession,
+    hasFailedSendSession,
     joinedSendPending,
     processSendSession,
     startSendSession,
