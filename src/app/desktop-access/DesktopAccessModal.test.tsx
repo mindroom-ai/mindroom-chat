@@ -1626,8 +1626,12 @@ describe('DesktopAccessModal', () => {
     });
     expect(await screen.findByText('On for this account')).toBeTruthy();
 
+    const openSettings = screen.getByRole('button', {
+      name: 'Open Settings',
+      description: 'Opening Settings closes this dialog without saving limits.',
+    });
     fireEvent.click(screen.getByRole('radio', { name: 'Allow control for 15 min' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
+    fireEvent.click(openSettings);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(store.get(settingsModalAtom)).toMatchObject({
       initialPage: 'thisMac',

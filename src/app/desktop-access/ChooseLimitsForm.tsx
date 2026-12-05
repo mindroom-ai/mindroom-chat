@@ -193,6 +193,7 @@ export function ChooseLimitsForm({
   const dt = useDesktopT();
   const fullScreenLabelId = useId();
   const shellEnabledLabelId = useId();
+  const browserSettingsNoteId = useId();
   const appIdPrefix = useId();
   const config = snapshot?.status?.config;
   const savedApps = config?.allowed_app_ids ?? [];
@@ -403,10 +404,10 @@ export function ChooseLimitsForm({
           />
         </div>
 
-        <div className={css.LimitsToggleGroup}>
-          <div className={css.LimitsToggleRow}>
+        <div className={css.LimitsSection}>
+          <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
             <Box direction="Column" gap="100">
-              <Text size="T300">
+              <Text size="L400" style={{ fontWeight: 600 }}>
                 {dt('featureUi.desktopAccess.browserControl.sectionTitle', 'Browser Control')}
               </Text>
               {config?.state === 'ready' && (
@@ -416,7 +417,7 @@ export function ChooseLimitsForm({
                     : dt('featureUi.desktopAccess.browserControl.limitsOff', 'Off for this account')}
                 </Text>
               )}
-              <Text size="T200" priority="400">
+              <Text id={browserSettingsNoteId} size="T200" priority="400">
                 {onOpenBrowserSettings
                   ? dt(
                       'featureUi.desktopAccess.browserControl.limitsOpenNote',
@@ -436,6 +437,7 @@ export function ChooseLimitsForm({
                 variant="Secondary"
                 fill="Soft"
                 disabled={busy}
+                aria-describedby={browserSettingsNoteId}
                 onClick={onOpenBrowserSettings}
               >
                 <Text size="B300">
@@ -443,7 +445,7 @@ export function ChooseLimitsForm({
                 </Text>
               </Button>
             )}
-          </div>
+          </Box>
         </div>
 
         <div className={css.LimitsSection} data-testid="limits-shared-section">
