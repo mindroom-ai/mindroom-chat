@@ -85,18 +85,41 @@ describe('openConnectionsPortal', () => {
     );
   });
 
-  it('opens the portal path on the backend origin', () => {
+  it.each([
+    [undefined, '/connections/'],
+    ['/connections/#model-accounts', '/connections/#model-accounts'],
+    ['/connections', '/connections/'],
+    ['/connections#model-accounts', '/connections/#model-accounts'],
+    ['/connections/egress', '/connections/egress'],
+    ['connections/egress', '/connections/egress'],
+  ])('opens %s as %s on the backend origin', (portalPath, expectedPath) => {
     const fake = makeWindow(makeTarget());
 
     const result = openConnectionsPortal({
       backendUrl: `${BACKEND}/some/prefix?x=1`,
+      portalPath,
       getOpenIdToken: vi.fn(),
       win: fake.win,
     });
 
     expect(result).toBe('opened');
     expect(fake.open).toHaveBeenCalledTimes(1);
-    expect(fake.open).toHaveBeenCalledWith(`${BACKEND}/connections/`, 'mindroom-connections');
+    expect(fake.open).toHaveBeenCalledWith(`${BACKEND}${expectedPath}`, 'mindroom-connections');
+  });
+
+  it.each([
+    'https://evil.example/connections/',
+    '//evil.example/connections/',
+    '/api/other',
+    '/connections-other/',
+    '/connections/?next=/api/oauth/slack/authorize',
+  ])('rejects %s before opening a window', (portalPath) => {
+    const fake = makeWindow(null);
+    const getOpenIdToken = vi.fn();
+    expect(() =>
+      openConnectionsPortal({ backendUrl: BACKEND, portalPath, getOpenIdToken, win: fake.win })
+    ).toThrow('Invalid Connections portal path');
+    expect(fake.open).not.toHaveBeenCalled();
   });
 
   it('posts a fresh token to the opened window with the backend origin', async () => {

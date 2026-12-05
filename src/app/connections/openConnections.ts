@@ -13,8 +13,17 @@ export type OpenConnectionsPortalOptions = {
   getOpenIdToken: (audience: string) => Promise<IOpenIDToken>;
   /** An agent's connect or reset link, as a path on the backend, that the portal opens once signed in. */
   next?: string;
+  /** A Connections portal path, optionally with a fragment. */
+  portalPath?: string;
   win?: Window;
   pollMs?: number;
+};
+
+/** The canonical pathname of a query-free Connections portal URL. */
+export const connectionsPortalPathname = ({ pathname, search }: URL): string | undefined => {
+  if (search !== '') return undefined;
+  if (pathname === '/connections') return PORTAL_PATH;
+  return pathname.startsWith(PORTAL_PATH) ? pathname : undefined;
 };
 
 const isReadyMessage = (data: unknown): boolean =>
@@ -34,11 +43,17 @@ export function openConnectionsPortal({
   backendUrl,
   getOpenIdToken,
   next,
+  portalPath,
   win = window,
   pollMs = DEFAULT_POLL_MS,
 }: OpenConnectionsPortalOptions): 'opened' | 'blocked' {
   const backendOrigin = new URL(backendUrl).origin;
-  const portal = new URL(PORTAL_PATH, backendUrl);
+  const portal = new URL(portalPath ?? PORTAL_PATH, backendOrigin);
+  const pathname = connectionsPortalPathname(portal);
+  if (portal.origin !== backendOrigin || pathname === undefined) {
+    throw new Error('Invalid Connections portal path');
+  }
+  portal.pathname = pathname;
   if (next) portal.searchParams.set('next', next);
   const portalUrl = portal.toString();
 
