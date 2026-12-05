@@ -1,0 +1,225 @@
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { describe, expect, it } from 'vitest';
+import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
+import { threadModelContent } from '../../matrix/protocol/threadModel';
+import type { RoomCatalog } from '../../models/modelCatalogStorage';
+import { MODEL_RESULT } from '../../models/modelProtocol';
+import { resolveCompactThreadParticipantModels } from './compactThreadParticipantModel';
+
+const roomId = '!room:test';
+const rootId = '$root';
+const me = '@me:test';
+const human = '@mara:test';
+const bridgedAgent = '@birch:test';
+const agent = '@mindroom_larch:test';
+const otherAgent = '@mindroom_fern:test';
+const owner = '@mindroom_router:test';
+const models = [
+  { key: 'default', display_name: 'Default', provider: 'openai', id: 'gpt-example' },
+  { key: 'fast', display_name: 'Fast', provider: 'google', id: 'gemini-example' },
+  { key: 'deep', display_name: 'Deep', provider: 'anthropic', id: 'claude-example' },
+];
+const [openai, google, anthropic] = models.map(({ provider, id }) => ({ provider, id }));
+const primary: RoomCatalog = {
+  runtime: { id: 'one', userId: owner, deviceId: 'A', curveKey: 'a' },
+  models,
+  agentUserIds: [agent],
+  inherited: [{ entity: 'larch', model: 'default@low' }],
+};
+const secondary: RoomCatalog = {
+  runtime: { id: 'two', userId: owner, deviceId: 'B', curveKey: 'b' },
+  models: [{ ...models[2]!, key: 'fast' }],
+  agentUserIds: [otherAgent],
+  inherited: [{ entity: 'fern', user_id: otherAgent, model: 'fast' }],
+};
+const run = (model: Record<string, unknown>) => ({ [AI_RUN_METADATA_KEY]: { version: 1, model } });
+const inThread = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+const reply = (ts: number, sender: string, content: Record<string, unknown> = {}) =>
+  new MatrixEvent({
+    event_id: `$reply-${ts}-${sender}`,
+    room_id: roomId,
+    sender,
+    origin_server_ts: ts,
+    type: 'm.room.message',
+    content: { body: 'Invented reply', msgtype: 'm.text', ...inThread, ...content },
+  });
+const result = (
+  ts: number,
+  model?: string,
+  payload: Record<string, unknown> = {},
+  sender = owner
+) =>
+  reply(ts, sender, {
+    [MODEL_RESULT]: {
+      version: 1,
+      room_id: roomId,
+      thread_id: rootId,
+      command_event_id: '$command',
+      runtime_user_id: owner,
+      runtime_device_id: 'A',
+      status: 'applied',
+      ...(model
+        ? { operation: 'set', model, override: model }
+        : { operation: 'reset', override: null }),
+      ...payload,
+    },
+  });
+const pinned = (reference: string, device = 'A') =>
+  new MatrixEvent({ event_id: rootId, content: threadModelContent(owner, device, reference) });
+
+const resolve = ({
+  ids = [agent],
+  events = [],
+  root,
+  catalogs = [primary],
+  overrides = [],
+}: {
+  ids?: string[];
+  events?: MatrixEvent[];
+  root?: MatrixEvent;
+  catalogs?: RoomCatalog[];
+  overrides?: Array<RoomCatalog & { override: string }>;
+} = {}) => {
+  const room = {
+    roomId,
+    getThread: () => ({
+      events,
+      findEventById: (id: string) => events.find((e) => e.getId() === id),
+    }),
+  } as unknown as Room;
+  return resolveCompactThreadParticipantModels(room, rootId, root, ids, me, {
+    catalogs,
+    threadOverrides: () => overrides,
+  });
+};
+
+describe('compact thread participant models', () => {
+  it('prefers an existing live thread override to newer-looking replies, results and the root', () => {
+    expect(
+      resolve({
+        overrides: [{ ...primary, override: 'deep@high' }],
+        events: [result(4, 'fast'), reply(5, agent, run(openai!))],
+        root: pinned('fast'),
+      })
+    ).toEqual([anthropic]);
+  });
+
+  it('compares result and reply timestamps, with timeline order breaking ties', () => {
+    const answer = reply(3, agent, run(anthropic!));
+    expect(resolve({ events: [answer, result(2, 'fast')] })).toEqual([anthropic]);
+    expect(resolve({ events: [answer, result(3, 'fast@medium')] })).toEqual([google]);
+    expect(resolve({ events: [result(3, 'fast@medium'), answer] })).toEqual([anthropic]);
+  });
+
+  it('uses an edit’s model, without counting that edit as a new reply after a reset', () => {
+    const answer = reply(2, agent, run(google!));
+    answer.makeReplaced(
+      reply(5, agent, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: answer.getId() },
+        'm.new_content': { body: 'Edited reply', msgtype: 'm.text' },
+        ...run(anthropic!),
+      })
+    );
+    expect(resolve({ events: [answer] })).toEqual([anthropic]);
+    const events = [answer, result(3, 'deep'), result(4)];
+    expect(resolve({ events, root: pinned('fast') })).toEqual([openai]);
+    expect(resolve({ events: [...events, reply(6, agent, run({ config: 'deep@high' }))] })).toEqual(
+      [anthropic]
+    );
+  });
+
+  it('reads the bundled latest reply and prefers a newer loaded revision of that reply', () => {
+    const bundled = reply(2, agent, run({ config: 'deep' }));
+    const root = pinned('fast');
+    root.setUnsigned({
+      'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': bundled.event } },
+    });
+    expect(resolve({ root })).toEqual([anthropic]);
+    expect(resolve({ root, events: [reply(2, agent, run(google!))] })).toEqual([google]);
+    expect(resolve({ root, events: [result(3)] })).toEqual([openai]);
+  });
+
+  it('keeps runtime device IDs, agent ownership and same-name model keys separate', () => {
+    const input = {
+      ids: [agent, otherAgent, '@mindroom_larch:elsewhere'],
+      catalogs: [primary, secondary],
+    };
+    expect(resolve({ ...input, root: pinned('fast@high', 'B') })).toEqual([
+      openai,
+      anthropic,
+      undefined,
+    ]);
+    expect(resolve({ ...input, root: pinned('fast@high') })).toEqual([
+      google,
+      anthropic,
+      undefined,
+    ]);
+    expect(resolve({ ...input, events: [result(2, 'fast')] })).toEqual([
+      google,
+      anthropic,
+      undefined,
+    ]);
+    expect(resolve({ ...input, events: [result(2, 'fast', { runtime_device_id: 'B' })] })).toEqual([
+      openai,
+      anthropic,
+      undefined,
+    ]);
+    expect(
+      resolve({
+        ...input,
+        overrides: [
+          { ...secondary, override: 'fast' },
+          { ...primary, override: 'deep' },
+        ],
+      })
+    ).toEqual([anthropic, anthropic, undefined]);
+  });
+
+  it('ignores rejected, other-thread and impersonated results', () => {
+    expect(
+      resolve({
+        events: [
+          result(2, 'fast'),
+          result(3, 'deep', { status: 'rejected', override: undefined }),
+          result(4, 'deep', { thread_id: '$elsewhere' }),
+          result(5, 'deep', {}, human),
+        ],
+      })
+    ).toEqual([google]);
+  });
+
+  it('requires explicit evidence for non-agent IDs, and never badges the viewer', () => {
+    const ids = [human, owner, me, bridgedAgent, '@external:test'];
+    const catalog = {
+      ...primary,
+      agentUserIds: [agent, human, owner],
+      inherited: [
+        ...primary.inherited,
+        { entity: 'birch', user_id: bridgedAgent, model: 'default' },
+        { entity: 'me', user_id: me, model: 'default' },
+      ],
+    };
+    expect(
+      resolve({
+        ids,
+        catalogs: [catalog],
+        root: pinned('fast'),
+        events: [
+          reply(2, me, run(google!)),
+          reply(3, '@external:test', run({ id: 'claude-example' })),
+        ],
+      })
+    ).toEqual([undefined, undefined, undefined, google, { id: 'claude-example' }]);
+  });
+
+  it('does not give an unknown reference a badge or resurrect an older model', () => {
+    expect(
+      resolve({ catalogs: [], events: [reply(2, agent, run({ provider: '', id: ' ' }))] })
+    ).toEqual([undefined]);
+    expect(resolve({ root: pinned('missing') })).toEqual([undefined]);
+    expect(resolve({ events: [reply(2, agent, run(google!)), result(3, 'missing')] })).toEqual([
+      undefined,
+    ]);
+    expect(resolve({ events: [reply(2, agent, run({ config: 'missing' }))] })).toEqual([undefined]);
+  });
+});

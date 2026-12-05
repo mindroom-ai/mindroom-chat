@@ -1,0 +1,183 @@
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  getBundledThreadPreviews,
+  getThreadPreviewRevisionTs,
+} from '../../event-store/threads/threadBundledPreviews';
+import type { ThreadParticipantViewModel } from '../../event-store/threads/types';
+import { isRecord } from '../../lib/isRecord';
+import { getMxIdServer } from '../../matrix/matrix';
+import {
+  AGENT_USERNAME_PREFIX,
+  isMindroomAgentUserId,
+  isMindroomOwnerUserId,
+} from '../../matrix/protocol/agentIdentity';
+import { getAiRunInfo } from '../../matrix/protocol/aiRun';
+import { THREAD_MODEL_KEY } from '../../matrix/protocol/threadModel';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import type { RoomCatalog } from '../../models/modelCatalogStorage';
+import {
+  MODEL_RESULT,
+  parseModelSelectionResult,
+  splitModelReference,
+} from '../../models/modelProtocol';
+import type { useRoomModels } from '../../models/useRoomModels';
+
+type Model = ThreadParticipantViewModel['model'];
+const modelIcon = (rawProvider?: string, rawId?: string): Model => {
+  const provider = rawProvider?.trim() || undefined;
+  const id = rawId?.trim() || undefined;
+  return provider || id ? { provider, id } : undefined;
+};
+
+const catalogModel = (catalog: RoomCatalog, reference: string): Model => {
+  const { key } = splitModelReference(reference);
+  const entry = catalog.models.find((model) => model.key === key);
+  return modelIcon(entry?.provider, entry?.id);
+};
+
+const inheritedBy = ({ inherited, runtime }: RoomCatalog, userId: string) =>
+  inherited.find(({ user_id }) => user_id === userId) ??
+  inherited.find(
+    ({ entity, user_id }) =>
+      !user_id && userId === `@${AGENT_USERNAME_PREFIX}${entity}:${getMxIdServer(runtime.userId)}`
+  );
+const manages = (catalog: RoomCatalog, userId: string) =>
+  catalog.agentUserIds.includes(userId) || inheritedBy(catalog, userId) !== undefined;
+
+type Signal = { ts: number; order: number; model?: Model; reset?: true };
+const newer = (candidate: Signal, previous?: Signal): boolean =>
+  !previous ||
+  candidate.ts > previous.ts ||
+  (candidate.ts === previous.ts && candidate.order > previous.order);
+
+/** Read only what the SDK room and the model controller already know. */
+export const resolveCompactThreadParticipantModels = (
+  room: Room,
+  rootId: string,
+  root: MatrixEvent | undefined,
+  participantIds: readonly string[],
+  currentUserId: string | undefined,
+  roomModels?: ReturnType<typeof useRoomModels>
+): Model[] => {
+  const participants = new Set(participantIds.filter((userId) => userId !== currentUserId));
+  if (!participants.size) return [];
+  const catalogs = roomModels?.catalogs ?? [];
+  const overrides = roomModels?.threadOverrides(rootId) ?? [];
+  const pinned: unknown = root?.getOriginalContent()[THREAD_MODEL_KEY];
+  const rootCatalog =
+    isRecord(pinned) && pinned.version === 1
+      ? catalogs.find(
+          ({ runtime }) =>
+            runtime.userId === pinned.runtime_user_id &&
+            runtime.deviceId === pinned.runtime_device_id
+        )
+      : undefined;
+  const thread = room.getThread(rootId);
+  const events = thread?.events ?? [];
+  const bundled = getBundledThreadPreviews(room, root).reply;
+  const loadedBundle = bundled && events.find((event) => event.getId() === bundled.getId());
+  const useBundle =
+    bundled &&
+    (!loadedBundle ||
+      getThreadPreviewRevisionTs(bundled) > getThreadPreviewRevisionTs(loadedBundle));
+  const replies = new Map<string, Signal>();
+  const selections = new Map<RoomCatalog, Signal>();
+  const read = (event: MatrixEvent, order: number) => {
+    const id = event.getId();
+    const sender = event.getSender();
+    const relation = event.getRelation();
+    if (
+      !id ||
+      id === rootId ||
+      !sender ||
+      event.isRedacted() ||
+      relation?.rel_type !== 'm.thread' ||
+      relation.event_id !== rootId
+    )
+      return;
+    if (useBundle && event === loadedBundle) return;
+    const ts = event.getTs();
+    const content = event.getOriginalContent();
+    if (MODEL_RESULT in content) {
+      const result = parseModelSelectionResult(content[MODEL_RESULT]);
+      if (
+        result?.status !== 'applied' ||
+        result.room_id !== room.roomId ||
+        result.thread_id !== rootId ||
+        result.runtime_user_id !== sender
+      )
+        return;
+      const catalog = catalogs.find(
+        ({ runtime }) =>
+          runtime.userId === sender &&
+          runtime.deviceId === result.runtime_device_id &&
+          (!event.isEncrypted() || event.getSenderKey() === runtime.curveKey)
+      );
+      if (!catalog) return;
+      const signal: Signal =
+        result.operation === 'reset'
+          ? { ts, order, reset: true }
+          : { ts, order, model: result.model ? catalogModel(catalog, result.model) : undefined };
+      if (newer(signal, selections.get(catalog))) selections.set(catalog, signal);
+      return;
+    }
+    if (!participants.has(sender)) return;
+    const edit = getEditedEvent(id, event, thread?.timelineSet);
+    const edited = edit && getAiRunInfo(getLatestMessageContent(event, edit));
+    const run =
+      edited?.modelProvider || edited?.modelId || edited?.modelConfig
+        ? edited
+        : getAiRunInfo(content);
+    const model = modelIcon(run?.modelProvider, run?.modelId);
+    const config = run?.modelConfig;
+    if (!model && !config) return;
+    // An edit can change which model a reply names, but is not a new reply after a reset.
+    const signal = {
+      ts,
+      order,
+      model:
+        model ??
+        (config
+          ? catalogs
+              .filter((catalog) => manages(catalog, sender))
+              .map((catalog) => catalogModel(catalog, config))
+              .find(Boolean)
+          : undefined),
+    };
+    if (newer(signal, replies.get(sender))) replies.set(sender, signal);
+  };
+  if (useBundle) read(bundled, -1);
+  events.forEach(read);
+
+  return participantIds.map((userId) => {
+    if (!participants.has(userId)) return undefined;
+    const reply = replies.get(userId);
+    if (
+      !reply &&
+      (!isMindroomAgentUserId(userId) || isMindroomOwnerUserId(userId)) &&
+      !catalogs.some((catalog) => catalog.inherited.some(({ user_id }) => user_id === userId))
+    )
+      return undefined;
+
+    const live = overrides.find((catalog) => manages(catalog, userId));
+    if (live) return catalogModel(live, live.override);
+    let latest = reply;
+    selections.forEach((signal, catalog) => {
+      if (manages(catalog, userId) && newer(signal, latest)) latest = signal;
+    });
+    if (latest && !latest.reset) return latest.model;
+    if (
+      !latest &&
+      rootCatalog &&
+      manages(rootCatalog, userId) &&
+      isRecord(pinned) &&
+      typeof pinned.model === 'string'
+    )
+      return catalogModel(rootCatalog, pinned.model);
+    for (const catalog of catalogs) {
+      const entry = inheritedBy(catalog, userId);
+      if (entry) return catalogModel(catalog, entry.model);
+    }
+    return undefined;
+  });
+};

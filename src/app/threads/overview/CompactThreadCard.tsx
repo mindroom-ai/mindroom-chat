@@ -31,6 +31,7 @@ import { useForkParentRoom, useThreadTitle } from '../fork/ThreadForkDivider';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import type { Room } from 'matrix-js-sdk';
 import { TriggersIcon } from '../../triggers/TriggersIcon';
+import { ProviderModelIcon } from '../../ui/ProviderModelIcon';
 
 export type CompactThreadCardProps = {
   viewModel: CompactThreadCardViewModel;
@@ -163,6 +164,9 @@ function CompactThreadCardBase({
   // The card is a button, or a box around one: the same node either way for what plays on it.
   const cardRef = useRef<HTMLButtonElement & HTMLDivElement>(null);
   useShowChange(cardRef, { lastActivityTs, isStreaming, messageCount });
+  const models = participants.map(({ model }) =>
+    model?.provider || model?.id ? model : undefined
+  );
   const relativeTime = useRelativeTime(lastActivityTs, 'compact');
   const snoozedText = useSnoozedUntilText(isResolved ? undefined : snoozedUntilTs);
   const hasScheduled = Boolean(scheduledDisplayText && scheduledTaskLabel);
@@ -301,36 +305,52 @@ function CompactThreadCardBase({
             title={otherMatchingParticipants?.join(', ')}
             alignItems="Center"
           >
-            {participants.map((participant, index) => (
-              <Avatar
-                key={participant.userId}
-                className={classNames(
-                  css.ParticipantAvatar,
-                  threadIndicatorCss.ThreadParticipant,
-                  threadPersonSearchNames(participant.userId, participant.displayName).some(
-                    matches
-                  ) && findCss.SearchAccent
-                )}
-                size="200"
-                radii="400"
-                title={participant.displayName}
-                style={
-                  index === 0
-                    ? { zIndex: participants.length - index }
-                    : {
-                        marginInlineStart: '-0.375rem',
-                        zIndex: participants.length - index,
-                      }
-                }
-              >
-                <UserAvatar
-                  userId={participant.userId}
-                  src={participant.avatarUrl}
-                  alt={participant.displayName}
-                  renderFallback={() => <Icon size="100" src={Icons.User} filled />}
-                />
-              </Avatar>
-            ))}
+            {participants.map((participant, index) => {
+              const model = models[index];
+              return (
+                <span
+                  key={participant.userId}
+                  className={css.ParticipantAvatarFrame}
+                  style={{
+                    zIndex: participants.length - index,
+                    marginInlineStart:
+                      index === 0 ? undefined : models[index - 1] ? '-0.125rem' : '-0.375rem',
+                    marginInlineEnd:
+                      model && index === participants.length - 1 ? '0.125rem' : undefined,
+                  }}
+                >
+                  <Avatar
+                    className={classNames(
+                      css.ParticipantAvatar,
+                      threadIndicatorCss.ThreadParticipant,
+                      threadPersonSearchNames(participant.userId, participant.displayName).some(
+                        matches
+                      ) && findCss.SearchAccent
+                    )}
+                    size="200"
+                    radii="400"
+                    title={participant.displayName}
+                  >
+                    <UserAvatar
+                      userId={participant.userId}
+                      src={participant.avatarUrl}
+                      alt={participant.displayName}
+                      renderFallback={() => <Icon size="100" src={Icons.User} filled />}
+                    />
+                  </Avatar>
+                  {model && (
+                    <span
+                      className={css.ParticipantModelBadge}
+                      aria-hidden="true"
+                      data-compact-card-model-badge="true"
+                      data-model-provider={model.provider}
+                    >
+                      <ProviderModelIcon provider={model.provider} id={model.id} size={9} />
+                    </span>
+                  )}
+                </span>
+              );
+            })}
           </Box>
         )}
         {/* The marks that can run out of room on a phone: each shows whole or, wrapped onto the

@@ -17,7 +17,11 @@ import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBacken
 import { CryptoEvent, type CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getModelController, disposeModelController } from './modelController';
+import {
+  getModelController,
+  getPassiveModelController,
+  disposeModelController,
+} from './modelController';
 import { THREAD_MODEL_KEY } from '../matrix/protocol/threadModel';
 
 const viewer = '@viewer:test';
@@ -238,6 +242,57 @@ describe('persisted room catalogs', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     values.clear();
+  });
+
+  it('reads a persisted catalog without creating a thread scope or starting discovery', () => {
+    const roomId = '!room:test';
+    values.set(key, JSON.stringify({ version: 1, rooms: { [roomId]: [cachedCatalog] } }));
+    const h = setup();
+    const listener = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, listener);
+    expect(h.controller.getRoomModels(roomId)).toEqual([cachedCatalog]);
+    expect(h.controller.getThreadModelOverrides(roomId, '$unknown')).toEqual([]);
+    expect(h.controller.getRoomModelVersion(roomId)).toBe(0);
+    expect(h.sendToDevice).not.toHaveBeenCalled();
+    expect(h.crypto.getUserDeviceInfo).not.toHaveBeenCalled();
+    expect(h.mx.listenerCount(ClientEvent.ReceivedToDeviceMessage)).toBe(0);
+    expect(listener).not.toHaveBeenCalled();
+    unwatch();
+  });
+
+  it('watches catalog changes and live overrides, scoped to the affected room', async () => {
+    const h = setup();
+    const roomId = h.room.roomId;
+    const passive = vi.fn(() => h.controller.getRoomModelVersion(roomId));
+    const elsewhere = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, passive);
+    const unwatchElsewhere = h.controller.watchRoomModels('!elsewhere:test', elsewhere);
+    const closePicker = await h.discover({ selection: { override: 'fast', inherited: [] } });
+    expect(h.controller.getRoomModels(roomId)).toHaveLength(1);
+    expect(h.controller.getThreadModelOverrides(roomId, '$root')).toMatchObject([
+      { override: 'fast', agentUserIds: [helper] },
+    ]);
+    expect(passive).toHaveLastReturnedWith(h.controller.getRoomModelVersion(roomId));
+    const before = h.controller.getRoomModelVersion(roomId);
+    closePicker();
+    expect(h.controller.getRoomModelVersion(roomId)).toBeGreaterThan(before);
+    expect(passive).toHaveLastReturnedWith(h.controller.getRoomModelVersion(roomId));
+    expect(elsewhere).not.toHaveBeenCalled();
+    unwatch();
+    unwatchElsewhere();
+    passive.mockClear();
+    h.controller.dispose();
+    expect(h.controller.getRoomModels(roomId)).toEqual([]);
+    expect(h.controller.getThreadModelOverrides(roomId, '$root')).toEqual([]);
+    expect(passive).not.toHaveBeenCalled();
+  });
+
+  it('does not create a passive controller for a minimal client mock', () => {
+    const getUserId = vi.fn(() => viewer);
+    expect(
+      getPassiveModelController({ getUserId } as unknown as ReturnType<typeof createClient>)
+    ).toBeUndefined();
+    expect(getUserId).not.toHaveBeenCalled();
   });
 
   it('persists a read-only thread seed even when leaving before discovery finishes', async () => {

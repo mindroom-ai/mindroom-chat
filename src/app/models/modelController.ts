@@ -57,6 +57,7 @@ export type ModelPickerSnapshot = {
   error?: string;
 };
 type Catalog = { runtime: ModelRuntime; response: ModelCatalogResponse };
+export type ThreadModelOverride = RoomCatalog & { override: string };
 type RootModelDraft = { catalog: Catalog; key: string; level?: ReasoningLevel };
 type Scope = {
   room: Room;
@@ -146,14 +147,15 @@ const draftMatches = (catalog: Catalog | undefined, draft: RootModelDraft): bool
   const entry = catalog.response.models.find(({ key }) => key === draft.key);
   return !!entry && (draft.level === undefined || !!entry.reasoning_levels?.includes(draft.level));
 };
+const roomCatalogOf = (catalog: Catalog): RoomCatalog => ({
+  runtime: catalog.runtime,
+  models: catalog.response.models,
+  agentUserIds: catalog.response.agent_user_ids,
+  ...(supportsRootModel(catalog) && { supportsRootModel: true }),
+  inherited: catalog.response.selection.inherited,
+});
 const roomCatalogsOf = (catalogs: Iterable<Catalog>): RoomCatalog[] =>
-  [...catalogs].map((catalog) => ({
-    runtime: catalog.runtime,
-    models: catalog.response.models,
-    agentUserIds: catalog.response.agent_user_ids,
-    ...(supportsRootModel(catalog) && { supportsRootModel: true }),
-    inherited: catalog.response.selection.inherited,
-  }));
+  [...catalogs].map(roomCatalogOf);
 /** The runtime and every agent it named stay joined: what a button no composer shows rests on. */
 const everyAgentJoined = (mx: MatrixClient, room: Room, { runtime, agentUserIds }: RoomCatalog) =>
   hasJoinedModelAgent(mx, room, runtime, agentUserIds) &&
@@ -167,6 +169,10 @@ export class ModelController {
   private roomCatalogs: ReturnType<typeof loadRoomCatalogs>;
 
   private readonly queries = new Map<string, Query>();
+
+  private readonly roomModelVersions = new Map<string, number>();
+
+  private readonly roomModelWatchers = new Map<string, Set<() => void>>();
 
   private readonly userId: string | null;
 
@@ -214,6 +220,7 @@ export class ModelController {
     mx.on(ClientEvent.Sync, this.onSync);
     if (typeof document !== 'undefined')
       document.addEventListener('visibilitychange', this.onVisibility);
+    if (restarting) this.roomCatalogs.rooms.forEach((_, id) => this.notifyRoomModels(id));
     this.scopes.forEach((scope) => {
       if (restarting) this.reseed(scope);
       if (scope.listeners.size) this.refreshScope(scope);
@@ -262,6 +269,7 @@ export class ModelController {
         if (stale) {
           this.cancelQuery(stale[1]);
           this.scopes.delete(stale[0]);
+          if (stale[1].threadId) this.notifyRoomModels(stale[1].room.roomId);
         }
       }
       const { kept, ...seed } = this.roomSeed(room, threadId, catalogOnly);
@@ -315,6 +323,39 @@ export class ModelController {
     return shown?.userId === userId && shown.deviceId === deviceId ? models : NO_MODELS;
   };
 
+  /** The room cache, including persisted display data loaded once by the controller. */
+  getRoomModels = (roomId: string): readonly RoomCatalog[] =>
+    this.mx.getUserId() === this.userId ? (this.roomCatalogs.rooms.get(roomId) ?? []) : [];
+
+  /** Read all live overrides, not just the runtime currently shown in the picker. */
+  getThreadModelOverrides = (roomId: string, threadId: string): ThreadModelOverride[] => {
+    const overrides: ThreadModelOverride[] = [];
+    if (this.mx.getUserId() !== this.userId) return overrides;
+    this.scopes.get(JSON.stringify([roomId, threadId]))?.catalogs.forEach((catalog) => {
+      const { override } = catalog.response.selection;
+      if (override) overrides.push({ ...roomCatalogOf(catalog), override });
+    });
+    return overrides;
+  };
+
+  getRoomModelVersion = (roomId: string): number => this.roomModelVersions.get(roomId) ?? 0;
+
+  /** A passive room subscription does not start the controller, create scopes or ask runtimes. */
+  watchRoomModels = (roomId: string, listener: () => void): (() => void) => {
+    const listeners = this.roomModelWatchers.get(roomId) ?? new Set();
+    this.roomModelWatchers.set(roomId, listeners);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size) this.roomModelWatchers.delete(roomId);
+    };
+  };
+
+  private notifyRoomModels(roomId: string): void {
+    this.roomModelVersions.set(roomId, this.getRoomModelVersion(roomId) + 1);
+    this.roomModelWatchers.get(roomId)?.forEach((listener) => listener());
+  }
+
   private publish(scope: Scope, patch: Partial<ModelPickerSnapshot>): void {
     scope.snapshot = { ...scope.snapshot, ...patch };
     scope.snapshot.canMutate = this.canMutate(scope);
@@ -324,6 +365,7 @@ export class ModelController {
   private notify(scope: Scope): void {
     scope.listeners.forEach((listener) => listener());
     scope.watchers.forEach((watcher) => watcher());
+    if (scope.threadId) this.notifyRoomModels(scope.room.roomId);
   }
 
   /**
@@ -529,9 +571,13 @@ export class ModelController {
     } else if (incoming.length) rooms.set(roomId, incoming);
     if (rooms.size > ROOM_CATALOG_LIMIT) {
       const oldest = rooms.keys().next().value;
-      if (oldest !== undefined) rooms.delete(oldest);
+      if (oldest !== undefined) {
+        rooms.delete(oldest);
+        if (oldest !== roomId) this.notifyRoomModels(oldest);
+      }
     }
     save(roomId);
+    this.notifyRoomModels(roomId);
   }
 
   private showCatalogs(scope: Scope, patch?: Partial<ModelPickerSnapshot>): void {
@@ -834,7 +880,10 @@ export class ModelController {
     try {
       if (!(await isCurrentModelRuntime(this.mx, runtime))) {
         if (!this.currentCommand(command)) return;
-        if (this.roomCatalogs.rooms.delete(scope.room.roomId)) this.roomCatalogs.save();
+        if (this.roomCatalogs.rooms.delete(scope.room.roomId)) {
+          this.roomCatalogs.save();
+          this.notifyRoomModels(scope.room.roomId);
+        }
         this.invalidate(scope);
         return;
       }
@@ -1073,6 +1122,7 @@ export class ModelController {
         if (kept.length) rooms.set(roomId, kept);
         else rooms.delete(roomId);
         save(roomId);
+        this.notifyRoomModels(roomId);
       }
     }
     this.scopes.forEach((scope) => {
@@ -1087,7 +1137,10 @@ export class ModelController {
     const { rooms, save } = this.roomCatalogs;
     const size = rooms.size;
     rooms.forEach((catalogs, roomId) => {
-      if (catalogs.some((catalog) => users.includes(catalog.runtime.userId))) rooms.delete(roomId);
+      if (catalogs.some((catalog) => users.includes(catalog.runtime.userId))) {
+        rooms.delete(roomId);
+        this.notifyRoomModels(roomId);
+      }
     });
     if (rooms.size !== size) save();
     this.scopes.forEach((scope) => {
@@ -1159,7 +1212,9 @@ export class ModelController {
     if (this.disposed) return;
     this.disposed = true;
     this.scopes.forEach((scope) => this.invalidate(scope));
+    const rooms = this.roomCatalogs.rooms;
     this.roomCatalogs = loadRoomCatalogs(null);
+    rooms.forEach((_, id) => this.notifyRoomModels(id));
     this.mx.removeListener(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
     this.mx.removeListener(ClientEvent.Event, this.onEvent);
     this.mx.removeListener(MatrixEventEvent.Decrypted, this.onEvent);
@@ -1180,3 +1235,7 @@ export const getModelController = (mx: MatrixClient): ModelController => {
   return controller;
 };
 export const disposeModelController = (mx: MatrixClient): void => controllers.get(mx)?.dispose();
+
+/** Display-only consumers can also run with minimal Matrix clients (fixtures and test doubles). */
+export const getPassiveModelController = (mx: MatrixClient): ModelController | undefined =>
+  typeof mx.on === 'function' ? getModelController(mx) : undefined;

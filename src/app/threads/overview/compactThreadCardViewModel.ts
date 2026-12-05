@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import type { MatrixClient } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { RoomStateEvent, type RoomState } from 'matrix-js-sdk/lib/models/room-state';
@@ -38,6 +38,8 @@ import { parseThreadForkRef, type ThreadForkRef } from '../../event-store/thread
 import { getThreadResolverDisplayName } from '../threadResolutionAttribution';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { dateTimeFormat } from '../../lib/time';
+import { useRoomModels } from '../../models/useRoomModels';
+import { resolveCompactThreadParticipantModels } from './compactThreadParticipantModel';
 
 const PREVIEW_TEXT_LIMIT = 96;
 
@@ -165,15 +167,18 @@ const getCompactThreadParticipants = ({
   mx,
   useAuthentication,
   participantIds,
+  participantModels,
 }: {
   room: Room;
   mx: MatrixClient;
   useAuthentication: boolean;
   participantIds: string[];
+  participantModels?: ReturnType<typeof resolveCompactThreadParticipantModels>;
 }): ThreadParticipantViewModel[] =>
-  participantIds.map((userId) => {
+  participantIds.map((userId, index) => {
     const displayName = getMemberDisplayName(room, userId) ?? getMxIdLocalPart(userId) ?? userId;
     const avatarMxc = getMemberAvatarMxc(room, userId);
+    const model = participantModels?.[index];
 
     return {
       userId,
@@ -181,20 +186,26 @@ const getCompactThreadParticipants = ({
       avatarUrl: avatarMxc
         ? (mxcUrlToHttp(mx, avatarMxc, useAuthentication, 32, 32, 'crop') ?? undefined)
         : undefined,
+      ...(model && { model }),
     };
   });
 
 /** The thread a fork was made from, read from its root when the room holds it. */
-export const getForkedFrom = (room: Room, threadRootId: string): ThreadForkRef | undefined => {
-  const rootEvent = getThreadRootCandidate(room, threadRootId);
-  return rootEvent ? parseThreadForkRef(rootEvent.getOriginalContent()) : undefined;
-};
+export const getForkedFrom = (
+  room: Room,
+  threadRootId: string,
+  rootEvent = getThreadRootCandidate(room, threadRootId) ?? null
+): ThreadForkRef | undefined =>
+  rootEvent ? parseThreadForkRef(rootEvent.getOriginalContent()) : undefined;
 
 type BuildCompactThreadCardViewModelFromRecordOptions = {
   record: ThreadRecord;
   room: Room;
   /** The thread it was forked from (`getForkedFrom`), for a fork. */
   forkedFrom?: ThreadForkRef;
+  /** Null when the caller already looked for the root and the SDK does not have it. */
+  rootEvent?: MatrixEvent | null;
+  participantModels?: ReturnType<typeof resolveCompactThreadParticipantModels>;
   now?: number;
   currentUserId?: string;
   mx: MatrixClient;
@@ -207,6 +218,8 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   record,
   room,
   forkedFrom,
+  rootEvent,
+  participantModels,
   now,
   currentUserId,
   mx,
@@ -238,7 +251,10 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   // Without a known reply the card previews the root, so it names the root's sender.
   const previewsRoot = !replyPreviewText && !!rootPreviewText;
   const previewSenderId = previewsRoot
-    ? getThreadRootCandidate(room, record.threadRootId)?.getSender()
+    ? (rootEvent === undefined
+        ? getThreadRootCandidate(room, record.threadRootId)
+        : rootEvent
+      )?.getSender()
     : lastSenderId;
   const lastSenderName =
     (previewSenderId ? getMemberDisplayName(room, previewSenderId) : undefined) ??
@@ -298,6 +314,7 @@ export const buildCompactThreadCardViewModelFromRecord = ({
       mx,
       useAuthentication,
       participantIds: presentation.participantIds,
+      participantModels,
     }),
     tags: status.tags,
     isResolved: status.isResolved,
@@ -356,6 +373,7 @@ export const useCompactThreadCardViewModels = ({
   const timezoneOffset = new Date().getTimezoneOffset();
   const useAuthentication = useMediaAuthentication();
   const currentUserId = room ? (mx.getUserId() ?? undefined) : undefined;
+  const roomModels = useRoomModels(mx, room?.roomId);
   const roomState = room?.currentState;
   const memberVersion = getMemberVersion(roomState);
   const now = useSnoozeNow(
@@ -401,7 +419,16 @@ export const useCompactThreadCardViewModels = ({
       const record = threadRecordMap.get(threadRootId);
       if (!record) return;
 
-      const forkedFrom = getForkedFrom(room, threadRootId);
+      const rootEvent = getThreadRootCandidate(room, threadRootId);
+      const forkedFrom = getForkedFrom(room, threadRootId, rootEvent ?? null);
+      const participantModels = resolveCompactThreadParticipantModels(
+        room,
+        threadRootId,
+        rootEvent,
+        record.presentation.participantIds,
+        currentUserId,
+        roomModels
+      );
       const inputSignature = JSON.stringify([
         record.roomId,
         record.threadRootId,
@@ -410,6 +437,7 @@ export const useCompactThreadCardViewModels = ({
         classifyThreadWorkflow(record.status, now),
         // Read from the SDK room, which may not hold the root yet when the record is built.
         forkedFrom,
+        participantModels,
       ]);
       const cached = previousCache?.models.get(threadRootId);
       // Scheduled labels read the clock; keep their existing refresh cadence.
@@ -427,6 +455,8 @@ export const useCompactThreadCardViewModels = ({
         record,
         room,
         forkedFrom,
+        rootEvent: rootEvent ?? null,
+        participantModels,
         now,
         currentUserId,
         mx,
@@ -458,6 +488,7 @@ export const useCompactThreadCardViewModels = ({
     mx,
     now,
     room,
+    roomModels,
     roomState,
     t,
     threadRecordMap,
