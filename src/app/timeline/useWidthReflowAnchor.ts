@@ -98,6 +98,7 @@ export const useWidthReflowAnchor = ({
     listTop: number;
     scrollTop: number;
     itemCount: number;
+    getItemKey: TimelineVirtualizer['options']['getItemKey'];
     settled: boolean;
   }>(undefined);
   const expectedScrollTop = useRef(0);
@@ -387,7 +388,7 @@ export const useWidthReflowAnchor = ({
       const last = lastHeldAdjustment.current;
       const sizeVersion = internal?.itemSizeCacheVersion ?? 0;
       const listTop = committedListTopRef.current;
-      const itemCount = v.options.count;
+      const { count: itemCount, getItemKey } = v.options;
       const settled = Boolean(session.settled);
       if (
         target !== undefined &&
@@ -399,6 +400,7 @@ export const useWidthReflowAnchor = ({
           last.listTop !== listTop ||
           last.scrollTop !== before ||
           last.itemCount !== itemCount ||
+          last.getItemKey !== getItemKey ||
           last.settled !== settled) &&
         internal?.applyScrollAdjustment?.(target - logicalTop)
       ) {
@@ -409,6 +411,7 @@ export const useWidthReflowAnchor = ({
           listTop,
           scrollTop: before,
           itemCount,
+          getItemKey,
           settled,
         };
         requestCommit();

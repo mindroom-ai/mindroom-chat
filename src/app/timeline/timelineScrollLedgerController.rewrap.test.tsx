@@ -83,9 +83,9 @@ const mount = (history = false) => {
   const commits: boolean[] = [];
   const inRowReport: boolean[] = [];
   const heldLists: (readonly [held: boolean, height: string, rows: number])[] = [];
-  const release = vi.fn();
   function Harness({ afterCommit }: { afterCommit?: (rerender: () => void) => void }) {
     const [, setTick] = useState(0);
+    const rerender = () => setTick((n) => n + 1);
     const controller = useTimelineScrollLedgerController({
       estimateSize: () => 100,
       getItemKey: (index) => index,
@@ -101,14 +101,14 @@ const mount = (history = false) => {
       contentRef: controller.virtualInnerRef,
       latestAtTop: true,
       startAligned: true,
-      forceRender: release,
+      forceRender: rerender,
     });
     useLayoutEffect(() => {
       commits.push(rewrapped);
       inRowReport.push(reported);
       const inner = controller.virtualInnerRef.current!;
       heldLists.push([listHeightHeld, inner.style.height, inner.childElementCount]);
-      afterCommit?.(() => setTick((n) => n + 1));
+      afterCommit?.(rerender);
     });
     return (
       <div ref={controller.virtualInnerRef} style={{ height: listHeight }}>
@@ -179,7 +179,6 @@ const mount = (history = false) => {
     heldLists,
     layout,
     measure,
-    release,
     reportRows,
     reportScrollArea,
     resized,
@@ -333,32 +332,35 @@ it('does not attribute an explicit resize in a row-observer commit to that obser
   }
 });
 
-it('keeps the old sizer and row set through a nested row-observer commit', async () => {
-  const { callbackReturns, commit, correct, heldLists, measure, release, unmount } = mount();
-  const total = vi.spyOn(virtualizer, 'getTotalSize').mockReturnValue(4050);
-  const items = vi
-    .spyOn(virtualizer, 'getVirtualItems')
-    .mockReturnValue(virtualizer.measurementsCache.slice(0, 2));
-  try {
-    measure();
-    correct({ end: 3900, index: 38 }, 50);
-    let nested = false;
-    commit((rerender) => {
-      if (nested) return;
-      nested = true;
-      rerender();
-    });
-    expect(heldLists).toEqual([
-      [true, '4000px', 1],
-      [true, '4000px', 1],
-    ]);
-    expect(release).toHaveBeenCalled();
-    await callbackReturns();
-    commit(); // Flush the follow-up render requested by useHeldRowsLayout.
-    expect(heldLists.at(-1)).toEqual([false, '4050px', 2]);
-  } finally {
-    unmount();
-    total.mockRestore();
-    items.mockRestore();
+it.each([
+  { row: 'a row before the end', index: 38, held: true },
+  { row: 'only the last row', index: 39, held: false },
+])(
+  'holds the sizer and row set across nested commits only when a sibling moves ($row grows)',
+  async ({ index, held }) => {
+    const { callbackReturns, commit, correct, heldLists, measure, unmount } = mount();
+    const total = vi.spyOn(virtualizer, 'getTotalSize').mockReturnValue(4050);
+    const items = vi
+      .spyOn(virtualizer, 'getVirtualItems')
+      .mockReturnValue(virtualizer.measurementsCache.slice(0, 2));
+    try {
+      measure();
+      correct({ end: (index + 1) * 100, index }, 50);
+      let nested = false;
+      commit((rerender) => {
+        if (nested) return;
+        nested = true;
+        rerender();
+      });
+      const released = [false, '4050px', 2];
+      const duringReport = held ? [true, '4000px', 1] : released;
+      expect(heldLists).toEqual([duringReport, duringReport]);
+      await callbackReturns();
+      if (held) await vi.waitFor(() => expect(heldLists.at(-1)).toEqual(released));
+    } finally {
+      unmount();
+      total.mockRestore();
+      items.mockRestore();
+    }
   }
-});
+);

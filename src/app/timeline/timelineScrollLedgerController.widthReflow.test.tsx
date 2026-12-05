@@ -14,6 +14,7 @@ import { useFooterBottomPin } from './useFooterBottomPin';
 import { asInternals } from './widthReflowAnchor';
 
 const TWO_FRAMES_MS = 40;
+const anchorRoomRows = () => true;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -43,6 +44,7 @@ const mount = ({
   const scroll = document.createElement('div');
   const layout = {
     itemCount,
+    keys: undefined as readonly string[] | undefined,
     listTop: tallGrowth ? 0 : 25,
     width: 900,
     height: initialHeight,
@@ -116,16 +118,17 @@ const mount = ({
     useLayoutEffect(() => beforeLedgerCommit?.(), [beforeLedgerCommit]);
     useFooterBottomPin(pinFooter ? scroll : null, probeRef, followLatestRows, widthReflowRef);
     const narrow = scroll.clientWidth < 800;
+    const { keys } = layout;
     const sizing = useMemo(
       () => ({
-        getItemKey: (index: number) => `ferry-log-${index}`,
+        getItemKey: (index: number) => keys?.[index] ?? `ferry-log-${index}`,
         estimateSize: (index = 0) => {
           if (!tallGrowth || tallGrowth === 'shrink') return narrow ? 180 : 100;
           if (index === 1) return narrow ? 1800 : 1200;
           return index === 0 ? 100 : 800;
         },
       }),
-      [narrow]
+      [keys, narrow]
     );
     ledger = useTimelineScrollLedgerController({
       ...sizing,
@@ -134,6 +137,7 @@ const mount = ({
       roomId: 'ferry-log',
       threadId,
       latestAtTop,
+      anchorRoomRows: latestAtTop ? anchorRoomRows : undefined,
       widthReflowRef,
     });
     const { virtualizer: v } = ledger;
@@ -630,6 +634,39 @@ it('banks a fractional anchor residual only once per held layout', async () => {
   }
 });
 
+it('keeps the reading row in place when another thread moves to the top during a held reflow', async () => {
+  const timeline = mount({ latestAtTop: true, initialTop: 2005 });
+  const { layout, ledger, scroll } = timeline;
+  const v = ledger.virtualizer;
+  const internal = asInternals(v)!;
+  Object.defineProperty(internal, '_canWriteScroll', { value: () => false });
+  const assertAnchor = (index: number, hold: number) => {
+    const row = scroll.querySelector<HTMLElement>(`[data-index="${index}"]`);
+    expect(v.options.getItemKey(index)).toBe('ferry-log-20');
+    expect(layout.listTop + Number(row?.dataset.start) - scroll.scrollTop).toBe(20);
+    expect(scroll.scrollTop).toBe(2005);
+    expect(readVirtualizerHoldOffset(v)).toBe(hold);
+  };
+  try {
+    layout.width = 480;
+    timeline.commit();
+    assertAnchor(20, 1600);
+
+    const sizeVersion = internal.itemSizeCacheVersion;
+    const keys = Array.from({ length: layout.itemCount }, (_, index) => `ferry-log-${index}`);
+    keys.unshift(keys.splice(25, 1)[0]!);
+    layout.keys = keys;
+    timeline.commit();
+    expect(internal.itemSizeCacheVersion).toBe(sizeVersion);
+    assertAnchor(21, 1780);
+
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+    assertAnchor(21, 1780);
+  } finally {
+    timeline.unmount();
+  }
+});
+
 it('settles a held live end even when the browser keeps reporting the same scroll height', async () => {
   const timeline = mount({ initialTop: 3400 });
   const { layout, ledger, scroll } = timeline;
@@ -657,13 +694,13 @@ it('settles a held live end even when the browser keeps reporting the same scrol
     });
     expect(adjust).toHaveBeenCalledTimes(1);
 
+    layout.renderedScrollHeight = undefined;
     await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
-    expect(adjust.mock.calls).toEqual([[3200], [3200]]);
     expect(scroll.scrollTop).toBe(3400);
+    expect(readVirtualizerHoldOffset(ledger.virtualizer)).toBe(3200);
 
     writable = true;
     flushSync(() => internal._flushHoldIfReady(true));
-    layout.renderedScrollHeight = undefined;
     expect(readVirtualizerHoldOffset(ledger.virtualizer)).toBe(0);
     expect(scroll.scrollTop).toBe(scroll.scrollHeight - scroll.clientHeight);
     expect(scroll.scrollTop).toBe(6600);

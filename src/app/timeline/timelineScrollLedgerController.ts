@@ -462,6 +462,7 @@ export const useTimelineScrollLedgerController = ({
     // and mounted range held until that whole flush is over.
     if (
       (inRowReportDeliveryRef.current || flushingRowReportRef.current) &&
+      unrenderedRowMoveRef.current &&
       unrenderedInRowReportRef.current &&
       !unrenderedRewrapRef.current
     )
