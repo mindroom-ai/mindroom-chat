@@ -136,6 +136,13 @@ describe('connectWatch', () => {
     }
   );
 
+  it('uses the signed-in account even if the server config names another user', async () => {
+    const { mx } = client({});
+    const send = vi.fn(async (_message: WatchCredentials) => undefined);
+    await connectWatch(mx, send, directRun, { userId: '@other:mindroom.chat' }, () => NOW);
+    expect(send.mock.calls[0]?.[0].userId).toBe('@bas:mindroom.chat');
+  });
+
   it('runs the token request through interactive auth', async () => {
     const getToken: GetToken = async (auth) => {
       if (!auth) throw new Error('needs auth');

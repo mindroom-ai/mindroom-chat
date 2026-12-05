@@ -58,6 +58,7 @@ export const connectWatch = async (
       v: 1,
       kind: 'credentials',
       homeserverUrl: mx.getHomeserverUrl(),
+      userId: mx.getSafeUserId(),
       loginToken: token.login_token,
       expiresAt,
     });
