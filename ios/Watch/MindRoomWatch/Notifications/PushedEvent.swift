@@ -10,14 +10,13 @@ enum PushedEvent {
     case approval(ApprovalCard, actionable: Bool, roomId: String)
     /// The thread's open question.
     case question(Question, roomId: String, threadId: String)
-    case message(senderName: String, text: String, roomId: String, threadId: String)
+    case message(sender: String, senderName: String, text: String, roomId: String, threadId: String)
 
     static let category = "MINDROOM_EVENT"
 
     @MainActor
     static func load(
-        userInfo: [AnyHashable: Any], session: MatrixSession,
-        fallbackTitle: String? = nil, resolveSenderDisplayName: Bool = true
+        userInfo: [AnyHashable: Any], session: MatrixSession, fallbackTitle: String? = nil
     ) async -> PushedEvent? {
         guard let roomId = userInfo["room_id"] as? String, let pushedId = userInfo["event_id"] as? String else { return nil }
         if session.client == nil { await session.restore() }
@@ -80,14 +79,9 @@ enum PushedEvent {
             ? AudioCaption.of(content) ?? String(localized: "Voice message")
             : PlainText.of(markdown: content["body"] as? String ?? "")
         let trimmedSender = sender?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let memberDisplayName: String? = if resolveSenderDisplayName && !trimmedSender.isEmpty && !text.isEmpty {
-            try? await room.memberDisplayName(userId: trimmedSender)
-        } else {
-            nil
-        }
         let senderName = NotificationSenderName.resolve(
-            sender: trimmedSender, memberDisplayName: memberDisplayName, userInfo: userInfo, fallbackTitle: fallbackTitle
+            sender: trimmedSender, memberDisplayName: nil, userInfo: userInfo, fallbackTitle: fallbackTitle
         )
-        return .message(senderName: senderName, text: text, roomId: roomId, threadId: rootId)
+        return .message(sender: trimmedSender, senderName: senderName, text: text, roomId: roomId, threadId: rootId)
     }
 }
