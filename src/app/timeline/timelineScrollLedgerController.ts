@@ -216,7 +216,7 @@ export const useTimelineScrollLedgerController = ({
         queueMicrotask(() => {
           inRowReportMeasureRef.current = false;
           inRowReportDeliveryRef.current = false;
-          if (!flushingRowReportRef.current) activeRowReportHoldRef.current = false;
+          activeRowReportHoldRef.current = false;
           widthUnreportedRef.current = undefined;
           rowRewrappedRef.current = false;
         });

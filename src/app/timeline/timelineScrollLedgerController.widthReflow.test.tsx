@@ -54,8 +54,8 @@ const mount = ({
   scroll.scrollTop = initialTop;
   scroll.style.scrollPaddingTop = tallGrowth ? '0px' : '20px';
   Object.defineProperties(scroll, {
-    clientWidth: { get: () => layout.width },
-    offsetWidth: { get: () => layout.width },
+    clientWidth: { get: () => Math.round(layout.width) },
+    offsetWidth: { get: () => Math.round(layout.width) },
     clientHeight: { get: () => layout.height },
     offsetHeight: { get: () => layout.height },
     scrollHeight: {
@@ -629,6 +629,48 @@ it('banks a fractional anchor residual only once per held layout', async () => {
     expect(adjust.mock.calls).toEqual([[1 / 64], [1 / 64], [1 / 64]]);
     expect(readVirtualizerHoldOffset(ledger.virtualizer)).toBe(3 / 64);
     expect(scroll.scrollTop).toBe(500);
+  } finally {
+    timeline.unmount();
+  }
+});
+
+it('keeps a held inline anchor when a fractional rewrap leaves the row height unchanged', async () => {
+  const timeline = mount({ tallGrowth: 'below', initialTop: 500 });
+  const { layout, ledger, scroll } = timeline;
+  const v = ledger.virtualizer;
+  const internal = asInternals(v)!;
+  Object.defineProperty(internal, '_canWriteScroll', { value: () => false });
+  try {
+    const row = scroll.querySelector<HTMLElement>('[data-index="1"]')!;
+    const link = document.createElement('a');
+    link.textContent = 'Read the harbor log';
+    row.querySelector('li')!.append(link);
+    link.getBoundingClientRect = () => {
+      const offset = layout.width >= 800 ? 440 : layout.width > 480 ? 462 : 484;
+      return new DOMRect(0, Number(row.dataset.start) + offset - scroll.scrollTop, 80, 22);
+    };
+    expect(link.getBoundingClientRect().top).toBe(40);
+    link.click();
+
+    layout.width = 480.25;
+    timeline.commit();
+    timeline.reportWidth();
+    await Promise.resolve();
+    expect(scroll.clientWidth).toBe(480);
+    expect(readVirtualizerHoldOffset(v)).toBe(22);
+    expect(link.getBoundingClientRect().top).toBe(40);
+
+    const rowHeight = row.dataset.size;
+    const sizeVersion = internal.itemSizeCacheVersion;
+    layout.width = 479.875;
+    timeline.reportWidth();
+    await Promise.resolve();
+    expect(scroll.clientWidth).toBe(480);
+    expect(row.dataset.size).toBe(rowHeight);
+    expect(internal.itemSizeCacheVersion).toBe(sizeVersion);
+    expect(scroll.scrollTop).toBe(500);
+    expect(link.getBoundingClientRect().top).toBe(40);
+    expect(readVirtualizerHoldOffset(v)).toBe(44);
   } finally {
     timeline.unmount();
   }
