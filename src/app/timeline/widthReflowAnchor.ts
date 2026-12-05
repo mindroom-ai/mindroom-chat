@@ -96,7 +96,11 @@ export function findMeasurementAtOffset(
   return measurements[low];
 }
 
-const findRow = (measurements: readonly RowMeasurement[], key: VirtualItemKey, index: number) => {
+export const findRow = (
+  measurements: readonly RowMeasurement[],
+  key: VirtualItemKey,
+  index: number
+) => {
   const indexed = measurements[index];
   return indexed?.key === key ? indexed : measurements.find((item) => item.key === key);
 };

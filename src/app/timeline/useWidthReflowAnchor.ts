@@ -13,6 +13,7 @@ import {
   captureWidthReflowSession,
   COLLAPSED_MESSAGE_SELECTOR,
   evictOffscreenItemSizes,
+  findRow,
   findVisibleBlockInRow,
   findWidthReflowRow,
   hasSmoothScroll,
@@ -48,6 +49,26 @@ type Options = {
 };
 
 const SCROLL_READBACK_TOLERANCE_PX = 1.5;
+
+const heldBottomTarget = (
+  v: TimelineVirtualizer,
+  inner: HTMLElement,
+  clientHeight: number,
+  listTop: number
+) => {
+  // Mirror virtual-core's single-lane layout size without its rendered hold or sizer clamp.
+  const { paddingStart, paddingEnd, scrollMargin } = v.options;
+  const last = v.measurementsCache.at(-1);
+  const listHeight = Math.max(0, (last ? last.end - scrollMargin : paddingStart) + paddingEnd);
+  // Measure the content after the list, not viewport slack or the held spacer outside it.
+  const content = inner.parentElement;
+  const padding = content ? Number.parseFloat(getComputedStyle(content).paddingBottom) || 0 : 0;
+  const sibling = inner.nextElementSibling && content?.lastElementChild;
+  const below = sibling
+    ? Math.max(0, sibling.getBoundingClientRect().bottom - inner.getBoundingClientRect().bottom)
+    : 0;
+  return Math.max(0, listTop + listHeight + below + padding - clientHeight);
+};
 
 const clampedBelow = (scroll: HTMLElement, previousTop: number) => {
   if (scroll.scrollTop >= previousTop) return false;
@@ -246,17 +267,34 @@ export const useWidthReflowAnchor = ({
         }
         session.settled = true;
         const pinnedTop = pinsTop(session, latestAtTopRef.current);
+        const liveEndNeedsCorrection = () => {
+          const inner = virtualInnerRef.current;
+          if (canWriteScroll(v) || !inner) return bottomOffset(scroll) - scroll.scrollTop > 1;
+          const target = heldBottomTarget(v, inner, scroll.clientHeight, syncListTop(scroll));
+          return Math.abs(target - (scroll.scrollTop + readVirtualizerHoldOffset(v))) > 0.01;
+        };
         if (
           evicted > 0 ||
           widthChangedFrom(committed.current?.clientWidth ?? 0, scroll.clientWidth) ||
           (session.kind !== 'row' &&
-            (pinnedTop ? scroll.scrollTop !== 0 : bottomOffset(scroll) - scroll.scrollTop > 1))
+            (pinnedTop ? scroll.scrollTop !== 0 : liveEndNeedsCorrection()))
         ) {
           flushSync(requestCommit);
         } else finish(scroll);
       });
     },
-    [clearBlock, clearClick, control, finish, latestAtTopRef, requestCommit, reset, virtualizerRef]
+    [
+      clearBlock,
+      clearClick,
+      control,
+      finish,
+      latestAtTopRef,
+      requestCommit,
+      reset,
+      syncListTop,
+      virtualInnerRef,
+      virtualizerRef,
+    ]
   );
 
   const scroll = getScrollElement();
@@ -289,7 +327,7 @@ export const useWidthReflowAnchor = ({
       v.scrollOffset =
         Math.max(0, committedListTopRef.current + v.getTotalSize() - scroll.clientHeight) +
         readVirtualizerHoldOffset(v);
-    } else return undefined;
+    } else if (canWriteScroll(v)) return undefined;
     return session;
   };
 
@@ -333,6 +371,7 @@ export const useWidthReflowAnchor = ({
     if (earlyClamp && !resettingView && !sessionRef.current && view?.width !== previous.viewWidth)
       return;
     if (syncGeometry) syncListTop(scroll, view?.top);
+    const listTop = committedListTopRef.current;
     committed.current = {
       scroll,
       inner,
@@ -354,32 +393,50 @@ export const useWidthReflowAnchor = ({
     }
     // The new row positions and list height are in the DOM; don't clamp to the old sizer.
     const held = readVirtualizerHoldOffset(v);
-    const before = scroll.scrollTop;
-    const logicalTop = before + held;
+    const logicalTop = scroll.scrollTop + held;
     const pinnedTop = pinsTop(session, latestAtTop);
+    const writable = canWriteScroll(v);
     const elementTop =
       element?.isConnected && inner.contains(element)
         ? element.getBoundingClientRect().top
         : undefined;
     const clip = element?.closest(COLLAPSED_MESSAGE_SELECTOR);
-    const target =
-      session.kind === 'row'
-        ? elementTop !== undefined &&
-          (!clip || !inner.contains(clip) || elementTop < clip.getBoundingClientRect().bottom)
-          ? Math.max(0, logicalTop + elementTop - (view?.top ?? 0) - session.anchorY)
-          : solveWidthReflowOffset(session, v.measurementsCache, committedListTopRef.current)
-        : (pinnedTop ? 0 : bottomOffset(scroll)) + held;
+    let target: number | undefined;
+    if (session.kind === 'row') {
+      if (
+        element &&
+        elementTop !== undefined &&
+        (!clip || !inner.contains(clip) || elementTop < clip.getBoundingClientRect().bottom)
+      ) {
+        const item = findRow(v.measurementsCache, session.key, session.index);
+        const row = (item && v.elementsCache.get(item.key)) ?? element.closest('[data-index]');
+        if (item && row?.isConnected && inner.contains(row) && row.contains(element)) {
+          // The row and link share the same hold transform; only their local gap survives.
+          const offsetInRow = elementTop - row.getBoundingClientRect().top;
+          target = Math.max(0, listTop + item.start + offsetInRow - session.anchorY);
+        } else if (writable) {
+          target = Math.max(0, logicalTop + elementTop - (view?.top ?? 0) - session.anchorY);
+        }
+      }
+      target ??= solveWidthReflowOffset(session, v.measurementsCache, listTop);
+    } else if (pinnedTop || writable) {
+      target = (pinnedTop ? 0 : bottomOffset(scroll)) + held;
+    } else {
+      target = heldBottomTarget(v, inner, clientHeight, listTop);
+    }
     if (target !== undefined) {
       const internal = asInternals(v);
-      if (!canWriteScroll(v)) {
+      if (!writable) {
         // Inertia owns the DOM offset. Replace only the not-yet-applied part of the hold.
         v.scrollOffset = logicalTop;
         if (
           !pinnedTop &&
           Math.abs(target - logicalTop) > 0.01 &&
           internal?.applyScrollAdjustment?.(target - logicalTop)
-        )
+        ) {
           requestCommit();
+          return;
+        }
       } else {
         v.scrollOffset = writeTop(scroll, Math.max(0, target - held)) + held;
       }
