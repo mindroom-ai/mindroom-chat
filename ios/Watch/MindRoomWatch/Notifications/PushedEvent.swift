@@ -3,20 +3,22 @@ import MatrixRustSDK
 import MindRoomWatchKit
 import WatchKit
 
-/// What a MindRoom push is about, read with the watch's own client: the push carries only the room
-/// and event ids (Sygnal's `event_id_only` format, or content the watch cannot read when encrypted).
+/// What a MindRoom push is about, read with the watch's own client using the push's room and event ids.
 /// Its thread is read too, so a notification offers only what the thread screen would.
 enum PushedEvent {
     /// `actionable` when the card waits for this person's decision.
     case approval(ApprovalCard, actionable: Bool, roomId: String)
     /// The thread's open question.
     case question(Question, roomId: String, threadId: String)
-    case message(sender: String, text: String, roomId: String, threadId: String)
+    case message(senderName: String, text: String, roomId: String, threadId: String)
 
     static let category = "MINDROOM_EVENT"
 
     @MainActor
-    static func load(userInfo: [AnyHashable: Any], session: MatrixSession) async -> PushedEvent? {
+    static func load(
+        userInfo: [AnyHashable: Any], session: MatrixSession,
+        fallbackTitle: String? = nil, resolveSenderDisplayName: Bool = true
+    ) async -> PushedEvent? {
         guard let roomId = userInfo["room_id"] as? String, let pushedId = userInfo["event_id"] as? String else { return nil }
         if session.client == nil { await session.restore() }
         guard let client = session.client, let userId = try? client.userId(),
@@ -77,6 +79,15 @@ enum PushedEvent {
         let text = content["msgtype"] as? String == "m.audio"
             ? AudioCaption.of(content) ?? String(localized: "Voice message")
             : PlainText.of(markdown: content["body"] as? String ?? "")
-        return .message(sender: sender ?? "", text: text, roomId: roomId, threadId: rootId)
+        let trimmedSender = sender?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let memberDisplayName: String? = if resolveSenderDisplayName && !trimmedSender.isEmpty && !text.isEmpty {
+            try? await room.memberDisplayName(userId: trimmedSender)
+        } else {
+            nil
+        }
+        let senderName = NotificationSenderName.resolve(
+            sender: trimmedSender, memberDisplayName: memberDisplayName, userInfo: userInfo, fallbackTitle: fallbackTitle
+        )
+        return .message(senderName: senderName, text: text, roomId: roomId, threadId: rootId)
     }
 }

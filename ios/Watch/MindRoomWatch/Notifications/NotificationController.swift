@@ -19,7 +19,7 @@ final class NotificationController: WKUserNotificationHostingController<Notifica
             model.title = title
             model.text = text
             guard let session = MatrixSession.shared else { return }
-            let event = await PushedEvent.load(userInfo: userInfo, session: session)
+            let event = await PushedEvent.load(userInfo: userInfo, session: session, fallbackTitle: title)
             model.event = event
             notificationActions = NotificationActions.actions(for: event)
         }
@@ -47,11 +47,13 @@ struct NotificationView: View {
                 ForEach(question.options, id: \.key) { option in Text("\(option.key) \(option.label)") }
             }
         // A message whose text cannot be read (no key for it yet) keeps the push's own text, with Reply.
-        case let .message(sender, text, _, _) where !text.isEmpty:
+        case let .message(senderName, text, _, _) where !text.isEmpty:
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    AgentMonogram(name: agentName(sender))
-                    Text(agentName(sender)).font(.caption.bold()).foregroundStyle(WatchTheme.tealBright)
+                if !senderName.isEmpty {
+                    HStack(spacing: 5) {
+                        AgentMonogram(name: senderName)
+                        Text(senderName).font(.caption.bold()).foregroundStyle(WatchTheme.tealBright)
+                    }
                 }
                 Text(text)
             }
@@ -83,7 +85,8 @@ enum NotificationActions {
     /// Runs the action the person picked on the notification, with the watch's own client.
     @MainActor
     static func perform(_ identifier: String, userInfo: [AnyHashable: Any]) async {
-        guard let session = MatrixSession.shared, let event = await PushedEvent.load(userInfo: userInfo, session: session),
+        guard let session = MatrixSession.shared,
+              let event = await PushedEvent.load(userInfo: userInfo, session: session, resolveSenderDisplayName: false),
               let client = session.client else {
             // Offline, the event cannot be read: an answer is lost, a tap opens its thread once sync runs.
             if identifier == "open" { OpenThreadRequest.shared.unread = userInfo } else { notSent(userInfo) }
