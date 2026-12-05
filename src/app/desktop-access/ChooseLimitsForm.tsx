@@ -467,7 +467,7 @@ export function ChooseLimitsForm({
               <Text size="T200" priority="400">
                 {dt(
                   'featureUi.desktopAccess.limits.fullAccessAppsNote',
-                  'Full Access includes every app on this Mac, except MindRoom, macOS security apps and password managers.'
+                  'Full Access includes every app on this Mac, except MindRoom and protected macOS apps such as Passwords and Keychain Access.'
                 )}
               </Text>
             ) : loadingApps ? (

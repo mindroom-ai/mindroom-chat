@@ -1488,7 +1488,7 @@ describe('DesktopAccessModal', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Full Access until revoked' }));
 
     const note =
-      'Full Access includes every app on this Mac, except MindRoom, macOS security apps and password managers.';
+      'Full Access includes every app on this Mac, except MindRoom and protected macOS apps such as Passwords and Keychain Access.';
     expect(apps.getByText('Allowed Mac apps')).toBeTruthy();
     expect(apps.getByText(note)).toBeTruthy();
     expect(apps.queryAllByRole('checkbox')).toHaveLength(0);
