@@ -266,7 +266,7 @@ export const useTimelineScrollSetup = ({
   const followLatestRows = useCallback(() => {
     if (latestAtTopRef.current) return;
     const count = scrollToBottomRef.current.count + 1;
-    scrollToBottomRef.current = { count, smooth: false, footerWidthRequest: count };
+    scrollToBottomRef.current = { count, smooth: false, footerPinRequest: count };
   }, [latestAtTopRef, scrollToBottomRef]);
   const widthReflowRef = useRef<WidthReflowControl>({});
   useFooterBottomPin(scroll.scrollElement, footerProbeRef, followLatestRows, widthReflowRef);
@@ -363,7 +363,7 @@ export const timelineFocusBase = (
   shouldApplyThreadBottomPin: (count: number) =>
     list.gesturePins.shouldApplyBottomPin(count) &&
     !(
-      scroll.scrollToBottomRef.current.footerWidthRequest === count &&
+      scroll.scrollToBottomRef.current.footerPinRequest === count &&
       scroll.widthReflowRef.current.ownsHeldOffset?.()
     ),
 });
@@ -398,6 +398,7 @@ export const useTimelineNavReceipts = (
     ReadReceiptInput,
     'atBottomAnchorRef' | 'getScrollElement' | 'hideActivity' | 'mx' | 'room' | 'threadEventsLength'
   > & {
+    clearHoldOffset: () => void;
     eventId?: string;
     prefetchDepth?: number;
     setTimeline?: Dispatch<SetStateAction<Timeline>>;
@@ -424,11 +425,13 @@ export const useTimelineNavReceipts = (
     readUptoEventId: opts.unreadInfo?.readUptoEventId,
   });
   const { widthReflowRef } = scroll;
+  const { clearHoldOffset } = opts;
   const handleJumpToLatest = useCallback(() => {
     widthReflowRef.current.reset?.();
+    clearHoldOffset();
     setFocusItem(undefined);
     showLatestRows();
-  }, [setFocusItem, showLatestRows, widthReflowRef]);
+  }, [clearHoldOffset, setFocusItem, showLatestRows, widthReflowRef]);
   const stopFlick = useFlickStop(scroll.getScrollElement);
   const handleJumpToLatestTap = useCallback(() => {
     stopFlick();

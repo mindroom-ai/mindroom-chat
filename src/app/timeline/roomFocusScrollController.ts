@@ -56,8 +56,8 @@ export type RoomTimelineFocusItem = {
 export type ScrollToBottomState = {
   count: number;
   smooth: boolean;
-  /** The count issued by a footer rewrap, distinct from a jump or a subsequent request. */
-  footerWidthRequest?: number;
+  /** The count issued by the footer observer, distinct from a jump or a subsequent request. */
+  footerPinRequest?: number;
 };
 
 export type RoomFocusScrollControllerOptions = {
