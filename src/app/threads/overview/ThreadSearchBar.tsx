@@ -13,6 +13,7 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { hasOpenOverlay } from '../../lib/openOverlay';
 import { TooltipProvider } from '../../ui/directional';
 import { iconSizeStyle } from '../../ui/iconSize';
 import { threadFilterFreeTextSpan } from '../../event-store/threads/threadFilterDsl';
@@ -99,7 +100,7 @@ export function ThreadSearchBar({
       if (composing(e.nativeEvent)) return;
       e.preventDefault();
       onSubmit?.(e.currentTarget.value);
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' && !hasOpenOverlay()) {
       e.preventDefault();
       e.stopPropagation();
       e.nativeEvent.stopImmediatePropagation();

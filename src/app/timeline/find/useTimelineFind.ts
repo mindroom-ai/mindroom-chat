@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { hasOpenOverlay } from '../../lib/openOverlay';
 import { subscribeLongTextHydration } from '../../matrix/protocol/longText';
 import { getPendingEdits } from '../../matrix/room';
 import { useFindTarget } from '../../shortcuts/findTarget';
@@ -176,19 +177,15 @@ export function useTimelineFind(options: Options) {
     inputRef.current?.focus();
     inputRef.current?.select();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        isComposingKey(event) ||
+        hasOpenOverlay()
+      )
+        return;
       const target = event.target;
-      if (target instanceof Element) {
-        if (target.closest('[data-search-bar], [data-autocomplete-listbox]')) return;
-        // The composer's listbox is a sibling, linked via aria-controls. Its focus trap also
-        // handles Escape on document, so it can run after this listener.
-        const listboxId = target.closest('[aria-controls]')?.getAttribute('aria-controls');
-        if (
-          listboxId &&
-          document.getElementById(listboxId)?.hasAttribute('data-autocomplete-listbox')
-        )
-          return;
-      }
+      if (target instanceof Element && target.closest('[data-search-bar]')) return;
       const ownsFocus = target instanceof Node && paneRef.current?.contains(target);
       if (!ownsFocus && !(lastOpenedPane === paneId && target === document.body)) return;
       event.preventDefault();

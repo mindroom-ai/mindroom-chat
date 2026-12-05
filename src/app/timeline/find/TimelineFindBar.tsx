@@ -2,6 +2,7 @@ import type { KeyboardEvent, RefObject } from 'react';
 import { Icon, Icons, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
+import { hasOpenOverlay } from '../../lib/openOverlay';
 import { ariaShortcut, isComposingKey } from '../../shortcuts/shortcuts';
 import { Chip, IconButton, Surface } from '../../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../../ui/IconTooltip';
@@ -54,7 +55,7 @@ export function TimelineFindBar({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || isComposingKey(event.nativeEvent)) return;
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' && !hasOpenOverlay()) {
       event.preventDefault();
       event.stopPropagation();
       onClose();

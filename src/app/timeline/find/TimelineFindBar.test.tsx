@@ -61,6 +61,10 @@ it('navigates with Enter and Shift+Enter, keeps IME/arrows, and owns Escape', ()
   expect(key('ArrowDown')).toBe(true);
   expect(values.onNext).toHaveBeenCalledOnce();
   expect(values.onPrevious).toHaveBeenCalledOnce();
+  const dialog = render(<div role="dialog" />);
+  expect(key('Escape')).toBe(true);
+  expect(values.onClose).not.toHaveBeenCalled();
+  dialog.unmount();
   const bubble = vi.fn();
   window.addEventListener('keydown', bubble);
   try {

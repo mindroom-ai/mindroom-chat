@@ -91,6 +91,11 @@ it('reveals a hidden search, selects its free text and returns focus to the invo
   fireEvent.compositionEnd(input);
   expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
   expect(flushSearch).not.toHaveBeenCalled();
+  const dialog = render(<div role="dialog" />);
+  expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(true);
+  expect(screen.getByRole('textbox')).toBe(input);
+  expect(flushSearch).not.toHaveBeenCalled();
+  dialog.unmount();
   const roomListener = vi.fn();
   window.addEventListener('keydown', roomListener);
   try {

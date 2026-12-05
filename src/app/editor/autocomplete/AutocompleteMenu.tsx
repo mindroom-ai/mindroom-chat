@@ -113,7 +113,6 @@ export function AutocompleteMenu({ requestClose, headerContent, children }: Auto
               ref={listboxRef}
               id={listboxId}
               role="listbox"
-              data-autocomplete-listbox=""
               aria-labelledby={headingId}
               className={css.AutocompleteMenuItems}
               onFocus={trackFocus}

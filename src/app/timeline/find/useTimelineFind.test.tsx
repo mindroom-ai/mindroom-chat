@@ -167,11 +167,16 @@ it('selects the draft on reopening, consumes Escape before read handlers and res
   const input = screen.getByRole<HTMLInputElement>('textbox');
   expect(input.selectionStart).toBe(0);
   expect(input.selectionEnd).toBe(6);
+  const dialog = render(<div role="dialog" />);
+  expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(true);
+  origin.focus();
+  expect(fireEvent.keyDown(origin, { key: 'Escape' })).toBe(true);
+  expect(screen.getByRole('textbox', { name: 'Find' })).toBe(input);
+  dialog.unmount();
   const read = vi.fn();
   const handleRead = () => read();
   window.addEventListener('keydown', handleRead);
   try {
-    origin.focus();
     expect(fireEvent.keyDown(origin, { key: 'Escape' })).toBe(false);
     expect(read).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(origin);
