@@ -23,11 +23,12 @@ public enum CallServerResolver {
         // An explicit but unusable policy must not fall back to discovery.
         guard !hasAllowlist || !allowed.isEmpty else { return nil }
 
-        let trusted = TrustedAccounts.inRoom(state: state)
+        // As on iPhone, a room roster alone cannot authorize a new API origin.
+        let trusted = hasAllowlist ? TrustedAccounts.inRoom(state: state) : []
         var agents = Set<String>()
         for event in state where event["type"] as? String == "m.room.member" {
             guard let id = event["state_key"] as? String, homeserver(id) == server,
-                  trusted.isEmpty ? id.hasPrefix("@mindroom_") : trusted.contains(id) else { continue }
+                  trusted.isEmpty ? id.lowercased().hasPrefix("@mindroom_") : trusted.contains(id) else { continue }
             if event.content["membership"] as? String == "join" { agents.insert(id) } else { agents.remove(id) }
         }
         guard !agents.isEmpty else { return nil }

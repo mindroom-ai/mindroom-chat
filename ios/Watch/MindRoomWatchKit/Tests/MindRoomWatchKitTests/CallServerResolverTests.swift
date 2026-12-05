@@ -96,7 +96,7 @@ final class CallServerResolverTests: XCTestCase {
         XCTAssertNil(resolve([member(agent)], allowed: [preferredOrigin]))
     }
 
-    func testTrustedRosterSupersedesThePrefixHeuristicAndStillRequiresSameHomeserver() {
+    func testTrustedRosterCanAuthorizePublishersOnlyUnderExplicitPolicy() {
         let router = "@router:example.org"
         let custom = "@custom:example.org"
         let foreign = "@custom:elsewhere.org"
@@ -106,16 +106,21 @@ final class CallServerResolverTests: XCTestCase {
             ["type": "io.mindroom.accounts", "state_key": router, "sender": router,
              "content": ["accounts": [custom, foreign]]],
         ]
-        let state = trust + [member(agent), member(foreign),
-                             published(agent, origin: defaultOrigin, ts: 30),
+        let state = trust + [member(foreign),
                              published(foreign, origin: defaultOrigin, ts: 40),
                              published(router, origin: defaultOrigin, ts: 50)]
-        XCTAssertNil(resolve(state, defaultApiUrl: defaultOrigin, allowed: [preferredOrigin]))
-        XCTAssertNil(CallServerResolver.resolve(state: state, userId: viewer, config: nil))
-        let withTrustedAgent = state + [member(custom), published(custom, origin: preferredOrigin, ts: 10)]
-        let expected = ResolvedCallServer(origin: preferredOrigin, requiresAudienceBinding: true)
-        XCTAssertEqual(resolve(withTrustedAgent, defaultApiUrl: defaultOrigin, allowed: [preferredOrigin]), expected)
-        XCTAssertEqual(CallServerResolver.resolve(state: withTrustedAgent, userId: viewer, config: nil), expected)
+        let withTrustedAgent = state + [member(custom), published(custom, origin: preferredOrigin, ts: 30)]
+        let prefixed = "@MiNdRoOm_dev:example.org"
+        let prefixedState = [member(prefixed), published(prefixed, origin: defaultOrigin, ts: 10)]
+        let unset = WatchServerConfig(userId: viewer, defaultApiUrl: nil, trustedApiOrigins: nil)
+        for config in [nil, unset] {
+            XCTAssertNil(CallServerResolver.resolve(state: withTrustedAgent, userId: viewer, config: config))
+            XCTAssertEqual(CallServerResolver.resolve(state: withTrustedAgent + prefixedState, userId: viewer, config: config),
+                           ResolvedCallServer(origin: defaultOrigin, requiresAudienceBinding: true))
+        }
+        XCTAssertNil(resolve(state + prefixedState, defaultApiUrl: defaultOrigin, allowed: [preferredOrigin]))
+        XCTAssertEqual(resolve(withTrustedAgent + prefixedState, defaultApiUrl: defaultOrigin, allowed: [preferredOrigin]),
+                       ResolvedCallServer(origin: preferredOrigin, requiresAudienceBinding: true))
     }
 
     func testHomeserverComparisonKeepsPortAndIPv6ServerNameIntact() {

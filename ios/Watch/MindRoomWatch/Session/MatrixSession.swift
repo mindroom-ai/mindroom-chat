@@ -96,7 +96,7 @@ final class MatrixSession: ObservableObject {
 
     private func connectNow(_ pending: WaitingCredentials.Pending) async {
         let message = pending.message
-        guard case let .credentials(homeserverUrl, userId, token, _) = message else { return }
+        guard case let .credentials(homeserverUrl, userId, token, _, _) = message else { return }
         // A live session stays until the new one works: stale or repeated credentials must not sign the watch out.
         let signedIn = client != nil
         if TokenLoginRequest.isExpired(message, now: Date()) {
@@ -107,7 +107,7 @@ final class MatrixSession: ObservableObject {
         do {
             let (data, response) = try await URLSession.shared.data(for: TokenLoginRequest.make(homeserverUrl: homeserverUrl, token: token))
             let result = try TokenLoginRequest.parse(data: data, status: (response as? HTTPURLResponse)?.statusCode ?? 0, userId: userId)
-            // Use known policy before exposing the new session, including when replacing a device for this account.
+            // Install the policy from pairing (or a newer staged update) before publishing .signedIn.
             let config = pending.serverConfig ?? ServerConfigStore.load(userId: result.userId)
             // Connecting again replaces the old device, which is logged out on the server: its client is
             // opened first when the credentials came before the app restored it.
