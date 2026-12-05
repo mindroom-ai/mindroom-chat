@@ -11,6 +11,7 @@ import {
 } from './timelineScrollLedgerController';
 import { SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiescence';
 import { useFooterBottomPin } from './useFooterBottomPin';
+import { asInternals } from './widthReflowAnchor';
 
 const TWO_FRAMES_MS = 40;
 
@@ -600,3 +601,73 @@ it.each([
     }
   }
 );
+
+it('banks a fractional anchor residual only once per held layout', async () => {
+  const timeline = mount({ tallGrowth: 'below', initialTop: 500 });
+  const { scroll, layout, ledger } = timeline;
+  const internal = asInternals(ledger.virtualizer)!;
+  Object.defineProperty(internal, '_canWriteScroll', { value: () => false });
+  const adjust = vi.spyOn(internal, 'applyScrollAdjustment');
+  try {
+    const line = scroll.querySelector('li')!;
+    line.getBoundingClientRect = () => new DOMRect(0, layout.width < 800 ? 1 / 64 : 0, 80, 22);
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    layout.width = 480;
+    expect(timeline.commit).not.toThrow();
+    expect(adjust).toHaveBeenCalledExactlyOnceWith(1 / 64);
+    timeline.commit();
+    expect(adjust).toHaveBeenCalledTimes(1);
+
+    flushSync(() => ledger.virtualizer.resizeItem(35, 900));
+    expect(adjust).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+    // Settling evicts the offscreen measurement and allows one final correction.
+    expect(adjust.mock.calls).toEqual([[1 / 64], [1 / 64], [1 / 64]]);
+    expect(readVirtualizerHoldOffset(ledger.virtualizer)).toBe(3 / 64);
+    expect(scroll.scrollTop).toBe(500);
+  } finally {
+    timeline.unmount();
+  }
+});
+
+it('settles a held live end even when the browser keeps reporting the same scroll height', async () => {
+  const timeline = mount({ initialTop: 3400 });
+  const { layout, ledger, scroll } = timeline;
+  const internal = asInternals(ledger.virtualizer) as ReturnType<typeof asInternals> & {
+    _flushHoldIfReady: (sync: boolean) => void;
+  };
+  let writable = false;
+  Object.defineProperty(internal, '_canWriteScroll', { value: () => writable });
+  const adjust = vi.spyOn(internal, 'applyScrollAdjustment');
+  Object.assign(scroll, {
+    scrollTo: ({ top = 0 }: ScrollToOptions) => {
+      scroll.scrollTop = Math.min(top, scroll.scrollHeight - scroll.clientHeight);
+    },
+  });
+  try {
+    layout.width = 480;
+    layout.renderedScrollHeight = 7200;
+    expect(timeline.commit).not.toThrow();
+    expect(adjust).toHaveBeenCalledExactlyOnceWith(3200);
+
+    // A sibling's layout effect restores the panel width before the ledger commits.
+    layout.width = 479;
+    timeline.commit(() => {
+      layout.width = 480;
+    });
+    expect(adjust).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+    expect(adjust.mock.calls).toEqual([[3200], [3200]]);
+    expect(scroll.scrollTop).toBe(3400);
+
+    writable = true;
+    flushSync(() => internal._flushHoldIfReady(true));
+    layout.renderedScrollHeight = undefined;
+    expect(readVirtualizerHoldOffset(ledger.virtualizer)).toBe(0);
+    expect(scroll.scrollTop).toBe(scroll.scrollHeight - scroll.clientHeight);
+    expect(scroll.scrollTop).toBe(6600);
+  } finally {
+    timeline.unmount();
+  }
+});
