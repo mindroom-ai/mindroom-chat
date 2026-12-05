@@ -408,7 +408,9 @@ function Activity({ info }: { info: AiRunInfo }) {
       {speed && (
         <span>
           {t('mindroomUi.messages.mindroomReplyDetails.speed')}{' '}
-          <span className={css.MetaValue}>{speed}</span>
+          <bdi dir="ltr" className={css.MetaValue}>
+            {speed}
+          </bdi>
         </span>
       )}
     </Text>

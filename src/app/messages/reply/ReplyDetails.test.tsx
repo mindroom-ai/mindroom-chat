@@ -582,6 +582,13 @@ describe('ReplyDetails', () => {
     expect(text()).toContain('Speed 68 tok/s');
   });
 
+  it('isolates the speed value from right-to-left text', () => {
+    container.dir = 'rtl';
+    render({ outputTokensPerSecond: 68.4 });
+
+    expect(container.querySelector('bdi[dir="ltr"]')?.textContent).toBe('68 tok/s');
+  });
+
   it('keeps identifiers in collapsed technical details', () => {
     render(reply);
     const details = container.querySelector('details');
