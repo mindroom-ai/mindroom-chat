@@ -184,6 +184,10 @@ export const useTimelineScrollLedgerController = ({
   const rowRewrappedRef = useRef(false);
   const unrenderedRewrapRef = useRef(false);
   const unrenderedInRowReportRef = useRef(false);
+  const inRowReportMeasureRef = useRef(false);
+  const inRowReportDeliveryRef = useRef(false);
+  const flushingRowReportRef = useRef(false);
+  const activeRowReportHoldRef = useRef(false);
   // A row that changes size in view or wraps anew moves sibling rows or the list end, which
   // virtual-core renders in React's next task: render them in a microtask before paint instead.
   const unrenderedRowMoveRef = useRef(false);
@@ -191,12 +195,32 @@ export const useTimelineScrollLedgerController = ({
     if (unrenderedRowMoveRef.current) return;
     unrenderedRowMoveRef.current = true;
     queueMicrotask(() => {
-      if (unrenderedRowMoveRef.current) flushSync(requestCommit);
+      if (unrenderedRowMoveRef.current) {
+        flushingRowReportRef.current = unrenderedInRowReportRef.current;
+        try {
+          flushSync(requestCommit);
+        } finally {
+          flushingRowReportRef.current = false;
+          if (!inRowReportDeliveryRef.current) activeRowReportHoldRef.current = false;
+        }
+      }
       unrenderedRewrapRef.current = false;
     });
   }, [requestCommit]);
   const measureRow = useCallback<typeof measureRowElement>(
     (element, entry, instance) => {
+      inRowReportMeasureRef.current = !!entry;
+      if (entry && !inRowReportDeliveryRef.current) {
+        inRowReportDeliveryRef.current = true;
+        // The browser runs microtasks when the observer's callback returns.
+        queueMicrotask(() => {
+          inRowReportMeasureRef.current = false;
+          inRowReportDeliveryRef.current = false;
+          if (!flushingRowReportRef.current) activeRowReportHoldRef.current = false;
+          widthUnreportedRef.current = undefined;
+          rowRewrappedRef.current = false;
+        });
+      }
       const scrollElement = getScrollElement();
       if (entry && scrollElement && widthUnreportedRef.current === undefined) {
         const reported = reportedWidthRef.current;
@@ -204,11 +228,6 @@ export const useTimelineScrollLedgerController = ({
           reported?.scrollElement === scrollElement &&
           widthChangedFrom(reported.width, scrollElement.getBoundingClientRect().width);
         if (widthUnreportedRef.current) reflow.ensure(scrollElement);
-        // The browser runs microtasks when the observer's callback returns.
-        queueMicrotask(() => {
-          widthUnreportedRef.current = undefined;
-          rowRewrappedRef.current = false;
-        });
       }
       rowRewrappedRef.current = !!entry && !!widthUnreportedRef.current;
       return measureRowElement(element, entry, instance);
@@ -238,6 +257,7 @@ export const useTimelineScrollLedgerController = ({
             reflow.ensure(scrollElement);
             // Not `measureRow`: without an entry it takes the row as not wrapped anew.
             measureMountedRows(instance, () => {
+              inRowReportMeasureRef.current = false;
               rowRewrappedRef.current = true;
             });
             rowRewrappedRef.current = false;
@@ -313,7 +333,8 @@ export const useTimelineScrollLedgerController = ({
   virtualizerRef.current = virtualizer;
   const reflowPlan = plan(
     virtualizer,
-    !unrenderedInRowReportRef.current || unrenderedRewrapRef.current
+    !(unrenderedInRowReportRef.current || activeRowReportHoldRef.current) ||
+      unrenderedRewrapRef.current
   );
   useLayoutEffect(() => commit(virtualizer, reflowPlan));
   const reflowOwnsOffset = reflow.ownsOffset();
@@ -422,12 +443,29 @@ export const useTimelineScrollLedgerController = ({
 
   const measurementCorrectionPxRef = useRef(0);
   const readMeasurementCorrectionPx = useCallback(() => measurementCorrectionPxRef.current, []);
-  const unrenderedRowMove = useCallback(() => unrenderedRowMoveRef.current, []);
+  const unrenderedRowMove = useCallback(
+    () => unrenderedRowMoveRef.current || activeRowReportHoldRef.current,
+    []
+  );
   const unrenderedRewrap = useCallback(() => unrenderedRewrapRef.current, []);
-  // A row measured as it mounts is outside of the observer's report.
-  const unrenderedInRowReport = useCallback(() => unrenderedInRowReportRef.current, []);
+  const unrenderedInRowReport = useCallback(
+    () => unrenderedInRowReportRef.current || activeRowReportHoldRef.current,
+    []
+  );
   const unrenderedRowMovesPxRef = useRef(0);
   useInsertionEffect(() => {
+    // An unchanged entry never calls the adjustment predicate. Don't carry its
+    // provenance into explicit resizes in this commit's layout effects.
+    if (inRowReportMeasureRef.current) rowRewrappedRef.current = false;
+    inRowReportMeasureRef.current = false;
+    // Sibling effects can commit again before the row report returns. Keep the sizer
+    // and mounted range held until that whole flush is over.
+    if (
+      (inRowReportDeliveryRef.current || flushingRowReportRef.current) &&
+      unrenderedInRowReportRef.current &&
+      !unrenderedRewrapRef.current
+    )
+      activeRowReportHoldRef.current = true;
     unrenderedRowMoveRef.current = false;
     unrenderedInRowReportRef.current = false;
     // The render that showed the rows wrapped anew has committed: a later one asks again.
@@ -480,7 +518,9 @@ export const useTimelineScrollLedgerController = ({
       roomLedgerAnchorRef.current = undefined;
     }
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta, instance) => {
-      if (widthUnreportedRef.current !== undefined) unrenderedInRowReportRef.current = true;
+      const inRowReport = inRowReportMeasureRef.current;
+      inRowReportMeasureRef.current = false;
+      if (inRowReport) unrenderedInRowReportRef.current = true;
       const rewrapped = rowRewrappedRef.current;
       rowRewrappedRef.current = false;
       if (rewrapped) unrenderedRewrapRef.current = true;

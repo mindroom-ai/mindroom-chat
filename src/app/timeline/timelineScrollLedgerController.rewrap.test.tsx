@@ -35,7 +35,7 @@ const virtualizer = vi.hoisted(() => ({
   setOptions: () => {},
   shouldAdjustScrollPositionOnItemSizeChange: undefined as unknown,
   getVirtualItems: () => virtualizer.measurementsCache.slice(0, 1),
-  getTotalSize: () => 4000,
+  getTotalSize: (): number => 4000,
   measurementsCache: Array.from({ length: 40 }, (_, index) => ({
     key: index,
     index,

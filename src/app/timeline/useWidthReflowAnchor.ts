@@ -91,6 +91,15 @@ export const useWidthReflowAnchor = ({
     beforeList: Element | null;
   }>(undefined);
   const committedListTopRef = useRef(0);
+  const lastHeldAdjustment = useRef<{
+    session: WidthReflowSession;
+    width: number;
+    sizeVersion: number;
+    listTop: number;
+    scrollTop: number;
+    itemCount: number;
+    settled: boolean;
+  }>(undefined);
   const expectedScrollTop = useRef(0);
   const getKind = useCallback(() => sessionRef.current?.kind, []);
   const ownsOffset = useCallback(
@@ -185,6 +194,7 @@ export const useWidthReflowAnchor = ({
     cancelSettle.current?.();
     cancelSettle.current = undefined;
     sessionRef.current = undefined;
+    lastHeldAdjustment.current = undefined;
     clearClick();
   }, [clearClick]);
   const finish = useCallback(
@@ -369,20 +379,42 @@ export const useWidthReflowAnchor = ({
           ? Math.max(0, logicalTop + elementTop - (view?.top ?? 0) - session.anchorY)
           : solveWidthReflowOffset(session, v.measurementsCache, committedListTopRef.current)
         : (pinnedTop ? 0 : bottomOffset(scroll)) + held;
-    if (target !== undefined) {
+    if (!canWriteScroll(v)) {
+      // Inertia owns the DOM offset. Publishing the hold can change the sizer, but is not
+      // a new layout input and must not by itself request another publication commit.
+      v.scrollOffset = logicalTop;
       const internal = asInternals(v);
-      if (!canWriteScroll(v)) {
-        // Inertia owns the DOM offset. Replace only the not-yet-applied part of the hold.
-        v.scrollOffset = logicalTop;
-        if (
-          !pinnedTop &&
-          Math.abs(target - logicalTop) > 0.01 &&
-          internal?.applyScrollAdjustment?.(target - logicalTop)
-        )
-          requestCommit();
-      } else {
-        v.scrollOffset = writeTop(scroll, Math.max(0, target - held)) + held;
+      const last = lastHeldAdjustment.current;
+      const sizeVersion = internal?.itemSizeCacheVersion ?? 0;
+      const listTop = committedListTopRef.current;
+      const itemCount = v.options.count;
+      const settled = Boolean(session.settled);
+      if (
+        target !== undefined &&
+        !pinnedTop &&
+        Math.abs(target - logicalTop) > 0.01 &&
+        (last?.session !== session ||
+          last.width !== committedWidth ||
+          last.sizeVersion !== sizeVersion ||
+          last.listTop !== listTop ||
+          last.scrollTop !== before ||
+          last.itemCount !== itemCount ||
+          last.settled !== settled) &&
+        internal?.applyScrollAdjustment?.(target - logicalTop)
+      ) {
+        lastHeldAdjustment.current = {
+          session,
+          width: committedWidth,
+          sizeVersion,
+          listTop,
+          scrollTop: before,
+          itemCount,
+          settled,
+        };
+        requestCommit();
       }
+    } else if (target !== undefined) {
+      v.scrollOffset = writeTop(scroll, Math.max(0, target - held)) + held;
     }
     committed.current.scrollTop = scroll.scrollTop;
     if (session.settled) finish(scroll);
