@@ -37,6 +37,7 @@ const mount = ({
   initialWidth = 900,
   footer = 0,
   endAligned,
+  stickyHeaderHeight = 0,
   tallGrowth,
   initialListTop = tallGrowth ? 0 : 25,
 }: {
@@ -50,6 +51,7 @@ const mount = ({
   initialWidth?: number;
   footer?: number;
   endAligned?: { headerHeight: number; contentOffset: number };
+  stickyHeaderHeight?: number;
   tallGrowth?: 'bare' | 'above' | 'below' | 'shrink';
   initialListTop?: number;
 } = {}) => {
@@ -57,12 +59,15 @@ const mount = ({
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
   const scroll = document.createElement('div');
   const topInset = endAligned ? 50 : 0;
-  const { headerHeight = 0, contentOffset = 0 } = endAligned ?? {};
+  const { headerHeight = stickyHeaderHeight, contentOffset = 0 } = endAligned ?? {};
   const listHeight = () =>
     Number.parseFloat(scroll.querySelector<HTMLElement>('[data-list]')?.style.height ?? '') || 0;
   const layout = {
     itemCount,
-    listTop: endAligned ? contentOffset + topInset + headerHeight : initialListTop,
+    listTop:
+      endAligned || stickyHeaderHeight > 0
+        ? contentOffset + topInset + headerHeight
+        : initialListTop,
     width: initialWidth,
     height: initialHeight,
     extraHeight: footer + contentOffset + topInset + headerHeight,
@@ -199,7 +204,7 @@ const mount = ({
         ))}
       </div>
     );
-    return footer || endAligned ? (
+    return footer || endAligned || stickyHeaderHeight > 0 ? (
       <div
         style={{
           display: 'flex',
@@ -217,10 +222,17 @@ const mount = ({
       >
         {headerHeight > 0 && (
           <div
+            style={stickyHeaderHeight > 0 ? { position: 'sticky', top: 0 } : undefined}
             ref={(node) => {
-              if (node)
-                node.getBoundingClientRect = () =>
-                  rect(contentOffset + topInset + alignmentSlack(), headerHeight);
+              if (node) {
+                node.getBoundingClientRect = () => {
+                  const top = contentOffset + topInset + alignmentSlack();
+                  return rect(
+                    stickyHeaderHeight > 0 ? Math.max(top, scroll.scrollTop) : top,
+                    headerHeight
+                  );
+                };
+              }
             }}
           >
             Harbor notice
@@ -892,3 +904,27 @@ it.each([
     }
   }
 );
+
+it('includes the sticky thread header in the held live end after it sticks', async () => {
+  const timeline = mount({ threadId: 'harbor', initialTop: 3550, stickyHeaderHeight: 150 });
+  const { layout, scroll, ledger, widthReflow } = timeline;
+  const v = ledger.virtualizer;
+  try {
+    const inner = ledger.virtualInnerRef.current!;
+    expect(inner.previousElementSibling?.getBoundingClientRect().top).toBe(0);
+    expect(inner.getBoundingClientRect().top).toBe(-3400);
+    expect(scroll.scrollHeight - scroll.clientHeight).toBe(3550);
+
+    Object.defineProperty(v, '_canWriteScroll', { value: () => false });
+    layout.width = 650;
+    timeline.commit();
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+
+    expect(widthReflow.isActive?.()).toBe(false);
+    expect(scroll.scrollTop).toBe(3550);
+    expect(scroll.scrollTop + readVirtualizerHoldOffset(v)).toBe(6750);
+    expect(v.scrollOffset).toBe(6750);
+  } finally {
+    timeline.unmount();
+  }
+});

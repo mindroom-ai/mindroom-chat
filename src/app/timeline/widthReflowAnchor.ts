@@ -25,21 +25,27 @@ export const heldBottomTarget = (
   const content = inner.parentElement;
   if (!content) return Math.max(0, listHeight - scroll.clientHeight);
 
-  // The first and last in-flow tiles share any alignment slack with the list. Measure only
-  // their span outside the list, in addition to the padding and the content box's own offset.
-  const { paddingTop, paddingBottom } = getComputedStyle(content);
-  const padding = (Number.parseFloat(paddingTop) || 0) + (Number.parseFloat(paddingBottom) || 0);
+  const { justifyContent, paddingTop, paddingBottom } = getComputedStyle(content);
+  const padTop = Number.parseFloat(paddingTop) || 0;
+  const padding = padTop + (Number.parseFloat(paddingBottom) || 0);
+  const contentRect = content.getBoundingClientRect();
   const at = inner.getBoundingClientRect();
-  const first = inner.previousElementSibling && content.firstElementChild;
+  // Use the content box to count a sticky header's in-flow space, not its pinned rect.
+  const contentScrollTop = content === scroll ? scroll.scrollTop : 0;
+  let before = Math.max(0, at.top - contentRect.top - padTop + contentScrollTop);
+  if (justifyContent === 'flex-end' && scroll.scrollTop === 0) {
+    // At the top of an end-aligned list, the first child shares the list's alignment slack.
+    const first = inner.previousElementSibling && content.firstElementChild;
+    before = first ? Math.max(0, at.top - first.getBoundingClientRect().top) : 0;
+  }
   const lastSibling = inner.nextElementSibling && content.lastElementChild;
-  const before = first ? Math.max(0, at.top - first.getBoundingClientRect().top) : 0;
   const after = lastSibling
     ? Math.max(0, lastSibling.getBoundingClientRect().bottom - at.bottom)
     : 0;
   const contentTop =
     content === scroll
       ? 0
-      : scroll.scrollTop + content.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+      : scroll.scrollTop + contentRect.top - scroll.getBoundingClientRect().top;
   // The held-end spacer, if present, is outside the content box and does not contribute.
   return Math.max(0, contentTop + padding + before + listHeight + after - scroll.clientHeight);
 };
