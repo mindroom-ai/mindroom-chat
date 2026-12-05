@@ -91,16 +91,6 @@ export const useWidthReflowAnchor = ({
     beforeList: Element | null;
   }>(undefined);
   const committedListTopRef = useRef(0);
-  const lastHeldAdjustment = useRef<{
-    session: WidthReflowSession;
-    width: number;
-    sizeVersion: number;
-    listTop: number;
-    scrollTop: number;
-    itemCount: number;
-    getItemKey: TimelineVirtualizer['options']['getItemKey'];
-    settled: boolean;
-  }>(undefined);
   const expectedScrollTop = useRef(0);
   const getKind = useCallback(() => sessionRef.current?.kind, []);
   const ownsOffset = useCallback(
@@ -195,7 +185,6 @@ export const useWidthReflowAnchor = ({
     cancelSettle.current?.();
     cancelSettle.current = undefined;
     sessionRef.current = undefined;
-    lastHeldAdjustment.current = undefined;
     clearClick();
   }, [clearClick]);
   const finish = useCallback(
@@ -381,42 +370,16 @@ export const useWidthReflowAnchor = ({
           : solveWidthReflowOffset(session, v.measurementsCache, committedListTopRef.current)
         : (pinnedTop ? 0 : bottomOffset(scroll)) + held;
     if (target !== undefined) {
+      const internal = asInternals(v);
       if (!canWriteScroll(v)) {
-        // Inertia owns the DOM offset. Publishing the hold can change the sizer, but is not
-        // a new layout input and must not by itself request another publication commit.
+        // Inertia owns the DOM offset. Replace only the not-yet-applied part of the hold.
         v.scrollOffset = logicalTop;
-        const internal = asInternals(v);
-        const last = lastHeldAdjustment.current;
-        const { viewWidth } = committed.current;
-        const sizeVersion = internal?.itemSizeCacheVersion ?? 0;
-        const listTop = committedListTopRef.current;
-        const { count: itemCount, getItemKey } = v.options;
-        const settled = Boolean(session.settled);
         if (
           !pinnedTop &&
           Math.abs(target - logicalTop) > 0.01 &&
-          (last?.session !== session ||
-            last.width !== viewWidth ||
-            last.sizeVersion !== sizeVersion ||
-            last.listTop !== listTop ||
-            last.scrollTop !== before ||
-            last.itemCount !== itemCount ||
-            last.getItemKey !== getItemKey ||
-            last.settled !== settled) &&
           internal?.applyScrollAdjustment?.(target - logicalTop)
-        ) {
-          lastHeldAdjustment.current = {
-            session,
-            width: viewWidth,
-            sizeVersion,
-            listTop,
-            scrollTop: before,
-            itemCount,
-            getItemKey,
-            settled,
-          };
+        )
           requestCommit();
-        }
       } else {
         v.scrollOffset = writeTop(scroll, Math.max(0, target - held)) + held;
       }

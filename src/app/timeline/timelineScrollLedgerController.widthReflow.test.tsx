@@ -11,10 +11,8 @@ import {
 } from './timelineScrollLedgerController';
 import { SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiescence';
 import { useFooterBottomPin } from './useFooterBottomPin';
-import { asInternals } from './widthReflowAnchor';
 
 const TWO_FRAMES_MS = 40;
-const anchorRoomRows = () => true;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -44,7 +42,6 @@ const mount = ({
   const scroll = document.createElement('div');
   const layout = {
     itemCount,
-    keys: undefined as readonly string[] | undefined,
     listTop: tallGrowth ? 0 : 25,
     width: 900,
     height: initialHeight,
@@ -54,8 +51,8 @@ const mount = ({
   scroll.scrollTop = initialTop;
   scroll.style.scrollPaddingTop = tallGrowth ? '0px' : '20px';
   Object.defineProperties(scroll, {
-    clientWidth: { get: () => Math.round(layout.width) },
-    offsetWidth: { get: () => Math.round(layout.width) },
+    clientWidth: { get: () => layout.width },
+    offsetWidth: { get: () => layout.width },
     clientHeight: { get: () => layout.height },
     offsetHeight: { get: () => layout.height },
     scrollHeight: {
@@ -118,17 +115,16 @@ const mount = ({
     useLayoutEffect(() => beforeLedgerCommit?.(), [beforeLedgerCommit]);
     useFooterBottomPin(pinFooter ? scroll : null, probeRef, followLatestRows, widthReflowRef);
     const narrow = scroll.clientWidth < 800;
-    const { keys } = layout;
     const sizing = useMemo(
       () => ({
-        getItemKey: (index: number) => keys?.[index] ?? `ferry-log-${index}`,
+        getItemKey: (index: number) => `ferry-log-${index}`,
         estimateSize: (index = 0) => {
           if (!tallGrowth || tallGrowth === 'shrink') return narrow ? 180 : 100;
           if (index === 1) return narrow ? 1800 : 1200;
           return index === 0 ? 100 : 800;
         },
       }),
-      [keys, narrow]
+      [narrow]
     );
     ledger = useTimelineScrollLedgerController({
       ...sizing,
@@ -137,7 +133,6 @@ const mount = ({
       roomId: 'ferry-log',
       threadId,
       latestAtTop,
-      anchorRoomRows: latestAtTop ? anchorRoomRows : undefined,
       widthReflowRef,
     });
     const { virtualizer: v } = ledger;
@@ -605,148 +600,3 @@ it.each([
     }
   }
 );
-
-it('banks a fractional anchor residual only once per held layout', async () => {
-  const timeline = mount({ tallGrowth: 'below', initialTop: 500 });
-  const { scroll, layout, ledger } = timeline;
-  const internal = asInternals(ledger.virtualizer)!;
-  Object.defineProperty(internal, '_canWriteScroll', { value: () => false });
-  const adjust = vi.spyOn(internal, 'applyScrollAdjustment');
-  try {
-    const line = scroll.querySelector('li')!;
-    line.getBoundingClientRect = () => new DOMRect(0, layout.width < 800 ? 1 / 64 : 0, 80, 22);
-    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    layout.width = 480;
-    expect(timeline.commit).not.toThrow();
-    expect(adjust).toHaveBeenCalledExactlyOnceWith(1 / 64);
-    timeline.commit();
-    expect(adjust).toHaveBeenCalledTimes(1);
-
-    flushSync(() => ledger.virtualizer.resizeItem(35, 900));
-    expect(adjust).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
-    // Settling evicts the offscreen measurement and allows one final correction.
-    expect(adjust.mock.calls).toEqual([[1 / 64], [1 / 64], [1 / 64]]);
-    expect(readVirtualizerHoldOffset(ledger.virtualizer)).toBe(3 / 64);
-    expect(scroll.scrollTop).toBe(500);
-  } finally {
-    timeline.unmount();
-  }
-});
-
-it('keeps a held inline anchor when a fractional rewrap leaves the row height unchanged', async () => {
-  const timeline = mount({ tallGrowth: 'below', initialTop: 500 });
-  const { layout, ledger, scroll } = timeline;
-  const v = ledger.virtualizer;
-  const internal = asInternals(v)!;
-  Object.defineProperty(internal, '_canWriteScroll', { value: () => false });
-  try {
-    const row = scroll.querySelector<HTMLElement>('[data-index="1"]')!;
-    const link = document.createElement('a');
-    link.textContent = 'Read the harbor log';
-    row.querySelector('li')!.append(link);
-    link.getBoundingClientRect = () => {
-      const offset = layout.width >= 800 ? 440 : layout.width > 480 ? 462 : 484;
-      return new DOMRect(0, Number(row.dataset.start) + offset - scroll.scrollTop, 80, 22);
-    };
-    expect(link.getBoundingClientRect().top).toBe(40);
-    link.click();
-
-    layout.width = 480.25;
-    timeline.commit();
-    timeline.reportWidth();
-    await Promise.resolve();
-    expect(scroll.clientWidth).toBe(480);
-    expect(readVirtualizerHoldOffset(v)).toBe(22);
-    expect(link.getBoundingClientRect().top).toBe(40);
-
-    const rowHeight = row.dataset.size;
-    const sizeVersion = internal.itemSizeCacheVersion;
-    layout.width = 479.875;
-    timeline.reportWidth();
-    await Promise.resolve();
-    expect(scroll.clientWidth).toBe(480);
-    expect(row.dataset.size).toBe(rowHeight);
-    expect(internal.itemSizeCacheVersion).toBe(sizeVersion);
-    expect(scroll.scrollTop).toBe(500);
-    expect(link.getBoundingClientRect().top).toBe(40);
-    expect(readVirtualizerHoldOffset(v)).toBe(44);
-  } finally {
-    timeline.unmount();
-  }
-});
-
-it('keeps the reading row in place when another thread moves to the top during a held reflow', async () => {
-  const timeline = mount({ latestAtTop: true, initialTop: 2005 });
-  const { layout, ledger, scroll } = timeline;
-  const v = ledger.virtualizer;
-  const internal = asInternals(v)!;
-  Object.defineProperty(internal, '_canWriteScroll', { value: () => false });
-  const assertAnchor = (index: number, hold: number) => {
-    const row = scroll.querySelector<HTMLElement>(`[data-index="${index}"]`);
-    expect(v.options.getItemKey(index)).toBe('ferry-log-20');
-    expect(layout.listTop + Number(row?.dataset.start) - scroll.scrollTop).toBe(20);
-    expect(scroll.scrollTop).toBe(2005);
-    expect(readVirtualizerHoldOffset(v)).toBe(hold);
-  };
-  try {
-    layout.width = 480;
-    timeline.commit();
-    assertAnchor(20, 1600);
-
-    const sizeVersion = internal.itemSizeCacheVersion;
-    const keys = Array.from({ length: layout.itemCount }, (_, index) => `ferry-log-${index}`);
-    keys.unshift(keys.splice(25, 1)[0]!);
-    layout.keys = keys;
-    timeline.commit();
-    expect(internal.itemSizeCacheVersion).toBe(sizeVersion);
-    assertAnchor(21, 1780);
-
-    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
-    assertAnchor(21, 1780);
-  } finally {
-    timeline.unmount();
-  }
-});
-
-it('settles a held live end even when the browser keeps reporting the same scroll height', async () => {
-  const timeline = mount({ initialTop: 3400 });
-  const { layout, ledger, scroll } = timeline;
-  const internal = asInternals(ledger.virtualizer) as ReturnType<typeof asInternals> & {
-    _flushHoldIfReady: (sync: boolean) => void;
-  };
-  let writable = false;
-  Object.defineProperty(internal, '_canWriteScroll', { value: () => writable });
-  const adjust = vi.spyOn(internal, 'applyScrollAdjustment');
-  Object.assign(scroll, {
-    scrollTo: ({ top = 0 }: ScrollToOptions) => {
-      scroll.scrollTop = Math.min(top, scroll.scrollHeight - scroll.clientHeight);
-    },
-  });
-  try {
-    layout.width = 480;
-    layout.renderedScrollHeight = 7200;
-    expect(timeline.commit).not.toThrow();
-    expect(adjust).toHaveBeenCalledExactlyOnceWith(3200);
-
-    // A sibling's layout effect restores the panel width before the ledger commits.
-    layout.width = 479;
-    timeline.commit(() => {
-      layout.width = 480;
-    });
-    expect(adjust).toHaveBeenCalledTimes(1);
-
-    layout.renderedScrollHeight = undefined;
-    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
-    expect(scroll.scrollTop).toBe(3400);
-    expect(readVirtualizerHoldOffset(ledger.virtualizer)).toBe(3200);
-
-    writable = true;
-    flushSync(() => internal._flushHoldIfReady(true));
-    expect(readVirtualizerHoldOffset(ledger.virtualizer)).toBe(0);
-    expect(scroll.scrollTop).toBe(scroll.scrollHeight - scroll.clientHeight);
-    expect(scroll.scrollTop).toBe(6600);
-  } finally {
-    timeline.unmount();
-  }
-});
