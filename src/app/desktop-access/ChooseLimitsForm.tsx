@@ -405,7 +405,7 @@ export function ChooseLimitsForm({
         </div>
 
         <div className={css.LimitsSection}>
-          <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
+          <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" wrap="Wrap">
             <Box direction="Column" gap="100">
               <Text size="L400" style={{ fontWeight: 600 }}>
                 {dt('featureUi.desktopAccess.browserControl.sectionTitle', 'Browser Control')}
