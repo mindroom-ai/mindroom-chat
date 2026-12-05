@@ -14,12 +14,14 @@ public struct ResolvedCallServer: Equatable, Sendable {
 public enum CallServerResolver {
     public static func resolve(state: [JSON], userId: String, config: WatchServerConfig?,
                                allowLoopback: Bool = false) -> ResolvedCallServer? {
-        guard let config, config.userId == userId, let server = homeserver(userId) else { return nil }
-        let configuredDefault = config.defaultApiUrl.flatMap { normalizeOrigin($0, allowLoopback: allowLoopback) }
-        var allowed = Set((config.trustedApiOrigins ?? []).compactMap { normalizeOrigin($0, allowLoopback: allowLoopback) })
+        guard let server = homeserver(userId), config == nil || config?.userId == userId else { return nil }
+        let defaultApiUrl = config?.defaultApiUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasAllowlist = config?.trustedApiOrigins != nil || !defaultApiUrl.isEmpty
+        let configuredDefault = normalizeOrigin(defaultApiUrl, allowLoopback: allowLoopback)
+        var allowed = Set((config?.trustedApiOrigins ?? []).compactMap { normalizeOrigin($0, allowLoopback: allowLoopback) })
         if let configuredDefault { allowed.insert(configuredDefault) }
-        // An unset allowlist is not permission to open an origin from room state on Watch.
-        guard !allowed.isEmpty else { return nil }
+        // An explicit but unusable policy must not fall back to discovery.
+        guard !hasAllowlist || !allowed.isEmpty else { return nil }
 
         let trusted = TrustedAccounts.inRoom(state: state)
         var agents = Set<String>()
@@ -34,7 +36,8 @@ public enum CallServerResolver {
             guard event["type"] as? String == "io.mindroom.server", !event.isRedacted,
                   let sender = event["sender"] as? String, sender == event["state_key"] as? String,
                   agents.contains(sender), let value = event.content["api_origin"] as? String,
-                  let origin = normalizeOrigin(value, allowLoopback: allowLoopback), allowed.contains(origin) else { return nil }
+                  let origin = normalizeOrigin(value, allowLoopback: allowLoopback),
+                  !hasAllowlist || allowed.contains(origin) else { return nil }
             return (origin, jsonExactInt(event["origin_server_ts"]) ?? 0)
         }.max { $0.timestamp < $1.timestamp }
 
