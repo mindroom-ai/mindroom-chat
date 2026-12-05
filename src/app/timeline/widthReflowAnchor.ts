@@ -1,4 +1,4 @@
-import type { VirtualItem } from '@tanstack/react-virtual';
+import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
 import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
 
 type VirtualItemKey = VirtualItem['key'];
@@ -12,6 +12,37 @@ export const widthChangedFrom = (previous: number, next: number) =>
   previous > 0 && next > 0 && previous !== next;
 export const bottomOffset = ({ scrollHeight, clientHeight }: Omit<ScrollGeometry, 'scrollTop'>) =>
   Math.max(0, scrollHeight - clientHeight);
+
+export const heldBottomTarget = (
+  v: Pick<Virtualizer<HTMLDivElement, Element>, 'measurementsCache' | 'options'>,
+  scroll: HTMLElement,
+  inner: HTMLElement
+) => {
+  // Mirror virtual-core's single-lane layout size without its rendered hold or sizer clamp.
+  const { paddingStart, paddingEnd, scrollMargin } = v.options;
+  const last = v.measurementsCache.at(-1);
+  const listHeight = Math.max(0, (last ? last.end - scrollMargin : paddingStart) + paddingEnd);
+  const content = inner.parentElement;
+  if (!content) return Math.max(0, listHeight - scroll.clientHeight);
+
+  // The first and last in-flow tiles share any alignment slack with the list. Measure only
+  // their span outside the list, in addition to the padding and the content box's own offset.
+  const { paddingTop, paddingBottom } = getComputedStyle(content);
+  const padding = (Number.parseFloat(paddingTop) || 0) + (Number.parseFloat(paddingBottom) || 0);
+  const at = inner.getBoundingClientRect();
+  const first = inner.previousElementSibling && content.firstElementChild;
+  const lastSibling = inner.nextElementSibling && content.lastElementChild;
+  const before = first ? Math.max(0, at.top - first.getBoundingClientRect().top) : 0;
+  const after = lastSibling
+    ? Math.max(0, lastSibling.getBoundingClientRect().bottom - at.bottom)
+    : 0;
+  const contentTop =
+    content === scroll
+      ? 0
+      : scroll.scrollTop + content.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+  // The held-end spacer, if present, is outside the content box and does not contribute.
+  return Math.max(0, contentTop + padding + before + listHeight + after - scroll.clientHeight);
+};
 
 type VirtualizerInternals = {
   getMeasurements?: () => VirtualItem[];
@@ -96,13 +127,26 @@ export function findMeasurementAtOffset(
   return measurements[low];
 }
 
-export const findRow = (
-  measurements: readonly RowMeasurement[],
-  key: VirtualItemKey,
-  index: number
-) => {
+const findRow = (measurements: readonly RowMeasurement[], key: VirtualItemKey, index: number) => {
   const indexed = measurements[index];
   return indexed?.key === key ? indexed : measurements.find((item) => item.key === key);
+};
+
+export const solveWidthReflowElementOffset = (
+  session: Extract<WidthReflowSession, { kind: 'row' }>,
+  v: Pick<Virtualizer<HTMLDivElement, Element>, 'measurementsCache' | 'elementsCache'>,
+  inner: HTMLElement,
+  element: Element,
+  elementTop: number,
+  listTop: number
+): number | undefined => {
+  const item = findRow(v.measurementsCache, session.key, session.index);
+  const row = (item && v.elementsCache.get(item.key)) ?? element.closest('[data-index]');
+  if (!item || !row?.isConnected || !inner.contains(row) || !row.contains(element))
+    return undefined;
+  // The row and link share the same hold transform; only their local gap survives.
+  const offsetInRow = elementTop - row.getBoundingClientRect().top;
+  return Math.max(0, listTop + item.start + offsetInRow - session.anchorY);
 };
 
 export function findWidthReflowRow(

@@ -13,13 +13,14 @@ import {
   captureWidthReflowSession,
   COLLAPSED_MESSAGE_SELECTOR,
   evictOffscreenItemSizes,
-  findRow,
   findVisibleBlockInRow,
   findWidthReflowRow,
   hasSmoothScroll,
+  heldBottomTarget,
   isPendingClickAnchorValid,
   pinsTop,
   readVirtualizerHoldOffset,
+  solveWidthReflowElementOffset,
   solveWidthReflowOffset,
   TOP_EDGE_TOLERANCE_PX,
   widthChangedFrom,
@@ -31,6 +32,8 @@ import {
 /** Shared by the width anchor and footer, whichever sees the resize first. */
 export type WidthReflowControl = {
   isActive?: () => boolean;
+  ownsHeldOffset?: () => boolean;
+  reset?: () => void;
   onWidthChange?: () => boolean | undefined;
   noteWrite?: (scrollTop: number) => void;
   readWasNearBottom?: () => boolean;
@@ -49,26 +52,6 @@ type Options = {
 };
 
 const SCROLL_READBACK_TOLERANCE_PX = 1.5;
-
-const heldBottomTarget = (
-  v: TimelineVirtualizer,
-  inner: HTMLElement,
-  clientHeight: number,
-  listTop: number
-) => {
-  // Mirror virtual-core's single-lane layout size without its rendered hold or sizer clamp.
-  const { paddingStart, paddingEnd, scrollMargin } = v.options;
-  const last = v.measurementsCache.at(-1);
-  const listHeight = Math.max(0, (last ? last.end - scrollMargin : paddingStart) + paddingEnd);
-  // Measure the content after the list, not viewport slack or the held spacer outside it.
-  const content = inner.parentElement;
-  const padding = content ? Number.parseFloat(getComputedStyle(content).paddingBottom) || 0 : 0;
-  const sibling = inner.nextElementSibling && content?.lastElementChild;
-  const below = sibling
-    ? Math.max(0, sibling.getBoundingClientRect().bottom - inner.getBoundingClientRect().bottom)
-    : 0;
-  return Math.max(0, listTop + listHeight + below + padding - clientHeight);
-};
 
 const clampedBelow = (scroll: HTMLElement, previousTop: number) => {
   if (scroll.scrollTop >= previousTop) return false;
@@ -270,7 +253,7 @@ export const useWidthReflowAnchor = ({
         const liveEndNeedsCorrection = () => {
           const inner = virtualInnerRef.current;
           if (canWriteScroll(v) || !inner) return bottomOffset(scroll) - scroll.scrollTop > 1;
-          const target = heldBottomTarget(v, inner, scroll.clientHeight, syncListTop(scroll));
+          const target = heldBottomTarget(v, scroll, inner);
           return Math.abs(target - (scroll.scrollTop + readVirtualizerHoldOffset(v))) > 0.01;
         };
         if (
@@ -291,7 +274,6 @@ export const useWidthReflowAnchor = ({
       latestAtTopRef,
       requestCommit,
       reset,
-      syncListTop,
       virtualInnerRef,
       virtualizerRef,
     ]
@@ -408,13 +390,8 @@ export const useWidthReflowAnchor = ({
         elementTop !== undefined &&
         (!clip || !inner.contains(clip) || elementTop < clip.getBoundingClientRect().bottom)
       ) {
-        const item = findRow(v.measurementsCache, session.key, session.index);
-        const row = (item && v.elementsCache.get(item.key)) ?? element.closest('[data-index]');
-        if (item && row?.isConnected && inner.contains(row) && row.contains(element)) {
-          // The row and link share the same hold transform; only their local gap survives.
-          const offsetInRow = elementTop - row.getBoundingClientRect().top;
-          target = Math.max(0, listTop + item.start + offsetInRow - session.anchorY);
-        } else if (writable) {
+        target = solveWidthReflowElementOffset(session, v, inner, element, elementTop, listTop);
+        if (target === undefined && writable) {
           target = Math.max(0, logicalTop + elementTop - (view?.top ?? 0) - session.anchorY);
         }
       }
@@ -422,7 +399,7 @@ export const useWidthReflowAnchor = ({
     } else if (pinnedTop || writable) {
       target = (pinnedTop ? 0 : bottomOffset(scroll)) + held;
     } else {
-      target = heldBottomTarget(v, inner, clientHeight, listTop);
+      target = heldBottomTarget(v, scroll, inner);
     }
     if (target !== undefined) {
       const internal = asInternals(v);
@@ -433,10 +410,8 @@ export const useWidthReflowAnchor = ({
           !pinnedTop &&
           Math.abs(target - logicalTop) > 0.01 &&
           internal?.applyScrollAdjustment?.(target - logicalTop)
-        ) {
+        )
           requestCommit();
-          return;
-        }
       } else {
         v.scrollOffset = writeTop(scroll, Math.max(0, target - held)) + held;
       }
@@ -450,6 +425,12 @@ export const useWidthReflowAnchor = ({
     if (!scroll) return undefined;
     if (control) {
       control.isActive = () => !!sessionRef.current;
+      control.ownsHeldOffset = () => {
+        const v = virtualizerRef.current;
+        // The core must publish and release a banked hold even after the width session settles.
+        return readVirtualizerHoldOffset(v) !== 0 || (!!sessionRef.current && !canWriteScroll(v));
+      };
+      control.reset = reset;
       control.onWidthChange = () => {
         ensure(scroll);
         const session = sessionRef.current;
@@ -528,6 +509,8 @@ export const useWidthReflowAnchor = ({
       READER_INTENT_EVENTS.forEach((name) => scroll.removeEventListener(name, reset, true));
       if (control) {
         control.isActive = undefined;
+        control.ownsHeldOffset = undefined;
+        control.reset = undefined;
         control.onWidthChange = undefined;
         control.noteWrite = undefined;
       }

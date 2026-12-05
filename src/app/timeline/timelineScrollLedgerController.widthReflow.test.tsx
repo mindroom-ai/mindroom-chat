@@ -10,6 +10,7 @@ import {
   useTimelineScrollLedgerController,
 } from './timelineScrollLedgerController';
 import { SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiescence';
+import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useFooterBottomPin } from './useFooterBottomPin';
 
 const TWO_FRAMES_MS = 40;
@@ -29,38 +30,49 @@ const mount = ({
   latestAtTop = false,
   threadId,
   pinFooter = false,
+  pinLiveEnd = false,
   initialTop = 0,
   itemCount = 40,
   initialHeight = 600,
   initialWidth = 900,
   footer = 0,
+  endAligned,
   tallGrowth,
   initialListTop = tallGrowth ? 0 : 25,
 }: {
   latestAtTop?: boolean;
   threadId?: string;
   pinFooter?: boolean;
+  pinLiveEnd?: boolean;
   initialTop?: number;
   itemCount?: number;
   initialHeight?: number;
   initialWidth?: number;
   footer?: number;
+  endAligned?: { headerHeight: number; contentOffset: number };
   tallGrowth?: 'bare' | 'above' | 'below' | 'shrink';
   initialListTop?: number;
 } = {}) => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
   const scroll = document.createElement('div');
+  const topInset = endAligned ? 50 : 0;
+  const { headerHeight = 0, contentOffset = 0 } = endAligned ?? {};
+  const listHeight = () =>
+    Number.parseFloat(scroll.querySelector<HTMLElement>('[data-list]')?.style.height ?? '') || 0;
   const layout = {
     itemCount,
-    listTop: initialListTop,
+    listTop: endAligned ? contentOffset + topInset + headerHeight : initialListTop,
     width: initialWidth,
     height: initialHeight,
-    extraHeight: footer,
+    extraHeight: footer + contentOffset + topInset + headerHeight,
     renderedInnerHeight: undefined as number | undefined,
     renderedScrollHeight: undefined as number | undefined,
     rowOrder: undefined as number[] | undefined,
+    acceptsScrollWrites: true,
   };
+  const alignmentSlack = () =>
+    endAligned ? Math.max(0, layout.height - layout.extraHeight - listHeight()) : 0;
   scroll.scrollTop = initialTop;
   scroll.style.scrollPaddingTop = tallGrowth ? '0px' : '20px';
   Object.defineProperties(scroll, {
@@ -70,11 +82,7 @@ const mount = ({
     offsetHeight: { get: () => layout.height },
     scrollHeight: {
       get: () =>
-        layout.renderedScrollHeight ??
-        layout.extraHeight +
-          (Number.parseFloat(
-            scroll.querySelector<HTMLElement>('[data-list]')?.style.height ?? ''
-          ) || 0),
+        layout.renderedScrollHeight ?? layout.extraHeight + listHeight() + alignmentSlack(),
     },
   });
   scroll.getBoundingClientRect = vi.fn(() => new DOMRect(0, 0, layout.width, layout.height));
@@ -106,8 +114,20 @@ const mount = ({
   const getScrollElement = () => scroll;
   const widthReflowRef = { current: {} as WidthReflowControl };
   const probeRef = { current: document.createElement('div') };
-  const followLatestRows = vi.fn();
-  const innerRect = vi.fn(() => new DOMRect(0, layout.listTop - scroll.scrollTop));
+  const scrollToBottomRef = { current: { count: 0, smooth: false } };
+  const followLatestRows = vi.fn(() => {
+    scrollToBottomRef.current.count += 1;
+  });
+  if (pinLiveEnd) {
+    Object.defineProperty(scroll, 'scrollTo', {
+      value: ({ top }: ScrollToOptions) => {
+        if (layout.acceptsScrollWrites) scroll.scrollTop = top ?? 0;
+      },
+    });
+  }
+  const rect = (top: number, height: number) =>
+    new DOMRect(0, top - scroll.scrollTop, layout.width, height);
+  const innerRect = vi.fn(() => rect(layout.listTop + alignmentSlack(), listHeight()));
   const setInner = (node: HTMLDivElement | null) => {
     ledger.virtualInnerRef.current = node;
     if (node) node.getBoundingClientRect = innerRect;
@@ -133,7 +153,8 @@ const mount = ({
       () => ({
         getItemKey: (index: number) => `ferry-log-${rowOrder?.[index] ?? index}`,
         estimateSize: (index = 0) => {
-          if (!tallGrowth || tallGrowth === 'shrink') return narrow ? 180 : 100;
+          if (!tallGrowth || tallGrowth === 'shrink')
+            return narrow ? (endAligned ? 200 : 180) : 100;
           if (index === 1) return narrow ? 1800 : 1200;
           return index === 0 ? 100 : 800;
         },
@@ -151,6 +172,15 @@ const mount = ({
       widthReflowRef,
     });
     const { virtualizer: v } = ledger;
+    useTimelineLiveEnd({
+      surface: pinLiveEnd ? 'room' : undefined,
+      opensAtLatest: pinLiveEnd,
+      scrollElement: pinLiveEnd ? scroll : null,
+      itemCount: layout.itemCount,
+      virtualizer: v,
+      scrollToBottomRef,
+      widthReflowRef,
+    });
     const inner = (
       <div
         data-list=""
@@ -169,7 +199,38 @@ const mount = ({
         ))}
       </div>
     );
-    return footer ? <div style={{ paddingBottom: footer }}>{inner}</div> : inner;
+    return footer || endAligned ? (
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: endAligned ? 'flex-end' : 'flex-start',
+          minHeight: '100%',
+          paddingTop: topInset,
+          paddingBottom: footer,
+        }}
+        ref={(node) => {
+          if (node)
+            node.getBoundingClientRect = () =>
+              rect(contentOffset, scroll.scrollHeight - contentOffset);
+        }}
+      >
+        {headerHeight > 0 && (
+          <div
+            ref={(node) => {
+              if (node)
+                node.getBoundingClientRect = () =>
+                  rect(contentOffset + topInset + alignmentSlack(), headerHeight);
+            }}
+          >
+            Harbor notice
+          </div>
+        )}
+        {inner}
+      </div>
+    ) : (
+      inner
+    );
   }
   const commit = (beforeLedgerCommit?: () => void) =>
     flushSync(() => root.render(<Timeline beforeLedgerCommit={beforeLedgerCommit} />));
@@ -748,6 +809,84 @@ it.each(['frozen sizer', 'shrunk sizer with footer', 'viewport floor with footer
       flushSync(() => core._flushHoldIfReady(true));
       expect(readVirtualizerHoldOffset(v)).toBe(0);
       expect(scroll.scrollTop).toBe(target);
+    } finally {
+      timeline.unmount();
+    }
+  }
+);
+
+it('lets a held reflow settle and hand back the live end without either follow pin clearing it', async () => {
+  const timeline = mount({
+    pinFooter: true,
+    pinLiveEnd: true,
+    initialTop: 3400,
+    initialListTop: 0,
+  });
+  const { layout, scroll, ledger, widthReflow, followLatestRows } = timeline;
+  const v = ledger.virtualizer;
+  const core = v as unknown as HeldCore;
+  let writable = false;
+  try {
+    Object.defineProperty(v, '_canWriteScroll', { value: () => writable });
+    const repin = vi.spyOn(v, 'scrollToIndex');
+    const adjust = vi.spyOn(core, 'applyScrollAdjustment');
+    layout.acceptsScrollWrites = false; // Inertia prevents the live-end command from landing.
+    layout.width = 650;
+    layout.height = 550;
+    timeline.reportFooter();
+    timeline.commit();
+    expect(readVirtualizerHoldOffset(v)).toBe(3250);
+    expect(followLatestRows).not.toHaveBeenCalled();
+    expect(repin).not.toHaveBeenCalled();
+    expect(scroll.scrollTop).toBe(3400);
+
+    layout.height = 500;
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+    expect(widthReflow.isActive?.()).toBe(false);
+    expect(adjust.mock.calls).toEqual([[3250], [50]]);
+    expect(readVirtualizerHoldOffset(v)).toBe(3300);
+    expect(repin).not.toHaveBeenCalled();
+
+    writable = true;
+    layout.acceptsScrollWrites = true;
+    flushSync(() => core._flushHoldIfReady(true));
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+    expect(scroll.scrollTop).toBe(6700);
+    timeline.commit();
+    expect(repin).toHaveBeenCalled();
+    expect(scroll.scrollTop).toBe(6700);
+  } finally {
+    timeline.unmount();
+  }
+});
+
+it.each([
+  { headerHeight: 0, contentOffset: 0, expected: 0 },
+  { headerHeight: 170, contentOffset: 30, expected: 100 },
+])(
+  'counts the $headerHeight px above the list, not flex-end alignment slack',
+  async ({ headerHeight, contentOffset, expected }) => {
+    const timeline = mount({
+      itemCount: 4,
+      initialHeight: 1000,
+      footer: 50,
+      endAligned: { headerHeight, contentOffset },
+    });
+    const { layout, scroll, ledger } = timeline;
+    const v = ledger.virtualizer;
+    try {
+      expect(scroll.scrollHeight).toBe(1000);
+      expect(timeline.innerRect().top).toBe(550); // Both short lists flex-align at the same baseline.
+      Object.defineProperty(v, '_canWriteScroll', { value: () => false });
+      const adjust = vi.spyOn(v as unknown as HeldCore, 'applyScrollAdjustment');
+      layout.renderedInnerHeight = 400;
+      layout.width = 650;
+      timeline.commit();
+      expect(v.measurementsCache.at(-1)?.end).toBe(800);
+      await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+      expect(scroll.scrollTop).toBe(0);
+      expect(readVirtualizerHoldOffset(v)).toBe(expected);
+      expect(adjust.mock.calls).toEqual(expected ? [[expected]] : []);
     } finally {
       timeline.unmount();
     }
