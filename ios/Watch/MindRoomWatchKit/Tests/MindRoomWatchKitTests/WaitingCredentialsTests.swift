@@ -79,14 +79,16 @@ final class WaitingCredentialsTests: XCTestCase {
         XCTAssertEqual(waiting.take(inFront: true)?.serverConfig, config)
     }
 
-    func testReplacingOrClearingCredentialsDropsStagedConfig() {
+    func testReplacingOrClearingCredentialsDropsStagedConfig() throws {
         var waiting = WaitingCredentials()
         let config = WatchServerConfig(userId: "@bas:matrix.example", defaultApiUrl: nil, trustedApiOrigins: [])
         let now = Date(timeIntervalSince1970: 1_900_000_000)
         waiting.received(credentials("a"))
         XCTAssertTrue(waiting.stageServerConfig(config, now: now))
         waiting.received(credentials("b"))
-        XCTAssertNil(waiting.take(inFront: true)?.serverConfig)
+        let replacement = try XCTUnwrap(waiting.take(inFront: true))
+        XCTAssertEqual(replacement.message, credentials("b"))
+        XCTAssertNil(replacement.serverConfig)
         waiting.received(credentials("c"))
         XCTAssertTrue(waiting.stageServerConfig(config, now: now))
         waiting.clear()

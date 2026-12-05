@@ -108,7 +108,8 @@ final class MatrixSession: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: TokenLoginRequest.make(homeserverUrl: homeserverUrl, token: token))
             let result = try TokenLoginRequest.parse(data: data, status: (response as? HTTPURLResponse)?.statusCode ?? 0, userId: userId)
             // Install the policy from pairing (or a newer staged update) before publishing .signedIn.
-            let config = pending.serverConfig ?? ServerConfigStore.load(userId: result.userId)
+            // A new pairing without policy must not inherit the previous device's policy.
+            let config = pending.serverConfig
             // Connecting again replaces the old device, which is logged out on the server: its client is
             // opened first when the credentials came before the app restored it.
             if client != nil || SessionStore.load() != nil {
@@ -129,7 +130,11 @@ final class MatrixSession: ObservableObject {
                 await endSession(logOut: true)
                 throw error
             }
-            if let config { applyServerConfig(config) }
+            if let config {
+                applyServerConfig(config)
+            } else {
+                ServerConfigStore.clear(userId: result.userId)
+            }
             // The iPhone verifies the device by the key the watch names here, not by what the server lists.
             if let deviceKey = await client?.encryption().ed25519Key() {
                 log.notice("reporting the device with key \(deviceKey, privacy: .public)")
