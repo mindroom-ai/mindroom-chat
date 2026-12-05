@@ -398,6 +398,41 @@ describe('openConnectionsPortal', () => {
     expect(getOpenIdToken).toHaveBeenCalledTimes(1);
     expect(target.postMessage).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps portal popups independent when opening a fragment and reopening the named popup', async () => {
+    const named = makeTarget();
+    const fragment = makeTarget();
+    const fake = makeWindow(named);
+    const options = {
+      backendUrl: BACKEND,
+      getOpenIdToken: vi.fn().mockResolvedValue(makeToken(1)),
+      win: fake.win,
+    };
+    const ready = (target: FakeTarget) =>
+      fake.dispatch({
+        data: { type: 'mindroom:connections-ready' },
+        source: target as unknown as MessageEventSource,
+        origin: BACKEND,
+      });
+
+    openConnectionsPortal(options);
+    fake.open.mockReturnValueOnce(fragment);
+    openConnectionsPortal({ ...options, portalPath: '/connections/#model-accounts' });
+    ready(named);
+    await flush();
+    expect(named.postMessage).toHaveBeenCalledTimes(1);
+
+    openConnectionsPortal({ ...options, getOpenIdToken: vi.fn().mockResolvedValue(makeToken(2)) });
+    ready(named);
+    ready(fragment);
+    await flush();
+    expect(named.postMessage).toHaveBeenCalledTimes(2);
+    expect(named.postMessage).toHaveBeenLastCalledWith(
+      { type: 'mindroom:connections-openid', openid_token: makeToken(2) },
+      BACKEND
+    );
+    expect(fragment.postMessage).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('submitConnectionsHandoff', () => {

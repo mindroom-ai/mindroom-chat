@@ -31,8 +31,8 @@ const isReadyMessage = (data: unknown): boolean =>
   data !== null &&
   (data as { type?: unknown }).type === READY_MESSAGE_TYPE;
 
-// Only the latest portal opening may answer ready messages, even when the window is reused.
-let stopPreviousSession: (() => void) | undefined;
+// Reopening a popup replaces its session without stopping other popups.
+const activeSessions = new WeakMap<Window, () => void>();
 
 /**
  * Opens the backend Connections portal and answers its ready message with a Matrix OpenID token.
@@ -62,7 +62,7 @@ export function openConnectionsPortal({
   const target = win.open(portalUrl, portal.hash ? '' : PORTAL_WINDOW_NAME);
   if (!target) return 'blocked';
 
-  stopPreviousSession?.();
+  activeSessions.get(target)?.();
 
   let stopped = false;
   const reply = async (): Promise<void> => {
@@ -85,14 +85,14 @@ export function openConnectionsPortal({
     stopped = true;
     win.removeEventListener('message', onMessage);
     clearInterval(interval);
-    if (stopPreviousSession === stop) stopPreviousSession = undefined;
+    if (activeSessions.get(target) === stop) activeSessions.delete(target);
   };
 
   win.addEventListener('message', onMessage);
   interval = setInterval(() => {
     if (target.closed) stop();
   }, pollMs);
-  stopPreviousSession = stop;
+  activeSessions.set(target, stop);
 
   return 'opened';
 }
