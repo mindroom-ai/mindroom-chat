@@ -97,7 +97,7 @@ public final class CallDiscovery {
                     next.response = nil
                     nextRead = nil
                 } else {
-                    nextRead = clock.now.advanced(by: retryAfter)
+                    nextRead = next.unavailable ? nil : clock.now.advanced(by: retryAfter)
                 }
             }
             if state != next { state = next }

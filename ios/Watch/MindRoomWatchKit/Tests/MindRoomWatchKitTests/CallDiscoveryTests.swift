@@ -144,17 +144,35 @@ final class CallDiscoveryTests: XCTestCase {
 
     @MainActor
     func testManualRefreshKeepsUnboundStateThroughTransientFailureUntilSuccess() async throws {
-        let discovery = CallDiscovery()
+        let discovery = CallDiscovery(retryAfter: .milliseconds(5))
         discovery.useServer(ResolvedCallServer(origin: server.origin, requiresAudienceBinding: true))
-        let unbound = try XCTUnwrap(discovery.refresh { _ in throw CallConnectionError.unboundHomeserver })
-        await unbound.value
+        let unbound = expectation(description: "binding failure published")
+        let subscription = discovery.$state.filter(\.unavailable).first().sink { _ in unbound.fulfill() }
+        let retried = expectation(description: "polling restarted after Retry timed out")
+        retried.isInverted = true
+        let timeout = URLError(.timedOut)
+        var attempts = 0
+        let fetch: CallDiscovery.Fetch = { _ in
+            attempts += 1
+            if attempts == 1 { throw CallConnectionError.unboundHomeserver }
+            if attempts == 3 { retried.fulfill() }
+            throw timeout
+        }
+        let watcher = Task { await discovery.watch(using: fetch) }
+        defer {
+            watcher.cancel()
+            subscription.cancel()
+        }
+        await fulfillment(of: [unbound], timeout: 1)
 
-        let transient = try XCTUnwrap(discovery.refresh { _ in throw URLError(.timedOut) })
+        let transient = try XCTUnwrap(discovery.refresh(using: fetch))
         await transient.value
         XCTAssertTrue(discovery.state.unavailable)
         XCTAssertFalse(discovery.state.offersCalls)
         XCTAssertNil(discovery.state.response)
-        XCTAssertNotNil(discovery.state.error)
+        XCTAssertEqual(discovery.state.error, timeout.localizedDescription)
+        await fulfillment(of: [retried], timeout: 0.1)
+        XCTAssertEqual(attempts, 2)
 
         let recovered = try XCTUnwrap(discovery.refresh { _ in Self.enabled })
         await recovered.value
