@@ -848,7 +848,7 @@ it('lets a held reflow settle and hand back the live end without either follow p
     timeline.reportFooter();
     timeline.commit();
     expect(readVirtualizerHoldOffset(v)).toBe(3250);
-    expect(followLatestRows).not.toHaveBeenCalled();
+    expect(followLatestRows).toHaveBeenCalledOnce();
     expect(repin).not.toHaveBeenCalled();
     expect(scroll.scrollTop).toBe(3400);
 
@@ -924,6 +924,91 @@ it('includes the sticky thread header in the held live end after it sticks', asy
     expect(scroll.scrollTop).toBe(3550);
     expect(scroll.scrollTop + readVirtualizerHoldOffset(v)).toBe(6750);
     expect(v.scrollOffset).toBe(6750);
+  } finally {
+    timeline.unmount();
+  }
+});
+
+it.each([
+  { itemCount: 9, initialTop: 0, hold: 0 },
+  { itemCount: 20, initialTop: 300, hold: 16 },
+])(
+  'clamps a held inline anchor to the unshifted scroll range of an end-aligned room with $itemCount rows',
+  async ({ itemCount, initialTop, hold }) => {
+    const timeline = mount({
+      itemCount,
+      initialTop,
+      initialHeight: 1024,
+      endAligned: { headerHeight: 0, contentOffset: 0 },
+    });
+    const { layout, scroll, ledger, widthReflow } = timeline;
+    const v = ledger.virtualizer;
+    try {
+      const tile = scroll.querySelector<HTMLElement>('[data-index="5"]')!;
+      const link = document.createElement('a');
+      link.textContent = 'Harbor tide chart';
+      tile.append(link);
+      tile.getBoundingClientRect = () =>
+        new DOMRect(0, timeline.innerRect().top + Number(tile.dataset.start), layout.width, 100);
+      link.getBoundingClientRect = () =>
+        new DOMRect(0, tile.getBoundingClientRect().top + (layout.width === 900 ? 12 : 28));
+      const anchorY = link.getBoundingClientRect().top;
+      link.click();
+      Object.defineProperty(v, '_canWriteScroll', { value: () => false });
+      const adjust = vi.spyOn(v as unknown as HeldCore, 'applyScrollAdjustment');
+      layout.width = 850;
+      timeline.commit();
+      await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+
+      expect(widthReflow.isActive?.()).toBe(false);
+      expect(scroll.scrollTop).toBe(initialTop);
+      expect(readVirtualizerHoldOffset(v)).toBe(hold);
+      expect(adjust.mock.calls).toEqual(hold ? [[hold]] : []);
+      expect(link.getBoundingClientRect().top).toBe(anchorY + 16 - hold);
+    } finally {
+      timeline.unmount();
+    }
+  }
+);
+
+it('rearms live follow when the footer observes a held rewrap after the reader wheels to latest', async () => {
+  const timeline = mount({
+    pinFooter: true,
+    pinLiveEnd: true,
+    initialTop: 3400,
+    initialListTop: 0,
+  });
+  const { layout, scroll, ledger, widthReflow } = timeline;
+  const v = ledger.virtualizer;
+  const core = v as unknown as HeldCore;
+  let writable = false;
+  try {
+    scroll.dispatchEvent(new Event('wheel'));
+    const repin = vi.spyOn(v, 'scrollToIndex');
+    timeline.commit();
+    expect(repin).not.toHaveBeenCalled();
+    expect(scroll.scrollTop).toBe(scroll.scrollHeight - scroll.clientHeight);
+
+    Object.defineProperty(v, '_canWriteScroll', { value: () => writable });
+    layout.acceptsScrollWrites = false;
+    layout.width = 650;
+    timeline.reportFooter();
+    timeline.commit();
+    expect(repin).not.toHaveBeenCalled();
+    expect(readVirtualizerHoldOffset(v)).toBe(3200);
+
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+    expect(widthReflow.isActive?.()).toBe(false);
+    writable = true;
+    layout.acceptsScrollWrites = true;
+    flushSync(() => core._flushHoldIfReady(true));
+    expect(scroll.scrollTop).toBe(6600);
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+
+    flushSync(() => v.resizeItem(39, 360));
+    timeline.commit();
+    expect(scroll.scrollHeight - scroll.clientHeight).toBe(6780);
+    expect(scroll.scrollTop).toBe(6780);
   } finally {
     timeline.unmount();
   }

@@ -16,8 +16,8 @@ import {
   findVisibleBlockInRow,
   findWidthReflowRow,
   hasSmoothScroll,
-  heldBottomTarget,
   isPendingClickAnchorValid,
+  measureUnshiftedListLayout,
   pinsTop,
   readVirtualizerHoldOffset,
   solveWidthReflowElementOffset,
@@ -253,7 +253,7 @@ export const useWidthReflowAnchor = ({
         const liveEndNeedsCorrection = () => {
           const inner = virtualInnerRef.current;
           if (canWriteScroll(v) || !inner) return bottomOffset(scroll) - scroll.scrollTop > 1;
-          const target = heldBottomTarget(v, scroll, inner);
+          const { maxScroll: target } = measureUnshiftedListLayout(v, scroll, inner);
           return Math.abs(target - (scroll.scrollTop + readVirtualizerHoldOffset(v))) > 0.01;
         };
         if (
@@ -353,7 +353,6 @@ export const useWidthReflowAnchor = ({
     if (earlyClamp && !resettingView && !sessionRef.current && view?.width !== previous.viewWidth)
       return;
     if (syncGeometry) syncListTop(scroll, view?.top);
-    const listTop = committedListTopRef.current;
     committed.current = {
       scroll,
       inner,
@@ -378,6 +377,9 @@ export const useWidthReflowAnchor = ({
     const logicalTop = scroll.scrollTop + held;
     const pinnedTop = pinsTop(session, latestAtTop);
     const writable = canWriteScroll(v);
+    const layout =
+      !writable && !pinnedTop ? measureUnshiftedListLayout(v, scroll, inner) : undefined;
+    const listTop = layout?.listTop ?? committedListTopRef.current;
     const elementTop =
       element?.isConnected && inner.contains(element)
         ? element.getBoundingClientRect().top
@@ -396,22 +398,18 @@ export const useWidthReflowAnchor = ({
         }
       }
       target ??= solveWidthReflowOffset(session, v.measurementsCache, listTop);
-    } else if (pinnedTop || writable) {
-      target = (pinnedTop ? 0 : bottomOffset(scroll)) + held;
     } else {
-      target = heldBottomTarget(v, scroll, inner);
+      target = layout?.maxScroll ?? (pinnedTop ? 0 : bottomOffset(scroll)) + held;
     }
     if (target !== undefined) {
       const internal = asInternals(v);
       if (!writable) {
         // Inertia owns the DOM offset. Replace only the not-yet-applied part of the hold.
         v.scrollOffset = logicalTop;
-        if (
-          !pinnedTop &&
-          Math.abs(target - logicalTop) > 0.01 &&
-          internal?.applyScrollAdjustment?.(target - logicalTop)
-        )
-          requestCommit();
+        if (layout) {
+          const delta = Math.min(layout.maxScroll, target) - logicalTop;
+          if (Math.abs(delta) > 0.01 && internal?.applyScrollAdjustment?.(delta)) requestCommit();
+        }
       } else {
         v.scrollOffset = writeTop(scroll, Math.max(0, target - held)) + held;
       }

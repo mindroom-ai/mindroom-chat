@@ -68,7 +68,8 @@ export function useFooterBottomPin(
       }
       // Don't promote a reader in history when a widening list shrinks under them.
       const followsRows = pinBottom && rewrapped;
-      if (followsRows && !held) followLatestRows();
+      // Arm the request during a hold too; the consumers defer its scroll write.
+      if (followsRows) followLatestRows();
       if (reflow && rewrapped) readerAtBottom = followsRows;
       else if (!reflow?.isActive?.()) readerAtBottom = followsRows || nearBottom(scroll);
     });

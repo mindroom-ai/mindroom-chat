@@ -13,7 +13,7 @@ export const widthChangedFrom = (previous: number, next: number) =>
 export const bottomOffset = ({ scrollHeight, clientHeight }: Omit<ScrollGeometry, 'scrollTop'>) =>
   Math.max(0, scrollHeight - clientHeight);
 
-export const heldBottomTarget = (
+export const measureUnshiftedListLayout = (
   v: Pick<Virtualizer<HTMLDivElement, Element>, 'measurementsCache' | 'options'>,
   scroll: HTMLElement,
   inner: HTMLElement
@@ -22,12 +22,13 @@ export const heldBottomTarget = (
   const { paddingStart, paddingEnd, scrollMargin } = v.options;
   const last = v.measurementsCache.at(-1);
   const listHeight = Math.max(0, (last ? last.end - scrollMargin : paddingStart) + paddingEnd);
+  const { clientHeight } = scroll;
   const content = inner.parentElement;
-  if (!content) return Math.max(0, listHeight - scroll.clientHeight);
+  if (!content) return { listTop: 0, maxScroll: Math.max(0, listHeight - clientHeight) };
 
   const { justifyContent, paddingTop, paddingBottom } = getComputedStyle(content);
   const padTop = Number.parseFloat(paddingTop) || 0;
-  const padding = padTop + (Number.parseFloat(paddingBottom) || 0);
+  const padBottom = Number.parseFloat(paddingBottom) || 0;
   const contentRect = content.getBoundingClientRect();
   const at = inner.getBoundingClientRect();
   // Use the content box to count a sticky header's in-flow space, not its pinned rect.
@@ -47,7 +48,11 @@ export const heldBottomTarget = (
       ? 0
       : scroll.scrollTop + contentRect.top - scroll.getBoundingClientRect().top;
   // The held-end spacer, if present, is outside the content box and does not contribute.
-  return Math.max(0, contentTop + padding + before + listHeight + after - scroll.clientHeight);
+  const contentHeight = contentTop + padTop + before + listHeight + after + padBottom;
+  const maxScroll = Math.max(0, contentHeight - clientHeight);
+  // End alignment follows the sizer's rendered height. Recover the slack without the hold.
+  const slack = justifyContent === 'flex-end' ? Math.max(0, clientHeight - contentHeight) : 0;
+  return { listTop: contentTop + padTop + slack + before, maxScroll };
 };
 
 type VirtualizerInternals = {
