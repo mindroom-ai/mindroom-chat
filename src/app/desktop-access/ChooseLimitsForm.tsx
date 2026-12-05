@@ -37,6 +37,7 @@ type ChooseLimitsFormProps = {
   needsReconnectForFull?: boolean;
   progressText?: string | null;
   submitLabel?: string;
+  onOpenBrowserSettings?: () => void;
   onRetry?: () => void;
   onSave: (result: ChooseLimitsResult) => void;
   onCancel: () => void;
@@ -184,6 +185,7 @@ export function ChooseLimitsForm({
   needsReconnectForFull,
   progressText,
   submitLabel,
+  onOpenBrowserSettings,
   onRetry,
   onSave,
   onCancel,
@@ -399,6 +401,49 @@ export function ChooseLimitsForm({
             }
             onChange={handleShellApprovalChange}
           />
+        </div>
+
+        <div className={css.LimitsToggleGroup}>
+          <div className={css.LimitsToggleRow}>
+            <Box direction="Column" gap="100">
+              <Text size="T300">
+                {dt('featureUi.desktopAccess.browserControl.sectionTitle', 'Browser Control')}
+              </Text>
+              {config?.state === 'ready' && (
+                <Text size="T200" priority="400">
+                  {snapshot?.status?.browser?.configured
+                    ? dt('featureUi.desktopAccess.browserControl.limitsOn', 'On for this account')
+                    : dt('featureUi.desktopAccess.browserControl.limitsOff', 'Off for this account')}
+                </Text>
+              )}
+              <Text size="T200" priority="400">
+                {onOpenBrowserSettings
+                  ? dt(
+                      'featureUi.desktopAccess.browserControl.limitsOpenNote',
+                      'Opening Settings closes this dialog without saving limits.'
+                    )
+                  : dt(
+                      'featureUi.desktopAccess.browserControl.limitsSetupNote',
+                      'After pairing, manage browser control in Settings → This Mac.'
+                    )}
+              </Text>
+            </Box>
+            {onOpenBrowserSettings && (
+              <Button
+                type="button"
+                size="300"
+                radii="300"
+                variant="Secondary"
+                fill="Soft"
+                disabled={busy}
+                onClick={onOpenBrowserSettings}
+              >
+                <Text size="B300">
+                  {dt('featureUi.desktopAccess.browserControl.limitsOpenSettings', 'Open Settings')}
+                </Text>
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className={css.LimitsSection} data-testid="limits-shared-section">
