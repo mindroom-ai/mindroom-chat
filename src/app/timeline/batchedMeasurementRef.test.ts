@@ -175,6 +175,30 @@ describe('batched virtualizer measurement ref', () => {
     }
   );
 
+  it('carries a synchronous scroll adjustment into the next ref measurement in the commit', async () => {
+    const { virtualizer, mount, dispose } = setup();
+    virtualizer.scrollOffset = 600;
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => true;
+    const onChange = vi.fn();
+    virtualizer.setOptions({ ...virtualizer.options, onChange });
+    const internal = virtualizer as unknown as { _resizeBatch: { sync: boolean } | null };
+    const measure = virtualizer.measureElement;
+    const syncAtMeasurement: (boolean | undefined)[] = [];
+    vi.spyOn(virtualizer, 'measureElement').mockImplementation((node) => {
+      syncAtMeasurement.push(internal._resizeBatch?.sync);
+      measure(node);
+    });
+
+    const ref = createScrollMountMeasurement(virtualizer);
+    mount(0, ref);
+    mount(1, ref);
+    expect(syncAtMeasurement).toEqual([false, true]);
+    expect(onChange).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(virtualizer, true);
+    dispose();
+  });
+
   it('reuses a cached size when a measured row remounts during a scroll', async () => {
     const { virtualizer, mount, dispose } = setup();
     const ref = createBatchedMeasurementRef(createScrollMountMeasurement(virtualizer));
