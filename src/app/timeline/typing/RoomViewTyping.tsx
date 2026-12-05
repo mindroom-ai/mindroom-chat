@@ -432,10 +432,15 @@ function RoomViewTypingActive({
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') cancel();
     };
-    const cancel = restartCssAnimation(stripRef.current, 'data-typing-arriving', ARRIVE_FALLBACK_MS, {
-      animationName: css.arrive,
-      onCleanup: () => document.removeEventListener('visibilitychange', onVisibilityChange),
-    });
+    const cancel = restartCssAnimation(
+      stripRef.current,
+      'data-typing-arriving',
+      ARRIVE_FALLBACK_MS,
+      {
+        animationName: css.arrive,
+        onCleanup: () => document.removeEventListener('visibilitychange', onVisibilityChange),
+      }
+    );
     document.addEventListener('visibilitychange', onVisibilityChange);
     return cancel;
   }, [isEmpty, scope]);

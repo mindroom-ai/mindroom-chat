@@ -35,7 +35,9 @@ export const TypingStrip = style([
     '@media': {
       '(prefers-reduced-motion: no-preference)': {
         selectors: {
-          '&[data-typing-arriving="true"]': { animation: `${arrive} ${ARRIVE_DURATION_MS}ms ease-out` },
+          '&[data-typing-arriving="true"]': {
+            animation: `${arrive} ${ARRIVE_DURATION_MS}ms ease-out`,
+          },
         },
       },
     },

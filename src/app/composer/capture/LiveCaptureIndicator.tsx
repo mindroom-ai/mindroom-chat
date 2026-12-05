@@ -23,18 +23,23 @@ import * as css from './LiveCaptureIndicator.css';
 
 const subscribeToNothing = () => () => undefined;
 
+type LiveCapturePhase = ReturnType<LiveCaptureSession['getSnapshot']>['phase'];
+
 const useLiveCaptureStatus = (session: LiveCaptureSession | undefined) => {
-  const getStatusKey = () => {
+  const subscribe = session?.subscribe ?? subscribeToNothing;
+  const getPhase = (): LiveCapturePhase => session?.getSnapshot().phase ?? 'idle';
+  const getRecovered = (): boolean => {
     const snap = session?.getSnapshot();
-    const recovered = snap && 'recovered' in snap && snap.recovered;
-    return `${snap?.phase ?? 'idle'}\0${recovered ? '1' : '0'}`;
+    return Boolean(snap && 'recovered' in snap && snap.recovered);
   };
-  return useSyncExternalStore(session?.subscribe ?? subscribeToNothing, getStatusKey, getStatusKey);
+  const phase = useSyncExternalStore(subscribe, getPhase, getPhase);
+  const recovered = useSyncExternalStore(subscribe, getRecovered, getRecovered);
+  return { phase, recovered };
 };
 
 const captureTextKeys = (
   kind: LiveCapture['kind'],
-  phase: string | undefined,
+  phase: LiveCapturePhase,
   recovered: boolean
 ) => {
   if (kind === 'voice') {
@@ -120,7 +125,7 @@ export function LiveCaptureIndicator() {
   const { t } = useTranslation();
   const store = useStore();
   const capture = useAtomValue(liveCaptureAtom);
-  const [phase, recovered] = useLiveCaptureStatus(capture?.session).split('\0');
+  const { phase, recovered } = useLiveCaptureStatus(capture?.session);
   const capsulesShown = useAtomValue(liveCaptureCapsulesShownAtom);
   const [error, setError] = useAtom(liveCaptureErrorAtom);
   // The capture whose Discard was pressed here, kept until confirmation finishes deleting it.
@@ -131,7 +136,7 @@ export function LiveCaptureIndicator() {
   const shown = capture !== undefined && capsulesShown === 0 && slot !== null;
   const paused = phase === 'paused' || phase === 'finishing' || phase === 'failed';
   const [statusKey, labelKey = statusKey] = capture
-    ? captureTextKeys(capture.kind, phase, recovered === '1')
+    ? captureTextKeys(capture.kind, phase, recovered)
     : [];
 
   const errorTitle =

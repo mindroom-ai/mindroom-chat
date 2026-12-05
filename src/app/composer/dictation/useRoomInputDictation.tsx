@@ -61,18 +61,14 @@ import {
 } from '../roomInputDrafts';
 import { voiceDraftRestoresAtom } from '../voice/savedVoiceDraft';
 import { DictationClient } from './api';
-import { DictationCapsule, type DictationCapsuleProps } from './DictationCapsule';
+import { ConnectedDictationCapsule, noopSubscribe } from './DictationCapsule';
 import {
   getMountedOwner,
   mergeDictatedDoc,
   registerMountedDictationOwner,
   type CreateVoiceUploadItems,
 } from './dictationSendHandoff';
-import type {
-  DictationSession,
-  DictationSessionOptions,
-  DictationSnapshot,
-} from './dictationSession';
+import type { DictationPhase, DictationSession, DictationSessionOptions } from './dictationSession';
 import { insertDictatedText } from './insertDictatedText';
 import {
   createNativeIOSDictationTranscriber,
@@ -142,72 +138,6 @@ type SessionSelectionRef = {
   readonly session: DictationSession;
   readonly rangeRef: RangeRef;
 };
-
-const IDLE_SNAPSHOT: DictationSnapshot = {
-  phase: 'idle',
-  elapsedMs: 0,
-  waveform: [],
-  sampleCount: 0,
-  pendingUploads: 0,
-  failedSegments: 0,
-  completedSegments: 0,
-  hasPartialText: false,
-  hasVoiceAudio: false,
-  previewText: '',
-  interrupted: false,
-  recovered: false,
-  hasClient: false,
-  errorMessage: undefined,
-};
-
-const getIdleSnapshot = () => IDLE_SNAPSHOT;
-const noopSubscribe = () => () => undefined;
-
-type ConnectedDictationCapsuleProps = Omit<DictationCapsuleProps, 'snapshot'> & {
-  displaySession: DictationSession | undefined;
-  detachedEntry: DetachedDictationSend | undefined;
-  detachedTargetMismatch: boolean;
-  voiceFallbackError: string | undefined;
-  localNotice: string | undefined;
-};
-
-function ConnectedDictationCapsule({
-  displaySession,
-  detachedEntry,
-  detachedTargetMismatch,
-  voiceFallbackError,
-  localNotice,
-  ...props
-}: ConnectedDictationCapsuleProps) {
-  const { t } = useTranslation();
-  const getSnapshot = displaySession?.getSnapshot ?? getIdleSnapshot;
-  const displaySnapshot = useSyncExternalStore(
-    displaySession?.subscribe ?? noopSubscribe,
-    getSnapshot,
-    getSnapshot
-  );
-  const capsuleSnapshot: DictationSnapshot = detachedEntry
-    ? {
-        ...displaySnapshot,
-        phase: detachedEntry.status === 'failed' ? 'failed' : 'finishing',
-        ...(detachedEntry.status === 'failed' && detachedTargetMismatch
-          ? {
-              errorMessage: t('composer.dictation.sendFailedOffTarget', {
-                room: detachedEntry.roomName,
-              }),
-            }
-          : detachedEntry.errorMessage !== undefined
-            ? { errorMessage: detachedEntry.errorMessage }
-            : {}),
-      }
-    : voiceFallbackError && displaySnapshot.phase === 'failed'
-      ? { ...displaySnapshot, errorMessage: voiceFallbackError }
-      : localNotice && displaySnapshot.phase === 'idle' && !displaySnapshot.errorMessage
-        ? { ...displaySnapshot, errorMessage: localNotice }
-        : displaySnapshot;
-
-  return <DictationCapsule {...props} snapshot={capsuleSnapshot} />;
-}
 
 const keepTextFocus = (event: MouseEvent) => event.preventDefault();
 
@@ -378,16 +308,12 @@ export const useRoomInputDictation = ({
   const showingLive = detachedEntry === undefined && liveSession !== undefined;
   const displaySession = detachedEntry?.session ?? liveSession;
   // Only the capsule needs each tick. RoomInput needs the phase and whether to show an idle error.
-  const getControlKey = () => {
-    const snap = displaySession?.getSnapshot() ?? IDLE_SNAPSHOT;
-    return `${snap.phase}\0${snap.errorMessage !== undefined ? '1' : '0'}`;
-  };
-  const [displayPhase = 'idle', errorFlag] = useSyncExternalStore(
-    displaySession?.subscribe ?? noopSubscribe,
-    getControlKey,
-    getControlKey
-  ).split('\0');
-  const hasSessionError = errorFlag === '1';
+  const subscribe = displaySession?.subscribe ?? noopSubscribe;
+  const getPhase = (): DictationPhase => displaySession?.getSnapshot().phase ?? 'idle';
+  const getHasSessionError = (): boolean =>
+    displaySession?.getSnapshot().errorMessage !== undefined;
+  const displayPhase = useSyncExternalStore(subscribe, getPhase, getPhase);
+  const hasSessionError = useSyncExternalStore(subscribe, getHasSessionError, getHasSessionError);
   const livePhase = showingLive ? displayPhase : 'idle';
 
   const clearSelectionRef = useCallback(() => {
@@ -973,7 +899,7 @@ export const useRoomInputDictation = ({
     detachedEntry !== undefined ||
     displayPhase !== 'idle' ||
     hasSessionError ||
-    localNotice !== undefined;
+    Boolean(localNotice);
   const capsule =
     showCapsule || discardTarget !== undefined ? (
       <>

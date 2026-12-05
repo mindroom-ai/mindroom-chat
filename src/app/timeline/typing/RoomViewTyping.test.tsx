@@ -402,8 +402,10 @@ it.each(['animationend', 'fallback timeout', 'document hidden'])(
         vi.advanceTimersByTime(280);
       });
     } else {
-      visibility.mockReturnValue('hidden');
-      document.dispatchEvent(new Event('visibilitychange'));
+      act(() => {
+        visibility.mockReturnValue('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
     }
     expect(strip?.getAttribute('data-typing-arriving')).toBeNull();
 
