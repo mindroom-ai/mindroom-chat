@@ -31,7 +31,7 @@ const isReadyMessage = (data: unknown): boolean =>
   data !== null &&
   (data as { type?: unknown }).type === READY_MESSAGE_TYPE;
 
-// A second click reuses the named window, so only one session may answer its ready messages.
+// Only the latest portal opening may answer ready messages, even when the window is reused.
 let stopPreviousSession: (() => void) | undefined;
 
 /**
@@ -58,7 +58,8 @@ export function openConnectionsPortal({
   const portalUrl = portal.toString();
 
   // No `noopener`: the portal needs `window.opener` to ask for the token.
-  const target = win.open(portalUrl, PORTAL_WINDOW_NAME);
+  // Reusing the window for a hash-only navigation would not restart sign-in.
+  const target = win.open(portalUrl, portal.hash ? '' : PORTAL_WINDOW_NAME);
   if (!target) return 'blocked';
 
   stopPreviousSession?.();

@@ -87,9 +87,7 @@ describe('openConnectionsPortal', () => {
 
   it.each([
     [undefined, '/connections/'],
-    ['/connections/#model-accounts', '/connections/#model-accounts'],
     ['/connections', '/connections/'],
-    ['/connections#model-accounts', '/connections/#model-accounts'],
     ['/connections/egress', '/connections/egress'],
     ['connections/egress', '/connections/egress'],
   ])('opens %s as %s on the backend origin', (portalPath, expectedPath) => {
@@ -106,6 +104,17 @@ describe('openConnectionsPortal', () => {
     expect(fake.open).toHaveBeenCalledTimes(1);
     expect(fake.open).toHaveBeenCalledWith(`${BACKEND}${expectedPath}`, 'mindroom-connections');
   });
+
+  it.each(['/connections/#model-accounts', '/connections#model-accounts'])(
+    'opens %s in a fresh window instead of reusing the named one',
+    (portalPath) => {
+      const fake = makeWindow(makeTarget());
+      const options = { backendUrl: BACKEND, getOpenIdToken: vi.fn(), win: fake.win };
+      openConnectionsPortal(options);
+      openConnectionsPortal({ ...options, portalPath });
+      expect(fake.open).toHaveBeenNthCalledWith(2, `${BACKEND}/connections/#model-accounts`, '');
+    }
+  );
 
   it.each([
     'https://evil.example/connections/',

@@ -102,6 +102,17 @@ describe('AgentConnectLinkFeature', () => {
     expect(mocks.openPortal).toHaveBeenCalledWith('https://app.example.org', { portalPath });
   });
 
+  it.each([CONNECT_PATH, '/connections/#model-accounts'])(
+    'leaves misleading links to %s for message confirmation',
+    (path) => {
+      render();
+      anchor.href = `https://app.example.org${path}`;
+      anchor.textContent = 'https://trusted.example';
+      expect(click().defaultPrevented).toBe(false);
+      expect(mocks.openPortal).not.toHaveBeenCalled();
+    }
+  );
+
   it.each([CONNECT_PATH, '/connections/'])('leaves %s to the browser when blocked', (path) => {
     mocks.openPortal.mockReturnValue('blocked');
     render();

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { isBundledApp } from '../lib/nativeShell';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
+import { linkTextMisleads } from '../rich-text/linkDestination';
 import { connectionsPortalPathname } from './openConnections';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
@@ -56,6 +57,8 @@ export function AgentConnectLinkFeature() {
       if (!(anchor instanceof HTMLAnchorElement)) return;
       const target = agentLinkTarget(anchor.href, latest.current.urls);
       if (!target) return;
+      // Leave misleading links to CheckedMessageLink's confirmation dialog.
+      if (linkTextMisleads(anchor.textContent ?? '', anchor.href)) return;
       const { backendUrl, ...options } = target;
       // A blocked window leaves the click to the browser, which opens the link itself.
       if (latest.current.openPortal(backendUrl, options) === 'opened') {
