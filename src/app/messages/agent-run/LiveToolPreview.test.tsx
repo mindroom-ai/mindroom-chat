@@ -457,7 +457,9 @@ describe('LiveToolPreview', () => {
       'Compare recent release notes'
     );
     expect(elapsed()).toBe('2s');
-    act(() => vi.advanceTimersByTime(2_000));
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
     expect(elapsed()).toBe('4s');
     expect(output()?.className).toBe(css.TerminalOutput.shell);
     expect(output()?.textContent).toBe('line 2\nline 3\nline 4\nline 5');
