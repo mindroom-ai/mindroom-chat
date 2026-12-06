@@ -67,7 +67,12 @@ export const resolveCompactThreadParticipantModels = (
   const participants = new Set(participantIds.filter((userId) => userId !== currentUserId));
   if (!participants.size) return [];
   const catalogs = roomModels?.catalogs ?? [];
-  const overrides = roomModels?.threadOverrides(rootId) ?? [];
+  const overrides = (roomModels?.threadOverrides(rootId) ?? []).flatMap(
+    ({ runtimeId, override }) => {
+      const catalog = catalogs.find(({ runtime }) => runtime.id === runtimeId);
+      return catalog ? [{ catalog, override }] : [];
+    }
+  );
   const pinned: unknown = root?.getOriginalContent()[THREAD_MODEL_KEY];
   const rootCatalog =
     isRecord(pinned) && pinned.version === 1
@@ -174,8 +179,8 @@ export const resolveCompactThreadParticipantModels = (
     )
       return undefined;
 
-    const live = overrides.find((catalog) => manages(catalog, userId));
-    if (live) return catalogModel(live, live.override);
+    const live = overrides.find(({ catalog }) => manages(catalog, userId));
+    if (live) return catalogModel(live.catalog, live.override);
     let latest = reply;
     selections.forEach((signal, catalog) => {
       if (manages(catalog, userId) && newer(signal, latest)) latest = signal;

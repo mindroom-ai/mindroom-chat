@@ -271,8 +271,8 @@ describe('persisted room catalogs', () => {
     const unwatchElsewhere = h.controller.watchRoomModels('!elsewhere:test', elsewhere);
     const closePicker = await h.discover({ selection: { override: 'fast', inherited: [] } });
     expect(h.controller.getRoomModels(roomId)).toHaveLength(1);
-    expect(h.controller.getThreadModelOverrides(roomId, '$root')).toMatchObject([
-      { override: 'fast', agentUserIds: [helper] },
+    expect(h.controller.getThreadModelOverrides(roomId, '$root')).toEqual([
+      { runtimeId: cachedCatalog.runtime.id, override: 'fast' },
     ]);
     expect(passive).toHaveLastReturnedWith(h.controller.getRoomModelVersion(roomId));
     const before = h.controller.getRoomModelVersion(roomId);
@@ -414,6 +414,34 @@ describe('persisted room catalogs', () => {
     expect(inheritedBadge()).toEqual([{ provider: 'anthropic', id: 'claude-example' }]);
     expect(values.get(key)).toContain('gemini-example');
     expect(values.get(key)).not.toContain('claude-example');
+  });
+
+  it('resolves an open thread override against the latest catalog from Settings', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const badges = () =>
+      resolveCompactThreadParticipantModels(h.room, '$root', undefined, [helper], viewer, {
+        roomModel: undefined,
+        catalogs: h.controller.getRoomModels(roomId),
+        threadOverrides: (id) => h.controller.getThreadModelOverrides(roomId, id),
+      });
+    const closeThread = await h.discover({
+      models: [{ key: 'fast', provider: 'google', id: 'gemini-example' }],
+      selection: { override: 'fast', inherited: [] },
+    });
+    expect(badges()).toEqual([{ provider: 'google', id: 'gemini-example' }]);
+
+    const closeSettings = h.controller.subscribeRoomCatalog(h.room, () => {});
+    await flush();
+    h.response(h.request(), {
+      models: [{ key: 'fast', provider: 'openai', id: 'gpt-example' }],
+      selection: { override: null, inherited: [] },
+    });
+    await flush();
+    expect(badges()).toEqual([{ provider: 'openai', id: 'gpt-example' }]);
+    closeSettings();
+    closeThread();
+    expect(badges()).toEqual([undefined]);
   });
 
   it('does not create a passive controller for a minimal client mock', () => {

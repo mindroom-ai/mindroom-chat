@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
 import { threadModelContent } from '../../matrix/protocol/threadModel';
 import type { RoomCatalog } from '../../models/modelCatalogStorage';
+import type { ThreadModelOverride } from '../../models/modelController';
 import { MODEL_RESULT } from '../../models/modelProtocol';
 import { resolveCompactThreadParticipantModels } from './compactThreadParticipantModel';
 
@@ -81,7 +82,7 @@ const resolve = ({
   root?: MatrixEvent;
   catalogs?: RoomCatalog[];
   roomModel?: string;
-  overrides?: Array<RoomCatalog & { override: string }>;
+  overrides?: ThreadModelOverride[];
   summary?: MatrixEvent;
 } = {}) => {
   const room = {
@@ -104,7 +105,7 @@ describe('compact thread participant models', () => {
   it('prefers an existing live thread override to newer-looking replies, results and the root', () => {
     expect(
       resolve({
-        overrides: [{ ...primary, override: 'deep@high' }],
+        overrides: [{ runtimeId: primary.runtime.id, override: 'deep@high' }],
         events: [result(4, 'fast'), reply(5, agent, run(openai!))],
         root: pinned('fast'),
       })
@@ -188,8 +189,8 @@ describe('compact thread participant models', () => {
       resolve({
         ...input,
         overrides: [
-          { ...secondary, override: 'fast' },
-          { ...primary, override: 'deep' },
+          { runtimeId: secondary.runtime.id, override: 'fast' },
+          { runtimeId: primary.runtime.id, override: 'deep' },
         ],
       })
     ).toEqual([anthropic, anthropic, undefined]);

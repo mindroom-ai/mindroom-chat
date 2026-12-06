@@ -57,7 +57,7 @@ export type ModelPickerSnapshot = {
   error?: string;
 };
 type Catalog = { runtime: ModelRuntime; response: ModelCatalogResponse };
-export type ThreadModelOverride = RoomCatalog & { override: string };
+export type ThreadModelOverride = { runtimeId: string; override: string };
 type RootModelDraft = { catalog: Catalog; key: string; level?: ReasoningLevel };
 type Scope = {
   room: Room;
@@ -164,13 +164,12 @@ const mergeRuntimeCatalogs = <T extends RoomCatalog>(
 ): T[] => [
   ...new Map([...previous, ...incoming].map((catalog) => [catalog.runtime.id, catalog])).values(),
 ];
-const badgeCatalogInputs = (catalogs: readonly (RoomCatalog | ThreadModelOverride)[]) =>
+const badgeCatalogInputs = (catalogs: readonly RoomCatalog[]) =>
   catalogs.map((catalog) => [
     catalog.runtime.id,
     catalog.agentUserIds,
     catalog.models.map(({ key, provider, id }) => [key, provider, id]),
     catalog.inherited.map(({ entity, user_id, model, source }) => [entity, user_id, model, source]),
-    'override' in catalog ? catalog.override : null,
   ]);
 const sameBadgeCatalogs = (a: readonly RoomCatalog[], b: readonly RoomCatalog[]): boolean =>
   JSON.stringify(badgeCatalogInputs(a)) === JSON.stringify(badgeCatalogInputs(b));
@@ -362,18 +361,23 @@ export class ModelController {
   private updateThreadOverrides(scope: Scope, catalogs: Iterable<Catalog>, replace: boolean): void {
     if (!scope.threadId) return;
     const previous = scope.threadOverrides ?? [];
-    const current = new Map(
-      (replace ? [] : previous).map((catalog) => [catalog.runtime.id, catalog])
-    );
+    const current = new Map((replace ? [] : previous).map((entry) => [entry.runtimeId, entry]));
     if (scope.listeners.size) {
-      for (const catalog of catalogs) {
-        const { override } = catalog.response.selection;
-        if (override) current.set(catalog.runtime.id, { ...roomCatalogOf(catalog), override });
-        else current.delete(catalog.runtime.id);
+      for (const { runtime, response } of catalogs) {
+        const { override } = response.selection;
+        if (override) current.set(runtime.id, { runtimeId: runtime.id, override });
+        else current.delete(runtime.id);
       }
     }
     const next = [...current.values()];
-    if (sameBadgeCatalogs(previous, next)) return;
+    if (
+      previous.length === next.length &&
+      next.every(
+        ({ runtimeId, override }, index) =>
+          previous[index]?.runtimeId === runtimeId && previous[index]?.override === override
+      )
+    )
+      return;
     scope.threadOverrides = next.length ? next : undefined;
     this.notifyRoomModels(scope.room.roomId);
   }
