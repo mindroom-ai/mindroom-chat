@@ -1145,7 +1145,7 @@ describe('createDesktopControlHud', () => {
     hud.dispose();
   });
 
-  it('makes Stop clickable on the first hover after the HUD moves off a removed display', () => {
+  it('refreshes hit-testing when display removal moves the HUD or warps the cursor', () => {
     const { hud, panel, nearest, ipc, send, cursor, expectState } = makeInteractiveHud();
     document.body.innerHTML = decodeDataUrlHtml(panel.loadURL.mock.lastCall?.[0] ?? '');
     const pill = document.querySelector<HTMLElement>('.pill');
@@ -1174,18 +1174,18 @@ describe('createDesktopControlHud', () => {
       },
       true
     );
-    const hoverStop = () => {
+    const movePointer = (clientX: number, target: EventTarget = window) => {
       const { x, y } = panel.getBounds();
-      Object.assign(cursor, { x: x + 190, y: y + 25 });
-      stop.dispatchEvent(
-        new PointerEvent('pointermove', { bubbles: true, clientX: 190, clientY: 25 })
+      Object.assign(cursor, { x: x + clientX, y: y + 25 });
+      target.dispatchEvent(
+        new PointerEvent('pointermove', { bubbles: true, clientX, clientY: 25 })
       );
     };
     send('drag-start', { screenX: 720, screenY: 52 });
     send('drag-move', { dx: 1900, dy: 950 });
     send('drag-end');
     expect(panel.getBounds()).toMatchObject({ x: 2328, y: 658 });
-    hoverStop();
+    movePointer(190, stop);
     expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
     sendToPreload.mockClear();
 
@@ -1194,13 +1194,26 @@ describe('createDesktopControlHud', () => {
 
     expect(panel.getBounds()).toEqual({ x: 1228, y: 658, width: 224, height: 56 });
     expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
-    hoverStop();
+    movePointer(190, stop);
     expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
     expectState({ collapsed: false });
     expect(sendToPreload).toHaveBeenCalledOnce();
 
     electronMocks.screen.emit('display-metrics-changed');
     expect(sendToPreload).toHaveBeenCalledOnce();
+
+    movePointer(1); // Shadow padding, outside the pill.
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+    const bounds = panel.getBounds();
+    // macOS can warp the cursor onto the pill without a pointermove.
+    Object.assign(cursor, { x: bounds.x + 190, y: bounds.y + 25 });
+    electronMocks.screen.emit('display-removed');
+    expect(panel.getBounds()).toEqual(bounds);
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+
+    movePointer(1);
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+    expect(sendToPreload).toHaveBeenCalledTimes(2);
     hud.dispose();
   });
 
