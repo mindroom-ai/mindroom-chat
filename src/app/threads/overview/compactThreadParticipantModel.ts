@@ -30,9 +30,13 @@ const modelIcon = (rawProvider?: string, rawId?: string): Model => {
   return provider || id ? { provider, id } : undefined;
 };
 
-const catalogModel = (catalog: RoomCatalog, reference: string): Model => {
+const catalogEntry = (catalog: RoomCatalog, reference: string) => {
   const { key } = splitModelReference(reference);
-  const entry = catalog.models.find((model) => model.key === key);
+  return catalog.models.find((model) => model.key === key);
+};
+
+const catalogModel = (catalog: RoomCatalog, reference: string): Model => {
+  const entry = catalogEntry(catalog, reference);
   return modelIcon(entry?.provider, entry?.id);
 };
 
@@ -187,14 +191,14 @@ export const resolveCompactThreadParticipantModels = (
       return catalogModel(rootCatalog, pinned.model);
     const reference = roomModels?.roomModel;
     for (const catalog of catalogs) {
-      if (reference) {
-        // The live state supersedes cached inherited values; a missing key is not a default.
-        if (!manages(catalog, userId)) continue;
-        const model = catalogModel(catalog, reference);
+      const inherited = inheritedBy(catalog, userId);
+      if (!inherited && !catalog.agentUserIds.includes(userId)) continue;
+      // Runtimes that do not offer the room's chosen key keep their own default.
+      const roomEntry = reference ? catalogEntry(catalog, reference) : undefined;
+      if (roomEntry) return modelIcon(roomEntry.provider, roomEntry.id);
+      if (inherited && inherited.source !== 'room') {
+        const model = catalogModel(catalog, inherited.model);
         if (model) return model;
-      } else {
-        const entry = inheritedBy(catalog, userId);
-        if (entry && entry.source !== 'room') return catalogModel(catalog, entry.model);
       }
     }
     return undefined;

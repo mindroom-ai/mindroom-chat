@@ -187,8 +187,8 @@ export class ModelController {
 
   private roomCatalogs: ReturnType<typeof loadRoomCatalogs>;
 
-  // Room Settings discoveries can outlive the settings view without seeding the composer.
-  private readonly settingsCatalogs = new Map<string, RoomCatalog[]>();
+  // Seed once from disk; verified replies from any scope update the same runtime entry.
+  private badgeCatalogs: Map<string, RoomCatalog[]>;
 
   private readonly queries = new Map<string, Query>();
 
@@ -207,6 +207,7 @@ export class ModelController {
   constructor(private readonly mx: MatrixClient) {
     this.userId = mx.getUserId();
     this.roomCatalogs = loadRoomCatalogs(this.userId);
+    this.badgeCatalogs = new Map(this.roomCatalogs.rooms);
   }
 
   /** Restart is explicit; snapshot reads and actions never replace a stopped owner. */
@@ -230,7 +231,10 @@ export class ModelController {
     )
       return;
     const restarting = this.disposed;
-    if (restarting) this.roomCatalogs = loadRoomCatalogs(this.userId);
+    if (restarting) {
+      this.roomCatalogs = loadRoomCatalogs(this.userId);
+      this.badgeCatalogs = new Map(this.roomCatalogs.rooms);
+    }
     this.started = true;
     this.disposed = false;
     const mx = this.mx;
@@ -242,7 +246,7 @@ export class ModelController {
     mx.on(ClientEvent.Sync, this.onSync);
     if (typeof document !== 'undefined')
       document.addEventListener('visibilitychange', this.onVisibility);
-    if (restarting) this.roomCatalogs.rooms.forEach((_, id) => this.notifyRoomModels(id));
+    if (restarting) this.badgeCatalogs.forEach((_, id) => this.notifyRoomModels(id));
     this.scopes.forEach((scope) => {
       if (restarting) this.reseed(scope);
       if (scope.listeners.size) this.refreshScope(scope);
@@ -346,13 +350,8 @@ export class ModelController {
   };
 
   /** Display catalogs only, independent of the lifetime of any picker scope. */
-  getRoomModels = (roomId: string): readonly RoomCatalog[] => {
-    if (this.mx.getUserId() !== this.userId) return [];
-    return [
-      ...(this.settingsCatalogs.get(roomId) ?? []),
-      ...(this.roomCatalogs.rooms.get(roomId) ?? []),
-    ];
-  };
+  getRoomModels = (roomId: string): readonly RoomCatalog[] =>
+    this.mx.getUserId() === this.userId ? (this.badgeCatalogs.get(roomId) ?? []) : [];
 
   /** Read all confirmed live overrides, not just the runtime currently shown in the picker. */
   getThreadModelOverrides = (roomId: string, threadId: string): readonly ThreadModelOverride[] =>
@@ -567,7 +566,6 @@ export class ModelController {
       if (scope.catalogOnly) {
         // Room settings keep no list that no runtime vouches for any more.
         scope.catalogs.clear();
-        this.saveRoomCatalogs(scope, [], true);
         this.showCatalogs(scope, { loading: false });
       } else
         this.publish(scope, {
@@ -583,12 +581,14 @@ export class ModelController {
       scope.threadId || scope.catalogOnly
         ? query.replies
         : new Map([...query.replies].filter(([, catalog]) => supportsRootModel(catalog)));
-    const cached = roomCatalogsOf(
-      [...query.replies.values()].filter(
-        ({ response }) => scope.catalogOnly || response.capabilities.includes('model_selection')
-      )
-    );
-    this.saveRoomCatalogs(scope, cached, true);
+    if (!scope.catalogOnly) {
+      const cached = roomCatalogsOf(
+        [...query.replies.values()].filter(({ response }) =>
+          response.capabilities.includes('model_selection')
+        )
+      );
+      this.saveComposerCatalogs(scope.room.roomId, cached, true);
+    }
     this.updateThreadOverrides(scope, scope.catalogs.values(), true);
     scope.needsRefresh = !!scope.send;
     this.showCatalogs(scope, {
@@ -598,16 +598,24 @@ export class ModelController {
     });
   }
 
-  private saveRoomCatalogs(scope: Scope, incoming: RoomCatalog[], replace: boolean): void {
-    const {
-      room: { roomId },
-      catalogOnly,
-    } = scope;
-    const rooms = catalogOnly ? this.settingsCatalogs : this.roomCatalogs.rooms;
-    const previous = rooms.get(roomId) ?? [];
-    const next = replace ? incoming : mergeRuntimeCatalogs(previous, incoming);
+  private saveComposerCatalogs(roomId: string, incoming: RoomCatalog[], replace: boolean): void {
+    const { rooms, save } = this.roomCatalogs;
+    const next = replace ? incoming : mergeRuntimeCatalogs(rooms.get(roomId) ?? [], incoming);
     if (replace) rooms.delete(roomId);
     if (next.length) rooms.set(roomId, next);
+    if (rooms.size > ROOM_CATALOG_LIMIT) {
+      const oldest = rooms.keys().next().value;
+      if (oldest !== undefined) rooms.delete(oldest);
+    }
+    save(roomId);
+  }
+
+  private updateBadgeCatalog(roomId: string, catalog: RoomCatalog): void {
+    const rooms = this.badgeCatalogs;
+    const previous = rooms.get(roomId) ?? [];
+    const next = mergeRuntimeCatalogs(previous, [catalog]);
+    rooms.delete(roomId);
+    rooms.set(roomId, next);
     if (rooms.size > ROOM_CATALOG_LIMIT) {
       const oldest = rooms.keys().next().value;
       if (oldest !== undefined) {
@@ -615,7 +623,6 @@ export class ModelController {
         this.notifyRoomModels(oldest);
       }
     }
-    if (!catalogOnly) this.roomCatalogs.save(roomId);
     if (!sameBadgeCatalogs(previous, next)) this.notifyRoomModels(roomId);
   }
 
@@ -701,14 +708,17 @@ export class ModelController {
     const rootSupported = !scope.threadId && supportsRootModel(catalog);
     const modelSelection = response.capabilities.includes('model_selection');
     if (scope.threadId || rootSupported || modelSelection) {
+      const displayCatalog = roomCatalogOf(catalog);
+      // Update at receipt, not at query completion, which could replay an older reply.
+      this.updateBadgeCatalog(scope.room.roomId, displayCatalog);
       query.replies.set(runtime.id, catalog);
       scope.failures = 0;
       if (query.devices.length > 0 && query.devices.every((d) => query.replies.has(d.id))) {
         this.finishQuery(query);
         return;
       }
-      if (scope.catalogOnly || modelSelection)
-        this.saveRoomCatalogs(scope, [roomCatalogOf(catalog)], false);
+      if (!scope.catalogOnly && modelSelection)
+        this.saveComposerCatalogs(scope.room.roomId, [displayCatalog], false);
       this.updateThreadOverrides(scope, [catalog], false);
     }
     if (scope.catalogOnly) {
@@ -921,9 +931,8 @@ export class ModelController {
         if (!this.currentCommand(command)) return;
         const { roomId } = scope.room;
         const deletedSeed = this.roomCatalogs.rooms.delete(roomId);
-        const deletedSettings = this.settingsCatalogs.delete(roomId);
         if (deletedSeed) this.roomCatalogs.save();
-        if (deletedSeed || deletedSettings) this.notifyRoomModels(roomId);
+        if (this.badgeCatalogs.delete(roomId)) this.notifyRoomModels(roomId);
         this.invalidate(scope);
         return;
       }
@@ -1168,9 +1177,8 @@ export class ModelController {
         return true;
       };
       const droppedSeed = drop(this.roomCatalogs.rooms);
-      const droppedSettings = drop(this.settingsCatalogs);
       if (droppedSeed) this.roomCatalogs.save(roomId);
-      if (droppedSeed || droppedSettings) this.notifyRoomModels(roomId);
+      if (drop(this.badgeCatalogs)) this.notifyRoomModels(roomId);
     }
     this.scopes.forEach((scope) => {
       if (scope.room.roomId !== member.roomId) return;
@@ -1192,7 +1200,8 @@ export class ModelController {
     const { rooms, save } = this.roomCatalogs;
     drop(rooms);
     if (changed.size) save();
-    drop(this.settingsCatalogs);
+    changed.clear();
+    drop(this.badgeCatalogs);
     changed.forEach((id) => this.notifyRoomModels(id));
     this.scopes.forEach((scope) => {
       const catalogs = scope.catalogs.size ? scope.catalogs.values() : (scope.kept ?? []);
@@ -1263,10 +1272,10 @@ export class ModelController {
     if (this.disposed) return;
     this.disposed = true;
     this.scopes.forEach((scope) => this.invalidate(scope));
-    const roomIds = new Set([...this.roomCatalogs.rooms.keys(), ...this.settingsCatalogs.keys()]);
+    const badgeCatalogs = this.badgeCatalogs;
     this.roomCatalogs = loadRoomCatalogs(null);
-    this.settingsCatalogs.clear();
-    roomIds.forEach((id) => this.notifyRoomModels(id));
+    this.badgeCatalogs = new Map();
+    badgeCatalogs.forEach((_, id) => this.notifyRoomModels(id));
     this.mx.removeListener(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
     this.mx.removeListener(ClientEvent.Event, this.onEvent);
     this.mx.removeListener(MatrixEventEvent.Decrypted, this.onEvent);

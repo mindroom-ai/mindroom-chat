@@ -72,6 +72,7 @@ const resolve = ({
   events = [],
   root,
   catalogs = [primary],
+  roomModel,
   overrides = [],
   summary,
 }: {
@@ -79,6 +80,7 @@ const resolve = ({
   events?: MatrixEvent[];
   root?: MatrixEvent;
   catalogs?: RoomCatalog[];
+  roomModel?: string;
   overrides?: Array<RoomCatalog & { override: string }>;
   summary?: MatrixEvent;
 } = {}) => {
@@ -93,7 +95,7 @@ const resolve = ({
   } as unknown as Room;
   return resolveCompactThreadParticipantModels(room, rootId, root, ids, me, {
     catalogs,
-    roomModel: undefined,
+    roomModel,
     threadOverrides: () => overrides,
   });
 };
@@ -191,6 +193,40 @@ describe('compact thread participant models', () => {
         ],
       })
     ).toEqual([anthropic, anthropic, undefined]);
+  });
+
+  it('applies a room model only to runtimes that offer its key', () => {
+    const input = {
+      ids: [agent, otherAgent],
+      catalogs: [
+        primary,
+        {
+          ...secondary,
+          models: [{ ...models[2]!, key: 'default' }],
+          inherited: [
+            { entity: 'fern', user_id: otherAgent, model: 'default', source: 'agent' as const },
+          ],
+        },
+      ],
+    };
+    expect(resolve(input)).toEqual([openai, anthropic]);
+    expect(resolve({ ...input, roomModel: 'fast@high' })).toEqual([google, anthropic]);
+
+    // The same fallback must not resurrect a catalog's superseded room setting.
+    const [a, b] = input.catalogs;
+    expect(
+      resolve({
+        ...input,
+        roomModel: 'fast@high',
+        catalogs: [
+          a!,
+          {
+            ...b!,
+            inherited: [{ entity: 'fern', user_id: otherAgent, model: 'default', source: 'room' }],
+          },
+        ],
+      })
+    ).toEqual([google, undefined]);
   });
 
   it('ignores rejected, other-thread and impersonated results', () => {

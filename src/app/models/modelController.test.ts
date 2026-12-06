@@ -381,6 +381,41 @@ describe('persisted room catalogs', () => {
     unwatch();
   });
 
+  it('keeps the latest catalog for a runtime across Settings and thread discovery', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const inheritedBadge = () =>
+      resolveCompactThreadParticipantModels(h.room, '$root', undefined, [helper], viewer, {
+        roomModel: undefined,
+        catalogs: h.controller.getRoomModels(roomId),
+        threadOverrides: (id) => h.controller.getThreadModelOverrides(roomId, id),
+      });
+    const settingsReply = async (provider: string, id: string) => {
+      const close = h.controller.subscribeRoomCatalog(h.room, () => {});
+      await flush();
+      h.response(h.request(), { models: [{ key: 'fast', provider, id }] });
+      await flush();
+      close();
+    };
+    await settingsReply('openai', 'gpt-example');
+    expect(inheritedBadge()).toEqual([{ provider: 'openai', id: 'gpt-example' }]);
+    expect(values.has(key)).toBe(false);
+
+    const closeThread = await h.discover({
+      models: [{ key: 'fast', provider: 'google', id: 'gemini-example' }],
+    });
+    closeThread();
+    expect(h.controller.getRoomModels(roomId)).toHaveLength(1);
+    expect(inheritedBadge()).toEqual([{ provider: 'google', id: 'gemini-example' }]);
+    expect(values.get(key)).toContain('gemini-example');
+
+    await settingsReply('anthropic', 'claude-example');
+    expect(h.controller.getRoomModels(roomId)).toHaveLength(1);
+    expect(inheritedBadge()).toEqual([{ provider: 'anthropic', id: 'claude-example' }]);
+    expect(values.get(key)).toContain('gemini-example');
+    expect(values.get(key)).not.toContain('claude-example');
+  });
+
   it('does not create a passive controller for a minimal client mock', () => {
     const getUserId = vi.fn(() => viewer);
     expect(
