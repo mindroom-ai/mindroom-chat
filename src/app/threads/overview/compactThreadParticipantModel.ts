@@ -5,6 +5,7 @@ import {
 } from '../../event-store/threads/threadBundledPreviews';
 import type { ThreadParticipantViewModel } from '../../event-store/threads/types';
 import { isRecord } from '../../lib/isRecord';
+import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { getMxIdServer } from '../../matrix/matrix';
 import {
   AGENT_USERNAME_PREFIX,
@@ -74,12 +75,14 @@ export const resolveCompactThreadParticipantModels = (
       : undefined;
   const thread = room.getThread(rootId);
   const events = thread?.events ?? [];
-  const bundled = getBundledThreadPreviews(room, root).reply;
-  const loadedBundle = bundled && events.find((event) => event.getId() === bundled.getId());
-  const useBundle =
-    bundled &&
-    (!loadedBundle ||
-      getThreadPreviewRevisionTs(bundled) > getThreadPreviewRevisionTs(loadedBundle));
+  const summaries = new Map<string, MatrixEvent>();
+  for (const event of [getBundledThreadPreviews(room, root).reply, getThreadSummaryReply(thread)]) {
+    const id = event?.getId();
+    if (!event || !id || event.isRedacted()) continue;
+    const previous = summaries.get(id);
+    if (!previous || getThreadPreviewRevisionTs(event) >= getThreadPreviewRevisionTs(previous))
+      summaries.set(id, event);
+  }
   const replies = new Map<string, Signal>();
   const selections = new Map<RoomCatalog, Signal>();
   const read = (event: MatrixEvent, order: number) => {
@@ -95,7 +98,6 @@ export const resolveCompactThreadParticipantModels = (
       relation.event_id !== rootId
     )
       return;
-    if (useBundle && event === loadedBundle) return;
     const ts = event.getTs();
     const content = event.getOriginalContent();
     if (MODEL_RESULT in content) {
@@ -146,8 +148,17 @@ export const resolveCompactThreadParticipantModels = (
     };
     if (newer(signal, replies.get(sender))) replies.set(sender, signal);
   };
-  if (useBundle) read(bundled, -1);
-  events.forEach(read);
+  events.forEach((event, order) => {
+    const id = event.getId();
+    const summary = id ? summaries.get(id) : undefined;
+    if (id) summaries.delete(id);
+    const useSummary =
+      summary &&
+      !event.isRedacted() &&
+      getThreadPreviewRevisionTs(summary) > getThreadPreviewRevisionTs(event);
+    read(useSummary ? summary : event, order);
+  });
+  summaries.forEach((event) => read(event, -1));
 
   return participantIds.map((userId) => {
     if (!participants.has(userId)) return undefined;
@@ -174,9 +185,17 @@ export const resolveCompactThreadParticipantModels = (
       typeof pinned.model === 'string'
     )
       return catalogModel(rootCatalog, pinned.model);
+    const reference = roomModels?.roomModel;
     for (const catalog of catalogs) {
-      const entry = inheritedBy(catalog, userId);
-      if (entry) return catalogModel(catalog, entry.model);
+      if (reference) {
+        // The live state supersedes cached inherited values; a missing key is not a default.
+        if (!manages(catalog, userId)) continue;
+        const model = catalogModel(catalog, reference);
+        if (model) return model;
+      } else {
+        const entry = inheritedBy(catalog, userId);
+        if (entry && entry.source !== 'room') return catalogModel(catalog, entry.model);
+      }
     }
     return undefined;
   });

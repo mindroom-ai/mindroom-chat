@@ -23,6 +23,8 @@ import {
   disposeModelController,
 } from './modelController';
 import { THREAD_MODEL_KEY } from '../matrix/protocol/threadModel';
+import { AI_RUN_METADATA_KEY } from '../matrix/protocol/aiRun';
+import { resolveCompactThreadParticipantModels } from '../threads/overview/compactThreadParticipantModel';
 
 const viewer = '@viewer:test';
 const router = '@mindroom_router:test';
@@ -285,6 +287,98 @@ describe('persisted room catalogs', () => {
     expect(h.controller.getRoomModels(roomId)).toEqual([]);
     expect(h.controller.getThreadModelOverrides(roomId, '$root')).toEqual([]);
     expect(passive).not.toHaveBeenCalled();
+  });
+
+  it('does not let a closed or newly reopened picker mask a later reset and reply', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const events: MatrixEvent[] = [];
+    vi.spyOn(h.room, 'getThread').mockReturnValue({ events } as ReturnType<Room['getThread']>);
+    const badges = () =>
+      resolveCompactThreadParticipantModels(h.room, '$root', undefined, [helper], viewer, {
+        roomModel: undefined,
+        catalogs: h.controller.getRoomModels(roomId),
+        threadOverrides: (id) => h.controller.getThreadModelOverrides(roomId, id),
+      });
+    const close = await h.discover({
+      models: [
+        { key: 'fast', provider: 'google', id: 'gemini-example' },
+        { key: 'default', provider: 'anthropic', id: 'claude-example' },
+      ],
+      selection: { override: 'fast', inherited: [{ entity: 'helper', model: 'default' }] },
+    });
+    expect(badges()).toEqual([{ provider: 'google', id: 'gemini-example' }]);
+    close();
+    events.push(
+      h.ack({ operation: 'reset', model: undefined, override: null }, { origin_server_ts: 10 })
+    );
+    expect(badges()).toEqual([{ provider: 'anthropic', id: 'claude-example' }]);
+    events.push(
+      new MatrixEvent({
+        event_id: '$new-reply',
+        room_id: roomId,
+        sender: helper,
+        origin_server_ts: 20,
+        type: 'm.room.message',
+        content: {
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+          [AI_RUN_METADATA_KEY]: { version: 1, model: { provider: 'openai', id: 'gpt-example' } },
+        },
+      })
+    );
+    expect(badges()).toEqual([{ provider: 'openai', id: 'gpt-example' }]);
+    const closeAgain = h.controller.subscribe(h.room, '$root', () => {});
+    expect(h.snapshot().loading).toBe(true);
+    expect(badges()).toEqual([{ provider: 'openai', id: 'gpt-example' }]);
+    closeAgain();
+  });
+
+  it('does not publish during inactive-scope eviction or on an unchanged discovery', async () => {
+    const h = setup();
+    const roomId = h.room.roomId;
+    const changed = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, changed);
+    const selection = { override: 'fast', inherited: [] };
+    const close = await h.discover({ selection });
+    changed.mockClear();
+    h.controller.refresh(h.room, '$root');
+    expect(h.snapshot().loading).toBe(true);
+    expect(changed).not.toHaveBeenCalled();
+    await flush();
+    h.response(h.request(), { selection });
+    await flush();
+    expect(h.snapshot().loading).toBe(false);
+    expect(changed).not.toHaveBeenCalled();
+    close();
+    expect(changed).toHaveBeenCalledOnce();
+    changed.mockClear();
+    for (let i = 0; i < 64; i += 1) h.snapshot('$cold-' + i);
+    expect(h.controller.getThreadModelOverrides(roomId, '$root')).toEqual([]);
+    expect(changed).not.toHaveBeenCalled();
+    unwatch();
+  });
+
+  it('exposes Settings models to cards without writing the composer cache or tying them to scope eviction', async () => {
+    const h = setup();
+    const roomId = h.room.roomId;
+    const changed = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, changed);
+    const close = h.controller.subscribeRoomCatalog(h.room, () => {});
+    await flush();
+    h.response(h.request());
+    await flush();
+    expect(h.controller.getRoomModels(roomId)[0]?.models.map((model) => model.key)).toEqual([
+      'fast',
+      'reset',
+    ]);
+    expect(values.has(key)).toBe(false);
+    expect(changed).toHaveBeenCalledOnce();
+    changed.mockClear();
+    close();
+    for (let i = 0; i < 64; i += 1) expect(h.snapshot('$cold-' + i).eligible).toBe(false);
+    expect(h.controller.getRoomModels(roomId)).toHaveLength(1);
+    expect(changed).not.toHaveBeenCalled();
+    unwatch();
   });
 
   it('does not create a passive controller for a minimal client mock', () => {

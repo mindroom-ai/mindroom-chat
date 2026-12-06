@@ -2,16 +2,14 @@ import classNames from 'classnames';
 import {
   matchesAnyThreadFreeTextTerm,
   threadFreeTextTerms,
-  threadPersonSearchNames,
 } from '../../event-store/threads/threadFreeText';
 import { highlightMatchText } from './highlightMatchText';
 import * as findCss from './CompactThreadCard.css';
 import { memo, type ReactNode, type RefObject, useEffect, useRef } from 'react';
-import { Avatar, Box, Icon, Icons, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { IconCalendarEvent, IconClock } from '@tabler/icons-react';
 import * as threadIndicatorCss from '../../messages/ThreadIndicator.css';
-import { UserAvatar } from '../../avatars/UserAvatar';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { useSnoozedUntilText } from '../tags/useSnoozedUntilText';
 import { isRestingLater } from '../../event-store/threads/threadWorkflow';
@@ -31,7 +29,7 @@ import { useForkParentRoom, useThreadTitle } from '../fork/ThreadForkDivider';
 import type { ThreadForkRef } from '../../event-store/threads/threadFork';
 import type { Room } from 'matrix-js-sdk';
 import { TriggersIcon } from '../../triggers/TriggersIcon';
-import { ProviderModelIcon } from '../../ui/ProviderModelIcon';
+import { CompactThreadParticipants } from './CompactThreadParticipants';
 
 export type CompactThreadCardProps = {
   viewModel: CompactThreadCardViewModel;
@@ -164,9 +162,6 @@ function CompactThreadCardBase({
   // The card is a button, or a box around one: the same node either way for what plays on it.
   const cardRef = useRef<HTMLButtonElement & HTMLDivElement>(null);
   useShowChange(cardRef, { lastActivityTs, isStreaming, messageCount });
-  const models = participants.map(({ model }) =>
-    model?.provider || model?.id ? model : undefined
-  );
   const relativeTime = useRelativeTime(lastActivityTs, 'compact');
   const snoozedText = useSnoozedUntilText(isResolved ? undefined : snoozedUntilTs);
   const hasScheduled = Boolean(scheduledDisplayText && scheduledTaskLabel);
@@ -296,63 +291,11 @@ function CompactThreadCardBase({
       </Box>
 
       <Box className={css.MetadataRow} data-compact-card-metadata="true">
-        {participants.length > 0 && (
-          <Box
-            className={classNames(
-              css.Participants,
-              otherMatchingParticipants?.length && findCss.SearchAccent
-            )}
-            title={otherMatchingParticipants?.join(', ')}
-            alignItems="Center"
-          >
-            {participants.map((participant, index) => {
-              const model = models[index];
-              return (
-                <span
-                  key={participant.userId}
-                  className={css.ParticipantAvatarFrame}
-                  style={{
-                    zIndex: participants.length - index,
-                    marginInlineStart:
-                      index === 0 ? undefined : models[index - 1] ? '-0.125rem' : '-0.375rem',
-                    marginInlineEnd:
-                      model && index === participants.length - 1 ? '0.125rem' : undefined,
-                  }}
-                >
-                  <Avatar
-                    className={classNames(
-                      css.ParticipantAvatar,
-                      threadIndicatorCss.ThreadParticipant,
-                      threadPersonSearchNames(participant.userId, participant.displayName).some(
-                        matches
-                      ) && findCss.SearchAccent
-                    )}
-                    size="200"
-                    radii="400"
-                    title={participant.displayName}
-                  >
-                    <UserAvatar
-                      userId={participant.userId}
-                      src={participant.avatarUrl}
-                      alt={participant.displayName}
-                      renderFallback={() => <Icon size="100" src={Icons.User} filled />}
-                    />
-                  </Avatar>
-                  {model && (
-                    <span
-                      className={css.ParticipantModelBadge}
-                      aria-hidden="true"
-                      data-compact-card-model-badge="true"
-                      data-model-provider={model.provider}
-                    >
-                      <ProviderModelIcon provider={model.provider} id={model.id} size={9} />
-                    </span>
-                  )}
-                </span>
-              );
-            })}
-          </Box>
-        )}
+        <CompactThreadParticipants
+          participants={participants}
+          matches={matches}
+          otherMatchingParticipants={otherMatchingParticipants}
+        />
         {/* The marks that can run out of room on a phone: each shows whole or, wrapped onto the
         row's hidden second line, not at all, so none is squeezed to a blob and none pushes the
         count under the menu button. A plugin's badges come before the tags, so on a phone the

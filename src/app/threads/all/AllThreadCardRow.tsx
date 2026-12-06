@@ -85,7 +85,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
-  const roomModels = useRoomModels(mx, room.roomId);
+  const roomModels = useRoomModels(mx, room);
   const useAuthentication = useMediaAuthentication();
   // Use the same renderer input as Activity, including the newest readable edit.
   const replyEvent = hasMessagePreviews()

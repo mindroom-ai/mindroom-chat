@@ -73,22 +73,27 @@ const resolve = ({
   root,
   catalogs = [primary],
   overrides = [],
+  summary,
 }: {
   ids?: string[];
   events?: MatrixEvent[];
   root?: MatrixEvent;
   catalogs?: RoomCatalog[];
   overrides?: Array<RoomCatalog & { override: string }>;
+  summary?: MatrixEvent;
 } = {}) => {
   const room = {
     roomId,
     getThread: () => ({
+      id: rootId,
+      replyToEvent: summary,
       events,
       findEventById: (id: string) => events.find((e) => e.getId() === id),
     }),
   } as unknown as Room;
   return resolveCompactThreadParticipantModels(room, rootId, root, ids, me, {
     catalogs,
+    roomModel: undefined,
     threadOverrides: () => overrides,
   });
 };
@@ -126,6 +131,19 @@ describe('compact thread participant models', () => {
     expect(resolve({ events: [...events, reply(6, agent, run({ config: 'deep@high' }))] })).toEqual(
       [anthropic]
     );
+  });
+
+  it('reads the SDK summary reply on its newest edit without loading an unopened thread', () => {
+    const summary = reply(2, agent, run(openai!));
+    summary.makeReplaced(
+      reply(5, agent, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: summary.getId() },
+        'm.new_content': { body: 'Edited reply', msgtype: 'm.text', ...run(google!) },
+      })
+    );
+    expect(resolve({ summary, root: pinned('deep') })).toEqual([google]);
+    // The SDK summary can be a newer copy of a reply that is also in the timeline.
+    expect(resolve({ summary, events: [reply(2, agent, run(openai!))] })).toEqual([google]);
   });
 
   it('reads the bundled latest reply and prefers a newer loaded revision of that reply', () => {
