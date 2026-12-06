@@ -207,7 +207,7 @@ private final class HudView: NSView {
         let width = ceil(x - 6 + (collapsed ? 7 : 5))
         let old = panel.frame
         let size = NSSize(width: width, height: height)
-        let custom = anchor.map { NSRect(x: old.minX + (old.width - width) * $0, y: old.maxY - height,
+        let custom = anchor.map { NSRect(x: old.minX + floor(old.width * $0) - floor(width * $0), y: old.maxY - height,
                                          width: width, height: height) }
         place(custom ?? defaultFrame(size, in: primary.visibleFrame))
         if drag != nil {
