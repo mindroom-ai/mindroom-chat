@@ -93,7 +93,6 @@ export type DesktopAccessOptions = {
   configPath?: string;
   storagePath?: string;
   preload: string;
-  hudPreload?: string;
   nativeBinaryPath?: string;
   nativeIconPath?: string;
   isQuitting: () => boolean;
@@ -124,7 +123,6 @@ export type DesktopAccessOptions = {
     onStop: () => void;
     platform: NodeJS.Platform;
     appNamesById: Readonly<Record<string, string>>;
-    preload?: string;
     nativeBinaryPath?: string;
     nativeIconPath?: string;
   }) => DesktopControlHudHandle;
@@ -277,9 +275,6 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     },
     { enabled: platform === 'darwin' }
   );
-  const hasDisplay =
-    platform === 'darwin' ||
-    (platform === 'linux' && Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY));
   const onStopActiveControl = (): void => {
     void stopActiveControl().catch((error: unknown) => {
       console.warn('[desktop control HUD] Could not stop control:', error);
@@ -289,19 +284,16 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     onStop: onStopActiveControl,
     platform,
     appNamesById,
-    preload: options.hudPreload,
     nativeBinaryPath: options.nativeBinaryPath,
     nativeIconPath: options.nativeIconPath,
   };
   const controlHud =
-    options.createControlHud?.(hudOptions) ??
-    createDesktopControlHud({
-      ...hudOptions,
-      enabled: options.enableControlHud ?? (Boolean(process.versions.electron) && hasDisplay),
-    });
+    platform === 'darwin' && (options.enableControlHud ?? Boolean(process.versions.electron))
+      ? (options.createControlHud ?? createDesktopControlHud)(hudOptions)
+      : undefined;
   const syncControlHud = (snapshot: DesktopAccessSnapshot): void => {
     try {
-      controlHud.update(snapshot);
+      controlHud?.update(snapshot);
     } catch (error) {
       console.warn('[desktop control HUD] Could not update:', error);
     }
@@ -806,7 +798,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     },
     noteShellApprovalGesture,
     shellApprovalContents: () => shellWindow.contents(),
-    controlHudPid: () => controlHud.controlHudPid(),
+    controlHudPid: () => controlHud?.controlHudPid(),
 
     async start(): Promise<void> {
       if (stopped) return;
@@ -876,7 +868,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         devicePermissions.cancelAutoAdvance();
         try {
           tray.destroy();
-          controlHud.dispose();
+          controlHud?.dispose();
           shellWindow.destroy();
         } finally {
           await bridge?.stop();
