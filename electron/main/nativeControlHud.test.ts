@@ -1,3 +1,5 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,6 +9,8 @@ import {
   resolveControlHudPath,
   startNativeControlHud,
 } from './nativeControlHud';
+
+vi.mock('node:child_process', { spy: true });
 
 it('resolves the native executable and icon without enabling the helper in unpackaged tests', () => {
   const paths = {
@@ -132,6 +136,20 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       { type: 'show', ...state, collapsed: true },
       { type: 'quit' },
     ]);
+  });
+
+  it('ignores an EPIPE from stdin after the child closes', async () => {
+    const helper = await start('process.stdin.resume();');
+    const child: ChildProcess | undefined = vi.mocked(spawn).mock.results.at(-1)?.value;
+    if (!child?.stdin) throw new Error('expected a child with stdin');
+    const { stdin } = child;
+    const closed = once(child, 'close');
+    helper.dispose();
+    await closed;
+
+    const lateError = Object.assign(new Error('broken pipe'), { code: 'EPIPE' });
+    expect(() => stdin.emit('error', lateError)).not.toThrow();
+    expect(onFailure).not.toHaveBeenCalled();
   });
 
   it('reports an executable that cannot spawn', async () => {

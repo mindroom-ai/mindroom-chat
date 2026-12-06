@@ -42,6 +42,8 @@ private final class HudButton: NSButton {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited],
                                       owner: self, userInfo: nil))
     }
+    func clearHover() { hover = false }
+
     override func mouseEntered(with event: NSEvent) { hover = true }
     override func mouseExited(with event: NSEvent) { hover = false }
     override func draw(_ dirtyRect: NSRect) {
@@ -61,6 +63,7 @@ private final class HudView: NSView {
     private let toggle = HudButton()
     private let label = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "")
+    private var lastAnnouncedLabel: String?
     private var brandRect = NSRect.zero
     private var collapsed = false
     private var anchor: CGFloat?
@@ -211,6 +214,17 @@ private final class HudView: NSView {
         }
         needsDisplay = true
         panel.orderFrontRegardless()
+        if let announcement = command.ariaLabel, !announcement.isEmpty, announcement != lastAnnouncedLabel {
+            lastAnnouncedLabel = announcement
+            NSAccessibility.post(
+                element: NSApp as Any,
+                notification: .announcementRequested,
+                userInfo: [
+                    .announcement: announcement,
+                    .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+                ]
+            )
+        }
         updateMotion()
     }
 
@@ -222,6 +236,9 @@ private final class HudView: NSView {
     func hide() {
         cancelOperation(nil)
         window?.orderOut(nil)
+        lastAnnouncedLabel = nil
+        stop.clearHover()
+        toggle.clearHover()
         updateMotion()
     }
 
@@ -305,6 +322,7 @@ MainActor.assumeIsolated {
     panel.backgroundColor = .clear
     panel.hasShadow = true
     panel.hidesOnDeactivate = false
+    panel.allowsToolTipsWhenApplicationIsInactive = true
     panel.level = .floating
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.isReleasedWhenClosed = false

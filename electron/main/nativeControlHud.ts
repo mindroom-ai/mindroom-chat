@@ -102,6 +102,8 @@ export const startNativeControlHud = (
     child.off('exit', onExit);
     child.off('error', fail);
     child.stdin.off('error', fail);
+    // An in-flight write can still report EPIPE after the child has closed.
+    child.stdin.on('error', () => {});
     lines.off('error', fail);
     lines.off('line', onLine);
   });
