@@ -96,22 +96,18 @@ export const resolveCompactThreadParticipantModels = (
   }
   const replies = new Map<string, Signal>();
   const selections = new Map<RoomCatalog, Signal>();
-  const read = (event: MatrixEvent, order: number) => {
-    const id = event.getId();
-    const sender = event.getSender();
-    const relation = event.getRelation();
-    if (
-      !id ||
-      id === rootId ||
-      !sender ||
-      event.isRedacted() ||
-      relation?.rel_type !== 'm.thread' ||
-      relation.event_id !== rootId
-    )
-      return;
+  const read = (event: MatrixEvent, order: number, isRoot = false) => {
+    const id = isRoot ? rootId : event.getId();
+    const sender = event.getSender?.();
+    if (!id || !sender || (isRoot && !participants.has(sender)) || event.isRedacted()) return;
+    if (!isRoot) {
+      const relation = event.getRelation();
+      if (id === rootId || relation?.rel_type !== 'm.thread' || relation.event_id !== rootId)
+        return;
+    }
     const ts = event.getTs();
     const content = event.getOriginalContent();
-    if (MODEL_RESULT in content) {
+    if (!isRoot && MODEL_RESULT in content) {
       const result = parseModelSelectionResult(content[MODEL_RESULT]);
       if (
         !currentUserId ||
@@ -158,7 +154,9 @@ export const resolveCompactThreadParticipantModels = (
       return;
     }
     if (!participants.has(sender)) return;
-    const edit = getEditedEvent(id, event, thread?.timelineSet);
+    const timelineSet =
+      (isRoot ? room.getUnfilteredTimelineSet?.() : undefined) ?? thread?.timelineSet;
+    const edit = getEditedEvent(id, event, timelineSet);
     const edited = edit && getAiRunInfo(getLatestMessageContent(event, edit));
     const run =
       edited?.modelProvider || edited?.modelId || edited?.modelConfig
@@ -182,6 +180,7 @@ export const resolveCompactThreadParticipantModels = (
     };
     if (newer(signal, replies.get(sender))) replies.set(sender, signal);
   };
+  if (root) read(root, -2, true);
   events.forEach((event, order) => {
     const id = event.getId();
     const summary = id ? summaries.get(id) : undefined;

@@ -526,6 +526,40 @@ describe('persisted room catalogs', () => {
     }
   );
 
+  it('prunes a cached runtime when discovery verifies its replacement device', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const release = h.controller.retain();
+    const close = await h.discover();
+    close();
+    release();
+    h.devices.set(router, new Map([['DEVICE_B', h.device(router, 'DEVICE_B', 'curve-b')]]));
+    const releaseAgain = h.controller.retain();
+    const read = () => h.controller.getRoomModels(roomId);
+    expect(read()).toMatchObject([
+      { runtime: { deviceId: 'DEVICE' }, models: [{ provider: 'openai' }, { provider: 'openai' }] },
+    ]);
+    const changed = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, changed);
+    const closeAgain = h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    h.response(
+      h.request(),
+      {
+        models: [{ key: 'fast', provider: 'google', id: 'gemini-example' }],
+      },
+      { senderCurve25519KeyBase64: 'curve-b' }
+    );
+    await flush();
+    expect(read()).toMatchObject([
+      { runtime: { deviceId: 'DEVICE_B' }, models: [{ provider: 'google' }] },
+    ]);
+    expect(changed).toHaveBeenCalled();
+    unwatch();
+    closeAgain();
+    releaseAgain();
+  });
+
   it('does not create a passive controller for a minimal client mock', () => {
     const getUserId = vi.fn(() => viewer);
     expect(

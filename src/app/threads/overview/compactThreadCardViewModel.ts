@@ -456,6 +456,7 @@ export const useCompactThreadCardViewModels = ({
         // Read from the SDK room, which may not hold the root yet when the record is built.
         forkedFrom,
         pinnedModel && [rootEvent?.getSender(), pinnedModel],
+        rootEvent?.getTs && getThreadPreviewRevisionTs(rootEvent),
         getThreadChangeVersion(mx, room.roomId, threadRootId),
         events?.length,
         events?.at(-1)?.getId(),

@@ -218,6 +218,45 @@ describe('compact card formatting work', () => {
     harness.unmount();
   });
 
+  it('invalidates an agent root badge when its edit revision changes without a signal', () => {
+    const sender = '@mindroom_larch:server';
+    const content = (provider: string) => ({
+      msgtype: 'm.text',
+      body: 'Workshop notes',
+      [AI_RUN_METADATA_KEY]: { version: 1, model: { provider } },
+    });
+    const root = new MatrixEvent({
+      event_id: '$a',
+      room_id: room.roomId,
+      sender,
+      origin_server_ts: 10,
+      type: 'm.room.message',
+      content: content('openai'),
+    });
+    const lookup = vi.spyOn(room, 'findEventById').mockReturnValue(root);
+    const value = record('$a');
+    value.presentation.participantIds = [sender];
+    const harness = mount(room, [value]);
+    expect(harness.models[0]?.participants[0]?.model?.provider).toBe('openai');
+
+    root.makeReplaced(
+      new MatrixEvent({
+        ...root.event,
+        event_id: '$edit',
+        origin_server_ts: 20,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$a' },
+          'm.new_content': content('google'),
+        },
+      })
+    );
+    lookup.mockClear();
+    harness.update([structuredClone(value)]);
+    expect(harness.models[0]?.participants[0]?.model?.provider).toBe('google');
+    expect(lookup).toHaveBeenCalledExactlyOnceWith('$a');
+    harness.unmount();
+  });
+
   it('refreshes mutable member names, avatars, resolver names, and newly loaded inline mentions', () => {
     const first = record('$a');
     first.status.isResolved = true;

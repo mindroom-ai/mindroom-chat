@@ -132,6 +132,28 @@ describe('compact thread participant models', () => {
     ).toEqual([anthropic]);
   });
 
+  it('uses a standalone agent root’s run, superseded only by newer thread signals', () => {
+    const root = new MatrixEvent({
+      event_id: rootId,
+      room_id: roomId,
+      origin_server_ts: 1,
+      sender: agent,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Invented workshop notes', ...run(google!) },
+    });
+    expect(resolve({ root, catalogs: [], commands: [] })).toEqual([google]);
+    expect(resolve({ root })).toEqual([google]); // The inherited default is OpenAI.
+    root.makeReplaced(
+      reply(5, agent, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: rootId },
+        'm.new_content': { msgtype: 'm.text', body: 'Edited notes', ...run(anthropic!) },
+      })
+    );
+    expect(resolve({ root })).toEqual([anthropic]);
+    expect(resolve({ root, events: [reply(2, agent, run(google!))] })).toEqual([google]);
+    expect(resolve({ root, events: [result(3)] })).toEqual([openai]);
+  });
+
   it('compares result and reply timestamps, with timeline order breaking ties', () => {
     const answer = reply(3, agent, run(anthropic!));
     expect(resolve({ events: [answer, result(2, 'fast')] })).toEqual([anthropic]);
