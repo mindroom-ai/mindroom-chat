@@ -480,8 +480,13 @@ export const createDesktopControlHud = ({
 
   if (enabled) {
     const reclamp = () => {
+      if (disposed || !visible) return;
+      const panel = getWindow();
+      if (!panel) return;
+      const beforeBoundsKey = lastBoundsKey;
       // Using the current size leaves the drag origin unchanged.
-      if (!disposed && visible && getWindow()) resizePill(pillSize);
+      resizePill(pillSize);
+      if (lastBoundsKey !== beforeBoundsKey) publish(panel, true);
     };
     screen.on('display-removed', reclamp);
     screen.on('display-metrics-changed', reclamp);
