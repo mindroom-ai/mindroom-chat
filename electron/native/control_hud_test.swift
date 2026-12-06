@@ -10,21 +10,23 @@ private enum ControlHudTests {
         let screens = NSScreen.screens
         expect(!screens.isEmpty, "Control HUD tests require an AppKit screen")
 
-        let panel = ControlHudPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                    backing: .buffered, defer: false)
-        panel.animationBehavior = .none
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.hidesOnDeactivate = false
-        panel.allowsToolTipsWhenApplicationIsInactive = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isReleasedWhenClosed = false
-        let view = HudView(icon: nil)
-        panel.contentView = view
+        let (panel, view) = makeControlHudPanel(icon: nil)
         defer { panel.close() }
 
+        expect(panel.animationBehavior == .none, "HUD-04: control panel must not animate on show")
+        // .borderless is a zero-valued mask, so check for the absence of .titled too.
+        expect(panel.styleMask.contains([.borderless, .nonactivatingPanel]) && !panel.styleMask.contains(.titled),
+               "Control panel must be borderless and nonactivating")
+        expect(!panel.isOpaque, "Control panel must not be opaque")
+        expect(panel.backgroundColor == .clear, "Control panel must have a clear background")
+        expect(panel.hasShadow, "Control panel must have a shadow")
+        expect(!panel.hidesOnDeactivate, "Control panel must stay visible when inactive")
+        expect(panel.allowsToolTipsWhenApplicationIsInactive, "Control panel must allow tooltips when inactive")
+        expect(panel.level == .floating, "Control panel must float above other windows")
+        expect(panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]),
+               "Control panel must appear in all spaces, including full screen")
+        expect(!panel.isReleasedWhenClosed, "Control panel must not release itself on close")
+        expect(panel.contentView === view, "Control panel must host the HUD view")
         expect(!panel.canBecomeKey, "HUD-03: control panel must not become key")
         expect(!panel.canBecomeMain, "HUD-03: control panel must not become main")
 
@@ -44,7 +46,7 @@ private enum ControlHudTests {
         checkPlacement(view, panel: panel, screens: screens)
         view.hide()
         expect(!panel.isVisible, "hide must order the panel out")
-        print("Control HUD tests passed: non-key/non-main panel, expanded/collapsed/re-expanded pill, placement, hide")
+        print("Control HUD tests passed: panel configuration, expanded/collapsed/re-expanded pill, placement, hide")
     }
 
     private static func checkPill(_ view: HudView, radius: CGFloat, state: String) {
