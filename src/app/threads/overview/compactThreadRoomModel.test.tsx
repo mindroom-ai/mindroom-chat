@@ -15,7 +15,13 @@ it('updates the badge on room model state changes and drops stale inherited room
     agentUserIds: [agent],
     models: [
       { key: 'previous', provider: 'anthropic', id: 'claude-example' },
-      { key: 'next', provider: 'google', id: 'gemini-example' },
+      {
+        key: 'next',
+        provider: 'google',
+        id: 'gemini-example',
+        reasoning_levels: ['high'],
+        reasoning_default: 'high',
+      },
     ],
     inherited: [{ entity: 'larch', model: 'previous', source: 'room' }],
   };

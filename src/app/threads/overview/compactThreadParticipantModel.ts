@@ -17,6 +17,7 @@ import { THREAD_MODEL_KEY } from '../../matrix/protocol/threadModel';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import type { RoomCatalog } from '../../models/modelCatalogStorage';
 import {
+  findCatalogModelEntry,
   MODEL_RESULT,
   parseModelSelectionResult,
   splitModelReference,
@@ -75,7 +76,7 @@ export const resolveCompactThreadParticipantModels = (
   );
   const pinned: unknown = root?.getOriginalContent()[THREAD_MODEL_KEY];
   const rootCatalog =
-    isRecord(pinned) && pinned.version === 1
+    currentUserId && isRecord(pinned) && pinned.version === 1 && root?.getSender() === currentUserId
       ? catalogs.find(
           ({ runtime }) =>
             runtime.userId === pinned.runtime_user_id &&
@@ -84,6 +85,7 @@ export const resolveCompactThreadParticipantModels = (
       : undefined;
   const thread = room.getThread(rootId);
   const events = thread?.events ?? [];
+  let eventsById: Map<string, MatrixEvent> | undefined;
   const summaries = new Map<string, MatrixEvent>();
   for (const event of [getBundledThreadPreviews(room, root).reply, getThreadSummaryReply(thread)]) {
     const id = event?.getId();
@@ -112,18 +114,41 @@ export const resolveCompactThreadParticipantModels = (
     if (MODEL_RESULT in content) {
       const result = parseModelSelectionResult(content[MODEL_RESULT]);
       if (
+        !currentUserId ||
+        !catalogs.length ||
         result?.status !== 'applied' ||
         result.room_id !== room.roomId ||
         result.thread_id !== rootId ||
         result.runtime_user_id !== sender
       )
         return;
-      const catalog = catalogs.find(
-        ({ runtime }) =>
-          runtime.userId === sender &&
-          runtime.deviceId === result.runtime_device_id &&
-          (!event.isEncrypted() || event.getSenderKey() === runtime.curveKey)
-      );
+      // Discovery only tells us which agents this viewer can address. Do not extrapolate
+      // that to another sender's command, or to a bundled result without its requester.
+      if (!eventsById) {
+        eventsById = new Map();
+        for (const loaded of events) {
+          const loadedId = loaded.getId();
+          if (loadedId) eventsById.set(loadedId, loaded);
+        }
+      }
+      const command = eventsById.get(result.command_event_id);
+      const commandRelation = command?.getRelation();
+      if (
+        !command ||
+        command.isRedacted() ||
+        command.getSender() !== currentUserId ||
+        commandRelation?.rel_type !== 'm.thread' ||
+        commandRelation.event_id !== rootId ||
+        (command.isEncrypted() && !event.isEncrypted())
+      )
+        return;
+      const catalog =
+        catalogs.find(
+          ({ runtime }) =>
+            runtime.userId === sender &&
+            runtime.deviceId === result.runtime_device_id &&
+            (!event.isEncrypted() || event.getSenderKey() === runtime.curveKey)
+        ) ?? catalogs.find((entry) => entry.runtime.userId !== sender && manages(entry, sender));
       if (!catalog) return;
       const signal: Signal =
         result.operation === 'reset'
@@ -192,14 +217,18 @@ export const resolveCompactThreadParticipantModels = (
       manages(rootCatalog, userId) &&
       isRecord(pinned) &&
       typeof pinned.model === 'string'
-    )
-      return catalogModel(rootCatalog, pinned.model);
+    ) {
+      const entry = findCatalogModelEntry(rootCatalog.models, pinned.model);
+      if (entry) return modelIcon(entry.provider, entry.id);
+      if (!catalogEntry(rootCatalog, pinned.model)) return undefined;
+      // A known key with an unsupported level cannot override the inherited default.
+    }
     const reference = roomModels?.roomModel;
     for (const catalog of catalogs) {
       const inherited = inheritedBy(catalog, userId);
       if (!inherited && !catalog.agentUserIds.includes(userId)) continue;
       // Runtimes that do not offer the room's chosen key keep their own default.
-      const roomEntry = reference ? catalogEntry(catalog, reference) : undefined;
+      const roomEntry = reference ? findCatalogModelEntry(catalog.models, reference) : undefined;
       if (roomEntry) return modelIcon(roomEntry.provider, roomEntry.id);
       if (inherited && inherited.source !== 'room') {
         const model = catalogModel(catalog, inherited.model);

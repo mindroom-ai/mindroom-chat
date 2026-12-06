@@ -292,7 +292,19 @@ describe('persisted room catalogs', () => {
   it('does not let a closed or newly reopened picker mask a later reset and reply', async () => {
     const h = setup();
     const { roomId } = h.room;
-    const events: MatrixEvent[] = [];
+    const events = [
+      new MatrixEvent({
+        event_id: '$command',
+        room_id: roomId,
+        sender: viewer,
+        type: 'm.room.message',
+        content: {
+          msgtype: 'm.text',
+          body: '!model reset',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      }),
+    ];
     vi.spyOn(h.room, 'getThread').mockReturnValue({ events } as ReturnType<Room['getThread']>);
     const badges = () =>
       resolveCompactThreadParticipantModels(h.room, '$root', undefined, [helper], viewer, {
@@ -442,6 +454,59 @@ describe('persisted room catalogs', () => {
     closeSettings();
     closeThread();
     expect(badges()).toEqual([undefined]);
+  });
+
+  it('notifies badge watchers when a catalog adds or removes a supported reasoning level', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const close = await h.discover();
+    const changed = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, changed);
+    for (const levels of [['low', 'high'], ['low']]) {
+      h.controller.refresh(h.room, '$root');
+      await flush();
+      const models = h.controller
+        .getRoomModels(roomId)[0]!
+        .models.map((model) =>
+          model.key === 'fast'
+            ? { ...model, reasoning_levels: levels, reasoning_default: 'low' }
+            : model
+        );
+      h.response(h.request(), { models });
+      await flush();
+      expect(h.controller.getRoomModels(roomId)[0]?.models[0]?.reasoning_levels).toEqual(levels);
+      expect(changed).toHaveBeenCalledOnce();
+      changed.mockClear();
+    }
+    close();
+    unwatch();
+  });
+
+  it('keeps other badge catalogs in the room when one runtime’s devices change', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const alpha = '@mindroom_alpha:test';
+    h.member(alpha, 'join');
+    h.devices.set(alpha, new Map([['DEV_A', h.device(alpha, 'DEV_A', 'curve-a')]]));
+    const close = h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    const request = h.request();
+    h.response(request);
+    h.response(request, {}, { senderCurve25519KeyBase64: 'curve-a' }, alpha);
+    await flush();
+    close();
+    expect(h.controller.getRoomModels(roomId).map(({ runtime }) => runtime.userId)).toEqual([
+      router,
+      alpha,
+    ]);
+    const changed = vi.fn();
+    const unwatch = h.controller.watchRoomModels(roomId, changed);
+    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+    expect(h.controller.getRoomModels(roomId).map(({ runtime }) => runtime.userId)).toEqual([
+      alpha,
+    ]);
+    expect(changed).toHaveBeenCalledOnce();
+    unwatch();
   });
 
   it('does not create a passive controller for a minimal client mock', () => {

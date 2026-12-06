@@ -15,9 +15,15 @@ const bridgedAgent = '@birch:test';
 const agent = '@mindroom_larch:test';
 const otherAgent = '@mindroom_fern:test';
 const owner = '@mindroom_router:test';
-const models = [
+const models: RoomCatalog['models'] = [
   { key: 'default', display_name: 'Default', provider: 'openai', id: 'gpt-example' },
-  { key: 'fast', display_name: 'Fast', provider: 'google', id: 'gemini-example' },
+  {
+    key: 'fast',
+    display_name: 'Fast',
+    provider: 'google',
+    id: 'gemini-example',
+    reasoning_levels: ['high'],
+  },
   { key: 'deep', display_name: 'Deep', provider: 'anthropic', id: 'claude-example' },
 ];
 const [openai, google, anthropic] = models.map(({ provider, id }) => ({ provider, id }));
@@ -29,7 +35,7 @@ const primary: RoomCatalog = {
 };
 const secondary: RoomCatalog = {
   runtime: { id: 'two', userId: owner, deviceId: 'B', curveKey: 'b' },
-  models: [{ ...models[2]!, key: 'fast' }],
+  models: [{ ...models[2]!, key: 'fast', reasoning_levels: ['high'] }],
   agentUserIds: [otherAgent],
   inherited: [{ entity: 'fern', user_id: otherAgent, model: 'fast' }],
 };
@@ -56,7 +62,7 @@ const result = (
       room_id: roomId,
       thread_id: rootId,
       command_event_id: '$command',
-      runtime_user_id: owner,
+      runtime_user_id: sender,
       runtime_device_id: 'A',
       status: 'applied',
       ...(model
@@ -65,8 +71,20 @@ const result = (
       ...payload,
     },
   });
-const pinned = (reference: string, device = 'A') =>
-  new MatrixEvent({ event_id: rootId, content: threadModelContent(owner, device, reference) });
+const pinned = (reference: string, device = 'A', sender = me) =>
+  new MatrixEvent({
+    event_id: rootId,
+    sender,
+    content: threadModelContent(owner, device, reference),
+  });
+const command = (sender = me) =>
+  new MatrixEvent({
+    event_id: '$command',
+    room_id: roomId,
+    sender,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: '!model fast', ...inThread },
+  });
 
 const resolve = ({
   ids = [agent],
@@ -76,6 +94,7 @@ const resolve = ({
   roomModel,
   overrides = [],
   summary,
+  commands = [command()],
 }: {
   ids?: string[];
   events?: MatrixEvent[];
@@ -84,13 +103,14 @@ const resolve = ({
   roomModel?: string;
   overrides?: ThreadModelOverride[];
   summary?: MatrixEvent;
+  commands?: MatrixEvent[];
 } = {}) => {
   const room = {
     roomId,
     getThread: () => ({
       id: rootId,
       replyToEvent: summary,
-      events,
+      events: [...commands, ...events],
       findEventById: (id: string) => events.find((e) => e.getId() === id),
     }),
   } as unknown as Room;
@@ -228,6 +248,45 @@ describe('compact thread participant models', () => {
         ],
       })
     ).toEqual([google, undefined]);
+  });
+
+  it('handles a typed model set and reset answered by the managed agent’s own device', () => {
+    const device = { runtime_device_id: 'LARCH' };
+    const set = result(3, 'fast', device, agent);
+    expect(resolve({ events: [set] })).toEqual([google]);
+    expect(resolve({ events: [set, result(4, undefined, device, agent)] })).toEqual([openai]);
+  });
+
+  it('does not apply another requester’s root pin, set, or reset to the viewer’s agents', () => {
+    const root = pinned('fast', 'A', human);
+    const answer = reply(2, agent, run(anthropic!));
+    expect(resolve({ root })).toEqual([openai]);
+    for (const model of ['fast', undefined]) {
+      const ack = result(3, model, { runtime_device_id: 'LARCH' }, agent);
+      expect(resolve({ root, events: [answer, ack], commands: [command(human)] })).toEqual([
+        anthropic,
+      ]);
+    }
+  });
+
+  it('ignores loaded and SDK summary results when their command was not loaded', () => {
+    const ack = result(3, 'fast');
+    expect(resolve({ events: [ack], commands: [] })).toEqual([openai]);
+    expect(resolve({ summary: ack, commands: [] })).toEqual([openai]);
+  });
+
+  it('falls back from an unsupported reasoning level on a room setting or root pin', () => {
+    const catalogs = [
+      {
+        ...primary,
+        models: models.map((model) =>
+          model.key === 'fast' ? { ...model, reasoning_levels: undefined } : model
+        ),
+      },
+    ];
+    expect(resolve({ catalogs, roomModel: 'fast@high' })).toEqual([openai]);
+    expect(resolve({ catalogs, root: pinned('fast@high') })).toEqual([openai]);
+    expect(resolve({ catalogs, events: [result(3, 'fast@high')] })).toEqual([google]);
   });
 
   it('ignores rejected, other-thread and impersonated results', () => {

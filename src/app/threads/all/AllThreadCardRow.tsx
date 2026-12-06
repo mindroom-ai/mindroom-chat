@@ -9,7 +9,7 @@ import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthenticatio
 import { hasMessagePreviews, useMessagePreview } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { threadRootPluginEvent } from '../cross-room/threadSignals';
-import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
+import { getThreadSignalsReader, useThreadSignalsVersion } from '../cross-room/threadSignalsReader';
 import {
   CompactThreadCardRow,
   type CompactThreadCardRowProps,
@@ -86,6 +86,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
   const roomModels = useRoomModels(mx, room);
+  const signalsVersion = useThreadSignalsVersion(mx, room.roomId, entry.threadRootId);
   const useAuthentication = useMediaAuthentication();
   // Use the same renderer input as Activity, including the newest readable edit.
   const replyEvent = hasMessagePreviews()
@@ -100,6 +101,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
 
   const viewModel = useMemo(() => {
     void metaVersion;
+    void signalsVersion;
     const { presentation } = threadRecord;
     const { lastSenderId, lastSenderDisplayName } = presentation;
     const record =
@@ -155,6 +157,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     replySender,
     room,
     roomModels,
+    signalsVersion,
     snoozeNow,
     t,
     threadRecord,

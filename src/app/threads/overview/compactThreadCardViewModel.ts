@@ -2,6 +2,13 @@ import { useMemo, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
+import {
+  getBundledThreadReplyRevision,
+  getThreadPreviewRevisionTs,
+} from '../../event-store/threads/threadBundledPreviews';
+import { peekRetainedThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
+import { THREAD_MODEL_KEY } from '../../matrix/protocol/threadModel';
+import { getThreadChangeVersion, useThreadSignalsVersion } from '../cross-room/threadSignalsReader';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { RoomStateEvent, type RoomState } from 'matrix-js-sdk/lib/models/room-state';
@@ -374,6 +381,7 @@ export const useCompactThreadCardViewModels = ({
   const useAuthentication = useMediaAuthentication();
   const currentUserId = room ? (mx.getUserId() ?? undefined) : undefined;
   const roomModels = useRoomModels(mx, room);
+  const signalsVersion = useThreadSignalsVersion(mx, room?.roomId);
   const roomState = room?.currentState;
   const memberVersion = getMemberVersion(roomState);
   const now = useSnoozeNow(
@@ -387,11 +395,13 @@ export const useCompactThreadCardViewModels = ({
     t: TFunction;
     contextSignature: string;
     roomState: RoomState | undefined;
+    roomModels: typeof roomModels;
     members: MemberSnapshot | number;
     models: Map<string, CachedCardViewModel>;
   }>(undefined);
 
   return useMemo(() => {
+    void signalsVersion;
     if (!room) return EMPTY_VIEW_MODELS;
     const previousCache = viewModelCacheRef.current;
     // SDK member objects mutate in place, including people only named in the preview text.
@@ -411,6 +421,7 @@ export const useCompactThreadCardViewModels = ({
       previousCache.t === t &&
       previousCache.contextSignature === contextSignature &&
       previousCache.roomState === roomState &&
+      previousCache.roomModels === roomModels &&
       previousCache.members === members;
     const nextCache = new Map<string, CachedCardViewModel>();
     const viewModels: CompactThreadCardViewModel[] = [];
@@ -419,16 +430,13 @@ export const useCompactThreadCardViewModels = ({
       const record = threadRecordMap.get(threadRootId);
       if (!record) return;
 
-      const rootEvent = getThreadRootCandidate(room, threadRootId);
+      const thread = room.getThread(threadRootId);
+      const rootEvent = getThreadRootCandidate(room, threadRootId, thread);
       const forkedFrom = getForkedFrom(room, threadRootId, rootEvent ?? null);
-      const participantModels = resolveCompactThreadParticipantModels(
-        room,
-        threadRootId,
-        rootEvent,
-        record.presentation.participantIds,
-        currentUserId,
-        roomModels
-      );
+      const pinnedModel = rootEvent?.getOriginalContent()[THREAD_MODEL_KEY];
+      const summaryReply = thread?.replyToEvent;
+      const retainedReply = peekRetainedThreadSummaryReply(thread);
+      const events = thread?.events;
       const inputSignature = JSON.stringify([
         record.roomId,
         record.threadRootId,
@@ -437,7 +445,13 @@ export const useCompactThreadCardViewModels = ({
         classifyThreadWorkflow(record.status, now),
         // Read from the SDK room, which may not hold the root yet when the record is built.
         forkedFrom,
-        participantModels,
+        pinnedModel && [rootEvent?.getSender(), pinnedModel],
+        getThreadChangeVersion(mx, room.roomId, threadRootId),
+        events?.length,
+        events?.at(-1)?.getId(),
+        getBundledThreadReplyRevision(rootEvent),
+        summaryReply && [summaryReply.getId(), getThreadPreviewRevisionTs(summaryReply)],
+        retainedReply && [retainedReply.getId(), getThreadPreviewRevisionTs(retainedReply)],
       ]);
       const cached = previousCache?.models.get(threadRootId);
       // Scheduled labels read the clock; keep their existing refresh cadence.
@@ -456,7 +470,14 @@ export const useCompactThreadCardViewModels = ({
         room,
         forkedFrom,
         rootEvent: rootEvent ?? null,
-        participantModels,
+        participantModels: resolveCompactThreadParticipantModels(
+          room,
+          threadRootId,
+          rootEvent,
+          record.presentation.participantIds,
+          currentUserId,
+          roomModels
+        ),
         now,
         currentUserId,
         mx,
@@ -477,6 +498,7 @@ export const useCompactThreadCardViewModels = ({
       t,
       contextSignature,
       roomState,
+      roomModels,
       members,
       models: nextCache,
     };
@@ -490,6 +512,7 @@ export const useCompactThreadCardViewModels = ({
     room,
     roomModels,
     roomState,
+    signalsVersion,
     t,
     threadRecordMap,
     threadRootIds,
