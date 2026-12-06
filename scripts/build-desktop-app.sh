@@ -76,6 +76,7 @@ build_swift_helpers() {
     -framework ScreenCaptureKit -framework ImageIO -framework UniformTypeIdentifiers
   build_swift_helper build/electron/mindroom-update-hud electron/native/update_hud.swift \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker electron/native/update-hud-Info.plist
+  bash scripts/build-control-hud.sh
 }
 
 verify_universal() {
@@ -87,7 +88,7 @@ verify_universal() {
 }
 
 verify_signed_artifacts() {
-  local dmg="$1" arm64_zip="$2" x64_zip="$3" pair arch zip unpack_dir app helper desktop_helper addon update_hud
+  local dmg="$1" arm64_zip="$2" x64_zip="$3" pair arch zip unpack_dir app helper desktop_helper addon update_hud control_hud
   require_files "$dmg" "$arm64_zip" "$x64_zip"
 
   verify_codesign_identity "$dmg" 0
@@ -107,11 +108,14 @@ verify_signed_artifacts() {
     [[ -s "$helper" ]] || die "Unpacked $arch app is missing screenshot helper: $helper"
     addon="$app/Contents/Resources/mindroom-trackpad-swipe.node"
     update_hud="$app/Contents/Resources/mindroom-update-hud"
+    control_hud="$app/Contents/Resources/mindroom-control-hud"
     verify_universal "$addon"
     verify_universal "$update_hud"
+    verify_universal "$control_hud"
     verify_codesign_identity "$app" 1
     verify_codesign_identity "$helper" 1
     verify_codesign_identity "$update_hud" 1 "chat.mindroom.update-hud"
+    verify_codesign_identity "$control_hud" 1 "chat.mindroom.control-hud"
     verify_codesign_identity "$addon" 0
     desktop_helper="$app/Contents/Helpers/MindRoom Desktop Helper.app"
     if [[ "$arch" == "arm64" ]]; then
@@ -150,7 +154,7 @@ expected_outputs=(
 
 if [[ "$mode" == "unsigned" ]]; then
   rm -rf "$out_dir"
-  MINDROOM_SKIP_TRACKPAD_ADDON_BUILD=1 npm run build:desktop
+  MINDROOM_SKIP_TRACKPAD_ADDON_BUILD=1 MINDROOM_SKIP_CONTROL_HUD_BUILD=1 npm run build:desktop
   build_swift_helpers
   bash scripts/build-trackpad-swipe-addon.sh
   if [[ -n "${MINDROOM_DESKTOP_HELPER_APP:-}" ]]; then
@@ -183,7 +187,7 @@ notary_password=$APPLE_APP_SPECIFIC_PASSWORD
 unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD
 
 rm -rf "$out_dir"
-MINDROOM_SKIP_TRACKPAD_ADDON_BUILD=1 npm run build:desktop
+MINDROOM_SKIP_TRACKPAD_ADDON_BUILD=1 MINDROOM_SKIP_CONTROL_HUD_BUILD=1 npm run build:desktop
 build_swift_helpers
 bash scripts/build-trackpad-swipe-addon.sh
 fetch_desktop_helper

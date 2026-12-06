@@ -94,6 +94,8 @@ export type DesktopAccessOptions = {
   storagePath?: string;
   preload: string;
   hudPreload?: string;
+  nativeBinaryPath?: string;
+  nativeIconPath?: string;
   isQuitting: () => boolean;
   onBeforeRelaunch?: () => void;
   getMainWindow?: () => Electron.BrowserWindow | undefined;
@@ -123,6 +125,8 @@ export type DesktopAccessOptions = {
     platform: NodeJS.Platform;
     appNamesById: Readonly<Record<string, string>>;
     preload?: string;
+    nativeBinaryPath?: string;
+    nativeIconPath?: string;
   }) => DesktopControlHudHandle;
   enableControlHud?: boolean;
   onStatusChange: () => void;
@@ -285,6 +289,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     platform,
     appNamesById,
     preload: options.hudPreload,
+    nativeBinaryPath: options.nativeBinaryPath,
+    nativeIconPath: options.nativeIconPath,
   };
   const controlHud =
     options.createControlHud?.(hudOptions) ??

@@ -10,6 +10,7 @@ import {
   makeHudViewState,
   type HudViewState,
 } from './desktopControlHudView';
+import { startNativeControlHud, type StartNativeHud } from './nativeControlHud';
 
 export {
   HUD_CSP,
@@ -75,6 +76,9 @@ export type DesktopControlHudOptions = {
     removeListener(channel: string, listener: HudIpcListener): void;
   };
   preload?: string;
+  nativeBinaryPath?: string;
+  nativeIconPath?: string;
+  startNativeHud?: StartNativeHud;
   setTimeout?: (callback: () => void, ms: number) => DesktopControlHudTimer;
   clearTimeout?: (handle: DesktopControlHudTimer) => void;
 };
@@ -110,11 +114,24 @@ export const createDesktopControlHud = ({
   getCursorScreenPoint = () => screen.getCursorScreenPoint(),
   ipcMain: ipc = ipcMain,
   preload,
+  nativeBinaryPath,
+  nativeIconPath,
+  startNativeHud,
   setTimeout: scheduleTimeout = (cb, ms) => globalThis.setTimeout(cb, ms),
   clearTimeout: cancelTimeout = (handle) => globalThis.clearTimeout(handle),
 }: DesktopControlHudOptions): DesktopControlHudHandle => {
   const effectiveLingerMs = Number.isFinite(lingerMs) && lingerMs > 0 ? lingerMs : 0;
   const pad = shadowPadding(platform);
+  let startNative: StartNativeHud | undefined;
+  if (enabled && platform === 'darwin') {
+    startNative = startNativeHud;
+    if (!startNative && nativeBinaryPath) {
+      startNative = (callbacks) =>
+        startNativeControlHud(nativeBinaryPath, nativeIconPath, callbacks);
+    }
+  }
+  let native: ReturnType<StartNativeHud> | undefined;
+  let nativeDragging = false;
   let win: DesktopControlHudWindow | undefined;
   let collapsed = false;
   let expandedSize = EXPANDED_SIZE;
@@ -196,7 +213,10 @@ export const createDesktopControlHud = ({
 
   const hideAndRelease = (): void => {
     clearLingerTimer();
+    const wasVisible = visible;
     visible = false;
+    nativeDragging = false;
+    if (wasVisible) native?.hide();
     releaseStopShortcut();
     const panel = getWindow();
     const wasShown = panelShown;
@@ -216,7 +236,7 @@ export const createDesktopControlHud = ({
   const scheduleLingerHide = (): void => {
     if (lingerTimer !== undefined || lingerExpired) return;
     const expire = () => {
-      if (dragOriginBounds) lingerExpired = true;
+      if (dragOriginBounds || nativeDragging) lingerExpired = true;
       else hideAndRelease();
     };
     if (effectiveLingerMs <= 0) {
@@ -374,6 +394,48 @@ export const createDesktopControlHud = ({
     }
   };
 
+  const showElectron = (wasVisible: boolean): void => {
+    try {
+      const existing = getWindow();
+      const panel = existing ?? createPanel(resizePill(collapsed ? collapsedSize : expandedSize));
+      if (existing) {
+        if (!wasVisible) resizePill(collapsed ? collapsedSize : expandedSize);
+        // Reset the preload's pointer deduplication when re-showing the same state.
+        publish(existing, !wasVisible);
+      }
+      if (panel) showIfReady(panel);
+    } catch (error) {
+      console.warn('[desktop control HUD] Could not display:', error);
+      hideAndRelease();
+    }
+  };
+
+  const failNative = (error: unknown): void => {
+    if (!startNative || disposed) return;
+    startNative = undefined;
+    const failed = native;
+    native = undefined;
+    nativeDragging = false;
+    failed?.dispose();
+    console.warn('[desktop control HUD] Native HUD unavailable; using Electron:', error);
+    if (lingerExpired) hideAndRelease();
+    else if (visible) showElectron(false);
+  };
+
+  const handleNativeEvent: Parameters<StartNativeHud>[0]['onEvent'] = (event) => {
+    if (!native || !visible || disposed) return;
+    if (event === 'stop') handleStopTrigger();
+    if (event === 'toggle-collapse') {
+      collapsed = !collapsed;
+      native.show(makeHudViewState(label, stopHint, collapsed));
+    }
+    if (event === 'drag-start') nativeDragging = true;
+    if (event === 'drag-end' && nativeDragging) {
+      nativeDragging = false;
+      if (lingerExpired) hideAndRelease();
+    }
+  };
+
   const update = (snapshot: DesktopAccessSnapshot): void => {
     if (!enabled || disposed) return;
     const next = deriveDesktopControlHudState(snapshot, { platform, appNamesById });
@@ -396,19 +458,14 @@ export const createDesktopControlHud = ({
     }
     label = next.label;
     stopHint = shortcutRegistered ? next.stopHint : '';
-    try {
-      const existing = getWindow();
-      const panel = existing ?? createPanel(resizePill(collapsed ? collapsedSize : expandedSize));
-      if (existing) {
-        if (!wasVisible) resizePill(collapsed ? collapsedSize : expandedSize);
-        // Reset the preload's pointer deduplication when re-showing the same state.
-        publish(existing, !wasVisible);
+    if (startNative) {
+      try {
+        native ??= startNative({ onEvent: handleNativeEvent, onFailure: failNative });
+        native.show(makeHudViewState(label, stopHint, collapsed));
+      } catch (error) {
+        failNative(error);
       }
-      if (panel) showIfReady(panel);
-    } catch (error) {
-      console.warn('[desktop control HUD] Could not display:', error);
-      hideAndRelease();
-    }
+    } else showElectron(wasVisible);
   };
 
   // Size also acknowledges the initial document, even if the action ended before it loaded.
@@ -506,6 +563,7 @@ export const createDesktopControlHud = ({
     clearLingerTimer();
     visible = false;
     try {
+      native?.dispose();
       getWindow()?.destroy();
     } finally {
       resetWindowState();

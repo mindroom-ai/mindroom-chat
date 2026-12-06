@@ -4321,6 +4321,8 @@ describe('desktop control HUD integration', () => {
       userDataDir,
       storagePath,
       preload: '/app/preload.cjs',
+      nativeBinaryPath: '/app/mindroom-control-hud',
+      nativeIconPath: '/app/icon.icns',
       isQuitting: () => false,
       resolution: { availability: 'available', binaryPath: '/fake/helper' },
       readInstalledApps: async () => [
@@ -4334,8 +4336,10 @@ describe('desktop control HUD integration', () => {
         fake.setOnStatus(onStatus);
         return fake.client;
       },
-      createControlHud: ({ onStop, platform, appNamesById }) =>
-        createDesktopControlHud({
+      createControlHud: ({ onStop, platform, appNamesById, nativeBinaryPath, nativeIconPath }) => {
+        expect(nativeBinaryPath).toBe('/app/mindroom-control-hud');
+        expect(nativeIconPath).toBe('/app/icon.icns');
+        return createDesktopControlHud({
           onStop,
           platform,
           appNamesById,
@@ -4345,7 +4349,8 @@ describe('desktop control HUD integration', () => {
           getPrimaryDisplayWorkArea: () => ({ x: 0, y: 25, width: 1440, height: 875 }),
           setTimeout: scheduleTimeout,
           clearTimeout: cancelTimeout,
-        }),
+        });
+      },
       onStatusChange: vi.fn(),
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),

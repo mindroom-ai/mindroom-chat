@@ -29,6 +29,7 @@ const electronMocks = await vi.hoisted(async () => {
 vi.mock('electron', () => electronMocks);
 
 import { setupHud } from '../hudPreload';
+import type { StartNativeHud } from './nativeControlHud';
 import {
   HUD_DEFAULT_LINGER_MS,
   HUD_STOP_ACCELERATOR,
@@ -568,6 +569,117 @@ describe('buildDesktopControlHudHtml', () => {
 });
 
 describe('createDesktopControlHud', () => {
+  it('owns native collapse, Stop, and drag-deferred linger without creating an Electron window', () => {
+    const timers = makeFakeTimers();
+    const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn() };
+    const startNativeHud = vi.fn<StartNativeHud>(() => native);
+    const createWindow = vi.fn(makeFakeHudWindow);
+    const onStop = vi.fn();
+    const unregisterStopShortcut = vi.fn();
+    const hud = createDesktopControlHud({
+      platform: 'darwin',
+      onStop,
+      startNativeHud,
+      createWindow,
+      registerStopShortcut: () => true,
+      unregisterStopShortcut,
+      ...timers,
+    });
+    hud.update(makeSnapshot());
+    expect(startNativeHud).not.toHaveBeenCalled();
+    const active = makeActiveSnapshot({ label: 'Notes' });
+    hud.update(active);
+    const callbacks = startNativeHud.mock.calls[0]?.[0];
+    if (!callbacks) throw new Error('expected native HUD to start');
+    expect(native.show).toHaveBeenLastCalledWith(
+      expect.objectContaining({ label: 'Controlling Notes', stopHint: '⌘⇧Esc', collapsed: false })
+    );
+    callbacks.onEvent('toggle-collapse');
+    expect(native.show).toHaveBeenLastCalledWith(
+      expect.objectContaining({ collapsed: true, tooltip: 'MindRoom is controlling Notes · ⌘⇧Esc' })
+    );
+    callbacks.onEvent('drag-start');
+    hud.update(makeSnapshot());
+    timers.advanceBy(HUD_DEFAULT_LINGER_MS);
+    expect(hud.isVisible()).toBe(true);
+    expect(native.hide).not.toHaveBeenCalled();
+    callbacks.onEvent('stop');
+    expect(onStop).toHaveBeenCalledOnce();
+    callbacks.onEvent('drag-end');
+    expect(hud.isVisible()).toBe(false);
+    expect(native.hide).toHaveBeenCalledOnce();
+    expect(unregisterStopShortcut).toHaveBeenCalledOnce();
+    hud.update(active);
+    expect(native.show).toHaveBeenLastCalledWith(expect.objectContaining({ collapsed: true }));
+    hud.update(makeSnapshot({ helperRunning: false }));
+    hud.update(active);
+    expect(native.show).toHaveBeenLastCalledWith(expect.objectContaining({ collapsed: false }));
+    expect(startNativeHud).toHaveBeenCalledOnce();
+    expect(createWindow).not.toHaveBeenCalled();
+    hud.dispose();
+    callbacks.onEvent('stop');
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(native.dispose).toHaveBeenCalledOnce();
+    expect(timers.pendingCount()).toBe(0);
+  });
+
+  it('falls back during linger without losing the shortcut, collapse state, or Stop button', () => {
+    const timers = makeFakeTimers();
+    const panel = makeFakeHudWindow();
+    const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn() };
+    const startNativeHud = vi.fn<StartNativeHud>(() => native);
+    const registerStopShortcut = vi.fn(() => true);
+    const onStop = vi.fn();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const hud = createDesktopControlHud({
+      platform: 'darwin',
+      onStop,
+      startNativeHud,
+      createWindow: () => panel,
+      registerStopShortcut,
+      ...timers,
+    });
+    const active = makeActiveSnapshot({ label: 'Notes' });
+    hud.update(active);
+    const callbacks = startNativeHud.mock.calls[0]?.[0];
+    if (!callbacks) throw new Error('expected native HUD to start');
+    callbacks.onEvent('toggle-collapse');
+    hud.update(makeSnapshot());
+    callbacks.onFailure(new Error('helper exited'));
+    expect(warn).toHaveBeenCalledOnce();
+    expect(native.dispose).toHaveBeenCalledOnce();
+    expect(panel.showInactive).toHaveBeenCalledOnce();
+    expect(decodeURIComponent(panel.loadURL.mock.calls[0]?.[0] ?? '')).toContain(
+      'class="pill collapsed"'
+    );
+    panel.windowOpenHandler?.({ url: HUD_STOP_URL });
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(registerStopShortcut).toHaveBeenCalledOnce();
+    timers.advanceBy(HUD_DEFAULT_LINGER_MS);
+    expect(panel.hide).toHaveBeenCalledOnce();
+    hud.update(active);
+    expect(startNativeHud).toHaveBeenCalledOnce();
+    expect(panel.showInactive).toHaveBeenCalledTimes(2);
+    hud.dispose();
+    warn.mockRestore();
+  });
+
+  it('logs and falls back on the first active update if the macOS executable is missing', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const panel = makeFakeHudWindow();
+    const hud = createDesktopControlHud({
+      platform: 'darwin',
+      nativeBinaryPath: '/nonexistent/mindroom-control-hud',
+      onStop: vi.fn(),
+      createWindow: () => panel,
+    });
+    hud.update(makeActiveSnapshot());
+    expect(warn).toHaveBeenCalledOnce();
+    expect(panel.showInactive).toHaveBeenCalledOnce();
+    hud.dispose();
+    warn.mockRestore();
+  });
+
   const workArea: DesktopControlHudBounds = { x: 0, y: 25, width: 1440, height: 875 };
 
   it('stays hidden under Full Access with active_action: null, creates hardened pill when acting, and hides immediately on revoke', () => {

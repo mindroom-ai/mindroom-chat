@@ -91,7 +91,11 @@ func captureScreen(displayId: CGDirectDisplayID, ownPid: pid_t) async -> Data {
     guard let display = content.displays.first(where: { $0.displayID == displayId }) else {
         fail("CAPTURE_FAILED")
     }
-    let excluded = content.applications.filter { $0.processID == ownPid }
+    let excluded = content.applications.filter {
+        if $0.processID == ownPid || $0.bundleIdentifier == "chat.mindroom.control-hud" { return true }
+        // ScreenCaptureKit may leave the bundle ID empty for a standalone Mach-O, even with an embedded plist.
+        return NSRunningApplication(processIdentifier: $0.processID)?.executableURL?.lastPathComponent == "mindroom-control-hud"
+    }
     return await capturePNG(filter: SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: []))
 }
 
