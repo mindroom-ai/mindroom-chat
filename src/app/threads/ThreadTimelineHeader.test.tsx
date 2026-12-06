@@ -2,6 +2,7 @@
 import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { ThreadTimelineHeader } from './ThreadTimelineHeader';
 
 describe('ThreadTimelineHeader', () => {
@@ -75,6 +76,7 @@ describe('ThreadTimelineHeader', () => {
       get: () => (header.style.height === '80px' ? 300 : 278),
     });
     expect(header.style.height).toBe('80px');
+    expect(scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe('0');
 
     // A tag row appears: the rows below must not move before the timeline knows.
     bannerHeight = 102;
@@ -87,6 +89,30 @@ describe('ThreadTimelineHeader', () => {
     expect(onResize).toHaveReturnedWith('102px');
     expect(header.style.height).toBe('102px');
     expect(scroll.style.scrollPaddingTop).toBe('calc(var(--room-header-height, 0px) + 102px)');
+  });
+
+  it('publishes the measured gap below the painted banner on resize and removes it on unmount', () => {
+    const scrollRef = createRef<HTMLDivElement>();
+    act(() =>
+      root.render(
+        <div ref={scrollRef}>
+          <ThreadTimelineHeader scrollRef={scrollRef} onResize={vi.fn()}>
+            <div data-thread-context-banner />
+          </ThreadTimelineHeader>
+        </div>
+      )
+    );
+    const scroll = scrollRef.current!;
+    const banner = scroll.querySelector('[data-thread-context-banner]')!;
+    expect(scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe('0');
+    bannerHeight = 150;
+    banner.getBoundingClientRect = () => new DOMRect(0, 0, 390, 118);
+    banner.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 390, 150);
+    resize();
+    frame?.(0);
+    expect(scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe('32');
+    act(() => root.render(null));
+    expect(scroll.hasAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe(false);
   });
 
   it('skips DOM style writes when ResizeObserver fires with an unchanged height', () => {
