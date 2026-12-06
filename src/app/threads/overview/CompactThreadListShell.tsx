@@ -1,14 +1,25 @@
-import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react';
+import {
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { CSSProperties, ReactNode, Ref, RefObject } from 'react';
 import { Box } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
+import { isThreadPinned, subscribePendingPins } from '../../event-store/threads/threadPinning';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
+import { subscribePendingThreadTags } from '../tags/threadTagPending';
 import {
+  COMPACT_LIST_TIER_ORDER,
   compactListBlockGroups,
+  compactListTiers,
   listedTimeBandBlockGroups,
   type CompactStaleBoundary,
 } from './compactBlockGroups';
@@ -107,6 +118,15 @@ function getMenuSummaryText(
 }
 
 const NO_PINS: readonly string[] = [];
+const NO_BYPASS: ReadonlySet<string> = new Set();
+
+type ShownOrder = {
+  scopeKey: string;
+  filterScopeKey: string;
+  sections?: readonly CompactThreadSection[];
+  rows: readonly string[];
+  tiers?: ReturnType<typeof compactListTiers>;
+};
 
 export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const { t } = useTranslation();
@@ -123,6 +143,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     passive = false,
     resolveRoom,
     getActivityTs,
+    getCardId,
   } = props;
   const internalHostRef = useRef<HTMLDivElement>(null);
   const resolvedHostRef = props.hostRef ?? internalHostRef;
@@ -136,22 +157,51 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     passive,
   });
   const room = singleRoom?.room;
+  const roomId = room?.roomId;
   const menuTarget = menu && (room?.roomId === menu.roomId ? room : resolveRoom?.(menu.roomId));
   const menuKey =
-    menu && menuTarget ? (props.getCardId?.(menu.roomId, menu.rootId) ?? menu.rootId) : undefined;
+    menu && menuTarget ? (getCardId?.(menu.roomId, menu.rootId) ?? menu.rootId) : undefined;
   const menuRecord = menuKey === undefined ? undefined : props.getRecord(menuKey);
   useLayoutEffect(() => {
     if (menu && !menuTarget) clearMenu(menu);
   }, [clearMenu, menu, menuTarget]);
 
-  const { pointerPressed, ...pointerHandlers } = usePointerPressOverCards();
-  const orderHeld = !passive && (pointerPressed || !!menu);
-  const shownRef = useRef<{
-    scopeKey: string;
-    filterScopeKey: string;
-    sections?: readonly CompactThreadSection[];
-    rows: readonly string[];
-  }>(undefined);
+  const { pointerPressed, mouseHovering, ...pointerHandlers } = usePointerPressOverCards();
+  const hardHeld = !passive && (pointerPressed || !!menu);
+  const hoverHeld = !passive && mouseHovering;
+  const orderHeld = hardHeld || hoverHeld;
+  const pins = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+  const pinsRef = useRef(pins);
+  useLayoutEffect(() => {
+    pinsRef.current = pins;
+  }, [pins]);
+  const [localBypass, setLocalBypass] = useState(NO_BYPASS);
+  useLayoutEffect(() => {
+    setLocalBypass(NO_BYPASS);
+  }, [filterScopeKey, orderHeld, scopeKey]);
+  useLayoutEffect(() => {
+    if (!orderHeld) return undefined;
+    const markBypass = (id: string) =>
+      setLocalBypass((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
+    // Record through presses and menus too, but only let their changes move on soft hold.
+    const stopTags = subscribePendingThreadTags((changedRoomId, rootId, local) => {
+      if (!local || (roomId !== undefined && changedRoomId !== roomId)) return;
+      markBypass(getCardId?.(changedRoomId, rootId) ?? rootId);
+    });
+    const stopPins = subscribePendingPins((changedRoom, rootId) => {
+      if (rootId === undefined || (roomId !== undefined && changedRoom.roomId !== roomId)) return;
+      const id = getCardId?.(changedRoom.roomId, rootId) ?? rootId;
+      if (pinsRef.current.has(id) === isThreadPinned(changedRoom, rootId)) return;
+      markBypass(id);
+    });
+    return () => {
+      stopTags();
+      stopPins();
+    };
+  }, [getCardId, orderHeld, roomId]);
+  // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
+  const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
+  const shownRef = useRef<ShownOrder>(undefined);
   const heldSections = useMemo(() => {
     const shown = shownRef.current;
     return orderHeld &&
@@ -159,9 +209,15 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       shown?.scopeKey === scopeKey &&
       shown.filterScopeKey === filterScopeKey &&
       shown.sections
-      ? step(shown.sections, [...sections], true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER)
+      ? step(
+          shown.sections,
+          [...sections],
+          true,
+          sectionOrder ?? COMPACT_THREAD_SECTION_ORDER,
+          bypassIds
+        )
       : sections;
-  }, [filterScopeKey, orderHeld, scopeKey, sectionOrder, sections]);
+  }, [bypassIds, filterScopeKey, orderHeld, scopeKey, sectionOrder, sections]);
   const doneForcedOpen = Boolean(heldSections && props.expandDone);
   const folded = useMemo(
     () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
@@ -175,16 +231,35 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       ]) ?? itemIds,
     [folded, heldSections, itemIds]
   );
-  const holdFlat = orderHeld && !heldSections;
-  const shownRows = useMemo(() => {
+  const flat = !heldSections;
+  const { rows: shownRows, tiers } = useMemo(() => {
+    if (!flat) return { rows: listedRows };
     const shown = shownRef.current;
-    if (!holdFlat || shown?.scopeKey !== scopeKey) return listedRows;
-    // On leaving Sections, only cards visible after folding survive.
-    return holdCompactRowOrder(shown.rows, listedRows);
-  }, [holdFlat, listedRows, scopeKey]);
+    const held =
+      orderHeld && shown?.scopeKey === scopeKey && shown.filterScopeKey === filterScopeKey
+        ? shown
+        : undefined;
+    if (variant === 'room') {
+      const live = compactListTiers(listedRows, pins);
+      const displayed = held
+        ? step(
+            // On leaving Sections, only visible rows survive and there was no separate tier.
+            held.tiers ?? compactListTiers(held.rows, pins),
+            live,
+            true,
+            COMPACT_LIST_TIER_ORDER,
+            bypassIds,
+            // A changed pin joins its destination tier as a new arrival, not in a reserved slot.
+            NO_BYPASS
+          )
+        : live;
+      return { rows: displayed.flatMap((tier) => tier.rootIds), tiers: displayed };
+    }
+    return { rows: held ? holdCompactRowOrder(held.rows, listedRows) : listedRows };
+  }, [bypassIds, filterScopeKey, flat, listedRows, orderHeld, pins, scopeKey, variant]);
   useLayoutEffect(() => {
-    shownRef.current = { scopeKey, filterScopeKey, sections: heldSections, rows: shownRows };
-  }, [filterScopeKey, heldSections, scopeKey, shownRows]);
+    shownRef.current = { scopeKey, filterScopeKey, sections: heldSections, rows: shownRows, tiers };
+  }, [filterScopeKey, heldSections, scopeKey, shownRows, tiers]);
 
   const columnsShown = Boolean(
     props.columnsMode && heldSections && !props.suppressColumns && itemIds.length > 0
@@ -194,13 +269,12 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const emptyNeedsYouLabel = emptyCopyReady
     ? t(props.emptyNeedsYouFiltered ? 'threadNav.emptyNeedsYouFiltered' : 'threadNav.emptyNeedsYou')
     : undefined;
-  const pins = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   const flatGroups = useCallback(
     (now: number | undefined, stale?: CompactStaleBoundary) =>
-      variant === 'room'
-        ? compactListBlockGroups(shownRows, pins, getActivityTs, now, stale)
+      tiers
+        ? compactListBlockGroups(tiers, getActivityTs, now, stale)
         : listedTimeBandBlockGroups(shownRows, getActivityTs, now),
-    [getActivityTs, pins, shownRows, variant]
+    [getActivityTs, shownRows, tiers]
   );
   const roomStaleCleanup = props.staleCleanup;
   const staleScopeIds = props.scopeStaleCleanup ? itemIds : undefined;
@@ -305,7 +379,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           emptyNeedsYouLabel={emptyNeedsYouLabel}
           bucketMotion={bucketMotion}
           shownRows={shownRows}
-          pinnedIds={pinnedIds}
+          pinnedIds={tiers?.find(({ id }) => id === 'pinned')?.rootIds ?? pinnedIds}
           filterBarShown={props.filterBarShown}
           menuProtectedId={menuKey}
           emptyContent={props.emptyContent}

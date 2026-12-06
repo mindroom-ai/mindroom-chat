@@ -10,7 +10,7 @@ const PENDING_TIMEOUT_MS = 15000;
  */
 const pendingTags = new Map<string, Map<string, TagMetadata | null>>();
 const pendingTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
-type PendingThreadTagsListener = (roomId: string, threadRootId: string) => void;
+type PendingThreadTagsListener = (roomId: string, threadRootId: string, local: boolean) => void;
 const pendingListeners = new Set<PendingThreadTagsListener>();
 let pendingVersion = 0;
 
@@ -25,9 +25,9 @@ export const hasPendingThreadTags = (
   return tagName === undefined ? writes !== undefined : writes?.has(tagName) === true;
 };
 
-const emitPendingChange = (roomId: string, threadRootId: string) => {
+const emitPendingChange = (roomId: string, threadRootId: string, local = true) => {
   pendingVersion += 1;
-  pendingListeners.forEach((listener) => listener(roomId, threadRootId));
+  pendingListeners.forEach((listener) => listener(roomId, threadRootId, local));
 };
 
 const clearPendingTimeout = (key: string) => {
@@ -54,6 +54,7 @@ const clearPendingThreadTags = (roomId: string, threadRootId: string) => {
   const key = pendingKey(roomId, threadRootId);
   const had = pendingTags.delete(key);
   clearPendingTimeout(key);
+  // Expiry is local because it rolls back this client's optimistic write.
   if (had) emitPendingChange(roomId, threadRootId);
 };
 
@@ -140,7 +141,7 @@ export const settlePendingThreadTags = (
     pendingTags.delete(key);
     clearPendingTimeout(key);
   }
-  emitPendingChange(roomId, threadRootId);
+  emitPendingChange(roomId, threadRootId, false);
 };
 
 /** The threads of the room with pending tag writes. */

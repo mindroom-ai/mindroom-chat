@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { createStore } from 'jotai';
-import { createClient, Room } from 'matrix-js-sdk';
+import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import {
   effectiveIgnoredThreadsAtom,
   ignoredThreadsAccountAtom,
@@ -12,6 +13,11 @@ import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
+import {
+  resetPendingThreadTagsForTests,
+  setPendingThreadTag,
+  settlePendingThreadTags,
+} from '../tags/threadTagPending';
 import { ALL_THREADS_TEST_USER_ID as ME, makeSpaceThreadEntry } from './allThreads.test.shared';
 import type { AllThreadsListProps } from './AllThreadsList';
 import { renderAllThreadsList } from './test-utils/renderAllThreadsList';
@@ -51,13 +57,14 @@ const renderList = (
   const store = createStore();
   store.set(ignoredThreadsAccountAtom, { userId: ME, rooms: {} });
   store.set(pendingIgnoredThreadsAtom, { userId: ME, deviceId: 'workshop', edits: {} });
-  return renderAllThreadsList({
+  const view = renderAllThreadsList({
     mx,
     rooms: [roomA, roomB],
     entries,
     store,
     props: { snoozeNow: NOW, scrollMemoryKey: 'all-threads', ...overrides },
   });
+  return { ...view, mx };
 };
 
 const bandAndCardOrder = (container: HTMLElement) =>
@@ -76,6 +83,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetPendingThreadTagsForTests();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -152,22 +160,26 @@ describe('AllThreadsList', () => {
     expect(store.get(threadIgnoreUndoAtom)).toBeUndefined();
   });
 
-  it('holds the activity order through a press, but not hover or keyboard focus', () => {
+  it('holds activity order while hovering or pressing, but not on keyboard focus', () => {
     const first = makeEntry(ROOM_A, '$a', 'First card', NOW);
     const second = makeEntry(ROOM_B, '$b', 'Second card', NOW - 1000);
     const { container, rerenderProps, shellOf } = renderList([first, second]);
     const a = shellOf(ROOM_A, '$a').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
     const order = () => bandAndCardOrder(container);
 
-    fireEvent.pointerEnter(a);
+    fireEvent.pointerEnter(a, { pointerType: 'mouse' });
     rerenderProps({ entryKeys: [second.key, first.key] });
+    expect(order()).toEqual(['$a', '$b']);
+    fireEvent.pointerLeave(a, { pointerType: 'mouse' });
     expect(order()).toEqual(['$b', '$a']);
 
     fireEvent.pointerDown(a, { isPrimary: true, pointerType: 'mouse' });
     rerenderProps({ entryKeys: [first.key, second.key] });
     expect(order()).toEqual(['$b', '$a']);
     fireEvent.pointerUp(a, { pointerType: 'mouse' });
-    fireEvent.click(document.body);
+    fireEvent.click(a);
+    expect(order()).toEqual(['$b', '$a']);
+    fireEvent.pointerLeave(a, { pointerType: 'mouse' });
     expect(order()).toEqual(['$a', '$b']);
 
     const b = shellOf(ROOM_B, '$b').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
@@ -175,6 +187,135 @@ describe('AllThreadsList', () => {
     rerenderProps({ entryKeys: [second.key, first.key] });
     expect(order()).toEqual(['$b', '$a']);
     expect(document.activeElement).toBe(b);
+  });
+
+  it('keeps a room-qualified tag bypass until the coalesced section move commits', () => {
+    const a = makeEntry(ROOM_A, '$shared', 'First card', NOW);
+    const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000);
+    const c = makeEntry(ROOM_A, '$other', 'Untouched card', NOW - 2000);
+    const { container, rerenderProps, shellOf } = renderList([a, b, c], {
+      sections: [{ id: 'needsYou', rootIds: [a.key, b.key, c.key] }],
+    });
+    const cards = () => [...container.querySelectorAll('[data-scroll-anchor]')];
+    const pointer = { pointerType: 'mouse' };
+    const hover = () => fireEvent.pointerMove(shellOf(ROOM_A, '$shared'), pointer);
+    const leave = () => fireEvent.pointerLeave(shellOf(ROOM_A, '$shared'), pointer);
+    hover();
+    const resolved = { set_by: ME, set_at: new Date(NOW).toISOString() };
+    act(() => setPendingThreadTag(ROOM_B, '$shared', 'resolved', resolved));
+    // The pending tag renders before the cross-room index publishes the new sections.
+    expect(cards()).toEqual([
+      shellOf(ROOM_A, '$shared'),
+      shellOf(ROOM_B, '$shared'),
+      shellOf(ROOM_A, '$other'),
+    ]);
+    rerenderProps({
+      sections: [
+        { id: 'needsYou', rootIds: [c.key, a.key] },
+        { id: 'done', rootIds: [b.key] },
+      ],
+    });
+    expect(bandAndCardOrder(container)).toEqual(['needsYou', '$shared', '$other', 'done', '$shared']);
+    expect(cards()).toEqual([
+      shellOf(ROOM_A, '$shared'),
+      shellOf(ROOM_A, '$other'),
+      shellOf(ROOM_B, '$shared'),
+    ]);
+
+    leave();
+    const afterRelease = ['needsYou', '$other', '$shared', 'done', '$shared'];
+    expect(bandAndCardOrder(container)).toEqual(afterRelease);
+    hover();
+    act(() => settlePendingThreadTags(ROOM_B, '$shared', { tags: { resolved } }));
+    // Another client reopens the same thread while a background reply raises A.
+    rerenderProps({ sections: [{ id: 'needsYou', rootIds: [a.key, b.key, c.key] }] });
+    expect(bandAndCardOrder(container)).toEqual(afterRelease);
+    leave();
+    expect(cards()).toEqual([
+      shellOf(ROOM_A, '$shared'),
+      shellOf(ROOM_B, '$shared'),
+      shellOf(ROOM_A, '$other'),
+    ]);
+  });
+
+  it('moves a locally resolved card through Needs you to Done during the same hover', () => {
+    const job = makeEntry(ROOM_A, '$job', 'Working card', NOW, { isStreaming: true });
+    const other = makeEntry(ROOM_B, '$other', 'Other card', NOW - 1000);
+    const { container, rerenderProps, shellOf } = renderList([job, other], {
+      sections: [
+        { id: 'needsYou', rootIds: [other.key] },
+        { id: 'working', rootIds: [job.key] },
+      ],
+    });
+    const order = () => bandAndCardOrder(container);
+    fireEvent.pointerMove(shellOf(ROOM_B, '$other'), { pointerType: 'mouse' });
+    rerenderProps({ sections: [{ id: 'needsYou', rootIds: [job.key, other.key] }] });
+    expect(order()).toEqual(['needsYou', '$other', 'working', '$job']);
+
+    // Resolve renders against the last published sections before the index coalesces Done.
+    const resolved = { set_by: ME, set_at: new Date(NOW).toISOString() };
+    act(() => setPendingThreadTag(ROOM_A, job.threadRootId, 'resolved', resolved));
+    expect(order()).toEqual(['needsYou', '$job', '$other', 'working']);
+    rerenderProps({
+      sections: [
+        { id: 'needsYou', rootIds: [other.key] },
+        { id: 'done', rootIds: [job.key] },
+      ],
+    });
+    expect(container.querySelector('[data-order-held]')).not.toBeNull();
+    expect(order()).toEqual(['needsYou', '$other', 'working', 'done', '$job']);
+  });
+
+  it('keeps a local pin section bypass until the coalesced move out of Done', async () => {
+    const done = makeEntry(ROOM_A, '$done', 'Done card', NOW, { isResolved: true });
+    const other = makeEntry(ROOM_B, '$other', 'Other card', NOW);
+    const sections: CompactThreadSection[] = [
+      { id: 'needsYou', rootIds: [other.key] },
+      { id: 'done', rootIds: [done.key] },
+    ];
+    const { container, mx, roomsById, rerenderProps, shellOf } = renderList([done, other], {
+      sections,
+    });
+    const room = roomsById.get(ROOM_A)!.room;
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomCreate,
+        event_id: '$create',
+        room_id: ROOM_A,
+        state_key: '',
+        sender: ME,
+        content: { room_version: '11', creator: ME },
+      }),
+    ]);
+    vi.spyOn(mx, 'getStateEvent').mockResolvedValue({ pinned: [] });
+    vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$pins' });
+    const pointer = { pointerType: 'mouse' };
+    const hover = () => fireEvent.pointerMove(shellOf(ROOM_B, '$other'), pointer);
+    const leave = () => fireEvent.pointerLeave(shellOf(ROOM_B, '$other'), pointer);
+    hover();
+    let pin!: Promise<void>;
+    act(() => {
+      pin = setRoomEventPinned(mx, room, done.threadRootId, true);
+    });
+
+    rerenderProps({ pinnedKeys: [done.key] });
+    const before = ['needsYou', '$other', 'done', '$done'];
+    expect(bandAndCardOrder(container)).toEqual(before);
+    rerenderProps({
+      pinnedKeys: [done.key],
+      sections: [{ id: 'needsYou', rootIds: [done.key, other.key] }],
+    });
+    const after = ['needsYou', '$done', '$other', 'done'];
+    expect(bandAndCardOrder(container)).toEqual(after);
+
+    // Finishing the same pin write must not rearm the bypass for a background unpin.
+    leave();
+    hover();
+    await act(async () => pin);
+    rerenderProps({ pinnedKeys: [], sections });
+    expect(bandAndCardOrder(container)).toEqual(['needsYou', '$done', '$other']);
+    leave();
+    expect(bandAndCardOrder(container)).toEqual(before);
   });
 
   it.each([false, true])('uses distinct keys for shared roots (columns: %s)', (columns) => {

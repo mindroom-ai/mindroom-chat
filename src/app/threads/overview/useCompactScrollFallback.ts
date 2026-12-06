@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -230,14 +231,44 @@ export const useCompactScrollFallback = (
   }, [getRowId, sectionRowKey, viewRef]);
 };
 
-/** Hold the card order from a primary press through the click it aims, not while hovering. */
+export const MOUSE_REST_HOLD_MS = 700;
+
+/** Track a moving mouse separately from a press, which lasts through the click it aims. */
 export const usePointerPressOverCards = () => {
   const [pointerPressed, setPointerPressed] = useState(false);
+  const [mouseHovering, setMouseHovering] = useState(false);
   const releaseRef = useRef<() => void>(undefined);
-  useLayoutEffect(() => () => releaseRef.current?.(), []);
+  const restTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const clearHover = useCallback(() => {
+    clearTimeout(restTimer.current);
+    restTimer.current = undefined;
+    setMouseHovering(false);
+  }, []);
+  useLayoutEffect(
+    () => () => {
+      clearHover();
+      releaseRef.current?.();
+    },
+    [clearHover]
+  );
+
+  const holdHover = (event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType !== 'mouse' || !event.currentTarget.contains(event.target as Node))
+      return;
+    clearTimeout(restTimer.current);
+    setMouseHovering(true);
+    restTimer.current = setTimeout(clearHover, MOUSE_REST_HOLD_MS);
+  };
 
   return {
     pointerPressed,
+    mouseHovering,
+    onPointerEnter: holdHover,
+    onPointerMove: holdHover,
+    onPointerUpCapture: holdHover,
+    onPointerLeave: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType === 'mouse') clearHover();
+    },
     onPointerDown: (event: PointerEvent<HTMLElement>) => {
       if (event.isPrimary === false || (event.button !== undefined && event.button !== 0)) return;
       releaseRef.current?.();
@@ -249,12 +280,16 @@ export const usePointerPressOverCards = () => {
         window.removeEventListener('pointercancel', cancel, true);
         window.removeEventListener('touchend', finishTouch, true);
         window.removeEventListener('touchcancel', finishTouch, true);
-        window.removeEventListener('blur', release);
-        window.removeEventListener('dragend', release, true);
+        window.removeEventListener('blur', abort);
+        window.removeEventListener('dragend', abort, true);
         window.removeEventListener('click', release);
         clearTimeout(releaseTimer);
         releaseRef.current = undefined;
         setPointerPressed(false);
+      };
+      const abort = () => {
+        if (mouse) clearHover();
+        release();
       };
       const moved = ({ clientX, clientY }: { clientX: number; clientY: number }) =>
         Math.hypot(clientX - startX, clientY - startY) >= SWIPE_LOCK_SLOP_PX;
@@ -266,12 +301,14 @@ export const usePointerPressOverCards = () => {
       };
       const lift = (up: globalThis.PointerEvent) => {
         if (up.pointerId !== pointerId || releaseTimer !== undefined) return;
+        // Only the list's pointerup capture handler rearms the mouse rest timer.
+        if (mouse) clearHover();
         // Let the card commit its swipe in pointerup, as in the touch-only release path.
         if (!mouse && moved(up)) releaseTimer = setTimeout(release, 0);
         else waitForClick();
       };
       const cancel = (cancelled: globalThis.PointerEvent) => {
-        if (cancelled.pointerId === pointerId) release();
+        if (cancelled.pointerId === pointerId) abort();
       };
       const finishTouch = (end: globalThis.TouchEvent) => {
         if (end.touches.length > 0) return;
@@ -288,9 +325,9 @@ export const usePointerPressOverCards = () => {
         window.addEventListener('touchend', finishTouch, true);
         window.addEventListener('touchcancel', finishTouch, true);
       }
-      window.addEventListener('blur', release);
+      window.addEventListener('blur', abort);
       // WebKit can end a native drag without sending pointerup or pointercancel.
-      window.addEventListener('dragend', release, true);
+      window.addEventListener('dragend', abort, true);
       releaseRef.current = release;
       setPointerPressed(true);
     },
