@@ -4,6 +4,8 @@ export const THREAD_HEADER_SCROLLER_ATTRIBUTE = 'data-thread-header-scroller';
 export const THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE = 'data-thread-header-bottom-gap';
 /** Marks that sticky header. */
 export const THREAD_HEADER_ATTRIBUTE = 'data-thread-header';
+/** Marks the painted banner inside the sticky header. */
+export const THREAD_HEADER_BANNER_ATTRIBUTE = 'data-thread-header-banner';
 /**
  * Set on the scroller by the rule that takes the thread header out of its scroll padding while a
  * text field of the header has the focus (ThreadTimelineHeader.css.ts). The rule sets both, so a

@@ -564,7 +564,7 @@ test.describe('thread timeline jumps reproducers', () => {
       userAgent: devices['iPhone 13'].userAgent,
     };
     const fixture = requireFixture(setup);
-    const requested = holdResponse();
+    let previewRequested = false;
     const preview = holdResponse();
     const title = 'Layout field notes';
     await openAndRun(setup, baseURL, fixture, async (page) => {
@@ -578,7 +578,7 @@ test.describe('thread timeline jumps reproducers', () => {
             await route.continue();
             return;
           }
-          requested.release();
+          previewRequested = true;
           await preview.promise;
           await route.fulfill({
             json: {
@@ -599,7 +599,9 @@ test.describe('thread timeline jumps reproducers', () => {
           await page.waitForTimeout(85);
         }
         await expect(message).toBeAttached();
-        await requested.promise;
+        await expect
+          .poll(() => previewRequested, { message: 'URL preview request', timeout: 10_000 })
+          .toBe(true);
         const approach = 72;
         const smallHeight = await message.evaluate((node, approach) => {
           const tile = node.closest<HTMLElement>('[data-index]')!;
@@ -628,6 +630,9 @@ test.describe('thread timeline jumps reproducers', () => {
           body: JSON.stringify(report),
           contentType: 'application/json',
         });
+        expect(report.visibleFrames).toBeGreaterThan(0);
+        expect(report.minVisibleCount).toBeGreaterThan(0);
+        expect(report.lostPlaceFrames, JSON.stringify(report.jumps)).toBe(0);
         expect(report.scrolledPx).toBeGreaterThanOrEqual(approach + 24);
         expect(report.maxReversalPx, JSON.stringify(report.jumps)).toBeLessThanOrEqual(2);
         expect(report.maxUnexplainedPx).toBeLessThanOrEqual(2);

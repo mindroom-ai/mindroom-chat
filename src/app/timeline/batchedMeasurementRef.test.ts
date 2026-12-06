@@ -140,6 +140,16 @@ describe('batched virtualizer measurement ref', () => {
     dispose();
   });
 
+  it('does not record an exact batched height in cached-measurements mode', async () => {
+    const { virtualizer, mount, dispose } = setup(() => 80);
+    virtualizer.setOptions({ ...virtualizer.options, useCachedMeasurements: true });
+    virtualizer.isScrolling = true;
+    mount(0, createScrollMountMeasurement(virtualizer));
+    await Promise.resolve();
+    expect(virtualizer.itemSizeCache.has(0)).toBe(false);
+    dispose();
+  });
+
   it('measures the height a row settles on after updates queued by its own mount', async () => {
     const { virtualizer, dispose } = setup();
     virtualizer.isScrolling = true;

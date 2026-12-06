@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
+import { createClient, Room } from 'matrix-js-sdk';
 import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
+import {
+  readVisibleTopInset,
+  THREAD_HEADER_BANNER_ATTRIBUTE,
+  THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
+} from '../ui/styles/threadHeaderInset';
+import { CrossRoomForkDraftBanner } from './fork/CrossRoomForkDraftBanner';
 import { ThreadTimelineHeader } from './ThreadTimelineHeader';
 
 describe('ThreadTimelineHeader', () => {
@@ -97,13 +103,13 @@ describe('ThreadTimelineHeader', () => {
       root.render(
         <div ref={scrollRef}>
           <ThreadTimelineHeader scrollRef={scrollRef} onResize={vi.fn()}>
-            <div data-thread-context-banner />
+            <div {...{ [THREAD_HEADER_BANNER_ATTRIBUTE]: '' }} />
           </ThreadTimelineHeader>
         </div>
       )
     );
     const scroll = scrollRef.current!;
-    const banner = scroll.querySelector('[data-thread-context-banner]')!;
+    const banner = scroll.querySelector(`[${THREAD_HEADER_BANNER_ATTRIBUTE}]`)!;
     expect(scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe('0');
     bannerHeight = 150;
     banner.getBoundingClientRect = () => new DOMRect(0, 0, 390, 118);
@@ -113,6 +119,36 @@ describe('ThreadTimelineHeader', () => {
     expect(scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe('32');
     act(() => root.render(null));
     expect(scroll.hasAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe(false);
+  });
+
+  it('excludes the transparent gap below a fork draft banner from the visible inset', () => {
+    const client = createClient({
+      baseUrl: 'https://matrix.example.org',
+      userId: '@alice:example.org',
+    });
+    const room = new Room('!fork:example.org', client, '@alice:example.org');
+    const scrollRef = createRef<HTMLDivElement>();
+    act(() =>
+      root.render(
+        <div ref={scrollRef}>
+          <ThreadTimelineHeader scrollRef={scrollRef} onResize={vi.fn()}>
+            <CrossRoomForkDraftBanner sourceRoom={room} targetRoom={room} />
+          </ThreadTimelineHeader>
+        </div>
+      )
+    );
+    const scroll = scrollRef.current!;
+    const banner = scroll.querySelector('[data-fork-draft-banner]')!;
+    bannerHeight = 150;
+    banner.getBoundingClientRect = () => new DOMRect(0, 0, 390, 118);
+    banner.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 390, 150);
+    resize();
+    frame?.(0);
+
+    // jsdom does not resolve the header's calc(var(...) + 150px) into pixels.
+    scroll.style.scrollPaddingTop = '150px';
+    expect(scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe('32');
+    expect(readVisibleTopInset(scroll)).toBe(118);
   });
 
   it('skips DOM style writes when ResizeObserver fires with an unchanged height', () => {

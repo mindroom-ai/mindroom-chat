@@ -2,6 +2,7 @@ import { ReactNode, RefObject, useEffect, useRef } from 'react';
 import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
   THREAD_HEADER_ATTRIBUTE,
+  THREAD_HEADER_BANNER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
@@ -38,7 +39,7 @@ export function ThreadTimelineHeader({
       // rows move only here, before a layout. Read the offset first: at the
       // bottom, a layout of the shrunk header clamps it.
       const next = content.offsetHeight;
-      const banner = content.querySelector<HTMLElement>('[data-thread-context-banner]');
+      const banner = content.querySelector<HTMLElement>(`[${THREAD_HEADER_BANNER_ATTRIBUTE}]`);
       const gap = banner
         ? Math.max(
             0,

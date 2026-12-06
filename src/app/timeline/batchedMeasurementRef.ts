@@ -168,7 +168,11 @@ export const createScrollMountMeasurement = <T extends Element>(
           const key = virtualizer.options.getItemKey(index);
           virtualizer.resizeItem(index, size);
           // Equal sizes need no layout update, but the ledger must know this was a real row.
-          if (hasBox && !virtualizer.itemSizeCache.has(key))
+          if (
+            hasBox &&
+            !virtualizer.options.useCachedMeasurements &&
+            !virtualizer.itemSizeCache.has(key)
+          )
             virtualizer.itemSizeCache.set(key, size);
         }),
       true,
