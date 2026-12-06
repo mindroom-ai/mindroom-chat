@@ -398,6 +398,7 @@ export const useCompactThreadCardViewModels = ({
     roomModels: typeof roomModels;
     members: MemberSnapshot | number;
     models: Map<string, CachedCardViewModel>;
+    viewModels: CompactThreadCardViewModel[];
   }>(undefined);
 
   return useMemo(() => {
@@ -424,7 +425,16 @@ export const useCompactThreadCardViewModels = ({
       previousCache.roomModels === roomModels &&
       previousCache.members === members;
     const nextCache = new Map<string, CachedCardViewModel>();
-    const viewModels: CompactThreadCardViewModel[] = [];
+    const previousViewModels = previousCache?.viewModels ?? EMPTY_VIEW_MODELS;
+    let viewModels = previousViewModels;
+    let count = 0;
+    const append = (viewModel: CompactThreadCardViewModel) => {
+      // Keep the previous array until the first change in item identity or order.
+      if (viewModels === previousViewModels && previousViewModels[count] !== viewModel)
+        viewModels = previousViewModels.slice(0, count);
+      if (viewModels !== previousViewModels) viewModels.push(viewModel);
+      count += 1;
+    };
 
     threadRootIds.forEach((threadRootId) => {
       const record = threadRecordMap.get(threadRootId);
@@ -461,7 +471,7 @@ export const useCompactThreadCardViewModels = ({
         record.status.nextScheduledTs === undefined
       ) {
         nextCache.set(threadRootId, cached);
-        viewModels.push(cached.viewModel);
+        append(cached.viewModel);
         return;
       }
 
@@ -489,9 +499,10 @@ export const useCompactThreadCardViewModels = ({
       const viewModel =
         cached?.outputSignature === outputSignature ? cached.viewModel : freshViewModel;
       nextCache.set(threadRootId, { inputSignature, outputSignature, viewModel });
-      viewModels.push(viewModel);
+      append(viewModel);
     });
 
+    if (viewModels.length !== count) viewModels = viewModels.slice(0, count);
     viewModelCacheRef.current = {
       mx,
       room,
@@ -501,6 +512,7 @@ export const useCompactThreadCardViewModels = ({
       roomModels,
       members,
       models: nextCache,
+      viewModels,
     };
     return viewModels;
   }, [

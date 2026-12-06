@@ -952,17 +952,7 @@ export class ModelController {
     try {
       if (!(await isCurrentModelRuntime(this.mx, runtime))) {
         if (!this.currentCommand(command)) return;
-        const { roomId } = scope.room;
-        const deletedSeed = this.roomCatalogs.rooms.delete(roomId);
-        if (deletedSeed) this.roomCatalogs.save();
-        if (
-          filterRoomCatalogs(
-            this.badgeCatalogs,
-            roomId,
-            (catalog) => catalog.runtime.id !== runtime.id
-          )
-        )
-          this.notifyRoomModels(roomId);
+        this.pruneRoomCatalogs(scope.room.roomId, (catalog) => catalog.runtime.id !== runtime.id);
         this.invalidate(scope);
         return;
       }
@@ -1189,6 +1179,12 @@ export class ModelController {
     this.notify(scope);
   }
 
+  private pruneRoomCatalogs(roomId: string, keep: (catalog: RoomCatalog) => boolean): void {
+    const { rooms, save } = this.roomCatalogs;
+    if (filterRoomCatalogs(rooms, roomId, keep)) save(roomId);
+    if (filterRoomCatalogs(this.badgeCatalogs, roomId, keep)) this.notifyRoomModels(roomId);
+  }
+
   private onMembership = (_event: MatrixEvent, member: RoomMember): void => {
     if (!this.active()) return;
     // Missing roster entries during lazy hydration are not evidence that an agent left.
@@ -1196,8 +1192,7 @@ export class ModelController {
     if (membership !== 'join') {
       const keep = ({ runtime, agentUserIds }: RoomCatalog) =>
         userId !== this.userId && userId !== runtime.userId && !agentUserIds.includes(userId);
-      if (filterRoomCatalogs(this.roomCatalogs.rooms, roomId, keep)) this.roomCatalogs.save(roomId);
-      if (filterRoomCatalogs(this.badgeCatalogs, roomId, keep)) this.notifyRoomModels(roomId);
+      this.pruneRoomCatalogs(roomId, keep);
     }
     this.scopes.forEach((scope) => {
       if (scope.room.roomId !== member.roomId) return;
@@ -1209,15 +1204,8 @@ export class ModelController {
   private onDevices = (users: string[]): void => {
     if (!this.active()) return;
     const keep = (catalog: RoomCatalog) => !users.includes(catalog.runtime.userId);
-    const { rooms, save } = this.roomCatalogs;
-    let deletedSeed = false;
-    rooms.forEach((catalogs, roomId) => {
-      if (!catalogs.every(keep)) deletedSeed = rooms.delete(roomId) || deletedSeed;
-    });
-    if (deletedSeed) save();
-    this.badgeCatalogs.forEach((_, roomId) => {
-      if (filterRoomCatalogs(this.badgeCatalogs, roomId, keep)) this.notifyRoomModels(roomId);
-    });
+    const roomIds = new Set([...this.roomCatalogs.rooms.keys(), ...this.badgeCatalogs.keys()]);
+    roomIds.forEach((roomId) => this.pruneRoomCatalogs(roomId, keep));
     this.scopes.forEach((scope) => {
       const catalogs = scope.catalogs.size ? scope.catalogs.values() : (scope.kept ?? []);
       const known = [...catalogs]

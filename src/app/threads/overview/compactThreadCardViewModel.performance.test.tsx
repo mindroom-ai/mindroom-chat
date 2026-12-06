@@ -132,8 +132,7 @@ describe('compact card formatting work', () => {
     rebuilt[0]!.cache.eventCount = 500;
     room.currentState.setStateEvents([]);
     harness.update(rebuilt);
-    expect(harness.models[0]).toBe(original[0]);
-    expect(harness.models[1]).toBe(original[1]);
+    expect(harness.models).toBe(original);
     expect(format).toHaveBeenCalledTimes(4);
     expect(getMembers).not.toHaveBeenCalled();
 
@@ -208,6 +207,11 @@ describe('compact card formatting work', () => {
     expect(readUntouchedId).not.toHaveBeenCalled();
 
     readOlder.mockClear();
+    const afterEdit = harness.models;
+    act(() => {
+      mx.emit(MatrixEventEvent.Replaced, reply('$unrelated', '$other', 40, agent));
+    });
+    expect(harness.models).toBe(afterEdit);
     harness.update(values.map((value) => structuredClone(value)));
     expect(readOlder).not.toHaveBeenCalled();
     expect(readUntouchedId).not.toHaveBeenCalled();

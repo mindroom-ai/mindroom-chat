@@ -482,32 +482,49 @@ describe('persisted room catalogs', () => {
     unwatch();
   });
 
-  it('keeps other badge catalogs in the room when one runtime’s devices change', async () => {
-    const h = setup();
-    const { roomId } = h.room;
-    const alpha = '@mindroom_alpha:test';
-    h.member(alpha, 'join');
-    h.devices.set(alpha, new Map([['DEV_A', h.device(alpha, 'DEV_A', 'curve-a')]]));
-    const close = h.controller.subscribe(h.room, '$root', () => {});
-    await flush();
-    const request = h.request();
-    h.response(request);
-    h.response(request, {}, { senderCurve25519KeyBase64: 'curve-a' }, alpha);
-    await flush();
-    close();
-    expect(h.controller.getRoomModels(roomId).map(({ runtime }) => runtime.userId)).toEqual([
-      router,
-      alpha,
-    ]);
-    const changed = vi.fn();
-    const unwatch = h.controller.watchRoomModels(roomId, changed);
-    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
-    expect(h.controller.getRoomModels(roomId).map(({ runtime }) => runtime.userId)).toEqual([
-      alpha,
-    ]);
-    expect(changed).toHaveBeenCalledOnce();
-    unwatch();
-  });
+  it.each(['DevicesUpdated', 'invalid command runtime'])(
+    'keeps other persisted runtimes after %s and restart',
+    async (cause) => {
+      const h = setup();
+      const { roomId } = h.room;
+      const runtimes = () =>
+        h.controller.getRoomModels(roomId).map(({ runtime }) => runtime.userId);
+      const release = h.controller.retain();
+      const alpha = '@mindroom_alpha:test';
+      h.member(alpha, 'join');
+      h.devices.set(alpha, new Map([['DEV_A', h.device(alpha, 'DEV_A', 'curve-a')]]));
+      const close = h.controller.subscribe(h.room, '$root', () => {});
+      await flush();
+      const request = h.request();
+      h.response(request);
+      h.response(request, {}, { senderCurve25519KeyBase64: 'curve-a' }, alpha);
+      await flush();
+      expect(runtimes()).toEqual([router, alpha]);
+      expect(values.get(key)).toContain(router);
+      expect(values.get(key)).toContain(alpha);
+      const changed = vi.fn();
+      const unwatch = h.controller.watchRoomModels(roomId, changed);
+      if (cause === 'DevicesUpdated') {
+        close();
+        h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+      } else {
+        h.controller.chooseRuntime(h.room, '$root', cachedCatalog.runtime.id);
+        h.devices.get(router)!.delete('DEVICE');
+        h.controller.selectModel(h.room, '$root', 'fast');
+        await flush();
+        expect(h.send).not.toHaveBeenCalled();
+        close();
+      }
+      expect(runtimes()).toEqual([alpha]);
+      expect(changed).toHaveBeenCalledOnce();
+      unwatch();
+      release();
+      expect(runtimes()).toEqual([]);
+      const releaseAgain = h.controller.retain();
+      expect(runtimes()).toEqual([alpha]);
+      releaseAgain();
+    }
+  );
 
   it('does not create a passive controller for a minimal client mock', () => {
     const getUserId = vi.fn(() => viewer);
