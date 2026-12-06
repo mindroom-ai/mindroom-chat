@@ -9,18 +9,21 @@ import type {
   DesktopAccessSnapshot,
 } from '../../src/app/lib/desktopBridge';
 
-const electronMocks = vi.hoisted(() => ({
-  BrowserWindow: vi.fn(),
-  ipcMain: { on: vi.fn(), removeListener: vi.fn() },
-  globalShortcut: {
-    register: vi.fn(() => true),
-    unregister: vi.fn(),
-  },
-  screen: {
-    getCursorScreenPoint: () => ({ x: -1, y: -1 }),
-    getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
-  },
-}));
+const electronMocks = await vi.hoisted(async () => {
+  const { EventEmitter } = await import('node:events');
+  return {
+    BrowserWindow: vi.fn(),
+    ipcMain: { on: vi.fn(), removeListener: vi.fn() },
+    globalShortcut: {
+      register: vi.fn(() => true),
+      unregister: vi.fn(),
+    },
+    screen: Object.assign(new EventEmitter(), {
+      getCursorScreenPoint: () => ({ x: -1, y: -1 }),
+      getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
+    }),
+  };
+});
 
 vi.mock('electron', () => electronMocks);
 
@@ -259,6 +262,7 @@ const decodeDataUrlHtml = (url: string): string => {
 };
 
 afterEach(() => {
+  electronMocks.screen.removeAllListeners();
   vi.clearAllMocks();
 });
 
@@ -1121,11 +1125,62 @@ describe('createDesktopControlHud', () => {
     expect(panel.getBounds()).toEqual({ x: 2328, y: 658, width: 224, height: 56 });
     hud.update(makeSnapshot());
     timers.advanceBy(HUD_DEFAULT_LINGER_MS);
-    nearest.mockReturnValue(workArea); // The secondary display has been unplugged.
+    nearest.mockReturnValue(workArea);
+    panel.setBounds.mockClear();
+    electronMocks.screen.emit('display-removed');
+    electronMocks.screen.emit('display-metrics-changed');
+    expect(panel.setBounds).not.toHaveBeenCalled();
     hud.update(makeActiveSnapshot());
-    send('size', { width: 200, height: 34 });
     expect(panel.getBounds()).toEqual({ x: 1228, y: 658, width: 224, height: 56 });
     hud.dispose();
+  });
+
+  it('moves a visible HUD off a removed display and refreshes hit-testing without a state update', () => {
+    const { hud, panel, nearest, send, cursor } = makeInteractiveHud();
+    send('size', { width: 200, height: 34 });
+    send('drag-start', { screenX: 720, screenY: 52 });
+    send('drag-move', { dx: 1900, dy: 950 });
+    Object.assign(cursor, { x: 1300, y: 680 });
+    send('drag-end');
+    expect(panel.getBounds()).toMatchObject({ x: 2328, y: 658 });
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true });
+    vi.mocked(panel.webContents.send).mockClear();
+
+    nearest.mockReturnValue(workArea);
+    electronMocks.screen.emit('display-removed');
+
+    expect(panel.getBounds()).toEqual({ x: 1228, y: 658, width: 224, height: 56 });
+    expect(panel.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+    expect(panel.webContents.send).not.toHaveBeenCalled();
+    hud.dispose();
+  });
+
+  it('reclamps to the updated work area without interrupting an active drag', () => {
+    const { hud, panel, nearest, send } = makeInteractiveHud();
+    send('size', { width: 200, height: 34 });
+    send('drag-start', { screenX: 720, screenY: 52 });
+    send('drag-move', { dx: 0, dy: 600 });
+
+    nearest.mockReturnValue({ ...workArea, height: 500 });
+    electronMocks.screen.emit('display-metrics-changed');
+    expect(panel.getBounds()).toEqual({ x: 608, y: 483, width: 224, height: 56 });
+
+    send('drag-move', { dx: 100, dy: 100 });
+    expect(panel.getBounds()).toEqual({ x: 708, y: 135, width: 224, height: 56 });
+    send('drag-end');
+    hud.dispose();
+  });
+
+  it('unsubscribes from both display events on dispose', () => {
+    const { hud, panel } = makeInteractiveHud();
+    const { screen } = electronMocks;
+    expect(screen.listenerCount('display-removed')).toBe(1);
+    expect(screen.listenerCount('display-metrics-changed')).toBe(1);
+
+    hud.dispose();
+    expect(screen.emit('display-removed')).toBe(false);
+    expect(screen.emit('display-metrics-changed')).toBe(false);
+    expect(panel.setBounds).not.toHaveBeenCalled();
   });
 
   it.each([
