@@ -201,10 +201,10 @@ private final class HudView: NSView {
         }
         let width = x - 6 + (collapsed ? 7 : 5)
         let old = panel.frame
-        let area = primary.visibleFrame
-        let origin = anchor.map { NSPoint(x: old.minX + (old.width - width) * $0, y: old.maxY - height) }
-            ?? NSPoint(x: area.midX - width / 2, y: area.maxY - 18 - height)
-        place(NSRect(origin: origin, size: NSSize(width: width, height: height)))
+        let size = NSSize(width: width, height: height)
+        let custom = anchor.map { NSRect(x: old.minX + (old.width - width) * $0, y: old.maxY - height,
+                                         width: width, height: height) }
+        place(custom ?? defaultFrame(size, in: primary.visibleFrame))
         if drag != nil {
             drag?.origin.x += panel.frame.minX - old.minX
             drag?.origin.y += panel.frame.minY - old.minY
@@ -225,9 +225,18 @@ private final class HudView: NSView {
         updateMotion()
     }
 
+    private func defaultFrame(_ size: NSSize, in area: NSRect) -> NSRect {
+        NSRect(x: area.midX - size.width / 2, y: area.maxY - 18 - size.height,
+               width: size.width, height: size.height)
+    }
+
     @objc private func reclamp() {
         guard let panel = window, panel.isVisible || anchor != nil else { return }
-        place(panel.frame)
+        if anchor != nil {
+            place(panel.frame)
+        } else if let area = NSScreen.screens.first?.visibleFrame {
+            place(defaultFrame(panel.frame.size, in: area))
+        }
         drag?.origin = panel.frame.origin
         drag?.mouse = NSEvent.mouseLocation
     }

@@ -87,6 +87,7 @@ export type DesktopControlHudHandle = {
   update(snapshot: DesktopAccessSnapshot): void;
   dispose(): void;
   isVisible(): boolean;
+  controlHudPid(): number | undefined;
 };
 
 const centerOf = (rect: DesktopControlHudBounds): Electron.Point => ({
@@ -566,10 +567,11 @@ export const createDesktopControlHud = ({
       native?.dispose();
       getWindow()?.destroy();
     } finally {
+      native = undefined;
       resetWindowState();
       releaseStopShortcut();
     }
   };
 
-  return { update, dispose, isVisible: () => visible };
+  return { update, dispose, isVisible: () => visible, controlHudPid: () => native?.pid() };
 };

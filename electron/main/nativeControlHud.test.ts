@@ -103,6 +103,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
   if (cmd.type === 'quit') process.exit(0);
 });`);
+    expect(helper.pid()).toBe(pid);
     helper.show(state);
     helper.show(state);
     await vi.waitFor(() =>
@@ -114,8 +115,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       ])
     );
     helper.hide();
+    expect(helper.pid()).toBe(pid);
     helper.show({ ...state, collapsed: true });
     helper.dispose();
+    expect(helper.pid()).toBeUndefined();
     await vi.waitFor(() => expect(exited()).toBe(true));
     expect(onFailure).not.toHaveBeenCalled();
     const commands: unknown[] = readFileSync(log, 'utf8')
@@ -160,5 +163,6 @@ setInterval(() => {}, 10000);
     await vi.waitFor(() =>
       expect(onFailure).toHaveBeenCalledExactlyOnceWith(new Error('Native HUD exited (12)'))
     );
+    expect(helper.pid()).toBeUndefined();
   });
 });

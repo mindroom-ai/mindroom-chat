@@ -571,7 +571,7 @@ describe('buildDesktopControlHudHtml', () => {
 describe('createDesktopControlHud', () => {
   it('owns native collapse, Stop, and drag-deferred linger without creating an Electron window', () => {
     const timers = makeFakeTimers();
-    const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn() };
+    const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn(), pid: () => 321 };
     const startNativeHud = vi.fn<StartNativeHud>(() => native);
     const createWindow = vi.fn(makeFakeHudWindow);
     const onStop = vi.fn();
@@ -587,10 +587,12 @@ describe('createDesktopControlHud', () => {
     });
     hud.update(makeSnapshot());
     expect(startNativeHud).not.toHaveBeenCalled();
+    expect(hud.controlHudPid()).toBeUndefined();
     const active = makeActiveSnapshot({ label: 'Notes' });
     hud.update(active);
     const callbacks = startNativeHud.mock.calls[0]?.[0];
     if (!callbacks) throw new Error('expected native HUD to start');
+    expect(hud.controlHudPid()).toBe(321);
     expect(native.show).toHaveBeenLastCalledWith(
       expect.objectContaining({ label: 'Controlling Notes', stopHint: '⌘⇧Esc', collapsed: false })
     );
@@ -617,6 +619,7 @@ describe('createDesktopControlHud', () => {
     expect(startNativeHud).toHaveBeenCalledOnce();
     expect(createWindow).not.toHaveBeenCalled();
     hud.dispose();
+    expect(hud.controlHudPid()).toBeUndefined();
     callbacks.onEvent('stop');
     expect(onStop).toHaveBeenCalledOnce();
     expect(native.dispose).toHaveBeenCalledOnce();
@@ -626,7 +629,7 @@ describe('createDesktopControlHud', () => {
   it('falls back during linger without losing the shortcut, collapse state, or Stop button', () => {
     const timers = makeFakeTimers();
     const panel = makeFakeHudWindow();
-    const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn() };
+    const native = { show: vi.fn(), hide: vi.fn(), dispose: vi.fn(), pid: () => 321 };
     const startNativeHud = vi.fn<StartNativeHud>(() => native);
     const registerStopShortcut = vi.fn(() => true);
     const onStop = vi.fn();
@@ -646,6 +649,7 @@ describe('createDesktopControlHud', () => {
     callbacks.onEvent('toggle-collapse');
     hud.update(makeSnapshot());
     callbacks.onFailure(new Error('helper exited'));
+    expect(hud.controlHudPid()).toBeUndefined();
     expect(warn).toHaveBeenCalledOnce();
     expect(native.dispose).toHaveBeenCalledOnce();
     expect(panel.showInactive).toHaveBeenCalledOnce();

@@ -142,6 +142,7 @@ export type DesktopAccessHandle = DesktopAccessOperations & {
   stop(): Promise<void>;
   stopActiveControl(): Promise<DesktopAccessSnapshot>;
   shellApprovalContents(): Electron.WebContents | undefined;
+  controlHudPid(): number | undefined;
 };
 
 const toError = <T>(error: unknown): DesktopResult<T> =>
@@ -805,6 +806,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     },
     noteShellApprovalGesture,
     shellApprovalContents: () => shellWindow.contents(),
+    controlHudPid: () => controlHud.controlHudPid(),
 
     async start(): Promise<void> {
       if (stopped) return;

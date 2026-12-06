@@ -32,7 +32,12 @@ export type NativeHudEvent = 'stop' | 'toggle-collapse' | 'drag-start' | 'drag-e
 export type StartNativeHud = (callbacks: {
   onEvent: (event: NativeHudEvent) => void;
   onFailure: (error: unknown) => void;
-}) => { show(state: HudViewState): void; hide(): void; dispose(): void };
+}) => {
+  show(state: HudViewState): void;
+  hide(): void;
+  dispose(): void;
+  pid(): number | undefined;
+};
 
 export const startNativeControlHud = (
   binaryPath: string,
@@ -111,5 +116,6 @@ export const startNativeControlHud = (
     show: (state) => send({ type: 'show', ...state }),
     hide: () => send({ type: 'hide' }),
     dispose,
+    pid: () => (!disposed && !ended ? child.pid : undefined),
   };
 };

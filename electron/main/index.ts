@@ -526,7 +526,12 @@ const initializeApp = (): void => {
         return screenshotHelper.captureWindow(activeQuickCapture.frontTarget());
       }
       const displayId = activeQuickCapture.displayId() ?? screen.getPrimaryDisplay().id;
-      return screenshotHelper.captureScreen(displayId, process.pid);
+      const hudPid = activeDesktopAccess.controlHudPid();
+      return screenshotHelper.captureScreen(
+        displayId,
+        process.pid,
+        hudPid === undefined ? undefined : [hudPid]
+      );
     }
   );
   handle(

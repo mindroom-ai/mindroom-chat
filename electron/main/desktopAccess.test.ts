@@ -4515,6 +4515,7 @@ describe('desktop control HUD integration', () => {
         },
         dispose: vi.fn(),
         isVisible: () => false,
+        controlHudPid: () => undefined,
       }),
       onStatusChange,
       onOpenMainWindow: vi.fn(),
