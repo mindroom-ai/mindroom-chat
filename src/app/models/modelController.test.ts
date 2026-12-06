@@ -526,7 +526,7 @@ describe('persisted room catalogs', () => {
     }
   );
 
-  it('prunes a cached runtime when discovery verifies its replacement device', async () => {
+  it.each(['thread', 'Settings'])('prunes stale devices via %s discovery', async (source) => {
     const h = setup();
     const { roomId } = h.room;
     const release = h.controller.retain();
@@ -537,11 +537,17 @@ describe('persisted room catalogs', () => {
     const releaseAgain = h.controller.retain();
     const read = () => h.controller.getRoomModels(roomId);
     expect(read()).toMatchObject([
-      { runtime: { deviceId: 'DEVICE' }, models: [{ provider: 'openai' }, { provider: 'openai' }] },
+      {
+        runtime: { deviceId: 'DEVICE' },
+        models: [{ provider: 'openai' }, { provider: 'openai' }],
+      },
     ]);
     const changed = vi.fn();
     const unwatch = h.controller.watchRoomModels(roomId, changed);
-    const closeAgain = h.controller.subscribe(h.room, '$root', () => {});
+    const closeAgain =
+      source === 'Settings'
+        ? h.controller.subscribeRoomCatalog(h.room, () => {})
+        : h.controller.subscribe(h.room, '$root', () => {});
     await flush();
     h.response(
       h.request(),
@@ -551,13 +557,16 @@ describe('persisted room catalogs', () => {
       { senderCurve25519KeyBase64: 'curve-b' }
     );
     await flush();
-    expect(read()).toMatchObject([
-      { runtime: { deviceId: 'DEVICE_B' }, models: [{ provider: 'google' }] },
-    ]);
+    const replacement = [{ runtime: { deviceId: 'DEVICE_B' }, models: [{ provider: 'google' }] }];
+    expect(read()).toMatchObject(replacement);
     expect(changed).toHaveBeenCalled();
     unwatch();
     closeAgain();
     releaseAgain();
+    const releaseAfterRestart = h.controller.retain();
+    // Settings can prune a stale seed without persisting its replacement.
+    expect(read()).toMatchObject(source === 'Settings' ? [] : replacement);
+    releaseAfterRestart();
   });
 
   it('does not create a passive controller for a minimal client mock', () => {

@@ -566,11 +566,7 @@ export class ModelController {
       }
       // Verified device membership, not which runtimes answer, determines which entries are stale.
       const signedIds = new Set(devices.map(({ id }) => id));
-      const { roomId } = scope.room;
-      if (
-        filterRoomCatalogs(this.badgeCatalogs, roomId, ({ runtime }) => signedIds.has(runtime.id))
-      )
-        this.notifyRoomModels(roomId);
+      this.pruneRoomCatalogs(scope.room.roomId, ({ runtime }) => signedIds.has(runtime.id));
       await sendModelRequest(
         this.mx,
         devices,
