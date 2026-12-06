@@ -855,6 +855,7 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
       'scripts/build-desktop-app.sh',
       'scripts/build-trackpad-swipe-addon.sh',
       'scripts/build-control-hud.sh',
+      'scripts/build-macos-swift-helper.sh',
       'scripts/desktop-latest-yml.mjs',
     ]) {
       mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -1218,6 +1219,7 @@ describe('workflow wiring (desktop.yml, release.yml)', () => {
         'scripts/macos-publish-appcast.sh',
         'scripts/build-trackpad-swipe-addon.sh',
         'scripts/build-control-hud.sh',
+        'scripts/build-macos-swift-helper.sh',
         'scripts/desktop-helper-pin.json',
         'scripts/fetch-desktop-helper.mjs',
         'electron/afterPack.cjs',

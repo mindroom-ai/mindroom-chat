@@ -8,10 +8,8 @@ set +x
 die() { echo "$*" >&2; exit 1; }
 
 scratch=""
-helper_scratch=""
 cleanup() {
   if [[ -n "$scratch" ]]; then rm -rf "$scratch"; fi
-  if [[ -n "$helper_scratch" ]]; then rm -rf "$helper_scratch"; fi
 }
 trap cleanup EXIT
 
@@ -45,36 +43,9 @@ fetch_desktop_helper() {
   node scripts/fetch-desktop-helper.mjs --out "$desktop_helper_app"
 }
 
-build_swift_helper() {
-  local helper_out="$1" helper_src="$2"
-  shift 2
-  local arm64_bin x64_bin sdk xcrun_bin
-  xcrun_bin=$(command -v xcrun)
-  if [[ "$xcrun_bin" == /nix/store/* && -x /usr/bin/xcrun ]]; then
-    xcrun_bin="/usr/bin/xcrun"
-  fi
-  local env_clean=()
-  if [[ "${DEVELOPER_DIR:-}" == /nix/store/* ]]; then env_clean+=(-u DEVELOPER_DIR); fi
-  if [[ "${SDKROOT:-}" == /nix/store/* ]]; then env_clean+=(-u SDKROOT); fi
-  sdk=$(env ${env_clean[@]+"${env_clean[@]}"} "$xcrun_bin" --sdk macosx --show-sdk-path)
-  [[ -n "$sdk" ]] || die "xcrun --sdk macosx --show-sdk-path returned an empty SDK path"
-  local flags=(-O -sdk "$sdk" -framework AppKit -framework CoreGraphics "$@")
-  helper_scratch=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/mindroom-helper-build.XXXXXX")
-  arm64_bin="$helper_scratch/helper-arm64"
-  x64_bin="$helper_scratch/helper-x64"
-  env ${env_clean[@]+"${env_clean[@]}"} "$xcrun_bin" --sdk macosx swiftc "${flags[@]}" -target arm64-apple-macosx13.0 "$helper_src" -o "$arm64_bin"
-  env ${env_clean[@]+"${env_clean[@]}"} "$xcrun_bin" --sdk macosx swiftc "${flags[@]}" -target x86_64-apple-macosx13.0 "$helper_src" -o "$x64_bin"
-  mkdir -p "$(dirname "$helper_out")"
-  lipo -create "$arm64_bin" "$x64_bin" -output "$helper_out"
-  chmod 755 "$helper_out"
-  rm -rf "$helper_scratch"
-  helper_scratch=""
-}
-
 build_swift_helpers() {
-  build_swift_helper build/electron/mindroom-screenshot-helper electron/native/helper.swift \
-    -framework ScreenCaptureKit -framework ImageIO -framework UniformTypeIdentifiers
-  build_swift_helper build/electron/mindroom-update-hud electron/native/update_hud.swift \
+  bash scripts/build-macos-swift-helper.sh build/electron/mindroom-screenshot-helper electron/native/helper.swift
+  bash scripts/build-macos-swift-helper.sh build/electron/mindroom-update-hud electron/native/update_hud.swift \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker electron/native/update-hud-Info.plist
   bash scripts/build-control-hud.sh
 }

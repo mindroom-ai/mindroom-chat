@@ -171,7 +171,14 @@ export const createScreenshotHelper = (
       return capture(['window', '--pid', String(target.pid), '--window', String(target.windowId)]);
     },
     captureScreen(displayId, ownPid, extraExcludedPids = []) {
-      return capture(['screen', ...[displayId, ownPid, ...extraExcludedPids].map(String)]);
+      return capture([
+        'screen',
+        '--display',
+        String(displayId),
+        '--own-pid',
+        String(ownPid),
+        ...extraExcludedPids.flatMap((pid) => ['--exclude-pid', String(pid)]),
+      ]);
     },
   };
 };

@@ -65,14 +65,20 @@ if (!fs.existsSync(distDir)) {
 fs.writeFileSync(path.join(distDir, 'canvas-frame.html'), CANVAS_FRAME_HTML, 'utf8');
 
 if (process.platform === 'darwin') {
-  /** @param {string} output @param {string} script @param {string[]} inputs */
-  const buildWhenStale = (output, script, inputs) => {
+  /**
+   * @param {string} output
+   * @param {string} script
+   * @param {string[]} inputs
+   * @param {string[]} args
+   */
+  const buildWhenStale = (output, script, inputs, args = []) => {
     const out = path.join(shellDir, output);
     const outMtime = fs.existsSync(out) ? fs.statSync(out).mtimeMs : 0;
     const stale = [...inputs, script]
       .map((file) => path.join(root, file))
       .some((file) => !fs.existsSync(file) || fs.statSync(file).mtimeMs > outMtime);
-    if (stale) execFileSync('bash', [path.join(root, script)], { cwd: root, stdio: 'inherit' });
+    if (stale)
+      execFileSync('bash', [path.join(root, script), ...args], { cwd: root, stdio: 'inherit' });
   };
   if (process.env.MINDROOM_SKIP_TRACKPAD_ADDON_BUILD !== '1') {
     buildWhenStale('mindroom-trackpad-swipe.node', 'scripts/build-trackpad-swipe-addon.sh', [
@@ -84,6 +90,18 @@ if (process.platform === 'darwin') {
     buildWhenStale('mindroom-control-hud', 'scripts/build-control-hud.sh', [
       'electron/native/control_hud.swift',
       'electron/native/control-hud-Info.plist',
+      'scripts/build-macos-swift-helper.sh',
     ]);
+  }
+  const screenshotHelper = 'mindroom-screenshot-helper';
+  // Keep dev builds that already opted into Quick Capture compatible with its native CLI.
+  if (fs.existsSync(path.join(shellDir, screenshotHelper))) {
+    const source = 'electron/native/helper.swift';
+    buildWhenStale(
+      screenshotHelper,
+      'scripts/build-macos-swift-helper.sh',
+      [source],
+      [path.join(shellDir, screenshotHelper), source]
+    );
   }
 }
