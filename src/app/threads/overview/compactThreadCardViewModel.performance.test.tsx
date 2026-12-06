@@ -5,6 +5,7 @@ import {
   MatrixEvent,
   MatrixEventEvent,
   Room,
+  RoomEvent,
   RoomStateEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
@@ -143,7 +144,7 @@ describe('compact card formatting work', () => {
     harness.unmount();
   });
 
-  it('rescans only the thread whose non-latest reply was edited', () => {
+  it('only looks up the edited card and does no card work on a read receipt', () => {
     const mx = state.mx!;
     mx.store.storeRoom(room);
     const agent = '@mindroom_larch:server';
@@ -170,9 +171,10 @@ describe('compact card formatting work', () => {
       ['$a', { events: [older, reply('$a', '$last-a', 20, '@alice:server')] }],
       ['$b', { events: [untouched, reply('$b', '$last-b', 20, '@alice:server')] }],
     ]);
-    vi.spyOn(room, 'getThread').mockImplementation(
-      (id) => threads.get(id) as ReturnType<Room['getThread']>
-    );
+    const getThread = vi
+      .spyOn(room, 'getThread')
+      .mockImplementation((id) => threads.get(id) as ReturnType<Room['getThread']>);
+    const lookup = vi.spyOn(room, 'findEventById');
     const readOlder = vi.spyOn(older, 'getOriginalContent');
     const readUntouchedId = vi.spyOn(untouched, 'getId');
     const values = [record('$a'), record('$b')];
@@ -183,6 +185,7 @@ describe('compact card formatting work', () => {
     const initial = harness.models;
     expect(initial[0]?.participants[0]?.model?.provider).toBe('openai');
     expect(initial[1]?.participants[0]?.model?.provider).toBe('openai');
+    lookup.mockClear();
     readOlder.mockClear();
     readUntouchedId.mockClear();
 
@@ -204,10 +207,25 @@ describe('compact card formatting work', () => {
     });
     expect(harness.models[0]?.participants[0]?.model?.provider).toBe('google');
     expect(harness.models[1]).toBe(initial[1]);
+    expect(lookup).toHaveBeenCalledExactlyOnceWith('$a');
     expect(readUntouchedId).not.toHaveBeenCalled();
 
     readOlder.mockClear();
     const afterEdit = harness.models;
+    getThread.mockClear();
+    act(() => {
+      mx.emit(
+        RoomEvent.Receipt,
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: room.roomId,
+          content: { '$last-a': { 'm.read': { '@me:server': { ts: 40 } } } },
+        }),
+        room
+      );
+    });
+    expect(getThread).not.toHaveBeenCalled();
+    expect(harness.models).toBe(afterEdit);
     act(() => {
       mx.emit(MatrixEventEvent.Replaced, reply('$unrelated', '$other', 40, agent));
     });

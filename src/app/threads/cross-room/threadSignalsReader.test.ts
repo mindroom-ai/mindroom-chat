@@ -414,11 +414,16 @@ describe('getThreadSignalsReader', () => {
     expect(readAgain()).toEqual(['$a', '$b']);
   });
 
-  it('exposes a per-thread revision and treats minimal clients as unchanged', () => {
-    const { mx, room } = setup();
+  it('exposes a receipt-free per-thread revision and treats minimal clients as unchanged', () => {
+    const { mx, room, readAgain } = setup();
     const version = (id: string) =>
       getThreadChangeVersion(mx as unknown as MatrixClient, room.roomId, id);
     mx.emit(MatrixEventEvent.Replaced, event({ threadRootId: '$a' }));
+    expect(version('$a')).toBe(1);
+    expect(version('$b')).toBe(0);
+    expect(readAgain()).toEqual(['$a']);
+    mx.emit(RoomEvent.Receipt, receipt(ME), room);
+    expect(readAgain()).toEqual(['$a', '$b']);
     expect(version('$a')).toBe(1);
     expect(version('$b')).toBe(0);
     mx.emit(RoomEvent.TimelineReset, room, {});

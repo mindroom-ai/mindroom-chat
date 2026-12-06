@@ -105,13 +105,13 @@ export const resolveCompactThreadParticipantModels = (
       if (id === rootId || relation?.rel_type !== 'm.thread' || relation.event_id !== rootId)
         return;
     }
-    const ts = event.getTs();
+    const stamp = { ts: event.getTs(), order };
     const content = event.getOriginalContent();
     if (!isRoot && MODEL_RESULT in content) {
+      if (!currentUserId || !catalogs.some((catalog) => newer(stamp, selections.get(catalog))))
+        return;
       const result = parseModelSelectionResult(content[MODEL_RESULT]);
       if (
-        !currentUserId ||
-        !catalogs.length ||
         result?.status !== 'applied' ||
         result.room_id !== room.roomId ||
         result.thread_id !== rootId ||
@@ -145,15 +145,16 @@ export const resolveCompactThreadParticipantModels = (
             runtime.deviceId === result.runtime_device_id &&
             (!event.isEncrypted() || event.getSenderKey() === runtime.curveKey)
         ) ?? catalogs.find((entry) => entry.runtime.userId !== sender && manages(entry, sender));
-      if (!catalog) return;
-      const signal: Signal =
+      if (!catalog || !newer(stamp, selections.get(catalog))) return;
+      selections.set(
+        catalog,
         result.operation === 'reset'
-          ? { ts, order, reset: true }
-          : { ts, order, model: result.model ? catalogModel(catalog, result.model) : undefined };
-      if (newer(signal, selections.get(catalog))) selections.set(catalog, signal);
+          ? { ...stamp, reset: true }
+          : { ...stamp, model: result.model ? catalogModel(catalog, result.model) : undefined }
+      );
       return;
     }
-    if (!participants.has(sender)) return;
+    if (!participants.has(sender) || !newer(stamp, replies.get(sender))) return;
     const timelineSet =
       (isRoot ? room.getUnfilteredTimelineSet?.() : undefined) ?? thread?.timelineSet;
     const edit = getEditedEvent(id, event, timelineSet);
@@ -166,9 +167,8 @@ export const resolveCompactThreadParticipantModels = (
     const config = run?.modelConfig;
     if (!model && !config) return;
     // An edit can change which model a reply names, but is not a new reply after a reset.
-    const signal = {
-      ts,
-      order,
+    replies.set(sender, {
+      ...stamp,
       model:
         model ??
         (config
@@ -177,11 +177,10 @@ export const resolveCompactThreadParticipantModels = (
               .map((catalog) => catalogModel(catalog, config))
               .find(Boolean)
           : undefined),
-    };
-    if (newer(signal, replies.get(sender))) replies.set(sender, signal);
+    });
   };
-  if (root) read(root, -2, true);
-  events.forEach((event, order) => {
+  for (let order = events.length - 1; order >= 0; order -= 1) {
+    const event = events[order]!;
     const id = event.getId();
     const summary = id ? summaries.get(id) : undefined;
     if (id) summaries.delete(id);
@@ -190,8 +189,9 @@ export const resolveCompactThreadParticipantModels = (
       !event.isRedacted() &&
       getThreadPreviewRevisionTs(summary) > getThreadPreviewRevisionTs(event);
     read(useSummary ? summary : event, order);
-  });
+  }
   summaries.forEach((event) => read(event, -1));
+  if (root) read(root, -2, true);
 
   return participantIds.map((userId) => {
     if (!participants.has(userId)) return undefined;

@@ -1,5 +1,5 @@
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
 import { threadModelContent } from '../../matrix/protocol/threadModel';
 import type { RoomCatalog } from '../../models/modelCatalogStorage';
@@ -152,6 +152,19 @@ describe('compact thread participant models', () => {
     expect(resolve({ root })).toEqual([anthropic]);
     expect(resolve({ root, events: [reply(2, agent, run(google!))] })).toEqual([google]);
     expect(resolve({ root, events: [result(3)] })).toEqual([openai]);
+  });
+
+  it('skips edit lookup for older replies but honors out-of-order timestamps', () => {
+    const history = Array.from({ length: 100 }, (_, index) => reply(index, agent, run(openai!)));
+    const reads = history.map((event) => vi.spyOn(event, 'replacingEvent'));
+    const latest = reply(200, agent, run(google!));
+    const inspectLatest = vi.spyOn(latest, 'replacingEvent');
+    expect(resolve({ events: [...history, latest] })).toEqual([google]);
+    expect(inspectLatest).toHaveBeenCalledOnce();
+    expect(reads.every((read) => read.mock.calls.length === 0)).toBe(true);
+
+    const skewed = reply(300, agent, run(anthropic!));
+    expect(resolve({ events: [skewed, ...history, latest] })).toEqual([anthropic]);
   });
 
   it('compares result and reply timestamps, with timeline order breaking ties', () => {

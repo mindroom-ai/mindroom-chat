@@ -8,7 +8,11 @@ import {
 } from '../../event-store/threads/threadBundledPreviews';
 import { peekRetainedThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { THREAD_MODEL_KEY } from '../../matrix/protocol/threadModel';
-import { getThreadChangeVersion, useThreadSignalsVersion } from '../cross-room/threadSignalsReader';
+import {
+  canTrackSignals,
+  getThreadChangeVersion,
+  useThreadSignalsVersion,
+} from '../cross-room/threadSignalsReader';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { RoomStateEvent, type RoomState } from 'matrix-js-sdk/lib/models/room-state';
@@ -27,6 +31,7 @@ import {
 } from './compactThreadCardUtils';
 import {
   classifyThreadWorkflow,
+  type ThreadWorkflowBucket,
   type ThreadWorkflowStatus,
 } from '../../event-store/threads/threadWorkflow';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
@@ -362,6 +367,13 @@ type UseCompactThreadCardViewModelsOptions = {
 };
 
 type CachedCardViewModel = {
+  record: ThreadRecord;
+  workflow: ThreadWorkflowBucket;
+  threadVersion: number;
+  eventsLength: number;
+  lastEventId: string | undefined;
+  summaryReply: MatrixEvent | undefined;
+  retainedReply: MatrixEvent | undefined;
   inputSignature: string;
   outputSignature: string;
   viewModel: CompactThreadCardViewModel;
@@ -387,8 +399,7 @@ export const useCompactThreadCardViewModels = ({
   const now = useSnoozeNow(
     room ? threadRootIds.map((id) => threadRecordMap.get(id)?.status.snoozedUntilTs) : []
   );
-  // Records are rebuilt on every index refresh. Snapshot their values before
-  // formatting so an unrelated streaming edit does not rebuild every card.
+  // Cache both stable records and their value signatures across index refreshes.
   const viewModelCacheRef = useRef<{
     mx: MatrixClient;
     room: Room;
@@ -397,12 +408,12 @@ export const useCompactThreadCardViewModels = ({
     roomState: RoomState | undefined;
     roomModels: typeof roomModels;
     members: MemberSnapshot | number;
+    signalsVersion: number;
     models: Map<string, CachedCardViewModel>;
     viewModels: CompactThreadCardViewModel[];
   }>(undefined);
 
   return useMemo(() => {
-    void signalsVersion;
     if (!room) return EMPTY_VIEW_MODELS;
     const previousCache = viewModelCacheRef.current;
     // SDK member objects mutate in place, including people only named in the preview text.
@@ -424,6 +435,9 @@ export const useCompactThreadCardViewModels = ({
       previousCache.roomState === roomState &&
       previousCache.roomModels === roomModels &&
       previousCache.members === members;
+    // Keep signature reads for ordinary refreshes, which can expose in-place SDK changes.
+    const canReuseRevisions =
+      canReuseInputs && canTrackSignals(mx) && previousCache.signalsVersion !== signalsVersion;
     const nextCache = new Map<string, CachedCardViewModel>();
     const previousViewModels = previousCache?.viewModels ?? EMPTY_VIEW_MODELS;
     let viewModels = previousViewModels;
@@ -441,37 +455,63 @@ export const useCompactThreadCardViewModels = ({
       if (!record) return;
 
       const thread = room.getThread(threadRootId);
+      const events = thread?.events;
+      const eventsLength = events?.length ?? 0;
+      const lastEventId = events?.at(-1)?.getId();
+      const summaryReply = thread?.replyToEvent ?? undefined;
+      const retainedReply = peekRetainedThreadSummaryReply(thread);
+      const threadVersion = getThreadChangeVersion(mx, room.roomId, threadRootId);
+      const workflow = classifyThreadWorkflow(record.status, now);
+      const cached = previousCache?.models.get(threadRootId);
+      // Scheduled labels read the clock; keep their existing refresh cadence.
+      const canReuseCard = canReuseInputs && record.status.nextScheduledTs === undefined;
+      if (
+        canReuseCard &&
+        canReuseRevisions &&
+        cached?.record === record &&
+        cached.workflow === workflow &&
+        cached.threadVersion === threadVersion &&
+        cached.eventsLength === eventsLength &&
+        cached.lastEventId === lastEventId &&
+        cached.summaryReply === summaryReply &&
+        cached.retainedReply === retainedReply
+      ) {
+        nextCache.set(threadRootId, cached);
+        append(cached.viewModel);
+        return;
+      }
+
+      const revision = {
+        record,
+        workflow,
+        threadVersion,
+        eventsLength,
+        lastEventId,
+        summaryReply,
+        retainedReply,
+      };
       const rootEvent = getThreadRootCandidate(room, threadRootId, thread);
       const forkedFrom = getForkedFrom(room, threadRootId, rootEvent ?? null);
       const pinnedModel = rootEvent?.getOriginalContent()[THREAD_MODEL_KEY];
-      const summaryReply = thread?.replyToEvent;
-      const retainedReply = peekRetainedThreadSummaryReply(thread);
-      const events = thread?.events;
       const inputSignature = JSON.stringify([
         record.roomId,
         record.threadRootId,
         record.presentation,
         record.status,
-        classifyThreadWorkflow(record.status, now),
+        workflow,
         // Read from the SDK room, which may not hold the root yet when the record is built.
         forkedFrom,
         pinnedModel && [rootEvent?.getSender(), pinnedModel],
         rootEvent?.getTs && getThreadPreviewRevisionTs(rootEvent),
-        getThreadChangeVersion(mx, room.roomId, threadRootId),
-        events?.length,
-        events?.at(-1)?.getId(),
+        threadVersion,
+        eventsLength,
+        lastEventId,
         getBundledThreadReplyRevision(rootEvent),
         summaryReply && [summaryReply.getId(), getThreadPreviewRevisionTs(summaryReply)],
         retainedReply && [retainedReply.getId(), getThreadPreviewRevisionTs(retainedReply)],
       ]);
-      const cached = previousCache?.models.get(threadRootId);
-      // Scheduled labels read the clock; keep their existing refresh cadence.
-      if (
-        canReuseInputs &&
-        cached?.inputSignature === inputSignature &&
-        record.status.nextScheduledTs === undefined
-      ) {
-        nextCache.set(threadRootId, cached);
+      if (canReuseCard && cached?.inputSignature === inputSignature) {
+        nextCache.set(threadRootId, { ...cached, ...revision });
         append(cached.viewModel);
         return;
       }
@@ -499,7 +539,7 @@ export const useCompactThreadCardViewModels = ({
       const outputSignature = JSON.stringify(freshViewModel);
       const viewModel =
         cached?.outputSignature === outputSignature ? cached.viewModel : freshViewModel;
-      nextCache.set(threadRootId, { inputSignature, outputSignature, viewModel });
+      nextCache.set(threadRootId, { ...revision, inputSignature, outputSignature, viewModel });
       append(viewModel);
     });
 
@@ -512,6 +552,7 @@ export const useCompactThreadCardViewModels = ({
       roomState,
       roomModels,
       members,
+      signalsVersion,
       models: nextCache,
       viewModels,
     };
