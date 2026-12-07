@@ -2394,6 +2394,7 @@
         "noTarget": "Il ne reste plus de texte à modifier ici.",
         "noSpeech": "Aucune consigne n’a été entendue. Essayez de parler à nouveau.",
         "micError": "Impossible d’enregistrer ou de transcrire la consigne. Essayez un enregistrement court.",
+        "uneditable": "Cette modification inclut du texte mis en forme ou des pièces jointes. Sélectionnez un passage en texte brut pour les préserver.",
         "rewriteError": "L’IA n’a pas pu modifier le texte. Vous pouvez réessayer ou continuer à écrire."
       }
     },

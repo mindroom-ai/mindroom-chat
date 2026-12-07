@@ -28,8 +28,7 @@ function Action(props: ComponentProps<typeof Button>) {
   return <Button {...props} type="button" size="300" className={css.Action} />;
 }
 const focusInput = (node: HTMLInputElement | HTMLButtonElement | null) => node?.focus();
-const clamp = (value: number, size: number, limit: number) =>
-  Math.max(0, Math.min(value, limit - size));
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
 function SelectionPill({
   ai,
@@ -50,19 +49,46 @@ function SelectionPill({
     const container = root.current;
     const element = pill.current;
     if (phone || !container || !element) return undefined;
+    const scrollport = container.querySelector('[data-composer-editor-scrollport]');
+    const viewport = window.visualViewport;
     const place = () => {
       element.style.visibility = 'hidden';
       try {
         const rect = ReactEditor.toDOMRange(editor, range).getBoundingClientRect();
         const bounds = container.getBoundingClientRect();
-        if (rect.bottom < bounds.top || rect.top > bounds.bottom || (!rect.width && !rect.height))
+        const port = scrollport?.getBoundingClientRect() ?? bounds;
+        const left = Math.max(bounds.left, port.left, viewport?.offsetLeft ?? 0);
+        const top = Math.max(bounds.top, port.top, viewport?.offsetTop ?? 0);
+        const right = Math.min(
+          bounds.right,
+          port.right,
+          viewport ? viewport.offsetLeft + viewport.width : window.innerWidth
+        );
+        const bottom = Math.min(
+          bounds.bottom,
+          port.bottom,
+          viewport ? viewport.offsetTop + viewport.height : window.innerHeight
+        );
+        if (
+          left >= right ||
+          top >= bottom ||
+          rect.bottom < top ||
+          rect.top > bottom ||
+          rect.right < left ||
+          rect.left > right ||
+          (!rect.width && !rect.height)
+        )
           return;
+        element.style.maxInlineSize = `${right - left}px`;
         const { offsetWidth: w, offsetHeight: h } = element;
-        const x = clamp((rect.left + rect.right - w) / 2 - bounds.left, w, bounds.width);
-        const above = rect.top - bounds.top - h - 4;
-        const y = clamp(above >= 0 ? above : rect.bottom - bounds.top + 4, h, bounds.height);
-        const origin = getComputedStyle(container).direction === 'rtl' ? bounds.width - w : 0;
-        element.style.transform = `translate(${x - origin}px, ${y}px)`;
+        if (h > bottom - top) return;
+        const center = (Math.max(rect.left, left) + Math.min(rect.right, right)) / 2;
+        const x = clamp(center - w / 2, left, right - w);
+        const above = rect.top - h - 4;
+        const y = clamp(above >= top ? above : rect.bottom + 4, top, bottom - h);
+        const origin =
+          getComputedStyle(container).direction === 'rtl' ? bounds.right - w : bounds.left;
+        element.style.transform = `translate(${x - origin}px, ${y - bounds.top}px)`;
         element.style.visibility = 'visible';
       } catch {
         // Slate may be replacing DOM nodes during a draft change.
@@ -72,10 +98,15 @@ function SelectionPill({
     const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place);
     resize?.observe(container);
     resize?.observe(element);
+    if (scrollport) resize?.observe(scrollport);
+    viewport?.addEventListener('resize', place);
+    viewport?.addEventListener('scroll', place);
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
     return () => {
       resize?.disconnect();
+      viewport?.removeEventListener('resize', place);
+      viewport?.removeEventListener('scroll', place);
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
     };
@@ -130,9 +161,13 @@ export function AiEditSparkle({ ai }: { ai: AiEdit }) {
 function Review({
   panel,
   keep,
+  retry,
+  undo,
 }: {
   panel: Extract<NonNullable<AiEdit['panel']>, { kind: 'review' }>;
   keep: () => void;
+  retry: () => void;
+  undo: () => void;
 }) {
   const { t } = useTranslation();
   const [diff, setDiff] = useState(false);
@@ -149,8 +184,8 @@ function Review({
         <Action aria-expanded={diff} onClick={() => setDiff(!diff)}>
           {t('composer.aiEdit.diff')}
         </Action>
-        <Action onClick={panel.retry}>{t('composer.aiEdit.retry')}</Action>
-        <Action onClick={panel.undo}>{t('composer.aiEdit.undo')}</Action>
+        <Action onClick={retry}>{t('composer.aiEdit.retry')}</Action>
+        <Action onClick={undo}>{t('composer.aiEdit.undo')}</Action>
         <Action variant="Primary" onClick={keep}>
           {t('composer.aiEdit.keep')}
         </Action>
@@ -208,13 +243,9 @@ export function ComposerAiEdit({
         <SelectionPill ai={ai} editor={editor} root={root} range={ai.selection} phone={phone} />
       )
     );
-  const act = (action: () => void) => {
-    ReactEditor.focus(editor);
-    action();
-  };
   const run = () => {
     const instruction = prompt.current?.value.trim();
-    act(() => ai.submit(instruction ? 'custom' : 'fix', instruction));
+    ai.submit(instruction ? 'custom' : 'fix', instruction);
   };
   const voiceLabel = t('composer.aiEdit.actions.voice');
   return (
@@ -230,14 +261,14 @@ export function ComposerAiEdit({
           event.preventDefault();
           event.stopPropagation();
           ai.close();
-        } else if (event.key === 'Enter' && !event.repeat) {
-          if (panel.kind === 'prompt' && event.target === prompt.current) {
-            event.preventDefault();
-            run();
-          } else if (panel.kind === 'listening') {
-            event.preventDefault();
-            act(panel.apply);
-          }
+        } else if (
+          event.key === 'Enter' &&
+          !event.repeat &&
+          panel.kind === 'prompt' &&
+          event.target === prompt.current
+        ) {
+          event.preventDefault();
+          run();
         }
       }}
     >
@@ -247,12 +278,13 @@ export function ComposerAiEdit({
             <Text size="T200" className={css.Status}>
               {t(panel.selection ? 'composer.aiEdit.selection' : 'composer.aiEdit.draft')}
             </Text>
-            <Action variant="Primary" onClick={() => act(() => ai.submit('fix'))}>
+            <Action variant="Primary" onClick={() => ai.submit('fix')}>
               {t('composer.aiEdit.actions.fix')}
             </Action>
             <div className={css.Field}>
               <input
                 ref={focusPrompt}
+                aria-invalid={panel.problem === 'instructionLimit' || undefined}
                 className={css.Input}
                 aria-label={t('composer.aiEdit.placeholder')}
                 placeholder={t('composer.aiEdit.placeholder')}
@@ -283,14 +315,19 @@ export function ComposerAiEdit({
           </div>
           <div className={css.Row}>
             {(Object.keys(presets) as Array<keyof typeof presets>).map((key) => (
-              <Action key={key} onClick={() => act(() => ai.submit(key, presets[key]))}>
+              <Action key={key} onClick={() => ai.submit(key, presets[key])}>
                 {t(`composer.aiEdit.actions.${key}`)}
               </Action>
             ))}
           </div>
+          {panel.problem && (
+            <Text size="T300" role="alert">
+              {t(`composer.aiEdit.problems.${panel.problem}`)}
+            </Text>
+          )}
         </>
       ) : panel.kind === 'review' ? (
-        <Review panel={{ ...panel, retry: () => act(panel.retry) }} keep={ai.close} />
+        <Review panel={panel} retry={ai.retry} undo={ai.undo} keep={ai.close} />
       ) : (
         <div className={css.Row}>
           {panel.kind === 'listening' && <span className={css.Listening} aria-hidden />}
@@ -303,12 +340,12 @@ export function ComposerAiEdit({
             {t(panel.kind === 'error' ? 'composer.aiEdit.dismiss' : 'composer.aiEdit.cancel')}
           </Action>
           {panel.kind === 'listening' && (
-            <Action ref={focusInput} variant="Primary" onClick={() => act(panel.apply)}>
+            <Action ref={focusInput} variant="Primary" onClick={ai.applyVoice}>
               {t('composer.aiEdit.apply')}
             </Action>
           )}
           {panel.kind === 'error' && panel.retry && (
-            <Action onClick={panel.retry}>{t('composer.aiEdit.retry')}</Action>
+            <Action onClick={ai.retry}>{t('composer.aiEdit.retry')}</Action>
           )}
         </div>
       )}

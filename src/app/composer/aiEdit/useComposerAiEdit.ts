@@ -2,18 +2,13 @@ import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } fr
 import { useAtomValue, useStore } from 'jotai';
 import { Editor, Range, type RangeRef } from 'slate';
 import { ReactEditor } from 'slate-react';
+import { MindroomServerError } from '../../computer/clientSessions';
 import { toPlainText } from '../../editor/output';
 import { matchesHotkey } from '../../shortcuts/shortcuts';
 import { liveCaptureAtom } from '../capture/liveCapture';
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { rewrite, type Rewrite } from './api';
-import {
-  aiSelection,
-  applyAiText,
-  extractAiText,
-  snapshotAiDraft,
-  undoAiText,
-} from './slateAiEdit';
+import { aiSelection, applyAiText, prepareAiTarget } from './slateAiEdit';
 import { useComposerAiServer } from './useComposerAiServer';
 import { voiceInstruction } from './voiceInstruction';
 
@@ -24,29 +19,21 @@ export const presets = {
 };
 
 type Action = 'fix' | 'custom' | 'voice' | keyof typeof presets;
-type Problem =
-  'targetLimit' | 'instructionLimit' | 'noTarget' | 'noSpeech' | 'micError' | 'rewriteError';
+type Validation = 'targetLimit' | 'instructionLimit' | 'noTarget' | 'uneditable';
+type Problem = Validation | 'noSpeech' | 'micError' | 'rewriteError';
 type Panel =
-  | { kind: 'prompt'; selection: boolean }
-  | { kind: 'listening'; apply: () => void }
-  | { kind: 'transcribing' | 'rewriting' }
-  | { kind: 'error'; problem: Problem; retry?: () => void }
-  | {
-      kind: 'review';
-      action: Action;
-      selection: boolean;
-      before: string;
-      after: string;
-      retry: () => void;
-      undo: () => void;
-    };
+  | { kind: 'prompt'; selection: boolean; problem?: Validation }
+  | { kind: 'listening' | 'transcribing' | 'rewriting' }
+  | { kind: 'error'; problem: Problem; retry?: 'voice' | 'rewrite' }
+  | { kind: 'review'; action: Action; selection: boolean; before: string; after: string };
 
+type Job = { request: Rewrite; action: Action; range: Range; richLine: boolean; applied?: Range };
 type Session = {
   selection: RangeRef | null;
   controller?: AbortController;
   expected?: Editor['children'];
-  original?: ReturnType<typeof snapshotAiDraft>;
-  applied?: ReturnType<typeof applyAiText>;
+  job?: Job;
+  applyVoice?: () => void;
 };
 
 export const useComposerAiEdit = ({
@@ -57,6 +44,7 @@ export const useComposerAiEdit = ({
   autocomplete,
   onOpen,
   transcriber,
+  canStartInstruction,
 }: {
   editor: Editor;
   roomId: string;
@@ -65,6 +53,7 @@ export const useComposerAiEdit = ({
   autocomplete: boolean;
   onOpen?: () => void;
   transcriber?: () => DictationTranscriber;
+  canStartInstruction?: () => boolean;
 }) => {
   const server = useComposerAiServer(roomId);
   const store = useStore();
@@ -76,9 +65,10 @@ export const useComposerAiEdit = ({
   const active = useRef<Session>(undefined);
 
   const dispose = useCallback(() => {
-    active.current?.controller?.abort();
-    active.current?.selection?.unref();
+    const session = active.current;
     active.current = undefined;
+    session?.controller?.abort();
+    session?.selection?.unref();
   }, []);
   const clear = useCallback(() => {
     dispose();
@@ -93,8 +83,7 @@ export const useComposerAiEdit = ({
     setHasDraft(Boolean(toPlainText(editor.children).trim()));
     const next = aiSelection(editor);
     setSelection((prev) => (prev && next && Range.equals(prev, next) ? prev : next));
-    // Slate flushes onChange asynchronously. The produced tree, not a synchronous boolean,
-    // identifies our own change, even if a manual edit lands before Slate flushes.
+    // Slate flushes changes asynchronously. The exact tree distinguishes our own apply from typing.
     const expected = active.current?.expected;
     if (expected && editor.children !== expected) clear();
   }, [clear, editor, server]);
@@ -123,115 +112,110 @@ export const useComposerAiEdit = ({
     show({ kind: 'prompt', selection: !!session.selection });
     return true;
   };
-  const fail = (problem: Problem, retry?: () => void) => show({ kind: 'error', problem, retry });
-
-  const run = async (session: Session, request: Rewrite, action: Action) => {
-    if (
-      !server ||
-      active.current !== session ||
-      (session.expected && editor.children !== session.expected)
-    )
-      return;
+  const fail = (problem: Problem, retry?: 'voice' | 'rewrite') =>
+    show({ kind: 'error', problem, retry });
+  const validation = (problem: Validation) => {
+    if (panel?.kind === 'prompt') show({ ...panel, problem });
+    else fail(problem);
+  };
+  const current = (session: Session) =>
+    active.current === session && (!session.expected || editor.children === session.expected);
+  const start = (session: Session) => {
     session.controller?.abort();
     const controller = new AbortController();
     session.controller = controller;
     session.expected = editor.children;
-    const retry = () => {
-      void run(session, request, action);
-    };
+    return controller.signal;
+  };
+  const target = (session: Session) => {
+    if (!server || !current(session)) return undefined;
+    const range = session.selection?.current;
+    const plan =
+      session.selection && !range
+        ? { problem: 'noTarget' as const }
+        : prepareAiTarget(editor, range ?? null);
+    if (plan.problem) validation(plan.problem);
+    else if ([...plan.text.target_text].length > server.status.max_text_chars)
+      validation('targetLimit');
+    else return plan;
+    return undefined;
+  };
+  const run = async (session: Session, job: Job) => {
+    if (!server || !current(session)) return;
+    session.job = job;
+    const signal = start(session);
+    ReactEditor.focus(editor);
     show({ kind: 'rewriting' });
     try {
-      const result = await rewrite(server.key.sessions, request, controller.signal);
-      if (controller.signal.aborted || editor.children !== session.expected) return;
-      const range = session.applied ? session.applied.range : session.selection?.current;
-      if (session.selection && !range) {
-        fail('noTarget');
-        return;
-      }
-      const snapshot = (session.original ??= snapshotAiDraft(editor));
+      const result = await rewrite(server.key.sessions, job.request, signal);
+      if (signal.aborted || !current(session)) return;
       const text = result.text.replace(/\r\n?/g, '\n');
-      const applied = applyAiText(editor, range ?? null, text, !!session.applied);
-      session.applied = applied;
+      job.applied = applyAiText(
+        editor,
+        job.applied ?? job.range,
+        text,
+        !!job.applied,
+        job.richLine
+      );
       session.expected = editor.children;
       show({
         kind: 'review',
-        action,
+        action: job.action,
         selection: !!session.selection,
-        before: request.target_text,
+        before: job.request.target_text,
         after: text,
-        retry,
-        undo: () => {
-          if (editor.children === session.expected) undoAiText(editor, snapshot, applied.batch);
-          close();
-        },
       });
-    } catch {
-      if (!controller.signal.aborted) fail('rewriteError', retry);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof MindroomServerError && (error.status === 404 || error.status === 503)) {
+        clear();
+        server.refresh();
+      } else fail('rewriteError', 'rewrite');
     }
   };
   const submit = (session: Session, action: Action, instruction?: string) => {
     if (!server) return;
-    const range = session.selection?.current;
-    if (session.selection && !range) {
-      fail('noTarget');
-      return;
-    }
-    const text = extractAiText(editor, range ?? null);
-    if (!text.target_text.trim()) {
-      fail('noTarget');
-      return;
-    }
-    if ([...text.target_text].length > server.status.max_text_chars) {
-      fail('targetLimit');
-      return;
-    }
+    const plan = target(session);
+    if (!plan) return;
     if (instruction && [...instruction].length > server.status.max_instruction_chars) {
-      fail('instructionLimit');
+      validation('instructionLimit');
       return;
     }
-    void run(
-      session,
-      {
-        ...text,
-        room_id: roomId,
+    void run(session, {
+      ...plan,
+      action,
+      request: {
+        ...plan.text,
+        room_id: server.key.roomId,
         ...(instruction ? { mode: 'prompt', instruction } : { mode: 'fix' }),
       },
-      action
-    );
+    });
   };
   const speak = (session: Session) => {
-    if (
-      !transcriber ||
-      active.current !== session ||
-      (session.expected && editor.children !== session.expected)
-    )
-      return;
-    const controller = new AbortController();
-    session.controller = controller;
-    session.expected = editor.children;
-    const retry = () => speak(session);
-    const voice = voiceInstruction(store, transcriber(), roomId, controller.signal, () =>
-      show({ kind: 'transcribing' })
-    );
-    if (!voice) {
-      fail('micError', retry);
+    if (!transcriber || !target(session)) return;
+    if (canStartInstruction?.() === false) {
+      fail('micError', 'voice');
       return;
     }
-    show({
-      kind: 'listening',
-      apply: () => {
-        voice.apply();
-        show({ kind: 'transcribing' });
-      },
-    });
+    const signal = start(session);
+    const voice = voiceInstruction(store, transcriber(), roomId, signal);
+    if (!voice) {
+      fail('micError', 'voice');
+      return;
+    }
+    session.applyVoice = () => {
+      voice.apply();
+      show({ kind: 'transcribing' });
+    };
+    show({ kind: 'listening' });
     void voice.instruction.then(
       (instruction) => {
-        if (controller.signal.aborted || editor.children !== session.expected) return;
+        if (signal.aborted || !current(session)) return;
         if (instruction) submit(session, 'voice', instruction);
-        else fail('noSpeech', retry);
+        else fail('noSpeech', 'voice');
       },
       () => {
-        if (!controller.signal.aborted) fail('micError', retry);
+        if (!signal.aborted) fail('micError', 'voice');
       }
     );
   };
@@ -245,9 +229,6 @@ export const useComposerAiEdit = ({
     ) {
       event.preventDefault();
       event.stopPropagation(); // The command palette also listens for this chord on window.
-    } else if (panel?.kind === 'listening' && event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      panel.apply();
     } else if (panel && event.key === 'Escape' && !autocomplete) {
       event.preventDefault();
       event.stopPropagation();
@@ -271,6 +252,18 @@ export const useComposerAiEdit = ({
     speak: () => {
       const session = active.current ?? begin(true);
       if (session) speak(session);
+    },
+    applyVoice: () => active.current?.applyVoice?.(),
+    retry: () => {
+      const session = active.current;
+      if (!session) return;
+      if (panel?.kind === 'error' && panel.retry === 'voice') speak(session);
+      else if (session.job) void run(session, session.job);
+    },
+    undo: () => {
+      const session = active.current;
+      if (session?.job?.applied && current(session)) editor.undo();
+      close();
     },
   };
 };

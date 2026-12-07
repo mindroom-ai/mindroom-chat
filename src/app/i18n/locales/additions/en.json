@@ -2312,6 +2312,7 @@
         "noTarget": "There’s no text left to edit here.",
         "noSpeech": "No edit instruction was heard. Try speaking again.",
         "micError": "Couldn’t record or transcribe the edit instruction. Try a short recording.",
+        "uneditable": "This edit includes rich text or attachments. Select a plain-text passage to edit without changing them.",
         "rewriteError": "AI couldn’t edit the text. You can retry or keep writing."
       }
     },

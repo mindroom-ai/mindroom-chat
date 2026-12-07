@@ -2394,6 +2394,7 @@
         "noTarget": "Ya no hay texto que editar aquí.",
         "noSpeech": "No se oyó ninguna instrucción. Vuelve a hablar.",
         "micError": "No se pudo grabar o transcribir la instrucción. Prueba con una grabación breve.",
+        "uneditable": "La edición incluye texto con formato o archivos adjuntos. Selecciona un fragmento de texto sin formato para no cambiarlos.",
         "rewriteError": "La IA no pudo editar el texto. Puedes reintentar o seguir escribiendo."
       }
     },

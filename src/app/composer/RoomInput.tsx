@@ -641,6 +641,7 @@ export function RoomInput({
     autocomplete: autocompleteMenuOpen,
     onOpen: closeAutocomplete,
     transcriber: dictation.instructionTranscriber,
+    canStartInstruction: dictation.canStartInstruction,
   });
   const { clear: clearAiEdit, onChange: onAiEditChange, onKeyDown: onAiEditKeyDown } = aiEdit;
 

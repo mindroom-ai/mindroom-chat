@@ -2312,6 +2312,7 @@
         "noTarget": "Hier ist kein Text mehr zum Bearbeiten.",
         "noSpeech": "Es wurde keine Anweisung erkannt. Versuche es noch einmal.",
         "micError": "Die Anweisung konnte nicht aufgenommen oder transkribiert werden. Versuche eine kurze Aufnahme.",
+        "uneditable": "Diese Bearbeitung enthält formatierten Text oder Anhänge. Wähle einen Abschnitt ohne Formatierung aus, um ihn zu bearbeiten.",
         "rewriteError": "Die KI konnte den Text nicht bearbeiten. Du kannst es erneut versuchen oder weiterschreiben."
       }
     },

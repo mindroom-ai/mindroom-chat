@@ -10,19 +10,29 @@ import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { toPlainText } from '../../editor/output';
 import { BlockType } from '../../editor/types';
 import { beginLiveCapture, instructionMicAtom } from '../capture/liveCapture';
-import type { DictationCaptureFactory } from '../dictation/dictationAudioCapture';
+import type {
+  DictationCaptureFactory,
+  DictationCaptureHandle,
+} from '../dictation/dictationAudioCapture';
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
 import { useComposerAiEdit } from './useComposerAiEdit';
+import { TRANSIENT_STATUS_TTL } from './api';
 
 const { send, capture } = vi.hoisted(() => ({
   send: vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(),
   capture: vi.fn<DictationCaptureFactory>(),
 }));
+let fallback = false;
 vi.mock('../../computer/useRoomMindroomServer', () => ({
-  useRoomMindroomServer: () => ({ apiUrl: 'https://writer.example.org', pending: false }),
+  useRoomMindroomServer: () => ({
+    apiUrl: fallback ? undefined : 'https://writer.example.org',
+    pending: false,
+  }),
 }));
-vi.mock('../../computer/useComputerApiUrl', () => ({ useComputerApiUrls: () => ({ urls: [] }) }));
+vi.mock('../../computer/useComputerApiUrl', () => ({
+  useComputerApiUrls: () => ({ urls: ['https://instance.example.org'] }),
+}));
 vi.mock('../../computer/clientSessions', async (actual) => {
   const sessions = { send };
   const mx = await actual<typeof import('../../computer/clientSessions')>();
@@ -62,11 +72,13 @@ beforeEach(() => {
   root = createRoot(host);
   send.mockReset();
   capture.mockReset();
+  fallback = false;
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 async function mount({
@@ -74,15 +86,24 @@ async function mount({
   status = Response.json(enabled),
   voice,
   phone = true,
-}: { text?: string; status?: Response; voice?: DictationTranscriber; phone?: boolean } = {}) {
+  statusProbe,
+  initialDraft,
+}: {
+  text?: string;
+  status?: Response;
+  voice?: DictationTranscriber;
+  phone?: boolean;
+  statusProbe?: () => Response;
+  initialDraft?: Descendant[];
+} = {}) {
   const roomId = `!room${++nextRoom}:example.org`;
   send.mockImplementation(async (path) => {
-    if (path.includes('/status')) return status.clone();
+    if (path.includes('/status')) return statusProbe?.() ?? status.clone();
     throw new Error('Unexpected rewrite');
   });
   const store = createStore();
   const editor = withHistory(withReact(createEditor()));
-  const draft: Descendant[] = [{ type: BlockType.Paragraph, children: [{ text }] }];
+  const draft: Descendant[] = initialDraft ?? [{ type: BlockType.Paragraph, children: [{ text }] }];
   const sent = vi.fn<(body: string) => void>();
   function Harness({ id, autocomplete }: { id: string; autocomplete: boolean }) {
     const container = useRef<HTMLDivElement>(null);
@@ -98,7 +119,9 @@ async function mount({
       <div ref={container}>
         <ComposerAiEdit ai={ai} editor={editor} root={container} phone={phone} />
         <Slate editor={editor} initialValue={draft} onChange={ai.onChange}>
-          <Editable onKeyDown={ai.onKeyDown} scrollSelectionIntoView={() => undefined} />
+          <div data-composer-editor-scrollport>
+            <Editable onKeyDown={ai.onKeyDown} scrollSelectionIntoView={() => undefined} />
+          </div>
         </Slate>
         <AiEditSparkle ai={ai} />
         <button
@@ -140,7 +163,7 @@ const find = (name: string) =>
 const click = (name: string) => act(async () => find(name)!.click());
 const key = (target: Element, name: string, options: KeyboardEventInit = {}) =>
   act(async () => {
-    target.dispatchEvent(
+    return target.dispatchEvent(
       new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...options })
     );
   });
@@ -154,7 +177,7 @@ it('fixes a docked selection, diffs it, retries the original, and undoes lossles
   expect(find('Fix')).toBeUndefined();
   await select(2, 7);
   const pill = host.querySelector('[aria-label="Selection"]');
-  expect(pill?.nextElementSibling).toBe(editable);
+  expect(pill?.nextElementSibling).toBe(editable.parentElement);
   expect(
     find('Fix')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   ).toBe(false);
@@ -183,10 +206,13 @@ it('fixes a docked selection, diffs it, retries the original, and undoes lossles
 
 it('positions the desktop pill inside the composer above the selection and follows scroll', async () => {
   const { select, editable } = await mount({ phone: false });
-  vi.spyOn(editable.parentElement!, 'getBoundingClientRect').mockReturnValue(
+  vi.spyOn(editable.parentElement!.parentElement!, 'getBoundingClientRect').mockReturnValue(
     new DOMRect(100, 100, 240, 120)
   );
-  const rangeRect = vi.fn(() => new DOMRect(320, 150, 30, 18));
+  vi.spyOn(editable.parentElement!, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(120, 125, 210, 80)
+  );
+  const rangeRect = vi.fn(() => new DOMRect(310, 165, 30, 18));
   const toDOMRange = ReactEditor.toDOMRange;
   vi.spyOn(ReactEditor, 'toDOMRange').mockImplementation((editor, range) => {
     const domRange = toDOMRange(editor, range);
@@ -197,10 +223,10 @@ it('positions the desktop pill inside the composer above the selection and follo
   const pill = host.querySelector<HTMLElement>('[aria-label="Selection"]')!;
   Object.defineProperties(pill, { offsetWidth: { value: 100 }, offsetHeight: { value: 30 } });
   window.dispatchEvent(new Event('scroll'));
-  expect(pill.style.transform).toBe('translate(140px, 16px)');
-  rangeRect.mockReturnValue(new DOMRect(110, 180, 30, 18));
+  expect(pill.style.transform).toBe('translate(130px, 31px)');
+  rangeRect.mockReturnValue(new DOMRect(110, 95, 30, 70));
   window.dispatchEvent(new Event('scroll'));
-  expect(pill.style.transform).toBe('translate(0px, 46px)');
+  expect(pill.style.transform).toBe('translate(20px, 69px)');
 });
 
 it('opens the whole-draft prompt with Sparkle or Mod+K, runs a preset, and keeps the edit', async () => {
@@ -286,7 +312,7 @@ it('reserves the microphone, retries empty speech, and sends the spoken text as 
       throw new Error('mic should already be held');
     })
   ).resolves.toBe(false);
-  await key(find('Apply')!, 'Enter');
+  await click('Apply');
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('No edit instruction');
   expect(content()).toBe('A rough sentence.');
   expect(store.get(instructionMicAtom)).toBeUndefined();
@@ -310,7 +336,7 @@ it('recovers failed rewrites and aborts late results when the composer switches 
   const pending = new Promise<Response>((done) => {
     resolve = done;
   });
-  send.mockResolvedValueOnce(new Response(null, { status: 503 })).mockReturnValueOnce(pending);
+  send.mockResolvedValueOnce(new Response(null, { status: 500 })).mockReturnValueOnce(pending);
   await click('AI edit');
   await click('Run');
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
@@ -344,3 +370,119 @@ it.each([
   expect(host.querySelector('input')).toBeNull();
   expect(errors).not.toHaveBeenCalled();
 });
+
+it('retries a startup 503 in the same mounted room', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const statusProbe = vi
+    .fn()
+    .mockReturnValueOnce(new Response(null, { status: 503 }))
+    .mockImplementation(() => Response.json(enabled));
+  const { content } = await mount({ statusProbe });
+  expect(find('AI edit')).toBeUndefined();
+  await act(async () => vi.advanceTimersByTimeAsync(TRANSIENT_STATUS_TTL));
+  expect(statusProbe).toHaveBeenCalledTimes(2);
+  expect(find('AI edit')).toBeDefined();
+  expect(content()).toBe('A rough sentence.');
+});
+
+it('omits the room ID on instance fallback and hides AI after a rewrite 404 and fresh status', async () => {
+  fallback = true;
+  const statusProbe = vi
+    .fn()
+    .mockImplementationOnce(() => Response.json(enabled))
+    .mockImplementation(() => new Response(null, { status: 404 }));
+  const { content } = await mount({ statusProbe });
+  expect(send.mock.calls[0]?.[0]).toBe('/api/composer/v1/status');
+  send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await click('AI edit');
+  await click('Run');
+  expect(body()).not.toHaveProperty('room_id');
+  expect(statusProbe).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls.at(-1)?.[0]).toBe('/api/composer/v1/status');
+  expect(find('AI edit')).toBeUndefined();
+  expect(find('Retry')).toBeUndefined();
+  expect(content()).toBe('A rough sentence.');
+});
+
+it('keeps an over-limit prompt mounted and focused so it can be shortened and run', async () => {
+  const { content } = await mount({
+    status: Response.json({ ...enabled, max_instruction_chars: 10 }),
+  });
+  await click('AI edit');
+  const input = host.querySelector<HTMLInputElement>('input')!;
+  input.value = 'Please make it more formal';
+  await key(input, 'Enter');
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('instruction is too long');
+  expect(host.querySelector('input')).toBe(input);
+  expect(input.value).toBe('Please make it more formal');
+  expect(document.activeElement).toBe(input);
+  expect(send).toHaveBeenCalledTimes(1);
+  input.value = 'Formal';
+  send.mockResolvedValueOnce(answer('A sentence.'));
+  await key(input, 'Enter');
+  expect(body()).toMatchObject({ mode: 'prompt', instruction: 'Formal' });
+  expect(content()).toBe('A sentence.');
+});
+
+it('does not send or strip a marked draft and keeps the prompt available', async () => {
+  const initialDraft = [
+    { type: BlockType.Paragraph, children: [{ text: 'Keep the emphasis', bold: true }] },
+  ];
+  const { editor } = await mount({ initialDraft });
+  await click('AI edit');
+  const input = host.querySelector<HTMLInputElement>('input')!;
+  input.value = 'Make it shorter';
+  await key(input, 'Enter');
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    'Select a plain-text passage'
+  );
+  expect(host.querySelector('input')).toBe(input);
+  expect(input.value).toBe('Make it shorter');
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(editor.children).toEqual(initialDraft);
+});
+
+it.each(['Cancel via Enter', 'room switch'])(
+  'releases the mic before pending permission resolves on %s',
+  async (reason) => {
+    let resolve!: (handle: DictationCaptureHandle) => void;
+    capture.mockReturnValue(
+      new Promise<DictationCaptureHandle>((complete) => {
+        resolve = complete;
+      })
+    );
+    const transcribe = vi.fn<DictationTranscriber['transcribe']>();
+    const { store, select, render } = await mount({ voice: { transcribe } });
+    await select(2, 7);
+    await click('Voice edit');
+    expect(store.get(instructionMicAtom)).toBeDefined();
+    if (reason === 'room switch') await render('!another:example.org');
+    else {
+      const cancel = find('Cancel')!;
+      cancel.focus();
+      expect(document.activeElement).toBe(cancel);
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      // jsdom doesn't synthesize a click for a button's default Enter activation.
+      await act(async () => {
+        if (cancel.dispatchEvent(enter)) cancel.click();
+      });
+      expect(enter.defaultPrevented).toBe(false);
+      expect(find('Apply')).toBeUndefined();
+    }
+    expect(store.get(instructionMicAtom)).toBeUndefined();
+    const allowed = new Error('capture factory reached');
+    for (const kind of ['dictation', 'voice'] as const) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(
+        beginLiveCapture(store, kind, () => {
+          throw allowed;
+        })
+      ).rejects.toThrow(allowed);
+    }
+    const late = { dispose: vi.fn(), stopAndFlush: vi.fn() };
+    await act(async () => resolve(late));
+    expect(late.dispose).toHaveBeenCalledExactlyOnceWith();
+    expect(late.stopAndFlush).not.toHaveBeenCalled();
+    expect(transcribe).not.toHaveBeenCalled();
+  }
+);

@@ -2312,6 +2312,7 @@
         "noTarget": "Er staat hier geen tekst meer om te bewerken.",
         "noSpeech": "Er is geen instructie verstaan. Probeer opnieuw te spreken.",
         "micError": "Kan de instructie niet opnemen of uitschrijven. Probeer een korte opname.",
+        "uneditable": "Deze bewerking bevat opgemaakte tekst of bijlagen. Selecteer een stuk platte tekst om ze ongewijzigd te laten.",
         "rewriteError": "AI kon de tekst niet bewerken. Probeer het opnieuw of schrijf verder."
       }
     },

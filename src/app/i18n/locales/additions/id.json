@@ -2230,6 +2230,7 @@
         "noTarget": "Tidak ada lagi teks untuk diedit di sini.",
         "noSpeech": "Tidak ada instruksi yang terdengar. Coba bicara lagi.",
         "micError": "Instruksi tidak dapat direkam atau ditranskripsikan. Coba rekaman singkat.",
+        "uneditable": "Edit ini mencakup teks berformat atau lampiran. Pilih bagian teks biasa agar keduanya tidak berubah.",
         "rewriteError": "AI tidak dapat mengedit teks. Coba lagi atau lanjutkan menulis."
       }
     },

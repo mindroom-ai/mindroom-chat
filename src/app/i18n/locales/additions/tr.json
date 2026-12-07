@@ -2312,6 +2312,7 @@
         "noTarget": "Burada düzenlenecek metin kalmadı.",
         "noSpeech": "Düzenleme talimatı duyulmadı. Tekrar konuşmayı deneyin.",
         "micError": "Talimat kaydedilemedi veya yazıya dökülemedi. Kısa bir kayıt deneyin.",
+        "uneditable": "Bu düzenlemede biçimlendirilmiş metin veya ekler var. Bunları değiştirmemek için düz metin seçin.",
         "rewriteError": "Yapay zekâ metni düzenleyemedi. Tekrar deneyebilir veya yazmaya devam edebilirsiniz."
       }
     },

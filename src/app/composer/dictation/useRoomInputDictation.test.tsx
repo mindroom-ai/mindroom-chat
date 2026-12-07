@@ -1952,6 +1952,8 @@ describe('useRoomInputDictation', () => {
     const btn = screen.getByLabelText<HTMLButtonElement>('composer.dictation.label');
     expect(btn.disabled).toBe(true);
     expect(latest.start()).toBe(false);
+    expect(latest.canStartInstruction?.()).toBe(false);
+    expect(latest.instructionTranscriber).toBeUndefined();
 
     // A pending dictation restore for the same MXID on another homeserver does not block this session.
     act(() => {
@@ -1966,12 +1968,16 @@ describe('useRoomInputDictation', () => {
     });
     expect(btn.disabled).toBe(true);
     expect(latest.start()).toBe(false);
+    expect(latest.canStartInstruction?.()).toBe(false);
+    expect(latest.instructionTranscriber).toBeUndefined();
 
     // Both settled -> enabled!
     act(() => {
       store.set(voiceDraftRestoresAtom, new Map([[userId, null]]));
     });
     expect(btn.disabled).toBe(false);
+    expect(latest.canStartInstruction?.()).toBe(true);
+    expect(latest.instructionTranscriber).toBeDefined();
     view.unmount();
   });
   it('binds saved Slate RangeRef to its DictationSession so side-by-side Room + Thread handoffs never reuse a stale selection', async () => {

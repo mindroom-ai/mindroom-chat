@@ -6,6 +6,7 @@ import {
 
 const API = '/api/composer/v1';
 export const STATUS_TTL = 5 * 60_000;
+export const TRANSIENT_STATUS_TTL = 5_000;
 
 export type ComposerAiStatus = {
   enabled: boolean;
@@ -40,18 +41,30 @@ export const rewrite = async (sessions: ClientSessions, request: Rewrite, signal
 type Pending = {
   controller: AbortController;
   users: number;
-  promise: Promise<ComposerAiStatus | null>;
+  promise: Promise<StatusProbe>;
 };
-type Cached = { expires: number; value: ComposerAiStatus | null };
-const statuses = new WeakMap<ClientSessions, Map<string, Pending | Cached>>();
+// null means disabled/unsupported; undefined means retry while the room is still open.
+type StatusProbe = ComposerAiStatus | null | undefined;
+type Cached = { expires: number; value: StatusProbe };
+const statuses = new WeakMap<ClientSessions, Map<string | undefined, Pending | Cached>>();
+
+export const invalidateComposerAiStatus = (
+  sessions: ClientSessions,
+  roomId: string | undefined
+) => {
+  const cache = statuses.get(sessions);
+  const entry = cache?.get(roomId);
+  cache?.delete(roomId);
+  if (entry && 'controller' in entry) entry.controller.abort();
+};
 
 export const probeComposerAiStatus = async (
   sessions: ClientSessions,
-  roomId: string,
+  roomId: string | undefined,
   signal: AbortSignal
-): Promise<ComposerAiStatus | null> => {
+): Promise<StatusProbe> => {
   signal.throwIfAborted();
-  const cache = statuses.get(sessions) ?? new Map<string, Pending | Cached>();
+  const cache = statuses.get(sessions) ?? new Map<string | undefined, Pending | Cached>();
   statuses.set(sessions, cache);
   const entry = cache.get(roomId);
   if (entry && 'expires' in entry && entry.expires > Date.now()) return entry.value;
@@ -59,8 +72,7 @@ export const probeComposerAiStatus = async (
   if (!pending) {
     const controller = new AbortController();
     const promise = (async () => {
-      let value: ComposerAiStatus | null = null;
-      let ttl = STATUS_TTL;
+      let value: StatusProbe = null;
       try {
         const response = await sessions.send(
           `${API}/status${roomId ? `?room_id=${encodeURIComponent(roomId)}` : ''}`,
@@ -79,11 +91,16 @@ export const probeComposerAiStatus = async (
             status.max_instruction_chars > 0
           )
             value = status;
-        } else if (response.status !== 404 && response.status !== 403) ttl = 30_000;
+        } else if (response.status !== 404 && response.status !== 403) value = undefined;
       } catch {
-        ttl = 30_000;
+        value = undefined;
       }
-      if (!controller.signal.aborted) cache.set(roomId, { value, expires: Date.now() + ttl });
+      if (!controller.signal.aborted) {
+        cache.set(roomId, {
+          value,
+          expires: Date.now() + (value === undefined ? TRANSIENT_STATUS_TTL : STATUS_TTL),
+        });
+      }
       return value;
     })();
     pending = { controller, users: 0, promise };
@@ -91,7 +108,10 @@ export const probeComposerAiStatus = async (
   }
   pending.users += 1;
   try {
-    return await untilAborted(pending.promise, signal);
+    return await untilAborted(
+      pending.promise,
+      AbortSignal.any([signal, pending.controller.signal])
+    );
   } finally {
     pending.users -= 1;
     if (pending.users === 0 && cache.get(roomId) === pending) {

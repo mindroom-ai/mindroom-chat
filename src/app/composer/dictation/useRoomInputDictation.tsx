@@ -111,6 +111,7 @@ export type UseRoomInputDictationOptions = {
 
 export type RoomInputDictationFeature = {
   instructionTranscriber?: () => DictationTranscriber;
+  canStartInstruction?: () => boolean;
   available: boolean;
   blocksSubmit: boolean;
   canSend: boolean;
@@ -360,6 +361,13 @@ export const useRoomInputDictation = ({
       (userId !== undefined && voiceRestores.get(userId) != null),
     [dictationRestores, sessionId, userId, voiceDraftRestores]
   );
+
+  const canStartInstruction = () =>
+    !nativeMicrophoneBusy(store) &&
+    !store.get(voiceAutoSendPendingAtom) &&
+    !restoresPending(store.get(dictationRestoresAtom), store.get(voiceDraftRestoresAtom)) &&
+    // The voice journal has not been checked yet when its entry is absent.
+    (userId === undefined || store.get(voiceDraftRestoresAtom).get(userId) === null);
 
   // Release any saved Slate RangeRef once its owning session changes or ends elsewhere.
   useEffect(() => {
@@ -965,7 +973,8 @@ export const useRoomInputDictation = ({
     ) : null;
 
   return {
-    instructionTranscriber: nativeCallBusy ? undefined : provider?.createClient,
+    instructionTranscriber: canStartInstruction() ? provider?.createClient : undefined,
+    canStartInstruction,
     available,
     blocksSubmit,
     canSend,

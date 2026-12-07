@@ -2394,6 +2394,7 @@
         "noTarget": "Não há mais texto para editar aqui.",
         "noSpeech": "Nenhuma instrução foi ouvida. Tente falar novamente.",
         "micError": "Não foi possível gravar ou transcrever a instrução. Tente uma gravação curta.",
+        "uneditable": "Essa edição inclui texto formatado ou anexos. Selecione um trecho de texto simples para editar sem alterá-los.",
         "rewriteError": "A IA não conseguiu editar o texto. Tente novamente ou continue escrevendo."
       }
     },

@@ -1,7 +1,8 @@
-import { Editor, Element, Range, Text, Transforms, type Descendant } from 'slate';
+import { Editor, Element, Path, Range, Text, Transforms, type Descendant, type Node } from 'slate';
 import { HistoryEditor } from 'slate-history';
+import { sealUndoBatch } from '../../editor/history';
 import { toPlainText } from '../../editor/output';
-import { createParagraphElement } from '../../editor/utils';
+import { BlockType, MarkType, VOID_BLOCK_TYPES } from '../../editor/types';
 
 const fragmentText = (editor: Editor, range: Range): string => {
   const isBlock = (node: Descendant) => Element.isElement(node) && Editor.isBlock(editor, node);
@@ -16,11 +17,62 @@ const fragmentText = (editor: Editor, range: Range): string => {
 export const aiSelection = (editor: Editor): Range | null =>
   editor.selection && fragmentText(editor, editor.selection).trim() ? editor.selection : null;
 
-export const extractAiText = (editor: Editor, range: Range | null) => {
-  if (!range) return { target_text: toPlainText(editor.children) };
-  const [start, end] = Range.edges(range);
+const isAtom = (node: Node) => Element.isElement(node) && VOID_BLOCK_TYPES.has(node.type);
+
+// Keep real mentions, emoji and paste chips (and the whitespace that separates them) at either end.
+const draftRange = (editor: Editor): Range | undefined => {
+  const leaves = Array.from(
+    Editor.nodes(editor, { at: [], match: (node) => Text.isText(node) || isAtom(node) })
+  );
+  const hasText = ([node]: (typeof leaves)[number]) =>
+    Text.isText(node) && Boolean(node.text.trim());
+  const first = leaves.findIndex(hasText);
+  if (first < 0) return undefined;
+  const last = leaves.findLastIndex(hasText);
+  const [start, startPath] = leaves[first]!;
+  const [end, endPath] = leaves[last]!;
+  if (!Text.isText(start) || !Text.isText(end)) return undefined;
   return {
-    target_text: fragmentText(editor, range),
+    anchor: leaves.slice(0, first).some(([node]) => isAtom(node))
+      ? { path: startPath, offset: start.text.length - start.text.trimStart().length }
+      : Editor.start(editor, []),
+    focus: leaves.slice(last + 1).some(([node]) => isAtom(node))
+      ? { path: endPath, offset: end.text.trimEnd().length }
+      : Editor.end(editor, []),
+  };
+};
+
+const editableLines = new Set<string>([
+  BlockType.Paragraph,
+  BlockType.Heading,
+  BlockType.QuoteLine,
+  BlockType.ListItem,
+]);
+const marks = Object.values(MarkType);
+const hasProtectedContent = (node: Descendant): boolean =>
+  Text.isText(node)
+    ? Boolean(node.text && marks.some((mark) => node[mark]))
+    : node.type === BlockType.Link || isAtom(node) || node.children.some(hasProtectedContent);
+
+export const prepareAiTarget = (editor: Editor, selection: Range | null) => {
+  const range = selection ?? draftRange(editor);
+  if (!range || Range.isCollapsed(range)) return { problem: 'noTarget' } as const;
+  const [start, end] = Range.edges(range);
+  const line = Editor.above(editor, {
+    at: start,
+    match: (node) => Element.isElement(node) && editableLines.has(node.type),
+  });
+  const singleLine = line && Path.isAncestor(line[1], end.path);
+  const fragment = Editor.fragment(editor, range);
+  const plainParagraphs = fragment.every(
+    (node) => Element.isElement(node) && node.type === BlockType.Paragraph
+  );
+  if ((!singleLine && !plainParagraphs) || fragment.some(hasProtectedContent))
+    return { problem: 'uneditable' } as const;
+  const target_text = fragmentText(editor, range);
+  if (!target_text.trim()) return { problem: 'noTarget' } as const;
+  const text = {
+    target_text,
     context_before: fragmentText(editor, { anchor: Editor.start(editor, []), focus: start }).slice(
       -400
     ),
@@ -29,66 +81,46 @@ export const extractAiText = (editor: Editor, range: Range | null) => {
       400
     ),
   };
+  return { range, text, richLine: !!singleLine && !plainParagraphs } as const;
 };
 
-export const snapshotAiDraft = (editor: Editor) =>
-  structuredClone({
-    children: editor.children,
-    selection: editor.selection,
-  });
-
-type Snapshot = ReturnType<typeof snapshotAiDraft>;
-
-const replaceDocument = (editor: Editor, nodes: Descendant[]) => {
-  Editor.withoutNormalizing(editor, () => {
-    for (let index = editor.children.length - 1; index >= 0; index -= 1) {
-      Transforms.removeNodes(editor, { at: [index] });
-    }
-    Transforms.insertNodes(editor, nodes, { at: [0] });
-  });
-};
-
-export const applyAiText = (editor: Editor, range: Range | null, text: string, retry: boolean) => {
+/** Only call with a validated plain-text range, or the plain replacement range on Retry. */
+export const applyAiText = (
+  editor: Editor,
+  range: Range,
+  text: string,
+  retry: boolean,
+  richLine = false
+): Range => {
   const selectionBefore = editor.selection;
   const previous = editor.history.undos.at(-1);
-  let appliedRange: Range | null = null;
-  const lines = text.split(/\r\n?|\n/);
-  const apply = () => {
-    if (!range) {
-      replaceDocument(
-        editor,
-        lines.map((line) => ({ ...createParagraphElement(), children: [{ text: line }] }))
-      );
-      Transforms.select(editor, Editor.end(editor, []));
-      return;
-    }
-    Transforms.select(editor, range);
-    if (Range.isExpanded(range)) Transforms.delete(editor);
-    const start = Editor.pointRef(editor, editor.selection!.anchor, { affinity: 'backward' });
-    try {
-      lines.forEach((line, index) => {
-        if (index > 0) editor.insertBreak();
-        if (line) editor.insertText(line);
-      });
-      appliedRange = { anchor: start.current!, focus: editor.selection!.focus };
-    } finally {
-      start.unref();
-    }
-  };
+  const lines = richLine ? [text] : text.split('\n');
+  let inserted: ReturnType<typeof Editor.rangeRef> | undefined;
+  const apply = () =>
+    Editor.withoutNormalizing(editor, () => {
+      Transforms.select(editor, range);
+      if (Range.isExpanded(range)) Transforms.delete(editor);
+      const start = Editor.pointRef(editor, editor.selection!.anchor, { affinity: 'backward' });
+      try {
+        lines.forEach((line, index) => {
+          if (index > 0) editor.insertBreak();
+          if (line) Transforms.insertText(editor, line);
+        });
+        // Keep the inserted span through normalization, which can merge its boundary leaves.
+        inserted = Editor.rangeRef(editor, {
+          anchor: start.current!,
+          focus: editor.selection!.focus,
+        });
+      } finally {
+        start.unref();
+      }
+    });
   if (retry) HistoryEditor.withMerging(editor, apply);
   else HistoryEditor.withNewBatch(editor, apply);
   const batch = editor.history.undos.at(-1);
-  if (batch && batch !== previous) batch.selectionBefore = selectionBefore;
-  return { range: appliedRange as Range | null, batch };
-};
-
-export const undoAiText = (
-  editor: Editor,
-  snapshot: Snapshot,
-  batch: Editor['history']['undos'][number] | undefined
-) => {
-  if (batch && editor.history.undos.at(-1) === batch) editor.undo();
-  else HistoryEditor.withNewBatch(editor, () => replaceDocument(editor, snapshot.children));
-  if (snapshot.selection) Transforms.select(editor, snapshot.selection);
-  else Transforms.deselect(editor);
+  if (batch && batch !== previous) {
+    batch.selectionBefore = selectionBefore;
+    sealUndoBatch(editor);
+  }
+  return inserted!.unref()!;
 };

@@ -2394,6 +2394,7 @@
         "noTarget": "Qui non c’è più testo da modificare.",
         "noSpeech": "Non è stata rilevata alcuna istruzione. Prova a parlare di nuovo.",
         "micError": "Impossibile registrare o trascrivere l’istruzione. Prova una registrazione breve.",
+        "uneditable": "La modifica include testo formattato o allegati. Seleziona un passaggio di testo semplice per modificarlo senza alterarli.",
         "rewriteError": "L’IA non è riuscita a modificare il testo. Puoi riprovare o continuare a scrivere."
       }
     },
