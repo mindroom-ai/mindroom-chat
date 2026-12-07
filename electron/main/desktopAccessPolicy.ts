@@ -34,16 +34,21 @@ export type DesktopBridgeClient = {
 
 export type DesktopAccountClient = Pick<DesktopBridgeClient, 'request'>;
 
-export type DesktopFullGrantClient = {
+export type DesktopGrantClient = {
   request(
     action: 'grant_control' | 'grant_shell',
-    parameters: { controller_key: string; until_revoked: true; scope?: 'computer' }
+    parameters: {
+      controller_key: string;
+      until_revoked?: true;
+      duration_seconds?: number;
+      scope?: 'computer';
+    }
   ): Promise<unknown>;
 };
 
 export type PolicyContext = {
   client: DesktopAccountClient;
-  restoreGrantClient: DesktopFullGrantClient;
+  grantClient: DesktopGrantClient;
   onStartTimeout?: () => void;
   getStatus: () => Promise<DesktopAccessHelperStatus>;
   getLatest: () => DesktopAccessHelperStatus | null;
@@ -115,7 +120,7 @@ export const assertConsentBindingUnchanged = (
 };
 
 const grantFullForController = async (
-  client: DesktopFullGrantClient,
+  client: DesktopGrantClient,
   controllerKey: string,
   { control = true, shell = true } = {}
 ): Promise<void> => {
@@ -132,7 +137,7 @@ const grantFullForController = async (
 };
 
 const applyConsentedGrants = async (
-  client: DesktopFullGrantClient,
+  client: DesktopGrantClient,
   status: DesktopAccessHelperStatus,
   hasFullConsent: PolicyContext['hasFullConsent'],
   select: (controllerKey: string) => { control: boolean; shell: boolean }
@@ -150,7 +155,7 @@ const applyConsentedGrants = async (
 
 // Cold startup deliberately restores saved Full Access consent.
 export const reapplyConsentedGrants = (
-  client: DesktopFullGrantClient,
+  client: DesktopGrantClient,
   status: DesktopAccessHelperStatus,
   consent: DesktopAccessConsentStore,
   accountKey: string
@@ -170,32 +175,28 @@ const restoreLiveFullGrants = async (
   explicitlyGrantedKey?: string
 ): Promise<void> => {
   if (!isBridgeRunning(after)) return;
-  try {
-    await applyConsentedGrants(
-      ctx.restoreGrantClient,
-      after,
-      (status, key) => key === explicitlyGrantedKey || ctx.hasFullConsent(status, key),
-      (key) => {
-        if (key === explicitlyGrantedKey) return { control: true, shell: true };
-        if (!isBridgeRunning(before) || !ctx.hasFullConsent(before, key)) {
-          return { control: false, shell: false };
-        }
-        const grant = before.authority.controllers[key];
-        return {
-          control:
-            before.bridge.state === 'control' &&
-            grant?.control_available === true &&
-            grant.control_scope === 'computer' &&
-            grant.lease_remaining_seconds === 0,
-          shell:
-            before.shell.enabled &&
-            before.shell.controllers[key]?.auto_approve_until_revoked === true,
-        };
+  await applyConsentedGrants(
+    ctx.grantClient,
+    after,
+    (status, key) => key === explicitlyGrantedKey || ctx.hasFullConsent(status, key),
+    (key) => {
+      if (key === explicitlyGrantedKey) return { control: true, shell: true };
+      if (!isBridgeRunning(before) || !ctx.hasFullConsent(before, key)) {
+        return { control: false, shell: false };
       }
-    );
-  } catch (error) {
-    if (!(error instanceof DesktopHelperError && error.code === 'CONTROL_PAUSED')) throw error;
-  }
+      const grant = before.authority.controllers[key];
+      return {
+        control:
+          before.bridge.state === 'control' &&
+          grant?.control_available === true &&
+          grant.control_scope === 'computer' &&
+          grant.lease_remaining_seconds === 0,
+        shell:
+          before.shell.enabled &&
+          before.shell.controllers[key]?.auto_approve_until_revoked === true,
+      };
+    }
+  );
 };
 
 type BoundedGrantOpts = {
@@ -207,27 +208,30 @@ type BoundedGrantOpts = {
   revokeShell?: boolean;
 };
 
-export const applyBoundedGrants = async (
-  client: DesktopAccountClient,
+const applyBoundedGrants = async (
+  ctx: PolicyContext,
   controllerKey: string,
   opts: BoundedGrantOpts
 ): Promise<void> => {
   if (opts.hasGuiApps !== false) {
     if (opts.revokeControl) {
-      await client.request('revoke_control', { controller_key: controllerKey });
+      await ctx.client.request('revoke_control', { controller_key: controllerKey });
     } else if (opts.controlDurationSeconds !== undefined) {
-      await client.request('grant_control', {
+      await ctx.grantClient.request('grant_control', {
         duration_seconds: opts.controlDurationSeconds,
         controller_key: controllerKey,
       });
     }
   }
   if (opts.revokeShell) {
-    await client.request('revoke_shell', { controller_key: controllerKey });
+    await ctx.client.request('revoke_shell', { controller_key: controllerKey });
   } else if (opts.shellAutoApproveUntilRevoked) {
-    await client.request('grant_shell', { until_revoked: true, controller_key: controllerKey });
+    await ctx.grantClient.request('grant_shell', {
+      until_revoked: true,
+      controller_key: controllerKey,
+    });
   } else if (opts.shellAutoApproveSeconds !== undefined) {
-    await client.request('grant_shell', {
+    await ctx.grantClient.request('grant_shell', {
       duration_seconds: opts.shellAutoApproveSeconds,
       controller_key: controllerKey,
     });
@@ -316,7 +320,7 @@ export const applyFinishSetup = async (
       sameSet(apps, current.config.allowed_app_ids) &&
       sameSet(roots, current.config.file_roots);
     if (satisfied) {
-      await grantFullForController(ctx.client, req.controllerKey);
+      await grantFullForController(ctx.grantClient, req.controllerKey);
       return current;
     }
     const started = await configureAndStart(
@@ -355,7 +359,7 @@ export const applyFinishSetup = async (
   }
   const latest = ctx.getLatest() ?? current;
   if (isBridgeRunning(latest)) {
-    await applyBoundedGrants(ctx.client, req.controllerKey, {
+    await applyBoundedGrants(ctx, req.controllerKey, {
       ...req,
       hasGuiApps: latest.config.allowed_app_ids.length > 0,
       ...(latest.shell.enabled
@@ -385,7 +389,7 @@ export const applyUpdateLimits = async (
         'Review the shared Mac settings before resuming control.'
       );
     }
-    await grantFullForController(ctx.client, controllerKey);
+    await grantFullForController(ctx.grantClient, controllerKey);
     return;
   }
   const expectedBinding =
@@ -412,7 +416,7 @@ export const applyUpdateLimits = async (
     await restoreLiveFullGrants(ctx, current, updated, expectedBinding ? controllerKey : undefined);
     const latest = ctx.getLatest() ?? updated;
     if (req.controllerKey && req.mode !== 'full' && isBridgeRunning(latest)) {
-      await applyBoundedGrants(ctx.client, req.controllerKey, {
+      await applyBoundedGrants(ctx, req.controllerKey, {
         ...req,
         hasGuiApps: latest.config.allowed_app_ids.length > 0,
         ...(latest.shell.enabled
@@ -429,12 +433,12 @@ export const applyUpdateLimits = async (
 
   const latest = ctx.getLatest() ?? current;
   if (expectedBinding) {
-    if (isBridgeRunning(latest)) await grantFullForController(ctx.client, controllerKey);
+    if (isBridgeRunning(latest)) await grantFullForController(ctx.grantClient, controllerKey);
     ctx.saveFullConsent(controllerKey, latest, req.agentName);
   } else if (req.controllerKey && isBridgeRunning(latest)) {
     const shellActive = latest.shell.enabled;
     const hasGuiApps = latest.config.allowed_app_ids.length > 0;
-    await applyBoundedGrants(ctx.client, req.controllerKey, {
+    await applyBoundedGrants(ctx, req.controllerKey, {
       ...req,
       hasGuiApps,
       ...(hasGuiApps && req.mode === 'restricted' && req.controlDurationSeconds === undefined
