@@ -1,4 +1,5 @@
 import type { MatrixClient } from 'matrix-js-sdk';
+import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
 import { cancelled, MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
 import type {
   MindroomCarrier,
@@ -12,7 +13,6 @@ import { encodeBase64, envelopeBytes } from './matrixHttpEncoding';
 import {
   bodyTooLarge,
   downloadEncryptedHttpBody,
-  httpDeadline,
   normalizeRequestBody,
   uploadEncryptedHttpBody,
 } from './matrixHttpMedia';
@@ -21,6 +21,7 @@ import {
   dispatchHttpRequest,
   currentHttpPeer,
   discoverHttpPeer,
+  waitForBackgroundHello,
   withHttpPeerSlot,
   type HttpPeer,
 } from './matrixHttpPeer';
@@ -64,9 +65,11 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     this.target = target;
   }
 
-  private hello(signal: AbortSignal): Promise<HttpPeer> {
-    if (this.peer) return Promise.resolve(this.peer);
-    this.discovery ??= discoverHttpPeer(this.mx, this.target, this.stop.signal)
+  private async hello(signal: AbortSignal, background?: boolean): Promise<HttpPeer> {
+    if (background && !this.peer && !this.discovery) await waitForBackgroundHello(this.mx, signal);
+    signal.throwIfAborted();
+    if (this.peer) return this.peer;
+    this.discovery ??= discoverHttpPeer(this.mx, this.target, this.stop.signal, background)
       .then((peer) => {
         this.peer = peer;
         return peer;
@@ -89,24 +92,28 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (!isMatrixHttpRoute(path) || (path === '/api/plugins' && method !== 'GET'))
       return new Response(null, { status: 404 });
     if (isReadMethod(method) && init.body != null) throw invalidRequest();
-    const signal = AbortSignal.any(
-      init.signal ? [this.stop.signal, init.signal] : [this.stop.signal]
+    const { signal, cleanup } = combineAbortSignals(
+      this.stop.signal,
+      ...(init.signal ? [init.signal] : [])
     );
-    signal.throwIfAborted();
-    for (let attempt = 0; ; attempt += 1) {
-      const peer = await this.hello(signal);
-      try {
-        return await this.exchange(peer, method, path, query, init, signal);
-      } catch (error) {
-        if (
-          attempt ||
-          !isReadMethod(method) ||
-          !(error instanceof MindroomServerError) ||
-          !isRecord(error.body) ||
-          error.body.code !== 'epoch_mismatch'
-        )
-          throw error;
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        const peer = await this.hello(signal, init.background);
+        try {
+          return await this.exchange(peer, method, path, query, init, signal);
+        } catch (error) {
+          if (
+            attempt ||
+            !isReadMethod(method) ||
+            !(error instanceof MindroomServerError) ||
+            !isRecord(error.body) ||
+            error.body.code !== 'epoch_mismatch'
+          )
+            throw error;
+        }
       }
+    } finally {
+      cleanup();
     }
   }
 
@@ -127,7 +134,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         Number.isFinite(init.timeoutMs) ? Math.trunc(init.timeoutMs!) : DEFAULT_TIMEOUT_MS
       )
     );
-    const deadline = httpDeadline(timeout, caller);
+    const deadline = abortDeadline(timeout, caller);
     const { signal } = deadline;
     const mutation = !isReadMethod(method);
     let ambiguous = false;

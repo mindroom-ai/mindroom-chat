@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { abortDeadline } from '../lib/combineAbortSignals';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { lazyMatrixHttpCarrier } from '../matrix/lazyMatrixHttpCarrier';
 import { onClientClose } from '../matrix/client/closeClient';
@@ -9,6 +10,7 @@ import {
   clientSessions,
   isMindroomAbort,
   MindroomServerError,
+  untilAborted,
   type ClientSessions,
 } from './clientSessions';
 import {
@@ -34,6 +36,8 @@ export const isDirectOriginEligible = (origin: string | undefined): boolean =>
 
 export const isMindroomRead = (method = 'GET') => ['GET', 'HEAD'].includes(method.toUpperCase());
 const noDirect = () => new MindroomServerError('No direct MindRoom server is available.', 0);
+// Leave room for a fresh Olm hello and request when the direct read stalls.
+const DIRECT_READ_ATTEMPT_MS = 4_000;
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
 
 export class MindroomTransport {
@@ -64,6 +68,10 @@ export class MindroomTransport {
     if (direct && matrix) globalThis.window?.addEventListener('online', this.resetBackoff);
   }
 
+  get hasMatrix() {
+    return this.matrix !== undefined;
+  }
+
   updateMatrixTarget(target: MatrixHttpTargetSpec) {
     this.matrix?.update?.(target);
   }
@@ -73,43 +81,72 @@ export class MindroomTransport {
     this.retryAt = 0;
   };
 
-  async send(path: string, init: MindroomRequestInit = {}): Promise<Response> {
-    validateMindroomPath(path);
+  send(path: string, init: MindroomRequestInit = {}): Promise<Response> {
+    return this.withResponse(path, init, (response) => response);
+  }
+
+  async withResponse<T>(
+    path: string,
+    init: MindroomRequestInit,
+    consume: (response: Response) => Promise<T> | T
+  ): Promise<T> {
     if (init.signal?.aborted) throw cancelled();
     if (this.disposed) throw noDirect();
-    if (this.direct && (!this.matrix || Date.now() >= this.retryAt)) {
+    const { carrier, timeoutMs, background: _background, ...directInit } = init;
+    const canFallback = this.matrix !== undefined && carrier === undefined;
+    if (this.direct && carrier !== 'matrix' && (!canFallback || Date.now() >= this.retryAt)) {
       let signInFailed = false;
       const read = isMindroomRead(init.method);
+      const requestedTimeout = Number.isFinite(timeoutMs) ? timeoutMs! : undefined;
+      const attemptMs =
+        canFallback && read
+          ? Math.min(DIRECT_READ_ATTEMPT_MS, requestedTimeout ?? Infinity)
+          : requestedTimeout;
+      const deadline = attemptMs === undefined ? undefined : abortDeadline(attemptMs, init.signal);
       try {
-        const { timeoutMs: _timeoutMs, ...directInit } = init;
-        const response = await this.direct.send(path, directInit, () => {
-          signInFailed = true;
-        });
+        const response = await this.direct.send(
+          path,
+          deadline ? { ...directInit, signal: deadline.signal } : directInit,
+          () => {
+            signInFailed = true;
+          }
+        );
+        if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
+        const result = await untilAborted(
+          Promise.resolve(consume(response)),
+          deadline?.signal ?? directInit.signal ?? undefined
+        );
         this.resetBackoff();
         this.capabilities.activeCarrier = 'direct';
-        if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
-        return response;
+        return result;
       } catch (error) {
-        if (init.signal?.aborted || isMindroomAbort(error)) throw error;
+        if (init.signal?.aborted || (isMindroomAbort(error) && !deadline?.expired())) throw error;
+        const failure = deadline?.expired()
+          ? new MindroomServerError('MindRoom direct HTTP request timed out.', 0)
+          : error;
         if (
-          !(error instanceof MindroomServerError) ||
-          !(error.status === 0 || (signInFailed && error.status === 403))
+          !(failure instanceof MindroomServerError) ||
+          !(failure.status === 0 || (signInFailed && failure.status === 403))
         )
-          throw error;
-        if (this.matrix) {
+          throw failure;
+        if (canFallback) {
           this.retryAt = Date.now() + BACKOFF_MS[this.backoff]!;
           this.backoff = Math.min(this.backoff + 1, BACKOFF_MS.length - 1);
         }
         if (!signInFailed && !read)
-          throw new MindroomServerError(error.message, 0, error.body, { outcomeUnknown: true });
-        if (!this.matrix) throw error;
+          throw new MindroomServerError(failure.message, 0, failure.body, { outcomeUnknown: true });
+        if (!canFallback) throw failure;
+      } finally {
+        deadline?.stop();
       }
     }
-    if (!this.matrix) throw noDirect();
+    if (!this.matrix || carrier === 'direct') throw noDirect();
+    // Direct paths use ClientSessions' same-origin URL resolution, including relative SDK paths.
+    validateMindroomPath(path);
     const response = await this.matrix.send(path, init);
     this.capabilities.activeCarrier = 'matrix';
     this.capabilities.mxcSidecar = this.matrix.mxcSidecar ?? false;
-    return response;
+    return await consume(response);
   }
 
   async request<T>(path: string, init?: MindroomRequestInit): Promise<T> {
@@ -132,8 +169,13 @@ export class MindroomTransport {
 
   async sendNow(path: string, init: MindroomRequestInit): Promise<void> {
     if (this.disposed) return;
+    const { carrier, timeoutMs: _timeoutMs, background: _background, ...directInit } = init;
+    if (carrier !== 'matrix') {
+      const direct = this.direct?.trySendNow(path, directInit);
+      if (direct || carrier === 'direct') return direct;
+    }
     validateMindroomPath(path);
-    await (this.direct?.trySendNow(path, init) ?? this.matrix?.sendNow?.(path, init));
+    await this.matrix?.sendNow?.(path, init);
   }
 
   async token(options?: Parameters<ClientSessions['token']>[0]): Promise<string> {

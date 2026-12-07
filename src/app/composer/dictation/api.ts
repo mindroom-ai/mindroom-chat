@@ -1,4 +1,5 @@
 import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
+import { MatrixHttpDiscoveryError } from '../../lib/mindroomRequestError';
 import type { MindroomFetch } from '../../computer/mindroomTransport';
 import { responseTargetKeys } from '../../lib/mindroomHttp';
 import { createDictationRateBudget, type DictationRateBudget } from './dictationRefinement';
@@ -123,7 +124,11 @@ export class DictationClient {
   }
 }
 
-export type DictationAvailabilityReason = 'enabled' | 'unconfigured' | 'forbidden' | 'transient';
+export type DictationAvailabilityReason =
+  'enabled' | 'unconfigured' | 'forbidden' | 'transient' | 'no-peer';
+
+export const shouldRetryDictationProbe = (reason?: DictationAvailabilityReason) =>
+  reason === 'transient' || reason === 'no-peer';
 
 type StatusCacheEntry = {
   expiresAt: number;
@@ -177,7 +182,7 @@ export const readCachedDictationReason = (
   now = Date.now()
 ): DictationAvailabilityReason | undefined => {
   const entry = statusCache.get(sessions)?.get(roomId ?? '');
-  return entry && (entry.expiresAt > now || entry.reason === 'transient')
+  return entry && (entry.expiresAt > now || shouldRetryDictationProbe(entry.reason))
     ? entry.reason
     : undefined;
 };
@@ -191,8 +196,7 @@ export const readCachedDictationRetryAt = (
   roomId?: string
 ): number | undefined => {
   const entry = statusCache.get(sessions)?.get(roomId ?? '');
-  if (entry?.reason !== 'transient') return undefined;
-  return entry.expiresAt;
+  return shouldRetryDictationProbe(entry?.reason) ? entry?.expiresAt : undefined;
 };
 
 /**
@@ -204,7 +208,7 @@ export const expireTransientDictationCache = (sessions: MindroomFetch, roomId?: 
   if (!map) return;
   const key = roomId ?? '';
   const entry = map.get(key);
-  if (entry?.reason !== 'transient') return;
+  if (!entry || !shouldRetryDictationProbe(entry.reason)) return;
   map.set(key, { ...entry, expiresAt: 0, transientFailures: 0 });
 };
 
@@ -263,7 +267,7 @@ export const probeDictationAvailability = (
         );
         map.set(key, {
           expiresAt: now() + ttl,
-          reason: 'transient',
+          reason: error instanceof MatrixHttpDiscoveryError ? 'no-peer' : 'transient',
           transientFailures,
         });
         return false;

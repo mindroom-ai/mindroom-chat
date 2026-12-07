@@ -40,6 +40,11 @@ export const toDeviceRateLimitDelay = (error: unknown, attempt = 1): number | un
   return delay > 0 ? Math.min(delay, 2 ** 31 - 1) : undefined;
 };
 
+type SendPolicy = {
+  isEligible?: (userId: string) => boolean;
+  admitRecipients?: (count: number) => number;
+};
+
 const encryptAndSendDevices = async (
   mx: MatrixClient,
   crypto: CryptoApi,
@@ -48,7 +53,7 @@ const encryptAndSendDevices = async (
   content: Record<string, unknown>,
   signal: AbortSignal,
   onDelivered: () => void,
-  isEligible?: (userId: string) => boolean
+  { isEligible, admitRecipients }: SendPolicy
 ): Promise<Set<string>> => {
   const ready: ToDeviceMessage[] = [];
   const sent = new Set<string>();
@@ -58,9 +63,13 @@ const encryptAndSendDevices = async (
     await Promise.resolve();
     let rateLimitAttempt = 0;
     while (ready.length && !signal.aborted) {
-      const chunk = ready
+      const eligible = ready
         .splice(0, MAX_BATCH_SIZE)
         .filter(({ userId }) => !isEligible || isEligible(userId));
+      // Count each recipient, not each Matrix send. An encrypted batch can address many bots.
+      const chunk = admitRecipients
+        ? eligible.slice(0, admitRecipients(eligible.length))
+        : eligible;
       if (!chunk.length) continue;
       try {
         await sendEncryptedToDeviceChunk(mx, chunk);
@@ -115,7 +124,7 @@ const sendBatch = async (
   signal: AbortSignal,
   onDelivered: () => void,
   retrySignal = signal,
-  isEligible?: (userId: string) => boolean
+  policy: SendPolicy = {}
 ): Promise<void> => {
   const crypto = mx.getCrypto();
   if (crypto === undefined) return;
@@ -129,7 +138,9 @@ const sendBatch = async (
       const current = await signedModelDevices(mx, [...new Set(remaining.map((d) => d.userId))]);
       if (roundSignal.aborted) return;
       remaining = remaining.filter(
-        (d) => (!isEligible || isEligible(d.userId)) && current.some((known) => known.id === d.id)
+        (d) =>
+          (!policy.isEligible || policy.isEligible(d.userId)) &&
+          current.some((known) => known.id === d.id)
       );
       if (!remaining.length) return;
       const sent = await encryptAndSendDevices(
@@ -140,7 +151,7 @@ const sendBatch = async (
         content,
         roundSignal,
         onDelivered,
-        isEligible
+        policy
       );
       remaining = remaining.filter((device) => !sent.has(recipientKey(device)));
     } catch {
@@ -164,7 +175,7 @@ export const sendEncryptedToDeviceRequest = async (
   answered: (runtimeId: string) => boolean,
   retrySignal?: AbortSignal,
   onDelivered?: () => void,
-  isEligible?: (userId: string) => boolean
+  policy?: SendPolicy
 ): Promise<boolean> => {
   if (signal.aborted) return false;
   const retries = retrySignal ?? signal;
@@ -174,23 +185,14 @@ export const sendEncryptedToDeviceRequest = async (
     delivered = true;
     onDelivered?.();
   };
-  await sendBatch(mx, eventType, devices, content, signal, markDelivered, retries, isEligible);
+  await sendBatch(mx, eventType, devices, content, signal, markDelivered, retries, policy);
   for (const delay of [2000, 3000]) {
     if (retries.aborted || devices.every((device) => answered(device.id))) break;
     await abortableDelay(delay, retries);
     if (retries.aborted) break;
     const unanswered = devices.filter((device) => !answered(device.id));
     if (!unanswered.length) break;
-    await sendBatch(
-      mx,
-      eventType,
-      unanswered,
-      content,
-      retries,
-      markDelivered,
-      retries,
-      isEligible
-    );
+    await sendBatch(mx, eventType, unanswered, content, retries, markDelivered, retries, policy);
   }
   return delivered;
 };

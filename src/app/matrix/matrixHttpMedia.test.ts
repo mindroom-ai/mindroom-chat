@@ -51,7 +51,8 @@ it('P6: decrypts the independently verified Matrix v2 vector with authenticated 
     },
   ]);
   caller.abort();
-  expect(download.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  // The settled response no longer subscribes to the caller.
+  expect(download.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
 });
 
 it('P6: uploads only the ciphertext and round-trips the generated descriptor', async () => {

@@ -35,7 +35,7 @@ export const P2_RESPONSE = {
     max_envelope_json_bytes: 40960,
     max_mxc_bytes: 8388608,
     max_timeout_ms: 75000,
-  },
+  } as const,
 };
 export const P3_REQUEST = {
   v: 1,

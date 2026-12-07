@@ -1,5 +1,10 @@
-import { ClientEvent, HTTPError } from 'matrix-js-sdk';
+import { ClientEvent, HTTPError, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { roomTrustedAgents } from './protocol/agentRoomState';
+import {
+  MINDROOM_ACCOUNTS_STATE_EVENT,
+  MINDROOM_ROUTER_STATE_EVENT,
+} from './protocol/routerBinding';
 import { responseTargetKeys } from '../lib/mindroomHttp';
 import {
   P2_RESPONSE,
@@ -43,6 +48,52 @@ it('P2/P4: discovers without state and binds the response to its actual Matrix r
     query: P4_REQUEST.query,
     headers: P4_REQUEST.headers,
   });
+});
+
+it('runs discovery and RPC without AbortSignal.any and releases the caller listener', async () => {
+  const native = AbortSignal.any;
+  AbortSignal.any = undefined as unknown as typeof native;
+  try {
+    const t = setup();
+    const { signal } = new AbortController();
+    const add = vi.spyOn(signal, 'addEventListener');
+    const remove = vi.spyOn(signal, 'removeEventListener');
+    expect((await t.carrier.send(getPath, { signal })).status).toBe(200);
+    expect(remove).toHaveBeenCalledWith('abort', add.mock.calls[0]?.[1]);
+  } finally {
+    AbortSignal.any = native;
+  }
+});
+
+it('paces background discoveries across rooms without spending their hello deadline in line', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  const rooms = Array.from({ length: 18 }, (_, i) => t.carrierFor(`!background${i}:example.org`));
+  const pending = rooms.map((carrier) => carrier.send(getPath, { background: true }));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(t.hellos).toHaveLength(3);
+  const foreground = t.carrier.send(getPath);
+  await vi.advanceTimersByTimeAsync(0);
+  expect((await foreground).status).toBe(200);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect((await Promise.all(pending)).map(({ status }) => status)).toEqual(rooms.map(() => 200));
+  expect(t.hellos).toHaveLength(19);
+  await rooms[0]?.send(getPath, { background: true });
+  expect(t.hellos).toHaveLength(19);
+});
+
+it('charges every hello recipient against the background account budget', async () => {
+  vi.useFakeTimers();
+  const devices = [deviceId, ...Array.from({ length: 7 }, (_, i) => `OTHER${i}`)];
+  const t = setup(agent, true, devices);
+  const pending = [t.carrier, t.carrierFor('!b:example.org'), t.carrierFor('!c:example.org')].map(
+    (carrier) => carrier.send(getPath, { background: true })
+  );
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(t.helloRecipientCounts).toEqual([8, 4]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(t.helloRecipientCounts).toEqual([8, 4, 8]);
+  expect((await Promise.all(pending)).map(({ status }) => status)).toEqual([200, 200, 200]);
 });
 
 it('P3: probes the addressed agent and can read the built-in plugin list', async () => {
@@ -223,13 +274,42 @@ it.each([
   ['@mindroom_code:other.org', true],
   [agent, false],
   [agent, null],
-  ['@custom_bot:example.org', true],
 ] as const)('N14: fails closed for untrusted %s (owner-signed: %s)', async (id, signed) => {
   const t = setup(id, signed);
   await expect(t.carrier.send(getPath)).rejects.toMatchObject({ status: 0 });
   expect(t.encryptToDeviceMessages).not.toHaveBeenCalled();
   expect(t.send).not.toHaveBeenCalled();
 });
+
+it.each(['@custom_bot:example.org', '@mindroom_code:other.org'])(
+  'N14: a real creator-bound roster does not grant Matrix HTTP trust to %s',
+  async (candidate) => {
+    const t = setup(candidate);
+    const viewer = t.mx.getSafeUserId();
+    const creator = '@creator:other.org';
+    const room = new Room(roomId, t.mx, viewer);
+    const state = (
+      type: string,
+      stateKey: string,
+      sender: string,
+      content: Record<string, unknown>
+    ) => new MatrixEvent({ type, room_id: roomId, state_key: stateKey, sender, content });
+    room.currentState.setStateEvents([
+      state('m.room.create', '', creator, { room_version: '12' }),
+      state('m.room.power_levels', '', creator, { state_default: 50, users_default: 0 }),
+      ...[viewer, creator, candidate].map((id) =>
+        state('m.room.member', id, id, { membership: 'join' })
+      ),
+      state(MINDROOM_ROUTER_STATE_EVENT, '', creator, { user_id: creator }),
+      state(MINDROOM_ACCOUNTS_STATE_EVENT, creator, creator, { accounts: [candidate] }),
+    ]);
+    vi.mocked(t.mx.getRoom).mockReturnValue(room);
+    expect(roomTrustedAgents(room)).toContain(candidate);
+    await expect(t.carrier.send(getPath)).rejects.toMatchObject({ status: 0 });
+    expect(t.encryptToDeviceMessages).not.toHaveBeenCalled();
+    expect(t.send).not.toHaveBeenCalled();
+  }
+);
 
 it.each(['membership', 'curve key'])(
   'rechecks %s before dispatching to a cached peer',

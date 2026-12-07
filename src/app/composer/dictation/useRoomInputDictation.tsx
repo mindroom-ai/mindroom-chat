@@ -22,7 +22,6 @@ import {
 } from 'slate';
 import { ReactEditor } from 'slate-react';
 import { callStartingAtom, isCallLive, useInCall } from '../../calls/callStore';
-import { resolveComputerApiUrl } from '../../computer/api';
 import { computerOwnsKeyboardEvent, computerOwnsKeyboardFocus } from '../../computer/computerFocus';
 import { restoreEditorContent } from '../../editor/utils';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
@@ -76,6 +75,7 @@ import type {
   DictationSessionOptions,
   DictationTranscriber,
 } from './dictationSession';
+import { matchesDictationTarget } from './dictationTarget';
 import { insertDictatedText } from './insertDictatedText';
 import {
   createNativeIOSDictationTranscriber,
@@ -257,7 +257,6 @@ export const useRoomInputDictation = ({
     temporarilyUnavailable,
     mode,
     nativeLocale,
-    apiUrl,
     originTargetKey,
     sessions,
   } = useDictationServer(roomId);
@@ -266,19 +265,16 @@ export const useRoomInputDictation = ({
     if (mode === 'native-ios') {
       return {
         createClient: () => createNativeIOSDictationTranscriber(nativeLocale),
-        originApiUrl: NATIVE_IOS_DICTATION_ORIGIN,
-        originTargetKey: NATIVE_IOS_DICTATION_ORIGIN,
+        target: { key: NATIVE_IOS_DICTATION_ORIGIN, roomId },
         warmSpeech: () => void prepareNativeIOSSpeech(nativeLocale).catch(() => undefined),
       };
     }
-    const target = originTargetKey ?? resolveComputerApiUrl(apiUrl);
-    if (!sessions || !target) return undefined;
+    if (!sessions || !originTargetKey) return undefined;
     return {
       createClient: () => new DictationClient(sessions),
-      originApiUrl: apiUrl,
-      originTargetKey: target,
+      target: { key: originTargetKey, roomId },
     };
-  }, [apiUrl, confirmed, mode, nativeLocale, originTargetKey, sessions]);
+  }, [confirmed, mode, nativeLocale, originTargetKey, roomId, sessions]);
   const detachedSends = useAtomValue(detachedDictationSendsAtom);
   const detachedEntry = detachedSends.get(sendKey);
   const liveCapture = useAtomValue(liveCaptureAtom);
@@ -405,13 +401,9 @@ export const useRoomInputDictation = ({
       if (
         session &&
         !session.hasClient() &&
-        (session.getOriginTargetKey() ??
-          resolveComputerApiUrl(session.getOriginApiUrl()) ??
-          (session.getOriginApiUrl() === NATIVE_IOS_DICTATION_ORIGIN
-            ? NATIVE_IOS_DICTATION_ORIGIN
-            : undefined)) === provider.originTargetKey
+        matchesDictationTarget(session.getTarget(), provider.target)
       ) {
-        session.attachClient(provider.createClient(), roomId, provider.originApiUrl);
+        session.attachClient(provider.createClient(), roomId);
       }
     };
     bindMatchingSession(liveSession);
@@ -494,8 +486,7 @@ export const useRoomInputDictation = ({
       const startPromise = startLiveDictation(store, {
         client: provider.createClient(),
         roomId,
-        originApiUrl: provider.originApiUrl,
-        originTargetKey: provider.originTargetKey,
+        target: provider.target,
         sessionId,
         createSession: callbacksRef.current.createSession,
       });

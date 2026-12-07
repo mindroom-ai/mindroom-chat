@@ -11,6 +11,7 @@ import {
   type RoomTrigger,
 } from './roomTriggersApi';
 import {
+  clientTriggerServer,
   clientTriggersOptions,
   invalidateTriggerQueries,
   isClientTriggersUnsupported,
@@ -28,13 +29,15 @@ export function useRoomTriggers(room: Room) {
   const { transport, pending } = useRoomMindroomServer(mx, room.roomId);
   const joined = room.getMyMembership() === 'join';
   const enabled = joined && !pending && Boolean(transport);
-  const unsupported = transport !== undefined && isClientTriggersUnsupported(transport.key);
+  const direct = clientTriggerServer(mx, transport);
+  const unsupported = direct !== undefined && isClientTriggersUnsupported(direct.key);
   const clientQuery = useQuery({
-    ...clientTriggersOptions(mx, transport),
-    enabled: enabled && !unsupported,
+    ...clientTriggersOptions(mx, direct),
+    enabled: enabled && direct !== undefined && !unsupported,
   });
   // Older cross-origin servers can reject the preflight instead of returning a readable 404.
   const useFallback =
+    direct === undefined ||
     unsupported ||
     clientQuery.data === 'unsupported' ||
     (clientQuery.errorUpdatedAt > 0 && clientQuery.data == null);
@@ -61,7 +64,7 @@ export function useRoomTriggers(room: Room) {
   const mutate = async (fn: (route: MindroomTransport) => Promise<void>) => {
     if (!enabled || !transport) throw new Error('No MindRoom server available for this room.');
     await fn(transport);
-    await invalidateTriggerQueries(queryClient, mx, transport.key);
+    await invalidateTriggerQueries(queryClient, mx, transport.key, ...(direct ? [direct.key] : []));
   };
 
   const toggleTrigger = (triggerId: string, nextEnabled: boolean) =>

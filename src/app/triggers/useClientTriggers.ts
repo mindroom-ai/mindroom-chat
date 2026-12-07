@@ -12,7 +12,7 @@ import {
   type Room,
   type RoomState,
 } from 'matrix-js-sdk';
-import type { MindroomTransport } from '../computer/mindroomTransport';
+import { directMindroomTransport, type MindroomTransport } from '../computer/mindroomTransport';
 import { useRoomMindroomServerMap } from '../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT, roomActiveRuns } from '../matrix/protocol/activeRunsContract';
@@ -22,7 +22,7 @@ import {
   REACTIVE_TRIGGER_ID_KEY,
   EXTERNAL_TRIGGER_ID_KEY,
 } from '../matrix/protocol/triggerWake';
-import { fetchClientTriggers, type RoomTrigger } from './roomTriggersApi';
+import { fetchClientTriggers, fetchRoomTriggers, type RoomTrigger } from './roomTriggersApi';
 
 const CLIENT_TRIGGERS = 'client-triggers';
 const ROOM_TRIGGERS = 'room-triggers';
@@ -48,6 +48,10 @@ export const triggerCacheOptions = {
 const unsupported = new Set<string>();
 export const isClientTriggersUnsupported = (apiUrl: string) => unsupported.has(apiUrl);
 
+// The direct origin has already passed room routing and transport eligibility checks.
+export const clientTriggerServer = (mx: MatrixClient, transport?: MindroomTransport) =>
+  directMindroomTransport(mx, transport?.directOrigin);
+
 export const clientTriggersOptions = (mx: MatrixClient, transport?: MindroomTransport) => {
   const key = transport?.key ?? '';
   return queryOptions({
@@ -65,13 +69,13 @@ export const clientTriggersOptions = (mx: MatrixClient, transport?: MindroomTran
 export const invalidateTriggerQueries = (
   queryClient: QueryClient,
   mx: MatrixClient,
-  apiUrl?: string
+  ...keys: string[]
 ) =>
   queryClient.invalidateQueries({
     predicate: ({ queryKey: [kind, url, scope] }) =>
       (kind === CLIENT_TRIGGERS || kind === ROOM_TRIGGERS) &&
       scope === triggerScope(mx) &&
-      (apiUrl === undefined || url === apiUrl),
+      (keys.length === 0 || (typeof url === 'string' && keys.includes(url))),
   });
 
 const isTriggerWake = (event: MatrixEvent): boolean => {
@@ -187,21 +191,45 @@ export const useAllRoomTriggers = (
 ): ReadonlyMap<string, readonly RoomTrigger[]> => {
   const mx = useMatrixClient();
   const routes = useRoomMindroomServerMap(mx, enabled);
-  const transports = useMemo(() => [...new Set(routes.values())], [routes]);
+  const servers = useMemo(() => {
+    const byRoom = new Map(
+      [...routes].map(([roomId, route]) => [roomId, clientTriggerServer(mx, route)])
+    );
+    const direct = [...new Set(byRoom.values())].filter((server) => server !== undefined);
+    return { byRoom, direct };
+  }, [mx, routes]);
   useTriggerInvalidation(mx, enabled);
-  const data = useQueries({
-    queries: transports.map((transport) => ({ ...clientTriggersOptions(mx, transport), enabled })),
+  const directResults = useQueries({
+    queries: servers.direct.map((server) => ({ ...clientTriggersOptions(mx, server), enabled })),
+    combine: (results) => results.map(({ data, isError }) => ({ data, isError })),
+  });
+  const byServer = useMemo(
+    () => new Map(servers.direct.map((server, i) => [server, directResults[i]])),
+    [servers, directResults]
+  );
+  const matrixRooms = useMemo(() => [...routes].filter(([, route]) => route.hasMatrix), [routes]);
+  const matrixRows = useQueries({
+    queries: matrixRooms.map(([roomId, route]) => {
+      const direct = servers.byRoom.get(roomId);
+      const result = direct && byServer.get(direct);
+      return {
+        ...triggerCacheOptions,
+        queryKey: roomTriggersQueryKey(mx, route.key, roomId),
+        enabled: enabled && (!direct || (result?.isError === true && result.data == null)),
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          fetchRoomTriggers(route, roomId, signal, { carrier: 'matrix', background: true }),
+      };
+    }),
     combine: (results) => results.map((result) => result.data),
   });
   return useMemo(() => {
-    if (transports.length === 0) return EMPTY_TRIGGERS;
-    const byTransport = new Map(transports.map((transport, i) => [transport, data[i]]));
+    const fallback = new Map(matrixRooms.map(([roomId], i) => [roomId, matrixRows[i]]));
     const triggers = new Map<string, readonly RoomTrigger[]>();
-    for (const [roomId, transport] of routes) {
-      const rooms = byTransport.get(transport);
-      const rows = rooms && rooms !== 'unsupported' ? rooms[roomId] : undefined;
+    for (const [roomId, direct] of servers.byRoom) {
+      const rooms = direct && byServer.get(direct)?.data;
+      const rows = rooms && rooms !== 'unsupported' ? rooms[roomId] : fallback.get(roomId);
       if (rows?.length) triggers.set(roomId, rows);
     }
     return triggers.size ? triggers : EMPTY_TRIGGERS;
-  }, [transports, data, routes]);
+  }, [byServer, servers, matrixRooms, matrixRows]);
 };

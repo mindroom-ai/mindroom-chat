@@ -6,6 +6,10 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { createClient, MatrixEvent, MemoryStore, Room, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
+import {
+  setup as setupMatrixHttp,
+  agent as httpAgent,
+} from '../../matrix/matrixHttpTransport.testHarness';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import type { ClientSessions } from '../../computer/clientSessions';
@@ -258,6 +262,35 @@ describe('useDictationServer', () => {
         rerender();
         expect(result.current.mode).toBe('native-ios');
       }
+    }
+  );
+
+  it.each([false, true])(
+    'falls back to native after unanswered Matrix discovery only if no server was confirmed (persisted: %s)',
+    async (persisted) => {
+      installNativeIOSAudio();
+      const roomId = '!no-http:example.org';
+      if (persisted)
+        localStorage.setItem(
+          dictationAvailabilityStorageKey(VIEWER),
+          JSON.stringify({ [roomId]: true })
+        );
+      const { mx, onHello } = setupMatrixHttp();
+      vi.mocked(mx.getRoom).mockRestore();
+      await addRoom(mx, { roomId, members: [VIEWER, httpAgent] });
+      onHello.mockImplementation(() => undefined);
+      vi.useFakeTimers();
+      const { result } = renderServerHook(mx, { roomId });
+      await flushEffects();
+      await act(async () => vi.dynamicImportSettled());
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(onHello).toHaveBeenCalled();
+      expect(result.current.mode).toBeUndefined();
+      expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(6_000));
+      expect(result.current.mode).toBe(persisted ? undefined : 'native-ios');
+      expect(result.current.temporarilyUnavailable).toBe(persisted);
+      expect(state.send).not.toHaveBeenCalled();
     }
   );
 

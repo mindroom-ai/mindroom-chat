@@ -31,6 +31,7 @@ import {
   readCachedDictationReason,
   readCachedDictationRetryAt,
   readDictationTargetKey,
+  shouldRetryDictationProbe,
   type DictationAvailabilityReason,
 } from './api';
 
@@ -243,9 +244,8 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
     const applyResult = (value: boolean) => {
       const reason = readCachedDictationReason(sessions, roomId);
       setProbed({ sessions, roomId, value, reason });
-      const transient = reason === 'transient';
-      if (userId && !transient) writePersistedDictationAvailability(userId, roomId, value);
-      if (transient) attachTransientRecovery();
+      if (shouldRetryDictationProbe(reason)) attachTransientRecovery();
+      else if (userId) writePersistedDictationAvailability(userId, roomId, value);
     };
 
     const hit = readCachedDictationAvailability(sessions, roomId);
@@ -288,7 +288,9 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
     supported &&
     !discoveryPending &&
     !discoveryUnavailable &&
-    (sessions === undefined || (settled === false && reason === 'unconfigured')) &&
+    (sessions === undefined ||
+      (settled === false && reason === 'unconfigured') ||
+      (reason === 'no-peer' && !apiUrl && !isPersistedTrue())) &&
     isNativeIOSAudioAvailable();
   const [nativeSpeech, setNativeSpeech] = useState<NativeIOSSpeechAvailability>();
   useEffect(() => {
@@ -329,7 +331,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const temporarilyUnavailable =
     supported &&
     ((discoveryUnavailable && (sessions === undefined || settled === undefined)) ||
-      (sessions !== undefined && settled !== true && reason === 'transient')) &&
+      (sessions !== undefined && settled !== true && shouldRetryDictationProbe(reason))) &&
     isPersistedTrue();
   const available = temporarilyUnavailable || (supported && (settled ?? isPersistedTrue()));
 

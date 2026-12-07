@@ -7,7 +7,7 @@ import {
 } from '../dictation/dictationAudioCapture';
 import { DICTATION_SAMPLE_RATE, encodePcm16Wav } from '../dictation/dictationSegmenter';
 import type { DictationTranscriber } from '../dictation/dictationSession';
-import { combineAbortSignals } from './combineAbortSignals';
+import { combineAbortSignals } from '../../lib/combineAbortSignals';
 
 // A single short clip fits within one dictation transcription request.
 const MAX_SAMPLES = DICTATION_SAMPLE_RATE * 25;

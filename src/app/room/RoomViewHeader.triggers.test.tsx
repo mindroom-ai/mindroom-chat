@@ -51,10 +51,13 @@ vi.mock('folds', async (importOriginal) => {
 vi.mock('../computer/useRoomMindroomServer', () => ({
   useRoomMindroomServer: () => ({
     ...mocks.server,
-    transport: mocks.server.apiUrl ? { key: mocks.server.apiUrl, send: mocks.send } : undefined,
+    transport: mocks.server.apiUrl
+      ? { key: mocks.server.apiUrl, directOrigin: mocks.server.apiUrl, send: mocks.send }
+      : undefined,
   }),
 }));
-vi.mock('../computer/clientSessions', () => ({
+vi.mock('../computer/clientSessions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../computer/clientSessions')>()),
   clientSessions: () => ({ send: mocks.send }),
 }));
 vi.mock('../notifications/MarkRoomReadMenuItem', () => ({ MarkRoomReadMenuItem: () => null }));

@@ -39,6 +39,7 @@ import {
   type SessionRecordSummary,
 } from './dictationRefinement';
 import { DictationSegmenter, type DictationSegment } from './dictationSegmenter';
+import type { DictationTarget } from './dictationTarget';
 import {
   buildDictationVoiceAudio,
   hasUsableDictationWav,
@@ -112,8 +113,7 @@ export type DictationSessionOptions = DictationAudioCaptureOptions & {
   client?: DictationTranscriber;
   rateBudget?: DictationRateBudget;
   roomId?: string;
-  originApiUrl?: string;
-  originTargetKey?: string;
+  target?: DictationTarget;
   journal?: DictationJournalHandle;
   recovered?: RecoveredDictationState;
   maxRetainedWavBytes?: number;
@@ -138,10 +138,9 @@ export type DictationSession = {
   park: () => void;
   reset: () => void;
   discard: () => Promise<void>;
-  attachClient: (client: DictationTranscriber, roomId?: string, originApiUrl?: string) => void;
+  attachClient: (client: DictationTranscriber, roomId?: string) => void;
   hasClient: () => boolean;
-  getOriginApiUrl: () => string | undefined;
-  getOriginTargetKey: () => string | undefined;
+  getTarget: () => DictationTarget | undefined;
   getJournalId: () => string | undefined;
   clearError: () => void;
 };
@@ -208,8 +207,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     client,
     rateBudget: explicitRateBudget,
     roomId,
-    originApiUrl,
-    originTargetKey,
+    target = options.recovered?.target,
     journal,
     recovered,
     maxRetainedWavBytes = DICTATION_MAX_RETAINED_WAV_BYTES,
@@ -222,11 +220,8 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
   const hasExplicitRateBudget = Boolean(explicitRateBudget);
   let activeClient = client;
   let activeRoomId = roomId;
-  const activeOriginTargetKey = originTargetKey ?? recovered?.originTargetKey;
-  let activeOriginApiUrl = originApiUrl ?? recovered?.originApiUrl;
   const shouldRefine = () =>
-    activeClient?.refine !== false &&
-    (activeOriginTargetKey ?? activeOriginApiUrl) !== NATIVE_IOS_DICTATION_ORIGIN;
+    activeClient?.refine !== false && target?.key !== NATIVE_IOS_DICTATION_ORIGIN;
   let rateBudget = explicitRateBudget ?? client?.rateBudget ?? createDictationRateBudget();
 
   const listeners = new Set<() => void>();
@@ -328,9 +323,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     () => ({
       startedAt,
       elapsedMs: currentElapsedMs(),
-      originApiUrl: activeOriginApiUrl,
-      originTargetKey: activeOriginTargetKey,
-      originRoomId: activeRoomId,
+      target,
       records,
       groups,
     }),
@@ -954,13 +947,10 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       releaseAll();
       if (toRemove) await toRemove.remove();
     },
-    attachClient: (nextClient, nextRoomId, nextOriginApiUrl) => {
+    attachClient: (nextClient, nextRoomId) => {
       if (snapshot.phase === 'idle' || activeClient !== undefined) return;
       activeClient = nextClient;
       if (nextRoomId !== undefined) activeRoomId = nextRoomId;
-      if (activeOriginApiUrl === undefined && nextOriginApiUrl !== undefined) {
-        activeOriginApiUrl = nextOriginApiUrl;
-      }
       if (!hasExplicitRateBudget && nextClient.rateBudget) {
         rateBudget = nextClient.rateBudget;
       }
@@ -975,8 +965,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       }
     },
     hasClient: () => activeClient !== undefined,
-    getOriginApiUrl: () => activeOriginApiUrl,
-    getOriginTargetKey: () => activeOriginTargetKey,
+    getTarget: () => target,
     getJournalId: () => checkpointer.getJournalId(),
     clearError: () => {
       if (snapshot.phase === 'idle' && snapshot.errorMessage !== undefined) {

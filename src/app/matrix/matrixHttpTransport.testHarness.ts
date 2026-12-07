@@ -23,20 +23,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-export const setup = (candidate = agent, signedByOwner: boolean | null = true) => {
+export const setup = (
+  candidate = agent,
+  signedByOwner: boolean | null = true,
+  devices = [deviceId]
+) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: viewer });
   const members = new Map(
     [viewer, candidate].map((userId) => [userId, { userId, membership: 'join' }])
   );
-  // No io.mindroom.server event: StateFailure.REFUSED does not prevent discovery. The roster
-  // advertises the candidate as an agent, but that claim must not grant Matrix HTTP trust.
+  // No io.mindroom.server event: StateFailure.REFUSED does not prevent discovery.
   vi.spyOn(mx, 'getRoom').mockImplementation(
     (id) =>
       ({
         roomId: id,
         getMember: (userId: string) => members.get(userId),
         getJoinedMembers: () => [...members.values()],
-        currentState: { getStateEvents: () => ({ getContent: () => ({ agents: [candidate] }) }) },
       }) as unknown as Room
   );
   let curveKey = 'curve-a';
@@ -56,7 +58,9 @@ export const setup = (candidate = agent, signedByOwner: boolean | null = true) =
   );
   vi.spyOn(mx, 'getCrypto').mockReturnValue({
     getUserDeviceInfo: async () =>
-      new Map([[candidate, new Map([[deviceId, { getIdentityKey: () => curveKey }]])]]),
+      new Map([
+        [candidate, new Map(devices.map((id) => [id, { getIdentityKey: () => curveKey }]))],
+      ]),
     getDeviceVerificationStatus: async () => ({ signedByOwner }),
     encryptToDeviceMessages,
   } as unknown as CryptoApi);
@@ -82,6 +86,7 @@ export const setup = (candidate = agent, signedByOwner: boolean | null = true) =
   };
   const requests: Outgoing[] = [];
   const hellos: Outgoing[] = [];
+  const helloRecipientCounts: number[] = [];
   const reply = (request: Outgoing, response: Record<string, unknown> = P4_RESPONSE) =>
     emit(HTTP_RESPONSE_TYPE, { ...response, request_id: request.request_id, epoch });
   const onHello = vi.fn<(request: Outgoing) => void>((request) => {
@@ -91,9 +96,11 @@ export const setup = (candidate = agent, signedByOwner: boolean | null = true) =
   const send = vi.spyOn(mx, 'sendToDevice').mockImplementation(async (type, recipients) => {
     expect(type).toBe('m.room.encrypted');
     expect([...recipients.keys()]).toEqual([candidate]);
-    const { type: inner, content } = messages.get(recipients.get(candidate)!.get(deviceId)!)!;
+    const batch = recipients.get(candidate)!;
+    const { type: inner, content } = messages.get(batch.values().next().value!)!;
     if (inner === HTTP_HELLO_REQUEST_TYPE) {
       hellos.push(content);
+      helloRecipientCounts.push(batch.size);
       onHello(content);
     } else {
       expect(inner).toBe(HTTP_REQUEST_TYPE);
@@ -119,6 +126,7 @@ export const setup = (candidate = agent, signedByOwner: boolean | null = true) =
     onHello,
     requests,
     hellos,
+    helloRecipientCounts,
     members,
     encryptToDeviceMessages,
     carrier: carrierFor(),

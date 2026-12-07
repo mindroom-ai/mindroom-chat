@@ -13,6 +13,7 @@ import { createSessionId, putSession, SESSION_STORE_KEY } from '../../matrix/ses
 import { getNativeIOSSpeechAvailability, transcribeNativeIOSAudio } from '../../native/nativeAudio';
 import { removeStoredSession } from '../../account/lifecycle/sessionLifecycle';
 import { DictationRecoveryFeature } from '../../shell/ClientNonUIFeatures';
+import { matrixPeerKey } from '../../lib/mindroomHttp';
 import { getComputerServicePreferenceAtom } from '../../computer/computerServiceSettings';
 import {
   beginDictationJournal,
@@ -171,7 +172,7 @@ describe('startLiveDictation and recovery', () => {
       sessionId: SESSION_A,
       client: { transcribe },
       roomId: '!room:example.org',
-      originApiUrl: 'https://trusted.example',
+      target: { key: 'https://trusted.example', roomId: '!room:example.org' },
       captureFactory: makeFakeCapture(),
       loadVad: () => new Promise(() => undefined),
     });
@@ -233,7 +234,7 @@ describe('startLiveDictation and recovery', () => {
       expect(options?.client).toEqual(
         available ? { refine: false, transcribe: expect.any(Function) } : undefined
       );
-      expect(options?.originApiUrl).toBe(NATIVE_IOS_DICTATION_ORIGIN);
+      expect(options?.target?.key).toBe(NATIVE_IOS_DICTATION_ORIGIN);
       expect(options?.recovered?.groups).toEqual([
         { startIndex: 0, endIndex: 0, state: 'fallback' },
       ]);
@@ -431,6 +432,66 @@ describe('startLiveDictation and recovery', () => {
     await live.session.discard();
   });
 
+  it('keeps the pinned Matrix room through an offline finish and a second recovery', async () => {
+    const roomId = '!matrix:example.org';
+    const agent = '@mindroom_code:example.org';
+    const key = matrixPeerKey(roomId, agent);
+    const meta = { startedAt: 1_000, elapsedMs: 192, originTargetKey: key, originRoomId: roomId };
+    const journal = beginDictationJournal(SESSION_A, { ...meta, segments: [], groups: [] })!;
+    await journal.commitSegment(0, encodePcm16WavBuffer([makeFrame(0.3), makeFrame(0.3)]), {
+      ...meta,
+      segments: [
+        {
+          index: 0,
+          seconds: 0.192,
+          overlapped: false,
+          cutReason: 'flush',
+          leadingQuietFrames: 0,
+          trailingQuietFrames: 0,
+          pauseBeforeMs: Infinity,
+          status: 'queued',
+          retryable: true,
+        },
+      ],
+      groups: [],
+    });
+    journal.release();
+    await waitForJournalSettled();
+
+    const store = createStore();
+    const rooms: Record<string, Room> = {};
+    const mx = makeMatrixClient(USER_A, rooms);
+    await recoverDictationForAccount(store, mx, {});
+    const offline = store.get(liveCaptureAtom);
+    if (offline?.kind !== 'dictation') throw new Error('expected dictation');
+    expect(offline.session.hasClient()).toBe(false);
+    await expect(offline.session.finish()).resolves.toMatchObject({ status: 'failed' });
+    await vi.waitFor(async () => {
+      const { recording } = await readJournalRow(journal.id);
+      expect(recording).toMatchObject({
+        originTargetKey: key,
+        originRoomId: roomId,
+        segments: [expect.objectContaining({ status: 'failed' })],
+      });
+    });
+    offline.session.reset();
+    await waitForJournalSettled();
+
+    rooms[roomId] = {
+      ...makeRoom(roomId, KnownMembership.Join),
+      getMember: (userId: string) => (userId === agent ? { membership: 'join' } : null),
+    } as Room;
+    const createSession = vi.fn((_options: DictationSessionOptions) => makePausedStubSession());
+    await recoverDictationForAccount(createStore(), mx, {}, { createSession });
+    expect(createSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        client: expect.anything(),
+        roomId,
+        target: { key, roomId },
+      })
+    );
+  });
+
   it('validates trusted vs untrusted originApiUrl, strips left originRoomId, and never redirects audio with an unset origin', async () => {
     const seedRecord = async (originApiUrl?: string, originRoomId?: string) => {
       const startedAt = Date.now();
@@ -485,7 +546,7 @@ describe('startLiveDictation and recovery', () => {
     if (live1?.kind !== 'dictation') throw new Error('expected dictation');
     expect(live1.session.hasClient()).toBe(false);
     expect(live1.session.getSnapshot().hasClient).toBe(false);
-    expect(live1.session.getOriginApiUrl()).toBe('https://evil.example');
+    expect(live1.session.getTarget()?.key).toBe('https://evil.example');
     await live1.session.discard();
     await deleteCapture(untrustedId);
 
@@ -501,7 +562,7 @@ describe('startLiveDictation and recovery', () => {
       },
     });
     expect(capturedLeftOpts?.client).toBeDefined();
-    expect(capturedLeftOpts?.originApiUrl).toBe('https://partner.example');
+    expect(capturedLeftOpts?.target?.key).toBe('https://partner.example');
     expect(capturedLeftOpts?.roomId).toBeUndefined();
     await deleteCapture(leftRoomId);
 
@@ -517,7 +578,7 @@ describe('startLiveDictation and recovery', () => {
       },
     });
     expect(capturedFallbackOpts?.client).toBeUndefined();
-    expect(capturedFallbackOpts?.originTargetKey).toBeUndefined();
+    expect(capturedFallbackOpts?.target).toBeUndefined();
     await deleteCapture(unsetId);
 
     // Case 4: Unset originApiUrl + preference explicitly disabled ('') -> client: undefined.

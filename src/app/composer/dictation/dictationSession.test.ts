@@ -1345,7 +1345,7 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
     const session = createDictationSession({
       client: { transcribe: vi.fn(async () => ({ text: 'Never called', seconds: 1 })) },
       roomId: '!room:example.org',
-      originApiUrl: 'https://dictation.example',
+      target: { key: 'https://dictation.example', roomId: '!room:example.org' },
       journal,
       now: () => clock,
       // Keep VAD unresolved so frames stay buffered without cutting a segment.
@@ -1397,7 +1397,7 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
     const session = createDictationSession({
       client: { transcribe },
       roomId: '!room:example.org',
-      originApiUrl: 'https://dictation.example',
+      target: { key: 'https://dictation.example', roomId: '!room:example.org' },
       journal,
       now: () => clock,
       loadVad: async () => makeVad(),
@@ -1464,7 +1464,7 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
       recovered: {
         startedAt: 1_000,
         elapsedMs: 12_000,
-        originApiUrl: 'https://dictation.example',
+        target: { key: 'https://dictation.example', roomId: '!room:example.org' },
         records: [
           {
             segment: {

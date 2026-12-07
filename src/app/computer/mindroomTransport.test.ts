@@ -7,12 +7,14 @@ import { isDirectOriginEligible, MindroomTransport } from './mindroomTransport';
 const ORIGIN = 'https://mindroom.example';
 const PATH = '/api/plugins';
 const fake = (hybrid = true) => {
-  const target = vi.fn<() => Promise<Response>>(async () => Response.json({ plugins: [] }));
+  const target = vi.fn<(init?: RequestInit) => Promise<Response>>(async () =>
+    Response.json({ plugins: [] })
+  );
   const signIn = vi.fn<() => Promise<Response>>(async () =>
     Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
   );
-  const request = vi.fn<typeof fetch>((url) =>
-    String(url).endsWith('/api/client-sessions') ? signIn() : target()
+  const request = vi.fn<typeof fetch>((url, init) =>
+    String(url).endsWith('/api/client-sessions') ? signIn() : target(init)
   );
   const sessions = new ClientSessions({
     apiUrl: ORIGIN,
@@ -129,4 +131,36 @@ it('rejects cross-origin paths and Matrix-only token and websocket requests', as
   expect(send).not.toHaveBeenCalled();
   await expect(transport.token()).rejects.toMatchObject({ status: 0 });
   await expect(transport.openSocket(PATH)).rejects.toMatchObject({ status: 0 });
+});
+
+it('times out a stalled direct read early, then reads from Matrix with the caller still active', async () => {
+  vi.useFakeTimers();
+  const { target, request, transport, send } = fake();
+  target.mockResolvedValueOnce(new Response(new ReadableStream({})));
+  const caller = new AbortController();
+  const init = { timeoutMs: 8_000, signal: caller.signal };
+  const pending = transport.withResponse(PATH, init, (response) => response.text());
+  await vi.advanceTimersByTimeAsync(4_000);
+  await expect(pending).resolves.toBe('matrix');
+  expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+  expect(caller.signal.aborted).toBe(false);
+  expect(send).toHaveBeenCalledExactlyOnceWith(PATH, init);
+  await transport.send(PATH, init);
+  expect(target).toHaveBeenCalledTimes(1);
+});
+
+it('does not replay a mutation whose direct dispatch timed out', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send } = fake();
+  target.mockImplementationOnce(
+    ({ signal } = {}) =>
+      new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
+  );
+  const settled = expect(
+    transport.send(PATH, { method: 'POST', timeoutMs: 8_000 })
+  ).rejects.toMatchObject({ name: 'MindroomServerError', status: 0, outcomeUnknown: true });
+  await vi.advanceTimersByTimeAsync(8_000);
+  await settled;
+  expect(target).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
 });

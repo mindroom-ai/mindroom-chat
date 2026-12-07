@@ -421,6 +421,13 @@ describe('MindroomServer.send', () => {
     expect(answers.bearers()).toEqual(['Bearer session-1', 'Bearer session-1']);
   });
 
+  it('resolves relative plugin paths against the direct origin', async () => {
+    const answers = fakeFetch();
+    const server = published();
+    await expect(server.send('api/plugins/example/hello')).resolves.toMatchObject({ status: 200 });
+    expect(answers.routes()).toEqual([`${server.origin}/api/plugins/example/hello`]);
+  });
+
   it('signs in again after a 401 and resolves with the answer it sends once more', async () => {
     const answers = fakeFetch();
     answers.route

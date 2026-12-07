@@ -1,4 +1,5 @@
-import type { MindroomFetch } from '../computer/mindroomTransport';
+import type { MindroomFetch, MindroomRequestInit } from '../computer/mindroomTransport';
+import { abortDeadline } from '../lib/combineAbortSignals';
 import { isRecord } from '../lib/isRecord';
 
 const GET_TIMEOUT_MS = 8_000;
@@ -61,25 +62,18 @@ const send = async <T>(
   transport: MindroomFetch,
   path: string,
   timeoutMs: number,
-  init: RequestInit,
+  init: MindroomRequestInit,
   onResponse: (res: Response) => Promise<T> | T
 ): Promise<T> => {
-  const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  if (init.signal?.aborted) controller.abort();
-  else init.signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const request = { ...init, timeoutMs, redirect: 'error' as const };
+  if (transport.withResponse) return transport.withResponse(path, request, onResponse);
+  // Direct ClientSessions also implements MindroomFetch; it does not interpret timeoutMs.
+  const deadline = abortDeadline(timeoutMs, init.signal);
   try {
-    const res = await transport.send(path, {
-      ...init,
-      timeoutMs,
-      redirect: 'error',
-      signal: controller.signal,
-    });
+    const res = await transport.send(path, { ...request, signal: deadline.signal });
     return await onResponse(res);
   } finally {
-    clearTimeout(timer);
-    init.signal?.removeEventListener('abort', onAbort);
+    deadline.stop();
   }
 };
 
@@ -87,9 +81,10 @@ const send = async <T>(
 export const fetchRoomTriggers = (
   transport: MindroomFetch,
   roomId: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  route?: Pick<MindroomRequestInit, 'carrier' | 'background'>
 ): Promise<RoomTrigger[] | null> =>
-  send(transport, triggersPath(roomId), GET_TIMEOUT_MS, { signal }, async (res) =>
+  send(transport, triggersPath(roomId), GET_TIMEOUT_MS, { ...route, signal }, async (res) =>
     res.ok ? parseRoomTriggersResponse(await res.json()) : null
   );
 

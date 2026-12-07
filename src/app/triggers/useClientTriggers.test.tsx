@@ -12,7 +12,8 @@ import {
   RoomStateEvent,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mindroomTransport } from '../computer/mindroomTransport';
+import { directMindroomTransport } from '../computer/mindroomTransport';
+import { MindroomServerError } from '../lib/mindroomRequestError';
 import { MINDROOM_SERVER_EVENT } from '../computer/agentServer';
 import { useOpenIdBinding } from '../computer/useAgentServers';
 import { ClientConfigProvider } from '../config/useClientConfig';
@@ -29,9 +30,25 @@ import { useRoomTriggers } from './useRoomTriggers';
 import { triggerRowJson } from './useRoomTriggers.test.shared';
 
 const send = vi.hoisted(() => vi.fn<(apiUrl: string, path: string) => Response>());
-vi.mock('../computer/clientSessions', () => ({
+vi.mock('../computer/clientSessions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../computer/clientSessions')>()),
   clientSessions: (_mx: unknown, apiUrl: string) => ({
     send: async (path: string) => send(apiUrl, path),
+  }),
+}));
+const matrixSend = vi.hoisted(() =>
+  vi.fn<
+    (
+      roomId: string,
+      path: string,
+      init: import('../lib/mindroomHttp').MindroomRequestInit
+    ) => Promise<Response>
+  >()
+);
+vi.mock('../matrix/lazyMatrixHttpCarrier', () => ({
+  lazyMatrixHttpCarrier: (_mx: unknown, { roomId }: { roomId: string }) => ({
+    send: (path: string, init: import('../lib/mindroomHttp').MindroomRequestInit) =>
+      matrixSend(roomId, path, init),
   }),
 }));
 const binding = vi.hoisted(() => ({ read: vi.fn<() => Promise<boolean>>() }));
@@ -93,6 +110,7 @@ const makeWrapper = (
 
 beforeEach(() => {
   send.mockReset();
+  matrixSend.mockReset();
   binding.read.mockReset().mockResolvedValue(true);
 });
 
@@ -194,7 +212,8 @@ it('shares room-route requests, including for unloaded publishers but not for pu
       [secondary, '/api/client/triggers'],
     ])
   );
-  expect(send).toHaveBeenCalledTimes(3);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(matrixSend).not.toHaveBeenCalled();
   expect(all.result.current.get(a.roomId)?.[0]?.triggerId).toBe('primary');
   expect(all.result.current.get(b.roomId)?.[0]?.triggerId).toBe('secondary');
   expect(all.result.current.get(c.roomId)?.[0]?.triggerId).toBe('deployment');
@@ -225,31 +244,35 @@ it('routes an unloaded agent DM after an m.direct update', async () => {
   expect(send.mock.calls).toEqual([[primary, '/api/client/triggers']]);
 });
 
-it('does not request room endpoints after the shared request rejects', async () => {
+it('falls back from one failed direct list to independently attributed Matrix room reads', async () => {
   const mx = createMatrixClient();
   const a = makeRoom(mx, '!a:example.org');
-  makeRoom(mx, '!b:example.org');
-  const transport = mindroomTransport(mx, {
-    directOrigin: primary,
-    matrix: { scope: 'room', roomId: a.roomId },
-  });
+  const b = makeRoom(mx, '!b:example.org');
+  const transport = directMindroomTransport(mx, primary);
   const queryClient = new QueryClient();
   send.mockImplementation(() => {
-    throw new TypeError('Failed to fetch');
+    throw new MindroomServerError('Failed to fetch', 0);
   });
+  matrixSend.mockImplementation(async (roomId, path) =>
+    path === `/api/rooms/${encodeURIComponent(roomId)}/triggers` && roomId === a.roomId
+      ? Response.json({ triggers: row(a, 'matrix') })
+      : new Response(null, { status: 404 })
+  );
   const { result } = renderHook(() => useAllRoomTriggers(true), {
     wrapper: makeWrapper(queryClient, () => mx),
   });
-  await waitFor(() =>
-    expect(queryClient.getQueryState(clientTriggersOptions(mx, transport).queryKey)?.status).toBe(
-      'error'
-    )
+  await waitFor(() => expect(result.current.get(a.roomId)?.[0]?.triggerId).toBe('matrix'));
+  expect(queryClient.getQueryState(clientTriggersOptions(mx, transport).queryKey)?.status).toBe(
+    'error'
   );
-  expect(result.current.size).toBe(0);
-  expect(send.mock.calls).toEqual([
-    [primary, '/api/client/triggers'],
-    [primary, '/api/client/triggers'],
+  expect(send.mock.calls).toEqual([[primary, '/api/client/triggers']]);
+  expect(
+    matrixSend.mock.calls.map(([roomId, path, init]) => [roomId, path, init.background])
+  ).toEqual([
+    [a.roomId, '/api/rooms/!a%3Aexample.org/triggers', true],
+    [b.roomId, '/api/rooms/!b%3Aexample.org/triggers', true],
   ]);
+  expect(result.current.has(b.roomId)).toBe(false);
 });
 
 it('keeps cached rows while paused without fetching or sharing them with another client', async () => {

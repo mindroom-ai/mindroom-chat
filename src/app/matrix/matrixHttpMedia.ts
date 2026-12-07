@@ -1,5 +1,6 @@
 import { decryptAttachment, encryptAttachment } from 'browser-encrypt-attachment';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { abortDeadline } from '../lib/combineAbortSignals';
 import { MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
 import {
   authenticatedMediaRequestInit,
@@ -11,15 +12,6 @@ import { MXC_IO_MAX_TIMEOUT_MS } from './matrixHttpProtocol';
 
 const OCTETS = 'application/octet-stream';
 export const bodyTooLarge = () => new MindroomServerError('MindRoom HTTP body is too large.', 413);
-
-export const httpDeadline = (ms: number, ...signals: (AbortSignal | null | undefined)[]) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  return {
-    signal: AbortSignal.any([controller.signal, ...signals.filter((s) => s != null)]),
-    stop: () => clearTimeout(timer),
-  };
-};
 
 const readBounded = async (
   stream: ReadableStream<Uint8Array> | null,
@@ -87,7 +79,7 @@ export const uploadEncryptedHttpBody = async (
 ): Promise<EncryptedHttpBody> => {
   if (!bytes.length || bytes.length > cap) throw bodyTooLarge();
   signal.throwIfAborted();
-  const deadline = httpDeadline(MXC_IO_MAX_TIMEOUT_MS, signal);
+  const deadline = abortDeadline(MXC_IO_MAX_TIMEOUT_MS, signal);
   const abortController = new AbortController();
   const abort = () => abortController.abort();
   deadline.signal.addEventListener('abort', abort, { once: true });
@@ -149,7 +141,7 @@ export const downloadEncryptedHttpBody = async (
       code: 'mxc_decrypt_failed',
     });
   const stop = new AbortController();
-  const deadline = httpDeadline(MXC_IO_MAX_TIMEOUT_MS, signal, stop.signal);
+  const deadline = abortDeadline(MXC_IO_MAX_TIMEOUT_MS, signal, stop.signal);
   try {
     const useAuth = await untilAborted(authenticated(mx), deadline.signal);
     const url = mxcUrlToHttp(mx, media.url, useAuth, undefined, undefined, undefined, false, false);

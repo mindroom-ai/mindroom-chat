@@ -4,7 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { clientSessions } from '../../computer/clientSessions';
 import { mindroomTransport } from '../../computer/mindroomTransport';
 import { putSession } from '../../matrix/session/sessions';
-import { logoutClient, removeCurrentClientSessionAndReload } from './sessionLifecycle';
+import {
+  clearAllCacheAndReload,
+  logoutClient,
+  removeCurrentClientSessionAndReload,
+} from './sessionLifecycle';
 
 // What happened, in order: each request (`<method> <url> <bearer>`), a call's leave and the reload.
 const steps = vi.hoisted(() => [] as string[]);
@@ -79,9 +83,9 @@ it("ends each of the account's MindRoom sessions at sign-out, before the page re
   ]);
 });
 
-it.each([true, false])(
+it.each(['logout', 'remove', 'clear cache'] as const)(
   'flushes transport leaves before stopping sync or logging out (%s)',
-  async (logout) => {
+  async (teardown) => {
     const alice = putSession({
       baseUrl: 'https://matrix.example.org',
       userId: ALICE,
@@ -107,11 +111,11 @@ it.each([true, false])(
         steps.push('leave');
       }
     );
-    if (logout) await logoutClient(mx);
-    else await removeCurrentClientSessionAndReload(mx, alice);
-    expect(steps.slice(0, logout ? 3 : 2)).toEqual(
-      logout ? ['leave', 'stop', 'logout'] : ['leave', 'stop']
-    );
+    if (teardown === 'logout') await logoutClient(mx);
+    else if (teardown === 'remove') await removeCurrentClientSessionAndReload(mx, alice);
+    else await clearAllCacheAndReload(mx);
+    expect(steps.slice(0, 2)).toEqual(['leave', 'stop']);
+    if (teardown === 'logout') expect(steps[2]).toBe('logout');
     expect(steps.filter((step) => step === 'leave')).toHaveLength(1);
   }
 );

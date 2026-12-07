@@ -1,6 +1,11 @@
 import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
-import { MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
+import { abortDeadline } from '../lib/combineAbortSignals';
+import {
+  MatrixHttpDiscoveryError,
+  MindroomServerError,
+  untilAborted,
+} from '../lib/mindroomRequestError';
 import type { MatrixHttpTargetSpec } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { abortableDelay } from '../lib/waitForScheduledWork';
@@ -29,7 +34,6 @@ import {
   parseHelloResponse,
   type HelloResponse,
 } from './matrixHttpProtocol';
-import { httpDeadline } from './matrixHttpMedia';
 
 export type HttpPeer = { runtime: ModelRuntime; hello: HelloResponse; clockOffset: number };
 export const cannotReachPeer = () =>
@@ -78,16 +82,58 @@ const waitForHttpReply = <T>(
   );
 };
 
+// The backend counts hellos per account across all of a deployment's bots. Reserve headroom
+// for foreground traffic, even when one room's election fans out to several signed devices.
+const HELLO_WINDOW_MS = 10_000;
+const BACKGROUND_HELLO_LIMIT = 12;
+const BACKGROUND_HELLO_SPACING_MS = 4_000;
+const backgroundHellos = new WeakMap<MatrixClient, { nextAt: number; sentAt: number[] }>();
+const backgroundHelloBudget = (mx: MatrixClient, now: number) => {
+  const budget = backgroundHellos.get(mx) ?? { nextAt: now, sentAt: [] };
+  budget.sentAt = budget.sentAt.filter((time) => time + HELLO_WINDOW_MS > now);
+  backgroundHellos.set(mx, budget);
+  return budget;
+};
+
+export const waitForBackgroundHello = async (mx: MatrixClient, signal: AbortSignal) => {
+  for (;;) {
+    signal.throwIfAborted();
+    const now = Date.now();
+    const budget = backgroundHelloBudget(mx, now);
+    const { nextAt, sentAt } = budget;
+    // Start a fresh discovery only when there is space for a first send and bootstrap retries.
+    const mustExpire = sentAt.length + 3 - BACKGROUND_HELLO_LIMIT;
+    const freesCapacityAt = sentAt[mustExpire - 1];
+    const wait =
+      Math.max(nextAt, freesCapacityAt === undefined ? now : freesCapacityAt + HELLO_WINDOW_MS) -
+      now;
+    if (wait <= 0) {
+      budget.nextAt = now + BACKGROUND_HELLO_SPACING_MS;
+      return;
+    }
+    await abortableDelay(wait, signal);
+  }
+};
+
+const admitBackgroundHellos = (mx: MatrixClient, wanted: number) => {
+  const now = Date.now();
+  const { sentAt } = backgroundHelloBudget(mx, now);
+  const count = Math.min(wanted, BACKGROUND_HELLO_LIMIT - sentAt.length);
+  for (let i = 0; i < count; i += 1) sentAt.push(now);
+  return count;
+};
+
 export const discoverHttpPeer = async (
   mx: MatrixClient,
   target: MatrixHttpTargetSpec,
-  stop: AbortSignal
+  stop: AbortSignal,
+  background?: boolean
 ): Promise<HttpPeer> => {
   const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
   if (!parseHelloRequest(request)) throw cannotReachPeer();
-  const deadline = httpDeadline(HELLO_TIMEOUT_MS, stop);
   const finished = new AbortController();
-  const signal = AbortSignal.any([deadline.signal, finished.signal]);
+  const deadline = abortDeadline(HELLO_TIMEOUT_MS, stop, finished.signal);
+  const { signal } = deadline;
   try {
     const devices = await untilAborted(signedModelDevices(mx, candidates(mx, target)), signal);
     const eligible = candidates(mx, target);
@@ -110,7 +156,10 @@ export const discoverHttpPeer = async (
         () => signal.aborted,
         undefined,
         undefined,
-        (userId) => candidates(mx, target).includes(userId)
+        {
+          isEligible: (userId) => candidates(mx, target).includes(userId),
+          admitRecipients: background ? (count) => admitBackgroundHellos(mx, count) : undefined,
+        }
       );
     const { response, runtime } = await waitForHttpReply(
       mx,
@@ -132,7 +181,7 @@ export const discoverHttpPeer = async (
     return { runtime, hello: response, clockOffset };
   } catch {
     if (stop.aborted) stop.throwIfAborted();
-    throw cannotReachPeer();
+    throw new MatrixHttpDiscoveryError();
   } finally {
     finished.abort();
     deadline.stop();

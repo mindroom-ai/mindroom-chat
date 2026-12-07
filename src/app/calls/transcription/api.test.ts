@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionError, HTTPError, type IOpenIDToken } from 'matrix-js-sdk';
 import { ClientSessions } from '../../computer/clientSessions';
+import { MindroomTransport } from '../../computer/mindroomTransport';
+import { matrixPeerKey, responseTargetKeys } from '../../lib/mindroomHttp';
 import {
   TranscriptionApiError,
   TranscriptionClient,
@@ -222,6 +224,7 @@ describe('TranscriptionClient sessions', () => {
 describe('TranscriptionClient routes', () => {
   it('joins the room the call is in, and leaves the call by its id', async () => {
     const server = fakeServer();
+    server.route.mockImplementationOnce(() => json({ call: CALL }));
     const { api } = client(server);
 
     await api.join(ROOM_ID);
@@ -252,6 +255,65 @@ describe('TranscriptionClient routes', () => {
     expect(server.calls()).toHaveLength(2);
   });
 
+  it('leaves on the latest answered carrier even when the direct bearer is still held', async () => {
+    const server = fakeServer();
+    server.route.mockImplementationOnce(() => {
+      throw new Error('direct target is offline');
+    });
+    const sessions = new ClientSessions({
+      apiUrl: API_URL,
+      getOpenIdToken: async () => TOKEN,
+      request: server.request,
+    });
+    const sendNow = vi.fn(async () => undefined);
+    const send = vi.fn(async () => {
+      const response = json({ call: CALL });
+      responseTargetKeys.set(response, matrixPeerKey(ROOM_ID, '@mindroom_code:example.org'));
+      return response;
+    });
+    const transport = new MindroomTransport(API_URL, API_URL, sessions, {
+      kind: 'matrix',
+      send,
+      sendNow,
+    });
+    const api = new TranscriptionClient(transport);
+    try {
+      // A direct target failure backs off HTTP without clearing the valid bearer.
+      await api.live(ROOM_ID);
+      const call = await api.join(ROOM_ID);
+      await api.leaveNow(call.id);
+      expect(server.calls()).toHaveLength(1);
+      expect(sendNow).toHaveBeenCalledExactlyOnceWith(
+        `/api/call-transcripts/v1/calls/${CALL.id}/leave`,
+        { method: 'POST', carrier: 'matrix' }
+      );
+      await api.leave(call.id);
+      expect(send).toHaveBeenLastCalledWith(
+        `/api/call-transcripts/v1/calls/${CALL.id}/leave`,
+        expect.objectContaining({ carrier: 'matrix' })
+      );
+
+      vi.setSystemTime(NOW + 31_000);
+      server.route.mockImplementationOnce(() => json({}));
+      await expect(api.join(ROOM_ID)).rejects.toMatchObject({ status: 0 });
+      await api.leaveNow(call.id);
+      expect(sendNow).toHaveBeenCalledTimes(2);
+
+      // A later direct check-in takes ownership. Unrelated reads cannot change the teardown route.
+      server.route.mockImplementationOnce(() => json({ call: CALL }));
+      await api.join(ROOM_ID);
+      server.route.mockImplementationOnce(() => {
+        throw new Error('direct target is offline');
+      });
+      await api.live(ROOM_ID);
+      await api.leaveNow(call.id);
+      expect(server.calls().at(-1)?.init.keepalive).toBe(true);
+      expect(sendNow).toHaveBeenCalledTimes(2);
+    } finally {
+      transport.dispose();
+    }
+  });
+
   it('sends a stretch as a multipart WAV file with when it started', async () => {
     const server = fakeServer();
     server.route.mockImplementation(() => json({ line: LINE }));
@@ -273,6 +335,7 @@ describe('TranscriptionClient routes', () => {
 
   it('cancels each route with the signal it was given', async () => {
     const server = fakeServer();
+    server.route.mockImplementationOnce(() => json({ call: CALL }));
     const { api } = client(server);
     const { signal } = new AbortController();
 

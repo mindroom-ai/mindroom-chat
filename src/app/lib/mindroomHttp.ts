@@ -6,16 +6,30 @@ export type MindroomTransportCapabilities = {
   mxcSidecar: boolean;
   activeCarrier: 'direct' | 'matrix' | 'unknown';
 };
-export type MindroomRequestInit = RequestInit & { timeoutMs?: number };
+export type MindroomCarrierKind = 'direct' | 'matrix';
+export type MindroomRequestInit = RequestInit & {
+  timeoutMs?: number;
+  /** Use the carrier that owns an already-established resource, without failover. */
+  carrier?: MindroomCarrierKind;
+  /** Pace uncached Matrix discovery for non-interactive account-wide reads. */
+  background?: boolean;
+};
 export type MindroomCarrier = {
-  readonly kind: 'direct' | 'matrix';
+  readonly kind: MindroomCarrierKind;
   readonly mxcSidecar?: boolean;
   update?(target: MatrixHttpTargetSpec): void;
   send(path: string, init?: MindroomRequestInit): Promise<Response>;
   sendNow?(path: string, init: MindroomRequestInit): Promise<void>;
   dispose?(): void;
 };
-export type MindroomFetch = Pick<MindroomCarrier, 'send'>;
+export type MindroomFetch = Pick<MindroomCarrier, 'send'> & {
+  /** Consume a non-streaming response inside the carrier's attempt deadline. */
+  withResponse?<T>(
+    path: string,
+    init: MindroomRequestInit,
+    consume: (response: Response) => Promise<T> | T
+  ): Promise<T>;
+};
 export type MatrixHttpTargetSpec =
   | { scope: 'room'; roomId: string; hintedDeviceIds?: ReadonlyMap<string, string> }
   | { scope: 'agent'; roomId: string; agentUserId: string; hintedDeviceId?: string };
@@ -36,6 +50,11 @@ export const validateMindroomPath = (input: string): { path: string; query: stri
 
 /** Provenance belongs to the response, not to the last request on a shared transport. */
 export const responseTargetKeys = new WeakMap<Response, string>();
+
+export const responseCarrier = (response: Response): MindroomCarrierKind | undefined => {
+  const key = responseTargetKeys.get(response);
+  return key === undefined ? undefined : key.startsWith('matrix-peer:') ? 'matrix' : 'direct';
+};
 
 export const pinnedMatrixTarget = (key: string | undefined) => {
   if (!key?.startsWith('matrix-peer:')) return undefined;

@@ -1,4 +1,9 @@
-import { MindroomServerError, type ClientSessions } from '../../computer/clientSessions';
+import { MindroomServerError } from '../../lib/mindroomRequestError';
+import {
+  responseCarrier,
+  type MindroomCarrierKind,
+  type MindroomRequestInit,
+} from '../../lib/mindroomHttp';
 import type { SpeechStretch } from './speechCapture';
 
 const API_PATH = '/api/call-transcripts/v1';
@@ -95,21 +100,32 @@ const refusal = async (response: Response): Promise<TranscriptionApiError> => {
 };
 
 /** MindRoom's call transcript routes for the signed-in person, sent with their client session. */
-type TranscriptionRoutes = Pick<ClientSessions, 'send' | 'sendNow'>;
+export type TranscriptionRoutes = {
+  send(path: string, init: MindroomRequestInit): Promise<Response>;
+  sendNow(path: string, init: MindroomRequestInit): Promise<void>;
+};
 
 export class TranscriptionClient {
   private readonly sessions: TranscriptionRoutes;
+
+  private joinedCarrier?: MindroomCarrierKind;
 
   constructor(sessions: TranscriptionRoutes) {
     this.sessions = sessions;
   }
 
   /** Sends a call route with the session for its JSON. */
-  private async sendJson<T>(path: string, init: RequestInit): Promise<T> {
+  private async sendJson<T>(
+    path: string,
+    init: MindroomRequestInit,
+    onAnswer?: (response: Response) => void
+  ): Promise<T> {
     const response = await this.sessions.send(`${API_PATH}${path}`, init);
     if (!response.ok) throw await refusal(response);
     try {
-      return (await response.json()) as T;
+      const body = (await response.json()) as T;
+      onAnswer?.(response);
+      return body;
     } catch {
       throw new TranscriptionApiError('MindRoom answered with something that is not JSON.', 0);
     }
@@ -120,21 +136,32 @@ export class TranscriptionClient {
    * it, it is the heartbeat.
    */
   async join(roomId: string, signal?: AbortSignal): Promise<TranscriptCall> {
+    let carrier: MindroomCarrierKind | undefined;
     const { call } = await this.sendJson<{ call: TranscriptCall }>(
       `/rooms/${encodeURIComponent(roomId)}/call`,
-      { method: 'POST', signal }
+      { method: 'POST', signal },
+      (response) => {
+        carrier = responseCarrier(response);
+      }
     );
+    if (!call?.id) throw new TranscriptionApiError('MindRoom did not return a call ID.', 0);
+    this.joinedCarrier = carrier;
     return call;
   }
 
   async leave(callId: string, signal?: AbortSignal): Promise<void> {
-    await this.sendJson(`/calls/${encodeURIComponent(callId)}/leave`, { method: 'POST', signal });
+    await this.sendJson(`/calls/${encodeURIComponent(callId)}/leave`, {
+      method: 'POST',
+      signal,
+      ...(this.joinedCarrier ? { carrier: this.joinedCarrier } : {}),
+    });
   }
 
-  /** Leaves at once with the session held, as the page goes or signs out (`sendNow`). */
+  /** Uses the carrier that accepted the join, with keepalive for a direct session. */
   leaveNow(callId: string): Promise<void> {
     return this.sessions.sendNow(`${API_PATH}/calls/${encodeURIComponent(callId)}/leave`, {
       method: 'POST',
+      ...(this.joinedCarrier ? { carrier: this.joinedCarrier } : {}),
     });
   }
 

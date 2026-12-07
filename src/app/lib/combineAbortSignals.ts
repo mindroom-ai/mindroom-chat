@@ -10,3 +10,20 @@ export const combineAbortSignals = (...sources: AbortSignal[]) => {
   else sources.forEach((source) => source.addEventListener('abort', abort, { once: true }));
   return { signal: controller.signal, cleanup };
 };
+
+export const abortDeadline = (ms: number, ...sources: (AbortSignal | null | undefined)[]) => {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), ms);
+  const { signal, cleanup } = combineAbortSignals(
+    deadline.signal,
+    ...sources.filter((source) => source != null)
+  );
+  return {
+    signal,
+    expired: () => deadline.signal.aborted,
+    stop: () => {
+      clearTimeout(timer);
+      cleanup();
+    },
+  };
+};

@@ -289,7 +289,10 @@ export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> =
   const appBasePath = getAppBasePath();
 
   try {
-    if (mx) stopClientRuntime(mx);
+    if (mx) {
+      await flushMindroomBeforeRevoke(mx);
+      stopClientRuntime(mx);
+    }
   } catch {
     // ignore stop errors and continue clearing the rest of the app state
   }

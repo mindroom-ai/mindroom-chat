@@ -25,6 +25,13 @@ export class MindroomServerError extends Error {
   }
 }
 
+/** A discovery window ended without a usable authenticated Matrix HTTP peer. */
+export class MatrixHttpDiscoveryError extends MindroomServerError {
+  constructor() {
+    super('No trusted MindRoom Matrix HTTP peer answered.', 0);
+  }
+}
+
 export const noAnswer = (message: string) => new MindroomServerError(message, 0);
 export const isMindroomAbort = (error: unknown) => isRecord(error) && error.name === 'AbortError';
 
