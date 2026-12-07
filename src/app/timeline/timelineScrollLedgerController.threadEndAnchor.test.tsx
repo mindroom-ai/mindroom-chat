@@ -609,6 +609,25 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(980);
   });
 
+  it('does not compensate a growing row below the fold after an unseen clamp departure', async () => {
+    const { scrollElement, scrollTo, writes, getVirtualizer } = await mountThread(REAL_BOTTOM);
+    const v = getVirtualizer();
+    const onChange = v.options.onChange!;
+    v.options.onChange = () => undefined; // Leave the old DOM sizer in place for this write.
+    v.resizeItem(0, ROW_HEIGHT + 50);
+    v.options.onChange = onChange;
+    expect(scrollInternals(v)._clampedAdjustment).toEqual({
+      target: REAL_BOTTOM + 50,
+      maxAtWrite: REAL_BOTTOM,
+    });
+    scrollTo.mockClear();
+    const top = v.measurementsCache[45]!.start - 10;
+    scrollElement.scrollTop = top;
+    v.resizeItem(45, ROW_HEIGHT + 80);
+    expect(writes()).toEqual([]);
+    expect(scrollElement.scrollTop).toBe(top);
+  });
+
   it('preserves pendingScrollAnchor delta when reconciling an unseen live move before _willUpdate', async () => {
     const { scrollElement, initialKeys, getVirtualizer, render } = await mountIOSThread(400);
     const v = getVirtualizer();

@@ -142,14 +142,16 @@ correction after anchoring the new layout, or after the reader has already wheel
 - `setOptions` keeps the actual leading anchor when the previous committed list visibly fit at the
   top without a hold or pending command. `anchorSkipLeading` still applies to scrollable lists.
   This lets the opening pin land at the true end, or leaves the root in place after reader takeover.
-- `_clampedBy` caps retries at the current layout's reachable maximum, including the footer. If no
-  retry is needed, the writable anchor path also bounds its cached offset at the committed end.
+- `_prepareScrollAdjustment` caps an overshoot at the reachable layout end (including the footer),
+  or at the committed end if there is no retry to make. The write, cached offset, and retry all
+  use the same bounded target.
 - Clamp targets and landings stay in layout coordinates: held corrections translate both equally
   and the hold flush tests the live layout offset, preserving only genuine unpaid shortfall. An
   accepted writable anchor retires old debt; its commit can carry new mount-ref debt, but never
   replay a clamp while waiting on an anchor, holding writes, or following a travelling smooth scroll.
-- A live scroll away from a clamped landing invalidates the retry even before the next observer
-  event. Resizes and prepends use that live base, while a cancelled retry leaves direction and
-  notification to the real scroll event. Before an anchor commits, successive mount-ref writes
-  compare the live position with the recorded landing directly; the first write already included
-  the anchor delta.
+- Resize classification and anchor capture can read a live departure from a clamped landing
+  without consuming it. The adjustment then uses the same live base, or a retry retires the debt
+  without taking over direction or notification from the real scroll event. The pending write
+  records its landing even after the retry is retired, so an own clamp is not mistaken for user
+  input. Successive mount-ref writes compare the live position with the landing directly; the
+  first write already included the pending anchor delta.

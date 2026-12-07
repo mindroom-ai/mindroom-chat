@@ -111,14 +111,37 @@ describe('end-anchored virtualizer clamp lifecycle', () => {
     prepend(OLDER_ROWS);
     commitLayout();
     v._willUpdate();
-    expect(writes()).toEqual([2900]); // DOM clips the initial write at the committed end.
+    expect(writes()).toEqual([2500]);
     expect(element.scrollTop).toBe(2500);
     expect(v.scrollOffset).toBe(2500);
     expect(internals._clampedAdjustment).toBeNull();
     prepend(['$another-older']);
     commitLayout();
     v._willUpdate();
-    expect(writes()).toEqual([2900, 2600]);
+    expect(writes()).toEqual([2500, 2600]);
+  });
+
+  it('uses the reachable mount-ref target as its base after a short-to-tall prepend', () => {
+    const { element, v, internals, prepend, commitLayout, writes } = mountCore(STUB_KEYS);
+    prepend(OLDER_ROWS);
+    commitLayout();
+    v.measureElement(appendMeasuredRow(element, 0, ROW_HEIGHT + 50));
+    expect(writes()).toEqual([2550]);
+    expect(v.scrollOffset).toBe(2550);
+    expect(internals._clampedAdjustment).toEqual({ target: 2550, maxAtWrite: 2500 });
+    v._willUpdate();
+    commitLayout();
+    v._willUpdate();
+    expect(writes()).toEqual([2550, 2550, 2550]);
+    expect(element.scrollTop).toBe(2550);
+    expect(v.scrollOffset).toBe(2550);
+    expect(internals._clampedAdjustment).toBeNull();
+
+    v.measureElement(appendMeasuredRow(element, 26, ROW_HEIGHT + 60)); // Starts at 2650.
+    commitLayout();
+    v._willUpdate();
+    expect(writes()).toEqual([2550, 2550, 2550]);
+    expect(element.scrollTop).toBe(2550);
   });
 
   it.each(['writable', 'held', 'smooth'] as const)(
@@ -132,8 +155,12 @@ describe('end-anchored virtualizer clamp lifecycle', () => {
       scrollTo.mockClear();
       prepend(['$older-a', '$older-b']);
       expect(internals._clampedAdjustment).toBeNull();
-      // An adjustment between setOptions and _willUpdate creates new debt in the new layout.
-      if (mode !== 'writable') internals.applyScrollAdjustment(30);
+      if (mode !== 'writable') {
+        // Model new mount-ref debt with a matching layout change, even during smooth scroll.
+        v.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+        v.resizeItem(0, ROW_HEIGHT + 30);
+        internals.applyScrollAdjustment(30);
+      }
       if (mode === 'held') element.dispatchEvent(new WheelEvent('wheel', { deltaY: -20 }));
       commitLayout();
       v._willUpdate();
@@ -162,6 +189,32 @@ describe('end-anchored virtualizer clamp lifecycle', () => {
     expect(writes()).toEqual([1680, 1680, 1680]);
     expect(element.scrollTop).toBe(1680);
     expect(internals._clampedAdjustment).toBeNull();
+  });
+
+  it.each([
+    { live: 1400, target: 1660 },
+    { live: 1380, target: 1610 },
+  ])('recognizes a retired clamp landing before a mount ref (live: $live)', ({ live, target }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { element, v, internals, prepend, commitLayout, writes } = mountCore();
+    element.scrollTop = 1380;
+    element.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(150);
+    v.resizeItem(0, ROW_HEIGHT + 50);
+    expect(element.scrollTop).toBe(1400);
+    expect(internals._clampedAdjustment).toEqual({ target: 1430, maxAtWrite: 1400 });
+    prepend(['$older-a', '$older-b']);
+    expect(v.scrollOffset).toBe(1630);
+    expect(internals._clampedAdjustment).toBeNull();
+    commitLayout();
+
+    element.scrollTop = live;
+    v.measureElement(appendMeasuredRow(element, 0, ROW_HEIGHT + 30));
+    commitLayout();
+    v._willUpdate();
+    expect(writes()).toEqual([1430, target, target]);
+    expect(element.scrollTop).toBe(target);
+    expect(v.scrollOffset).toBe(target);
   });
 
   it.each([
@@ -214,6 +267,34 @@ describe('end-anchored virtualizer clamp lifecycle', () => {
     expect(writes()).toEqual([1500 - departure + (keepsDebt ? 50 : 0)]);
     expect(internals._clampedAdjustment).toBeNull();
     expect(readVirtualizerHoldOffset(v)).toBe(0);
+  });
+
+  it('classifies the fold and virtual end at the departed clamp offset', () => {
+    const { element, v, internals, incurClamp, writes } = mountCore();
+    incurClamp();
+    v.options.scrollEndThreshold = 1; // The cached target is at the virtual end.
+    element.scrollTop = 1340;
+    v.resizeItem(13, ROW_HEIGHT + 80); // Starts at 1350 in the corrected layout.
+    expect(writes()).toEqual([]);
+    expect(element.scrollTop).toBe(1340);
+    expect(internals._clampedAdjustment).toBeNull();
+  });
+
+  it('retains an unseen live base after a retry retires the clamp before the first scroll event', () => {
+    const { element, v, internals, incurClamp, writes } = mountCore();
+    incurClamp();
+    element.scrollTop = 1340;
+    const pendingWrite = internals.pendingWrite;
+    internals._retryClampedAdjustment();
+    expect(internals._clampedAdjustment).toBeNull();
+    expect(internals.pendingWrite).toBe(pendingWrite);
+    expect(v.scrollOffset).toBe(1450);
+    expect(v.scrollDirection).toBeNull();
+    expect(writes()).toEqual([]);
+
+    v.resizeItem(1, ROW_HEIGHT + 20);
+    expect(writes()).toEqual([1360]);
+    expect(element.scrollTop).toBe(1360);
   });
 
   it.each(['retry', 'resize', 'prepend', 'unreadable'] as const)(
