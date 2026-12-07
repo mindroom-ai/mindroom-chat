@@ -1563,6 +1563,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const timedShell = {
     ctrl: { auto_approve_until_revoked: false, auto_approve_remaining_seconds: 60 },
   };
+  const idleShell = {
+    enabled: true,
+    controllers: {},
+    pending: null,
+    active_request_id: null,
+    handles: [],
+  };
   it.each([
     [{ bridge: { state: 'stopped' } }, true],
     [{}, true],
@@ -1570,13 +1577,17 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     [{ bridge: { state: 'unknown' } }, false],
     [{ authority: {} }, false],
     [{ shell: { enabled: true } }, false],
-    [{ shell: { enabled: true, controllers: timedShell } }, false],
+    [{ shell: { ...idleShell, controllers: timedShell } }, false],
+    [{ shell: { ...idleShell, active_request_id: 'request' } }, false],
+    [{ shell: { ...idleShell, handles: [{ handle: 'running' }] } }, false],
+    [{ shell: { ...idleShell, pending: { controller_key: 'ctrl' } } }, false],
+    [{ shell: { ...idleShell, pending: { controller_key: 'other' } } }, true],
   ] as const)('uses only wire evidence to confirm revocation: %j', (overrides, safe) => {
     const slot = {
       account_key: testAccountKey,
       bridge: { state: 'control' },
       authority: { controllers: {} },
-      shell: { enabled: true, controllers: {} },
+      shell: idleShell,
       ...overrides,
     };
     const status = normalizeHelperStatus({ device: {}, accounts: { [testAccountKey]: slot } });
@@ -1727,6 +1738,28 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       await access.stop();
     }
   );
+
+  it('rolls back a timed-out pair without stopping the already-working controller', async () => {
+    const { access, fake, controllerKey } = await grantFullAccess();
+    const request = vi.mocked(fake.client.request);
+    const original = request.getMockImplementation()!;
+    request.mockClear().mockImplementation(async (action, params) => {
+      if (action === 'pair') throw new DesktopHelperError('timeout', 'Pair timed out.');
+      return original(action, params);
+    });
+    access.noteGesture();
+    const result = await access.pair(
+      { ...pairReq, controller: { ...pairReq.controller, deviceId: 'SECOND' } },
+      testAccountKey
+    );
+    expect(result).toMatchObject({ ok: false, code: 'timeout' });
+    expect(request.mock.calls.map(([action]) => action)).not.toContain('stop');
+    const { config, authority, shell } = fake.currentStatus();
+    expect(config.controllers.map((c) => c.controller_key)).toEqual([controllerKey]);
+    expect(authority.controllers[controllerKey]?.control_available).toBe(true);
+    expect(shell.controllers[controllerKey]?.auto_approve_until_revoked).toBe(true);
+    await access.stop();
+  });
 
   it('stops a timed-out start that still looks stopped before removing its pairing', async () => {
     const { access, fake } = makeConsentHarness();

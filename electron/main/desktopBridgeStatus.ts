@@ -160,6 +160,9 @@ const wireGrantEvidence = new WeakMap<
     control: unknown;
     shellEnabled: unknown;
     shell: unknown;
+    shellPending: unknown;
+    shellActiveRequestId: unknown;
+    shellHandles: unknown;
     validConfig: boolean;
   }
 >();
@@ -182,6 +185,10 @@ export const confirmsNoControllerGrants = (
     return false;
   }
   if (typeof shellEnabled !== 'boolean' || !isRecord(shell)) return false;
+  const { shellPending: pending, shellActiveRequestId: active, shellHandles: handles } = evidence;
+  if (active !== null || !Array.isArray(handles) || handles.length !== 0) return false;
+  const pendingKey = isRecord(pending) ? pending.controller_key : undefined;
+  if (pending !== null && (typeof pendingKey !== 'string' || pendingKey === key)) return false;
   if (!Object.hasOwn(shell, key)) return true;
   const grant = shell[key];
   return (
@@ -327,6 +334,9 @@ export const normalizeSlotStatus = (raw: Record<string, unknown>): DesktopAccess
     control: authority.controllers,
     shellEnabled: shell.enabled,
     shell: shell.controllers,
+    shellPending: shell.pending,
+    shellActiveRequestId: shell.active_request_id,
+    shellHandles: shell.handles,
     validConfig:
       cfg.state === 'ready' &&
       Number.isSafeInteger(cfg.revision) &&

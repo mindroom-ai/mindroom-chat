@@ -739,7 +739,13 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const shellMayBeActive = (
     slot: DesktopAccessHelperStatus | null | undefined,
     key: string
-  ): boolean => Boolean(slot?.shell.enabled || slot?.shell.controllers[key]);
+  ): boolean => {
+    const shell = slot?.shell;
+    return (
+      Boolean(shell?.enabled || shell?.controllers[key] || shell?.pending) ||
+      Boolean(shell?.active_request_id || shell?.handles.length)
+    );
+  };
 
   const pruneConsentForStatus = (
     status: DesktopAccessDeviceStatus,
@@ -980,7 +986,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
   const rollbackSetup = async (
     auth: KnownPairing,
-    cause?: DesktopHelperError
+    cause?: DesktopHelperError,
+    stopOnTimeout = false
   ): Promise<DesktopResult<DesktopAccessSnapshot>> => {
     auth.stage = 'abort';
     const { accountKey, controller, newlyAdded } = auth;
@@ -1004,7 +1011,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         const pending = pendingRevocations.get(id);
         const slot = latestSlot(accountKey);
         try {
-          if (cause?.code === 'timeout' || (!cause && pending?.warning && !pending.attempt)) {
+          const startMayBePending = stopOnTimeout && cause?.code === 'timeout';
+          if (startMayBePending || (!cause && pending?.warning && !pending.attempt)) {
             // A pending start can look stopped. Fence it before requesting the removal revision.
             await stopAccount(client, accountKey).then(
               () => clearRevocations(accountKey),
@@ -1468,7 +1476,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           !result.ok && staged
             ? rollbackSetup(
                 staged,
-                new DesktopHelperError(result.code, result.message ?? result.code)
+                new DesktopHelperError(result.code, result.message ?? result.code),
+                true
               )
             : result
         );
