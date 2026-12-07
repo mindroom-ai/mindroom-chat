@@ -46,6 +46,13 @@ describe('command catalog protocol', () => {
     }
   });
 
+  it('bounds the aggregate serialized response including Unicode escapes', () => {
+    const command = { ...entry, description: '😀'.repeat(300) };
+    const payload = (count: number) => ({ ...response, commands: Array(count).fill(command) });
+    expect(parseCommandCatalogResponse(payload(17))).toEqual(payload(17));
+    expect(parseCommandCatalogResponse(payload(18))).toBeUndefined();
+  });
+
   it.each([
     null,
     [],
@@ -69,6 +76,7 @@ describe('command catalog protocol', () => {
     { description: 3 },
     { description: 'd'.repeat(301) },
     { builtin: 'true' },
+    { aliases: undefined },
     { aliases: null },
     { aliases: ['contains a space'] },
     { aliases: Array(17).fill('coffee') },

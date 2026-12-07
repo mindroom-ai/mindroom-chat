@@ -204,9 +204,9 @@ export const buildDesktopCommandOverride = (
 
 /**
  * The slash commands for `room`, by name: each with its description in the person's language,
- * and for commands that act, `run` with the text typed after the name. Chat built-ins win over
- * Chat plugins, which win over MindRoom commands sent as typed to the room's agents. A Chat
- * plugin's command runs in `threadId`, the thread the composer writes to, if any.
+ * and for commands that act, `run` with the text typed after the name. Chat built-ins and bare
+ * native Mac `/desktop` win over Chat plugins, then MindRoom commands sent as typed to the
+ * room's agents. A Chat plugin's command runs in `threadId`, if any.
  */
 export const useCommands = (
   room: Room,
@@ -253,6 +253,7 @@ export const useCommands = (
       }
     });
     const names = new Set([...Object.keys(commands), ...mindroomCommands.map(({ name }) => name)]);
+    if (desktopAccessAvailable) names.add('desktop');
     mindroomCommands.forEach((command) => {
       const { name, syntax, aliases } = command;
       if (Object.hasOwn(commands, name)) return;
@@ -264,8 +265,13 @@ export const useCommands = (
         description: agentCommandDescription(t, command),
       };
     });
-    if (commands.desktop && desktopAccessAvailable) {
-      Object.assign(commands.desktop, buildDesktopCommandOverride(room.roomId, store));
+    if (desktopAccessAvailable) {
+      const desktop = (commands.desktop ??= {
+        name: 'desktop',
+        source: 'app',
+        description: t('mindroomUi.commands.descriptions.desktop'),
+      });
+      Object.assign(desktop, buildDesktopCommandOverride(room.roomId, store));
     }
     return commands;
   }, [

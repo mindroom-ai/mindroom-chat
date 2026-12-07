@@ -38,7 +38,8 @@ const parseEntry = (value: unknown): RuntimeCommandCatalog | undefined => {
     return undefined;
   const { id: runtimeId, ...identity } = runtime;
   const catalog = parseCommandCatalog(value.commands, value.revision);
-  return catalog && { runtimeId, ...identity, updatedAt, ...catalog };
+  // Disk data can seed the menu, but this client may have missed a reload during startup sync.
+  return catalog && { runtimeId, ...identity, updatedAt: 0, ...catalog };
 };
 
 /** Persist display seeds, not trust decisions. The controller checks current room membership. */

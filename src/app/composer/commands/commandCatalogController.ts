@@ -37,7 +37,6 @@ import { createPluginReloadObserver } from './pluginReloadEvents';
 
 const TTL = 60_000;
 const QUERY_TIMEOUT = 12_000;
-const RESPONSE_GRACE = 1_000;
 const RELOAD_REPLY_FALLBACK = 5_000;
 
 type Query = {
@@ -64,6 +63,7 @@ class CommandCatalogController {
   private readonly watched = new Map<string, WatchedRoom>();
   private unhookClose?: () => void;
   private refreshTimer?: ReturnType<typeof setTimeout>;
+  private syncPaused = false;
 
   constructor(private readonly mx: MatrixClient) {
     this.userId = mx.getUserId();
@@ -73,7 +73,8 @@ class CommandCatalogController {
 
   // Keep display seeds and subscriptions while sync is paused, but don't probe.
   private available = () => this.userId === this.mx.getUserId() && !isClientClosed(this.mx);
-  private active = () => this.available() && this.mx.getSyncState() !== SyncState.Stopped;
+  private active = () =>
+    this.available() && !this.syncPaused && this.mx.getSyncState() !== SyncState.Stopped;
 
   private joinedCatalogs(room: Room) {
     const catalogs = this.cache.rooms.get(room.roomId);
@@ -257,13 +258,8 @@ class CommandCatalogController {
           updatedAt,
         });
         if (query.responses.size === query.devices.length) return this.finishQuery(state, query);
-        if (query.responses.size === 1) {
-          // Only elected posters answer. Other deployments can finish their first send and
-          // reply during the grace window, but no retry rounds are needed.
-          query.retryAbort.abort();
-          clearTimeout(query.timer);
-          query.timer = setTimeout(() => this.finishQuery(state, query), RESPONSE_GRACE);
-        }
+        // Only elected posters answer. Stop retries, but let other deployments reply by the deadline.
+        query.retryAbort.abort();
         const cached = this.joinedCatalogs(state.room).filter(
           ({ runtimeId: id }) => !query.responses.has(id)
         );
@@ -346,10 +342,10 @@ class CommandCatalogController {
     if (state === SyncState.Stopped) {
       if (isClientClosed(this.mx)) this.dispose();
       else this.pause();
-    } else if (
-      state === SyncState.Prepared ||
-      (state === SyncState.Syncing && previous !== state)
-    ) {
+      return;
+    }
+    this.syncPaused = false;
+    if (state === SyncState.Prepared || (state === SyncState.Syncing && previous !== state)) {
       this.refreshWatched();
     }
   };
@@ -363,6 +359,8 @@ class CommandCatalogController {
   }
 
   private pause() {
+    // stopClient clears syncApi, so getSyncState() can be null until sync starts again.
+    this.syncPaused = true;
     this.stopTimers();
     this.watched.forEach((state) => {
       state.lastRefresh = 0;

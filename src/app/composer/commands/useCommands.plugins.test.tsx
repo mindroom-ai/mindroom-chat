@@ -131,16 +131,25 @@ describe('useCommands with plugin commands', () => {
     ]);
   });
 
-  it('preserves the bare Mac desktop override only when desktop is present', () => {
+  it('opens native Computer Access even when the discovered catalog omits desktop', async () => {
     desktop = true;
     catalog = [
       { name: 'desktop', syntax: '/desktop [status]', builtin: true, description: 'Desktop' },
     ];
     const { result, rerender } = renderHook(() => useCommands(room, catalog));
     expect(result.current.desktop).toMatchObject({ runBare: expect.any(Function) });
-    catalog = [];
+    catalog = [
+      { name: 'brew', syntax: '/brew', builtin: false, description: 'Brew', aliases: ['desktop'] },
+    ];
     rerender();
-    expect(result.current.desktop).toBeUndefined();
+    const store = getDefaultStore();
+    try {
+      await result.current.desktop?.runBare?.();
+      expect(store.get(desktopAccessModalAtom)).toEqual({ roomId: room.roomId });
+      expect(result.current.brew?.aliases).toEqual([]);
+    } finally {
+      closeDesktopAccessModal(store);
+    }
   });
 
   it('opens Computer Access before an enabled desktop plugin can handle bare /desktop', async () => {

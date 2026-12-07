@@ -97,7 +97,7 @@ const setup = (devices: ReturnType<typeof device>[], viewer = VIEWER) => {
     }
   );
   const send = vi.fn(async () => ({}));
-  const sync = vi.fn((): SyncState => SyncState.Syncing);
+  const sync = vi.fn((): SyncState | null => SyncState.Syncing);
   const mx = Object.assign(events, {
     getUserId: () => viewer,
     getRoom: (roomId: string) => [room, otherRoom].find((r) => r.roomId === roomId) ?? null,
@@ -248,7 +248,7 @@ describe('room command discovery', () => {
     const { result, unmount } = renderHook(() => useRoomMindroomCommands(fresh.room));
     expect(result.current).toEqual(h.controller.snapshot(h.room));
     await fresh.flush();
-    expect(fresh.requests).toHaveLength(0);
+    expect(fresh.requests).toHaveLength(2); // A new client revalidates even a fresh disk seed.
     const other = setup([a, b], '@someone-else:test');
     expect(other.controller.seed(other.room)).toBe(LEGACY_MINDROOM_COMMANDS);
     const noAgents = setup([]);
@@ -257,12 +257,8 @@ describe('room command discovery', () => {
 
     const releaseSecondComposer = fresh.controller.subscribe(fresh.room, vi.fn());
     await fresh.flush();
-    expect(fresh.requests).toHaveLength(0);
+    expect(fresh.requests).toHaveLength(2);
     releaseSecondComposer();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
-    });
-    expect(fresh.requests).toHaveLength(2); // One request ID, encrypted separately to each runtime.
     expect(new Set(fresh.requests.map((r) => r.request_id)).size).toBe(1);
     await fresh.reply(a, []);
     await fresh.reply(b, [pour]);
@@ -280,8 +276,9 @@ describe('room command discovery', () => {
     expect(result.current).toEqual([brew]);
 
     act(() => {
-      h.sync.mockReturnValue(SyncState.Stopped);
+      h.sync.mockReturnValue(null); // stopClient clears syncApi.
       h.events.emit(ClientEvent.Sync, SyncState.Stopped, SyncState.Syncing);
+      window.dispatchEvent(new Event('focus'));
     });
     await h.flush();
     expect(h.requests).toHaveLength(1);
@@ -463,7 +460,7 @@ describe('room command discovery', () => {
     await vi.advanceTimersByTimeAsync(1_750);
     await h.reply(agent, [brew]);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.requests).toHaveLength(2); // The first answer cancels retries, even during the grace window.
+    expect(h.requests).toHaveLength(2); // The first answer cancels retries, not the deadline.
     expect(h.controller.snapshot(h.room)).toEqual([brew]);
 
     h.controller.refresh(h.room, { force: true });
@@ -473,13 +470,14 @@ describe('room command discovery', () => {
     h.controller.refresh(h.room, { force: true });
     await h.flush();
     await h.reply(router, [pour]);
-    expect(h.controller.snapshot(h.room)).toEqual([brew, pour]);
     await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.controller.snapshot(h.room)).toEqual([brew, pour]);
+    await vi.advanceTimersByTimeAsync(11_000);
     expect(h.controller.snapshot(h.room)).toEqual([pour]);
     expect(localStorage.getItem(commandCatalogStorageKey(VIEWER))).not.toContain('brew');
   });
 
-  it('lets a slow initial send finish during the reply grace window without retrying missing devices', async () => {
+  it('accepts a slower runtime reply before the original deadline without retrying missing devices', async () => {
     const fast = device('alpha');
     const slow = device('beta');
     const missing = device('missing');
@@ -500,7 +498,7 @@ describe('room command discovery', () => {
     await h.flush();
     expect(h.send).toHaveBeenCalledTimes(1);
     await h.reply(fast, [brew]);
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1_200);
     expect(h.send).toHaveBeenCalledTimes(2);
     expect(h.send).toHaveBeenLastCalledWith(
       'm.room.encrypted',
@@ -556,7 +554,7 @@ describe('room command discovery', () => {
   );
 
   it.each(['reload', 'device update'])(
-    'reprobes a seeded room after restart following an unwatched %s',
+    'reprobes a seeded room when reopened after an unwatched %s',
     async (invalidation) => {
       const agent = device('alpha');
       const h = setup([agent]);
@@ -574,15 +572,12 @@ describe('room command discovery', () => {
       await h.flush();
       expect(h.requests).toHaveLength(1);
 
-      // A fresh client reads only disk, even when no shutdown handler ran for the old one.
-      const restarted = setup([agent]);
-      restarted.otherMembers.add(agent.userId);
-      client = restarted.mx;
-      const { result } = renderHook(() => useRoomMindroomCommands(restarted.otherRoom));
+      client = h.mx;
+      const { result } = renderHook(() => useRoomMindroomCommands(h.otherRoom));
       expect(result.current).toEqual([brew]);
-      await restarted.flush();
-      expect(restarted.requests).toHaveLength(1);
-      await restarted.reply(agent, []);
+      await h.flush();
+      expect(h.requests).toHaveLength(2);
+      await h.reply(agent, []);
       expect(result.current).toEqual([]);
     }
   );

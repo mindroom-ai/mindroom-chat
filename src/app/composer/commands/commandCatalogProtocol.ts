@@ -13,6 +13,7 @@ export const commandCatalogRequest = (requestId: string, roomId: string) => ({
 const MAX_ALIASES = 16;
 const MAX_SYNTAX_LENGTH = 160;
 const MAX_DESCRIPTION_LENGTH = 300;
+const MAX_RESPONSE_BYTES = 64 * 1024;
 
 const validName = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(value);
@@ -40,20 +41,17 @@ export const parseCommandCatalog = (entries: unknown, revision: unknown) => {
       !displayText(syntax, MAX_SYNTAX_LENGTH) ||
       !syntax.startsWith('/') ||
       !displayText(description, MAX_DESCRIPTION_LENGTH) ||
-      typeof builtin !== 'boolean'
+      typeof builtin !== 'boolean' ||
+      !Array.isArray(aliases) ||
+      aliases.length > MAX_ALIASES
     )
       return undefined;
-    const command: AgentCommandItem = { name, syntax, description, builtin };
-    if (aliases !== undefined) {
-      if (!Array.isArray(aliases) || aliases.length > MAX_ALIASES) return undefined;
-      const names: string[] = [];
-      for (const alias of aliases as unknown[]) {
-        if (!validName(alias)) return undefined;
-        names.push(alias);
-      }
-      command.aliases = names;
+    const names: string[] = [];
+    for (const alias of aliases as unknown[]) {
+      if (!validName(alias)) return undefined;
+      names.push(alias);
     }
-    commands.push(command);
+    commands.push({ name, syntax, description, builtin, aliases: names });
   }
   return { revision, commands };
 };
@@ -70,5 +68,13 @@ export const parseCommandCatalogResponse = (value: unknown) => {
   )
     return undefined;
   const catalog = parseCommandCatalog(value.commands, value.revision);
-  return catalog && { ...commandCatalogRequest(value.request_id, value.room_id), ...catalog };
+  if (!catalog) return undefined;
+  const response = { ...commandCatalogRequest(value.request_id, value.room_id), ...catalog };
+  // Match Python's json.dumps: escape non-ASCII code units and space separators outside strings.
+  const bytes = JSON.stringify(response)
+    .replace(/[^\x20-\x7e]/g, '\\u0000')
+    .replace(/"(?:[^"\\]|\\.)*"|[:,]/g, (token) =>
+      token.length === 1 ? `${token} ` : token
+    ).length;
+  return bytes <= MAX_RESPONSE_BYTES ? response : undefined;
 };
