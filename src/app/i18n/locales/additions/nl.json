@@ -2450,8 +2450,7 @@
       "inlineCode": "Inline code",
       "callView": "Naar de oproep gaan",
       "voiceRecord": "Ingedrukt houden om een spraakbericht op te nemen, tikken om te starten of te versturen",
-      "dictate": "Dicteren in het invoerveld",
-      "aiEdit": "AI-bewerking"
+      "dictate": "Dicteren in het invoerveld"
     }
   },
   "thread": {

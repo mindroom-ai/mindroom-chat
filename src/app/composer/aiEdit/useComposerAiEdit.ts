@@ -190,13 +190,8 @@ export const useComposerAiEdit = ({
       });
     } catch (error) {
       if (signal.aborted) return;
-      if (error instanceof MindroomServerError && error.status === 404) {
-        clear();
-        server.markMissing();
-        return;
-      }
       const shouldRevalidate =
-        error instanceof MindroomServerError && (error.status === 403 || error.status === 503);
+        error instanceof MindroomServerError && [403, 404, 503].includes(error.status);
       show({
         kind: 'error',
         problem: 'rewriteError',

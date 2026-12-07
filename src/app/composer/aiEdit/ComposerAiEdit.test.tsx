@@ -8,7 +8,6 @@ import { Editable, ReactEditor, Slate, withReact } from 'slate-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { toPlainText } from '../../editor/output';
-import { MindroomServerError } from '../../computer/clientSessions';
 import { BlockType } from '../../editor/types';
 import { beginLiveCapture, instructionMicAtom, parkLiveCapture } from '../capture/liveCapture';
 import type {
@@ -593,16 +592,22 @@ it.each([
   expect(errors).not.toHaveBeenCalled();
 });
 
-it('retries a startup 503 in the same mounted room', async () => {
+it('backs off after transient startup failures in the same mounted room', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   const statusProbe = vi
     .fn()
+    .mockReturnValueOnce(new Response(null, { status: 503 }))
     .mockReturnValueOnce(new Response(null, { status: 503 }))
     .mockImplementation(() => Response.json(enabled));
   const { content } = await mount({ statusProbe });
   expect(find('AI edit')).toBeUndefined();
   await act(async () => vi.advanceTimersByTimeAsync(TRANSIENT_STATUS_TTL));
   expect(statusProbe).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(2 * TRANSIENT_STATUS_TTL - 1));
+  expect(statusProbe).toHaveBeenCalledTimes(2);
+  expect(find('AI edit')).toBeUndefined();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(statusProbe).toHaveBeenCalledTimes(3);
   expect(find('AI edit')).toBeDefined();
   expect(content()).toBe('A rough sentence.');
 });
@@ -618,20 +623,20 @@ it.each(['unavailable', 'untrusted'] as const)(
   }
 );
 
-it('refreshes an enabled room at TTL without leaving the composer', async () => {
+it.each([true, false])('does not poll a settled status (enabled: %s)', async (initiallyEnabled) => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   const statusProbe = vi
     .fn()
-    .mockImplementationOnce(() => Response.json(enabled))
-    .mockImplementation(() => Response.json({ ...enabled, enabled: false }));
-  await mount({ statusProbe });
-  expect(find('AI edit')).toBeDefined();
-  await act(async () => vi.advanceTimersByTimeAsync(STATUS_TTL - 1));
+    .mockImplementationOnce(() => Response.json({ ...enabled, enabled: initiallyEnabled }))
+    .mockImplementation(() => Response.json({ ...enabled, enabled: !initiallyEnabled }));
+  const { render } = await mount({ statusProbe });
+  expect(Boolean(find('AI edit'))).toBe(initiallyEnabled);
+  await act(async () => vi.advanceTimersByTimeAsync(STATUS_TTL));
   expect(statusProbe).toHaveBeenCalledTimes(1);
-  expect(find('AI edit')).toBeDefined();
-  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(Boolean(find('AI edit'))).toBe(initiallyEnabled);
+  await render('!another:example.org');
   expect(statusProbe).toHaveBeenCalledTimes(2);
-  expect(find('AI edit')).toBeUndefined();
+  expect(Boolean(find('AI edit'))).toBe(!initiallyEnabled);
 });
 
 it('hides stale availability while a failed status revalidation retries, but preserves the error', async () => {
@@ -655,36 +660,11 @@ it('hides stale availability while a failed status revalidation retries, but pre
   expect(find('Retry')).toBeDefined();
 });
 
-it.each(['disabled', 'HTTP 404', 'thrown 403', 'thrown 404'] as const)(
-  'rechecks cached %s at the status TTL while mounted',
-  async (negative) => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const statusProbe = vi
-      .fn()
-      .mockImplementationOnce(() => {
-        if (negative === 'disabled') return Response.json({ ...enabled, enabled: false });
-        if (negative === 'HTTP 404') return new Response(null, { status: 404 });
-        throw new MindroomServerError(
-          'Client session refused.',
-          negative === 'thrown 403' ? 403 : 404
-        );
-      })
-      .mockImplementation(() => Response.json(enabled));
-    await mount({ statusProbe });
-    expect(find('AI edit')).toBeUndefined();
-    await act(async () => vi.advanceTimersByTimeAsync(STATUS_TTL - 1));
-    expect(statusProbe).toHaveBeenCalledTimes(1);
-    expect(find('AI edit')).toBeUndefined();
-    await act(async () => vi.advanceTimersByTimeAsync(1));
-    expect(statusProbe).toHaveBeenCalledTimes(2);
-    expect(find('AI edit')).toBeDefined();
-  }
-);
-
 it.each([
   [503, true],
   [503, false],
   [403, false],
+  [404, true],
 ] as const)(
   'a rewrite %i keeps feedback visible after revalidation (enabled: %s)',
   async (status, stillEnabled) => {
@@ -717,76 +697,67 @@ it.each([
   }
 );
 
-it('a fallback rewrite 404 hides AI despite stale enabled status until the TTL expires', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+it('a fallback rewrite 404 rechecks unscoped status and leaves a dismissible error', async () => {
   fallback = true;
-  const statusProbe = vi.fn(() => Response.json(enabled));
-  const { content, render } = await mount({ statusProbe });
+  const statusProbe = vi
+    .fn()
+    .mockImplementationOnce(() => Response.json(enabled))
+    .mockImplementationOnce(() => new Response(null, { status: 404 }));
+  const { content } = await mount({ statusProbe });
   expect(send.mock.calls[0]?.[0]).toBe('/api/composer/v1/status');
   send.mockResolvedValueOnce(new Response(null, { status: 404 }));
   await click('AI edit');
   await click('Run');
   expect(body()).not.toHaveProperty('room_id');
-  expect(find('AI edit')).toBeUndefined();
-  expect(find('Retry')).toBeUndefined();
-  await render('!another:example.org'); // Same server, different destination.
-  await act(async () => vi.advanceTimersByTimeAsync(STATUS_TTL - 1));
-  expect(statusProbe).toHaveBeenCalledTimes(1);
-  expect(find('AI edit')).toBeUndefined();
-  await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(statusProbe).toHaveBeenCalledTimes(2);
   expect(send.mock.calls.at(-1)?.[0]).toBe('/api/composer/v1/status');
-  expect(find('AI edit')).toBeDefined();
+  expect(find('AI edit')).toBeUndefined();
+  expect(find('Retry')).toBeUndefined();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('AI couldn’t edit the text');
+  await click('Dismiss');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(content()).toBe('A rough sentence.');
 });
 
-it('aborts a rewrite when the All Threads destination changes with the same draft and fallback server', async () => {
-  fallback = true;
-  const statusProbe = vi.fn(() => Response.json(enabled));
-  const { render, content } = await mount({ ownerKey: 'all-threads-draft', statusProbe });
-  let resolve!: (response: Response) => void;
-  send.mockReturnValueOnce(
-    new Promise<Response>((done) => {
-      resolve = done;
-    })
-  );
-  await click('AI edit');
-  await click('Run');
-  expect(find('Cancel')).toBeDefined();
-  const signal = send.mock.calls.at(-1)?.[1]?.signal;
-  expect(signal?.aborted).toBe(false);
-  await render('!another-destination:example.org');
-  expect(statusProbe).toHaveBeenCalledTimes(1);
-  expect(signal?.aborted).toBe(true);
-  expect(find('Cancel')).toBeUndefined();
-  await act(async () => resolve(answer('Never apply this')));
-  expect(content()).toBe('A rough sentence.');
-});
-
-it('aborts Home AI edits when the recipient changes without changing the draft or room', async () => {
-  const statusProbe = vi.fn(() => Response.json(enabled));
-  const { render, content } = await mount({
+it.each([
+  {
+    destination: 'All Threads room',
+    useFallback: true,
+    ownerKey: 'all-threads-draft',
+    nextRoomId: '!another-destination:example.org',
+  },
+  {
+    destination: 'Home recipient',
+    useFallback: false,
     ownerKey: 'home-shared-draft',
     recipientId: '@old:example.org',
-    statusProbe,
-  });
-  let resolve!: (response: Response) => void;
-  send.mockReturnValueOnce(
-    new Promise<Response>((done) => {
-      resolve = done;
-    })
-  );
-  await click('AI edit');
-  await click('Run');
-  const signal = send.mock.calls.at(-1)?.[1]?.signal;
-  expect(signal?.aborted).toBe(false);
-  await render(undefined, false, '@new:example.org');
-  expect(statusProbe).toHaveBeenCalledTimes(1);
-  expect(signal?.aborted).toBe(true);
-  expect(find('Cancel')).toBeUndefined();
-  await act(async () => resolve(answer('Never apply this')));
-  expect(content()).toBe('A rough sentence.');
-});
+    nextRecipientId: '@new:example.org',
+  },
+])(
+  'aborts a rewrite when the $destination changes without changing the draft or server',
+  async ({ useFallback, ownerKey, recipientId, nextRoomId, nextRecipientId }) => {
+    fallback = useFallback;
+    const statusProbe = vi.fn(() => Response.json(enabled));
+    const { render, content } = await mount({ ownerKey, recipientId, statusProbe });
+    let resolve!: (response: Response) => void;
+    send.mockReturnValueOnce(
+      new Promise<Response>((done) => {
+        resolve = done;
+      })
+    );
+    await click('AI edit');
+    await click('Run');
+    expect(find('Cancel')).toBeDefined();
+    const signal = send.mock.calls.at(-1)?.[1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    await render(nextRoomId, false, nextRecipientId);
+    expect(statusProbe).toHaveBeenCalledTimes(1);
+    expect(signal?.aborted).toBe(true);
+    expect(find('Cancel')).toBeUndefined();
+    await act(async () => resolve(answer('Never apply this')));
+    expect(content()).toBe('A rough sentence.');
+  }
+);
 
 it('keeps an over-limit prompt mounted and focused so it can be shortened and run', async () => {
   const { content } = await mount({

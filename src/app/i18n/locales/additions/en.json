@@ -2450,8 +2450,7 @@
       "inlineCode": "Inline code",
       "callView": "Go to the call",
       "voiceRecord": "Hold to record a voice message, tap to start or send",
-      "dictate": "Dictate to composer",
-      "aiEdit": "AI edit"
+      "dictate": "Dictate to composer"
     }
   },
   "thread": {

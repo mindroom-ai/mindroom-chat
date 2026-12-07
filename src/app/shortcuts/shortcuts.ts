@@ -257,7 +257,7 @@ const DEFINITIONS = {
   },
   aiEdit: {
     keys: 'mod+shift+e',
-    labelKey: 'shortcuts.actions.aiEdit',
+    labelKey: 'composer.aiEdit.actions.custom',
     group: 'composer',
     field: 'always',
     local: true,

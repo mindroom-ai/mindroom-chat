@@ -2366,8 +2366,7 @@
       "inlineCode": "인라인 코드",
       "callView": "통화로 이동",
       "voiceRecord": "길게 눌러 음성 메시지 녹음, 탭하여 시작하거나 보내기",
-      "dictate": "입력창에 받아쓰기",
-      "aiEdit": "AI 편집"
+      "dictate": "입력창에 받아쓰기"
     }
   },
   "thread": {

@@ -2534,8 +2534,7 @@
       "inlineCode": "Code en ligne",
       "callView": "Aller à l’appel",
       "voiceRecord": "Maintenir pour enregistrer un message vocal, appuyer pour commencer ou envoyer",
-      "dictate": "Dicter dans la zone de saisie",
-      "aiEdit": "Édition par IA"
+      "dictate": "Dicter dans la zone de saisie"
     }
   },
   "thread": {

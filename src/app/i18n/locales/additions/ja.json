@@ -2366,8 +2366,7 @@
       "inlineCode": "インライン コード",
       "callView": "通話へ移動",
       "voiceRecord": "長押しで音声メッセージを録音、タップで開始または送信",
-      "dictate": "入力欄に音声入力",
-      "aiEdit": "AI 編集"
+      "dictate": "入力欄に音声入力"
     }
   },
   "thread": {
