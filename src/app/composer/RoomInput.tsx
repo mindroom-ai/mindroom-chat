@@ -117,7 +117,7 @@ import {
 } from './useRoomInputUploadTransport';
 import { useRoomInputVoice } from './useRoomInputVoice';
 import { VoiceMessageIcon } from './voice/VoiceMessageIcon';
-import { AiEditSparkle, ComposerAiEdit } from './aiEdit/ComposerAiEdit';
+import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './aiEdit/ComposerAiEdit';
 import { Anchor as AiEditAnchor } from './aiEdit/ComposerAiEdit.css';
 import { useComposerAiEdit } from './aiEdit/useComposerAiEdit';
 import { useRoomInputDictation } from './dictation/useRoomInputDictation';
@@ -1211,10 +1211,11 @@ export function RoomInput({
       </>
     ));
 
+  const floatingAiSelection = !phone && !aiEdit.panel && aiEdit.selection;
   return (
     <div
       ref={setComposerRef}
-      className={aiEdit.selection && !phone ? AiEditAnchor : undefined}
+      className={floatingAiSelection ? AiEditAnchor : undefined}
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
@@ -1261,7 +1262,14 @@ export function RoomInput({
       )}
       {recorder}
       {dictation.capsule}
-      <ComposerAiEdit ai={aiEdit} editor={editor} root={rootRef} phone={phone} />
+      {floatingAiSelection && (
+        <AiEditSelectionPill
+          ai={aiEdit}
+          editor={editor}
+          root={rootRef}
+          range={floatingAiSelection}
+        />
+      )}
       <CustomEditor
         editor={editor}
         editableName="RoomInput"
@@ -1280,6 +1288,7 @@ export function RoomInput({
         onPaste={attachments.onPaste}
         top={
           <>
+            <ComposerAiEdit ai={aiEdit} phone={phone} />
             {replyDraft ? (
               <RoomInputReplyPreview
                 room={room}

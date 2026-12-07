@@ -17,7 +17,7 @@ import type {
 } from '../dictation/dictationAudioCapture';
 import type { DictationTranscriber } from '../dictation/dictationSession';
 import { DICTATION_SAMPLE_RATE } from '../dictation/dictationSegmenter';
-import { AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
+import { AiEditSelectionPill, AiEditSparkle, ComposerAiEdit } from './ComposerAiEdit';
 import { useComposerAiEdit } from './useComposerAiEdit';
 import { STATUS_TTL, TRANSIENT_STATUS_TTL } from './api';
 
@@ -149,12 +149,17 @@ async function mount({
     });
     return (
       <div ref={container}>
-        <ComposerAiEdit ai={ai} editor={editor} root={container} phone={phoneLayout} />
-        <Slate editor={editor} initialValue={draft} onChange={ai.onChange}>
-          <div data-composer-editor-scrollport>
-            <Editable onKeyDown={ai.onKeyDown} scrollSelectionIntoView={() => undefined} />
-          </div>
-        </Slate>
+        {!phoneLayout && !ai.panel && ai.selection && (
+          <AiEditSelectionPill ai={ai} editor={editor} root={container} range={ai.selection} />
+        )}
+        <div>
+          <Slate editor={editor} initialValue={draft} onChange={ai.onChange}>
+            <ComposerAiEdit ai={ai} phone={phoneLayout} />
+            <div data-composer-editor-scrollport>
+              <Editable onKeyDown={ai.onKeyDown} scrollSelectionIntoView={() => undefined} />
+            </div>
+          </Slate>
+        </div>
         <AiEditSparkle ai={ai} />
         <button
           type="button"
@@ -350,8 +355,9 @@ it('retries a leading newline beside bold text from the original selection, with
 
 it('floats above a selection in a 60px editor, falls below near the viewport top, and hides when scrolled out', async () => {
   const { select, editable, render } = await mount({ phone: false });
+  const editorFrame = editable.parentElement!.parentElement!;
   const container = vi
-    .spyOn(editable.parentElement!.parentElement!, 'getBoundingClientRect')
+    .spyOn(editorFrame.parentElement!, 'getBoundingClientRect')
     .mockReturnValue(new DOMRect(100, 100, 240, 64));
   const port = vi
     .spyOn(editable.parentElement!, 'getBoundingClientRect')
@@ -365,10 +371,11 @@ it('floats above a selection in a 60px editor, falls below near the viewport top
   });
   await select(2, 7);
   const pill = host.querySelector<HTMLElement>('[aria-label="Selection"]')!;
+  expect(pill.parentElement).toBe(editorFrame.parentElement);
   Object.defineProperties(pill, { offsetWidth: { value: 100 }, offsetHeight: { value: 40 } });
   window.dispatchEvent(new Event('scroll'));
   expect(pill.style.visibility).toBe('visible');
-  expect(pill.style.transform).toBe('translate(140px, -38px)'); // Pill bottom: 102px; selection begins at 106px.
+  expect(pill.style.transform).toBe('translate(140px, -42px)'); // 8px above the selection's 106px top.
 
   rangeRect.mockReturnValue(new DOMRect(310, 80, 30, 18));
   window.dispatchEvent(new Event('scroll'));
@@ -379,14 +386,16 @@ it('floats above a selection in a 60px editor, falls below near the viewport top
   rangeRect.mockReturnValue(new DOMRect(120, 7, 30, 18));
   window.dispatchEvent(new Event('scroll'));
   expect(pill.style.visibility).toBe('visible');
-  expect(pill.style.transform).toBe('translate(0px, 29px)'); // Below the selection's 25px bottom.
+  expect(pill.style.transform).toBe('translate(0px, 33px)'); // 8px below the selection's 25px bottom.
   expect(pill.style.maxInlineSize).not.toBe('');
   await render(undefined, false, undefined, true);
-  expect(host.querySelector('[aria-label="Selection"]')).toBe(pill);
+  const docked = host.querySelector<HTMLElement>('[aria-label="Selection"]')!;
+  expect(pill.isConnected).toBe(false);
+  expect(docked.parentElement).toBe(editorFrame);
   window.dispatchEvent(new Event('scroll'));
-  expect(pill.style.transform).toBe('');
-  expect(pill.style.visibility).toBe('');
-  expect(pill.style.maxInlineSize).toBe('');
+  expect(docked.style.transform).toBe('');
+  expect(docked.style.visibility).toBe('');
+  expect(docked.style.maxInlineSize).toBe('');
 });
 
 it('opens the whole-draft prompt with Sparkle or Mod+Shift+E and leaves Mod+K to the palette', async () => {

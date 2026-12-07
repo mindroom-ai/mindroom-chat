@@ -3,10 +3,10 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ComponentProps,
+  type ReactNode,
   type RefObject,
 } from 'react';
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons } from 'folds';
 import { IconSparkles } from '@tabler/icons-react';
 import { ReactEditor } from 'slate-react';
 import type { Editor, Range } from 'slate';
@@ -23,49 +23,62 @@ import * as css from './ComposerAiEdit.css';
 
 type AiEdit = ReturnType<typeof useComposerAiEdit>;
 const keepSelection = (event: { preventDefault(): void }) => event.preventDefault();
-function Action(props: ComponentProps<typeof Button>) {
-  return (
-    <Button
-      variant="Secondary"
-      fill="Soft"
-      {...props}
-      type="button"
-      size="300"
-      className={css.Action}
-    />
-  );
-}
+const selectionPress = { onPointerDown: keepSelection, onMouseDown: keepSelection };
 const focusInput = (node: HTMLInputElement | HTMLButtonElement | null) => node?.focus();
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
-function SelectionPill({
+function SelectionActions({ ai, floating = false }: { ai: AiEdit; floating?: boolean }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <button
+        type="button"
+        className={css.PrimaryPill}
+        {...selectionPress}
+        onClick={() => ai.submit('fix')}
+      >
+        <IconSparkles size={13} stroke={1.8} aria-hidden /> {t('composer.aiEdit.actions.fix')}
+      </button>
+      {floating && <span className={css.Hairline} aria-hidden />}
+      {ai.showVoice && (
+        <button
+          type="button"
+          className={floating ? css.GhostPill : css.PresetChip}
+          {...selectionPress}
+          onClick={ai.speak}
+        >
+          <Icon size="100" src={Icons.Mic} aria-hidden /> {t('composer.aiEdit.actions.voice')}
+        </button>
+      )}
+      <button
+        type="button"
+        className={css.GhostPill}
+        {...selectionPress}
+        onClick={() => ai.open(true)}
+      >
+        {t('composer.aiEdit.prompt')}
+      </button>
+    </>
+  );
+}
+
+export function AiEditSelectionPill({
   ai,
   editor,
   root,
   range,
-  phone,
 }: {
   ai: AiEdit;
   editor: Editor;
   root: RefObject<HTMLDivElement | null>;
   range: Range;
-  phone: boolean;
 }) {
   const { t } = useTranslation();
   const pill = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const container = root.current;
     const element = pill.current;
-    if (!element) return undefined;
-    const clearPlacement = () => {
-      element.style.transform = '';
-      element.style.visibility = '';
-      element.style.maxInlineSize = '';
-    };
-    if (phone || !container) {
-      clearPlacement();
-      return undefined;
-    }
+    if (!element || !container) return undefined;
     const scrollport = container.querySelector('[data-composer-editor-scrollport]');
     const viewport = window.visualViewport;
     const place = () => {
@@ -90,8 +103,8 @@ function SelectionPill({
         const x = clamp((visibleLeft + visibleRight - w) / 2, left, right - w);
         // The scrollport clips the selection, not its toolbar. Put the pill above the text,
         // even outside the composer, rather than covering the selection in a short editor.
-        const above = visibleTop - h - 4;
-        const y = above >= top ? above : visibleBottom + 4;
+        const above = visibleTop - h - 8;
+        const y = above >= top ? above : visibleBottom + 8;
         if (y + h > bottom) return;
         const origin =
           getComputedStyle(container).direction === 'rtl' ? bounds.right - w : bounds.left;
@@ -116,37 +129,16 @@ function SelectionPill({
       viewport?.removeEventListener('scroll', place);
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
-      clearPlacement();
     };
-  }, [editor, phone, range, root]);
+  }, [editor, range, root]);
   return (
     <div
       ref={pill}
-      className={classNames(css.Bar, css.Row, !phone && css.Floating)}
+      className={css.FloatingPill}
       role="group"
       aria-label={t('composer.aiEdit.selection')}
     >
-      <Action
-        variant="Primary"
-        fill="Solid"
-        onPointerDown={keepSelection}
-        onMouseDown={keepSelection}
-        onClick={() => ai.submit('fix')}
-      >
-        <IconSparkles size={16} aria-hidden /> {t('composer.aiEdit.actions.fix')}
-      </Action>
-      {ai.showVoice && (
-        <Action onPointerDown={keepSelection} onMouseDown={keepSelection} onClick={ai.speak}>
-          <Icon size="100" src={Icons.Mic} /> {t('composer.aiEdit.actions.voice')}
-        </Action>
-      )}
-      <Action
-        onPointerDown={keepSelection}
-        onMouseDown={keepSelection}
-        onClick={() => ai.open(true)}
-      >
-        {t('composer.aiEdit.prompt')}
-      </Action>
+      <SelectionActions ai={ai} floating />
     </div>
   );
 }
@@ -170,10 +162,31 @@ export function AiEditSparkle({ ai }: { ai: AiEdit }) {
           onMouseDown={keepSelection}
           onClick={() => ai.open()}
         >
-          <IconSparkles className={css.SparkleIcon} aria-hidden />
+          <IconSparkles size={18} stroke={1.65} aria-hidden />
         </IconButton>
       )}
     </IconTooltip>
+  );
+}
+
+function Status({
+  children,
+  error,
+  listening,
+}: {
+  children: ReactNode;
+  error?: boolean;
+  listening?: boolean;
+}) {
+  return (
+    <div className={css.Status} role={error ? 'alert' : 'status'}>
+      {listening ? (
+        <span className={css.Listening} aria-hidden />
+      ) : (
+        <IconSparkles className={css.AccentIcon} size={14} stroke={1.75} aria-hidden />
+      )}
+      <span className={error ? css.ErrorText : css.StatusText}>{children}</span>
+    </div>
   );
 }
 
@@ -194,35 +207,34 @@ function Review({
   return (
     <>
       <div className={css.Row}>
-        <Text size="T200" role="status" className={css.Status}>
+        <Status>
           {t(
             panel.selection ? 'composer.aiEdit.selectionApplied' : 'composer.aiEdit.draftApplied',
             { action }
           )}
-        </Text>
-        <div className={css.ReviewActions}>
-          <Action
-            variant={diff ? 'Primary' : 'Secondary'}
+        </Status>
+        <div className={css.Actions}>
+          <button
+            type="button"
+            className={css.GhostPill}
             aria-expanded={diff}
-            onClick={() => setDiff(!diff)}
+            onClick={() => setDiff((open) => !open)}
           >
             {t('composer.aiEdit.diff')}
-          </Action>
-          <Action onClick={retry}>{t('composer.aiEdit.retry')}</Action>
-          <Action onClick={undo}>{t('composer.aiEdit.undo')}</Action>
-          <Action variant="Primary" fill="Solid" onClick={keep}>
+          </button>
+          <button type="button" className={css.GhostPill} onClick={retry}>
+            {t('composer.aiEdit.retry')}
+          </button>
+          <button type="button" className={css.GhostPill} onClick={undo}>
+            {t('composer.aiEdit.undo')}
+          </button>
+          <button type="button" className={css.PrimaryPill} onClick={keep}>
             {t('composer.aiEdit.keep')}
-          </Action>
+          </button>
         </div>
       </div>
       {diff && (
-        <Text
-          as="div"
-          size="T300"
-          className={css.Diff}
-          role="region"
-          aria-label={t('composer.aiEdit.diff')}
-        >
+        <div className={css.Diff} role="region" aria-label={t('composer.aiEdit.diff')}>
           {wordDiff(panel.before, panel.after).map(({ kind, text }, index) => {
             if (kind === 'removed')
               return (
@@ -238,23 +250,13 @@ function Review({
               );
             return text;
           })}
-        </Text>
+        </div>
       )}
     </>
   );
 }
 
-export function ComposerAiEdit({
-  ai,
-  editor,
-  root,
-  phone,
-}: {
-  ai: AiEdit;
-  editor: Editor;
-  root: RefObject<HTMLDivElement | null>;
-  phone: boolean;
-}) {
+export function ComposerAiEdit({ ai, phone }: { ai: AiEdit; phone: boolean }) {
   const { t } = useTranslation();
   const prompt = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -264,11 +266,15 @@ export function ComposerAiEdit({
   }, []);
   const { panel } = ai;
   if (!panel)
-    return (
-      ai.selection && (
-        <SelectionPill ai={ai} editor={editor} root={root} range={ai.selection} phone={phone} />
-      )
-    );
+    return phone && ai.selection ? (
+      <div
+        className={classNames(css.Docked, css.Phone, css.PhoneSelection)}
+        role="group"
+        aria-label={t('composer.aiEdit.selection')}
+      >
+        <SelectionActions ai={ai} />
+      </div>
+    ) : null;
   const run = () => {
     const instruction = prompt.current?.value.trim();
     ai.submit(instruction ? 'custom' : 'fix', instruction);
@@ -278,7 +284,7 @@ export function ComposerAiEdit({
     // This group handles Escape from its focused children; the group itself is not a tab stop.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <div
-      className={css.Bar}
+      className={classNames(css.Docked, phone && css.Phone, panel.kind === 'prompt' && css.Prompt)}
       role="group"
       aria-label={t('composer.aiEdit.actions.custom')}
       onKeyDown={(event) => {
@@ -312,87 +318,94 @@ export function ComposerAiEdit({
     >
       {panel.kind === 'prompt' ? (
         <>
-          <div className={css.Row}>
-            <Text size="T200" className={css.Status}>
-              {t(panel.selection ? 'composer.aiEdit.selection' : 'composer.aiEdit.draft')}
-            </Text>
-            <Action onClick={() => ai.submit('fix')}>{t('composer.aiEdit.actions.fix')}</Action>
-            <div className={css.Field}>
-              <input
-                ref={focusPrompt}
-                aria-invalid={panel.problem === 'instructionLimit' || undefined}
-                className={css.Input}
-                aria-label={t('composer.aiEdit.placeholder')}
-                placeholder={t('composer.aiEdit.placeholder')}
-              />
-              {ai.showVoice && (
-                <IconButton
-                  type="button"
-                  className={css.Action}
-                  title={voiceLabel}
-                  aria-label={voiceLabel}
-                  size="300"
-                  onClick={ai.speak}
-                >
-                  <Icon size="100" src={Icons.Mic} />
-                </IconButton>
-              )}
-            </div>
-            <Action variant="Primary" fill="Solid" onClick={run}>
+          <div className={css.Command}>
+            <IconSparkles className={css.AccentIcon} size={16} stroke={1.7} aria-hidden />
+            <input
+              ref={focusPrompt}
+              aria-invalid={panel.problem === 'instructionLimit' || undefined}
+              className={css.Input}
+              aria-label={t('composer.aiEdit.placeholder')}
+              placeholder={t('composer.aiEdit.placeholder')}
+            />
+            {ai.showVoice && (
+              <button
+                type="button"
+                className={css.GhostIcon}
+                title={voiceLabel}
+                aria-label={voiceLabel}
+                onClick={ai.speak}
+              >
+                <Icon size="100" src={Icons.Mic} aria-hidden />
+              </button>
+            )}
+            <button type="button" className={css.PrimaryPill} onClick={run}>
               {t('composer.aiEdit.run')}
-            </Action>
-            <IconButton
+            </button>
+            <button
               type="button"
-              className={css.Action}
-              size="300"
+              className={css.GhostIcon}
               aria-label={t('composer.aiEdit.close')}
               onClick={ai.close}
             >
-              <Icon size="100" src={Icons.Cross} />
-            </IconButton>
+              <Icon size="100" src={Icons.Cross} aria-hidden />
+            </button>
           </div>
-          <div className={css.Row}>
+          <div className={css.Presets}>
+            <button type="button" className={css.PresetChip} onClick={() => ai.submit('fix')}>
+              <IconSparkles size={12} stroke={1.8} aria-hidden /> {t('composer.aiEdit.actions.fix')}
+            </button>
             {(Object.keys(presets) as Array<keyof typeof presets>).map((key) => (
-              <Action key={key} onClick={() => ai.submit(key, presets[key])}>
+              <button
+                key={key}
+                type="button"
+                className={css.PresetChip}
+                onClick={() => ai.submit(key, presets[key])}
+              >
                 {t(`composer.aiEdit.actions.${key}`)}
-              </Action>
+              </button>
             ))}
+            <span className={css.Scope}>
+              {t(panel.selection ? 'composer.aiEdit.selection' : 'composer.aiEdit.draft')}
+            </span>
           </div>
           {panel.problem && (
-            <Text size="T300" role="alert">
+            <div className={css.Validation} role="alert">
               {t(`composer.aiEdit.problems.${panel.problem}`)}
-            </Text>
+            </div>
           )}
         </>
       ) : panel.kind === 'review' ? (
         <Review panel={panel} retry={ai.retry} undo={ai.undo} keep={ai.close} />
       ) : (
         <div className={css.Row}>
-          {panel.kind === 'listening' && <span className={css.Listening} aria-hidden />}
-          <Text size="T300" role={panel.kind === 'error' ? 'alert' : 'status'}>
+          <Status error={panel.kind === 'error'} listening={panel.kind === 'listening'}>
             {panel.kind === 'error'
               ? t(`composer.aiEdit.problems.${panel.problem}`)
               : t(`composer.aiEdit.${panel.kind}`)}
-          </Text>
-          <Action ref={cancel} onClick={ai.close}>
-            {t(panel.kind === 'error' ? 'composer.aiEdit.dismiss' : 'composer.aiEdit.cancel')}
-          </Action>
-          {panel.kind === 'listening' && (
-            <Action
-              ref={focusInput}
-              variant="Primary"
-              fill="Solid"
-              onClick={() => {
-                cancel.current?.focus();
-                ai.applyVoice();
-              }}
-            >
-              {t('composer.aiEdit.apply')}
-            </Action>
-          )}
-          {panel.kind === 'error' && panel.retry && (
-            <Action onClick={ai.retry}>{t('composer.aiEdit.retry')}</Action>
-          )}
+          </Status>
+          <div className={css.Actions}>
+            <button type="button" className={css.GhostPill} ref={cancel} onClick={ai.close}>
+              {t(panel.kind === 'error' ? 'composer.aiEdit.dismiss' : 'composer.aiEdit.cancel')}
+            </button>
+            {panel.kind === 'listening' && (
+              <button
+                type="button"
+                className={css.PrimaryPill}
+                ref={focusInput}
+                onClick={() => {
+                  cancel.current?.focus();
+                  ai.applyVoice();
+                }}
+              >
+                {t('composer.aiEdit.apply')}
+              </button>
+            )}
+            {panel.kind === 'error' && panel.retry && (
+              <button type="button" className={css.GhostPill} onClick={ai.retry}>
+                {t('composer.aiEdit.retry')}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
