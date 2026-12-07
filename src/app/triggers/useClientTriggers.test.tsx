@@ -16,13 +16,14 @@ import { directMindroomTransport } from '../computer/mindroomTransport';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { MINDROOM_SERVER_EVENT } from '../computer/agentServer';
 import { useOpenIdBinding } from '../computer/useAgentServers';
-import { ClientConfigProvider } from '../config/useClientConfig';
+import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import {
   clientTriggersOptions,
   invalidateTriggerQueries,
   roomTriggersQueryKey,
+  sidebarRoomTriggersQueryKey,
   useAllRoomTriggers,
   useTriggerInvalidation,
 } from './useClientTriggers';
@@ -96,13 +97,14 @@ const response = (rooms: Record<string, ReturnType<typeof row>>) =>
   new Response(JSON.stringify({ rooms }));
 const makeWrapper = (
   queryClient: QueryClient,
-  client: () => ReturnType<typeof createMatrixClient>
+  client: () => ReturnType<typeof createMatrixClient>,
+  clientConfig: ClientConfig = config
 ) =>
   function Wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>
         <MatrixClientProvider value={client()}>
-          <ClientConfigProvider value={config}>{children}</ClientConfigProvider>
+          <ClientConfigProvider value={clientConfig}>{children}</ClientConfigProvider>
         </MatrixClientProvider>
       </QueryClientProvider>
     );
@@ -273,6 +275,37 @@ it('falls back from one failed direct list to independently attributed Matrix ro
     [b.roomId, '/api/rooms/!b%3Aexample.org/triggers', true],
   ]);
   expect(result.current.has(b.roomId)).toBe(false);
+});
+
+it('opens and refetches a cold room without joining its queued sidebar discovery', async () => {
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!cold:example.org');
+  const queryClient = new QueryClient();
+  const wrapper = makeWrapper(queryClient, () => mx, {});
+  matrixSend.mockImplementation(async (_roomId, _path, init) =>
+    init.background
+      ? new Promise<Response>(() => undefined)
+      : Response.json({ triggers: row(room, 'interactive') })
+  );
+  renderHook(() => useAllRoomTriggers(true), { wrapper });
+  await waitFor(() => expect(matrixSend).toHaveBeenCalledTimes(1));
+
+  const { result } = renderHook(() => useRoomTriggers(room), { wrapper });
+  await waitFor(() => expect(result.current.triggers[0]?.triggerId).toBe('interactive'));
+  await act(async () => {
+    await result.current.refetch();
+  });
+  expect(matrixSend.mock.calls.map(([, , init]) => !!init.background)).toEqual([
+    true,
+    false,
+    false,
+  ]);
+  const sidebarKey = sidebarRoomTriggersQueryKey(
+    mx,
+    `matrix-peer:${encodeURIComponent(room.roomId)}`,
+    room.roomId
+  );
+  expect(queryClient.getQueryState(sidebarKey)?.fetchStatus).toBe('fetching');
 });
 
 it('keeps cached rows while paused without fetching or sharing them with another client', async () => {

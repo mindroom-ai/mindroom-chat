@@ -26,7 +26,7 @@ it('shares room-scoped probes and refreshes the status after the TTL', async () 
   ).resolves.toEqual([available, available]);
   expect(send).toHaveBeenCalledExactlyOnceWith(
     '/api/composer/v1/status?room_id=!room%3Aexample.org',
-    { method: 'GET' }
+    { method: 'GET', timeoutMs: 8_000 }
   );
   clock.mockReturnValue(STATUS_TTL - 1);
   await probeComposerAiStatus(sessions, room, signal());

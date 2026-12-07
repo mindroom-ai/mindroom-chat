@@ -40,6 +40,10 @@ const triggerScope = (mx: MatrixClient) => {
 export const roomTriggersQueryKey = (mx: MatrixClient, apiUrl: string, roomId: string) =>
   [ROOM_TRIGGERS, apiUrl, triggerScope(mx), roomId] as const;
 
+// Background discovery can wait its turn. A room dialog must never join that queued query.
+export const sidebarRoomTriggersQueryKey = (mx: MatrixClient, key: string, roomId: string) =>
+  [...roomTriggersQueryKey(mx, key, roomId), 'sidebar'] as const;
+
 export const triggerCacheOptions = {
   staleTime: 30_000,
   gcTime: 10 * 60_000,
@@ -214,7 +218,7 @@ export const useAllRoomTriggers = (
       const result = direct && byServer.get(direct);
       return {
         ...triggerCacheOptions,
-        queryKey: roomTriggersQueryKey(mx, route.key, roomId),
+        queryKey: sidebarRoomTriggersQueryKey(mx, route.key, roomId),
         enabled: enabled && (!direct || (result?.isError === true && result.data == null)),
         queryFn: ({ signal }: { signal: AbortSignal }) =>
           fetchRoomTriggers(route, roomId, signal, { carrier: 'matrix', background: true }),

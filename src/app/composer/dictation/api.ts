@@ -1,7 +1,11 @@
-import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
+import { isMindroomAbort, MindroomServerError, untilAborted } from '../../computer/clientSessions';
 import { MatrixHttpDiscoveryError } from '../../lib/mindroomRequestError';
 import type { MindroomFetch } from '../../computer/mindroomTransport';
-import { responseTargetKeys } from '../../lib/mindroomHttp';
+import {
+  readMindroomResponse,
+  responseTargetKeys,
+  type MindroomRequestInit,
+} from '../../lib/mindroomHttp';
 import { createDictationRateBudget, type DictationRateBudget } from './dictationRefinement';
 
 const API_PATH = '/api/dictation/v1';
@@ -53,7 +57,8 @@ const refusal = async (response: Response): Promise<DictationApiError> => {
     const text = body.error ?? body.detail;
     if (typeof text === 'string' && text.trim()) message = text.trim().slice(0, 300);
     if (typeof body.code === 'string') code = body.code as DictationRefusalCode;
-  } catch {
+  } catch (error) {
+    if (isMindroomAbort(error)) throw error;
     // Non-JSON response; HTTP status suffices.
   }
   return new DictationApiError(
@@ -74,19 +79,21 @@ export class DictationClient {
     this.rateBudget = getDictationRateBudget(sessions);
   }
 
-  private async sendJson<T>(
+  private sendJson<T>(
     path: string,
-    init: RequestInit,
+    init: MindroomRequestInit,
     onTarget?: (key?: string) => void
   ): Promise<T> {
-    const response = await this.sessions.send(`${API_PATH}${path}`, init);
-    if (!response.ok) throw await refusal(response);
-    onTarget?.(responseTargetKeys.get(response));
-    try {
-      return (await response.json()) as T;
-    } catch {
-      throw new DictationApiError('MindRoom answered with something that is not JSON.', 0);
-    }
+    return readMindroomResponse(this.sessions, `${API_PATH}${path}`, init, async (response) => {
+      if (!response.ok) throw await refusal(response);
+      onTarget?.(responseTargetKeys.get(response));
+      try {
+        return (await response.json()) as T;
+      } catch (error) {
+        if (isMindroomAbort(error)) throw error;
+        throw new DictationApiError('MindRoom answered with something that is not JSON.', 0);
+      }
+    });
   }
 
   status(
@@ -97,7 +104,7 @@ export class DictationClient {
     const query = roomId ? `?room_id=${encodeURIComponent(roomId)}` : '';
     return this.sendJson<DictationStatus>(
       `/status${query}`,
-      { method: 'GET', signal },
+      { method: 'GET', signal, timeoutMs: 8_000 },
       onTarget
     ).then((status) => {
       if (typeof status?.enabled !== 'boolean') {

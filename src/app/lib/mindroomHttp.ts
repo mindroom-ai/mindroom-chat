@@ -30,6 +30,17 @@ export type MindroomFetch = Pick<MindroomCarrier, 'send'> & {
     consume: (response: Response) => Promise<T> | T
   ): Promise<T>;
 };
+/** Let buffered callers share the attempt deadline, while still accepting direct ClientSessions. */
+export const readMindroomResponse = <T>(
+  route: MindroomFetch,
+  path: string,
+  init: MindroomRequestInit,
+  consume: (response: Response) => Promise<T> | T
+): Promise<T> =>
+  route.withResponse
+    ? route.withResponse(path, init, consume)
+    : route.send(path, init).then(consume);
+
 export type MatrixHttpTargetSpec =
   | { scope: 'room'; roomId: string; hintedDeviceIds?: ReadonlyMap<string, string> }
   | { scope: 'agent'; roomId: string; agentUserId: string; hintedDeviceId?: string };

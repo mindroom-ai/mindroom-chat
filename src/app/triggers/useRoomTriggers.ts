@@ -16,6 +16,7 @@ import {
   invalidateTriggerQueries,
   isClientTriggersUnsupported,
   roomTriggersQueryKey,
+  sidebarRoomTriggersQueryKey,
   triggerCacheOptions,
   useTriggerInvalidation,
 } from './useClientTriggers';
@@ -49,6 +50,14 @@ export function useRoomTriggers(room: Room) {
       useFallback ? room.roomId : ''
     ),
     enabled: enabled && useFallback,
+    // Show a completed sidebar answer for a Matrix-only room without waiting on its next fetch.
+    // A hybrid room's interactive request may go to a different (direct) server.
+    placeholderData:
+      transport && !direct
+        ? queryClient.getQueryData<RoomTrigger[] | null>(
+            sidebarRoomTriggersQueryKey(mx, transport.key, room.roomId)
+          )
+        : undefined,
     queryFn: ({ signal }) => (transport ? fetchRoomTriggers(transport, room.roomId, signal) : null),
   });
   useTriggerInvalidation(mx, enabled);

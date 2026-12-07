@@ -82,13 +82,24 @@ export class MindroomTransport {
   };
 
   send(path: string, init: MindroomRequestInit = {}): Promise<Response> {
-    return this.withResponse(path, init, (response) => response);
+    // Like fetch, a raw Response still belongs to its caller after the headers arrive. Do not
+    // replace its signal with a timed one that would be detached while the caller streams it.
+    return this.sendUsing(path, init, (response) => response, false);
   }
 
-  async withResponse<T>(
+  withResponse<T>(
     path: string,
     init: MindroomRequestInit,
     consume: (response: Response) => Promise<T> | T
+  ): Promise<T> {
+    return this.sendUsing(path, init, consume, true);
+  }
+
+  private async sendUsing<T>(
+    path: string,
+    init: MindroomRequestInit,
+    consume: (response: Response) => Promise<T> | T,
+    buffered: boolean
   ): Promise<T> {
     if (init.signal?.aborted) throw cancelled();
     if (this.disposed) throw noDirect();
@@ -96,10 +107,12 @@ export class MindroomTransport {
     const canFallback = this.matrix !== undefined && carrier === undefined;
     if (this.direct && carrier !== 'matrix' && (!canFallback || Date.now() >= this.retryAt)) {
       let signInFailed = false;
+      let received = false;
       const read = isMindroomRead(init.method);
       const requestedTimeout = Number.isFinite(timeoutMs) ? timeoutMs! : undefined;
-      const attemptMs =
-        canFallback && read
+      const attemptMs = !buffered
+        ? undefined
+        : canFallback && read
           ? Math.min(DIRECT_READ_ATTEMPT_MS, requestedTimeout ?? Infinity)
           : requestedTimeout;
       const deadline = attemptMs === undefined ? undefined : abortDeadline(attemptMs, init.signal);
@@ -111,6 +124,7 @@ export class MindroomTransport {
             signInFailed = true;
           }
         );
+        received = true;
         if (this.directOrigin) responseTargetKeys.set(response, this.directOrigin);
         const result = await untilAborted(
           Promise.resolve(consume(response)),
@@ -120,7 +134,11 @@ export class MindroomTransport {
         this.capabilities.activeCarrier = 'direct';
         return result;
       } catch (error) {
-        if (init.signal?.aborted || (isMindroomAbort(error) && !deadline?.expired())) throw error;
+        if (init.signal?.aborted) {
+          if (received && !read) throw cancelled(true);
+          throw error;
+        }
+        if (!deadline?.expired() && (received || isMindroomAbort(error))) throw error;
         const failure = deadline?.expired()
           ? new MindroomServerError('MindRoom direct HTTP request timed out.', 0)
           : error;
@@ -149,22 +167,25 @@ export class MindroomTransport {
     return await consume(response);
   }
 
-  async request<T>(path: string, init?: MindroomRequestInit): Promise<T> {
-    const response = await this.send(path, init);
-    let body: unknown;
-    try {
-      const text = await response.text();
-      body = text ? JSON.parse(text) : undefined;
-    } catch {
-      if (response.ok) throw new MindroomServerError(`MindRoom answered ${path} without JSON.`, 0);
-    }
-    if (!response.ok)
-      throw new MindroomServerError(
-        `MindRoom answered ${response.status} to ${path}.`,
-        response.status,
-        body
-      );
-    return body as T;
+  request<T>(path: string, init: MindroomRequestInit = {}): Promise<T> {
+    return this.withResponse(path, init, async (response) => {
+      let body: unknown;
+      try {
+        const text = await response.text();
+        body = text ? JSON.parse(text) : undefined;
+      } catch (error) {
+        if (isMindroomAbort(error)) throw error;
+        if (response.ok)
+          throw new MindroomServerError(`MindRoom answered ${path} without JSON.`, 0);
+      }
+      if (!response.ok)
+        throw new MindroomServerError(
+          `MindRoom answered ${response.status} to ${path}.`,
+          response.status,
+          body
+        );
+      return body as T;
+    });
   }
 
   async sendNow(path: string, init: MindroomRequestInit): Promise<void> {

@@ -1,5 +1,5 @@
 import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
-import type { MindroomFetch } from '../../computer/mindroomTransport';
+import { readMindroomResponse, type MindroomFetch } from '../../lib/mindroomHttp';
 
 const API = '/api/composer/v1';
 export const STATUS_TTL = 5 * 60_000;
@@ -21,19 +21,25 @@ export type Rewrite = {
 
 export const rewrite = async (sessions: MindroomFetch, request: Rewrite, signal: AbortSignal) => {
   signal.throwIfAborted();
-  const response = await sessions.send(`${API}/rewrite`, {
-    method: 'POST',
-    timeoutMs: 70_000,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-    signal,
-  });
-  if (!response.ok) throw new MindroomServerError('AI edit request failed.', response.status);
-  const result = (await response.json()) as { text: string; model: string };
-  if (typeof result?.text !== 'string' || typeof result.model !== 'string') {
-    throw new Error('Invalid AI edit response.');
-  }
-  return result;
+  return readMindroomResponse(
+    sessions,
+    `${API}/rewrite`,
+    {
+      method: 'POST',
+      timeoutMs: 70_000,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+      signal,
+    },
+    async (response) => {
+      if (!response.ok) throw new MindroomServerError('AI edit request failed.', response.status);
+      const result = (await response.json()) as { text: string; model: string };
+      if (typeof result?.text !== 'string' || typeof result.model !== 'string') {
+        throw new Error('Invalid AI edit response.');
+      }
+      return result;
+    }
+  );
 };
 
 // null means disabled/unsupported; undefined means retry while the room is still open.
@@ -53,21 +59,24 @@ const fetchStatus = async (
   roomId: string | undefined
 ): Promise<StatusProbe> => {
   try {
-    const response = await sessions.send(
+    return await readMindroomResponse(
+      sessions,
       `${API}/status${roomId ? `?room_id=${encodeURIComponent(roomId)}` : ''}`,
-      { method: 'GET' }
+      { method: 'GET', timeoutMs: 8_000 },
+      async (response) => {
+        if (!response.ok) return statusUnavailable(response.status) ? null : undefined;
+        const status = (await response.json()) as ComposerAiStatus;
+        if (
+          status?.enabled === true &&
+          Number.isInteger(status.max_text_chars) &&
+          status.max_text_chars > 0 &&
+          Number.isInteger(status.max_instruction_chars) &&
+          status.max_instruction_chars > 0
+        )
+          return status;
+        return null;
+      }
     );
-    if (!response.ok) return statusUnavailable(response.status) ? null : undefined;
-    const status = (await response.json()) as ComposerAiStatus;
-    if (
-      status?.enabled === true &&
-      Number.isInteger(status.max_text_chars) &&
-      status.max_text_chars > 0 &&
-      Number.isInteger(status.max_instruction_chars) &&
-      status.max_instruction_chars > 0
-    )
-      return status;
-    return null;
   } catch (error) {
     return error instanceof MindroomServerError && statusUnavailable(error.status)
       ? null

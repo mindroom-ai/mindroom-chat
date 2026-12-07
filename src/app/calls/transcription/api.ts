@@ -1,6 +1,8 @@
-import { MindroomServerError } from '../../lib/mindroomRequestError';
+import { isMindroomAbort, MindroomServerError } from '../../lib/mindroomRequestError';
 import {
   responseCarrier,
+  readMindroomResponse,
+  type MindroomFetch,
   type MindroomCarrierKind,
   type MindroomRequestInit,
 } from '../../lib/mindroomHttp';
@@ -88,7 +90,8 @@ const refusal = async (response: Response): Promise<TranscriptionApiError> => {
     const text = body.error ?? body.detail;
     if (typeof text === 'string' && text.trim()) message = text.trim().slice(0, 300);
     if (typeof body.code === 'string') code = body.code as RefusalCode;
-  } catch {
+  } catch (error) {
+    if (isMindroomAbort(error)) throw error;
     // Not JSON: the status says enough.
   }
   return new TranscriptionApiError(
@@ -100,8 +103,7 @@ const refusal = async (response: Response): Promise<TranscriptionApiError> => {
 };
 
 /** MindRoom's call transcript routes for the signed-in person, sent with their client session. */
-export type TranscriptionRoutes = {
-  send(path: string, init: MindroomRequestInit): Promise<Response>;
+export type TranscriptionRoutes = MindroomFetch & {
   sendNow(path: string, init: MindroomRequestInit): Promise<void>;
 };
 
@@ -115,20 +117,22 @@ export class TranscriptionClient {
   }
 
   /** Sends a call route with the session for its JSON. */
-  private async sendJson<T>(
+  private sendJson<T>(
     path: string,
     init: MindroomRequestInit,
     onAnswer?: (response: Response) => void
   ): Promise<T> {
-    const response = await this.sessions.send(`${API_PATH}${path}`, init);
-    if (!response.ok) throw await refusal(response);
-    try {
-      const body = (await response.json()) as T;
-      onAnswer?.(response);
-      return body;
-    } catch {
-      throw new TranscriptionApiError('MindRoom answered with something that is not JSON.', 0);
-    }
+    return readMindroomResponse(this.sessions, `${API_PATH}${path}`, init, async (response) => {
+      if (!response.ok) throw await refusal(response);
+      try {
+        const body = (await response.json()) as T;
+        onAnswer?.(response);
+        return body;
+      } catch (error) {
+        if (isMindroomAbort(error)) throw error;
+        throw new TranscriptionApiError('MindRoom answered with something that is not JSON.', 0);
+      }
+    });
   }
 
   /**

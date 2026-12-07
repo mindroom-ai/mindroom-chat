@@ -125,14 +125,21 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const supported = isDictationSupported(microphonePriority);
   const roomServer = useRoomMindroomServer(mx, roomId ?? '');
   const computerUrls = useComputerApiUrls();
-  const sessions =
-    supported && !roomServer.pending
-      ? (roomServer.transport ?? directMindroomTransport(mx, computerUrls.urls[0]))
+  const roomRoute = supported && !roomServer.pending ? roomServer.transport : undefined;
+  // A speculative Matrix route must not mask the user's existing HTTP fallback. Only a failed
+  // hello (not an outage after discovery, or a refusal from the room's server) hands off to it.
+  const needsFallback =
+    !roomRoute ||
+    (!roomRoute.directOrigin && readCachedDictationReason(roomRoute, roomId) === 'no-peer');
+  const fallback =
+    supported && !roomServer.pending && needsFallback
+      ? directMindroomTransport(mx, computerUrls.urls[0])
       : undefined;
+  const sessions = fallback ?? roomRoute;
   const apiUrl = sessions?.directOrigin;
-  const discoveryPending = roomServer.pending || (computerUrls.pending && !sessions);
+  const discoveryPending = roomServer.pending || (needsFallback && computerUrls.pending);
   const discoveryUnavailable = Boolean(
-    (roomServer.unavailable && !apiUrl) || (computerUrls.unavailable && !sessions)
+    (roomServer.unavailable && !apiUrl) || (needsFallback && computerUrls.unavailable && !fallback)
   );
 
   const [retryTick, setRetryTick] = useState(0);

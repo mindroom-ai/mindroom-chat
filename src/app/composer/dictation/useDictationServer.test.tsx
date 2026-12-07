@@ -294,6 +294,36 @@ describe('useDictationServer', () => {
     }
   );
 
+  it('probes the configured direct fallback after a Matrix-only room does not answer hello', async () => {
+    installNativeIOSAudio();
+    const { mx, onHello } = setupMatrixHttp();
+    vi.mocked(mx.getRoom).mockRestore();
+    const roomId = '!old-agent:example.org';
+    await addRoom(mx, { roomId, members: [VIEWER, httpAgent] });
+    onHello.mockImplementation(() => undefined);
+    const store = createStore();
+    const origin = 'https://personal.example';
+    store.set(getComputerServicePreferenceAtom(VIEWER), origin);
+    vi.useFakeTimers();
+    const { result } = renderServerHook(mx, { roomId, store });
+    await flushEffects();
+    await act(async () => vi.dynamicImportSettled());
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(onHello).toHaveBeenCalled();
+    expect(state.send).not.toHaveBeenCalled();
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+
+    await act(async () => vi.advanceTimersByTimeAsync(6_000));
+    expect(state.send).toHaveBeenCalledTimes(1);
+    expect(getNativeIOSSpeechAvailability).not.toHaveBeenCalled();
+    expect(result.current).toMatchObject({
+      mode: 'server',
+      confirmed: true,
+      apiUrl: origin,
+      originTargetKey: origin,
+    });
+  });
+
   it('shows Dictate only with Built-in mic priority when iOS has no browser capture or server', async () => {
     installMediaCapabilities(false);
     installNativeIOSAudio();

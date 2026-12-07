@@ -2,6 +2,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
+import { ClientSessions } from '../../computer/clientSessions';
+import { MindroomTransport } from '../../computer/mindroomTransport';
 import { agentProfilePath, useAgentProfile } from './useAgentProfile';
 
 const server = vi.hoisted((): { apiUrl: string | undefined; pending: boolean } => ({
@@ -12,7 +14,10 @@ const send = vi.hoisted(() => vi.fn<(path: string, init: RequestInit) => Promise
 
 const client = vi.hoisted(() => ({}));
 const useAgentMindroomServer = vi.hoisted(() => {
-  const routes = new Map<string, { key: string; send: typeof send }>();
+  const routes = new Map<
+    string,
+    Pick<MindroomTransport, 'key' | 'send' | 'withResponse'> | { key: string; send: typeof send }
+  >();
   return vi.fn((..._args: unknown[]) => {
     const key = server.apiUrl;
     const transport = key ? (routes.get(key) ?? { key, send }) : undefined;
@@ -104,6 +109,38 @@ describe('useAgentProfile', () => {
     });
     expect(signals[1]!.aborted).toBe(true);
     expect(stalled.result.current.status).toBe('none');
+  });
+
+  it('stops loading when a direct profile body stalls after the headers', async () => {
+    vi.useFakeTimers();
+    const apiUrl = 'https://mindroom.example';
+    const fetchProfile = vi.fn(async (url: RequestInfo | URL) =>
+      String(url).endsWith('/api/client-sessions')
+        ? Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
+        : new Response(new ReadableStream({}))
+    );
+    const sessions = new ClientSessions({
+      apiUrl,
+      getOpenIdToken: async () => ({
+        access_token: 'fixture',
+        token_type: 'Bearer',
+        matrix_server_name: 'example.org',
+        expires_in: 60,
+      }),
+      request: fetchProfile,
+    });
+    const transport = new MindroomTransport(apiUrl, apiUrl, sessions);
+    useAgentMindroomServer.mockReturnValue({ apiUrl, pending: false, transport });
+    try {
+      const { result } = open();
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(fetchProfile).toHaveBeenCalledTimes(2);
+      expect(result.current.status).toBe('loading');
+      await act(async () => vi.advanceTimersByTimeAsync(8_000));
+      expect(result.current.status).toBe('none');
+    } finally {
+      useAgentMindroomServer.mockReset();
+    }
   });
 
   it('hides the profile at once when either side leaves or the server is no longer trusted', async () => {

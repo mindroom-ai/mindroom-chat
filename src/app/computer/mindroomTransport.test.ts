@@ -157,10 +157,34 @@ it('does not replay a mutation whose direct dispatch timed out', async () => {
       new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))
   );
   const settled = expect(
-    transport.send(PATH, { method: 'POST', timeoutMs: 8_000 })
+    transport.withResponse(PATH, { method: 'POST', timeoutMs: 8_000 }, (res) => res.text())
   ).rejects.toMatchObject({ name: 'MindroomServerError', status: 0, outcomeUnknown: true });
   await vi.advanceTimersByTimeAsync(8_000);
   await settled;
   expect(target).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('preserves caller abort after raw direct response headers without backoff or failover', async () => {
+  const { target, transport, send } = fake();
+  target.mockImplementationOnce(
+    async (init) =>
+      new Response(
+        new ReadableStream({
+          start(stream) {
+            init?.signal?.addEventListener('abort', () => stream.error(init.signal!.reason), {
+              once: true,
+            });
+          },
+        })
+      )
+  );
+  const caller = new AbortController();
+  const response = await transport.send(PATH, { signal: caller.signal });
+  expect(target.mock.calls[0]?.[0]?.signal).toBe(caller.signal);
+  const body = response.text();
+  caller.abort();
+  await expect(body).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
   expect(send).not.toHaveBeenCalled();
 });

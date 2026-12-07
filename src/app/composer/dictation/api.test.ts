@@ -32,12 +32,14 @@ describe('DictationClient', () => {
     expect(send).toHaveBeenLastCalledWith('/api/dictation/v1/status', {
       method: 'GET',
       signal: undefined,
+      timeoutMs: 8_000,
     });
 
     await client.status('!room:example.org');
     expect(send).toHaveBeenLastCalledWith('/api/dictation/v1/status?room_id=!room%3Aexample.org', {
       method: 'GET',
       signal: undefined,
+      timeoutMs: 8_000,
     });
   });
 

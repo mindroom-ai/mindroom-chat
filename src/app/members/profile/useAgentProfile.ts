@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { useAgentMindroomServer } from '../../computer/useAgentMindroomServer';
+import { readMindroomResponse } from '../../lib/mindroomHttp';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { parseAgentProfile, type AgentProfile } from './agentProfile';
 
@@ -47,12 +48,13 @@ export const useAgentProfile = (room: Room, agentUserId: string): AgentProfileSt
     let open = true;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    void transport
-      // An older backend has no such route (404), and an agent the person may not use is refused (403).
-      .send(path, { signal: controller.signal, redirect: 'error' })
-      .then(async (response) =>
-        response.ok ? parseAgentProfile(await response.json()) : undefined
-      )
+    // An older backend has no such route (404), and an agent the person may not use is refused (403).
+    void readMindroomResponse(
+      transport,
+      path,
+      { signal: controller.signal, timeoutMs: TIMEOUT_MS, redirect: 'error' },
+      async (response) => (response.ok ? parseAgentProfile(await response.json()) : undefined)
+    )
       .catch(() => undefined)
       .then((profile) => open && setAnswer({ key, profile }))
       .finally(() => clearTimeout(timer));

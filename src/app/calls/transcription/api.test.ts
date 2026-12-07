@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionError, HTTPError, type IOpenIDToken } from 'matrix-js-sdk';
 import { ClientSessions } from '../../computer/clientSessions';
+import { pollLiveCall } from './liveCallPoll';
 import { MindroomTransport } from '../../computer/mindroomTransport';
 import { matrixPeerKey, responseTargetKeys } from '../../lib/mindroomHttp';
 import {
@@ -352,6 +353,38 @@ describe('TranscriptionClient routes', () => {
       signal,
       signal,
     ]);
+  });
+
+  it('advances the live poll when a direct response stalls after its headers', async () => {
+    const server = fakeServer();
+    server.route
+      .mockImplementationOnce(() => new Response(new ReadableStream({})))
+      .mockImplementation(() => json({ call: CALL, lines: [], names: {} }));
+    const sessions = new ClientSessions({
+      apiUrl: API_URL,
+      getOpenIdToken: async () => TOKEN,
+      request: server.request,
+    });
+    const transport = new MindroomTransport(API_URL, API_URL, sessions);
+    const caller = new AbortController();
+    const onLive = vi.fn(() => caller.abort());
+    const onFailure = vi.fn();
+    const finished = pollLiveCall(
+      new TranscriptionClient(transport),
+      ROOM_ID,
+      2_000,
+      caller.signal,
+      onLive,
+      onFailure
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'AbortError' })
+    );
+    await vi.advanceTimersByTimeAsync(2_000);
+    await finished;
+    expect(onLive).toHaveBeenCalledTimes(1);
+    expect(server.calls()).toHaveLength(2);
   });
 
   it('pauses and resumes the call, and reads the live call after a line', async () => {
