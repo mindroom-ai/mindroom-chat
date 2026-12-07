@@ -1,13 +1,10 @@
 import {
   type ReactNode,
-  type RefObject,
   use,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useReducer,
-  useRef,
   useState,
 } from 'react';
 import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
@@ -19,8 +16,6 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getMemberDisplayName } from '../../matrix/room';
 import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
-import { PAGE_ZOOM_DEFAULT, settingsAtom } from '../../preferences/settings';
-import { useSetting } from '../../preferences/useSetting';
 import { ThemeKind, useTheme } from '../../theme/useTheme';
 import { ownDirectionLine } from '../../ui/directional';
 import { TipButton } from '../../ui/TipButton';
@@ -30,180 +25,17 @@ import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToo
 import { useCanvasPage } from './useCanvasPage';
 import { useCanvasSavedState } from './useCanvasSavedState';
 import { useCanvasStateShare } from './useCanvasStateShare';
-import { useCanvasFrame } from './canvasFrame';
 import { useCanvasHost } from './useCanvasHost';
 import { CanvasAnswerBar } from './CanvasAnswerBar';
 import { CanvasPageErrors } from './CanvasPageErrors';
 import { CanvasUpdateNotice } from './CanvasUpdateNotice';
 import { readCanvasTheme } from './canvasTheme';
 import * as css from './canvasHost.css';
-import {
-  buildCanvasDocument,
-  canvasDocumentKey,
-  canvasFrameWindow,
-  CANVAS_ESCAPE_MESSAGE,
-  CANVAS_WRAPPER_SANDBOX,
-  CANVAS_PERMISSIONS,
-  clampInlineCanvasHeight,
-  inlineCanvasWindowHeight,
-  RAW_COLOR_SCHEME,
-  readCanvasSize,
-} from './canvasDocument';
+import { buildCanvasDocument, canvasDocumentKey } from './canvasDocument';
+import { SizedInlineCanvasFrame } from './SizedInlineCanvasFrame';
+import { inlineCanvasHeightKey } from './inlineCanvasHeightCache';
 
 type CanvasAction = Extract<ChatUiAction, { action: 'show_canvas' }>;
-
-/** How much a page scales for page zoom and, when it sets `width`, to fit its column. */
-export const inlineCanvasScale = (column: number, width: number | undefined, zoom = 1): number => {
-  if (width === undefined) return zoom;
-  return column <= 0 ? zoom : Math.min(zoom, column / width);
-};
-
-/** A page that keeps escaping its frame, such as one that navigates as it loads, stops reloading. */
-const MAX_ESCAPE_RELOADS = 3;
-
-const MAX_REMEMBERED_HEIGHTS = 128;
-const inlineCanvasHeights = new Map<string, number>();
-export const clearInlineCanvasHeightCache = (): void => inlineCanvasHeights.clear();
-
-function SizedFrame({
-  doc,
-  title,
-  width,
-  raw,
-  frameRef,
-  onRestart,
-}: {
-  doc: string;
-  title: string;
-  width?: number;
-  raw: boolean;
-  /** The page's host, which reads its other messages, follows this frame. */
-  frameRef?: RefObject<HTMLIFrameElement | null>;
-  /** The page escaped and starts again; its host builds it again from what it saved since. */
-  onRestart?: () => void;
-}) {
-  const { t } = useTranslation();
-  const [pageZoom] = useSetting(settingsAtom, 'pageZoom');
-  const zoom = pageZoom / PAGE_ZOOM_DEFAULT;
-  const box = useRef<HTMLDivElement>(null);
-  const ownFrame = useRef<HTMLIFrameElement>(null);
-  const frame = frameRef ?? ownFrame;
-  const heightKey = useMemo(
-    () => `${canvasDocumentKey(doc)}:${width ?? 'fluid'}:${raw ? 'raw' : 'themed'}`,
-    [doc, width, raw]
-  );
-  const [reported, setReported] = useState(() => inlineCanvasHeights.get(heightKey));
-  const [column, setColumn] = useState(0);
-  const [reloads, setReloads] = useState(0);
-  const restart = useRef(onRestart);
-  restart.current = onRestart;
-  const loaded = useRef(new WeakSet<HTMLIFrameElement>());
-  const handleLoad = useCallback(() => {
-    const el = frame.current;
-    if (!el) return;
-    if (!loaded.current.has(el)) {
-      loaded.current.add(el);
-      return;
-    }
-    setReloads((count) => count + 1);
-    restart.current?.();
-  }, [frame]);
-  const { generation, ...frameProps } = useCanvasFrame(doc, frame, handleLoad);
-  // Load-based wrapper-escape detection applies only to the desktop `/canvas-frame.html` path;
-  // on web/phone a `srcDoc` update on the same iframe fires `load` again and is not an escape.
-  const iframeProps = 'src' in frameProps ? frameProps : { srcDoc: frameProps.srcDoc };
-  useEffect(() => {
-    // Size and escapes only; a page's host, when it has one, reads the rest.
-    const receive = (event: MessageEvent) => {
-      if (
-        event.source === frame.current?.contentWindow &&
-        event.origin === 'null' &&
-        event.data?.type === CANVAS_ESCAPE_MESSAGE
-      ) {
-        // The page tried to load something else, such as a link it was clicked on: start it again.
-        setReloads((count) => count + 1);
-        restart.current?.();
-        return;
-      }
-      const size = readCanvasSize(event, canvasFrameWindow(frame.current));
-      if (size === undefined) return;
-      const height = clampInlineCanvasHeight(size);
-      inlineCanvasHeights.delete(heightKey);
-      inlineCanvasHeights.set(heightKey, height);
-      if (inlineCanvasHeights.size > MAX_REMEMBERED_HEIGHTS)
-        inlineCanvasHeights.delete(inlineCanvasHeights.keys().next().value!);
-      setReported(height);
-    };
-    window.addEventListener('message', receive);
-    return () => window.removeEventListener('message', receive);
-  }, [frame, heightKey]);
-  // A website preview (raw, or with its own width) is laid out in a browser window of a fixed height,
-  // 16:10 of its width, so its viewport never depends on its content; the box shows as much of the
-  // window as the page fills and the rest scrolls inside it. A themed page's frame fits its content.
-  const preview = raw || width !== undefined;
-  const stopped = reloads > MAX_ESCAPE_RELOADS;
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (!preview || stopped || !element) return undefined;
-    setColumn(element.clientWidth);
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setColumn(entry.contentRect.width);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [preview, stopped]);
-  if (stopped)
-    return (
-      <Box direction="Column" alignItems="Start" gap="100">
-        <Text size="T300" role="alert">
-          {t('mindroomUi.canvas.escaped')}
-        </Text>
-        <Button
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          radii="300"
-          onClick={() => setReloads(0)}
-        >
-          <Text size="B300">{t('mindroomUi.canvas.reload')}</Text>
-        </Button>
-      </Box>
-    );
-  // A page with its own viewport width renders at that width and shrinks to the column, so a
-  // desktop layout keeps its desktop breakpoint; the frame's box takes the scaled height.
-  const scale = inlineCanvasScale(column, width, zoom);
-  const logicalWidth = width ?? (column > 0 ? column / zoom : 0);
-  const limit = inlineCanvasWindowHeight(logicalWidth);
-  const frameHeight = preview ? limit : (reported ?? 160);
-  const shown = preview ? Math.min(reported ?? limit, limit) : frameHeight;
-  return (
-    // A preview is placed, not read: it starts at the left edge in every language, so its scale's
-    // origin and its overflow stay on the same side.
-    <div ref={box} dir="ltr" style={{ height: shown * scale, overflow: 'hidden' }}>
-      <iframe
-        key={`${reloads}:${generation}`}
-        ref={frame}
-        title={title}
-        {...iframeProps}
-        sandbox={CANVAS_WRAPPER_SANDBOX}
-        allow={CANVAS_PERMISSIONS}
-        referrerPolicy="no-referrer"
-        style={{
-          width: width === undefined ? (zoom === 1 ? '100%' : `${100 / zoom}%`) : width,
-          height: frameHeight,
-          display: 'block',
-          border: 0,
-          // A raw page is a page in a browser: its canvas is white until its own CSS says otherwise.
-          background: raw ? '#fff' : undefined,
-          colorScheme: raw ? RAW_COLOR_SCHEME : undefined,
-          transform: scale === 1 ? undefined : `scale(${scale})`,
-          // eslint-disable-next-line no-restricted-syntax -- the box above is dir=ltr on purpose.
-          transformOrigin: 'top left',
-        }}
-      />
-    </div>
-  );
-}
 
 const useInlineCanvasTheme = () => {
   const appTheme = useTheme();
@@ -242,10 +74,10 @@ type InlineCanvasProps = {
 };
 
 /** A page that only shows: no answers, saved state or error reports. */
-function PassiveInlineCanvas({ mx, room, action, libraries, remote }: InlineCanvasProps) {
+function PassiveInlineCanvas({ mx, action, libraries, remote }: InlineCanvasProps) {
   const { colorScheme, theme } = useInlineCanvasTheme();
   const [attempt, setAttempt] = useState(0);
-  const page = useCanvasPage(mx, room.roomId, action.revisionEventId, action.canvas, attempt);
+  const page = useCanvasPage(mx, action.event, action.revisionEventId, action.canvas, attempt);
   const html = page.status === 'ready' ? page.html : undefined;
   const doc = useMemo(
     () =>
@@ -286,9 +118,11 @@ function PassiveInlineCanvas({ mx, room, action, libraries, remote }: InlineCanv
         onRetry={() => setAttempt((count) => count + 1)}
       />
     );
+  const documentKey = canvasDocumentKey(doc);
   return (
-    <SizedFrame
-      key={`${action.revisionEventId}:${canvasDocumentKey(doc)}`}
+    <SizedInlineCanvasFrame
+      key={`${action.revisionEventId}:${documentKey}`}
+      heightKey={inlineCanvasHeightKey(documentKey, action.canvas.width, action.canvas.raw)}
       doc={doc}
       title={action.canvas.title}
       width={action.canvas.width}
@@ -314,7 +148,7 @@ function InteractiveInlineCanvas({
   const { t } = useTranslation();
   const [attempt, setAttempt] = useState(0);
   const [restarts, setRestarts] = useState(0);
-  const page = useCanvasPage(mx, room.roomId, action.revisionEventId, action.canvas, attempt);
+  const page = useCanvasPage(mx, action.event, action.revisionEventId, action.canvas, attempt);
   // The panel's key, so the panel opens where the page in the thread left off.
   const saved = useCanvasSavedState(mx, action.eventId);
   // Only the requester runs the page here, and only their copy may reach the agent.
@@ -375,22 +209,29 @@ function InteractiveInlineCanvas({
           {t('mindroomUi.canvas.sharedNotice', { agent: agentName })}
         </Text>
       )}
-      {displayed.status ? (
-        <PageStatus
-          failed={displayed.status === 'failed'}
-          onRetry={() => setAttempt((count) => count + 1)}
-        />
+      {displayed.status === 'failed' ? (
+        <PageStatus failed onRetry={() => setAttempt((count) => count + 1)} />
       ) : (
-        <SizedFrame
+        <SizedInlineCanvasFrame
           // A restart builds a new document but keeps the frame's count of escapes.
           key={displayed.revisionEventId}
+          // Restoring saved state can change the iframe HTML, not the revision being restored.
+          heightKey={inlineCanvasHeightKey(
+            `interactive:${displayed.revisionEventId}`,
+            displayed.width,
+            displayed.raw
+          )}
           frameRef={host.frameRef}
           onRestart={() => setRestarts((count) => count + 1)}
-          doc={host.doc}
+          doc={displayed.status ? undefined : host.doc}
           title={displayed.title}
           width={displayed.width}
           raw={displayed.raw === true}
-        />
+        >
+          {displayed.status && (
+            <PageStatus failed={false} onRetry={() => setAttempt((count) => count + 1)} />
+          )}
+        </SizedInlineCanvasFrame>
       )}
       <CanvasAnswerBar host={host} room={room} agentName={agentName} shared={false} inline />
     </Box>

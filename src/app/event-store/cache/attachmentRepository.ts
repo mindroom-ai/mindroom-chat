@@ -26,12 +26,13 @@ import {
   collectEventAttachments,
   AUTO_MEDIA_MAX_BYTES,
   BACKGROUND_IMAGE_MAX_BYTES,
-  isBackgroundImageAttachment,
+  isBackgroundMediaAttachment,
   type BackgroundAttachmentTier,
   type EventAttachment,
   ESSENTIAL_BODY_MAX_BYTES,
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
+import { MAX_CANVAS_DOCUMENT_BYTES } from '../../matrix/protocol/chatUiProtocol';
 
 export type CachedAttachmentSource = {
   owner?: EventAttachmentOwner;
@@ -331,7 +332,7 @@ export const clearAttachmentRepositoryMemory = (): void => {
 
 export type PrefetchEventAttachmentsOptions = {
   includeAllMedia?: boolean;
-  tier?: BackgroundAttachmentTier;
+  tier?: BackgroundAttachmentTier | 'message-content';
   skipEvictionCheck?: boolean;
   /** Returning false ends the batch without checking the remaining attachments. */
   canDownload?: () => Promise<boolean>;
@@ -345,10 +346,11 @@ export const getAttachmentDownloadMaxBytes = (
   attachment: EventAttachment,
   { tier, includeAllMedia }: Pick<PrefetchEventAttachmentsOptions, 'tier' | 'includeAllMedia'>
 ): number | undefined | false => {
-  if (tier === 'images')
-    return isBackgroundImageAttachment(attachment) ? BACKGROUND_IMAGE_MAX_BYTES : false;
+  if (attachment.tier === 'canvas') return tier === 'essential' ? false : MAX_CANVAS_DOCUMENT_BYTES;
+  if (tier === 'media')
+    return isBackgroundMediaAttachment(attachment) ? BACKGROUND_IMAGE_MAX_BYTES : false;
   if (attachment.essential) return ESSENTIAL_BODY_MAX_BYTES;
-  if (tier === 'essential' || !(attachment.autoDownload || includeAllMedia)) return false;
+  if (tier || !(attachment.autoDownload || includeAllMedia)) return false;
   return includeAllMedia ? undefined : AUTO_MEDIA_MAX_BYTES;
 };
 

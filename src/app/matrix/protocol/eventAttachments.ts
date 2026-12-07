@@ -1,15 +1,15 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { describeMatrixEventRevision } from '../eventRevision';
 import type { IEncryptedFile } from '../types/common';
-import { readUploadedCanvasDocument } from './chatUiProtocol';
+import { MAX_CANVAS_DOCUMENT_BYTES, readUploadedCanvasDocument } from './chatUiProtocol';
 import { getLongTextSource } from './longText';
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from './inlineMedia';
 
 export const ESSENTIAL_BODY_MAX_BYTES = 32 * 1024 * 1024;
 export const AUTO_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
 export const BACKGROUND_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
-export type AttachmentTier = 'essential' | 'images' | 'files';
-export type BackgroundAttachmentTier = Exclude<AttachmentTier, 'files'>;
+export type AttachmentTier = 'essential' | 'canvas' | 'images' | 'files';
+export type BackgroundAttachmentTier = 'essential' | 'media';
 export type EventAttachment = {
   tier: AttachmentTier;
   size?: number;
@@ -21,10 +21,11 @@ export type EventAttachment = {
   maxBytes?: number;
   autoDownload: boolean;
 };
-export const isBackgroundImageAttachment = (attachment: EventAttachment): boolean =>
-  attachment.tier === 'images' &&
-  attachment.size !== undefined &&
-  attachment.size <= BACKGROUND_IMAGE_MAX_BYTES;
+export const isBackgroundMediaAttachment = (attachment: EventAttachment): boolean =>
+  attachment.tier === 'canvas' ||
+  (attachment.tier === 'images' &&
+    attachment.size !== undefined &&
+    attachment.size <= BACKGROUND_IMAGE_MAX_BYTES);
 
 export type EventAttachmentOwner = {
   roomId: string;
@@ -160,12 +161,13 @@ export const collectEventAttachments = (
         encryptedFile: typeof encryptedFile.url === 'string' ? (file as IEncryptedFile) : undefined,
         mimeType: typeof info.mimetype === 'string' ? info.mimetype : undefined,
         essential: false,
+        ...(tier === 'canvas' ? { maxBytes: MAX_CANVAS_DOCUMENT_BYTES } : {}),
         autoDownload: size !== undefined && size <= AUTO_MEDIA_MAX_BYTES,
       });
     };
     const document = readUploadedCanvasDocument(content);
     if (document)
-      add('files', document.mxcUrl, document.encryptedFile, {
+      add('canvas', document.mxcUrl, document.encryptedFile, {
         mimetype: 'text/html',
         size: document.size,
       });

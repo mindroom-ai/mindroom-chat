@@ -1,4 +1,5 @@
 import type { EventTimelineSet, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { afterNextPaint } from '../../lib/nextPaint';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
@@ -7,6 +8,8 @@ import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments'
 import { readUploadedCanvasDocument } from '../../matrix/protocol/chatUiProtocol';
 import {
   getCachedCanvasDocument,
+  getCanvasDocumentCacheKey,
+  MAX_CACHED_CANVAS_PAGES,
   hydrateCachedCanvasDocument,
 } from '../../messages/canvas/useCanvasPage';
 import {
@@ -62,12 +65,12 @@ export const getTailLongTextSources = (
 /** Warm the rows outside the paint gate, favoring those nearest the tail. */
 export const warmThreadContentCache = async (
   mx: MatrixClient,
-  roomId: string,
   rows: readonly MatrixEvent[],
   timelineSet: Pick<EventTimelineSet, 'relations'> | undefined,
   signal: AbortSignal
 ): Promise<void> => {
   function* coldLoads() {
+    const canvasPages = new Set<string>();
     for (let index = rows.length - 1; index >= 0 && !signal.aborted; index -= 1) {
       const row = rows[index]!;
       const eventId = row.getId();
@@ -79,10 +82,16 @@ export const warmThreadContentCache = async (
         const owner = getEventAttachmentOwner(edit ?? row, row);
         yield () => hydrateCachedLongText(mx, { ...source, owner }, signal);
       }
+      // Loading more than this (including already warm pages) would evict the tail again.
+      if (canvasPages.size >= MAX_CACHED_CANVAS_PAGES) continue;
       const document = readUploadedCanvasDocument(content);
-      if (document && getCachedCanvasDocument(mx, document) === undefined) {
-        yield () =>
-          hydrateCachedCanvasDocument(mx, roomId, edit?.getId() ?? eventId, document, signal);
+      if (!document) continue;
+      const key = getCanvasDocumentCacheKey(document);
+      if (canvasPages.has(key)) continue;
+      canvasPages.add(key);
+      if (getCachedCanvasDocument(mx, document) === undefined) {
+        const owner = getEventAttachmentOwner(edit ?? row, row);
+        yield () => hydrateCachedCanvasDocument(mx, owner, document, signal);
       }
     }
   }
@@ -97,6 +106,31 @@ export const warmThreadContentCache = async (
       }
     })
   );
+};
+
+/** Cache, SDK bootstrap and history can all provide rows. Run one worker pool at a time. */
+export const createThreadContentWarmup = (
+  warm: (signal: AbortSignal) => Promise<void> | undefined,
+  onError: () => void
+) => {
+  const controller = new AbortController();
+  let cancelScheduled: (() => void) | undefined;
+  let work = Promise.resolve();
+  return {
+    schedule: () => {
+      if (controller.signal.aborted || cancelScheduled) return;
+      cancelScheduled = afterNextPaint(() => {
+        cancelScheduled = undefined;
+        work = work
+          .then(() => (controller.signal.aborted ? undefined : warm(controller.signal)))
+          .catch(onError);
+      });
+    },
+    cancel: () => {
+      cancelScheduled?.();
+      controller.abort();
+    },
+  };
 };
 
 /**

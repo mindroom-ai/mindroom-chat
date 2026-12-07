@@ -11,7 +11,9 @@ import {
 } from '../../matrix/protocol/longText';
 import {
   clearCanvasPageCache,
+  getCachedCanvasDocument,
   hydrateCachedCanvasDocument,
+  MAX_CACHED_CANVAS_PAGES,
 } from '../../messages/canvas/useCanvasPage';
 import {
   createThreadFirstPaintGate,
@@ -150,29 +152,29 @@ describe('createThreadFirstPaintGate', () => {
   });
 });
 
+const canvasDoc = (index: number) => ({ mxcUrl: `mxc://example.org/canvas-${index}`, size: 12 });
+const canvasReply = (index: number) => {
+  const { mxcUrl, size } = canvasDoc(index);
+  return new MatrixEvent({
+    ...reply(index).event,
+    content: {
+      ...reply(index).getContent(),
+      msgtype: 'm.notice',
+      'io.mindroom.ui_action': {
+        version: 1,
+        action: 'show_canvas',
+        canvas: { title: 'Report', document: { url: mxcUrl, size, mimetype: 'text/html' } },
+      },
+    },
+  });
+};
+
 it('warms cold canvas and long-text rows newest first, with four cancellable workers', async () => {
   const mx = {} as MatrixClient;
-  const roomId = '!room:example.org';
   const controller = new AbortController();
-  const canvasDoc = (index: number) => ({ mxcUrl: `mxc://example.org/canvas-${index}`, size: 12 });
-  const canvasReply = (index: number) => {
-    const { mxcUrl, size } = canvasDoc(index);
-    return new MatrixEvent({
-      ...reply(index).event,
-      content: {
-        ...reply(index).getContent(),
-        msgtype: 'm.notice',
-        'io.mindroom.ui_action': {
-          version: 1,
-          action: 'show_canvas',
-          canvas: { title: 'Report', document: { url: mxcUrl, size, mimetype: 'text/html' } },
-        },
-      },
-    });
-  };
   await hydrateLongTextSource(source('long-7'), async () => '{"body":"cached"}', mx);
   vi.mocked(downloadCachedAttachment).mockResolvedValueOnce(new Blob(['<p>Cached</p>']));
-  await hydrateCachedCanvasDocument(mx, roomId, '$reply-8', canvasDoc(8));
+  await hydrateCachedCanvasDocument(mx, undefined, canvasDoc(8));
 
   const started: string[] = [];
   const pending = new Map<string, () => void>();
@@ -215,7 +217,7 @@ it('warms cold canvas and long-text rows newest first, with four cancellable wor
     edit,
     redaction,
   ];
-  const warming = warmThreadContentCache(mx, roomId, rows, undefined, controller.signal);
+  const warming = warmThreadContentCache(mx, rows, undefined, controller.signal);
   expect(started).toEqual(['canvas-6', 'long-5', 'canvas-4', 'long-3']);
   pending.get(canvasDoc(6).mxcUrl)!();
   await vi.waitFor(() => expect(started.at(-1)).toBe('canvas-2'));
@@ -224,4 +226,29 @@ it('warms cold canvas and long-text rows newest first, with four cancellable wor
   await warming;
   expect(pending.size).toBe(0);
   expect(started).toEqual(['canvas-6', 'long-5', 'canvas-4', 'long-3', 'canvas-2']);
+});
+
+it('keeps the newest canvas pages when a thread has more uploads than the cache can hold', async () => {
+  const mx = {} as MatrixClient;
+  const count = MAX_CACHED_CANVAS_PAGES + 1;
+  const rows = Array.from({ length: count }, (_, index) => canvasReply(index));
+  const html = '<p>Report</p>';
+  const downloads = vi
+    .mocked(downloadCachedAttachment)
+    .mockImplementation(async () => new Blob([html]));
+  await hydrateCachedCanvasDocument(mx, undefined, canvasDoc(count - 1));
+  downloads.mockClear();
+  // A repeated reference does not take one of the cache's slots.
+  rows.push(canvasReply(count - 1));
+  await warmThreadContentCache(
+    mx,
+    [reply(0, true), ...rows],
+    undefined,
+    new AbortController().signal
+  );
+  expect(downloads).toHaveBeenCalledTimes(MAX_CACHED_CANVAS_PAGES - 1);
+  expect(getCachedCanvasDocument(mx, canvasDoc(0))).toBeUndefined();
+  expect(getCachedCanvasDocument(mx, canvasDoc(1))).toBe(html);
+  expect(getCachedCanvasDocument(mx, canvasDoc(count - 1))).toBe(html);
+  expect(hydrateCachedLongText).toHaveBeenCalledTimes(1);
 });

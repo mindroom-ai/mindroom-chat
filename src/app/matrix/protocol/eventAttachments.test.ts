@@ -19,7 +19,13 @@ import {
   clearAttachmentRepositoryMemory,
   downloadCachedAttachment,
 } from '../../event-store/cache/attachmentRepository';
-import { BACKGROUND_IMAGE_MAX_BYTES, collectEventAttachments } from './eventAttachments';
+import { hydrateCachedCanvasDocument } from '../../messages/canvas/useCanvasPage';
+import { MAX_CANVAS_DOCUMENT_BYTES, readUploadedCanvasDocument } from './chatUiProtocol';
+import {
+  BACKGROUND_IMAGE_MAX_BYTES,
+  collectEventAttachments,
+  getEventAttachmentOwner,
+} from './eventAttachments';
 import { INLINE_MEDIA_CONTENT_KEY } from './inlineMedia';
 import { prefetchEventAttachments } from '../../event-store/cache/attachmentRepository';
 
@@ -463,7 +469,7 @@ it('downloads bounded image-tier media without fetching main video, audio or fil
     image('stream-limit', 10),
   ];
 
-  await saveAndReadCoverage(mx, events, { tier: 'images', skipEvictionCheck: true });
+  await saveAndReadCoverage(mx, events, { tier: 'media', skipEvictionCheck: true });
   expect(fetch.mock.calls.map(([url]) => url.split('/').at(-1))).toEqual([
     'thumb-video',
     'thumb-audio',
@@ -529,10 +535,48 @@ it('prefetches canvas documents and tracks their replacement and redaction like 
     'fetch',
     vi.fn().mockResolvedValueOnce(new Response(html)).mockResolvedValueOnce(new Response(data))
   );
-  expect(await saveAndReadCoverage(mx, [root])).toMatchObject({ saved: 1, missing: 0 });
-  expect(await saveAndReadCoverage(mx, [root, edit])).toMatchObject({ saved: 1, missing: 0 });
+  expect(await saveAndReadCoverage(mx, [root], { tier: 'message-content' })).toMatchObject({
+    saved: 1,
+    missing: 0,
+  });
+  await persistAttachmentEvents(mx, [root, edit]);
+  const document = readUploadedCanvasDocument(edit.getContent()['m.new_content'])!;
+  expect(await hydrateCachedCanvasDocument(mx, getEventAttachmentOwner(edit, root), document)).toBe(
+    html
+  );
+  expect((await getCachedAttachmentMetadata(sessionId, encrypted))?.references).toEqual([
+    expect.objectContaining({
+      eventId: '$canvas',
+      revisionId: '$canvas-edit',
+      revisionTs: 2,
+      status: 'cached',
+    }),
+  ]);
   expect(await loadCachedAttachment(sessionId, plain)).toBeUndefined();
   expect(await loadCachedAttachment(sessionId, encrypted)).toBeDefined();
   await persistAttachmentEvents(mx, [root, edit, redaction]);
   expect(await loadCachedAttachment(sessionId, encrypted)).toBeUndefined();
+});
+
+it('does not cache a canvas upload that exceeds the document limit on the wire', async () => {
+  const fetch = vi.fn(async () => new Response(new Uint8Array(MAX_CANVAS_DOCUMENT_BYTES + 1)));
+  vi.stubGlobal('fetch', fetch);
+  const mxcUri = 'mxc://test/too-big';
+  const canvas = event('$oversize-canvas', {
+    msgtype: 'm.notice',
+    'io.mindroom.ui_action': {
+      version: 1,
+      action: 'show_canvas',
+      canvas: {
+        title: 'Report',
+        document: { url: mxcUri, mimetype: 'text/html', size: 100 },
+      },
+    },
+  });
+  expect(await saveAndReadCoverage(mx, [canvas], { tier: 'media' })).toMatchObject({
+    saved: 0,
+    missing: 1,
+  });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(await loadCachedAttachment(sessionId, mxcUri)).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { MatrixClient } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
 import {
   MAX_CANVAS_DOCUMENT_BYTES,
@@ -7,17 +7,22 @@ import {
   type ChatUiCanvasDocument,
 } from '../../matrix/protocol/chatUiProtocol';
 
+import {
+  getEventAttachmentOwner,
+  type EventAttachmentOwner,
+} from '../../matrix/protocol/eventAttachments';
+
 export type CanvasPage =
   { status: 'ready'; html: string } | { status: 'loading' } | { status: 'failed' };
 
-const MAX_CACHED_CANVAS_PAGES = 64;
+export const MAX_CACHED_CANVAS_PAGES = 64;
 let canvasPageCache = new WeakMap<MatrixClient, Map<string, string>>();
-const documentKey = (document: ChatUiCanvasDocument) =>
+export const getCanvasDocumentCacheKey = (document: ChatUiCanvasDocument) =>
   JSON.stringify([document.mxcUrl, document.encryptedFile?.hashes?.sha256 ?? '']);
 
 export const getCachedCanvasDocument = (mx: MatrixClient, document: ChatUiCanvasDocument) => {
   const pages = canvasPageCache.get(mx);
-  const key = documentKey(document);
+  const key = getCanvasDocumentCacheKey(document);
   const html = pages?.get(key);
   if (pages && html !== undefined) {
     pages.delete(key);
@@ -28,8 +33,7 @@ export const getCachedCanvasDocument = (mx: MatrixClient, document: ChatUiCanvas
 
 export const hydrateCachedCanvasDocument = async (
   mx: MatrixClient,
-  roomId: string,
-  revisionEventId: string,
+  owner: EventAttachmentOwner | undefined,
   document: ChatUiCanvasDocument,
   signal?: AbortSignal
 ): Promise<string | undefined> => {
@@ -40,12 +44,12 @@ export const hydrateCachedCanvasDocument = async (
   const blob = await downloadCachedAttachment(
     mx,
     { mxcUri: document.mxcUrl, encryptedFile: document.encryptedFile, mimeType: 'text/html' },
-    { roomId, eventId: revisionEventId, maxBytes: MAX_CANVAS_DOCUMENT_BYTES, signal }
+    { ...owner, maxBytes: MAX_CANVAS_DOCUMENT_BYTES, signal }
   );
   const html = await blob.text();
   if (signal?.aborted || cache !== canvasPageCache || !html.trim()) return undefined;
   const pages = cache.get(mx) ?? new Map<string, string>();
-  const key = documentKey(document);
+  const key = getCanvasDocumentCacheKey(document);
   pages.delete(key);
   pages.set(key, html);
   if (pages.size > MAX_CACHED_CANVAS_PAGES) pages.delete(pages.keys().next().value!);
@@ -62,14 +66,14 @@ type Loaded = { mx: MatrixClient; key: string; page: CanvasPage };
 /** Inline pages are ready at once; uploaded pages are fetched, decrypted, and cached. */
 export function useCanvasPage(
   mx: MatrixClient,
-  roomId: string,
+  request: MatrixEvent,
   revisionEventId: string,
   canvas: ChatUiCanvas,
   attempt = 0
 ): CanvasPage {
   const document = 'document' in canvas ? canvas.document : undefined;
   // A retry is a new attempt at the same reference.
-  const key = `${document ? documentKey(document) : ''}\n${attempt}`;
+  const key = `${document ? getCanvasDocumentCacheKey(document) : ''}\n${attempt}`;
   const [loaded, setLoaded] = useState<Loaded>();
   const cached = document && getCachedCanvasDocument(mx, document);
 
@@ -84,13 +88,17 @@ export function useCanvasPage(
     const finish = (page: CanvasPage) => {
       if (!controller.signal.aborted) setLoaded({ mx, key, page });
     };
-    hydrateCachedCanvasDocument(mx, roomId, revisionEventId, document, controller.signal)
+    const owner = getEventAttachmentOwner(request);
+    // The panel can show an older revision, which may be read but cannot claim the current owner.
+    const currentOwner =
+      (owner?.revisionId || owner?.eventId) === revisionEventId ? owner : undefined;
+    hydrateCachedCanvasDocument(mx, currentOwner, document, controller.signal)
       .then((html) => finish(html === undefined ? { status: 'failed' } : { status: 'ready', html }))
       .catch(() => finish({ status: 'failed' }));
     return () => controller.abort();
     // The document's reference identifies its content. Cache eviction alone must not restart a load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mx, roomId, revisionEventId, key]);
+  }, [mx, request, revisionEventId, key]);
 
   if ('html' in canvas) return { status: 'ready', html: canvas.html };
   if (cached !== undefined) return { status: 'ready', html: cached };

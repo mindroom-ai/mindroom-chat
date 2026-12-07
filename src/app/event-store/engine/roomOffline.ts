@@ -55,7 +55,7 @@ export type {
 const recentLiveEvents = (room: Room) => room.getLiveTimeline?.()?.getEvents?.().slice(-200) ?? [];
 
 const attachmentOptions = (intent: RoomIntent | undefined) => ({
-  tier: intent?.explicit ? undefined : ('essential' as const),
+  tier: intent?.explicit ? undefined : ('message-content' as const),
   includeAllMedia: intent?.includeAllMedia,
 });
 
@@ -628,7 +628,7 @@ export const createRoomOfflineController = ({
         const current = () =>
           started && isCacheStoreWriteLeaseCurrent(lease) && !rooms.get(roomId)?.canceled;
         if (!current()) return;
-        background.observeLiveImages(roomId, events);
+        background.observeLiveMedia(roomId, events);
         if (
           !isObserved(roomId) &&
           (pauseReason(roomId, false) ||

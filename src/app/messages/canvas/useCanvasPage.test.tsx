@@ -2,7 +2,7 @@
 
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatUiCanvas } from '../../matrix/protocol/chatUiProtocol';
 import {
@@ -23,9 +23,17 @@ let container: HTMLDivElement;
 let root: Root;
 let page: CanvasPage | undefined;
 const mx = {} as MatrixClient;
+const request = new MatrixEvent({
+  room_id: '!room:example.org',
+  event_id: '$canvas',
+  origin_server_ts: 10,
+  type: 'm.room.message',
+  content: {},
+});
+const owner = { roomId: '!room:example.org', eventId: '$canvas', revisionTs: 10, revisionId: '' };
 
 function Probe({ canvas, attempt }: { canvas: ChatUiCanvas; attempt: number }) {
-  page = useCanvasPage(mx, '!room:example.org', '$canvas', canvas, attempt);
+  page = useCanvasPage(mx, request, '$canvas', canvas, attempt);
   return null;
 }
 
@@ -71,8 +79,7 @@ describe('useCanvasPage', () => {
       mx,
       { mxcUri: 'mxc://example.org/enc', encryptedFile, mimeType: 'text/html' },
       expect.objectContaining({
-        roomId: '!room:example.org',
-        eventId: '$canvas',
+        ...owner,
         maxBytes: 4 * 1024 * 1024,
       })
     );
@@ -96,12 +103,8 @@ describe('useCanvasPage', () => {
     const canvas = { title: 'T', document };
     const html = '<p>Warmed</p>';
     download.mockResolvedValueOnce({ text: async () => html });
-    await expect(
-      hydrateCachedCanvasDocument(mx, '!room:example.org', '$canvas', document)
-    ).resolves.toBe(html);
-    await expect(
-      hydrateCachedCanvasDocument(mx, '!room:example.org', '$canvas', document)
-    ).resolves.toBe(html);
+    await expect(hydrateCachedCanvasDocument(mx, owner, document)).resolves.toBe(html);
+    await expect(hydrateCachedCanvasDocument(mx, owner, document)).resolves.toBe(html);
     act(() => root.render(<Probe canvas={canvas} attempt={0} />));
     expect(page).toEqual({ status: 'ready', html });
     expect(download).toHaveBeenCalledTimes(1);
@@ -122,7 +125,7 @@ describe('useCanvasPage', () => {
         finish = resolve;
       })
     );
-    const loading = hydrateCachedCanvasDocument(mx, '!room:example.org', '$canvas', document);
+    const loading = hydrateCachedCanvasDocument(mx, owner, document);
     clearCanvasPageCache();
     finish({ text: async () => '<p>Old session</p>' });
     await expect(loading).resolves.toBeUndefined();

@@ -18,6 +18,7 @@ import {
 } from './threadOpenSdkBootstrap';
 import { runThreadOpenTargetEvent } from './threadOpenTargetEvent';
 import {
+  createThreadContentWarmup,
   createThreadFirstPaintGate,
   getTailLongTextSources,
   warmThreadContentCache,
@@ -245,28 +246,16 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const readRows = () => render.getEvents(threadId);
         const readTimelineSet = () =>
           room.getThread(threadId)?.getUnfilteredTimelineSet() ?? room.getUnfilteredTimelineSet();
-        const warmController = new AbortController();
+        const warmup = createThreadContentWarmup(
+          (signal) =>
+            isCurrentThreadOpen()
+              ? warmThreadContentCache(mx, readRows(), readTimelineSet(), signal)
+              : undefined,
+          () => logTimelineDebug(debugTraceId, 'thread-content-warmup-error')
+        );
         let paintHeld = false;
-        let cancelWarm: (() => void) | undefined;
-        let warmWork = Promise.resolve();
         const scheduleWarmContent = () => {
-          if (!isCurrentThreadOpen() || paintHeld || cancelWarm) return;
-          cancelWarm = afterNextPaint(() => {
-            cancelWarm = undefined;
-            // Cache and SDK can both supply rows. Keep one worker pool per open.
-            warmWork = warmWork
-              .then(async () => {
-                if (!isCurrentThreadOpen()) return;
-                await warmThreadContentCache(
-                  mx,
-                  room.roomId,
-                  readRows(),
-                  readTimelineSet(),
-                  warmController.signal
-                );
-              })
-              .catch(() => logTimelineDebug(debugTraceId, 'thread-content-warmup-error'));
-          });
+          if (!paintHeld && isCurrentThreadOpen()) warmup.schedule();
         };
         // A first open that knows of replies its first rows leave out shows the loading state
         // until a view without them is in and its last long texts have loaded, not the root and
@@ -459,11 +448,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             }));
             if (shouldScrollToLatestOnOpen) {
               if (!hasForwardGap) pinThreadToBottomOnOpen();
-              await refreshLatest(threadId, {
+              const refreshed = await refreshLatest(threadId, {
                 ...runtime,
                 beginCacheWrite: () => persistThreadEventCache,
               });
               if (!isCurrentThreadOpen()) return;
+              if (refreshed) scheduleWarmContent();
             } else {
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
                 hasForwardGap,
@@ -513,8 +503,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           logTimelineDebug(debugTraceId, 'thread-open-close');
           mounted = false;
           cancelWork?.();
-          cancelWarm?.();
-          warmController.abort();
+          warmup.cancel();
           firstPaint.cancel();
           threadOpenSeedSession.cleanup();
         };
