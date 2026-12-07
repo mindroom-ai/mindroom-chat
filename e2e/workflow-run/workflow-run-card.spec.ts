@@ -21,10 +21,14 @@ test.describe('workflow run cards fixture', () => {
       await expect(page.getByText('Answered: Yes')).toBeVisible();
 
       const liveStatus = page.locator('[data-workflow-live-status="true"]');
-      await expect(page.getByText(/Check the sample module for compatibility/)).toBeVisible();
-      await expect(
-        liveStatus.filter({ hasText: /Checking session and token changes/ })
-      ).toBeVisible();
+      await expect(page.getByText(/Check the sample module for compatibility/)).toHaveCSS(
+        '-webkit-line-clamp',
+        '2'
+      );
+      await expect(liveStatus.getByText(/Checking session and token changes/)).toHaveCSS(
+        '-webkit-line-clamp',
+        '2'
+      );
       await expect(liveStatus.filter({ hasText: /Waiting for sign-off/ })).toBeVisible();
       const completed = page.locator('[data-workflow-run-status="completed"]');
       await expect(completed.getByText(/Compare the sample API contract/)).toBeVisible();

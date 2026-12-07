@@ -93,7 +93,7 @@ export function WorkflowRunCard({
       <div className={css.Row} style={{ gap: '4px' }}>
         <WorkflowRunTitleBadges heading={heading} view={view} showRunBadges />
       </div>
-      <WorkflowRunDescription description={view.description} />
+      <WorkflowRunDescription description={view.description} clamp />
       {phases.length > 0 && (
         <ul className={css.Phases} aria-label={t('mindroomUi.workflowRun.title')}>
           {phases.map((phase) => (
@@ -103,7 +103,7 @@ export function WorkflowRunCard({
           ))}
         </ul>
       )}
-      <WorkflowRunLiveStatus view={view} />
+      <WorkflowRunLiveStatus view={view} clamp />
       <WorkflowRunMetrics view={view} />
       {!isLive && view.error && (
         <Text size="T200" className={css.ErrorLine} {...ownDirectionBlock}>

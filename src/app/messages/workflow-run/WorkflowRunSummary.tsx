@@ -281,16 +281,27 @@ export function WorkflowRunTitleBadges({
   );
 }
 
-export function WorkflowRunDescription({ description }: { description?: string }) {
+export function WorkflowRunDescription({
+  description,
+  clamp,
+}: {
+  description?: string;
+  clamp?: boolean;
+}) {
   if (!description) return null;
   return (
-    <Text size="T200" priority="300" className={css.SummaryText} {...ownDirectionBlock}>
+    <Text
+      size="T200"
+      priority="300"
+      className={clamp ? css.ClampedSummaryText : css.SummaryText}
+      {...ownDirectionBlock}
+    >
       {description}
     </Text>
   );
 }
 
-export function WorkflowRunLiveStatus({ view }: { view: WorkflowRunView }) {
+export function WorkflowRunLiveStatus({ view, clamp }: { view: WorkflowRunView; clamp?: boolean }) {
   const liveStatus = workflowRunLiveStatus(view);
   if (!liveStatus) return null;
   return (
@@ -299,7 +310,7 @@ export function WorkflowRunLiveStatus({ view }: { view: WorkflowRunView }) {
         className={css.LiveStatusDot[view.status === 'waiting' ? 'waiting' : 'active']}
         aria-hidden="true"
       />
-      <Text as="span" size="T200" className={css.SummaryText}>
+      <Text as="span" size="T200" className={clamp ? css.ClampedSummaryText : css.SummaryText}>
         {liveStatus}
       </Text>
     </div>

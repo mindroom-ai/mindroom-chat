@@ -282,9 +282,11 @@ test.describe('workflow graph panel fixture screenshots', () => {
     await expect(page.locator('svg path').first()).toBeVisible();
     const header = page.getByTestId('workflow-panel').locator('header');
     const description = header.getByText(/Check the sample module for compatibility/);
-    const liveStatus = header.locator('[data-workflow-live-status]');
+    const liveStatus = header
+      .locator('[data-workflow-live-status]')
+      .getByText(/Checking session and token changes/);
     await expect(description).toBeVisible();
-    await expect(liveStatus).toHaveText(/Checking session and token changes/);
+    await expect(liveStatus).toBeVisible();
 
     await page.screenshot({
       path: testInfo.outputPath('workflow-panel-wide.png'),
@@ -300,14 +302,21 @@ test.describe('workflow graph panel fixture screenshots', () => {
       fullPage: true,
     });
 
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole('heading', { name: 'Audit', exact: true })).toBeVisible();
-    await expect(description).toBeVisible();
-    await expect(liveStatus).toBeVisible();
-    await page.screenshot({
-      path: testInfo.outputPath('workflow-panel-phone.png'),
-      fullPage: true,
-    });
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(page.getByRole('heading', { name: 'Audit', exact: true })).toBeVisible();
+      for (const text of [description, liveStatus]) {
+        await expect(text).toBeVisible();
+        await expect(text).toHaveCSS('-webkit-line-clamp', 'none');
+        expect(await text.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(
+          0
+        );
+      }
+      await page.screenshot({
+        path: testInfo.outputPath(`workflow-panel-phone-${width}.png`),
+        fullPage: true,
+      });
+    }
   });
 });
 

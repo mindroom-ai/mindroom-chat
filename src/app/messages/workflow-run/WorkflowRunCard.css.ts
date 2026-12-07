@@ -45,14 +45,11 @@ export const StatusPill = styleVariants({
 });
 
 export const Phases = style([Row, { gap: space.S100, margin: 0, padding: 0, listStyle: 'none' }]);
-export const SummaryText = style({
-  display: '-webkit-box',
-  WebkitBoxOrient: 'vertical',
-  WebkitLineClamp: 2,
-  minInlineSize: 0,
-  overflow: 'hidden',
-  overflowWrap: 'anywhere',
-});
+export const SummaryText = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
+export const ClampedSummaryText = style([
+  SummaryText,
+  { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' },
+]);
 export const LiveStatus = style({
   display: 'flex',
   alignItems: 'center',
