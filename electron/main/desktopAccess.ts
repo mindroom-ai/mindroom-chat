@@ -427,8 +427,8 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         status = browserExtensionUnsupported
           ? unavailableExtension
           : {
-              ...unavailableExtension,
-              extensionDir: status.extensionDir,
+              ...status,
+              installed: false,
               syncError: error instanceof Error ? error.message : String(error),
             };
       }

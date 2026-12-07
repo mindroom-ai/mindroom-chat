@@ -4580,6 +4580,49 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     ]);
   });
 
+  it('keeps bundle metadata after an install failure and opens only after a folder retry succeeds', async () => {
+    let busy = true;
+    const request = vi.fn(async (action: string) => {
+      if (action === 'inspect_browser_extension') return availableBundle;
+      if (busy) throw new DesktopHelperError('busy', 'Try again.');
+      return { installation };
+    });
+    const { access, openPath } = makeHarness(request, { saved: true });
+    await access.start();
+    access.noteGesture();
+    await expect(
+      access.setBrowserConfig({ enabled: true, mode: 'extension' }, testAccountKey)
+    ).resolves.toMatchObject({
+      ok: true,
+      value: {
+        browserExtension: {
+          installed: false,
+          extensionDir,
+          bundledVersion: '1.2.3',
+          syncError: 'Try again.',
+        },
+      },
+    });
+    access.noteGesture();
+    await expect(access.openBrowserExtensionDir()).resolves.toEqual({
+      ok: true,
+      value: { ok: false, extensionDir, error: 'Try again.' },
+    });
+    expect(openPath).not.toHaveBeenCalled();
+
+    busy = false;
+    access.noteGesture();
+    await expect(access.openBrowserExtensionDir()).resolves.toEqual({
+      ok: true,
+      value: { ok: true, extensionDir },
+    });
+    expect(openPath).toHaveBeenCalledExactlyOnceWith(extensionDir);
+    await expect(access.getStatus()).resolves.toMatchObject({
+      ok: true,
+      value: { browserExtension: { installed: true, syncError: null } },
+    });
+  });
+
   it.each(['stop', 'revokeAll', 'revokeAccount'] as const)(
     'discards a late install after %s',
     async (fence) => {

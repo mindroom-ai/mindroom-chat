@@ -1565,7 +1565,7 @@ describe('ThisMacSettingsPage', () => {
     expect(alert.closest('details')).toBeNull();
   });
 
-  it('shows Extension unavailable and update note when unbundled, and surfaces syncError when install fails', async () => {
+  it('hides setup when unbundled but allows retries on the same page after an install failure', async () => {
     const base = makeSnapshot();
     installDesktopAccess(
       makeSnapshot({
@@ -1617,9 +1617,8 @@ describe('ThisMacSettingsPage', () => {
     expect(screen.queryByRole('button', { name: 'Copy Path' })).toBeNull();
     expect(document.querySelector('details')).toBeNull();
 
-    // When install fails with a syncError, surface the error instead of the update-MindRoom note.
     cleanup();
-    installDesktopAccess(
+    const access = installDesktopAccess(
       makeSnapshot({
         status: {
           ...base.status!,
@@ -1642,7 +1641,8 @@ describe('ThisMacSettingsPage', () => {
           extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
           installed: false,
           installedManifestBrowsers: [],
-          syncError: 'EACCES: cannot write browser-extension directory',
+          bundledVersion: '1.2.3',
+          syncError: 'The helper is busy.',
         },
       })
     );
@@ -1664,9 +1664,30 @@ describe('ThisMacSettingsPage', () => {
         ).findByRole('status')
       ).textContent
     ).toBe('Extension unavailable');
-    expect(screen.getByText('EACCES: cannot write browser-extension directory')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('The helper is busy.');
     expect(screen.queryByText('Update MindRoom to get the browser extension.')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
+    expect(
+      screen.getByRole('button', { name: STORE_INSTALL }).getAttribute('data-open-external')
+    ).toBe(CHROME_WEB_STORE_URL);
+
+    const summary = screen.getByText(MANUAL_INSTALL);
+    const guide = within(summary.closest('details')!);
+    fireEvent.click(summary);
+    const openFolder = guide.getByRole('button', { name: 'Open Extension Folder' });
+    vi.mocked(access.openBrowserExtensionDir).mockResolvedValueOnce({
+      ok: true,
+      value: { ok: false, extensionDir: '', error: 'Still busy. Try again.' },
+    });
+    fireEvent.click(openFolder);
+    expect((await guide.findByRole('alert')).textContent).toBe('Still busy. Try again.');
+    await waitFor(() => expect(openFolder.hasAttribute('disabled')).toBe(false));
+
+    fireEvent.click(openFolder);
+    await waitFor(() => {
+      expect(access.openBrowserExtensionDir).toHaveBeenCalledTimes(2);
+      expect(guide.queryByRole('alert')).toBeNull();
+      expect(openFolder.hasAttribute('disabled')).toBe(false);
+    });
   });
 
   it('hides the extension setup tile while Browser Control is disabled in extension mode and shows it once enabled', async () => {
