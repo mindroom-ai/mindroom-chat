@@ -4216,11 +4216,11 @@ describe('desktop access browser extension RPCs', () => {
   const notInstalled = { installed: false, installedManifestBrowsers: [], syncError: null };
   const makeHarness = (
     extensionRequest?: Parameters<typeof createFakeBridgeClient>[1],
-    { helperMissing = false, saved = false } = {}
+    { helperMissing = false, saved = false, initial = makeBaseStatus() } = {}
   ) => {
     const storagePath = makeTempDir();
     if (saved) writeSavedAccountConfig(storagePath, testAccountKey);
-    const fake = createFakeBridgeClient(makeBaseStatus(), extensionRequest);
+    const fake = createFakeBridgeClient(initial, extensionRequest);
     const openPath = vi.fn(async () => '');
     const onStatusChange = vi.fn<(snapshot: DesktopAccessSnapshot) => void>();
     const access = createDesktopAccess({
@@ -4277,9 +4277,49 @@ describe('desktop access browser extension RPCs', () => {
     await access.getStatus();
     expect(request.mock.calls).toEqual([
       ['inspect_browser_extension', {}],
+      ['inspect_browser_extension', {}],
       ['install_browser_extension', {}],
     ]);
   });
+
+  it.each(['linked', 'dangling'])(
+    'preserves a %s extension directory at startup and on folder clicks',
+    async (kind) => {
+      const root = makeTempDir();
+      const extensionDir = path.join(root, 'browser-extension');
+      const source = path.join(root, 'developer-extension');
+      if (kind === 'linked') fs.mkdirSync(source);
+      fs.symlinkSync(source, extensionDir, 'dir');
+      const request = vi.fn(async (action: string) => ({
+        installation: {
+          ...(action === 'inspect_browser_extension' && kind === 'dangling'
+            ? availableBundle.installation
+            : installation),
+          extension_dir: extensionDir,
+        },
+      }));
+      const initial = makeBaseStatus();
+      initial.browser = { ...initial.browser!, configured: true, mode: 'extension' };
+      const { access, openPath } = makeHarness(request, { saved: true, initial });
+
+      await access.start();
+      expect(request).not.toHaveBeenCalledWith('install_browser_extension', {});
+      expect(request).toHaveBeenCalledWith('inspect_browser_extension', {});
+      const error = `Extension install directory must not be a symbolic link: ${extensionDir}`;
+      await expect(access.getStatus()).resolves.toMatchObject({
+        ok: true,
+        value: { browserExtension: { installed: false, extensionDir, syncError: error } },
+      });
+      access.noteGesture();
+      await expect(access.openBrowserExtensionDir()).resolves.toEqual({
+        ok: true,
+        value: { ok: false, extensionDir, error },
+      });
+      expect(request).not.toHaveBeenCalledWith('install_browser_extension', {});
+      expect(openPath).not.toHaveBeenCalled();
+      expect(fs.readlinkSync(extensionDir)).toBe(source);
+    }
+  );
 
   it('coalesces folder clicks during an inspection and opens only the installed path', async () => {
     let finishInspection!: () => void;
@@ -4311,6 +4351,7 @@ describe('desktop access browser extension RPCs', () => {
       Array(2).fill({ ok: true, value: { ok: true, extensionDir } })
     );
     expect(request.mock.calls).toEqual([
+      ['inspect_browser_extension', {}],
       ['inspect_browser_extension', {}],
       ['install_browser_extension', {}],
     ]);
@@ -4381,7 +4422,10 @@ describe('desktop access browser extension RPCs', () => {
         value: { browserExtension: { installed: true, syncError: null } },
       });
     }
-    expect(request).toHaveBeenCalledExactlyOnceWith('install_browser_extension', {});
+    expect(request.mock.calls).toEqual([
+      ['inspect_browser_extension', {}],
+      ['install_browser_extension', {}],
+    ]);
   });
 
   it.each(['stop', 'revokeAll', 'revokeAccount'] as const)(

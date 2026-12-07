@@ -393,12 +393,32 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     if (browserExtensionUnsupported) return unavailableExtension;
     const install = shouldInstall();
     if (!install && browserExtensionStatus?.extensionDir) return browserExtensionStatus;
-    const action = install ? 'install_browser_extension' : 'inspect_browser_extension';
     const result = (async () => {
-      let status: DesktopAccessBrowserExtensionInstall;
+      let status = unavailableExtension;
       try {
-        const raw = await bridge.request<unknown>(action, {});
-        status = normalizeBrowserExtensionInstall(raw, action) ?? unavailableExtension;
+        const inspected = await bridge.request<unknown>('inspect_browser_extension', {});
+        if (!isCurrent()) return null;
+        status =
+          normalizeBrowserExtensionInstall(inspected, 'inspect_browser_extension') ??
+          unavailableExtension;
+        const { extensionDir } = status;
+        if (install && extensionDir) {
+          // Released helpers replace the destination wholesale. Keep the old installer's guard
+          // until the RPC enforces it, using the helper's current path rather than a cached one.
+          const target = fs.lstatSync(extensionDir, { throwIfNoEntry: false });
+          if (target?.isSymbolicLink()) {
+            throw new Error(
+              `Extension install directory must not be a symbolic link: ${extensionDir}`
+            );
+          }
+          if (target && !target.isDirectory()) {
+            throw new Error(`Extension install directory is not a directory: ${extensionDir}`);
+          }
+          const installed = await bridge.request<unknown>('install_browser_extension', {});
+          status =
+            normalizeBrowserExtensionInstall(installed, 'install_browser_extension') ??
+            unavailableExtension;
+        }
       } catch (error) {
         if (!isCurrent()) return null;
         browserExtensionUnsupported = isUnsupportedExtensionAction(error);
@@ -406,6 +426,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           ? unavailableExtension
           : {
               ...unavailableExtension,
+              extensionDir: status.extensionDir,
               syncError: error instanceof Error ? error.message : String(error),
             };
       }
