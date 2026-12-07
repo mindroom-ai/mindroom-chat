@@ -72,7 +72,7 @@ describe('useRoomMindroomServer', () => {
   describe.each([null, 'https://other.example.org', ''])('with the preference %j', (preference) => {
     it("is the room's published server while the homeserver binds tokens to it and it is trusted", () => {
       state.published = PUBLISHED;
-      expect(server(preference, DEPLOYMENT, [PUBLISHED])).toEqual({
+      expect(server(preference, DEPLOYMENT, [PUBLISHED])).toMatchObject({
         hasAgent: true,
         apiUrl: PUBLISHED,
         pending: false,
@@ -84,7 +84,7 @@ describe('useRoomMindroomServer', () => {
     // Any account on the homeserver named like an agent can publish one.
     it("keeps the deployment's server when the published one is not on the trusted list", () => {
       state.published = PUBLISHED;
-      expect(server(preference, DEPLOYMENT)).toEqual({
+      expect(server(preference, DEPLOYMENT)).toMatchObject({
         hasAgent: true,
         apiUrl: DEPLOYMENT,
         pending: false,
@@ -105,7 +105,7 @@ describe('useRoomMindroomServer', () => {
     });
 
     it("is the deployment's server when none is published or tokens are not bound", () => {
-      expect(server(preference, DEPLOYMENT)).toEqual({
+      expect(server(preference, DEPLOYMENT)).toMatchObject({
         hasAgent: true,
         apiUrl: DEPLOYMENT,
         pending: false,
@@ -113,7 +113,7 @@ describe('useRoomMindroomServer', () => {
       });
       state.published = PUBLISHED;
       state.binding = 'unbound';
-      expect(server(preference, DEPLOYMENT, [PUBLISHED])).toEqual({
+      expect(server(preference, DEPLOYMENT, [PUBLISHED])).toMatchObject({
         hasAgent: true,
         apiUrl: DEPLOYMENT,
         pending: false,
@@ -132,7 +132,7 @@ describe('useRoomMindroomServer', () => {
   it('marks discovery unavailable only when an eligible published server is the only route', () => {
     state.binding = 'unavailable';
     state.published = PUBLISHED;
-    expect(server(null, undefined, [PUBLISHED])).toEqual({
+    expect(server(null, undefined, [PUBLISHED])).toMatchObject({
       hasAgent: true,
       apiUrl: undefined,
       pending: false,
@@ -168,14 +168,14 @@ describe('useRoomMindroomServer', () => {
 
     // The page's first check is still unanswered on the first render.
     const first = mount();
-    expect(first.seen[0]).toEqual({
+    expect(first.seen[0]).toMatchObject({
       hasAgent: true,
       apiUrl: DEPLOYMENT,
       pending: true,
       unavailable: false,
     });
     await waitFor(() =>
-      expect(first.seen.at(-1)).toEqual({
+      expect(first.seen.at(-1)).toMatchObject({
         hasAgent: true,
         apiUrl: PUBLISHED,
         pending: false,
@@ -184,7 +184,7 @@ describe('useRoomMindroomServer', () => {
     );
     first.unmount();
 
-    expect(mount().seen[0]).toEqual({
+    expect(mount().seen[0]).toMatchObject({
       hasAgent: true,
       apiUrl: PUBLISHED,
       pending: false,

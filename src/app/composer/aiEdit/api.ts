@@ -1,8 +1,5 @@
-import {
-  MindroomServerError,
-  untilAborted,
-  type ClientSessions,
-} from '../../computer/clientSessions';
+import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
+import type { MindroomFetch } from '../../computer/mindroomTransport';
 
 const API = '/api/composer/v1';
 export const STATUS_TTL = 5 * 60_000;
@@ -22,10 +19,11 @@ export type Rewrite = {
   room_id?: string;
 } & ({ mode: 'fix' } | { mode: 'prompt'; instruction: string });
 
-export const rewrite = async (sessions: ClientSessions, request: Rewrite, signal: AbortSignal) => {
+export const rewrite = async (sessions: MindroomFetch, request: Rewrite, signal: AbortSignal) => {
   signal.throwIfAborted();
   const response = await sessions.send(`${API}/rewrite`, {
     method: 'POST',
+    timeoutMs: 70_000,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
     signal,
@@ -42,19 +40,16 @@ export const rewrite = async (sessions: ClientSessions, request: Rewrite, signal
 type StatusProbe = ComposerAiStatus | null | undefined;
 type Cached = { expires: number; value: StatusProbe };
 type StatusCache = Map<string | undefined, Promise<StatusProbe> | Cached>;
-const statuses = new WeakMap<ClientSessions, StatusCache>();
+const statuses = new WeakMap<MindroomFetch, StatusCache>();
 
-export const invalidateComposerAiStatus = (
-  sessions: ClientSessions,
-  roomId: string | undefined
-) => {
+export const invalidateComposerAiStatus = (sessions: MindroomFetch, roomId: string | undefined) => {
   statuses.get(sessions)?.delete(roomId);
 };
 
 const statusUnavailable = (status: number) => status === 403 || status === 404;
 
 const fetchStatus = async (
-  sessions: ClientSessions,
+  sessions: MindroomFetch,
   roomId: string | undefined
 ): Promise<StatusProbe> => {
   try {
@@ -81,7 +76,7 @@ const fetchStatus = async (
 };
 
 export const probeComposerAiStatus = async (
-  sessions: ClientSessions,
+  sessions: MindroomFetch,
   roomId: string | undefined,
   signal: AbortSignal
 ): Promise<StatusProbe> => {

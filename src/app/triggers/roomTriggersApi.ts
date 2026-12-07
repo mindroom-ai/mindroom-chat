@@ -1,5 +1,4 @@
-import type { MatrixClient } from 'matrix-js-sdk';
-import { clientSessions } from '../computer/clientSessions';
+import type { MindroomFetch } from '../computer/mindroomTransport';
 import { isRecord } from '../lib/isRecord';
 
 const GET_TIMEOUT_MS = 8_000;
@@ -59,8 +58,7 @@ export const parseRoomTriggersResponse = (raw: unknown): RoomTrigger[] | null =>
   isRecord(raw) && Array.isArray(raw.triggers) ? parseTriggerRows(raw.triggers) : null;
 
 const send = async <T>(
-  mx: MatrixClient,
-  apiUrl: string,
+  transport: MindroomFetch,
   path: string,
   timeoutMs: number,
   init: RequestInit,
@@ -72,8 +70,9 @@ const send = async <T>(
   else init.signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await clientSessions(mx, apiUrl).send(path, {
+    const res = await transport.send(path, {
       ...init,
+      timeoutMs,
       redirect: 'error',
       signal: controller.signal,
     });
@@ -86,12 +85,11 @@ const send = async <T>(
 
 /** Returns `null` on non-OK HTTP or malformed envelope; throws on network/timeout/abort. */
 export const fetchRoomTriggers = (
-  mx: MatrixClient,
-  apiUrl: string,
+  transport: MindroomFetch,
   roomId: string,
   signal?: AbortSignal
 ): Promise<RoomTrigger[] | null> =>
-  send(mx, apiUrl, triggersPath(roomId), GET_TIMEOUT_MS, { signal }, async (res) =>
+  send(transport, triggersPath(roomId), GET_TIMEOUT_MS, { signal }, async (res) =>
     res.ok ? parseRoomTriggersResponse(await res.json()) : null
   );
 
@@ -99,11 +97,10 @@ export type ClientTriggerRooms = Readonly<Record<string, readonly RoomTrigger[] 
 
 /** Older servers reply with 404; other HTTP/envelope failures are not evidence of missing support. */
 export const fetchClientTriggers = (
-  mx: MatrixClient,
-  apiUrl: string,
+  transport: MindroomFetch,
   signal: AbortSignal
 ): Promise<ClientTriggerRooms | 'unsupported' | null> =>
-  send(mx, apiUrl, '/api/client/triggers', GET_TIMEOUT_MS, { signal }, async (res) => {
+  send(transport, '/api/client/triggers', GET_TIMEOUT_MS, { signal }, async (res) => {
     if (res.status === 404) return 'unsupported';
     if (!res.ok) return null;
     const raw: unknown = await res.json();
@@ -116,32 +113,29 @@ export const fetchClientTriggers = (
   });
 
 const mutateTrigger = (
-  mx: MatrixClient,
-  apiUrl: string,
+  transport: MindroomFetch,
   roomId: string,
   triggerId: string,
   init: RequestInit
 ): Promise<void> =>
-  send(mx, apiUrl, triggersPath(roomId, triggerId), MUTATION_TIMEOUT_MS, init, (res) => {
+  send(transport, triggersPath(roomId, triggerId), MUTATION_TIMEOUT_MS, init, (res) => {
     if (!res.ok) throw new Error(`Request failed (${res.status}).`);
   });
 
 export const setRoomTriggerEnabled = (
-  mx: MatrixClient,
-  apiUrl: string,
+  transport: MindroomFetch,
   roomId: string,
   triggerId: string,
   enabled: boolean
 ): Promise<void> =>
-  mutateTrigger(mx, apiUrl, roomId, triggerId, {
+  mutateTrigger(transport, roomId, triggerId, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ enabled }),
   });
 
 export const deleteRoomTrigger = (
-  mx: MatrixClient,
-  apiUrl: string,
+  transport: MindroomFetch,
   roomId: string,
   triggerId: string
-): Promise<void> => mutateTrigger(mx, apiUrl, roomId, triggerId, { method: 'DELETE' });
+): Promise<void> => mutateTrigger(transport, roomId, triggerId, { method: 'DELETE' });

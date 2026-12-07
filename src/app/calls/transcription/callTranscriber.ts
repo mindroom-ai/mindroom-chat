@@ -36,7 +36,7 @@ export type TranscriberStatus = 'joining' | 'transcribing' | 'unavailable' | 'of
 export type CallTranscriberOptions = {
   roomId: string;
   /** The client session with the room's MindRoom server. */
-  sessions: ClientSessions;
+  sessions: Pick<ClientSessions, 'send' | 'sendNow' | 'beforeRevoke'>;
   onStatus: (status: TranscriberStatus, callId: string | undefined) => void;
   /**
    * Each read of the room's live call, the line MindRoom answers each upload with, and the call it

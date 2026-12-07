@@ -50,6 +50,7 @@ export type RecoveredDictationState = {
   startedAt: number;
   elapsedMs: number;
   originApiUrl?: string;
+  originTargetKey?: string;
   originRoomId?: string;
   records: RecoveredDictationRecord[];
   groups: RefinementGroup[];
@@ -62,6 +63,7 @@ export type SerializableDictationState = {
   elapsedMs: number;
   consumedThroughFramePos?: number;
   originApiUrl?: string;
+  originTargetKey?: string;
   originRoomId?: string;
   records: readonly (Pick<RefinementSegmentRecord, 'segment' | 'status' | 'text'> & {
     error?: string;
@@ -111,6 +113,7 @@ export const serializeDictationMeta = (
   ...(state.consumedThroughFramePos !== undefined
     ? { consumedThroughFramePos: state.consumedThroughFramePos }
     : {}),
+  ...(state.originTargetKey !== undefined ? { originTargetKey: state.originTargetKey } : {}),
   ...(state.originApiUrl !== undefined ? { originApiUrl: state.originApiUrl } : {}),
   ...(state.originRoomId !== undefined ? { originRoomId: state.originRoomId } : {}),
   segments: state.records.map((record) => ({

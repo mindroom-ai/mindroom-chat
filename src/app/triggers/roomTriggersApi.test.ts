@@ -1,4 +1,3 @@
-import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   deleteRoomTrigger,
@@ -10,12 +9,7 @@ import { triggerRowJson } from './useRoomTriggers.test.shared';
 
 const sendMock = vi.hoisted(() => vi.fn());
 
-vi.mock('../computer/clientSessions', () => ({
-  clientSessions: () => ({ send: sendMock }),
-}));
-
-const mx = {} as MatrixClient;
-const API_URL = 'https://mindroom.example.org';
+const transport = { send: sendMock };
 const ROOM_ID = '!ops:example.org';
 
 afterEach(() => {
@@ -110,20 +104,20 @@ describe('roomTriggersApi', () => {
 
   it('distinguishes empty 200, 404 null, and network throw, and sends PATCH/DELETE mutations', async () => {
     sendMock.mockResolvedValueOnce(new Response(JSON.stringify({ triggers: [] }), { status: 200 }));
-    expect(await fetchRoomTriggers(mx, API_URL, ROOM_ID)).toEqual([]);
+    expect(await fetchRoomTriggers(transport, ROOM_ID)).toEqual([]);
     expect(sendMock).toHaveBeenCalledWith(
       '/api/rooms/!ops%3Aexample.org/triggers',
       expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal) })
     );
 
     sendMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
-    expect(await fetchRoomTriggers(mx, API_URL, ROOM_ID)).toBeNull();
+    expect(await fetchRoomTriggers(transport, ROOM_ID)).toBeNull();
 
     sendMock.mockRejectedValueOnce(new Error('offline'));
-    await expect(fetchRoomTriggers(mx, API_URL, ROOM_ID)).rejects.toThrow('offline');
+    await expect(fetchRoomTriggers(transport, ROOM_ID)).rejects.toThrow('offline');
 
     sendMock.mockResolvedValueOnce(new Response(null, { status: 200 }));
-    await setRoomTriggerEnabled(mx, API_URL, ROOM_ID, 'tr_123', false);
+    await setRoomTriggerEnabled(transport, ROOM_ID, 'tr_123', false);
     expect(sendMock).toHaveBeenLastCalledWith(
       '/api/rooms/!ops%3Aexample.org/triggers/tr_123',
       expect.objectContaining({
@@ -134,14 +128,14 @@ describe('roomTriggersApi', () => {
     );
 
     sendMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await deleteRoomTrigger(mx, API_URL, ROOM_ID, 'tr_123');
+    await deleteRoomTrigger(transport, ROOM_ID, 'tr_123');
     expect(sendMock).toHaveBeenLastCalledWith(
       '/api/rooms/!ops%3Aexample.org/triggers/tr_123',
       expect.objectContaining({ method: 'DELETE', redirect: 'error' })
     );
 
     sendMock.mockResolvedValueOnce(new Response(null, { status: 403 }));
-    await expect(deleteRoomTrigger(mx, API_URL, ROOM_ID, 'tr_123')).rejects.toThrow('403');
+    await expect(deleteRoomTrigger(transport, ROOM_ID, 'tr_123')).rejects.toThrow('403');
   });
 
   it('keeps both caller abort and deadline active while reading res.json()', async () => {
@@ -161,7 +155,7 @@ describe('roomTriggersApi', () => {
     sendMock.mockImplementationOnce(async (_path: string, init: RequestInit) =>
       abortableResponse(init.signal!)
     );
-    const callerPending = fetchRoomTriggers(mx, API_URL, ROOM_ID, caller.signal);
+    const callerPending = fetchRoomTriggers(transport, ROOM_ID, caller.signal);
     await Promise.resolve();
     caller.abort();
     await expect(callerPending).rejects.toThrow('body aborted');
@@ -171,7 +165,7 @@ describe('roomTriggersApi', () => {
     sendMock.mockImplementationOnce(async (_path: string, init: RequestInit) =>
       abortableResponse(init.signal!)
     );
-    const timedPending = fetchRoomTriggers(mx, API_URL, ROOM_ID);
+    const timedPending = fetchRoomTriggers(transport, ROOM_ID);
     const settled = expect(timedPending).rejects.toThrow('body aborted');
     await vi.advanceTimersByTimeAsync(10_000);
     await settled;

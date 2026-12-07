@@ -27,6 +27,7 @@ import {
   trustedServers,
   type AgentServer,
 } from './agentServer';
+import { directMindroomTransport, type MindroomTransport } from './mindroomTransport';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 
 const hasJoinedAgent = (members: readonly RoomMember[]) =>
@@ -65,11 +66,15 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId: string) => {
   const members = useRoomMembers(mx, roomId);
   const membersSettled = useMemberListSettled(room);
   const hasAgent = useMemo(() => hasJoinedAgent(members), [members]);
+  const apiUrl = hasAgent
+    ? (publishedServerUrl(published, bindingState, trusted) ?? deploymentUrl)
+    : undefined;
+  const transport = directMindroomTransport(mx, apiUrl);
   return {
     hasAgent,
-    apiUrl: hasAgent
-      ? (publishedServerUrl(published, bindingState, trusted) ?? deploymentUrl)
-      : undefined,
+    apiUrl,
+    transport,
+    capabilities: transport?.capabilities,
     pending: bindingState === 'pending' || !membersSettled,
     unavailable:
       bindingState === 'unavailable' &&
@@ -79,7 +84,7 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId: string) => {
   };
 };
 
-const EMPTY_ROUTES: ReadonlyMap<string, string> = new Map();
+const EMPTY_ROUTES: ReadonlyMap<string, MindroomTransport> = new Map();
 
 /** Route joined MindRoom rooms without loading their member lists; keep routes while paused. */
 export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => {
@@ -121,7 +126,7 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
       mx.removeListener(RoomMemberEvent.Membership, onMember);
     };
   }, [mx, enabled, ready, refresh]);
-  return useMemo((): ReadonlyMap<string, string> => {
+  return useMemo((): ReadonlyMap<string, MindroomTransport> => {
     void version;
     if (bindingState === 'pending') return EMPTY_ROUTES;
     const directs = deploymentUrl
@@ -130,14 +135,12 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
     const agentDirects = Object.entries(directs ?? {}).filter(
       ([userId, roomIds]) => isMindroomAgentUserId(userId) && Array.isArray(roomIds)
     );
-    const routes = new Map<string, string>();
+    const routes = new Map<string, MindroomTransport>();
     for (const room of mx.getRooms()) {
       if (room.getMyMembership() !== 'join') continue;
       const published = roomAgentServers(room);
       const publishedUrl = publishedServerUrl(published, bindingState, trusted);
-      if (publishedUrl) {
-        routes.set(room.roomId, publishedUrl);
-      } else if (
+      const useDeployment =
         deploymentUrl &&
         (published.length > 0 ||
           hasJoinedAgent(room.getJoinedMembers()) ||
@@ -146,10 +149,12 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
             if (!roomIds.includes(room.roomId)) return false;
             const membership = room.getMember(userId)?.membership;
             return membership !== KnownMembership.Leave && membership !== KnownMembership.Ban;
-          }))
-      ) {
-        routes.set(room.roomId, deploymentUrl);
-      }
+          }));
+      const transport = directMindroomTransport(
+        mx,
+        publishedUrl ?? (useDeployment ? deploymentUrl : undefined)
+      );
+      if (transport) routes.set(room.roomId, transport);
     }
     return routes;
   }, [mx, bindingState, trusted, deploymentUrl, version]);

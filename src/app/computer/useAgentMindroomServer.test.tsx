@@ -78,13 +78,13 @@ describe('useAgentMindroomServer', () => {
           publishedServer(OTHER_AGENT, OTHER_PUBLISHED, 2),
           publishedServer(AGENT, PUBLISHED, 1),
         ];
-        expect(resolve({ apiUrl: '' }, preference, 'room')).toEqual({
+        expect(resolve({ apiUrl: '' }, preference, 'room')).toMatchObject({
           apiUrl: PUBLISHED,
           pending: false,
         });
 
         state.servers = [publishedServer(OTHER_AGENT, OTHER_PUBLISHED, 2)];
-        expect(resolve({ apiUrl: '' }, preference, 'room')).toEqual({
+        expect(resolve({ apiUrl: '' }, preference, 'room')).toMatchObject({
           apiUrl: undefined,
           pending: false,
         });
@@ -94,13 +94,15 @@ describe('useAgentMindroomServer', () => {
 
     it('honours a configured trust list and personal override without configured fallback', () => {
       state.servers = [publishedServer(AGENT, DEPLOYMENT)];
-      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toEqual({
+      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toMatchObject({
         apiUrl: DEPLOYMENT,
         pending: false,
       });
 
       state.servers = [publishedServer(AGENT, PUBLISHED)];
-      expect(resolve({ apiUrl: DEPLOYMENT, trustedApiUrls: [PUBLISHED] }, null, 'room')).toEqual({
+      expect(
+        resolve({ apiUrl: DEPLOYMENT, trustedApiUrls: [PUBLISHED] }, null, 'room')
+      ).toMatchObject({
         apiUrl: PUBLISHED,
         pending: false,
       });
@@ -109,7 +111,7 @@ describe('useAgentMindroomServer', () => {
       expect(resolve({ trustedApiUrls: [] }, PUBLISHED, 'room').apiUrl).toBe(PUBLISHED);
 
       // Untrusted published servers return undefined instead of falling back to configured.
-      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toEqual({
+      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toMatchObject({
         apiUrl: undefined,
         pending: false,
       });
@@ -121,26 +123,26 @@ describe('useAgentMindroomServer', () => {
 
     it('falls back to configured or personal when unpublished or tokens are unbound', () => {
       state.servers = [publishedServer(OTHER_AGENT, OTHER_PUBLISHED)];
-      expect(resolve({ apiUrl: DEPLOYMENT }, PERSONAL, 'room')).toEqual({
+      expect(resolve({ apiUrl: DEPLOYMENT }, PERSONAL, 'room')).toMatchObject({
         apiUrl: DEPLOYMENT,
         pending: false,
       });
-      expect(resolve({ apiUrl: '' }, PERSONAL, 'room')).toEqual({
+      expect(resolve({ apiUrl: '' }, PERSONAL, 'room')).toMatchObject({
         apiUrl: PERSONAL,
         pending: false,
       });
-      expect(resolve({ apiUrl: '' }, '', 'room')).toEqual({
+      expect(resolve({ apiUrl: '' }, '', 'room')).toMatchObject({
         apiUrl: undefined,
         pending: false,
       });
 
       state.servers = [publishedServer(AGENT, PUBLISHED)];
       state.bindsTokens = false;
-      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toEqual({
+      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toMatchObject({
         apiUrl: DEPLOYMENT,
         pending: false,
       });
-      expect(resolve({ apiUrl: '' }, PERSONAL, 'room')).toEqual({
+      expect(resolve({ apiUrl: '' }, PERSONAL, 'room')).toMatchObject({
         apiUrl: PERSONAL,
         pending: false,
       });
@@ -149,11 +151,11 @@ describe('useAgentMindroomServer', () => {
     it('reports pending while the homeserver answer on binding tokens is still out', () => {
       state.bindsTokens = undefined;
       state.servers = [publishedServer(AGENT, PUBLISHED)];
-      expect(resolve({ apiUrl: '' }, null, 'room')).toEqual({
+      expect(resolve({ apiUrl: '' }, null, 'room')).toMatchObject({
         apiUrl: undefined,
         pending: true,
       });
-      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toEqual({
+      expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toMatchObject({
         apiUrl: DEPLOYMENT,
         pending: true,
       });
@@ -163,11 +165,11 @@ describe('useAgentMindroomServer', () => {
   describe("default trust ('chosen')", () => {
     it('rejects unchecked published servers when neither apiUrl nor trustedApiUrls is set', () => {
       state.servers = [publishedServer(AGENT, PUBLISHED)];
-      expect(resolve({ apiUrl: '' }, null)).toEqual({
+      expect(resolve({ apiUrl: '' }, null)).toMatchObject({
         apiUrl: undefined,
         pending: false,
       });
-      expect(resolve({ apiUrl: '' }, '')).toEqual({
+      expect(resolve({ apiUrl: '' }, '')).toMatchObject({
         apiUrl: undefined,
         pending: false,
       });
@@ -175,11 +177,11 @@ describe('useAgentMindroomServer', () => {
 
     it('allows a published server that matches the personal preference', () => {
       state.servers = [publishedServer(AGENT, PUBLISHED)];
-      expect(resolve({ apiUrl: '' }, PUBLISHED)).toEqual({
+      expect(resolve({ apiUrl: '' }, PUBLISHED)).toMatchObject({
         apiUrl: PUBLISHED,
         pending: false,
       });
-      expect(resolve({ apiUrl: '' }, PERSONAL)).toEqual({
+      expect(resolve({ apiUrl: '' }, PERSONAL)).toMatchObject({
         apiUrl: undefined,
         pending: false,
       });

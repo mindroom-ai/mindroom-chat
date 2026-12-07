@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+import { Capacitor } from '@capacitor/core';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ClientSessions } from './clientSessions';
+import { isDirectOriginEligible, MindroomTransport } from './mindroomTransport';
+
+const ORIGIN = 'https://mindroom.example';
+const PATH = '/api/plugins';
+const fake = (hybrid = true) => {
+  const target = vi.fn<() => Promise<Response>>(async () => Response.json({ plugins: [] }));
+  const signIn = vi.fn<() => Promise<Response>>(async () =>
+    Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 })
+  );
+  const request = vi.fn<typeof fetch>((url) =>
+    String(url).endsWith('/api/client-sessions') ? signIn() : target()
+  );
+  const sessions = new ClientSessions({
+    apiUrl: ORIGIN,
+    getOpenIdToken: async () => ({
+      access_token: 'openid',
+      token_type: 'Bearer',
+      matrix_server_name: 'example.org',
+      expires_in: 60,
+    }),
+    request,
+  });
+  const send = vi.fn(async () => new Response('matrix'));
+  const transport = new MindroomTransport(
+    ORIGIN,
+    ORIGIN,
+    sessions,
+    hybrid ? { kind: 'matrix', send } : undefined
+  );
+  disposals.add(transport);
+  return { signIn, target, request, send, transport };
+};
+
+const disposals = new Set<MindroomTransport>();
+afterEach(() => {
+  disposals.forEach((transport) => transport.dispose());
+  disposals.clear();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it('does not consider mixed-content or native loopback origins eligible', () => {
+  vi.stubGlobal('location', { protocol: 'https:' });
+  expect(isDirectOriginEligible('http://localhost:8765')).toBe(false);
+  expect(isDirectOriginEligible(ORIGIN)).toBe(true);
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  expect(isDirectOriginEligible('https://127.0.0.1')).toBe(false);
+});
+
+it('uses a legacy direct server without probing it', async () => {
+  const { transport, request } = fake();
+  await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    `${ORIGIN}/api/client-sessions`,
+    `${ORIGIN}${PATH}`,
+  ]);
+  expect(transport.capabilities.activeCarrier).toBe('direct');
+});
+
+it('backs off 30s, 60s, 120s, then at most 300s, and resets online', async () => {
+  vi.useFakeTimers();
+  const { transport, signIn } = fake();
+  signIn.mockRejectedValue(new Error('offline'));
+  for (const [i, wait] of [30_000, 60_000, 120_000, 300_000, 300_000].entries()) {
+    await transport.send(PATH);
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    await transport.send(PATH);
+    expect(signIn).toHaveBeenCalledTimes(i + 1);
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  await transport.send(PATH);
+  expect(signIn).toHaveBeenCalledTimes(6);
+  window.dispatchEvent(new Event('online'));
+  await transport.send(PATH);
+  expect(signIn).toHaveBeenCalledTimes(7);
+  await vi.advanceTimersByTimeAsync(30_000);
+  await transport.send(PATH);
+  expect(signIn).toHaveBeenCalledTimes(8);
+});
+
+it.each(['GET', 'POST'])(
+  'fails over %s after a refused sign-in, before target dispatch',
+  async (method) => {
+    const { transport, signIn, target, send } = fake();
+    signIn.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect(await (await transport.send(PATH, { method })).text()).toBe('matrix');
+    expect(target).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledExactlyOnceWith(PATH, { method });
+  }
+);
+
+it.each(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'])(
+  'does not replay an ambiguous %s',
+  async (method) => {
+    const { transport, target, send } = fake();
+    target.mockRejectedValueOnce(new TypeError('lost response'));
+    const pending = transport.send(PATH, { method });
+    if (method === 'GET' || method === 'HEAD') {
+      expect(await (await pending).text()).toBe('matrix');
+    } else {
+      await expect(pending).rejects.toMatchObject({ status: 0, outcomeUnknown: true });
+      expect(send).not.toHaveBeenCalled();
+    }
+    expect(target).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('propagates AbortError without Matrix failover or backoff', async () => {
+  const { transport, target, send } = fake();
+  target.mockRejectedValueOnce(new DOMException('aborted', 'AbortError'));
+  await expect(transport.send(PATH)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(send).not.toHaveBeenCalled();
+  await expect(transport.request(PATH)).resolves.toEqual({ plugins: [] });
+  expect(target).toHaveBeenCalledTimes(2);
+});
+
+it('rejects cross-origin paths and Matrix-only token and websocket requests', async () => {
+  const send = vi.fn();
+  const transport = new MindroomTransport('matrix-peer:room', undefined, undefined, {
+    kind: 'matrix',
+    send,
+  });
+  await expect(transport.send('//evil.example/api/plugins')).rejects.toThrow(TypeError);
+  expect(send).not.toHaveBeenCalled();
+  await expect(transport.token()).rejects.toMatchObject({ status: 0 });
+  await expect(transport.openSocket(PATH)).rejects.toMatchObject({ status: 0 });
+});

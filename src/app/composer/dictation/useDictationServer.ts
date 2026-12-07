@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { isRecord } from '../../lib/isRecord';
 import {
   getSafeLocalStorage,
@@ -16,7 +16,7 @@ import { dictationAvailabilityStorageKey } from '../../preferences/accountStorag
 import type { IosMicrophonePriority } from '../../preferences/iosMicrophonePriority';
 import { settingsAtom } from '../../preferences/settings';
 import { useSettingValue } from '../../preferences/useSettingValue';
-import { clientSessions, type ClientSessions } from '../../computer/clientSessions';
+import { directMindroomTransport, type MindroomFetch } from '../../computer/mindroomTransport';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import {
@@ -36,7 +36,7 @@ export type DictationServerInfo = {
   nativeLocale?: string;
   apiUrl: string | undefined;
   roomId: string | undefined;
-  sessions: ClientSessions | undefined;
+  sessions: MindroomFetch | undefined;
 };
 
 /** Dictation can capture through native iOS audio or the browser's AudioWorklet. */
@@ -117,20 +117,22 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   const supported = isDictationSupported(microphonePriority);
   const roomServer = useRoomMindroomServer(mx, roomId ?? '');
   const computerUrls = useComputerApiUrls();
-  const apiUrl =
-    supported && !roomServer.pending ? (roomServer.apiUrl ?? computerUrls.urls[0]) : undefined;
-  const discoveryPending = roomServer.pending || (computerUrls.pending && !apiUrl);
+  const sessions =
+    supported && !roomServer.pending
+      ? (roomServer.transport ?? directMindroomTransport(mx, computerUrls.urls[0]))
+      : undefined;
+  const apiUrl = sessions?.directOrigin;
+  const discoveryPending = roomServer.pending || (computerUrls.pending && !sessions);
   const discoveryUnavailable = Boolean(
-    (roomServer.unavailable || computerUrls.unavailable) && !apiUrl
+    (roomServer.unavailable || computerUrls.unavailable) && !sessions
   );
 
-  const sessions = useMemo(() => (apiUrl ? clientSessions(mx, apiUrl) : undefined), [apiUrl, mx]);
   const [retryTick, setRetryTick] = useState(0);
 
   const cached = sessions ? readCachedDictationAvailability(sessions, roomId) : undefined;
   const [probed, setProbed] = useState<
     | {
-        sessions: ClientSessions;
+        sessions: MindroomFetch;
         roomId: string | undefined;
         value: boolean;
         reason: DictationAvailabilityReason | undefined;
@@ -139,7 +141,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
   >(undefined);
 
   useEffect(() => {
-    if (!sessions || !apiUrl) {
+    if (!sessions) {
       if (
         supported &&
         userId &&
@@ -257,16 +259,7 @@ export const useDictationServer = (roomId?: string): DictationServerInfo => {
       controller.abort();
       cleanup();
     };
-  }, [
-    apiUrl,
-    discoveryUnavailable,
-    retryTick,
-    roomId,
-    discoveryPending,
-    sessions,
-    supported,
-    userId,
-  ]);
+  }, [discoveryUnavailable, retryTick, roomId, discoveryPending, sessions, supported, userId]);
 
   const matchedProbed =
     probed !== undefined && probed.sessions === sessions && probed.roomId === roomId

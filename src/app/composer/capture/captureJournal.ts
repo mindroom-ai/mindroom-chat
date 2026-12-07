@@ -39,6 +39,7 @@ export type DictationJournalMeta = {
   elapsedMs: number;
   consumedThroughFramePos?: number;
   originApiUrl?: string;
+  originTargetKey?: string;
   originRoomId?: string;
   segments: PersistedDictationSegment[];
   groups: PersistedRefinementGroup[];
@@ -255,7 +256,8 @@ const guardedWrite = (id: string, work: (tx: WriteTx) => Promise<unknown>) =>
   withDb((db) =>
     change(db, async (tx) => {
       if (deletedInMemory.has(id)) return;
-      if ((await tx.objectStore('recordings').getKey(id)) && !deletedInMemory.has(id)) await work(tx);
+      if ((await tx.objectStore('recordings').getKey(id)) && !deletedInMemory.has(id))
+        await work(tx);
     })
   );
 

@@ -24,7 +24,18 @@ export type { ComputerSessionClient };
 export type { ComputerStatus, ComputerStreamConnection } from '../app/computer/types';
 
 /** A MindRoom server: the room's, which `useMindroomServer` gives, or an agent's own. */
+export type MindroomServerCapabilities = {
+  http: boolean;
+  directHttp: boolean;
+  websockets: boolean;
+  directToken: boolean;
+  mxcSidecar: boolean;
+  activeCarrier: 'direct' | 'matrix' | 'unknown';
+};
+
 export type MindroomServer = {
+  /** Available carriers and features, when provided by the host. */
+  capabilities?: MindroomServerCapabilities;
   /** The server's origin, such as `https://mindroom.example.org`. */
   origin: string;
   /**

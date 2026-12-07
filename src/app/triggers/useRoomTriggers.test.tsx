@@ -37,7 +37,10 @@ const mocks = vi.hoisted(
 );
 
 vi.mock('../computer/useRoomMindroomServer', () => ({
-  useRoomMindroomServer: () => mocks.server,
+  useRoomMindroomServer: () => ({
+    ...mocks.server,
+    transport: mocks.server.apiUrl ? { key: mocks.server.apiUrl, send: mocks.send } : undefined,
+  }),
 }));
 vi.mock('../computer/clientSessions', () => ({
   clientSessions: () => ({ send: mocks.send }),
@@ -396,7 +399,9 @@ describe('useRoomTriggers', () => {
     act(() => {
       void invalidateTriggerQueries(queryClient, mx, apiUrl);
     });
-    expect(queryClient.getQueryState(clientTriggersOptions(mx, apiUrl).queryKey)).toMatchObject({
+    expect(
+      queryClient.getQueryState(clientTriggersOptions(mx, { key: apiUrl } as never).queryKey)
+    ).toMatchObject({
       status: 'pending',
       fetchStatus: 'fetching',
     });

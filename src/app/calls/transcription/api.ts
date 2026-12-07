@@ -95,10 +95,12 @@ const refusal = async (response: Response): Promise<TranscriptionApiError> => {
 };
 
 /** MindRoom's call transcript routes for the signed-in person, sent with their client session. */
-export class TranscriptionClient {
-  private readonly sessions: ClientSessions;
+type TranscriptionRoutes = Pick<ClientSessions, 'send' | 'sendNow'>;
 
-  constructor(sessions: ClientSessions) {
+export class TranscriptionClient {
+  private readonly sessions: TranscriptionRoutes;
+
+  constructor(sessions: TranscriptionRoutes) {
     this.sessions = sessions;
   }
 

@@ -112,7 +112,7 @@ it.each([
     const room = makeRoom(mx, '!wake:example.org');
     const queryClient = new QueryClient();
     const keys = [
-      clientTriggersOptions(mx, primary).queryKey,
+      clientTriggersOptions(mx, { key: primary } as never).queryKey,
       roomTriggersQueryKey(mx, primary, room.roomId),
     ];
     keys.forEach((key) => queryClient.setQueryData(key, []));
@@ -236,9 +236,10 @@ it('does not request room endpoints after the shared request rejects', async () 
     wrapper: makeWrapper(queryClient, () => mx),
   });
   await waitFor(() =>
-    expect(queryClient.getQueryState(clientTriggersOptions(mx, primary).queryKey)?.status).toBe(
-      'error'
-    )
+    expect(
+      queryClient.getQueryState(clientTriggersOptions(mx, { key: primary } as never).queryKey)
+        ?.status
+    ).toBe('error')
   );
   expect(result.current.size).toBe(0);
   expect(send.mock.calls).toEqual([[primary, '/api/client/triggers']]);

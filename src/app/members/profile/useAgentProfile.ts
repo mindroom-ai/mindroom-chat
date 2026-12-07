@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
-import { clientSessions } from '../../computer/clientSessions';
 import { useAgentMindroomServer } from '../../computer/useAgentMindroomServer';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { parseAgentProfile, type AgentProfile } from './agentProfile';
@@ -24,14 +23,14 @@ export const agentProfilePath = (roomId: string, agentUserId: string): string =>
  */
 export const useAgentProfile = (room: Room, agentUserId: string): AgentProfileState => {
   const mx = useMatrixClient();
-  const { apiUrl, pending } = useAgentMindroomServer(mx, room.roomId, agentUserId, {
+  const { transport, pending } = useAgentMindroomServer(mx, room.roomId, agentUserId, {
     trust: 'room',
   });
   const joined =
     room.getMyMembership() === 'join' && room.getMember(agentUserId)?.membership === 'join';
   const path = agentProfilePath(room.roomId, agentUserId);
   // The answer belongs to the server, room and agent asked; any other shows none of it.
-  const key = joined && !pending && apiUrl ? `${apiUrl}${path}` : undefined;
+  const key = joined && !pending && transport ? `${transport.key}${path}` : undefined;
   const [answer, setAnswer] = useState<{ key: string; profile?: AgentProfile }>();
   // A server lookup still open after `TIMEOUT_MS` shows none too, until it ends.
   const [late, setLate] = useState(false);
@@ -44,11 +43,11 @@ export const useAgentProfile = (room: Room, agentUserId: string): AgentProfileSt
   if (answer && answer.key !== key) setAnswer(undefined);
 
   useEffect(() => {
-    if (!key || !apiUrl) return undefined;
+    if (!key || !transport) return undefined;
     let open = true;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    void clientSessions(mx, apiUrl)
+    void transport
       // An older backend has no such route (404), and an agent the person may not use is refused (403).
       .send(path, { signal: controller.signal, redirect: 'error' })
       .then(async (response) =>
@@ -62,9 +61,9 @@ export const useAgentProfile = (room: Room, agentUserId: string): AgentProfileSt
       clearTimeout(timer);
       controller.abort();
     };
-  }, [mx, apiUrl, path, key]);
+  }, [transport, path, key]);
 
-  if (!joined || (pending ? late : !apiUrl)) return { status: 'none' };
+  if (!joined || (pending ? late : !transport)) return { status: 'none' };
   if (!key || !answer || answer.key !== key) return { status: 'loading' };
   return answer.profile ? { status: 'ready', profile: answer.profile } : { status: 'none' };
 };

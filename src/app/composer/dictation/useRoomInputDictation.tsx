@@ -154,19 +154,6 @@ const keepTextFocus = (event: MouseEvent) => event.preventDefault();
 
 const mountedComposers = new Set<DictationComposerEntry>();
 
-const matchesOriginApiUrl = (
-  sessionOriginApiUrl: string | undefined,
-  composerApiUrl: string | undefined
-): boolean => {
-  if (sessionOriginApiUrl === undefined) return true;
-  if (composerApiUrl === NATIVE_IOS_DICTATION_ORIGIN) return sessionOriginApiUrl === composerApiUrl;
-  if (composerApiUrl === undefined) return false;
-  const normalizedOrigin = resolveComputerApiUrl(sessionOriginApiUrl);
-  return (
-    normalizedOrigin !== undefined && normalizedOrigin === resolveComputerApiUrl(composerApiUrl)
-  );
-};
-
 const nativeMicrophoneBusy = (store: ReturnType<typeof createStore>): boolean =>
   shouldUseNativeIOSMicrophone() && isCallLive(store);
 
@@ -272,11 +259,17 @@ export const useRoomInputDictation = ({
       return {
         createClient: () => createNativeIOSDictationTranscriber(nativeLocale),
         originApiUrl: NATIVE_IOS_DICTATION_ORIGIN,
+        originTargetKey: NATIVE_IOS_DICTATION_ORIGIN,
         warmSpeech: () => void prepareNativeIOSSpeech(nativeLocale).catch(() => undefined),
       };
     }
-    if (!sessions) return undefined;
-    return { createClient: () => new DictationClient(sessions), originApiUrl: apiUrl };
+    const originTargetKey = resolveComputerApiUrl(apiUrl);
+    if (!sessions || !originTargetKey) return undefined;
+    return {
+      createClient: () => new DictationClient(sessions),
+      originApiUrl: apiUrl,
+      originTargetKey,
+    };
   }, [apiUrl, confirmed, mode, nativeLocale, sessions]);
   const detachedSends = useAtomValue(detachedDictationSendsAtom);
   const detachedEntry = detachedSends.get(sendKey);
@@ -404,7 +397,11 @@ export const useRoomInputDictation = ({
       if (
         session &&
         !session.hasClient() &&
-        matchesOriginApiUrl(session.getOriginApiUrl(), provider.originApiUrl)
+        (session.getOriginTargetKey() ??
+          resolveComputerApiUrl(session.getOriginApiUrl()) ??
+          (session.getOriginApiUrl() === NATIVE_IOS_DICTATION_ORIGIN
+            ? NATIVE_IOS_DICTATION_ORIGIN
+            : undefined)) === provider.originTargetKey
       ) {
         session.attachClient(provider.createClient(), roomId, provider.originApiUrl);
       }
@@ -490,6 +487,7 @@ export const useRoomInputDictation = ({
         client: provider.createClient(),
         roomId,
         originApiUrl: provider.originApiUrl,
+        originTargetKey: provider.originTargetKey,
         sessionId,
         createSession: callbacksRef.current.createSession,
       });

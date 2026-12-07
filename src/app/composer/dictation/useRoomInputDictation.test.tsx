@@ -176,6 +176,7 @@ const readText = (editor: Editor): string => Editor.string(editor, []);
 const createMockSession = (opts?: {
   initial?: Partial<DictationSnapshot>;
   originApiUrl?: string;
+  originTargetKey?: string;
   journalId?: string;
   hasClient?: boolean;
   voiceAudio?: DictationVoiceAudio | undefined;
@@ -274,6 +275,7 @@ const createMockSession = (opts?: {
     }),
     hasClient: vi.fn(() => clientAttached),
     getOriginApiUrl: vi.fn(() => originApiUrl),
+    getOriginTargetKey: vi.fn(() => opts?.originTargetKey),
     getJournalId: vi.fn(() => opts?.journalId),
     clearError: vi.fn(() => {
       setSnap({ errorMessage: undefined });
@@ -1800,7 +1802,7 @@ describe('useRoomInputDictation', () => {
     view.unmount();
   });
 
-  it('lazily binds client to recovered session only when originApiUrl is unset or matches composer apiUrl', () => {
+  it('lazily binds client to recovered session only when the saved target matches the composer target', () => {
     const store = createStore();
     const editor = makeSlateEditor();
     serverMock.byRoom.set('!roomA:example.org', {
@@ -1845,7 +1847,7 @@ describe('useRoomInputDictation', () => {
     );
     expect(recoveredFixed.session.attachClient).toHaveBeenCalledTimes(1);
 
-    // Recovered session with unset originApiUrl attaches in any confirmed room.
+    // Recovered session without a saved target must not attach anywhere.
     act(() => {
       store.set(liveCaptureAtom, undefined);
     });
@@ -1862,7 +1864,7 @@ describe('useRoomInputDictation', () => {
         <Composer roomId="!roomB:example.org" />
       </Provider>
     );
-    expect(recoveredUnset.session.attachClient).toHaveBeenCalledTimes(1);
+    expect(recoveredUnset.session.attachClient).not.toHaveBeenCalled();
     view.unmount();
   });
 

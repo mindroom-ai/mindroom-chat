@@ -9,7 +9,7 @@ import type { CallState } from '../RoomCall';
 import type { CallTranscriberOptions } from './callTranscriber';
 import type { TranscriptCall } from './api';
 import { callTranscriptionAtom, liveTranscriptAtom, pauseRequestAtom } from './transcriptionState';
-import { clientSessions } from '../../computer/clientSessions';
+import { directMindroomTransport } from '../../computer/mindroomTransport';
 import { defined } from '../../../test/utils/defined';
 
 const ROOM_ID = '!room:example.org';
@@ -181,7 +181,7 @@ describe('CallTranscription', () => {
 
     // The account's session with that server.
     expect(transcriber.options.sessions).toBe(
-      clientSessions(mx as unknown as MatrixClient, PUBLISHED)
+      directMindroomTransport(mx as unknown as MatrixClient, PUBLISHED)
     );
 
     // Reconnecting is still the same call.
@@ -201,7 +201,7 @@ describe('CallTranscription', () => {
 
     const transcriber = only();
     expect(transcriber.options.sessions).toBe(
-      clientSessions(mx as unknown as MatrixClient, CONFIGURED)
+      directMindroomTransport(mx as unknown as MatrixClient, CONFIGURED)
     );
   });
 

@@ -181,6 +181,7 @@ const makeMockSession = (
     attachClient: vi.fn(),
     hasClient: vi.fn(() => true),
     getOriginApiUrl: vi.fn(() => undefined),
+    getOriginTargetKey: vi.fn(() => undefined),
     getJournalId: vi.fn(() => journalId),
     clearError: vi.fn(() => setSnap({ errorMessage: undefined })),
   };

@@ -12,6 +12,7 @@ import {
   type Room,
   type RoomState,
 } from 'matrix-js-sdk';
+import type { MindroomTransport } from '../computer/mindroomTransport';
 import { useRoomMindroomServerMap } from '../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT, roomActiveRuns } from '../matrix/protocol/activeRunsContract';
@@ -47,17 +48,19 @@ export const triggerCacheOptions = {
 const unsupported = new Set<string>();
 export const isClientTriggersUnsupported = (apiUrl: string) => unsupported.has(apiUrl);
 
-export const clientTriggersOptions = (mx: MatrixClient, apiUrl: string) =>
-  queryOptions({
+export const clientTriggersOptions = (mx: MatrixClient, transport?: MindroomTransport) => {
+  const key = transport?.key ?? '';
+  return queryOptions({
     ...triggerCacheOptions,
-    queryKey: [CLIENT_TRIGGERS, apiUrl, triggerScope(mx)] as const,
+    queryKey: [CLIENT_TRIGGERS, key, triggerScope(mx)] as const,
     queryFn: async ({ signal }) => {
-      if (unsupported.has(apiUrl)) return 'unsupported' as const;
-      const result = await fetchClientTriggers(mx, apiUrl, signal);
-      if (result === 'unsupported') unsupported.add(apiUrl);
+      if (!transport || unsupported.has(key)) return 'unsupported' as const;
+      const result = await fetchClientTriggers(transport, signal);
+      if (result === 'unsupported') unsupported.add(key);
       return result;
     },
   });
+};
 
 export const invalidateTriggerQueries = (
   queryClient: QueryClient,
@@ -184,21 +187,21 @@ export const useAllRoomTriggers = (
 ): ReadonlyMap<string, readonly RoomTrigger[]> => {
   const mx = useMatrixClient();
   const routes = useRoomMindroomServerMap(mx, enabled);
-  const urls = useMemo(() => [...new Set(routes.values())], [routes]);
+  const transports = useMemo(() => [...new Set(routes.values())], [routes]);
   useTriggerInvalidation(mx, enabled);
   const data = useQueries({
-    queries: urls.map((url) => ({ ...clientTriggersOptions(mx, url), enabled })),
+    queries: transports.map((transport) => ({ ...clientTriggersOptions(mx, transport), enabled })),
     combine: (results) => results.map((result) => result.data),
   });
   return useMemo(() => {
-    if (urls.length === 0) return EMPTY_TRIGGERS;
-    const byUrl = new Map(urls.map((url, i) => [url, data[i]]));
+    if (transports.length === 0) return EMPTY_TRIGGERS;
+    const byTransport = new Map(transports.map((transport, i) => [transport, data[i]]));
     const triggers = new Map<string, readonly RoomTrigger[]>();
-    for (const [roomId, url] of routes) {
-      const rooms = byUrl.get(url);
+    for (const [roomId, transport] of routes) {
+      const rooms = byTransport.get(transport);
       const rows = rooms && rooms !== 'unsupported' ? rooms[roomId] : undefined;
       if (rows?.length) triggers.set(roomId, rows);
     }
     return triggers.size ? triggers : EMPTY_TRIGGERS;
-  }, [urls, data, routes]);
+  }, [transports, data, routes]);
 };

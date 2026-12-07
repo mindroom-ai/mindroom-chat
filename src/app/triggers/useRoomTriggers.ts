@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Room } from 'matrix-js-sdk';
+import type { MindroomTransport } from '../computer/mindroomTransport';
 import { useRoomMindroomServer } from '../computer/useRoomMindroomServer';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import {
@@ -24,12 +25,12 @@ const EMPTY: readonly RoomTrigger[] = [];
 export function useRoomTriggers(room: Room) {
   const mx = useMatrixClient();
   const queryClient = useQueryClient();
-  const { apiUrl, pending } = useRoomMindroomServer(mx, room.roomId);
+  const { transport, pending } = useRoomMindroomServer(mx, room.roomId);
   const joined = room.getMyMembership() === 'join';
-  const enabled = joined && !pending && Boolean(apiUrl);
-  const unsupported = apiUrl !== undefined && isClientTriggersUnsupported(apiUrl);
+  const enabled = joined && !pending && Boolean(transport);
+  const unsupported = transport !== undefined && isClientTriggersUnsupported(transport.key);
   const clientQuery = useQuery({
-    ...clientTriggersOptions(mx, apiUrl ?? ''),
+    ...clientTriggersOptions(mx, transport),
     enabled: enabled && !unsupported,
   });
   // Older cross-origin servers can reject the preflight instead of returning a readable 404.
@@ -41,11 +42,11 @@ export function useRoomTriggers(room: Room) {
     ...triggerCacheOptions,
     queryKey: roomTriggersQueryKey(
       mx,
-      useFallback ? (apiUrl ?? '') : '',
+      useFallback ? (transport?.key ?? '') : '',
       useFallback ? room.roomId : ''
     ),
     enabled: enabled && useFallback,
-    queryFn: ({ signal }) => fetchRoomTriggers(mx, apiUrl ?? '', room.roomId, signal),
+    queryFn: ({ signal }) => (transport ? fetchRoomTriggers(transport, room.roomId, signal) : null),
   });
   useTriggerInvalidation(mx, enabled);
 
@@ -57,17 +58,17 @@ export function useRoomTriggers(room: Room) {
   }, [enabled, queryRefetch]);
   const refetch = useCallback(() => refetchRef.current?.() ?? Promise.resolve(), []);
 
-  const mutate = async (fn: (url: string) => Promise<void>) => {
-    if (!enabled || !apiUrl) throw new Error('No MindRoom server available for this room.');
-    await fn(apiUrl);
-    await invalidateTriggerQueries(queryClient, mx, apiUrl);
+  const mutate = async (fn: (route: MindroomTransport) => Promise<void>) => {
+    if (!enabled || !transport) throw new Error('No MindRoom server available for this room.');
+    await fn(transport);
+    await invalidateTriggerQueries(queryClient, mx, transport.key);
   };
 
   const toggleTrigger = (triggerId: string, nextEnabled: boolean) =>
-    mutate((url) => setRoomTriggerEnabled(mx, url, room.roomId, triggerId, nextEnabled));
+    mutate((route) => setRoomTriggerEnabled(route, room.roomId, triggerId, nextEnabled));
 
   const deleteTrigger = (triggerId: string) =>
-    mutate((url) => deleteRoomTrigger(mx, url, room.roomId, triggerId));
+    mutate((route) => deleteRoomTrigger(route, room.roomId, triggerId));
 
   const clientRooms = clientQuery.data;
   const rows = useFallback
@@ -80,7 +81,7 @@ export function useRoomTriggers(room: Room) {
   const loading = joined && (pending || triggersFetching);
   return {
     triggers: loaded ? rows : EMPTY,
-    triggersReady: !joined || (!pending && (!apiUrl || (loaded && !query.isError))),
+    triggersReady: !joined || (!pending && (!transport || (loaded && !query.isError))),
     triggersFetching,
     loading,
     loadFailed: loaded ? query.isError : !loading,

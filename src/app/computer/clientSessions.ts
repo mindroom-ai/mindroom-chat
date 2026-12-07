@@ -1,7 +1,9 @@
 import { ConnectionError, HTTPError, type IOpenIDToken, type MatrixClient } from 'matrix-js-sdk';
+import { isRecord } from '../lib/isRecord';
 import { getClientConfig } from '../config/useClientConfig';
 import { getImperativeJotaiStore } from '../lib/state/jotaiStore';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
+import { disposeMindroomTransports } from './mindroomTransportLifecycle';
 import { resolveComputerApiUrl } from './api';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 
@@ -26,21 +28,40 @@ export class MindroomServerError extends Error {
 
   readonly body?: unknown;
 
-  constructor(message: string, status: number, body?: unknown) {
+  readonly outcomeUnknown?: boolean;
+
+  constructor(
+    message: string,
+    status: number,
+    body?: unknown,
+    options?: { outcomeUnknown?: boolean }
+  ) {
     super(message);
     this.name = 'MindroomServerError';
     this.status = status;
     this.body = body;
+    this.outcomeUnknown = options?.outcomeUnknown;
   }
 }
 
 const noAnswer = (message: string) => new MindroomServerError(message, 0);
-const cancelled = () => noAnswer('MindRoom request cancelled.');
+export const isMindroomAbort = (error: unknown) => isRecord(error) && error.name === 'AbortError';
+
+export const cancelled = (outcomeUnknown?: boolean) => {
+  const error = new MindroomServerError('MindRoom request cancelled.', 0, undefined, {
+    outcomeUnknown,
+  });
+  error.name = 'AbortError';
+  return error;
+};
 
 /** Rejects as soon as `signal` aborts, for steps that cannot be cancelled themselves. */
 export const untilAborted = <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(cancelled());
+  if (signal.aborted) {
+    void promise.catch(() => undefined);
+    return Promise.reject(cancelled());
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(cancelled());
     signal.addEventListener('abort', onAbort, { once: true });
@@ -133,7 +154,8 @@ export class ClientSessions {
   private async fetch(url: string, init: RequestInit): Promise<Response> {
     try {
       return await this.request(url, { ...init, credentials: 'omit', cache: 'no-store' });
-    } catch {
+    } catch (error) {
+      if (init.signal?.aborted || isMindroomAbort(error)) throw cancelled();
       throw noAnswer('MindRoom could not be reached.');
     }
   }
@@ -143,6 +165,9 @@ export class ClientSessions {
     const timer = setTimeout(() => timeout.abort(), SIGN_IN_TIMEOUT_MS);
     try {
       return await this.exchange(timeout.signal);
+    } catch (error) {
+      if (isMindroomAbort(error)) throw noAnswer('MindRoom sign-in timed out.');
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -212,11 +237,34 @@ export class ClientSessions {
    * there is no answer or the sign-in fails, and with a `TypeError` before sending anything when
    * `path` leads to another origin.
    */
-  async send(path: string, init: RequestInit = {}): Promise<Response> {
+  async send(
+    path: string,
+    init: RequestInit = {},
+    onSignInFailure?: () => void
+  ): Promise<Response> {
     const url = this.url(path).href;
     for (let attempt = 0; ; attempt += 1) {
-      const session = await this.currentSession(init.signal ?? undefined);
-      const response = await this.fetch(url, { ...init, headers: bearer(init, session) });
+      if (init.signal?.aborted) throw cancelled();
+      let session: ClientSession;
+      try {
+        session = await this.currentSession(init.signal ?? undefined);
+      } catch (error) {
+        // After any target dispatch the transport must not choose another carrier for a mutation.
+        if (attempt === 0) onSignInFailure?.();
+        throw error;
+      }
+      if (init.signal?.aborted) throw cancelled();
+      let response: Response;
+      try {
+        response = await this.fetch(url, { ...init, headers: bearer(init, session) });
+      } catch (error) {
+        if (
+          isMindroomAbort(error) &&
+          !['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase())
+        )
+          throw cancelled(true);
+        throw error;
+      }
       if (response.status !== 401 || attempt > 0) return response;
       this.forget(session);
     }
@@ -247,7 +295,11 @@ export class ClientSessions {
    * run out, nothing is sent, as there is no time to sign in.
    */
   sendNow(path: string, init: RequestInit, session = this.session): Promise<void> {
-    if (!session || session.expiresAt <= Date.now()) return Promise.resolve();
+    return this.trySendNow(path, init, session) ?? Promise.resolve();
+  }
+
+  trySendNow(path: string, init: RequestInit, session = this.session): Promise<void> | undefined {
+    if (!session || session.expiresAt <= Date.now()) return undefined;
     const headers = bearer(init, session);
     return this.fetch(this.url(path).href, { ...init, keepalive: true, headers }).then(
       () => undefined,
@@ -297,11 +349,14 @@ export class ClientSessions {
    * signs in again only on a 401: a refused origin or membership never ends the user's other
    * sessions through repeated sign-ins.
    */
-  async openSocket(path: string): Promise<WebSocket> {
+  async openSocket(
+    path: string,
+    checkSession = () => this.send('/api/plugins')
+  ): Promise<WebSocket> {
     const url = this.url(path);
     if (this.session && this.session === this.unverified) {
       this.unverified = undefined;
-      await this.send('/api/plugins').catch(() => undefined);
+      await checkSession().catch(() => undefined);
     }
     const session = await this.currentSession();
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -353,5 +408,6 @@ export const clientSessions = (mx: MatrixClient, apiUrl: string): ClientSessions
 
 /** Ends every client session the account holds, as at sign-out. */
 export const revokeClientSessions = async (mx: MatrixClient): Promise<void> => {
+  disposeMindroomTransports(mx);
   await Promise.all([...(shared.get(mx)?.values() ?? [])].map((sessions) => sessions.revoke()));
 };

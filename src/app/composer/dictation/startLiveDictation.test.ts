@@ -431,7 +431,7 @@ describe('startLiveDictation and recovery', () => {
     await live.session.discard();
   });
 
-  it('validates trusted vs untrusted originApiUrl, strips left originRoomId, and falls back only when unset & trusted', async () => {
+  it('validates trusted vs untrusted originApiUrl, strips left originRoomId, and never redirects audio with an unset origin', async () => {
     const seedRecord = async (originApiUrl?: string, originRoomId?: string) => {
       const startedAt = Date.now();
       const baseMeta = {
@@ -505,7 +505,7 @@ describe('startLiveDictation and recovery', () => {
     expect(capturedLeftOpts?.roomId).toBeUndefined();
     await deleteCapture(leftRoomId);
 
-    // Case 3: Unset originApiUrl + preference null -> falls back to trusted deployment apiUrl.
+    // Case 3: Unset originApiUrl must not fall back to the deployment.
     const unsetId = await seedRecord(undefined, '!joined:example.org');
     const store3 = createStore();
     store3.set(getComputerServicePreferenceAtom(USER_A), null);
@@ -516,9 +516,8 @@ describe('startLiveDictation and recovery', () => {
         return makePausedStubSession();
       },
     });
-    expect(capturedFallbackOpts?.client).toBeDefined();
-    expect(capturedFallbackOpts?.originApiUrl).toBe('https://deploy.example');
-    expect(capturedFallbackOpts?.roomId).toBe('!joined:example.org');
+    expect(capturedFallbackOpts?.client).toBeUndefined();
+    expect(capturedFallbackOpts?.originTargetKey).toBeUndefined();
     await deleteCapture(unsetId);
 
     // Case 4: Unset originApiUrl + preference explicitly disabled ('') -> client: undefined.

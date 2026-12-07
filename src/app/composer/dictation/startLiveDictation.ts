@@ -4,13 +4,9 @@ import { createSessionId } from '../../matrix/session/sessions';
 import { isJoined } from '../../matrix/state/roomList';
 import { getNativeIOSSpeechAvailability } from '../../native/nativeAudio';
 import type { ClientConfig } from '../../config/useClientConfig';
-import { clientSessions } from '../../computer/clientSessions';
+import { directMindroomTransport } from '../../computer/mindroomTransport';
 import { resolveComputerApiUrl } from '../../computer/api';
 import { trustedServerOrigins } from '../../computer/agentServer';
-import {
-  getComputerServicePreferenceAtom,
-  resolveComputerServiceUrl,
-} from '../../computer/computerServiceSettings';
 import {
   beginLiveCapture,
   captureAccountGuard,
@@ -39,12 +35,8 @@ import type { SileroVadInstance } from './sileroVad';
 
 type JotaiStore = ReturnType<typeof createStore>;
 
-export type StartLiveDictationOptions = Omit<
-  DictationSessionOptions,
-  'journal' | 'recovered' | 'originApiUrl'
-> & {
+export type StartLiveDictationOptions = Omit<DictationSessionOptions, 'journal' | 'recovered'> & {
   sessionId?: string;
-  originApiUrl?: string;
   createSession?: (options: DictationSessionOptions) => DictationSession;
 };
 
@@ -90,6 +82,7 @@ export const startLiveDictation = (
   const {
     sessionId,
     originApiUrl,
+    originTargetKey,
     createSession = createDictationSession,
     ...sessionOptions
   } = options;
@@ -101,6 +94,7 @@ export const startLiveDictation = (
         journal = beginDictationJournal(sessionId, {
           startedAt,
           elapsedMs: 0,
+          ...(originTargetKey !== undefined ? { originTargetKey } : {}),
           ...(originApiUrl !== undefined ? { originApiUrl } : {}),
           ...(sessionOptions.roomId !== undefined ? { originRoomId: sessionOptions.roomId } : {}),
           segments: [],
@@ -113,46 +107,30 @@ export const startLiveDictation = (
     return createSession({
       ...sessionOptions,
       originApiUrl,
+      originTargetKey,
       journal,
     });
   });
 };
 
 const resolveRecoveryTranscriber = (
-  store: JotaiStore,
   mx: MatrixClient,
   clientConfig: ClientConfig,
-  originApiUrl?: string,
+  targetKey?: string,
   originRoomId?: string
 ): { client?: DictationTranscriber; roomId?: string; originApiUrl?: string } => {
-  const computers = clientConfig.mindroom?.computers;
-  const trusted = trustedServerOrigins(computers);
-  // Saved originApiUrl is trusted when no allowlist is configured because this client wrote it, matching useDictationServer discovery.
-  const isTrustedOrigin = (origin: string): boolean => trusted === undefined || trusted.has(origin);
-
-  let resolvedUrl: string | undefined;
-  if (originApiUrl !== undefined) {
-    const normalized = resolveComputerApiUrl(originApiUrl);
-    if (normalized && isTrustedOrigin(normalized)) {
-      resolvedUrl = normalized;
-    }
-  } else {
-    const preference = store.get(getComputerServicePreferenceAtom(mx.getUserId() ?? ''));
-    const deploymentUrl = resolveComputerApiUrl(computers?.apiUrl);
-    const fallback = resolveComputerServiceUrl(preference, deploymentUrl);
-    if (fallback && isTrustedOrigin(fallback)) {
-      resolvedUrl = fallback;
-    }
-  }
-
-  if (!resolvedUrl) return {};
+  const trusted = trustedServerOrigins(clientConfig.mindroom?.computers);
+  const origin = resolveComputerApiUrl(targetKey);
+  if (!origin || (trusted && !trusted.has(origin))) return {};
+  const transport = directMindroomTransport(mx, origin);
+  if (!transport) return {};
 
   const room = originRoomId ? mx.getRoom(originRoomId) : null;
   const validRoomId = room && isJoined(room) ? originRoomId : undefined;
   return {
-    client: new DictationClient(clientSessions(mx, resolvedUrl)),
+    client: new DictationClient(transport),
     roomId: validRoomId,
-    originApiUrl: resolvedUrl,
+    originApiUrl: origin,
   };
 };
 
@@ -168,7 +146,12 @@ const offerRecoveredDictation = async (
   if (!sameAccount() || store.get(liveCaptureAtom) !== undefined) return false;
 
   const { meta, wavs, tailChunks, journal } = recovered;
-  const nativeOrigin = meta.originApiUrl === NATIVE_IOS_DICTATION_ORIGIN;
+  const originTargetKey =
+    meta.originTargetKey ??
+    (meta.originApiUrl === NATIVE_IOS_DICTATION_ORIGIN
+      ? NATIVE_IOS_DICTATION_ORIGIN
+      : resolveComputerApiUrl(meta.originApiUrl));
+  const nativeOrigin = originTargetKey === NATIVE_IOS_DICTATION_ORIGIN;
   const prepared = await prepareRecoveredDictation(meta, wavs, tailChunks, loadVad, !nativeOrigin);
 
   // Recheck account before mutating disk state or hydrating after async tail replay.
@@ -191,7 +174,7 @@ const offerRecoveredDictation = async (
         roomId: meta.originRoomId,
         originApiUrl: NATIVE_IOS_DICTATION_ORIGIN,
       }
-    : resolveRecoveryTranscriber(store, mx, clientConfig, meta.originApiUrl, meta.originRoomId);
+    : resolveRecoveryTranscriber(mx, clientConfig, originTargetKey, meta.originRoomId);
   // Preserve the original originApiUrl even when no recovery client was bound so lazy room-level
   // client attachment never silently uploads leftover audio to a different room's server.
   const sessionOriginApiUrl = originApiUrl ?? meta.originApiUrl;
@@ -199,6 +182,7 @@ const offerRecoveredDictation = async (
     startedAt: meta.startedAt,
     elapsedMs: prepared.effectiveElapsedMs,
     originApiUrl: sessionOriginApiUrl,
+    originTargetKey,
     originRoomId: roomId,
     records: prepared.records,
     groups: prepared.groups,
@@ -210,6 +194,7 @@ const offerRecoveredDictation = async (
     client,
     roomId,
     originApiUrl: sessionOriginApiUrl,
+    originTargetKey,
     journal,
     recovered: recoveredState,
   });

@@ -5,6 +5,7 @@ import { useClientConfig } from '../config/useClientConfig';
 import { resolveComputerApiUrl } from './api';
 import { trustedServerOrigins, trustedServers } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
+import { directMindroomTransport } from './mindroomTransport';
 import { useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
 
 /**
@@ -59,5 +60,9 @@ export const useAgentMindroomServer = (
       apiUrl = chosen.has(published) || published === personal ? published : undefined;
     }
   }
-  return { apiUrl, pending: binding === undefined };
+  return {
+    apiUrl: trust === 'chosen' && !apiUrl?.startsWith('https://') ? undefined : apiUrl,
+    transport: trust === 'room' ? directMindroomTransport(mx, apiUrl) : undefined,
+    pending: binding === undefined,
+  };
 };

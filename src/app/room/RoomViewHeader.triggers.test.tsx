@@ -49,7 +49,10 @@ vi.mock('folds', async (importOriginal) => {
   };
 });
 vi.mock('../computer/useRoomMindroomServer', () => ({
-  useRoomMindroomServer: () => mocks.server,
+  useRoomMindroomServer: () => ({
+    ...mocks.server,
+    transport: mocks.server.apiUrl ? { key: mocks.server.apiUrl, send: mocks.send } : undefined,
+  }),
 }));
 vi.mock('../computer/clientSessions', () => ({
   clientSessions: () => ({ send: mocks.send }),

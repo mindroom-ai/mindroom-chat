@@ -11,12 +11,19 @@ const server = vi.hoisted((): { apiUrl: string | undefined; pending: boolean } =
 const send = vi.hoisted(() => vi.fn<(path: string, init: RequestInit) => Promise<Response>>());
 
 const client = vi.hoisted(() => ({}));
-const useAgentMindroomServer = vi.hoisted(() => vi.fn((..._args: unknown[]) => server));
+const useAgentMindroomServer = vi.hoisted(() => {
+  const routes = new Map<string, { key: string; send: typeof send }>();
+  return vi.fn((..._args: unknown[]) => {
+    const key = server.apiUrl;
+    const transport = key ? (routes.get(key) ?? { key, send }) : undefined;
+    if (transport) routes.set(transport.key, transport);
+    return { ...server, transport };
+  });
+});
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 vi.mock('../../computer/useAgentMindroomServer', () => ({
   useAgentMindroomServer,
 }));
-vi.mock('../../computer/clientSessions', () => ({ clientSessions: () => ({ send }) }));
 
 const AGENT = '@mindroom_helper:x';
 const PROFILE = {

@@ -1,8 +1,5 @@
-import {
-  MindroomServerError,
-  untilAborted,
-  type ClientSessions,
-} from '../../computer/clientSessions';
+import { MindroomServerError, untilAborted } from '../../computer/clientSessions';
+import type { MindroomFetch } from '../../computer/mindroomTransport';
 import { createDictationRateBudget, type DictationRateBudget } from './dictationRefinement';
 
 const API_PATH = '/api/dictation/v1';
@@ -65,12 +62,12 @@ const refusal = async (response: Response): Promise<DictationApiError> => {
   );
 };
 
-/** Client for MindRoom's `/api/dictation/v1` routes via `ClientSessions`. */
+/** Client for MindRoom's `/api/dictation/v1` routes via `MindroomFetch`. */
 export class DictationClient {
-  private readonly sessions: ClientSessions;
+  private readonly sessions: MindroomFetch;
   readonly rateBudget: DictationRateBudget;
 
-  constructor(sessions: ClientSessions) {
+  constructor(sessions: MindroomFetch) {
     this.sessions = sessions;
     this.rateBudget = getDictationRateBudget(sessions);
   }
@@ -123,11 +120,11 @@ type StatusCacheEntry = {
   pending?: Promise<boolean>;
 };
 
-const statusCache = new WeakMap<ClientSessions, Map<string, StatusCacheEntry>>();
-const rateBudgetCache = new WeakMap<ClientSessions, DictationRateBudget>();
+const statusCache = new WeakMap<MindroomFetch, Map<string, StatusCacheEntry>>();
+const rateBudgetCache = new WeakMap<MindroomFetch, DictationRateBudget>();
 
 /** Returns the account/server-scoped dictation rate budget shared across sessions for `sessions`. */
-export const getDictationRateBudget = (sessions: ClientSessions): DictationRateBudget => {
+export const getDictationRateBudget = (sessions: MindroomFetch): DictationRateBudget => {
   let budget = rateBudgetCache.get(sessions);
   if (!budget) {
     budget = createDictationRateBudget();
@@ -136,7 +133,7 @@ export const getDictationRateBudget = (sessions: ClientSessions): DictationRateB
   return budget;
 };
 
-const getSessionCache = (sessions: ClientSessions): Map<string, StatusCacheEntry> => {
+const getSessionCache = (sessions: MindroomFetch): Map<string, StatusCacheEntry> => {
   let map = statusCache.get(sessions);
   if (!map) {
     map = new Map();
@@ -147,7 +144,7 @@ const getSessionCache = (sessions: ClientSessions): Map<string, StatusCacheEntry
 
 /** Returns a fresh cached availability answer synchronously, or undefined when uncached/expired. */
 export const readCachedDictationAvailability = (
-  sessions: ClientSessions,
+  sessions: MindroomFetch,
   roomId?: string,
   now = Date.now()
 ): boolean | undefined => {
@@ -159,7 +156,7 @@ export const readCachedDictationAvailability = (
 
 /** Transient failures remain recorded through backoff expiry and in-flight retries. */
 export const readCachedDictationReason = (
-  sessions: ClientSessions,
+  sessions: MindroomFetch,
   roomId?: string,
   now = Date.now()
 ): DictationAvailabilityReason | undefined => {
@@ -174,7 +171,7 @@ export const readCachedDictationReason = (
  * retry, or undefined if no transient failure is recorded.
  */
 export const readCachedDictationRetryAt = (
-  sessions: ClientSessions,
+  sessions: MindroomFetch,
   roomId?: string
 ): number | undefined => {
   const entry = statusCache.get(sessions)?.get(roomId ?? '');
@@ -186,7 +183,7 @@ export const readCachedDictationRetryAt = (
  * Expires a cached transient status failure immediately and resets its backoff counter while
  * preserving transient status and any in-flight probe.
  */
-export const expireTransientDictationCache = (sessions: ClientSessions, roomId?: string): void => {
+export const expireTransientDictationCache = (sessions: MindroomFetch, roomId?: string): void => {
   const map = statusCache.get(sessions);
   if (!map) return;
   const key = roomId ?? '';
@@ -201,7 +198,7 @@ export const expireTransientDictationCache = (sessions: ClientSessions, roomId?:
  * exponentially from 30 s up to 5 minutes.
  */
 export const probeDictationAvailability = (
-  sessions: ClientSessions,
+  sessions: MindroomFetch,
   roomId?: string,
   signal?: AbortSignal,
   now = Date.now

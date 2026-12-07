@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
 import { useStore } from 'jotai';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { clientSessions } from '../../computer/clientSessions';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { callHomeRoomId, useActiveCall, useCallState, type ActiveCall } from '../callStore';
 import { TranscriptionClient } from './api';
@@ -26,13 +25,13 @@ function AgentCallReads({ active }: { active: ActiveCall }) {
   const server = useRoomMindroomServer(mx, roomId);
   const { phase } = useCallState(call);
   const connected = phase === 'connected' || phase === 'reconnecting';
-  const apiUrl = connected ? server.apiUrl : undefined;
+  const transport = connected ? server.transport : undefined;
 
   useEffect(() => {
-    if (!apiUrl) return undefined;
+    if (!transport) return undefined;
     const stop = new AbortController();
     void pollLiveCall(
-      new TranscriptionClient(clientSessions(mx, apiUrl)),
+      new TranscriptionClient(transport),
       roomId,
       READ_MS,
       stop.signal,
@@ -55,7 +54,7 @@ function AgentCallReads({ active }: { active: ActiveCall }) {
       store.set(callTranscriptionAtom, undefined);
       store.set(liveTranscriptAtom, undefined);
     };
-  }, [apiUrl, mx, roomId, store]);
+  }, [transport, roomId, store]);
 
   // Once the call is over here, ended or failed, its transcript leaves the conversation's side
   // panel, as its call panel does: the panel would go on reading that room's own call.

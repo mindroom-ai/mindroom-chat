@@ -2,8 +2,9 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { clientSessions } from '../../computer/clientSessions';
+import { mindroomTransport } from '../../computer/mindroomTransport';
 import { putSession } from '../../matrix/session/sessions';
-import { removeCurrentClientSessionAndReload } from './sessionLifecycle';
+import { logoutClient, removeCurrentClientSessionAndReload } from './sessionLifecycle';
 
 // What happened, in order: each request (`<method> <url> <bearer>`), a call's leave and the reload.
 const steps = vi.hoisted(() => [] as string[]);
@@ -77,3 +78,40 @@ it("ends each of the account's MindRoom sessions at sign-out, before the page re
     'reload',
   ]);
 });
+
+it.each([true, false])(
+  'flushes transport leaves before stopping sync or logging out (%s)',
+  async (logout) => {
+    const alice = putSession({
+      baseUrl: 'https://matrix.example.org',
+      userId: ALICE,
+      deviceId: 'DEVICE',
+      accessToken: 'token',
+    });
+    const mx = {
+      getHomeserverUrl: () => 'https://matrix.example.org',
+      getSafeUserId: () => ALICE,
+      getUserId: () => ALICE,
+      getDeviceId: () => alice.deviceId,
+      stopClient: () => {
+        steps.push('stop');
+      },
+      logout: async () => {
+        steps.push('logout');
+      },
+      clearStores: () => Promise.resolve(),
+    } as unknown as MatrixClient;
+    mindroomTransport(mx, { directOrigin: 'https://mindroom.example.org' }).beforeRevoke(
+      async () => {
+        await Promise.resolve();
+        steps.push('leave');
+      }
+    );
+    if (logout) await logoutClient(mx);
+    else await removeCurrentClientSessionAndReload(mx, alice);
+    expect(steps.slice(0, logout ? 3 : 2)).toEqual(
+      logout ? ['leave', 'stop', 'logout'] : ['leave', 'stop']
+    );
+    expect(steps.filter((step) => step === 'leave')).toHaveLength(1);
+  }
+);

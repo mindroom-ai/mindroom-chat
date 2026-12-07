@@ -30,9 +30,14 @@ const { send, capture, mockSessions } = vi.hoisted(() => {
 });
 let fallback = false;
 let noRoomRoute: 'unavailable' | 'untrusted' | undefined;
+const transportFor = (url: string) => {
+  const transport = mockSessions.get(url) ?? { send };
+  mockSessions.set(url, transport);
+  return transport;
+};
 vi.mock('../../computer/useRoomMindroomServer', () => ({
   useRoomMindroomServer: () => ({
-    apiUrl: fallback || noRoomRoute ? undefined : 'https://writer.example.org',
+    transport: fallback || noRoomRoute ? undefined : transportFor('https://writer.example.org'),
     hasAgent: !fallback,
     unavailable: noRoomRoute === 'unavailable',
     pending: false,
@@ -41,17 +46,9 @@ vi.mock('../../computer/useRoomMindroomServer', () => ({
 vi.mock('../../computer/useComputerApiUrl', () => ({
   useComputerApiUrls: () => ({ urls: ['https://instance.example.org'] }),
 }));
-vi.mock('../../computer/clientSessions', async (actual) => {
-  const mx = await actual<typeof import('../../computer/clientSessions')>();
-  return {
-    ...mx,
-    clientSessions: (_mx: unknown, url: string) => {
-      const sessions = mockSessions.get(url) ?? { send };
-      mockSessions.set(url, sessions);
-      return sessions;
-    },
-  };
-});
+vi.mock('../../computer/mindroomTransport', () => ({
+  directMindroomTransport: (_mx: unknown, url: string) => transportFor(url),
+}));
 vi.mock('../dictation/dictationAudioCapture', () => ({
   createDefaultDictationCaptureFactory: () => capture,
 }));
