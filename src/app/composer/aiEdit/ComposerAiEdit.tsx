@@ -56,7 +56,16 @@ function SelectionPill({
   useLayoutEffect(() => {
     const container = root.current;
     const element = pill.current;
-    if (phone || !container || !element) return undefined;
+    if (!element) return undefined;
+    const clearPlacement = () => {
+      element.style.transform = '';
+      element.style.visibility = '';
+      element.style.maxInlineSize = '';
+    };
+    if (phone || !container) {
+      clearPlacement();
+      return undefined;
+    }
     const scrollport = container.querySelector('[data-composer-editor-scrollport]');
     const viewport = window.visualViewport;
     const place = () => {
@@ -107,6 +116,7 @@ function SelectionPill({
       viewport?.removeEventListener('scroll', place);
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
+      clearPlacement();
     };
   }, [editor, phone, range, root]);
   return (
@@ -247,6 +257,7 @@ export function ComposerAiEdit({
 }) {
   const { t } = useTranslation();
   const prompt = useRef<HTMLInputElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const focusPrompt = useCallback((node: HTMLInputElement | null) => {
     prompt.current = node;
     focusInput(node);
@@ -363,11 +374,19 @@ export function ComposerAiEdit({
               ? t(`composer.aiEdit.problems.${panel.problem}`)
               : t(`composer.aiEdit.${panel.kind}`)}
           </Text>
-          <Action onClick={ai.close}>
+          <Action ref={cancel} onClick={ai.close}>
             {t(panel.kind === 'error' ? 'composer.aiEdit.dismiss' : 'composer.aiEdit.cancel')}
           </Action>
           {panel.kind === 'listening' && (
-            <Action ref={focusInput} variant="Primary" fill="Solid" onClick={ai.applyVoice}>
+            <Action
+              ref={focusInput}
+              variant="Primary"
+              fill="Solid"
+              onClick={() => {
+                cancel.current?.focus();
+                ai.applyVoice();
+              }}
+            >
               {t('composer.aiEdit.apply')}
             </Action>
           )}

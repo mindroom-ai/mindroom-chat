@@ -248,7 +248,8 @@ export const useComposerAiEdit = ({
     void voice.instruction.then(
       (instruction) => {
         if (signal.aborted || !current(session)) return;
-        if (instruction) submit(session, 'voice', instruction);
+        if (instruction === undefined) clear();
+        else if (instruction) submit(session, 'voice', instruction);
         else fail('noSpeech', 'voice');
       },
       () => {

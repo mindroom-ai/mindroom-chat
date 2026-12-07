@@ -10,7 +10,7 @@ import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { toPlainText } from '../../editor/output';
 import { MindroomServerError } from '../../computer/clientSessions';
 import { BlockType } from '../../editor/types';
-import { beginLiveCapture, instructionMicAtom } from '../capture/liveCapture';
+import { beginLiveCapture, instructionMicAtom, parkLiveCapture } from '../capture/liveCapture';
 import type {
   DictationCaptureFactory,
   DictationCaptureHandle,
@@ -130,10 +130,12 @@ async function mount({
     id,
     autocomplete,
     recipient,
+    phoneLayout,
   }: {
     id: string;
     autocomplete: boolean;
     recipient?: string;
+    phoneLayout: boolean;
   }) {
     const container = useRef<HTMLDivElement>(null);
     const ai = useComposerAiEdit({
@@ -147,7 +149,7 @@ async function mount({
     });
     return (
       <div ref={container}>
-        <ComposerAiEdit ai={ai} editor={editor} root={container} phone={phone} />
+        <ComposerAiEdit ai={ai} editor={editor} root={container} phone={phoneLayout} />
         <Slate editor={editor} initialValue={draft} onChange={ai.onChange}>
           <div data-composer-editor-scrollport>
             <Editable onKeyDown={ai.onKeyDown} scrollSelectionIntoView={() => undefined} />
@@ -166,11 +168,21 @@ async function mount({
       </div>
     );
   }
-  const render = (id = roomId, autocomplete = false, recipient = recipientId) =>
+  const render = (
+    id = roomId,
+    autocomplete = false,
+    recipient = recipientId,
+    phoneLayout = phone
+  ) =>
     act(async () =>
       root.render(
         <Provider store={store}>
-          <Harness id={id} autocomplete={autocomplete} recipient={recipient} />
+          <Harness
+            id={id}
+            autocomplete={autocomplete}
+            recipient={recipient}
+            phoneLayout={phoneLayout}
+          />
         </Provider>
       )
     );
@@ -337,7 +349,7 @@ it('retries a leading newline beside bold text from the original selection, with
 });
 
 it('floats above a selection in a 60px editor, falls below near the viewport top, and hides when scrolled out', async () => {
-  const { select, editable } = await mount({ phone: false });
+  const { select, editable, render } = await mount({ phone: false });
   const container = vi
     .spyOn(editable.parentElement!.parentElement!, 'getBoundingClientRect')
     .mockReturnValue(new DOMRect(100, 100, 240, 64));
@@ -368,6 +380,13 @@ it('floats above a selection in a 60px editor, falls below near the viewport top
   window.dispatchEvent(new Event('scroll'));
   expect(pill.style.visibility).toBe('visible');
   expect(pill.style.transform).toBe('translate(0px, 29px)'); // Below the selection's 25px bottom.
+  expect(pill.style.maxInlineSize).not.toBe('');
+  await render(undefined, false, undefined, true);
+  expect(host.querySelector('[aria-label="Selection"]')).toBe(pill);
+  window.dispatchEvent(new Event('scroll'));
+  expect(pill.style.transform).toBe('');
+  expect(pill.style.visibility).toBe('');
+  expect(pill.style.maxInlineSize).toBe('');
 });
 
 it('opens the whole-draft prompt with Sparkle or Mod+Shift+E and leaves Mod+K to the palette', async () => {
@@ -474,6 +493,30 @@ it('reserves the microphone, retries empty speech, and sends the spoken text as 
   });
   expect(content()).toBe('A unpolished sentence.');
   expect(host.textContent).toContain('Voice edit applied to selection');
+});
+
+it('keeps Escape in the bar after Apply moves focus from Apply to Cancel', async () => {
+  capture.mockImplementation(async ({ onFrame }) => {
+    onFrame(new Float32Array([0.1]));
+    return { dispose: vi.fn(), stopAndFlush: async () => undefined };
+  });
+  const transcribe = vi
+    .fn<DictationTranscriber['transcribe']>()
+    .mockImplementation(() => new Promise(() => undefined));
+  const { select, editable } = await mount({ voice: { transcribe } });
+  await select(2, 7);
+  await click('Voice edit');
+  expect(document.activeElement).toBe(find('Apply'));
+  await click('Apply');
+  expect(host.textContent).toContain('Transcribing');
+  const cancel = find('Cancel')!;
+  expect(document.activeElement).toBe(cancel);
+  const signal = transcribe.mock.calls[0]?.[2];
+  expect(signal?.aborted).toBe(false);
+  await key(cancel, 'Escape');
+  expect(signal?.aborted).toBe(true);
+  expect(find('Cancel')).toBeUndefined();
+  expect(document.activeElement).toBe(editable);
 });
 
 it('stops at the 25-second cap and automatically sends the captured voice instruction', async () => {
@@ -774,7 +817,7 @@ it('does not send or strip a marked draft and keeps the prompt available', async
   expect(editor.children).toEqual(initialDraft);
 });
 
-it.each(['Cancel via Enter', 'room switch'])(
+it.each(['Cancel via Enter', 'room switch', 'parking the window'])(
   'releases the mic before pending permission resolves on %s',
   async (reason) => {
     let resolve!: (handle: DictationCaptureHandle) => void;
@@ -789,6 +832,7 @@ it.each(['Cancel via Enter', 'room switch'])(
     await click('Voice edit');
     expect(store.get(instructionMicAtom)).toBeDefined();
     if (reason === 'room switch') await render('!another:example.org');
+    else if (reason === 'parking the window') await act(async () => parkLiveCapture(store));
     else {
       const cancel = find('Cancel')!;
       cancel.focus();
@@ -801,6 +845,8 @@ it.each(['Cancel via Enter', 'room switch'])(
       expect(enter.defaultPrevented).toBe(false);
       expect(find('Apply')).toBeUndefined();
     }
+    expect(find('Apply')).toBeUndefined();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(store.get(instructionMicAtom)).toBeUndefined();
     const allowed = new Error('capture factory reached');
     for (const kind of ['dictation', 'voice'] as const) {

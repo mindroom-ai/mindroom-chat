@@ -171,6 +171,14 @@ it.each([false, true])(
   }
 );
 
+it('rejects a selection ending inside an adjacent link, even at its empty fragment boundary', () => {
+  const link = createLinkElement('https://example.org', 'example');
+  const editor = draft(paragraph({ text: 'rough ' }, link, { text: ' afterwards' }));
+  const range = { anchor: { path: [0, 0], offset: 0 }, focus: { path: [0, 1, 0], offset: 0 } };
+  // Slate would collapse deletion inside the link and insert the replacement into its label.
+  expect(prepareAiTarget(editor, range)).toEqual({ problem: 'uneditable' });
+});
+
 it('keeps a replacement unmarked when the selection ends at offset zero of an adjacent spoiler', () => {
   const spoiler = { text: 'secret', spoiler: true };
   const editor = draft(paragraph({ text: 'rough' }, spoiler));

@@ -22,6 +22,7 @@ export const voiceInstruction = (
   if (cancelled.aborted || store.get(liveCaptureAtom) || store.get(instructionMicAtom))
     return undefined;
   const mic = new AbortController();
+  const trackEnded = new Error('The microphone track ended.');
   const { signal, cleanup } = combineAbortSignals(cancelled, mic.signal);
   let apply = () => {};
   const applied = new Promise<void>((resolve) => {
@@ -42,7 +43,7 @@ export const voiceInstruction = (
     try {
       const opening = createDefaultDictationCaptureFactory({})({
         signal,
-        onTrackEnded: () => mic.abort(),
+        onTrackEnded: () => mic.abort(trackEnded),
         onFrame: (frame) => {
           const count = Math.min(frame.length, MAX_SAMPLES - samples);
           if (signal.aborted || count === 0) return;
@@ -61,6 +62,10 @@ export const voiceInstruction = (
       onTranscribing();
       await untilAborted(capture?.stopAndFlush() ?? Promise.resolve(), signal);
       signal.throwIfAborted();
+    } catch (error) {
+      // Parking or replacing a capture is not a disconnected microphone.
+      if (signal.aborted && signal.reason !== trackEnded) return undefined;
+      throw error;
     } finally {
       signal.removeEventListener('abort', release);
       cleanup();
