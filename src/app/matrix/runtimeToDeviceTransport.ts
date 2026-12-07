@@ -46,7 +46,8 @@ const encryptAndSendDevices = async (
   eventType: string,
   devices: ModelRuntime[],
   content: Record<string, unknown>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onDelivered: () => void
 ): Promise<Set<string>> => {
   const ready: ToDeviceMessage[] = [];
   const sent = new Set<string>();
@@ -61,6 +62,7 @@ const encryptAndSendDevices = async (
         await sendEncryptedToDeviceChunk(mx, chunk);
         rateLimitAttempt = 0;
         for (const recipient of chunk) sent.add(recipientKey(recipient));
+        if (!signal.aborted) onDelivered();
       } catch (error) {
         const delay = toDeviceRateLimitDelay(error, rateLimitAttempt + 1);
         if (delay === undefined || signal.aborted) continue;
@@ -107,42 +109,42 @@ const sendBatch = async (
   devices: ModelRuntime[],
   content: Record<string, unknown>,
   signal: AbortSignal,
+  onDelivered: () => void,
   retrySignal = signal
-): Promise<boolean> => {
+): Promise<void> => {
   const crypto = mx.getCrypto();
-  if (crypto === undefined) return false;
-  let delivered = false;
+  if (crypto === undefined) return;
   let remaining = devices;
   for (const delay of [0, 250, 1000]) {
     const roundSignal = delay ? retrySignal : signal;
-    if (roundSignal.aborted || remaining.length === 0) break;
+    if (roundSignal.aborted || remaining.length === 0) return;
     if (delay) await abortableDelay(delay, roundSignal);
-    if (roundSignal.aborted) break;
+    if (roundSignal.aborted) return;
     try {
       const current = await signedModelDevices(mx, [...new Set(remaining.map((d) => d.userId))]);
-      if (roundSignal.aborted) break;
+      if (roundSignal.aborted) return;
       remaining = remaining.filter((d) => current.some((known) => known.id === d.id));
-      if (!remaining.length) break;
+      if (!remaining.length) return;
       const sent = await encryptAndSendDevices(
         mx,
         crypto,
         eventType,
         remaining,
         content,
-        roundSignal
+        roundSignal,
+        onDelivered
       );
-      if (sent.size) delivered = true;
       remaining = remaining.filter((device) => !sent.has(recipientKey(device)));
     } catch {
       // Olm session creation or transport may race device discovery. Try again next round.
     }
   }
-  return delivered;
 };
 
 /**
  * Retries because an Olm message can arrive before the receiver knows a new sender device.
- * Returns true if the homeserver accepted at least one encrypted message, even without a reply.
+ * Reports the first homeserver acceptance immediately via `onDelivered`, even without a reply.
+ * Returns whether any encrypted message was accepted.
  * Callers passing `retrySignal` must abort it alongside `signal` to cancel the whole request.
  */
 export const sendEncryptedToDeviceRequest = async (
@@ -152,18 +154,25 @@ export const sendEncryptedToDeviceRequest = async (
   content: Record<string, unknown>,
   signal: AbortSignal,
   answered: (runtimeId: string) => boolean,
-  retrySignal?: AbortSignal
+  retrySignal?: AbortSignal,
+  onDelivered?: () => void
 ): Promise<boolean> => {
   if (signal.aborted) return false;
   const retries = retrySignal ?? signal;
-  let delivered = await sendBatch(mx, eventType, devices, content, signal, retries);
+  let delivered = false;
+  const markDelivered = () => {
+    if (delivered) return;
+    delivered = true;
+    onDelivered?.();
+  };
+  await sendBatch(mx, eventType, devices, content, signal, markDelivered, retries);
   for (const delay of [2000, 3000]) {
     if (retries.aborted || devices.every((device) => answered(device.id))) break;
     await abortableDelay(delay, retries);
     if (retries.aborted) break;
     const unanswered = devices.filter((device) => !answered(device.id));
     if (!unanswered.length) break;
-    if (await sendBatch(mx, eventType, unanswered, content, retries)) delivered = true;
+    await sendBatch(mx, eventType, unanswered, content, retries, markDelivered);
   }
   return delivered;
 };

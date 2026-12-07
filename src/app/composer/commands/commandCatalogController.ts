@@ -156,7 +156,7 @@ class CommandCatalogController {
     if (!state || !this.active() || !this.mx.getCrypto()) return;
     if (!force && (state.query || Date.now() - state.lastRefresh < TTL)) return;
     this.stopQuery(state);
-    state.lastRefresh = Date.now();
+    state.lastRefresh = 0;
     const query: Query = {
       id: randomUuid(),
       abort: new AbortController(),
@@ -167,9 +167,7 @@ class CommandCatalogController {
     };
     state.query = query;
     void this.request(state, query).catch(() => {
-      if (state.query !== query) return;
-      state.lastRefresh = 0;
-      this.finishQuery(state, query);
+      if (state.query === query) this.finishQuery(state, query);
     });
   }
 
@@ -190,7 +188,10 @@ class CommandCatalogController {
       const kept = cached.filter(({ runtimeId }) => signedIds.has(runtimeId));
       if (kept.length !== cached.length) this.save(state, kept);
     }
-    if (!query.devices.length) return this.stopQuery(state);
+    if (!query.devices.length) {
+      state.lastRefresh = Date.now();
+      return this.stopQuery(state);
+    }
     const delivered = await sendEncryptedToDeviceRequest(
       this.mx,
       COMMAND_CATALOG_REQUEST,
@@ -198,10 +199,12 @@ class CommandCatalogController {
       commandCatalogRequest(query.id, room.roomId),
       query.abort.signal,
       (id) => query.responses.has(id),
-      query.retryAbort.signal
+      query.retryAbort.signal,
+      () => {
+        if (state.query === query) state.lastRefresh = Date.now();
+      }
     );
     if (!delivered && state.query === query && !query.responses.size) {
-      state.lastRefresh = 0;
       this.finishQuery(state, query);
     }
   }
@@ -242,6 +245,8 @@ class CommandCatalogController {
           return;
         const { id: runtimeId, userId, deviceId, curveKey } = runtime;
         const { revision, commands } = response;
+        const updatedAt = Date.now();
+        state.lastRefresh = updatedAt;
         query.responses.set(runtimeId, {
           runtimeId,
           userId,
@@ -249,7 +254,7 @@ class CommandCatalogController {
           curveKey,
           revision,
           commands,
-          updatedAt: Date.now(),
+          updatedAt,
         });
         if (query.responses.size === query.devices.length) return this.finishQuery(state, query);
         if (query.responses.size === 1) {

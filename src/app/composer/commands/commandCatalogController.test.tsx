@@ -347,6 +347,33 @@ describe('room command discovery', () => {
     }
   );
 
+  it.each([false, true])(
+    'reprobes after a send stalls past the deadline unless an earlier send succeeded (%s)',
+    async (accepted) => {
+      const agent = device('alpha');
+      const h = setup([agent]);
+      h.sync.mockReturnValue(SyncState.Reconnecting);
+      h.send.mockReturnValue(new Promise<never>(() => undefined));
+      if (accepted) h.send.mockResolvedValueOnce({});
+      h.controller.subscribe(h.room, vi.fn());
+      await vi.advanceTimersByTimeAsync(12_000);
+      const pendingRequest = h.requests.at(-1)?.request_id;
+      expect(pendingRequest).toBeDefined();
+
+      h.send.mockResolvedValue({});
+      h.sync.mockReturnValue(SyncState.Syncing);
+      h.events.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+      await h.flush();
+      if (accepted) {
+        expect(h.requests.at(-1)?.request_id).toBe(pendingRequest);
+      } else {
+        expect(h.requests.at(-1)?.request_id).not.toBe(pendingRequest);
+        await h.reply(agent, [brew]);
+        expect(h.controller.snapshot(h.room)).toEqual([brew]);
+      }
+    }
+  );
+
   it('does not load members or send encrypted requests for a paused preview until navigation commits', async () => {
     const agent = device('alpha');
     const h = setup([agent]);
