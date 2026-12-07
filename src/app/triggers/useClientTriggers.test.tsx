@@ -66,7 +66,8 @@ const makeRoom = (
   mx: ReturnType<typeof createMatrixClient>,
   id: string,
   url?: string,
-  agentMembership: 'join' | 'leave' | null = 'join'
+  agentMembership: 'join' | 'leave' | null = 'join',
+  matrix = false
 ) => {
   const room = new Room(id, mx, mx.getSafeUserId());
   room.updateMyMembership('join');
@@ -83,7 +84,14 @@ const makeRoom = (
     });
   room.currentState.setStateEvents([
     ...(agentMembership ? [state('m.room.member', { membership: agentMembership })] : []),
-    ...(url ? [state(MINDROOM_SERVER_EVENT, { api_origin: url })] : []),
+    ...(url || matrix
+      ? [
+          state(MINDROOM_SERVER_EVENT, {
+            api_origin: url,
+            ...(matrix ? { matrix_http: { v: 1 } } : {}),
+          }),
+        ]
+      : []),
   ]);
   mx.store.storeRoom(room);
   mx.reEmitter.reEmit(room, [RoomEvent.MyMembership, RoomStateEvent.Events, RoomEvent.Timeline]);
@@ -248,8 +256,8 @@ it('routes an unloaded agent DM after an m.direct update', async () => {
 
 it('falls back from one failed direct list to independently attributed Matrix room reads', async () => {
   const mx = createMatrixClient();
-  const a = makeRoom(mx, '!a:example.org');
-  const b = makeRoom(mx, '!b:example.org');
+  const a = makeRoom(mx, '!a:example.org', undefined, 'join', true);
+  const b = makeRoom(mx, '!b:example.org', undefined, 'join', true);
   const transport = directMindroomTransport(mx, primary);
   const queryClient = new QueryClient();
   send.mockImplementation(() => {
@@ -275,6 +283,47 @@ it('falls back from one failed direct list to independently attributed Matrix ro
     [b.roomId, '/api/rooms/!b%3Aexample.org/triggers', true],
   ]);
   expect(result.current.has(b.roomId)).toBe(false);
+});
+
+it('replaces stale direct rows with Matrix room rows in both trigger views', async () => {
+  const mx = createMatrixClient();
+  const room = makeRoom(mx, '!roaming:example.org', primary, 'join', true);
+  const queryClient = new QueryClient();
+  const wrapper = makeWrapper(queryClient, () => mx);
+  send.mockImplementation(() => response({ [room.roomId]: row(room, 'lan') }));
+  const sidebar = renderHook(() => useAllRoomTriggers(true), { wrapper });
+  const dialog = renderHook(() => useRoomTriggers(room), { wrapper });
+  const shown = () => [
+    sidebar.result.current.get(room.roomId)?.[0]?.triggerId,
+    dialog.result.current.triggers[0]?.triggerId,
+  ];
+  await waitFor(() => expect(shown()).toEqual(['lan', 'lan']));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(matrixSend).not.toHaveBeenCalled();
+
+  // TanStack keeps the last successful direct data when the refetch fails.
+  send.mockImplementation(() => {
+    throw new MindroomServerError('Network offline', 0);
+  });
+  matrixSend.mockImplementation(async () => Response.json({ triggers: row(room, 'matrix') }));
+  await act(async () => {
+    await dialog.result.current.refetch();
+  });
+  await waitFor(() => expect(shown()).toEqual(['matrix', 'matrix']));
+  expect(matrixSend.mock.calls.map(([, , { carrier }]) => carrier)).toEqual(['matrix', 'matrix']);
+  expect(
+    queryClient.getQueryData(
+      clientTriggersOptions(mx, directMindroomTransport(mx, primary)).queryKey
+    )
+  ).toMatchObject({
+    [room.roomId]: [expect.objectContaining({ triggerId: 'lan' })],
+  });
+
+  send.mockImplementation(() => response({ [room.roomId]: row(room, 'restored') }));
+  await act(async () => {
+    await invalidateTriggerQueries(queryClient, mx);
+  });
+  await waitFor(() => expect(shown()).toEqual(['restored', 'restored']));
 });
 
 it('opens and refetches a cold room without joining its queued sidebar discovery', async () => {

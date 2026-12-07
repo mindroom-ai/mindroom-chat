@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
 import { abortDeadline } from '../lib/combineAbortSignals';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { lazyMatrixHttpCarrier } from '../matrix/lazyMatrixHttpCarrier';
@@ -15,6 +16,7 @@ import {
 } from './clientSessions';
 import {
   matrixPeerKey,
+  pinnedMatrixTarget,
   MindroomBodyReadError,
   readMindroomBody,
   validateMindroomPath,
@@ -38,9 +40,16 @@ export const isDirectOriginEligible = (origin: string | undefined): boolean =>
 
 export const isMindroomRead = (method = 'GET') => ['GET', 'HEAD'].includes(method.toUpperCase());
 const noDirect = () => new MindroomServerError('No direct MindRoom server is available.', 0);
-// Leave room for a fresh Olm hello and request when the direct read stalls.
+// Leave room for a Matrix read when a working peer is known.
 const DIRECT_READ_ATTEMPT_MS = 4_000;
 const BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
+
+const pinnedCarrier = ({ carrier, targetKey }: MindroomRequestInit, origin?: string) => {
+  if (targetKey === undefined) return carrier;
+  if (targetKey === origin) return 'direct';
+  if (pinnedMatrixTarget(targetKey)) return 'matrix';
+  throw noDirect();
+};
 
 export class MindroomTransport {
   readonly capabilities: MindroomTransportCapabilities;
@@ -105,16 +114,24 @@ export class MindroomTransport {
   ): Promise<T> {
     if (init.signal?.aborted) throw cancelled();
     if (this.disposed) throw noDirect();
-    const { carrier, timeoutMs, background: _background, ...directInit } = init;
+    const {
+      carrier: _carrier,
+      targetKey: _target,
+      timeoutMs,
+      background: _background,
+      ...directInit
+    } = init;
+    const carrier = pinnedCarrier(init, this.directOrigin);
     const canFallback = this.matrix !== undefined && carrier === undefined;
-    if (this.direct && carrier !== 'matrix' && (!canFallback || Date.now() >= this.retryAt)) {
+    const backedOff = canFallback && this.matrix?.hasPeer === true && Date.now() < this.retryAt;
+    if (this.direct && carrier !== 'matrix' && !backedOff) {
       let signInFailed = false;
       let response: Response | undefined;
       const read = isMindroomRead(init.method);
       const requestedTimeout = Number.isFinite(timeoutMs) ? timeoutMs! : undefined;
       const attemptMs = !buffered
         ? undefined
-        : canFallback && read
+        : canFallback && read && this.matrix?.hasPeer
           ? Math.min(DIRECT_READ_ATTEMPT_MS, requestedTimeout ?? Infinity)
           : requestedTimeout;
       const deadline = attemptMs === undefined ? undefined : abortDeadline(attemptMs, init.signal);
@@ -172,7 +189,18 @@ export class MindroomTransport {
     if (!this.matrix || carrier === 'direct') throw noDirect();
     // Direct paths use ClientSessions' same-origin URL resolution, including relative SDK paths.
     validateMindroomPath(path);
-    const response = await this.matrix.send(path, init);
+    let response: Response;
+    try {
+      response = await this.matrix.send(path, init);
+    } catch (error) {
+      if (canFallback && error instanceof MatrixHttpDiscoveryError) {
+        this.resetBackoff();
+        // We didn't try direct, and Matrix discovery failed before dispatch.
+        if (backedOff)
+          return this.sendUsing(path, { ...init, carrier: 'direct' }, consume, buffered);
+      }
+      throw error;
+    }
     this.capabilities.activeCarrier = 'matrix';
     this.capabilities.mxcSidecar = this.matrix.mxcSidecar ?? false;
     return await consume(response);
@@ -201,7 +229,14 @@ export class MindroomTransport {
 
   async sendNow(path: string, init: MindroomRequestInit): Promise<void> {
     if (this.disposed) return;
-    const { carrier, timeoutMs: _timeoutMs, background: _background, ...directInit } = init;
+    const {
+      carrier: _carrier,
+      targetKey: _target,
+      timeoutMs: _timeoutMs,
+      background: _background,
+      ...directInit
+    } = init;
+    const carrier = pinnedCarrier(init, this.directOrigin);
     if (carrier !== 'matrix') {
       const direct = this.direct?.trySendNow(path, directInit);
       if (direct || carrier === 'direct') return direct;

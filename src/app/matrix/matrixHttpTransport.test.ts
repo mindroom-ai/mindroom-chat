@@ -96,6 +96,96 @@ it('charges every hello recipient against the background account budget', async 
   expect((await Promise.all(pending)).map(({ status }) => status)).toEqual([200, 200, 200]);
 });
 
+it('reaches a background steward outside the first admitted batch', async () => {
+  vi.useFakeTimers();
+  const steward = 'STEWARD';
+  const devices = [deviceId, ...Array.from({ length: 11 }, (_, i) => `OTHER${i}`), steward];
+  const t = setup(agent, true, devices);
+  t.onHello.mockImplementation((request, recipients) => {
+    if (recipients.includes(steward)) {
+      t.emit(
+        HTTP_HELLO_RESPONSE_TYPE,
+        { ...P2_RESPONSE, request_id: request.request_id },
+        agent,
+        steward
+      );
+    }
+  });
+  t.onHttp.mockImplementation((request, recipient) => t.reply(request, P4_RESPONSE, recipient));
+  const result = t.carrier.send(getPath, { background: true });
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(t.helloRecipientCounts).toEqual([12]);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(result).resolves.toMatchObject({ status: 200 });
+  expect(t.helloRecipientCounts).toEqual([12, 1]);
+  expect(t.onHttp).toHaveBeenCalledWith(expect.anything(), steward);
+});
+
+it.each(['timeout', 'hint'] as const)(
+  'rediscovers a replacement signed device after %s without replaying a mutation',
+  async (reason) => {
+    vi.useFakeTimers();
+    const replacement = 'NEW_DEVICE';
+    const t = setup(agent, true, [deviceId, replacement]);
+    const leave = '/api/call-transcripts/v1/calls/call-1/leave';
+    const first = t.carrier.send(getPath);
+    await vi.advanceTimersByTimeAsync(0);
+    await first;
+    t.onHello.mockImplementation((request, recipients) => {
+      if (recipients.includes(replacement))
+        t.emit(
+          HTTP_HELLO_RESPONSE_TYPE,
+          { ...P2_RESPONSE, request_id: request.request_id },
+          agent,
+          replacement
+        );
+    });
+    t.onHttp.mockImplementation((request, recipient) => {
+      if (recipient === replacement) t.reply(request, P4_RESPONSE, recipient);
+    });
+
+    if (reason === 'timeout') {
+      const rejected = expect(
+        t.carrier.send(leave, { method: 'POST', timeoutMs: 1_000 })
+      ).rejects.toMatchObject({ outcomeUnknown: true });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await rejected;
+      expect(t.onHttp.mock.calls.map(([, recipient]) => recipient)).toEqual([deviceId, deviceId]);
+    } else {
+      t.carrier.update({ scope: 'room', roomId, hintedDeviceIds: new Map([[agent, replacement]]) });
+    }
+    const refreshed = t.carrier.send(getPath);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(refreshed).resolves.toMatchObject({ status: 200 });
+    expect(t.onHttp).toHaveBeenLastCalledWith(expect.anything(), replacement);
+    expect(t.hellos).toHaveLength(2);
+  }
+);
+
+it('keeps an authenticated call target agent-scoped when its election has to be refreshed', async () => {
+  const t = setup();
+  const joined = await t.carrier.send(getPath);
+  const targetKey = responseTargetKeys.get(joined);
+  expect(targetKey).toBeDefined();
+  const path = '/api/call-transcripts/v1/calls/call-1/leave';
+  await t.carrier.send(path, { method: 'POST', targetKey });
+  expect(t.hellos).toHaveLength(1);
+  t.restart();
+  t.onHttp.mockImplementationOnce((request) =>
+    t.reply(request, {
+      v: 1,
+      error: { code: 'epoch_mismatch', message: 'Restarted.', retryable: true },
+    })
+  );
+  await expect(t.carrier.send(path, { method: 'POST', targetKey })).rejects.toMatchObject({
+    status: 409,
+  });
+  await expect(t.carrier.send(path, { method: 'POST', targetKey })).resolves.toMatchObject({
+    status: 200,
+  });
+  expect(t.hellos.map(({ scope }) => scope)).toEqual(['room', 'agent']);
+});
+
 it('P3: probes the addressed agent and can read the built-in plugin list', async () => {
   const t = setup();
   const carrier = t.carrierFor(roomId, agent);
@@ -228,7 +318,7 @@ it.each([
   );
   await expect(t.carrier.send(P5_REQUEST.path, { method: 'POST' })).rejects.toMatchObject({
     status,
-    outcomeUnknown: true,
+    outcomeUnknown: code !== 'body_too_large',
   });
   expect(t.requests).toHaveLength(1);
 });
@@ -243,6 +333,7 @@ it.each([
   ['POST', '/api/computers/sessions'],
   ['POST', '/api/config/load'],
   ['GET', '/api/health'],
+  ['POST', '/api/dictation/v1/refine'],
 ])('N12: does not transport excluded %s %s', async (method, path) => {
   const t = setup();
   if (path.startsWith('/api/')) expect((await t.carrier.send(path, { method })).status).toBe(404);

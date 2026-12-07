@@ -6,7 +6,12 @@ import type {
   MindroomRequestInit,
   MatrixHttpTargetSpec,
 } from '../lib/mindroomHttp';
-import { matrixPeerKey, responseTargetKeys, validateMindroomPath } from '../lib/mindroomHttp';
+import {
+  matrixPeerKey,
+  pinnedMatrixTarget,
+  responseTargetKeys,
+  validateMindroomPath,
+} from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
 import { onClientClose } from './client/closeClient';
 import { encodeBase64, envelopeBytes } from './matrixHttpEncoding';
@@ -21,7 +26,7 @@ import {
   dispatchHttpRequest,
   currentHttpPeer,
   discoverHttpPeer,
-  waitForBackgroundHello,
+  hintedHttpDeviceId,
   withHttpPeerSlot,
   type HttpPeer,
 } from './matrixHttpPeer';
@@ -50,6 +55,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
 
   private discovery?: Promise<HttpPeer>;
 
+  private readonly agents = new Map<string, MatrixHttpCarrier>();
+
   constructor(
     private readonly mx: MatrixClient,
     private target: MatrixHttpTargetSpec
@@ -57,27 +64,80 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     this.unregister = onClientClose(mx, () => this.stop.abort());
   }
 
+  get hasPeer() {
+    return this.peer !== undefined;
+  }
+
   get mxcSidecar() {
     return this.peer?.hello.capabilities.mxc ?? false;
   }
 
   update(target: MatrixHttpTargetSpec) {
+    if (this.peer && this.hintChanged(this.target, target, this.peer)) this.peer = undefined;
     this.target = target;
+    for (const [agentUserId, carrier] of this.agents) {
+      carrier.update({
+        scope: 'agent',
+        roomId: target.roomId,
+        agentUserId,
+        hintedDeviceId: hintedHttpDeviceId(target, agentUserId),
+      });
+    }
+  }
+
+  private hintChanged(
+    previous: MatrixHttpTargetSpec,
+    next: MatrixHttpTargetSpec,
+    { runtime }: HttpPeer
+  ) {
+    const hint = hintedHttpDeviceId(next, runtime.userId);
+    return (
+      hint !== undefined &&
+      hint !== runtime.deviceId &&
+      hint !== hintedHttpDeviceId(previous, runtime.userId)
+    );
   }
 
   private async hello(signal: AbortSignal, background?: boolean): Promise<HttpPeer> {
-    if (background && !this.peer && !this.discovery) await waitForBackgroundHello(this.mx, signal);
     signal.throwIfAborted();
     if (this.peer) return this.peer;
-    this.discovery ??= discoverHttpPeer(this.mx, this.target, this.stop.signal, background)
+    const target = this.target;
+    if (background && !this.discovery) {
+      // A foreground read must not join discovery that's queued on the sidebar's budget.
+      const peer = await discoverHttpPeer(this.mx, target, signal, () => this.peer);
+      if (!this.hintChanged(target, this.target, peer)) this.peer ??= peer;
+      return this.peer ?? peer;
+    }
+    this.discovery ??= discoverHttpPeer(this.mx, target, this.stop.signal)
       .then((peer) => {
-        this.peer = peer;
+        if (!this.hintChanged(target, this.target, peer)) this.peer = peer;
         return peer;
       })
       .finally(() => {
         this.discovery = undefined;
       });
     return untilAborted(this.discovery, signal);
+  }
+
+  private pinnedAgent(key: string): MatrixHttpCarrier {
+    const pin = pinnedMatrixTarget(key);
+    if (!pin || pin.roomId !== this.target.roomId) throw cannotReachPeer();
+    if (this.target.scope === 'agent') {
+      if (this.target.agentUserId !== pin.agentUserId) throw cannotReachPeer();
+      return this;
+    }
+    let carrier = this.agents.get(pin.agentUserId);
+    if (!carrier) {
+      carrier = new MatrixHttpCarrier(this.mx, {
+        ...pin,
+        hintedDeviceId: hintedHttpDeviceId(this.target, pin.agentUserId),
+      });
+      // The room hello already authenticated this agent. Subsequent elections on this
+      // route may change devices, but must stay on the agent that owns the resource.
+      if (this.peer?.runtime.userId === pin.agentUserId) carrier.peer = this.peer;
+      this.agents.set(pin.agentUserId, carrier);
+    }
+    return carrier;
   }
 
   private forget(peer: HttpPeer) {
@@ -88,6 +148,10 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const { path, query } = validateMindroomPath(input);
     const method = (init.method ?? 'GET').toUpperCase();
     if (this.stop.signal.aborted || init.signal?.aborted) throw cancelled();
+    if (init.targetKey) {
+      const agent = this.pinnedAgent(init.targetKey);
+      if (agent !== this) return agent.send(input, init);
+    }
     if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
     if (!isMatrixHttpRoute(path) || (path === '/api/plugins' && method !== 'GET'))
       return new Response(null, { status: 404 });
@@ -138,6 +202,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     const { signal } = deadline;
     const mutation = !isReadMethod(method);
     let ambiguous = false;
+    let replied = false;
     let parsed = false;
     const checkPeer = async () => {
       if (await untilAborted(currentHttpPeer(this.mx, this.target, runtime), signal)) return;
@@ -192,6 +257,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
             ambiguous = sent;
           }
         );
+        replied = true;
         // Match the authenticated reply to the peer as it is now, not just its old Olm session.
         await checkPeer();
         if (response.error) {
@@ -200,8 +266,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           parsed = true;
           throw new MindroomServerError(message, ERROR_CODES[code][0], response.error, {
             outcomeUnknown:
-              mutation &&
-              ['timeout', 'body_too_large', 'mxc_upload_failed', 'internal_error'].includes(code),
+              mutation && ['timeout', 'mxc_upload_failed', 'internal_error'].includes(code),
           });
         }
         const body = response.media
@@ -215,6 +280,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         return reply;
       });
     } catch (error) {
+      if (ambiguous && !replied) this.forget(peer);
       if (caller.aborted) throw cancelled(mutation && ambiguous);
       if (parsed) throw error;
       if (mutation && ambiguous)
@@ -242,6 +308,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
   dispose(): void {
     this.stop.abort();
     this.unregister();
+    this.agents.forEach((carrier) => carrier.dispose());
+    this.agents.clear();
     this.peer = undefined;
   }
 }

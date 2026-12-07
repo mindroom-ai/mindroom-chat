@@ -98,7 +98,7 @@ export class CallTranscriber {
 
   private retryTimer?: ReturnType<typeof setTimeout>;
 
-  private ending = false;
+  private ending?: 'normal' | 'immediate';
 
   private started?: Promise<void>;
 
@@ -146,7 +146,7 @@ export class CallTranscriber {
     this.startCapture = options.startCapture ?? startSpeechCapture;
     // Sign-out ends the session only once this device left the call with it, after the uploads
     // of a call already ending.
-    this.stopLeavingAtSignOut = options.sessions.beforeRevoke(() => this.ended ?? this.leaveNow());
+    this.stopLeavingAtSignOut = options.sessions.beforeRevoke(() => this.end(true));
   }
 
   /** Joins once the room's last leave is done, then checks in every 20 seconds. */
@@ -203,25 +203,37 @@ export class CallTranscriber {
    * Stops listening, lets the queued uploads finish (each gives up after 30 seconds), then leaves.
    * A new join to the same room waits for this.
    */
-  end(): Promise<void> {
+  end(immediate = false): Promise<void> {
     if (this.ended) return this.ended;
     const { roomId } = this.options;
-    this.ending = true;
+    this.ending = immediate ? 'immediate' : 'normal';
+    if (immediate) this.uploadGeneration += 1;
     clearInterval(this.heartbeatTimer);
     clearTimeout(this.retryTimer);
     this.stopReading.abort();
+    // Start a keepalive leave now if no check-in can change the ID. Otherwise wait for the
+    // accepted join's ID, but don't wait for capture/upload work during bounded teardown.
+    const leave = () =>
+      this.callId && this.status !== 'off'
+        ? this.client.leaveNow(this.callId).catch(() => undefined)
+        : undefined;
+    const immediateLeave = immediate && !this.joining ? leave() : undefined;
     this.stopListening();
     const ended = (async () => {
       await this.started;
       // A check-in on its way names the call to leave.
       await this.joining;
-      await this.captureSteps;
-      await this.uploads;
-      const { callId } = this;
-      if (callId && this.status !== 'off') {
-        await withTimeout(REQUEST_TIMEOUT_MS, (signal) => this.client.leave(callId, signal)).catch(
-          () => undefined
-        );
+      if (immediate) {
+        await (immediateLeave ?? leave());
+      } else {
+        await this.captureSteps;
+        await this.uploads;
+        const { callId } = this;
+        if (callId && this.status !== 'off') {
+          await withTimeout(REQUEST_TIMEOUT_MS, (signal) =>
+            this.client.leave(callId, signal)
+          ).catch(() => undefined);
+        }
       }
       this.status = 'off';
     })();
@@ -235,11 +247,12 @@ export class CallTranscriber {
   }
 
   /**
-   * Leaves at once as the page goes away or sign-out ends the session, without the stretches still
-   * queued: nothing more is captured or sent, and ending sends no second leave. Resolves once the
+   * Leaves at once on pagehide, without waiting for an unanswered join or queued stretches.
+   * Nothing more is captured or sent, and ending sends no second leave. Resolves once the
    * leave was answered or failed.
    */
   leaveNow(): Promise<void> {
+    if (this.ending === 'immediate' && this.ended) return this.ended;
     const { callId } = this;
     const left = callId && this.status !== 'off' ? this.client.leaveNow(callId) : Promise.resolve();
     this.status = 'off';
@@ -253,7 +266,7 @@ export class CallTranscriber {
    * brings the status back from off.
    */
   private get disposed(): boolean {
-    return this.ending || this.status === 'off';
+    return !!this.ending || this.status === 'off';
   }
 
   private setStatus(status: TranscriberStatus): void {
@@ -298,7 +311,7 @@ export class CallTranscriber {
     } catch (error) {
       if (isNotTranscribed(error)) this.turnOff();
       else if (error instanceof TranscriptionApiError && error.code === 'too-many-requests') {
-        this.retryJoin(error.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS);
+        if (!this.ending) this.retryJoin(error.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS);
       } else if (this.answered) this.setStatus('unavailable');
     }
     this.updateCapture();
@@ -378,7 +391,7 @@ export class CallTranscriber {
 
   private queue(stretch: SpeechStretch): void {
     const { callId } = this;
-    if (this.status !== 'transcribing' || !callId) return;
+    if (this.status !== 'transcribing' || !callId || this.ending === 'immediate') return;
     const generation = this.uploadGeneration;
     // An upload that throws (a callback that failed) holds up neither the next ones nor the leave.
     this.uploads = this.uploads

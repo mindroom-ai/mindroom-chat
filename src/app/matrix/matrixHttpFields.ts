@@ -40,7 +40,7 @@ export const validQuery = (query: unknown) =>
   !hasControls(query);
 // Only audited client routes may put any payload into a durable decrypted to-device store.
 export const isMatrixHttpRoute = (path: string) =>
-  /^\/api\/(?:plugins|client\/triggers|rooms\/[^/]+\/(?:workspaces|agents\/[^/]+\/(?:profile|workspace\/(?:entry|file|folder|move))|triggers(?:\/[^/]+)?)|composer\/v1\/(?:status|rewrite)|dictation\/v1\/(?:status|transcribe|refine)|call-transcripts\/v1\/(?:rooms\/[^/]+\/call|calls\/[^/]+\/(?:leave|pause|speech)))$/.test(
+  /^\/api\/(?:plugins|client\/triggers|calls\/v1\/rooms\/[^/]+\/agents|rooms\/[^/]+\/(?:workspaces|terminals|agents\/[^/]+\/(?:profile|terminals(?:\/[^/]+)?|workspace\/(?:entry|file|folder|move))|triggers(?:\/[^/]+)?)|composer\/v1\/(?:status|rewrite)|dictation\/v1\/(?:status|transcribe)|call-transcripts\/v1\/(?:rooms\/[^/]+\/call|calls\/[^/]+\/(?:leave|pause|speech)))$/.test(
     path
   );
 

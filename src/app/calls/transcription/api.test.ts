@@ -256,60 +256,65 @@ describe('TranscriptionClient routes', () => {
     expect(server.calls()).toHaveLength(2);
   });
 
-  it('leaves on the latest answered carrier even when the direct bearer is still held', async () => {
+  it('keeps the Matrix call on its elected agent after the direct backend recovers', async () => {
     const server = fakeServer();
     server.route.mockImplementationOnce(() => {
       throw new Error('direct target is offline');
     });
+    const directCall = { ...CALL, id: 'distinct-direct-call' };
+    server.route.mockImplementation(() => json({ call: directCall, lines: [], names: {} }));
     const sessions = new ClientSessions({
       apiUrl: API_URL,
       getOpenIdToken: async () => TOKEN,
       request: server.request,
     });
+    const targetKey = matrixPeerKey(ROOM_ID, '@mindroom_code:example.org');
     const sendNow = vi.fn(async () => undefined);
-    const send = vi.fn(async () => {
-      const response = json({ call: CALL });
-      responseTargetKeys.set(response, matrixPeerKey(ROOM_ID, '@mindroom_code:example.org'));
+    const send = vi.fn(async (path: string, _init: RequestInit) => {
+      const response = path.endsWith('/speech')
+        ? json({ line: LINE })
+        : json({ call: CALL, lines: [], names: {} });
+      responseTargetKeys.set(response, targetKey);
       return response;
     });
     const transport = new MindroomTransport(API_URL, API_URL, sessions, {
       kind: 'matrix',
+      hasPeer: true,
       send,
       sendNow,
     });
     const api = new TranscriptionClient(transport);
     try {
-      // A direct target failure backs off HTTP without clearing the valid bearer.
       await api.live(ROOM_ID);
       const call = await api.join(ROOM_ID);
-      await api.leaveNow(call.id);
-      expect(server.calls()).toHaveLength(1);
-      expect(sendNow).toHaveBeenCalledExactlyOnceWith(
-        `/api/call-transcripts/v1/calls/${CALL.id}/leave`,
-        { method: 'POST', carrier: 'matrix' }
-      );
-      await api.leave(call.id);
-      expect(send).toHaveBeenLastCalledWith(
-        `/api/call-transcripts/v1/calls/${CALL.id}/leave`,
-        expect.objectContaining({ carrier: 'matrix' })
-      );
+      expect(call.id).toBe(CALL.id);
 
       vi.setSystemTime(NOW + 31_000);
-      server.route.mockImplementationOnce(() => json({}));
-      await expect(api.join(ROOM_ID)).rejects.toMatchObject({ status: 0 });
-      await api.leaveNow(call.id);
-      expect(sendNow).toHaveBeenCalledTimes(2);
-
-      // A later direct check-in takes ownership. Unrelated reads cannot change the teardown route.
-      server.route.mockImplementationOnce(() => json({ call: CALL }));
-      await api.join(ROOM_ID);
-      server.route.mockImplementationOnce(() => {
-        throw new Error('direct target is offline');
-      });
-      await api.live(ROOM_ID);
-      await api.leaveNow(call.id);
+      // A separate client can reach and join the now-healthy direct backend.
+      const other = new TranscriptionClient(transport);
+      expect((await other.join(ROOM_ID)).id).toBe(directCall.id);
+      await other.leaveNow(directCall.id);
       expect(server.calls().at(-1)?.init.keepalive).toBe(true);
-      expect(sendNow).toHaveBeenCalledTimes(2);
+
+      expect((await api.join(ROOM_ID)).id).toBe(call.id);
+      expect((await api.live(ROOM_ID)).call?.id).toBe(call.id);
+      await api.speech(call.id, { wav: new Blob(['audio']), startedAt: new Date(NOW) });
+      await api.pause(call.id, true);
+      await api.leave(call.id);
+      await api.leaveNow(call.id);
+      expect(
+        send.mock.calls.slice(2).map(([path, init]) => [path.split('/').at(-1), init])
+      ).toEqual(
+        ['call', 'call', 'speech', 'pause', 'leave'].map((route) => [
+          route,
+          expect.objectContaining({ targetKey }),
+        ])
+      );
+      expect(server.calls()).toHaveLength(3);
+      expect(sendNow).toHaveBeenCalledExactlyOnceWith(
+        `/api/call-transcripts/v1/calls/${CALL.id}/leave`,
+        { method: 'POST', targetKey }
+      );
     } finally {
       transport.dispose();
     }

@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { Capacitor } from '@capacitor/core';
 import { afterEach, expect, it, vi } from 'vitest';
+import { MatrixHttpDiscoveryError } from '../lib/mindroomRequestError';
 import { readMindroomJson } from '../lib/mindroomHttp';
 import { ClientSessions } from './clientSessions';
 import { isDirectOriginEligible, MindroomTransport } from './mindroomTransport';
 
 const ORIGIN = 'https://mindroom.example';
 const PATH = '/api/plugins';
-const fake = (hybrid = true) => {
+const fake = (hybrid = true, hasPeer = true) => {
   const target = vi.fn<(init?: RequestInit) => Promise<Response>>(async () =>
     Response.json({ plugins: [] })
   );
@@ -32,7 +33,7 @@ const fake = (hybrid = true) => {
     ORIGIN,
     ORIGIN,
     sessions,
-    hybrid ? { kind: 'matrix', send } : undefined
+    hybrid ? { kind: 'matrix', hasPeer, send } : undefined
   );
   disposals.add(transport);
   return { signIn, target, request, send, transport };
@@ -63,6 +64,44 @@ it('uses a legacy direct server without probing it', async () => {
     `${ORIGIN}${PATH}`,
   ]);
   expect(transport.capabilities.activeCarrier).toBe('direct');
+});
+
+it('allows a five-second direct response its full budget while Matrix is speculative', async () => {
+  vi.useFakeTimers();
+  const { target, transport, send } = fake(true, false);
+  target.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve(Response.json({ carrier: 'direct' })), 5_000);
+      })
+  );
+  const result = transport.request(PATH, { timeoutMs: 8_000 });
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(result).resolves.toEqual({ carrier: 'direct' });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'recovers direct after failed Matrix discovery (previous peer: %s)',
+  async (hasPeer) => {
+    const { target, send, transport } = fake(true, hasPeer);
+    target.mockRejectedValueOnce(new TypeError('server restarting'));
+    send.mockRejectedValue(new MatrixHttpDiscoveryError());
+    await expect(transport.send(PATH)).rejects.toBeInstanceOf(MatrixHttpDiscoveryError);
+    await expect(transport.request(PATH, { method: 'POST' })).resolves.toEqual({ plugins: [] });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(target).toHaveBeenCalledTimes(2);
+  }
+);
+
+it('tries direct if Matrix discovery fails before dispatch during direct backoff', async () => {
+  const { target, send, transport } = fake();
+  target.mockRejectedValueOnce(new TypeError('server restarting'));
+  await transport.send(PATH);
+  send.mockRejectedValueOnce(new MatrixHttpDiscoveryError());
+  await expect(transport.request(PATH, { method: 'PATCH' })).resolves.toEqual({ plugins: [] });
+  expect(target.mock.lastCall?.[0]?.method).toBe('PATCH');
+  expect(target).toHaveBeenCalledTimes(2);
 });
 
 it('backs off 30s, 60s, 120s, then at most 300s, and resets online', async () => {

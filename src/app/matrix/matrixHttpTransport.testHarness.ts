@@ -87,12 +87,21 @@ export const setup = (
   const requests: Outgoing[] = [];
   const hellos: Outgoing[] = [];
   const helloRecipientCounts: number[] = [];
-  const reply = (request: Outgoing, response: Record<string, unknown> = P4_RESPONSE) =>
-    emit(HTTP_RESPONSE_TYPE, { ...response, request_id: request.request_id, epoch });
-  const onHello = vi.fn<(request: Outgoing) => void>((request) => {
+  const reply = (
+    request: Outgoing,
+    response: Record<string, unknown> = P4_RESPONSE,
+    device = deviceId
+  ) =>
+    emit(
+      HTTP_RESPONSE_TYPE,
+      { ...response, request_id: request.request_id, epoch },
+      candidate,
+      device
+    );
+  const onHello = vi.fn<(request: Outgoing, recipients: string[]) => void>((request) => {
     emit(HTTP_HELLO_RESPONSE_TYPE, { ...P2_RESPONSE, request_id: request.request_id, epoch });
   });
-  const onHttp = vi.fn<(request: Outgoing) => void>((request) => reply(request));
+  const onHttp = vi.fn<(request: Outgoing, recipient: string) => void>((request) => reply(request));
   const send = vi.spyOn(mx, 'sendToDevice').mockImplementation(async (type, recipients) => {
     expect(type).toBe('m.room.encrypted');
     expect([...recipients.keys()]).toEqual([candidate]);
@@ -101,11 +110,11 @@ export const setup = (
     if (inner === HTTP_HELLO_REQUEST_TYPE) {
       hellos.push(content);
       helloRecipientCounts.push(batch.size);
-      onHello(content);
+      onHello(content, [...batch.keys()]);
     } else {
       expect(inner).toBe(HTTP_REQUEST_TYPE);
       if (!requests.includes(content)) requests.push(content);
-      onHttp(content);
+      onHttp(content, batch.keys().next().value!);
     }
     return {};
   });

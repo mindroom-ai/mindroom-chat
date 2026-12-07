@@ -163,6 +163,15 @@ describe('useAgentMindroomServer', () => {
   });
 
   describe("default trust ('chosen')", () => {
+    it('refuses a chosen HTTP loopback origin for secret-bearing requests', () => {
+      const local = 'http://127.0.0.1:8765';
+      state.servers = [publishedServer(AGENT, local)];
+      expect(resolve({ apiUrl: local }, local)).toMatchObject({
+        apiUrl: undefined,
+        transport: undefined,
+      });
+    });
+
     it('rejects unchecked published servers when neither apiUrl nor trustedApiUrls is set', () => {
       state.servers = [publishedServer(AGENT, PUBLISHED)];
       expect(resolve({ apiUrl: '' }, null)).toMatchObject({

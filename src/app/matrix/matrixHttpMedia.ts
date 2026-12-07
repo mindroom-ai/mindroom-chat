@@ -145,7 +145,7 @@ export const downloadEncryptedHttpBody = async (
   try {
     const useAuth = await untilAborted(authenticated(mx), deadline.signal);
     const url = mxcUrlToHttp(mx, media.url, useAuth, undefined, undefined, undefined, false, false);
-    if (url === null) throw new MindroomServerError('The homeserver has no MXC download URL.', 502);
+    if (url === null) throw new MindroomServerError('The homeserver has no MXC download URL.', 0);
     const response = await fetch(url, {
       ...authenticatedMediaRequestInit(mx, url),
       signal: deadline.signal,

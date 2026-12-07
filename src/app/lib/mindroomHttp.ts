@@ -13,12 +13,15 @@ export type MindroomRequestInit = RequestInit & {
   timeoutMs?: number;
   /** Use the carrier that owns an already-established resource, without failover. */
   carrier?: MindroomCarrierKind;
+  /** Exact origin or authenticated Matrix agent that owns an established resource. */
+  targetKey?: string;
   /** Pace uncached Matrix discovery for non-interactive account-wide reads. */
   background?: boolean;
 };
 export type MindroomCarrier = {
   readonly kind: MindroomCarrierKind;
   readonly mxcSidecar?: boolean;
+  readonly hasPeer?: boolean;
   update?(target: MatrixHttpTargetSpec): void;
   send(path: string, init?: MindroomRequestInit): Promise<Response>;
   sendNow?(path: string, init: MindroomRequestInit): Promise<void>;
@@ -84,11 +87,6 @@ export const validateMindroomPath = (input: string): { path: string; query: stri
 
 /** Provenance belongs to the response, not to the last request on a shared transport. */
 export const responseTargetKeys = new WeakMap<Response, string>();
-
-export const responseCarrier = (response: Response): MindroomCarrierKind | undefined => {
-  const key = responseTargetKeys.get(response);
-  return key === undefined ? undefined : key.startsWith('matrix-peer:') ? 'matrix' : 'direct';
-};
 
 export const pinnedMatrixTarget = (key: string | undefined) => {
   if (!key?.startsWith('matrix-peer:')) return undefined;

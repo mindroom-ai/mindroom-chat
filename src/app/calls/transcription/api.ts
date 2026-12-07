@@ -1,10 +1,9 @@
 import { isMindroomAbort, MindroomServerError } from '../../lib/mindroomRequestError';
 import {
-  responseCarrier,
+  responseTargetKeys,
   readMindroomJson,
   readMindroomResponse,
   type MindroomFetch,
-  type MindroomCarrierKind,
   type MindroomRequestInit,
 } from '../../lib/mindroomHttp';
 import type { SpeechStretch } from './speechCapture';
@@ -115,7 +114,7 @@ export type TranscriptionRoutes = MindroomFetch & {
 export class TranscriptionClient {
   private readonly sessions: TranscriptionRoutes;
 
-  private joinedCarrier?: MindroomCarrierKind;
+  private joinedTarget?: string;
 
   constructor(sessions: TranscriptionRoutes) {
     this.sessions = sessions;
@@ -127,17 +126,26 @@ export class TranscriptionClient {
     init: MindroomRequestInit,
     onAnswer?: (response: Response) => void
   ): Promise<T> {
-    return readMindroomResponse(this.sessions, `${API_PATH}${path}`, init, async (response) => {
-      if (!response.ok) throw await refusal(response);
-      try {
-        const body = (await readMindroomJson(response)) as T;
-        onAnswer?.(response);
-        return body;
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-        throw new TranscriptionApiError('MindRoom answered with something that is not JSON.', 0);
+    return readMindroomResponse(
+      this.sessions,
+      `${API_PATH}${path}`,
+      this.onJoinedTarget(init),
+      async (response) => {
+        if (!response.ok) throw await refusal(response);
+        try {
+          const body = (await readMindroomJson(response)) as T;
+          onAnswer?.(response);
+          return body;
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          throw new TranscriptionApiError('MindRoom answered with something that is not JSON.', 0);
+        }
       }
-    });
+    );
+  }
+
+  private onJoinedTarget(init: MindroomRequestInit): MindroomRequestInit {
+    return this.joinedTarget ? { ...init, targetKey: this.joinedTarget } : init;
   }
 
   /**
@@ -145,16 +153,16 @@ export class TranscriptionClient {
    * it, it is the heartbeat.
    */
   async join(roomId: string, signal?: AbortSignal): Promise<TranscriptCall> {
-    let carrier: MindroomCarrierKind | undefined;
+    let target: string | undefined;
     const { call } = await this.sendJson<{ call: TranscriptCall }>(
       `/rooms/${encodeURIComponent(roomId)}/call`,
       { method: 'POST', signal },
       (response) => {
-        carrier = responseCarrier(response);
+        target = responseTargetKeys.get(response);
       }
     );
     if (!call?.id) throw new TranscriptionApiError('MindRoom did not return a call ID.', 0);
-    this.joinedCarrier = carrier;
+    this.joinedTarget ??= target;
     return call;
   }
 
@@ -162,16 +170,15 @@ export class TranscriptionClient {
     await this.sendJson(`/calls/${encodeURIComponent(callId)}/leave`, {
       method: 'POST',
       signal,
-      ...(this.joinedCarrier ? { carrier: this.joinedCarrier } : {}),
     });
   }
 
-  /** Uses the carrier that accepted the join, with keepalive for a direct session. */
+  /** Leaves on the target that accepted the join, with keepalive for a direct session. */
   leaveNow(callId: string): Promise<void> {
-    return this.sessions.sendNow(`${API_PATH}/calls/${encodeURIComponent(callId)}/leave`, {
-      method: 'POST',
-      ...(this.joinedCarrier ? { carrier: this.joinedCarrier } : {}),
-    });
+    return this.sessions.sendNow(
+      `${API_PATH}/calls/${encodeURIComponent(callId)}/leave`,
+      this.onJoinedTarget({ method: 'POST' })
+    );
   }
 
   /** Pauses or resumes transcription of the call for everyone in it. */

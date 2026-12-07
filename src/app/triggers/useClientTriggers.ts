@@ -226,7 +226,11 @@ export const useAllRoomTriggers = (
   useTriggerInvalidation(mx, enabled);
   const directResults = useQueries({
     queries: servers.direct.map((server) => ({ ...clientTriggersOptions(mx, server), enabled })),
-    combine: (results) => results.map(({ data, isError }) => ({ data, isError })),
+    combine: (results) =>
+      results.map(({ data, isError, errorUpdatedAt }) => ({
+        data,
+        failed: isError || (errorUpdatedAt > 0 && data === undefined) || data === null,
+      })),
   });
   const byServer = useMemo(
     () => new Map(servers.direct.map((server, i) => [server, directResults[i]])),
@@ -240,7 +244,7 @@ export const useAllRoomTriggers = (
       return {
         ...triggerCacheOptions,
         queryKey: sidebarRoomTriggersQueryKey(mx, route.key, roomId),
-        enabled: enabled && (!direct || (result?.isError === true && result.data == null)),
+        enabled: enabled && (!direct || result?.failed === true),
         queryFn: ({ signal }: { signal: AbortSignal }) =>
           fetchRoomTriggers(route, roomId, signal, { carrier: 'matrix', background: true }),
       };
@@ -251,8 +255,11 @@ export const useAllRoomTriggers = (
     const fallback = new Map(matrixRooms.map(([roomId], i) => [roomId, matrixRows[i]]));
     const triggers = new Map<string, readonly RoomTrigger[]>();
     for (const [roomId, direct] of servers.byRoom) {
-      const rooms = direct && byServer.get(direct)?.data;
-      const rows = rooms && rooms !== 'unsupported' ? rooms[roomId] : fallback.get(roomId);
+      const directResult = direct && byServer.get(direct);
+      const rooms = directResult?.data;
+      const directRows = rooms && rooms !== 'unsupported' ? rooms[roomId] : undefined;
+      const rows =
+        !direct || directResult?.failed ? (fallback.get(roomId) ?? directRows) : directRows;
       if (rows?.length) triggers.set(roomId, rows);
     }
     return triggers.size ? triggers : EMPTY_TRIGGERS;

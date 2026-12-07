@@ -45,6 +45,9 @@ const candidates = (mx: MatrixClient, target: MatrixHttpTargetSpec) => {
   return target.scope === 'agent' ? joined.filter((id) => id === target.agentUserId) : joined;
 };
 
+export const hintedHttpDeviceId = (target: MatrixHttpTargetSpec, userId: string) =>
+  target.scope === 'agent' ? target.hintedDeviceId : target.hintedDeviceIds?.get(userId);
+
 export const currentHttpPeer = async (
   mx: MatrixClient,
   target: MatrixHttpTargetSpec,
@@ -95,7 +98,7 @@ const backgroundHelloBudget = (mx: MatrixClient, now: number) => {
   return budget;
 };
 
-export const waitForBackgroundHello = async (mx: MatrixClient, signal: AbortSignal) => {
+const waitForBackgroundHello = async (mx: MatrixClient, signal: AbortSignal) => {
   for (;;) {
     signal.throwIfAborted();
     const now = Date.now();
@@ -109,7 +112,7 @@ export const waitForBackgroundHello = async (mx: MatrixClient, signal: AbortSign
       now;
     if (wait <= 0) {
       budget.nextAt = now + BACKGROUND_HELLO_SPACING_MS;
-      return;
+      return BACKGROUND_HELLO_LIMIT - sentAt.length;
     }
     await abortableDelay(wait, signal);
   }
@@ -123,30 +126,40 @@ const admitBackgroundHellos = (mx: MatrixClient, wanted: number) => {
   return count;
 };
 
+const withinHelloWindow = async <T>(
+  stop: AbortSignal,
+  run: (signal: AbortSignal) => Promise<T>
+) => {
+  const finished = new AbortController();
+  const deadline = abortDeadline(HELLO_TIMEOUT_MS, stop, finished.signal);
+  try {
+    return await run(deadline.signal);
+  } finally {
+    finished.abort();
+    deadline.stop();
+  }
+};
+
 export const discoverHttpPeer = async (
   mx: MatrixClient,
   target: MatrixHttpTargetSpec,
   stop: AbortSignal,
-  background?: boolean
+  backgroundPeer?: () => HttpPeer | undefined
 ): Promise<HttpPeer> => {
-  const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
-  if (!parseHelloRequest(request)) throw cannotReachPeer();
-  const finished = new AbortController();
-  const deadline = abortDeadline(HELLO_TIMEOUT_MS, stop, finished.signal);
-  const { signal } = deadline;
-  try {
+  const devicesForRoom = async (signal: AbortSignal) => {
     const devices = await untilAborted(signedModelDevices(mx, candidates(mx, target)), signal);
     const eligible = candidates(mx, target);
     const active = devices.filter((device) => eligible.includes(device.userId));
-    if (!active.length) throw cannotReachPeer();
     const hinted = (device: ModelRuntime) =>
-      device.deviceId ===
-      (target.scope === 'agent'
-        ? target.hintedDeviceId
-        : target.hintedDeviceIds?.get(device.userId));
-    const first = active.filter(hinted);
-    const remaining = active.filter((device) => !hinted(device));
-    const probe = (peers: ModelRuntime[]) =>
+      device.deviceId === hintedHttpDeviceId(target, device.userId);
+    return { first: active.filter(hinted), remaining: active.filter((device) => !hinted(device)) };
+  };
+
+  const probe = async (first: ModelRuntime[], remaining: ModelRuntime[], signal: AbortSignal) => {
+    const active = [...first, ...remaining];
+    const request = { ...correlation(), scope: target.scope, room_id: target.roomId };
+    if (!active.length || !parseHelloRequest(request)) throw cannotReachPeer();
+    const send = (peers: ModelRuntime[]) =>
       sendEncryptedToDeviceRequest(
         mx,
         HTTP_HELLO_REQUEST_TYPE,
@@ -158,7 +171,7 @@ export const discoverHttpPeer = async (
         undefined,
         {
           isEligible: (userId) => candidates(mx, target).includes(userId),
-          admitRecipients: background ? (count) => admitBackgroundHellos(mx, count) : undefined,
+          admitRecipients: backgroundPeer ? (count) => admitBackgroundHellos(mx, count) : undefined,
         }
       );
     const { response, runtime } = await waitForHttpReply(
@@ -169,9 +182,9 @@ export const discoverHttpPeer = async (
       signal,
       (hello) => hello.request_id === request.request_id,
       async () => {
-        const preferred = first.length ? probe(first) : undefined;
+        const preferred = first.length ? send(first) : undefined;
         if (preferred && remaining.length) await abortableDelay(250, signal);
-        if (!signal.aborted && remaining.length) await probe(remaining);
+        if (!signal.aborted && remaining.length) await send(remaining);
         await preferred;
       }
     );
@@ -179,12 +192,44 @@ export const discoverHttpPeer = async (
     if (!(await untilAborted(currentHttpPeer(mx, target, runtime), signal)))
       throw cannotReachPeer();
     return { runtime, hello: response, clockOffset };
+  };
+
+  try {
+    if (!backgroundPeer)
+      return await withinHelloWindow(stop, async (signal) => {
+        const { first, remaining } = await devicesForRoom(signal);
+        return probe(first, remaining, signal);
+      });
+
+    const { first, remaining } = await withinHelloWindow(stop, devicesForRoom);
+    const pending = [...first, ...remaining];
+    while (pending.length) {
+      const peer = await withHttpPeerSlot(
+        mx,
+        'background-hello',
+        stop,
+        async () => {
+          const cached = backgroundPeer();
+          if (cached) return cached;
+          const count = await waitForBackgroundHello(mx, stop);
+          const answeredWhileQueued = backgroundPeer();
+          if (answeredWhileQueued) return answeredWhileQueued;
+          const batch = pending.splice(0, count);
+          // Each batch gets its full reply window after admission. Do not restart from the
+          // first recipients when the rest have to wait for the account's budget to refill.
+          return withinHelloWindow(stop, (signal) => probe([], batch, signal)).catch(() => {
+            stop.throwIfAborted();
+            return undefined;
+          });
+        },
+        1
+      );
+      if (peer) return peer;
+    }
+    throw cannotReachPeer();
   } catch {
-    if (stop.aborted) stop.throwIfAborted();
+    stop.throwIfAborted();
     throw new MatrixHttpDiscoveryError();
-  } finally {
-    finished.abort();
-    deadline.stop();
   }
 };
 
@@ -255,7 +300,8 @@ export const withHttpPeerSlot = async <T>(
   mx: MatrixClient,
   id: string,
   signal: AbortSignal,
-  run: () => Promise<T>
+  run: () => Promise<T>,
+  maxActive = 4
 ) => {
   signal.throwIfAborted();
   const peers =
@@ -263,7 +309,7 @@ export const withHttpPeerSlot = async <T>(
   peerQueues.set(mx, peers);
   const queue = peers.get(id) ?? { active: 0, waiters: new Set<() => void>() };
   peers.set(id, queue);
-  if (queue.active === 4) {
+  if (queue.active === maxActive) {
     await new Promise<void>((resolve, reject) => {
       const onAbort = () => {
         queue.waiters.delete(wake);

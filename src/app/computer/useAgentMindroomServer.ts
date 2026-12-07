@@ -6,7 +6,11 @@ import { resolveComputerApiUrl } from './api';
 import { trustedServerOrigins, trustedServers } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
-import { directMindroomTransport, mindroomTransport } from './mindroomTransport';
+import {
+  directMindroomTransport,
+  isDirectOriginEligible,
+  mindroomTransport,
+} from './mindroomTransport';
 import { useOpenIdBinding, useRoomAgentServers } from './useAgentServers';
 
 /**
@@ -62,16 +66,19 @@ export const useAgentMindroomServer = (
       apiUrl = chosen.has(published) || published === personal ? published : undefined;
     }
   }
+  const directOrigin = binding === false ? undefined : apiUrl;
   const matrix =
     trust === 'room' &&
+    (!isDirectOriginEligible(directOrigin) || publishedServer?.matrixHttp !== undefined) &&
     isMindroomAgentUserIdForViewer(agentUserId, userId) &&
     room?.getMyMembership?.() === 'join' &&
     room.getMember(agentUserId)?.membership === 'join';
   return {
+    // Secret-bearing requests must use a chosen HTTPS origin, never Olm or cleartext HTTP.
     apiUrl: trust === 'chosen' && !apiUrl?.startsWith('https://') ? undefined : apiUrl,
     transport: matrix
       ? mindroomTransport(mx, {
-          directOrigin: binding === false ? undefined : apiUrl,
+          directOrigin,
           matrix: {
             scope: 'agent',
             roomId,

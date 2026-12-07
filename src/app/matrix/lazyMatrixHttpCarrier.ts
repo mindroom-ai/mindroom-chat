@@ -9,6 +9,9 @@ export const lazyMatrixHttpCarrier = (mx: MatrixClient, initialTarget: MatrixHtt
   let carrier: MatrixHttpCarrier | undefined;
   return {
     kind: 'matrix',
+    get hasPeer() {
+      return carrier?.hasPeer ?? false;
+    },
     get mxcSidecar() {
       return carrier?.mxcSidecar ?? false;
     },

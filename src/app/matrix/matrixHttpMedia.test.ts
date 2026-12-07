@@ -121,7 +121,7 @@ it('rejects null media URL and propagates caller cancellation to the SDK upload 
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
   await expect(downloadEncryptedHttpBody(fixture, P6_MXC, cap, signal())).rejects.toMatchObject({
-    status: 502,
+    status: 0,
   });
   expect(fetch).not.toHaveBeenCalled();
   let onUpload!: (controller: AbortController) => void;

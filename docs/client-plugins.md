@@ -207,7 +207,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 75), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 76), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -286,6 +286,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 73 `messageBodyFormatters`
 - version 74 `matrix`'s `AuthenticatedImage`
 - version 75 `railTabs`, `room`'s `useThreadStatus` and `useThreadStatuses`, and `sidePanel` on `navigateRoom` and `navigateRoomThread`
+- version 76 the optional `MindroomServer.capabilities` field (`MindroomServerCapabilities`); plugin routes still use direct HTTP(S), and `MindroomServer.origin` is always that HTTP(S) origin
 
 ## Page zoom
 
