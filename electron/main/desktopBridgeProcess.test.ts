@@ -340,13 +340,13 @@ describe('DesktopBridgeProcess', () => {
   it('rejects in-flight requests and emits unexpected exit when helper crashes', async () => {
     const dir = makeTempDir();
     const helperBin = writeFakeHelper(dir);
-    const exits: Array<{ code: number | null; unexpected: boolean }> = [];
+    const onExit = vi.fn();
 
     const proc = new DesktopBridgeProcess({
       binaryPath: helperBin,
       configPath: path.join(dir, 'config.yaml'),
       storagePath: path.join(dir, 'data'),
-      onExit: ({ code, unexpected }) => exits.push({ code, unexpected }),
+      onExit,
     });
 
     await proc.start();
@@ -356,7 +356,12 @@ describe('DesktopBridgeProcess', () => {
     await expect(pending).rejects.toMatchObject({ code: 'helper_exited' });
     expect(proc.isRunning()).toBe(false);
     expect(proc.lastStatus()).toBeNull();
-    expect(exits).toEqual([{ code: 2, unexpected: true }]);
+    expect(onExit).toHaveBeenCalledExactlyOnceWith({
+      code: 2,
+      signal: null,
+      unexpected: true,
+      wasReady: true,
+    });
   });
 
   it('publishes normalized device status from account RPC replies', async () => {

@@ -61,6 +61,7 @@ it.each(['unsupported_protocol_version', 'startup_timeout'])(
       code: null,
       signal: 'SIGKILL',
       unexpected: false,
+      wasReady: false,
     });
 
     const started = bridge.start();

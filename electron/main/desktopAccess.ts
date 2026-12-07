@@ -67,6 +67,7 @@ import { createDesktopControlHud, type DesktopControlHudHandle } from './desktop
 import {
   DesktopBridgeProcess,
   DesktopHelperError,
+  type DesktopBridgeExit,
   type DesktopHelperResolution,
 } from './desktopBridgeProcess';
 import { createShellApprovalWindow } from './shellApprovalWindow';
@@ -113,11 +114,7 @@ export type DesktopAccessOptions = {
   readInstalledApps?: () => Promise<InstalledMacApp[]>;
   createBridgeProcess?: (callbacks: {
     onStatus: (status: DesktopAccessDeviceStatus) => void;
-    onExit: (info: {
-      code: number | null;
-      signal: NodeJS.Signals | null;
-      unexpected: boolean;
-    }) => void;
+    onExit: (info: DesktopBridgeExit) => void;
   }) => DesktopBridgeClient;
   createControlHud?: (options: {
     onStop: () => void;
@@ -356,20 +353,13 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       syncUi();
       devicePermissions.maybeAdvance(bridge, syncUi);
     },
-    onExit: ({
-      unexpected,
-    }: {
-      code: number | null;
-      signal: NodeJS.Signals | null;
-      unexpected: boolean;
-    }) => {
-      const lostStatus = latestStatus !== null;
+    onExit: ({ unexpected, wasReady }: DesktopBridgeExit) => {
       latestStatus = null;
       devicePermissions.cancelAutoAdvance();
       if (unexpected) helperError = 'MindRoom Desktop Helper exited unexpectedly.';
       if (stopped) return;
       syncUi();
-      if (unexpected && lostStatus) void recoverHelperAfterExit().catch(() => undefined);
+      if (unexpected && wasReady) void recoverHelperAfterExit().catch(() => undefined);
     },
   };
 

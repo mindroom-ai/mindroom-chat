@@ -70,6 +70,13 @@ export class DesktopHelperError extends Error {
   }
 }
 
+export type DesktopBridgeExit = {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  unexpected: boolean;
+  wasReady: boolean;
+};
+
 export type DesktopBridgeProcessOptions = {
   binaryPath: string;
   configPath?: string;
@@ -78,11 +85,7 @@ export type DesktopBridgeProcessOptions = {
   requestTimeoutMs?: number;
   stopTimeoutMs?: number;
   onStatus?: (status: DesktopAccessDeviceStatus) => void;
-  onExit?: (info: {
-    code: number | null;
-    signal: NodeJS.Signals | null;
-    unexpected: boolean;
-  }) => void;
+  onExit?: (info: DesktopBridgeExit) => void;
 };
 
 type PendingRequest = {
@@ -224,6 +227,7 @@ export class DesktopBridgeProcess {
       child.once('exit', (code, signal) => {
         if (this.child !== child) return;
         const unexpected = !this.stopPromise;
+        const wasReady = this.ready;
         const message = !unexpected
           ? 'Desktop helper stopped.'
           : this.startPromise
@@ -236,7 +240,7 @@ export class DesktopBridgeProcess {
         );
         reject(startupError ?? exitError);
         this.rejectAllPending(exitError);
-        this.onExit?.({ code, signal, unexpected });
+        this.onExit?.({ code, signal, unexpected, wasReady });
       });
     });
 

@@ -559,7 +559,7 @@ describe('desktopAccess', () => {
         resolution: { availability: 'available', binaryPath: '/fake/helper' },
         createBridgeProcess: ({ onStatus, onExit }) => {
           fake.setOnStatus(onStatus);
-          crash = () => onExit({ code: 1, signal: null, unexpected: true });
+          crash = () => onExit({ code: 1, signal: null, unexpected: true, wasReady: true });
           return fake.client;
         },
         onStatusChange,
@@ -591,15 +591,17 @@ describe('desktopAccess', () => {
     }
   );
 
-  it('recovers without a status read if the helper exits before its startup status reply', async () => {
-    const userDataDir = makeTempDir();
-    const storagePath = makeTempDir();
-    writeSavedAccountConfig(storagePath, testAccountKey);
-    const launches = path.join(storagePath, 'launches');
-    const binaryPath = path.join(userDataDir, 'fake-helper.mjs');
-    fs.writeFileSync(
-      binaryPath,
-      `#!/usr/bin/env node
+  it.each([false, true])(
+    'recovers when the helper exits before the startup status reply (sent status push: %s)',
+    async (pushBeforeExit) => {
+      const userDataDir = makeTempDir();
+      const storagePath = makeTempDir();
+      writeSavedAccountConfig(storagePath, testAccountKey);
+      const launches = path.join(storagePath, 'launches');
+      const binaryPath = path.join(userDataDir, 'fake-helper.mjs');
+      fs.writeFileSync(
+        binaryPath,
+        `#!/usr/bin/env node
 import fs from 'node:fs';
 import readline from 'node:readline';
 const launches = ${JSON.stringify(launches)};
@@ -608,44 +610,45 @@ fs.appendFileSync(launches, version);
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\\n');
 const status = { device: { helper: { state: 'running', version } }, accounts: {} };
 send({ type: 'hello', protocol_version: 1 });
-send({ type: 'status', status });
+if (version === '2' || ${pushBeforeExit}) send({ type: 'status', status });
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const { action, request_id } = JSON.parse(line);
   if (version === '1' && action === 'status') process.exit(1);
   send({ type: 'response', request_id, ok: true, result: { status } });
 });
 `,
-      { mode: 0o755 }
-    );
+        { mode: 0o755 }
+      );
 
-    const onStatusChange = vi.fn<(snapshot: DesktopAccessSnapshot) => void>();
-    const access = createDesktopAccess({
-      platform: 'linux',
-      isTestHelper: true,
-      userDataDir,
-      storagePath,
-      preload: '/app/preload.cjs',
-      isQuitting: () => false,
-      resolution: { availability: 'available', binaryPath },
-      onStatusChange,
-      onOpenMainWindow: vi.fn(),
-      onOpenSettings: vi.fn(),
-    });
-    try {
-      await access.start();
-      expect(onStatusChange).toHaveBeenCalledWith(
-        expect.objectContaining({ helperRunning: true, helperVersion: '1' })
-      );
-      await vi.waitFor(() =>
-        expect(onStatusChange).toHaveBeenLastCalledWith(
-          expect.objectContaining({ helperRunning: true, helperVersion: '2', helperError: null })
-        )
-      );
-      expect(fs.readFileSync(launches, 'utf8')).toBe('12');
-    } finally {
-      await access.stop();
+      const onStatusChange = vi.fn<(snapshot: DesktopAccessSnapshot) => void>();
+      const access = createDesktopAccess({
+        platform: 'linux',
+        isTestHelper: true,
+        userDataDir,
+        storagePath,
+        preload: '/app/preload.cjs',
+        isQuitting: () => false,
+        resolution: { availability: 'available', binaryPath },
+        onStatusChange,
+        onOpenMainWindow: vi.fn(),
+        onOpenSettings: vi.fn(),
+      });
+      try {
+        await access.start();
+        expect(onStatusChange.mock.calls.some(([snapshot]) => snapshot.helperVersion === '1')).toBe(
+          pushBeforeExit
+        );
+        await vi.waitFor(() =>
+          expect(onStatusChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({ helperRunning: true, helperVersion: '2', helperError: null })
+          )
+        );
+        expect(fs.readFileSync(launches, 'utf8')).toBe('12');
+      } finally {
+        await access.stop();
+      }
     }
-  });
+  );
 
   it('pushes device and approval status only to their respective trusted, live frames', () => {
     const snapshot = {} as DesktopAccessSnapshot;
@@ -692,7 +695,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     });
     electronMocks.app.getLoginItemSettings.mockReturnValue({ openAtLogin: false });
     let now = 1_000_000;
-    let onCrash: (() => void) | undefined;
+    let onCrash: ((wasReady: boolean) => void) | undefined;
     const onStatusChange = vi.fn<(snapshot: DesktopAccessSnapshot) => void>();
     const makeAccess = () =>
       createDesktopAccess({
@@ -708,7 +711,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         resolution: { availability: 'available', binaryPath: '/fake/helper' },
         createBridgeProcess: ({ onStatus, onExit }) => {
           fake.setOnStatus(onStatus);
-          onCrash = () => onExit({ code: 1, signal: null, unexpected: true });
+          onCrash = (wasReady) => onExit({ code: 1, signal: null, unexpected: true, wasReady });
           return fake.client;
         },
         onStatusChange,
@@ -725,8 +728,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       makeAccess,
       onStatusChange,
       crash: async () => {
+        const wasReady = fake.client.isRunning();
         await fake.client.stop();
-        onCrash?.();
+        onCrash?.(wasReady);
       },
       expireSetup: () => {
         now += 180_001;
