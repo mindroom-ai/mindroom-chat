@@ -391,7 +391,7 @@ export function RoomInput({
   const saveDraft = useRoomInputDraft(editor, textKey);
   const { lostFileNames, dismissLostFiles } = useKeptComposerState(userId, roomId, stagedDraftKey);
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
-  const mindroomCommands = useRoomMindroomCommands(room);
+  const mindroomCommands = useRoomMindroomCommands(room, { paused: pauseModelDiscovery });
   const commands = useCommands(room, mindroomCommands, threadingEnabled ? threadId : undefined);
   // Home's ask field does not run client slash commands (such as /leave) on an unseen room.
   const commandList = useMemo(() => (ask ? [] : Object.values(commands)), [ask, commands]);
@@ -1015,11 +1015,14 @@ export function RoomInput({
       ? (getAgentCommandQuery(editor, range) ??
         getAutocompleteQuery(editor, range, AUTOCOMPLETE_PREFIXES))
       : undefined;
-    if (isRoomInputAutocompleteQuery(query) || isSlashCommandQuery(editor, query)) {
+    if (
+      !pauseModelDiscovery &&
+      (isRoomInputAutocompleteQuery(query) || isSlashCommandQuery(editor, query))
+    ) {
       refreshRoomCommands(mx, room);
     }
     setAutocompleteQuery(query);
-  }, [editor, mx, room]);
+  }, [editor, mx, room, pauseModelDiscovery]);
   // Escape closes the suggestions as the key goes down; its release must not reopen them.
   const resyncAfterKey = useCallback(
     (event?: KeyboardEvent<HTMLDivElement>) => {

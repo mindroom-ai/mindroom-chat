@@ -149,3 +149,29 @@ export const agentCommandDescription = (
   builtin
     ? String(t(`mindroomUi.commands.descriptions.${name}`, { defaultValue: description }))
     : description;
+
+export const mergeRuntimeCommands = (
+  catalogs: readonly { runtimeId: string; commands: readonly AgentCommandItem[] }[]
+): readonly AgentCommandItem[] => {
+  if (!catalogs.length) return LEGACY_MINDROOM_COMMANDS;
+  const commands = new Map<string, AgentCommandItem>();
+  // Stable runtime order, regardless of reply order. The first entry supplies display text.
+  for (const { commands: entries } of [...catalogs].sort((a, b) =>
+    a.runtimeId < b.runtimeId ? -1 : a.runtimeId === b.runtimeId ? 0 : 1
+  )) {
+    for (const entry of entries) {
+      const previous = commands.get(entry.name);
+      commands.set(
+        entry.name,
+        previous
+          ? {
+              ...previous,
+              builtin: previous.builtin || entry.builtin,
+              aliases: [...new Set([...(previous.aliases ?? []), ...(entry.aliases ?? [])])],
+            }
+          : entry
+      );
+    }
+  }
+  return [...commands.values()];
+};

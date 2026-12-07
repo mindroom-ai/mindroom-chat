@@ -1,8 +1,6 @@
 import {
   ClientEvent,
-  EventType,
   MatrixEventEvent,
-  RelationType,
   RoomEvent,
   RoomMemberEvent,
   SyncState,
@@ -13,8 +11,6 @@ import {
 } from 'matrix-js-sdk';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
-import { isRecord } from '../../lib/isRecord';
-import { matchesEnum } from '../../lib/matchesEnum';
 import { randomUuid } from '../../lib/randomUuid';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
@@ -25,7 +21,11 @@ import {
   type ModelRuntime,
 } from '../../matrix/runtimeDeviceTrust';
 import { sendEncryptedToDeviceRequest } from '../../matrix/runtimeToDeviceTransport';
-import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './agentCommands';
+import {
+  LEGACY_MINDROOM_COMMANDS,
+  mergeRuntimeCommands,
+  type AgentCommandItem,
+} from './agentCommands';
 import {
   COMMAND_CATALOG_REQUEST,
   COMMAND_CATALOG_RESPONSE,
@@ -33,9 +33,11 @@ import {
   parseCommandCatalogResponse,
 } from './commandCatalogProtocol';
 import { loadCommandCatalogStorage, type RuntimeCommandCatalog } from './commandCatalogStorage';
+import { createPluginReloadObserver } from './pluginReloadEvents';
 
 const TTL = 60_000;
 const QUERY_TIMEOUT = 12_000;
+const RESPONSE_GRACE = 1_000;
 const RELOAD_REPLY_FALLBACK = 5_000;
 
 type Query = {
@@ -51,48 +53,15 @@ type WatchedRoom = {
   listeners: Set<() => void>;
   lastRefresh: number;
   query?: Query;
-  reload?: {
-    command: MatrixEvent;
-    timer: ReturnType<typeof setTimeout>;
-    replied?: true;
-  };
-};
-
-const repliesTo = (content: Record<string, unknown>, eventId: string | undefined): boolean => {
-  const relation = content['m.relates_to'];
-  if (!eventId || !isRecord(relation) || relation.is_falling_back === true) return false;
-  // MindRoom sends an unquoted reply outside threads, and a standard reply inside threads.
-  const reply = relation['m.in_reply_to'] ?? relation['io.mindroom.in_reply_to'];
-  return isRecord(reply) && reply.event_id === eventId;
-};
-
-const merge = (catalogs: RuntimeCommandCatalog[]): readonly AgentCommandItem[] => {
-  if (!catalogs.length) return LEGACY_MINDROOM_COMMANDS;
-  const commands = new Map<string, AgentCommandItem>();
-  // Stable runtime order, regardless of reply order. The first entry supplies display text.
-  for (const { commands: entries } of [...catalogs].sort((a, b) =>
-    a.runtimeId < b.runtimeId ? -1 : a.runtimeId === b.runtimeId ? 0 : 1
-  )) {
-    for (const entry of entries) {
-      const previous = commands.get(entry.name);
-      commands.set(
-        entry.name,
-        previous
-          ? {
-              ...previous,
-              builtin: previous.builtin || entry.builtin,
-              aliases: [...new Set([...(previous.aliases ?? []), ...(entry.aliases ?? [])])],
-            }
-          : entry
-      );
-    }
-  }
-  return [...commands.values()];
+  reloadTimer?: ReturnType<typeof setTimeout>;
 };
 
 class CommandCatalogController {
   private readonly userId: string | null;
   private readonly cache: ReturnType<typeof loadCommandCatalogStorage>;
+  // Invalidate freshness without losing display seeds. Replacements need no explicit cleanup.
+  private readonly stale = new WeakSet<RuntimeCommandCatalog>();
+  private readonly observeReload: ReturnType<typeof createPluginReloadObserver>;
   private readonly watched = new Map<string, WatchedRoom>();
   private unhookClose?: () => void;
   private refreshTimer?: ReturnType<typeof setTimeout>;
@@ -101,9 +70,14 @@ class CommandCatalogController {
   constructor(private readonly mx: MatrixClient) {
     this.userId = mx.getUserId();
     this.cache = loadCommandCatalogStorage(this.userId);
+    this.observeReload = createPluginReloadObserver(mx);
   }
 
-  private active = () => !this.disposed && this.userId === this.mx.getUserId();
+  private available = () =>
+    this.userId === this.mx.getUserId() &&
+    !isClientClosed(this.mx) &&
+    this.mx.getSyncState() !== SyncState.Stopped;
+  private active = () => !this.disposed && this.available();
 
   private joinedCatalogs(room: Room) {
     const catalogs = this.cache.rooms.get(room.roomId);
@@ -112,14 +86,14 @@ class CommandCatalogController {
     return catalogs.filter(({ userId }) => candidates.includes(userId));
   }
 
-  seed = (room: Room) => merge(this.joinedCatalogs(room));
+  seed = (room: Room) => mergeRuntimeCommands(this.joinedCatalogs(room));
   snapshot = (room: Room) =>
-    this.disposed ? LEGACY_MINDROOM_COMMANDS : this.watched.get(room.roomId)?.commands;
+    this.active() ? this.watched.get(room.roomId)?.commands : LEGACY_MINDROOM_COMMANDS;
 
   subscribe(room: Room, listener: () => void): () => void {
-    if (!this.active() || isClientClosed(this.mx) || this.mx.getSyncState() === SyncState.Stopped)
-      return () => undefined;
+    if (!this.available()) return () => undefined;
     if (!this.unhookClose) {
+      this.disposed = false;
       this.unhookClose = onClientClose(this.mx, this.dispose);
       this.mx.on(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
       this.mx.on(ClientEvent.Sync, this.onSync);
@@ -136,11 +110,12 @@ class CommandCatalogController {
       const catalogs = this.joinedCatalogs(room);
       state = {
         room,
-        commands: merge(catalogs),
+        commands: mergeRuntimeCommands(catalogs),
         listeners: new Set(),
-        lastRefresh: catalogs.length
-          ? Math.min(...catalogs.map(({ updatedAt }) => updatedAt))
-          : -Infinity,
+        lastRefresh:
+          catalogs.length && !catalogs.some((catalog) => this.stale.has(catalog))
+            ? Math.min(...catalogs.map(({ updatedAt }) => updatedAt))
+            : -Infinity,
       };
       this.watched.set(room.roomId, state);
       this.refresh(room);
@@ -151,7 +126,7 @@ class CommandCatalogController {
       state.listeners.delete(listener);
       if (state.listeners.size || this.watched.get(room.roomId) !== state) return;
       this.stopQuery(state);
-      clearTimeout(state.reload?.timer);
+      clearTimeout(state.reloadTimer);
       this.watched.delete(room.roomId);
       this.scheduleRefresh();
     };
@@ -273,6 +248,13 @@ class CommandCatalogController {
         if (query.responses.size === query.devices?.length) {
           this.finishQuery(state, query);
         } else {
+          if (query.responses.size === 1) {
+            // Only the elected poster of each deployment answers. Stop transport retries, but
+            // leave the query open briefly for replies from other deployments already in flight.
+            query.abort.abort();
+            clearTimeout(query.timer);
+            query.timer = setTimeout(() => this.finishQuery(state, query), RESPONSE_GRACE);
+          }
           const cached = this.joinedCatalogs(state.room).filter(
             ({ runtimeId: id }) => !query.responses.has(id)
           );
@@ -283,51 +265,29 @@ class CommandCatalogController {
   };
 
   private onMessage = (event: MatrixEvent): void => {
-    const roomId = event.getRoomId();
-    const state = roomId ? this.watched.get(roomId) : undefined;
-    const sender = event.getSender();
-    if (
-      !state ||
-      !sender ||
-      !this.active() ||
-      event.status ||
-      !matchesEnum(event.getType(), EventType.RoomMessage) ||
-      event.isRedacted() ||
-      event.getRelation()?.rel_type === RelationType.Replace ||
-      state.room.getMember(sender)?.membership !== 'join'
-    )
-      return;
-    const { room, reload } = state;
-    const content = event.getOriginalContent<Record<string, unknown>>();
-    const { msgtype, body } = content;
-    if (
-      msgtype === 'm.text' &&
-      typeof body === 'string' &&
-      /^[!/]reload[-_]plugins$/i.test(body.trim())
-    ) {
-      // Sync, decryption and the confirmed local echo can all report the same command.
-      const eventId = event.getId();
-      if (!eventId || eventId === reload?.command.getId() || event.getLocalAge() >= TTL) return;
-      clearTimeout(reload?.timer);
-      state.reload = {
-        command: event,
-        timer: setTimeout(() => this.refresh(room, { force: true }), RELOAD_REPLY_FALLBACK),
-      };
-    } else if (
-      reload &&
-      !reload.replied &&
-      reload.command.getLocalAge() < TTL &&
-      isMindroomAgentUserIdForViewer(sender, this.userId) &&
-      repliesTo(content, reload.command.getId())
-    ) {
-      // The backend publishes before it replies. Still accept a reply after the fallback probe.
-      reload.replied = true;
-      clearTimeout(reload.timer);
-      this.refresh(room, { force: true });
-    }
+    const reload = this.active() && this.observeReload(event);
+    if (!reload) return;
+    const { room, isCommand } = reload;
+    this.markStale(room.roomId);
+    const state = this.watched.get(room.roomId);
+    if (!state) return;
+    clearTimeout(state.reloadTimer);
+    // The backend publishes before replying. A late reply still supersedes the fallback probe.
+    const refresh = () => this.refresh(room, { force: true });
+    if (isCommand) {
+      this.stopQuery(state);
+      state.reloadTimer = setTimeout(refresh, RELOAD_REPLY_FALLBACK);
+    } else refresh();
   };
 
+  private markStale(roomId: string) {
+    this.cache.rooms.get(roomId)?.forEach((entry) => this.stale.add(entry));
+  }
+
   private onDevices = (users: string[]) => {
+    for (const [roomId, catalogs] of this.cache.rooms) {
+      if (catalogs.some(({ userId }) => users.includes(userId))) this.markStale(roomId);
+    }
     this.watched.forEach(({ room }) => {
       if (joinedModelCandidates(this.mx, room).some((id) => users.includes(id))) {
         this.refresh(room, { force: true });
@@ -382,6 +342,7 @@ class CommandCatalogController {
   private dispose = () => {
     this.disposed = true;
     this.unhookClose?.();
+    this.unhookClose = undefined;
     this.mx.removeListener(ClientEvent.ReceivedToDeviceMessage, this.onResponse);
     this.mx.removeListener(ClientEvent.Sync, this.onSync);
     this.mx.removeListener(RoomMemberEvent.Membership, this.onMembership);
@@ -394,11 +355,12 @@ class CommandCatalogController {
     clearTimeout(this.refreshTimer);
     this.watched.forEach((view) => {
       this.stopQuery(view);
-      clearTimeout(view.reload?.timer);
+      clearTimeout(view.reloadTimer);
       this.publish(view);
     });
     this.watched.clear();
-    this.cache.rooms.clear();
+    // Revalidate cached rooms on remount: invalidations may have been missed while stopped.
+    for (const roomId of this.cache.rooms.keys()) this.markStale(roomId);
   };
 }
 

@@ -3,13 +3,15 @@ import type { Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getCommandCatalogController } from './commandCatalogController';
 
-export const useRoomMindroomCommands = (room: Room) => {
+export const useRoomMindroomCommands = (room: Room, { paused }: { paused?: boolean } = {}) => {
   const controller = getCommandCatalogController(useMatrixClient());
-  const seed = useMemo(() => controller.seed(room), [controller, room]);
   const subscribe = useCallback(
-    (listener: () => void) => controller.subscribe(room, listener),
-    [controller, room]
+    (listener: () => void) => (paused ? () => undefined : controller.subscribe(room, listener)),
+    [controller, room, paused]
   );
-  const snapshot = useCallback(() => controller.snapshot(room) ?? seed, [controller, room, seed]);
+  const snapshot = useMemo(() => {
+    const seed = controller.seed(room);
+    return () => (paused ? seed : (controller.snapshot(room) ?? seed));
+  }, [controller, room, paused]);
   return useSyncExternalStore(subscribe, snapshot);
 };

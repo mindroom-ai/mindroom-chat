@@ -15,6 +15,7 @@ import {
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { closeClient } from '../../matrix/client/closeClient';
 import { commandCatalogStorageKey } from '../../preferences/accountStorageKeys';
 import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './agentCommands';
 import { COMMAND_CATALOG_REQUEST, COMMAND_CATALOG_RESPONSE } from './commandCatalogProtocol';
@@ -23,6 +24,7 @@ import { useRoomMindroomCommands } from './useRoomMindroomCommands';
 
 const VIEWER = '@viewer:test';
 const ROOM = '!command-room:test';
+const OTHER_ROOM = '!other-room:test';
 const REMOTE = '@admin:test';
 const device = (user: string, signed = true) => ({
   userId: `@mindroom_${user}:test`,
@@ -63,14 +65,19 @@ let client: MatrixClient;
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 
 const clients = new Set<EventEmitter>();
-const setup = (devices: ReturnType<typeof device>[], viewer = VIEWER) => {
-  const members = new Set([viewer, REMOTE, ...devices.map(({ userId }) => userId)]);
-  const room = {
-    roomId: ROOM,
+const testRoom = (roomId: string, members: Set<string>) =>
+  ({
+    roomId,
     getMember: (userId: string) => (members.has(userId) ? { userId, membership: 'join' } : null),
     getJoinedMembers: () => [...members].map((userId) => ({ userId, membership: 'join' })),
     membersLoaded: () => true,
-  } as unknown as Room;
+    loadMembersIfNeeded: vi.fn(async () => []),
+  }) as unknown as Room;
+
+const setup = (devices: ReturnType<typeof device>[], viewer = VIEWER) => {
+  const members = new Set([viewer, REMOTE, ...devices.map(({ userId }) => userId)]);
+  const room = testRoom(ROOM, members);
+  const otherRoom = testRoom(OTHER_ROOM, new Set([viewer, REMOTE]));
   const events = new EventEmitter();
   clients.add(events);
   const requests: { request_id: string; room_id: string; version: number }[] = [];
@@ -88,10 +95,13 @@ const setup = (devices: ReturnType<typeof device>[], viewer = VIEWER) => {
     }
   );
   const send = vi.fn(async () => ({}));
+  const sync = vi.fn((): SyncState => SyncState.Syncing);
   const mx = Object.assign(events, {
     getUserId: () => viewer,
-    getRoom: (roomId: string) => (roomId === ROOM ? room : null),
-    getSyncState: () => SyncState.Syncing,
+    getRoom: (roomId: string) => [room, otherRoom].find((r) => r.roomId === roomId) ?? null,
+    getSyncState: sync,
+    stopClient: vi.fn(),
+    store: {},
     sendToDevice: send,
     getCrypto: () => ({
       getUserDeviceInfo: async (users: string[]) =>
@@ -143,7 +153,20 @@ const setup = (devices: ReturnType<typeof device>[], viewer = VIEWER) => {
     members.delete(userId);
     events.emit(RoomMemberEvent.Membership, {}, { userId, roomId: ROOM, membership: 'leave' });
   };
-  return { room, mx, controller, requests, send, encrypt, reply, flush, leave, events };
+  return {
+    room,
+    otherRoom,
+    mx,
+    controller,
+    requests,
+    send,
+    encrypt,
+    reply,
+    flush,
+    leave,
+    events,
+    sync,
+  };
 };
 
 describe('room command discovery', () => {
@@ -210,6 +233,7 @@ describe('room command discovery', () => {
     await h.flush();
     const next = { ...brew, name: 'pour', syntax: '/pour' };
     await h.reply(b, [next, { ...brew, builtin: true, aliases: ['espresso'] }]);
+    await vi.advanceTimersByTimeAsync(500);
     await h.reply(a, [brew]);
     expect(h.controller.snapshot(h.room)).toEqual([
       { ...brew, builtin: true, aliases: ['coffee', 'espresso'] },
@@ -243,6 +267,67 @@ describe('room command discovery', () => {
     unmount();
   });
 
+  it('probes again after sync resumes and the composer remounts on the same client', async () => {
+    const agent = device('alpha');
+    const h = setup([agent]);
+    client = h.mx;
+    const mount = () => renderHook(() => useRoomMindroomCommands(h.room));
+    const first = mount();
+    await h.flush();
+    await h.reply(agent, [brew]);
+    expect(first.result.current).toEqual([brew]);
+
+    act(() => {
+      h.sync.mockReturnValue(SyncState.Stopped);
+      h.events.emit(ClientEvent.Sync, SyncState.Stopped, SyncState.Syncing);
+    });
+    expect(first.result.current).toBe(LEGACY_MINDROOM_COMMANDS);
+    first.unmount();
+    const stopped = mount();
+    await h.flush();
+    expect(h.requests).toHaveLength(1);
+    expect(h.events.listenerCount(ClientEvent.Event)).toBe(0);
+    stopped.unmount();
+
+    h.sync.mockReturnValue(SyncState.Syncing);
+    const resumed = mount();
+    await h.flush();
+    expect(h.requests).toHaveLength(2);
+    await h.reply(agent, []);
+    expect(resumed.result.current).toEqual([]);
+    expect(h.events.listenerCount(ClientEvent.Event)).toBe(1);
+
+    act(() => closeClient(h.mx));
+    resumed.unmount();
+    mount();
+    await h.flush();
+    expect(h.requests).toHaveLength(2);
+    expect(h.events.listenerCount(ClientEvent.Event)).toBe(0);
+  });
+
+  it('does not load members or send encrypted requests for a paused preview until navigation commits', async () => {
+    const agent = device('alpha');
+    const h = setup([agent]);
+    client = h.mx;
+    vi.spyOn(h.room, 'membersLoaded').mockReturnValue(false);
+    const { result, rerender } = renderHook(
+      ({ paused }) => useRoomMindroomCommands(h.room, { paused }),
+      { initialProps: { paused: true } }
+    );
+    await h.flush();
+    expect(result.current).toBe(LEGACY_MINDROOM_COMMANDS);
+    expect(h.room.loadMembersIfNeeded).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.events.listenerCount(ClientEvent.Event)).toBe(0);
+
+    rerender({ paused: false });
+    await h.flush();
+    expect(h.room.loadMembersIfNeeded).toHaveBeenCalledTimes(1);
+    expect(h.send).toHaveBeenCalledTimes(1);
+    await h.reply(agent, [brew]);
+    expect(result.current).toEqual([brew]);
+  });
+
   it('stops periodic revalidation while hidden or unwatched and catches up on visibility', async () => {
     const agent = device('alpha');
     const h = setup([agent]);
@@ -268,25 +353,37 @@ describe('room command discovery', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('prunes a retired device immediately on a device update, using the identity key as well as the device ID', async () => {
-    const agent = device('alpha');
-    const devices = [agent];
-    const h = setup(devices);
-    h.controller.subscribe(h.room, vi.fn());
-    await h.flush();
-    await h.reply(agent, [brew]);
-    const replacement = { ...agent, curveKey: 'new-key' };
-    devices[0] = replacement;
-    h.events.emit(CryptoEvent.DevicesUpdated, [agent.userId], false);
-    await h.flush();
-    expect(h.controller.snapshot(h.room)).toBe(LEGACY_MINDROOM_COMMANDS);
-    expect(localStorage.getItem(commandCatalogStorageKey(VIEWER))).not.toContain('brew');
-    expect(h.requests).toHaveLength(2);
-    await h.reply(agent, [brew]);
-    expect(h.controller.snapshot(h.room)).toBe(LEGACY_MINDROOM_COMMANDS);
-    await h.reply(replacement, []);
-    expect(h.controller.snapshot(h.room)).toEqual([]);
-  });
+  it.each(['watched', 'unwatched'])(
+    'prunes a retired device after a device update in a %s room',
+    async (watch) => {
+      const agent = device('alpha');
+      const devices = [agent];
+      const h = setup(devices);
+      const unsubscribe = h.controller.subscribe(h.room, vi.fn());
+      await h.flush();
+      await h.reply(agent, [brew]);
+      if (watch === 'unwatched') unsubscribe();
+      const leaveOther =
+        watch === 'unwatched' ? h.controller.subscribe(h.otherRoom, vi.fn()) : undefined;
+      const replacement = { ...agent, curveKey: 'new-key' };
+      devices[0] = replacement;
+      h.events.emit(CryptoEvent.DevicesUpdated, [agent.userId], false);
+      await h.flush();
+      if (leaveOther) {
+        expect(h.requests).toHaveLength(1);
+        leaveOther();
+        h.controller.subscribe(h.room, vi.fn());
+        await h.flush();
+      }
+      expect(h.requests).toHaveLength(2);
+      expect(h.controller.snapshot(h.room)).toBe(LEGACY_MINDROOM_COMMANDS);
+      expect(localStorage.getItem(commandCatalogStorageKey(VIEWER))).not.toContain('brew');
+      await h.reply(agent, [brew]);
+      expect(h.controller.snapshot(h.room)).toBe(LEGACY_MINDROOM_COMMANDS);
+      await h.reply(replacement, []);
+      expect(h.controller.snapshot(h.room)).toEqual([]);
+    }
+  );
 
   it('keeps verified catalog seeds with zero answers, then drops a former poster when the router answers', async () => {
     const agent = device('alpha');
@@ -294,8 +391,10 @@ describe('room command discovery', () => {
     const h = setup([agent, router]);
     h.controller.subscribe(h.room, vi.fn());
     await h.flush();
+    await vi.advanceTimersByTimeAsync(1_750);
     await h.reply(agent, [brew]);
-    await vi.advanceTimersByTimeAsync(12_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.requests).toHaveLength(2); // The first answer cancels retries, even during the grace window.
     expect(h.controller.snapshot(h.room)).toEqual([brew]);
 
     h.controller.refresh(h.room, { force: true });
@@ -307,10 +406,52 @@ describe('room command discovery', () => {
     const next = { ...brew, name: 'pour', syntax: '/pour' };
     await h.reply(router, [next]);
     expect(h.controller.snapshot(h.room)).toEqual([brew, next]);
-    await vi.advanceTimersByTimeAsync(12_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(h.controller.snapshot(h.room)).toEqual([next]);
     expect(localStorage.getItem(commandCatalogStorageKey(VIEWER))).not.toContain('brew');
   });
+
+  it.each(['before', 'after'])(
+    'revalidates a reload seen %s leaving, without probing in the background',
+    async (when) => {
+      const agent = device('alpha');
+      const h = setup([agent]);
+      const unsubscribe = h.controller.subscribe(h.room, vi.fn());
+      await h.flush();
+      await h.reply(agent, [brew]);
+
+      const reload = () => h.events.emit(ClientEvent.Event, textEvent(REMOTE, '!reload_plugins'));
+      const confirmReload = () =>
+        h.events.emit(
+          MatrixEventEvent.Decrypted,
+          textEvent(agent.userId, 'Reloaded plugins', '$reply', replyTo('$reload'))
+        );
+      if (when === 'before') reload();
+      unsubscribe();
+      if (when === 'after') {
+        reload();
+        confirmReload();
+      }
+      expect(vi.getTimerCount()).toBe(0);
+      const leaveOther = h.controller.subscribe(h.otherRoom, vi.fn());
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(h.requests).toHaveLength(1);
+
+      leaveOther();
+      h.controller.subscribe(h.room, vi.fn());
+      await h.flush();
+      expect(h.requests).toHaveLength(2);
+      if (when === 'before') {
+        // Returning before the reload finishes can still get the old catalog.
+        await h.reply(agent, [brew]);
+        confirmReload();
+        await h.flush();
+        expect(h.requests).toHaveLength(3);
+      }
+      await h.reply(agent, []);
+      expect(h.controller.snapshot(h.room)).toEqual([]);
+    }
+  );
 
   it.each([
     ['/reload-plugins', 'm.in_reply_to'],
