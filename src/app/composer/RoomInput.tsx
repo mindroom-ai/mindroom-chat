@@ -43,7 +43,7 @@ import {
   getImageMsgContent,
   getVideoMsgContent,
 } from '../matrix/send/msgContent';
-import { CommandAutocomplete } from './commands/CommandAutocomplete';
+import { AgentCommandAutocomplete, CommandAutocomplete } from './commands/CommandAutocomplete';
 import { useCommands } from './commands/useCommands';
 import { useComposingCheck } from '../lib/hooks/useComposingCheck';
 import { useImagePackRooms } from '../emoji/useImagePackRooms';
@@ -92,11 +92,7 @@ import {
   readUnknownCommand,
 } from './slashCommandQuery';
 import { sendComposerSticker } from './composerSticker';
-import {
-  isRoomInputAutocompleteQuery,
-  RoomInputAutocomplete,
-  RoomInputReplyContext,
-} from './RoomInputExtensions';
+import { isRoomInputAutocompleteQuery, RoomInputReplyContext } from './RoomInputExtensions';
 import { getAgentCommandQuery } from './commands/agentCommandQuery';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import { createRoomUploadItems } from '../matrix/send/roomInputUploadPreparation';
@@ -198,11 +194,15 @@ const dropZoneStyle = (): React.CSSProperties => ({
   padding: config.space.S400,
   marginBlockEnd: config.space.S200,
 });
-// Why the last slash command did not run, in the critical color above the composer.
+// The reason a slash command did not run, and any follow-up action, above the composer.
 const commandProblemStyle = (): React.CSSProperties => ({
   flexWrap: 'wrap',
   paddingInline: config.space.S200,
   paddingBlockEnd: config.space.S200,
+});
+const commandProblemTextStyle = (): React.CSSProperties => ({
+  color: color.Critical.Main,
+  overflowWrap: 'anywhere',
 });
 
 // The files a reload could not keep, named above the composer until dismissed.
@@ -698,7 +698,9 @@ export function RoomInput({
       const mode = explicitMode ?? midTurnSend;
       const sendAnyway = options?.sendAnyway;
       // A held confirmation applies only to the draft the person approved, never to new text.
-      if (sendAnyway !== undefined && JSON.stringify(editor.children) !== sendAnyway) return;
+      const approvedDraftChanged = () =>
+        sendAnyway !== undefined && JSON.stringify(editor.children) !== sendAnyway;
+      if (approvedDraftChanged()) return;
       const liveDictation = voiceOnly ? 'idle' : dictation.getLiveStatus();
       if (sendAnyway !== undefined && liveDictation !== 'idle') return;
       if (liveDictation === 'blocked') return;
@@ -745,8 +747,9 @@ export function RoomInput({
         });
         return;
       }
-      if (sendAnyway !== undefined) setCommandProblem(undefined);
-      if (!ask && sendAnyway === undefined) {
+      if (sendAnyway !== undefined) {
+        setCommandProblem(undefined);
+      } else if (!ask) {
         // A `/word` that is no command, such as a typo of one, stays in the composer unsent; one
         // of MindRoom's commands (`/schedule`) has no `run` and goes out as typed.
         const unknownCommand = readUnknownCommand(editor.children, commands, mindroomCommands);
@@ -788,7 +791,7 @@ export function RoomInput({
       }
       if (voiceOnly) return;
       if (settled !== true && !(await settled)) return;
-      if (sendAnyway !== undefined && JSON.stringify(editor.children) !== sendAnyway) return;
+      if (approvedDraftChanged()) return;
       if (holdForRoot({ kind: 'message', mode: explicitMode, sendAnyway })) return;
       const textContent = takeText();
       // With nothing to send in a deferred composer, there is no send to track.
@@ -1168,7 +1171,7 @@ export function RoomInput({
   const autocomplete =
     autocompleteQuery &&
     (isRoomInputAutocompleteQuery(autocompleteQuery) ? (
-      <RoomInputAutocomplete
+      <AgentCommandAutocomplete
         catalog={mindroomCommands}
         editor={editor}
         query={autocompleteQuery}
@@ -1234,12 +1237,7 @@ export function RoomInput({
       )}
       {commandProblem && (
         <Box alignItems="Center" gap="200" style={commandProblemStyle()}>
-          <Text
-            as="p"
-            role="alert"
-            size="T300"
-            style={{ color: color.Critical.Main, overflowWrap: 'anywhere' }}
-          >
+          <Text as="p" role="alert" size="T300" style={commandProblemTextStyle()}>
             {commandProblem.message}
           </Text>
           {commandProblem.allowSendAnyway && (

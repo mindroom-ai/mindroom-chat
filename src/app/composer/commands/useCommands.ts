@@ -16,7 +16,7 @@ import { registeredPlugins } from '../../plugins/registry';
 import { usePluginSlashCommands } from '../../plugins/slashCommands';
 import { agentCommandDescription, type AgentCommandItem } from './agentCommands';
 import { usage } from './commandRefusal';
-import type { CommandSource } from './CommandAutocomplete';
+import type { CommandMenuItem, CommandSource } from './CommandAutocomplete';
 
 /**
  * The composer's slash commands, by the name typed after the `/`. The first group changes the
@@ -51,18 +51,9 @@ export type CommandContext = {
 
 type CommandAction = (context: CommandContext, args: string) => Promise<void>;
 
-export type SlashCommand = {
-  /**
-   * A built-in command, one of MindRoom's (sent as typed for the room's
-   * agents), or one a plugin adds (`src/app/plugins/slashCommands.ts`).
-   */
-  name: string;
-  description: string;
-  /** `mindroom` for MindRoom's commands; built-in and plugin commands are this app's. */
+export type SlashCommand = CommandMenuItem & {
+  /** `mindroom` for commands sent to the room's agents; built-in and plugin commands are this app's. */
   source: CommandSource;
-  /** How to call it, with its arguments, for the menu; MindRoom's commands have one. */
-  syntax?: string;
-  aliases?: readonly string[];
   /** For commands that act instead of sending a message; message commands have none. */
   run?: (args: string) => Promise<void>;
   /** A local override for a bare invocation, before the ordinary action or room send. */

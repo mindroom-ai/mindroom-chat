@@ -1,13 +1,11 @@
 import React from 'react';
 import { MatrixClient, RelationType, Room } from 'matrix-js-sdk';
-import { Descendant, Editor, Element } from 'slate';
+import { Descendant, Element } from 'slate';
 import { Box, config } from 'folds';
 import type { AutocompleteQuery } from '../editor/autocomplete/autocompleteQuery';
 import type { PasteMarkerElement } from '../editor/slate';
 import { BlockType } from '../editor/types';
 import type { IReplyDraft, PendingVoiceSendContext } from './roomInputDrafts';
-import { AgentCommandAutocomplete } from './commands/CommandAutocomplete';
-import type { AgentCommandItem } from './commands/agentCommands';
 import { MINDROOM_COMMAND_PREFIX } from './commands/agentCommandQuery';
 import { PendingSendIndicator } from '../ui/PendingSendIndicator';
 import { ThreadIndicator } from '../messages/ThreadIndicator';
@@ -22,13 +20,6 @@ import { isJoined } from '../matrix/state/roomList';
 
 export type RoomInputAutocompletePrefix = typeof MINDROOM_COMMAND_PREFIX;
 export type RoomInputAutocompleteQuery = AutocompleteQuery<RoomInputAutocompletePrefix>;
-
-type RoomInputAutocompleteProps = {
-  catalog: readonly AgentCommandItem[];
-  editor: Editor;
-  query: AutocompleteQuery<string> | undefined;
-  requestClose: () => void;
-};
 
 type RoomInputThreadIndicatorProps = {
   room: Room;
@@ -138,24 +129,6 @@ export const getRoomInputPasteMarkerFileNames = (nodes: Descendant[]): Set<strin
   nodes.forEach(visit);
   return fileNames;
 };
-
-export function RoomInputAutocomplete({
-  catalog,
-  editor,
-  query,
-  requestClose,
-}: RoomInputAutocompleteProps) {
-  if (!isRoomInputAutocompleteQuery(query)) return null;
-
-  return (
-    <AgentCommandAutocomplete
-      catalog={catalog}
-      editor={editor}
-      query={query}
-      requestClose={requestClose}
-    />
-  );
-}
 
 export function RoomInputThreadIndicator({ room, relation }: RoomInputThreadIndicatorProps) {
   if (relation?.rel_type !== RelationType.Thread) return null;

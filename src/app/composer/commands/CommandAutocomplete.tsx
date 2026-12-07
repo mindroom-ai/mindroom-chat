@@ -15,7 +15,7 @@ import { agentCommandDescription, type AgentCommandItem } from './agentCommands'
 /** Who implements a command: this app, or MindRoom, whose agents answer it in the room. */
 export type CommandSource = 'app' | 'mindroom';
 
-/** The menu's sections, in order; commands without a source are listed without a label. */
+/** Source order for equal-ranked matches; commands without a source have no section label. */
 const SECTIONS = [undefined, 'mindroom', 'app'] as const;
 
 const SECTION_LABELS = {
@@ -78,20 +78,19 @@ export function CommandAutocomplete({
 }: CommandAutocompleteProps) {
   const { t } = useTranslation();
   const sectionId = useId();
-  const sections = useMemo(() => {
+  const { matching, sections } = useMemo(() => {
     const bySource = SECTIONS.flatMap((source) =>
       commands.filter((item) => item.source === source)
     );
-    const groups: CommandMenuItem[][] = [];
-    for (const item of getCommandSuggestions(bySource, query.text)) {
-      const previous = groups.at(-1);
+    const matching = getCommandSuggestions(bySource, query.text);
+    const sections: CommandMenuItem[][] = [];
+    for (const item of matching) {
+      const previous = sections.at(-1);
       if (previous && previous[0]?.source === item.source) previous.push(item);
-      else groups.push([item]);
+      else sections.push([item]);
     }
-    return groups;
+    return { matching, sections };
   }, [commands, query.text]);
-  // The rows in the order they show, so Tab, Enter and the arrow keys start at the top one.
-  const matching = useMemo(() => sections.flat(), [sections]);
 
   const pick = useCallback(
     ({ name }: CommandMenuItem) => {

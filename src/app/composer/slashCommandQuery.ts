@@ -56,7 +56,7 @@ const argumentText = (nodes: Descendant[]): string =>
     })
     .join('');
 
-export type CommandProblem = { message: string; allowSendAnyway?: boolean };
+export type CommandProblem = { message: string; allowSendAnyway?: true };
 
 export const unknownCommandProblem = (t: TFunction, name: string): CommandProblem => ({
   message: t('featureUi.room.commandAutocomplete.unknown', { command: `/${name}` }),

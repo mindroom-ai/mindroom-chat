@@ -45,7 +45,7 @@ type Query = {
   abort: AbortController;
   retryAbort: AbortController;
   timer: ReturnType<typeof setTimeout>;
-  devices?: ModelRuntime[];
+  devices: ModelRuntime[];
   responses: Map<string, RuntimeCommandCatalog>;
 };
 type WatchedRoom = {
@@ -148,10 +148,11 @@ class CommandCatalogController {
 
   private stopQuery(state: WatchedRoom) {
     const query = state.query;
+    if (!query) return;
     state.query = undefined;
-    clearTimeout(query?.timer);
-    query?.abort.abort();
-    query?.retryAbort.abort();
+    clearTimeout(query.timer);
+    query.abort.abort();
+    query.retryAbort.abort();
   }
 
   refresh(room: Room, { force = false }: { force?: boolean } = {}): void {
@@ -164,6 +165,7 @@ class CommandCatalogController {
       id: randomUuid(),
       abort: new AbortController(),
       retryAbort: new AbortController(),
+      devices: [],
       responses: new Map(),
       timer: setTimeout(() => this.finishQuery(state, query), QUERY_TIMEOUT),
     };
@@ -214,17 +216,18 @@ class CommandCatalogController {
     const state = response && this.watched.get(response.room_id);
     const query = state?.query;
     if (!response || !state || !query || response.request_id !== query.id) return;
-    const runtime = query.devices?.find(
+    const runtime = query.devices.find(
       (d) =>
         d.userId === message.sender &&
         d.deviceId === encryptionInfo.senderDevice &&
         d.curveKey === encryptionInfo.senderCurve25519KeyBase64
     );
+    if (!runtime || query.responses.has(runtime.id)) return;
     const joined = () => {
       const room = this.mx.getRoom(response.room_id);
-      return !!room && !!runtime && joinedModelCandidates(this.mx, room).includes(runtime.userId);
+      return !!room && joinedModelCandidates(this.mx, room).includes(runtime.userId);
     };
-    if (!runtime || query.responses.has(runtime.id) || !joined()) return;
+    if (!joined()) return;
     void isCurrentModelRuntime(this.mx, runtime)
       .then((current) => {
         if (
@@ -246,21 +249,18 @@ class CommandCatalogController {
           commands,
           updatedAt: Date.now(),
         });
-        if (query.responses.size === query.devices?.length) {
-          this.finishQuery(state, query);
-        } else {
-          if (query.responses.size === 1) {
-            // Only the elected poster of each deployment answers. Let other deployments finish
-            // their initial sends and reply during the grace window, without starting retries.
-            query.retryAbort.abort();
-            clearTimeout(query.timer);
-            query.timer = setTimeout(() => this.finishQuery(state, query), RESPONSE_GRACE);
-          }
-          const cached = this.joinedCatalogs(state.room).filter(
-            ({ runtimeId: id }) => !query.responses.has(id)
-          );
-          this.save(state, [...cached, ...query.responses.values()]);
+        if (query.responses.size === query.devices.length) return this.finishQuery(state, query);
+        if (query.responses.size === 1) {
+          // Only elected posters answer. Other deployments can finish their first send and
+          // reply during the grace window, but no retry rounds are needed.
+          query.retryAbort.abort();
+          clearTimeout(query.timer);
+          query.timer = setTimeout(() => this.finishQuery(state, query), RESPONSE_GRACE);
         }
+        const cached = this.joinedCatalogs(state.room).filter(
+          ({ runtimeId: id }) => !query.responses.has(id)
+        );
+        this.save(state, [...cached, ...query.responses.values()]);
       })
       .catch(() => undefined);
   };

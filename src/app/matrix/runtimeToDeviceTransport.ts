@@ -137,7 +137,10 @@ const sendBatch = async (
   }
 };
 
-/** An Olm message can arrive before the receiver knows a new sender device. */
+/**
+ * An Olm message can arrive before the receiver knows a new sender device.
+ * Callers passing `retrySignal` must abort it alongside `signal` to cancel the whole request.
+ */
 export const sendEncryptedToDeviceRequest = async (
   mx: MatrixClient,
   eventType: string,
@@ -148,27 +151,14 @@ export const sendEncryptedToDeviceRequest = async (
   retrySignal?: AbortSignal
 ): Promise<void> => {
   if (signal.aborted) return;
-  // Either signal stops retries. Use listeners because iOS 16 does not have AbortSignal.any.
-  const combined = retrySignal && new AbortController();
-  const retries = combined?.signal ?? signal;
-  const abortRetries = () => combined?.abort();
-  if (retrySignal?.aborted) abortRetries();
-  else if (retrySignal) {
-    signal.addEventListener('abort', abortRetries, { once: true });
-    retrySignal.addEventListener('abort', abortRetries, { once: true });
-  }
-  try {
-    await sendBatch(mx, eventType, devices, content, signal, retries);
-    for (const delay of [2000, 3000]) {
-      if (retries.aborted || devices.every((device) => answered(device.id))) return;
-      await abortableDelay(delay, retries);
-      if (retries.aborted) return;
-      const unanswered = devices.filter((device) => !answered(device.id));
-      if (!unanswered.length) return;
-      await sendBatch(mx, eventType, unanswered, content, retries);
-    }
-  } finally {
-    signal.removeEventListener('abort', abortRetries);
-    retrySignal?.removeEventListener('abort', abortRetries);
+  const retries = retrySignal ?? signal;
+  await sendBatch(mx, eventType, devices, content, signal, retries);
+  for (const delay of [2000, 3000]) {
+    if (retries.aborted || devices.every((device) => answered(device.id))) return;
+    await abortableDelay(delay, retries);
+    if (retries.aborted) return;
+    const unanswered = devices.filter((device) => !answered(device.id));
+    if (!unanswered.length) return;
+    await sendBatch(mx, eventType, unanswered, content, retries);
   }
 };

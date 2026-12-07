@@ -10,6 +10,7 @@ import { matchesEnum } from '../../lib/matchesEnum';
 import { isMindroomAgentUserIdForViewer } from '../../matrix/protocol/agentIdentity';
 
 const MAX_RELOAD_AGE = 60_000;
+const MAX_RECENT_RELOADS = 64;
 
 const repliesTo = (content: Record<string, unknown>, eventId: string | undefined): boolean => {
   const relation = content['m.relates_to'];
@@ -21,7 +22,7 @@ const repliesTo = (content: Record<string, unknown>, eventId: string | undefined
 
 /** Track the latest reload with its Matrix room, independently of composer subscriptions. */
 export const createPluginReloadObserver = (mx: MatrixClient) => {
-  const reloads = new WeakMap<Room, { command: MatrixEvent; replied?: true }>();
+  const reloads = new WeakMap<Room, { command: MatrixEvent; seen: Set<string>; replied?: true }>();
   return (event: MatrixEvent) => {
     const roomId = event.getRoomId();
     const sender = event.getSender();
@@ -47,9 +48,12 @@ export const createPluginReloadObserver = (mx: MatrixClient) => {
     ) {
       // Sync, decryption and the confirmed local echo can all report the same command.
       const eventId = event.getId();
-      if (!eventId || eventId === reload?.command.getId() || event.getLocalAge() >= MAX_RELOAD_AGE)
+      if (!eventId || reload?.seen.has(eventId) || event.getLocalAge() >= MAX_RELOAD_AGE)
         return undefined;
-      reloads.set(room, { command: event });
+      const seen = reload?.seen ?? new Set<string>();
+      seen.add(eventId);
+      if (seen.size > MAX_RECENT_RELOADS) seen.delete(seen.values().next().value!);
+      reloads.set(room, { command: event, seen });
       return { room, isCommand: true };
     }
     if (

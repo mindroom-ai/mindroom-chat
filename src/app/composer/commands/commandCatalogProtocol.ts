@@ -43,21 +43,17 @@ export const parseCommandCatalog = (entries: unknown, revision: unknown) => {
       typeof builtin !== 'boolean'
     )
       return undefined;
-    const names: string[] = [];
+    const command: AgentCommandItem = { name, syntax, description, builtin };
     if (aliases !== undefined) {
       if (!Array.isArray(aliases) || aliases.length > MAX_ALIASES) return undefined;
+      const names: string[] = [];
       for (const alias of aliases as unknown[]) {
         if (!validName(alias)) return undefined;
         names.push(alias);
       }
+      command.aliases = names;
     }
-    commands.push({
-      name,
-      syntax,
-      description,
-      builtin,
-      ...(aliases !== undefined && { aliases: names }),
-    });
+    commands.push(command);
   }
   return { revision, commands };
 };

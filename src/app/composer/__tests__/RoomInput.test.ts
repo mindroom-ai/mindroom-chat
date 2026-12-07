@@ -617,6 +617,7 @@ vi.mock('../../lib/hooks/useComposingCheck', () => ({
 }));
 
 vi.mock('../commands/CommandAutocomplete', () => ({
+  AgentCommandAutocomplete: () => null,
   CommandAutocomplete: () => null,
 }));
 
@@ -726,7 +727,6 @@ vi.mock('../RoomInputExtensions', async () => {
         }
       ),
     isRoomInputAutocompleteQuery: (query?: { prefix?: string }) => query?.prefix === '!',
-    RoomInputAutocomplete: () => null,
     RoomInputReplyContext: ({
       children,
       pendingSend,

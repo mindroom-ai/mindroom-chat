@@ -74,15 +74,15 @@ export const useUnconfirmedRootSends = ({
       if (!root || isDeadRoot(root)) return true;
       setHeld((current) => {
         const sends = current?.localId === threadId ? current.sends : [];
-        if (send.kind === 'message' && sends.some((waiting) => waiting.kind === 'message')) {
-          // A fresh Send replaces the earlier mode and any approval tied to the old draft.
-          return {
-            root,
-            localId: threadId,
-            sends: sends.map((item) => (item.kind === 'message' ? send : item)),
-          };
-        }
-        return { root, localId: threadId, sends: [...sends, send] };
+        // A fresh Send replaces the earlier mode and any approval tied to the old draft.
+        const replace = send.kind === 'message' && sends.some((item) => item.kind === 'message');
+        return {
+          root,
+          localId: threadId,
+          sends: replace
+            ? sends.map((item) => (item.kind === 'message' ? send : item))
+            : [...sends, send],
+        };
       });
       return true;
     },

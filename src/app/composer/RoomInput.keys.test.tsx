@@ -131,7 +131,10 @@ vi.mock('../matrix/send/msgContent', () => ({
   getImageMsgContent: vi.fn(),
   getVideoMsgContent: vi.fn(),
 }));
-vi.mock('./commands/CommandAutocomplete', () => ({ CommandAutocomplete: () => null }));
+vi.mock('./commands/CommandAutocomplete', () => ({
+  AgentCommandAutocomplete: () => null,
+  CommandAutocomplete: () => null,
+}));
 vi.mock('./commands/useRoomMindroomCommands', async () => {
   const { LEGACY_MINDROOM_COMMANDS } = await import('./commands/agentCommands');
   return { useRoomMindroomCommands: () => LEGACY_MINDROOM_COMMANDS };
@@ -178,7 +181,6 @@ vi.mock('../ui/IconTooltip', () => ({ IconTooltip: () => null }));
 vi.mock('./commands/agentCommandQuery', () => ({ getAgentCommandQuery: () => undefined }));
 vi.mock('./RoomInputExtensions', () => ({
   isRoomInputAutocompleteQuery: () => false,
-  RoomInputAutocomplete: () => null,
   RoomInputReplyContext: () => null,
 }));
 vi.mock('./useRoomInputSendSessionController', () => ({

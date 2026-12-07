@@ -5,6 +5,7 @@ import {
   removeStorageItemSafe,
   setStorageItemSafe,
 } from '../../lib/safeLocalStorage';
+import { parseStoredModelRuntime } from '../../matrix/runtimeDeviceTrust';
 import { commandCatalogStorageKey } from '../../preferences/accountStorageKeys';
 import type { AgentCommandItem } from './agentCommands';
 import { parseCommandCatalog } from './commandCatalogProtocol';
@@ -24,28 +25,20 @@ const CHAR_LIMIT = 256 * 1024;
 
 const parseEntry = (value: unknown): RuntimeCommandCatalog | undefined => {
   if (!isRecord(value)) return undefined;
-  const { userId, deviceId, curveKey, updatedAt } = value;
+  const runtime = parseStoredModelRuntime(value);
+  const { updatedAt } = value;
   if (
-    typeof userId !== 'string' ||
-    !userId.startsWith('@') ||
-    userId.length > 1024 ||
-    typeof deviceId !== 'string' ||
-    !deviceId ||
-    deviceId.length > 255 ||
-    typeof curveKey !== 'string' ||
-    !curveKey ||
-    curveKey.length > 1024 ||
+    !runtime ||
+    runtime.id !== value.runtimeId ||
     typeof updatedAt !== 'number' ||
     !Number.isFinite(updatedAt) ||
     updatedAt < 0 ||
     updatedAt > Date.now()
   )
     return undefined;
-  const runtimeId = JSON.stringify([userId, deviceId, curveKey]);
+  const { id: runtimeId, ...identity } = runtime;
   const catalog = parseCommandCatalog(value.commands, value.revision);
-  return catalog && runtimeId === value.runtimeId
-    ? { runtimeId, userId, deviceId, curveKey, updatedAt, ...catalog }
-    : undefined;
+  return catalog && { runtimeId, ...identity, updatedAt, ...catalog };
 };
 
 /** Persist display seeds, not trust decisions. The controller checks current room membership. */

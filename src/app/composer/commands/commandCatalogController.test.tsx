@@ -61,6 +61,8 @@ const brew = {
   aliases: ['coffee'],
 };
 
+const pour = { ...brew, name: 'pour', syntax: '/pour' };
+
 let client: MatrixClient;
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 
@@ -100,7 +102,7 @@ const setup = (devices: ReturnType<typeof device>[], viewer = VIEWER) => {
     getUserId: () => viewer,
     getRoom: (roomId: string) => [room, otherRoom].find((r) => r.roomId === roomId) ?? null,
     getSyncState: sync,
-    stopClient: vi.fn(),
+    stopClient: () => undefined,
     store: {},
     sendToDevice: send,
     getCrypto: () => ({
@@ -231,13 +233,12 @@ describe('room command discovery', () => {
     const h = setup([b, a]);
     h.controller.subscribe(h.room, vi.fn());
     await h.flush();
-    const next = { ...brew, name: 'pour', syntax: '/pour' };
-    await h.reply(b, [next, { ...brew, builtin: true, aliases: ['espresso'] }]);
+    await h.reply(b, [pour, { ...brew, builtin: true, aliases: ['espresso'] }]);
     await vi.advanceTimersByTimeAsync(500);
     await h.reply(a, [brew]);
     expect(h.controller.snapshot(h.room)).toEqual([
       { ...brew, builtin: true, aliases: ['coffee', 'espresso'] },
-      next,
+      pour,
     ]);
 
     const fresh = setup([a, b]);
@@ -262,8 +263,8 @@ describe('room command discovery', () => {
     expect(fresh.requests).toHaveLength(2); // One request ID, encrypted separately to each runtime.
     expect(new Set(fresh.requests.map((r) => r.request_id)).size).toBe(1);
     await fresh.reply(a, []);
-    await fresh.reply(b, [next]);
-    expect(result.current).toEqual([next]);
+    await fresh.reply(b, [pour]);
+    expect(result.current).toEqual([pour]);
     unmount();
   });
 
@@ -403,11 +404,10 @@ describe('room command discovery', () => {
 
     h.controller.refresh(h.room, { force: true });
     await h.flush();
-    const next = { ...brew, name: 'pour', syntax: '/pour' };
-    await h.reply(router, [next]);
-    expect(h.controller.snapshot(h.room)).toEqual([brew, next]);
+    await h.reply(router, [pour]);
+    expect(h.controller.snapshot(h.room)).toEqual([brew, pour]);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.controller.snapshot(h.room)).toEqual([next]);
+    expect(h.controller.snapshot(h.room)).toEqual([pour]);
     expect(localStorage.getItem(commandCatalogStorageKey(VIEWER))).not.toContain('brew');
   });
 
@@ -439,10 +439,9 @@ describe('room command discovery', () => {
       new Map([[slow.userId, new Map([[slow.deviceId, { ciphertext: 'cipher' }]])]]),
       undefined
     );
-    const next = { ...brew, name: 'pour', syntax: '/pour' };
-    await h.reply(slow, [next]);
+    await h.reply(slow, [pour]);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(h.controller.snapshot(h.room)).toEqual([brew, next]);
+    expect(h.controller.snapshot(h.room)).toEqual([brew, pour]);
     expect(h.encrypt).toHaveBeenCalledTimes(3);
   });
 
@@ -557,6 +556,27 @@ describe('room command discovery', () => {
       expect(h.requests).toHaveLength(2);
     }
   );
+
+  it('still refreshes on a reply to the latest reload after an older command is reported again', async () => {
+    const agent = device('router');
+    const h = setup([agent]);
+    h.controller.subscribe(h.room, vi.fn());
+    await h.flush();
+    await h.reply(agent, [brew]);
+
+    h.events.emit(ClientEvent.Event, textEvent(VIEWER, '/reload-plugins', '$older'));
+    h.events.emit(ClientEvent.Event, textEvent(VIEWER, '/reload-plugins', '$latest'));
+    h.events.emit(MatrixEventEvent.Decrypted, textEvent(VIEWER, '/reload-plugins', '$older'));
+    await h.flush();
+    expect(h.requests).toHaveLength(1);
+
+    h.events.emit(
+      ClientEvent.Event,
+      textEvent(agent.userId, 'Reloaded plugins', '$reply', replyTo('$latest'))
+    );
+    await h.flush();
+    expect(h.requests).toHaveLength(2);
+  });
 
   it('ignores unrelated bot replies and thread fallbacks before a direct reload reply', async () => {
     const agent = device('router');
