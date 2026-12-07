@@ -1,4 +1,4 @@
-import { ClientEvent, HTTPError, MatrixEvent, Method, Room } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, Method, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { roomTrustedAgents } from './protocol/agentRoomState';
 import {
@@ -285,24 +285,48 @@ it('never blindly retransmits a write when no served response comes back', async
   expect(
     t.encryptToDeviceMessages.mock.calls.filter(([type]) => type === HTTP_REQUEST_TYPE)
   ).toHaveLength(1);
-  expect(t.put.mock.calls[0]?.[1]).toMatch(/^\/sendToDevice\/m\.room\.encrypted\/.+$/);
   await vi.advanceTimersByTimeAsync(1100);
   await rejected;
   expect(t.put).toHaveBeenCalledTimes(1);
 });
 
-it('pre-acceptance 429 retries the same ciphertext and transaction ID only', async () => {
+it.each([
+  [
+    'retry_after_ms',
+    () => Response.json({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1000 }, { status: 429 }),
+  ],
+  [
+    'Retry-After',
+    () => new Response('rate limited', { status: 429, headers: { 'Retry-After': '1' } }),
+  ],
+] as const)(
+  'pre-acceptance 429 honors %s and retries only the same ciphertext and transaction ID',
+  async (_hint, response) => {
+    vi.useFakeTimers();
+    const t = setup();
+    await t.carrier.send(getPath);
+    t.put.mockResolvedValueOnce(response());
+    const sent = t.carrier.send(P5_REQUEST.path, { method: 'POST' });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(t.put).toHaveBeenCalledTimes(2); // initial GET and the rate-limited POST
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(sent).resolves.toMatchObject({ status: 200 });
+    expect(t.put).toHaveBeenCalledTimes(3);
+    expect(t.put.mock.calls[1]).toEqual(t.put.mock.calls[2]);
+    expect(
+      t.encryptToDeviceMessages.mock.calls.filter(([type]) => type === HTTP_REQUEST_TYPE)
+    ).toHaveLength(2);
+  }
+);
+
+it('does not resend a mutation after fetch rejects a redirect', async () => {
   const t = setup();
-  await t.carrier.send(getPath);
-  t.put.mockRejectedValueOnce(
-    new HTTPError('rate limited', 429, new Headers({ 'Retry-After': '0.01' }))
-  );
-  await t.carrier.send(P5_REQUEST.path, { method: 'POST' });
-  expect(t.put).toHaveBeenCalledTimes(3);
-  expect(t.put.mock.calls[1]).toEqual(t.put.mock.calls[2]);
-  expect(
-    t.encryptToDeviceMessages.mock.calls.filter(([type]) => type === HTTP_REQUEST_TYPE)
-  ).toHaveLength(2);
+  t.put.mockRejectedValueOnce(new TypeError('unexpected redirect'));
+  await expect(t.carrier.send(P5_REQUEST.path, { method: 'POST' })).rejects.toMatchObject({
+    status: 0,
+    outcomeUnknown: true,
+  });
+  expect(t.put).toHaveBeenCalledTimes(1);
 });
 
 it('does not retry the PUT or refresh the token after a homeserver 401', async () => {

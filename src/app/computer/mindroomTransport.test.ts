@@ -47,11 +47,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('does not consider mixed-content or native loopback origins eligible', () => {
+it('allows HTTP loopback origins on HTTPS web pages but not HTTP LAN origins', () => {
   vi.stubGlobal('location', { protocol: 'https:' });
-  expect(isDirectOriginEligible('http://localhost:8765')).toBe(false);
+  expect(isDirectOriginEligible('http://127.0.0.1:8765')).toBe(true);
+  expect(isDirectOriginEligible('http://localhost:8765')).toBe(true);
+  expect(isDirectOriginEligible('http://[::1]:8765')).toBe(true);
+  expect(isDirectOriginEligible('http://192.168.1.50:8765')).toBe(false);
   expect(isDirectOriginEligible(ORIGIN)).toBe(true);
+});
+
+it('rejects both HTTP and HTTPS loopback origins on native platforms', () => {
+  vi.stubGlobal('location', { protocol: 'https:' });
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  expect(isDirectOriginEligible('http://127.0.0.1:8765')).toBe(false);
   expect(isDirectOriginEligible('https://127.0.0.1')).toBe(false);
 });
 

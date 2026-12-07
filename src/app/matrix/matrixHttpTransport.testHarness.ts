@@ -57,15 +57,15 @@ export const setup = (
   let curveKey = 'curve-a';
   let epoch = P2_RESPONSE.epoch;
   type Outgoing = Record<string, unknown> & { request_id: string };
-  const messages = new WeakMap<object, { type: string; content: Outgoing }>();
+  const messages = new Map<string, { type: string; content: Outgoing }>();
   const encryptToDeviceMessages = vi.fn<CryptoApi['encryptToDeviceMessages']>(
     async (type, [recipient], content) => {
       const { userId, deviceId: targetId } = recipient!;
       const payload = {
         algorithm: 'm.olm.v1.curve25519-aes-sha2',
-        ciphertext: { [curveKey]: { type: 0, body: 'opaque' } },
+        ciphertext: { [curveKey]: { type: 0, body: `opaque-${messages.size}` } },
       };
-      messages.set(payload, { type, content: content as Outgoing });
+      messages.set(JSON.stringify(payload), { type, content: content as Outgoing });
       return { eventType: 'm.room.encrypted', batch: [{ userId, deviceId: targetId, payload }] };
     }
   );
@@ -119,35 +119,34 @@ export const setup = (
     expect(type).toBe('m.room.encrypted');
     expect([...recipients.keys()]).toEqual([candidate]);
     const batch = recipients.get(candidate)!;
-    const { type: inner, content } = messages.get(batch.values().next().value!)!;
+    const { type: inner, content } = messages.get(JSON.stringify(batch.values().next().value))!;
     expect(inner).toBe(HTTP_HELLO_REQUEST_TYPE);
     hellos.push(content);
     helloRecipientCounts.push(batch.size);
     onHello(content, [...batch.keys()]);
     return {};
   });
-  const put = vi
-    .spyOn(mx.http, 'request')
-    .mockImplementation(async (method, path, query, body, options) => {
-      expect(method).toBe(Method.Put);
-      expect(path).toMatch(/^\/sendToDevice\/m\.room\.encrypted\/.+$/);
-      expect(query).toBeUndefined();
-      expect(options).toMatchObject({
-        prefix: ClientPrefix.V3,
-        abortSignal: expect.any(AbortSignal),
-        headers: { Authorization: 'Bearer matrix-token' },
-      });
-      const { messages: byUser } = body as { messages: Record<string, Record<string, object>> };
-      expect(Object.keys(byUser)).toEqual([candidate]);
-      const batch = Object.entries(byUser[candidate]!);
-      expect(batch).toHaveLength(1);
-      const [device, payload] = batch[0]!;
-      const { type, content } = messages.get(payload)!;
-      expect(type).toBe(HTTP_REQUEST_TYPE);
-      if (!requests.includes(content)) requests.push(content);
-      onHttp(content, device);
-      return {};
+  const put = vi.spyOn(mx.http, 'fetch').mockImplementation(async (url, init) => {
+    expect(String(url)).toContain(`${ClientPrefix.V3}/sendToDevice/m.room.encrypted/`);
+    expect(init).toMatchObject({
+      method: Method.Put,
+      redirect: 'error',
+      signal: expect.any(AbortSignal),
+      headers: { Authorization: 'Bearer matrix-token' },
     });
+    const { messages: byUser } = JSON.parse(String(init?.body)) as {
+      messages: Record<string, Record<string, unknown>>;
+    };
+    expect(Object.keys(byUser)).toEqual([candidate]);
+    const batch = Object.entries(byUser[candidate]!);
+    expect(batch).toHaveLength(1);
+    const [device, payload] = batch[0]!;
+    const { type, content } = messages.get(JSON.stringify(payload))!;
+    expect(type).toBe(HTTP_REQUEST_TYPE);
+    if (!requests.includes(content)) requests.push(content);
+    onHttp(content, device);
+    return Response.json({});
+  });
   const carrierFor = (room = roomId, agentUserId?: string) => {
     const carrier = new MatrixHttpCarrier(
       mx,

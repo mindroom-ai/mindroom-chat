@@ -45,7 +45,6 @@ const roomTransport = (
   roomId: string,
   members: readonly RoomMember[],
   published: AgentServer[],
-  bindingState: OpenIdBindingState,
   apiUrl?: string
 ) => {
   const viewer = mx.getUserId();
@@ -61,7 +60,6 @@ const roomTransport = (
   );
   if (!agents.size) return directMindroomTransport(mx, apiUrl);
 
-  const directOrigin = bindingState === 'unbound' ? undefined : apiUrl;
   const advertised = published.filter(
     (server) => agents.has(server.agentUserId) && server.matrixHttp
   );
@@ -71,7 +69,7 @@ const roomTransport = (
       hintedDeviceIds.set(server.agentUserId, server.matrixHttp.deviceId);
   }
   return mindroomTransport(mx, {
-    directOrigin,
+    directOrigin: apiUrl,
     matrix: { scope: 'room', roomId, hintedDeviceIds, advertised: advertised.length > 0 },
   });
 };
@@ -114,7 +112,7 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId: string) => {
     : undefined;
   const transport =
     room?.getMyMembership?.() === 'join'
-      ? roomTransport(mx, roomId, members, published, bindingState, apiUrl)
+      ? roomTransport(mx, roomId, members, published, apiUrl)
       : directMindroomTransport(mx, apiUrl);
   return {
     hasAgent,
@@ -200,7 +198,6 @@ export const useRoomMindroomServerMap = (mx: MatrixClient, enabled: boolean) => 
         room.roomId,
         room.getJoinedMembers(),
         published,
-        bindingState,
         publishedUrl ?? (useDeployment ? deploymentUrl : undefined)
       );
       if (transport) routes.set(room.roomId, transport);

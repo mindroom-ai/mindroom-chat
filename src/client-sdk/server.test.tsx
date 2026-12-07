@@ -8,6 +8,7 @@ import type { AgentServer } from '../app/computer/agentServer';
 import { clientSessions } from '../app/computer/clientSessions';
 import { ClientConfigProvider } from '../app/config/useClientConfig';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
+import { serverAt } from './internal/serverAt';
 import {
   ComputerApiError,
   MindroomServerError,
@@ -158,6 +159,22 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('serverAt uses the configured HTTP loopback origin directly from an HTTPS web page', async () => {
+  const origin = 'http://127.0.0.1:8765';
+  vi.stubGlobal('location', { protocol: 'https:' });
+  const answers = fakeFetch();
+  const { result } = renderHook(() => serverAt(mx, origin), { wrapper: signedIn(origin) });
+  expect(result.current.capabilities).toMatchObject({ http: true, activeCarrier: 'direct' });
+  const path = '/api/plugins/notes/hello';
+  await expect(result.current.request(path)).resolves.toEqual({});
+  expect(answers.signInOrigins()).toEqual([origin]);
+  expect(answers.routes()).toEqual([`${origin}${path}`]);
+  expect(answers.bearers()).toEqual(['Bearer session-1']);
+  expect(openId.requestToken).toHaveBeenCalledExactlyOnceWith(mx, origin, {
+    requireBinding: false,
+  });
 });
 
 describe('useMindroomServer', () => {

@@ -3,13 +3,14 @@ import type { ReactNode } from 'react';
 import { renderHook } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import type { AgentServer } from './agentServer';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
+import { disposeMindroomTransports } from './mindroomTransportLifecycle';
 import { useAgentMindroomServer } from './useAgentMindroomServer';
 
-const VIEWER = '@alice:one.example';
+const VIEWER = '@alice:example.org';
 const AGENT = '@mindroom_helper:example.org';
 const OTHER_AGENT = '@mindroom_other:example.org';
 const PUBLISHED = 'https://published.example.org';
@@ -22,7 +23,11 @@ const state = vi.hoisted((): { bindsTokens: boolean | undefined; servers: AgentS
   servers: [],
 }));
 
-const ROOM = vi.hoisted(() => ({ roomId: '!room:example.org' }));
+const ROOM = vi.hoisted(() => ({
+  roomId: '!room:example.org',
+  getMyMembership: () => 'join',
+  getMember: (userId: string) => (userId === AGENT ? { membership: 'join' } : null),
+}));
 
 vi.mock('./useAgentServers', () => ({
   useOpenIdBindingState: () =>
@@ -40,6 +45,9 @@ const publishedServer = (agentUserId: string, apiUrl: string, ts = 1): AgentServ
 
 type ComputersConfig = { apiUrl?: string; trustedApiUrls?: string[] };
 
+const clients: MatrixClient[] = [];
+afterEach(() => clients.splice(0).forEach(disposeMindroomTransports));
+
 const resolve = (
   computers?: ComputersConfig,
   preference: string | null = null,
@@ -56,6 +64,7 @@ const resolve = (
     getUserId: () => VIEWER,
     getRoom: (roomId: string) => (roomId === ROOM.roomId ? ROOM : null),
   } as unknown as MatrixClient;
+  clients.push(mx);
   return renderHook(
     () => useAgentMindroomServer(mx, ROOM.roomId, AGENT, trust ? { trust } : undefined),
     { wrapper }
@@ -141,10 +150,28 @@ describe('useAgentMindroomServer', () => {
       expect(resolve({ apiUrl: DEPLOYMENT }, null, 'room')).toMatchObject({
         apiUrl: DEPLOYMENT,
         pending: false,
+        transport: {
+          directOrigin: DEPLOYMENT,
+          hasMatrix: true,
+          capabilities: { http: true, directHttp: true },
+        },
       });
       expect(resolve({ apiUrl: '' }, PERSONAL, 'room')).toMatchObject({
         apiUrl: PERSONAL,
         pending: false,
+        transport: {
+          directOrigin: PERSONAL,
+          hasMatrix: true,
+          capabilities: { http: true, directHttp: true },
+        },
+      });
+      expect(resolve({ trustedApiUrls: [PUBLISHED] }, null, 'room')).toMatchObject({
+        apiUrl: undefined,
+        transport: {
+          directOrigin: undefined,
+          hasMatrix: true,
+          capabilities: { http: true, directHttp: false },
+        },
       });
     });
 

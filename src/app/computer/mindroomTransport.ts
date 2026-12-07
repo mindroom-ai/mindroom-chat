@@ -36,7 +36,11 @@ type TransportTarget = { directOrigin?: string; matrix?: MatrixHttpTargetSpec };
 export const isDirectOriginEligible = (origin: string | undefined): boolean =>
   Boolean(
     origin &&
-    !(globalThis.location?.protocol === 'https:' && origin.startsWith('http:')) &&
+    !(
+      globalThis.location?.protocol === 'https:' &&
+      origin.startsWith('http:') &&
+      !isLoopbackOrigin(origin)
+    ) &&
     !(Capacitor.isNativePlatform() && isLoopbackOrigin(origin))
   );
 

@@ -3,14 +3,16 @@ import type { ReactNode } from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getComputerServicePreferenceAtom } from './computerServiceSettings';
+import { disposeMindroomTransports } from './mindroomTransportLifecycle';
 import type { OpenIdBindingState } from './useAgentServers';
 import { useRoomMindroomServer } from './useRoomMindroomServer';
 
-const VIEWER = '@alice:one.example';
+const VIEWER = '@alice:example.org';
+const AGENT = '@mindroom_router:example.org';
 const PUBLISHED = 'https://published.example.org';
 const DEPLOYMENT = 'https://deployment.example.org';
 const OTHER = 'https://other.example.org';
@@ -26,27 +28,42 @@ const state = vi.hoisted<{
   members: [],
 }));
 
-const ROOM = vi.hoisted(() => ({ roomId: '!room:example.org', membersLoaded: () => true }));
+const ROOM = vi.hoisted(() => ({
+  roomId: '!room:example.org',
+  membersLoaded: () => true,
+  getMyMembership: () => 'join',
+}));
 
 vi.mock('./useAgentServers', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./useAgentServers')>();
   return {
     useOpenIdBindingState: () => state.binding ?? actual.useOpenIdBindingState(),
     useRoomAgentServers: (room: unknown) =>
-      room === ROOM && state.published ? [{ apiUrl: state.published }] : [],
+      room === ROOM && state.published
+        ? [{ apiUrl: state.published, agentUserId: AGENT, computer: false, ts: 1 }]
+        : [],
   };
 });
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
 // The homeserver binds tokens when a test asks it.
 vi.mock('../matrix/openidAudience', () => ({ readOpenIdBinding: async () => true }));
 
-const server = (preference: string | null, deploymentUrl?: string, trustedApiUrls?: string[]) => {
-  const store = createStore();
-  store.set(getComputerServicePreferenceAtom(VIEWER), preference);
+const clients: MatrixClient[] = [];
+afterEach(() => clients.splice(0).forEach(disposeMindroomTransports));
+
+const client = () => {
   const mx = {
     getUserId: () => VIEWER,
     getRoom: (roomId: string) => (roomId === ROOM.roomId ? ROOM : null),
   } as unknown as MatrixClient;
+  clients.push(mx);
+  return mx;
+};
+
+const server = (preference: string | null, deploymentUrl?: string, trustedApiUrls?: string[]) => {
+  const store = createStore();
+  store.set(getComputerServicePreferenceAtom(VIEWER), preference);
+  const mx = client();
   const wrapper = ({ children }: { children: ReactNode }) => (
     <Provider store={store}>
       <ClientConfigProvider
@@ -63,7 +80,7 @@ beforeEach(() => {
   localStorage.clear();
   state.binding = 'bound';
   state.published = undefined;
-  state.members = [{ userId: '@mindroom_router:example.org', membership: 'join' }];
+  state.members = [{ userId: AGENT, membership: 'join' }];
 });
 
 describe('useRoomMindroomServer', () => {
@@ -129,6 +146,21 @@ describe('useRoomMindroomServer', () => {
     });
   });
 
+  it('keeps only a configured direct origin in a joined room when tokens are unbound', () => {
+    state.binding = 'unbound';
+    state.published = PUBLISHED;
+    expect(server(null, DEPLOYMENT, [PUBLISHED]).transport).toMatchObject({
+      directOrigin: DEPLOYMENT,
+      hasMatrix: true,
+      capabilities: { http: true, directHttp: true },
+    });
+    expect(server(null, undefined, [PUBLISHED]).transport).toMatchObject({
+      directOrigin: undefined,
+      hasMatrix: true,
+      capabilities: { http: true, directHttp: false },
+    });
+  });
+
   it('marks discovery unavailable only when an eligible published server is the only route', () => {
     state.binding = 'unavailable';
     state.published = PUBLISHED;
@@ -146,9 +178,7 @@ describe('useRoomMindroomServer', () => {
   it("is the room's published server from a later mount's first render once the homeserver answered", async () => {
     state.binding = undefined;
     state.published = PUBLISHED;
-    const mx = {
-      getRoom: (roomId: string) => (roomId === ROOM.roomId ? ROOM : null),
-    } as unknown as MatrixClient;
+    const mx = client();
     const wrapper = ({ children }: { children: ReactNode }) => (
       <MatrixClientProvider value={mx}>
         <ClientConfigProvider

@@ -61,7 +61,6 @@ export const useAgentMindroomServer = (
       apiUrl = trusted?.has(published) || published === personal ? published : undefined;
     }
   }
-  const directOrigin = binding === false ? undefined : apiUrl;
   const matrix =
     trust === 'room' &&
     isMindroomAgentUserIdForViewer(agentUserId, userId) &&
@@ -72,7 +71,7 @@ export const useAgentMindroomServer = (
     apiUrl: trust === 'chosen' && !apiUrl?.startsWith('https://') ? undefined : apiUrl,
     transport: matrix
       ? mindroomTransport(mx, {
-          directOrigin,
+          directOrigin: apiUrl,
           matrix: {
             scope: 'agent',
             roomId,

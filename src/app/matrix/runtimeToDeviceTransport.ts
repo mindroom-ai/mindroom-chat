@@ -1,14 +1,16 @@
 import {
   calculateRetryBackoff,
   ClientPrefix,
+  ConnectionError,
   HTTPError,
   Method,
+  parseErrorResponse,
   safeGetRetryAfterMs,
   type MatrixClient,
 } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import type { ToDeviceMessage } from 'matrix-js-sdk/lib/models/ToDeviceMessage';
-import { noAnswer } from '../lib/mindroomRequestError';
+import { isMindroomAbort, noAnswer, untilAborted } from '../lib/mindroomRequestError';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { ModelRuntime, signedModelDevices } from './runtimeDeviceTrust';
 
@@ -33,27 +35,55 @@ export const sendEncryptedToDeviceChunk = (
   return mx.sendToDevice('m.room.encrypted', messages, txnId);
 };
 
-/** Send an RPC without the SDK's unabortable refresh wait or automatic 401 replay. */
+/** Send an RPC without redirects or the SDK's refresh wait and automatic 401 replay. */
 export const sendEncryptedToDeviceOnce = (
   mx: MatrixClient,
   { userId, deviceId, payload }: ToDeviceMessage,
   txnId: string,
   signal: AbortSignal
-) => {
+): Promise<unknown> => {
+  // Fail preflight before the caller marks the send as potentially dispatched.
   signal.throwIfAborted();
   const accessToken = mx.getAccessToken();
   if (!accessToken) throw noAnswer('No Matrix access token is available.');
-  return mx.http.request(
-    Method.Put,
+  const url = mx.http.getUrl(
     `/sendToDevice/m.room.encrypted/${encodeURIComponent(txnId)}`,
     undefined,
-    { messages: { [userId]: { [deviceId]: payload } } },
-    {
-      prefix: ClientPrefix.V3,
-      abortSignal: signal,
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }
+    ClientPrefix.V3
   );
+  return (async () => {
+    let response: Response;
+    try {
+      // WebKit can ignore fetch's signal, including during body reads.
+      response = await untilAborted(
+        mx.http.fetch(url, {
+          redirect: 'error',
+          method: Method.Put,
+          signal,
+          mode: 'cors',
+          referrer: '',
+          referrerPolicy: 'no-referrer',
+          cache: 'no-store',
+          credentials: 'omit',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ messages: { [userId]: { [deviceId]: payload } } }),
+        }),
+        signal
+      );
+    } catch (error) {
+      if (isMindroomAbort(error)) throw error;
+      signal.throwIfAborted();
+      throw new ConnectionError('fetch failed', error instanceof Error ? error : undefined);
+    }
+    signal.throwIfAborted();
+    if (!response.ok)
+      throw parseErrorResponse(response, await untilAborted(response.text(), signal));
+    return untilAborted(response.json(), signal);
+  })();
 };
 
 // The SDK gives up after step 4. Keep its last delay if the caller's deadline allows more retries.
