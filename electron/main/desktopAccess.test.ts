@@ -4388,7 +4388,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         await installing;
         throw new DesktopHelperError('install_failed', 'Could not stage extension.');
       });
-      const { access, fake } = makeHarness(request, { saved: true, initial });
+      const { access, fake, onStatusChange } = makeHarness(request, { saved: true, initial });
       if (!cold) {
         await access.start();
         fake.calls.length = 0;
@@ -4411,13 +4411,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         expect(fake.calls.map(({ action }) => action)).not.toContain('start');
         finishInstall();
         await starting;
-        const status = await access.getStatus();
-        expect(status).toMatchObject({
-          ok: true,
-          value: {
-            accounts: { [testAccountKey]: { status: { bridge: { state: 'observe_only' } } } },
-            browserExtension: { syncError: 'Could not stage extension.' },
-          },
+        // The account start emits a passive status update, which must not retry the writer.
+        expect(onStatusChange.mock.lastCall?.[0]).toMatchObject({
+          accounts: { [testAccountKey]: { status: { bridge: { state: 'observe_only' } } } },
+          browserExtension: { installed: false, syncError: 'Could not stage extension.' },
         });
         expect(
           request.mock.calls.filter(([action]) => action === 'install_browser_extension')
@@ -4547,14 +4544,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
   );
 
-  it('retries a failed install on explicit reconnect, not a passive status read', async () => {
+  it('retries a failed install on status refresh, not on passive status updates', async () => {
     let busy = true;
     const request = vi.fn(async (action: string) => {
       if (action === 'inspect_browser_extension') return availableBundle;
       if (busy) throw new DesktopHelperError('busy', 'Try again.');
       return { installation };
     });
-    const { access } = makeHarness(request, { saved: true });
+    const { access, fake, onStatusChange } = makeHarness(request, { saved: true });
     await access.start();
     access.noteGesture();
     await expect(
@@ -4565,12 +4562,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     });
     busy = false;
     request.mockClear();
-    await expect(access.getStatus()).resolves.toMatchObject({
-      ok: true,
-      value: { browserExtension: { installed: false, syncError: 'Try again.' } },
+    fake.pushStatus({});
+    expect(onStatusChange.mock.lastCall?.[0]).toMatchObject({
+      browserExtension: { installed: false, syncError: 'Try again.' },
     });
     expect(request).not.toHaveBeenCalled();
-    await expect(access.getStatus('reconnect')).resolves.toMatchObject({
+    await expect(access.getStatus()).resolves.toMatchObject({
       ok: true,
       value: { browserExtension: { installed: true, syncError: null } },
     });

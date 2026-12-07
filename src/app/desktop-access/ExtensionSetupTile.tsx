@@ -172,9 +172,6 @@ export function ExtensionSetupTile({
   const { t } = useTranslation();
   const dt = useDesktopT();
   const installed = Boolean(browserExtension?.installed);
-  // The folder action can retry staging a known bundle even when no usable copy exists yet.
-  const canSetUp =
-    installed || Boolean(browserExtension?.bundledVersion && browserExtension.extensionDir);
   const syncError = browserExtension?.syncError ?? null;
   const title = t('featureUi.desktopAccess.browserControl.extensionTitle');
 
@@ -236,7 +233,7 @@ export function ExtensionSetupTile({
   };
 
   const description =
-    !canSetUp && !syncError
+    !installed && !syncError
       ? t('featureUi.desktopAccess.browserControl.extensionUpdateHelperNote')
       : t('featureUi.desktopAccess.browserControl.extensionDescription');
 
@@ -261,7 +258,7 @@ export function ExtensionSetupTile({
           {syncError}
         </Text>
       )}
-      {canSetUp && (
+      {installed && (
         <div className={css.ExtensionPanelBody}>
           <Box alignItems="Center" gap="200" wrap="Wrap">
             <Button
@@ -283,7 +280,7 @@ export function ExtensionSetupTile({
               </Text>
             </Button>
           </Box>
-          {installed && syncError && (
+          {syncError && (
             <Text size="T200" priority="300" role="note">
               {syncError}
             </Text>

@@ -1017,9 +1017,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         if (mode === 'reconnect') return toError(error);
       }
       devicePermissions.maybeAdvance(bridge, syncUi);
-      await syncBrowserExtension(
-        mode === 'reconnect' && isExtensionModeEnabled() ? 'install' : 'inspect'
-      );
+      await syncBrowserExtension(isExtensionModeEnabled() ? 'install' : 'inspect');
       return { ok: true, value: buildSnapshot() };
     },
 
@@ -1350,7 +1348,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         await applySetBrowserConfig(policyContext(scoped, accountKey), req);
         guardAccount(epoch, accountKey);
         const slot = latestSlot(accountKey);
-        // A restart already staged the extension, even if installation failed.
+        // A restart already tried to stage the extension. A status refresh can retry.
         await syncBrowserExtension(
           usesBrowserExtension(slot) && !isBridgeRunning(slot) ? 'install' : 'inspect'
         );
