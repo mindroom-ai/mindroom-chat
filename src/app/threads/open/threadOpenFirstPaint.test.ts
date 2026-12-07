@@ -204,6 +204,20 @@ it('warms cold canvas and long-text rows newest first, with four cancellable wor
       'm.relates_to': { rel_type: 'm.replace', event_id: '$reply-1' },
     },
   });
+  const revisedCanvas = canvasReply(6);
+  // The server's bundled edit omits room_id; it still owns the bytes through its parent.
+  revisedCanvas.makeReplaced(
+    new MatrixEvent({
+      event_id: '$canvas-edit',
+      origin_server_ts: 10,
+      sender: revisedCanvas.getSender(),
+      type: 'm.room.message',
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply-6' },
+        'm.new_content': revisedCanvas.getOriginalContent(),
+      },
+    })
+  );
   const redaction = new MatrixEvent({ ...canvasReply(10).event, type: 'm.room.redaction' });
   const rows = [
     reply(1, true),
@@ -211,7 +225,7 @@ it('warms cold canvas and long-text rows newest first, with four cancellable wor
     reply(3, true),
     canvasReply(4),
     reply(5, true),
-    canvasReply(6),
+    revisedCanvas,
     reply(7, true),
     canvasReply(8),
     edit,
@@ -219,6 +233,16 @@ it('warms cold canvas and long-text rows newest first, with four cancellable wor
   ];
   const warming = warmThreadContentCache(mx, rows, undefined, controller.signal);
   expect(started).toEqual(['canvas-6', 'long-5', 'canvas-4', 'long-3']);
+  expect(vi.mocked(downloadCachedAttachment)).toHaveBeenCalledWith(
+    mx,
+    expect.objectContaining({ mxcUri: canvasDoc(6).mxcUrl }),
+    expect.objectContaining({
+      roomId: '!room:example.org',
+      eventId: '$reply-6',
+      revisionId: '$canvas-edit',
+      revisionTs: 10,
+    })
+  );
   pending.get(canvasDoc(6).mxcUrl)!();
   await vi.waitFor(() => expect(started.at(-1)).toBe('canvas-2'));
   expect(pending.size).toBe(4);

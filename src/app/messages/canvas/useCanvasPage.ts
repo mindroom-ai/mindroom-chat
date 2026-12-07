@@ -6,9 +6,8 @@ import {
   type ChatUiCanvas,
   type ChatUiCanvasDocument,
 } from '../../matrix/protocol/chatUiProtocol';
-
 import {
-  getEventAttachmentOwner,
+  getEventAttachmentOwnerForRevision,
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
 
@@ -88,11 +87,9 @@ export function useCanvasPage(
     const finish = (page: CanvasPage) => {
       if (!controller.signal.aborted) setLoaded({ mx, key, page });
     };
-    const owner = getEventAttachmentOwner(request);
     // The panel can show an older revision, which may be read but cannot claim the current owner.
-    const currentOwner =
-      (owner?.revisionId || owner?.eventId) === revisionEventId ? owner : undefined;
-    hydrateCachedCanvasDocument(mx, currentOwner, document, controller.signal)
+    const owner = getEventAttachmentOwnerForRevision(request, revisionEventId);
+    hydrateCachedCanvasDocument(mx, owner, document, controller.signal)
       .then((html) => finish(html === undefined ? { status: 'failed' } : { status: 'ready', html }))
       .catch(() => finish({ status: 'failed' }));
     return () => controller.abort();

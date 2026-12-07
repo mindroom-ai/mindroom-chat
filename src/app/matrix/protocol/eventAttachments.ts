@@ -79,6 +79,19 @@ export const getEventAttachmentOwner = (
   };
 };
 
+/** The owner described by the requested revision, including edits bundled without a room ID. */
+export const getEventAttachmentOwnerForRevision = (
+  event: MatrixEvent,
+  revisionId: string,
+  edit?: MatrixEvent
+): EventAttachmentOwner | undefined => {
+  const owner = getEventAttachmentOwner(event);
+  if ((owner?.revisionId || owner?.eventId) === revisionId) return owner;
+  if (edit?.getRelation()?.rel_type !== 'm.replace' || edit.getId() !== revisionId)
+    return undefined;
+  return getEventAttachmentOwner(edit, event);
+};
+
 /** Pure description of current message revisions; no cache, I/O or decrypted-key persistence. */
 export const collectEventAttachments = (
   events: readonly MatrixEvent[]

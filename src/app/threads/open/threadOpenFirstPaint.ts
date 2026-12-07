@@ -4,7 +4,10 @@ import { hydrateCachedLongText } from '../../event-store/cache/attachmentReposit
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getKnownThreadReplyCount } from '../../event-store/threads/threadRecord';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
-import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import {
+  getEventAttachmentOwner,
+  getEventAttachmentOwnerForRevision,
+} from '../../matrix/protocol/eventAttachments';
 import { readUploadedCanvasDocument } from '../../matrix/protocol/chatUiProtocol';
 import {
   getCachedCanvasDocument,
@@ -77,10 +80,11 @@ export const warmThreadContentCache = async (
       if (!eventId || row.isRedacted() || row.isRedaction() || reactionOrEditEvent(row)) continue;
       const edit = getEditedEvent(eventId, row, timelineSet);
       const content = getLatestMessageContent(row, edit);
+      const readOwner = () =>
+        getEventAttachmentOwnerForRevision(row, edit?.getId() ?? eventId, edit);
       const source = getLongTextSource(content);
       if (source && !getCachedLongTextContent(source, mx)) {
-        const owner = getEventAttachmentOwner(edit ?? row, row);
-        yield () => hydrateCachedLongText(mx, { ...source, owner }, signal);
+        yield () => hydrateCachedLongText(mx, { ...source, owner: readOwner() }, signal);
       }
       // Loading more than this (including already warm pages) would evict the tail again.
       if (canvasPages.size >= MAX_CACHED_CANVAS_PAGES) continue;
@@ -90,8 +94,7 @@ export const warmThreadContentCache = async (
       if (canvasPages.has(key)) continue;
       canvasPages.add(key);
       if (getCachedCanvasDocument(mx, document) === undefined) {
-        const owner = getEventAttachmentOwner(edit ?? row, row);
-        yield () => hydrateCachedCanvasDocument(mx, owner, document, signal);
+        yield () => hydrateCachedCanvasDocument(mx, readOwner(), document, signal);
       }
     }
   }
